@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Refineable, StyleRefinement, Window, div};
+use gpui::{AnyElement, App, Refineable, SharedString, StyleRefinement, Window, div};
 
 use super::{ComponentSize, Sizable};
 use crate::settings::Settings;
@@ -19,6 +19,8 @@ pub struct Panel {
     occlude: bool,
     overlay: bool,
     size: ComponentSize,
+    /// What it's called, if what's in it scrolls.
+    scrolls: Option<SharedString>,
 }
 
 impl Panel {
@@ -41,6 +43,13 @@ impl Panel {
     /// plain). Use `overlay::text_muted()` for dimmer text in it.
     pub fn overlay(mut self) -> Self {
         self.overlay = true;
+        self
+    }
+
+    /// What's in it scrolls up and down within its corners, the panel
+    /// itself staying whole, as the element `id`, which tests find it by.
+    pub fn scrolls(mut self, id: impl Into<SharedString>) -> Self {
+        self.scrolls = Some(id.into());
         self
     }
 
@@ -97,9 +106,20 @@ impl RenderOnce for Panel {
                 .text_color(theme.text)
         };
         panel.style().refine(&self.style);
-        panel
+        let panel = panel
             .when(self.occlude, |this| this.occlude())
-            .children(self.children)
+            .children(self.children);
+        match self.scrolls {
+            Some(id) => {
+                let selector = id.to_string();
+                panel
+                    .id(id)
+                    .debug_selector(move || selector)
+                    .overflow_y_scroll()
+                    .into_any_element()
+            }
+            None => panel.into_any_element(),
+        }
     }
 }
 

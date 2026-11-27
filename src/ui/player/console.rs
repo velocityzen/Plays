@@ -62,8 +62,12 @@ impl PlayerView {
             buffering: player.is_buffering(),
             network: player.is_network(),
         };
-        let sections = sections(&facts).into_iter().map(|rows| {
+        // Apart by margins, not a flex gap: the panel is a block, which
+        // taffy sizes at the width its lines wrap to (a flex column in
+        // the row it's in is as tall as they'd be unwrapped).
+        let sections = sections(&facts).into_iter().enumerate().map(|(at, rows)| {
             div()
+                .when(at > 0, |this| this.mt_2())
                 .flex()
                 .flex_col()
                 .children(rows.into_iter().map(|(label, value)| {
@@ -91,30 +95,18 @@ impl PlayerView {
                 .right(INSET)
                 .bottom(self.subtitle_clearance() + INSET)
                 .flex()
-                .flex_col()
                 .items_start()
                 .child(
                     Panel::new()
                         .overlay()
+                        .scrolls("console")
+                        .min_w_0()
                         .max_w(MAX_WIDTH)
                         .max_h_full()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
                         .font_family(FONT)
                         .text_xs()
                         .text_color(overlay::text())
-                        .child(
-                            div()
-                                .id("console-lines")
-                                .debug_selector(|| "console".into())
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .children(sections),
-                        ),
+                        .children(sections),
                 ),
         )
     }

@@ -119,6 +119,9 @@ draws none):
 - Test support: `Window::painted_backdrops` lists the backdrops the last
   frame drew, and `gpui::render_offscreen` (macOS) draws quads and
   backdrops off screen with the Metal renderer and reads the pixels back.
+  `Window::painted_backdrop_clips` lists each one's shape, where it draws,
+  halo and all, and what that's clipped to, so a test can tell nothing
+  cuts a panel's halo short.
 
 Visualizers (`src/scene.rs`, `src/window.rs`, `build.rs`, both renderers
 and their shaders; Windows draws none):

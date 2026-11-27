@@ -2967,6 +2967,38 @@ impl Window {
             .collect()
     }
 
+    /// Plays: where each backdrop the window drew last is, as
+    /// `painted_backdrops` has them, for tests: its element's bounds,
+    /// where it draws, halo and all, and what that's clipped to.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_backdrop_clips(&self) -> Vec<[Bounds<Pixels>; 3]> {
+        let scale_factor = self.scale_factor();
+        let unscale = |bounds: Bounds<ScaledPixels>| {
+            Bounds::new(
+                point(
+                    px(bounds.origin.x.0 / scale_factor),
+                    px(bounds.origin.y.0 / scale_factor),
+                ),
+                size(
+                    px(bounds.size.width.0 / scale_factor),
+                    px(bounds.size.height.0 / scale_factor),
+                ),
+            )
+        };
+        self.rendered_frame
+            .scene
+            .backdrops
+            .iter()
+            .map(|backdrop| {
+                [
+                    unscale(backdrop.shape),
+                    unscale(backdrop.bounds),
+                    unscale(backdrop.content_mask.bounds),
+                ]
+            })
+            .collect()
+    }
+
     /// Paint the given `Path` into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
