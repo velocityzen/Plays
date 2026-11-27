@@ -84,12 +84,11 @@ To do:
 
 ## WebVTT
 
-Read: text, `<b>`, `<i>`, FFmpeg's entities, `line:` (a percentage to its
-third, a negative number at the bottom).
+Read: text, `<b>`, `<i>`, FFmpeg's entities, a literal `{`, `line:` (a
+percentage to its third, a negative number at the bottom).
 
 To do:
 
-- MM-605 a literal `{`
 - MM-609 positive lines, `position`, `size`, `align`, `vertical`,
   `region`; cast placement
 - MM-611 `<u>`
@@ -107,12 +106,11 @@ To do:
 
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 
-Read: text, line breaks; MicroDVD's italic, bold, `{P:0}` at the top, its
-fps line.
+Read: text, line breaks, a literal `{`; MicroDVD's italic, bold, `{P:0}` at
+the top, its fps line.
 
 To do:
 
-- MM-605 a literal `{`
 - MM-607 MicroDVD without an fps line
 - MM-604 MicroDVD's `{o:}`
 - MM-611 MicroDVD's styles

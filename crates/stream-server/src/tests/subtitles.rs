@@ -41,6 +41,8 @@ fn reads_ass_styles_and_breaks() {
         vec![span("text", false, false)]
     );
     assert_eq!(dialogue_text("0,0,Default,,0,0,0,,Hi, there"), "Hi, there");
+    // A brace as FFmpeg writes one, and its other.
+    assert_eq!(from_ass(r"a\{{}b\}c"), vec![span("a{b}c", false, false)]);
 }
 
 #[test]

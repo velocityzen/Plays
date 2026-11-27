@@ -466,7 +466,8 @@ fn dialogue_style(line: &str) -> &str {
 }
 
 /// ASS dialogue text as spans: override blocks (`{\i1}`) set the style,
-/// `\N` breaks lines, `\h` is a hard space; drawings are skipped.
+/// `\N` breaks lines, `\h` is a hard space, `\{` and `\}` are braces;
+/// drawings are skipped.
 fn from_ass(source: &str) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut style = Span::default();
@@ -500,6 +501,8 @@ fn from_ass(source: &str) -> Vec<Span> {
             let text = match rest[1..].chars().next() {
                 Some('N' | 'n') => Some("\n"),
                 Some('h') => Some("\u{a0}"),
+                Some('{') => Some("{"),
+                Some('}') => Some("}"),
                 _ => None,
             };
             if let Some(text) = text {

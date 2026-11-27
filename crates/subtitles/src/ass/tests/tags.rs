@@ -754,6 +754,10 @@ fn escaped_braces_are_braces_and_a_tab_a_space() {
         styled(&text),
         [("a{b}c d", false, false), ("e", true, false)]
     );
+    // A brace as FFmpeg writes one from other formats: escaped, then an
+    // empty block so what follows isn't read as tags.
+    assert_eq!(parse_ass(r"a\{{}\i1}b").unwrap().text, r"a{\i1}b");
+    assert_eq!(parse_ass(r"\{{}").unwrap().text, "{");
 }
 
 fn styled(text: &Text) -> Vec<(&str, bool, bool)> {
