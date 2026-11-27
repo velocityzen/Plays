@@ -40,6 +40,7 @@ Read:
   than none too
 - Effects: `Banner`, `Scroll up`, `Scroll down`, as libass reads them; a
   banner wraps only at line breaks, its fade width passed over
+- `[Fonts]`, uuencoded as libass decodes it
 
 Drawn:
 
@@ -56,6 +57,9 @@ Drawn:
 - letters set apart by their spacing times `\fscx`, the last too, without
   ligatures
 - kerned only as Kerning says, not without it
+- in the fonts `[Fonts]` and the file's attachments bring (`Fonts`), each
+  of a collection, before those installed; by family, full or PostScript
+  name, in any case
 - the first letter's `\fscx` and `\fscy`, where alike; a scale of none
   not drawn
 - BorderStyle 3: a box behind each run with an outline or shadow, in its
@@ -88,7 +92,7 @@ Different on purpose:
 
 To do:
 
-- MM-600 fonts in the file and attachments, font matching, Kerning
+- MM-600 OS/2's win metrics
 - MM-601 YCbCr Matrix
 - MM-589 turning, unequal scales, blur, shaped clips, drawings, fonts and
   sizes changed mid-line (a rasterizer of our own)

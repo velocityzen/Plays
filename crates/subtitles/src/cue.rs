@@ -6,7 +6,8 @@
 //! keep how its script draws them too (see [`ass`](crate::ass)). Bitmaps
 //! are images placed on the picture as fractions of its size.
 
-use std::sync::Arc;
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::ass::{self, Moment, Timed};
 use crate::bitmap::Image;
@@ -299,6 +300,8 @@ pub struct Styled {
     pub border_style: BorderStyle,
     /// Its letters are kerned, as its script's Kerning says.
     pub kerning: bool,
+    /// The fonts its script and its file bring, if they bring any.
+    pub fonts: Option<Arc<Fonts>>,
     /// How many times bigger its first letter's `\fscx` and `\fscy` make it,
     /// where they're alike, which `size` is already: VSFilter's boxes are
     /// that much bigger again. 1 where they aren't (MM-589).
@@ -322,6 +325,60 @@ pub struct Styled {
 /// How a Banner or Scroll effect moves a line, as libass moves it: a unit
 /// of its script each `delay` milliseconds, as VSFilter has it, in whole
 /// pixels of its layout.
+/// Fonts a track brings, in its script's `[Fonts]` or its file's
+/// attachments, as their files' bytes, till they're taken to be drawn
+/// with: each is taken once, then are only the text system's.
+pub struct Fonts {
+    pending: Mutex<Vec<Vec<u8>>>,
+    /// Its file's, which the file's other tracks share.
+    then: Option<Arc<Fonts>>,
+}
+
+impl Fonts {
+    /// `fonts`, then those `then` brings; just those if `fonts` is none.
+    pub fn new(fonts: Vec<Vec<u8>>, then: Option<Arc<Self>>) -> Option<Arc<Self>> {
+        if fonts.is_empty() {
+            return then;
+        }
+        Some(Arc::new(Self {
+            pending: Mutex::new(fonts),
+            then,
+        }))
+    }
+
+    /// The fonts not yet taken, its own and then its file's: none once
+    /// they are.
+    pub fn take(&self) -> Vec<Vec<u8>> {
+        let mut fonts =
+            std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner));
+        if let Some(then) = &self.then {
+            fonts.append(&mut then.take());
+        }
+        fonts
+    }
+}
+
+impl fmt::Debug for Fonts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        f.debug_struct("Fonts")
+            .field("pending", &pending)
+            .field("then", &self.then)
+            .finish()
+    }
+}
+
+/// The same fonts: the same track's.
+impl PartialEq for Fonts {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scroll {
     pub direction: ScrollDirection,

@@ -46,7 +46,7 @@ use ffmpeg::format::stream::Disposition;
 use ffmpeg::{Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
-use subtitles::Cue;
+use subtitles::{Cue, Fonts};
 
 pub(crate) use convert::output_size;
 pub(super) use convert::{convert_pixels, set_aspect, set_colorspace};
@@ -61,7 +61,7 @@ use super::external::{self, Reading, SubtitleFile};
 use super::orientation::Orientation;
 use super::picking::Wanted;
 use super::source::Source;
-use super::subtitles::SubtitleDecoder;
+use super::subtitles::{SubtitleDecoder, attached_fonts};
 use super::tracks::{Track, TrackKind};
 use audio::AudioDecoder;
 use demux::{
@@ -345,9 +345,16 @@ struct StreamInfo {
 impl StreamInfo {
     fn of(stream: &ffmpeg::format::stream::Stream) -> Self {
         let time_base = stream.time_base();
+        let parameters = stream.parameters();
         Self {
             index: stream.index(),
-            parameters: stream.parameters().clone(),
+            // An attachment's are the file it holds: the fonts among them
+            // are kept as `Decoders::fonts`, the rest not at all.
+            parameters: if parameters.medium() == media::Type::Attachment {
+                codec::Parameters::new()
+            } else {
+                parameters.clone()
+            },
             time_base,
             frame_rate: ffmpeg_safe::frame_rate(stream).map(f64::from),
             start_time: (stream.start_time() != NO_PTS)
@@ -387,6 +394,9 @@ struct Decoders {
     canvas: Option<(u32, u32)>,
     /// The subtitle files beside the video, numbered after its streams.
     files: Vec<PathBuf>,
+    /// The fonts the file's attachments hold, which its ASS and SSA tracks,
+    /// and those of the files beside it, are drawn with.
+    fonts: Option<Arc<Fonts>>,
     video: Option<VideoDecoder>,
     audio: Option<AudioDecoder>,
     subtitle: Option<SubtitleDecoder>,
@@ -428,6 +438,7 @@ impl Decoders {
             stream.time_base,
             self.canvas,
             None,
+            self.fonts.clone(),
         )
     }
 
@@ -442,9 +453,15 @@ impl Decoders {
             return Ok(false);
         };
         let shared = shared.clone();
-        let reading = Reading::start(path.clone(), index, self.canvas, move || {
-            shared.ring();
-        })?;
+        let reading = Reading::start(
+            path.clone(),
+            index,
+            self.canvas,
+            self.fonts.clone(),
+            move || {
+                shared.ring();
+            },
+        )?;
         self.reading = Some(reading);
         Ok(true)
     }
@@ -625,6 +642,7 @@ fn run(
         options,
         canvas: None,
         files: Vec::new(),
+        fonts: Fonts::new(attached_fonts(&input), None),
         video: None,
         audio: None,
         subtitle: None,

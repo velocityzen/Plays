@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::dialogue::Fields;
-use crate::cue::BorderStyle;
+use crate::cue::{BorderStyle, Fonts};
 
 /// What a script is drawn on when its header doesn't say (libass's).
 pub(super) const CANVAS: (f32, f32) = (384.0, 288.0);
@@ -71,6 +71,8 @@ pub struct Script {
     pub(super) layout: Option<(f32, f32)>,
     /// Its letters are kerned, as its Kerning says; not without one.
     pub(super) kerning: bool,
+    /// The fonts its `[Fonts]` brings, then its file's.
+    pub(super) fonts: Option<Arc<Fonts>>,
 }
 
 /// A style a script names, as its lines start out.
@@ -129,9 +131,9 @@ impl Default for Style {
 }
 
 impl Script {
-    /// The `[Script Info]`, `[V4+ Styles]` (or SSA's `[V4 Styles]`) and
-    /// `[Events]` Format line of `header`; what they leave out, as libass
-    /// takes it.
+    /// The `[Script Info]`, `[V4+ Styles]` (or SSA's `[V4 Styles]`),
+    /// `[Events]` Format line and `[Fonts]` of `header`; what they leave
+    /// out, as libass takes it.
     pub fn parse(header: &str) -> Self {
         let (mut width, mut height) = (None, None);
         let mut styles = Vec::new();
@@ -148,13 +150,13 @@ impl Script {
         let mut section = "";
         // What the section's Format line lists, else its own format's.
         let mut format = None;
-        let lines = header
-            .split(['\r', '\n'])
-            .map(|line| line.trim().trim_start_matches('\u{feff}').trim_start());
-        for line in lines {
+        let mut fonts = Vec::new();
+        let mut lines = header.split(['\r', '\n']);
+        while let Some(line) = lines.next() {
+            let line = trimmed(line);
             if line.starts_with('[') {
                 // Others aren't sections: what follows is the one before's.
-                if let Some(known) = SECTIONS.into_iter().find(|known| starts(line, known)) {
+                if let Some(known) = section_of(line) {
                     section = known;
                     format = None;
                     match known {
@@ -162,6 +164,14 @@ impl Script {
                         "[v4+ styles]" => legacy = Some(false),
                         _ => {}
                     }
+                }
+                continue;
+            }
+            if section == "[fonts]" {
+                // The lines after a font's name are it, till another's or
+                // another section.
+                if line.starts_with("fontname:") {
+                    fonts.extend(font(lines.clone()));
                 }
                 continue;
             }
@@ -229,7 +239,16 @@ impl Script {
             borders,
             layout,
             kerning,
+            fonts: Fonts::new(fonts, None),
         }
+    }
+
+    /// The script, its fonts followed by `file`'s, its file's.
+    #[must_use]
+    pub fn with_fonts(mut self, file: Option<Arc<Fonts>>) -> Self {
+        let own = self.fonts.take().map(|own| own.take()).unwrap_or_default();
+        self.fonts = Fonts::new(own, file);
+        self
     }
 
     /// The style a line names, as libass finds it: leading `*`s aside and
@@ -298,6 +317,50 @@ fn yes(value: &str) -> bool {
             .bytes()
             .take_while(u8::is_ascii_digit)
             .any(|digit| digit != b'0')
+}
+
+/// A header's line as libass reads it, without the spaces around it or a
+/// byte order mark.
+fn trimmed(line: &str) -> &str {
+    line.trim().trim_start_matches('\u{feff}').trim_start()
+}
+
+/// The section a line starts, if it starts one libass knows.
+fn section_of(line: &str) -> Option<&'static str> {
+    SECTIONS.into_iter().find(|known| starts(line, known))
+}
+
+/// The font a `fontname:` line starts, from the `lines` after it till
+/// another font or section, as libass decodes it: each letter 6 bits, less
+/// 33, without the spaces before it; none of no bytes, or with a letter
+/// over.
+fn font<'a>(lines: impl Iterator<Item = &'a str> + Clone) -> Option<Vec<u8>> {
+    let letters = lines
+        .take_while(|line| {
+            let line = trimmed(line);
+            !line.starts_with("fontname:") && section_of(line).is_none()
+        })
+        .map(|line| line.trim_start_matches([' ', '\t']));
+    let length: usize = letters.clone().map(str::len).sum();
+    if length == 0 || length % 4 == 1 {
+        return None;
+    }
+    let mut font = Vec::with_capacity(length / 4 * 3 + (length % 4).saturating_sub(1));
+    let (mut bits, mut count) = (0_u32, 0);
+    for letter in letters.flat_map(str::bytes) {
+        bits = bits << 6 | u32::from(letter.wrapping_sub(33) & 63);
+        count += 1;
+        if count == 4 {
+            font.extend_from_slice(&bits.to_be_bytes()[1..]);
+            (bits, count) = (0, 0);
+        }
+    }
+    match count {
+        2 => font.push((bits >> 4) as u8),
+        3 => font.extend_from_slice(&((bits >> 2) as u16).to_be_bytes()),
+        _ => {}
+    }
+    Some(font)
 }
 
 /// Whether `line` starts with `start`, in any case.

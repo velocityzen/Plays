@@ -10,7 +10,7 @@ use std::sync::Arc;
 use super::dialogue::Dialogue;
 use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{
-    BorderStyle, CharStyle, Clip, Karaoke, KaraokeEffect, Look, Placement, Scroll, Styled,
+    BorderStyle, CharStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll, Styled,
     Syllable, Text, TextBuilder, Wrap, merge_spans,
 };
 
@@ -484,6 +484,7 @@ struct Base {
     margins: Option<[f32; 3]>,
     borders: Option<(f32, f32)>,
     kerning: bool,
+    fonts: Option<Arc<Fonts>>,
     layer: i32,
     read_order: Option<i32>,
     /// How its Banner or Scroll effect moves it, from its start.
@@ -523,6 +524,7 @@ pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text>
         }),
         borders: script.and_then(|(script, _)| script.borders),
         kerning: script.is_some_and(|(script, _)| script.kerning),
+        fonts: script.and_then(|(script, _)| script.fonts.clone()),
         layer: script.map_or(0, |(_, line)| line.layer),
         read_order: script.and_then(|(_, line)| line.read_order),
         scroll,
@@ -744,6 +746,7 @@ impl Tagged {
                 shadow: first.look.shadow_offset,
                 borders: base.borders,
                 kerning: base.kerning,
+                fonts: base.fonts.clone(),
                 border_style: base.border_style,
                 wrap: wrapping(self.wrap),
                 layer: base.layer,

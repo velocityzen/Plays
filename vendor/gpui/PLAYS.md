@@ -197,6 +197,17 @@ underline from its metrics, where subtitles draw theirs.
 is laid out with a kern of 0 (`kCTKernAttributeName`), as CoreText kerns
 whatever its features say.
 
+Fonts added from bytes of their own (`Cow::Owned`), as subtitles bring
+them (`src/platform/mac/text_system.rs`, `src/text_system.rs`):
+
+- each font of a collection is added, copied out of it once; a font of a
+  PostScript name already added isn't again
+- a family is found by its name among them first, in any case, as a font's
+  Microsoft name records have it, else by a full or PostScript name; then
+  installed, by family, else PostScript or full name
+- the fonts found for the names an added font has are forgotten, and
+  `TextSystem::add_fonts` forgets all it found, those it didn't find too
+
 Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
 `src/window.rs`, `src/platform/blade/blade_yuv.rs`, `blade_renderer.rs`
 and `shaders.wgsl`):

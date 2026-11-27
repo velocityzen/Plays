@@ -53,9 +53,9 @@ GPU-accelerated UI framework.
 
 - Switch audio, subtitle and video tracks
 - Text subtitles (SRT, ASS, WebVTT, MP4 timed text), styled in Settings;
-  ASS and SSA in their own fonts, colors, outlines, places and karaoke,
-  moving, fading, changing and clipped as they say; bitmap subtitles (PGS,
-  VobSub, DVB)
+  ASS and SSA in their own fonts, those they or the file bring too, colors,
+  outlines, places and karaoke, moving, fading, changing and clipped as
+  they say; bitmap subtitles (PGS, VobSub, DVB)
 - Subtitle files beside the video, in legacy encodings too
 - Preferred audio and subtitle languages, found by typing and dragged into
   order

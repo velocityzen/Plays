@@ -20,9 +20,10 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use anyhow::{Context as _, Result, anyhow, bail};
 use ffmpeg::{Packet, media};
 use ffmpeg_next as ffmpeg;
+use subtitles::Fonts;
 
 use super::source::{is_file, is_folder};
-use super::subtitles::SubtitleDecoder;
+use super::subtitles::{SubtitleDecoder, attached_fonts};
 use super::tracks::{Track, language_code};
 
 /// The subtitle files FFmpeg reads, by extension.
@@ -340,11 +341,13 @@ pub struct SubtitleFile {
 impl SubtitleFile {
     /// Read the subtitle file at `path`, numbered `index` among the tracks,
     /// and open a decoder for it, unless `stop` is set first. Bitmaps that
-    /// don't say what they are placed on go on `canvas`.
+    /// don't say what they are placed on go on `canvas`; its lines are
+    /// drawn with its fonts, then `fonts`, the video's.
     pub fn open(
         path: &Path,
         index: usize,
         canvas: Option<(u32, u32)>,
+        fonts: Option<Arc<Fonts>>,
         stop: &AtomicBool,
     ) -> Result<(SubtitleDecoder, Self)> {
         #[cfg(test)]
@@ -361,7 +364,8 @@ impl SubtitleFile {
         if let Some(encoding) = encoding {
             log::info!("{}: reading it as {encoding}", path.display());
         }
-        let decoder = SubtitleDecoder::new(index, &parameters, time_base, canvas, encoding)?;
+        let fonts = Fonts::new(attached_fonts(&input), fonts);
+        let decoder = SubtitleDecoder::new(index, &parameters, time_base, canvas, encoding, fonts)?;
         let mut packets: Vec<Packet> = Vec::new();
         for (stream, packet) in input.packets() {
             if stop.load(Ordering::Relaxed) {
@@ -426,6 +430,7 @@ impl Reading {
         path: PathBuf,
         index: usize,
         canvas: Option<(u32, u32)>,
+        fonts: Option<Arc<Fonts>>,
         done: impl FnOnce() + Send + 'static,
     ) -> Result<Self> {
         let (sender, read) = mpsc::sync_channel(1);
@@ -434,7 +439,7 @@ impl Reading {
         std::thread::Builder::new()
             .name("subtitle file".into())
             .spawn(move || {
-                let file = SubtitleFile::open(&path, index, canvas, &stopped)
+                let file = SubtitleFile::open(&path, index, canvas, fonts, &stopped)
                     .with_context(|| format!("reading {}", path.display()));
                 if sender.send(file).is_ok() {
                     done();

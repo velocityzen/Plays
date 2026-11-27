@@ -656,3 +656,94 @@ fn a_headers_yes_is_yes_or_a_whole_number_above_0() {
         assert!(!yes(value), "{value}");
     }
 }
+
+/// `bytes` as a `[Fonts]` section has them, as libass encodes them: each 3
+/// bytes 4 letters of 6 bits, plus 33; 1 or 2 bytes over, 2 or 3 letters;
+/// in lines of `width`.
+fn uuencoded(bytes: &[u8], width: usize) -> String {
+    let mut letters = Vec::new();
+    for chunk in bytes.chunks(3) {
+        let mut value = [0; 3];
+        value[..chunk.len()].copy_from_slice(chunk);
+        let value = u32::from_be_bytes([0, value[0], value[1], value[2]]);
+        for at in 0..=chunk.len() {
+            letters.push(((value >> (18 - 6 * at)) & 63) as u8 + 33);
+        }
+    }
+    letters
+        .chunks(width)
+        .map(|line| String::from_utf8(line.to_vec()).unwrap() + "\n")
+        .collect()
+}
+
+/// The fonts `header`'s script brings, as they're taken.
+fn fonts_of(header: &str) -> Vec<Vec<u8>> {
+    Script::parse(header)
+        .fonts
+        .map(|fonts| fonts.take())
+        .unwrap_or_default()
+}
+
+#[test]
+fn fonts_are_decoded_as_libass_decodes_them() {
+    let bytes: Vec<u8> = (0..=255).collect();
+    for (length, width) in [(256, 80), (255, 80), (254, 7), (3, 1)] {
+        let font = &bytes[..length];
+        let header = format!("[Fonts]\nfontname: a.ttf\n{}", uuencoded(font, width));
+        assert_eq!(fonts_of(&header), [font], "{length} {width}");
+    }
+    // Letters past the 6 bits they hold are taken as libass takes them.
+    assert_eq!(fonts_of("[Fonts]\nfontname: a\naaa`"), [[0, 0, 0x3f]]);
+    // As are spaces after them, though not before.
+    assert_eq!(
+        fonts_of("[Fonts]\nfontname: a\n  \t!!!!  "),
+        [[0, 0, 0, 0xff]]
+    );
+}
+
+#[test]
+fn a_font_runs_from_its_name_to_another_font_or_section() {
+    let (a, b) = (uuencoded(b"font a", 80), uuencoded(b"font b", 4));
+    let header = format!(
+        "[Script Info]\nPlayResX: 640\n[Fonts]\nfontname: a.ttf\n{a}\n\
+         fontname: b.ttf\n{b}[Events]\nFormat: Text\n{b}"
+    );
+    assert_eq!(fonts_of(&header), [b"font a".to_vec(), b"font b".to_vec()]);
+    // Lines that start with `[` but no section are the font's.
+    let header = "[Fonts]\nfontname: a\n[[[[\n[!!!\n";
+    assert_eq!(fonts_of(header), [vec![0xeb, 0xae, 0xba, 0xe8, 0, 0]]);
+    let header = "[Fonts]\nfontname: a\n[V4 Stylesheet]!";
+    assert_eq!(fonts_of(header)[0].len(), 12);
+    // Other sections, in any case, end it.
+    let header = "[Fonts]\nfontname: a\n[[[[\n[EVENTS]\n[[[[";
+    assert_eq!(fonts_of(header), [vec![0xeb, 0xae, 0xba]]);
+    // A section's lines after another without a font's name are none.
+    let header = format!("[Fonts]\nfontname: a\n{a}[Events]\n[Fonts]\n{b}");
+    assert_eq!(fonts_of(&header), [b"font a".to_vec()]);
+    // A line with a name in it, not first, is the font's.
+    let fonts = fonts_of("[Fonts]\nfontname: a\n!fontname: b\n!!!!\n");
+    assert_eq!(fonts.iter().map(Vec::len).collect::<Vec<_>>(), [12]);
+    // Nor is a name not written as libass reads it.
+    assert!(fonts_of(&format!("[Fonts]\nFontname: a\n{a}")).is_empty());
+    let script = Script::parse(&format!("[Script Info]\nfontname: a\n{a}"));
+    assert!(script.fonts.is_none());
+}
+
+#[test]
+fn fonts_of_no_bytes_or_a_letter_over_are_none() {
+    let header = "[Fonts]\nfontname: a\nfontname: b\n!!!!!\nfontname: c\n!!!!!!\n";
+    assert_eq!(fonts_of(header), [[0; 4]]);
+    assert!(Script::parse("[Fonts]\nfontname: a\n").fonts.is_none());
+}
+
+#[test]
+fn a_scripts_fonts_come_before_its_files() {
+    let file = || Fonts::new(vec![b"file".to_vec()], None);
+    let header = format!("[Fonts]\nfontname: a\n{}", uuencoded(b"own", 80));
+    let script = Script::parse(&header).with_fonts(file());
+    let fonts = script.fonts.unwrap();
+    assert_eq!(fonts.take(), [b"own".to_vec(), b"file".to_vec()]);
+    let script = Script::parse("").with_fonts(file());
+    assert_eq!(script.fonts.unwrap().take(), [b"file".to_vec()]);
+    assert!(Script::parse("").with_fonts(None).fonts.is_none());
+}

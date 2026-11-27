@@ -101,8 +101,13 @@ impl TextSystem {
     }
 
     /// Add a font's data to the text system.
+    ///
+    /// Plays: and forget which fonts were found for which, as those added
+    /// may now be found for some, those not found before too.
     pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
-        self.platform_text_system.add_fonts(fonts)
+        let added = self.platform_text_system.add_fonts(fonts);
+        self.font_ids_by_font.write().clear();
+        added
     }
 
     /// Get the FontId for the configure font family and style.

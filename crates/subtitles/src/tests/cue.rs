@@ -431,3 +431,25 @@ fn a_scroll_moves_a_unit_each_delay_in_whole_pixels_of_its_layout() {
         );
     }
 }
+
+#[test]
+fn fonts_are_taken_once_their_own_then_their_files() {
+    let file = Fonts::new(vec![vec![1], vec![2]], None);
+    let own = Fonts::new(vec![vec![3]], file.clone()).unwrap();
+    assert_eq!(own.take(), [vec![3], vec![1], vec![2]]);
+    assert!(own.take().is_empty());
+    // The file's taken by another track first are its no longer.
+    let file = Fonts::new(vec![vec![1]], None);
+    let own = Fonts::new(vec![vec![3]], file.clone()).unwrap();
+    assert_eq!(file.as_ref().unwrap().take(), [vec![1]]);
+    assert_eq!(own.take(), [vec![3]]);
+    // None of its own are just its file's.
+    let file = Fonts::new(vec![vec![1]], None);
+    let own = Fonts::new(Vec::new(), file.clone()).unwrap();
+    assert!(Arc::ptr_eq(&own, file.as_ref().unwrap()));
+    assert!(Fonts::new(Vec::new(), None).is_none());
+    assert_eq!(*own, *own);
+    let other = Fonts::new(vec![vec![1]], None).unwrap();
+    assert_ne!(*own, *other);
+    assert_eq!(format!("{other:?}"), "Fonts { pending: 1, then: None }");
+}

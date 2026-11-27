@@ -13,6 +13,7 @@
 //! other's way where they'd overlap, as libass moves them, and keep their
 //! places while they show.
 
+use std::borrow::Cow;
 use std::f32::consts::TAU;
 use std::ops::Range;
 use std::rc::Rc;
@@ -217,8 +218,10 @@ fn on_picture(styled: &Styled, place: &TextPlace, (x, y): (f32, f32)) -> (f32, f
     )
 }
 
-/// The font `styled` names, if it's installed, else `family`.
+/// The font `styled` names, if it's installed or its track brings it, else
+/// `family`.
 fn family_of(styled: &Styled, family: &SharedString, window: &Window) -> SharedString {
+    add_fonts(styled, window);
     let named = SharedString::from(styled.font.to_string());
     let installed = !named.is_empty()
         && window
@@ -226,6 +229,20 @@ fn family_of(styled: &Styled, family: &SharedString, window: &Window) -> SharedS
             .font_id(&gpui::font(named.clone()))
             .is_ok();
     if installed { named } else { family.clone() }
+}
+
+/// Hands the fonts `styled`'s track brings to the text system, if they
+/// aren't yet, one at a time so one that won't load keeps none of the
+/// others out.
+fn add_fonts(styled: &Styled, window: &Window) {
+    let Some(fonts) = &styled.fonts else {
+        return;
+    };
+    for font in fonts.take() {
+        if let Err(err) = window.text_system().add_fonts(vec![Cow::Owned(font)]) {
+            log::warn!("a subtitle track's font won't load: {err:#}");
+        }
+    }
 }
 
 fn shape<'a>(

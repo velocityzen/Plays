@@ -1,9 +1,11 @@
 use std::fs;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use subtitles::Text;
 use subtitles::ass::{self, Moment};
+use subtitles::{Fonts, Text};
 
+use super::attached_fonts;
 use crate::files::test_folder;
 use crate::media::external::SubtitleFile;
 
@@ -15,7 +17,7 @@ fn decoded(name: &str, contents: &str) -> Vec<Text> {
     let path = folder.join(name);
     fs::write(&path, contents).unwrap();
     let (mut decoder, mut file) =
-        SubtitleFile::open(&path, 0, None, &AtomicBool::new(false)).unwrap();
+        SubtitleFile::open(&path, 0, None, None, &AtomicBool::new(false)).unwrap();
     let mut texts = Vec::new();
     while let Some(packet) = file.next(f64::INFINITY) {
         let content = decoder.decode(packet, 0.0).and_then(|cue| cue.content);
@@ -80,4 +82,157 @@ fn an_ass_files_lines_keep_how_its_script_draws_them() {
     assert_eq!(texts[0].styled, None);
     assert!(texts[0].spans.iter().all(|span| span.look.is_none()));
     assert!(texts[0].spans.last().unwrap().italic);
+}
+
+/// An EBML element: its id, how long its data is in 8 bytes, and its data.
+fn element(id: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut element = id.to_vec();
+    element.push(0x01);
+    element.extend_from_slice(&(data.len() as u64).to_be_bytes()[1..]);
+    element.extend_from_slice(data);
+    element
+}
+
+/// A Matroska file at `path` holding `attachments`, each a name, a media
+/// type and its bytes, and an ASS track of a `script` and a line, if it's
+/// given; written by hand, as FFmpeg here writes no Matroska.
+fn matroska(path: &Path, script: Option<(&str, &str)>, attachments: &[(&str, &str, &[u8])]) {
+    let header = [
+        element(&[0x42, 0x86], &[1]),
+        element(&[0x42, 0xf7], &[1]),
+        element(&[0x42, 0xf2], &[4]),
+        element(&[0x42, 0xf3], &[8]),
+        element(&[0x42, 0x82], b"matroska"),
+        element(&[0x42, 0x87], &[4]),
+        element(&[0x42, 0x85], &[2]),
+    ]
+    .concat();
+    let info = [
+        element(&[0x2a, 0xd7, 0xb1], &1_000_000_u32.to_be_bytes()),
+        element(&[0x4d, 0x80], b"plays"),
+        element(&[0x57, 0x41], b"plays"),
+    ]
+    .concat();
+    let files: Vec<u8> = attachments
+        .iter()
+        .zip(1_u8..)
+        .flat_map(|(&(name, kind, bytes), uid)| {
+            let file = [
+                element(&[0x46, 0x6e], name.as_bytes()),
+                element(&[0x46, 0x60], kind.as_bytes()),
+                element(&[0x46, 0x5c], bytes),
+                element(&[0x46, 0xae], &[uid]),
+            ]
+            .concat();
+            element(&[0x61, 0xa7], &file)
+        })
+        .collect();
+    // A cluster, empty without a track, which FFmpeg reads the header up
+    // to.
+    let mut cluster = element(&[0xe7], &[0]);
+    let mut segment = element(&[0x15, 0x49, 0xa9, 0x66], &info);
+    if let Some((script, line)) = script {
+        let track = [
+            element(&[0xd7], &[1]),
+            element(&[0x73, 0xc5], &[1]),
+            element(&[0x83], &[0x11]),
+            element(&[0x86], b"S_TEXT/ASS"),
+            element(&[0x63, 0xa2], script.as_bytes()),
+        ]
+        .concat();
+        segment.extend(element(
+            &[0x16, 0x54, 0xae, 0x6b],
+            &element(&[0xae], &track),
+        ));
+        // Track 1, at 0, of no flags; a second long.
+        let block = [&[0x81, 0, 0, 0], line.as_bytes()].concat();
+        let group = [element(&[0xa1], &block), element(&[0x9b], &[0x03, 0xe8])].concat();
+        cluster.extend(element(&[0xa0], &group));
+    }
+    segment.extend(element(&[0x19, 0x41, 0xa4, 0x69], &files));
+    segment.extend(element(&[0x1f, 0x43, 0xb6, 0x75], &cluster));
+    let file = [
+        element(&[0x1a, 0x45, 0xdf, 0xa3], &header),
+        element(&[0x18, 0x53, 0x80, 0x67], &segment),
+    ]
+    .concat();
+    fs::write(path, file).unwrap();
+}
+
+#[test]
+fn a_files_fonts_are_its_attachments_of_a_fonts_type_or_name() {
+    let folder = test_folder("attached fonts");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("fonts.mkv");
+    matroska(
+        &path,
+        None,
+        &[
+            ("a.ttf", "application/x-truetype-font", b"font a"),
+            ("b.TTC", "application/octet-stream", b"font b"),
+            ("c", "font/otf", b"font c"),
+            ("d.txt", "text/plain", b"not a font"),
+            (".ttf", "text/plain", b"not one either"),
+        ],
+    );
+    let input = ffmpeg_safe::input_file(&path).unwrap();
+    assert_eq!(
+        attached_fonts(&input),
+        [b"font a".to_vec(), b"font b".to_vec(), b"font c".to_vec()]
+    );
+}
+
+#[test]
+fn an_ass_files_lines_are_drawn_with_its_fonts_then_the_videos() {
+    let folder = test_folder("fonts.ass");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("fonts.ass");
+    // "own", uuencoded as libass reads it.
+    let script = "[Script Info]\nScriptType: v4.00+\n\n[Fonts]\nfontname: own.ttf\n<X>O\n\n\
+                  [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, \
+                  Effect, Text\n\
+                  Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n";
+    fs::write(&path, script).unwrap();
+    let video = Fonts::new(vec![b"video's".to_vec()], None);
+    let (mut decoder, mut file) =
+        SubtitleFile::open(&path, 0, None, video, &AtomicBool::new(false)).unwrap();
+    let packet = file.next(f64::INFINITY).unwrap();
+    let content = decoder.decode(packet, 0.0).unwrap().content.unwrap();
+    let fonts = content.texts[0]
+        .styled
+        .as_ref()
+        .unwrap()
+        .fonts
+        .as_ref()
+        .unwrap();
+    assert_eq!(fonts.take(), [b"own".to_vec(), b"video's".to_vec()]);
+}
+
+#[test]
+fn a_subtitle_files_lines_are_drawn_with_its_attachments_then_the_videos() {
+    let folder = test_folder("fonts.mks");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("fonts.mks");
+    let script = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+                  Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    let line = "1,0,Default,,0,0,0,,Hello";
+    matroska(
+        &path,
+        Some((script, line)),
+        &[("own.ttf", "font/ttf", b"own")],
+    );
+    let video = Fonts::new(vec![b"video's".to_vec()], None);
+    let (mut decoder, mut file) =
+        SubtitleFile::open(&path, 0, None, video, &AtomicBool::new(false)).unwrap();
+    let packet = file.next(f64::INFINITY).unwrap();
+    let content = decoder.decode(packet, 0.0).unwrap().content.unwrap();
+    assert_eq!(content.texts[0].text, "Hello");
+    let fonts = content.texts[0]
+        .styled
+        .as_ref()
+        .unwrap()
+        .fonts
+        .as_ref()
+        .unwrap();
+    assert_eq!(fonts.take(), [b"own".to_vec(), b"video's".to_vec()]);
 }

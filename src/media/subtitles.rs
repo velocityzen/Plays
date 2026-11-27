@@ -12,15 +12,30 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use ffmpeg::codec::packet::side_data;
 use ffmpeg::codec::subtitle::{self as rect, Rect};
-use ffmpeg::{Packet, Rational, codec};
+use ffmpeg::format::context::Input;
+use ffmpeg::{Packet, Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use subtitles::ass::{self, Dialogue, Script};
 use subtitles::bitmap::{Image, pixels};
 use subtitles::text::parse_plain;
 use subtitles::webvtt::line_placement;
-use subtitles::{Bitmap, Cue, CueContent};
+use subtitles::{Bitmap, Cue, CueContent, Fonts};
 
 const AV_TIME_BASE: f64 = 1_000_000.0;
+/// The media types of attachments taken as fonts, as mpv takes them.
+const FONT_TYPES: [&str; 9] = [
+    "application/x-truetype-font",
+    "application/vnd.ms-opentype",
+    "application/x-font-ttf",
+    "application/x-font",
+    "application/font-sfnt",
+    "font/collection",
+    "font/otf",
+    "font/sfnt",
+    "font/ttf",
+];
+/// How the names of attachments taken as fonts whatever their type end.
+const FONT_ENDINGS: [&str; 4] = [".ttf", ".ttc", ".otf", ".otc"];
 
 /// A decoded `AVSubtitle`, freed when dropped.
 struct Decoded(ffmpeg::Subtitle);
@@ -46,19 +61,22 @@ pub struct SubtitleDecoder {
 
 impl SubtitleDecoder {
     /// A decoder for a subtitle stream. Text in another `encoding` than
-    /// UTF-8 (an iconv name) is converted, where FFmpeg can.
+    /// UTF-8 (an iconv name) is converted, where FFmpeg can. An ASS or SSA
+    /// track's lines are drawn with the fonts its script brings, then
+    /// `fonts`, its file's.
     pub fn new(
         index: usize,
         parameters: &codec::Parameters,
         time_base: Rational,
         canvas: Option<(u32, u32)>,
         encoding: Option<&str>,
+        fonts: Option<Arc<Fonts>>,
     ) -> Result<Self> {
         let decoder = ffmpeg_safe::subtitle_decoder(parameters, time_base, encoding)
             .context("opening the subtitle decoder")?;
         Ok(Self {
             index,
-            script: script(&decoder, parameters.id()),
+            script: script(&decoder, parameters.id()).map(|script| script.with_fonts(fonts)),
             decoder,
             time_base: f64::from(time_base),
             canvas,
@@ -185,6 +203,30 @@ fn cue_settings(packet: &Packet) -> Option<String> {
         .side_data()
         .find(|data| data.kind() == side_data::Type::WebVTTSettings)
         .map(|data| String::from_utf8_lossy(data.data()).into_owned())
+}
+
+/// The fonts `input`'s attachments hold, as mpv takes them: those of a
+/// font's media type, or named as fonts are.
+pub fn attached_fonts(input: &Input) -> Vec<Vec<u8>> {
+    input
+        .streams()
+        .filter(|stream| {
+            let metadata = stream.metadata();
+            let tag = |key| ffmpeg_safe::tag(&metadata, key);
+            stream.parameters().medium() == media::Type::Attachment
+                && (tag(c"mimetype").is_some_and(|kind| FONT_TYPES.contains(&kind.as_str()))
+                    || tag(c"filename").is_some_and(|name| {
+                        FONT_ENDINGS.iter().any(|ending| {
+                            name.len() > ending.len()
+                                && name
+                                    .get(name.len() - ending.len()..)
+                                    .is_some_and(|end| end.eq_ignore_ascii_case(ending))
+                        })
+                    }))
+        })
+        .map(|stream| ffmpeg_safe::extradata(&stream.parameters()).to_vec())
+        .filter(|font| !font.is_empty())
+        .collect()
 }
 
 /// The script an ASS or SSA track's header sets out. Other formats' are

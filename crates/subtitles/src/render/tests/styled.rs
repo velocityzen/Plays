@@ -5,7 +5,7 @@ use gpui::{Hsla, TestAppContext};
 
 use super::*;
 use crate::ass::{self as script, Dialogue, Script};
-use crate::cue::CueContent;
+use crate::cue::{CueContent, Fonts};
 use crate::render::layout::{Framing, text_marks};
 use crate::render::raster;
 use crate::render::testing::{Canvas, GREY, Known, Turned, canvas, extent, near};
@@ -1807,4 +1807,188 @@ fn a_scroll_goes_up_or_down_between_its_heights_only() {
     // Across as `\pos` says.
     let [left, ..] = scrolled_at(down, r"{\an7\pos(100,0)}HHHH", 1.0).unwrap();
     near(left, 100.0, 4.0);
+}
+
+/// Where macOS keeps the fonts these tests rename.
+const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental";
+
+/// The font file at `path` with `from` in its names `to` instead, as long
+/// as it: a font no machine has.
+fn renamed(path: &str, from: &str, to: &str) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let mut bytes = std::fs::read(path).unwrap();
+    let wide = |name: &str| name.bytes().flat_map(|byte| [0, byte]).collect::<Vec<_>>();
+    let names = [
+        (from.as_bytes().to_vec(), to.as_bytes().to_vec()),
+        (wide(from), wide(to)),
+    ];
+    for (from, to) in names {
+        let mut at = 0;
+        while let Some(found) = bytes[at..]
+            .windows(from.len())
+            .position(|window| window == from)
+        {
+            at += found;
+            bytes[at..at + to.len()].copy_from_slice(&to);
+            at += to.len();
+        }
+    }
+    bytes
+}
+
+/// A script whose styles are in `font`, its `[Fonts]` bringing `font_file`.
+fn script_bringing(font: &str, font_file: &[u8]) -> Script {
+    let mut letters = Vec::with_capacity(font_file.len() / 3 * 4 + 4);
+    for chunk in font_file.chunks(3) {
+        let mut value = [0; 3];
+        value[..chunk.len()].copy_from_slice(chunk);
+        let value = u32::from_be_bytes([0, value[0], value[1], value[2]]);
+        for at in 0..=chunk.len() {
+            letters.push(((value >> (18 - 6 * at)) & 63) as u8 + 33);
+        }
+    }
+    let lines: Vec<&str> = letters
+        .chunks(80)
+        .map(|line| std::str::from_utf8(line).unwrap())
+        .collect();
+    let fonts = lines.join("\n");
+    script_with(font, &format!("[Fonts]\nfontname: a.ttf\n{fonts}\n"))
+}
+
+/// How wide each of `lines`, a script and a line of its Default style, is
+/// laid out, one after another in the same window.
+fn widths(lines: &[(&Script, &str)]) -> Vec<f32> {
+    let mut cx = TestAppContext::with_native_text();
+    let family = SharedString::from(FONT);
+    let style = SubtitleStyle::default();
+    let place = place(640.0, 360.0, false);
+    let widths = cx.add_empty_window().update(|window, _| {
+        lines
+            .iter()
+            .map(|(script, text)| {
+                let source = format!("0,0,Default,,0,0,0,,{text}");
+                let line = Dialogue::parse(&source);
+                let texts = vec![script::parse(line.text, Some((script, &line))).unwrap()];
+                let cue = Arc::new(CueContent {
+                    texts,
+                    bitmaps: Vec::new(),
+                });
+                let marks = text_marks(
+                    &[cue],
+                    &style,
+                    &family,
+                    &place,
+                    &mut Places::default(),
+                    window,
+                );
+                unclipped(marks)
+                    .into_iter()
+                    .find_map(|mark| match mark {
+                        TextMark::Line { line, .. } => Some(f32::from(line.unwrapped_layout.width)),
+                        _ => None,
+                    })
+                    .unwrap()
+            })
+            .collect()
+    });
+    cx.quit();
+    widths
+}
+
+#[test]
+fn fonts_a_script_brings_are_drawn_with_by_their_family_in_any_case() {
+    let font = renamed(&format!("{SUPPLEMENTAL}/Verdana.ttf"), "Verdana", "Playsan");
+    let (verdana, brings) = (script_in("Verdana"), script_bringing("Playsan", &font));
+    let lower = script_bringing("playsan", &font);
+    let text = "Subtitles here";
+    let found = widths(&[(&brings, text), (&lower, text), (&verdana, text)]);
+    near(found[0], found[2], 0.01);
+    near(found[1], found[2], 0.01);
+    let missing = widths(&[(&script_in("Playsan"), text)])[0];
+    assert!((missing - found[2]).abs() > 5.0, "{missing} {found:?}");
+}
+
+#[test]
+fn fonts_are_found_by_their_full_and_postscript_names_too() {
+    let font = renamed(&format!("{SUPPLEMENTAL}/Arial Bold.ttf"), "Arial", "Plays");
+    let text = "Subtitles here";
+    let brought = ["Plays Bold", "plays bold", "Plays-BoldMT", "Plays"]
+        .map(|name| script_bringing(name, &font));
+    let installed = ["Arial Bold", "arial-boldmt", "Arial"].map(script_in);
+    let bold = r"{\b1}Subtitles here";
+    let mut lines: Vec<(&Script, &str)> = brought.iter().map(|script| (script, text)).collect();
+    lines.extend(installed.iter().map(|script| (script, text)));
+    lines.push((&installed[2], bold));
+    let found = widths(&lines);
+    let (bold, regular) = (found[7], found[6]);
+    assert!(bold > regular + 5.0, "{found:?}");
+    for width in &found[..6] {
+        near(*width, bold, 0.01);
+    }
+    let missing = widths(&[(&script_in("Plays Bold"), text)])[0];
+    near(missing, widths(&[(&script_in(FONT), text)])[0], 0.01);
+}
+
+#[test]
+fn a_files_fonts_and_each_of_a_collection_are_drawn_with_those_that_load() {
+    let font = renamed("/System/Library/Fonts/Times.ttc", "Times", "Plays");
+    let fonts = Fonts::new(vec![b"not a font".to_vec(), font], None);
+    let (brings, times) = (script_in("Plays").with_fonts(fonts), script_in("Times"));
+    let (text, bold) = ("Subtitles here", r"{\b1}Subtitles here");
+    // By its family in any case too, which is no full name.
+    let lower = script_in("plays");
+    let found = widths(&[
+        (&brings, text),
+        (&brings, bold),
+        (&times, text),
+        (&times, bold),
+        (&lower, text),
+        (&lower, bold),
+    ]);
+    near(found[0], found[2], 0.01);
+    near(found[1], found[3], 0.01);
+    near(found[4], found[2], 0.01);
+    near(found[5], found[3], 0.01);
+    assert!(found[1] > found[0] + 5.0, "{found:?}");
+}
+
+#[test]
+fn a_font_brought_is_drawn_with_in_place_of_one_installed_of_its_name() {
+    let font = renamed(&format!("{SUPPLEMENTAL}/Verdana.ttf"), "Verdana", "Georgia");
+    let (georgia, brings) = (script_in("Georgia"), script_bringing("Georgia", &font));
+    let text = "Subtitles here";
+    let found = widths(&[
+        (&georgia, text),
+        (&brings, text),
+        (&script_in("Verdana"), text),
+    ]);
+    assert!((found[0] - found[2]).abs() > 5.0, "{found:?}");
+    near(found[1], found[2], 0.01);
+}
+
+#[test]
+fn fonts_found_for_a_brought_fonts_names_before_are_found_again() {
+    let font = renamed(
+        &format!("{SUPPLEMENTAL}/Georgia Bold.ttf"),
+        "Georgia",
+        "Verdana",
+    );
+    let (verdana, bold) = (script_in("Verdana"), script_in("Verdana Bold"));
+    let (brings, georgia) = (script_bringing("Verdana", &font), script_in("Georgia"));
+    let text = "Subtitles here";
+    let found = widths(&[
+        (&verdana, text),
+        (&bold, text),
+        (&brings, text),
+        (&verdana, text),
+        (&bold, text),
+        (&georgia, r"{\b1}Subtitles here"),
+    ]);
+    let georgia_bold = found[5];
+    assert!((found[0] - georgia_bold).abs() > 5.0, "{found:?}");
+    assert!((found[1] - georgia_bold).abs() > 5.0, "{found:?}");
+    // By its family, then its full name.
+    for width in &found[2..5] {
+        near(*width, georgia_bold, 0.01);
+    }
 }
