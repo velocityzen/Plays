@@ -8,13 +8,18 @@ bitmaps as palette indices.
 
 Read:
 
-- PlayResX and PlayResY, one from the other, 384×288 without either
+- sections by how they start, byte order marks; whole numbers, colours
+  and flags as libass reads them
+- PlayResX and PlayResY, one from the other in whole numbers, 384×288
+  without either
 - `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
   fields: name, font, size, four colours, bold, italic, underline,
   strikeout, BorderStyle 1 and 3, outline, shadow, alignment (SSA's too),
   margins
 - SSA's back colour for outlines, half see-through shadows, AlphaLevel
-- events in FFmpeg's fields; event margins
+- a line's style and `\r`'s by name as libass finds them, the last of a
+  name, else the last Default
+- events in their Format line's fields, else FFmpeg's; event margins
 - `\N`, `\h`, override blocks; unknown tags passed over; drawings skipped
 - `\fn` `\fs` `\b0` `\b1` `\i` `\u` `\s` `\r` `\rStyle`
 - `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\shad`
@@ -47,7 +52,6 @@ Different on purpose:
 
 To do:
 
-- MM-591 headers: repeated style names, Default's shadow, loose values
 - MM-592 tags: `\kt`, `\fs±`, `\fsc`, karaoke lengths, arguments, weights
 - MM-593 `\n`, `\h`, empty lines, WrapStyle, `\q`
 - MM-594 layers and collisions

@@ -100,7 +100,10 @@ impl SubtitleDecoder {
             match rect {
                 Rect::Ass(rect) => {
                     let event = ffmpeg_safe::ass_line(&rect);
-                    let line = Dialogue::parse(&event);
+                    let line = self.script.as_ref().map_or_else(
+                        || Dialogue::parse(&event),
+                        |script| Dialogue::of(&event, script),
+                    );
                     let script = self.script.as_ref().map(|script| (script, &line));
                     content.texts.extend(ass::parse(line.text, script));
                 }

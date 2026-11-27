@@ -3,10 +3,20 @@
 
 use std::sync::Arc;
 
+use super::dialogue::Fields;
+
 /// What a script is drawn on when its header doesn't say (libass's).
 pub(super) const CANVAS: (f32, f32) = (384.0, 288.0);
 /// The sizes a script can say it's drawn on.
-const SIZES: std::ops::RangeInclusive<f32> = 1.0..=65_536.0;
+const SIZES: std::ops::RangeInclusive<i32> = 1..=65_536;
+/// The sections a header has, as libass knows them by how they start.
+const SECTIONS: [&str; 5] = [
+    "[script info]",
+    "[v4 styles]",
+    "[v4+ styles]",
+    "[events]",
+    "[fonts]",
+];
 /// The fields of an ASS style line when the header doesn't list them.
 const FORMAT: &str = "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \
                       BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, \
@@ -25,6 +35,9 @@ const SSA_SHADOW_ALPHA: u32 = 0x7f;
 pub struct Script {
     pub canvas: (f32, f32),
     styles: Arc<[Style]>,
+    /// Where its events' fields are, as its `[Events]` Format line lists
+    /// them.
+    pub(super) events: Fields,
 }
 
 /// A style a script names, as its lines start out.
@@ -69,7 +82,7 @@ impl Default for Style {
             strikeout: false,
             boxed: false,
             outline: 2.0,
-            shadow: 2.0,
+            shadow: 3.0,
             alignment: 2,
             margins: [20.0; 3],
         }
@@ -77,31 +90,35 @@ impl Default for Style {
 }
 
 impl Script {
-    /// The `[Script Info]` and `[V4+ Styles]` (or SSA's `[V4 Styles]`) of
-    /// `header`; what they leave out, as libass takes it.
+    /// The `[Script Info]`, `[V4+ Styles]` (or SSA's `[V4 Styles]`) and
+    /// `[Events]` Format line of `header`; what they leave out, as libass
+    /// takes it.
     pub fn parse(header: &str) -> Self {
         let (mut width, mut height) = (None, None);
         let mut styles = Vec::new();
-        let mut section = String::new();
+        let mut events = Fields::FFMPEG;
+        let mut section = "";
         // What the section's Format line lists, else its own format's.
         let mut format = None;
-        for line in header.lines().map(str::trim) {
+        let lines = header
+            .split(['\r', '\n'])
+            .map(|line| line.trim().trim_start_matches('\u{feff}').trim_start());
+        for line in lines {
             if line.starts_with('[') {
-                section = line.to_ascii_lowercase();
-                format = None;
+                // Others aren't sections: what follows is the one before's.
+                if let Some(known) = SECTIONS.into_iter().find(|known| starts(line, known)) {
+                    section = known;
+                    format = None;
+                }
                 continue;
             }
             let Some((key, value)) = line.split_once(':') else {
                 continue;
             };
             let (key, value) = (key.trim().to_ascii_lowercase(), value.trim());
-            match (section.as_str(), key.as_str()) {
-                ("[script info]", "playresx") => {
-                    width = number(value).filter(|w| SIZES.contains(w))
-                }
-                ("[script info]", "playresy") => {
-                    height = number(value).filter(|h| SIZES.contains(h))
-                }
+            match (section, key.as_str()) {
+                ("[script info]", "playresx") => width = Some(integer(value)),
+                ("[script info]", "playresy") => height = Some(integer(value)),
                 ("[v4+ styles]" | "[v4 styles]", "format") => format = Some(fields(value)),
                 ("[v4+ styles]" | "[v4 styles]", "style") => {
                     let legacy = section == "[v4 styles]";
@@ -109,39 +126,59 @@ impl Script {
                         .get_or_insert_with(|| fields(if legacy { SSA_FORMAT } else { FORMAT }));
                     styles.push(style(format, value, legacy));
                 }
+                ("[events]", "format") => events = Fields::of(value),
                 _ => {}
             }
         }
+        let (width, height) = (
+            width.filter(|width| SIZES.contains(width)),
+            height.filter(|height| SIZES.contains(height)),
+        );
         let canvas = match (width, height) {
-            (Some(width), Some(height)) => (width, height),
-            (Some(width), None) if width == 1280.0 => (width, 1024.0),
-            (Some(width), None) => (width, width * 3.0 / 4.0),
-            (None, Some(height)) if height == 1024.0 => (1280.0, height),
-            (None, Some(height)) => (height * 4.0 / 3.0, height),
-            (None, None) => CANVAS,
+            (Some(width), Some(height)) => Some((width, height)),
+            (Some(1280), None) | (None, Some(1024)) => Some((1280, 1024)),
+            // In whole numbers, as libass works them out.
+            (Some(width), None) => Some((width, (width * 3 / 4).max(1))),
+            (None, Some(height)) => Some((height * 4 / 3, height)),
+            (None, None) => None,
         };
         Self {
-            canvas,
+            canvas: canvas.map_or(CANVAS, |(width, height)| (width as f32, height as f32)),
             styles: styles.into(),
+            events,
         }
     }
 
-    /// The style `name`d, as libass finds it: a leading `*` aside, in any
-    /// case.
-    pub(super) fn named(&self, name: &str) -> Option<Style> {
-        let name = name.trim().trim_start_matches('*');
-        self.styles
-            .iter()
-            .find(|style| style.name.eq_ignore_ascii_case(name))
-            .cloned()
-    }
-
-    /// The style `name`d, else the script's Default, else libass's.
+    /// The style a line names, as libass finds it: leading `*`s aside and
+    /// Default in any case, the last of that name, else the script's last
+    /// Default, else libass's.
     pub(super) fn style(&self, name: &str) -> Style {
-        self.named(name)
-            .or_else(|| self.named("Default"))
+        let name = name.trim().trim_start_matches('*');
+        let name = if name.eq_ignore_ascii_case("Default") {
+            "Default"
+        } else {
+            name
+        };
+        self.last(name)
+            .or_else(|| self.last("Default"))
+            .cloned()
             .unwrap_or_default()
     }
+
+    /// The style `\r` names: the last of that name, just as it's written.
+    pub(super) fn named(&self, name: &str) -> Option<Style> {
+        self.last(name.trim()).cloned()
+    }
+
+    fn last(&self, name: &str) -> Option<&Style> {
+        self.styles.iter().rev().find(|style| style.name == name)
+    }
+}
+
+/// Whether `line` starts with `start`, in any case.
+fn starts(line: &str, start: &str) -> bool {
+    line.get(..start.len())
+        .is_some_and(|line| line.eq_ignore_ascii_case(start))
 }
 
 /// The names of the fields a `Format:` line lists, lower case.
@@ -152,45 +189,49 @@ fn fields(format: &str) -> Vec<String> {
         .collect()
 }
 
-/// A `Style:` line's values, in `format`'s fields. SSA's (`legacy`)
-/// numbers its alignments its own way and has colors of its own.
+/// A `Style:` line's values, in `format`'s fields, as libass reads them:
+/// whole numbers as `integer` does, sizes as they're written. SSA's
+/// (`legacy`) numbers its alignments its own way and has colors of its
+/// own.
 fn style(format: &[String], values: &str, legacy: bool) -> Style {
     let mut style = Style::default();
     let mut alpha_level = None;
     for (field, value) in format.iter().zip(values.splitn(format.len(), ',')) {
         let value = value.trim();
-        let number = number(value);
-        match (field.as_str(), number) {
-            ("name", _) => value.clone_into(&mut style.name),
-            ("fontname", _) => style.font = value.into(),
-            ("fontsize", Some(size)) if size > 0.0 => style.size = size,
-            ("primarycolour", _) => set_color(&mut style.fill, value),
-            ("secondarycolour", _) => set_color(&mut style.secondary, value),
-            ("outlinecolour" | "tertiarycolour", _) => set_color(&mut style.outline_color, value),
-            ("backcolour", _) => set_color(&mut style.shadow_color, value),
-            ("bold", Some(bold)) => style.bold = is_bold(bold),
-            ("italic", Some(on)) => style.italic = on != 0.0,
-            ("underline", Some(on)) => style.underline = on != 0.0,
-            ("strikeout", Some(on)) => style.strikeout = on != 0.0,
-            ("borderstyle", Some(border)) => style.boxed = border == 3.0 || border == 4.0,
-            ("outline", Some(width)) if width >= 0.0 => style.outline = width,
-            ("shadow", Some(offset)) if offset >= 0.0 => style.shadow = offset,
-            ("alignment", Some(alignment)) => {
-                let alignment = alignment as u8;
-                style.alignment = match (legacy, alignment) {
+        let on = || integer(value) != 0;
+        match field.as_str() {
+            "name" => {
+                let name = value.trim_start_matches('*');
+                let name = if name.is_empty() { "Default" } else { name };
+                name.clone_into(&mut style.name);
+            }
+            "fontname" => style.font = value.into(),
+            "fontsize" => style.size = number(value).unwrap_or(style.size),
+            "primarycolour" => style.fill = header_color(value),
+            "secondarycolour" => style.secondary = header_color(value),
+            "outlinecolour" | "tertiarycolour" => style.outline_color = header_color(value),
+            "backcolour" => style.shadow_color = header_color(value),
+            "bold" => style.bold = on(),
+            "italic" => style.italic = on(),
+            "underline" => style.underline = on(),
+            "strikeout" => style.strikeout = on(),
+            "borderstyle" => style.boxed = matches!(integer(value), 3 | 4),
+            "outline" => style.outline = number(value).map_or(style.outline, |n| n.max(0.0)),
+            "shadow" => style.shadow = number(value).map_or(style.shadow, |n| n.max(0.0)),
+            "alignment" => {
+                style.alignment = match (legacy, integer(value)) {
                     // As VSFilter takes those SSA has no place for.
                     (true, 8) => from_legacy(3),
                     (true, 4) => from_legacy(11),
-                    (true, _) => from_legacy(alignment),
-                    (false, 1..=9) => alignment,
-                    (false, _) => 2,
+                    // Its bits are its place.
+                    (true, alignment) => from_legacy(alignment as u8),
+                    (false, alignment) => numpad(alignment),
                 };
             }
-            ("marginl", Some(margin)) => style.margins[0] = margin.max(0.0),
-            ("marginr", Some(margin)) => style.margins[1] = margin.max(0.0),
-            ("marginv", Some(margin)) => style.margins[2] = margin.max(0.0),
-            // 0 to 255, as far as it goes.
-            ("alphalevel", Some(level)) => alpha_level = Some(level as u8),
+            "marginl" => style.margins[0] = integer(value) as f32,
+            "marginr" => style.margins[1] = integer(value) as f32,
+            "marginv" => style.margins[2] = integer(value) as f32,
+            "alphalevel" => alpha_level = Some(integer(value).clamp(0, 255) as u8),
             _ => {}
         }
     }
@@ -216,6 +257,49 @@ fn ssa_colors(style: &mut Style, alpha_level: Option<u8>) {
         }
     }
     style.shadow_color = (style.shadow_color & !0xff) | SSA_SHADOW_ALPHA;
+}
+
+/// An ASS alignment as libass takes one: outside 1 to 9, its absolute
+/// value's column, along the bottom to 3, the middle to 6 and the top
+/// above.
+fn numpad(alignment: i32) -> u8 {
+    let alignment = alignment.unsigned_abs();
+    if alignment == 0 || alignment > i32::MAX as u32 {
+        return 2;
+    }
+    let across = (alignment - 1) % 3 + 1;
+    let up = match alignment {
+        ..=3 => 0,
+        4..=6 => 3,
+        _ => 6,
+    };
+    (across + up) as u8
+}
+
+/// A whole number as libass reads a header's: `&H` or `0x` for hex, a
+/// sign, the digits there are, wrapping past 32 bits; 0 without any.
+pub(super) fn integer(value: &str) -> i32 {
+    let value = value.trim_start();
+    let (digits, radix) = match value.get(..2) {
+        Some(hex) if hex.eq_ignore_ascii_case("&h") || hex.eq_ignore_ascii_case("0x") => {
+            (&value[2..], 16)
+        }
+        _ => (value, 10),
+    };
+    let (negative, digits) = match digits.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, digits.strip_prefix('+').unwrap_or(digits)),
+    };
+    let magnitude = digits
+        .chars()
+        .map_while(|c| c.to_digit(radix))
+        .fold(0_u32, |n, digit| n.wrapping_mul(radix).wrapping_add(digit));
+    let wrapped = if negative {
+        magnitude.wrapping_neg()
+    } else {
+        magnitude
+    };
+    wrapped as i32
 }
 
 pub(super) fn number(value: &str) -> Option<f32> {
@@ -259,15 +343,18 @@ pub(super) fn parse_color(value: &str) -> Option<u32> {
         Some(hex) => u32::from_str_radix(hex, 16).ok()?,
         None => value.parse::<i64>().ok()? as u32,
     };
-    let [red, green, blue, alpha] = code.to_le_bytes();
-    Some(u32::from_be_bytes([red, green, blue, 255 - alpha]))
+    Some(rgba(code))
 }
 
-/// Set `color` to `value`, its alpha too.
-fn set_color(color: &mut u32, value: &str) {
-    if let Some(parsed) = parse_color(value) {
-        *color = parsed;
-    }
+/// A style's color, a whole number as `integer` reads it.
+fn header_color(value: &str) -> u32 {
+    rgba(integer(value) as u32)
+}
+
+/// `0xAABBGGRR`, its alpha 0 for opaque, as 0xRRGGBBAA.
+fn rgba(code: u32) -> u32 {
+    let [red, green, blue, alpha] = code.to_le_bytes();
+    u32::from_be_bytes([red, green, blue, 255 - alpha])
 }
 
 #[cfg(test)]

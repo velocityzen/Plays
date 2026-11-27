@@ -90,11 +90,12 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
     assert_eq!((look.fill, look.outline), (0xffff_00ff, 0x0000_ffff));
     assert!(look.underline && !look.strikeout);
 
-    // A style is named in any case and with a leading `*`; one it
-    // doesn't have is its Default.
+    // A style is named in its case, with leading `*`s, Default in any
+    // case; one it doesn't have is its Default.
     for (name, font, size) in [
-        ("sign", "Georgia", 30.0),
-        ("*Sign", "Georgia", 30.0),
+        ("**Sign", "Georgia", 30.0),
+        ("sign", "Arial", 20.0),
+        ("DEFAULT", "Arial", 20.0),
         ("Missing", "Arial", 20.0),
     ] {
         let styled = line(&script, name, [0; 3], "x").styled.unwrap();
@@ -111,13 +112,28 @@ fn a_header_without_sizes_or_styles_is_taken_as_libass_takes_it() {
     assert_eq!(canvas("PlayResY: 480"), (640.0, 480.0));
     assert_eq!(canvas("PlayResY: 1024"), (1280.0, 1024.0));
     assert_eq!(canvas("PlayResX: 0\nPlayResY: -5"), (384.0, 288.0));
+    assert_eq!(canvas("PlayResX: 70000"), (384.0, 288.0));
+    // In whole numbers, as libass works them out.
+    assert_eq!(canvas("PlayResX: 1366"), (1366.0, 1024.0));
+    assert_eq!(canvas("PlayResY: 1080"), (1440.0, 1080.0));
+    assert_eq!(canvas("PlayResX: 640.7"), (640.0, 480.0));
+    assert_eq!(canvas("PlayResX: &H280\nPlayResY: 0x168"), (640.0, 360.0));
+    assert_eq!(canvas("PlayResX: 1"), (1.0, 1.0));
+    assert_eq!(canvas("PlayResY: 1022"), (1362.0, 1022.0));
 
     let script = Script::parse("");
     let text = line(&script, "Default", [0; 3], "x");
     let styled = text.styled.as_ref().unwrap();
     assert_eq!(
-        (&*styled.font, styled.size, styled.alignment, styled.margins),
-        ("Arial", 18.0, 2, [20.0; 3])
+        (
+            &*styled.font,
+            styled.size,
+            styled.alignment,
+            styled.margins,
+            styled.outline,
+            styled.shadow
+        ),
+        ("Arial", 18.0, 2, [20.0; 3], 2.0, 3.0)
     );
     assert_eq!(look(&text, 0).secondary, 0x00ff_ffff);
 }
@@ -164,7 +180,7 @@ fn ssa_colors_are_as_see_through_as_its_alpha_level_says() {
         let script = Script::parse(&format!(
             "[V4 Styles]\n\
              Style: Default,Tahoma,24,&H00FFFFFF,&H4000FFFF,&H00FF0000,&H00332211,0,0,1,2,1,2,\
-             10,10,10,{alpha_level},0\n"
+             10,10,10{alpha_level}\n"
         ));
         let look = look(&line(&script, "Default", [0; 3], "x"), 0);
         (look.fill, look.secondary, look.outline, look.shadow)
@@ -172,16 +188,19 @@ fn ssa_colors_are_as_see_through_as_its_alpha_level_says() {
     // The fill, its secondary and its outline (the back color) take it;
     // the shadow is half see-through whatever it says.
     assert_eq!(
-        look("64"),
+        look(",64,0"),
         (0xffff_ffbf, 0xffff_00bf, 0x1122_33bf, 0x1122_337f)
     );
-    assert_eq!(
-        look("0"),
-        (0xffff_ffff, 0xffff_00ff, 0x1122_33ff, 0x1122_337f)
-    );
+    // Nothing is 0.
+    for zero in [",0,0", ",,0"] {
+        assert_eq!(
+            look(zero),
+            (0xffff_ffff, 0xffff_00ff, 0x1122_33ff, 0x1122_337f)
+        );
+    }
     // As far as it goes.
-    assert_eq!(look("300").0, 0xffff_ff00);
-    assert_eq!(look("-5").0, 0xffff_ffff);
+    assert_eq!(look(",300,0").0, 0xffff_ff00);
+    assert_eq!(look(",-5,0").0, 0xffff_ffff);
     // Without it, the colors' own.
     assert_eq!(
         look(""),
@@ -230,4 +249,207 @@ fn a_style_line_without_a_format_is_read_in_its_formats_fields() {
     let look = look(&text, 0);
     assert!(look.underline && look.strikeout);
     assert_eq!((look.outline, look.shadow), (0x0000_ffff, 0x0000_00ff));
+}
+
+/// A style line's values in ASS's fields, a Default to change.
+const VALUES: [&str; 23] = [
+    "Default",
+    "Arial",
+    "20",
+    "&H00FFFFFF",
+    "&H000000FF",
+    "&H00000000",
+    "&H80000000",
+    "0",
+    "0",
+    "0",
+    "0",
+    "100",
+    "100",
+    "0",
+    "0",
+    "1",
+    "2",
+    "2",
+    "2",
+    "10",
+    "10",
+    "10",
+    "1",
+];
+
+/// The Default style `VALUES` define, with `changed` values at their
+/// fields.
+fn defined(changed: &[(usize, &str)]) -> Style {
+    let mut values = VALUES;
+    for &(at, value) in changed {
+        values[at] = value;
+    }
+    let values = values.join(",");
+    Script::parse(&format!("[V4+ Styles]\n{FORMAT_LINE}\nStyle: {values}")).style("Default")
+}
+
+#[test]
+fn the_last_style_of_a_name_is_the_one_a_line_or_its_r_names() {
+    let script = Script::parse(&format!(
+        "[V4+ Styles]\n{FORMAT_LINE}\n\
+         Style: Sign,Georgia,30,&H0000FFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+         Style: Sign,Verdana,40,&H00FF0000,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+         Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+         Style: Default,Tahoma,22,&H0000FF00,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+         Style: DEFAULT,Impact,24,&H0000FF00,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
+    ));
+    for (name, font) in [
+        ("Sign", "Verdana"),
+        ("Missing", "Tahoma"),
+        ("default", "Tahoma"),
+        // Whatever else is named so.
+        ("DEFAULT", "Tahoma"),
+    ] {
+        let styled = line(&script, name, [0; 3], "x").styled.unwrap();
+        assert_eq!(&*styled.font, font, "{name}");
+    }
+
+    // `\r` names a style just as it's written, else it's back to the
+    // line's.
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"a{\rSign}b{\rsign}c{\rSign}d{\r*Sign}e",
+    );
+    let fills: Vec<u32> = text
+        .spans
+        .iter()
+        .map(|span| span.look.unwrap().fill)
+        .collect();
+    let (green, blue) = (0x00ff_00ff, 0x0000_ffff);
+    assert_eq!(fills, [green, blue, green, blue, green]);
+}
+
+#[test]
+fn a_styles_values_are_read_as_libass_reads_them() {
+    // Outlines and shadows no less than 0; sizes and margins as written.
+    let style = defined(&[(16, "-3"), (17, "-1"), (2, "-4"), (19, "-5"), (20, "0")]);
+    assert_eq!(
+        (style.outline, style.shadow, style.size, style.margins),
+        (0.0, 0.0, -4.0, [-5.0, 0.0, 10.0])
+    );
+    assert_eq!(defined(&[(16, "2.5"), (2, "0")]).outline, 2.5);
+    assert_eq!(defined(&[(2, "0")]).size, 0.0);
+
+    // Any whole number but 0 is on.
+    for (value, on) in [
+        ("2", true),
+        ("-1", true),
+        ("&H1", true),
+        ("0", false),
+        ("0.5", false),
+    ] {
+        let style = defined(&[(7, value), (8, value), (9, value), (10, value)]);
+        assert_eq!(
+            [style.bold, style.italic, style.underline, style.strikeout],
+            [on; 4],
+            "{value}"
+        );
+    }
+    for (value, boxed) in [
+        ("3", true),
+        ("4", true),
+        ("0x3", true),
+        ("2", false),
+        ("1", false),
+    ] {
+        assert_eq!(defined(&[(15, value)]).boxed, boxed, "{value}");
+    }
+
+    // Outside 1 to 9, its absolute value's column, above 6 at the top.
+    for (value, alignment) in [
+        ("1", 1),
+        ("3", 3),
+        ("4", 4),
+        ("6", 6),
+        ("7", 7),
+        ("9", 9),
+        ("0", 2),
+        ("10", 7),
+        ("11", 8),
+        ("12", 9),
+        ("13", 7),
+        ("-1", 1),
+        ("-8", 8),
+        ("5.9", 5),
+        ("x", 2),
+        ("4294967298", 2),
+        ("-2147483647", 7),
+        ("-2147483648", 2),
+    ] {
+        assert_eq!(defined(&[(18, value)]).alignment, alignment, "{value}");
+    }
+
+    // Colors are whole numbers too: nothing is opaque black.
+    for (value, fill) in [
+        ("x", 0x0000_00ff),
+        ("0x00FF0000", 0x0000_ffff),
+        ("255", 0xff00_00ff),
+        ("-1", 0xffff_ff00),
+    ] {
+        assert_eq!(defined(&[(3, value)]).fill, fill, "{value}");
+    }
+
+    // No name is Default's; leading `*`s aren't its.
+    assert_eq!(&*defined(&[(0, ""), (1, "Georgia")]).font, "Georgia");
+    assert_eq!(
+        &*defined(&[(0, "**Default"), (1, "Georgia")]).font,
+        "Georgia"
+    );
+}
+
+#[test]
+fn a_whole_number_is_read_as_libass_reads_one() {
+    for (value, n) in [
+        ("12", 12),
+        (" 12px", 12),
+        ("-7", -7),
+        ("+3", 3),
+        ("&HFF", 255),
+        ("&hff", 255),
+        ("0x10", 16),
+        ("0X10", 16),
+        ("&H-1", -1),
+        ("4294967295", -1),
+        ("4294967296", 0),
+        ("1e3", 1),
+        ("", 0),
+        ("abc", 0),
+        ("-", 0),
+    ] {
+        assert_eq!(integer(value), n, "{value}");
+    }
+}
+
+#[test]
+fn sections_are_known_by_how_they_start() {
+    let canvas = |header: &str| Script::parse(header).canvas;
+    for header in [
+        "[script info]\nPlayResX: 640\nPlayResY: 360",
+        "[Script Info] ; notes\nPlayResX: 640\nPlayResY: 360",
+        // Others aren't sections: what follows is the one before's.
+        "[Script Info]\n[Graphics]\nPlayResX: 640\nPlayResY: 360",
+        // Byte order marks, and lines that end in carriage returns alone.
+        "\u{feff}[Script Info]\rPlayResX: 640\r  \u{feff}PlayResY: 360",
+    ] {
+        assert_eq!(canvas(header), (640.0, 360.0), "{header:?}");
+    }
+    // Before any, nothing.
+    assert_eq!(canvas("PlayResX: 640\nPlayResY: 360"), (384.0, 288.0));
+
+    let font = |between: &str| {
+        let script = Script::parse(&format!(
+            "[V4+ Styles]\n{FORMAT_LINE}\n{between}\nStyle: Late,Georgia"
+        ));
+        script.style("Late").font
+    };
+    assert_eq!(&*font("[Aegisub Project Garbage]"), "Georgia");
+    assert_eq!(&*font("[Events]"), "Arial");
 }

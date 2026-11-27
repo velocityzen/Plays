@@ -145,9 +145,10 @@ fn any_header_gives_a_canvas_and_styles_lines_can_be_drawn_in(tc: TestCase) {
     if let Some(text) = parse(&format!("x{text}"), Some((&script, &line))) {
         let styled = text.styled.unwrap();
         assert!((1..=9).contains(&styled.alignment));
-        assert!(styled.size > 0.0 && styled.size.is_finite());
+        // Sizes and margins as the script writes them.
+        assert!(styled.size.is_finite());
         assert!(styled.outline >= 0.0 && styled.shadow >= 0.0);
-        assert!(styled.margins.iter().all(|margin| *margin >= 0.0));
+        assert!(styled.margins.iter().all(|margin| margin.is_finite()));
     }
 }
 
