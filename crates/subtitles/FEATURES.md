@@ -9,9 +9,11 @@ bitmaps as palette indices.
 Read:
 
 - PlayResX and PlayResY, one from the other, 384×288 without either
-- `[V4+ Styles]` and `[V4 Styles]` by their Format line: name, font, size,
-  four colours, bold, italic, underline, strikeout, BorderStyle 1 and 3,
-  outline, shadow, alignment (SSA's too), margins
+- `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
+  fields: name, font, size, four colours, bold, italic, underline,
+  strikeout, BorderStyle 1 and 3, outline, shadow, alignment (SSA's too),
+  margins
+- SSA's back colour for outlines, half see-through shadows, AlphaLevel
 - events in FFmpeg's fields; event margins
 - `\N`, `\h`, override blocks; unknown tags passed over; drawings skipped
 - `\fn` `\fs` `\b0` `\b1` `\i` `\u` `\s` `\r` `\rStyle`
@@ -45,7 +47,6 @@ Different on purpose:
 
 To do:
 
-- MM-590 SSA: outline colour, shadow alpha, AlphaLevel, no Format line
 - MM-591 headers: repeated style names, Default's shadow, loose values
 - MM-592 tags: `\kt`, `\fs±`, `\fsc`, karaoke lengths, arguments, weights
 - MM-593 `\n`, `\h`, empty lines, WrapStyle, `\q`

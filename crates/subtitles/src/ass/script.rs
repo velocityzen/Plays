@@ -7,11 +7,17 @@ use std::sync::Arc;
 pub(super) const CANVAS: (f32, f32) = (384.0, 288.0);
 /// The sizes a script can say it's drawn on.
 const SIZES: std::ops::RangeInclusive<f32> = 1.0..=65_536.0;
-/// The fields of a style line when the header doesn't list them.
+/// The fields of an ASS style line when the header doesn't list them.
 const FORMAT: &str = "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \
                       BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, \
                       Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, \
                       Encoding";
+/// An SSA style line's.
+const SSA_FORMAT: &str = "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
+                          TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, \
+                          Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding";
+/// The alpha SSA's shadows take, half see-through, as VSFilter has it.
+const SSA_SHADOW_ALPHA: u32 = 0x7f;
 
 /// A track's header: the size its positions and sizes are in, and its
 /// styles.
@@ -77,11 +83,12 @@ impl Script {
         let (mut width, mut height) = (None, None);
         let mut styles = Vec::new();
         let mut section = String::new();
-        let mut format = fields(FORMAT);
+        // What the section's Format line lists, else its own format's.
+        let mut format = None;
         for line in header.lines().map(str::trim) {
             if line.starts_with('[') {
                 section = line.to_ascii_lowercase();
-                format = fields(FORMAT);
+                format = None;
                 continue;
             }
             let Some((key, value)) = line.split_once(':') else {
@@ -95,9 +102,12 @@ impl Script {
                 ("[script info]", "playresy") => {
                     height = number(value).filter(|h| SIZES.contains(h))
                 }
-                ("[v4+ styles]" | "[v4 styles]", "format") => format = fields(value),
+                ("[v4+ styles]" | "[v4 styles]", "format") => format = Some(fields(value)),
                 ("[v4+ styles]" | "[v4 styles]", "style") => {
-                    styles.push(style(&format, value, section == "[v4 styles]"));
+                    let legacy = section == "[v4 styles]";
+                    let format = format
+                        .get_or_insert_with(|| fields(if legacy { SSA_FORMAT } else { FORMAT }));
+                    styles.push(style(format, value, legacy));
                 }
                 _ => {}
             }
@@ -143,10 +153,10 @@ fn fields(format: &str) -> Vec<String> {
 }
 
 /// A `Style:` line's values, in `format`'s fields. SSA's (`legacy`)
-/// numbers its alignments its own way and calls the outline's color the
-/// tertiary one.
+/// numbers its alignments its own way and has colors of its own.
 fn style(format: &[String], values: &str, legacy: bool) -> Style {
     let mut style = Style::default();
+    let mut alpha_level = None;
     for (field, value) in format.iter().zip(values.splitn(format.len(), ',')) {
         let value = value.trim();
         let number = number(value);
@@ -179,10 +189,33 @@ fn style(format: &[String], values: &str, legacy: bool) -> Style {
             ("marginl", Some(margin)) => style.margins[0] = margin.max(0.0),
             ("marginr", Some(margin)) => style.margins[1] = margin.max(0.0),
             ("marginv", Some(margin)) => style.margins[2] = margin.max(0.0),
+            // 0 to 255, as far as it goes.
+            ("alphalevel", Some(level)) => alpha_level = Some(level as u8),
             _ => {}
         }
     }
+    if legacy {
+        ssa_colors(&mut style, alpha_level);
+    }
     style
+}
+
+/// SSA's colors as VSFilter and libass take them: the back color for
+/// the outline and the shadow, the others (the outline's too) as
+/// see-through as AlphaLevel says, and the shadow half see-through.
+fn ssa_colors(style: &mut Style, alpha_level: Option<u8>) {
+    style.outline_color = style.shadow_color;
+    if let Some(level) = alpha_level {
+        let alpha = u32::from(255 - level);
+        for color in [
+            &mut style.fill,
+            &mut style.secondary,
+            &mut style.outline_color,
+        ] {
+            *color = (*color & !0xff) | alpha;
+        }
+    }
+    style.shadow_color = (style.shadow_color & !0xff) | SSA_SHADOW_ALPHA;
 }
 
 pub(super) fn number(value: &str) -> Option<f32> {
