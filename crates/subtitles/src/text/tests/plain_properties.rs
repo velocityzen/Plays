@@ -15,6 +15,9 @@ fn plain_text_keeps_its_words_unstyled(tc: TestCase) {
     match parse_plain(&source) {
         Some(text) => {
             assert_well_formed(&text);
+            for line in text.text.split('\n') {
+                assert!(!line.is_empty() && line.trim() == line, "{line:?}");
+            }
             assert!(text.spans.iter().all(|span| !span.italic && !span.bold));
             assert_eq!(words(&text.text), words(&source));
         }

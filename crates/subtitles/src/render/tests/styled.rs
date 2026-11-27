@@ -479,3 +479,210 @@ fn a_font_not_installed_is_the_one_the_settings_give() {
         assert!(hello(missing).pixels == settings.pixels, "{missing:?}");
     }
 }
+
+/// `count` words, each 10 across, 2 apart.
+fn spaced(count: usize) -> Vec<Word> {
+    (0..count)
+        .map(|at| Word {
+            start: at * 5,
+            end: at * 5 + 4,
+            left: at as f32 * 12.0,
+            right: at as f32 * 12.0 + 10.0,
+        })
+        .collect()
+}
+
+#[test]
+fn rows_are_as_full_as_they_go_or_as_even() {
+    let words = spaced(7);
+    assert_eq!(wrapped(&words, 64.0, Wrap::Full), [0..5, 5..7]);
+    assert_eq!(wrapped(&words, 64.0, Wrap::Even), [0..4, 4..7]);
+    assert_eq!(wrapped(&words, 64.0, Wrap::EvenBelow), [0..3, 3..7]);
+    for wrap in [Wrap::Full, Wrap::Even, Wrap::EvenBelow] {
+        // All in a row, if they fit or there's just one.
+        let one = |rows: Vec<Range<usize>>| (rows.len(), rows.first().cloned());
+        assert_eq!(
+            one(wrapped(&words, 82.0, wrap)),
+            (1, Some(0..7)),
+            "{wrap:?}"
+        );
+        assert_eq!(
+            one(wrapped(&words[..1], 5.0, wrap)),
+            (1, Some(0..1)),
+            "{wrap:?}"
+        );
+    }
+    // Evened down a row at a time, as libass evens them.
+    let words = spaced(30);
+    let counts =
+        |rows: Vec<Range<usize>>| rows.iter().map(ExactSizeIterator::len).collect::<Vec<_>>();
+    assert_eq!(counts(wrapped(&words, 96.0, Wrap::Full)), [8, 8, 8, 6]);
+    assert_eq!(counts(wrapped(&words, 96.0, Wrap::Even)), [8, 8, 7, 7]);
+    assert_eq!(counts(wrapped(&words, 96.0, Wrap::EvenBelow)), [7, 7, 8, 8]);
+    // A word wider than a row is one of its own.
+    let mut words = spaced(3);
+    words[1].right = 200.0;
+    words[2].left = 202.0;
+    words[2].right = 210.0;
+    for wrap in [Wrap::Full, Wrap::Even, Wrap::EvenBelow] {
+        assert_eq!(wrapped(&words, 50.0, wrap), [0..1, 1..2, 2..3], "{wrap:?}");
+    }
+}
+
+/// How many words each row of a line of `count` words has, its wrap
+/// style `\q` (`wrap`), and that each is laid out as a row of its own.
+fn words_in_rows(count: usize, wrap: u8) -> Vec<usize> {
+    let line = format!(r"{{\q{wrap}}}{}", vec!["word"; count].join(" "));
+    lines_in(
+        texts(FONT, &[("Default", &line)]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    )
+    .iter()
+    .map(|(row, _, _)| {
+        assert!(row.wrap_boundaries().is_empty());
+        row.text.split(' ').count()
+    })
+    .collect()
+}
+
+#[test]
+fn lines_wrap_at_spaces_as_their_wrap_style_says() {
+    let count = 30;
+    assert_eq!(words_in_rows(count, 2), [count]);
+    let full = words_in_rows(count, 1);
+    let even = words_in_rows(count, 0);
+    let below = words_in_rows(count, 3);
+    assert!(full.len() > 2, "{full:?}");
+    assert_eq!((even.len(), below.len()), (full.len(), full.len()));
+    for rows in [&full, &even, &below] {
+        assert_eq!(rows.iter().sum::<usize>(), count, "{rows:?}");
+    }
+    let spread = |rows: &[usize]| rows.iter().max().unwrap() - rows.iter().min().unwrap();
+    assert!(
+        spread(&even) <= 1 && spread(&below) <= 1,
+        "{even:?} {below:?}"
+    );
+    assert!(
+        even.is_sorted_by(|a, b| a >= b) && below.is_sorted(),
+        "{even:?} {below:?}"
+    );
+    assert!(
+        full[0] >= even[0] && full.is_sorted_by(|a, b| a >= b),
+        "{full:?}"
+    );
+
+    // Rows after a line break, from where it breaks.
+    let line = format!(r"{{\q1}}X\N{}", vec!["word"; count].join(" "));
+    let rows: Vec<String> = lines_in(
+        texts(FONT, &[("Default", &line)]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    )
+    .iter()
+    .map(|(row, _, _)| row.text.to_string())
+    .collect();
+    assert_eq!(rows.len(), full.len() + 1);
+    assert_eq!(rows[0], "X");
+    assert!(
+        rows[1..]
+            .iter()
+            .all(|row| row.split(' ').all(|word| word == "word")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn words_are_between_spaces_as_far_across_as_their_glyphs_go() {
+    let mut cx = TestAppContext::with_native_text();
+    let part = "ab  c\u{a0}d";
+    let shaped = cx.add_empty_window().update(|window, _| {
+        let run = TextRun {
+            len: part.len(),
+            font: gpui::font(FONT),
+            color: gpui::white(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let mut lines = window
+            .text_system()
+            .shape_text(part.into(), px(20.), &[run], None, None)
+            .unwrap();
+        lines.remove(0)
+    });
+    cx.quit();
+    let layout = &shaped.unwrapped_layout;
+    let x = |index: usize| {
+        let glyph = layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .find(|glyph| glyph.index == index);
+        f32::from(glyph.unwrap().position.x)
+    };
+    assert_eq!(
+        words(part, layout),
+        [
+            Word {
+                start: 0,
+                end: 2,
+                left: x(0),
+                right: x(2)
+            },
+            Word {
+                start: 4,
+                end: part.len(),
+                left: x(4),
+                right: f32::from(layout.width)
+            }
+        ]
+    );
+    assert!(x(0) < x(2) && x(2) < x(4));
+}
+
+#[test]
+fn an_empty_row_has_no_box() {
+    let mut cx = TestAppContext::with_native_text();
+    let cue = Arc::new(CueContent {
+        texts: texts(FONT, &[("Box", r"HH\N\NHH")]),
+        bitmaps: Vec::new(),
+    });
+    let family = SharedString::from(FONT);
+    let place = place(640.0, 360.0, false);
+    let style = SubtitleStyle::default();
+    let marks = cx
+        .add_empty_window()
+        .update(|window, _| text_marks(&[cue], &style, &family, &place, window));
+    cx.quit();
+    let boxes = unclipped(marks)
+        .iter()
+        .filter(|mark| matches!(mark, TextMark::Background { .. }))
+        .count();
+    assert_eq!(boxes, 2);
+}
+
+#[test]
+fn an_empty_line_is_a_row_and_a_hard_space_keeps_its_width() {
+    let lines = lines_in(
+        texts(
+            FONT,
+            &[("Default", r"{\an7}A\N\NB"), ("Default", r"{\an8}A\h\h")],
+        ),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let tops: Vec<f32> = lines
+        .iter()
+        .map(|(_, area, _)| f32::from(area.top()))
+        .collect();
+    let texts: Vec<&str> = lines
+        .iter()
+        .map(|(line, _, _)| line.text.as_ref())
+        .collect();
+    assert_eq!(texts, ["A", "", "B", "A\u{a0}\u{a0}"]);
+    near(tops[1] - tops[0], 36.0, 0.01);
+    near(tops[2] - tops[0], 72.0, 0.01);
+    let width = |line: &WrappedLine| f32::from(line.unwrapped_layout.width);
+    assert!(width(&lines[3].0) > width(&lines[0].0) * 1.2);
+}

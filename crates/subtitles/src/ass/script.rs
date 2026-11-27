@@ -38,6 +38,8 @@ pub struct Script {
     /// Where its events' fields are, as its `[Events]` Format line lists
     /// them.
     pub(super) events: Fields,
+    /// How its lines wrap, as its WrapStyle says.
+    pub(super) wrap: i32,
 }
 
 /// A style a script names, as its lines start out.
@@ -97,6 +99,7 @@ impl Script {
         let (mut width, mut height) = (None, None);
         let mut styles = Vec::new();
         let mut events = Fields::FFMPEG;
+        let mut wrap = 0;
         let mut section = "";
         // What the section's Format line lists, else its own format's.
         let mut format = None;
@@ -119,6 +122,7 @@ impl Script {
             match (section, key.as_str()) {
                 ("[script info]", "playresx") => width = Some(integer(value)),
                 ("[script info]", "playresy") => height = Some(integer(value)),
+                ("[script info]", "wrapstyle") => wrap = integer(value),
                 ("[v4+ styles]" | "[v4 styles]", "format") => format = Some(fields(value)),
                 ("[v4+ styles]" | "[v4 styles]", "style") => {
                     let legacy = section == "[v4 styles]";
@@ -146,6 +150,7 @@ impl Script {
             canvas: canvas.map_or(CANVAS, |(width, height)| (width as f32, height as f32)),
             styles: styles.into(),
             events,
+            wrap,
         }
     }
 

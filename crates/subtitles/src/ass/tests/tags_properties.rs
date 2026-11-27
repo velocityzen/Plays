@@ -185,7 +185,7 @@ fn any_ass_text_reads_as_lines_its_spans_cover(tc: TestCase) {
 
 #[hegel::test]
 fn ass_text_with_nothing_to_read_in_it_reads_as_plain(tc: TestCase) {
-    // A tab is a space in ASS.
-    let source = tc.draw(gs::from_regex(r"[^{\\\t]*"));
+    // A tab is a space in ASS, and lines keep other blanks.
+    let source = tc.draw(gs::from_regex(r"(?:[^{\\\s]| )*"));
     assert_eq!(parse_ass(&source), parse_plain(&source));
 }

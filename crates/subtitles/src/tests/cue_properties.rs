@@ -18,9 +18,9 @@ pub(crate) fn assert_well_formed(text: &Text) {
     for pair in text.spans.windows(2) {
         assert_ne!(Span { len: 0, ..pair[0] }, Span { len: 0, ..pair[1] });
     }
+    assert!(text.text.chars().any(|c| !matches!(c, ' ' | '\n')));
     for line in text.text.split('\n') {
-        assert!(!line.is_empty());
-        assert_eq!(line.trim(), line);
+        assert_eq!(line.trim_matches(' '), line);
     }
 }
 

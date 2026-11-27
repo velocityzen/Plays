@@ -456,3 +456,13 @@ fn sections_are_known_by_how_they_start() {
     assert_eq!(&*font("[Aegisub Project Garbage]"), "Georgia");
     assert_eq!(&*font("[Events]"), "Arial");
 }
+
+#[test]
+fn a_headers_wrap_style_is_a_whole_number_of_its_script_info() {
+    let wrap = |header: &str| Script::parse(header).wrap;
+    assert_eq!(wrap(""), 0);
+    assert_eq!(wrap("[Script Info]\nWrapStyle: 2"), 2);
+    assert_eq!(wrap("[Script Info]\nwrapstyle:1x"), 1);
+    assert_eq!(wrap("[Script Info]\nWrapStyle: 7"), 7);
+    assert_eq!(wrap("[V4+ Styles]\nWrapStyle: 2"), 0);
+}

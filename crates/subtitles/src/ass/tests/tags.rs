@@ -789,9 +789,70 @@ fn parses_ass_markup() {
     // lines and spaces around lines are dropped.
     let text =
         parse_ass(r"{\fnArial\fs20\bord2\pos(10,20)} One \N\N{\p1}m 0 0 l 1 1{\p0}Two ").unwrap();
-    assert_eq!(text.text, "One\nTwo");
+    assert_eq!(text.text, "One\n\nTwo");
     assert_eq!(parse_ass(r"{\p1}m 0 0 l 10 10"), None);
     assert_eq!(parse_ass(r" \N "), None);
     // An unclosed brace is just text.
     assert_eq!(parse_ass("a { b").unwrap().text, "a { b");
+}
+
+#[test]
+fn soft_breaks_hard_spaces_and_empty_lines_are_as_libass_lays_them_out() {
+    // `\n` is a space, but where lines wrap only at line breaks.
+    assert_eq!(parse_ass(r"a\nb").unwrap().text, "a b");
+    let wrapping = |header: &str, text: &str| {
+        let script = Script::parse(&format!("[Script Info]\n{header}"));
+        let source = format!("0,0,Default,,0,0,0,,{text}");
+        let dialogue = Dialogue::parse(&source);
+        let text = parse(dialogue.text, Some((&script, &dialogue))).unwrap();
+        (text.text.clone(), text.styled.unwrap().wrap)
+    };
+    assert_eq!(wrapping("", r"a\nb"), ("a b".into(), Wrap::Even));
+    assert_eq!(
+        wrapping("WrapStyle: 2", r"a\nb"),
+        ("a\nb".into(), Wrap::Never)
+    );
+    // `\q` sets it from there on, its last the line's; out of range, it's
+    // the script's.
+    assert_eq!(
+        wrapping("", r"a\n{\q2}b\nc{\q1}"),
+        ("a b\nc".into(), Wrap::Full)
+    );
+    assert_eq!(
+        wrapping("WrapStyle: 2", r"{\q1\q7}a\nb"),
+        ("a\nb".into(), Wrap::Never)
+    );
+    assert_eq!(
+        wrapping("WrapStyle: 1", r"{\q3}a"),
+        ("a".into(), Wrap::EvenBelow)
+    );
+    assert_eq!(wrapping("WrapStyle: 2", r"{\q-1}a").1, Wrap::Never);
+    // Past 3, rows aren't evened.
+    assert_eq!(
+        wrapping("WrapStyle: 9", r"a\nb"),
+        ("a b".into(), Wrap::Full)
+    );
+
+    // `\h` stays at a line's ends, spaces don't, and empty lines are kept.
+    assert_eq!(
+        parse_ass(r" \hA\h \N\N B \N").unwrap().text,
+        "\u{a0}A\u{a0}\n\nB\n"
+    );
+    assert_eq!(parse_ass(r"\h").unwrap().text, "\u{a0}");
+    // A carriage return is passed over.
+    assert_eq!(parse_ass("a\rb").unwrap().text, "ab");
+    // An empty line's break looks like the line before.
+    let text = parse_ass(r"{\i1}A\N\N{\i0}B").unwrap();
+    assert_eq!(styled(&text), [("A\n", true, false), ("\nB", false, false)]);
+    let text = parse_ass(r"{\i1}A{\i0}B\N\NC").unwrap();
+    assert_eq!(
+        styled(&text),
+        [("A", true, false), ("B\n\nC", false, false)]
+    );
+    // A first one's like the first character.
+    let script = Script::parse("");
+    let dialogue = Dialogue::parse(r"0,0,Default,,0,0,0,,\N\NA");
+    let text = parse(dialogue.text, Some((&script, &dialogue))).unwrap();
+    assert_eq!(text.text, "\n\nA");
+    assert!(text.spans.iter().all(|span| span.look.is_some()));
 }

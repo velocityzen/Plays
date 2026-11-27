@@ -188,3 +188,37 @@ fn draws_the_outline_or_box_settings_give() {
     );
     assert!(back[1] < text[1] && back[3] > text[3]);
 }
+
+#[test]
+fn an_empty_row_has_no_box() {
+    let boxed = SubtitleStyle {
+        background_opacity: 1.0,
+        ..plain()
+    };
+    let mut cx = TestAppContext::with_native_text();
+    let cue = Arc::new(CueContent {
+        texts: vec![crate::ass::parse_ass(r"HH\N\NHH").unwrap()],
+        bitmaps: Vec::new(),
+    });
+    let font = SharedString::from(FONT);
+    let bounds = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(640.), px(360.)),
+    };
+    let place = TextPlace {
+        picture: bounds,
+        framing: None,
+        visible: bounds,
+        area: bounds,
+        controls_top: None,
+    };
+    let marks = cx
+        .add_empty_window()
+        .update(|window, _| text_marks(&[cue], &boxed, &font, &place, window));
+    cx.quit();
+    let boxes = marks
+        .iter()
+        .filter(|mark| matches!(mark, TextMark::Background { .. }))
+        .count();
+    assert_eq!(boxes, 2);
+}

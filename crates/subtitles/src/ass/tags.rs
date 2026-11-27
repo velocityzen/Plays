@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::dialogue::Dialogue;
 use super::script::{CANVAS, Script, Style, from_legacy};
-use crate::cue::{CharStyle, Clip, Karaoke, Look, Placement, Styled, Text, build_text};
+use crate::cue::{CharStyle, Clip, Karaoke, Look, Placement, Styled, Text, Wrap, build_text};
 
 /// The override tags known, longest first, so each is told from those it
 /// starts with (`\bord` from `\b`). Those not read here are skipped.
@@ -358,10 +358,10 @@ impl Fade {
     }
 }
 
-/// A line read: its words, with `\N` and `\h` as what they are and its
-/// drawings left out, what its tags do as it goes, and the first of its
+/// A line read: its words, with `\N`, `\n` and `\h` as what they are and
+/// its drawings left out, what its tags do as it goes, the first of its
 /// `\an` or `\a`, of its `\pos` or `\move`, and of its fades, which are the
-/// whole line's.
+/// whole line's, and how it wraps, as its last `\q` says.
 #[derive(Debug, PartialEq)]
 struct Tagged {
     words: String,
@@ -369,6 +369,19 @@ struct Tagged {
     alignment: Option<u8>,
     position: Option<Position>,
     fade: Option<Fade>,
+    /// A WrapStyle, as its script's is or its `\q` sets it so far.
+    wrap: i32,
+}
+
+/// How a WrapStyle wraps, as libass has it: rows evened but for 1, 2 and
+/// those past 3.
+fn wrapping(style: i32) -> Wrap {
+    match style {
+        0 => Wrap::Even,
+        2 => Wrap::Never,
+        3 => Wrap::EvenBelow,
+        _ => Wrap::Full,
+    }
 }
 
 /// What a line's tags are worked out against: its style, and its script's
@@ -397,8 +410,8 @@ pub fn at(timed: &Timed, moment: Moment) -> Option<Text> {
 }
 
 /// ASS dialogue text: override blocks (`{\i1}`) set how what follows looks
-/// and where the line goes, `\N` breaks lines, `\h` is a hard space, and
-/// drawings are skipped. With the `script` it's a line of, and the line's
+/// and where the line goes, `\N` breaks lines, `\n` is a space unless the
+/// line wraps only there, `\h` is a hard space, and drawings are skipped. With the `script` it's a line of, and the line's
 /// style and margins, it keeps how the script draws it too: as it starts,
 /// and what it's worked out from if it moves, fades or changes as it shows.
 pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text> {
@@ -438,6 +451,7 @@ impl Tagged {
             alignment: None,
             position: None,
             fade: None,
+            wrap: script.map_or(0, |script| script.wrap),
         };
         let mut drawing = false;
         // When the next karaoke syllable starts, in hundredths of a second
@@ -455,7 +469,14 @@ impl Tagged {
                 continue;
             }
             let (c, len) = match rest.as_bytes() {
-                [b'\\', b'N' | b'n', ..] => ('\n', 2),
+                // Passed over, as FFmpeg has it.
+                [b'\r', ..] => {
+                    rest = &rest[1..];
+                    continue;
+                }
+                [b'\\', b'N', ..] => ('\n', 2),
+                // A space, but where lines wrap only at line breaks.
+                [b'\\', b'n', ..] => (if line.wrap == 2 { '\n' } else { ' ' }, 2),
                 [b'\\', b'h', ..] => ('\u{a0}', 2),
                 [b'\\', brace @ (b'{' | b'}'), ..] => (char::from(*brace), 2),
                 [b'\t', ..] => (' ', 1),
@@ -485,6 +506,13 @@ impl Tagged {
     ) {
         match name {
             "p" => *drawing = args.first().and_then(int).unwrap_or(0) > 0,
+            "q" => {
+                self.wrap = args
+                    .first()
+                    .and_then(int)
+                    .filter(|style| (0..=3).contains(style))
+                    .unwrap_or_else(|| script.map_or(0, |script| script.wrap));
+            }
             "r" => {
                 let named = args
                     .first()
@@ -625,6 +653,7 @@ impl Tagged {
                 outline: first.outline,
                 shadow: first.shadow,
                 boxed: base.boxed,
+                wrap: wrapping(self.wrap),
                 clip: clip.map(|clip: Clip| {
                     let [x1, y1, x2, y2] = clip.rect;
                     Clip {

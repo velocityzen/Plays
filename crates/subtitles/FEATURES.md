@@ -11,7 +11,7 @@ Read:
 - sections by how they start, byte order marks; whole numbers, colours
   and flags as libass reads them
 - PlayResX and PlayResY, one from the other in whole numbers, 384×288
-  without either
+  without either; WrapStyle
 - `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
   fields: name, font, size, four colours, bold, italic, underline,
   strikeout, BorderStyle 1 and 3, outline, shadow, alignment (SSA's too),
@@ -20,13 +20,13 @@ Read:
 - a line's style and `\r`'s by name as libass finds them, the last of a
   name, else the last Default
 - events in their Format line's fields, else FFmpeg's; event margins
-- `\N`, `\h`, `\{`, `\}`, override blocks; unknown tags passed over;
-  drawings skipped
+- `\N`, `\n`, `\h`, `\{`, `\}`, override blocks; unknown tags passed over;
+  drawings skipped; empty lines kept
 - tags' arguments, numbers and colours as libass reads them
 - `\fn` (past an `@`) `\fs` `\fs+` `\fs-` `\b` and weights `\i` `\u` `\s`
   `\r` `\rStyle`
 - `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\shad`
-- `\an` `\a` `\pos` `\move`
+- `\an` `\a` `\pos` `\move` `\q`
 - `\clip` `\iclip` (rectangles)
 - `\fad` `\fade`
 - `\t` on colours, alphas, sizes, outlines, shadows and clips; other tags
@@ -37,6 +37,8 @@ Drawn:
 
 - in script coordinates on the picture, turned and cropped with it
 - placed by alignment and margins, or `\pos` and `\move`
+- wrapped at spaces: rows evened, wider above (WrapStyle 0) or below (3),
+  as full as they go (1), or not at all (2)
 - bottom lines stacked upward, top lines downward
 - shadow, outline, fill; BorderStyle 3 boxes; underline, strikeout
 - rectangular clips on screen, in screenshots and Picture in Picture
@@ -56,7 +58,6 @@ Different on purpose:
 
 To do:
 
-- MM-593 `\n`, `\h`, empty lines, WrapStyle, `\q`
 - MM-594 layers and collisions
 - MM-595 ScaledBorderAndShadow, LayoutRes, outlines and shadows per axis
 - MM-596 boxes per run, BorderStyle 4, outlined underlines

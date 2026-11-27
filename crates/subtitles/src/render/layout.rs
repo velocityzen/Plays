@@ -241,7 +241,7 @@ fn plain_marks(
     marks
 }
 
-/// A box behind each row a line of text wrapped into.
+/// A box behind each row a line of text wrapped into, but empty ones.
 fn backgrounds(
     line: &WrappedLine,
     x: f32,
@@ -255,6 +255,7 @@ fn backgrounds(
     row_widths(line)
         .into_iter()
         .enumerate()
+        .filter(|(_, width)| *width > 0.0)
         .map(move |(row, width)| TextMark::Background {
             bounds: Bounds {
                 origin: point(

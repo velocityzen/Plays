@@ -5,9 +5,11 @@
 //! placed by their alignment stack, the first nearest its edge, and go in
 //! the part of the picture that shows; those placed by `\pos` go where it
 //! says on the picture, wherever it is. A clipped line shows only within
-//! its rectangle on the picture, or only outside it.
+//! its rectangle on the picture, or only outside it. Lines wrap at
+//! spaces as their scripts say, into rows as even as they go or as full.
 
 use std::f32::consts::TAU;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
@@ -15,7 +17,7 @@ use gpui::{
     WrappedLine, point, px, rgba, size,
 };
 
-use crate::cue::{Look, Span, Styled, Text};
+use crate::cue::{Look, Span, Styled, Text, Wrap};
 use crate::render::layout::{TextMark, TextPlace, row_widths};
 use crate::render::theme::{
     ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS, RULE_WIDTH, STRIKEOUT_HEIGHT,
@@ -37,13 +39,12 @@ const PLAIN: Look = Look {
 struct Line<'a> {
     text: &'a Text,
     styled: &'a Styled,
-    /// Its parts between line breaks, each wrapped into rows: in their
-    /// fill colors, and in their outline and shadow colors if it has
-    /// outlines and shadows drawn as text.
+    /// Its rows: in their fill colors, and in their outline and shadow
+    /// colors if it has outlines and shadows drawn as text.
     fills: Vec<Rc<WrappedLine>>,
     outlines: Vec<Rc<WrappedLine>>,
     shadows: Vec<Rc<WrappedLine>>,
-    /// Where in `text` each part starts, in bytes.
+    /// Where in `text` each row starts, in bytes.
     starts: Vec<usize>,
     /// How many pixels a unit of the script is, across and down.
     scale: (f32, f32),
@@ -153,22 +154,40 @@ fn shape<'a>(
         None => visible - (left + right) * across,
     }
     .max(visible * MIN_WRAP);
-    let shaped = |color: fn(&Look) -> u32, window: &mut Window| {
-        let runs = runs(text, &font, color);
+    // Each part between line breaks, in a row of its own unless it's to
+    // wrap, in which case each row is shaped on its own.
+    let shape_range = |range: Range<usize>, color: fn(&Look) -> u32, window: &mut Window| {
+        let runs = runs(text, range.clone(), &font, color);
         window
             .text_system()
             .shape_text(
-                text.text.clone().into(),
+                text.text[range].to_owned().into(),
                 px(font_size),
                 &runs,
-                Some(px(wrap_width)),
+                None,
                 None,
             )
             .map(|lines| lines.into_iter().map(Rc::new).collect::<Vec<_>>())
             .unwrap_or_default()
     };
+    let parts = shape_range(0..text.text.len(), |look| look.fill, window);
+    let rows = rows_of(&text.text, &parts, wrap_width, styled.wrap);
+    let wrapped = rows.len() > parts.len();
+    let shaped = |color: fn(&Look) -> u32, window: &mut Window| {
+        if wrapped {
+            rows.iter()
+                .flat_map(|row| shape_range(row.clone(), color, window))
+                .collect()
+        } else {
+            shape_range(0..text.text.len(), color, window)
+        }
+    };
     let (outline, shadow) = (styled.outline * down, styled.shadow * down);
-    let fills = shaped(|look| look.fill, window);
+    let fills = if wrapped {
+        shaped(|look| look.fill, window)
+    } else {
+        parts
+    };
     let outlines = if outline > 0.0 && !styled.boxed {
         shaped(|look| look.outline, window)
     } else {
@@ -179,8 +198,7 @@ fn shape<'a>(
     } else {
         Vec::new()
     };
-    let mut starts = vec![0];
-    starts.extend(text.text.match_indices('\n').map(|(at, _)| at + 1));
+    let starts = rows.iter().map(|row| row.start).collect();
     let height = fills
         .iter()
         .map(|line| f32::from(line.size(px(line_height)).height))
@@ -214,13 +232,155 @@ fn shape<'a>(
     })
 }
 
-/// A run for each span of `text`, in `font` and the color of its look
-/// `color` picks.
-fn runs(text: &Text, font: &Font, color: fn(&Look) -> u32) -> Vec<TextRun> {
+/// Where each row of `text` starts and ends in it, in bytes: each of its
+/// parts between line breaks, which `parts` are shaped from unwrapped, a
+/// row, or rows wrapped at spaces across `width` as `wrap` says.
+fn rows_of(text: &str, parts: &[Rc<WrappedLine>], width: f32, wrap: Wrap) -> Vec<Range<usize>> {
+    let mut rows = Vec::with_capacity(parts.len());
+    let mut start = 0;
+    for (part, shaped) in text.split('\n').zip(parts) {
+        let layout = &shaped.unwrapped_layout;
+        if wrap == Wrap::Never || f32::from(layout.width) <= width {
+            rows.push(start..start + part.len());
+        } else {
+            let words = words(part, layout);
+            rows.extend(
+                wrapped(&words, width, wrap)
+                    .into_iter()
+                    .map(|row| start + words[row.start].start..start + words[row.end - 1].end),
+            );
+        }
+        start += part.len() + 1;
+    }
+    rows
+}
+
+/// A word of a part of a line: where it starts and ends in it, in bytes,
+/// and how far across it the part's shaped, unwrapped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Word {
+    start: usize,
+    end: usize,
+    left: f32,
+    right: f32,
+}
+
+/// The words of `part`, between its spaces, and how far across them
+/// `layout`, its shape, goes.
+fn words(part: &str, layout: &gpui::LineLayout) -> Vec<Word> {
+    let mut edges: Vec<(usize, f32)> = layout
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| (glyph.index, f32::from(glyph.position.x)))
+        .collect();
+    edges.sort_by_key(|(index, _)| *index);
+    let width = f32::from(layout.width);
+    // Where the first glyph from `at` on starts, or the part ends.
+    let x = |at: usize| {
+        let next = edges.partition_point(|(index, _)| *index < at);
+        edges.get(next).map_or(width, |(_, x)| *x)
+    };
+    let mut words = Vec::new();
+    let mut start = None;
+    for (at, c) in part.char_indices().chain([(part.len(), ' ')]) {
+        match (c == ' ', start) {
+            (false, None) => start = Some(at),
+            (true, Some(from)) => {
+                words.push(Word {
+                    start: from,
+                    end: at,
+                    left: x(from),
+                    right: x(at),
+                });
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// Which of `words` each row has, wrapped across `width` as `wrap` says:
+/// as many to a row as fit, or as few rows as that takes, evened.
+fn wrapped(words: &[Word], width: f32, wrap: Wrap) -> Vec<Range<usize>> {
+    match wrap {
+        Wrap::Full | Wrap::Never => filled(words, width, false),
+        Wrap::Even => evened(words, filled(words, width, false), false),
+        Wrap::EvenBelow => evened(words, filled(words, width, true), true),
+    }
+}
+
+/// `rows` of `words` evened as libass evens them: a word moved from a row
+/// to the one below (or, `below`, up from it) while that brings the two
+/// nearer the same width, so those above (or below) are the wider.
+fn evened(words: &[Word], mut rows: Vec<Range<usize>>, below: bool) -> Vec<Range<usize>> {
+    let width = |row: &Range<usize>| words[row.end - 1].right - words[row.start].left;
+    let mut moved = true;
+    while moved {
+        moved = false;
+        for at in 1..rows.len() {
+            let (upper, lower) = (rows[at - 1].clone(), rows[at].clone());
+            let (to_upper, to_lower) = if below {
+                (upper.start..upper.end + 1, lower.start + 1..lower.end)
+            } else {
+                (upper.start..upper.end - 1, lower.start - 1..lower.end)
+            };
+            if to_upper.is_empty() || to_lower.is_empty() {
+                continue;
+            }
+            let apart = (width(&upper) - width(&lower)).abs();
+            if (width(&to_upper) - width(&to_lower)).abs() < apart {
+                (rows[at - 1], rows[at]) = (to_upper, to_lower);
+                moved = true;
+            }
+        }
+    }
+    rows
+}
+
+/// Which of `words` each row has, as many to a row as fit across `width`
+/// from the top, or (`up`) from the bottom; a word wider than that is a
+/// row of its own.
+fn filled(words: &[Word], width: f32, up: bool) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    if up {
+        let mut end = words.len();
+        for at in (0..end.saturating_sub(1)).rev() {
+            if words[end - 1].right - words[at].left > width {
+                rows.push(at + 1..end);
+                end = at + 1;
+            }
+        }
+        rows.push(0..end);
+        rows.reverse();
+    } else {
+        let mut start = 0;
+        for at in 1..words.len() {
+            if words[at].right - words[start].left > width {
+                rows.push(start..at);
+                start = at;
+            }
+        }
+        rows.push(start..words.len());
+    }
+    rows
+}
+
+/// A run for each span of `text` within `range`, in `font` and the color
+/// of its look `color` picks.
+fn runs(text: &Text, range: Range<usize>, font: &Font, color: fn(&Look) -> u32) -> Vec<TextRun> {
+    let mut end = 0;
     text.spans
         .iter()
-        .map(|span| TextRun {
-            len: span.len,
+        .filter_map(|span| {
+            let start = end;
+            end += span.len;
+            let len = end.min(range.end).saturating_sub(start.max(range.start));
+            (len > 0).then_some((span, len))
+        })
+        .map(|(span, len)| TextRun {
+            len,
             font: Font {
                 weight: if span.bold {
                     FontWeight::BOLD
@@ -441,8 +601,9 @@ fn marks(line: &Line) -> Vec<TextMark> {
     }
 }
 
-/// A box behind each row of `line`'s `parts`, as far out as its outline is
-/// wide; only the first and last reach out above and below.
+/// A box behind each row of `line`'s `parts` but empty ones, as far out as
+/// its outline is wide; only the first and last reach out above and
+/// below.
 fn boxes(line: &Line, parts: &[(f32, Vec<(f32, f32)>)]) -> Vec<Bounds<Pixels>> {
     let pad = line.outline;
     let rows: Vec<(f32, f32, f32)> = parts
@@ -452,6 +613,7 @@ fn boxes(line: &Line, parts: &[(f32, Vec<(f32, f32)>)]) -> Vec<Bounds<Pixels>> {
                 .enumerate()
                 .map(move |(at, &(left, width))| (left, top + at as f32 * line.line_height, width))
         })
+        .filter(|&(_, _, width)| width > 0.0)
         .collect();
     let last = rows.len().saturating_sub(1);
     rows.iter()

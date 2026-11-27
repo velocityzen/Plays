@@ -168,6 +168,23 @@ pub struct Styled {
     /// outline.
     pub boxed: bool,
     pub clip: Option<Clip>,
+    pub wrap: Wrap,
+}
+
+/// How a line wraps into rows where it's wider than its margins, as its
+/// script's WrapStyle or its `\q` says: at spaces, a word wider than them
+/// a row of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Wrap {
+    /// Rows as even as they go, those above wider (0).
+    #[default]
+    Even,
+    /// As many words to a row as fit (1).
+    Full,
+    /// Only at line breaks (2).
+    Never,
+    /// Rows as even as they go, those below wider (3).
+    EvenBelow,
 }
 
 /// Where on its canvas a line shows: within a rectangle, or only outside
@@ -379,24 +396,26 @@ pub(crate) struct CharStyle {
     pub look: Option<Look>,
 }
 
-/// Lines trimmed, blank ones dropped, and runs of one style merged.
+/// Lines of `chars`, as libass lays them out: each without the spaces at
+/// its ends, empty ones kept, and runs of one style merged; none if
+/// there's nothing but spaces.
 pub(crate) fn build_text(
     chars: Vec<(char, CharStyle)>,
     placement: Placement,
     styled: Option<Styled>,
 ) -> Option<Text> {
-    let lines = chars
-        .split(|(c, _)| *c == '\n')
-        .map(|line| {
-            let blank = |(c, _): &(char, CharStyle)| c.is_whitespace();
-            let start = line.iter().position(|c| !blank(c)).unwrap_or(line.len());
-            let end = line
-                .iter()
-                .rposition(|c| !blank(c))
-                .map_or(start, |i| i + 1);
-            &line[start..end]
-        })
-        .filter(|line| !line.is_empty());
+    if chars.iter().all(|(c, _)| matches!(c, ' ' | '\n')) {
+        return None;
+    }
+    let lines = chars.split(|(c, _)| *c == '\n').map(|line| {
+        let blank = |(c, _): &(char, CharStyle)| *c == ' ';
+        let start = line.iter().position(|c| !blank(c)).unwrap_or(line.len());
+        let end = line
+            .iter()
+            .rposition(|c| !blank(c))
+            .map_or(start, |i| i + 1);
+        &line[start..end]
+    });
 
     let mut text = String::with_capacity(chars.iter().map(|(c, _)| c.len_utf8()).sum());
     let mut spans: Vec<Span> = Vec::new();
@@ -420,17 +439,19 @@ pub(crate) fn build_text(
             _ => spans.push(span),
         }
     };
+    let mut last = chars
+        .first()
+        .map_or_else(CharStyle::default, |&(_, style)| style);
     for (i, line) in lines.enumerate() {
         if i > 0 {
-            // Styled like the line after, so it doesn't split a run.
-            add('\n', line[0].1);
+            // Styled like the line after, so it doesn't split a run; an
+            // empty one's like the one before, or the first character.
+            add('\n', line.first().map_or(last, |&(_, style)| style));
         }
         for &(c, style) in line {
             add(c, style);
+            last = style;
         }
-    }
-    if text.is_empty() {
-        return None;
     }
     Some(Text {
         text,
