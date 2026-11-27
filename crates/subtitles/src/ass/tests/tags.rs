@@ -192,7 +192,7 @@ fn a_line_is_sized_by_its_first_letter() {
     let styled = text.styled.unwrap();
     assert_eq!(
         (&*styled.font, styled.size, styled.outline, styled.shadow),
-        ("Helvetica", 30.0, 4.0, 0.0)
+        ("Helvetica", 30.0, [4.0; 2], [0.0; 2])
     );
     // Back to the style's with no value.
     let text = line(
@@ -204,7 +204,7 @@ fn a_line_is_sized_by_its_first_letter() {
     let styled = text.styled.unwrap();
     assert_eq!(
         (&*styled.font, styled.size, styled.outline, styled.shadow),
-        ("Arial", 20.0, 2.0, 1.5)
+        ("Arial", 20.0, [2.0; 2], [1.5; 2])
     );
     // `\fs+n` and `\fs-n` by `n` tenths more or less; `\fsc` is the
     // scales'.
@@ -223,7 +223,7 @@ fn a_line_is_sized_by_its_first_letter() {
     let styled = text.styled.unwrap();
     assert_eq!(
         (styled.size, styled.outline, styled.shadow),
-        (20.0, 0.0, 0.0)
+        (20.0, [0.0; 2], [0.0; 2])
     );
 }
 
@@ -286,19 +286,58 @@ fn karaoke_syllables_are_sung_in_turn() {
 }
 
 #[test]
+fn outlines_and_shadows_are_set_across_and_down_on_their_own() {
+    let script = script();
+    // The Default style's are 2 wide and 1.5 out.
+    let borders = |tags: &str| {
+        let text = line(&script, "Default", [0; 3], &format!("{{{tags}}}x"));
+        let styled = text.styled.unwrap();
+        (styled.outline, styled.shadow)
+    };
+    assert_eq!(borders(r"\xbord3"), ([3.0, 2.0], [1.5; 2]));
+    assert_eq!(borders(r"\ybord4"), ([2.0, 4.0], [1.5; 2]));
+    assert_eq!(borders(r"\bord5\xbord1"), ([1.0, 5.0], [1.5; 2]));
+    assert_eq!(borders(r"\xbord1\bord5"), ([5.0; 2], [1.5; 2]));
+    assert_eq!(borders(r"\xshad3\yshad4"), ([2.0; 2], [3.0, 4.0]));
+    // Shadows may go left and up, but not `\shad`'s, and outlines are no
+    // less than none.
+    assert_eq!(borders(r"\xshad-3\yshad-4"), ([2.0; 2], [-3.0, -4.0]));
+    assert_eq!(borders(r"\shad-3"), ([2.0; 2], [0.0; 2]));
+    assert_eq!(borders(r"\xbord-3\ybord-1"), ([0.0; 2], [1.5; 2]));
+    // Without a value, the style's.
+    assert_eq!(borders(r"\bord5\xbord"), ([2.0, 5.0], [1.5; 2]));
+    assert_eq!(borders(r"\shad5\yshad"), ([2.0; 2], [5.0, 1.5]));
+    assert_eq!(borders(r"\xshad5\shad"), ([2.0; 2], [1.5; 2]));
+    // Each from where it is, as a transition goes; `\shad`'s no less than
+    // none once there.
+    let at = |tags: &str| {
+        let text = line_at(&script, &format!("{{{tags}}}x"), 50, 1000);
+        let styled = text.styled.unwrap();
+        (styled.outline, styled.shadow)
+    };
+    assert_eq!(
+        at(r"\t(0,100,\xbord6\yshad-4.5)"),
+        ([4.0, 2.0], [1.5, -1.5])
+    );
+    assert_eq!(at(r"\ybord4\t(0,100,\ybord0)"), ([2.0; 2], [1.5; 2]));
+    assert_eq!(at(r"\t(0,100,\shad-4)"), ([2.0; 2], [0.0; 2]));
+    assert_eq!(at(r"\xshad-4\t(0,100,\shad0)"), ([2.0; 2], [0.0, 0.75]));
+}
+
+#[test]
 fn tags_with_parentheses_and_those_not_read_are_passed_over() {
     let script = script();
     let text = line(
         &script,
         "Default",
         [0; 3],
-        r"{\org(1,2)\fscx120\frz10\xbord3\blur2\clip(m 0 0 l 5 0 5 5)\fad(1,2,3)}x{\b1}y",
+        r"{\org(1,2)\fscx120\frz10\be3\blur2\clip(m 0 0 l 5 0 5 5)\fad(1,2,3)}x{\b1}y",
     );
     assert_eq!(text.text, "xy");
     let x = text.spans[0];
     assert!(!x.bold && x.look.unwrap().fill == 0xffff_ffff);
     let styled = text.styled.as_ref().unwrap();
-    assert_eq!(styled.outline, 2.0, "\\xbord isn't \\bord");
+    assert_eq!(styled.outline, [2.0; 2], "\\be isn't \\bord");
     assert_eq!(styled.clip, None, "a clip to a shape isn't read");
     assert_eq!(text.timed, None, "nor a fade of three");
     assert!(text.spans[1].bold);
@@ -467,9 +506,9 @@ fn transitions_change_colors_sizes_and_outlines_as_the_line_shows() {
         let fill = text.spans[0].look.unwrap().fill;
         (fill, styled.size, styled.outline, styled.shadow)
     };
-    assert_eq!(at(0), (0xffff_ffff, 20.0, 2.0, 1.5));
-    assert_eq!(at(200), (0xff7f_7fff, 30.0, 4.0, 2.5));
-    assert_eq!(at(300), (0xff00_00ff, 40.0, 6.0, 3.5));
+    assert_eq!(at(0), (0xffff_ffff, 20.0, [2.0; 2], [1.5; 2]));
+    assert_eq!(at(200), (0xff7f_7fff, 30.0, [4.0; 2], [2.5; 2]));
+    assert_eq!(at(300), (0xff00_00ff, 40.0, [6.0; 2], [3.5; 2]));
     // Faster or slower as it says, to the end without times, and from
     // when it says to the end with an end of 0.
     let black = |tags: &str| format!(r"{{\t({tags}\c&H000000&)}}x");
@@ -678,7 +717,7 @@ fn a_tags_arguments_are_read_as_libass_reads_them() {
         (r"\bord(,6)", 6.0),
         (r"\bord(7", 7.0),
     ] {
-        assert_eq!(styled(tags).styled.unwrap().outline, outline, "{tags}");
+        assert_eq!(styled(tags).styled.unwrap().outline, [outline; 2], "{tags}");
     }
     for tags in [r"\b1x", r"\b1.9", r"\ b1", r"\b(1)"] {
         assert!(styled(tags).spans[0].bold, "{tags}");
@@ -712,7 +751,7 @@ fn a_tags_arguments_are_read_as_libass_reads_them() {
             .styled
             .unwrap()
             .outline,
-        Style::default().outline
+        [Style::default().outline; 2]
     );
     // However big, a size is a number.
     assert_eq!(styled(r"\fs+9e99").styled.unwrap().size, f32::MAX);

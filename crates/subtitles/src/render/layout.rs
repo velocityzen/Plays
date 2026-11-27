@@ -37,6 +37,13 @@ pub trait Framing {
     /// (turns, mirrors, crops): text laid out is kept while three corners
     /// go where they went.
     fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform);
+
+    /// How many pixels across and down the decoded picture has, if it's
+    /// known: the size ASS outlines and shadows are in unless their script
+    /// says otherwise.
+    fn pixels(&self) -> Option<(f32, f32)> {
+        None
+    }
 }
 
 /// An outline is the text drawn in the edge color all around itself first.

@@ -205,3 +205,13 @@ fn subtitles_are_framed_as_the_picture_is() {
     assert_eq!(placed, expected);
     assert!(close(sampling, expected_sampling));
 }
+
+#[test]
+fn subtitles_know_how_many_pixels_the_decoded_picture_has() {
+    // Before it's turned.
+    let turned = framing(Orientation::new(1, false), None, None);
+    assert_eq!(
+        subtitles::render::Framing::pixels(&turned),
+        Some((1920.0, 1080.0))
+    );
+}

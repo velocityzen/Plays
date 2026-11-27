@@ -131,8 +131,9 @@ struct State {
     look: Look,
     font: Arc<str>,
     size: f32,
-    outline: f32,
-    shadow: f32,
+    /// Across and down.
+    outline: [f32; 2],
+    shadow: [f32; 2],
 }
 
 impl State {
@@ -151,8 +152,8 @@ impl State {
             },
             font: style.font.clone(),
             size: style.size,
-            outline: style.outline,
-            shadow: style.shadow,
+            outline: [style.outline; 2],
+            shadow: [style.shadow; 2],
         }
     }
 }
@@ -215,6 +216,26 @@ impl Slot {
     }
 }
 
+/// Which ways a width or an offset goes: `\bord` and `\shad` set both,
+/// `\xbord` and `\xshad` across, `\ybord` and `\yshad` down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Axes {
+    Both,
+    Across,
+    Down,
+}
+
+impl Axes {
+    /// Where they are in a pair: across, then down.
+    fn at(self) -> std::ops::Range<usize> {
+        match self {
+            Self::Both => 0..2,
+            Self::Across => 0..1,
+            Self::Down => 1..2,
+        }
+    }
+}
+
 /// A tag that can change as the line shows, `\t` taking it there over
 /// time: what it sets, or none for back as the line's style has it.
 #[derive(Clone, Debug, PartialEq)]
@@ -222,8 +243,8 @@ enum Change {
     Size(Option<f32>),
     /// `\fs+n` and `\fs-n`: the size by `n` tenths more or less.
     Grow(f32),
-    Outline(Option<f32>),
-    Shadow(Option<f32>),
+    Outline(Axes, Option<f32>),
+    Shadow(Axes, Option<f32>),
     /// A color's red, green and blue, as 0xRRGGBB00.
     Color(Slot, Option<u32>),
     /// A color's alpha, or all four's, as ASS writes it: 0 for opaque.
@@ -396,6 +417,7 @@ struct Base {
     canvas: (f32, f32),
     /// As the line has them, else its style; none if it isn't a script's.
     margins: Option<[f32; 3]>,
+    borders: Option<(f32, f32)>,
     layer: i32,
     read_order: Option<i32>,
 }
@@ -429,6 +451,7 @@ pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text>
         margins: script.map(|(_, line)| {
             std::array::from_fn(|at| line.margins[at].unwrap_or(style.margins[at]))
         }),
+        borders: script.and_then(|(script, _)| script.borders),
         layer: script.map_or(0, |(_, line)| line.layer),
         read_order: script.and_then(|(_, line)| line.read_order),
     };
@@ -647,21 +670,8 @@ impl Tagged {
         }
         let alignment = self.alignment.unwrap_or(base.alignment);
         let position = self.position.map(|position| position.at(moment));
-        // Placed by `\pos` or `\move`, as FFmpeg writes CEA-608's rows,
-        // SRT's coordinates and MicroDVD's `{o:}` too, it's in the third of
-        // the canvas its point starts in, as the cast has it.
         let start = self.position.map(|position| position.at(Moment::START));
-        let placement = match start {
-            Some((_, y)) => {
-                let third = (y / base.canvas.1.max(1.0) * 3.0).floor().clamp(0.0, 2.0);
-                [Placement::Top, Placement::Middle, Placement::Bottom][third as usize]
-            }
-            None => match alignment {
-                7..=9 => Placement::Top,
-                4..=6 => Placement::Middle,
-                _ => Placement::Bottom,
-            },
-        };
+        let placement = placement(start, alignment, base.canvas.1);
         let styled = base.margins.map(|margins| {
             let first = first.unwrap_or(state);
             Styled {
@@ -673,6 +683,7 @@ impl Tagged {
                 size: first.size,
                 outline: first.outline,
                 shadow: first.shadow,
+                borders: base.borders,
                 boxed: base.boxed,
                 wrap: wrapping(self.wrap),
                 layer: base.layer,
@@ -688,6 +699,24 @@ impl Tagged {
             }
         });
         build_text(chars, placement, styled)
+    }
+}
+
+/// Where a line goes without its script: placed by `\pos` or `\move`, as
+/// FFmpeg writes CEA-608's rows, SRT's coordinates and MicroDVD's `{o:}`
+/// too, in the third of a canvas `height` tall its point `start`s in, as
+/// the cast has it; else by its `alignment`.
+fn placement(start: Option<(f32, f32)>, alignment: u8, height: f32) -> Placement {
+    match start {
+        Some((_, y)) => {
+            let third = (y / height.max(1.0) * 3.0).floor().clamp(0.0, 2.0);
+            [Placement::Top, Placement::Middle, Placement::Bottom][third as usize]
+        }
+        None => match alignment {
+            7..=9 => Placement::Top,
+            4..=6 => Placement::Middle,
+            _ => Placement::Bottom,
+        },
     }
 }
 
@@ -848,8 +877,12 @@ fn change(name: &str, args: Args) -> Option<Change> {
             Some(by) if by.starts_with(['+', '-']) => Change::Grow(float(by)),
             _ => Change::Size(number),
         },
-        "bord" => Change::Outline(number),
-        "shad" => Change::Shadow(number),
+        "bord" => Change::Outline(Axes::Both, number),
+        "xbord" => Change::Outline(Axes::Across, number),
+        "ybord" => Change::Outline(Axes::Down, number),
+        "shad" => Change::Shadow(Axes::Both, number),
+        "xshad" => Change::Shadow(Axes::Across, number),
+        "yshad" => Change::Shadow(Axes::Down, number),
         "c" | "1c" => color(Slot::Fill),
         "2c" => color(Slot::Secondary),
         "3c" => color(Slot::Outline),
@@ -886,15 +919,23 @@ impl Change {
                 let size = (state.size * (1.0 + k * by / 10.0)).min(f32::MAX);
                 state.size = if size > 0.0 { size } else { style.size };
             }
-            Self::Outline(width) => {
-                state.outline = width.map_or(style.outline, |width| {
-                    toward(state.outline, width, k).max(0.0)
-                });
+            Self::Outline(axes, width) => {
+                for at in axes.at() {
+                    let now = state.outline[at];
+                    state.outline[at] =
+                        width.map_or(style.outline[at], |width| toward(now, width, k).max(0.0));
+                }
             }
-            Self::Shadow(offset) => {
-                state.shadow = offset.map_or(style.shadow, |offset| {
-                    toward(state.shadow, offset, k).max(0.0)
-                });
+            Self::Shadow(axes, offset) => {
+                for at in axes.at() {
+                    // No less than 0 for `\shad`, as VSFilter has it, but
+                    // either way for `\xshad` and `\yshad`.
+                    let now = state.shadow[at];
+                    state.shadow[at] = offset.map_or(style.shadow[at], |offset| {
+                        let to = toward(now, offset, k);
+                        if axes == Axes::Both { to.max(0.0) } else { to }
+                    });
+                }
             }
             Self::Color(slot, rgb) => {
                 let rgb = rgb.unwrap_or_else(|| slot.of(&style.look));

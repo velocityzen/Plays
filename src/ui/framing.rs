@@ -68,6 +68,8 @@ pub struct Framing {
     orientation: Orientation,
     /// The part of the turned picture kept, across and down (centered).
     kept: (f32, f32),
+    /// The video's display size, as decoded.
+    video: (f32, f32),
 }
 
 impl Framing {
@@ -97,6 +99,7 @@ impl Framing {
             size: (width * kept.0, height * kept.1),
             orientation,
             kept,
+            video: (video.0 as f32, video.1 as f32),
         })
     }
 
@@ -168,6 +171,10 @@ impl subtitles::render::Framing for Framing {
 
     fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
         Framing::place(self, rect)
+    }
+
+    fn pixels(&self) -> Option<(f32, f32)> {
+        Some(self.video)
     }
 }
 

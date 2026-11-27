@@ -3,7 +3,7 @@ use gpui::TestAppContext;
 use super::*;
 use crate::ass::{self, Dialogue, Script};
 use crate::cue::CueContent;
-use crate::render::testing::Turned;
+use crate::render::testing::{Known, Turned};
 use crate::text::parse_plain;
 
 fn bounds(left: f32, top: f32, right: f32, bottom: f32) -> Bounds<Pixels> {
@@ -174,6 +174,11 @@ fn text_is_laid_out_again_only_when_what_its_for_changes() {
             ..place(whole)
         };
         assert!(!laid.fits(&words, &base, &unknown));
+        // Or of other pixels.
+        let (hd, sd) = (&Known(Some((1920.0, 1080.0))), &Known(Some((720.0, 480.0))));
+        let sized = Laid::new(&words, &base, &place(hd), Places::default(), window);
+        assert!(sized.fits(&words, &base, &place(hd)));
+        assert!(!sized.fits(&words, &base, &place(sd)));
         // Kept while it fits, else laid out again.
         let marks = laid.marks.as_ptr();
         let laid = Laid::kept(Some(laid), &words, &base, &place(whole), window);

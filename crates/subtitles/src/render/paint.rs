@@ -117,8 +117,9 @@ fn paint(
 }
 
 /// What a layout takes from how the picture shows: how big it's decoded
-/// when it shows at some size, and where three of its corners go.
-type Fingerprint = ((f32, f32), [[f32; 2]; 3]);
+/// when it shows at some size, how many pixels it has, and where three of
+/// its corners go.
+type Fingerprint = ((f32, f32), Option<(f32, f32)>, [[f32; 2]; 3]);
 
 fn fingerprint(framing: &dyn Framing, picture: Bounds<Pixels>) -> Fingerprint {
     let corner = |x, y| {
@@ -126,7 +127,7 @@ fn fingerprint(framing: &dyn Framing, picture: Bounds<Pixels>) -> Fingerprint {
         [x, y]
     };
     let corners = [corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)];
-    (framing.decoded(picture), corners)
+    (framing.decoded(picture), framing.pixels(), corners)
 }
 
 /// Text laid out, and what for.

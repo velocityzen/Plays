@@ -137,3 +137,25 @@ pub(crate) fn near(seen: f32, expected: f32, slack: f32) {
         "{seen}, not {expected} (±{slack})"
     );
 }
+
+/// An upright picture, shown as big as it's decoded, of so many pixels
+/// across and down, if that's known.
+pub(crate) struct Known(pub(crate) Option<(f32, f32)>);
+
+impl Framing for Known {
+    fn fit(&self, bounds: Bounds<Pixels>, _: bool) -> Bounds<Pixels> {
+        bounds
+    }
+
+    fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32) {
+        (f32::from(shown.size.width), f32::from(shown.size.height))
+    }
+
+    fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
+        (rect, ContentTransform::IDENTITY)
+    }
+
+    fn pixels(&self) -> Option<(f32, f32)> {
+        self.0
+    }
+}

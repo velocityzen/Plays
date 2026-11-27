@@ -125,7 +125,8 @@ fn a_line_reads_as_the_same_words_at_any_moment_and_can_be_drawn(tc: TestCase) {
     assert_eq!(text.placement, start.placement);
     let styled = text.styled.unwrap();
     assert!(styled.size > 0.0 && styled.size.is_finite());
-    assert!(styled.outline >= 0.0 && styled.shadow >= 0.0);
+    assert!(styled.outline.iter().all(|&width| width >= 0.0));
+    assert!(styled.shadow.iter().all(|offset| offset.is_finite()));
     assert!(
         styled
             .position
@@ -151,7 +152,8 @@ fn any_header_gives_a_canvas_and_styles_lines_can_be_drawn_in(tc: TestCase) {
         assert!((1..=9).contains(&styled.alignment));
         // Sizes and margins as the script writes them.
         assert!(styled.size.is_finite());
-        assert!(styled.outline >= 0.0 && styled.shadow >= 0.0);
+        assert!(styled.outline.iter().all(|&width| width >= 0.0));
+        assert!(styled.shadow.iter().all(|offset| offset.is_finite()));
         assert!(styled.margins.iter().all(|margin| margin.is_finite()));
     }
 }

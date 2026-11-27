@@ -6,9 +6,9 @@ use gpui::TestAppContext;
 use super::*;
 use crate::ass::{self as script, Dialogue, Script};
 use crate::cue::CueContent;
-use crate::render::layout::text_marks;
+use crate::render::layout::{Framing, text_marks};
 use crate::render::raster;
-use crate::render::testing::{Canvas, GREY, Turned, canvas, extent, near};
+use crate::render::testing::{Canvas, GREY, Known, Turned, canvas, extent, near};
 use crate::style::SubtitleStyle;
 
 /// A font every test machine has.
@@ -46,8 +46,13 @@ fn events(lines: &[(i32, i32, &str)]) -> Vec<Text> {
 
 /// The script `texts` has, its styles in `font`.
 fn script_in(font: &str) -> Script {
+    script_with(font, "")
+}
+
+/// The script `texts` has, its styles in `font`, with more `info`.
+fn script_with(font: &str, info: &str) -> Script {
     Script::parse(&format!(
-        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n\
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n{info}\n\n[V4+ Styles]\n\
          Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, \
          BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n\
          Style: Default,{font},36,&H00FFFFFF,&H00000000,&H00000000,1,0,0,2,20,30,40\n\
@@ -461,6 +466,97 @@ fn outlines_shadows_and_boxes_are_as_wide_as_the_script_says() {
 }
 
 #[test]
+fn outlines_and_shadows_are_as_wide_and_far_across_and_down_as_the_script_says() {
+    let style = SubtitleStyle::default();
+    let draw = |style_name: &str, text: &str| drawn(texts(FONT, &[(style_name, text)]), &style);
+    let [left, top, right, bottom] = ink(&draw("Default", "HHHH")).unwrap();
+    let edges = |text: &str| shade(&draw("Default", text)).unwrap();
+    let [wide_left, wide_top, wide_right, wide_bottom] = edges(r"{\xbord4}HHHH");
+    near(wide_left, left - 4.0, 1.5);
+    near(wide_right, right + 4.0, 1.5);
+    near(wide_top, top, 1.5);
+    near(wide_bottom, bottom, 1.5);
+    let [tall_left, tall_top, tall_right, tall_bottom] = edges(r"{\ybord4}HHHH");
+    near(tall_left, left, 1.5);
+    near(tall_right, right, 1.5);
+    near(tall_top, top - 4.0, 1.5);
+    near(tall_bottom, bottom + 4.0, 1.5);
+    // Shadows go left and up too.
+    let [shadow_left, shadow_top, ..] = edges(r"{\xshad-4\yshad-3\4a&H00&}HHHH");
+    near(shadow_left, left - 4.0, 1.5);
+    near(shadow_top, top - 3.0, 1.5);
+    // Each in its own units across and down: here twice as many pixels
+    // across as down. (Its Format line is its own, which would scale them
+    // with the canvas.)
+    let script = script_with(
+        FONT,
+        "LayoutResX: 320\nLayoutResY: 360\nScaledBorderAndShadow: no",
+    );
+    let in_layout = |text: &str| {
+        let source = format!("0,0,Default,,0,0,0,,{text}");
+        let line = Dialogue::parse(&source);
+        let text = script::parse(line.text, Some((&script, &line))).unwrap();
+        shade(&drawn(vec![text], &style)).unwrap()
+    };
+    let [wide_left, wide_top, ..] = in_layout(r"{\bord4}HHHH");
+    near(wide_left, left - 8.0, 1.5);
+    near(wide_top, top - 4.0, 1.5);
+    let [_, _, far_right, far_bottom] = in_layout(r"{\shad4\4a&H00&}HHHH");
+    near(far_right, right + 8.0, 1.5);
+    near(far_bottom, bottom + 4.0, 1.5);
+    // Boxes reach out as far as their outlines across and down, and their
+    // shadows go either way.
+    let [_, _, _, plain_bottom] = shade(&draw("Box", "HHHH")).unwrap();
+    let [_, _, _, below] = shade(&draw("Box", r"{\yshad4\4a&H00&}HHHH")).unwrap();
+    near(below, plain_bottom + 4.0, 1.5);
+    let [box_left, box_top, _, box_bottom] = shade(&draw("Box", r"{\xbord10\ybord2}HHHH")).unwrap();
+    assert!(
+        box_left < left - 10.0 && box_left > left - 16.0,
+        "{box_left}"
+    );
+    near(box_bottom - box_top + 1.0, 36.0 + 4.0, 1.5);
+}
+
+/// How many pixels a unit of outlines and shadows is in a script 640 ×
+/// 360 with more `info`, shown 1280 × 720, as `framing` shows it.
+fn border_units(info: &str, framing: Option<&dyn Framing>) -> (f32, f32) {
+    let script = Script::parse(&format!(
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n{info}\n"
+    ));
+    let line = Dialogue::parse("0,0,Default,,0,0,0,,x");
+    let text = script::parse(line.text, Some((&script, &line))).unwrap();
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(1280.), px(720.)),
+    };
+    let place = TextPlace {
+        picture,
+        framing,
+        visible: picture,
+        area: picture,
+        controls_top: None,
+    };
+    border_scale(text.styled.as_ref().unwrap(), &place)
+}
+
+#[test]
+fn outlines_and_shadows_are_in_the_canvas_the_layout_or_the_videos_pixels() {
+    let hd = &Known(Some((1920.0, 1080.0)));
+    let unknown = &Known(None);
+    let scaled = "ScaledBorderAndShadow: yes";
+    assert_eq!(border_units(scaled, Some(hd)), (2.0, 2.0));
+    assert_eq!(
+        border_units("", Some(hd)),
+        (1280.0 / 1920.0, 720.0 / 1080.0)
+    );
+    let layout = "LayoutResX: 320\nLayoutResY: 360";
+    assert_eq!(border_units(layout, Some(hd)), (4.0, 2.0));
+    // Without the video's size, the canvas.
+    assert_eq!(border_units("", Some(unknown)), (2.0, 2.0));
+    assert_eq!(border_units("", None), (2.0, 2.0));
+}
+
+#[test]
 fn underlines_and_strikethroughs_rule_across_the_letters() {
     let style = SubtitleStyle::default();
     let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
@@ -530,7 +626,7 @@ fn a_clip_turns_with_the_picture() {
 fn outlines_ring_their_letters_more_densely_the_wider_they_are() {
     let radii = |width: f32| {
         let mut radii: Vec<(u32, usize)> = Vec::new();
-        for (x, y) in ring(width) {
+        for (x, y) in ring([width; 2]) {
             let radius = (x.hypot(y) * 100.0).round() as u32;
             match radii.last_mut() {
                 Some((last, count)) if *last == radius => *count += 1,
@@ -539,7 +635,7 @@ fn outlines_ring_their_letters_more_densely_the_wider_they_are() {
         }
         radii
     };
-    assert!(ring(0.0).is_empty());
+    assert!(ring([0.0; 2]).is_empty());
     assert_eq!(radii(1.5), [(150, 8)], "a thin one, 8 around");
     assert_eq!(radii(2.5), [(250, 16)], "past 2, 16");
     assert_eq!(radii(6.0), [(300, 16), (600, 16)], "a ring each 3 out");

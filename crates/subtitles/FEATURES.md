@@ -11,7 +11,9 @@ Read:
 - sections by how they start, byte order marks; whole numbers, colours
   and flags as libass reads them
 - PlayResX and PlayResY, one from the other in whole numbers, 384×288
-  without either; WrapStyle
+  without either; WrapStyle; ScriptType
+- ScaledBorderAndShadow, without it yes for scripts with Format lines of
+  their own and FFmpeg's conversions; LayoutResX and LayoutResY
 - `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
   fields: name, font, size, four colours, bold, italic, underline,
   strikeout, BorderStyle 1 and 3, outline, shadow, alignment (SSA's too),
@@ -26,7 +28,8 @@ Read:
 - tags' arguments, numbers and colours as libass reads them
 - `\fn` (past an `@`) `\fs` `\fs+` `\fs-` `\b` and weights `\i` `\u` `\s`
   `\r` `\rStyle`
-- `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\shad`
+- `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\xbord` `\ybord` `\shad`
+  `\xshad` `\yshad`
 - `\an` `\a` `\pos` `\move` `\q`; `\org` only as keeping a line in
   place
 - `\clip` `\iclip` (rectangles)
@@ -46,6 +49,8 @@ Drawn:
   from the top and middle, and kept in place while they show; not those
   `\pos`, `\move`, `\t` or `\org` place or change
 - shadow, outline, fill; BorderStyle 3 boxes; underline, strikeout
+- outlines and shadows across and down on their own, in the canvas, the
+  LayoutRes or the video's pixels
 - rectangular clips on screen, in screenshots and Picture in Picture
 - karaoke, moves, fades and transitions at each moment, from lines read
   once
@@ -64,7 +69,6 @@ Different on purpose:
 
 To do:
 
-- MM-595 ScaledBorderAndShadow, LayoutRes, outlines and shadows per axis
 - MM-596 boxes per run, BorderStyle 4, outlined underlines
 - MM-597 `\kf` and `\K` sweeps
 - MM-598 Banner and Scroll

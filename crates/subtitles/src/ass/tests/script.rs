@@ -54,7 +54,7 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
             styled.shadow,
             styled.boxed
         ),
-        ("Arial", 20.0, 2.0, 1.5, false)
+        ("Arial", 20.0, [2.0; 2], [1.5; 2], false)
     );
     assert_eq!(
         look(&text, 0),
@@ -133,7 +133,7 @@ fn a_header_without_sizes_or_styles_is_taken_as_libass_takes_it() {
             styled.outline,
             styled.shadow
         ),
-        ("Arial", 18.0, 2, [20.0; 3], 2.0, 3.0)
+        ("Arial", 18.0, 2, [20.0; 3], [2.0; 2], [3.0; 2])
     );
     assert_eq!(look(&text, 0).secondary, 0x00ff_ffff);
 }
@@ -227,7 +227,15 @@ fn a_style_line_without_a_format_is_read_in_its_formats_fields() {
             styled.alignment,
             styled.margins
         ),
-        ("Tahoma", 24.0, false, 3.0, 1.5, 8, [10.0, 20.0, 30.0])
+        (
+            "Tahoma",
+            24.0,
+            false,
+            [3.0; 2],
+            [1.5; 2],
+            8,
+            [10.0, 20.0, 30.0]
+        )
     );
     assert!(text.spans[0].bold && text.spans[0].italic);
     let ssa = look(&text, 0);
@@ -465,4 +473,167 @@ fn a_headers_wrap_style_is_a_whole_number_of_its_script_info() {
     assert_eq!(wrap("[Script Info]\nwrapstyle:1x"), 1);
     assert_eq!(wrap("[Script Info]\nWrapStyle: 7"), 7);
     assert_eq!(wrap("[V4+ Styles]\nWrapStyle: 2"), 0);
+}
+
+#[test]
+fn outlines_and_shadows_are_in_the_size_the_header_says() {
+    let borders = |info: &str| {
+        Script::parse(&format!(
+            "[Script Info]\nPlayResX: 640\nPlayResY: 360\n{info}\n"
+        ))
+        .borders
+    };
+    assert_eq!(borders("ScaledBorderAndShadow: yes"), Some((640.0, 360.0)));
+    assert_eq!(borders("ScaledBorderAndShadow: no"), None);
+    assert_eq!(borders(""), None, "the video's own pixels without one");
+    // LayoutRes, both of them, unless they're scaled.
+    let layout = "LayoutResX: 1280\nLayoutResY: 720";
+    assert_eq!(borders(layout), Some((1280.0, 720.0)));
+    assert_eq!(borders("LayoutResX: 1280"), None);
+    assert_eq!(borders("LayoutResY: 720"), None);
+    assert_eq!(borders("LayoutResX: 1280\nLayoutResY: 0"), None);
+    assert_eq!(borders("LayoutResX: -1\nLayoutResY: 720"), None);
+    assert_eq!(
+        borders(&format!("{layout}\nScaledBorderAndShadow: yes")),
+        Some((640.0, 360.0))
+    );
+    // In the canvas libass takes without a size.
+    assert_eq!(
+        Script::parse("[Script Info]\nScaledBorderAndShadow: 1").borders,
+        Some((384.0, 288.0))
+    );
+}
+
+const DEFAULT_LINE: &str = "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,\
+                            0,0,0,0,100,100,0,0,1,2,1.5,2,10,12,14,1";
+const EVENTS_LINE: &str =
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text";
+
+#[test]
+fn scripts_libass_once_scaled_are_scaled_without_a_scaled_border_and_shadow() {
+    let borders = |header: &str| Script::parse(header).borders;
+    let ass = |info: &str, styles: &str, events: &str| {
+        borders(&format!(
+            "[Script Info]\nScriptType: v4.00+\n{info}\n\n[V4+ Styles]\n{styles}\n\n\
+             [Events]\n{events}\n"
+        ))
+    };
+    let styles = format!("{FORMAT_LINE}\n{DEFAULT_LINE}");
+    assert_eq!(ass("", &styles, EVENTS_LINE), None, "the standard formats");
+    // A Format line of its own, of styles or events.
+    let own = "Format: Name, Fontname, Fontsize\nStyle: Default,Arial,20";
+    assert_eq!(ass("", own, EVENTS_LINE), Some(CANVAS));
+    assert_eq!(ass("", &styles, "Format: Start, End, Text"), Some(CANVAS));
+    assert_eq!(
+        ass("ScaledBorderAndShadow: no", own, EVENTS_LINE),
+        None,
+        "unless it says"
+    );
+    // SSA's, in an SSA script.
+    let ssa_events = EVENTS_LINE.replace("Layer", "Marked");
+    let ssa = |styles_format: &str, events: &str| {
+        borders(&format!(
+            "[Script Info]\nScriptType: v4.00\n\n[V4 Styles]\nFormat: {styles_format}\n\n\
+             [Events]\n{events}\n"
+        ))
+    };
+    assert_eq!(ssa(SSA_FORMAT, &ssa_events), None);
+    assert_eq!(ssa(FORMAT, &ssa_events), Some(CANVAS));
+    assert_eq!(ssa(SSA_FORMAT, EVENTS_LINE), Some(CANVAS));
+    // An ASS script's ScriptType says, before its styles' section.
+    let events = |info: &str, events: &str| {
+        borders(&format!("[Script Info]\n{info}\n\n[Events]\n{events}\n"))
+    };
+    assert_eq!(events("ScriptType: V4.00+", EVENTS_LINE), None);
+    // Without either, SSA's.
+    assert_eq!(events("", &ssa_events), None);
+    assert_eq!(events("", EVENTS_LINE), Some(CANVAS));
+    // Whichever says last, of ScriptTypes read from their ends and styles
+    // sections.
+    assert_eq!(
+        events("ScriptType: v4.00+\nScriptType: 4.00", &ssa_events),
+        None
+    );
+    assert_eq!(
+        events("ScriptType: v4.00+\nScriptType: v5", EVENTS_LINE),
+        None,
+        "not one of them"
+    );
+    let after = |kind: &str, styles: &str, format: &str, events: &str| {
+        borders(&format!(
+            "[Script Info]\nScriptType: {kind}\n\n{styles}\nFormat: {format}\n\n\
+             [Events]\n{events}\n"
+        ))
+    };
+    assert_eq!(
+        after("v4.00+", "[V4 Styles]", SSA_FORMAT, &ssa_events),
+        None
+    );
+    assert_eq!(after("v4.00", "[V4+ Styles]", FORMAT, EVENTS_LINE), None);
+}
+
+#[test]
+fn scripts_ffmpeg_wrote_from_other_formats_are_scaled() {
+    let header = |comment: &str, info: &str, styles: &str| {
+        format!(
+            "[Script Info]\n{comment}\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\n{info}\n\n\
+             [V4+ Styles]\n{FORMAT_LINE}\n{styles}\n\n[Events]\n{EVENTS_LINE}\n"
+        )
+    };
+    let by_ffmpeg = "; Script generated by FFmpeg/Lavc58.134.100";
+    let borders = |comment: &str, info: &str, styles: &str| {
+        Script::parse(&header(comment, info, styles)).borders
+    };
+    assert_eq!(borders(by_ffmpeg, "", DEFAULT_LINE), Some(CANVAS));
+    // Keys libass doesn't note are as good as none, and those of other
+    // sections aren't its script info's.
+    assert_eq!(borders(by_ffmpeg, "Title: x", DEFAULT_LINE), Some(CANVAS));
+    let events_key =
+        header(by_ffmpeg, "", DEFAULT_LINE).replace("[Events]", "[Events]\nWrapStyle: 0");
+    assert_eq!(Script::parse(&events_key).borders, Some(CANVAS));
+    // Not without its comment, with keys it didn't write, or other styles.
+    assert_eq!(
+        borders("; Script generated by Aegisub", "", DEFAULT_LINE),
+        None
+    );
+    assert_eq!(borders(by_ffmpeg, "WrapStyle: 0", DEFAULT_LINE), None);
+    assert_eq!(
+        borders(by_ffmpeg, "ScaledBorderAndShadow: no", DEFAULT_LINE),
+        None
+    );
+    let two = format!(
+        "{DEFAULT_LINE}\n{}",
+        DEFAULT_LINE.replace("Default", "Sign")
+    );
+    assert_eq!(borders(by_ffmpeg, "", &two), None);
+    let other = DEFAULT_LINE.replace("Default", "Other");
+    assert_eq!(borders(by_ffmpeg, "", &other), None);
+    // Its comment in its script info only.
+    let elsewhere =
+        header("", "", DEFAULT_LINE).replace("[Events]", &format!("[Events]\n{by_ffmpeg}"));
+    assert_eq!(Script::parse(&elsewhere).borders, None);
+    let without = header(by_ffmpeg, "", DEFAULT_LINE).replace("PlayResY: 288\n", "");
+    assert_eq!(Script::parse(&without).borders, None, "with all it wrote");
+}
+
+#[test]
+fn a_headers_yes_is_yes_or_a_whole_number_above_0() {
+    for value in [
+        "yes",
+        "YES",
+        "Yes, please",
+        "1",
+        "+2",
+        "007",
+        " 3",
+        "1.5",
+        "2x",
+    ] {
+        assert!(yes(value), "{value}");
+    }
+    for value in [
+        "no", "", "0", "-1", "+0", "00", "0.5", "x1", "y", "+-1", "-0",
+    ] {
+        assert!(!yes(value), "{value}");
+    }
 }

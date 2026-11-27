@@ -179,8 +179,13 @@ pub struct Styled {
     pub font: Arc<str>,
     /// How tall its letters are.
     pub size: f32,
-    pub outline: f32,
-    pub shadow: f32,
+    /// How wide its outline is, across and down, and how far its shadow
+    /// is from it, which may be up or to the left.
+    pub outline: [f32; 2],
+    pub shadow: [f32; 2],
+    /// The size outlines and shadows are in: the canvas, if they're
+    /// scaled with it, or another; none for the video's own pixels.
+    pub borders: Option<(f32, f32)>,
     /// A box behind each row, in its outline color, rather than an
     /// outline.
     pub boxed: bool,

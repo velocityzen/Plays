@@ -1,7 +1,8 @@
 //! Lines of an ASS or SSA track laid out as its script has them: in its
 //! fonts, sizes and colors, at their alignments within their margins or
 //! where `\pos` puts them, with outlines, shadows or boxes as wide as it
-//! says, all at the size the picture shows the script's canvas at. Lines
+//! says, all at the size the picture shows the script's canvas at, outlines
+//! and shadows across and down in the units its header says. Lines
 //! placed by their alignment stack, the first nearest its edge, and go in
 //! the part of the picture that shows; those placed by `\pos` go where it
 //! says on the picture, wherever it is. A clipped line shows only within
@@ -56,8 +57,10 @@ struct Line<'a> {
     line_height: f32,
     wrap_width: f32,
     height: f32,
-    outline: f32,
-    shadow: f32,
+    /// How wide its outline is, and how far its shadow is, across and
+    /// down, in pixels.
+    outline: [f32; 2],
+    shadow: [f32; 2],
     /// How far across its text goes from the left of where it wraps.
     extent: (f32, f32),
     /// The left of where it wraps, and its top.
@@ -121,19 +124,35 @@ pub(crate) fn styled_marks(
 /// How many pixels a unit of `styled`'s script is, across and down: the
 /// decoded picture is its canvas.
 fn script_scale(styled: &Styled, place: &TextPlace) -> (f32, f32) {
+    per(decoded(place), styled.canvas)
+}
+
+/// How many pixels a unit of `styled`'s outlines and shadows is, across
+/// and down: the decoded picture is the size its script has them in, else
+/// the video's own size, else its canvas.
+fn border_scale(styled: &Styled, place: &TextPlace) -> (f32, f32) {
+    let units = styled
+        .borders
+        .or_else(|| place.framing.and_then(|framing| framing.pixels()))
+        .unwrap_or(styled.canvas);
+    per(decoded(place), units)
+}
+
+/// How wide and tall the decoded picture shows, in pixels.
+fn decoded(place: &TextPlace) -> (f32, f32) {
     let picture = place.picture;
-    let (width, height) = place.framing.map_or(
+    place.framing.map_or(
         (
             f32::from(picture.size.width),
             f32::from(picture.size.height),
         ),
         |framing| framing.decoded(picture),
-    );
-    let (canvas_width, canvas_height) = styled.canvas;
-    (
-        width / canvas_width.max(1.0),
-        height / canvas_height.max(1.0),
     )
+}
+
+/// How many of `pixels` there are to a unit of `units`, across and down.
+fn per((width, height): (f32, f32), (across, down): (f32, f32)) -> (f32, f32) {
+    (width / across.max(1.0), height / down.max(1.0))
 }
 
 /// Where a point of `styled`'s script shows, turned and cropped with the
@@ -223,18 +242,20 @@ fn shape<'a>(
             shape_range(0..text.text.len(), color, window)
         }
     };
-    let (outline, shadow) = (styled.outline * down, styled.shadow * down);
+    let (x, y) = border_scale(styled, place);
+    let outline = [styled.outline[0] * x, styled.outline[1] * y];
+    let shadow = [styled.shadow[0] * x, styled.shadow[1] * y];
     let fills = if wrapped {
         shaped(|look| look.fill, window)
     } else {
         parts
     };
-    let outlines = if outline > 0.0 && !styled.boxed {
+    let outlines = if outline.iter().any(|&width| width > 0.0) && !styled.boxed {
         shaped(|look| look.outline, window)
     } else {
         Vec::new()
     };
-    let shadows = if shadow > 0.0 && !styled.boxed {
+    let shadows = if shadow != [0.0; 2] && !styled.boxed {
         shaped(|look| look.shadow, window)
     } else {
         Vec::new()
@@ -631,20 +652,21 @@ fn rows(line: &WrappedLine, x: f32, width: f32, align: TextAlign) -> Vec<(f32, f
         .collect()
 }
 
-/// Copies of a text drawn around itself, `width` from it at most, in
-/// rings close enough together that nothing shows between them.
-fn ring(width: f32) -> Vec<(f32, f32)> {
-    if width <= 0.0 {
+/// Copies of a text drawn around itself, `across` and `down` from it at
+/// most, in rings close enough together that nothing shows between them.
+fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
+    let widest = across.max(down);
+    if widest <= 0.0 {
         return Vec::new();
     }
-    let rings = (width / OUTLINE_RING).ceil().clamp(1.0, OUTLINE_RINGS);
+    let rings = (widest / OUTLINE_RING).ceil().clamp(1.0, OUTLINE_RINGS);
     let mut offsets = Vec::new();
     for ring in 1..=rings as usize {
-        let radius = width * ring as f32 / rings;
-        let steps = if radius <= 2.0 { 8 } else { 16 };
+        let part = ring as f32 / rings;
+        let steps = if widest * part <= 2.0 { 8 } else { 16 };
         offsets.extend((0..steps).map(|step| {
             let angle = TAU * step as f32 / steps as f32;
-            (radius * angle.cos(), radius * angle.sin())
+            (across * part * angle.cos(), down * part * angle.sin())
         }));
     }
     offsets
@@ -685,10 +707,10 @@ fn marks(line: &Line) -> Vec<TextMark> {
         .first()
         .and_then(|span| span.look)
         .unwrap_or(PLAIN);
-    let shadowed = (line.shadow, line.shadow);
+    let shadowed = (line.shadow[0], line.shadow[1]);
     if line.styled.boxed {
         let boxes = boxes(line, &parts);
-        if line.shadow > 0.0 {
+        if line.shadow != [0.0; 2] {
             marks.extend(boxes.iter().map(|&bounds| TextMark::Background {
                 bounds: bounds + point(px(shadowed.0), px(shadowed.1)),
                 radius: px(0.),
@@ -738,10 +760,10 @@ fn marks(line: &Line) -> Vec<TextMark> {
 }
 
 /// A box behind each row of `line`'s `parts` but empty ones, as far out as
-/// its outline is wide; only the first and last reach out above and
-/// below.
+/// its outline is wide across and down; only the first and last reach out
+/// above and below.
 fn boxes(line: &Line, parts: &[(f32, Vec<(f32, f32)>)]) -> Vec<Bounds<Pixels>> {
-    let pad = line.outline;
+    let [beside, pad] = line.outline;
     let rows: Vec<(f32, f32, f32)> = parts
         .iter()
         .flat_map(|(top, rows)| {
@@ -758,8 +780,11 @@ fn boxes(line: &Line, parts: &[(f32, Vec<(f32, f32)>)]) -> Vec<Bounds<Pixels>> {
             let above = if at == 0 { pad } else { 0.0 };
             let below = if at == last { pad } else { 0.0 };
             Bounds {
-                origin: point(px(left - pad), px(top - above)),
-                size: size(px(width + 2.0 * pad), px(line.line_height + above + below)),
+                origin: point(px(left - beside), px(top - above)),
+                size: size(
+                    px(width + 2.0 * beside),
+                    px(line.line_height + above + below),
+                ),
             }
         })
         .collect()
