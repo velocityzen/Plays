@@ -2,6 +2,8 @@ use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
 
 use super::*;
 use crate::api::{self, Invocation};
+use crate::media::tests::made::media;
+use crate::media::tracks::TrackKind;
 use crate::ui::framing::{ASPECT_RATIOS, CROPS};
 use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
@@ -56,11 +58,12 @@ fn a_file_opened_again_shows_and_syncs_as_it_was_set_to(cx: &mut TestAppContext)
     assert_ne!(adjusted.0, Adjustments::default());
     assert_eq!((adjusted.1, adjusted.2), (0.25, -0.5));
 
-    // Another file in its place shows as it is; this one again, as it was.
+    // Another file in its place shows as it is, though synced as this one
+    // was; this one again, as it was.
     block.update(&mut cx, |view, cx| {
         view.play_instead(fixture("clip.mp4"), cx)
     });
-    assert_eq!(set(&block, &cx), (Adjustments::default(), 0.0, 0.0));
+    assert_eq!(set(&block, &cx), (Adjustments::default(), 0.25, -0.5));
     opened(window, &mut cx);
     block.update(&mut cx, |view, cx| {
         view.play_instead(fixture("clip-subs.mkv"), cx)
@@ -73,4 +76,96 @@ fn a_file_opened_again_shows_and_syncs_as_it_was_set_to(cx: &mut TestAppContext)
     cx.run_until_parked();
     let block = open(&mut cx);
     assert_eq!(set(&block, &cx), adjusted, "in a block of its own");
+}
+
+/// Two episodes in a folder of their own, each clip-languages.mkv: English
+/// (1) and German (2) audio, and English (3) and French (4) subtitles.
+fn episodes_in_languages() -> [PathBuf; 2] {
+    let clip = fixture("clip-languages.mkv");
+    let clip = clip.to_str().expect("a path in UTF-8");
+    ["1", "2"].map(|episode| {
+        media(
+            &format!("languages/{episode}.mkv"),
+            &["-i", clip, "-map", "0", "-c", "copy"],
+        )
+    })
+}
+
+/// What `block` plays once its file has opened and its folder is looked
+/// through: its audio and subtitle tracks, and their delays.
+fn plays(
+    block: &Entity<PlayerView>,
+    cx: &mut VisualTestContext,
+) -> (Option<usize>, Option<usize>, f64, f64) {
+    let ready = testing::wait_until(cx, |cx| {
+        block.read_with(cx, |view, _| {
+            view.player().is_known() && view.knows_neighbors()
+        })
+    });
+    assert!(ready, "it opens");
+    block.read_with(cx, |view, _| {
+        let player = view.player();
+        let info = player.info().expect("known");
+        (
+            info.audio_track,
+            info.subtitle_track,
+            player.audio_delay(),
+            player.subtitle_delay(),
+        )
+    })
+}
+
+#[gpui::test]
+fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, false, |s| {
+            s.languages.audio = vec!["eng".to_owned()];
+            s.languages.subtitles = vec!["eng".to_owned()];
+        });
+    });
+    let [first, _] = episodes_in_languages();
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![first], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    assert_eq!(
+        plays(&block, &mut cx),
+        (Some(1), Some(3), 0.0, 0.0),
+        "as preferred"
+    );
+    let step = |direction: i32, cx: &mut VisualTestContext| {
+        block.update(cx, |view, cx| view.open_neighbor(direction, cx));
+        cx.run_until_parked();
+        plays(&block, cx)
+    };
+
+    block.update(&mut cx, |view, cx| {
+        view.select_track_number(TrackKind::Audio, Some(2), cx);
+        view.select_track_number(TrackKind::Subtitle, Some(2), cx);
+        view.set_audio_delay(0.25, cx);
+        view.set_subtitle_delay(-0.5, cx);
+    });
+    assert_eq!(
+        step(1, &mut cx),
+        (Some(2), Some(4), 0.25, -0.5),
+        "the next as the first was picked to play"
+    );
+
+    // Hidden in the second; the first is as picked in it, and the second
+    // as in it, hidden, though French was picked in the first.
+    block.update(&mut cx, |view, cx| view.turn_subtitles(|_| false, cx));
+    assert_eq!(step(-1, &mut cx), (Some(2), Some(4), 0.25, -0.5));
+    assert_eq!(step(1, &mut cx), (Some(2), None, 0.25, -0.5));
+
+    // With nothing kept of files, what's picked goes on past a file nothing
+    // is picked in.
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.resume_files = false));
+    block.update(&mut cx, |view, cx| {
+        view.select_track_number(TrackKind::Subtitle, Some(1), cx);
+    });
+    assert_eq!(step(-1, &mut cx), (Some(2), Some(3), 0.25, -0.5));
+    assert_eq!(step(1, &mut cx), (Some(2), Some(3), 0.25, -0.5));
 }

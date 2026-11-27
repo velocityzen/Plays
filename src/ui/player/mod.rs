@@ -50,7 +50,7 @@ use super::theme::motion::LEVEL_FALLOFF;
 use crate::api::events::cues;
 use crate::api::{self, Id, Invocation, Run};
 use crate::media::decoder::MediaInfo;
-use crate::media::picking::{Picked, Wanted};
+use crate::media::picking::{Carried, Picked, Wanted};
 use crate::media::picture::PictureId;
 use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 use crate::progress::{self, Kept, Note};
@@ -134,6 +134,9 @@ pub struct PlayerView {
     /// The tracks picked in its file, since it opened or before, as
     /// `progress` keeps them for it.
     picked: Picked,
+    /// The languages picked in the files it played before this one, for
+    /// those it plays in their place.
+    carried: Carried,
     /// How the picture is turned, reshaped and cropped.
     adjustments: Adjustments,
     /// Where the picture was last drawn in the window, for Picture in
@@ -294,6 +297,7 @@ impl PlayerView {
             osd: None,
             hidden_subtitles: None,
             picked,
+            carried: Carried::default(),
             adjustments: Adjustments::default(),
             picture_bounds: Rc::default(),
             pip: None,
@@ -458,7 +462,9 @@ impl PlayerView {
     }
 
     /// Play `source` instead, at the same volume, muted and looping as this
-    /// file is, and playing if `playing` (or files start playing).
+    /// file is, and playing if `playing` (or files start playing): in the
+    /// languages picked in this one, its subtitles hidden if they are, and
+    /// with its delays, where it has none of its own.
     fn switch_to(&mut self, source: Source, playing: bool, cx: &mut Context<Self>) {
         if let Source::File(path) = &source {
             recents::note_file(path, cx);
@@ -471,8 +477,16 @@ impl PlayerView {
         let settings = cx.global::<Settings>();
         let autoplay = playing || settings.autoplay;
         let player = self.playback.local();
+        let info = player.info();
+        let tracks = info
+            .as_deref()
+            .map_or(&[][..], |info| info.tracks.as_slice());
+        self.carried = std::mem::take(&mut self.carried).on(self.picked, tracks);
+        let delays = (player.audio_delay(), player.subtitle_delay());
         let wanted = wanted(&source, cx);
+        // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
+        let wanted = wanted.carrying(&self.carried);
         let options = PlayerOptions {
             autoplay: autoplay && casting.is_none(),
             looping: player.is_looping(),
@@ -487,6 +501,7 @@ impl PlayerView {
         self.playback.reopen(source, options);
         self.adjustments = Adjustments::default();
         self.resume(cx);
+        self.carry_delays(delays);
         self.find_neighbors(cx);
         self.playback.set_muted(muted);
         self.drawn = None;
@@ -499,6 +514,19 @@ impl PlayerView {
             self.cast_once_known(device, autoplay, cx);
         }
         cx.notify();
+    }
+
+    /// Hear and show its file `delays` (audio's, subtitles') late, as the
+    /// one it played before was, where this one has none of its own.
+    fn carry_delays(&mut self, (audio, subtitles): (f64, f64)) {
+        let player = self.playback.local();
+        let own = (player.audio_delay(), player.subtitle_delay());
+        if own.0 == 0.0 {
+            self.playback.set_audio_delay(audio);
+        }
+        if own.1 == 0.0 {
+            self.playback.set_subtitle_delay(subtitles);
+        }
     }
 
     /// Take where the block is in its window, and where the mouse is, as

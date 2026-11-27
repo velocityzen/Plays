@@ -1,5 +1,6 @@
 //! Which tracks play as a file opens: the ones picked in it before, as
-//! `progress` keeps them with where it was left; else those in the first
+//! `progress` keeps them with where it was left; else, opened in another's
+//! place, those in the languages picked there; else those in the first
 //! language Settings prefer that it has; else the ones it wants played.
 
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,49 @@ impl Picked {
     }
 }
 
+/// The languages picked in a block's files, for the files it plays in
+/// their place: the next or previous one, say. Each is the last picked
+/// in any of them, so it goes on past a file nothing was picked in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Carried {
+    /// The audio's language.
+    pub audio: Option<String>,
+    /// The subtitles' language, or none for subtitles hidden.
+    pub subtitles: Option<Shown>,
+}
+
+/// Subtitles carried to another file: hidden, or in a language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Off,
+    In(String),
+}
+
+impl Carried {
+    /// What goes on from a file that has `tracks` and played `picked`:
+    /// the languages of the tracks picked, else of those picked before.
+    /// A track picked in no known language carries none.
+    #[must_use]
+    pub fn on(self, picked: Picked, tracks: &[Track]) -> Self {
+        let language = |kind, index| {
+            tracks
+                .iter()
+                .find(|t| t.kind == kind && t.index == index)
+                .and_then(|t| t.language.clone())
+        };
+        let audio = match picked.audio {
+            Some(index) => language(TrackKind::Audio, index),
+            None => self.audio,
+        };
+        let subtitles = match picked.subtitles {
+            Some(Subtitles::Off) => Some(Shown::Off),
+            Some(Subtitles::Track(index)) => language(TrackKind::Subtitle, index).map(Shown::In),
+            None => self.subtitles,
+        };
+        Self { audio, subtitles }
+    }
+}
+
 /// The tracks to play as a file opens.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wanted {
@@ -64,7 +108,31 @@ fn in_language(track: &Track, language: &str) -> bool {
         .is_some_and(|its| same_language(its, language))
 }
 
+/// `languages` with `language` first, and not again after.
+fn first(languages: &mut Vec<String>, language: &str) {
+    languages.retain(|its| !same_language(its, language));
+    languages.insert(0, language.to_owned());
+}
+
 impl Wanted {
+    /// As wanted, with `carried` from the file played before: the tracks
+    /// picked in this one still first, then the languages carried, before
+    /// those preferred; subtitles hidden there are here, unless picked.
+    #[must_use]
+    pub fn carrying(mut self, carried: &Carried) -> Self {
+        if let Some(language) = &carried.audio {
+            first(&mut self.audio_languages, language);
+        }
+        match &carried.subtitles {
+            Some(Shown::Off) => {
+                self.picked.subtitles.get_or_insert(Subtitles::Off);
+            }
+            Some(Shown::In(language)) => first(&mut self.subtitle_languages, language),
+            None => {}
+        }
+        self
+    }
+
     /// The audio track to play, if one is wanted: the one picked before, if
     /// the file has it; else in the first language preferred it has its
     /// default track in that language, or else its first. `None` leaves it

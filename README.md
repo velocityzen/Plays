@@ -60,6 +60,7 @@ GPU-accelerated UI framework.
 - Preferred audio and subtitle languages, found by typing and dragged into
   order
 - Audio and subtitle delay
+- The languages and delays picked in a file go on to the next
 
 ### Windows and blocks
 

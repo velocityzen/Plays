@@ -240,3 +240,120 @@ fn picks_are_kept_short() {
         assert_eq!(read, picked);
     }
 }
+
+fn languages(codes: &[&str]) -> Vec<String> {
+    codes.iter().map(|&code| code.to_owned()).collect()
+}
+
+#[test]
+fn the_languages_picked_go_on_past_files_nothing_is_picked_in() {
+    let tracks = [
+        audio(1, "eng"),
+        audio(2, "jpn"),
+        subtitles(3, "eng"),
+        subtitles(4, "fre"),
+        track(5, TrackKind::Audio, None),
+    ];
+    let picked = Picked {
+        audio: Some(2),
+        subtitles: Some(Subtitles::Track(4)),
+    };
+    let carried = Carried::default().on(picked, &tracks);
+    let japanese_french = Carried {
+        audio: Some("jpn".to_owned()),
+        subtitles: Some(Shown::In("fre".to_owned())),
+    };
+    assert_eq!(carried, japanese_french);
+    assert_eq!(
+        carried.clone().on(Picked::default(), &[]),
+        carried,
+        "on past a file nothing is picked in"
+    );
+
+    let hidden = Picked {
+        audio: Some(5),
+        subtitles: Some(Subtitles::Off),
+    };
+    let unknown = Carried {
+        audio: None,
+        subtitles: Some(Shown::Off),
+    };
+    assert_eq!(
+        carried.on(hidden, &tracks),
+        unknown,
+        "hidden, and in no language known"
+    );
+    let not_audio = Picked {
+        audio: Some(3),
+        subtitles: None,
+    };
+    assert_eq!(
+        Carried::default().on(not_audio, &tracks),
+        Carried::default(),
+        "a track of its kind"
+    );
+}
+
+#[test]
+fn a_file_plays_in_the_languages_carried_to_it_unless_picked_in_it() {
+    let tracks = [
+        audio(1, "eng"),
+        audio(2, "jpn"),
+        subtitles(3, "eng"),
+        subtitles(4, "fre"),
+    ];
+    let preferred = Wanted {
+        picked: Picked::default(),
+        audio_languages: languages(&["eng"]),
+        subtitle_languages: languages(&["eng", "fre"]),
+    };
+    let tracks_for =
+        |wanted: &Wanted| (wanted.audio_track(&tracks), wanted.subtitle_track(&tracks));
+    let japanese_french = Carried {
+        audio: Some("ja".to_owned()),
+        subtitles: Some(Shown::In("fre".to_owned())),
+    };
+    let carrying = preferred.clone().carrying(&japanese_french);
+    assert_eq!(carrying.audio_languages, ["ja", "eng"]);
+    assert_eq!(carrying.subtitle_languages, ["fre", "eng"], "once");
+    assert_eq!(
+        tracks_for(&carrying),
+        (Some(2), Some(4)),
+        "before those preferred"
+    );
+
+    let picked = Wanted {
+        picked: Picked {
+            audio: Some(1),
+            subtitles: Some(Subtitles::Track(3)),
+        },
+        ..preferred.clone()
+    };
+    assert_eq!(
+        tracks_for(&picked.carrying(&japanese_french)),
+        (Some(1), Some(3)),
+        "after those picked in it"
+    );
+
+    let hidden = Carried {
+        audio: None,
+        subtitles: Some(Shown::Off),
+    };
+    assert_eq!(
+        tracks_for(&preferred.clone().carrying(&hidden)),
+        (Some(1), None)
+    );
+    let french = Wanted {
+        picked: Picked {
+            audio: None,
+            subtitles: Some(Subtitles::Track(4)),
+        },
+        ..preferred.clone()
+    };
+    assert_eq!(
+        tracks_for(&french.carrying(&hidden)),
+        (Some(1), Some(4)),
+        "hidden, but picked in it"
+    );
+    assert_eq!(preferred.clone().carrying(&Carried::default()), preferred);
+}

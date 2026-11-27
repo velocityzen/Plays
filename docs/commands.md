@@ -172,7 +172,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous File
 
-`block.playback.previous_file`: Play the file before this one in its playlist, or else its folder, instead.
+`block.playback.previous_file`: Play the file before this one in its playlist, or else its folder, instead: in the languages picked in this one, and with its delays, unless it has its own.
 
 - Acts on a block.
 - Keys: ⌘←
@@ -182,7 +182,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Next File
 
-`block.playback.next_file`: Play the file after this one in its playlist, or else its folder, instead.
+`block.playback.next_file`: Play the file after this one in its playlist, or else its folder, instead: in the languages picked in this one, and with its delays, unless it has its own.
 
 - Acts on a block.
 - Keys: ⌘→
@@ -192,7 +192,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play File Instead
 
-`block.playback.play_file`: Play another file in the block instead, one in its folder say, at the same volume, muted and looping as this one is, and playing if it is.
+`block.playback.play_file`: Play another file in the block instead, one in its folder say, at the same volume, muted and looping as this one is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
 
 - Acts on a block.
 - Arguments:
@@ -401,7 +401,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous File in Window
 
-`window.playback.previous_file`: Play the file before each of every file in the window in its playlist, or else its folder, instead.
+`window.playback.previous_file`: Play the file before each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -410,7 +410,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Next File in Window
 
-`window.playback.next_file`: Play the file after each of every file in the window in its playlist, or else its folder, instead.
+`window.playback.next_file`: Play the file after each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -419,7 +419,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play File Instead in Window
 
-`window.playback.play_file`: Play another file instead of every file in the window, each at its volume, muted and looping as it is, and playing if it is.
+`window.playback.play_file`: Play another file instead of every file in the window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
 
 - Acts on every block in a window.
 - Arguments:
@@ -621,7 +621,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Previous File in Every Window
 
-`app.playback.previous_file`: Play the file before each of every file in every window in its playlist, or else its folder, instead.
+`app.playback.previous_file`: Play the file before each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -630,7 +630,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Next File in Every Window
 
-`app.playback.next_file`: Play the file after each of every file in every window in its playlist, or else its folder, instead.
+`app.playback.next_file`: Play the file after each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -639,7 +639,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Play File Instead in Every Window
 
-`app.playback.play_file`: Play another file instead of every file in every window, each at its volume, muted and looping as it is, and playing if it is.
+`app.playback.play_file`: Play another file instead of every file in every window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.
 
 - Acts on every block in every window.
 - Arguments:

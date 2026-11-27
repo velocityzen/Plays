@@ -201,7 +201,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.previous_file",
         "Previous File",
-        "Play the file before this one in its playlist, or else its folder, instead.",
+        "Play the file before this one in its playlist, or else its folder, instead: in the \
+         languages picked in this one, and with its delays, unless it has its own.",
         |player, _, cx| player.open_neighbor(-1, cx),
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
@@ -211,7 +212,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.next_file",
         "Next File",
-        "Play the file after this one in its playlist, or else its folder, instead.",
+        "Play the file after this one in its playlist, or else its folder, instead: in the \
+         languages picked in this one, and with its delays, unless it has its own.",
         |player, _, cx| player.open_neighbor(1, cx),
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
@@ -222,7 +224,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.play_file",
         "Play File Instead",
         "Play another file in the block instead, one in its folder say, at the same volume, \
-         muted and looping as this one is, and playing if it is.",
+         muted and looping as this one is, in the languages picked in it and with its delays \
+         unless it has its own, and playing if it is.",
         FILE,
         |args, player, _, cx| {
             player.play_instead(file(args)?, cx);
@@ -472,7 +475,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.playback.previous_file",
         "Previous File in Window",
-        "Play the file before each of every file in the window in its playlist, or else its folder, instead.",
+        "Play the file before each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.",
         |players, cx| players.each(cx, |player, cx| player.open_neighbor(-1, cx)),
     )
     .tells(&[
@@ -483,7 +486,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.playback.next_file",
         "Next File in Window",
-        "Play the file after each of every file in the window in its playlist, or else its folder, instead.",
+        "Play the file after each of every file in the window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.",
         |players, cx| players.each(cx, |player, cx| player.open_neighbor(1, cx)),
     )
     .tells(&[
@@ -494,7 +497,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks_with(
         "window.playback.play_file",
         "Play File Instead in Window",
-        "Play another file instead of every file in the window, each at its volume, muted and looping as it is, and playing if it is.",
+        "Play another file instead of every file in the window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.",
         FILE,
         play_file_in_each,
     )
@@ -725,7 +728,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::every_block(
         "app.playback.previous_file",
         "Previous File in Every Window",
-        "Play the file before each of every file in every window in its playlist, or else its folder, instead.",
+        "Play the file before each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.",
         |players, cx| players.each(cx, |player, cx| player.open_neighbor(-1, cx)),
     )
     .tells(&[
@@ -736,7 +739,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::every_block(
         "app.playback.next_file",
         "Next File in Every Window",
-        "Play the file after each of every file in every window in its playlist, or else its folder, instead.",
+        "Play the file after each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.",
         |players, cx| players.each(cx, |player, cx| player.open_neighbor(1, cx)),
     )
     .tells(&[
@@ -747,7 +750,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::every_block_with(
         "app.playback.play_file",
         "Play File Instead in Every Window",
-        "Play another file instead of every file in every window, each at its volume, muted and looping as it is, and playing if it is.",
+        "Play another file instead of every file in every window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.",
         FILE,
         play_file_in_each,
     )
