@@ -15,6 +15,7 @@ use gpui::{
 
 use crate::bitmap::Image;
 use crate::cue::CueContent;
+use crate::render::Places;
 use crate::render::layout::{self, Framing, TextMark, TextPlace};
 use crate::render::theme::TEXT_HEIGHT;
 use crate::style::SubtitleStyle;
@@ -39,13 +40,16 @@ pub enum Paint {
 
 /// Lay out the text of `cues` for a picture shown at `picture` size (as
 /// `framing` shows it, if known), as on a block showing just that
-/// picture, `TEXT_HEIGHT` pixels tall.
+/// picture, `TEXT_HEIGHT` pixels tall; those of an ASS or SSA track's
+/// lines that collide where `places` had them, if they still can be and
+/// it's laid out as before.
 pub fn text_overlay(
     cues: &[Arc<CueContent>],
     style: &SubtitleStyle,
     font: &SharedString,
     picture: (f32, f32),
     framing: Option<&dyn Framing>,
+    places: &mut Places,
     window: &mut Window,
 ) -> Vec<Paint> {
     let (width, height) = picture;
@@ -66,7 +70,7 @@ pub fn text_overlay(
     };
     let family = layout::family(&style, font);
     let mut paints = Vec::new();
-    for mark in layout::text_marks(cues, &style, &family, &place, window) {
+    for mark in layout::text_marks(cues, &style, &family, &place, places, window) {
         add_paints(mark, &mut paints);
     }
     paints

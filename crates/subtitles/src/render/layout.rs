@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::cue::{CueContent, Placement, Text};
-use crate::render::styled;
+use crate::render::styled::{self, Places};
 use crate::render::theme::{
     ABOVE_CONTROLS, BACKGROUND_PADDING, BACKGROUND_RADIUS, EDGE_OPACITY, EDGE_WIDTH, FONT_SIZE,
     LINE_HEIGHT, MAX_FONT_SIZE, MIN_BOTTOM, MIN_FONT_SIZE, SHADOW_OFFSET, WRAP_WIDTH,
@@ -122,12 +122,14 @@ pub(crate) enum TextMark {
 
 /// Lay out the text of `cues` in `place`, in `style` (clamped) and the
 /// font `family`; an ASS or SSA track's as its script says, unless the
-/// style says not to.
+/// style says not to, those of its lines that collide where `places` had
+/// them if they still can be.
 pub(crate) fn text_marks(
     cues: &[Arc<CueContent>],
     style: &SubtitleStyle,
     family: &SharedString,
     place: &TextPlace,
+    places: &mut Places,
     window: &mut Window,
 ) -> Vec<TextMark> {
     let (styled, plain): (Vec<&Text>, Vec<&Text>) = cues
@@ -136,7 +138,7 @@ pub(crate) fn text_marks(
         .partition(|text| style.file_styles && text.styled.is_some());
     let mut marks = plain_marks(&plain, style, family, place, window);
     marks.extend(styled::styled_marks(
-        &styled, style.size, family, place, window,
+        &styled, style.size, family, place, places, window,
     ));
     marks
 }

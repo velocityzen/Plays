@@ -36,6 +36,7 @@ fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> 
             &font,
             (width as f32, height as f32),
             None,
+            &mut Places::default(),
             window,
         )
     });
@@ -212,9 +213,16 @@ fn an_empty_row_has_no_box() {
         area: bounds,
         controls_top: None,
     };
-    let marks = cx
-        .add_empty_window()
-        .update(|window, _| text_marks(&[cue], &boxed, &font, &place, window));
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(
+            &[cue],
+            &boxed,
+            &font,
+            &place,
+            &mut Places::default(),
+            window,
+        )
+    });
     cx.quit();
     let boxes = marks
         .iter()

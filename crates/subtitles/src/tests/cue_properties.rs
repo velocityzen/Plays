@@ -210,3 +210,43 @@ fn the_cues_showing_are_those_whose_time_it_is(tc: TestCase) {
         }
     }
 }
+
+#[hegel::test]
+fn a_track_shows_each_read_order_once(tc: TestCase) {
+    let script = Script::parse("");
+    let mut queue = CueQueue::default();
+    // Each ReadOrder and the start of its first line, which is the one
+    // that shows.
+    let mut first: Vec<(i32, f64)> = Vec::new();
+    for _ in 0..tc.draw(gs::integers::<usize>().min_value(1).max_value(12)) {
+        let order = tc.draw(gs::integers::<i32>().min_value(0).max_value(4));
+        let start = f64::from(tc.draw(gs::integers::<u8>().max_value(16))) / 4.0;
+        let source = format!("{order},0,Default,,0,0,0,,{order}");
+        let line = Dialogue::parse(&source);
+        let content = CueContent {
+            texts: ass::parse(line.text, Some((&script, &line)))
+                .into_iter()
+                .collect(),
+            bitmaps: Vec::new(),
+        };
+        queue.push(Cue::new(start, Some(start + 1.0), Some(Arc::new(content))));
+        if !first.iter().any(|(known, _)| *known == order) {
+            first.push((order, start));
+        }
+    }
+    first.sort_by(|a, b| a.1.total_cmp(&b.1));
+    for quarter in 0..24 {
+        let time = f64::from(quarter) / 4.0;
+        let showing: Vec<Option<i32>> = queue
+            .showing(time)
+            .iter()
+            .map(|cue| cue.texts[0].styled.as_ref()?.read_order)
+            .collect();
+        let due: Vec<Option<i32>> = first
+            .iter()
+            .filter(|(_, start)| *start <= time && time < start + 1.0)
+            .map(|(order, _)| Some(*order))
+            .collect();
+        assert_eq!(showing, due, "at {time}");
+    }
+}

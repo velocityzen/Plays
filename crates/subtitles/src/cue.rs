@@ -49,6 +49,23 @@ impl CueContent {
         Some(syllables.filter(|karaoke| karaoke.is_sung(since)).count())
     }
 
+    /// It's only lines of a script, each with a ReadOrder one of `cues`
+    /// has already: lines it has, as libass has them, shown once.
+    fn repeats(&self, cues: &[Cue]) -> bool {
+        let order = |text: &Text| text.styled.as_ref().and_then(|styled| styled.read_order);
+        let known = |order| {
+            cues.iter()
+                .filter_map(|cue| cue.content.as_deref())
+                .flat_map(|content| &content.texts)
+                .any(|text| order == text.styled.as_ref().and_then(|styled| styled.read_order))
+        };
+        !self.texts.is_empty()
+            && self.texts.iter().all(|text| {
+                let order = order(text);
+                order.is_some() && known(order)
+            })
+    }
+
     /// It has lines that move, fade or change as they show.
     fn is_timed(&self) -> bool {
         self.texts.iter().any(|text| text.timed.is_some())
@@ -169,6 +186,16 @@ pub struct Styled {
     pub boxed: bool,
     pub clip: Option<Clip>,
     pub wrap: Wrap,
+    /// Drawn over lines on lower layers, and kept out of the way of only
+    /// those on its own.
+    pub layer: i32,
+    /// Which of its track's lines it is; those on a layer are drawn in
+    /// this order.
+    pub read_order: Option<i32>,
+    /// Moved out of the way of others on its layer where it would overlap
+    /// them, and kept where it is while it shows: not if `\pos`, `\move`,
+    /// `\t` or `\org` place or change it.
+    pub collides: bool,
 }
 
 /// How a line wraps into rows where it's wider than its margins, as its
@@ -316,7 +343,7 @@ impl CueQueue {
 
     /// Add a cue. Cues still waiting for an end end where it starts. One
     /// decoded again (after a seek back) is kept once, with the end it has
-    /// now.
+    /// now, and one of lines with the ReadOrders of lines kept isn't.
     pub fn push(&mut self, cue: Cue) {
         for open in &mut self.cues {
             if open.end.is_none() && open.start < cue.start {
@@ -326,12 +353,13 @@ impl CueQueue {
         let Some(content) = &cue.content else {
             return;
         };
-        let same = self.cues.iter_mut().find(|known| {
+        let same = self.cues.iter().position(|known| {
             (known.start - cue.start).abs() < SAME_START
                 && known.content.as_ref().is_some_and(|c| c.same_as(content))
         });
         match same {
-            Some(known) => known.end = cue.end,
+            Some(known) => self.cues[known].end = cue.end,
+            None if content.repeats(&self.cues) => {}
             None => {
                 let at = self.cues.partition_point(|c| c.start <= cue.start);
                 self.cues.insert(at, cue);

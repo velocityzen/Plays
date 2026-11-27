@@ -9,6 +9,12 @@ use super::script::{Script, integer};
 /// its times).
 #[derive(Debug, PartialEq)]
 pub struct Dialogue<'a> {
+    /// Which of its track's lines it is, as FFmpeg numbers them in the
+    /// order they're in the file; none in an older one's whole line.
+    pub read_order: Option<i32>,
+    /// Drawn over lines on lower layers, and kept out of the way of only
+    /// those on its own.
+    pub layer: i32,
     pub style: &'a str,
     /// Margins the line sets in place of its style's: none where it says 0.
     pub margins: [Option<f32>; 3],
@@ -75,15 +81,17 @@ impl<'a> Dialogue<'a> {
     fn read(line: &'a str, fields: Fields) -> Self {
         // FFmpeg's ReadOrder and Layer, or the Layer, Start and End of an
         // older one's whole line.
-        let before = if line.starts_with("Dialogue:") { 3 } else { 2 };
+        let whole = line.strip_prefix("Dialogue:");
+        let before = if whole.is_some() { 3 } else { 2 };
         let count = before + fields.count;
-        let mut dialogue = Self {
-            style: "",
-            margins: [None; 3],
-            text: line,
-        };
-        for (at, part) in line.splitn(count, ',').enumerate() {
+        let mut dialogue = Self::text(line);
+        for (at, part) in whole.unwrap_or(line).splitn(count, ',').enumerate() {
             let Some(field) = at.checked_sub(before) else {
+                match (whole, at) {
+                    (None, 0) => dialogue.read_order = Some(integer(part)),
+                    (None, 1) | (Some(_), 0) => dialogue.layer = integer(part),
+                    _ => {}
+                }
                 continue;
             };
             let field = Some(field);
@@ -102,10 +110,17 @@ impl<'a> Dialogue<'a> {
             }
         }
         // Too few to be a line: all of it is its text.
+        Self::text(line)
+    }
+
+    /// Only `text`, in the Default style on layer 0.
+    fn text(text: &'a str) -> Self {
         Self {
+            read_order: None,
+            layer: 0,
             style: "",
             margins: [None; 3],
-            text: line,
+            text,
         }
     }
 }

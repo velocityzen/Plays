@@ -894,3 +894,36 @@ fn soft_breaks_hard_spaces_and_empty_lines_are_as_libass_lays_them_out() {
     assert_eq!(text.text, "\n\nA");
     assert!(text.spans.iter().all(|span| span.look.is_some()));
 }
+
+#[test]
+fn a_line_collides_unless_it_is_placed_or_changes() {
+    let script = script();
+    let collides = |text: &str| {
+        let styled = line(&script, "Default", [0; 3], text).styled.unwrap();
+        styled.collides
+    };
+    assert!(collides("Hi"));
+    assert!(collides(r"{\an8\fad(100,100)\k20\clip(1,2,3,4)}Hi"));
+    // Tags with too few or too many to place it, as libass has them.
+    assert!(collides(r"{\pos(1)\move(1,2,3)\org(1)\org(1,2,3)}Hi"));
+    for fixed in [
+        r"{\pos(1,2)}Hi",
+        r"{\move(1,2,3,4)}Hi",
+        r"Hi{\org(1,2)}",
+        r"{\t(\1c&HFF&)}Hi",
+        // Whatever a `\t` says.
+        r"{\t}Hi",
+        r"{\t(1,2,3,4,\bord2)}Hi",
+    ] {
+        assert!(!collides(fixed), "{fixed}");
+    }
+    // Its layer and ReadOrder are its event's.
+    let dialogue = Dialogue::parse(r"12,-3,Default,,0,0,0,,Hi");
+    let text = parse(dialogue.text, Some((&script, &dialogue))).unwrap();
+    let styled = text.styled.unwrap();
+    assert_eq!((styled.layer, styled.read_order), (-3, Some(12)));
+    let dialogue = Dialogue::parse(r"Dialogue: 4,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi");
+    let text = parse(dialogue.text, Some((&script, &dialogue))).unwrap();
+    let styled = text.styled.unwrap();
+    assert_eq!((styled.layer, styled.read_order), (4, None));
+}

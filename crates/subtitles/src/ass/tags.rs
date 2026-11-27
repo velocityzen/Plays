@@ -371,6 +371,8 @@ struct Tagged {
     fade: Option<Fade>,
     /// A WrapStyle, as its script's is or its `\q` sets it so far.
     wrap: i32,
+    /// A `\t` or `\org` keeps it where it is from others on its layer.
+    fixed: bool,
 }
 
 /// How a WrapStyle wraps, as libass has it: rows evened but for 1, 2 and
@@ -394,6 +396,8 @@ struct Base {
     canvas: (f32, f32),
     /// As the line has them, else its style; none if it isn't a script's.
     margins: Option<[f32; 3]>,
+    layer: i32,
+    read_order: Option<i32>,
 }
 
 /// A line that moves, fades or changes as it shows: what it shows at each
@@ -425,6 +429,8 @@ pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text>
         margins: script.map(|(_, line)| {
             std::array::from_fn(|at| line.margins[at].unwrap_or(style.margins[at]))
         }),
+        layer: script.map_or(0, |(_, line)| line.layer),
+        read_order: script.and_then(|(_, line)| line.read_order),
     };
     let mut text = line.at(&base, Moment::START)?;
     if script.is_some() && line.is_timed() {
@@ -452,6 +458,7 @@ impl Tagged {
             position: None,
             fade: None,
             wrap: script.map_or(0, |script| script.wrap),
+            fixed: false,
         };
         let mut drawing = false;
         // When the next karaoke syllable starts, in hundredths of a second
@@ -526,7 +533,10 @@ impl Tagged {
             "pos" if self.position.is_none() => self.position = point(args).map(Position::At),
             "move" if self.position.is_none() => self.position = moving(args),
             "fad" | "fade" if self.fade.is_none() => self.fade = Fade::read(args),
+            // Kept where it is, as libass keeps it, whatever they say.
+            "org" => self.fixed |= args.all().0 == 2,
             "t" => {
+                self.fixed = true;
                 let Some((times, accel, inner)) = transition(args) else {
                     return;
                 };
@@ -665,6 +675,9 @@ impl Tagged {
                 shadow: first.shadow,
                 boxed: base.boxed,
                 wrap: wrapping(self.wrap),
+                layer: base.layer,
+                read_order: base.read_order,
+                collides: !self.fixed && self.position.is_none(),
                 clip: clip.map(|clip: Clip| {
                     let [x1, y1, x2, y2] = clip.rect;
                     Clip {

@@ -5,7 +5,8 @@
 //! show; bitmaps go where the stream places them on the picture, and turn
 //! and crop with it. A clipped line shows only within its rectangle, or
 //! only outside it, in bands around it. Text is laid out again only when
-//! what it's laid out for changes, and kept from frame to frame.
+//! what it's laid out for changes, and kept from frame to frame; when only
+//! what shows changes, an ASS or SSA track's lines keep their places.
 
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ use gpui::{
 
 use crate::cue::Showing;
 use crate::render::layout::{Framing, TextMark, TextPlace, family, text_marks};
+use crate::render::styled::Places;
 use crate::style::{SubtitleArea, SubtitleStyle};
 
 /// How the block around the subtitles is laid out, and how they look.
@@ -138,12 +140,23 @@ struct Laid {
     controls_top: Option<Pixels>,
     framing: Option<Fingerprint>,
     marks: Vec<TextMark>,
+    /// Where its lines that collide went.
+    places: Places,
 }
 
 impl Laid {
-    fn new(cues: &Showing, layout: &Layout, place: &TextPlace, window: &mut Window) -> Self {
+    /// `cues` laid out, those of their lines that collide where `places`
+    /// had them if they still can be.
+    fn new(
+        cues: &Showing,
+        layout: &Layout,
+        place: &TextPlace,
+        mut places: Places,
+        window: &mut Window,
+    ) -> Self {
         let style = layout.style.clamped();
         let family = family(&style, &layout.font);
+        let marks = text_marks(cues, &style, &family, place, &mut places, window);
         Self {
             cues: cues.clone(),
             style: layout.style.clone(),
@@ -153,12 +166,14 @@ impl Laid {
             framing: place
                 .framing
                 .map(|framing| fingerprint(framing, place.picture)),
-            marks: text_marks(cues, &style, &family, place, window),
+            marks,
+            places,
         }
     }
 
     /// `laid`, if it's laid out for `cues` in `layout` and `place`; else
-    /// they're laid out again.
+    /// they're laid out again, their lines where `laid`'s were if it's
+    /// laid out for other cues in the same `layout` and `place`.
     fn kept(
         laid: Option<Self>,
         cues: &Showing,
@@ -168,21 +183,32 @@ impl Laid {
     ) -> Self {
         match laid {
             Some(laid) if laid.fits(cues, layout, place) => laid,
-            _ => Self::new(cues, layout, place, window),
+            Some(laid) if laid.is_in(layout, place) => {
+                Self::new(cues, layout, place, laid.places, window)
+            }
+            _ => Self::new(cues, layout, place, Places::default(), window),
         }
     }
 
     /// Whether it's laid out for `cues` in `layout` and `place`.
     fn fits(&self, cues: &Showing, layout: &Layout, place: &TextPlace) -> bool {
-        let same_cues = Arc::ptr_eq(&self.cues, cues)
+        self.shows(cues) && self.is_in(layout, place)
+    }
+
+    /// Whether it's laid out for `cues`.
+    fn shows(&self, cues: &Showing) -> bool {
+        Arc::ptr_eq(&self.cues, cues)
             || (self.cues.len() == cues.len()
                 && self
                     .cues
                     .iter()
                     .zip(cues.iter())
-                    .all(|(a, b)| Arc::ptr_eq(a, b)));
-        same_cues
-            && self.place == [place.picture, place.visible, place.area]
+                    .all(|(a, b)| Arc::ptr_eq(a, b)))
+    }
+
+    /// Whether it's laid out in `layout` and `place`.
+    fn is_in(&self, layout: &Layout, place: &TextPlace) -> bool {
+        self.place == [place.picture, place.visible, place.area]
             && self.controls_top == place.controls_top
             && self.style == layout.style
             && self.font == layout.font

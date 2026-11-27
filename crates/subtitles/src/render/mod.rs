@@ -15,3 +15,4 @@ mod testing;
 
 pub use layout::Framing;
 pub use paint::{Layout, overlay};
+pub use styled::Places;

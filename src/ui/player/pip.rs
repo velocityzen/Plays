@@ -12,7 +12,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use futures::future::{self, Either};
 use gpui::{Bounds, Context, Point, Task, Window};
-use subtitles::render::raster;
+use subtitles::render::{Places, raster};
 use subtitles::{CueContent, Showing};
 
 use super::{PlayerEvent, PlayerView};
@@ -41,6 +41,8 @@ pub(super) struct PipSession {
     asked_at: Instant,
     /// What the subtitles handed over were laid out for.
     laid_out: Option<Layout>,
+    /// Where their lines that collide went.
+    places: Places,
     _pump: Task<()>,
 }
 
@@ -138,6 +140,7 @@ impl PlayerView {
             started: false,
             asked_at: Instant::now(),
             laid_out: None,
+            places: Places::default(),
             _pump: pump,
         });
         self.pump_pip(window, cx);
@@ -212,17 +215,25 @@ impl PlayerView {
         };
         let style = &cx.global::<Settings>().subtitles;
         let size = session.pip.subtitle_size(shown, framing);
-        // Looked at as it is, made anew only when something changed.
-        let same = session.laid_out.as_ref().is_some_and(|laid| {
+        // Looked at as it is, made anew only when something changed; its
+        // lines keep their places while only what shows does.
+        let fits = session.laid_out.as_ref().is_some_and(|laid| {
             laid.picture == picture
                 && laid.framing == *framing
                 && laid.size == size
                 && laid.style == *style
-                && same_cues(&laid.cues, &self.cues)
         });
-        if same {
+        let shows = session
+            .laid_out
+            .as_ref()
+            .is_some_and(|laid| same_cues(&laid.cues, &self.cues));
+        if fits && shows {
             return;
         }
+        let mut places = match self.pip.as_mut() {
+            Some(session) if fits => std::mem::take(&mut session.places),
+            _ => Places::default(),
+        };
         let layout = Layout {
             cues: self.cues.clone(),
             style: style.clone(),
@@ -230,17 +241,21 @@ impl PlayerView {
             framing: *framing,
             size,
         };
-        let subtitles = self.subtitles_for(&layout, window, cx);
+        let subtitles = self.subtitles_for(&layout, &mut places, window, cx);
         if let Some(session) = &mut self.pip {
             session.pip.set_subtitles(subtitles);
             session.laid_out = Some(layout);
+            session.places = places;
         }
     }
 
-    /// The cues showing, laid out as `layout` says; `None` if nothing shows.
+    /// The cues showing, laid out as `layout` says, their lines that
+    /// collide where `places` had them if they still can be; `None` if
+    /// nothing shows.
     fn subtitles_for(
         &self,
         layout: &Layout,
+        places: &mut Places,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Subtitles> {
@@ -255,6 +270,7 @@ impl PlayerView {
             &font,
             (width as f32, height as f32),
             Some(&layout.framing),
+            places,
             window,
         );
         let bitmaps: Vec<_> = self

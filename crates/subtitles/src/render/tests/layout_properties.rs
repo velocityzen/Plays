@@ -141,9 +141,16 @@ fn any_lines_in_any_style_lay_out_where_they_can_be_drawn(tc: TestCase) {
     });
     let mut cx = TestAppContext::with_native_text();
     let family = SharedString::from("Helvetica");
-    let marks = cx
-        .add_empty_window()
-        .update(|window, _| text_marks(&[cue], &style, &family, &place, window));
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(
+            &[cue],
+            &style,
+            &family,
+            &place,
+            &mut Places::default(),
+            window,
+        )
+    });
     cx.quit();
     assert_finite(&marks);
 }

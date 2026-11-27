@@ -19,14 +19,7 @@ const FONT: &str = "Helvetica";
 /// its margins 20, 30 and 40; its Box style the same, boxed 6 wide; its
 /// Wide style the same, its side margins more than the picture.
 fn texts(font: &str, lines: &[(&str, &str)]) -> Vec<Text> {
-    let script = Script::parse(&format!(
-        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n\
-         Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, \
-         BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n\
-         Style: Default,{font},36,&H00FFFFFF,&H00000000,&H00000000,1,0,0,2,20,30,40\n\
-         Style: Box,{font},36,&H00FFFFFF,&H00000000,&H00000000,3,6,0,2,20,30,40\n\
-         Style: Wide,{font},36,&H00FFFFFF,&H00000000,&H00000000,1,0,0,2,400,400,40\n"
-    ));
+    let script = script_in(font);
     lines
         .iter()
         .map(|(style, text)| {
@@ -35,6 +28,32 @@ fn texts(font: &str, lines: &[(&str, &str)]) -> Vec<Text> {
             script::parse(line.text, Some((&script, &line))).unwrap()
         })
         .collect()
+}
+
+/// `lines`, each a ReadOrder, a layer and a text, in the Default style of
+/// the script `texts` has, in Helvetica.
+fn events(lines: &[(i32, i32, &str)]) -> Vec<Text> {
+    let script = script_in(FONT);
+    lines
+        .iter()
+        .map(|(order, layer, text)| {
+            let source = format!("{order},{layer},Default,,0,0,0,,{text}");
+            let line = Dialogue::parse(&source);
+            script::parse(line.text, Some((&script, &line))).unwrap()
+        })
+        .collect()
+}
+
+/// The script `texts` has, its styles in `font`.
+fn script_in(font: &str) -> Script {
+    Script::parse(&format!(
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, \
+         BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n\
+         Style: Default,{font},36,&H00FFFFFF,&H00000000,&H00000000,1,0,0,2,20,30,40\n\
+         Style: Box,{font},36,&H00FFFFFF,&H00000000,&H00000000,3,6,0,2,20,30,40\n\
+         Style: Wide,{font},36,&H00FFFFFF,&H00000000,&H00000000,1,0,0,2,400,400,40\n"
+    ))
 }
 
 /// A picture `width` × `height`, upright or (`turned`) a quarter turn
@@ -72,9 +91,16 @@ fn lines_in(
         bitmaps: Vec::new(),
     });
     let family = SharedString::from(FONT);
-    let marks = cx
-        .add_empty_window()
-        .update(|window, _| text_marks(&[cue], style, &family, place, window));
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(
+            &[cue],
+            style,
+            &family,
+            place,
+            &mut Places::default(),
+            window,
+        )
+    });
     cx.quit();
     unclipped(marks)
         .into_iter()
@@ -84,6 +110,50 @@ fn lines_in(
             } => Some((line, area, align)),
             _ => None,
         })
+        .collect()
+}
+
+/// The words of each line of the `texts` in `place`, in the order they're
+/// drawn, and where they go, those that collide where `places` had them
+/// if they still can be.
+fn placed(texts: Vec<Text>, place: &TextPlace, places: &mut Places) -> Vec<(String, f32, f32)> {
+    let mut cx = TestAppContext::with_native_text();
+    let cue = Arc::new(CueContent {
+        texts,
+        bitmaps: Vec::new(),
+    });
+    let family = SharedString::from(FONT);
+    let style = SubtitleStyle::default();
+    let marks = cx
+        .add_empty_window()
+        .update(|window, _| text_marks(&[cue], &style, &family, place, places, window));
+    cx.quit();
+    unclipped(marks)
+        .into_iter()
+        .filter_map(|mark| match mark {
+            TextMark::Line { line, area, .. } => Some((
+                line.text.to_string(),
+                f32::from(area.top()),
+                f32::from(area.bottom()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The bottom of each line of `texts` placed as `placed` places them,
+/// rounded to tenths.
+fn bottoms(texts: Vec<Text>, places: &mut Places) -> Vec<(String, f32)> {
+    placed(texts, &place(640.0, 360.0, false), places)
+        .into_iter()
+        .map(|(words, _, bottom)| (words, (bottom * 10.0).round() / 10.0))
+        .collect()
+}
+
+fn named(lines: &[(&str, f32)]) -> Vec<(String, f32)> {
+    lines
+        .iter()
+        .map(|(words, at)| ((*words).to_owned(), *at))
         .collect()
 }
 
@@ -108,9 +178,16 @@ fn clips_in(texts: Vec<Text>, place: &TextPlace) -> Vec<(Bounds<Pixels>, bool)> 
     });
     let family = SharedString::from(FONT);
     let style = SubtitleStyle::default();
-    let marks = cx
-        .add_empty_window()
-        .update(|window, _| text_marks(&[cue], &style, &family, place, window));
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(
+            &[cue],
+            &style,
+            &family,
+            place,
+            &mut Places::default(),
+            window,
+        )
+    });
     cx.quit();
     marks
         .into_iter()
@@ -151,7 +228,16 @@ fn drawn(texts: Vec<Text>, style: &SubtitleStyle) -> Canvas {
     };
     let font = SharedString::from(FONT);
     let paints = cx.add_empty_window().update(|window, _| {
-        raster::text_overlay(&[cue], style, &font, (640.0, 360.0), Some(&framing), window)
+        let places = &mut Places::default();
+        raster::text_overlay(
+            &[cue],
+            style,
+            &font,
+            (640.0, 360.0),
+            Some(&framing),
+            places,
+            window,
+        )
     });
     let mut picture = canvas(640, 360, |_, _| [GREY; 3]);
     raster::draw_text(&mut picture, &paints, &text_system);
@@ -651,9 +737,16 @@ fn an_empty_row_has_no_box() {
     let family = SharedString::from(FONT);
     let place = place(640.0, 360.0, false);
     let style = SubtitleStyle::default();
-    let marks = cx
-        .add_empty_window()
-        .update(|window, _| text_marks(&[cue], &style, &family, &place, window));
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(
+            &[cue],
+            &style,
+            &family,
+            &place,
+            &mut Places::default(),
+            window,
+        )
+    });
     cx.quit();
     let boxes = unclipped(marks)
         .iter()
@@ -685,4 +778,155 @@ fn an_empty_line_is_a_row_and_a_hard_space_keeps_its_width() {
     near(tops[2] - tops[0], 72.0, 0.01);
     let width = |line: &WrappedLine| f32::from(line.unwrapped_layout.width);
     assert!(width(&lines[3].0) > width(&lines[0].0) * 1.2);
+}
+
+#[test]
+fn lines_are_drawn_by_layer_then_in_their_tracks_order() {
+    let lines = events(&[
+        (3, 1, "C"),
+        (2, 0, r"{\pos(100,100)}B"),
+        (1, 1, r"{\an8}A"),
+        (4, 0, "D"),
+        (0, -1, r"{\an5}E"),
+    ]);
+    let order: Vec<String> = bottoms(lines, &mut Places::default())
+        .into_iter()
+        .map(|(words, _)| words)
+        .collect();
+    assert_eq!(order, ["E", "B", "D", "A", "C"]);
+}
+
+#[test]
+fn lines_collide_only_on_their_layer_and_where_they_overlap_across() {
+    // A line 36 tall, the bottom margin 40 on a canvas 360 tall.
+    let lines = events(&[
+        (1, 0, "One"),
+        (2, 0, "Two"),
+        (3, 1, "Three"),
+        (4, 2, r"{\an1}Left"),
+        (5, 2, r"{\an3}Right"),
+        (6, 2, r"{\an1}Lower"),
+        (7, 3, r"{\an1}Left"),
+        (8, 3, "Mid"),
+        (9, 4, r"{\an1}L\NWide enough to meet it"),
+        (10, 4, r"{\an3}Meets the row beside it"),
+    ]);
+    assert_eq!(
+        bottoms(lines, &mut Places::default()),
+        named(&[
+            ("One", 320.0),
+            ("Two", 284.0),
+            ("Three", 320.0),
+            ("Left", 320.0),
+            ("Right", 320.0),
+            ("Lower", 284.0),
+            ("Left", 320.0),
+            ("Mid", 320.0),
+            ("L", 284.0),
+            ("Wide enough to meet it", 320.0),
+            ("Meets the row beside it", 248.0),
+        ])
+    );
+    // Those placed, or changing as they show, stay as they are, and
+    // others don't go round them.
+    let lines = events(&[
+        (1, 0, "Under"),
+        (2, 0, r"{\t(\1c&HFF&)}Changing"),
+        (3, 0, r"{\org(1,2)}Turned"),
+        (4, 0, r"{\pos(320,320)}Placed"),
+        (5, 0, r"{\move(320,320,320,0)}Moving"),
+        (6, 0, "Over"),
+    ]);
+    assert_eq!(
+        bottoms(lines, &mut Places::default()),
+        named(&[
+            ("Under", 320.0),
+            ("Changing", 320.0),
+            ("Turned", 320.0),
+            ("Placed", 320.0),
+            ("Moving", 320.0),
+            ("Over", 284.0),
+        ])
+    );
+}
+
+#[test]
+fn middle_and_top_lines_are_pushed_down() {
+    let lines = events(&[
+        (1, 0, r"{\an5}One"),
+        (2, 0, r"{\an5}Two"),
+        (3, 0, r"{\an8}Three"),
+        (4, 0, r"{\an8}Four"),
+    ]);
+    // The first in the middle, not the two of them.
+    assert_eq!(
+        bottoms(lines, &mut Places::default()),
+        named(&[
+            ("One", 198.0),
+            ("Two", 234.0),
+            ("Three", 76.0),
+            ("Four", 112.0),
+        ])
+    );
+}
+
+#[test]
+fn a_line_keeps_its_place_while_it_shows() {
+    let mut places = Places::default();
+    let both = events(&[(1, 0, "One"), (2, 0, "Two")]);
+    assert_eq!(
+        bottoms(both, &mut places),
+        named(&[("One", 320.0), ("Two", 284.0)])
+    );
+    // The first gone, the second stays; one after it goes where there's
+    // room.
+    let second = events(&[(2, 0, "Two")]);
+    assert_eq!(bottoms(second, &mut places), named(&[("Two", 284.0)]));
+    let third = events(&[(2, 0, "Two"), (3, 0, "Three")]);
+    assert_eq!(
+        bottoms(third, &mut places),
+        named(&[("Two", 284.0), ("Three", 320.0)])
+    );
+    // One after both goes past them from the bottom up, whatever order
+    // they're in.
+    let mut stacked = Places::default();
+    let both = events(&[(1, 0, "One"), (2, 0, "Two")]);
+    bottoms(both, &mut stacked);
+    let three = events(&[(1, 0, "One"), (2, 0, "Two"), (3, 0, "Three")]);
+    assert_eq!(
+        bottoms(three, &mut stacked),
+        named(&[("One", 320.0), ("Two", 284.0), ("Three", 248.0)])
+    );
+    // Gone a while and back, it starts afresh.
+    let mut gone = Places::default();
+    for (lines, bottom) in [
+        (vec![(1, 0, "One"), (2, 0, "Two")], 284.0),
+        (vec![(2, 0, "Two")], 284.0),
+        (vec![(1, 0, "One")], 320.0),
+        (vec![(2, 0, "Two")], 320.0),
+    ] {
+        let laid = bottoms(events(&lines), &mut gone);
+        assert_eq!(laid.last().map(|(_, at)| *at), Some(bottom), "{laid:?}");
+    }
+    // Grown, it's placed again.
+    let grown = events(&[(2, 0, r"Two\Nrows"), (3, 0, "Three")]);
+    assert_eq!(
+        bottoms(grown, &mut places),
+        named(&[("Two", 248.0), ("rows", 284.0), ("Three", 320.0)])
+    );
+    // Two lines of one ReadOrder don't both take its place.
+    let mut places = Places::default();
+    for _ in 0..2 {
+        let twins = events(&[(7, 0, "Once"), (7, 0, "Twice")]);
+        assert_eq!(
+            bottoms(twins, &mut places),
+            named(&[("Once", 320.0), ("Twice", 284.0)])
+        );
+    }
+    // Laid out afresh, it's where it would be alone.
+    let second = events(&[(2, 0, "Two")]);
+    assert_eq!(
+        bottoms(second, &mut Places::default()),
+        named(&[("Two", 320.0)])
+    );
 }

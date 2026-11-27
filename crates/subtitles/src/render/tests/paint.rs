@@ -1,6 +1,7 @@
 use gpui::TestAppContext;
 
 use super::*;
+use crate::ass::{self, Dialogue, Script};
 use crate::cue::CueContent;
 use crate::render::testing::Turned;
 use crate::text::parse_plain;
@@ -114,7 +115,7 @@ fn text_is_laid_out_again_only_when_what_its_for_changes() {
     };
     let base = layout(SubtitleStyle::default(), "Helvetica");
     cx.add_empty_window().update(|window, _| {
-        let laid = Laid::new(&words, &base, &place(upright), window);
+        let laid = Laid::new(&words, &base, &place(upright), Places::default(), window);
         assert!(!laid.marks.is_empty());
         assert!(laid.fits(&words, &base, &place(upright)));
         // The same cues, gathered again.
@@ -165,7 +166,7 @@ fn text_is_laid_out_again_only_when_what_its_for_changes() {
         };
         assert!(!laid.fits(&words, &base, &place(turned)));
         let (cropped, whole) = (&Cropped((0.5, 1.0)), &Cropped((1.0, 1.0)));
-        let laid = Laid::new(&words, &base, &place(whole), window);
+        let laid = Laid::new(&words, &base, &place(whole), Places::default(), window);
         assert!(laid.fits(&words, &base, &place(whole)));
         assert!(!laid.fits(&words, &base, &place(cropped)));
         let unknown = TextPlace {
@@ -182,6 +183,74 @@ fn text_is_laid_out_again_only_when_what_its_for_changes() {
         assert!(Arc::ptr_eq(&laid.cues, &others));
         let fresh = Laid::kept(None, &words, &base, &place(whole), window);
         assert!(Arc::ptr_eq(&fresh.cues, &words));
+    });
+    cx.quit();
+}
+
+/// Lines of a script 640 × 360 in Helvetica 36 tall, with no outlines or
+/// shadows, each a ReadOrder and a text, a cue each.
+fn events(lines: &[(i32, &str)]) -> Showing {
+    let script = Script::parse(
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, Outline, Shadow\n\
+         Style: Default,Helvetica,36,0,0\n",
+    );
+    lines
+        .iter()
+        .map(|(order, text)| {
+            let source = format!("{order},0,Default,,0,0,0,,{text}");
+            let line = Dialogue::parse(&source);
+            Arc::new(CueContent {
+                texts: ass::parse(line.text, Some((&script, &line)))
+                    .into_iter()
+                    .collect(),
+                bitmaps: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+/// The top of each line laid out.
+fn tops(laid: &Laid) -> Vec<f32> {
+    laid.marks
+        .iter()
+        .filter_map(|mark| match mark {
+            TextMark::Line { area, .. } => Some(f32::from(area.top())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn lines_keep_their_places_while_only_what_shows_changes() {
+    let mut cx = TestAppContext::with_native_text();
+    let whole = &Cropped((1.0, 1.0));
+    let base = layout(SubtitleStyle::default(), "Helvetica");
+    cx.add_empty_window().update(|window, _| {
+        let both = events(&[(1, "One"), (2, "Two")]);
+        let laid = Laid::new(&both, &base, &place(whole), Places::default(), window);
+        let [one, two] = tops(&laid)[..] else {
+            panic!("{:?}", tops(&laid));
+        };
+        assert!(two < one);
+        // The first gone, the second stays.
+        let second = events(&[(2, "Two")]);
+        let laid = Laid::kept(Some(laid), &second, &base, &place(whole), window);
+        assert_eq!(tops(&laid), [two]);
+        // Laid out for another font, it's where it would be alone.
+        let other = layout(SubtitleStyle::default(), "Georgia");
+        let laid = Laid::kept(Some(laid), &second, &other, &place(whole), window);
+        assert_eq!(tops(&laid), [one]);
+        // The first back, the second stays where it is now.
+        let laid = Laid::kept(Some(laid), &both, &other, &place(whole), window);
+        assert_eq!(tops(&laid), [two, one]);
+        // Or anywhere else.
+        let elsewhere = TextPlace {
+            visible: bounds(0.0, 0.0, 640.0, 359.0),
+            ..place(whole)
+        };
+        let laid = Laid::kept(Some(laid), &second, &other, &elsewhere, window);
+        assert_eq!(tops(&laid), [one - 1.0]);
     });
     cx.quit();
 }

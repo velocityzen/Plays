@@ -37,6 +37,10 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
     }
     let (style, text) = (word(), tc.draw(gs::text()));
     let margins: [i32; 3] = std::array::from_fn(|_| tc.draw(gs::integers::<i32>()));
+    let (read_order, layer) = (
+        tc.draw(gs::integers::<i32>()),
+        tc.draw(gs::integers::<i32>()),
+    );
     let values: Vec<String> = fields
         .iter()
         .map(|field| match *field {
@@ -55,7 +59,7 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
             .collect::<String>()
     ));
     let line = format!(
-        "1,0,{}{text}",
+        "{read_order},{layer},{}{text}",
         values
             .iter()
             .map(|value| format!("{value},"))
@@ -69,6 +73,8 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
     assert_eq!(
         read,
         Dialogue {
+            read_order: Some(read_order),
+            layer,
             style: if has("Style") { style.trim() } else { "" },
             margins: [
                 margin(0, "MarginL"),

@@ -7,6 +7,10 @@
 //! says on the picture, wherever it is. A clipped line shows only within
 //! its rectangle on the picture, or only outside it. Lines wrap at
 //! spaces as their scripts say, into rows as even as they go or as full.
+//! They're drawn by layer, then in the order they're in their track, and
+//! on one layer those placed by their alignments are moved out of each
+//! other's way where they'd overlap, as libass moves them, and keep their
+//! places while they show.
 
 use std::f32::consts::TAU;
 use std::ops::Range;
@@ -54,26 +58,63 @@ struct Line<'a> {
     height: f32,
     outline: f32,
     shadow: f32,
+    /// How far across its text goes from the left of where it wraps.
+    extent: (f32, f32),
     /// The left of where it wraps, and its top.
     origin: (f32, f32),
+    /// Where it was when last laid out, if it stays there.
+    kept: Option<Area>,
     /// Where it shows, or (if inverse) doesn't.
     clip: Option<(Bounds<Pixels>, bool)>,
 }
 
+/// Where the lines that collide went when they were last laid out, by
+/// their ReadOrders, so each keeps its place while it shows, as libass
+/// keeps them. It's for one place: laid out anywhere else, they start
+/// afresh.
+#[derive(Debug, Default)]
+pub struct Places {
+    /// Each one's ReadOrder, how tall it was and where it went.
+    now: Vec<(i32, f32, Area)>,
+    /// The time before's, kept for its room.
+    before: Vec<(i32, f32, Area)>,
+}
+
+/// Where a line's text is, its edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Area {
+    top: f32,
+    bottom: f32,
+    left: f32,
+    right: f32,
+}
+
+impl Area {
+    /// It and `other` overlap, down and across.
+    fn overlaps(self, other: Self) -> bool {
+        self.top < other.bottom
+            && other.top < self.bottom
+            && self.left < other.right
+            && other.left < self.right
+    }
+}
+
 /// Lay out `texts`, sized `size` times as their scripts say, in their
-/// own fonts or else `family`.
+/// own fonts or else `family`, those that collide where `places` had
+/// them if they still can be.
 pub(crate) fn styled_marks(
     texts: &[&Text],
     size: f32,
     family: &SharedString,
     place: &TextPlace,
+    places: &mut Places,
     window: &mut Window,
 ) -> Vec<TextMark> {
     let mut lines: Vec<Line> = texts
         .iter()
         .filter_map(|text| shape(text, size, family, place, window))
         .collect();
-    place_lines(&mut lines, place);
+    place_lines(&mut lines, place, places);
     lines.iter().flat_map(marks).collect()
 }
 
@@ -199,6 +240,7 @@ fn shape<'a>(
         Vec::new()
     };
     let starts = rows.iter().map(|row| row.start).collect();
+    let extent = extent(&fills, wrap_width, align(styled.alignment));
     let height = fills
         .iter()
         .map(|line| f32::from(line.size(px(line_height)).height))
@@ -227,9 +269,30 @@ fn shape<'a>(
         height,
         outline,
         shadow,
+        extent,
         origin: (0.0, 0.0),
+        kept: None,
         clip,
     })
+}
+
+/// How far across rows `fills`, each unwrapped, go from the left of where
+/// they're lined up across `width` as `align` says: from the leftmost to
+/// the rightmost.
+fn extent(fills: &[Rc<WrappedLine>], width: f32, align: TextAlign) -> (f32, f32) {
+    fills
+        .iter()
+        .map(|fill| f32::from(fill.unwrapped_layout.width))
+        .map(|row| {
+            let left = match align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => (width - row) / 2.0,
+                TextAlign::Right => width - row,
+            };
+            (left, left + row)
+        })
+        .reduce(|(left, right), (l, r)| (left.min(l), right.max(r)))
+        .unwrap_or_default()
 }
 
 /// Where each row of `text` starts and ends in it, in bytes: each of its
@@ -402,75 +465,148 @@ fn runs(text: &Text, range: Range<usize>, font: &Font, color: fn(&Look) -> u32) 
         .collect()
 }
 
-/// Put each line where its alignment and margins, or `\pos`, say.
-fn place_lines(lines: &mut [Line], place: &TextPlace) {
+/// Put each line where its alignment and margins, or `\pos`, say, in
+/// the order they're drawn in, by layer, then ReadOrder; then those that
+/// collide, on each layer, out of each other's way, where `places` had
+/// them if they still can be, and `places` where they go.
+fn place_lines(lines: &mut [Line], place: &TextPlace, places: &mut Places) {
+    lines.sort_by_key(|line| (line.styled.layer, line.styled.read_order));
+    for line in lines.iter_mut() {
+        line.origin = alone(line, place);
+    }
+    std::mem::swap(&mut places.now, &mut places.before);
+    places.now.clear();
+    let mut used = Vec::with_capacity(lines.len());
+    for layer in lines.chunk_by_mut(|a, b| a.styled.layer == b.styled.layer) {
+        used.clear();
+        collide(layer, &places.before, &mut used, &mut places.now);
+    }
+}
+
+/// Which of a numeric keypad's rows a line's alignment is in: 0 at the
+/// bottom.
+fn row(line: &Line) -> u8 {
+    (line.styled.alignment.clamp(1, 9) - 1) / 3
+}
+
+/// Where a line goes by its alignment and margins, or `\pos`, as if it
+/// were the only one: the left of where it wraps, and its top.
+fn alone(line: &Line, place: &TextPlace) -> (f32, f32) {
     let visible = place.visible;
     let (left, top) = (f32::from(visible.left()), f32::from(visible.top()));
     let (width, height) = (
         f32::from(visible.size.width),
         f32::from(visible.size.height),
     );
-    let row = |line: &Line| (line.styled.alignment.clamp(1, 9) - 1) / 3;
-    let middle: f32 = lines
-        .iter()
-        .filter(|line| line.styled.position.is_none() && row(line) == 1)
-        .map(|line| line.height)
-        .sum();
-    // How far up lines along the bottom have stacked, and down along the
-    // top, and on in the middle.
-    let mut floor = f32::INFINITY;
-    let mut ceiling = f32::NEG_INFINITY;
-    let mut middle = top + (height - middle) / 2.0;
-    for line in lines {
-        let styled = line.styled;
-        let (across, down) = line.scale;
-        let [margin_left, margin_right, margin_vertical] = styled.margins;
-        let (wrap, tall) = (line.wrap_width, line.height);
-        let x = match styled.position {
-            Some(at) => {
-                let (x, _) = on_picture(styled, place, at);
-                match align(styled.alignment) {
-                    TextAlign::Left => x,
-                    TextAlign::Center => x - wrap / 2.0,
-                    TextAlign::Right => x - wrap,
-                }
+    let styled = line.styled;
+    let (across, down) = line.scale;
+    let [margin_left, margin_right, margin_vertical] = styled.margins;
+    let (wrap, tall) = (line.wrap_width, line.height);
+    let x = match styled.position {
+        Some(at) => {
+            let (x, _) = on_picture(styled, place, at);
+            match align(styled.alignment) {
+                TextAlign::Left => x,
+                TextAlign::Center => x - wrap / 2.0,
+                TextAlign::Right => x - wrap,
             }
-            None if wrap > width - (margin_left + margin_right) * across => {
-                left + (width - wrap) / 2.0
+        }
+        None if wrap > width - (margin_left + margin_right) * across => left + (width - wrap) / 2.0,
+        None => left + margin_left * across,
+    };
+    let y = match (styled.position, row(line)) {
+        (Some(at), row) => {
+            let (_, y) = on_picture(styled, place, at);
+            match row {
+                0 => y - tall,
+                1 => y - tall / 2.0,
+                _ => y,
             }
-            None => left + margin_left * across,
-        };
-        let y = match (styled.position, row(line)) {
-            (Some(at), row) => {
-                let (_, y) = on_picture(styled, place, at);
-                match row {
-                    0 => y - tall,
-                    1 => y - tall / 2.0,
-                    _ => y,
-                }
-            }
-            (None, 0) => {
-                let lifted = place.controls_top.map_or(f32::INFINITY, |controls| {
-                    f32::from(controls) - line.font_size * ABOVE_CONTROLS
-                });
-                let bottom = (top + height - margin_vertical * down)
-                    .min(floor)
-                    .min(lifted);
-                floor = bottom - tall;
-                floor
-            }
-            (None, 1) => {
-                middle += tall;
-                middle - tall
-            }
-            (None, _) => {
-                let y = (top + margin_vertical * down).max(ceiling);
-                ceiling = y + tall;
-                y
-            }
-        };
-        line.origin = (x, y);
+        }
+        (None, 0) => {
+            let lifted = place.controls_top.map_or(f32::INFINITY, |controls| {
+                f32::from(controls) - line.font_size * ABOVE_CONTROLS
+            });
+            (top + height - margin_vertical * down).min(lifted) - tall
+        }
+        (None, 1) => top + (height - tall) / 2.0,
+        (None, _) => top + margin_vertical * down,
+    };
+    (x, y)
+}
+
+impl Line<'_> {
+    fn area(&self) -> Area {
+        let (x, y) = self.origin;
+        Area {
+            top: y,
+            bottom: y + self.height,
+            left: x + self.extent.0,
+            right: x + self.extent.1,
+        }
     }
+}
+
+/// `lines` of one layer that collide moved out of each other's way, as
+/// libass moves them: those `kept` from before (by ReadOrder, with their
+/// heights) where they were, unless they've grown or shrunk or would
+/// overlap one there already, then each of the rest past those it would
+/// overlap, up from the bottom and down from the top and middle; where
+/// each went, in `used` and added to `placed`.
+fn collide(
+    lines: &mut [Line],
+    kept: &[(i32, f32, Area)],
+    used: &mut Vec<Area>,
+    placed: &mut Vec<(i32, f32, Area)>,
+) {
+    for line in lines.iter_mut() {
+        line.kept = line
+            .styled
+            .read_order
+            .and_then(|order| kept.iter().find(|(kept, ..)| *kept == order))
+            .filter(|(_, height, _)| *height == line.height)
+            .map(|&(.., was)| was)
+            .filter(|was| !used.iter().any(|used| was.overlaps(*used)));
+        used.extend(line.kept);
+    }
+    used.sort_by(|a, b| a.top.total_cmp(&b.top));
+    for line in lines.iter_mut() {
+        if !line.styled.collides {
+            continue;
+        }
+        let area = line
+            .kept
+            .unwrap_or_else(|| fit(line.area(), used, row(line) == 0));
+        line.origin.1 = area.top;
+        if let Some(order) = line.styled.read_order {
+            placed.push((order, line.height, area));
+        }
+    }
+}
+
+/// Where `area` goes to clear the `used` areas, in order from the top, as
+/// libass fits it in: down (or `up`) past each in turn from the top (or
+/// bottom) that it would still overlap. It's then used too.
+fn fit(area: Area, used: &mut Vec<Area>, up: bool) -> Area {
+    let height = area.bottom - area.top;
+    let mut at = area;
+    let mut past = |other: &Area| {
+        if at.overlaps(*other) {
+            (at.top, at.bottom) = if up {
+                (other.top - height, other.top)
+            } else {
+                (other.bottom, other.bottom + height)
+            };
+        }
+    };
+    if up {
+        used.iter().rev().for_each(&mut past);
+    } else {
+        used.iter().for_each(&mut past);
+    }
+    let index = used.partition_point(|other| other.top <= at.top);
+    used.insert(index, at);
+    at
 }
 
 /// How rows line up across where they wrap, as a numeric keypad's columns.
@@ -708,3 +844,7 @@ fn rules(
 #[cfg(test)]
 #[path = "tests/styled.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/styled_properties.rs"]
+mod properties;

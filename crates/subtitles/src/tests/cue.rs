@@ -105,6 +105,56 @@ fn a_cue_decoded_again_is_kept_once() {
     assert_eq!(queue.showing(2.0).len(), 2);
 }
 
+/// A line of a script, its ReadOrder `order` if it has one, from `start`
+/// for 2s.
+fn numbered(order: Option<i32>, words: &str, start: f64) -> Cue {
+    let script = Script::parse("");
+    let source = match order {
+        Some(order) => format!("{order},0,Default,,0,0,0,,{words}"),
+        None => format!("Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{words}"),
+    };
+    let line = Dialogue::parse(&source);
+    let content = CueContent {
+        texts: ass::parse(line.text, Some((&script, &line)))
+            .into_iter()
+            .collect(),
+        bitmaps: Vec::new(),
+    };
+    Cue::new(start, Some(start + 2.0), Some(Arc::new(content)))
+}
+
+#[test]
+fn a_line_with_a_read_order_known_is_shown_once() {
+    let mut queue = CueQueue::default();
+    queue.push(numbered(Some(1), "Hi", 1.0));
+    // Another with its ReadOrder, at another time or with other words, is
+    // the same line, as libass has it.
+    queue.push(numbered(Some(1), "Hi", 2.0));
+    queue.push(numbered(Some(1), "Other", 1.0));
+    assert_eq!(queue.showing(2.5).len(), 1);
+    assert_eq!(queue.showing(3.5).len(), 0);
+    // Another ReadOrder is another line.
+    queue.push(numbered(Some(2), "Hi", 2.0));
+    assert_eq!(queue.showing(2.5).len(), 2);
+    // Decoded again, it's kept once, with the end it has now.
+    let mut again = numbered(Some(1), "Hi", 1.0);
+    again.end = Some(4.0);
+    queue.push(again);
+    assert_eq!(queue.showing(3.5).len(), 2);
+    // Forgotten with its cue, it's read again.
+    queue.prune(4.0 + KEEP);
+    queue.push(numbered(Some(1), "Hi", 70.0));
+    assert_eq!(queue.showing(71.0).len(), 1);
+    // Lines without ReadOrders, or a script, are told apart by their words
+    // and times alone.
+    let mut queue = CueQueue::default();
+    for start in [1.0, 2.0] {
+        queue.push(numbered(None, "Hi", start));
+        queue.push(cue(start, Some(start + 2.0)));
+    }
+    assert_eq!(queue.showing(2.5).len(), 4);
+}
+
 #[test]
 fn cues_starting_together_show_in_the_order_they_were_read() {
     let said = |text: &str| {

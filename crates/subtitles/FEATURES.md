@@ -19,14 +19,16 @@ Read:
 - SSA's back colour for outlines, half see-through shadows, AlphaLevel
 - a line's style and `\r`'s by name as libass finds them, the last of a
   name, else the last Default
-- events in their Format line's fields, else FFmpeg's; event margins
+- events in their Format line's fields, else FFmpeg's; event margins,
+  Layer, ReadOrder (a repeated one once)
 - `\N`, `\n`, `\h`, `\{`, `\}`, override blocks; unknown tags passed over;
   drawings skipped; empty lines kept
 - tags' arguments, numbers and colours as libass reads them
 - `\fn` (past an `@`) `\fs` `\fs+` `\fs-` `\b` and weights `\i` `\u` `\s`
   `\r` `\rStyle`
 - `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\shad`
-- `\an` `\a` `\pos` `\move` `\q`
+- `\an` `\a` `\pos` `\move` `\q`; `\org` only as keeping a line in
+  place
 - `\clip` `\iclip` (rectangles)
 - `\fad` `\fade`
 - `\t` on colours, alphas, sizes, outlines, shadows and clips; other tags
@@ -39,7 +41,10 @@ Drawn:
 - placed by alignment and margins, or `\pos` and `\move`
 - wrapped at spaces: rows evened, wider above (WrapStyle 0) or below (3),
   as full as they go (1), or not at all (2)
-- bottom lines stacked upward, top lines downward
+- by Layer, then ReadOrder
+- on a layer, lines that overlap across moved up from the bottom, down
+  from the top and middle, and kept in place while they show; not those
+  `\pos`, `\move`, `\t` or `\org` place or change
 - shadow, outline, fill; BorderStyle 3 boxes; underline, strikeout
 - rectangular clips on screen, in screenshots and Picture in Picture
 - karaoke, moves, fades and transitions at each moment, from lines read
@@ -59,7 +64,6 @@ Different on purpose:
 
 To do:
 
-- MM-594 layers and collisions
 - MM-595 ScaledBorderAndShadow, LayoutRes, outlines and shadows per axis
 - MM-596 boxes per run, BorderStyle 4, outlined underlines
 - MM-597 `\kf` and `\K` sweeps
