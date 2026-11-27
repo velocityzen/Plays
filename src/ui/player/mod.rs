@@ -150,6 +150,9 @@ pub struct PlayerView {
     over_controls: bool,
     /// The console, while it shows: what keeps it up to date.
     console: Option<Task<()>>,
+    /// How wide the row under the seek bar was as it was last drawn, for
+    /// the controls it has room for.
+    controls_width: Rc<Cell<Option<Pixels>>>,
     /// The menu of devices to cast to is open.
     cast_open: bool,
     /// The output it plays through of its own, picked for it, instead of
@@ -313,6 +316,7 @@ impl PlayerView {
             over_header: false,
             over_controls: false,
             console: None,
+            controls_width: Rc::default(),
             cast_open: false,
             sound: None,
             window_press: None,

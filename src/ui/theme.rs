@@ -553,6 +553,12 @@ pub mod player {
     pub const CONTROLS_GAP: Pixels = px(2.);
     /// The volume slider's width.
     pub const VOLUME_WIDTH: Pixels = px(72.);
+    /// Between the buttons under the seek bar, and between them and the
+    /// time.
+    pub const CONTROLS_BUTTON_GAP: Pixels = px(2.);
+    /// The least room the time under the seek bar takes, enough for
+    /// "0:00 / 0:00": where there's less, it goes before play.
+    pub const TIME_MIN_WIDTH: Pixels = px(76.);
     /// Where the track menu goes from the top right of its button.
     pub const TRACK_MENU_OFFSET: Point<Pixels> = point(px(28.), px(-6.));
     /// A column of the track menu, and the track reel.

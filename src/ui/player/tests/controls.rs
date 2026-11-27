@@ -1,6 +1,13 @@
-use gpui::px;
+use gpui::{TestAppContext, VisualTestContext, px, size};
 
-use super::{Chapter, behind_label, clearance, format_time, height, time_label};
+use super::{
+    Chapter, Control, PRIORITY, behind_label, clearance, fitting, format_time, height, row_width,
+    time_label,
+};
+use crate::ui::components::ComponentSize;
+use crate::ui::testing::{self, fixture, shows};
+use crate::ui::theme::controls::HEIGHT;
+use crate::ui::theme::player::{CONTROLS_BUTTON_GAP, TIME_MIN_WIDTH, VOLUME_WIDTH};
 
 #[test]
 fn subtitles_keep_clear_of_the_controls_only_while_they_show() {
@@ -44,4 +51,102 @@ fn formats_times() {
 fn a_live_stream_behind_says_by_how_much() {
     assert_eq!(behind_label(30.4), "−0:30");
     assert_eq!(behind_label(3725.0), "−1:02:05");
+}
+
+#[test]
+fn the_transport_stays_in_the_middle_of_its_row() {
+    let (button, gap) = (ComponentSize::Medium.pick(HEIGHT), CONTROLS_BUTTON_GAP);
+    let right = button + gap + VOLUME_WIDTH;
+    let row = [Control::Play, Control::Time, Control::Mute, Control::Volume];
+    assert!(right > TIME_MIN_WIDTH);
+    assert_eq!(
+        row_width(&row),
+        button + right * 2. + gap * 2.,
+        "the time takes as much room as the buttons on the right"
+    );
+    assert_eq!(row_width(&[Control::Play]), button + gap * 2.);
+}
+
+#[test]
+fn a_narrowing_row_keeps_the_controls_wanted_most() {
+    assert_eq!(
+        fitting(&PRIORITY, row_width(&PRIORITY)),
+        PRIORITY,
+        "all, just"
+    );
+    let mut kept = PRIORITY.len();
+    for width in (0..=600).rev() {
+        let shown = fitting(&PRIORITY, px(width as f32));
+        assert!(shown.len() <= kept, "{width}: none comes back");
+        assert_eq!(shown, PRIORITY[..shown.len()], "{width}: the first wanted");
+        assert!(row_width(&shown) <= px(width as f32) || shown == [Control::Play]);
+        kept = shown.len();
+    }
+    assert_eq!(
+        fitting(&PRIORITY, px(0.)),
+        [Control::Play],
+        "play, however narrow"
+    );
+    assert_eq!(fitting(&[], px(600.)), []);
+}
+
+#[test]
+fn controls_a_block_has_no_use_for_take_no_room() {
+    let silent: Vec<_> = PRIORITY
+        .into_iter()
+        .filter(|control| !matches!(control, Control::Mute | Control::Volume))
+        .collect();
+    assert!(row_width(&silent) < row_width(&PRIORITY));
+    assert_eq!(fitting(&silent, row_width(&silent)), silent);
+    assert_eq!(
+        fitting(&silent, row_width(&silent) - px(1.)),
+        silent[..silent.len() - 1],
+        "the last wanted goes first"
+    );
+}
+
+/// The controls `cx`'s block shows under its seek bar.
+fn shown(cx: &mut VisualTestContext) -> Vec<&'static str> {
+    const ALL: [&str; 10] = [
+        "play",
+        "time",
+        "mute",
+        "next",
+        "tracks",
+        "previous",
+        "volume",
+        "skip-forward",
+        "skip-back",
+        "loop",
+    ];
+    // Once to measure the row, once to fit it.
+    shows(cx, "play");
+    ALL.into_iter()
+        .filter(|control| shows(cx, control))
+        .collect()
+}
+
+#[gpui::test]
+fn a_narrow_block_shows_the_controls_wanted_most(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+
+    cx.simulate_resize(size(px(900.), px(600.)));
+    assert_eq!(shown(&mut cx).len(), 10, "all, where there's room");
+    cx.simulate_resize(size(px(340.), px(400.)));
+    assert_eq!(
+        shown(&mut cx),
+        ["play", "time", "mute", "next", "tracks", "previous"],
+        "the least wanted gone"
+    );
+    cx.simulate_resize(size(px(160.), px(300.)));
+    assert_eq!(shown(&mut cx), ["play"], "play alone");
+    cx.simulate_resize(size(px(900.), px(600.)));
+    assert_eq!(shown(&mut cx).len(), 10, "and back");
 }

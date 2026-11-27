@@ -1,9 +1,13 @@
 //! The controls floating over the bottom of a block: the seek bar, and under
 //! it the time, in the middle the previous file, skip back, play, skip
-//! forward and the next file, and tracks, loop and volume.
+//! forward and the next file, and tracks, loop and volume. Where the block
+//! is too narrow for them all, those wanted least go (`PRIORITY`).
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Corner, Div, Pixels, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Context, Corner, Div, Pixels, SharedString, Window, canvas, div, px};
 use serde_json::{Value, json};
 
 use super::tracks::{close_tracks, has_track_choice};
@@ -15,7 +19,10 @@ use crate::settings::Settings;
 use crate::ui::components::{
     Badge, Button, ComponentSize, Panel, Popover, Sizable, Slide, Slider, SliderEvent,
 };
-use crate::ui::theme::player::{CONTROLS_GAP, CONTROLS_INSET, TRACK_MENU_OFFSET, VOLUME_WIDTH};
+use crate::ui::theme::player::{
+    CONTROLS_BUTTON_GAP, CONTROLS_GAP, CONTROLS_INSET, TIME_MIN_WIDTH, TRACK_MENU_OFFSET,
+    VOLUME_WIDTH,
+};
 use crate::ui::theme::{Theme, controls, overlay, panel};
 
 /// The controls' panel is small: it is short, and has buttons close to its
@@ -40,6 +47,119 @@ pub(super) fn height(live: bool) -> Pixels {
 /// when they're hidden, as they're never drawn.
 pub(super) fn clearance(shown: bool, live: bool) -> Pixels {
     if shown { height(live) } else { px(0.) }
+}
+
+/// What's under the seek bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Play,
+    Time,
+    Mute,
+    Next,
+    Tracks,
+    Cast,
+    Previous,
+    Volume,
+    SkipForward,
+    SkipBack,
+    Loop,
+}
+
+/// The controls under the seek bar, the most wanted first: where a block
+/// is too narrow for all it has, they go from the last, loop first and
+/// play never.
+pub const PRIORITY: [Control; 11] = [
+    Control::Play,
+    Control::Time,
+    Control::Mute,
+    Control::Next,
+    Control::Tracks,
+    Control::Cast,
+    Control::Previous,
+    Control::Volume,
+    Control::SkipForward,
+    Control::SkipBack,
+    Control::Loop,
+];
+
+/// Where a control is in its row: the time on the left, the transport in
+/// the middle, and the rest on the right.
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Middle,
+    Right,
+}
+
+impl Control {
+    fn side(self) -> Side {
+        match self {
+            Self::Time => Side::Left,
+            Self::Previous | Self::SkipBack | Self::Play | Self::SkipForward | Self::Next => {
+                Side::Middle
+            }
+            Self::Mute | Self::Tracks | Self::Cast | Self::Volume | Self::Loop => Side::Right,
+        }
+    }
+
+    /// The least it takes across.
+    fn width(self) -> Pixels {
+        match self {
+            Self::Time => TIME_MIN_WIDTH,
+            Self::Volume => VOLUME_WIDTH,
+            // Icon buttons, square.
+            _ => ComponentSize::Medium.pick(controls::HEIGHT),
+        }
+    }
+}
+
+/// How wide a row of `controls` is: the transport in the middle, as much
+/// room either side as the wider side takes, and the gaps between.
+fn row_width(controls: &[Control]) -> Pixels {
+    let mut sides = [(px(0.), 0_u16); 3];
+    for &control in controls {
+        let (width, count) = &mut sides[control.side() as usize];
+        *width += control.width();
+        *count += 1;
+    }
+    let [left, middle, right] = sides
+        .map(|(width, count)| width + CONTROLS_BUTTON_GAP * f32::from(count.saturating_sub(1)));
+    let side = if left > right { left } else { right };
+    middle + side * 2. + CONTROLS_BUTTON_GAP * 2.
+}
+
+/// Those of `present` that a row `width` across has room for: as many of
+/// the most wanted as fit, in `PRIORITY`'s order, and the first however
+/// narrow.
+pub fn fitting(present: &[Control], width: Pixels) -> Vec<Control> {
+    let mut wanted: Vec<Control> = PRIORITY
+        .into_iter()
+        .filter(|control| present.contains(control))
+        .collect();
+    let fit = (1..=wanted.len())
+        .rev()
+        .find(|&count| row_width(&wanted[..count]) <= width)
+        .unwrap_or(1);
+    wanted.truncate(fit);
+    wanted
+}
+
+/// Fills the row it's in, noting how wide that is as it's drawn, and draws
+/// the block again if that changed.
+fn measure(width: Rc<Cell<Option<Pixels>>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let measured = Some(bounds.size.width);
+            if width.replace(measured) != measured {
+                window.request_animation_frame();
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 impl PlayerView {
@@ -78,6 +198,8 @@ impl PlayerView {
             "play"
         };
         let cast = self.render_cast_button(info, theme, window, cx);
+        let shown = self.fitting_controls(live, info, cast.is_some());
+        let shows = |control| shown.contains(&control);
 
         // The controls float on a panel over the bottom of the block. Its
         // corners are less round than other panels', as it is short and
@@ -102,14 +224,20 @@ impl PlayerView {
                     })
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .items_center()
-                            .gap_0p5()
+                            .gap(CONTROLS_BUTTON_GAP)
+                            .child(measure(self.controls_width.clone()))
                             // The time and the buttons on the right take equal
                             // room, so the transport is in the middle.
-                            .child(self.render_time(live, behind.is_some(), time_label, theme, cx))
-                            .child(self.render_transport(fixed, play_icon, cx))
-                            .child(self.render_buttons(live, info, cast, theme, cx)),
+                            .child(if shows(Control::Time) {
+                                self.render_time(live, behind.is_some(), time_label, theme, cx)
+                            } else {
+                                div().flex_1().min_w_0()
+                            })
+                            .child(self.render_transport(fixed, play_icon, &shown, cx))
+                            .child(self.render_buttons(info, cast, &shown, theme, cx)),
                     ),
             )
     }
@@ -148,35 +276,57 @@ impl PlayerView {
         Some(move |at: f32| chapter_name(&info.chapters, f64::from(at) * duration).map(Into::into))
     }
 
-    /// The buttons on the right: casting, tracks, loop, and the volume.
+    /// The controls it has, as many as its row had room for as it was last
+    /// drawn: all of them until it's drawn.
+    fn fitting_controls(&self, live: bool, info: Option<&MediaInfo>, cast: bool) -> Vec<Control> {
+        let has_audio = info.is_some_and(|i| i.has_audio);
+        let present: Vec<Control> = PRIORITY
+            .into_iter()
+            .filter(|control| match control {
+                Control::Cast => cast,
+                Control::Tracks => info.is_some_and(has_track_choice),
+                Control::Loop => !live,
+                Control::Mute | Control::Volume => has_audio,
+                _ => true,
+            })
+            .collect();
+        match self.controls_width.get() {
+            Some(width) => fitting(&present, width),
+            None => present,
+        }
+    }
+
+    /// The buttons on the right of those `shown`: casting, tracks, loop,
+    /// and the volume.
     fn render_buttons(
         &self,
-        live: bool,
         info: Option<&MediaInfo>,
         cast: Option<AnyElement>,
+        shown: &[Control],
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
+        let shows = |control| shown.contains(&control);
         let player = self.playback.local();
         let volume_icon = if player.is_muted() || player.volume() == 0.0 {
             "mute"
         } else {
             "volume"
         };
-        let has_audio = info.is_some_and(|i| i.has_audio);
-        let tracks = info.filter(|info| has_track_choice(info));
+        let tracks = info.filter(|_| shows(Control::Tracks));
         let looping = player.is_looping();
         div()
             .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .justify_end()
-            .gap_0p5()
-            .children(cast)
+            .gap(CONTROLS_BUTTON_GAP)
+            .children(cast.filter(|_| shows(Control::Cast)))
             .when_some(tracks, |this, info| {
                 this.child(self.render_tracks_button(info, theme, cx))
             })
-            .when(!live, |this| {
+            .when(shows(Control::Loop), |this| {
                 this.child(
                     Button::icon("loop", "loop")
                         .overlay()
@@ -187,7 +337,7 @@ impl PlayerView {
                         })),
                 )
             })
-            .when(has_audio, |this| {
+            .when(shows(Control::Mute), |this| {
                 this.child(
                     Button::icon("mute", volume_icon)
                         .overlay()
@@ -195,7 +345,9 @@ impl PlayerView {
                             this.send("block.audio.mute.toggle", Value::Null, cx);
                         })),
                 )
-                .child(
+            })
+            .when(shows(Control::Volume), |this| {
+                this.child(
                     div()
                         .w(VOLUME_WIDTH)
                         .pr_1()
@@ -241,36 +393,43 @@ impl PlayerView {
             .on_dismiss(cx.listener(close_tracks))
     }
 
-    /// The file before this one in its playlist or folder, skip back,
-    /// play, skip forward, and the file after. Skips go by the seek step in Settings,
-    /// as the arrow keys do; a live stream that's `fixed` can't skip.
+    /// Of those `shown`, the file before this one in its playlist or folder,
+    /// skip back, play, skip forward, and the file after. Skips go by the
+    /// seek step in Settings, as the arrow keys do; a live stream that's
+    /// `fixed` can't skip.
     fn render_transport(
         &self,
         fixed: bool,
         play_icon: &'static str,
+        shown: &[Control],
         cx: &mut Context<Self>,
     ) -> Div {
+        let shows = |control| shown.contains(&control);
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap_0p5()
-            .child(
-                Button::icon("previous", "previous")
-                    .overlay()
-                    .disabled(!self.has_beside(-1))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.previous_file", Value::Null, cx);
-                    })),
-            )
-            .child(
-                Button::icon("skip-back", "skip-back")
-                    .overlay()
-                    .disabled(fixed)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.seek_backward", Value::Null, cx);
-                    })),
-            )
+            .gap(CONTROLS_BUTTON_GAP)
+            .when(shows(Control::Previous), |this| {
+                this.child(
+                    Button::icon("previous", "previous")
+                        .overlay()
+                        .disabled(!self.has_beside(-1))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send("block.playback.previous_file", Value::Null, cx);
+                        })),
+                )
+            })
+            .when(shows(Control::SkipBack), |this| {
+                this.child(
+                    Button::icon("skip-back", "skip-back")
+                        .overlay()
+                        .disabled(fixed)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send("block.playback.seek_backward", Value::Null, cx);
+                        })),
+                )
+            })
             .child(
                 Button::icon("play", play_icon)
                     .overlay()
@@ -278,22 +437,26 @@ impl PlayerView {
                         this.send("block.playback.play_pause", Value::Null, cx);
                     })),
             )
-            .child(
-                Button::icon("skip-forward", "skip-forward")
-                    .overlay()
-                    .disabled(fixed)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.seek_forward", Value::Null, cx);
-                    })),
-            )
-            .child(
-                Button::icon("next", "next")
-                    .overlay()
-                    .disabled(!self.has_beside(1))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.next_file", Value::Null, cx);
-                    })),
-            )
+            .when(shows(Control::SkipForward), |this| {
+                this.child(
+                    Button::icon("skip-forward", "skip-forward")
+                        .overlay()
+                        .disabled(fixed)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send("block.playback.seek_forward", Value::Null, cx);
+                        })),
+                )
+            })
+            .when(shows(Control::Next), |this| {
+                this.child(
+                    Button::icon("next", "next")
+                        .overlay()
+                        .disabled(!self.has_beside(1))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send("block.playback.next_file", Value::Null, cx);
+                        })),
+                )
+            })
     }
 
     fn on_seek(&mut self, event: &SliderEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -356,6 +519,7 @@ impl PlayerView {
 /// The time on the left, after the `badge` of a live stream.
 fn render_time(badge: Option<impl IntoElement>, time_label: String) -> Div {
     div()
+        .debug_selector(|| "time".into())
         .flex_1()
         .min_w_0()
         .flex()
