@@ -91,8 +91,9 @@ script/bundle-macos
 - Builds FFmpeg if it isn't built, writes the credits again, and always
   uses the app's own FFmpeg, whatever `FFMPEG_DIR` says
 - Compiles the icon, `assets/AppIcon.icon`, which takes Xcode 26 or later,
-  makes each format's document icon from `resources/file-types`, and signs
-  the bundle ad hoc
+  orange-yellow unless `--release` says it's a release, makes each
+  format's document icon from `resources/file-types`, and signs the bundle
+  ad hoc
 - Finder offers it under Open With once it's in `/Applications` or has
   been opened once
 

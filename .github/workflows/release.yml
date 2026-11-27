@@ -128,10 +128,11 @@ jobs:
             libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
             libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb1-dev
-      # bundle-macos compiles the icon with Xcode 26's actool.
+      # bundle-macos compiles the icon with Xcode 26's actool, a release's
+      # as it is.
       - name: Build (macOS)
         if: runner.os == 'macOS'
-        run: script/bundle-macos
+        run: script/bundle-macos --release
       - name: Build (Linux)
         if: runner.os == 'Linux'
         run: script/build-ffmpeg && cargo build --release

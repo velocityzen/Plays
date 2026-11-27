@@ -4,13 +4,27 @@
 #
 # The app icon comes from assets/AppIcon.icon, made with Icon
 # Composer; without it the app gets the generic icon. Compiling it takes
-# Xcode 26 or later. The document icons come from resources/file-types.
+# Xcode 26 or later. A release's (--release, as the release workflow
+# builds it) is as it is; any other build's is orange-yellow, to tell it
+# apart. The document icons come from resources/file-types.
 #
 # FFmpeg is built into the app (script/build-ffmpeg, which this runs the
 # first time), so it runs on any Mac, with nothing else installed.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+release=false
+case "${1:-}" in
+--release) release=true ;;
+"") ;;
+*)
+    echo "usage: script/bundle-macos [--release]" >&2
+    exit 2
+    ;;
+esac
+# The icon's fill for a build that isn't a release.
+local_fill="display-p3:1.00000,0.68000,0.00000,1.00000"
 
 script/build-ffmpeg
 # The app's own FFmpeg, the one .cargo/config.toml names, even where
@@ -34,6 +48,17 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/plays "$app/Contents/MacOS/plays"
 sed "s/@VERSION@/$version/g" resources/macos/Info.plist >"$plist"
 
+if [ -d "$icon" ] && [ "$release" = false ]; then
+    # The same icon in its own fill, named as it is for actool.
+    cp -R "$icon" "$work/AppIcon.icon"
+    sed -E "s/(\"automatic-gradient\": *\")[^\"]*/\1$local_fill/" "$icon/icon.json" \
+        >"$work/AppIcon.icon/icon.json"
+    if ! grep -q "$local_fill" "$work/AppIcon.icon/icon.json"; then
+        echo "$icon/icon.json has no automatic-gradient fill to change" >&2
+        exit 1
+    fi
+    icon=$work/AppIcon.icon
+fi
 if [ -d "$icon" ]; then
     # Assets.car holds the layered icon macOS 26 and later draw, AppIcon.icns
     # a flat one for older versions. actool also says which Info.plist keys
