@@ -73,7 +73,7 @@ GPU-accelerated UI framework.
 - Controls that fade while playing, and show while the window is resized;
   each panel over the video can be hidden, or all at once, in a block, a
   window or every window
-- A narrow block's controls keep those wanted most
+- A narrow block's controls keep those wanted most, the skips together
 - Frosted, glass, glow, tint or plain overlays
 - Picture in Picture (macOS 12 and later)
 - A screensaver in an empty window

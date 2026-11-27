@@ -1,7 +1,8 @@
 //! The controls floating over the bottom of a block: the seek bar, and under
 //! it the time, in the middle the previous file, skip back, play, skip
 //! forward and the next file, and tracks, loop and volume. Where the block
-//! is too narrow for them all, those wanted least go (`PRIORITY`).
+//! is too narrow for them all, those wanted least go (`PRIORITY`), a group
+//! of them at once.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -65,22 +66,24 @@ pub enum Control {
     Loop,
 }
 
-/// The controls under the seek bar, the most wanted first: where a block
-/// is too narrow for all it has, they go from the last, loop first and
-/// play never.
-pub const PRIORITY: [Control; 11] = [
-    Control::Play,
-    Control::Time,
-    Control::Mute,
-    Control::Next,
-    Control::Tracks,
-    Control::Cast,
-    Control::Previous,
-    Control::Volume,
-    Control::SkipForward,
-    Control::SkipBack,
-    Control::Loop,
+/// The controls under the seek bar, the most wanted first, in groups that
+/// go together: where a block is too narrow for all it has, they go from
+/// the last, a group at once, volume first and play never.
+pub const PRIORITY: [&[Control]; 8] = [
+    &[Control::Play],
+    &[Control::Previous, Control::Next],
+    &[Control::SkipBack, Control::SkipForward],
+    &[Control::Mute],
+    &[Control::Cast],
+    &[Control::Time],
+    &[Control::Tracks, Control::Loop],
+    &[Control::Volume],
 ];
+
+/// Every control in `PRIORITY`, in its order.
+pub fn by_priority() -> impl Iterator<Item = Control> {
+    PRIORITY.into_iter().flatten().copied()
+}
 
 /// Where a control is in its row: the time on the left, the transport in
 /// the middle, and the rest on the right.
@@ -129,19 +132,26 @@ fn row_width(controls: &[Control]) -> Pixels {
 }
 
 /// Those of `present` that a row `width` across has room for: as many of
-/// the most wanted as fit, in `PRIORITY`'s order, and the first however
-/// narrow.
+/// the most wanted as fit, in `PRIORITY`'s order and a group all or none,
+/// and the first however narrow.
 pub fn fitting(present: &[Control], width: Pixels) -> Vec<Control> {
-    let mut wanted: Vec<Control> = PRIORITY
+    let groups: Vec<Vec<Control>> = PRIORITY
         .into_iter()
-        .filter(|control| present.contains(control))
+        .map(|group| {
+            group
+                .iter()
+                .copied()
+                .filter(|control| present.contains(control))
+                .collect::<Vec<_>>()
+        })
+        .filter(|group| !group.is_empty())
         .collect();
-    let fit = (1..=wanted.len())
+    let fit = (1..=groups.len())
         .rev()
-        .find(|&count| row_width(&wanted[..count]) <= width)
-        .unwrap_or(1);
-    wanted.truncate(fit);
-    wanted
+        .find(|&count| row_width(&groups[..count].concat()) <= width)
+        .unwrap_or(1)
+        .min(groups.len());
+    groups[..fit].concat()
 }
 
 /// Fills the row it's in, noting how wide that is as it's drawn, and draws
@@ -280,8 +290,7 @@ impl PlayerView {
     /// drawn: all of them until it's drawn.
     fn fitting_controls(&self, live: bool, info: Option<&MediaInfo>, cast: bool) -> Vec<Control> {
         let has_audio = info.is_some_and(|i| i.has_audio);
-        let present: Vec<Control> = PRIORITY
-            .into_iter()
+        let present: Vec<Control> = by_priority()
             .filter(|control| match control {
                 Control::Cast => cast,
                 Control::Tracks => info.is_some_and(has_track_choice),

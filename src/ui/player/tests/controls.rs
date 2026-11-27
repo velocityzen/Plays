@@ -1,8 +1,8 @@
 use gpui::{TestAppContext, VisualTestContext, px, size};
 
 use super::{
-    Chapter, Control, PRIORITY, behind_label, clearance, fitting, format_time, height, row_width,
-    time_label,
+    Chapter, Control, PRIORITY, behind_label, by_priority, clearance, fitting, format_time, height,
+    row_width, time_label,
 };
 use crate::ui::components::ComponentSize;
 use crate::ui::testing::{self, fixture, shows};
@@ -69,21 +69,27 @@ fn the_transport_stays_in_the_middle_of_its_row() {
 
 #[test]
 fn a_narrowing_row_keeps_the_controls_wanted_most() {
-    assert_eq!(
-        fitting(&PRIORITY, row_width(&PRIORITY)),
-        PRIORITY,
-        "all, just"
-    );
-    let mut kept = PRIORITY.len();
+    let all: Vec<Control> = by_priority().collect();
+    assert_eq!(fitting(&all, row_width(&all)), all, "all, just");
+    // Where each group ends in the list.
+    let ends: Vec<usize> = PRIORITY
+        .iter()
+        .scan(0, |end, group| {
+            *end += group.len();
+            Some(*end)
+        })
+        .collect();
+    let mut kept = all.len();
     for width in (0..=600).rev() {
-        let shown = fitting(&PRIORITY, px(width as f32));
+        let shown = fitting(&all, px(width as f32));
         assert!(shown.len() <= kept, "{width}: none comes back");
-        assert_eq!(shown, PRIORITY[..shown.len()], "{width}: the first wanted");
+        assert_eq!(shown, all[..shown.len()], "{width}: the first wanted");
+        assert!(ends.contains(&shown.len()), "{width}: whole groups");
         assert!(row_width(&shown) <= px(width as f32) || shown == [Control::Play]);
         kept = shown.len();
     }
     assert_eq!(
-        fitting(&PRIORITY, px(0.)),
+        fitting(&all, px(0.)),
         [Control::Play],
         "play, however narrow"
     );
@@ -91,17 +97,51 @@ fn a_narrowing_row_keeps_the_controls_wanted_most() {
 }
 
 #[test]
+fn the_skips_go_together() {
+    let all: Vec<Control> = by_priority().collect();
+    let back = all.iter().position(|&c| c == Control::SkipBack).unwrap();
+    let forward = all.iter().position(|&c| c == Control::SkipForward).unwrap();
+    // Room for the first of them, but not both.
+    let first = row_width(&all[..=back.min(forward)]);
+    let both = row_width(&all[..=back.max(forward)]);
+    assert!(first < both);
+    let shown = fitting(&all, first);
+    assert!(
+        !shown.contains(&Control::SkipBack) && !shown.contains(&Control::SkipForward),
+        "neither, where there's room for one: {shown:?}"
+    );
+    let shown = fitting(&all, both);
+    assert!(shown.contains(&Control::SkipBack) && shown.contains(&Control::SkipForward));
+    let one = [Control::Play, Control::SkipBack];
+    assert_eq!(
+        fitting(&one, row_width(&one)),
+        one,
+        "one of them, if the block has only that one"
+    );
+}
+
+#[test]
 fn controls_a_block_has_no_use_for_take_no_room() {
-    let silent: Vec<_> = PRIORITY
-        .into_iter()
+    let all: Vec<Control> = by_priority().collect();
+    let silent: Vec<_> = by_priority()
         .filter(|control| !matches!(control, Control::Mute | Control::Volume))
         .collect();
-    assert!(row_width(&silent) < row_width(&PRIORITY));
+    assert!(row_width(&silent) < row_width(&all));
     assert_eq!(fitting(&silent, row_width(&silent)), silent);
+    let last = PRIORITY
+        .iter()
+        .rev()
+        .find(|group| group.iter().any(|control| silent.contains(control)))
+        .unwrap();
+    let rest: Vec<_> = silent
+        .iter()
+        .copied()
+        .filter(|control| !last.contains(control))
+        .collect();
     assert_eq!(
         fitting(&silent, row_width(&silent) - px(1.)),
-        silent[..silent.len() - 1],
-        "the last wanted goes first"
+        rest,
+        "the last wanted of those it has goes first"
     );
 }
 
@@ -142,10 +182,24 @@ fn a_narrow_block_shows_the_controls_wanted_most(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(340.), px(400.)));
     assert_eq!(
         shown(&mut cx),
-        ["play", "time", "mute", "next", "tracks", "previous"],
+        [
+            "play",
+            "time",
+            "mute",
+            "next",
+            "previous",
+            "skip-forward",
+            "skip-back"
+        ],
         "the least wanted gone"
     );
     cx.simulate_resize(size(px(160.), px(300.)));
+    assert_eq!(
+        shown(&mut cx),
+        ["play", "next", "previous"],
+        "play and the files either side"
+    );
+    cx.simulate_resize(size(px(110.), px(300.)));
     assert_eq!(shown(&mut cx), ["play"], "play alone");
     cx.simulate_resize(size(px(900.), px(600.)));
     assert_eq!(shown(&mut cx).len(), 10, "and back");
