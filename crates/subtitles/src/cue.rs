@@ -125,7 +125,7 @@ pub struct Text {
     pub timed: Option<Arc<Timed>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Span {
     /// In UTF-8 bytes.
     pub len: usize,
@@ -137,17 +137,36 @@ pub struct Span {
 
 /// How a part of a line looks, as its script has it. Colors are
 /// 0xRRGGBBAA.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub fill: u32,
     /// The fill of a karaoke syllable until it's sung.
     pub secondary: u32,
-    /// The outline's, or the box's for a boxed line.
+    /// The outline's, or the boxes' of BorderStyle 3.
     pub outline: u32,
+    /// The shadow's, or the box's behind a line of BorderStyle 4.
     pub shadow: u32,
     pub underline: bool,
     pub strikeout: bool,
     pub karaoke: Option<Karaoke>,
+    /// How wide its outline is, or how far its box reaches out, and how far
+    /// its shadow is from it, across and down, in its line's `borders`.
+    pub outline_width: [f32; 2],
+    pub shadow_offset: [f32; 2],
+}
+
+/// What's drawn around a line's letters, as its style's BorderStyle says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BorderStyle {
+    /// An outline and a shadow: 1, and any but 3 and 4.
+    #[default]
+    Outline,
+    /// A box behind each run of letters in its outline color, and its
+    /// shadow: 3.
+    Box,
+    /// An outline, and one box behind the whole line in its shadow color,
+    /// as far out as its shadow is, and no shadow: 4.
+    Back,
 }
 
 /// A karaoke syllable: when it's sung, and whether it's outlined before.
@@ -186,9 +205,8 @@ pub struct Styled {
     /// The size outlines and shadows are in: the canvas, if they're
     /// scaled with it, or another; none for the video's own pixels.
     pub borders: Option<(f32, f32)>,
-    /// A box behind each row, in its outline color, rather than an
-    /// outline.
-    pub boxed: bool,
+    /// What's drawn around its letters, as its style's BorderStyle says.
+    pub border_style: BorderStyle,
     pub clip: Option<Clip>,
     pub wrap: Wrap,
     /// Drawn over lines on lower layers, and kept out of the way of only
@@ -429,70 +447,134 @@ pub(crate) struct CharStyle {
     pub look: Option<Look>,
 }
 
-/// Lines of `chars`, as libass lays them out: each without the spaces at
-/// its ends, empty ones kept, and runs of one style merged; none if
-/// there's nothing but spaces.
-pub(crate) fn build_text(
-    chars: Vec<(char, CharStyle)>,
-    placement: Placement,
-    styled: Option<Styled>,
-) -> Option<Text> {
-    if chars.iter().all(|(c, _)| matches!(c, ' ' | '\n')) {
-        return None;
-    }
-    let lines = chars.split(|(c, _)| *c == '\n').map(|line| {
-        let blank = |(c, _): &(char, CharStyle)| *c == ' ';
-        let start = line.iter().position(|c| !blank(c)).unwrap_or(line.len());
-        let end = line
-            .iter()
-            .rposition(|c| !blank(c))
-            .map_or(start, |i| i + 1);
-        &line[start..end]
+/// `spans` with neighbours of one style merged, after their looks changed.
+pub(crate) fn merge_spans(spans: &mut Vec<Span>) {
+    spans.dedup_by(|span, kept| {
+        let same = Span {
+            len: kept.len,
+            ..*span
+        } == *kept;
+        if same {
+            kept.len += span.len;
+        }
+        same
     });
+}
 
-    let mut text = String::with_capacity(chars.iter().map(|(c, _)| c.len_utf8()).sum());
-    let mut spans: Vec<Span> = Vec::new();
-    let mut add = |c: char, style: CharStyle| {
-        text.push(c);
+/// A line built a character at a time, as libass lays it out: its lines
+/// each without the spaces at their ends, empty ones kept, and runs of one
+/// style merged; none if there's nothing but spaces.
+pub(crate) struct TextBuilder {
+    text: String,
+    spans: Vec<Span>,
+    /// How the last letter kept looks, or the first character, if none is
+    /// yet.
+    last: Option<CharStyle>,
+    /// Whether the line so far has more than spaces, and any line has.
+    started: bool,
+    any: bool,
+    /// A line break is to go before what comes next.
+    broken: bool,
+    /// How long the text, its spans and the last span were before the
+    /// spaces at the end of the line so far.
+    before_spaces: Option<(usize, usize, usize)>,
+}
+
+impl TextBuilder {
+    /// For text of about `bytes`.
+    pub(crate) fn with_capacity(bytes: usize) -> Self {
+        Self {
+            text: String::with_capacity(bytes),
+            spans: Vec::new(),
+            last: None,
+            started: false,
+            any: false,
+            broken: false,
+            before_spaces: None,
+        }
+    }
+
+    /// `c`, styled as `style` says.
+    pub(crate) fn push(&mut self, c: char, style: CharStyle) {
+        self.last.get_or_insert(style);
+        match c {
+            '\n' => {
+                self.end_line();
+                self.broken = true;
+            }
+            ' ' if !self.started => {}
+            _ => {
+                if c == ' ' {
+                    self.before_spaces.get_or_insert((
+                        self.text.len(),
+                        self.spans.len(),
+                        self.spans.last().map_or(0, |span| span.len),
+                    ));
+                } else {
+                    self.before_spaces = None;
+                    if self.broken {
+                        // Styled like the line after, so it doesn't split
+                        // a run.
+                        self.add('\n', style);
+                        self.broken = false;
+                    }
+                    self.started = true;
+                    self.any = true;
+                    self.last = Some(style);
+                }
+                self.add(c, style);
+            }
+        }
+    }
+
+    /// The line so far without the spaces at its end, and its line break
+    /// before it if it's empty, styled like the one before.
+    fn end_line(&mut self) {
+        if let Some((text, spans, len)) = self.before_spaces.take() {
+            self.text.truncate(text);
+            self.spans.truncate(spans);
+            if let Some(span) = self.spans.last_mut() {
+                span.len = len;
+            }
+        }
+        if self.broken {
+            self.add('\n', self.last.unwrap_or_default());
+        }
+        self.started = false;
+    }
+
+    fn add(&mut self, c: char, style: CharStyle) {
+        self.text.push(c);
         let span = Span {
             len: c.len_utf8(),
             italic: style.italic,
             bold: style.bold,
             look: style.look,
         };
-        match spans.last_mut() {
+        match self.spans.last_mut() {
             Some(last)
                 if Span {
                     len: last.len,
                     ..span
                 } == *last =>
             {
-                last.len += span.len
+                last.len += span.len;
             }
-            _ => spans.push(span),
-        }
-    };
-    let mut last = chars
-        .first()
-        .map_or_else(CharStyle::default, |&(_, style)| style);
-    for (i, line) in lines.enumerate() {
-        if i > 0 {
-            // Styled like the line after, so it doesn't split a run; an
-            // empty one's like the one before, or the first character.
-            add('\n', line.first().map_or(last, |&(_, style)| style));
-        }
-        for &(c, style) in line {
-            add(c, style);
-            last = style;
+            _ => self.spans.push(span),
         }
     }
-    Some(Text {
-        text,
-        spans,
-        placement,
-        styled,
-        timed: None,
-    })
+
+    /// The line, placed and styled so; none if it's nothing but spaces.
+    pub(crate) fn finish(mut self, placement: Placement, styled: Option<Styled>) -> Option<Text> {
+        self.end_line();
+        self.any.then_some(Text {
+            text: self.text,
+            spans: self.spans,
+            placement,
+            styled,
+            timed: None,
+        })
+    }
 }
 
 #[cfg(test)]

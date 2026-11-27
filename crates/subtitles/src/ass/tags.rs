@@ -9,7 +9,10 @@ use std::sync::Arc;
 
 use super::dialogue::Dialogue;
 use super::script::{CANVAS, Script, Style, from_legacy};
-use crate::cue::{CharStyle, Clip, Karaoke, Look, Placement, Styled, Text, Wrap, build_text};
+use crate::cue::{
+    BorderStyle, CharStyle, Clip, Karaoke, Look, Placement, Styled, Text, TextBuilder, Wrap,
+    merge_spans,
+};
 
 /// The override tags known, longest first, so each is told from those it
 /// starts with (`\bord` from `\b`). Those not read here are skipped.
@@ -131,9 +134,6 @@ struct State {
     look: Look,
     font: Arc<str>,
     size: f32,
-    /// Across and down.
-    outline: [f32; 2],
-    shadow: [f32; 2],
 }
 
 impl State {
@@ -149,11 +149,11 @@ impl State {
                 underline: style.underline,
                 strikeout: style.strikeout,
                 karaoke: None,
+                outline_width: [style.outline; 2],
+                shadow_offset: [style.shadow; 2],
             },
             font: style.font.clone(),
             size: style.size,
-            outline: [style.outline; 2],
-            shadow: [style.shadow; 2],
         }
     }
 }
@@ -413,7 +413,7 @@ fn wrapping(style: i32) -> Wrap {
 struct Base {
     state: State,
     alignment: u8,
-    boxed: bool,
+    border_style: BorderStyle,
     canvas: (f32, f32),
     /// As the line has them, else its style; none if it isn't a script's.
     margins: Option<[f32; 3]>,
@@ -446,7 +446,7 @@ pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text>
     let base = Base {
         state: State::of(&style),
         alignment: style.alignment,
-        boxed: style.boxed,
+        border_style: style.border_style,
         canvas: script.map_or(CANVAS, |(script, _)| script.canvas),
         margins: script.map(|(_, line)| {
             std::array::from_fn(|at| line.margins[at].unwrap_or(style.margins[at]))
@@ -612,7 +612,7 @@ impl Tagged {
         let mut first: Option<State> = None;
         let mut karaoke = None;
         let mut clip = None;
-        let mut chars = Vec::with_capacity(self.words.len());
+        let mut builder = TextBuilder::with_capacity(self.words.len());
         let mut start = 0;
         for op in &self.ops {
             match op {
@@ -630,7 +630,7 @@ impl Tagged {
                             bold: state.bold,
                             look,
                         };
-                        chars.push((c, style));
+                        builder.push(c, style);
                     }
                     start = *end;
                 }
@@ -649,25 +649,6 @@ impl Tagged {
                 }
             }
         }
-        if let Some(fade) = self
-            .fade
-            .map(|fade| fade.at(moment))
-            .filter(|fade| *fade > 0)
-        {
-            for look in chars
-                .iter_mut()
-                .filter_map(|(_, style)| style.look.as_mut())
-            {
-                for color in [
-                    &mut look.fill,
-                    &mut look.secondary,
-                    &mut look.outline,
-                    &mut look.shadow,
-                ] {
-                    *color = faded(*color, fade);
-                }
-            }
-        }
         let alignment = self.alignment.unwrap_or(base.alignment);
         let position = self.position.map(|position| position.at(moment));
         let start = self.position.map(|position| position.at(Moment::START));
@@ -681,10 +662,10 @@ impl Tagged {
                 position,
                 font: first.font,
                 size: first.size,
-                outline: first.outline,
-                shadow: first.shadow,
+                outline: first.look.outline_width,
+                shadow: first.look.shadow_offset,
                 borders: base.borders,
-                boxed: base.boxed,
+                border_style: base.border_style,
                 wrap: wrapping(self.wrap),
                 layer: base.layer,
                 read_order: base.read_order,
@@ -698,7 +679,26 @@ impl Tagged {
                 }),
             }
         });
-        build_text(chars, placement, styled)
+        let mut text = builder.finish(placement, styled)?;
+        if let Some(fade) = self
+            .fade
+            .map(|fade| fade.at(moment))
+            .filter(|fade| *fade > 0)
+        {
+            for look in text.spans.iter_mut().filter_map(|span| span.look.as_mut()) {
+                for color in [
+                    &mut look.fill,
+                    &mut look.secondary,
+                    &mut look.outline,
+                    &mut look.shadow,
+                ] {
+                    *color = faded(*color, fade);
+                }
+            }
+            // Faded all the way, looks once apart can be one.
+            merge_spans(&mut text.spans);
+        }
+        Some(text)
     }
 }
 
@@ -921,20 +921,23 @@ impl Change {
             }
             Self::Outline(axes, width) => {
                 for at in axes.at() {
-                    let now = state.outline[at];
-                    state.outline[at] =
-                        width.map_or(style.outline[at], |width| toward(now, width, k).max(0.0));
+                    let now = state.look.outline_width[at];
+                    state.look.outline_width[at] = width
+                        .map_or(style.look.outline_width[at], |width| {
+                            toward(now, width, k).max(0.0)
+                        });
                 }
             }
             Self::Shadow(axes, offset) => {
                 for at in axes.at() {
                     // No less than 0 for `\shad`, as VSFilter has it, but
                     // either way for `\xshad` and `\yshad`.
-                    let now = state.shadow[at];
-                    state.shadow[at] = offset.map_or(style.shadow[at], |offset| {
-                        let to = toward(now, offset, k);
-                        if axes == Axes::Both { to.max(0.0) } else { to }
-                    });
+                    let now = state.look.shadow_offset[at];
+                    state.look.shadow_offset[at] =
+                        offset.map_or(style.look.shadow_offset[at], |offset| {
+                            let to = toward(now, offset, k);
+                            if axes == Axes::Both { to.max(0.0) } else { to }
+                        });
                 }
             }
             Self::Color(slot, rgb) => {

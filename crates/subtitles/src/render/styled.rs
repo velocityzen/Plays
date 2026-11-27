@@ -18,16 +18,13 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    Bounds, Font, FontStyle, FontWeight, Hsla, Pixels, SharedString, TextAlign, TextRun, Window,
-    WrappedLine, point, px, rgba, size,
+    Bounds, Font, FontId, FontStyle, FontWeight, Pixels, SharedString, TextAlign, TextRun, Window,
+    WindowTextSystem, WrappedLine, point, px, rgba, size,
 };
 
-use crate::cue::{Look, Span, Styled, Text, Wrap};
+use crate::cue::{BorderStyle, Look, Span, Styled, Text, Wrap};
 use crate::render::layout::{TextMark, TextPlace, row_widths};
-use crate::render::theme::{
-    ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS, RULE_WIDTH, STRIKEOUT_HEIGHT,
-    UNDERLINE_DEPTH,
-};
+use crate::render::theme::{ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS};
 
 /// How a span looks when its script doesn't say: as libass's own style.
 const PLAIN: Look = Look {
@@ -38,7 +35,31 @@ const PLAIN: Look = Look {
     underline: false,
     strikeout: false,
     karaoke: None,
+    outline_width: [2.0; 2],
+    shadow_offset: [3.0; 2],
 };
+
+/// Where a line's underlines and strikethroughs go, in pixels: how far
+/// below its baseline the underline's middle is, how far above it the
+/// strikethrough's, and how thick they are.
+#[derive(Clone, Copy, Debug)]
+struct Rules {
+    underline: f32,
+    strikeout: f32,
+    thickness: f32,
+}
+
+impl Rules {
+    /// As `font`'s underline is at `font_size`, a pixel thick at least, and
+    /// strikethroughs halfway up its x-height.
+    fn of(text_system: &WindowTextSystem, font: FontId, font_size: Pixels) -> Self {
+        Self {
+            underline: -f32::from(text_system.underline_position(font, font_size)),
+            strikeout: f32::from(text_system.x_height(font, font_size)) / 2.0,
+            thickness: f32::from(text_system.underline_thickness(font, font_size)).max(1.0),
+        }
+    }
+}
 
 /// A line shaped and sized for painting, and where it goes.
 struct Line<'a> {
@@ -61,6 +82,10 @@ struct Line<'a> {
     /// down, in pixels.
     outline: [f32; 2],
     shadow: [f32; 2],
+    /// How many pixels a unit of its outlines and shadows is, across and
+    /// down.
+    borders: (f32, f32),
+    rules: Rules,
     /// How far across its text goes from the left of where it wraps.
     extent: (f32, f32),
     /// The left of where it wraps, and its top.
@@ -207,6 +232,7 @@ fn shape<'a>(
         return None;
     }
     let font_size = line_height / cell.max(0.5);
+    let rules = Rules::of(text_system, font_id, px(font_size));
     let visible = f32::from(place.visible.size.width);
     let [left, right, _] = styled.margins;
     let wrap_width = match styled.position {
@@ -242,20 +268,22 @@ fn shape<'a>(
             shape_range(0..text.text.len(), color, window)
         }
     };
-    let (x, y) = border_scale(styled, place);
+    let borders = border_scale(styled, place);
+    let (x, y) = borders;
     let outline = [styled.outline[0] * x, styled.outline[1] * y];
     let shadow = [styled.shadow[0] * x, styled.shadow[1] * y];
+    let border_style = styled.border_style;
     let fills = if wrapped {
         shaped(|look| look.fill, window)
     } else {
         parts
     };
-    let outlines = if outline.iter().any(|&width| width > 0.0) && !styled.boxed {
+    let outlines = if outline.iter().any(|&width| width > 0.0) && border_style != BorderStyle::Box {
         shaped(|look| look.outline, window)
     } else {
         Vec::new()
     };
-    let shadows = if shadow != [0.0; 2] && !styled.boxed {
+    let shadows = if shadow != [0.0; 2] && border_style == BorderStyle::Outline {
         shaped(|look| look.shadow, window)
     } else {
         Vec::new()
@@ -266,16 +294,7 @@ fn shape<'a>(
         .iter()
         .map(|line| f32::from(line.size(px(line_height)).height))
         .sum();
-    let clip = styled.clip.map(|clip| {
-        let [left, top, right, bottom] = clip.rect;
-        let (x1, y1) = on_picture(styled, place, (left, top));
-        let (x2, y2) = on_picture(styled, place, (right, bottom));
-        let bounds = Bounds::from_corners(
-            point(px(x1.min(x2)), px(y1.min(y2))),
-            point(px(x1.max(x2)), px(y1.max(y2))),
-        );
-        (bounds, clip.inverse)
-    });
+    let clip = clip_on_picture(styled, place);
     Some(Line {
         text,
         styled,
@@ -290,10 +309,26 @@ fn shape<'a>(
         height,
         outline,
         shadow,
+        borders,
+        rules,
         extent,
         origin: (0.0, 0.0),
         kept: None,
         clip,
+    })
+}
+
+/// Where `styled`'s clip shows on the picture, and whether it's inverse.
+fn clip_on_picture(styled: &Styled, place: &TextPlace) -> Option<(Bounds<Pixels>, bool)> {
+    styled.clip.map(|clip| {
+        let [left, top, right, bottom] = clip.rect;
+        let (x1, y1) = on_picture(styled, place, (left, top));
+        let (x2, y2) = on_picture(styled, place, (right, bottom));
+        let bounds = Bounds::from_corners(
+            point(px(x1.min(x2)), px(y1.min(y2))),
+            point(px(x1.max(x2)), px(y1.max(y2))),
+        );
+        (bounds, clip.inverse)
     })
 }
 
@@ -672,22 +707,15 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
     offsets
 }
 
-/// What a line draws, back to front: its shadow, its outline or box, its
-/// text, and its underlines and strikethroughs; clipped, if it is.
+/// What a line draws, back to front: its shadow, its outline or boxes, its
+/// text, and its underlines and strikethroughs, which are outlined and
+/// shadowed with it; or for BorderStyle 4, a box behind it all; clipped, if
+/// it is.
 fn marks(line: &Line) -> Vec<TextMark> {
     let align = align(line.styled.alignment);
     let line_height = px(line.line_height);
-    let (x, mut y) = line.origin;
-    // Each part's top, and its rows.
-    let parts: Vec<(f32, Vec<(f32, f32)>)> = line
-        .fills
-        .iter()
-        .map(|fill| {
-            let top = y;
-            y += f32::from(fill.size(line_height).height);
-            (top, rows(fill, x, line.wrap_width, align))
-        })
-        .collect();
+    let (x, _) = line.origin;
+    let parts = parts(line, align);
     let text = |wrapped: &Rc<WrappedLine>, top: f32, (dx, dy): (f32, f32)| {
         let tall = wrapped.size(line_height).height;
         TextMark::Line {
@@ -700,29 +728,22 @@ fn marks(line: &Line) -> Vec<TextMark> {
             align,
         }
     };
+    let fill = background;
+    // Each part's underlines and strikethroughs, and how they look.
+    let ruled: Vec<(Bounds<Pixels>, Look)> = line
+        .fills
+        .iter()
+        .zip(&parts)
+        .flat_map(|(wrapped, part)| rule_bounds(wrapped, part, line))
+        .collect();
     let mut marks = Vec::new();
-    let first = line
-        .text
-        .spans
-        .first()
-        .and_then(|span| span.look)
-        .unwrap_or(PLAIN);
     let shadowed = (line.shadow[0], line.shadow[1]);
-    if line.styled.boxed {
-        let boxes = boxes(line, &parts);
-        if line.shadow != [0.0; 2] {
-            marks.extend(boxes.iter().map(|&bounds| TextMark::Background {
-                bounds: bounds + point(px(shadowed.0), px(shadowed.1)),
-                radius: px(0.),
-                color: rgba(first.shadow).into(),
-            }));
-        }
-        marks.extend(boxes.into_iter().map(|bounds| TextMark::Background {
-            bounds,
-            radius: px(0.),
-            color: rgba(first.outline).into(),
-        }));
+    if line.styled.border_style == BorderStyle::Box {
+        marks.extend(box_marks(line, &parts));
     } else {
+        if line.styled.border_style == BorderStyle::Back {
+            marks.extend(back(line, &parts).map(|(bounds, color)| fill(bounds, color)));
+        }
         // Translucent shadows are drawn once, so they don't darken where
         // copies would overlap.
         let opaque = line
@@ -730,25 +751,45 @@ fn marks(line: &Line) -> Vec<TextMark> {
             .spans
             .iter()
             .all(|span| span.look.unwrap_or(PLAIN).shadow & 0xff == 0xff);
+        let outlined = line.outline.iter().any(|&width| width > 0.0);
+        let ring = ring(line.outline);
         let mut around = vec![(0.0, 0.0)];
         if opaque {
-            around.extend(ring(line.outline));
+            around.extend(&ring);
         }
-        for (shadow, &(top, _)) in line.shadows.iter().zip(&parts) {
+        for (shadow, part) in line.shadows.iter().zip(&parts) {
             for &(dx, dy) in &around {
-                marks.push(text(shadow, top, (dx + shadowed.0, dy + shadowed.1)));
+                marks.push(text(shadow, part.top, (dx + shadowed.0, dy + shadowed.1)));
             }
         }
-        let ring = ring(line.outline);
-        for (outline, &(top, _)) in line.outlines.iter().zip(&parts) {
-            marks.extend(ring.iter().map(|&offset| text(outline, top, offset)));
+        if !line.shadows.is_empty() {
+            let grown = if opaque { line.outline } else { [0.0; 2] };
+            marks.extend(ruled.iter().map(|&(bounds, look)| {
+                fill(
+                    grow(bounds, grown) + point(px(shadowed.0), px(shadowed.1)),
+                    look.shadow,
+                )
+            }));
+        }
+        for (outline, part) in line.outlines.iter().zip(&parts) {
+            marks.extend(ring.iter().map(|&offset| text(outline, part.top, offset)));
+        }
+        if outlined {
+            marks.extend(
+                ruled
+                    .iter()
+                    .map(|&(bounds, look)| fill(grow(bounds, line.outline), look.outline)),
+            );
         }
     }
-    for ((fill, (top, rows)), start) in line.fills.iter().zip(&parts).zip(&line.starts) {
-        marks.push(text(fill, *top, (0.0, 0.0)));
-        let spans = (&line.text.spans[..], *start);
-        marks.extend(rules(fill, spans, rows, *top, line.line_height));
+    for (wrapped, part) in line.fills.iter().zip(&parts) {
+        marks.push(text(wrapped, part.top, (0.0, 0.0)));
     }
+    marks.extend(
+        ruled
+            .into_iter()
+            .map(|(bounds, look)| fill(bounds, look.fill)),
+    );
     match line.clip {
         Some((bounds, inverse)) => vec![TextMark::Clipped {
             bounds,
@@ -759,51 +800,154 @@ fn marks(line: &Line) -> Vec<TextMark> {
     }
 }
 
-/// A box behind each row of `line`'s `parts` but empty ones, as far out as
-/// its outline is wide across and down; only the first and last reach out
-/// above and below.
-fn boxes(line: &Line, parts: &[(f32, Vec<(f32, f32)>)]) -> Vec<Bounds<Pixels>> {
-    let [beside, pad] = line.outline;
-    let rows: Vec<(f32, f32, f32)> = parts
+/// The parts of `line` between its line breaks, lined up as `align` says,
+/// one under the other.
+fn parts(line: &Line, align: TextAlign) -> Vec<Part> {
+    let (x, mut y) = line.origin;
+    line.fills
         .iter()
-        .flat_map(|(top, rows)| {
-            rows.iter()
-                .enumerate()
-                .map(move |(at, &(left, width))| (left, top + at as f32 * line.line_height, width))
-        })
-        .filter(|&(_, _, width)| width > 0.0)
-        .collect();
-    let last = rows.len().saturating_sub(1);
-    rows.iter()
-        .enumerate()
-        .map(|(at, &(left, top, width))| {
-            let above = if at == 0 { pad } else { 0.0 };
-            let below = if at == last { pad } else { 0.0 };
-            Bounds {
-                origin: point(px(left - beside), px(top - above)),
-                size: size(
-                    px(width + 2.0 * beside),
-                    px(line.line_height + above + below),
-                ),
-            }
+        .zip(&line.starts)
+        .map(|(fill, &start)| {
+            let top = y;
+            y += f32::from(fill.size(px(line.line_height)).height);
+            let rows = rows(fill, x, line.wrap_width, align);
+            let runs = glyph_runs(fill, (&line.text.spans, start), &rows);
+            Part { top, rows, runs }
         })
         .collect()
 }
 
-/// The underlines and strikethroughs of a part of a line: of its glyphs
-/// in spans that have them, in their fill color, across its `rows` from
-/// `top`. `spans` are the line's, and where in it the part starts.
-fn rules(
+/// A box `bounds` in `color`.
+fn background(bounds: Bounds<Pixels>, color: u32) -> TextMark {
+    TextMark::Background {
+        bounds,
+        radius: px(0.),
+        color: rgba(color).into(),
+    }
+}
+
+/// The boxes of a line of BorderStyle 3, their shadows under them all.
+fn box_marks(line: &Line, parts: &[Part]) -> Vec<TextMark> {
+    let boxes = boxes(line, parts);
+    let (across, down) = line.borders;
+    let shadows = boxes.iter().filter_map(|&(bounds, look)| {
+        let [dx, dy] = look.shadow_offset;
+        ([dx, dy] != [0.0; 2])
+            .then(|| background(bounds + point(px(dx * across), px(dy * down)), look.shadow))
+    });
+    let fronts = boxes
+        .iter()
+        .map(|&(bounds, look)| background(bounds, look.outline));
+    shadows.chain(fronts).collect()
+}
+
+/// A part of a line between line breaks, laid out: its top, its rows'
+/// lefts and widths, and its runs of glyphs that look the same.
+struct Part {
+    top: f32,
+    rows: Vec<(f32, f32)>,
+    runs: Vec<Run>,
+}
+
+/// Glyphs in a row of a part that look the same: the row, where they start
+/// and end from its left, and how they look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Run {
+    row: usize,
+    start: f32,
+    end: f32,
+    look: Look,
+}
+
+/// `bounds` grown by `across` and `down` on each side.
+fn grow(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<Pixels> {
+    Bounds {
+        origin: bounds.origin - point(px(across), px(down)),
+        size: bounds.size + size(px(2.0 * across), px(2.0 * down)),
+    }
+}
+
+/// A box behind each run of `line`'s glyphs, as far out as its outline is
+/// wide across and down, and how it looks; only those of its first and
+/// last rows but empty ones reach out above and below.
+fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Look)> {
+    let (across, down) = line.borders;
+    let filled = || {
+        parts.iter().enumerate().flat_map(|(at, part)| {
+            part.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, width))| *width > 0.0)
+                .map(move |(row, _)| (at, row))
+        })
+    };
+    let (first, last) = (filled().next(), filled().last());
+    let mut boxes = Vec::new();
+    for (at, part) in parts.iter().enumerate() {
+        for run in &part.runs {
+            let Some(&(left, _)) = part.rows.get(run.row) else {
+                continue;
+            };
+            let [beside, pad] = run.look.outline_width;
+            let (beside, pad) = (beside * across, pad * down);
+            let above = if first == Some((at, run.row)) {
+                pad
+            } else {
+                0.0
+            };
+            let below = if last == Some((at, run.row)) {
+                pad
+            } else {
+                0.0
+            };
+            let top = part.top + run.row as f32 * line.line_height;
+            let bounds = Bounds {
+                origin: point(px(left + run.start - beside), px(top - above)),
+                size: size(
+                    px(run.end - run.start + 2.0 * beside),
+                    px(line.line_height + above + below),
+                ),
+            };
+            boxes.push((bounds, run.look));
+        }
+    }
+    boxes
+}
+
+/// The box behind the whole of a line of BorderStyle 4: around its rows,
+/// as far out as its last look's shadow is across and down
+/// where that's past 0, in its shadow's color; none without rows.
+fn back(line: &Line, parts: &[Part]) -> Option<(Bounds<Pixels>, u32)> {
+    let look = line
+        .text
+        .spans
+        .iter()
+        .rev()
+        .find_map(|span| span.look)
+        .unwrap_or(PLAIN);
+    let (left, right) = parts
+        .iter()
+        .flat_map(|part| &part.rows)
+        .map(|&(left, width)| (left, left + width))
+        .reduce(|(left, right), (l, r)| (left.min(l), right.max(r)))?;
+    let (top, bottom) = (line.origin.1, line.origin.1 + line.height);
+    let (across, down) = line.borders;
+    let [x, y] = look.shadow_offset;
+    let bounds = Bounds::from_corners(point(px(left), px(top)), point(px(right), px(bottom)));
+    Some((
+        grow(bounds, [(x * across).max(0.0), (y * down).max(0.0)]),
+        look.shadow,
+    ))
+}
+
+/// The runs of glyphs in each of the `rows` of a part of a line that look
+/// the same. `spans` are the line's, and where in it the part starts.
+fn glyph_runs(
     part: &WrappedLine,
     (spans, start): (&[Span], usize),
     rows: &[(f32, f32)],
-    top: f32,
-    line_height: f32,
-) -> Vec<TextMark> {
+) -> Vec<Run> {
     let layout = &part.unwrapped_layout;
-    let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
-    let baseline = (line_height - ascent - descent) / 2.0 + ascent;
-    let thickness = (f32::from(layout.font_size) * RULE_WIDTH).max(1.0);
     // Each glyph's row, where it starts in it, and how its span looks.
     let mut glyphs: Vec<(usize, f32, Look)> = Vec::new();
     let mut boundaries = part.wrap_boundaries().iter().peekable();
@@ -829,41 +973,57 @@ fn rules(
             glyphs.push((row, f32::from(glyph.position.x) - row_start, look));
         }
     }
-    // Runs of glyphs in a row that look the same: their row, look, and
-    // where they start and end in it.
-    let mut runs: Vec<(usize, Look, f32, f32)> = Vec::new();
+    let mut runs: Vec<Run> = Vec::new();
     for (at, &(row, x, look)) in glyphs.iter().enumerate() {
         let end = match glyphs.get(at + 1) {
             Some(&(next, x, _)) if next == row => x,
             _ => rows.get(row).map_or(x, |&(_, width)| width),
         };
         match runs.last_mut() {
-            Some(run) if (run.0, run.1) == (row, look) => run.3 = end,
-            _ => runs.push((row, look, x, end)),
+            Some(run) if (run.row, run.look) == (row, look) => run.end = end,
+            _ => runs.push(Run {
+                row,
+                start: x,
+                end,
+                look,
+            }),
         }
     }
-    let mut marks = Vec::new();
-    for (row, look, start, end) in runs {
-        let Some(&(left, _)) = rows.get(row) else {
+    runs
+}
+
+/// Where the underlines and strikethroughs of a part of `line` go: across
+/// the runs of its glyphs that have them, centred on its font's underline
+/// and halfway up its x-height, as thick as its underline; and how each
+/// run looks.
+fn rule_bounds(wrapped: &WrappedLine, part: &Part, line: &Line) -> Vec<(Bounds<Pixels>, Look)> {
+    let layout = &wrapped.unwrapped_layout;
+    let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
+    let baseline = (line.line_height - ascent - descent) / 2.0 + ascent;
+    let Rules {
+        underline,
+        strikeout,
+        thickness,
+    } = line.rules;
+    let mut bounds = Vec::new();
+    for run in &part.runs {
+        let Some(&(left, _)) = part.rows.get(run.row) else {
             continue;
         };
-        let row_top = top + row as f32 * line_height;
+        let top = part.top + run.row as f32 * line.line_height;
         let lines = [
-            (look.underline, baseline + descent * UNDERLINE_DEPTH),
-            (look.strikeout, baseline - ascent * STRIKEOUT_HEIGHT),
+            (run.look.underline, baseline + underline),
+            (run.look.strikeout, baseline - strikeout),
         ];
-        for (_, depth) in lines.into_iter().filter(|(on, _)| *on) {
-            marks.push(TextMark::Background {
-                bounds: Bounds {
-                    origin: point(px(left + start), px(row_top + depth - thickness / 2.0)),
-                    size: size(px((end - start).max(0.0)), px(thickness)),
-                },
-                radius: px(0.),
-                color: Hsla::from(rgba(look.fill)),
-            });
+        for (_, middle) in lines.into_iter().filter(|(on, _)| *on) {
+            let rule = Bounds {
+                origin: point(px(left + run.start), px(top + middle - thickness / 2.0)),
+                size: size(px((run.end - run.start).max(0.0)), px(thickness)),
+            };
+            bounds.push((rule, run.look));
         }
     }
-    marks
+    bounds
 }
 
 #[cfg(test)]

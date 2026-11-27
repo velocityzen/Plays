@@ -1,6 +1,6 @@
 use super::*;
 use crate::ass::{Dialogue, parse};
-use crate::cue::{Look, Placement, Text};
+use crate::cue::{BorderStyle, Look, Placement, Text};
 
 const FORMAT_LINE: &str = "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
                            OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, \
@@ -52,9 +52,9 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
             styled.size,
             styled.outline,
             styled.shadow,
-            styled.boxed
+            styled.border_style
         ),
-        ("Arial", 20.0, [2.0; 2], [1.5; 2], false)
+        ("Arial", 20.0, [2.0; 2], [1.5; 2], BorderStyle::Outline)
     );
     assert_eq!(
         look(&text, 0),
@@ -67,6 +67,8 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
             underline: false,
             strikeout: false,
             karaoke: None,
+            outline_width: [2.0; 2],
+            shadow_offset: [1.5; 2],
         }
     );
     assert!(!text.spans[0].italic && !text.spans[0].bold);
@@ -80,9 +82,9 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
             &*styled.font,
             styled.alignment,
             styled.margins,
-            styled.boxed
+            styled.border_style
         ),
-        ("Georgia", 8, [5.0, 6.0, 40.0], true)
+        ("Georgia", 8, [5.0, 6.0, 40.0], BorderStyle::Box)
     );
     assert_eq!(sign.placement, Placement::Top);
     assert!(sign.spans[0].bold && sign.spans[0].italic);
@@ -221,7 +223,7 @@ fn a_style_line_without_a_format_is_read_in_its_formats_fields() {
         (
             &*styled.font,
             styled.size,
-            styled.boxed,
+            styled.border_style,
             styled.outline,
             styled.shadow,
             styled.alignment,
@@ -230,7 +232,7 @@ fn a_style_line_without_a_format_is_read_in_its_formats_fields() {
         (
             "Tahoma",
             24.0,
-            false,
+            BorderStyle::Outline,
             [3.0; 2],
             [1.5; 2],
             8,
@@ -361,14 +363,20 @@ fn a_styles_values_are_read_as_libass_reads_them() {
             "{value}"
         );
     }
-    for (value, boxed) in [
-        ("3", true),
-        ("4", true),
-        ("0x3", true),
-        ("2", false),
-        ("1", false),
+    for (value, border_style) in [
+        ("3", BorderStyle::Box),
+        ("4", BorderStyle::Back),
+        ("0x3", BorderStyle::Box),
+        ("2", BorderStyle::Outline),
+        ("1", BorderStyle::Outline),
+        ("5", BorderStyle::Outline),
+        ("-3", BorderStyle::Outline),
     ] {
-        assert_eq!(defined(&[(15, value)]).boxed, boxed, "{value}");
+        assert_eq!(
+            defined(&[(15, value)]).border_style,
+            border_style,
+            "{value}"
+        );
     }
 
     // Outside 1 to 9, its absolute value's column, above 6 at the top.

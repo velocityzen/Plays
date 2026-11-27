@@ -325,6 +325,31 @@ fn outlines_and_shadows_are_set_across_and_down_on_their_own() {
 }
 
 #[test]
+fn each_run_has_its_own_outline_and_shadow() {
+    let script = script();
+    let text = line(&script, "Default", [0; 3], r"a{\bord5\xshad-2}b{\ybord1}c");
+    let widths: Vec<_> = text
+        .spans
+        .iter()
+        .map(|span| {
+            let look = span.look.unwrap();
+            (look.outline_width, look.shadow_offset)
+        })
+        .collect();
+    assert_eq!(
+        widths,
+        [
+            ([2.0; 2], [1.5; 2]),
+            ([5.0; 2], [-2.0, 1.5]),
+            ([5.0, 1.0], [-2.0, 1.5])
+        ]
+    );
+    // The line's are its first letter's.
+    let styled = text.styled.unwrap();
+    assert_eq!((styled.outline, styled.shadow), ([2.0; 2], [1.5; 2]));
+}
+
+#[test]
 fn tags_with_parentheses_and_those_not_read_are_passed_over() {
     let script = script();
     let text = line(
@@ -476,6 +501,10 @@ fn fades_fade_the_whole_line_in_and_out_as_it_shows() {
     // However little.
     let text = line(&script, "Default", [0; 3], r"{\fade(1,1,1,0,0,0,0)}x");
     assert_eq!(text.spans[0].look.unwrap().fill, 0xffff_fffe);
+    // Faded all the way, looks once apart are one.
+    let text = line_at(&script, r"{\fad(100,0)}a{\1a&H80&}b\Nc", 0, 1000);
+    let parts: Vec<_> = looks(&text).into_iter().map(|(part, _)| part).collect();
+    assert_eq!(parts, ["ab\nc"]);
 }
 
 #[test]
@@ -926,6 +955,9 @@ fn soft_breaks_hard_spaces_and_empty_lines_are_as_libass_lays_them_out() {
         styled(&text),
         [("A", true, false), ("B\n\nC", false, false)]
     );
+    // Not like the spaces at its end.
+    let text = parse_ass(r"{\i1}A{\i0} \N\NB").unwrap();
+    assert_eq!(styled(&text), [("A\n", true, false), ("\nB", false, false)]);
     // A first one's like the first character.
     let script = Script::parse("");
     let dialogue = Dialogue::parse(r"0,0,Default,,0,0,0,,\N\NA");

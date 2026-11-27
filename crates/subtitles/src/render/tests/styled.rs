@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::TestAppContext;
+use gpui::{Hsla, TestAppContext};
 
 use super::*;
 use crate::ass::{self as script, Dialogue, Script};
@@ -17,7 +17,8 @@ const FONT: &str = "Helvetica";
 /// `lines` (each a style's name and text) of a script 640 × 360 whose
 /// Default style is in `font`, 36 tall, white with no outline or shadow,
 /// its margins 20, 30 and 40; its Box style the same, boxed 6 wide; its
-/// Wide style the same, its side margins more than the picture.
+/// Wide style the same, its side margins more than the picture; its Back
+/// style the same, of BorderStyle 4, its shadow red and 6 out.
 fn texts(font: &str, lines: &[(&str, &str)]) -> Vec<Text> {
     let script = script_in(font);
     lines
@@ -57,7 +58,8 @@ fn script_with(font: &str, info: &str) -> Script {
          BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n\
          Style: Default,{font},36,&H00FFFFFF,&H00000000,&H00000000,1,0,0,2,20,30,40\n\
          Style: Box,{font},36,&H00FFFFFF,&H00000000,&H00000000,3,6,0,2,20,30,40\n\
-         Style: Wide,{font},36,&H00FFFFFF,&H00000000,&H00000000,1,0,0,2,400,400,40\n"
+         Style: Wide,{font},36,&H00FFFFFF,&H00000000,&H00000000,1,0,0,2,400,400,40\n\
+         Style: Back,{font},36,&H00FFFFFF,&H00000000,&H000000FF,4,0,6,2,20,30,40\n"
     ))
 }
 
@@ -554,6 +556,225 @@ fn outlines_and_shadows_are_in_the_canvas_the_layout_or_the_videos_pixels() {
     // Without the video's size, the canvas.
     assert_eq!(border_units("", Some(unknown)), (2.0, 2.0));
     assert_eq!(border_units("", None), (2.0, 2.0));
+}
+
+/// The boxes and rules `texts` draw in a 640 × 360 picture, in order; the
+/// underline position and thickness and the x-height of the font they're
+/// drawn in, at the size it's drawn; and the first text's first baseline
+/// with letters on it.
+fn backgrounds(texts: Vec<Text>) -> (Vec<(Bounds<Pixels>, Hsla)>, [f32; 4]) {
+    let mut cx = TestAppContext::with_native_text();
+    let cue = Arc::new(CueContent {
+        texts,
+        bitmaps: Vec::new(),
+    });
+    let place = place(640.0, 360.0, false);
+    let family = SharedString::from(FONT);
+    let style = SubtitleStyle::default();
+    let found = cx.add_empty_window().update(|window, _| {
+        let places = &mut Places::default();
+        let marks = unclipped(text_marks(&[cue], &style, &family, &place, places, window));
+        let shaped = marks.iter().find_map(|mark| match mark {
+            TextMark::Line {
+                line,
+                area,
+                line_height,
+                ..
+            } if !line.unwrapped_layout.runs.is_empty() => {
+                Some((line.clone(), area.top(), *line_height))
+            }
+            _ => None,
+        });
+        let metrics = shaped.map_or([0.0; 4], |(line, top, line_height)| {
+            let layout = &line.unwrapped_layout;
+            let (font, size) = (layout.runs[0].font_id, layout.font_size);
+            let text_system = window.text_system();
+            let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
+            [
+                f32::from(text_system.underline_position(font, size)),
+                f32::from(text_system.underline_thickness(font, size)),
+                f32::from(text_system.x_height(font, size)),
+                f32::from(top) + (f32::from(line_height) - ascent - descent) / 2.0 + ascent,
+            ]
+        });
+        let backgrounds = marks
+            .into_iter()
+            .filter_map(|mark| match mark {
+                TextMark::Background { bounds, color, .. } => Some((bounds, color)),
+                _ => None,
+            })
+            .collect();
+        (backgrounds, metrics)
+    });
+    cx.quit();
+    found
+}
+
+fn color(rgba_color: u32) -> Hsla {
+    rgba(rgba_color).into()
+}
+
+#[test]
+fn underlines_and_strikethroughs_go_where_their_font_says() {
+    let (rules, [position, thickness, x_height, baseline]) =
+        backgrounds(texts(FONT, &[("Default", r"{\u1\s1}HHHH")]));
+    let [(under, white), (strike, _)] = rules[..] else {
+        panic!("{rules:?}");
+    };
+    assert_eq!(white, color(0xffff_ffff));
+    near(f32::from(under.size.height), thickness.max(1.0), 0.01);
+    near(f32::from(strike.size.height), thickness.max(1.0), 0.01);
+    // The underline's middle where the font has it, below the baseline,
+    // and the strikethrough's halfway up the x-height.
+    let middle = |bounds: Bounds<Pixels>| f32::from(bounds.center().y);
+    assert!(position < 0.0, "{position}");
+    near(middle(under), baseline - position, 0.01);
+    near(
+        middle(under) - middle(strike),
+        x_height / 2.0 - position,
+        0.01,
+    );
+    // A pixel thick at least.
+    let (tiny, [_, thin, ..]) = backgrounds(texts(FONT, &[("Default", r"{\fs4\u1}HH")]));
+    assert!(thin < 1.0, "{thin}");
+    near(f32::from(tiny[0].0.size.height), 1.0, 0.01);
+}
+
+#[test]
+fn underlines_and_strikethroughs_are_outlined_and_shadowed_with_their_text() {
+    let black = color(0x0000_00ff);
+    let rules = |text: &str| backgrounds(texts(FONT, &[("Default", text)])).0;
+    let outlined = rules(r"{\u1\bord3\shad2\4a&H00&}HHHH");
+    let [(shadow, shade), (outline, edge), (fill, _)] = outlined[..] else {
+        panic!("{outlined:?}");
+    };
+    assert_eq!(outline, grow(fill, [3.0; 2]));
+    assert_eq!((shade, edge), (black, black));
+    // An opaque shadow is the outlined rule's, a see-through one the rule's.
+    assert_eq!(shadow, outline + point(px(2.0), px(2.0)));
+    let see_through = rules(r"{\u1\bord3\shad2\4a&H80&}HHHH");
+    assert_eq!(see_through[0].0, fill + point(px(2.0), px(2.0)));
+    // Across and down on their own.
+    let apart = rules(r"{\u1\xbord4\ybord1\xshad-2\yshad0}HHHH");
+    let [(shadow, _), (outline, _), (fill, _)] = apart[..] else {
+        panic!("{apart:?}");
+    };
+    assert_eq!(outline, grow(fill, [4.0, 1.0]));
+    assert_eq!(shadow, outline + point(px(-2.0), px(0.0)));
+    // Neither without one.
+    assert_eq!(rules(r"{\u1\bord0\shad0}HHHH").len(), 1);
+    // Boxed, the box is the outline and shadow.
+    let boxed = backgrounds(texts(FONT, &[("Box", r"{\u1}HHHH")])).0;
+    assert_eq!(boxed.len(), 2, "{boxed:?}");
+    assert_eq!(boxed[1].1, color(0xffff_ffff));
+}
+
+#[test]
+fn boxes_go_behind_each_run_in_its_own_colors_and_widths() {
+    let boxes = |text: &str| backgrounds(texts(FONT, &[("Box", text)])).0;
+    let runs = boxes(r"{\3c&H0000FF&}HH{\3c&HFF0000&\bord10}HH");
+    let [(red, reds), (blue, blues)] = runs[..] else {
+        panic!("{runs:?}");
+    };
+    assert_eq!((reds, blues), (color(0xff00_00ff), color(0x0000_ffff)));
+    // Side by side, each as far out as its own outline: the style's 6, then
+    // 10.
+    near(
+        f32::from(red.right()) - 6.0,
+        f32::from(blue.left()) + 10.0,
+        0.01,
+    );
+    near(f32::from(red.size.height), 36.0 + 12.0, 0.01);
+    near(f32::from(blue.size.height), 36.0 + 20.0, 0.01);
+    // Shadows of their own, under all the boxes.
+    let shadowed = boxes(r"HH{\shad4\4c&H00FF00&}HH");
+    let [(shadow, green), (_, _), (second, _)] = shadowed[..] else {
+        panic!("{shadowed:?}");
+    };
+    assert_eq!(green, color(0x00ff_00ff));
+    assert_eq!(shadow, second + point(px(4.0), px(4.0)));
+    // A row reaches out above and below only as the first and last do.
+    let rows = boxes(r"One\N{\bord2}Two");
+    let [(one, _), (two, _)] = rows[..] else {
+        panic!("{rows:?}");
+    };
+    near(f32::from(one.size.height), 36.0 + 6.0, 0.01);
+    near(f32::from(two.size.height), 36.0 + 2.0, 0.01);
+    // Of those with something in them.
+    let after = boxes(r"\NOne");
+    near(f32::from(after[0].0.size.height), 36.0 + 12.0, 0.01);
+    // In their own units across and down: here twice as many pixels across.
+    let script = script_with(
+        FONT,
+        "LayoutResX: 320\nLayoutResY: 360\nScaledBorderAndShadow: no",
+    );
+    let source = r"0,0,Box,,0,0,0,,{\shad2}HHHH";
+    let line = Dialogue::parse(source);
+    let text = script::parse(line.text, Some((&script, &line))).unwrap();
+    let wide = backgrounds(vec![text]).0;
+    let [(shadow, _), (front, _)] = wide[..] else {
+        panic!("{wide:?}");
+    };
+    assert_eq!(shadow, front + point(px(4.0), px(2.0)));
+    let plain = boxes("HHHH")[0].0;
+    near(
+        f32::from(front.size.width),
+        f32::from(plain.size.width) + 12.0,
+        0.01,
+    );
+    near(
+        f32::from(front.size.height),
+        f32::from(plain.size.height),
+        0.01,
+    );
+}
+
+#[test]
+fn borderstyle_4_is_one_box_behind_the_whole_line_and_no_shadow() {
+    let back = |text: &str| backgrounds(texts(FONT, &[("Back", text)])).0;
+    let widest = |text: &str| {
+        lines_in(
+            texts(FONT, &[("Back", text)]),
+            &SubtitleStyle::default(),
+            &place(640.0, 360.0, false),
+        )
+        .iter()
+        .flat_map(|(line, _, _)| row_widths(line))
+        .fold(0.0, f32::max)
+    };
+    let both = back(r"Two\Nrows");
+    let [(bounds, red)] = both[..] else {
+        panic!("{both:?}");
+    };
+    assert_eq!(red, color(0xff00_00ff));
+    // As tall as its rows and as wide as the widest, its shadow's 6 out.
+    near(f32::from(bounds.size.height), 2.0 * 36.0 + 12.0, 0.01);
+    near(
+        f32::from(bounds.size.width),
+        widest(r"Two\Nrows") + 12.0,
+        0.01,
+    );
+    // Only as far as its shadow is past 0, in its last look's color.
+    let left = back(r"{\xshad-4}Two\N{\4c&H00FF00&}rows");
+    let [(bounds, green)] = left[..] else {
+        panic!("{left:?}");
+    };
+    assert_eq!(green, color(0x00ff_00ff));
+    near(f32::from(bounds.size.width), widest(r"Two\Nrows"), 0.01);
+    near(f32::from(bounds.size.height), 2.0 * 36.0 + 12.0, 0.01);
+    // Its text has no shadow, but its outline.
+    let outlined = lines_in(
+        texts(FONT, &[("Back", r"{\bord2}Two")]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    assert!(outlined.len() > 1, "{}", outlined.len());
+    let drawn = lines_in(
+        texts(FONT, &[("Back", r"Two\Nrows")]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    assert_eq!(drawn.len(), 2);
 }
 
 #[test]

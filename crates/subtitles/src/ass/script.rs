@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::dialogue::Fields;
+use crate::cue::BorderStyle;
 
 /// What a script is drawn on when its header doesn't say (libass's).
 pub(super) const CANVAS: (f32, f32) = (384.0, 288.0);
@@ -84,8 +85,8 @@ pub(super) struct Style {
     pub(super) italic: bool,
     pub(super) underline: bool,
     pub(super) strikeout: bool,
-    /// A box behind each row rather than an outline.
-    pub(super) boxed: bool,
+    /// What's drawn around its letters.
+    pub(super) border_style: BorderStyle,
     pub(super) outline: f32,
     pub(super) shadow: f32,
     /// As a numeric keypad lays it out.
@@ -108,7 +109,7 @@ impl Default for Style {
             italic: false,
             underline: false,
             strikeout: false,
-            boxed: false,
+            border_style: BorderStyle::Outline,
             outline: 2.0,
             shadow: 3.0,
             alignment: 2,
@@ -326,7 +327,13 @@ fn style(format: &[String], values: &str, legacy: bool) -> Style {
             "italic" => style.italic = on(),
             "underline" => style.underline = on(),
             "strikeout" => style.strikeout = on(),
-            "borderstyle" => style.boxed = matches!(integer(value), 3 | 4),
+            "borderstyle" => {
+                style.border_style = match integer(value) {
+                    3 => BorderStyle::Box,
+                    4 => BorderStyle::Back,
+                    _ => BorderStyle::Outline,
+                }
+            }
             "outline" => style.outline = number(value).map_or(style.outline, |n| n.max(0.0)),
             "shadow" => style.shadow = number(value).map_or(style.shadow, |n| n.max(0.0)),
             "alignment" => {

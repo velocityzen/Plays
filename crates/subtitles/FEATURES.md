@@ -16,7 +16,7 @@ Read:
   their own and FFmpeg's conversions; LayoutResX and LayoutResY
 - `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
   fields: name, font, size, four colours, bold, italic, underline,
-  strikeout, BorderStyle 1 and 3, outline, shadow, alignment (SSA's too),
+  strikeout, BorderStyle 1, 3 and 4, outline, shadow, alignment (SSA's too),
   margins
 - SSA's back colour for outlines, half see-through shadows, AlphaLevel
 - a line's style and `\r`'s by name as libass finds them, the last of a
@@ -48,7 +48,10 @@ Drawn:
 - on a layer, lines that overlap across moved up from the bottom, down
   from the top and middle, and kept in place while they show; not those
   `\pos`, `\move`, `\t` or `\org` place or change
-- shadow, outline, fill; BorderStyle 3 boxes; underline, strikeout
+- shadow, outline, fill; underline and strikeout at the font's underline,
+  outlined and shadowed with the text
+- BorderStyle 3: a box behind each run, in its own colours and widths;
+  BorderStyle 4: one box behind the line, as far out as its shadow
 - outlines and shadows across and down on their own, in the canvas, the
   LayoutRes or the video's pixels
 - rectangular clips on screen, in screenshots and Picture in Picture
@@ -69,7 +72,6 @@ Different on purpose:
 
 To do:
 
-- MM-596 boxes per run, BorderStyle 4, outlined underlines
 - MM-597 `\kf` and `\K` sweeps
 - MM-598 Banner and Scroll
 - MM-599 Spacing, `\fsp`, equal scales
