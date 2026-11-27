@@ -28,6 +28,7 @@ use gpui::{
 use crate::cue::{BorderStyle, Look, ScrollDirection, Singing, Span, Styled, Text, Wrap};
 use crate::render::layout::{TextMark, TextPlace, row_widths};
 use crate::render::theme::{ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS};
+use crate::ycbcr::YCbCr;
 
 /// How a span looks when its script doesn't say: as libass's own style.
 const PLAIN: Look = Look {
@@ -99,6 +100,9 @@ struct Line<'a> {
     /// How far below where gpui puts a row's baseline its font's win
     /// ascent puts it, in pixels.
     lowered: f32,
+    /// The encoding its script's colors were chosen for and its video's,
+    /// if it has both: its colors are carried from one to the other.
+    ycbcr: Option<(YCbCr, YCbCr)>,
     wrap_width: f32,
     height: f32,
     /// How wide its outline is, and how far its shadow is, across and
@@ -282,11 +286,14 @@ fn shape<'a>(
     let lowered = font_size * ((win_ascent - win_descent) - (ascent - descent)) / 2.0;
     let rules = Rules::of(text_system, font_id, px(font_size));
     let wrap_width = wrap_width(styled, place, across);
+    let ycbcr = styled
+        .ycbcr
+        .zip(place.framing.and_then(|framing| framing.ycbcr()));
     let spacings = spacings(text, across * size);
     // Each part between line breaks, in a row of its own unless it's to
     // wrap, in which case each row is shaped on its own.
     let shape_range = |range: Range<usize>, color: Color, window: &mut Window| {
-        let runs = runs(text, range.clone(), &font, color);
+        let runs = runs(text, range.clone(), (&font, ycbcr), color);
         shape_rows(text, range, (px(font_size), &runs), &spacings, window)
     };
     let parts = shape_range(0..text.text.len(), fill_of, window);
@@ -345,6 +352,7 @@ fn shape<'a>(
         font_size,
         line_height,
         lowered,
+        ycbcr,
         wrap_width,
         height,
         outline,
@@ -687,9 +695,14 @@ fn swept(singing: Singing) -> bool {
 }
 
 /// A run for each span of `text` within `range`, in `font` and the color
-/// of its look `color` picks, kerned as its script says and without
-/// ligatures where its letters are spaced apart.
-fn runs(text: &Text, range: Range<usize>, font: &Font, color: Color) -> Vec<TextRun> {
+/// of its look `color` picks, carried as `ycbcr` says, kerned as its
+/// script says and without ligatures where its letters are spaced apart.
+fn runs(
+    text: &Text,
+    range: Range<usize>,
+    (font, ycbcr): (&Font, Option<(YCbCr, YCbCr)>),
+    color: Color,
+) -> Vec<TextRun> {
     let kerned = text.styled.as_ref().is_some_and(|styled| styled.kerning);
     let mut end = 0;
     text.spans
@@ -718,7 +731,7 @@ fn runs(text: &Text, range: Range<usize>, font: &Font, color: Color) -> Vec<Text
                 .clone(),
                 ..font.clone()
             },
-            color: rgba(color(&span.look.unwrap_or(PLAIN), first)).into(),
+            color: rgba(carried(ycbcr, color(&span.look.unwrap_or(PLAIN), first))).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -956,7 +969,7 @@ fn marks(line: &Line) -> Vec<TextMark> {
     let text = |wrapped: &Rc<WrappedLine>, top: f32, offset: (f32, f32)| {
         row_mark(line, wrapped, top, offset)
     };
-    let fill = background;
+    let fill = |bounds, color| background(line, bounds, color);
     // Each part's underlines and strikethroughs, and the runs they're of.
     let ruled: Vec<(Bounds<Pixels>, Run)> = line
         .fills
@@ -1071,7 +1084,7 @@ fn sweeps(line: &Line, parts: &[Part], ruled: &[(Bounds<Pixels>, Run)]) -> Vec<T
                 ruled
                     .iter()
                     .filter(|(_, ruled)| ruled == run)
-                    .map(|&(rule, run)| background(rule, run.look.fill)),
+                    .map(|&(rule, run)| background(line, rule, run.look.fill)),
             );
             marks.push(TextMark::Clipped {
                 bounds,
@@ -1101,12 +1114,18 @@ fn parts(line: &Line, align: TextAlign) -> Vec<Part> {
 }
 
 /// A box `bounds` in `color`.
-fn background(bounds: Bounds<Pixels>, color: u32) -> TextMark {
+fn background(line: &Line, bounds: Bounds<Pixels>, color: u32) -> TextMark {
     TextMark::Background {
         bounds,
         radius: px(0.),
-        color: rgba(color).into(),
+        color: rgba(carried(line.ycbcr, color)).into(),
     }
+}
+
+/// `color`, chosen for a picture in the first encoding of `ycbcr`, as it
+/// shows on one in the second; as it is without them.
+fn carried(ycbcr: Option<(YCbCr, YCbCr)>, color: u32) -> u32 {
+    ycbcr.map_or(color, |(script, video)| script.carried(video, color))
 }
 
 /// The boxes of a line of BorderStyle 3, their shadows under them all.
@@ -1117,6 +1136,7 @@ fn box_marks(line: &Line, parts: &[Part]) -> Vec<TextMark> {
         let [dx, dy] = run.look.shadow_offset;
         ([dx, dy] != [0.0; 2]).then(|| {
             background(
+                line,
                 bounds + point(px(dx * across), px(dy * down)),
                 run.look.shadow,
             )
@@ -1124,7 +1144,7 @@ fn box_marks(line: &Line, parts: &[Part]) -> Vec<TextMark> {
     });
     let fronts = boxes
         .iter()
-        .map(|&(bounds, run)| background(bounds, outline_of(&run.look, run.first)));
+        .map(|&(bounds, run)| background(line, bounds, outline_of(&run.look, run.first)));
     shadows.chain(fronts).collect()
 }
 

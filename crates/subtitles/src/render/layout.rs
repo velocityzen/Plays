@@ -18,6 +18,7 @@ use crate::render::theme::{
     LINE_HEIGHT, MAX_FONT_SIZE, MIN_BOTTOM, MIN_FONT_SIZE, SHADOW_OFFSET, WRAP_WIDTH,
 };
 use crate::style::{SubtitleEdge, SubtitleStyle};
+use crate::ycbcr::YCbCr;
 
 /// How a picture shows: where it fits in a block, and how it's turned and
 /// cropped, which subtitles placed on it follow.
@@ -42,6 +43,13 @@ pub trait Framing {
     /// known: the size ASS outlines and shadows are in unless their script
     /// says otherwise.
     fn pixels(&self) -> Option<(f32, f32)> {
+        None
+    }
+
+    /// How the picture's R'G'B' is encoded as Y'CbCr, if it is: ASS
+    /// colors are carried into it from the encoding their script's YCbCr
+    /// Matrix names.
+    fn ycbcr(&self) -> Option<YCbCr> {
         None
     }
 }

@@ -13,6 +13,7 @@ use crate::cue::{
     BorderStyle, CharStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll, Styled,
     Syllable, Text, TextBuilder, Wrap, merge_spans,
 };
+use crate::ycbcr::YCbCr;
 
 /// The override tags known, longest first, so each is told from those it
 /// starts with (`\bord` from `\b`). Those not read here are skipped.
@@ -484,6 +485,7 @@ struct Base {
     margins: Option<[f32; 3]>,
     borders: Option<(f32, f32)>,
     kerning: bool,
+    ycbcr: Option<YCbCr>,
     fonts: Option<Arc<Fonts>>,
     layer: i32,
     read_order: Option<i32>,
@@ -524,6 +526,7 @@ pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text>
         }),
         borders: script.and_then(|(script, _)| script.borders),
         kerning: script.is_some_and(|(script, _)| script.kerning),
+        ycbcr: script.and_then(|(script, _)| script.ycbcr),
         fonts: script.and_then(|(script, _)| script.fonts.clone()),
         layer: script.map_or(0, |(_, line)| line.layer),
         read_order: script.and_then(|(_, line)| line.read_order),
@@ -746,6 +749,7 @@ impl Tagged {
                 shadow: first.look.shadow_offset,
                 borders: base.borders,
                 kerning: base.kerning,
+                ycbcr: base.ycbcr,
                 fonts: base.fonts.clone(),
                 border_style: base.border_style,
                 wrap: wrapping(self.wrap),

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use super::dialogue::Fields;
 use crate::cue::{BorderStyle, Fonts};
+use crate::ycbcr::YCbCr;
 
 /// What a script is drawn on when its header doesn't say (libass's).
 pub(super) const CANVAS: (f32, f32) = (384.0, 288.0);
@@ -71,6 +72,9 @@ pub struct Script {
     pub(super) layout: Option<(f32, f32)>,
     /// Its letters are kerned, as its Kerning says; not without one.
     pub(super) kerning: bool,
+    /// The encoding its colors were chosen for, as its YCbCr Matrix
+    /// names it; none to draw them as written.
+    pub(super) ycbcr: Option<YCbCr>,
     /// The fonts its `[Fonts]` brings, then its file's.
     pub(super) fonts: Option<Arc<Fonts>>,
 }
@@ -138,7 +142,7 @@ impl Script {
         let (mut width, mut height) = (None, None);
         let mut styles = Vec::new();
         let mut events = Fields::FFMPEG;
-        let (mut wrap, mut kerning) = (0, false);
+        let (mut wrap, mut kerning, mut ycbcr) = (0, false, None);
         let (mut scaled, mut layout) = (None, (0, 0));
         // Whether its styles are SSA's, as its ScriptType or styles section
         // says, a Format line not as one of its kind's always is, which of
@@ -194,6 +198,7 @@ impl Script {
                 ("[script info]", "wrapstyle") => wrap = integer(value),
                 ("[script info]", "scaledborderandshadow") => scaled = Some(yes(value)),
                 ("[script info]", "kerning") => kerning = yes(value),
+                ("[script info]", "ycbcr matrix") => ycbcr = YCbCr::named(value),
                 ("[script info]", "scripttype") => legacy = legacy_type(value).or(legacy),
                 ("[v4+ styles]" | "[v4 styles]", "format") => {
                     custom |= value != standard(SSA_FORMAT, FORMAT);
@@ -239,6 +244,7 @@ impl Script {
             borders,
             layout,
             kerning,
+            ycbcr,
             fonts: Fonts::new(fonts, None),
         }
     }

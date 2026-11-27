@@ -11,7 +11,7 @@ Read:
 - sections by how they start, byte order marks; whole numbers, colours
   and flags as libass reads them
 - PlayResX and PlayResY, one from the other in whole numbers, 384×288
-  without either; WrapStyle; ScriptType; Kerning
+  without either; WrapStyle; ScriptType; Kerning; YCbCr Matrix
 - ScaledBorderAndShadow, without it yes for scripts with Format lines of
   their own and FFmpeg's conversions; LayoutResX and LayoutResY
 - `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
@@ -60,6 +60,9 @@ Drawn:
 - letters set apart by their spacing times `\fscx`, the last too, without
   ligatures
 - kerned only as Kerning says, not without it
+- colors carried from the encoding YCbCr Matrix names into the picture's
+  (`Framing::ycbcr`), as mpv carries them; as written for None, an empty
+  or unknown one, without one, or on a picture not in Y'CbCr
 - in the fonts `[Fonts]` and the file's attachments bring (`Fonts`), each
   of a collection, before those installed; by family, full or PostScript
   name, in any case
@@ -95,7 +98,6 @@ Different on purpose:
 
 To do:
 
-- MM-601 YCbCr Matrix
 - MM-589 turning, unequal scales, blur, shaped clips, drawings, fonts and
   sizes changed mid-line (a rasterizer of our own)
 - MM-602 outlines as one image (MM-589's rasterizer)

@@ -4,6 +4,7 @@
 //! - each format's reading: ASS and SSA (`ass`), WebVTT (`webvtt`), plain
 //!   text (`text`), and bitmaps' pictures (`bitmap`)
 //! - how subtitles look, as the settings have it (`style`)
+//! - Y'CbCr encodings, which ASS colors are carried between (`ycbcr`)
 //! - with the `gpui` feature, their layout and drawing (`render`)
 //!
 //! Decoding is FFmpeg's, outside: every text format reaches here as ASS
@@ -19,6 +20,7 @@ pub mod render;
 mod style;
 pub mod text;
 pub mod webvtt;
+mod ycbcr;
 
 pub use cue::{
     Bitmap, Clip, Cue, CueContent, CueQueue, Fonts, Karaoke, KaraokeEffect, Look, Placement,
@@ -28,3 +30,4 @@ pub use style::{
     Rgb, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, SubtitleArea, SubtitleEdge,
     SubtitleStyle, SubtitleWeight,
 };
+pub use ycbcr::{Matrix, YCbCr};

@@ -495,6 +495,27 @@ fn a_headers_wrap_style_is_a_whole_number_of_its_script_info() {
 }
 
 #[test]
+fn a_headers_ycbcr_matrix_is_of_its_script_info_and_carried_to_its_lines() {
+    use crate::ycbcr::{Matrix, YCbCr};
+    let matrix = |header: &str| Script::parse(header).ycbcr;
+    let tv601 = YCbCr {
+        matrix: Matrix::Bt601,
+        full_range: false,
+    };
+    assert_eq!(matrix(""), None);
+    assert_eq!(matrix("[Script Info]\nYCbCr Matrix: TV.601"), Some(tv601));
+    assert_eq!(
+        matrix("[Script Info]\nycbcr matrix:pc.709").map(|m| m.full_range),
+        Some(true)
+    );
+    assert_eq!(matrix("[Script Info]\nYCbCr Matrix: None"), None);
+    assert_eq!(matrix("[V4+ Styles]\nYCbCr Matrix: TV.601"), None);
+    let script = Script::parse("[Script Info]\nYCbCr Matrix: TV.601\n[V4+ Styles]");
+    let text = line(&script, "Default", [0; 3], "Hello");
+    assert_eq!(text.styled.unwrap().ycbcr, Some(tv601));
+}
+
+#[test]
 fn outlines_and_shadows_are_in_the_size_the_header_says() {
     let borders = |info: &str| {
         Script::parse(&format!(

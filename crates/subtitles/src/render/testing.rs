@@ -4,6 +4,7 @@ use gpui::{Bounds, ContentTransform, Pixels, px, size};
 
 use crate::render::layout::Framing;
 use crate::render::raster::Target;
+use crate::ycbcr::YCbCr;
 
 /// The picture subtitles are drawn over in tests: mid grey, so white text
 /// is lighter and a black outline or box darker.
@@ -156,6 +157,28 @@ impl Framing for Known {
     }
 
     fn pixels(&self) -> Option<(f32, f32)> {
+        self.0
+    }
+}
+
+/// An upright picture, shown as big as it's decoded, encoded as Y'CbCr
+/// as it says, if it is.
+pub(crate) struct Encoded(pub(crate) Option<YCbCr>);
+
+impl Framing for Encoded {
+    fn fit(&self, bounds: Bounds<Pixels>, _: bool) -> Bounds<Pixels> {
+        bounds
+    }
+
+    fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32) {
+        (f32::from(shown.size.width), f32::from(shown.size.height))
+    }
+
+    fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
+        (rect, ContentTransform::IDENTITY)
+    }
+
+    fn ycbcr(&self) -> Option<YCbCr> {
         self.0
     }
 }

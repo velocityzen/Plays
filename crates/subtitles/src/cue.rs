@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::ass::{self, Moment, Timed};
 use crate::bitmap::Image;
+use crate::ycbcr::YCbCr;
 
 /// What a cue shows.
 #[derive(Default)]
@@ -300,6 +301,9 @@ pub struct Styled {
     pub border_style: BorderStyle,
     /// Its letters are kerned, as its script's Kerning says.
     pub kerning: bool,
+    /// The encoding its script's colors were chosen for, as its YCbCr
+    /// Matrix names it; none to draw them as written.
+    pub ycbcr: Option<YCbCr>,
     /// The fonts its script and its file bring, if they bring any.
     pub fonts: Option<Arc<Fonts>>,
     /// How many times bigger its first letter's `\fscx` and `\fscy` make it,

@@ -8,8 +8,9 @@ use crate::ass::{self as script, Dialogue, Script};
 use crate::cue::{CueContent, Fonts};
 use crate::render::layout::{Framing, text_marks};
 use crate::render::raster;
-use crate::render::testing::{Canvas, GREY, Known, Turned, canvas, extent, near};
+use crate::render::testing::{Canvas, Encoded, GREY, Known, Turned, canvas, extent, near};
 use crate::style::SubtitleStyle;
+use crate::ycbcr::{Matrix, YCbCr};
 
 /// A font every test machine has.
 const FONT: &str = "Helvetica";
@@ -865,7 +866,7 @@ fn a_cluster_of_glyphs_is_set_apart_as_one() {
 fn letters_set_apart_are_not_ligatures() {
     let text = &texts(FONT, &[("Default", r"fi{\fsp1}fi{\fsp0}fi")])[0];
     let font = gpui::font(FONT);
-    let unligated: Vec<bool> = runs(text, 0..text.text.len(), &font, fill_of)
+    let unligated: Vec<bool> = runs(text, 0..text.text.len(), (&font, None), fill_of)
         .iter()
         .map(|run| run.font.features == FEATURES[0][1])
         .collect();
@@ -2073,4 +2074,71 @@ fn a_lines_baseline_is_its_fonts_win_ascent_down() {
     // Both an em, one 300 units of it lower.
     let (high, low) = (top("Playsaa", [1500, 548]), top("Playsab", [1800, 248]));
     near(low - high, 300.0 / 2048.0 * 36.0, 0.5);
+}
+
+/// The colors `text`'s letters and boxes are painted in, a line of the
+/// Box style of a script whose YCbCr Matrix is `matrix`, over a picture
+/// encoded as `video` says.
+fn painted_in(matrix: &str, video: Option<YCbCr>, text: &str) -> (Vec<Hsla>, Vec<Hsla>) {
+    let script = script_with(FONT, &format!("YCbCr Matrix: {matrix}"));
+    let source = format!("0,0,Box,,0,0,0,,{text}");
+    let line = Dialogue::parse(&source);
+    let cue = Arc::new(CueContent {
+        texts: vec![script::parse(line.text, Some((&script, &line))).unwrap()],
+        bitmaps: Vec::new(),
+    });
+    let mut cx = TestAppContext::with_native_text();
+    let font = SharedString::from(FONT);
+    let paints = cx.add_empty_window().update(|window, _| {
+        raster::text_overlay(
+            &[cue],
+            &SubtitleStyle::default(),
+            &font,
+            (640.0, 360.0),
+            Some(&Encoded(video)),
+            &mut Places::default(),
+            window,
+        )
+    });
+    cx.quit();
+    let (mut letters, mut boxes) = (Vec::new(), Vec::new());
+    for paint in paints {
+        match paint {
+            raster::Paint::Glyph(glyph) => letters.push(glyph.color),
+            raster::Paint::Box { color, .. } => boxes.push(color),
+            raster::Paint::Clipped { .. } => {}
+        }
+    }
+    letters.dedup();
+    (letters, boxes)
+}
+
+#[test]
+fn colors_are_carried_from_the_scripts_ycbcr_matrix_into_the_videos() {
+    let tv = |matrix| YCbCr {
+        matrix,
+        full_range: false,
+    };
+    // Red letters in a blue box.
+    let text = r"{\1c&H0000FF&\3c&HFF0000&}HH";
+    let (letters, boxes) = painted_in("TV.601", Some(tv(Matrix::Bt709)), text);
+    assert_eq!(letters, [color(0xff18_00ff)]);
+    assert_eq!(boxes, [color(0x000f_ffff)]);
+    // As written without one, with one of its own, or on a picture that
+    // isn't Y'CbCr.
+    let written = (vec![color(0xff00_00ff)], vec![color(0x0000_ffff)]);
+    let ways = [
+        ("None", Some(tv(Matrix::Bt709))),
+        ("", Some(tv(Matrix::Bt709))),
+        ("TV.2020", Some(tv(Matrix::Bt709))),
+        ("TV.709", Some(tv(Matrix::Bt709))),
+        ("TV.601", None),
+    ];
+    for (matrix, video) in ways {
+        assert_eq!(
+            painted_in(matrix, video, text),
+            written,
+            "{matrix} {video:?}"
+        );
+    }
 }
