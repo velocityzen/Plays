@@ -69,6 +69,7 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
             karaoke: None,
             outline_width: [2.0; 2],
             shadow_offset: [1.5; 2],
+            spacing: 0.0,
         }
     );
     assert!(!text.spans[0].italic && !text.spans[0].bold);
@@ -347,6 +348,16 @@ fn a_styles_values_are_read_as_libass_reads_them() {
     );
     assert_eq!(defined(&[(16, "2.5"), (2, "0")]).outline, 2.5);
     assert_eq!(defined(&[(2, "0")]).size, 0.0);
+
+    // Scales are percentages and spacing as written, none less than 0.
+    let style = defined(&[(11, "150"), (12, "50"), (13, "2.5")]);
+    assert_eq!((style.scale, style.spacing), ([1.5, 0.5], 2.5));
+    let style = defined(&[(11, "-10"), (12, "0"), (13, "-3")]);
+    assert_eq!((style.scale, style.spacing), ([0.0; 2], 0.0));
+    assert_eq!(
+        (Style::default().scale, Style::default().spacing),
+        ([1.0; 2], 0.0)
+    );
 
     // Any whole number but 0 is on.
     for (value, on) in [

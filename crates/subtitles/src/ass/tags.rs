@@ -147,9 +147,35 @@ struct State {
     look: Look,
     font: Arc<str>,
     size: f32,
+    /// `\fscx` and `\fscy`, 1 for 100%.
+    scale: [f32; 2],
+    /// `\fsp`, before `\fscx`.
+    spacing: f32,
 }
 
 impl State {
+    /// How a letter looks in it, in a karaoke `syllable` if it's in one:
+    /// set apart by its spacing times `\fscx`, and, as libass skips it, not
+    /// drawn if either scale is none.
+    fn letter(&self, syllable: Option<Syllable>) -> Look {
+        let mut look = Look {
+            karaoke: syllable.map(Karaoke::Due),
+            spacing: self.spacing * self.scale[0],
+            ..self.look
+        };
+        if self.scale.contains(&0.0) {
+            for color in [
+                &mut look.fill,
+                &mut look.secondary,
+                &mut look.outline,
+                &mut look.shadow,
+            ] {
+                *color &= 0xffff_ff00;
+            }
+        }
+        look
+    }
+
     fn of(style: &Style) -> Self {
         Self {
             italic: style.italic,
@@ -164,9 +190,12 @@ impl State {
                 karaoke: None,
                 outline_width: [style.outline; 2],
                 shadow_offset: [style.shadow; 2],
+                spacing: 0.0,
             },
             font: style.font.clone(),
             size: style.size,
+            scale: style.scale,
+            spacing: style.spacing,
         }
     }
 }
@@ -258,6 +287,10 @@ enum Change {
     Grow(f32),
     Outline(Axes, Option<f32>),
     Shadow(Axes, Option<f32>),
+    /// `\fscx` and `\fscy` as fractions; `\fsc` both back as the style has
+    /// them.
+    Scale(Axes, Option<f32>),
+    Spacing(Option<f32>),
     /// A color's red, green and blue, as 0xRRGGBB00.
     Color(Slot, Option<u32>),
     /// A color's alpha, or all four's, as ASS writes it: 0 for opaque.
@@ -663,10 +696,7 @@ impl Tagged {
                             first = Some(state.clone());
                         }
                         let karaoke = singer.glyph(c, std::mem::take(&mut restyled));
-                        let look = base.margins.map(|_| Look {
-                            karaoke: karaoke.map(Karaoke::Due),
-                            ..state.look
-                        });
+                        let look = base.margins.map(|_| state.letter(karaoke));
                         let style = CharStyle {
                             italic: state.italic,
                             bold: state.bold,
@@ -698,13 +728,16 @@ impl Tagged {
         let placement = placement(start, alignment, base.canvas.1);
         let styled = base.margins.map(|margins| {
             let first = first.unwrap_or(state);
+            let [across, down] = first.scale;
+            let scale = if across == down { across } else { 1.0 };
             Styled {
                 canvas: base.canvas,
                 alignment,
                 margins,
                 position,
                 font: first.font,
-                size: first.size,
+                size: first.size * scale,
+                scale,
                 outline: first.look.outline_width,
                 shadow: first.look.shadow_offset,
                 borders: base.borders,
@@ -923,6 +956,11 @@ fn change(name: &str, args: Args) -> Option<Change> {
         "bord" => Change::Outline(Axes::Both, number),
         "xbord" => Change::Outline(Axes::Across, number),
         "ybord" => Change::Outline(Axes::Down, number),
+        "fscx" => Change::Scale(Axes::Across, number.map(|percent| percent / 100.0)),
+        "fscy" => Change::Scale(Axes::Down, number.map(|percent| percent / 100.0)),
+        // Whatever it's given.
+        "fsc" => Change::Scale(Axes::Both, None),
+        "fsp" => Change::Spacing(number),
         "shad" => Change::Shadow(Axes::Both, number),
         "xshad" => Change::Shadow(Axes::Across, number),
         "yshad" => Change::Shadow(Axes::Down, number),
@@ -982,6 +1020,17 @@ impl Change {
                             if axes == Axes::Both { to.max(0.0) } else { to }
                         });
                 }
+            }
+            Self::Scale(axes, scale) => {
+                for at in axes.at() {
+                    state.scale[at] = scale.map_or(style.scale[at], |scale| {
+                        toward(state.scale[at], scale, k).max(0.0)
+                    });
+                }
+            }
+            Self::Spacing(spacing) => {
+                state.spacing =
+                    spacing.map_or(style.spacing, |spacing| toward(state.spacing, spacing, k));
             }
             Self::Color(slot, rgb) => {
                 let rgb = rgb.unwrap_or_else(|| slot.of(&style.look));

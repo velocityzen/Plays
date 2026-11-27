@@ -91,6 +91,10 @@ pub(super) struct Style {
     pub(super) border_style: BorderStyle,
     pub(super) outline: f32,
     pub(super) shadow: f32,
+    /// ScaleX and ScaleY, 1 for 100%.
+    pub(super) scale: [f32; 2],
+    /// How far apart its letters are set.
+    pub(super) spacing: f32,
     /// As a numeric keypad lays it out.
     pub(super) alignment: u8,
     pub(super) margins: [f32; 3],
@@ -114,6 +118,8 @@ impl Default for Style {
             border_style: BorderStyle::Outline,
             outline: 2.0,
             shadow: 3.0,
+            scale: [1.0; 2],
+            spacing: 0.0,
             alignment: 2,
             margins: [20.0; 3],
         }
@@ -340,6 +346,12 @@ fn style(format: &[String], values: &str, legacy: bool) -> Style {
             }
             "outline" => style.outline = number(value).map_or(style.outline, |n| n.max(0.0)),
             "shadow" => style.shadow = number(value).map_or(style.shadow, |n| n.max(0.0)),
+            // Percentages, none less than none, nor letters closer.
+            "scalex" | "scaley" => {
+                let at = usize::from(field == "scaley");
+                style.scale[at] = number(value).map_or(style.scale[at], |n| n.max(0.0) / 100.0);
+            }
+            "spacing" => style.spacing = number(value).map_or(style.spacing, |n| n.max(0.0)),
             "alignment" => {
                 style.alignment = match (legacy, integer(value)) {
                     // As VSFilter takes those SSA has no place for.

@@ -16,10 +16,12 @@
 use std::f32::consts::TAU;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    Bounds, Font, FontId, FontStyle, FontWeight, Pixels, SharedString, TextAlign, TextRun, Window,
-    WindowTextSystem, WrappedLine, point, px, rgba, size,
+    Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, LineLayout, Pixels, ShapedGlyph,
+    ShapedRun, SharedString, TextAlign, TextRun, Window, WindowTextSystem, WrappedLine,
+    WrappedLineLayout, point, px, rgba, size,
 };
 
 use crate::cue::{BorderStyle, Look, ScrollDirection, Singing, Span, Styled, Text, Wrap};
@@ -37,7 +39,13 @@ const PLAIN: Look = Look {
     karaoke: None,
     outline_width: [2.0; 2],
     shadow_offset: [3.0; 2],
+    spacing: 0.0,
 };
+
+/// A font's features for letters spaced apart: no ligatures, as libass
+/// shapes them.
+static UNLIGATED: LazyLock<FontFeatures> =
+    LazyLock::new(|| FontFeatures(Arc::new(vec![("liga".into(), 0), ("clig".into(), 0)])));
 
 /// Where a line's underlines and strikethroughs go, in pixels: how far
 /// below its baseline the underline's middle is, how far above it the
@@ -236,21 +244,12 @@ fn shape<'a>(
     let font_size = line_height / cell.max(0.5);
     let rules = Rules::of(text_system, font_id, px(font_size));
     let wrap_width = wrap_width(styled, place, across);
+    let spacings = spacings(text, across * size);
     // Each part between line breaks, in a row of its own unless it's to
     // wrap, in which case each row is shaped on its own.
     let shape_range = |range: Range<usize>, color: Color, window: &mut Window| {
         let runs = runs(text, range.clone(), &font, color);
-        window
-            .text_system()
-            .shape_text(
-                text.text[range].to_owned().into(),
-                px(font_size),
-                &runs,
-                None,
-                None,
-            )
-            .map(|lines| lines.into_iter().map(Rc::new).collect::<Vec<_>>())
-            .unwrap_or_default()
+        shape_rows(text, range, (px(font_size), &runs), &spacings, window)
     };
     let parts = shape_range(0..text.text.len(), fill_of, window);
     let rows = rows_of(&text.text, &parts, wrap_width, styled.wrap);
@@ -320,6 +319,40 @@ fn shape<'a>(
     })
 }
 
+/// The rows of `text` within `range`, between its line breaks, shaped
+/// at `font_size` in `runs`, their letters set apart as `spacings` say.
+fn shape_rows(
+    text: &Text,
+    range: Range<usize>,
+    (font_size, runs): (Pixels, &[TextRun]),
+    spacings: &[(usize, f32)],
+    window: &mut Window,
+) -> Vec<Rc<WrappedLine>> {
+    let mut from = range.start;
+    let shaped = window.text_system().shape_text(
+        text.text[range].to_owned().into(),
+        font_size,
+        runs,
+        None,
+        None,
+    );
+    shaped
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| {
+                    let at = from;
+                    from += row.text.len() + 1;
+                    Rc::new(if spacings.is_empty() {
+                        row
+                    } else {
+                        spaced_apart(row, at, spacings)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// How wide `styled`'s rows go, `across` pixels a unit of its script: its
 /// canvas or the picture, but for its margins, a quarter of the picture at
 /// least.
@@ -331,6 +364,86 @@ fn wrap_width(styled: &Styled, place: &TextPlace, across: f32) -> f32 {
         None => visible - (left + right) * across,
     }
     .max(visible * MIN_WRAP)
+}
+
+/// How far apart `text`'s letters are, `per_unit` pixels a unit of its
+/// script: where each of its spans ends, in bytes, and how far; none if
+/// none are apart.
+fn spacings(text: &Text, per_unit: f32) -> Vec<(usize, f32)> {
+    let spaced = |span: &Span| span.look.map_or(0.0, |look| look.spacing);
+    if text.spans.iter().all(|span| spaced(span) == 0.0) {
+        return Vec::new();
+    }
+    let mut end = 0;
+    text.spans
+        .iter()
+        .map(|span| {
+            end += span.len;
+            (end, spaced(span) * per_unit)
+        })
+        .collect()
+}
+
+/// `line` with its letters spaced apart as libass spaces them: each of its
+/// glyphs' clusters as much further on as those before it are spaced from
+/// what follows, and the line as much wider as all of them are, the last
+/// too. Its text starts `from` bytes into its line's, which `spacings`
+/// are of.
+fn spaced_apart(mut line: WrappedLine, from: usize, spacings: &[(usize, f32)]) -> WrappedLine {
+    let spacing = |at: usize| {
+        let span = spacings.partition_point(|&(end, _)| end <= at);
+        spacings.get(span).map_or(0.0, |&(_, spacing)| spacing)
+    };
+    let layout = &line.unwrapped_layout;
+    let (mut shift, mut after) = (0.0, 0.0);
+    let mut cluster = None;
+    let mut runs = Vec::with_capacity(layout.runs.len());
+    for run in &layout.runs {
+        let mut glyphs = Vec::with_capacity(run.glyphs.len());
+        for glyph in &run.glyphs {
+            let mark = line.text[glyph.index..]
+                .chars()
+                .next()
+                .is_some_and(combining);
+            if cluster != Some(glyph.index) && !mark {
+                shift += after;
+                after = spacing(from + glyph.index);
+            }
+            cluster = Some(glyph.index);
+            glyphs.push(ShapedGlyph {
+                position: point(glyph.position.x + px(shift), glyph.position.y),
+                ..glyph.clone()
+            });
+        }
+        runs.push(ShapedRun {
+            font_id: run.font_id,
+            glyphs,
+        });
+    }
+    let unwrapped = LineLayout {
+        font_size: layout.font_size,
+        width: (layout.width + px(shift + after)).max(px(0.0)),
+        ascent: layout.ascent,
+        descent: layout.descent,
+        runs,
+        len: layout.len,
+    };
+    let spaced = WrappedLineLayout {
+        unwrapped_layout: Arc::new(unwrapped),
+        wrap_boundaries: line.wrap_boundaries.clone(),
+        wrap_width: line.wrap_width,
+    };
+    let layout: &mut Arc<WrappedLineLayout> = &mut line;
+    *layout = Arc::new(spaced);
+    line
+}
+
+/// `c` goes on the letter before it, in the same cluster.
+fn combining(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x300..=0x36f | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x20d0..=0x20ff | 0xfe20..=0xfe2f
+    )
 }
 
 /// A karaoke sweep of `text`'s is part way through.
@@ -535,7 +648,8 @@ fn swept(singing: Singing) -> bool {
 }
 
 /// A run for each span of `text` within `range`, in `font` and the color
-/// of its look `color` picks.
+/// of its look `color` picks, without ligatures where its letters are
+/// spaced apart.
 fn runs(text: &Text, range: Range<usize>, font: &Font, color: Color) -> Vec<TextRun> {
     let mut end = 0;
     text.spans
@@ -558,6 +672,11 @@ fn runs(text: &Text, range: Range<usize>, font: &Font, color: Color) -> Vec<Text
                     FontStyle::Italic
                 } else {
                     FontStyle::Normal
+                },
+                features: if span.look.is_some_and(|look| look.spacing != 0.0) {
+                    UNLIGATED.clone()
+                } else {
+                    font.features.clone()
                 },
                 ..font.clone()
             },
@@ -998,11 +1117,15 @@ fn grow(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<Pixels> {
     }
 }
 
-/// A box behind each run of `line`'s glyphs, as far out as its outline is
-/// wide across and down, and how it looks; only those of its first and
-/// last rows but empty ones reach out above and below.
+/// A box behind each run of `line`'s glyphs that have outlines or shadows,
+/// as far out as its outline is wide across and down, a pixel at least, and
+/// how it looks; only those of its first and last rows but empty ones
+/// reach out above and below. As in VSFilter, each glyph's box, and how far
+/// out it reaches, is as much bigger again as its letters are scaled, from
+/// where it starts and from the top of its row.
 fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     let (across, down) = line.borders;
+    let scale = line.styled.scale;
     let filled = || {
         parts.iter().enumerate().flat_map(|(at, part)| {
             part.rows
@@ -1013,33 +1136,56 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
         })
     };
     let (first, last) = (filled().next(), filled().last());
-    let mut boxes = Vec::new();
-    for (at, part) in parts.iter().enumerate() {
-        for run in &part.runs {
-            let Some(&(left, _)) = part.rows.get(run.row) else {
+    let mut boxes: Vec<(Bounds<Pixels>, Run)> = Vec::new();
+    let pieces = line.fills.iter().zip(&line.starts).zip(parts).enumerate();
+    for (at, ((fill, &start), part)) in pieces {
+        let begun = boxes.len();
+        for glyph in glyphs(fill, (&line.text.spans, start), &part.rows) {
+            let look = glyph.look;
+            if look.outline_width == [0.0; 2] && look.shadow_offset == [0.0; 2] {
+                continue;
+            }
+            let Some(&(left, _)) = part.rows.get(glyph.row) else {
                 continue;
             };
-            let [beside, pad] = run.look.outline_width;
-            let (beside, pad) = (beside * across, pad * down);
-            let above = if first == Some((at, run.row)) {
+            let [beside, pad] = look.outline_width;
+            let (beside, pad) = (
+                (beside * across * scale).max(1.0),
+                (pad * down * scale).max(1.0),
+            );
+            let above = if first == Some((at, glyph.row)) {
                 pad
             } else {
                 0.0
             };
-            let below = if last == Some((at, run.row)) {
+            let below = if last == Some((at, glyph.row)) {
                 pad
             } else {
                 0.0
             };
-            let top = part.top + run.row as f32 * line.line_height;
-            let bounds = Bounds {
-                origin: point(px(left + run.start - beside), px(top - above)),
-                size: size(
-                    px(run.end - run.start + 2.0 * beside),
-                    px(line.line_height + above + below),
+            let top = part.top + glyph.row as f32 * line.line_height;
+            let x = left + glyph.start;
+            let bounds = Bounds::from_corners(
+                point(px(x - beside), px(top - above)),
+                point(
+                    px(x + (glyph.end - glyph.start) * scale + beside),
+                    px(top + line.line_height * scale + below),
                 ),
-            };
-            boxes.push((bounds, *run));
+            );
+            let ours = boxes.len() > begun;
+            match boxes.last_mut() {
+                Some((united, run))
+                    if ours
+                        && (run.look, run.first) == (look, glyph.first)
+                        && bounds.left() <= united.right() =>
+                {
+                    *united = Bounds::from_corners(
+                        point(united.left().min(bounds.left()), united.top()),
+                        point(united.right().max(bounds.right()), united.bottom()),
+                    );
+                }
+                _ => boxes.push((bounds, glyph)),
+            }
         }
     }
     boxes
@@ -1078,10 +1224,24 @@ fn glyph_runs(
     (spans, start): (&[Span], usize),
     rows: &[(f32, f32)],
 ) -> Vec<Run> {
+    let mut runs = glyphs(part, (spans, start), rows);
+    runs.dedup_by(|glyph, run| {
+        let alike = (run.row, run.look, run.first) == (glyph.row, glyph.look, glyph.first);
+        if alike {
+            run.end = glyph.end;
+        }
+        alike
+    });
+    runs
+}
+
+/// Each glyph of a part of a line, as a run of its own: its row, where it
+/// starts and ends in it, how its span looks, and whether that starts in
+/// the part. `spans` are the line's, and where in it the part starts.
+fn glyphs(part: &WrappedLine, (spans, start): (&[Span], usize), rows: &[(f32, f32)]) -> Vec<Run> {
     let layout = &part.unwrapped_layout;
-    // Each glyph's row, where it starts in it, how its span looks, and
-    // whether that starts in the part.
-    let mut glyphs: Vec<(usize, f32, Look, bool)> = Vec::new();
+    let count = layout.runs.iter().map(|run| run.glyphs.len()).sum();
+    let mut glyphs: Vec<Run> = Vec::with_capacity(count);
     let mut boundaries = part.wrap_boundaries().iter().peekable();
     let (mut row, mut row_start) = (0, 0.0);
     let mut spans = spans.iter().scan(0, |end, span| {
@@ -1103,27 +1263,25 @@ fn glyph_runs(
                 span = spans.next();
             }
             let (look, first) = span.map_or((PLAIN, true), |(_, look, first)| (look, first));
-            glyphs.push((row, f32::from(glyph.position.x) - row_start, look, first));
-        }
-    }
-    let mut runs: Vec<Run> = Vec::new();
-    for (at, &(row, x, look, first)) in glyphs.iter().enumerate() {
-        let end = match glyphs.get(at + 1) {
-            Some(&(next, x, ..)) if next == row => x,
-            _ => rows.get(row).map_or(x, |&(_, width)| width),
-        };
-        match runs.last_mut() {
-            Some(run) if (run.row, run.look, run.first) == (row, look, first) => run.end = end,
-            _ => runs.push(Run {
+            let x = f32::from(glyph.position.x) - row_start;
+            glyphs.push(Run {
                 row,
                 start: x,
-                end,
+                end: rows.get(row).map_or(x, |&(_, width)| width),
                 look,
                 first,
-            }),
+            });
         }
     }
-    runs
+    // Each but a row's last ends where the next starts.
+    for at in 1..glyphs.len() {
+        let next = glyphs[at];
+        let glyph = &mut glyphs[at - 1];
+        if glyph.row == next.row {
+            glyph.end = next.start;
+        }
+    }
+    glyphs
 }
 
 /// Where the underlines and strikethroughs of a part of `line` go: across

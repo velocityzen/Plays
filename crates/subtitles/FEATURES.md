@@ -16,8 +16,8 @@ Read:
   their own and FFmpeg's conversions; LayoutResX and LayoutResY
 - `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
   fields: name, font, size, four colours, bold, italic, underline,
-  strikeout, BorderStyle 1, 3 and 4, outline, shadow, alignment (SSA's too),
-  margins
+  strikeout, ScaleX, ScaleY, Spacing, BorderStyle 1, 3 and 4, outline,
+  shadow, alignment (SSA's too), margins
 - SSA's back colour for outlines, half see-through shadows, AlphaLevel
 - a line's style and `\r`'s by name as libass finds them, the last of a
   name, else the last Default
@@ -26,16 +26,16 @@ Read:
 - `\N`, `\n`, `\h`, `\{`, `\}`, override blocks; unknown tags passed over;
   drawings skipped; empty lines kept
 - tags' arguments, numbers and colours as libass reads them
-- `\fn` (past an `@`) `\fs` `\fs+` `\fs-` `\b` and weights `\i` `\u` `\s`
-  `\r` `\rStyle`
+- `\fn` (past an `@`) `\fs` `\fs+` `\fs-` `\fscx` `\fscy` `\fsc` `\fsp`
+  `\b` and weights `\i` `\u` `\s` `\r` `\rStyle`
 - `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\xbord` `\ybord` `\shad`
   `\xshad` `\yshad`
 - `\an` `\a` `\pos` `\move` `\q`; `\org` only as keeping a line in
   place
 - `\clip` `\iclip` (rectangles)
 - `\fad` `\fade`
-- `\t` on colours, alphas, sizes, outlines, shadows and clips; other tags
-  in it at once
+- `\t` on colours, alphas, sizes, scales, spacing, outlines, shadows and
+  clips; other tags in it at once
 - `\k` `\ko` `\kf` `\K` `\kt`, timed as libass times them, lengths less
   than none too
 - Effects: `Banner`, `Scroll up`, `Scroll down`, as libass reads them; a
@@ -53,8 +53,14 @@ Drawn:
   `\pos`, `\move`, `\t` or `\org` place or change
 - shadow, outline, fill; underline and strikeout at the font's underline,
   outlined and shadowed with the text
-- BorderStyle 3: a box behind each run, in its own colours and widths;
-  BorderStyle 4: one box behind the line, as far out as its shadow
+- letters set apart by their spacing times `\fscx`, the last too, without
+  ligatures
+- the first letter's `\fscx` and `\fscy`, where alike; a scale of none
+  not drawn
+- BorderStyle 3: a box behind each run with an outline or shadow, in its
+  own colours and widths, a pixel out at least, scaled twice as VSFilter
+  scales it; BorderStyle 4: one box behind the line, as far out as its
+  shadow
 - outlines and shadows across and down on their own, in the canvas, the
   LayoutRes or the video's pixels
 - rectangular clips on screen, in screenshots and Picture in Picture
@@ -81,7 +87,6 @@ Different on purpose:
 
 To do:
 
-- MM-599 Spacing, `\fsp`, equal scales
 - MM-600 fonts in the file and attachments, font matching, Kerning
 - MM-601 YCbCr Matrix
 - MM-589 turning, unequal scales, blur, shaped clips, drawings, fonts and

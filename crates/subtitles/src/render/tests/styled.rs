@@ -729,6 +729,269 @@ fn boxes_go_behind_each_run_in_its_own_colors_and_widths() {
     );
 }
 
+/// The width of each row of `text` in the Default style, and where each
+/// of its glyphs starts, on a picture `width` wide.
+fn spread(text: &str, width: f32) -> Vec<(f32, Vec<f32>)> {
+    lines_in(
+        texts(FONT, &[("Default", text)]),
+        &SubtitleStyle::default(),
+        &place(width, width * 9.0 / 16.0, false),
+    )
+    .iter()
+    .map(|(line, _, _)| {
+        let layout = &line.unwrapped_layout;
+        let xs = layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .map(|glyph| f32::from(glyph.position.x))
+            .collect();
+        (f32::from(layout.width), xs)
+    })
+    .collect()
+}
+
+#[test]
+fn letters_are_set_apart_by_their_spacing_the_last_too() {
+    let [(plain, xs)] = &spread("HHHH", 640.0)[..] else {
+        panic!();
+    };
+    let [(spaced, apart)] = &spread(r"{\fsp5}HHHH", 640.0)[..] else {
+        panic!();
+    };
+    near(*spaced, plain + 20.0, 0.01);
+    for (at, (x, apart)) in xs.iter().zip(apart).enumerate() {
+        near(*apart, x + 5.0 * at as f32, 0.01);
+    }
+    // Closer for less than none, and only from where it's set.
+    near(spread(r"{\fsp-2}HHHH", 640.0)[0].0, plain - 8.0, 0.01);
+    let [(part, partly)] = &spread(r"HH{\fsp5}HH", 640.0)[..] else {
+        panic!();
+    };
+    near(*part, plain + 10.0, 0.01);
+    near(partly[2], xs[2], 0.01);
+    near(partly[3], xs[3] + 5.0, 0.01);
+    // A mark with the letter it's on.
+    let marked = spread("e\u{301}e", 640.0)[0].0;
+    near(spread("{\\fsp5}e\u{301}e", 640.0)[0].0, marked + 10.0, 0.01);
+    // In the script's units, and on each row.
+    let large = spread("HHHH", 1280.0)[0].0;
+    near(spread(r"{\fsp5}HHHH", 1280.0)[0].0, large + 40.0, 0.01);
+    let rows = spread(r"{\fsp5}HH\NHHH", 640.0);
+    let widths: Vec<f32> = rows.iter().map(|(width, _)| *width).collect();
+    let unspaced: Vec<f32> = spread(r"HH\NHHH", 640.0)
+        .iter()
+        .map(|(width, _)| *width)
+        .collect();
+    near(widths[0], unspaced[0] + 10.0, 0.01);
+    near(widths[1], unspaced[1] + 15.0, 0.01);
+    let below = spread(r"HH\N{\fsp5}HHH", 640.0);
+    near(below[0].0, unspaced[0], 0.01);
+    near(below[1].0, unspaced[1] + 15.0, 0.01);
+    let third = spread(r"A\NB\N{\fsp5}CC", 640.0);
+    near(third[2].0, spread("CC", 640.0)[0].0 + 10.0, 0.01);
+    // Wrapped, each row as its letters are.
+    let wrapped = spread(r"HHHHHHHHHHHHHHHH {\fsp5}HHHHHHHHHHHH", 640.0);
+    let [(first, _), (second, _)] = wrapped[..] else {
+        panic!("{wrapped:?}");
+    };
+    near(first, spread("HHHHHHHHHHHHHHHH", 640.0)[0].0, 0.01);
+    near(second, spread("HHHHHHHHHHHH", 640.0)[0].0 + 60.0, 0.01);
+    // No narrower than nothing.
+    assert_eq!(spread(r"{\fsp-100}HH", 640.0)[0].0, 0.0);
+}
+
+#[test]
+fn a_cluster_of_glyphs_is_set_apart_as_one() {
+    let mut cx = TestAppContext::with_native_text();
+    let spaced = cx.add_empty_window().update(|window, _| {
+        let run = TextRun {
+            len: 4,
+            font: gpui::font(FONT),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text = window.text_system();
+        let mut line = text
+            .shape_text("e\u{301}e".into(), px(20.0), &[run], None, None)
+            .unwrap()
+            .remove(0);
+        let layout = &line.unwrapped_layout;
+        let glyph = &layout.runs[0].glyphs[0];
+        let at = |index, x| ShapedGlyph {
+            index,
+            position: point(px(x), px(0.0)),
+            ..glyph.clone()
+        };
+        // Two glyphs of the first letter, one of its mark, and the last
+        // letter's.
+        let unwrapped = LineLayout {
+            font_size: px(20.0),
+            width: px(30.0),
+            ascent: layout.ascent,
+            descent: layout.descent,
+            runs: vec![ShapedRun {
+                font_id: layout.runs[0].font_id,
+                glyphs: vec![at(0, 0.0), at(0, 5.0), at(1, 8.0), at(3, 20.0)],
+            }],
+            len: 4,
+        };
+        let shaped: &mut Arc<WrappedLineLayout> = &mut line;
+        *shaped = Arc::new(WrappedLineLayout {
+            unwrapped_layout: Arc::new(unwrapped),
+            ..WrappedLineLayout::default()
+        });
+        // Two bytes into its line, all of it in the span 4 apart.
+        let spaced = spaced_apart(line, 2, &[(2, 1.0), (6, 4.0)]);
+        let layout = &spaced.unwrapped_layout;
+        let xs: Vec<f32> = layout.runs[0]
+            .glyphs
+            .iter()
+            .map(|glyph| f32::from(glyph.position.x))
+            .collect();
+        (xs, f32::from(layout.width))
+    });
+    cx.quit();
+    assert_eq!(spaced, (vec![0.0, 5.0, 8.0, 24.0], 38.0));
+}
+
+#[test]
+fn letters_set_apart_are_not_ligatures() {
+    let text = &texts(FONT, &[("Default", r"fi{\fsp1}fi{\fsp0}fi")])[0];
+    let font = gpui::font(FONT);
+    let unligated: Vec<bool> = runs(text, 0..text.text.len(), &font, fill_of)
+        .iter()
+        .map(|run| run.font.features == *UNLIGATED)
+        .collect();
+    assert_eq!(unligated, [false, true, false]);
+    let glyphs = |text: &str| spread(text, 640.0)[0].1.len();
+    assert_eq!((glyphs("fi"), glyphs(r"{\fsp1}fi")), (1, 2));
+}
+
+#[test]
+fn alike_scales_scale_a_line_and_its_boxes_twice() {
+    let boxes = |text: &str| backgrounds(texts(FONT, &[("Box", text)])).0;
+    let lines = lines_in(
+        texts(FONT, &[("Box", r"{\fscx200\fscy200}HH")]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let layout = &lines[0].0.unwrapped_layout;
+    near(f32::from(layout.ascent + layout.descent), 72.0, 0.5);
+    let row = f32::from(layout.width);
+    // Each letter's box twice as big again from where it starts, and as far
+    // out as its outline twice over, across and down.
+    let big = boxes(r"{\fscx200\fscy200}HH");
+    let [(bounds, _)] = big[..] else {
+        panic!("{big:?}");
+    };
+    near(f32::from(bounds.size.width), row * 1.5 + 24.0, 0.01);
+    near(f32::from(bounds.size.height), 144.0 + 24.0, 0.01);
+    near(
+        f32::from(bounds.top()),
+        f32::from(lines[0].1.top()) - 12.0,
+        0.01,
+    );
+    // A wide letter's reaches past a narrow one's after it.
+    let lines = lines_in(
+        texts(FONT, &[("Box", r"{\fscx200\fscy200}Wi")]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let layout = &lines[0].0.unwrapped_layout;
+    let narrow = f32::from(layout.runs[0].glyphs[1].position.x);
+    let wide = narrow * 2.0;
+    assert!(wide > narrow + 2.0 * (f32::from(layout.width) - narrow));
+    let wi = boxes(r"{\fscx200\fscy200}Wi");
+    near(f32::from(wi[0].0.size.width), wide + 24.0, 0.01);
+    // Half as big, a letter's box is too small to meet the next's, and
+    // reaches out a pixel at least.
+    let small = boxes(r"{\fscx50\fscy50\bord1}HH");
+    let [(first, _), (second, _)] = small[..] else {
+        panic!("{small:?}");
+    };
+    let half = lines_in(
+        texts(FONT, &[("Box", r"{\fscx50\fscy50\bord1}HH")]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let advance = f32::from(half[0].0.unwrapped_layout.width) / 2.0;
+    near(f32::from(first.size.width), advance / 2.0 + 2.0, 0.01);
+    near(f32::from(first.size.height), 9.0 + 2.0, 0.01);
+    near(
+        f32::from(second.left()) - f32::from(first.left()),
+        advance,
+        0.01,
+    );
+    // Unlike, the line isn't scaled, nor its boxes.
+    let unlike = boxes(r"{\fscx200}HH");
+    near(f32::from(unlike[0].0.size.height), 36.0 + 12.0, 0.01);
+}
+
+#[test]
+fn boxes_are_where_letters_have_outlines_or_shadows_and_take_in_their_spacing() {
+    let boxes = |text: &str| backgrounds(texts(FONT, &[("Box", text)])).0;
+    // None without an outline or a shadow; a pixel out at least with one.
+    assert_eq!(boxes(r"{\bord0}HH"), []);
+    let shadowed = boxes(r"{\bord0\shad2}HH");
+    let [(shadow, _), (front, _)] = shadowed[..] else {
+        panic!("{shadowed:?}");
+    };
+    near(f32::from(front.size.height), 36.0 + 2.0, 0.01);
+    assert_eq!(shadow, front + point(px(2.0), px(2.0)));
+    // Spaced letters' boxes take in their spacing, the last's too, and
+    // reach as far back as any letter goes.
+    let plain = boxes("HH")[0].0;
+    let spaced = boxes(r"{\fsp5}HH")[0].0;
+    near(
+        f32::from(spaced.size.width),
+        f32::from(plain.size.width) + 10.0,
+        0.01,
+    );
+    let back = r"{\fsp-30}HH";
+    let lines = lines_in(
+        texts(FONT, &[("Box", back)]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let (line, area, align) = &lines[0];
+    let (left, _) = rows(
+        line,
+        f32::from(area.left()),
+        f32::from(area.size.width),
+        *align,
+    )[0];
+    let leftmost = line.unwrapped_layout.runs[0]
+        .glyphs
+        .iter()
+        .map(|glyph| f32::from(glyph.position.x))
+        .fold(f32::INFINITY, f32::min);
+    assert!(leftmost < 0.0, "{leftmost}");
+    near(
+        f32::from(boxes(back)[0].0.left()),
+        left + leftmost - 6.0,
+        0.01,
+    );
+    // One to each row a line wraps into, and to each part.
+    let wrapping = "HH ".repeat(30);
+    let rows = lines_in(
+        texts(FONT, &[("Box", &wrapping)]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    )
+    .len();
+    assert!(rows > 1, "{rows}");
+    assert_eq!(boxes(&wrapping).len(), rows);
+    let apart = boxes(r"HH{\bord0}H\N{\bord6}HH");
+    let [(above, _), (below, _)] = apart[..] else {
+        panic!("{apart:?}");
+    };
+    assert!(above.bottom() <= below.bottom(), "{apart:?}");
+    near(f32::from(below.top()), f32::from(above.top()) + 42.0, 0.01);
+}
+
 #[test]
 fn borderstyle_4_is_one_box_behind_the_whole_line_and_no_shadow() {
     let back = |text: &str| backgrounds(texts(FONT, &[("Back", text)])).0;

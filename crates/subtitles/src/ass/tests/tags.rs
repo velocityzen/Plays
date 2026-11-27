@@ -227,6 +227,83 @@ fn a_line_is_sized_by_its_first_letter() {
     );
 }
 
+#[test]
+fn letters_are_spaced_and_scaled_as_libass_spaces_and_scales_them() {
+    let script = script();
+    let spacings = |text: &Text| -> Vec<f32> {
+        text.spans
+            .iter()
+            .map(|span| span.look.unwrap().spacing)
+            .collect()
+    };
+    // `\fsp` sets apart what follows, times `\fscx`, closer for less than
+    // none, and back as the style has it with none; each a run of its own.
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"a{\fsp2}b{\fscx50}c{\fsp-1}d{\fsp}e{\fsp3\fscx}f",
+    );
+    assert_eq!(spacings(&text), [0.0, 2.0, 1.0, -0.5, 0.0, 3.0]);
+    // A style's Spacing, times its ScaleX.
+    let spaced = Script::parse(&format!(
+        "[V4+ Styles]\n{FORMAT_LINE}\n\
+         Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,200,100,1.5,0,1,2,2,2,10,10,10,1\n"
+    ));
+    let text = line(
+        &spaced,
+        "Default",
+        [0; 3],
+        r"a{\fscx100}b{\fscx}c{\fsp5\fsp}d",
+    );
+    assert_eq!(spacings(&text), [3.0, 1.5, 3.0]);
+    // The first letter's scales size the line where they're alike.
+    for (tags, size, scale) in [
+        (r"\fscx200\fscy200", 40.0, 2.0),
+        (r"\fscx50\fscy50", 10.0, 0.5),
+        (r"\fscy50\fscx50", 10.0, 0.5),
+        (r"\fscx200", 20.0, 1.0),
+        (r"\fscy200", 20.0, 1.0),
+        (r"\fscx200\fscy200\fsc", 20.0, 1.0),
+        (r"\fscx200\fscy200\fscx\fscy", 20.0, 1.0),
+    ] {
+        let styled = line(&script, "Default", [0; 3], &format!("{{{tags}}}x"))
+            .styled
+            .unwrap();
+        assert_eq!((styled.size, styled.scale), (size, scale), "{tags}");
+    }
+    let styled = line(&script, "Default", [0; 3], r"x{\fscx200\fscy200}y")
+        .styled
+        .unwrap();
+    assert_eq!((styled.size, styled.scale), (20.0, 1.0));
+    // A scale of none, or less, isn't drawn; `\fsc` draws it again.
+    for tags in [r"\fscx0\fsc", r"\fscy0\fsc"] {
+        let text = line(&script, "Default", [0; 3], &format!("{{{tags}}}x"));
+        assert_eq!(look_of(&text, 0).fill & 0xff, 255, "{tags}");
+    }
+    for tags in [r"\fscx0", r"\fscy-5"] {
+        let text = line(&script, "Default", [0; 3], &format!("x{{{tags}}}y"));
+        let alphas = |at: usize| {
+            let look = look_of(&text, at);
+            [look.fill, look.secondary, look.outline, look.shadow].map(|c| c & 0xff)
+        };
+        assert_eq!(alphas(0), [255, 255, 255, 127], "{tags}");
+        assert_eq!(alphas(1), [0; 4], "{tags}");
+    }
+    // Both change as the line shows.
+    let text = line_at(&script, r"{\t(0,1000,\fscx300\fscy300\fsp4)}x", 500, 1000);
+    assert_eq!(spacings(&text), [4.0]);
+    assert_eq!(text.styled.unwrap().size, 40.0);
+    let text = line_at(&script, r"{\fscx300\t(0,1000,\fscx-100)}x", 500, 1000);
+    assert_eq!(text.styled.unwrap().scale, 1.0);
+    let text = line_at(&script, r"{\fsp4\fscx300\t(0,1000,\fscx-300)}x", 500, 1000);
+    assert_eq!(spacings(&text), [0.0]);
+}
+
+fn look_of(text: &Text, at: usize) -> Look {
+    text.spans[at].look.unwrap()
+}
+
 /// When a part of a line is sung, for how long and how.
 type Timed = Option<(i32, i32, KaraokeEffect)>;
 

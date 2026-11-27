@@ -186,6 +186,10 @@ pub struct Look {
     /// its shadow is from it, across and down, in its line's `borders`.
     pub outline_width: [f32; 2],
     pub shadow_offset: [f32; 2],
+    /// How much further apart than its font sets them its letters are,
+    /// each after the one before, in its script's units: its Spacing or
+    /// `\fsp`, times its `\fscx`.
+    pub spacing: f32,
 }
 
 /// What's drawn around a line's letters, as its style's BorderStyle says.
@@ -293,6 +297,10 @@ pub struct Styled {
     pub borders: Option<(f32, f32)>,
     /// What's drawn around its letters, as its style's BorderStyle says.
     pub border_style: BorderStyle,
+    /// How many times bigger its first letter's `\fscx` and `\fscy` make it,
+    /// where they're alike, which `size` is already: VSFilter's boxes are
+    /// that much bigger again. 1 where they aren't (MM-589).
+    pub scale: f32,
     pub clip: Option<Clip>,
     pub wrap: Wrap,
     /// Drawn over lines on lower layers, and kept out of the way of only
