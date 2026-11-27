@@ -16,9 +16,10 @@ impl Workspace {
     fn mouse_moved(&mut self, cx: &mut Context<Self>) {
         self.used(cx);
         self.mouse_moved_at = cx.background_executor().now();
-        if !self.mouse_inside || self.mouse_idle || self.keyboard_focus {
+        if !self.mouse_inside || self.mouse_idle || self.keyboard_focus || self.resizing {
             self.mouse_inside = true;
             self.mouse_idle = false;
+            self.resizing = false;
             // The block under it is in front now.
             self.keyboard_focus = false;
             self.blocks_changed(cx);
@@ -34,6 +35,23 @@ impl Workspace {
             self.mouse_inside = false;
             self.blocks_changed(cx);
         }
+    }
+
+    /// The window may have been resized: if it was, its blocks show their
+    /// controls, so they're seen fitting it, until it rests as the mouse
+    /// does, or the mouse moves.
+    pub(super) fn note_size(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let size = window.viewport_size();
+        if std::mem::replace(&mut self.viewport, size) == size {
+            return;
+        }
+        self.resizing = true;
+        self.mouse_moved_at = cx.background_executor().now();
+        if !self.watching_idle {
+            self.watching_idle = true;
+            self.watch_idle(cx);
+        }
+        self.blocks_changed(cx);
     }
 
     /// Once the mouse has rested for `MOUSE_IDLE`, take it as gone from
@@ -52,8 +70,11 @@ impl Workspace {
                         return Some(MOUSE_IDLE - rested);
                     }
                     this.watching_idle = false;
+                    let resized = std::mem::take(&mut this.resizing);
                     if this.mouse_inside {
                         this.mouse_idle = true;
+                    }
+                    if this.mouse_inside || resized {
                         this.blocks_changed(cx);
                     }
                     None

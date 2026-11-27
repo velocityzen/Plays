@@ -17,6 +17,7 @@ mod every_window;
 mod inspect;
 mod languages;
 mod letting_go;
+mod mouse;
 mod over_video;
 pub(super) mod playlist;
 mod sound_files;

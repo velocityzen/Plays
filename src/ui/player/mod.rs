@@ -94,6 +94,9 @@ pub struct BlockLayout {
     /// on the header or controls.
     pub mouse_in_window: bool,
     pub mouse_idle: bool,
+    /// The window is being resized: the controls show wherever the mouse
+    /// is, so they're seen fitting it, until it rests.
+    pub resizing: bool,
 }
 
 pub struct PlayerView {
@@ -312,6 +315,7 @@ impl PlayerView {
                 top_left: false,
                 mouse_in_window: true,
                 mouse_idle: false,
+                resizing: false,
             },
             over_header: false,
             over_controls: false,
@@ -762,7 +766,8 @@ impl PlayerView {
         let framing = self.framing_for(info.as_deref());
         let has_video = player.frame().is_some();
         let casting = self.casts_picture();
-        let pinned = self.bars_pinned(settings.controls == ControlsVisibility::Always);
+        let pinned = self.bars_pinned(settings.controls == ControlsVisibility::Always)
+            || self.layout.resizing;
         // A resting mouse counts as gone, unless it rests on the bars; and
         // the pointer hides over the picture until it moves.
         let layout = self.layout;

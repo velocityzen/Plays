@@ -56,6 +56,7 @@ impl Workspace {
                 top_left: top_left == id,
                 mouse_in_window: self.mouse_inside,
                 mouse_idle: self.mouse_idle,
+                resizing: self.resizing,
             };
             block
                 .view

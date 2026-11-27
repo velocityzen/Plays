@@ -131,6 +131,12 @@ pub struct Workspace {
     mouse_inside: bool,
     mouse_idle: bool,
     mouse_moved_at: Instant,
+    /// The window's size changed since the mouse last moved or rested: its
+    /// blocks show their controls meanwhile, as a resize sends no mouse
+    /// moves, and grabbing an edge takes the mouse out of the window.
+    resizing: bool,
+    /// How big it is inside, as last drawn.
+    viewport: Size<Pixels>,
     /// A timer is waiting to see whether the mouse rests.
     watching_idle: bool,
     traffic_lights_shown: bool,
@@ -235,8 +241,10 @@ impl Workspace {
                 note_front(window.window_handle(), cx);
             }
         });
-        let bounds_subscription =
-            cx.observe_window_bounds(window, |this, window, cx| this.note_place(window, cx));
+        let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
+            this.note_place(window, cx);
+            this.note_size(window, cx);
+        });
         cx.on_release(|this, cx| {
             this.closed(cx);
             this.let_go_of_sound(cx);
@@ -287,6 +295,8 @@ impl Workspace {
             mouse_inside: true,
             mouse_idle: false,
             mouse_moved_at: cx.background_executor().now(),
+            resizing: false,
+            viewport: window.viewport_size(),
             watching_idle: false,
             traffic_lights_shown: true,
             over_video: cx.global::<Settings>().over_video,
