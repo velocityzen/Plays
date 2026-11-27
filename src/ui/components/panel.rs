@@ -1,5 +1,7 @@
+use std::panic::Location;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Refineable, SharedString, StyleRefinement, Window, div};
+use gpui::{AnyElement, App, ElementId, Refineable, SharedString, StyleRefinement, Window, div};
 
 use super::{ComponentSize, Sizable};
 use crate::settings::Settings;
@@ -12,23 +14,47 @@ use crate::ui::theme::{Theme, backdrop, overlay, panel, radius};
 /// padded, and [`note`](Self::note) is such a panel. Its size sets its
 /// corners, its text and, over the picture, its padding. Size, lay out and
 /// fill it like a `div`; styles set on it win over its own.
-#[derive(IntoElement, Default)]
+/// [`scrollable`](Self::scrollable) makes what's in it scroll where it's
+/// taller than the panel.
+#[derive(IntoElement)]
 pub struct Panel {
+    /// What keeps its scrolling, if it scrolls: where it's drawn from,
+    /// unless named.
+    id: ElementId,
+    /// What it's called, if named.
+    name: Option<SharedString>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
     occlude: bool,
     overlay: bool,
+    scrollable: bool,
     size: ComponentSize,
-    /// What it's called, if what's in it scrolls.
-    scrolls: Option<SharedString>,
+}
+
+impl Default for Panel {
+    #[track_caller]
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Panel {
+    #[track_caller]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            id: ElementId::CodeLocation(*Location::caller()),
+            name: None,
+            style: StyleRefinement::default(),
+            children: Vec::new(),
+            occlude: false,
+            overlay: false,
+            scrollable: false,
+            size: ComponentSize::default(),
+        }
     }
 
     /// A note over the picture: a line on a pill.
+    #[track_caller]
     pub fn note(text: impl IntoElement) -> Self {
         Self::new()
             .overlay()
@@ -46,10 +72,21 @@ impl Panel {
         self
     }
 
-    /// What's in it scrolls up and down within its corners, the panel
-    /// itself staying whole, as the element `id`, which tests find it by.
-    pub fn scrolls(mut self, id: impl Into<SharedString>) -> Self {
-        self.scrolls = Some(id.into());
+    /// What's in it scrolls up and down where it's taller than the panel,
+    /// as where its height is limited (`max_h`), shown only inside its
+    /// padding, the panel itself staying whole.
+    pub fn scrollable(mut self) -> Self {
+        self.scrollable = true;
+        self
+    }
+
+    /// What it's called: what tests find it by, and, if it scrolls, what
+    /// keeps it scrolling on its own where panels are drawn from the same
+    /// place side by side, which would otherwise scroll as one.
+    pub fn id(mut self, name: impl Into<SharedString>) -> Self {
+        let name = name.into();
+        self.id = name.clone().into();
+        self.name = Some(name);
         self
     }
 
@@ -108,24 +145,24 @@ impl RenderOnce for Panel {
         panel.style().refine(&self.style);
         let panel = panel
             .when(self.occlude, |this| this.occlude())
+            .when_some(self.name, |this, name| {
+                this.debug_selector(move || name.to_string())
+            })
             .children(self.children);
-        match self.scrolls {
-            Some(id) => {
-                let selector = id.to_string();
-                panel
-                    .id(id)
-                    .debug_selector(move || selector)
-                    .overflow_y_scroll()
-                    .into_any_element()
-            }
-            None => panel.into_any_element(),
+        if self.scrollable {
+            panel
+                .id(self.id)
+                .overflow_y_scroll()
+                .overflow_clip_content_box()
+                .into_any_element()
+        } else {
+            panel.into_any_element()
         }
     }
 }
 
-/// How each look draws the picture under an overlay panel, drawn off
-/// screen by the renderer windows use on macOS (Linux's has the same
-/// shaders in WGSL).
-#[cfg(all(test, target_os = "macos"))]
+/// What a panel too short for what's in it scrolls, and how each look
+/// draws the picture under an overlay panel.
+#[cfg(test)]
 #[path = "tests/panel.rs"]
 mod tests;

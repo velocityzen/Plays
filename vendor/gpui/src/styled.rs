@@ -390,6 +390,14 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Plays: clip what overflows inside the padding, at the content box,
+    /// as CSS's `overflow-clip-margin: content-box`: what scrolls stays in
+    /// from the edges by the padding rather than showing in it.
+    fn overflow_clip_content_box(mut self) -> Self {
+        self.style().overflow_clip_content_box = Some(true);
+        self
+    }
+
     /// Plays: rounds every corner like `rounded`, but as a superellipse (a
     /// squircle) rather than a circular arc. The curve starts with no
     /// curvature and spreads along more of each side, so there is no kink

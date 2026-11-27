@@ -99,7 +99,8 @@ impl PlayerView {
                 .child(
                     Panel::new()
                         .overlay()
-                        .scrolls("console")
+                        .id("console")
+                        .scrollable()
                         .min_w_0()
                         .max_w(MAX_WIDTH)
                         .max_h_full()

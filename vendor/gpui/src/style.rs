@@ -178,6 +178,10 @@ pub struct Style {
     /// Ideally we would match the web's behavior and not have a need for this, but right now we're adding this opt-in
     /// style property to limit the potential blast radius.
     pub restrict_scroll_to_axis: bool,
+    /// Plays: whether what overflows is clipped inside the padding, at the
+    /// content box, as CSS's `overflow-clip-margin: content-box`, rather
+    /// than at the padding box: what scrolls doesn't show in the padding.
+    pub overflow_clip_content_box: bool,
 
     // Position properties
     /// What should the `position` value of this struct use as a base offset?
@@ -582,6 +586,14 @@ impl Style {
                     min.y += self.border_widths.top.to_pixels(rem_size);
                     max.y -= self.border_widths.bottom.to_pixels(rem_size);
                 }
+                // Plays: and inside the padding, where asked.
+                if self.overflow_clip_content_box {
+                    let padding = self.padding.to_pixels(bounds.size.into(), rem_size);
+                    min.x += padding.left;
+                    max.x -= padding.right;
+                    min.y += padding.top;
+                    max.y -= padding.bottom;
+                }
 
                 let bounds = match (
                     self.overflow.x == Overflow::Visible,
@@ -756,6 +768,7 @@ impl Default for Style {
             },
             allow_concurrent_scroll: false,
             restrict_scroll_to_axis: false,
+            overflow_clip_content_box: false,
             scrollbar_width: AbsoluteLength::default(),
             position: Position::Relative,
             inset: Edges::auto(),

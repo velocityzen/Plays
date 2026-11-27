@@ -181,7 +181,7 @@ keeps these widths for up to 1024 lines (`Cuts`), so a line is laid out
 again only for a cut not yet tried.
 `Window::painted_text` (test builds only, `src/window.rs`) lists each line
 of text the window drew last, as it reads once truncated, and where, so
-a test can tell.
+a test can tell; `Window::painted_text_clips`, what each was clipped to.
 
 Text drawn into memory, for Plays' screenshots with subtitles:
 `WrappedLine::glyphs` (`src/text_system/line.rs`) lists the glyphs `paint`
@@ -395,6 +395,13 @@ where the mouse was pressed, not where it had got to as the drag began, so
 what's dragged moves with the mouse from where it was rather than lagging
 the threshold. `App::active_drag_value` reads what's being dragged, as a
 `T`, so the element it was dragged from can show its place empty.
+
+`src/elements/div.rs`: how far a box scrolls counts its border as well as
+its padding, so a bordered box scrolls to its last pixels, where it
+stopped short by its border's width. `Styled::overflow_clip_content_box`
+(`src/style.rs`, `src/styled.rs`) clips what overflows a box inside its
+padding, as CSS's `overflow-clip-margin: content-box`, so what scrolls
+doesn't show in the padding.
 
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.

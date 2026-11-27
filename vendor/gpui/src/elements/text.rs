@@ -494,10 +494,14 @@ impl TextLayout {
             .log_err();
             // Plays: what's drawn, for tests to read.
             #[cfg(any(test, feature = "test-support"))]
-            window.next_frame.painted_text.push((
-                line.text.clone(),
-                Bounds::new(line_origin, line.size(line_height)),
-            ));
+            {
+                window.next_frame.painted_text.push((
+                    line.text.clone(),
+                    Bounds::new(line_origin, line.size(line_height)),
+                ));
+                let clip = window.content_mask().bounds;
+                window.next_frame.painted_text_clips.push(clip);
+            }
             line_origin.y += line.size(line_height).height;
         }
     }

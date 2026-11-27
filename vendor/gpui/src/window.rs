@@ -685,6 +685,9 @@ pub(crate) struct Frame {
     /// Plays: each line of text drawn, and where.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text: Vec<(SharedString, Bounds<Pixels>)>,
+    /// Plays: what each line in `painted_text` was clipped to.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) painted_text_clips: Vec<Bounds<Pixels>>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -734,6 +737,8 @@ impl Frame {
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
             painted_text: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_text_clips: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -764,6 +769,7 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.painted_text.clear();
+            self.painted_text_clips.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -2930,6 +2936,19 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_text(&self) -> Vec<(SharedString, Bounds<Pixels>)> {
         self.rendered_frame.painted_text.clone()
+    }
+
+    /// Plays: each line of text the window drew last, as `painted_text`
+    /// has them, with what it was clipped to, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_text_clips(&self) -> Vec<(SharedString, Bounds<Pixels>)> {
+        let frame = &self.rendered_frame;
+        frame
+            .painted_text
+            .iter()
+            .zip(&frame.painted_text_clips)
+            .map(|((text, _), clip)| (text.clone(), *clip))
+            .collect()
     }
 
     /// Plays: the backdrops the window drew last, for tests: each one's

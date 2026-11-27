@@ -188,14 +188,13 @@ fn device_menu(s: &Settings, theme: &Theme, cx: &mut Context<SettingsView>) -> i
                 }))
         })
         .collect::<Vec<_>>();
-    Panel::new().occlude().w(DEVICE_MENU_WIDTH).child(
-        div()
-            .id("devices")
-            .max_h(DEVICE_MENU_MAX_HEIGHT)
-            .overflow_y_scroll()
-            .py_1()
-            .children(rows),
-    )
+    Panel::new()
+        .occlude()
+        .w(DEVICE_MENU_WIDTH)
+        .max_h(DEVICE_MENU_MAX_HEIGHT)
+        .scrollable()
+        .py_1()
+        .children(rows)
 }
 
 fn open_devices(
