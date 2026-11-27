@@ -10,11 +10,11 @@ use crate::ui::components::{Segmented, Switch};
 use crate::ui::theme::Theme;
 use crate::ui::theme::settings::MUSIC_MODE_COLOR;
 
-pub(super) struct MusicModePane;
+pub(super) struct MusicPane;
 
-impl Pane for MusicModePane {
+impl Pane for MusicPane {
     fn name(&self) -> &'static str {
-        "Music Mode"
+        "Music"
     }
 
     fn icon(&self) -> &'static str {

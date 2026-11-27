@@ -11,7 +11,7 @@ mod file;
 mod form;
 mod hotkeys;
 mod languages;
-mod music_mode;
+mod music;
 mod playback;
 mod screenshots;
 mod subtitles;
@@ -93,15 +93,15 @@ trait Pane {
 
 /// The panes, in the sidebar's order.
 const PANES: [&dyn Pane; 12] = [
+    &appearance::AppearancePane,
     &playback::PlaybackPane,
-    &audio::AudioPane,
-    &music_mode::MusicModePane,
-    &video::VideoPane,
     &subtitles::SubtitlesPane,
+    &video::VideoPane,
+    &audio::AudioPane,
+    &music::MusicPane,
     &casting::CastingPane,
     &screenshots::ScreenshotsPane,
     &hotkeys::HotkeysPane,
-    &appearance::AppearancePane,
     &default_player::DefaultPlayerPane,
     &command_line::CommandLinePane,
     &about::AboutPane,
