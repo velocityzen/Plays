@@ -7,7 +7,7 @@ use subtitles::{Cue, Fonts, Text};
 
 use super::attached_fonts;
 use crate::files::test_folder;
-use crate::media::external::SubtitleFile;
+use crate::media::external::{SubtitleFile, Video};
 
 /// The cues of a subtitle file named `name`, made of `contents`.
 fn cues(name: &str, contents: &str) -> Vec<Cue> {
@@ -16,7 +16,7 @@ fn cues(name: &str, contents: &str) -> Vec<Cue> {
     let path = folder.join(name);
     fs::write(&path, contents).unwrap();
     let (mut decoder, mut file) =
-        SubtitleFile::open(&path, 0, None, None, &AtomicBool::new(false)).unwrap();
+        SubtitleFile::open((&path, 0), 0, &Video::default(), &AtomicBool::new(false)).unwrap();
     let mut cues = Vec::new();
     while let Some(packet) = file.next(f64::INFINITY) {
         cues.extend(decoder.decode(packet, 0.0));
@@ -218,9 +218,12 @@ fn an_ass_files_lines_are_drawn_with_its_fonts_then_the_videos() {
                   Effect, Text\n\
                   Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n";
     fs::write(&path, script).unwrap();
-    let video = Fonts::new(vec![b"video's".to_vec()], None);
+    let video = Video {
+        fonts: Fonts::new(vec![b"video's".to_vec()], None),
+        ..Video::default()
+    };
     let (mut decoder, mut file) =
-        SubtitleFile::open(&path, 0, None, video, &AtomicBool::new(false)).unwrap();
+        SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
     let packet = file.next(f64::INFINITY).unwrap();
     let content = decoder.decode(packet, 0.0).unwrap().content.unwrap();
     let fonts = content.texts[0]
@@ -246,9 +249,12 @@ fn a_subtitle_files_lines_are_drawn_with_its_attachments_then_the_videos() {
         Some((script, line)),
         &[("own.ttf", "font/ttf", b"own")],
     );
-    let video = Fonts::new(vec![b"video's".to_vec()], None);
+    let video = Video {
+        fonts: Fonts::new(vec![b"video's".to_vec()], None),
+        ..Video::default()
+    };
     let (mut decoder, mut file) =
-        SubtitleFile::open(&path, 0, None, video, &AtomicBool::new(false)).unwrap();
+        SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
     let packet = file.next(f64::INFINITY).unwrap();
     let content = decoder.decode(packet, 0.0).unwrap().content.unwrap();
     assert_eq!(content.texts[0].text, "Hello");

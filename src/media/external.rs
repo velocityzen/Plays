@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use ffmpeg::{Packet, media};
+use ffmpeg::{Dictionary, Packet, media};
 use ffmpeg_next as ffmpeg;
 use subtitles::Fonts;
 
@@ -262,20 +262,21 @@ fn language_tag(part: &str) -> Option<String> {
 }
 
 /// The subtitle files for the video at `video` that FFmpeg can read, as
-/// tracks (numbered 0: they follow the video's), those beside it first.
-/// Each is opened to see what it holds, which can take a while, so several
-/// at once, each on a thread of its own.
+/// tracks, each of their subtitle streams one, numbered as its file numbers
+/// it (they follow the video's), those beside it first. Each is opened to
+/// see what it holds, which can take a while, so several at once, each on
+/// a thread of its own.
 pub fn tracks(video: &Path) -> Vec<Track> {
     let found = find(video);
     let mut tracks = Vec::new();
     for some in found.chunks(OPENED_AT_ONCE) {
-        let opened: Vec<Result<Track>> = std::thread::scope(|scope| {
+        let opened: Vec<Result<Vec<Track>>> = std::thread::scope(|scope| {
             let opening: Vec<_> = some
                 .iter()
                 .map(|found| {
                     let thread = std::thread::Builder::new()
                         .name("subtitle file".into())
-                        .spawn_scoped(scope, || found.track());
+                        .spawn_scoped(scope, || found.tracks());
                     (found, thread.ok())
                 })
                 .collect();
@@ -286,13 +287,13 @@ pub fn tracks(video: &Path) -> Vec<Track> {
                         .join()
                         .unwrap_or_else(|_| Err(anyhow!("opening it panicked"))),
                     // No thread to spare: open it here.
-                    None => found.track(),
+                    None => found.tracks(),
                 })
                 .collect()
         });
         for (found, opened) in some.iter().zip(opened) {
             match opened {
-                Ok(track) => tracks.push(track),
+                Ok(opened) => tracks.extend(opened),
                 Err(err) => log::warn!("{}: skipping it: {err:#}", found.path.display()),
             }
         }
@@ -301,20 +302,30 @@ pub fn tracks(video: &Path) -> Vec<Track> {
 }
 
 impl Found {
-    /// The file as a subtitle track, numbered 0, if FFmpeg can read it.
-    pub fn track(&self) -> Result<Track> {
+    /// The file's subtitle streams as tracks, numbered as it numbers them,
+    /// if FFmpeg can read it: a VobSub index's languages each one.
+    pub fn tracks(&self) -> Result<Vec<Track>> {
         #[cfg(test)]
         slow::wait(&slow::TO_OPEN, &self.path);
         let input = ffmpeg_safe::input_file(&self.path).context("FFmpeg can't read it")?;
-        let stream = input
+        let tracks: Vec<Track> = input
             .streams()
-            .best(media::Type::Subtitle)
-            .context("it has no subtitles")?;
-        let mut track = Track::of(&stream).context("there is no decoder for its subtitles")?;
+            .filter(|stream| stream.parameters().medium() == media::Type::Subtitle)
+            .filter_map(|stream| Track::of(&stream))
+            .map(|track| self.named(track))
+            .collect();
+        if tracks.is_empty() {
+            bail!("it has no subtitles FFmpeg can decode");
+        }
+        Ok(tracks)
+    }
+
+    /// `track` of this file, as its name says too.
+    fn named(&self, mut track: Track) -> Track {
         let naming = &self.naming;
-        track.index = 0;
         track.file = Some(self.path.clone());
-        // VobSub says its language; text files only have their names.
+        // VobSub says its language, and its title; text files only have
+        // their names.
         track.language = track.language.or_else(|| naming.language.clone());
         track.title = naming.title.clone().or(track.title);
         track.forced |= naming.forced;
@@ -326,8 +337,22 @@ impl Found {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned());
         }
-        Ok(track)
+        track
     }
+}
+
+/// What a subtitle file takes from the video it goes with.
+#[derive(Clone, Debug, Default)]
+pub struct Video {
+    /// Its coded size, which bitmaps that don't say what they're placed on
+    /// go on.
+    pub canvas: Option<(u32, u32)>,
+    /// Its frames a second, which a file that times its lines in frames
+    /// without saying how many a second is timed in.
+    pub frame_rate: Option<f64>,
+    /// The fonts its file holds, which lines are drawn with after those of
+    /// their own file.
+    pub fonts: Option<Arc<Fonts>>,
 }
 
 /// A subtitle file being played: all its packets, in time order, and the
@@ -339,24 +364,31 @@ pub struct SubtitleFile {
 }
 
 impl SubtitleFile {
-    /// Read the subtitle file at `path`, numbered `index` among the tracks,
-    /// and open a decoder for it, unless `stop` is set first. Bitmaps that
-    /// don't say what they are placed on go on `canvas`; its lines are
-    /// drawn with its fonts, then `fonts`, the video's.
+    /// Read subtitle stream `stream` of the file at `path`, numbered
+    /// `index` among the tracks, and open a decoder for it, unless `stop`
+    /// is set first. It's timed in `video`'s frames where it doesn't say
+    /// at how many a second, bitmaps that don't say what they are placed
+    /// on go on its picture, and its lines are drawn with its fonts, then
+    /// the video's.
     pub fn open(
-        path: &Path,
+        (path, stream): (&Path, usize),
         index: usize,
-        canvas: Option<(u32, u32)>,
-        fonts: Option<Arc<Fonts>>,
+        video: &Video,
         stop: &AtomicBool,
     ) -> Result<(SubtitleDecoder, Self)> {
         #[cfg(test)]
         slow::wait(&slow::TO_READ, path);
-        let mut input = ffmpeg_safe::input_file(path).context("FFmpeg can't read it")?;
+        let mut options = Dictionary::new();
+        if let Some(frame_rate) = video.frame_rate {
+            // MicroDVD's fallback, which it's otherwise timed at 23.976.
+            options.set("subfps", &frame_rate.to_string());
+        }
+        let mut input = ffmpeg_safe::input_file_with(path, || false, options)
+            .context("FFmpeg can't read it")?;
         let stream = input
-            .streams()
-            .best(media::Type::Subtitle)
-            .context("it has no subtitles")?;
+            .stream(stream)
+            .filter(|stream| stream.parameters().medium() == media::Type::Subtitle)
+            .context("it has no such subtitles")?;
         let stream_index = stream.index();
         let time_base = stream.time_base();
         let parameters = stream.parameters();
@@ -364,8 +396,9 @@ impl SubtitleFile {
         if let Some(encoding) = encoding {
             log::info!("{}: reading it as {encoding}", path.display());
         }
-        let fonts = Fonts::new(attached_fonts(&input), fonts);
-        let decoder = SubtitleDecoder::new(index, &parameters, time_base, canvas, encoding, fonts)?;
+        let fonts = Fonts::new(attached_fonts(&input), video.fonts.clone());
+        let decoder =
+            SubtitleDecoder::new(index, &parameters, time_base, video.canvas, encoding, fonts)?;
         let mut packets: Vec<Packet> = Vec::new();
         for (stream, packet) in input.packets() {
             if stop.load(Ordering::Relaxed) {
@@ -424,13 +457,12 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// Read the file at `path` as track `index` (`SubtitleFile::open`),
-    /// calling `done` once it has.
+    /// Read stream `stream` of the file at `path` as track `index`
+    /// (`SubtitleFile::open`), calling `done` once it has.
     pub fn start(
-        path: PathBuf,
+        (path, stream): (PathBuf, usize),
         index: usize,
-        canvas: Option<(u32, u32)>,
-        fonts: Option<Arc<Fonts>>,
+        video: Video,
         done: impl FnOnce() + Send + 'static,
     ) -> Result<Self> {
         let (sender, read) = mpsc::sync_channel(1);
@@ -439,7 +471,7 @@ impl Reading {
         std::thread::Builder::new()
             .name("subtitle file".into())
             .spawn(move || {
-                let file = SubtitleFile::open(&path, index, canvas, fonts, &stopped)
+                let file = SubtitleFile::open((&path, stream), index, &video, &stopped)
                     .with_context(|| format!("reading {}", path.display()));
                 if sender.send(file).is_ok() {
                     done();

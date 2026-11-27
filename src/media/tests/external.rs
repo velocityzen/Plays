@@ -183,3 +183,144 @@ fn tells_text_encodings() {
     fs::write(&long, format!("a{}", "\u{e9}".repeat(sample))).unwrap();
     assert_eq!(text_encoding(&long), None);
 }
+
+/// A folder of the test's own, `test`, holding `files`, each named and
+/// what it holds.
+fn folder_of(test: &str, files: &[(&str, &str)]) -> PathBuf {
+    let folder = crate::files::test_folder(test);
+    fs::create_dir_all(&folder).unwrap();
+    for (name, contents) in files {
+        fs::write(folder.join(name), contents).unwrap();
+    }
+    folder
+}
+
+#[test]
+fn a_vobsub_indexs_languages_are_tracks_of_their_own() {
+    let index = "# VobSub index file, v7\nsize: 720x480\n\n\
+                 id: en, index: 0\ntimestamp: 00:00:01:000, filepos: 000000000\n\n\
+                 id: de, index: 1\nalt: Deutsch\ntimestamp: 00:00:02:000, filepos: 000000000\n";
+    let folder = folder_of(
+        "vobsub-languages",
+        &[("Movie.idx", index), ("Movie.sub", "")],
+    );
+    let path = folder.join("Movie.idx");
+    let found = Found {
+        path: path.clone(),
+        naming: Naming::default(),
+    };
+    let tracks: Vec<_> = found
+        .tracks()
+        .unwrap()
+        .into_iter()
+        .map(|track| (track.index, track.language, track.title, track.file))
+        .collect();
+    let file = Some(path);
+    assert_eq!(
+        tracks,
+        [
+            (0, Some("en".to_owned()), None, file.clone()),
+            (1, Some("de".to_owned()), Some("Deutsch".to_owned()), file),
+        ]
+    );
+}
+
+/// The texts of the cues in stream `stream` of the file at `path`, played
+/// with `video`, and when each starts.
+fn played(path: &Path, stream: usize, video: &Video) -> Vec<(f64, String)> {
+    let (mut decoder, mut file) =
+        SubtitleFile::open((path, stream), 0, video, &AtomicBool::new(false)).unwrap();
+    let mut cues = Vec::new();
+    while let Some(packet) = file.next(f64::INFINITY) {
+        let Some(cue) = decoder.decode(packet, 0.0) else {
+            continue;
+        };
+        let texts = cue.content.iter().flat_map(|content| &content.texts);
+        cues.extend(texts.map(|text| (cue.start, text.text.clone())));
+    }
+    cues
+}
+
+#[test]
+fn a_files_subtitle_streams_are_its_tracks_each_playing_its_own() {
+    let srt = |text| format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
+    let (english, french) = (srt("Hello"), srt("Bonjour"));
+    let path = crate::media::tests::made::made_from(
+        "ffmpeg",
+        "external/two-languages.mkv",
+        &[("en.srt", &english), ("fr.srt", &french)],
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=16x16:duration=2",
+            "-i",
+            "en.srt",
+            "-i",
+            "fr.srt",
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-c:v",
+            "libx264",
+            "-c:s",
+            "srt",
+            "-metadata:s:s:0",
+            "language=eng",
+            "-metadata:s:s:1",
+            "language=fre",
+        ],
+    );
+    let found = Found {
+        path: path.clone(),
+        naming: Naming::default(),
+    };
+    let tracks: Vec<_> = found
+        .tracks()
+        .unwrap()
+        .into_iter()
+        .map(|track| (track.index, track.language))
+        .collect();
+    assert_eq!(
+        tracks,
+        [(1, Some("eng".to_owned())), (2, Some("fre".to_owned()))]
+    );
+    let video = Video::default();
+    assert_eq!(played(&path, 1, &video), [(1.0, "Hello".to_owned())]);
+    assert_eq!(played(&path, 2, &video), [(1.0, "Bonjour".to_owned())]);
+    for other in [0, 3] {
+        let opened = SubtitleFile::open((&path, other), 0, &video, &AtomicBool::new(false));
+        assert!(opened.is_err(), "stream {other}");
+    }
+}
+
+#[test]
+fn microdvd_without_a_frame_rate_is_timed_in_the_videos_frames() {
+    let folder = folder_of(
+        "microdvd-frames",
+        &[
+            // FFmpeg takes a file for MicroDVD by its first three lines.
+            (
+                "frames.sub",
+                "{50}{75}One\n{100}{125}Two\n{150}{175}Three\n",
+            ),
+            ("own.sub", "{1}{1}20.000\n{50}{75}One\n{100}{125}Two\n"),
+        ],
+    );
+    let at = |name: &str, frame_rate| {
+        let video = Video {
+            frame_rate,
+            ..Video::default()
+        };
+        let (start, _) = played(&folder.join(name), 0, &video)[0];
+        (start * 1000.0).round() / 1000.0
+    };
+    assert_eq!(at("frames.sub", Some(25.0)), 2.0);
+    assert_eq!(at("frames.sub", Some(30_000.0 / 1001.0)), 1.668);
+    // FFmpeg's guess without a video's.
+    assert_eq!(at("frames.sub", None), 2.085);
+    assert_eq!(at("own.sub", Some(25.0)), 2.5);
+}

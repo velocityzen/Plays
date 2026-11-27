@@ -392,8 +392,12 @@ struct Decoders {
     /// The video's coded size, which bitmap subtitles are placed on when
     /// they don't say.
     canvas: Option<(u32, u32)>,
-    /// The subtitle files beside the video, numbered after its streams.
-    files: Vec<PathBuf>,
+    /// The video's frames a second, which subtitle files timed in frames
+    /// are timed in when they don't say how many a second.
+    frame_rate: Option<f64>,
+    /// The subtitle streams of the files beside the video, numbered after
+    /// its streams: each file, and the stream's index in it.
+    files: Vec<(PathBuf, usize)>,
     /// The fonts the file's attachments hold, which its ASS and SSA tracks,
     /// and those of the files beside it, are drawn with.
     fonts: Option<Arc<Fonts>>,
@@ -410,6 +414,24 @@ struct Decoders {
 }
 
 impl Decoders {
+    /// For `input`'s streams, none of them open.
+    fn new(input: &ffmpeg::format::context::Input, options: DecodeOptions) -> Self {
+        Self {
+            streams: input.streams().map(|s| StreamInfo::of(&s)).collect(),
+            options,
+            canvas: None,
+            frame_rate: None,
+            files: Vec::new(),
+            fonts: Fonts::new(attached_fonts(input), None),
+            video: None,
+            audio: None,
+            subtitle: None,
+            subtitle_file: None,
+            reading: None,
+            subtitle_pick: 0,
+        }
+    }
+
     /// The track playing, or for subtitles the file being read to play.
     fn selected(&self, kind: TrackKind) -> Option<usize> {
         match kind {
@@ -446,22 +468,21 @@ impl Decoders {
     /// thread of its own, as a file can be large and far away: they play
     /// once it is read (`take_read`). Says whether they do.
     fn read_subtitles(&mut self, index: usize, shared: &Arc<Shared>) -> Result<bool> {
-        let Some(path) = index
+        let Some(file) = index
             .checked_sub(self.streams.len())
             .and_then(|i| self.files.get(i))
         else {
             return Ok(false);
         };
         let shared = shared.clone();
-        let reading = Reading::start(
-            path.clone(),
-            index,
-            self.canvas,
-            self.fonts.clone(),
-            move || {
-                shared.ring();
-            },
-        )?;
+        let video = external::Video {
+            canvas: self.canvas,
+            frame_rate: self.frame_rate,
+            fonts: self.fonts.clone(),
+        };
+        let reading = Reading::start(file.clone(), index, video, move || {
+            shared.ring();
+        })?;
         self.reading = Some(reading);
         Ok(true)
     }
@@ -637,19 +658,7 @@ fn run(
     })?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
-    let mut decoders = Decoders {
-        streams: input.streams().map(|s| StreamInfo::of(&s)).collect(),
-        options,
-        canvas: None,
-        files: Vec::new(),
-        fonts: Fonts::new(attached_fonts(&input), None),
-        video: None,
-        audio: None,
-        subtitle: None,
-        subtitle_file: None,
-        reading: None,
-        subtitle_pick: 0,
-    };
+    let mut decoders = Decoders::new(&input, options);
     if let Some(looking) = looking {
         add_subtitle_files(looking, &mut tracks, &mut decoders);
     }
@@ -772,9 +781,11 @@ fn add_subtitle_files(
         let Some(path) = track.file.clone() else {
             continue;
         };
+        // Numbered as its file numbers it, till now.
+        let stream = track.index;
         track.index = decoders.streams.len() + decoders.files.len();
         tracks.push(track);
-        decoders.files.push(path);
+        decoders.files.push((path, stream));
     }
 }
 
@@ -808,6 +819,7 @@ fn open_best_video(
             Ok(decoder) if is_cover => cover = Some(decoder),
             Ok(decoder) => {
                 decoders.canvas = info.coded_size();
+                decoders.frame_rate = info.frame_rate;
                 decoders.video = Some(decoder.with_layers(info, &decoders.streams));
             }
             Err(err) => log::warn!("{source}: skipping video: {err:#}"),

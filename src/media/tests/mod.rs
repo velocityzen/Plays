@@ -1595,6 +1595,90 @@ fn plays_subtitle_files_beside_the_video() {
     assert_eq!(player.info().unwrap().subtitle_track, Some(subtitles[1]));
 }
 
+/// An 8-second video at 25 frames a second, `clip.mkv`, in `dir`.
+fn clip_at_25(dir: &str) -> PathBuf {
+    media(
+        &format!("{dir}/clip.mkv"),
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x120:rate=25:duration=8",
+            "-c:v",
+            "libx264",
+            "-g",
+            "25",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    )
+}
+
+/// Seek to `time`, and say whether a picture subtitle shows there.
+fn picture_shows_at(player: &mut Player, time: f64) -> bool {
+    player.seek(time);
+    wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.subtitles().iter().any(|cue| !cue.bitmaps.is_empty())
+    })
+}
+
+#[test]
+fn each_language_of_a_vobsub_index_beside_the_video_plays() {
+    let clip = clip_at_25("idx");
+    // Two streams of the same pictures, each in packs of its own.
+    let dvd = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip-dvdsub.mkv");
+    let pictures = media(
+        "idx/clip.sub",
+        &[
+            "-i",
+            dvd.to_str().unwrap(),
+            "-map",
+            "0:s",
+            "-map",
+            "0:s",
+            "-c:s",
+            "copy",
+            "-f",
+            "vob",
+        ],
+    );
+    // English's at half a second and one and a half, German's three later.
+    let index = "# VobSub index file, v7\nsize: 160x120\n\n\
+                 id: en, index: 0\n\
+                 timestamp: 00:00:00:500, filepos: 000000000\n\
+                 timestamp: 00:00:01:500, filepos: 000001000\n\n\
+                 id: de, index: 1\n\
+                 timestamp: 00:00:04:500, filepos: 000000800\n\
+                 timestamp: 00:00:05:500, filepos: 000001800\n";
+    let files = [
+        ("clip.idx", index.as_bytes().to_vec()),
+        ("clip.sub", std::fs::read(pictures).unwrap()),
+    ];
+    let (mut player, _mixer) = opened(in_own_folder(&clip, "vobsub-languages", &files));
+    let info = player.info().unwrap();
+    let tracks: Vec<_> = info.tracks(TrackKind::Subtitle).cloned().collect();
+    let labels: Vec<_> = tracks.iter().map(|track| track.label(0)).collect();
+    assert_eq!(labels, ["English", "German"]);
+    player.select_track(TrackKind::Subtitle, Some(tracks[1].index));
+    assert!(picture_shows_at(&mut player, 4.6), "German's");
+    player.select_track(TrackKind::Subtitle, Some(tracks[0].index));
+    assert!(picture_shows_at(&mut player, 0.6), "English's");
+}
+
+#[test]
+fn microdvd_beside_the_video_is_timed_in_its_frames() {
+    let clip = clip_at_25("microdvd");
+    // Frame 51 is 2.04 seconds in at 25 a second, 2.127 at 23.976.
+    let lines = "{51}{100}Frames\n{150}{175}More\n{200}{225}And more\n";
+    let path = in_own_folder(&clip, "microdvd-beside", &[("clip.sub", lines)]);
+    let (mut player, _mixer) = opened(path);
+    let info = player.info().unwrap();
+    let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
+    player.select_track(TrackKind::Subtitle, Some(track));
+    assert_eq!(subtitles_at(&mut player, 2.08, &["Frames"]), ["Frames"]);
+}
+
 /// A 10-second video, `clip.mkv`, with `files` beside it (name and what it
 /// says), in a folder of the test's own, `dir`.
 fn video_with_subtitle_files(dir: &str, files: &[(&str, &str)]) -> PathBuf {

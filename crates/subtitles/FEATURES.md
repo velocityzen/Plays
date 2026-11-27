@@ -139,11 +139,11 @@ To do:
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 
 Read: text, line breaks, a literal `{`; MicroDVD's italic, bold, `{P:0}` at
-the top, `{o:}` as the third it's in, its fps line.
+the top, `{o:}` as the third it's in, its fps line, else the video's frame
+rate.
 
 To do:
 
-- MM-607 MicroDVD without an fps line
 - MM-611 MicroDVD's styles
 - MM-614 `.mpl` `.rt` `.jss` `.pjs` `.aqt` `.stl` files
 
@@ -183,12 +183,11 @@ To do:
 
 ## VobSub
 
-Read: the `.idx` palette, size, delay, language and title; HD palettes;
-16 alpha levels.
+Read: the `.idx` palette, size, delay, language and title, each language
+a track; HD palettes; 16 alpha levels.
 
 To do:
 
-- MM-607 every language in an `.idx`
 - MM-613 forced only, custom colours and other keys, a VOB's IFO palette
 - MM-614 casting `.idx` files
 
