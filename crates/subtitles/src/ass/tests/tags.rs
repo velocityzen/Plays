@@ -140,11 +140,29 @@ fn the_first_place_a_line_is_given_wins() {
         (7, Some((10.0, 20.0)), Placement::Top)
     );
     assert_eq!(placed(r"{\an4}x{\an9}y"), (4, None, Placement::Middle));
-    // A `\move` starts where it starts; `\a` counts SSA's way.
+    // A `\move` starts where it starts, in the third of the canvas it's
+    // in; `\a` counts SSA's way.
     assert_eq!(
         placed(r"{\move(5,6,100,200,0,500)\a10}x"),
-        (5, Some((5.0, 6.0)), Placement::Middle)
+        (5, Some((5.0, 6.0)), Placement::Top)
     );
+    assert_eq!(
+        placed(r"{\an8\pos(10,300)}x"),
+        (8, Some((10.0, 300.0)), Placement::Bottom)
+    );
+    // Wherever it's moved to.
+    let moving = line(&script, "Default", [0; 3], r"{\move(1,300,1,0)}x");
+    let later = at(
+        moving.timed.as_ref().unwrap(),
+        Moment {
+            since: 900,
+            duration: 1000,
+        },
+    )
+    .unwrap();
+    let (_, y) = later.styled.unwrap().position.unwrap();
+    assert!((y - 30.0).abs() < 0.01, "at {y}");
+    assert_eq!(later.placement, Placement::Bottom);
     // Out of range, it's the style's, and taken.
     assert_eq!(placed(r"{\an0\an8}x"), (2, None, Placement::Bottom));
     let sign = line(&script, "Sign", [0; 3], r"{\an10\an1}x");
@@ -566,6 +584,22 @@ fn without_a_script_only_words_style_and_placement_are_kept() {
     assert_eq!(text.placement, Placement::Top);
     let moving = parse(r"{\move(0,0,1,1)\fad(1,1)\t(\c&HFF&)}x", None).unwrap();
     assert_eq!(moving.timed, None, "nor what it'd be read again for");
+    // Placed by `\pos`, as FFmpeg writes CEA-608's rows, SRT's coordinates
+    // and MicroDVD's `{o:}`, it's in the third of the canvas its point is
+    // in, whatever its alignment.
+    for (source, placement) in [
+        (r"{\an7}{\pos(38,240)}row", Placement::Bottom),
+        (r"{\an5}{\pos(192,144)}x", Placement::Middle),
+        (r"{\pos(1,95)}x", Placement::Top),
+        (r"{\pos(1,96)}x", Placement::Middle),
+        (r"{\pos(1,192)}x", Placement::Bottom),
+        (r"{\pos(1,-5)}x", Placement::Top),
+        (r"{\pos(1,999)}x", Placement::Bottom),
+        (r"{\move(1,250,1,0)}x", Placement::Bottom),
+        (r"{\an8\pos(1)}x", Placement::Top),
+    ] {
+        assert_eq!(parse_ass(source).unwrap().placement, placement, "{source}");
+    }
 }
 
 #[test]
@@ -789,8 +823,8 @@ fn parses_ass_markup() {
         [("Top", false, true), (" line", false, false)]
     );
 
-    // Font tags and positions are ignored, drawings are skipped, blank
-    // lines and spaces around lines are dropped.
+    // Font tags are ignored, drawings are skipped, spaces around lines are
+    // dropped.
     let text =
         parse_ass(r"{\fnArial\fs20\bord2\pos(10,20)} One \N\N{\p1}m 0 0 l 1 1{\p0}Two ").unwrap();
     assert_eq!(text.text, "One\n\nTwo");

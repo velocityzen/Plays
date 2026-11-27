@@ -636,10 +636,21 @@ impl Tagged {
             }
         }
         let alignment = self.alignment.unwrap_or(base.alignment);
-        let placement = match alignment {
-            7..=9 => Placement::Top,
-            4..=6 => Placement::Middle,
-            _ => Placement::Bottom,
+        let position = self.position.map(|position| position.at(moment));
+        // Placed by `\pos` or `\move`, as FFmpeg writes CEA-608's rows,
+        // SRT's coordinates and MicroDVD's `{o:}` too, it's in the third of
+        // the canvas its point starts in, as the cast has it.
+        let start = self.position.map(|position| position.at(Moment::START));
+        let placement = match start {
+            Some((_, y)) => {
+                let third = (y / base.canvas.1.max(1.0) * 3.0).floor().clamp(0.0, 2.0);
+                [Placement::Top, Placement::Middle, Placement::Bottom][third as usize]
+            }
+            None => match alignment {
+                7..=9 => Placement::Top,
+                4..=6 => Placement::Middle,
+                _ => Placement::Bottom,
+            },
         };
         let styled = base.margins.map(|margins| {
             let first = first.unwrap_or(state);
@@ -647,7 +658,7 @@ impl Tagged {
                 canvas: base.canvas,
                 alignment,
                 margins,
-                position: self.position.map(|position| position.at(moment)),
+                position,
                 font: first.font,
                 size: first.size,
                 outline: first.outline,

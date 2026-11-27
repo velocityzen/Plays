@@ -53,7 +53,8 @@ Different on purpose:
 - bottom lines lifted above the controls
 - unpositioned lines in the visible part of a cropped picture
 - a missing font is the settings' font
-- with file styles off, positioned and clipped lines are flattened too
+- with file styles off, positioned and clipped lines are flattened too,
+  those placed by `\pos` in the third of the picture it puts them in
 - positioned text isn't clipped to the video
 
 To do:
@@ -74,11 +75,11 @@ To do:
 ## SubRip (SRT)
 
 Read: text, line breaks, `<b>`, `<i>`, a leading `{\anN}` as top, middle
-or bottom; files in other encodings.
+or bottom, `X1:`–`Y2:` coordinates as the third they're in; files in other
+encodings.
 
 To do:
 
-- MM-604 `X1:`–`Y2:` coordinates
 - MM-611 `<u>`, `<s>`, `<font>`, left and right
 - MM-612 the ASS tags and entities FFmpeg strips
 
@@ -107,12 +108,11 @@ To do:
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 
 Read: text, line breaks, a literal `{`; MicroDVD's italic, bold, `{P:0}` at
-the top, its fps line.
+the top, `{o:}` as the third it's in, its fps line.
 
 To do:
 
 - MM-607 MicroDVD without an fps line
-- MM-604 MicroDVD's `{o:}`
 - MM-611 MicroDVD's styles
 - MM-614 `.mpl` `.rt` `.jss` `.pjs` `.aqt` `.stl` files
 
@@ -128,12 +128,11 @@ To do:
 
 ## CEA-608
 
-Read, as tracks of their own (MP4 `c608`, MXF): words, rows, italics,
-CC1, pop-on, roll-up, paint-on.
+Read, as tracks of their own (MP4 `c608`, MXF): words, rows in the third
+they're in, italics, CC1, pop-on, roll-up, paint-on.
 
 To do:
 
-- MM-604 rows where they go
 - MM-606 timing; the cast's last caption
 - MM-611 colours, underline
 - MM-614 captions in the video stream; `.scc`
