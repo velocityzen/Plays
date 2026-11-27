@@ -79,6 +79,10 @@ fn a_line_of_a_plain_script_reads_as_it_does_without_one(tc: TestCase) {
 #[hegel::test]
 fn karaoke_syllables_never_go_back(tc: TestCase) {
     let source = tc.draw(ass());
+    // But for `\kt`, which sets when the next starts.
+    if source.contains(r"\kt") {
+        return;
+    }
     let script = Script::parse("");
     let line = Dialogue::parse("0,0,Default,,0,0,0,,");
     let Some(text) = parse(&source, Some((&script, &line))) else {
@@ -181,6 +185,7 @@ fn any_ass_text_reads_as_lines_its_spans_cover(tc: TestCase) {
 
 #[hegel::test]
 fn ass_text_with_nothing_to_read_in_it_reads_as_plain(tc: TestCase) {
-    let source = tc.draw(gs::from_regex(r"[^{\\]*"));
+    // A tab is a space in ASS.
+    let source = tc.draw(gs::from_regex(r"[^{\\\t]*"));
     assert_eq!(parse_ass(&source), parse_plain(&source));
 }

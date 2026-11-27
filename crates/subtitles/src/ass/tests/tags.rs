@@ -98,7 +98,7 @@ fn each_color_and_alpha_is_its_own() {
         &script,
         "Default",
         [0; 3],
-        r"A{\2c&H00FF00&\3c&H00FF00&\4c&H00FF00&}B{\2c\3c\4c}C{\2a&h80&}D{\3a&H40&}E{\4a&HFF&}F",
+        r"A{\2c&H00FF00&\3c&H00FF00&\4c&H00FF00&}B{\2c\3c\4c}C{\2a&H80&}D{\3a&H40&}E{\4a&HFF&}F{\2a&h80&}G",
     );
     let colors: Vec<(&str, [u32; 4])> = looks(&text)
         .iter()
@@ -118,10 +118,11 @@ fn each_color_and_alpha_is_its_own() {
             ("B", [white, 0x00ff_00ff, 0x00ff_00ff, 0x00ff_007f]),
             // With no color, each is back as the style has it.
             ("C", [white, 0xff00_00ff, 0x0000_00ff, 0x0000_007f]),
-            // Alphas in either case.
             ("D", [white, 0xff00_007f, 0x0000_00ff, 0x0000_007f]),
             ("E", [white, 0xff00_007f, 0x0000_00bf, 0x0000_007f]),
             ("F", [white, 0xff00_007f, 0x0000_00bf, 0x0000_0000]),
+            // Past a capital `H` only, as libass reads them: `h` is 0.
+            ("G", [white, 0xff00_00ff, 0x0000_00bf, 0x0000_0000]),
         ]
     );
 }
@@ -148,9 +149,15 @@ fn the_first_place_a_line_is_given_wins() {
     assert_eq!(placed(r"{\an0\an8}x"), (2, None, Placement::Bottom));
     let sign = line(&script, "Sign", [0; 3], r"{\an10\an1}x");
     assert_eq!(sign.styled.unwrap().alignment, 8);
-    // As are those SSA has no place for.
-    for source in [r"{\a8}x", r"{\a4}x", r"{\a12}x"] {
+    let sign = line(&script, "Sign", [0; 3], r"{\a0\an1}x");
+    assert_eq!(sign.styled.unwrap().alignment, 8);
+    // Those SSA has no place for as VSFilter takes them, and those past
+    // its places as the style has it, taken too.
+    for source in [r"{\a8}x", r"{\a4}x"] {
         assert_eq!(placed(source), (7, None, Placement::Top), "{source}");
+    }
+    for source in [r"{\a12\an8}x", r"{\a0}x", r"{\a16}x", r"{\a-1}x", r"{\a}x"] {
+        assert_eq!(placed(source), (2, None, Placement::Bottom), "{source}");
     }
     assert_eq!(placed(r"{\pos(1)}x"), (2, None, Placement::Bottom));
 }
@@ -169,18 +176,30 @@ fn a_line_is_sized_by_its_first_letter() {
         (&*styled.font, styled.size, styled.outline, styled.shadow),
         ("Helvetica", 30.0, 4.0, 0.0)
     );
-    // Back to the style's with no value, and relative sizes aren't read.
+    // Back to the style's with no value.
     let text = line(
         &script,
         "Default",
         [0; 3],
-        r"{\fs30\fs\bord5\bord\shad5\shad\fn\fs+4}x",
+        r"{\fs30\fs\bord5\bord\shad5\shad\fnTimes\fn}x",
     );
     let styled = text.styled.unwrap();
     assert_eq!(
         (&*styled.font, styled.size, styled.outline, styled.shadow),
         ("Arial", 20.0, 2.0, 1.5)
     );
+    // `\fs+n` and `\fs-n` by `n` tenths more or less; `\fsc` is the
+    // scales'.
+    for (tags, size) in [
+        (r"\fs+5", 30.0),
+        (r"\fs-5", 10.0),
+        (r"\fs30\fs-5", 15.0),
+        (r"\fs-10", 20.0),
+        (r"\fs30\fsc", 30.0),
+    ] {
+        let text = line(&script, "Default", [0; 3], &format!("{{{tags}}}x"));
+        assert_eq!(text.styled.unwrap().size, size, "{tags}");
+    }
     // No size is the style's, and outlines and shadows below none none.
     let text = line(&script, "Default", [0; 3], r"{\fs0\bord-3\shad-2}x");
     let styled = text.styled.unwrap();
@@ -216,6 +235,36 @@ fn karaoke_syllables_are_sung_in_turn() {
         ]
     );
     assert_eq!(text.spans[4].look.unwrap().secondary, 0x00ff_00ff);
+
+    // A second without a length; `\kt` sets when the next starts, from
+    // the line's.
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\k}a{\kf}b{\kt50\k20}c{\ko(10)}d{\kt}e{\k5}f",
+    );
+    let sung: Vec<Option<u32>> = text
+        .spans
+        .iter()
+        .map(|span| span.look.unwrap().karaoke.map(|karaoke| karaoke.at))
+        .collect();
+    // `\kt` alone doesn't start one: "e" is "d"'s.
+    assert_eq!(sung, [Some(0), Some(1500), Some(500), Some(700), Some(0)]);
+    // A length less than none is none.
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\k100}a{\k-50}b{\k10}c{\k10}d",
+    );
+    let sung: Vec<Option<u32>> = text
+        .spans
+        .iter()
+        .map(|span| span.look.unwrap().karaoke.map(|karaoke| karaoke.at))
+        .collect();
+    // "b" and "c" sung at once.
+    assert_eq!(sung, [Some(0), Some(1000), Some(1100)]);
 }
 
 #[test]
@@ -376,14 +425,15 @@ fn fades_fade_the_whole_line_in_and_out_as_it_shows() {
 fn times_far_past_a_line_are_as_far_as_it_goes() {
     let script = script();
     assert_eq!(
-        fills_at(&script, r"{\t(-1e30,0,\c&H000000&)}x", 500),
+        fills_at(&script, r"{\t(-99999999999,0,\c&H000000&)}x", 500),
         [0x0000_00ff]
     );
-    let (x, _) = position_at(&script, r"{\move(0,0,100,0,-1e30,1e30)}x", 500).unwrap();
+    let far = r"{\move(0,0,100,0,-99999999999,99999999999)}x";
+    let (x, _) = position_at(&script, far, 500).unwrap();
     assert!((x - 50.0).abs() < 0.01, "{x}");
     for fade in [
-        r"{\fade(255,0,255,-1,0,-1e30,-1)}x",
-        r"{\fad(-1e30,-1e30)}x",
+        r"{\fade(255,0,255,-1,0,-99999999999,-1)}x",
+        r"{\fad(-99999999999,-99999999999)}x",
     ] {
         assert_eq!(fills_at(&script, fade, 500), [0xffff_ffff], "{fade}");
     }
@@ -437,22 +487,31 @@ fn transitions_change_colors_sizes_and_outlines_as_the_line_shows() {
         fills_at(&script, r"{\c&H0000FF&\t(0,1000,\c&HFF0000&)}x", 500),
         [0x7f00_7fff]
     );
-    // What can't change as the line shows is passed over, and a
+    // What can't change as the line shows takes effect at once, and a
     // transition of only that doesn't change the line, as one of four
     // numbers doesn't.
     let text = line(
         &script,
         "Default",
         [0; 3],
-        r"{\t(0,1000,\b1\i1\an8\pos(1,2)\fs+5)}x",
+        r"{\t(0,1000,\b1\i1\an8\pos(1,2))}x",
     );
     let styled = text.styled.as_ref().unwrap();
-    assert!(!text.spans[0].bold && !text.spans[0].italic);
+    assert!(text.spans[0].bold && text.spans[0].italic);
     assert_eq!(
         (styled.alignment, styled.position, styled.size),
-        (2, None, 20.0)
+        (8, Some((1.0, 2.0)), 20.0)
     );
     assert_eq!(text.timed, None);
+    // In turn with what does change: a `\r` within resets what's before it.
+    let text = line_at(&script, r"{\t(0,1000,\c&H000000&\r\fs+10\u1)}x", 500, 1000);
+    let span = text.spans[0];
+    assert_eq!(span.look.unwrap().fill, 0xffff_ffff);
+    assert!(span.look.unwrap().underline);
+    assert_eq!(text.styled.unwrap().size, 30.0);
+    // A `\t` within one isn't read.
+    let nested = line(&script, "Default", [0; 3], r"{\t(\t(\c&H000000&))}x");
+    assert_eq!(nested.timed, None);
     let past = line_at(&script, r"{\t(0,1000,-1,\fs40)}x", 500, 1000);
     assert_eq!(past.styled.unwrap().size, 40.0);
     let four = line(&script, "Default", [0; 3], r"{\t(0,1,2,3,\c&H000000&)}x");
@@ -510,13 +569,191 @@ fn without_a_script_only_words_style_and_placement_are_kept() {
 }
 
 #[test]
-fn colors_read_as_ass_writes_them() {
-    assert_eq!(parse_color("&H000000FF&"), Some(0xff00_00ff));
-    assert_eq!(parse_color("&h80FF0000"), Some(0x0000_ff7f));
-    assert_eq!(parse_color("&HFF&"), Some(0xff00_00ff));
-    assert_eq!(parse_color("65280"), Some(0x00ff_00ff));
-    assert_eq!(parse_color("&Hnope&"), None);
-    assert_eq!(parse_color(""), None);
+fn a_tags_numbers_and_colors_are_read_as_libass_reads_them() {
+    for (arg, n) in [
+        ("20", 20.0),
+        ("20px", 20.0),
+        (" -2.5e1x", -25.0),
+        ("+.5", 0.5),
+        ("5.", 5.0),
+        ("1e", 1.0),
+        ("1e+", 1.0),
+        ("5e+1", 50.0),
+        ("5e-1", 0.5),
+        ("x", 0.0),
+        (".", 0.0),
+        ("-", 0.0),
+        ("1e99", f32::MAX),
+        ("-1e99", -f32::MAX),
+    ] {
+        assert_eq!(float(arg), n, "{arg}");
+    }
+    for (arg, n) in [
+        ("12", Some(12)),
+        ("1.9", Some(1)),
+        ("1x", Some(1)),
+        (" -7", Some(-7)),
+        ("+3", Some(3)),
+        ("99999999999", Some(i32::MAX)),
+        ("-99999999999", Some(i32::MIN)),
+        ("99999999999999999999999", Some(i32::MAX)),
+        ("-99999999999999999999999", Some(i32::MIN)),
+        ("x", None),
+        ("-", None),
+    ] {
+        assert_eq!(int(arg), n, "{arg}");
+    }
+    assert_eq!(whole("x"), 0);
+    // Hex, past `&`s and capital `H`s, a trailing `&` or not.
+    for (arg, color) in [
+        ("&H0000FF&", 0xff00_0000),
+        ("&HFF", 0xff00_0000),
+        ("FF", 0xff00_0000),
+        ("&H FF", 0xff00_0000),
+        ("& HFF", 0),
+        ("&H00FF00", 0x00ff_0000),
+        ("255", 0x5502_0000),
+        ("0xFF0000", 0x0000_ff00),
+        ("&HFFFFFFFF", 0xffff_ff00),
+        // No further than an `i32` goes.
+        ("&H1000000FF", 0xffff_ff00),
+        ("-1", 0xffff_ff00),
+        ("&hFF&", 0),
+        ("&Hnope&", 0),
+    ] {
+        assert_eq!(rgb(arg), color, "{arg}");
+    }
+    assert_eq!(
+        (alpha("&H80&"), alpha("&H1FF"), alpha("x")),
+        (0x80, 0xff, 0)
+    );
+}
+
+#[test]
+fn a_tags_arguments_are_read_as_libass_reads_them() {
+    let script = script();
+    let styled = |tags: &str| line(&script, "Default", [0; 3], &format!("{{{tags}}}x"));
+    // Any tag takes parentheses, numbers are what they start with, and
+    // spaces after a backslash are passed over.
+    for (tags, outline) in [
+        (r"\bord(3)", 3.0),
+        (r"\bord3.5px", 3.5),
+        (r"\bord 4", 4.0),
+        ("\\ \tbord5", 5.0),
+        (r"\bordx", 0.0),
+        (r"\bord(,6)", 6.0),
+        (r"\bord(7", 7.0),
+    ] {
+        assert_eq!(styled(tags).styled.unwrap().outline, outline, "{tags}");
+    }
+    for tags in [r"\b1x", r"\b1.9", r"\ b1", r"\b(1)"] {
+        assert!(styled(tags).spans[0].bold, "{tags}");
+    }
+    // Empty ones are dropped, and a missing `)` is no matter.
+    assert_eq!(styled(r"\pos(,5)").styled.unwrap().position, None);
+    assert_eq!(
+        styled(r"\pos( 1 , 2 ").styled.unwrap().position,
+        Some((1.0, 2.0))
+    );
+    assert_eq!(
+        styled(r"\pos(a,b)").styled.unwrap().position,
+        Some((0.0, 0.0))
+    );
+    assert_eq!(
+        styled(r"\clip(1.9,2,3,4)")
+            .styled
+            .unwrap()
+            .clip
+            .unwrap()
+            .rect,
+        [1.0, 2.0, 3.0, 4.0]
+    );
+    // Colors are hex.
+    assert_eq!(styled(r"\cFF").spans[0].look.unwrap().fill, 0xff00_00ff);
+    // Of more than 7, none are read: a fade of eight numbers isn't one.
+    assert_eq!(styled(r"\fade(255,0,255,0,0,0,0,9)").timed, None);
+    // Nor any but the first 8: a `\t`'s tags aren't its ninth.
+    assert_eq!(
+        styled(r"\t(1,2,3,4,5,6,7,8,\bord9)")
+            .styled
+            .unwrap()
+            .outline,
+        Style::default().outline
+    );
+    // However big, a size is a number.
+    assert_eq!(styled(r"\fs+9e99").styled.unwrap().size, f32::MAX);
+    // A drawing's scale is more than 0.
+    assert_eq!(parse_ass(r"{\p-1}ab").unwrap().text, "ab");
+    assert_eq!(styled(r"\c&hFF&").spans[0].look.unwrap().fill, 0x0000_00ff);
+}
+
+#[test]
+fn flags_weights_and_fonts_out_of_their_values_are_the_styles() {
+    let script = script();
+    let first = |style: &str, tags: &str| {
+        let text = line(&script, style, [0; 3], &format!("{{{tags}}}x"));
+        (text.spans[0], text.styled.unwrap().font)
+    };
+    // Sign is bold and italic and underlined, Default none of them.
+    for (tags, bold) in [
+        (r"\b0", false),
+        (r"\b1", true),
+        (r"\b100", false),
+        (r"\b599", false),
+        (r"\b600", true),
+        (r"\b900", true),
+        (r"\b2", true),
+        (r"\b-1", true),
+        (r"\b99", true),
+        (r"\bx", true),
+    ] {
+        assert_eq!(first("Sign", tags).0.bold, bold, "{tags}");
+    }
+    for tags in [r"\i2", r"\i-1", r"\ix"] {
+        assert!(first("Sign", tags).0.italic, "{tags}");
+    }
+    let (span, _) = first("Sign", r"\u2\s2");
+    assert!(span.look.unwrap().underline && !span.look.unwrap().strikeout);
+    let (span, _) = first("Default", r"\u1\s1\u2\s2");
+    assert!(!span.look.unwrap().underline && !span.look.unwrap().strikeout);
+    // `\fn0` is the style's; a leading `@` is vertical text, the font the
+    // rest.
+    assert_eq!(&*first("Sign", r"\fnTimes\fn0").1, "Georgia");
+    assert_eq!(&*first("Sign", r"\fn@MS Gothic").1, "MS Gothic");
+    assert_eq!(&*first("Sign", r"\fn 00").1, "00");
+}
+
+#[test]
+fn alphas_without_a_value_are_the_styles() {
+    let script = script();
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\alpha&HFF&}a{\alpha}b{\alpha&HFF&\1a\4a}c",
+    );
+    let alphas: Vec<[u32; 4]> = text
+        .spans
+        .iter()
+        .map(|span| {
+            let look = span.look.unwrap();
+            [look.fill, look.secondary, look.outline, look.shadow].map(|color| color & 0xff)
+        })
+        .collect();
+    assert_eq!(
+        alphas,
+        [[0, 0, 0, 0], [255, 255, 255, 127], [255, 0, 0, 127]]
+    );
+}
+
+#[test]
+fn escaped_braces_are_braces_and_a_tab_a_space() {
+    let text = parse_ass("a\\{b\\}c\td{\\i1}e").unwrap();
+    assert_eq!(text.text, "a{b}c de");
+    assert_eq!(
+        styled(&text),
+        [("a{b}c d", false, false), ("e", true, false)]
+    );
 }
 
 fn styled(text: &Text) -> Vec<(&str, bool, bool)> {

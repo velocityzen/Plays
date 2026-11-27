@@ -8,16 +8,16 @@
 use std::sync::Arc;
 
 use super::dialogue::Dialogue;
-use super::script::{CANVAS, Script, Style, from_legacy, is_bold, number, parse_color};
+use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{CharStyle, Clip, Karaoke, Look, Placement, Styled, Text, build_text};
 
 /// The override tags known, longest first, so each is told from those it
 /// starts with (`\bord` from `\b`). Those not read here are skipped.
 const TAGS: &[&str] = &[
     "iclip", "alpha", "xbord", "ybord", "xshad", "yshad", "fscx", "fscy", "bord", "shad", "blur",
-    "clip", "fade", "move", "pos", "org", "fsp", "frx", "fry", "frz", "fad", "pbo", "an", "fn",
-    "fs", "fr", "fe", "fax", "fay", "be", "kf", "ko", "1c", "2c", "3c", "4c", "1a", "2a", "3a",
-    "4a", "b", "i", "u", "s", "c", "a", "k", "K", "q", "r", "t", "p",
+    "clip", "fade", "move", "pos", "org", "fsc", "fsp", "frx", "fry", "frz", "fad", "pbo", "an",
+    "fn", "fs", "fr", "fe", "fax", "fay", "be", "kf", "ko", "kt", "1c", "2c", "3c", "4c", "1a",
+    "2a", "3a", "4a", "b", "i", "u", "s", "c", "a", "k", "K", "q", "r", "t", "p",
 ];
 
 /// `k` of the way from `from` to `to`.
@@ -30,11 +30,88 @@ fn toward_byte(from: u8, to: u8, k: f32) -> u8 {
     toward(f32::from(from), f32::from(to), k) as u8
 }
 
-/// A time a tag gives, in milliseconds, no further from a line's start
-/// than any moment of it, so times can be taken from each other.
-fn time(n: f32) -> i64 {
-    let most = i64::from(i32::MAX);
-    (n as i64).clamp(-most, most)
+/// A number as libass reads a tag's: a sign, digits, a fraction and an
+/// exponent, as far as they go, 0 without any, no further than an `f32`
+/// goes.
+fn float(arg: &str) -> f32 {
+    let arg = arg.trim_start();
+    let bytes = arg.as_bytes();
+    let digits = |from: usize| {
+        from + bytes.get(from..).map_or(0, |rest| {
+            rest.iter().take_while(|b| b.is_ascii_digit()).count()
+        })
+    };
+    let mut end = digits(usize::from(matches!(bytes.first(), Some(b'+' | b'-'))));
+    if bytes.get(end) == Some(&b'.') {
+        end = digits(end + 1);
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let signed = end + 1 + usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let exponent = digits(signed);
+        if exponent > signed {
+            end = exponent;
+        }
+    }
+    arg[..end]
+        .parse::<f32>()
+        .map_or(0.0, |n| n.clamp(-f32::MAX, f32::MAX))
+}
+
+/// A whole number as libass reads a tag's: a sign and digits as far as
+/// they go, no further than an `i32` goes; none without digits.
+fn int(arg: &str) -> Option<i32> {
+    let arg = arg.trim_start();
+    let (negative, digits) = match arg.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, arg.strip_prefix('+').unwrap_or(arg)),
+    };
+    let digits = digits.bytes().take_while(u8::is_ascii_digit);
+    let (count, magnitude) = digits.fold((0, 0_i64), |(count, n), digit| {
+        let n = n.saturating_mul(10).saturating_add(i64::from(digit - b'0'));
+        (count + 1, n)
+    });
+    let n = if negative { -magnitude } else { magnitude };
+    (count > 0).then(|| n.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+}
+
+/// A whole number a tag gives, a time in milliseconds say: 0 if it
+/// isn't one.
+fn whole(arg: &str) -> i64 {
+    i64::from(int(arg).unwrap_or(0))
+}
+
+/// A color or alpha as libass reads a tag's: past any `&`s and capital
+/// `H`s, hex digits as far as they go, no further than an `i32` goes, 0
+/// without any.
+fn hex(arg: &str) -> u32 {
+    let arg = arg.trim_start_matches(['&', 'H']).trim_start();
+    let (negative, digits) = match arg.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, arg.strip_prefix('+').unwrap_or(arg)),
+    };
+    let digits = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+        .unwrap_or(digits);
+    let magnitude = digits
+        .chars()
+        .map_while(|c| c.to_digit(16))
+        .fold(0_i64, |n, digit| {
+            n.saturating_mul(16).saturating_add(i64::from(digit))
+        });
+    let n = if negative { -magnitude } else { magnitude };
+    n.clamp(i32::MIN.into(), i32::MAX.into()) as i32 as u32
+}
+
+/// A color a tag gives, `&HBBGGRR&`, as 0xRRGGBB00.
+fn rgb(arg: &str) -> u32 {
+    let [red, green, blue, _] = hex(arg).to_le_bytes();
+    u32::from_be_bytes([red, green, blue, 0])
+}
+
+/// An alpha a tag gives, `&HAA&`, as ASS writes it: 0 for opaque.
+fn alpha(arg: &str) -> u8 {
+    hex(arg).to_le_bytes()[0]
 }
 
 /// `color` faded by `fade`, as ASS writes alphas: 0 not at all, 255 out
@@ -143,12 +220,14 @@ impl Slot {
 #[derive(Clone, Debug, PartialEq)]
 enum Change {
     Size(Option<f32>),
+    /// `\fs+n` and `\fs-n`: the size by `n` tenths more or less.
+    Grow(f32),
     Outline(Option<f32>),
     Shadow(Option<f32>),
     /// A color's red, green and blue, as 0xRRGGBB00.
     Color(Slot, Option<u32>),
     /// A color's alpha, or all four's, as ASS writes it: 0 for opaque.
-    Alpha(Option<Slot>, u8),
+    Alpha(Option<Slot>, Option<u8>),
     /// Its rectangle as written, corners in either order.
     Clip(Clip),
 }
@@ -234,15 +313,14 @@ struct Fade {
 }
 
 impl Fade {
-    fn read(value: &str) -> Option<Self> {
-        let (alphas, times) = match arguments(value)? {
+    fn read(args: Args) -> Option<Self> {
+        let (alphas, times) = match args.all() {
             (2, [fade_in, fade_out, ..]) => {
-                ([255, 0, 255], [-1, time(fade_in), time(fade_out), -1])
+                ([255, 0, 255], [-1, whole(fade_in), whole(fade_out), -1])
             }
-            (7, [a1, a2, a3, t1, t2, t3, t4, ..]) => (
-                [a1, a2, a3].map(|alpha| alpha as i64),
-                [t1, t2, t3, t4].map(time),
-            ),
+            (7, [a1, a2, a3, t1, t2, t3, t4, ..]) => {
+                ([a1, a2, a3].map(whole), [t1, t2, t3, t4].map(whole))
+            }
             _ => return None,
         };
         Some(Self { alphas, times })
@@ -379,6 +457,8 @@ impl Tagged {
             let (c, len) = match rest.as_bytes() {
                 [b'\\', b'N' | b'n', ..] => ('\n', 2),
                 [b'\\', b'h', ..] => ('\u{a0}', 2),
+                [b'\\', brace @ (b'{' | b'}'), ..] => (char::from(*brace), 2),
+                [b'\t', ..] => (' ', 1),
                 _ => (c, c.len_utf8()),
             };
             if !drawing {
@@ -401,26 +481,57 @@ impl Tagged {
         style: &Style,
         singing: &mut f32,
         drawing: &mut bool,
-        (name, value): (&str, &str),
+        (name, args): (&str, Args),
     ) {
         match name {
-            "p" => *drawing = number(value).is_some_and(|n| n != 0.0),
+            "p" => *drawing = args.first().and_then(int).unwrap_or(0) > 0,
             "r" => {
-                let named = script.and_then(|script| script.named(value));
+                let named = args
+                    .first()
+                    .and_then(|name| script.and_then(|script| script.named(name)));
                 let state = named.map(|named| Box::new(State::of(&named)));
                 self.ops.push(Op::Reset(state));
             }
-            "an" | "a" if self.alignment.is_none() => self.alignment = aligned(style, name, value),
-            "pos" if self.position.is_none() => self.position = point(value).map(Position::At),
-            "move" if self.position.is_none() => self.position = moving(value),
-            "fad" | "fade" if self.fade.is_none() => self.fade = Fade::read(value),
-            "t" => self.ops.extend(transition(value)),
+            "an" | "a" if self.alignment.is_none() => {
+                self.alignment = Some(aligned(style, name, args.first()));
+            }
+            "pos" if self.position.is_none() => self.position = point(args).map(Position::At),
+            "move" if self.position.is_none() => self.position = moving(args),
+            "fad" | "fade" if self.fade.is_none() => self.fade = Fade::read(args),
+            "t" => {
+                let Some((times, accel, inner)) = transition(args) else {
+                    return;
+                };
+                // What doesn't change as the line shows takes effect at
+                // once, in turn with what does; a `\t` within isn't read.
+                let mut changes = Vec::new();
+                for (name, args) in tags(inner).filter(|(name, _)| *name != "t") {
+                    if let Some(change) = change(name, args) {
+                        changes.push(change);
+                    } else {
+                        self.push_transition(times, accel, &mut changes);
+                        self.tag(script, style, singing, drawing, (name, args));
+                    }
+                }
+                self.push_transition(times, accel, &mut changes);
+            }
             _ => {
-                let op = change(name, value)
+                let op = change(name, args)
                     .map(Op::Change)
-                    .or_else(|| set(style, singing, name, value).map(Op::Set));
+                    .or_else(|| set(style, singing, name, args).map(Op::Set));
                 self.ops.extend(op);
             }
+        }
+    }
+
+    /// `changes` so far, as a `\t` of `times` and `accel`.
+    fn push_transition(&mut self, times: (i64, i64), accel: f32, changes: &mut Vec<Change>) {
+        if !changes.is_empty() {
+            self.ops.push(Op::Transition {
+                times,
+                accel,
+                changes: std::mem::take(changes).into(),
+            });
         }
     }
 
@@ -527,116 +638,134 @@ impl Tagged {
     }
 }
 
-/// The override tags in a block, each its name (one of `TAGS`) and value;
-/// a value in parentheses, `\t(\c&HFF&)` say, is kept whole.
-fn tags(block: &str) -> impl Iterator<Item = (&'static str, &str)> {
+/// A tag's arguments, as libass splits them: those in its parentheses, at
+/// commas until a backslash, from which the rest is one (a `\t`'s tags),
+/// then what follows its name; each trimmed, empty ones dropped.
+#[derive(Clone, Copy, Debug)]
+struct Args<'a> {
+    parens: Option<&'a str>,
+    bare: &'a str,
+}
+
+impl<'a> Args<'a> {
+    fn iter(self) -> impl Iterator<Item = &'a str> {
+        let (mut parens, mut bare) = (self.parens, Some(self.bare));
+        std::iter::from_fn(move || {
+            loop {
+                let arg = match parens {
+                    Some(rest) => match rest.find([',', '\\']) {
+                        Some(comma) if rest.as_bytes()[comma] == b',' => {
+                            parens = Some(&rest[comma + 1..]);
+                            &rest[..comma]
+                        }
+                        _ => parens.take().unwrap_or(rest),
+                    },
+                    None => bare.take()?,
+                };
+                let arg = arg.trim();
+                if !arg.is_empty() {
+                    return Some(arg);
+                }
+            }
+        })
+    }
+
+    fn first(self) -> Option<&'a str> {
+        self.iter().next()
+    }
+
+    /// How many there are, no more than 8 as libass counts them, and
+    /// each.
+    fn all(self) -> (usize, [&'a str; 8]) {
+        let mut all = [""; 8];
+        let mut count = 0;
+        for (slot, arg) in all.iter_mut().zip(self.iter()) {
+            *slot = arg;
+            count += 1;
+        }
+        (count, all)
+    }
+}
+
+/// The override tags in a block as libass reads them, each its name (one
+/// of `TAGS`) and arguments: past spaces after its backslash, its name
+/// runs to a `(`, a `\` or the block's end, and its parentheses to the
+/// first `)`, or the end.
+fn tags(block: &str) -> impl Iterator<Item = (&'static str, Args<'_>)> {
     let mut rest = block;
     std::iter::from_fn(move || {
         loop {
-            rest = &rest[rest.find('\\')? + 1..];
-            let Some(name) = TAGS.iter().find(|tag| rest.starts_with(**tag)) else {
+            rest = rest[rest.find('\\')? + 1..].trim_start_matches([' ', '\t']);
+            let (run, after) = rest.split_at(rest.find(['(', '\\']).unwrap_or(rest.len()));
+            let parens = match after.strip_prefix('(') {
+                Some(inner) => {
+                    let close = inner.find(')').unwrap_or(inner.len());
+                    rest = inner.get(close + 1..).unwrap_or("");
+                    Some(&inner[..close])
+                }
+                None => {
+                    rest = after;
+                    None
+                }
+            };
+            let Some(name) = TAGS.iter().find(|tag| run.starts_with(**tag)) else {
                 continue;
             };
-            let after = &rest[name.len()..];
-            let end = if after.trim_start().starts_with('(') {
-                let mut depth = 0;
-                after
-                    .char_indices()
-                    .find_map(|(at, c)| {
-                        match c {
-                            '(' => depth += 1,
-                            ')' => depth -= 1,
-                            _ => return None,
-                        }
-                        (depth == 0).then_some(at + 1)
-                    })
-                    .unwrap_or(after.len())
-            } else {
-                after.find('\\').unwrap_or(after.len())
-            };
-            rest = &after[end..];
-            return Some((*name, &after[..end]));
+            let bare = &run[name.len()..];
+            return Some((*name, Args { parens, bare }));
         }
     })
 }
 
-/// Where `\an` or `\a` puts the line, if its value is a number.
-fn aligned(style: &Style, name: &str, value: &str) -> Option<u8> {
-    let n = number(value)? as u8;
-    Some(match (name, n) {
-        ("an", 1..=9) => n,
-        ("an", _) => style.alignment,
+/// Where `\an` or `\a` puts the line: the style's if it isn't a place.
+fn aligned(style: &Style, name: &str, arg: Option<&str>) -> u8 {
+    match (name, arg.and_then(int)) {
+        ("an", Some(n @ 1..=9)) => n as u8,
         // As VSFilter takes those SSA has no place for.
-        (_, n) if n & 3 == 0 => from_legacy(5),
-        (_, n) => from_legacy(n),
-    })
-}
-
-/// `(x,y)`, or the first two of more numbers.
-fn point(value: &str) -> Option<(f32, f32)> {
-    let inner = value.trim().strip_prefix('(')?.strip_suffix(')')?;
-    let mut numbers = inner.split(',').map(number);
-    Some((numbers.next()??, numbers.next()??))
-}
-
-/// The numbers in parentheses a tag takes, if each is one: how many, and
-/// the first eight.
-fn arguments(value: &str) -> Option<(usize, [f32; 8])> {
-    let inner = value.trim().strip_prefix('(')?.strip_suffix(')')?;
-    let mut numbers = [0.0; 8];
-    let mut count = 0;
-    for n in inner.split(',') {
-        let n = number(n)?;
-        if let Some(slot) = numbers.get_mut(count) {
-            *slot = n;
-        }
-        count += 1;
+        ("a", Some(4 | 8)) => from_legacy(5),
+        ("a", Some(n @ 1..=11)) => from_legacy(n as u8),
+        _ => style.alignment,
     }
-    Some((count, numbers))
+}
+
+/// `(x,y)`.
+fn point(args: Args) -> Option<(f32, f32)> {
+    match args.all() {
+        (2, [x, y, ..]) => Some((float(x), float(y))),
+        _ => None,
+    }
 }
 
 /// `\move(x1,y1,x2,y2[,t1,t2])`, its times in order.
-fn moving(value: &str) -> Option<Position> {
-    let (from, to, times) = match arguments(value)? {
-        (4, [x1, y1, x2, y2, ..]) => ((x1, y1), (x2, y2), (0, 0)),
-        (6, [x1, y1, x2, y2, t1, t2, ..]) => {
-            let (t1, t2) = (time(t1), time(t2));
-            ((x1, y1), (x2, y2), (t1.min(t2), t1.max(t2)))
+fn moving(args: Args) -> Option<Position> {
+    let (count, [x1, y1, x2, y2, t1, t2, ..]) = args.all();
+    let times = match count {
+        4 => (0, 0),
+        6 => {
+            let (t1, t2) = (whole(t1), whole(t2));
+            (t1.min(t2), t1.max(t2))
         }
         _ => return None,
     };
-    Some(Position::Moving { from, to, times })
+    Some(Position::Moving {
+        from: (float(x1), float(y1)),
+        to: (float(x2), float(y2)),
+        times,
+    })
 }
 
-/// `\t([t1,t2,][accel,]tags)`, if it changes anything that can change as
-/// the line shows.
-fn transition(value: &str) -> Option<Op> {
-    let inner = value.trim().strip_prefix('(')?;
-    let inner = inner.strip_suffix(')').unwrap_or(inner);
-    let (head, changes) = inner.split_at(inner.find('\\')?);
-    // Numbers before the tags, each followed by a comma.
-    let mut numbers = [0.0; 3];
-    let mut count = 0;
-    if let Some((head, _)) = head.rsplit_once(',') {
-        for n in head.split(',') {
-            *numbers.get_mut(count)? = number(n).unwrap_or(0.0);
-            count += 1;
-        }
-    }
-    let (times, accel) = match (count, numbers) {
-        (0, _) => ((0, 0), 1.0),
-        (1, [accel, ..]) => ((0, 0), accel),
-        (2, [t1, t2, _]) => ((time(t1), time(t2)), 1.0),
-        (_, [t1, t2, accel]) => ((time(t1), time(t2)), accel),
+/// `\t([t1,t2,][accel,]tags)`: its times, its accel and its tags.
+fn transition(args: Args<'_>) -> Option<((i64, i64), f32, &str)> {
+    let (count, all) = args.all();
+    let (tags, head) = all[..count].split_last()?;
+    let (times, accel) = match *head {
+        [] => ((0, 0), 1.0),
+        [accel] => ((0, 0), float(accel)),
+        [t1, t2] => ((whole(t1), whole(t2)), 1.0),
+        [t1, t2, accel] => ((whole(t1), whole(t2)), float(accel)),
+        _ => return None,
     };
-    let changes: Box<[Change]> = tags(changes)
-        .filter_map(|(name, value)| change(name, value))
-        .collect();
-    (!changes.is_empty()).then_some(Op::Transition {
-        times,
-        accel,
-        changes,
-    })
+    Some((times, accel, *tags))
 }
 
 /// How far a `\t` from `t1` to `t2` (to the line's end if 0) has taken the
@@ -654,45 +783,33 @@ fn transition_at((t1, t2): (i64, i64), accel: f32, moment: Moment) -> f32 {
     k.clamp(0.0, 1.0)
 }
 
-/// A tag that can change as the line shows, if `name` is one and its value
-/// is read.
-fn change(name: &str, value: &str) -> Option<Change> {
-    let number = number(value);
-    let rgb = || {
-        if value.trim().is_empty() {
-            Some(None)
-        } else {
-            parse_color(value).map(Some)
-        }
-    };
-    let alpha = || {
-        let value = value.trim().trim_end_matches('&');
-        let hex = value
-            .strip_prefix("&H")
-            .or_else(|| value.strip_prefix("&h"))
-            .unwrap_or(value);
-        u32::from_str_radix(hex, 16)
-            .ok()
-            .map(|alpha| (alpha & 0xff) as u8)
-    };
+/// A tag that can change as the line shows, if `name` is one; with no
+/// value, it's back as the line's style has it.
+fn change(name: &str, args: Args) -> Option<Change> {
+    let first = args.first();
+    let number = first.map(float);
+    let color = |slot| Change::Color(slot, first.map(rgb));
+    let see_through = |slot| Change::Alpha(slot, first.map(alpha));
     Some(match name {
-        // Sizes relative to the one before (`\fs+2`) aren't read.
-        "fs" if !value.trim_start().starts_with(['+', '-']) => Change::Size(number),
+        "fs" => match first {
+            Some(by) if by.starts_with(['+', '-']) => Change::Grow(float(by)),
+            _ => Change::Size(number),
+        },
         "bord" => Change::Outline(number),
         "shad" => Change::Shadow(number),
-        "c" | "1c" => Change::Color(Slot::Fill, rgb()?),
-        "2c" => Change::Color(Slot::Secondary, rgb()?),
-        "3c" => Change::Color(Slot::Outline, rgb()?),
-        "4c" => Change::Color(Slot::Shadow, rgb()?),
-        "alpha" => Change::Alpha(None, alpha()?),
-        "1a" => Change::Alpha(Some(Slot::Fill), alpha()?),
-        "2a" => Change::Alpha(Some(Slot::Secondary), alpha()?),
-        "3a" => Change::Alpha(Some(Slot::Outline), alpha()?),
-        "4a" => Change::Alpha(Some(Slot::Shadow), alpha()?),
-        // A rectangle; clips to other shapes aren't read.
-        "clip" | "iclip" => match arguments(value)? {
+        "c" | "1c" => color(Slot::Fill),
+        "2c" => color(Slot::Secondary),
+        "3c" => color(Slot::Outline),
+        "4c" => color(Slot::Shadow),
+        "alpha" => see_through(None),
+        "1a" => see_through(Some(Slot::Fill)),
+        "2a" => see_through(Some(Slot::Secondary)),
+        "3a" => see_through(Some(Slot::Outline)),
+        "4a" => see_through(Some(Slot::Shadow)),
+        // A rectangle, in whole numbers; clips to other shapes aren't read.
+        "clip" | "iclip" => match args.all() {
             (4, [x1, y1, x2, y2, ..]) => Change::Clip(Clip {
-                rect: [x1, y1, x2, y2],
+                rect: [x1, y1, x2, y2].map(|n| whole(n) as f32),
                 inverse: name == "iclip",
             }),
             _ => return None,
@@ -711,6 +828,10 @@ impl Change {
                     .map(|size| toward(state.size, size, k))
                     .filter(|size| *size > 0.0)
                     .unwrap_or(style.size);
+            }
+            Self::Grow(by) => {
+                let size = (state.size * (1.0 + k * by / 10.0)).min(f32::MAX);
+                state.size = if size > 0.0 { size } else { style.size };
             }
             Self::Outline(width) => {
                 state.outline = width.map_or(style.outline, |width| {
@@ -737,9 +858,10 @@ impl Change {
             Self::Alpha(slot, alpha) => {
                 let slots = slot.as_ref().map_or(&Slot::ALL[..], std::slice::from_ref);
                 for slot in slots {
+                    let to = alpha.unwrap_or_else(|| 255 - (slot.of(&style.look) & 0xff) as u8);
                     let color = slot.of_mut(&mut state.look);
                     let from = 255 - (*color & 0xff) as u8;
-                    let alpha = toward_byte(from, alpha, k);
+                    let alpha = toward_byte(from, to, k);
                     *color = (*color & 0xffff_ff00) | u32::from(255 - alpha);
                 }
             }
@@ -755,27 +877,39 @@ impl Change {
 }
 
 /// A tag that changes how what follows looks and can't change as the line
-/// shows, if `name` is one; with no value, it's back as `style` has it.
-/// Karaoke's take their place after those before them, `singing` keeping
-/// when the next starts.
-fn set(style: &Style, singing: &mut f32, name: &str, value: &str) -> Option<Set> {
-    let number = number(value);
-    let on = |default: bool| number.map_or(default, |n| n != 0.0);
+/// shows, if `name` is one; with no value, or one it doesn't take, it's
+/// back as `style` has it. Karaoke's take their place after those before
+/// them, 100 hundredths of a second if they don't say, `singing` keeping
+/// when the next starts, which `\kt` sets.
+fn set(style: &Style, singing: &mut f32, name: &str, args: Args) -> Option<Set> {
+    let first = args.first();
+    let on = |default: bool| match first.and_then(int) {
+        Some(0) => false,
+        Some(1) => true,
+        _ => default,
+    };
     Some(match name {
         "i" => Set::Italic(on(style.italic)),
-        "b" => Set::Bold(number.map_or(style.bold, is_bold)),
+        "b" => Set::Bold(match first.and_then(int) {
+            Some(0) => false,
+            Some(1) => true,
+            // A weight: bold from semibold up.
+            Some(weight) if weight >= 100 => weight >= 600,
+            _ => style.bold,
+        }),
         "u" => Set::Underline(on(style.underline)),
         "s" => Set::Strikeout(on(style.strikeout)),
-        "fn" => {
-            let font = value.trim();
-            Set::Font(if font.is_empty() {
-                style.font.clone()
-            } else {
-                font.into()
-            })
+        "fn" => Set::Font(match first {
+            None | Some("0") => style.font.clone(),
+            // A leading `@` is vertical text, the font the rest.
+            Some(font) => font.strip_prefix('@').unwrap_or(font).into(),
+        }),
+        "kt" => {
+            *singing = first.map_or(0.0, float);
+            return None;
         }
         "k" | "K" | "kf" | "ko" => {
-            let length = number.unwrap_or(0.0).max(0.0);
+            let length = first.map_or(100.0, float).max(0.0);
             // A sweep is taken to be sung halfway through.
             let sung = match name {
                 "K" | "kf" => *singing + length / 2.0,

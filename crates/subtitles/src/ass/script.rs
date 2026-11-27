@@ -205,7 +205,8 @@ fn style(format: &[String], values: &str, legacy: bool) -> Style {
                 let name = if name.is_empty() { "Default" } else { name };
                 name.clone_into(&mut style.name);
             }
-            "fontname" => style.font = value.into(),
+            // A leading `@` is vertical text, the font the rest.
+            "fontname" => style.font = value.strip_prefix('@').unwrap_or(value).into(),
             "fontsize" => style.size = number(value).unwrap_or(style.size),
             "primarycolour" => style.fill = header_color(value),
             "secondarycolour" => style.secondary = header_color(value),
@@ -310,11 +311,6 @@ pub(super) fn number(value: &str) -> Option<f32> {
         .filter(|number| number.is_finite())
 }
 
-/// Bold, as `-1` and `1` say, or a weight of 600 or more.
-pub(super) fn is_bold(value: f32) -> bool {
-    value == -1.0 || value == 1.0 || value >= 600.0
-}
-
 /// SSA's alignments, 1 to 3 along the bottom, 5 to 7 the top and 9 to 11
 /// the middle, as a numeric keypad lays them out.
 pub(super) fn from_legacy(alignment: u8) -> u8 {
@@ -330,20 +326,6 @@ pub(super) fn from_legacy(alignment: u8) -> u8 {
         0
     };
     across + up
-}
-
-/// A color as ASS writes it, `&HAABBGGRR&` (its alpha 0 for opaque) or a
-/// decimal number, as 0xRRGGBBAA.
-pub(super) fn parse_color(value: &str) -> Option<u32> {
-    let value = value.trim().trim_end_matches('&');
-    let code = match value
-        .strip_prefix("&H")
-        .or_else(|| value.strip_prefix("&h"))
-    {
-        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-        None => value.parse::<i64>().ok()? as u32,
-    };
-    Some(rgba(code))
 }
 
 /// A style's color, a whole number as `integer` reads it.

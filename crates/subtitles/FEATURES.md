@@ -20,14 +20,18 @@ Read:
 - a line's style and `\r`'s by name as libass finds them, the last of a
   name, else the last Default
 - events in their Format line's fields, else FFmpeg's; event margins
-- `\N`, `\h`, override blocks; unknown tags passed over; drawings skipped
-- `\fn` `\fs` `\b0` `\b1` `\i` `\u` `\s` `\r` `\rStyle`
+- `\N`, `\h`, `\{`, `\}`, override blocks; unknown tags passed over;
+  drawings skipped
+- tags' arguments, numbers and colours as libass reads them
+- `\fn` (past an `@`) `\fs` `\fs+` `\fs-` `\b` and weights `\i` `\u` `\s`
+  `\r` `\rStyle`
 - `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\shad`
 - `\an` `\a` `\pos` `\move`
 - `\clip` `\iclip` (rectangles)
 - `\fad` `\fade`
-- `\t` on colours, alphas, sizes, outlines, shadows and clips
-- `\k` `\ko` `\kf` `\K`
+- `\t` on colours, alphas, sizes, outlines, shadows and clips; other tags
+  in it at once
+- `\k` `\ko` `\kf` `\K` `\kt`
 
 Drawn:
 
@@ -52,7 +56,6 @@ Different on purpose:
 
 To do:
 
-- MM-592 tags: `\kt`, `\fs±`, `\fsc`, karaoke lengths, arguments, weights
 - MM-593 `\n`, `\h`, empty lines, WrapStyle, `\q`
 - MM-594 layers and collisions
 - MM-595 ScaledBorderAndShadow, LayoutRes, outlines and shadows per axis

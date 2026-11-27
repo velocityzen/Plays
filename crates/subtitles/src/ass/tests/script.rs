@@ -397,6 +397,9 @@ fn a_styles_values_are_read_as_libass_reads_them() {
         assert_eq!(defined(&[(3, value)]).fill, fill, "{value}");
     }
 
+    // A leading `@` is vertical text, the font the rest.
+    assert_eq!(&*defined(&[(1, "@MS Gothic")]).font, "MS Gothic");
+
     // No name is Default's; leading `*`s aren't its.
     assert_eq!(&*defined(&[(0, ""), (1, "Georgia")]).font, "Georgia");
     assert_eq!(
