@@ -13,6 +13,7 @@ use ffmpeg_next as ffmpeg;
 use gpui::{YuvColor, YuvFrame, YuvLayout, YuvTransfer};
 
 use super::decoder::output_size;
+use super::details::matrix;
 use super::{dovi, hdr, still};
 use ffmpeg_safe::Colors;
 
@@ -212,7 +213,7 @@ fn planes(
         || samples_frame.format() == Pixel::YUVJ420P;
     let color = YuvColor {
         ycbcr_to_rgb: ycbcr_to_rgb(
-            luma_weights(colors.space, tags.height()),
+            matrix(colors.space, tags.height()).weights(),
             full_range,
             format.depth,
             format.to_code,
@@ -264,19 +265,6 @@ fn chroma_siting(frame: &frame::Video) -> [f32; 2] {
         chroma::Location::Bottom => [1., 1.5],
         chroma::Location::Unspecified if frame.format() == Pixel::YUVJ420P => [1., 1.],
         chroma::Location::Unspecified => [0.5, 1.],
-    }
-}
-
-/// The luma weights (Kr, Kb) a frame is encoded with, chosen as
-/// `decoder::set_colorspace` chooses swscale's.
-fn luma_weights(space: color::Space, height: u32) -> (f32, f32) {
-    match space {
-        color::Space::BT709 => (0.2126, 0.0722),
-        color::Space::FCC => (0.30, 0.11),
-        color::Space::SMPTE240M => (0.212, 0.087),
-        color::Space::BT2020NCL | color::Space::BT2020CL => (0.2627, 0.0593),
-        color::Space::Unspecified if height >= 720 => (0.2126, 0.0722),
-        _ => (0.299, 0.114),
     }
 }
 

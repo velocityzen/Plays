@@ -6,6 +6,7 @@
 //! build traps), so they're read here as the C ints they are (`Tags`), and
 //! a number FFmpeg has no name for is taken to be unspecified (`Colors`).
 
+use ffmpeg_next::format::Pixel;
 use ffmpeg_next::util::color;
 use ffmpeg_next::{codec, decoder, ffi, frame};
 
@@ -122,6 +123,16 @@ impl Colors {
     pub fn of_parameters(parameters: &codec::Parameters) -> Self {
         Tags::of_parameters(parameters).named()
     }
+}
+
+/// Whether pictures in `format` are R'G'B' rather than Y'CbCr, as its
+/// descriptor's flags say; ffmpeg-next doesn't read them.
+pub fn is_rgb(format: Pixel) -> bool {
+    format.descriptor().is_some_and(|descriptor| {
+        // SAFETY: a descriptor is FFmpeg's own, static and never null.
+        let flags = unsafe { (*descriptor.as_ptr()).flags };
+        flags & u64::from(ffi::AV_PIX_FMT_FLAG_RGB.unsigned_abs()) != 0
+    })
 }
 
 const RANGES: [ffi::AVColorRange; 2] = [

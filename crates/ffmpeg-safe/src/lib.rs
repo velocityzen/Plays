@@ -13,7 +13,7 @@ mod stream;
 mod subtitle;
 mod tag;
 
-pub use colors::{Colors, Tags};
+pub use colors::{Colors, Tags, is_rgb};
 pub use init::init;
 pub use input::{FILE_PROTOCOLS, input_file, input_file_with, input_stream, network_options};
 pub use layout::Layout;

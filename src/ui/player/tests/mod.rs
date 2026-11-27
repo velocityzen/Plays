@@ -169,3 +169,24 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
     assert_eq!(step(-1, &mut cx), (Some(2), Some(3), 0.25, -0.5));
     assert_eq!(step(1, &mut cx), (Some(2), Some(3), 0.25, -0.5));
 }
+
+#[gpui::test]
+fn subtitles_are_told_how_the_video_is_encoded(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    let (framing, video) = block.read_with(&cx, |view, _| {
+        let info = view.playback.local().info();
+        let video = info.and_then(|info| info.video_details.as_ref().and_then(|video| video.ycbcr));
+        (view.framing(), video)
+    });
+    assert!(video.is_some());
+    assert_eq!(
+        framing.and_then(|framing| subtitles::render::Framing::ycbcr(&framing)),
+        video
+    );
+}

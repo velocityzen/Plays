@@ -5,6 +5,7 @@
 //! not, and costs nothing per frame.
 
 use gpui::{Bounds, ContentTransform, Pixels, px, size};
+use subtitles::YCbCr;
 
 use crate::media::Orientation;
 
@@ -70,6 +71,8 @@ pub struct Framing {
     kept: (f32, f32),
     /// The video's display size, as decoded.
     video: (f32, f32),
+    /// How its pictures are encoded as Y'CbCr, if they are.
+    ycbcr: Option<YCbCr>,
 }
 
 impl Framing {
@@ -100,7 +103,14 @@ impl Framing {
             orientation,
             kept,
             video: (video.0 as f32, video.1 as f32),
+            ycbcr: None,
         })
+    }
+
+    /// The same, its pictures encoded as `ycbcr` says.
+    #[must_use]
+    pub fn with_ycbcr(self, ycbcr: Option<YCbCr>) -> Self {
+        Self { ycbcr, ..self }
     }
 
     /// Where the picture goes in `bounds`: fitted in them, or covering them.
@@ -175,6 +185,10 @@ impl subtitles::render::Framing for Framing {
 
     fn pixels(&self) -> Option<(f32, f32)> {
         Some(self.video)
+    }
+
+    fn ycbcr(&self) -> Option<YCbCr> {
+        self.ycbcr
     }
 }
 

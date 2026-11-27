@@ -35,3 +35,59 @@ fn hdr_is_pq_hlg_or_dolby_vision_whatever_its_transfer() {
     assert!(!with(Some("bt709"), false).hdr());
     assert!(!with(None, false).hdr());
 }
+
+#[test]
+fn pictures_are_encoded_as_they_say_or_as_their_height_suggests() {
+    use subtitles::{Matrix, YCbCr};
+    let colors = |space, range| Colors {
+        range,
+        space,
+        primaries: color::Primaries::Unspecified,
+        transfer: color::TransferCharacteristic::Unspecified,
+    };
+    let encoded = |format, space, range, height| ycbcr(format, colors(space, range), height);
+    let tv = |matrix| {
+        Some(YCbCr {
+            matrix,
+            full_range: false,
+        })
+    };
+    let (yuv, unsaid, mpeg) = (
+        Pixel::YUV420P,
+        color::Space::Unspecified,
+        color::Range::MPEG,
+    );
+    assert_eq!(
+        encoded(yuv, color::Space::BT709, mpeg, 480),
+        tv(Matrix::Bt709)
+    );
+    assert_eq!(encoded(yuv, unsaid, mpeg, 720), tv(Matrix::Bt709));
+    assert_eq!(encoded(yuv, unsaid, mpeg, 719), tv(Matrix::Bt601));
+    assert_eq!(
+        encoded(yuv, color::Space::BT470BG, mpeg, 1080),
+        tv(Matrix::Bt601)
+    );
+    assert_eq!(encoded(yuv, color::Space::FCC, mpeg, 1080), tv(Matrix::Fcc));
+    assert_eq!(
+        encoded(yuv, color::Space::SMPTE240M, mpeg, 1080),
+        tv(Matrix::Smpte240M)
+    );
+    assert_eq!(
+        encoded(yuv, color::Space::BT2020NCL, mpeg, 1080),
+        tv(Matrix::Bt2020)
+    );
+    assert_eq!(
+        encoded(yuv, color::Space::BT2020CL, mpeg, 1080),
+        tv(Matrix::Bt2020)
+    );
+    // The full range where it says, or for JPEG's format.
+    let full = encoded(yuv, color::Space::BT709, color::Range::JPEG, 1080);
+    assert_eq!(full.map(|ycbcr| ycbcr.full_range), Some(true));
+    let jpeg = encoded(Pixel::YUVJ420P, unsaid, color::Range::Unspecified, 480);
+    assert_eq!(jpeg.map(|ycbcr| ycbcr.full_range), Some(true));
+    // None for R'G'B'.
+    assert_eq!(encoded(Pixel::RGB24, color::Space::BT709, mpeg, 1080), None);
+    assert_eq!(encoded(Pixel::GBRP, unsaid, mpeg, 1080), None);
+    assert_eq!(encoded(yuv, color::Space::RGB, mpeg, 1080), None);
+    assert!(of("clip.mp4").ycbcr.is_some());
+}

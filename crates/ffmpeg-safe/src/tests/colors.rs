@@ -1,7 +1,8 @@
+use ffmpeg_next::format::Pixel;
 use ffmpeg_next::util::color;
 use ffmpeg_next::{codec, ffi, frame};
 
-use super::{Colors, Tags};
+use super::{Colors, Tags, is_rgb};
 
 /// Numbers FFmpeg has no names for, in each.
 const ODD: Tags = Tags {
@@ -137,5 +138,21 @@ fn a_streams_and_its_decoders_tags_are_read_as_numbers() {
             .expect("an H.264 decoder");
         assert_eq!(Tags::of_decoder(&decoder), tags);
         assert_eq!(Colors::of_decoder(&decoder), tags.named());
+    }
+}
+
+#[test]
+fn rgb_formats_are_told_from_ycbcr_ones_by_their_flags() {
+    for format in [Pixel::RGB24, Pixel::BGRA, Pixel::GBRP, Pixel::RGB48LE] {
+        assert!(is_rgb(format), "{format:?}");
+    }
+    for format in [
+        Pixel::YUV420P,
+        Pixel::NV12,
+        Pixel::YUVJ420P,
+        Pixel::GRAY8,
+        Pixel::None,
+    ] {
+        assert!(!is_rgb(format), "{format:?}");
     }
 }

@@ -8,6 +8,7 @@ use ffmpeg::{codec, ffi};
 use ffmpeg_next as ffmpeg;
 
 use ffmpeg_safe::{Colors, DolbyVision};
+use subtitles::{Matrix, YCbCr};
 
 /// The file or stream as a whole.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,6 +34,9 @@ pub struct VideoDetails {
     pub transfer: Option<&'static str>,
     /// Full range ("pc") rather than video range ("tv"), if it says.
     pub full_range: Option<bool>,
+    /// How its pictures are encoded as Y'CbCr, as Plays decodes them,
+    /// which ASS colors are carried into; none for R'G'B'.
+    pub ycbcr: Option<YCbCr>,
     pub bit_rate: Option<u64>,
     /// Dolby Vision, which Plays reshapes into HDR whatever its transfer
     /// says: profile 5's says nothing.
@@ -88,6 +92,7 @@ impl VideoDetails {
                 .filter(|transfer| *transfer != color::TransferCharacteristic::Unspecified)
                 .and_then(|transfer| transfer.name()),
             full_range,
+            ycbcr: ycbcr(decoder.format(), colors, decoder.height()),
             bit_rate: positive(decoder.bit_rate() as i64),
             dolby_vision: DolbyVision::of(&codec::Parameters::from(decoder)).is_some(),
         }
@@ -113,6 +118,32 @@ impl AudioDetails {
             bit_rate: positive(decoder.bit_rate() as i64),
         }
     }
+}
+
+/// The matrix a frame `height` tall is encoded with, its luma weights
+/// (Kr, Kb) chosen as `decoder::set_colorspace` chooses swscale's.
+pub(super) fn matrix(space: color::Space, height: u32) -> Matrix {
+    match space {
+        color::Space::BT709 => Matrix::Bt709,
+        color::Space::FCC => Matrix::Fcc,
+        color::Space::SMPTE240M => Matrix::Smpte240M,
+        color::Space::BT2020NCL | color::Space::BT2020CL => Matrix::Bt2020,
+        color::Space::Unspecified if height >= 720 => Matrix::Bt709,
+        _ => Matrix::Bt601,
+    }
+}
+
+/// How pictures in `format`, of `colors` and `height` tall, are encoded,
+/// as `yuv` decodes them: their matrix, and the full range where they say
+/// or their format is JPEG's; none for R'G'B'.
+pub(super) fn ycbcr(format: Pixel, colors: Colors, height: u32) -> Option<YCbCr> {
+    if ffmpeg_safe::is_rgb(format) || colors.space == color::Space::RGB {
+        return None;
+    }
+    Some(YCbCr {
+        matrix: matrix(colors.space, height),
+        full_range: colors.range == color::Range::JPEG || format == Pixel::YUVJ420P,
+    })
 }
 
 /// The bits a sample its decoder says it has, or its codec has if it has

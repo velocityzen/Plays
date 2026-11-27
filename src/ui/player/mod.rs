@@ -563,7 +563,9 @@ impl PlayerView {
         let size = info
             .video_size
             .or_else(|| self.playback.local().frame().map(|frame| frame.size()))?;
+        let ycbcr = info.video_details.as_ref().and_then(|video| video.ycbcr);
         Framing::new(size, info.orientation, &self.adjustments)
+            .map(|framing| framing.with_ycbcr(ycbcr))
     }
 
     /// How pictures look changed (gamma). Surfaces take it as they are

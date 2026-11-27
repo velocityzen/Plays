@@ -215,3 +215,17 @@ fn subtitles_know_how_many_pixels_the_decoded_picture_has() {
         Some((1920.0, 1080.0))
     );
 }
+
+#[test]
+fn subtitles_know_how_its_pictures_are_encoded() {
+    use subtitles::{Matrix, YCbCr};
+    let plain = framing(Orientation::UPRIGHT, None, None);
+    assert_eq!(subtitles::render::Framing::ycbcr(&plain), None);
+    let hd = YCbCr {
+        matrix: Matrix::Bt709,
+        full_range: false,
+    };
+    let encoded = plain.with_ycbcr(Some(hd));
+    assert_eq!(subtitles::render::Framing::ycbcr(&encoded), Some(hd));
+    assert_eq!(encoded.size, plain.size);
+}
