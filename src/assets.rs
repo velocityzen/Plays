@@ -26,6 +26,7 @@ icons!(
     "display",
     "file",
     "file-play",
+    "grip",
     "info",
     "keyboard",
     "link",

@@ -22,6 +22,7 @@ mod video;
 
 pub use about::{NAME as ABOUT, ffmpeg_version};
 pub use default_player::NAME as DEFAULT_PLAYER;
+pub use languages::bind_keys;
 pub use subtitles::installed_fonts;
 
 use std::cell::Cell;
@@ -115,8 +116,8 @@ pub struct SettingsView {
     font_menu: subtitles::FontMenu,
     /// Whether the menu of audio outputs is open.
     device_menu: bool,
-    /// The list of languages whose menu of languages to add is open.
-    language_menu: Option<languages::List>,
+    /// The menu of languages to add to a list, while it's open.
+    language_menu: Option<languages::Menu>,
     /// Whether the settings file's menu is open.
     file_menu: bool,
     default_player: default_player::State,

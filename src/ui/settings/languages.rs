@@ -1,19 +1,37 @@
 //! The languages Audio and Subtitles prefer, first first: a file opens
-//! with its sound, or its subtitles, in the first of them it has. Each
-//! moves up or down or goes, and Add Language puts another last.
+//! with its sound, or its subtitles, in the first of them it has. Each is
+//! dragged to another's place, or moves up or down, or goes, and Add
+//! Language puts another last, from a menu what's typed narrows.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Corner, SharedString, div, point};
+use gpui::{
+    AnyElement, App, Context, Corner, Entity, Focusable as _, KeyBinding, Pixels, Point,
+    SharedString, Subscription, Window, actions, div, point,
+};
 
 use super::SettingsView;
 use super::form::{group, row, set};
-use crate::media::tracks::{language_name, languages};
+use crate::media::tracks::{language_name, languages, same_language};
 use crate::settings::Settings;
-use crate::ui::components::{Button, MenuRow, Panel, Popover, Sizable as _};
+use crate::ui::components::{Button, Icon, MenuRow, Panel, Popover, Sizable as _};
+use crate::ui::text_input::{Edited, TextInput};
 use crate::ui::theme::Theme;
 use crate::ui::theme::settings::{
-    LANGUAGE_BUTTON_WIDTH, LANGUAGE_MENU_MAX_HEIGHT, LANGUAGE_MENU_TOP, LANGUAGE_MENU_WIDTH,
+    LANGUAGE_BUTTON_WIDTH, LANGUAGE_DRAG_OFFSET, LANGUAGE_GRIP, LANGUAGE_MENU_MAX_HEIGHT,
+    LANGUAGE_MENU_TOP, LANGUAGE_MENU_WIDTH,
 };
+
+actions!(language_menu, [AddFirst, Shut]);
+
+const CONTEXT: &str = "LanguageMenu";
+
+/// Return adds the first language the menu shows, and Escape shuts it.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", AddFirst, Some(CONTEXT)),
+        KeyBinding::new("escape", Shut, Some(CONTEXT)),
+    ]);
+}
 
 /// Which list of languages: one pane's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +83,36 @@ impl List {
     }
 }
 
+/// The menu of languages to add to a list, while it's open: what's typed
+/// in its search narrows it.
+pub(super) struct Menu {
+    list: List,
+    search: Entity<TextInput>,
+    /// Shows what the search finds as it changes.
+    _edited: Subscription,
+}
+
+impl Menu {
+    /// The menu for `list`, its search empty and taking the keys.
+    fn open(list: List, window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
+        let search = cx.new(|cx| TextInput::new("Search", cx));
+        window.focus(&search.focus_handle(cx));
+        let edited = cx.subscribe(&search, |_, _, _: &Edited, cx| cx.notify());
+        Self {
+            list,
+            search,
+            _edited: edited,
+        }
+    }
+}
+
+/// Shut the menu, the keys going back to the window.
+fn shut(view: &mut SettingsView, window: &mut Window, cx: &mut Context<SettingsView>) {
+    view.language_menu = None;
+    window.focus(&view.focus_handle);
+    cx.notify();
+}
+
 /// The group of `list`'s languages: what it does, with Add Language, then
 /// each language, first first.
 pub(super) fn languages_group(
@@ -82,12 +130,7 @@ pub(super) fn languages_group(
         theme,
         add_language(view, list, chosen, theme, cx),
     )];
-    rows.extend(
-        chosen
-            .iter()
-            .enumerate()
-            .map(|(at, code)| row(language_name(code), None, theme, moves(list, chosen, at))),
-    );
+    rows.extend((0..chosen.len()).map(|at| language_row(list, chosen, at, theme)));
     group(Some("Languages"), theme, rows)
 }
 
@@ -97,6 +140,98 @@ fn moved(chosen: &[String], at: usize, to: usize) -> Vec<String> {
     let language = languages.remove(at);
     languages.insert(to, language);
     languages
+}
+
+/// A language being dragged to another's place in its list: which list,
+/// and where it was in it.
+struct DraggedLanguage {
+    list: List,
+    from: usize,
+}
+
+/// What follows the mouse while a language is dragged: its name, beside
+/// the pointer.
+struct DraggedName {
+    name: SharedString,
+    /// Where its row was pressed: gpui draws a drag from there, as far
+    /// from the mouse as the row's corner was.
+    pressed: Point<Pixels>,
+}
+
+impl Render for DraggedName {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get(window, cx);
+        div().child(
+            div()
+                .absolute()
+                .left(self.pressed.x + LANGUAGE_DRAG_OFFSET.x)
+                .top(self.pressed.y + LANGUAGE_DRAG_OFFSET.y)
+                .child(
+                    Panel::new()
+                        .px_2()
+                        .py_1()
+                        .text_sm()
+                        .text_color(theme.text)
+                        .child(self.name.clone()),
+                ),
+        )
+    }
+}
+
+/// The language at `at` in `list`: its name after a grip, dragged by its
+/// row onto another's to take its place, and its buttons.
+fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme) -> AnyElement {
+    let name = SharedString::from(language_name(&chosen[at]));
+    let dragged_name = name.clone();
+    let (id, key, highlight) = (list.id(), list.key(), theme.drop_highlight);
+    let chosen_then = chosen.to_vec();
+    let elsewhere = move |dragged: &DraggedLanguage| dragged.list == list && dragged.from != at;
+    div()
+        .id((SharedString::from(format!("{id}-row")), at))
+        .debug_selector(move || format!("{id}-row-{at}"))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .px_3()
+        .py_2p5()
+        .cursor_grab()
+        .on_drag(
+            DraggedLanguage { list, from: at },
+            move |_, pressed, _, cx| {
+                cx.new(|_| DraggedName {
+                    name: dragged_name.clone(),
+                    pressed,
+                })
+            },
+        )
+        .drag_over::<DraggedLanguage>(move |style, dragged, _, _| {
+            if elsewhere(dragged) {
+                style.bg(highlight)
+            } else {
+                style
+            }
+        })
+        .on_drop(move |dragged: &DraggedLanguage, _, cx| {
+            if elsewhere(dragged) {
+                set(key, moved(&chosen_then, dragged.from, at), cx);
+            }
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(
+                    Icon::new("grip")
+                        .size(LANGUAGE_GRIP)
+                        .color(theme.text_muted),
+                )
+                .child(div().min_w_0().truncate().text_sm().child(name)),
+        )
+        .child(moves(list, chosen, at))
+        .into_any_element()
 }
 
 /// The buttons that move the language at `at` up or down, or take it off.
@@ -146,13 +281,14 @@ fn add_language(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let id = list.id();
+    let menu = view.language_menu.as_ref().filter(|menu| menu.list == list);
     Popover::new(
         SharedString::from(format!("{id}-backdrop")),
         Button::new(SharedString::from(format!("{id}-add")), "Add Language")
             .icon_left("plus")
             .w(LANGUAGE_BUTTON_WIDTH)
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.language_menu = Some(list);
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.language_menu = Some(Menu::open(list, window, cx));
                 cx.notify();
             })),
     )
@@ -160,47 +296,101 @@ fn add_language(
         Corner::TopRight,
         point(LANGUAGE_BUTTON_WIDTH, LANGUAGE_MENU_TOP),
     )
-    .when(view.language_menu == Some(list), |this| {
-        this.menu(language_menu(list, chosen, theme, cx))
+    .when_some(menu, |this, menu| {
+        this.menu(language_menu(menu, chosen, theme, cx))
     })
-    .on_dismiss(cx.listener(|view, _, _, cx| {
-        view.language_menu = None;
-        cx.notify();
-    }))
+    .on_dismiss(cx.listener(|view, _, window, cx| shut(view, window, cx)))
     .into_any_element()
 }
 
-/// Every language not in `chosen`, A to Z, each adding itself last.
+/// The languages not in `chosen` that `query` finds, A to Z, as their
+/// codes and names: first those whose name starts with it or that it's a
+/// code of, then those with it elsewhere in their name or starting their
+/// code. Every one, for nothing typed.
+fn offered(chosen: &[String], query: &str) -> Vec<(&'static str, &'static str)> {
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<_> = languages()
+        .into_iter()
+        .filter(|(code, _)| !chosen.iter().any(|c| c == code))
+        .filter_map(|(code, name)| {
+            if query.is_empty() {
+                return Some((true, (code, name)));
+            }
+            let lower = name.to_lowercase();
+            let first = lower.starts_with(&query) || same_language(code, &query);
+            (first || lower.contains(&query) || code.starts_with(&query))
+                .then_some((first, (code, name)))
+        })
+        .collect();
+    // Stable, so each part stays A to Z.
+    found.sort_by_key(|&(first, _)| !first);
+    found.into_iter().map(|(_, language)| language).collect()
+}
+
+/// The search, then the languages not in `chosen` it finds, each adding
+/// itself last; Return adds the first.
 fn language_menu(
-    list: List,
+    menu: &Menu,
     chosen: &[String],
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
-    let rows = languages()
-        .into_iter()
-        .filter(|(code, _)| !chosen.iter().any(|c| c == code))
-        .map(|(code, name)| {
-            let mut added = chosen.to_vec();
-            added.push(code.to_owned());
+    let list = menu.list;
+    let offered = offered(chosen, menu.search.read(cx).text());
+    let adding = |code: &str| {
+        let mut added = chosen.to_vec();
+        added.push(code.to_owned());
+        added
+    };
+    let first = offered.first().map(|&(code, _)| adding(code));
+    let rows = offered
+        .iter()
+        .map(|&(code, name)| {
+            let added = adding(code);
             MenuRow::new(SharedString::from(format!("{}-{code}", list.id())), name)
                 .detail(div().text_color(theme.text_muted).child(code))
                 .mx_1()
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.language_menu = None;
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    shut(view, window, cx);
                     set(list.key(), &added, cx);
-                    cx.notify();
                 }))
         })
         .collect::<Vec<_>>();
-    Panel::new().occlude().w(LANGUAGE_MENU_WIDTH).child(
-        div()
-            .id(SharedString::from(format!("{}-menu", list.id())))
-            .max_h(LANGUAGE_MENU_MAX_HEIGHT)
-            .overflow_y_scroll()
-            .py_1()
-            .children(rows),
-    )
+    let none = rows.is_empty();
+    div()
+        .key_context(CONTEXT)
+        .on_action(cx.listener(move |view, _: &AddFirst, window, cx| {
+            if let Some(added) = &first {
+                shut(view, window, cx);
+                set(list.key(), added, cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &Shut, window, cx| shut(view, window, cx)))
+        .child(
+            Panel::new()
+                .occlude()
+                .w(LANGUAGE_MENU_WIDTH)
+                .child(div().px_1().pt_1().child(menu.search.clone()))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{}-menu", list.id())))
+                        .max_h(LANGUAGE_MENU_MAX_HEIGHT)
+                        .overflow_y_scroll()
+                        .py_1()
+                        .children(rows)
+                        .when(none, |this| {
+                            this.child(
+                                div()
+                                    .debug_selector(move || format!("{}-none", list.id()))
+                                    .px_3()
+                                    .py_1()
+                                    .text_sm()
+                                    .text_color(theme.text_muted)
+                                    .child("No language matches"),
+                            )
+                        }),
+                ),
+        )
 }
 
 #[cfg(test)]

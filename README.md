@@ -57,7 +57,8 @@ GPU-accelerated UI framework.
   moving, fading, changing and clipped as they say; bitmap subtitles (PGS,
   VobSub, DVB)
 - Subtitle files beside the video, in legacy encodings too
-- Preferred audio and subtitle languages
+- Preferred audio and subtitle languages, found by typing and dragged into
+  order
 - Audio and subtitle delay
 
 ### Windows and blocks

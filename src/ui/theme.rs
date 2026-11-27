@@ -640,7 +640,7 @@ pub mod gallery {
 
 /// The Settings window.
 pub mod settings {
-    use gpui::{Pixels, Size, point, px, size};
+    use gpui::{Pixels, Point, Size, point, px, size};
 
     pub const SIDEBAR_WIDTH: Pixels = px(200.);
     /// Room above the sidebar's first row: under the traffic lights on
@@ -703,6 +703,10 @@ pub mod settings {
     pub const LANGUAGE_MENU_WIDTH: Pixels = px(220.);
     /// The most the menu of languages is tall before it scrolls.
     pub const LANGUAGE_MENU_MAX_HEIGHT: Pixels = px(280.);
+    /// The grip before a chosen language, which drags it to another's place.
+    pub const LANGUAGE_GRIP: Pixels = px(14.);
+    /// Where a language dragged shows its name, from the pointer.
+    pub const LANGUAGE_DRAG_OFFSET: Point<Pixels> = point(px(12.), px(12.));
     /// The most a command's hotkey chips take before wrapping.
     pub const HOTKEY_KEYS_MAX_WIDTH: Pixels = px(280.);
     /// The most a credit's license takes in About, such as "MIT OR
