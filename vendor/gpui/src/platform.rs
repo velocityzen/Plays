@@ -613,6 +613,12 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
     fn all_font_names(&self) -> Vec<String>;
     fn font_id(&self, descriptor: &Font) -> Result<FontId>;
     fn font_metrics(&self, font_id: FontId) -> FontMetrics;
+    /// Plays: the font's OS/2 win ascent and descent, in ems, if it has an
+    /// OS/2 table and they add up to more or less than none, as libass sizes
+    /// subtitles by them.
+    fn win_metrics(&self, _font_id: FontId) -> Option<[f32; 2]> {
+        None
+    }
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>>;
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>>;
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId>;

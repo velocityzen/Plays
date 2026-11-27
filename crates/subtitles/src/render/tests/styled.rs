@@ -561,7 +561,7 @@ fn outlines_and_shadows_are_in_the_canvas_the_layout_or_the_videos_pixels() {
 /// The boxes and rules `texts` draw in a 640 × 360 picture, in order; the
 /// underline position and thickness and the x-height of the font they're
 /// drawn in, at the size it's drawn; and the first text's first baseline
-/// with letters on it.
+/// with letters on it, its font's win ascent down.
 fn backgrounds(texts: Vec<Text>) -> (Vec<(Bounds<Pixels>, Hsla)>, [f32; 4]) {
     let mut cx = TestAppContext::with_native_text();
     let cue = Arc::new(CueContent {
@@ -590,11 +590,15 @@ fn backgrounds(texts: Vec<Text>) -> (Vec<(Bounds<Pixels>, Hsla)>, [f32; 4]) {
             let (font, size) = (layout.runs[0].font_id, layout.font_size);
             let text_system = window.text_system();
             let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
+            let below = text_system.win_metrics(font).map_or_else(
+                || (f32::from(line_height) - ascent - descent) / 2.0 + ascent,
+                |[ascent, _]| ascent * f32::from(size),
+            );
             [
                 f32::from(text_system.underline_position(font, size)),
                 f32::from(text_system.underline_thickness(font, size)),
                 f32::from(text_system.x_height(font, size)),
-                f32::from(top) + (f32::from(line_height) - ascent - descent) / 2.0 + ascent,
+                f32::from(top) + below,
             ]
         });
         let backgrounds = marks
@@ -909,7 +913,7 @@ fn alike_scales_scale_a_line_and_its_boxes_twice() {
         &place(640.0, 360.0, false),
     );
     let layout = &lines[0].0.unwrapped_layout;
-    near(f32::from(layout.ascent + layout.descent), 72.0, 0.5);
+    near(f32::from(lines[0].1.size.height), 72.0, 0.01);
     let row = f32::from(layout.width);
     // Each letter's box twice as big again from where it starts, and as far
     // out as its outline twice over, across and down.
@@ -1359,9 +1363,10 @@ fn lines_wrap_at_spaces_as_their_wrap_style_says() {
     for rows in [&full, &even, &below] {
         assert_eq!(rows.iter().sum::<usize>(), count, "{rows:?}");
     }
-    let spread = |rows: &[usize]| rows.iter().max().unwrap() - rows.iter().min().unwrap();
+    // No word moved to the next row brings the two nearer the same width.
     assert!(
-        spread(&even) <= 1 && spread(&below) <= 1,
+        even.windows(2).all(|rows| rows[0] <= rows[1] + 1)
+            && below.windows(2).all(|rows| rows[1] <= rows[0] + 1),
         "{even:?} {below:?}"
     );
     assert!(
@@ -1991,4 +1996,81 @@ fn fonts_found_for_a_brought_fonts_names_before_are_found_again() {
     for width in &found[2..5] {
         near(*width, georgia_bold, 0.01);
     }
+}
+
+/// A line of `script`'s Default style.
+fn line_of(script: &Script, text: &str) -> Vec<Text> {
+    let source = format!("0,0,Default,,0,0,0,,{text}");
+    let line = Dialogue::parse(&source);
+    vec![script::parse(line.text, Some((script, &line))).unwrap()]
+}
+
+/// Verdana, `name` in its names instead, its OS/2 win ascent and descent
+/// `win`, in units of its em of 2048.
+fn verdana_with_win(name: &str, win: [i16; 2]) -> Vec<u8> {
+    let mut bytes = renamed(&format!("{SUPPLEMENTAL}/Verdana.ttf"), "Verdana", name);
+    let tables = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+    let record = (0..tables)
+        .map(|at| 12 + 16 * at)
+        .find(|&record| &bytes[record..record + 4] == b"OS/2")
+        .unwrap();
+    let os2 = u32::from_be_bytes(bytes[record + 8..record + 12].try_into().unwrap()) as usize;
+    for (at, value) in [74, 76].into_iter().zip(win) {
+        bytes[os2 + at..os2 + at + 2].copy_from_slice(&value.to_be_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn a_line_is_as_tall_as_its_fonts_win_ascent_and_descent_or_else_its_ascent_and_descent() {
+    // How big a line 36 tall is drawn, and its ascent and descent, the
+    // same for the next line in it.
+    let sized = |name: &str, win: [i16; 2]| {
+        let script = script_bringing(name, &verdana_with_win(name, win));
+        let mut texts = line_of(&script, "Subtitles");
+        texts.extend(line_of(&script, "More"));
+        let lines = lines_in(
+            texts,
+            &SubtitleStyle::default(),
+            &place(640.0, 360.0, false),
+        );
+        let sizes: Vec<(f32, f32)> = lines
+            .iter()
+            .map(|(row, area, _)| {
+                near(f32::from(area.size.height), 36.0, 0.01);
+                let layout = &row.unwrapped_layout;
+                (
+                    f32::from(layout.font_size),
+                    f32::from(layout.ascent + layout.descent),
+                )
+            })
+            .collect();
+        assert_eq!(sizes.len(), 2);
+        assert_eq!(sizes[0], sizes[1]);
+        sizes[0]
+    };
+    near(sized("Playsaa", [1500, 548]).0, 36.0, 0.01);
+    near(
+        sized("Playsab", [1000, 365]).0,
+        36.0 * 2048.0 / 1365.0,
+        0.01,
+    );
+    // Adding up to none, or none at all.
+    for (name, win) in [("Playsac", [0, 0]), ("Playsad", [1000, -1000])] {
+        let (size, tall) = sized(name, win);
+        near(tall, 36.0, 0.5);
+        assert!(size < 32.0, "{size}");
+    }
+}
+
+#[test]
+fn a_lines_baseline_is_its_fonts_win_ascent_down() {
+    // The top of its letters, drawn.
+    let top = |name: &str, win: [i16; 2]| {
+        let script = script_bringing(name, &verdana_with_win(name, win));
+        ink(&drawn(line_of(&script, "HHHH"), &SubtitleStyle::default())).unwrap()[1]
+    };
+    // Both an em, one 300 units of it lower.
+    let (high, low) = (top("Playsaa", [1500, 548]), top("Playsab", [1800, 248]));
+    near(low - high, 300.0 / 2048.0 * 36.0, 0.5);
 }

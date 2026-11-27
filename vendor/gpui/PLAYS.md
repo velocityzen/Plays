@@ -195,6 +195,9 @@ whether a font a subtitle file names is installed: it fails for one that
 isn't, where `resolve_font` falls back to another.
 `TextSystem::underline_position` and `underline_thickness` read a font's
 underline from its metrics, where subtitles draw theirs.
+`TextSystem::win_metrics` reads a font's OS/2 win ascent and descent, as
+subtitles are sized by them: `PlatformTextSystem::win_metrics` on macOS,
+none elsewhere.
 
 `src/platform/mac/text_system.rs`: a font whose features turn `kern` off
 is laid out with a kern of 0 (`kCTKernAttributeName`), as CoreText kerns

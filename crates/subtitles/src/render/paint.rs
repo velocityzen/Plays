@@ -234,8 +234,10 @@ fn paint_mark(mark: &TextMark, window_bounds: Bounds<Pixels>, window: &mut Windo
             area,
             line_height,
             align,
+            lowered,
         } => {
-            let _ = line.paint(area.origin, *line_height, *align, Some(*area), window, cx);
+            let origin = area.origin + point(px(0.), *lowered);
+            let _ = line.paint(origin, *line_height, *align, Some(*area), window, cx);
         }
         TextMark::Clipped {
             bounds,

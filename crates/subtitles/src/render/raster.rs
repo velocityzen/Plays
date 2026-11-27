@@ -93,10 +93,16 @@ fn add_paints(mark: TextMark, paints: &mut Vec<Paint>) {
             area,
             line_height,
             align,
+            lowered,
         } => paints.extend(
-            line.glyphs(area.origin, line_height, align, Some(area))
-                .into_iter()
-                .map(Paint::Glyph),
+            line.glyphs(
+                area.origin + point(px(0.), lowered),
+                line_height,
+                align,
+                Some(area),
+            )
+            .into_iter()
+            .map(Paint::Glyph),
         ),
         TextMark::Clipped {
             bounds,

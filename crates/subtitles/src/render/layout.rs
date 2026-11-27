@@ -111,12 +111,13 @@ pub(crate) enum TextMark {
         color: Hsla,
     },
     /// A line of text, wrapped into rows, each lined up across `area` as
-    /// `align` says.
+    /// `align` says, its baseline `lowered` below where gpui puts it.
     Line {
         line: Rc<WrappedLine>,
         area: Bounds<Pixels>,
         line_height: Pixels,
         align: TextAlign,
+        lowered: Pixels,
     },
     /// Marks that show only within `bounds`, or (`inverse`) only outside
     /// them.
@@ -223,6 +224,7 @@ fn plain_marks(
         },
         line_height,
         align: TextAlign::Center,
+        lowered: px(0.),
     };
     for placement in [Placement::Top, Placement::Middle, Placement::Bottom] {
         let blocks: Vec<&Block> = blocks.iter().filter(|b| b.placement == placement).collect();

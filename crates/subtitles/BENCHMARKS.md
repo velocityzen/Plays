@@ -9,7 +9,7 @@ time. Divan's `AllocProfiler` counts them; `benches/` has one file for each
 part of the crate. A frame painted keeps the text laid out before it, as
 Plays draws frames.
 
-Measured with MM-599, on an Apple M4 Max, macOS 27.2, Rust 1.100.
+Measured with MM-600, on an Apple M4 Max, macOS 27.2, Rust 1.100.
 
 ## ass
 
@@ -38,7 +38,7 @@ Measured with MM-599, on an Apple M4 Max, macOS 27.2, Rust 1.100.
 | | Allocations | Grows | Bytes | Time |
 |-|-:|-:|-:|-:|
 | `still_lines`: two | 0 | 0 | 0 B | 20 ns |
-| `moving_line` | 5 | 0 | 1.13 KB | 263 ns |
+| `moving_line` | 5 | 0 | 1.19 KB | 244 ns |
 | `karaoke` | 0 | 0 | 0 B | 17 ns |
 
 ## render, a frame
@@ -51,4 +51,4 @@ Measured with MM-599, on an Apple M4 Max, macOS 27.2, Rust 1.100.
 | `plain_laid_out`: for a 1920 × 1080 screenshot | 47 | 62 | 29.7 KB | 6.0 µs |
 | `styled_laid_out` | 78 | 69 | 49.7 KB | 8.8 µs |
 | `plain_into_pixels`: laid out, drawn | 114 | 0 | 123 KB | 645 µs |
-| `styled_into_pixels` | 90 | 0 | 140 KB | 877 µs |
+| `styled_into_pixels` | 106 | 0 | 122 KB | 780 µs |

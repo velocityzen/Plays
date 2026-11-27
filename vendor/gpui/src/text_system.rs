@@ -55,6 +55,7 @@ pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
     font_ids_by_font: RwLock<FxHashMap<Font, Result<FontId>>>,
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
+    win_metrics: RwLock<FxHashMap<FontId, Option<[f32; 2]>>>,
     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<LineWrapper>>>,
     font_runs_pool: Mutex<Vec<Vec<FontRun>>>,
@@ -66,6 +67,7 @@ impl TextSystem {
         TextSystem {
             platform_text_system,
             font_metrics: RwLock::default(),
+            win_metrics: RwLock::default(),
             raster_bounds: RwLock::default(),
             font_ids_by_font: RwLock::default(),
             wrapper_pool: Mutex::default(),
@@ -279,6 +281,20 @@ impl TextSystem {
     /// in single spaced text.
     pub fn descent(&self, font_id: FontId, font_size: Pixels) -> Pixels {
         self.read_metrics(font_id, |metrics| metrics.descent(font_size))
+    }
+
+    /// Plays: the font's OS/2 win ascent and descent, in ems, if it has
+    /// them and they add up to more or less than none, as libass sizes
+    /// subtitles by them.
+    pub fn win_metrics(&self, font_id: FontId) -> Option<[f32; 2]> {
+        if let Some(&metrics) = self.win_metrics.read().get(&font_id) {
+            return metrics;
+        }
+        *self
+            .win_metrics
+            .write()
+            .entry(font_id)
+            .or_insert_with(|| self.platform_text_system.win_metrics(font_id))
     }
 
     /// Get the recommended baseline offset for the given font and line height.

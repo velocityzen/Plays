@@ -96,6 +96,9 @@ struct Line<'a> {
     scale: (f32, f32),
     font_size: f32,
     line_height: f32,
+    /// How far below where gpui puts a row's baseline its font's win
+    /// ascent puts it, in pixels.
+    lowered: f32,
     wrap_width: f32,
     height: f32,
     /// How wide its outline is, and how far its shadow is, across and
@@ -256,18 +259,27 @@ fn shape<'a>(
     let scale = script_scale(styled, place);
     let (across, down) = scale;
     let family = family_of(styled, family, window);
-    // A script's font size is the height of a line, ascent and descent.
+    // A script's font size is the height of a line: its font's win ascent
+    // and descent, as libass sizes it, or its ascent and descent if it has
+    // none.
     let font = gpui::font(family);
     let text_system = window.text_system();
     let font_id = text_system.resolve_font(&font);
-    let cell = f32::from(text_system.ascent(font_id, px(1.)))
-        + f32::from(text_system.descent(font_id, px(1.))).abs();
+    let ascent = f32::from(text_system.ascent(font_id, px(1.)));
+    let descent = f32::from(text_system.descent(font_id, px(1.))).abs();
+    let [win_ascent, win_descent] = text_system
+        .win_metrics(font_id)
+        .unwrap_or([ascent, descent]);
+    let cell = win_ascent + win_descent;
     // No taller than the picture, whatever the script says.
     let line_height = (styled.size * down * size).min(f32::from(place.visible.size.height));
     if line_height < 1.0 {
         return None;
     }
     let font_size = line_height / cell.max(0.5);
+    // gpui puts a row's baseline as far from its middle as its ascent and
+    // descent say, libass its win ascent down.
+    let lowered = font_size * ((win_ascent - win_descent) - (ascent - descent)) / 2.0;
     let rules = Rules::of(text_system, font_id, px(font_size));
     let wrap_width = wrap_width(styled, place, across);
     let spacings = spacings(text, across * size);
@@ -332,6 +344,7 @@ fn shape<'a>(
         scale,
         font_size,
         line_height,
+        lowered,
         wrap_width,
         height,
         outline,
@@ -1027,6 +1040,7 @@ fn row_mark(line: &Line, wrapped: &Rc<WrappedLine>, top: f32, (dx, dy): (f32, f3
         },
         line_height,
         align: align(line.styled.alignment),
+        lowered: px(line.lowered),
     }
 }
 
@@ -1316,7 +1330,7 @@ fn glyphs(part: &WrappedLine, (spans, start): (&[Span], usize), rows: &[(f32, f3
 fn rule_bounds(wrapped: &WrappedLine, part: &Part, line: &Line) -> Vec<(Bounds<Pixels>, Run)> {
     let layout = &wrapped.unwrapped_layout;
     let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
-    let baseline = (line.line_height - ascent - descent) / 2.0 + ascent;
+    let baseline = (line.line_height - ascent - descent) / 2.0 + ascent + line.lowered;
     let Rules {
         underline,
         strikeout,

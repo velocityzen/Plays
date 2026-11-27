@@ -45,6 +45,9 @@ Read:
 Drawn:
 
 - in script coordinates on the picture, turned and cropped with it
+- a line as tall as its font's OS/2 win ascent and descent, its baseline
+  the win ascent down, or its ascent and descent where those add up to
+  none
 - placed by alignment and margins, or `\pos` and `\move`
 - wrapped at spaces: rows evened, wider above (WrapStyle 0) or below (3),
   as full as they go (1), or not at all (2)
@@ -92,7 +95,6 @@ Different on purpose:
 
 To do:
 
-- MM-600 OS/2's win metrics
 - MM-601 YCbCr Matrix
 - MM-589 turning, unequal scales, blur, shaped clips, drawings, fonts and
   sizes changed mid-line (a rasterizer of our own)
