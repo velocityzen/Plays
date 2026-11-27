@@ -330,7 +330,10 @@ pub(crate) fn read(
     set_discard(&mut input, Some(index));
 
     let time_base = f64::from(time_base);
+    let till_next = ffmpeg_safe::shown_till_next(parameters.id());
     let mut cues = Vec::new();
+    // The cue shown till the next, while it shows.
+    let mut showing: Option<Cue> = None;
     for (stream, packet) in input.packets() {
         if stream.index() != index {
             continue;
@@ -345,32 +348,67 @@ pub(crate) fn read(
             }
         }
         let subtitle = &subtitle.0;
-        let Some(base) = subtitle
-            .pts()
-            .map(|pts| pts as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE))
-            .or_else(|| packet.pts().map(|pts| pts as f64 * time_base))
-        else {
+        let Some((start, end)) = times(subtitle, &packet, (time_base, offset), till_next) else {
             continue;
         };
-        let base = base - offset;
-        let start = base + f64::from(subtitle.start()) / 1000.0;
-        let end = match subtitle.end() {
-            0 | u32::MAX if packet.duration() > 0 => base + packet.duration() as f64 * time_base,
-            0 | u32::MAX => start + UNKNOWN_LENGTH,
-            end => base + f64::from(end) / 1000.0,
-        };
-        let spans = spans_of(subtitle);
-        if !spans.is_empty() && end > start {
+        if let Some(shown) = showing.take()
+            && start > shown.start
+        {
             cues.push(Cue {
-                start,
-                end,
-                spans,
-                placement: placement_of(subtitle, &styles),
+                end: start,
+                ..shown
             });
         }
+        let spans = spans_of(subtitle);
+        if spans.is_empty() {
+            continue;
+        }
+        let cue = |end| Cue {
+            start,
+            end,
+            spans,
+            placement: placement_of(subtitle, &styles),
+        };
+        match end {
+            // Till the next, or for as long as cues of unknown length show.
+            None => showing = Some(cue(start + UNKNOWN_LENGTH)),
+            Some(end) if end > start => cues.push(cue(end)),
+            Some(_) => {}
+        }
     }
+    cues.extend(showing);
     cues.sort_by(|a, b| a.start.total_cmp(&b.start));
     Ok(cues)
+}
+
+/// When a decoded `subtitle` of `packet` starts and ends, on the media's
+/// timeline, which starts at `offset` in its timestamps, `time_base` apart;
+/// no end for one shown till the next.
+fn times(
+    subtitle: &ffmpeg::Subtitle,
+    packet: &ffmpeg::Packet,
+    (time_base, offset): (f64, f64),
+    till_next: bool,
+) -> Option<(f64, Option<f64>)> {
+    let decoded = subtitle
+        .pts()
+        .map(|pts| pts as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE));
+    let sent = packet.pts().map(|pts| pts as f64 * time_base);
+    // Cues shown till the next are timed by their packets, as Plays times
+    // them.
+    let base = if till_next {
+        sent.or(decoded)
+    } else {
+        decoded.or(sent)
+    }? - offset;
+    let start = base + f64::from(subtitle.start()) / 1000.0;
+    let end = match subtitle.end() {
+        u32::MAX if till_next => None,
+        0 | u32::MAX if packet.duration() > 0 => Some(base + packet.duration() as f64 * time_base),
+        0 | u32::MAX => Some(start + UNKNOWN_LENGTH),
+        end => Some(base + f64::from(end) / 1000.0),
+    };
+    Some((start, end))
 }
 
 /// A decoded subtitle's text, each of its parts on lines of its own.

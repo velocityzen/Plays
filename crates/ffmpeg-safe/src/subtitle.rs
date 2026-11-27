@@ -33,8 +33,18 @@ unsafe fn read<'a>(text: *const c_char) -> Cow<'a, str> {
     String::from_utf8_lossy(unsafe { CStr::from_ptr(text) }.to_bytes())
 }
 
+/// Whether `id`'s subtitles are given as they show, each open-ended, its
+/// `end()` `u32::MAX`, until the next, and timed by their packets: CEA-608
+/// captions, as mpv opens them. Otherwise FFmpeg gives a caption only once
+/// the next replaces it, about a second late, at the time the one before
+/// it changed.
+pub fn shown_till_next(id: codec::Id) -> bool {
+    id == codec::Id::EIA_608
+}
+
 /// A decoder for a subtitle stream, converting its text from `encoding`
-/// (an iconv name) where FFmpeg can, and as it is where it can't.
+/// (an iconv name) where FFmpeg can, and as it is where it can't. Those
+/// `shown_till_next` are given as they show.
 pub fn subtitle_decoder(
     parameters: &codec::Parameters,
     time_base: Rational,
@@ -49,6 +59,9 @@ pub fn subtitle_decoder(
         let mut options = Dictionary::new();
         if let Some(encoding) = encoding {
             options.set("sub_charenc", encoding);
+        }
+        if shown_till_next(parameters.id()) {
+            options.set("real_time", "1");
         }
         decoder.open_as_with(codec, options)?.subtitle()
     };

@@ -1,10 +1,10 @@
 use std::ffi::CStr;
 use std::ptr;
 
-use ffmpeg_next::codec::subtitle::{Ass, Text};
-use ffmpeg_next::{Rational, codec, decoder, ffi};
+use ffmpeg_next::codec::subtitle::{Ass, Rect, Text};
+use ffmpeg_next::{Packet, Rational, Subtitle, codec, decoder, ffi};
 
-use super::{ass_line, plain_text, subtitle_decoder};
+use super::{ass_line, plain_text, shown_till_next, subtitle_decoder};
 
 /// What `ass_line` and `plain_text` read of a rect holding `ass` as its
 /// ASS line and `text` as its plain text, as a decoder leaves it; null
@@ -44,16 +44,21 @@ fn a_rect_without_text_reads_as_empty() {
     assert_eq!(read(None, None), (String::new(), String::new()));
 }
 
-/// Codec parameters of SubRip text.
-fn subrip() -> codec::Parameters {
+/// Codec parameters of subtitles in `id`'s codec.
+fn parameters(id: ffi::AVCodecID) -> codec::Parameters {
     let mut parameters = codec::Parameters::new();
     // SAFETY: the parameters are ours; these are FFmpeg's numbers.
     unsafe {
         let raw = parameters.as_mut_ptr();
         (*raw).codec_type = ffi::AVMediaType::AVMEDIA_TYPE_SUBTITLE;
-        (*raw).codec_id = ffi::AVCodecID::AV_CODEC_ID_SUBRIP;
+        (*raw).codec_id = id;
     }
     parameters
+}
+
+/// Codec parameters of SubRip text.
+fn subrip() -> codec::Parameters {
+    parameters(ffi::AVCodecID::AV_CODEC_ID_SUBRIP)
 }
 
 /// The encoding `decoder` converts its text from, and the time base it
@@ -87,4 +92,47 @@ fn a_subtitle_decoder_converts_from_its_encoding_where_ffmpeg_can() {
     assert_eq!(open(None), (None, time_base));
     let none = codec::Parameters::new();
     assert!(subtitle_decoder(&none, time_base, None).is_err());
+}
+
+/// A packet of CEA-608 byte pairs for the first field at `pts`, each byte
+/// given its odd parity.
+fn captions(pairs: &[[u8; 2]], pts: i64) -> Packet {
+    let odd = |byte: u8| {
+        if byte.count_ones().is_multiple_of(2) {
+            byte | 0x80
+        } else {
+            byte
+        }
+    };
+    let data: Vec<u8> = pairs
+        .iter()
+        .flat_map(|&[hi, lo]| [0xfc, odd(hi), odd(lo)])
+        .collect();
+    let mut packet = Packet::copy(&data);
+    packet.set_pts(Some(pts));
+    packet
+}
+
+#[test]
+fn a_caption_is_given_as_it_shows_till_the_next() {
+    assert!(shown_till_next(codec::Id::EIA_608));
+    assert!(!shown_till_next(codec::Id::SUBRIP));
+    let eia_608 = parameters(ffi::AVCodecID::AV_CODEC_ID_EIA_608);
+    let mut decoder = subtitle_decoder(&eia_608, Rational::new(1, 1000), None).unwrap();
+    // Loading a caption, on row 15, HI, then its end, which shows it.
+    let shown = captions(&[[0x14, 0x20], [0x14, 0x70], *b"HI", [0x14, 0x2f]], 1000);
+    let mut subtitle = Subtitle::new();
+    assert!(decoder.decode(&shown, &mut subtitle).unwrap());
+    let lines: Vec<_> = subtitle
+        .rects()
+        .filter_map(|rect| match rect {
+            Rect::Ass(line) => Some(ass_line(&line).into_owned()),
+            _ => None,
+        })
+        .collect();
+    let end = subtitle.end();
+    // SAFETY: frees what the decoder allocated for the subtitle.
+    unsafe { ffi::avsubtitle_free(subtitle.as_mut_ptr()) };
+    assert_eq!(end, u32::MAX);
+    assert_eq!(lines, [r"0,0,Default,,0,0,0,,{\an7}{\pos(38,243)}HI"]);
 }

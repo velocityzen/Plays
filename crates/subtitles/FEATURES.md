@@ -160,11 +160,11 @@ To do:
 ## CEA-608
 
 Read, as tracks of their own (MP4 `c608`, MXF): words, rows in the third
-they're in, italics, CC1, pop-on, roll-up, paint-on.
+they're in, italics, CC1, pop-on, roll-up, paint-on; each caption as it's
+shown, till the next, on screen and cast.
 
 To do:
 
-- MM-606 timing; the cast's last caption
 - MM-611 colours, underline
 - MM-614 captions in the video stream; `.scc`
 

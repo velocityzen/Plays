@@ -57,6 +57,8 @@ pub struct SubtitleDecoder {
     canvas: Option<(u32, u32)>,
     /// How an ASS or SSA track's lines are drawn.
     script: Option<Script>,
+    /// Whether its cues are given as they show, each till the next.
+    till_next: bool,
 }
 
 impl SubtitleDecoder {
@@ -80,6 +82,7 @@ impl SubtitleDecoder {
             decoder,
             time_base: f64::from(time_base),
             canvas,
+            till_next: ffmpeg_safe::shown_till_next(parameters.id()),
         })
     }
 
@@ -100,13 +103,18 @@ impl SubtitleDecoder {
             }
         }
         let subtitle = &subtitle.0;
-        let base = subtitle
-            .pts()
-            .map(|pts| pts as f64 / AV_TIME_BASE)
-            .or_else(|| packet.pts().map(|pts| pts as f64 * self.time_base))?
-            - offset;
+        let decoded = subtitle.pts().map(|pts| pts as f64 / AV_TIME_BASE);
+        let sent = packet.pts().map(|pts| pts as f64 * self.time_base);
+        // Cues shown till the next are timed by their packets, as mpv times
+        // them all: FFmpeg gives them the time the one before changed.
+        let base = if self.till_next {
+            sent.or(decoded)
+        } else {
+            decoded.or(sent)
+        }? - offset;
         let start = base + f64::from(subtitle.start()) / 1000.0;
         let end = match subtitle.end() {
+            u32::MAX if self.till_next => None,
             0 | u32::MAX => {
                 (packet.duration() > 0).then(|| base + packet.duration() as f64 * self.time_base)
             }

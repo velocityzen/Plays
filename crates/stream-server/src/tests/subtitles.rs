@@ -296,6 +296,31 @@ fn an_ass_cue_goes_where_its_style_or_tags_put_it() {
 }
 
 #[test]
+fn a_caption_shows_from_when_its_shown_till_the_next() {
+    // Shown at a second and wiped at three, shown at four, replaced at
+    // five and wiped then too, and shown at six and left.
+    let (hi, ok, wipe) = ("9420 9470 c849 942f", "9420 9470 4fcb 942f", "942c");
+    let scc = format!(
+        "Scenarist_SCC V1.0\n\n00:00:01:00\t{hi}\n\n00:00:03:00\t{wipe}\n\n\
+         00:00:04:00\t{ok}\n\n00:00:05:00\t{hi}\n\n00:00:05:00\t{wipe}\n\n\
+         00:00:06:00\t{ok}\n"
+    );
+    let cues = cues_of(written("captions", "captions.scc", &scc));
+    let timed: Vec<_> = cues
+        .iter()
+        .map(|cue| (cue.start, cue.end, cue.spans.clone()))
+        .collect();
+    assert_eq!(
+        timed,
+        [
+            (1.0, 3.0, vec![span("HI", false, false)]),
+            (4.0, 5.0, vec![span("OK", false, false)]),
+            (6.0, 6.0 + UNKNOWN_LENGTH, vec![span("OK", false, false)])
+        ]
+    );
+}
+
+#[test]
 fn delays_cues_keeping_them_from_before_the_start() {
     let cue = |start, end| Cue {
         start,

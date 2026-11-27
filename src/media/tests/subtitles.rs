@@ -3,27 +3,52 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use subtitles::ass::{self, Moment};
-use subtitles::{Fonts, Text};
+use subtitles::{Cue, Fonts, Text};
 
 use super::attached_fonts;
 use crate::files::test_folder;
 use crate::media::external::SubtitleFile;
 
-/// The texts of the cues in a subtitle file named `name`, made of
-/// `contents`.
-fn decoded(name: &str, contents: &str) -> Vec<Text> {
+/// The cues of a subtitle file named `name`, made of `contents`.
+fn cues(name: &str, contents: &str) -> Vec<Cue> {
     let folder = test_folder(name);
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join(name);
     fs::write(&path, contents).unwrap();
     let (mut decoder, mut file) =
         SubtitleFile::open(&path, 0, None, None, &AtomicBool::new(false)).unwrap();
-    let mut texts = Vec::new();
+    let mut cues = Vec::new();
     while let Some(packet) = file.next(f64::INFINITY) {
-        let content = decoder.decode(packet, 0.0).and_then(|cue| cue.content);
-        texts.extend(content.iter().flat_map(|content| content.texts.clone()));
+        cues.extend(decoder.decode(packet, 0.0));
     }
-    texts
+    cues
+}
+
+/// The texts of the cues in a subtitle file named `name`, made of
+/// `contents`.
+fn decoded(name: &str, contents: &str) -> Vec<Text> {
+    cues(name, contents)
+        .iter()
+        .flat_map(|cue| cue.content.iter().flat_map(|content| content.texts.clone()))
+        .collect()
+}
+
+#[test]
+fn a_caption_shows_from_when_its_shown_till_the_next() {
+    // Loaded and shown at a second, wiped at three.
+    let scc = "Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9470 c849 942f\n\n00:00:03:00\t942c\n";
+    let cues: Vec<_> = cues("captions.scc", scc)
+        .iter()
+        .map(|cue| {
+            let texts = cue.content.iter().flat_map(|content| &content.texts);
+            let text: Vec<_> = texts.map(|text| text.text.clone()).collect();
+            (cue.start, cue.end, text)
+        })
+        .collect();
+    assert_eq!(
+        cues,
+        [(1.0, None, vec!["HI".to_owned()]), (3.0, None, Vec::new())]
+    );
 }
 
 #[test]
