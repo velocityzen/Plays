@@ -42,10 +42,19 @@ const PLAIN: Look = Look {
     spacing: 0.0,
 };
 
-/// A font's features for letters spaced apart: no ligatures, as libass
-/// shapes them.
-static UNLIGATED: LazyLock<FontFeatures> =
-    LazyLock::new(|| FontFeatures(Arc::new(vec![("liga".into(), 0), ("clig".into(), 0)])));
+/// A font's features, as libass shapes letters: kerned or not, then, for
+/// letters spaced apart, without ligatures.
+static FEATURES: LazyLock<[[FontFeatures; 2]; 2]> = LazyLock::new(|| {
+    let off = |tags: &[&str]| {
+        FontFeatures(Arc::new(
+            tags.iter().map(|&tag| (tag.to_owned(), 0)).collect(),
+        ))
+    };
+    [
+        [off(&["kern"]), off(&["kern", "liga", "clig"])],
+        [off(&[]), off(&["liga", "clig"])],
+    ]
+});
 
 /// Where a line's underlines and strikethroughs go, in pixels: how far
 /// below its baseline the underline's middle is, how far above it the
@@ -648,9 +657,10 @@ fn swept(singing: Singing) -> bool {
 }
 
 /// A run for each span of `text` within `range`, in `font` and the color
-/// of its look `color` picks, without ligatures where its letters are
-/// spaced apart.
+/// of its look `color` picks, kerned as its script says and without
+/// ligatures where its letters are spaced apart.
 fn runs(text: &Text, range: Range<usize>, font: &Font, color: Color) -> Vec<TextRun> {
+    let kerned = text.styled.as_ref().is_some_and(|styled| styled.kerning);
     let mut end = 0;
     text.spans
         .iter()
@@ -673,11 +683,9 @@ fn runs(text: &Text, range: Range<usize>, font: &Font, color: Color) -> Vec<Text
                 } else {
                     FontStyle::Normal
                 },
-                features: if span.look.is_some_and(|look| look.spacing != 0.0) {
-                    UNLIGATED.clone()
-                } else {
-                    font.features.clone()
-                },
+                features: FEATURES[usize::from(kerned)]
+                    [usize::from(span.look.is_some_and(|look| look.spacing != 0.0))]
+                .clone(),
                 ..font.clone()
             },
             color: rgba(color(&span.look.unwrap_or(PLAIN), first)).into(),

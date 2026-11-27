@@ -193,6 +193,10 @@ isn't, where `resolve_font` falls back to another.
 `TextSystem::underline_position` and `underline_thickness` read a font's
 underline from its metrics, where subtitles draw theirs.
 
+`src/platform/mac/text_system.rs`: a font whose features turn `kern` off
+is laid out with a kern of 0 (`kCTKernAttributeName`), as CoreText kerns
+whatever its features say.
+
 Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
 `src/window.rs`, `src/platform/blade/blade_yuv.rs`, `blade_renderer.rs`
 and `shaders.wgsl`):

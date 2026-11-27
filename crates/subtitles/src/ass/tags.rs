@@ -483,6 +483,7 @@ struct Base {
     /// As the line has them, else its style; none if it isn't a script's.
     margins: Option<[f32; 3]>,
     borders: Option<(f32, f32)>,
+    kerning: bool,
     layer: i32,
     read_order: Option<i32>,
     /// How its Banner or Scroll effect moves it, from its start.
@@ -521,6 +522,7 @@ pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text>
             std::array::from_fn(|at| line.margins[at].unwrap_or(style.margins[at]))
         }),
         borders: script.and_then(|(script, _)| script.borders),
+        kerning: script.is_some_and(|(script, _)| script.kerning),
         layer: script.map_or(0, |(_, line)| line.layer),
         read_order: script.and_then(|(_, line)| line.read_order),
         scroll,
@@ -741,6 +743,7 @@ impl Tagged {
                 outline: first.look.outline_width,
                 shadow: first.look.shadow_offset,
                 borders: base.borders,
+                kerning: base.kerning,
                 border_style: base.border_style,
                 wrap: wrapping(self.wrap),
                 layer: base.layer,

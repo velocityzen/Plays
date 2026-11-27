@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::anyhow;
 use cocoa::appkit::CGFloat;
-use collections::HashMap;
+use collections::{HashMap, HashSet};
 use core_foundation::{
     attributed_string::CFMutableAttributedString,
     base::{CFRange, TCFType},
@@ -25,7 +25,7 @@ use core_text::{
         kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait, kCTFontWidthTrait,
     },
     line::CTLine,
-    string_attributes::kCTFontAttributeName,
+    string_attributes::{kCTFontAttributeName, kCTKernAttributeName},
 };
 use font_kit::{
     font::Font as FontKitFont,
@@ -67,6 +67,9 @@ struct MacTextSystemState {
     font_ids_by_postscript_name: HashMap<String, FontId>,
     font_ids_by_font_key: HashMap<FontKey, SmallVec<[FontId; 4]>>,
     postscript_names_by_font_id: HashMap<FontId, String>,
+    /// Fonts whose features turn `kern` off, which CoreText kerns whatever
+    /// their features say: they're laid out with a kern of 0.
+    unkerned: HashSet<FontId>,
     /// UTF-16 indices of ZWNJS
     zwnjs_scratch_space: Vec<usize>,
 }
@@ -81,6 +84,7 @@ impl MacTextSystem {
             font_ids_by_postscript_name: HashMap::default(),
             font_ids_by_font_key: HashMap::default(),
             postscript_names_by_font_id: HashMap::default(),
+            unkerned: HashSet::default(),
             zwnjs_scratch_space: Vec::new(),
         }))
     }
@@ -283,6 +287,13 @@ impl MacTextSystemState {
 
             let font_id = FontId(self.fonts.len());
             font_ids.push(font_id);
+            if features
+                .tag_value_list()
+                .iter()
+                .any(|(tag, value)| tag == "kern" && *value == 0)
+            {
+                self.unkerned.insert(font_id);
+            }
             let postscript_name = font.postscript_name().unwrap();
             self.font_ids_by_postscript_name
                 .insert(postscript_name.clone(), font_id);
@@ -479,6 +490,9 @@ impl MacTextSystemState {
                         kCTFontAttributeName,
                         &font.native_font().clone_with_font_size(font_size.into()),
                     );
+                    if self.unkerned.contains(&run.font_id) {
+                        string.set_attribute(cf_range, kCTKernAttributeName, &CFNumber::from(0.0));
+                    }
                 }
             }
         }

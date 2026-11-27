@@ -11,7 +11,7 @@ Read:
 - sections by how they start, byte order marks; whole numbers, colours
   and flags as libass reads them
 - PlayResX and PlayResY, one from the other in whole numbers, 384×288
-  without either; WrapStyle; ScriptType
+  without either; WrapStyle; ScriptType; Kerning
 - ScaledBorderAndShadow, without it yes for scripts with Format lines of
   their own and FFmpeg's conversions; LayoutResX and LayoutResY
 - `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
@@ -55,6 +55,7 @@ Drawn:
   outlined and shadowed with the text
 - letters set apart by their spacing times `\fscx`, the last too, without
   ligatures
+- kerned only as Kerning says, not without it
 - the first letter's `\fscx` and `\fscy`, where alike; a scale of none
   not drawn
 - BorderStyle 3: a box behind each run with an outline or shadow, in its

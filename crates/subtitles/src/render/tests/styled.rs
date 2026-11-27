@@ -863,11 +863,41 @@ fn letters_set_apart_are_not_ligatures() {
     let font = gpui::font(FONT);
     let unligated: Vec<bool> = runs(text, 0..text.text.len(), &font, fill_of)
         .iter()
-        .map(|run| run.font.features == *UNLIGATED)
+        .map(|run| run.font.features == FEATURES[0][1])
         .collect();
     assert_eq!(unligated, [false, true, false]);
     let glyphs = |text: &str| spread(text, 640.0)[0].1.len();
     assert_eq!((glyphs("fi"), glyphs(r"{\fsp1}fi")), (1, 2));
+}
+
+#[test]
+fn letters_are_kerned_only_as_the_script_says() {
+    let spaced = |info: &str, text: &str| {
+        let script = script_with(FONT, info);
+        let line = format!("0,0,Default,,0,0,0,,{text}");
+        let line = Dialogue::parse(&line);
+        let text = script::parse(line.text, Some((&script, &line))).unwrap();
+        let lines = lines_in(
+            vec![text],
+            &SubtitleStyle::default(),
+            &place(640.0, 360.0, false),
+        );
+        f32::from(lines[0].0.unwrapped_layout.width)
+    };
+    let width = |info: &str| spaced(info, "AVAVAVAV");
+    let (kerned, not) = (width("Kerning: yes"), width(""));
+    assert!(kerned < not - 1.0, "{kerned} {not}");
+    near(width("Kerning: no"), not, 0.01);
+    near(width("Kerning: 1"), kerned, 0.01);
+    // Letters set apart too, though not as ligatures.
+    let (kerned, not) = (
+        spaced("Kerning: yes", r"{\fsp1}AVAVAVAV"),
+        spaced("", r"{\fsp1}AVAVAVAV"),
+    );
+    assert!(kerned < not - 1.0, "{kerned} {not}");
+    let off = |kerned: bool| FEATURES[usize::from(kerned)][1].tag_value_list().to_vec();
+    assert_eq!(off(true), [("liga".to_owned(), 0), ("clig".to_owned(), 0)]);
+    assert_eq!(off(false)[0], ("kern".to_owned(), 0));
 }
 
 #[test]

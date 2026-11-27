@@ -297,6 +297,8 @@ pub struct Styled {
     pub borders: Option<(f32, f32)>,
     /// What's drawn around its letters, as its style's BorderStyle says.
     pub border_style: BorderStyle,
+    /// Its letters are kerned, as its script's Kerning says.
+    pub kerning: bool,
     /// How many times bigger its first letter's `\fscx` and `\fscy` make it,
     /// where they're alike, which `size` is already: VSFilter's boxes are
     /// that much bigger again. 1 where they aren't (MM-589).

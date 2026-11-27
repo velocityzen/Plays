@@ -69,6 +69,8 @@ pub struct Script {
     pub(super) borders: Option<(f32, f32)>,
     /// LayoutResX and LayoutResY, if it has both.
     pub(super) layout: Option<(f32, f32)>,
+    /// Its letters are kerned, as its Kerning says; not without one.
+    pub(super) kerning: bool,
 }
 
 /// A style a script names, as its lines start out.
@@ -134,7 +136,7 @@ impl Script {
         let (mut width, mut height) = (None, None);
         let mut styles = Vec::new();
         let mut events = Fields::FFMPEG;
-        let mut wrap = 0;
+        let (mut wrap, mut kerning) = (0, false);
         let (mut scaled, mut layout) = (None, (0, 0));
         // Whether its styles are SSA's, as its ScriptType or styles section
         // says, a Format line not as one of its kind's always is, which of
@@ -181,6 +183,7 @@ impl Script {
                 ("[script info]", "layoutresy") => layout.1 = integer(value),
                 ("[script info]", "wrapstyle") => wrap = integer(value),
                 ("[script info]", "scaledborderandshadow") => scaled = Some(yes(value)),
+                ("[script info]", "kerning") => kerning = yes(value),
                 ("[script info]", "scripttype") => legacy = legacy_type(value).or(legacy),
                 ("[v4+ styles]" | "[v4 styles]", "format") => {
                     custom |= value != standard(SSA_FORMAT, FORMAT);
@@ -225,6 +228,7 @@ impl Script {
             wrap,
             borders,
             layout,
+            kerning,
         }
     }
 
