@@ -1,5 +1,8 @@
+use gpui::{TestAppContext, px, size};
+
 use super::*;
 use crate::media::details::{AudioDetails, ContainerDetails, VideoDetails};
+use crate::ui::testing::{self, find, fixture};
 
 #[test]
 fn numbers_read_as_people_write_them() {
@@ -130,4 +133,35 @@ fn hdr_and_live_streams_say_so() {
     assert!(rows.contains(&"Time: 0:12.0 · live".to_owned()));
     assert!(rows.contains(&"Downloaded: 1.2 s · buffering".to_owned()));
     assert!(rows.contains(&"Color: HDR PQ · bt2020".to_owned()));
+}
+
+#[gpui::test]
+fn the_console_stays_within_its_block_above_the_controls(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    let block = window
+        .read_with(&cx, |workspace, _| workspace.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |view, cx| view.turn_console(|_| true, cx));
+    let clearance = block.read_with(&cx, |view, _| view.subtitle_clearance());
+    for (width, height) in [(900., 700.), (300., 220.), (200., 160.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        let room = find(&mut cx, "block-0");
+        let console = find(&mut cx, "console");
+        assert!(
+            console.origin.x >= room.origin.x + INSET && console.right() <= room.right() - INSET,
+            "{width}×{height}: across, {console:?} in {room:?}"
+        );
+        assert!(
+            console.origin.y >= room.origin.y + TOP
+                && console.bottom() <= room.bottom() - clearance - INSET,
+            "{width}×{height}: down, {console:?} in {room:?}"
+        );
+    }
 }

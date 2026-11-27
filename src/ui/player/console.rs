@@ -80,22 +80,41 @@ impl PlayerView {
                         .child(div().min_w_0().child(value))
                 }))
         });
+        // Within the block, above its controls: its lines wrap where it's
+        // narrow, and it scrolls where it's short.
         Some(
             div()
+                .debug_selector(|| "console-room".into())
                 .absolute()
                 .top(TOP)
                 .left(INSET)
-                .max_w(MAX_WIDTH)
+                .right(INSET)
+                .bottom(self.subtitle_clearance() + INSET)
+                .flex()
+                .flex_col()
+                .items_start()
                 .child(
                     Panel::new()
                         .overlay()
+                        .max_w(MAX_WIDTH)
+                        .max_h_full()
+                        .min_h_0()
                         .flex()
                         .flex_col()
-                        .gap_2()
                         .font_family(FONT)
                         .text_xs()
                         .text_color(overlay::text())
-                        .children(sections),
+                        .child(
+                            div()
+                                .id("console-lines")
+                                .debug_selector(|| "console".into())
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(sections),
+                        ),
                 ),
         )
     }
