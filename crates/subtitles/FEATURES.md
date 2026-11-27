@@ -36,7 +36,8 @@ Read:
 - `\fad` `\fade`
 - `\t` on colours, alphas, sizes, outlines, shadows and clips; other tags
   in it at once
-- `\k` `\ko` `\kf` `\K` `\kt`
+- `\k` `\ko` `\kf` `\K` `\kt`, timed as libass times them, lengths less
+  than none too
 
 Drawn:
 
@@ -55,6 +56,8 @@ Drawn:
 - outlines and shadows across and down on their own, in the canvas, the
   LayoutRes or the video's pixels
 - rectangular clips on screen, in screenshots and Picture in Picture
+- `\kf` and `\K` swept from the left; what of a syllable a row or a change
+  of style starts, sung as it ends
 - karaoke, moves, fades and transitions at each moment, from lines read
   once
 
@@ -72,7 +75,6 @@ Different on purpose:
 
 To do:
 
-- MM-597 `\kf` and `\K` sweeps
 - MM-598 Banner and Scroll
 - MM-599 Spacing, `\fsp`, equal scales
 - MM-600 fonts in the file and attachments, font matching, Kerning

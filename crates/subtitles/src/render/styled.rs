@@ -22,7 +22,7 @@ use gpui::{
     WindowTextSystem, WrappedLine, point, px, rgba, size,
 };
 
-use crate::cue::{BorderStyle, Look, Span, Styled, Text, Wrap};
+use crate::cue::{BorderStyle, Look, Singing, Span, Styled, Text, Wrap};
 use crate::render::layout::{TextMark, TextPlace, row_widths};
 use crate::render::theme::{ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS};
 
@@ -70,6 +70,8 @@ struct Line<'a> {
     fills: Vec<Rc<WrappedLine>>,
     outlines: Vec<Rc<WrappedLine>>,
     shadows: Vec<Rc<WrappedLine>>,
+    /// Its rows in their fills, for karaoke sweeps part way through.
+    sung: Vec<Rc<WrappedLine>>,
     /// Where in `text` each row starts, in bytes.
     starts: Vec<usize>,
     /// How many pixels a unit of the script is, across and down.
@@ -233,16 +235,10 @@ fn shape<'a>(
     }
     let font_size = line_height / cell.max(0.5);
     let rules = Rules::of(text_system, font_id, px(font_size));
-    let visible = f32::from(place.visible.size.width);
-    let [left, right, _] = styled.margins;
-    let wrap_width = match styled.position {
-        Some(_) => (styled.canvas.0 - left - right) * across,
-        None => visible - (left + right) * across,
-    }
-    .max(visible * MIN_WRAP);
+    let wrap_width = wrap_width(styled, place, across);
     // Each part between line breaks, in a row of its own unless it's to
     // wrap, in which case each row is shaped on its own.
-    let shape_range = |range: Range<usize>, color: fn(&Look) -> u32, window: &mut Window| {
+    let shape_range = |range: Range<usize>, color: Color, window: &mut Window| {
         let runs = runs(text, range.clone(), &font, color);
         window
             .text_system()
@@ -256,10 +252,10 @@ fn shape<'a>(
             .map(|lines| lines.into_iter().map(Rc::new).collect::<Vec<_>>())
             .unwrap_or_default()
     };
-    let parts = shape_range(0..text.text.len(), |look| look.fill, window);
+    let parts = shape_range(0..text.text.len(), fill_of, window);
     let rows = rows_of(&text.text, &parts, wrap_width, styled.wrap);
     let wrapped = rows.len() > parts.len();
-    let shaped = |color: fn(&Look) -> u32, window: &mut Window| {
+    let shaped = |color: Color, window: &mut Window| {
         if wrapped {
             rows.iter()
                 .flat_map(|row| shape_range(row.clone(), color, window))
@@ -274,17 +270,22 @@ fn shape<'a>(
     let shadow = [styled.shadow[0] * x, styled.shadow[1] * y];
     let border_style = styled.border_style;
     let fills = if wrapped {
-        shaped(|look| look.fill, window)
+        shaped(fill_of, window)
     } else {
         parts
     };
     let outlines = if outline.iter().any(|&width| width > 0.0) && border_style != BorderStyle::Box {
-        shaped(|look| look.outline, window)
+        shaped(outline_of, window)
     } else {
         Vec::new()
     };
     let shadows = if shadow != [0.0; 2] && border_style == BorderStyle::Outline {
-        shaped(|look| look.shadow, window)
+        shaped(|look, _| look.shadow, window)
+    } else {
+        Vec::new()
+    };
+    let sung = if sweeping(text) {
+        shaped(|look, _| look.fill, window)
     } else {
         Vec::new()
     };
@@ -301,6 +302,7 @@ fn shape<'a>(
         fills,
         outlines,
         shadows,
+        sung,
         starts,
         scale,
         font_size,
@@ -316,6 +318,26 @@ fn shape<'a>(
         kept: None,
         clip,
     })
+}
+
+/// How wide `styled`'s rows go, `across` pixels a unit of its script: its
+/// canvas or the picture, but for its margins, a quarter of the picture at
+/// least.
+fn wrap_width(styled: &Styled, place: &TextPlace, across: f32) -> f32 {
+    let visible = f32::from(place.visible.size.width);
+    let [left, right, _] = styled.margins;
+    match styled.position {
+        Some(_) => (styled.canvas.0 - left - right) * across,
+        None => visible - (left + right) * across,
+    }
+    .max(visible * MIN_WRAP)
+}
+
+/// A karaoke sweep of `text`'s is part way through.
+fn sweeping(text: &Text) -> bool {
+    text.spans
+        .iter()
+        .any(|span| span.look.and_then(|look| look.singing()).is_some_and(swept))
 }
 
 /// Where `styled`'s clip shows on the picture, and whether it's inverse.
@@ -486,9 +508,35 @@ fn filled(words: &[Word], width: f32, up: bool) -> Vec<Range<usize>> {
     rows
 }
 
+/// Picks a color of a look, for a span's first row or (if not) another.
+type Color = fn(&Look, bool) -> u32;
+
+/// What a span's letters are filled with: its secondary color part way
+/// through its karaoke syllable, but where its first row's are sung.
+fn fill_of(look: &Look, first: bool) -> u32 {
+    match look.singing() {
+        Some(singing) if !first || singing.part < 1.0 => look.secondary,
+        _ => look.fill,
+    }
+}
+
+/// How a span's letters are outlined: not at all part way through a `\ko`
+/// syllable, but in its first row.
+fn outline_of(look: &Look, first: bool) -> u32 {
+    match look.singing() {
+        Some(singing) if !first && !singing.outlined => look.outline & 0xffff_ff00,
+        _ => look.outline,
+    }
+}
+
+/// Part of a row of it is sung, and part not.
+fn swept(singing: Singing) -> bool {
+    singing.part > 0.0 && singing.part < 1.0
+}
+
 /// A run for each span of `text` within `range`, in `font` and the color
 /// of its look `color` picks.
-fn runs(text: &Text, range: Range<usize>, font: &Font, color: fn(&Look) -> u32) -> Vec<TextRun> {
+fn runs(text: &Text, range: Range<usize>, font: &Font, color: Color) -> Vec<TextRun> {
     let mut end = 0;
     text.spans
         .iter()
@@ -496,9 +544,9 @@ fn runs(text: &Text, range: Range<usize>, font: &Font, color: fn(&Look) -> u32) 
             let start = end;
             end += span.len;
             let len = end.min(range.end).saturating_sub(start.max(range.start));
-            (len > 0).then_some((span, len))
+            (len > 0).then_some((span, len, start >= range.start))
         })
-        .map(|(span, len)| TextRun {
+        .map(|(span, len, first)| TextRun {
             len,
             font: Font {
                 weight: if span.bold {
@@ -513,7 +561,7 @@ fn runs(text: &Text, range: Range<usize>, font: &Font, color: fn(&Look) -> u32) 
                 },
                 ..font.clone()
             },
-            color: rgba(color(&span.look.unwrap_or(PLAIN))).into(),
+            color: rgba(color(&span.look.unwrap_or(PLAIN), first)).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -712,25 +760,13 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
 /// shadowed with it; or for BorderStyle 4, a box behind it all; clipped, if
 /// it is.
 fn marks(line: &Line) -> Vec<TextMark> {
-    let align = align(line.styled.alignment);
-    let line_height = px(line.line_height);
-    let (x, _) = line.origin;
-    let parts = parts(line, align);
-    let text = |wrapped: &Rc<WrappedLine>, top: f32, (dx, dy): (f32, f32)| {
-        let tall = wrapped.size(line_height).height;
-        TextMark::Line {
-            line: wrapped.clone(),
-            area: Bounds {
-                origin: point(px(x + dx), px(top + dy)),
-                size: size(px(line.wrap_width), tall),
-            },
-            line_height,
-            align,
-        }
+    let parts = parts(line, align(line.styled.alignment));
+    let text = |wrapped: &Rc<WrappedLine>, top: f32, offset: (f32, f32)| {
+        row_mark(line, wrapped, top, offset)
     };
     let fill = background;
-    // Each part's underlines and strikethroughs, and how they look.
-    let ruled: Vec<(Bounds<Pixels>, Look)> = line
+    // Each part's underlines and strikethroughs, and the runs they're of.
+    let ruled: Vec<(Bounds<Pixels>, Run)> = line
         .fills
         .iter()
         .zip(&parts)
@@ -764,10 +800,10 @@ fn marks(line: &Line) -> Vec<TextMark> {
         }
         if !line.shadows.is_empty() {
             let grown = if opaque { line.outline } else { [0.0; 2] };
-            marks.extend(ruled.iter().map(|&(bounds, look)| {
+            marks.extend(ruled.iter().map(|&(bounds, run)| {
                 fill(
                     grow(bounds, grown) + point(px(shadowed.0), px(shadowed.1)),
-                    look.shadow,
+                    run.look.shadow,
                 )
             }));
         }
@@ -775,11 +811,9 @@ fn marks(line: &Line) -> Vec<TextMark> {
             marks.extend(ring.iter().map(|&offset| text(outline, part.top, offset)));
         }
         if outlined {
-            marks.extend(
-                ruled
-                    .iter()
-                    .map(|&(bounds, look)| fill(grow(bounds, line.outline), look.outline)),
-            );
+            marks.extend(ruled.iter().map(|&(bounds, run)| {
+                fill(grow(bounds, line.outline), outline_of(&run.look, run.first))
+            }));
         }
     }
     for (wrapped, part) in line.fills.iter().zip(&parts) {
@@ -787,9 +821,10 @@ fn marks(line: &Line) -> Vec<TextMark> {
     }
     marks.extend(
         ruled
-            .into_iter()
-            .map(|(bounds, look)| fill(bounds, look.fill)),
+            .iter()
+            .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first))),
     );
+    marks.extend(sweeps(line, &parts, &ruled));
     match line.clip {
         Some((bounds, inverse)) => vec![TextMark::Clipped {
             bounds,
@@ -798,6 +833,61 @@ fn marks(line: &Line) -> Vec<TextMark> {
         }],
         None => marks,
     }
+}
+
+/// A row of `line` shaped as `wrapped`, from `top`, `offset` from where it
+/// goes.
+fn row_mark(line: &Line, wrapped: &Rc<WrappedLine>, top: f32, (dx, dy): (f32, f32)) -> TextMark {
+    let line_height = px(line.line_height);
+    let (x, _) = line.origin;
+    TextMark::Line {
+        line: wrapped.clone(),
+        area: Bounds {
+            origin: point(px(x + dx), px(top + dy)),
+            size: size(px(line.wrap_width), wrapped.size(line_height).height),
+        },
+        line_height,
+        align: align(line.styled.alignment),
+    }
+}
+
+/// Where `line`'s karaoke sweeps are part way through: as far across
+/// each sweeping run's first row as it's sung, and a row up and down past
+/// it for what letters go over, its letters and underlines and
+/// strikethroughs (of those `ruled`) in their fills.
+fn sweeps(line: &Line, parts: &[Part], ruled: &[(Bounds<Pixels>, Run)]) -> Vec<TextMark> {
+    let height = line.line_height;
+    let mut marks = Vec::new();
+    for (sung, part) in line.sung.iter().zip(parts) {
+        for run in &part.runs {
+            let Some(singing) = run.look.singing().filter(|&singing| swept(singing)) else {
+                continue;
+            };
+            let Some(&(left, _)) = part.rows.get(run.row).filter(|_| run.first) else {
+                continue;
+            };
+            let top = part.top + run.row as f32 * height;
+            let x = left + run.start;
+            let across = (run.end - run.start) * singing.part;
+            let bounds = Bounds::from_corners(
+                point(px(x), px(top - height)),
+                point(px(x + across), px(top + 2.0 * height)),
+            );
+            let mut sung = vec![row_mark(line, sung, part.top, (0.0, 0.0))];
+            sung.extend(
+                ruled
+                    .iter()
+                    .filter(|(_, ruled)| ruled == run)
+                    .map(|&(rule, run)| background(rule, run.look.fill)),
+            );
+            marks.push(TextMark::Clipped {
+                bounds,
+                inverse: false,
+                marks: sung,
+            });
+        }
+    }
+    marks
 }
 
 /// The parts of `line` between its line breaks, lined up as `align` says,
@@ -830,14 +920,18 @@ fn background(bounds: Bounds<Pixels>, color: u32) -> TextMark {
 fn box_marks(line: &Line, parts: &[Part]) -> Vec<TextMark> {
     let boxes = boxes(line, parts);
     let (across, down) = line.borders;
-    let shadows = boxes.iter().filter_map(|&(bounds, look)| {
-        let [dx, dy] = look.shadow_offset;
-        ([dx, dy] != [0.0; 2])
-            .then(|| background(bounds + point(px(dx * across), px(dy * down)), look.shadow))
+    let shadows = boxes.iter().filter_map(|&(bounds, run)| {
+        let [dx, dy] = run.look.shadow_offset;
+        ([dx, dy] != [0.0; 2]).then(|| {
+            background(
+                bounds + point(px(dx * across), px(dy * down)),
+                run.look.shadow,
+            )
+        })
     });
     let fronts = boxes
         .iter()
-        .map(|&(bounds, look)| background(bounds, look.outline));
+        .map(|&(bounds, run)| background(bounds, outline_of(&run.look, run.first)));
     shadows.chain(fronts).collect()
 }
 
@@ -850,13 +944,15 @@ struct Part {
 }
 
 /// Glyphs in a row of a part that look the same: the row, where they start
-/// and end from its left, and how they look.
+/// and end from its left, how they look, and whether their span starts in
+/// the part.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Run {
     row: usize,
     start: f32,
     end: f32,
     look: Look,
+    first: bool,
 }
 
 /// `bounds` grown by `across` and `down` on each side.
@@ -870,7 +966,7 @@ fn grow(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<Pixels> {
 /// A box behind each run of `line`'s glyphs, as far out as its outline is
 /// wide across and down, and how it looks; only those of its first and
 /// last rows but empty ones reach out above and below.
-fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Look)> {
+fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     let (across, down) = line.borders;
     let filled = || {
         parts.iter().enumerate().flat_map(|(at, part)| {
@@ -908,7 +1004,7 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Look)> {
                     px(line.line_height + above + below),
                 ),
             };
-            boxes.push((bounds, run.look));
+            boxes.push((bounds, *run));
         }
     }
     boxes
@@ -948,13 +1044,15 @@ fn glyph_runs(
     rows: &[(f32, f32)],
 ) -> Vec<Run> {
     let layout = &part.unwrapped_layout;
-    // Each glyph's row, where it starts in it, and how its span looks.
-    let mut glyphs: Vec<(usize, f32, Look)> = Vec::new();
+    // Each glyph's row, where it starts in it, how its span looks, and
+    // whether that starts in the part.
+    let mut glyphs: Vec<(usize, f32, Look, bool)> = Vec::new();
     let mut boundaries = part.wrap_boundaries().iter().peekable();
     let (mut row, mut row_start) = (0, 0.0);
     let mut spans = spans.iter().scan(0, |end, span| {
+        let first = *end >= start;
         *end += span.len;
-        Some((*end, span.look.unwrap_or(PLAIN)))
+        Some((*end, span.look.unwrap_or(PLAIN), first))
     });
     let mut span = spans.next();
     for (run_ix, run) in layout.runs.iter().enumerate() {
@@ -966,26 +1064,27 @@ fn glyph_runs(
                 row += 1;
                 row_start = f32::from(glyph.position.x);
             }
-            while span.is_some_and(|(end, _)| end <= start + glyph.index) {
+            while span.is_some_and(|(end, _, _)| end <= start + glyph.index) {
                 span = spans.next();
             }
-            let look = span.map_or(PLAIN, |(_, look)| look);
-            glyphs.push((row, f32::from(glyph.position.x) - row_start, look));
+            let (look, first) = span.map_or((PLAIN, true), |(_, look, first)| (look, first));
+            glyphs.push((row, f32::from(glyph.position.x) - row_start, look, first));
         }
     }
     let mut runs: Vec<Run> = Vec::new();
-    for (at, &(row, x, look)) in glyphs.iter().enumerate() {
+    for (at, &(row, x, look, first)) in glyphs.iter().enumerate() {
         let end = match glyphs.get(at + 1) {
-            Some(&(next, x, _)) if next == row => x,
+            Some(&(next, x, ..)) if next == row => x,
             _ => rows.get(row).map_or(x, |&(_, width)| width),
         };
         match runs.last_mut() {
-            Some(run) if (run.row, run.look) == (row, look) => run.end = end,
+            Some(run) if (run.row, run.look, run.first) == (row, look, first) => run.end = end,
             _ => runs.push(Run {
                 row,
                 start: x,
                 end,
                 look,
+                first,
             }),
         }
     }
@@ -996,7 +1095,7 @@ fn glyph_runs(
 /// the runs of its glyphs that have them, centred on its font's underline
 /// and halfway up its x-height, as thick as its underline; and how each
 /// run looks.
-fn rule_bounds(wrapped: &WrappedLine, part: &Part, line: &Line) -> Vec<(Bounds<Pixels>, Look)> {
+fn rule_bounds(wrapped: &WrappedLine, part: &Part, line: &Line) -> Vec<(Bounds<Pixels>, Run)> {
     let layout = &wrapped.unwrapped_layout;
     let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
     let baseline = (line.line_height - ascent - descent) / 2.0 + ascent;
@@ -1020,7 +1119,7 @@ fn rule_bounds(wrapped: &WrappedLine, part: &Part, line: &Line) -> Vec<(Bounds<P
                 origin: point(px(left + run.start), px(top + middle - thickness / 2.0)),
                 size: size(px((run.end - run.start).max(0.0)), px(thickness)),
             };
-            bounds.push((rule, run.look));
+            bounds.push((rule, *run));
         }
     }
     bounds

@@ -268,13 +268,59 @@ fn karaoke_is_sung_as_its_cue_plays() {
         queue.showing(1.5)[0].texts[0].spans.iter().all(|span| span
             .look
             .unwrap()
-            .karaoke
+            .syllable()
             .is_none()),
         "as it shows, it's sung or not"
     );
     // Later by the delay too.
     queue.delay = 1.0;
     assert_eq!(colors(&mut queue, 2.2), [(white, black), (cyan, 0)]);
+}
+
+/// How each part of the cue showing at `time` is part way through its
+/// karaoke syllable, if it is.
+fn singing(queue: &mut CueQueue, time: f64) -> Vec<Option<Singing>> {
+    queue.showing(time)[0].texts[0]
+        .spans
+        .iter()
+        .map(|span| span.look.unwrap().singing())
+        .collect()
+}
+
+#[test]
+fn a_sweep_is_sung_as_far_as_it_has_gone() {
+    let mut queue = CueQueue::default();
+    queue.push(karaoke(r"0,0,Default,,0,0,0,,{\kf100}Ka{\k100}ra"));
+    let sung = |part| {
+        Some(Singing {
+            part,
+            outlined: true,
+        })
+    };
+    // A quarter of a second into its second, a quarter of it.
+    assert_eq!(singing(&mut queue, 1.25), [sung(0.25), None]);
+    // Shown again each millisecond it sweeps, the same within one.
+    let first = queue.showing(1.25);
+    assert!(Arc::ptr_eq(&first[0], &queue.showing(1.2504)[0]));
+    assert!(!Arc::ptr_eq(&first[0], &queue.showing(1.26)[0]));
+    // A `\k` syllable all at once, the same till it's over.
+    assert_eq!(singing(&mut queue, 2.5), [None, sung(1.0)]);
+    let at_once = queue.showing(2.5);
+    assert!(Arc::ptr_eq(&at_once[0], &queue.showing(2.9)[0]));
+    assert_eq!(singing(&mut queue, 3.0), [None, None]);
+    assert!(!Arc::ptr_eq(&at_once[0], &queue.showing(3.0)[0]));
+    // Worked out again each millisecond only while one sweeps.
+    let moment = |queue: &mut CueQueue, time| {
+        queue.showing(time);
+        queue.cues[0].shown.as_ref().unwrap().0.0
+    };
+    assert_eq!(moment(&mut queue, 1.5), Some(500));
+    assert_eq!(moment(&mut queue, 2.5), None);
+    // One that starts after the one before ends, as it starts.
+    let mut queue = CueQueue::default();
+    queue.push(karaoke(r"0,0,Default,,0,0,0,,{\kt10\k100}Ka"));
+    assert_eq!(singing(&mut queue, 1.05), [None]);
+    assert_eq!(singing(&mut queue, 1.15), [sung(1.0)]);
 }
 
 #[test]

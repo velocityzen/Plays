@@ -227,62 +227,123 @@ fn a_line_is_sized_by_its_first_letter() {
     );
 }
 
+/// When a part of a line is sung, for how long and how.
+type Timed = Option<(i32, i32, KaraokeEffect)>;
+
 #[test]
 fn karaoke_syllables_are_sung_in_turn() {
     let script = script();
-    let text = line(
-        &script,
-        "Default",
-        [0; 3],
-        r"Hey {\k50}Ka{\K100}ra{\ko20}o{\kf40\2c&H00FF00&}ke",
+    let sung = |text: &str| -> Vec<(String, Timed)> {
+        let text = line(&script, "Default", [0; 3], text);
+        looks(&text)
+            .iter()
+            .map(|(part, span)| {
+                let karaoke = span.look.unwrap().syllable();
+                let timed = karaoke.map(|karaoke| (karaoke.at, karaoke.length, karaoke.effect));
+                ((*part).to_owned(), timed)
+            })
+            .collect()
+    };
+    let named = |runs: &[(&str, Timed)]| -> Vec<_> {
+        runs.iter()
+            .map(|(part, timed)| ((*part).to_owned(), *timed))
+            .collect()
+    };
+    let (switch, sweep, outline) = (
+        KaraokeEffect::Switch,
+        KaraokeEffect::Sweep,
+        KaraokeEffect::Outline,
     );
-    let sung: Vec<(&str, Option<Karaoke>)> = looks(&text)
-        .iter()
-        .map(|(part, span)| (*part, span.look.unwrap().karaoke))
-        .collect();
-    let syllable = |at, outlined| Some(Karaoke { at, outlined });
+    // Each after the one before, for as long as it says.
     assert_eq!(
-        sung,
-        [
+        sung(r"Hey {\k50}Ka{\K100}ra{\ko20}o{\kf40\2c&H00FF00&}ke"),
+        named(&[
             ("Hey ", None),
-            ("Ka", syllable(0, true)),
-            // A sweep is sung halfway through.
-            ("ra", syllable(1000, true)),
-            ("o", syllable(1500, false)),
-            ("ke", syllable(1900, true)),
-        ]
+            ("Ka", Some((0, 500, switch))),
+            ("ra", Some((500, 1000, sweep))),
+            ("o", Some((1500, 200, outline))),
+            ("ke", Some((1700, 400, sweep))),
+        ])
     );
-    assert_eq!(text.spans[4].look.unwrap().secondary, 0x00ff_00ff);
-
+    let text = line(&script, "Default", [0; 3], r"{\kf40\2c&H00FF00&}ke");
+    assert_eq!(text.spans[0].look.unwrap().secondary, 0x00ff_00ff);
     // A second without a length; `\kt` sets when the next starts, from
-    // the line's.
-    let text = line(
-        &script,
-        "Default",
-        [0; 3],
-        r"{\k}a{\kf}b{\kt50\k20}c{\ko(10)}d{\kt}e{\k5}f",
+    // the line's, and alone doesn't start one: "e" is "d"'s.
+    assert_eq!(
+        sung(r"{\k}a{\kf}b{\kt50\k20}c{\ko(10)}d{\kt}e{\k5}f{\k5}g"),
+        named(&[
+            ("a", Some((0, 1000, switch))),
+            ("b", Some((1000, 1000, sweep))),
+            ("c", Some((500, 200, switch))),
+            ("de", Some((700, 100, outline))),
+            ("f", Some((0, 50, switch))),
+            ("g", Some((50, 50, switch))),
+        ])
     );
-    let sung: Vec<Option<u32>> = text
-        .spans
-        .iter()
-        .map(|span| span.look.unwrap().karaoke.map(|karaoke| karaoke.at))
-        .collect();
-    // `\kt` alone doesn't start one: "e" is "d"'s.
-    assert_eq!(sung, [Some(0), Some(1500), Some(500), Some(700), Some(0)]);
-    // A length less than none is none.
-    let text = line(
-        &script,
-        "Default",
-        [0; 3],
-        r"{\k100}a{\k-50}b{\k10}c{\k10}d",
+    // Two with nothing between, the second after the first; `\kt` after
+    // one, the line's own time.
+    assert_eq!(
+        sung(r"{\k10\k20}a"),
+        named(&[("a", Some((100, 200, switch)))])
     );
-    let sung: Vec<Option<u32>> = text
-        .spans
-        .iter()
-        .map(|span| span.look.unwrap().karaoke.map(|karaoke| karaoke.at))
-        .collect();
-    // "b" and "c" sung at once.
-    assert_eq!(sung, [Some(0), Some(1000), Some(1100)]);
+    assert_eq!(
+        sung(r"{\k50\kt10}a{\k10}b"),
+        named(&[
+            ("a", Some((100, 0, switch))),
+            ("b", Some((100, 100, switch))),
+        ])
+    );
+    // A length less than none goes back; one past an `i32` is the least
+    // there is; hundredths are cut to milliseconds.
+    assert_eq!(
+        sung(r"{\k100}a{\k-50}b{\k10}c{\k1.55}d{\k2.3}e"),
+        named(&[
+            ("a", Some((0, 1000, switch))),
+            ("b", Some((1000, -500, switch))),
+            ("c", Some((500, 100, switch))),
+            ("d", Some((600, 15, switch))),
+            ("e", Some((615, 23, switch))),
+        ])
+    );
+    assert_eq!(sung(r"{\k1e9}a")[0].1, Some((0, i32::MIN, switch)));
+    assert_eq!(sung(r"{\k214748364.75}a")[0].1, Some((0, i32::MAX, switch)));
+    // What a change of style starts is sung as its syllable ends.
+    assert_eq!(
+        sung(r"{\k100}a{\b1}b{\kf100}c{\i1}d"),
+        named(&[
+            ("a", Some((0, 1000, switch))),
+            ("b", Some((1000, 0, switch))),
+            ("c", Some((1000, 1000, sweep))),
+            ("d", Some((2000, 0, sweep))),
+        ])
+    );
+    // A syllable of no length goes on with the one before, unless it's
+    // sung another way.
+    assert_eq!(
+        sung(r"{\k100}a{\k0}b{\kf0}c"),
+        named(&[
+            ("ab", Some((0, 1000, switch))),
+            ("c", Some((1000, 0, sweep))),
+        ])
+    );
+    // The lengths of those before it still count towards the next.
+    assert_eq!(
+        sung(r"{\k50}x{\k100\k0}ab{\k10}c{\k10}d"),
+        named(&[
+            ("xab", Some((0, 500, switch))),
+            ("c", Some((1500, 100, switch))),
+            ("d", Some((1600, 100, switch))),
+        ])
+    );
+    // So does the first letter of each line, after spaces.
+    assert_eq!(
+        sung(r"{\k50} a\N{\k50}b\Nc"),
+        named(&[
+            ("a", Some((500, 0, switch))),
+            ("\nb", Some((500, 500, switch))),
+            ("\nc", Some((1000, 0, switch))),
+        ])
+    );
 }
 
 #[test]

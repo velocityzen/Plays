@@ -36,17 +36,38 @@ impl CueContent {
                 .all(|(a, b)| a.rect == b.rect && a.image.size() == b.image.size())
     }
 
-    /// The karaoke syllables in it, if any, and how many are sung
-    /// `since` seconds after it starts.
-    fn sung(&self, since: f64) -> Option<usize> {
-        let mut syllables = self
-            .texts
+    /// Its karaoke syllables.
+    fn syllables(&self) -> impl Iterator<Item = Syllable> {
+        self.texts
             .iter()
             .flat_map(|text| &text.spans)
-            .filter_map(|span| span.look?.karaoke)
-            .peekable();
+            .filter_map(|span| span.look?.syllable())
+    }
+
+    /// The karaoke syllables in it, if any, and how many times one has
+    /// started or ended `since` seconds after it starts.
+    fn sung(&self, since: f64) -> Option<usize> {
+        let mut syllables = self.syllables().peekable();
         syllables.peek()?;
-        Some(syllables.filter(|karaoke| karaoke.is_sung(since)).count())
+        let ms = since * 1000.0;
+        Some(
+            syllables
+                .map(|karaoke| {
+                    let (start, end) = karaoke.times();
+                    usize::from(start <= ms) + usize::from(end <= ms)
+                })
+                .sum(),
+        )
+    }
+
+    /// A `\kf` or `\K` syllable is part way through its sweep `since`
+    /// seconds after it starts.
+    fn sweeps(&self, since: f64) -> bool {
+        let ms = since * 1000.0;
+        self.syllables().any(|karaoke| {
+            let (start, end) = karaoke.times();
+            karaoke.effect == KaraokeEffect::Sweep && start < ms && ms < end
+        })
     }
 
     /// It's only lines of a script, each with a ReadOrder one of `cues`
@@ -90,22 +111,32 @@ impl CueContent {
 
     /// Sung as it is `since` seconds after it starts: what isn't sung yet
     /// in its secondary color, and without its outline if it's to have
-    /// none till then.
-    fn sing(&mut self, since: f64) {
+    /// none till then; what's part way through, so.
+    pub(crate) fn sing(&mut self, since: f64) {
+        let ms = since * 1000.0;
         for look in self
             .texts
             .iter_mut()
             .flat_map(|text| &mut text.spans)
             .filter_map(|span| span.look.as_mut())
         {
-            let Some(karaoke) = look.karaoke.take() else {
+            let Some(karaoke) = look.syllable() else {
                 continue;
             };
-            if !karaoke.is_sung(since) {
+            look.karaoke = None;
+            let (start, end) = karaoke.times();
+            let outlined = karaoke.effect != KaraokeEffect::Outline;
+            if ms < start {
                 look.fill = look.secondary;
-                if !karaoke.outlined {
+                if !outlined {
                     look.outline &= 0xffff_ff00;
                 }
+            } else if ms < end {
+                let part = match karaoke.effect {
+                    KaraokeEffect::Sweep => ((ms - start) / (end - start)) as f32,
+                    _ => 1.0,
+                };
+                look.karaoke = Some(Karaoke::Singing(Singing { part, outlined }));
             }
         }
     }
@@ -148,6 +179,8 @@ pub struct Look {
     pub shadow: u32,
     pub underline: bool,
     pub strikeout: bool,
+    /// Its karaoke: the syllable it's in till it's sung, or as it shows,
+    /// part way through it.
     pub karaoke: Option<Karaoke>,
     /// How wide its outline is, or how far its box reaches out, and how far
     /// its shadow is from it, across and down, in its line's `borders`.
@@ -169,18 +202,71 @@ pub enum BorderStyle {
     Back,
 }
 
-/// A karaoke syllable: when it's sung, and whether it's outlined before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Karaoke {
-    /// In milliseconds since its cue started.
-    pub at: u32,
-    pub outlined: bool,
+impl Look {
+    /// The karaoke syllable it's in, till it's sung.
+    pub(crate) fn syllable(&self) -> Option<Syllable> {
+        match self.karaoke {
+            Some(Karaoke::Due(syllable)) => Some(syllable),
+            _ => None,
+        }
+    }
+
+    /// How far through its karaoke syllable it is, as it shows.
+    pub(crate) fn singing(&self) -> Option<Singing> {
+        match self.karaoke {
+            Some(Karaoke::Singing(singing)) => Some(singing),
+            _ => None,
+        }
+    }
 }
 
-impl Karaoke {
-    fn is_sung(self, since: f64) -> bool {
-        f64::from(self.at) <= since * 1000.0
+/// A part of a line's karaoke.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Karaoke {
+    /// To be sung.
+    Due(Syllable),
+    /// Part way through, as it shows.
+    Singing(Singing),
+}
+
+/// A karaoke syllable, or a run of one, as libass times them: when it's
+/// sung, in milliseconds since its cue started, for how long, and how.
+/// What of it a row starts is sung at its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Syllable {
+    pub at: i32,
+    pub length: i32,
+    pub effect: KaraokeEffect,
+}
+
+impl Syllable {
+    /// When it starts and ends, in milliseconds; a length less than none
+    /// ends it before it starts, sung all at once.
+    fn times(self) -> (f64, f64) {
+        let start = f64::from(self.at);
+        (start, start + f64::from(self.length))
     }
+}
+
+/// How a karaoke syllable is sung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KaraokeEffect {
+    /// `\k`: all at once as it starts.
+    Switch,
+    /// `\kf` and `\K`: filled from the left as it goes.
+    Sweep,
+    /// `\ko`: all at once as it starts, and outlined only then.
+    Outline,
+}
+
+/// A part of a line part way through its karaoke syllable: how much of its
+/// first row is sung, from the left, in its fill; the rest, and what of it
+/// other rows start, in its secondary color till the syllable's over,
+/// outlined or not.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Singing {
+    pub part: f32,
+    pub outlined: bool,
 }
 
 /// Where and how big a line is drawn, as its script has it; positions and
@@ -294,7 +380,7 @@ impl Cue {
         let content = self.content.as_ref()?;
         let moment = Moment::new(since, self.end.map(|end| end - self.start));
         let when = (
-            content.is_timed().then_some(moment.since),
+            (content.is_timed() || content.sweeps(since)).then_some(moment.since),
             content.sung(since),
         );
         if when == (None, None) {

@@ -800,6 +800,111 @@ fn underlines_and_strikethroughs_rule_across_the_letters() {
     assert!(across(&draw(r"{\s1}HH HH")));
 }
 
+/// `lines` as `texts` has them, sung `since` seconds in, drawn as `drawn`
+/// draws them.
+fn sung_at(lines: &[(&str, &str)], since: f64) -> Canvas {
+    let mut content = CueContent {
+        texts: texts(FONT, lines),
+        bitmaps: Vec::new(),
+    };
+    content.sing(since);
+    drawn(content.texts, &SubtitleStyle::default())
+}
+
+fn red(pixel: [u16; 3]) -> bool {
+    let [r, g, b] = pixel;
+    r > 54000 && g < 11000 && b < 11000
+}
+
+fn white(pixel: [u16; 3]) -> bool {
+    pixel.iter().all(|c| *c > 54000)
+}
+
+#[test]
+fn a_sweep_fills_its_syllable_from_the_left_as_it_goes() {
+    let line = [("Default", r"{\2c&H0000FF&\kf100}HHHH")];
+    let before = sung_at(&line, 0.0);
+    assert_eq!(ink(&before), None, "not yet");
+    let [left, top, right, bottom] = extent(&before, red).unwrap();
+    let after = sung_at(&line, 1.0);
+    assert_eq!(extent(&after, red), None, "all sung");
+    assert_eq!(ink(&after), Some([left, top, right, bottom]));
+    // Three eighths in, three eighths across.
+    let part = sung_at(&line, 0.375);
+    let [sung_left, _, sung_right, _] = ink(&part).unwrap();
+    let [rest_left, _, rest_right, _] = extent(&part, red).unwrap();
+    let across = left + (right - left) * 0.375;
+    assert_eq!((sung_left, rest_right), (left, right));
+    near(sung_right, across, 3.0);
+    near(rest_left, across, 3.0);
+    assert!(rest_left > sung_right);
+    // Its underline too.
+    let ruled = sung_at(&[("Default", r"{\u1\2c&H0000FF&\kf100}HHHH")], 0.375);
+    let (mut sung, mut rest) = (Vec::new(), Vec::new());
+    for (at, (pixel, letters)) in ruled.pixels.iter().zip(&part.pixels).enumerate() {
+        let x = (at % ruled.width) as f32;
+        if pixel != letters && white(*pixel) {
+            sung.push(x);
+        } else if pixel != letters && red(*pixel) {
+            rest.push(x);
+        }
+    }
+    near(sung.into_iter().reduce(f32::max).unwrap(), across, 3.0);
+    near(rest.into_iter().reduce(f32::min).unwrap(), across, 3.0);
+    // Letters that go over their row are swept whole.
+    let tall = [("Default", r"{\2c&H0000FF&\kf100}ÅÅÅÅ")];
+    let [_, top, _, _] = ink(&sung_at(&tall, 1.0)).unwrap();
+    let [_, sung_top, _, _] = ink(&sung_at(&tall, 0.375)).unwrap();
+    assert_eq!(sung_top, top);
+    // A syllable sung at once looks as it will once it's over, however
+    // see-through.
+    let faint = [("Default", r"{\1a&H80&\k100}HHHH")];
+    assert!(sung_at(&faint, 0.5).pixels == sung_at(&faint, 1.0).pixels);
+}
+
+#[test]
+fn what_of_a_syllable_a_row_starts_is_sung_as_it_ends() {
+    let wide = |text| [("Wide", text)];
+    // `\k`: its first row as it starts, the second as it ends.
+    let words = wide(r"{\2c&H0000FF&\k100}HHHH HHHH");
+    let switched = sung_at(&words, 0.5);
+    let [_, _, _, first_bottom] = ink(&switched).unwrap();
+    let [_, second_top, _, _] = extent(&switched, red).unwrap();
+    assert!(
+        second_top > first_bottom,
+        "{second_top} over {first_bottom}"
+    );
+    assert_eq!(extent(&sung_at(&words, 1.0), red), None);
+    // `\kf`: its first row swept over all its time.
+    let words = wide(r"{\2c&H0000FF&\kf100}HHHH HHHH");
+    let [left, _, right, _] = ink(&sung_at(&words, 1.0)).unwrap();
+    let swept = sung_at(&words, 0.375);
+    let [_, _, sung_right, sung_bottom] = ink(&swept).unwrap();
+    let [_, _, _, rest_bottom] = extent(&swept, red).unwrap();
+    near(sung_right, left + (right - left) * 0.375, 3.0);
+    assert!(
+        rest_bottom > sung_bottom + 20.0,
+        "the second row's still to go"
+    );
+    // `\ko`: its second row unoutlined till then, underline and all.
+    let words = wide(r"{\u1\bord2\3c&H000000&\2c&H0000FF&\ko100}HHHH HHHH");
+    let outlined = sung_at(&words, 0.5);
+    let [_, _, _, first_bottom] = ink(&outlined).unwrap();
+    let [_, _, _, outline_bottom] = shade(&outlined).unwrap();
+    assert!(outline_bottom <= first_bottom + 4.0, "{outline_bottom}");
+    let [_, _, _, bottom] = shade(&sung_at(&words, 1.0)).unwrap();
+    assert!(bottom > first_bottom + 20.0, "{bottom}");
+    // Its box too.
+    let boxed = [(
+        "Box",
+        r"{\2c&H0000FF&\ko100}HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH",
+    )];
+    let boxed = sung_at(&boxed, 0.5);
+    let [_, second_top, _, _] = extent(&boxed, red).unwrap();
+    let [_, _, _, box_bottom] = shade(&boxed).unwrap();
+    assert!(box_bottom < second_top, "{box_bottom} over {second_top}");
+}
+
 #[test]
 fn a_clipped_line_shows_only_within_its_rectangle_or_outside_it() {
     let style = SubtitleStyle::default();

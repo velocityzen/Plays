@@ -79,8 +79,18 @@ fn a_line_of_a_plain_script_reads_as_it_does_without_one(tc: TestCase) {
 #[hegel::test]
 fn karaoke_syllables_never_go_back(tc: TestCase) {
     let source = tc.draw(ass());
-    // But for `\kt`, which sets when the next starts.
-    if source.contains(r"\kt") {
+    // But for `\kt`, which sets when the next starts, and lengths less
+    // than none or past an `i32`.
+    let backwards = source.split('\\').skip(1).any(|tag| {
+        let length = ["kf", "ko", "k", "K"]
+            .iter()
+            .find_map(|name| tag.strip_prefix(name));
+        length.is_some_and(|length| {
+            let length = double(length.trim_start_matches('('));
+            length < 0.0 || length * 10.0 >= f64::from(i32::MAX)
+        })
+    });
+    if source.contains(r"\kt") || backwards {
         return;
     }
     let script = Script::parse("");
@@ -88,10 +98,10 @@ fn karaoke_syllables_never_go_back(tc: TestCase) {
     let Some(text) = parse(&source, Some((&script, &line))) else {
         return;
     };
-    let sung: Vec<u32> = text
+    let sung: Vec<i32> = text
         .spans
         .iter()
-        .filter_map(|span| span.look?.karaoke)
+        .filter_map(|span| span.look?.syllable())
         .map(|karaoke| karaoke.at)
         .collect();
     assert!(sung.is_sorted(), "{sung:?}");

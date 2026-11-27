@@ -24,17 +24,56 @@ pub(crate) fn assert_well_formed(text: &Text) {
     }
 }
 
-/// Karaoke syllables of any lengths and kinds, with words between them.
+/// Karaoke syllables of any kinds and lengths, in hundredths of a second,
+/// each with a word.
 #[hegel::composite]
-fn karaoke(tc: &TestCase) -> String {
-    let syllable = gs::from_regex(r"\{\\(k|K|kf|ko)[0-9]{1,3}\}[a-z]{1,3}");
-    tc.draw(gs::vecs(syllable).min_size(1).max_size(7)).concat()
+fn karaoke(tc: &TestCase) -> Vec<(&'static str, u32, String)> {
+    let syllable = || {
+        hegel::compose!(|tc| {
+            let name = tc.draw(gs::sampled_from(vec!["k", "K", "kf", "ko"]));
+            let length = tc.draw(gs::integers::<u32>().max_value(999));
+            (
+                name,
+                length,
+                tc.draw(gs::from_regex(r"[a-z]{1,3}").fullmatch(true)),
+            )
+        })
+    };
+    tc.draw(gs::vecs(syllable()).min_size(1).max_size(7))
+}
+
+/// When each letter of `syllables` is sung, in milliseconds, for how long
+/// and how, as libass times them: a syllable of no length sung as the one
+/// before is part of it.
+fn timed(syllables: &[(&str, u32, String)]) -> Vec<(f64, f64, KaraokeEffect)> {
+    let mut letters = Vec::new();
+    let mut run: Option<(f64, f64, KaraokeEffect)> = None;
+    for (name, length, word) in syllables {
+        let effect = match *name {
+            "k" => KaraokeEffect::Switch,
+            "ko" => KaraokeEffect::Outline,
+            _ => KaraokeEffect::Sweep,
+        };
+        let length = f64::from(*length) * 10.0;
+        run = match run {
+            Some(same) if length == 0.0 && same.2 == effect => Some(same),
+            Some((start, before, _)) => Some((start + before, length, effect)),
+            None => Some((0.0, length, effect)),
+        };
+        letters.extend(word.chars().map(|_| run.unwrap()));
+    }
+    letters
 }
 
 #[hegel::test]
 fn karaoke_shows_sung_what_is_due_by_then(tc: TestCase) {
+    let syllables = tc.draw(karaoke());
+    let words: String = syllables
+        .iter()
+        .map(|(name, length, word)| format!(r"{{\{name}{length}}}{word}"))
+        .collect();
     let script = Script::parse("");
-    let source = format!("0,0,Default,,0,0,0,,{}", tc.draw(karaoke()));
+    let source = format!("0,0,Default,,0,0,0,,{words}");
     let line = Dialogue::parse(&source);
     let text = ass::parse(line.text, Some((&script, &line))).unwrap();
     let content = Arc::new(CueContent {
@@ -47,25 +86,44 @@ fn karaoke_shows_sung_what_is_due_by_then(tc: TestCase) {
     let showing = queue.showing(time);
     let shown = &showing[0].texts[0];
     assert_eq!(shown.text, text.text);
-    for (span, decoded) in shown.spans.iter().zip(&text.spans) {
-        let (look, decoded) = (span.look.unwrap(), decoded.look.unwrap());
-        let karaoke = decoded.karaoke.unwrap();
-        assert_eq!(look.karaoke, None);
-        let sung = f64::from(karaoke.at) <= time * 1000.0;
-        assert_eq!(
-            look.fill,
-            if sung {
-                decoded.fill
+    let looks = |text: &Text| -> Vec<Look> {
+        text.spans
+            .iter()
+            .flat_map(|span| std::iter::repeat_n(span.look.unwrap(), span.len))
+            .collect()
+    };
+    let ms = time * 1000.0;
+    for ((look, decoded), (start, length, effect)) in looks(shown)
+        .into_iter()
+        .zip(looks(&text))
+        .zip(timed(&syllables))
+    {
+        assert_eq!(look.syllable(), None);
+        let outlined = effect != KaraokeEffect::Outline;
+        let (fill, outline, singing) = if ms < start {
+            let outline = if outlined {
+                decoded.outline
             } else {
-                decoded.secondary
-            }
-        );
-        let outline = if sung || karaoke.outlined {
-            decoded.outline
+                decoded.outline & 0xffff_ff00
+            };
+            (decoded.secondary, outline, None)
+        } else if ms < start + length {
+            let part = match effect {
+                KaraokeEffect::Sweep => ((ms - start) / length) as f32,
+                _ => 1.0,
+            };
+            (
+                decoded.fill,
+                decoded.outline,
+                Some(Singing { part, outlined }),
+            )
         } else {
-            decoded.outline & 0xffff_ff00
+            (decoded.fill, decoded.outline, None)
         };
-        assert_eq!(look.outline, outline);
+        assert_eq!(
+            (look.fill, look.outline, look.singing()),
+            (fill, outline, singing)
+        );
     }
     // Shown again, unchanged, it's the same.
     assert!(Arc::ptr_eq(&showing[0], &queue.showing(time)[0]));

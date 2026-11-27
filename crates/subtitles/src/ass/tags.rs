@@ -10,8 +10,8 @@ use std::sync::Arc;
 use super::dialogue::Dialogue;
 use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{
-    BorderStyle, CharStyle, Clip, Karaoke, Look, Placement, Styled, Text, TextBuilder, Wrap,
-    merge_spans,
+    BorderStyle, CharStyle, Clip, Karaoke, KaraokeEffect, Look, Placement, Styled, Syllable, Text,
+    TextBuilder, Wrap, merge_spans,
 };
 
 /// The override tags known, longest first, so each is told from those it
@@ -37,6 +37,11 @@ fn toward_byte(from: u8, to: u8, k: f32) -> u8 {
 /// exponent, as far as they go, 0 without any, no further than an `f32`
 /// goes.
 fn float(arg: &str) -> f32 {
+    double(arg).clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
+}
+
+/// A number as libass reads a tag's, as a double.
+fn double(arg: &str) -> f64 {
     let arg = arg.trim_start();
     let bytes = arg.as_bytes();
     let digits = |from: usize| {
@@ -55,9 +60,17 @@ fn float(arg: &str) -> f32 {
             end = exponent;
         }
     }
-    arg[..end]
-        .parse::<f32>()
-        .map_or(0.0, |n| n.clamp(-f32::MAX, f32::MAX))
+    arg[..end].parse::<f64>().unwrap_or(0.0)
+}
+
+/// A whole number of `value`, as libass makes one: towards 0, and the
+/// least there is if it's past what an `i32` holds.
+fn dtoi32(value: f64) -> i32 {
+    if value <= f64::from(i32::MIN) || value >= f64::from(i32::MAX) + 1.0 {
+        i32::MIN
+    } else {
+        value as i32
+    }
 }
 
 /// A whole number as libass reads a tag's: a sign and digits as far as
@@ -262,8 +275,11 @@ enum Set {
     Underline(bool),
     Strikeout(bool),
     Font(Arc<str>),
-    /// A karaoke syllable starts.
-    Sing(Karaoke),
+    /// `\k`, `\kf`, `\K` or `\ko`: a karaoke syllable starts, so many
+    /// milliseconds long.
+    Sing(KaraokeEffect, i32),
+    /// `\kt`: the next starts so many milliseconds into the line.
+    SingFrom(i32),
 }
 
 /// What a line's words and tags do, in order.
@@ -484,16 +500,13 @@ impl Tagged {
             fixed: false,
         };
         let mut drawing = false;
-        // When the next karaoke syllable starts, in hundredths of a second
-        // into the line.
-        let mut singing = 0.0;
         let mut rest = source;
         while let Some(c) = rest.chars().next() {
             if c == '{'
                 && let Some(close) = rest.find('}')
             {
                 for (name, value) in tags(&rest[1..close]) {
-                    line.tag(script, style, &mut singing, &mut drawing, (name, value));
+                    line.tag(script, style, &mut drawing, (name, value));
                 }
                 rest = &rest[close + 1..];
                 continue;
@@ -530,7 +543,6 @@ impl Tagged {
         &mut self,
         script: Option<&Script>,
         style: &Style,
-        singing: &mut f32,
         drawing: &mut bool,
         (name, args): (&str, Args),
     ) {
@@ -571,7 +583,7 @@ impl Tagged {
                         changes.push(change);
                     } else {
                         self.push_transition(times, accel, &mut changes);
-                        self.tag(script, style, singing, drawing, (name, args));
+                        self.tag(script, style, drawing, (name, args));
                     }
                 }
                 self.push_transition(times, accel, &mut changes);
@@ -579,7 +591,7 @@ impl Tagged {
             _ => {
                 let op = change(name, args)
                     .map(Op::Change)
-                    .or_else(|| set(style, singing, name, args).map(Op::Set));
+                    .or_else(|| set(style, name, args).map(Op::Set));
                 self.ops.extend(op);
             }
         }
@@ -610,19 +622,23 @@ impl Tagged {
     fn at(&self, base: &Base, moment: Moment) -> Option<Text> {
         let mut state = base.state.clone();
         let mut first: Option<State> = None;
-        let mut karaoke = None;
+        let mut singer = Singer::new();
+        // How the last letter looked, for karaoke's runs.
+        let mut last: Option<State> = None;
         let mut clip = None;
         let mut builder = TextBuilder::with_capacity(self.words.len());
         let mut start = 0;
         for op in &self.ops {
             match op {
                 Op::Words(end) => {
+                    let mut restyled = last.as_ref().is_some_and(|last| *last != state);
                     for c in self.words[start..*end].chars() {
                         if !c.is_whitespace() && first.is_none() {
                             first = Some(state.clone());
                         }
+                        let karaoke = singer.glyph(c, std::mem::take(&mut restyled));
                         let look = base.margins.map(|_| Look {
-                            karaoke,
+                            karaoke: karaoke.map(Karaoke::Due),
                             ..state.look
                         });
                         let style = CharStyle {
@@ -632,10 +648,11 @@ impl Tagged {
                         };
                         builder.push(c, style);
                     }
+                    last = Some(state.clone());
                     start = *end;
                 }
                 Op::Reset(named) => state = named.as_deref().unwrap_or(&base.state).clone(),
-                Op::Set(set) => set.apply(&mut state, &mut karaoke),
+                Op::Set(set) => set.apply(&mut state, &mut singer),
                 Op::Change(change) => change.apply(&mut state, &mut clip, base, 1.0),
                 Op::Transition {
                     times,
@@ -975,10 +992,9 @@ impl Change {
 
 /// A tag that changes how what follows looks and can't change as the line
 /// shows, if `name` is one; with no value, or one it doesn't take, it's
-/// back as `style` has it. Karaoke's take their place after those before
-/// them, 100 hundredths of a second if they don't say, `singing` keeping
-/// when the next starts, which `\kt` sets.
-fn set(style: &Style, singing: &mut f32, name: &str, args: Args) -> Option<Set> {
+/// back as `style` has it. Karaoke's are in hundredths of a second, 100
+/// if they don't say.
+fn set(style: &Style, name: &str, args: Args) -> Option<Set> {
     let first = args.first();
     let on = |default: bool| match first.and_then(int) {
         Some(0) => false,
@@ -1001,37 +1017,134 @@ fn set(style: &Style, singing: &mut f32, name: &str, args: Args) -> Option<Set> 
             // A leading `@` is vertical text, the font the rest.
             Some(font) => font.strip_prefix('@').unwrap_or(font).into(),
         }),
-        "kt" => {
-            *singing = first.map_or(0.0, float);
-            return None;
-        }
-        "k" | "K" | "kf" | "ko" => {
-            let length = first.map_or(100.0, float).max(0.0);
-            // A sweep is taken to be sung halfway through.
-            let sung = match name {
-                "K" | "kf" => *singing + length / 2.0,
-                _ => *singing,
-            };
-            *singing += length;
-            Set::Sing(Karaoke {
-                at: (sung * 10.0).round() as u32,
-                outlined: name != "ko",
-            })
-        }
+        "kt" => Set::SingFrom(dtoi32(first.map_or(0.0, double) * 10.0)),
+        "k" | "K" | "kf" | "ko" => Set::Sing(
+            match name {
+                "K" | "kf" => KaraokeEffect::Sweep,
+                "ko" => KaraokeEffect::Outline,
+                _ => KaraokeEffect::Switch,
+            },
+            dtoi32(first.map_or(100.0, double) * 10.0),
+        ),
         _ => return None,
     })
 }
 
 impl Set {
-    fn apply(&self, state: &mut State, karaoke: &mut Option<Karaoke>) {
+    fn apply(&self, state: &mut State, singer: &mut Singer) {
         match self {
             Self::Italic(on) => state.italic = *on,
             Self::Bold(on) => state.bold = *on,
             Self::Underline(on) => state.look.underline = *on,
             Self::Strikeout(on) => state.look.strikeout = *on,
             Self::Font(font) => state.font = font.clone(),
-            Self::Sing(syllable) => *karaoke = Some(*syllable),
+            Self::Sing(effect, length) => {
+                singer.effect = Some(*effect);
+                singer.skip = singer.skip.wrapping_add(singer.length);
+                singer.length = *length;
+            }
+            Self::SingFrom(at) => {
+                singer.skip = *at;
+                singer.length = 0;
+                singer.reset = true;
+            }
         }
+    }
+}
+
+/// A line's karaoke timed as libass times it, a glyph at a time, in runs
+/// that karaoke tags, changes of style and the first letter of each line
+/// start.
+struct Singer {
+    /// What the tags since the last glyph say: an effect, a length, the
+    /// lengths of those before it, and that `\kt` set the time.
+    effect: Option<KaraokeEffect>,
+    length: i32,
+    skip: i32,
+    reset: bool,
+    /// The last effect a glyph was given, and runs since have.
+    given: Option<KaraokeEffect>,
+    effect_now: Option<KaraokeEffect>,
+    /// When the next run starts, and what the glyphs in the last added.
+    timing: i32,
+    skipped: i32,
+    has_reset: bool,
+    /// The run so far, if it's timed: its end, and how it's sung.
+    run: Option<(i64, Syllable)>,
+    /// No glyph's been read, or none but spaces since a line break.
+    line_start: bool,
+    any: bool,
+}
+
+impl Singer {
+    fn new() -> Self {
+        Self {
+            effect: None,
+            length: 0,
+            skip: 0,
+            reset: false,
+            given: None,
+            effect_now: None,
+            timing: 0,
+            skipped: 0,
+            has_reset: false,
+            run: None,
+            line_start: true,
+            any: false,
+        }
+    }
+
+    /// How `c`, the next glyph, is sung: in the run before it, or one it
+    /// starts, as it does if it's `restyled` from the one before.
+    fn glyph(&mut self, c: char, restyled: bool) -> Option<Syllable> {
+        let effect = self.effect.take();
+        let length = std::mem::take(&mut self.length);
+        let skip = std::mem::take(&mut self.skip);
+        let reset = std::mem::take(&mut self.reset);
+        let blank = matches!(c, ' ' | '\n');
+        let starts = !self.any
+            || length != 0
+            || effect.is_some_and(|effect| Some(effect) != self.given)
+            || restyled
+            || (self.line_start && !blank);
+        self.any = true;
+        if effect.is_some() {
+            self.given = effect;
+        }
+        if c == '\n' {
+            self.line_start = true;
+        } else if !blank {
+            self.line_start = false;
+        }
+        if !starts {
+            if reset {
+                self.has_reset = true;
+                self.skipped = 0;
+            }
+            self.skipped = self.skipped.wrapping_add(skip);
+            return self.run.map(|(_, karaoke)| karaoke);
+        }
+        if let Some((end, _)) = self.run.take() {
+            let end = if self.has_reset { 0 } else { end };
+            self.timing = (end + i64::from(self.skipped)) as i32;
+            self.skipped = 0;
+            self.has_reset = false;
+        }
+        if effect.is_some() {
+            self.effect_now = effect;
+        }
+        let effect = self.effect_now?;
+        if reset {
+            self.timing = 0;
+        }
+        let start = i64::from(self.timing) + i64::from(skip);
+        let karaoke = Syllable {
+            at: start.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            length,
+            effect,
+        };
+        self.run = Some((start + i64::from(length), karaoke));
+        Some(karaoke)
     }
 }
 
