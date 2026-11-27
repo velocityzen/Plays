@@ -208,8 +208,8 @@ fn draw_paints(
                 color,
             } => fill_rounded(target, *bounds, f32::from(*radius), *color, scale),
             Paint::Glyph(glyph) => {
-                if let Some(raster) = glyphs.get(glyph, scale, text_system) {
-                    draw_glyph(target, &raster, glyph);
+                if let Some((origin, raster)) = glyphs.get(glyph, scale, text_system) {
+                    draw_glyph(target, origin, raster, glyph);
                 }
             }
             Paint::Clipped {
@@ -296,7 +296,13 @@ pub fn fill_rounded(
     }
 }
 
-fn draw_glyph(target: &mut (impl Target + ?Sized), raster: &GlyphRaster, glyph: &LineGlyph) {
+/// Draw `glyph` from its `raster`, its top left pixel at `origin`.
+fn draw_glyph(
+    target: &mut (impl Target + ?Sized),
+    (left, top): (i32, i32),
+    raster: &GlyphRaster,
+    glyph: &LineGlyph,
+) {
     let (width, height) = (raster.size.width.0 as usize, raster.size.height.0 as usize);
     let (target_width, target_height) = target.size();
     let Rgba { r, g, b, a } = glyph.color.into();
@@ -306,11 +312,11 @@ fn draw_glyph(target: &mut (impl Target + ?Sized), raster: &GlyphRaster, glyph: 
         return;
     }
     for row in 0..height {
-        let Some(y) = offset(raster.origin.y.0, row, target_height) else {
+        let Some(y) = offset(top, row, target_height) else {
             continue;
         };
         for column in 0..width {
-            let Some(x) = offset(raster.origin.x.0, column, target_width) else {
+            let Some(x) = offset(left, column, target_width) else {
                 continue;
             };
             let i = (row * width + column) * bytes_per_pixel;
@@ -369,19 +375,21 @@ type GlyphKey = (FontId, GlyphId, u32, bool, u8, u8);
 /// A glyph's raster, and its offset from the pixel its origin is in.
 type Offset = (i32, i32, GlyphRaster);
 
-/// Glyphs rasterized so far: outlines draw each one several times over.
+/// Glyphs rasterized so far: outlines draw each one many times over, from
+/// the one raster.
 #[derive(Default)]
 struct GlyphCache {
     rasters: HashMap<GlyphKey, Option<Offset>>,
 }
 
 impl GlyphCache {
+    /// `glyph`'s raster at `scale`, and where its top left pixel goes.
     fn get(
         &mut self,
         glyph: &LineGlyph,
         scale: f32,
         text_system: &TextSystem,
-    ) -> Option<GlyphRaster> {
+    ) -> Option<((i32, i32), &GlyphRaster)> {
         let (x, y) = (
             f32::from(glyph.origin.x) * scale,
             f32::from(glyph.origin.y) * scale,
@@ -411,10 +419,7 @@ impl GlyphCache {
                 })
         });
         let (dx, dy, raster) = cached.as_ref()?;
-        let mut raster = raster.clone();
-        raster.origin.x.0 = floor_x + dx;
-        raster.origin.y.0 = floor_y + dy;
-        Some(raster)
+        Some(((floor_x + dx, floor_y + dy), raster))
     }
 }
 

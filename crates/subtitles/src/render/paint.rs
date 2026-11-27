@@ -4,17 +4,18 @@
 //! [`styled`](crate::render::styled)), and lifted above the controls while they
 //! show; bitmaps go where the stream places them on the picture, and turn
 //! and crop with it. A clipped line shows only within its rectangle, or
-//! only outside it, in bands around it.
+//! only outside it, in bands around it. Text is laid out again only when
+//! what it's laid out for changes, and kept from frame to frame.
 
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ContentMask, ContentTransform, Corners, Pixels, SharedString, Window, canvas,
-    fill, point, px, size,
+    App, Bounds, ContentMask, ContentTransform, Corners, ElementId, Pixels, SharedString, Window,
+    canvas, fill, point, px, size,
 };
 
-use crate::cue::CueContent;
+use crate::cue::Showing;
 use crate::render::layout::{Framing, TextMark, TextPlace, family, text_marks};
 use crate::style::{SubtitleArea, SubtitleStyle};
 
@@ -35,7 +36,7 @@ pub struct Layout {
 }
 
 /// An element covering the block that draws `cues`.
-pub fn overlay(cues: Vec<Arc<CueContent>>, layout: Layout) -> impl IntoElement {
+pub fn overlay(cues: Showing, layout: Layout) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| paint(&cues, &layout, bounds, window, cx),
@@ -46,8 +47,8 @@ pub fn overlay(cues: Vec<Arc<CueContent>>, layout: Layout) -> impl IntoElement {
     .size_full()
 }
 
-pub(crate) fn paint(
-    cues: &[Arc<CueContent>],
+fn paint(
+    cues: &Showing,
     layout: &Layout,
     bounds: Bounds<Pixels>,
     window: &mut Window,
@@ -82,11 +83,10 @@ pub(crate) fn paint(
         }
     });
 
-    let style = layout.style.clamped();
     // Text is sized by the part of the picture that is in the block, and
     // goes on it or anywhere in the block.
     let visible = picture.intersect(&bounds);
-    let area = match style.area {
+    let area = match layout.style.area {
         SubtitleArea::Picture => visible,
         SubtitleArea::Block => bounds,
     };
@@ -99,13 +99,97 @@ pub(crate) fn paint(
         area,
         controls_top: controls_showing.then(|| bounds.bottom() - layout.controls_height),
     };
-    let family = family(&style, &layout.font);
     let window_bounds = Bounds {
         origin: point(px(0.), px(0.)),
         size: window.viewport_size(),
     };
-    for mark in &text_marks(cues, &style, &family, &place, window) {
-        paint_mark(mark, window_bounds, window, cx);
+    window.with_global_id(ElementId::Name("subtitles".into()), |id, window| {
+        window.with_element_state(id, |laid: Option<Laid>, window| {
+            let laid = Laid::kept(laid, cues, layout, &place, window);
+            for mark in &laid.marks {
+                paint_mark(mark, window_bounds, window, cx);
+            }
+            ((), laid)
+        });
+    });
+}
+
+/// What a layout takes from how the picture shows: how big it's decoded
+/// when it shows at some size, and where three of its corners go.
+type Fingerprint = ((f32, f32), [[f32; 2]; 3]);
+
+fn fingerprint(framing: &dyn Framing, picture: Bounds<Pixels>) -> Fingerprint {
+    let corner = |x, y| {
+        let ([x, y, ..], _) = framing.place([x, y, 0.0, 0.0]);
+        [x, y]
+    };
+    let corners = [corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)];
+    (framing.decoded(picture), corners)
+}
+
+/// Text laid out, and what for.
+struct Laid {
+    cues: Showing,
+    style: SubtitleStyle,
+    font: SharedString,
+    /// The picture, the part of it in the block, where the text goes, and
+    /// the controls' top.
+    place: [Bounds<Pixels>; 3],
+    controls_top: Option<Pixels>,
+    framing: Option<Fingerprint>,
+    marks: Vec<TextMark>,
+}
+
+impl Laid {
+    fn new(cues: &Showing, layout: &Layout, place: &TextPlace, window: &mut Window) -> Self {
+        let style = layout.style.clamped();
+        let family = family(&style, &layout.font);
+        Self {
+            cues: cues.clone(),
+            style: layout.style.clone(),
+            font: layout.font.clone(),
+            place: [place.picture, place.visible, place.area],
+            controls_top: place.controls_top,
+            framing: place
+                .framing
+                .map(|framing| fingerprint(framing, place.picture)),
+            marks: text_marks(cues, &style, &family, place, window),
+        }
+    }
+
+    /// `laid`, if it's laid out for `cues` in `layout` and `place`; else
+    /// they're laid out again.
+    fn kept(
+        laid: Option<Self>,
+        cues: &Showing,
+        layout: &Layout,
+        place: &TextPlace,
+        window: &mut Window,
+    ) -> Self {
+        match laid {
+            Some(laid) if laid.fits(cues, layout, place) => laid,
+            _ => Self::new(cues, layout, place, window),
+        }
+    }
+
+    /// Whether it's laid out for `cues` in `layout` and `place`.
+    fn fits(&self, cues: &Showing, layout: &Layout, place: &TextPlace) -> bool {
+        let same_cues = Arc::ptr_eq(&self.cues, cues)
+            || (self.cues.len() == cues.len()
+                && self
+                    .cues
+                    .iter()
+                    .zip(cues.iter())
+                    .all(|(a, b)| Arc::ptr_eq(a, b)));
+        same_cues
+            && self.place == [place.picture, place.visible, place.area]
+            && self.controls_top == place.controls_top
+            && self.style == layout.style
+            && self.font == layout.font
+            && self.framing
+                == place
+                    .framing
+                    .map(|framing| fingerprint(framing, place.picture))
     }
 }
 
@@ -150,9 +234,9 @@ pub(crate) fn masks(
     inner: Bounds<Pixels>,
     inverse: bool,
     outer: Bounds<Pixels>,
-) -> Vec<Bounds<Pixels>> {
+) -> impl Iterator<Item = Bounds<Pixels>> {
     if !inverse {
-        return vec![inner];
+        return [Some(inner), None, None, None].into_iter().flatten();
     }
     let (left, right) = (outer.left(), outer.right());
     let (top, bottom) = (outer.top(), outer.bottom());
@@ -166,10 +250,12 @@ pub(crate) fn masks(
         (point(left, inner_top), point(inner_left, inner_bottom)),
         (point(inner_right, inner_top), point(right, inner_bottom)),
     ]
+    .map(|(from, to)| {
+        Some(Bounds::from_corners(from, to))
+            .filter(|band| band.size.width > px(0.) && band.size.height > px(0.))
+    })
     .into_iter()
-    .map(|(from, to)| Bounds::from_corners(from, to))
-    .filter(|band| band.size.width > px(0.) && band.size.height > px(0.))
-    .collect()
+    .flatten()
 }
 
 #[cfg(test)]

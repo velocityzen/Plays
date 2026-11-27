@@ -135,8 +135,9 @@ fn shape<'a>(
     let (across, down) = scale;
     let family = family_of(styled, family, window);
     // A script's font size is the height of a line, ascent and descent.
+    let font = gpui::font(family);
     let text_system = window.text_system();
-    let font_id = text_system.resolve_font(&gpui::font(family.clone()));
+    let font_id = text_system.resolve_font(&font);
     let cell = f32::from(text_system.ascent(font_id, px(1.)))
         + f32::from(text_system.descent(font_id, px(1.))).abs();
     // No taller than the picture, whatever the script says.
@@ -153,7 +154,7 @@ fn shape<'a>(
     }
     .max(visible * MIN_WRAP);
     let shaped = |color: fn(&Look) -> u32, window: &mut Window| {
-        let runs = runs(text, &family, color);
+        let runs = runs(text, &font, color);
         window
             .text_system()
             .shape_text(
@@ -213,9 +214,9 @@ fn shape<'a>(
     })
 }
 
-/// A run for each span of `text`, in the font `family` and the color of
-/// its look `color` picks.
-fn runs(text: &Text, family: &SharedString, color: fn(&Look) -> u32) -> Vec<TextRun> {
+/// A run for each span of `text`, in `font` and the color of its look
+/// `color` picks.
+fn runs(text: &Text, font: &Font, color: fn(&Look) -> u32) -> Vec<TextRun> {
     text.spans
         .iter()
         .map(|span| TextRun {
@@ -231,7 +232,7 @@ fn runs(text: &Text, family: &SharedString, color: fn(&Look) -> u32) -> Vec<Text
                 } else {
                     FontStyle::Normal
                 },
-                ..gpui::font(family.clone())
+                ..font.clone()
             },
             color: rgba(color(&span.look.unwrap_or(PLAIN))).into(),
             background_color: None,

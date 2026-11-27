@@ -202,13 +202,13 @@ pub struct Cue {
     /// `None` for a cue that only clears the screen.
     pub content: Option<Arc<CueContent>>,
     /// What it showed last, and when.
-    shown: Option<(Showing, Arc<CueContent>)>,
+    shown: Option<(When, Arc<CueContent>)>,
 }
 
 /// When a cue shows as it does: so many milliseconds in, if it has lines
 /// that move, fade or change, and with so many karaoke syllables sung, if
 /// it has any.
-type Showing = (Option<i64>, Option<usize>);
+type When = (Option<i64>, Option<usize>);
 
 impl Cue {
     pub fn new(start: f64, end: Option<f64>, content: Option<Arc<CueContent>>) -> Self {
@@ -260,6 +260,9 @@ const KEEP: f64 = 60.0;
 /// decoded twice, in seconds.
 const SAME_START: f64 = 0.001;
 
+/// What shows at once, oldest first.
+pub type Showing = Arc<[Arc<CueContent>]>;
+
 /// Cues decoded around the playhead, for the subtitle track playing. Seeks
 /// keep them.
 #[derive(Default)]
@@ -269,6 +272,10 @@ pub struct CueQueue {
     pub delay: f64,
     /// In start order.
     cues: Vec<Cue>,
+    /// What showed last, handed out again while the same cues show.
+    shown: Showing,
+    /// What shows now, gathered before it's shared.
+    gathered: Vec<Arc<CueContent>>,
 }
 
 impl CueQueue {
@@ -328,16 +335,39 @@ impl CueQueue {
             .retain(|cue| cue.end.is_none_or(|end| end > time - KEEP) && cue.start < time + KEEP);
     }
 
-    /// The cues showing with the playhead at `time`, oldest first.
-    pub fn showing(&mut self, time: f64) -> Vec<Arc<CueContent>> {
+    /// The cues showing with the playhead at `time`, oldest first: the
+    /// same as before, while they're the same.
+    pub fn showing(&mut self, time: f64) -> Showing {
         self.prune(time);
         let time = self.cue_time(time);
-        self.cues
+        let mut showing = self
+            .cues
             .iter_mut()
             .take_while(|cue| cue.start <= time)
             .filter(|cue| cue.end.is_none_or(|end| end > time))
-            .filter_map(|cue| cue.shows(time - cue.start))
-            .collect()
+            .filter_map(|cue| cue.shows(time - cue.start));
+        // How many show as before, and the first that doesn't.
+        let mut same = 0;
+        let other = loop {
+            match showing.next() {
+                Some(cue)
+                    if self
+                        .shown
+                        .get(same)
+                        .is_some_and(|shown| Arc::ptr_eq(shown, &cue)) =>
+                {
+                    same += 1;
+                }
+                other => break other,
+            }
+        };
+        if other.is_some() || same < self.shown.len() {
+            let before = self.shown[..same].iter().cloned();
+            self.gathered.extend(before.chain(other).chain(showing));
+            self.shown = Arc::from(&self.gathered[..]);
+            self.gathered.clear();
+        }
+        self.shown.clone()
     }
 }
 
@@ -355,7 +385,7 @@ pub(crate) fn build_text(
     placement: Placement,
     styled: Option<Styled>,
 ) -> Option<Text> {
-    let mut lines: Vec<&[(char, CharStyle)]> = chars
+    let lines = chars
         .split(|(c, _)| *c == '\n')
         .map(|line| {
             let blank = |(c, _): &(char, CharStyle)| c.is_whitespace();
@@ -366,13 +396,9 @@ pub(crate) fn build_text(
                 .map_or(start, |i| i + 1);
             &line[start..end]
         })
-        .collect();
-    lines.retain(|line| !line.is_empty());
-    if lines.is_empty() {
-        return None;
-    }
+        .filter(|line| !line.is_empty());
 
-    let mut text = String::new();
+    let mut text = String::with_capacity(chars.iter().map(|(c, _)| c.len_utf8()).sum());
     let mut spans: Vec<Span> = Vec::new();
     let mut add = |c: char, style: CharStyle| {
         text.push(c);
@@ -394,14 +420,17 @@ pub(crate) fn build_text(
             _ => spans.push(span),
         }
     };
-    for (i, line) in lines.iter().enumerate() {
+    for (i, line) in lines.enumerate() {
         if i > 0 {
-            // Styled like the line before, so it doesn't split a run.
+            // Styled like the line after, so it doesn't split a run.
             add('\n', line[0].1);
         }
-        for &(c, style) in *line {
+        for &(c, style) in line {
             add(c, style);
         }
+    }
+    if text.is_empty() {
+        return None;
     }
     Some(Text {
         text,

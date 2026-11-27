@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use gpui::{AppContext as _, Context, Window};
+use subtitles::Showing;
 use subtitles::render::raster;
 
 use super::PlayerView;
@@ -45,7 +46,7 @@ impl PlayerView {
         let cues = if shots.subtitles {
             self.cues.clone()
         } else {
-            Vec::new()
+            Showing::default()
         };
         let bitmaps = cues
             .iter()

@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
-use subtitles::CueContent;
+use subtitles::Showing;
 
 use super::audio::Mixer;
 use super::decoder::{self, Command, DecodeOptions, MediaInfo, SeekMode, Shared, VideoFrame};
@@ -587,7 +587,7 @@ impl Player {
     /// The subtitles showing now.
     /// Seeks keep the cues decoded around the playhead, so going back a
     /// frame keeps them on screen.
-    pub fn subtitles(&self) -> Vec<Arc<CueContent>> {
+    pub fn subtitles(&self) -> Showing {
         let now = self.shared.clock().now();
         self.shared.subtitles().showing(now)
     }

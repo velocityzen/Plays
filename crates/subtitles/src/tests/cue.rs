@@ -26,6 +26,22 @@ fn shows_cues_in_their_time() {
 }
 
 #[test]
+fn what_shows_is_handed_out_again_while_it_is_the_same() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(1.0, Some(3.0)));
+    let first = queue.showing(1.5);
+    assert!(Arc::ptr_eq(&first, &queue.showing(2.0)));
+    queue.push(cue(2.0, Some(4.0)));
+    let both = queue.showing(2.5);
+    assert_eq!(both.len(), 2);
+    assert!(Arc::ptr_eq(&both[0], &first[0]), "the same cue, kept");
+    let later = queue.showing(3.5);
+    assert!(Arc::ptr_eq(&later[0], &both[1]) && later.len() == 1);
+    let none = queue.showing(5.0);
+    assert!(none.is_empty() && Arc::ptr_eq(&none, &queue.showing(5.5)));
+}
+
+#[test]
 fn cues_a_long_way_ahead_are_forgotten_until_read_again() {
     let mut queue = CueQueue::default();
     queue.push(cue(KEEP + 10.0, Some(KEEP + 12.0)));

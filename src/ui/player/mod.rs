@@ -36,7 +36,7 @@ use gpui::{
     App, Bounds, ClickEvent, Context, CursorStyle, Div, EventEmitter, Hsla, MouseButton,
     MouseMoveEvent, Pixels, Point, SharedString, Stateful, Task, Window, black, div,
 };
-use subtitles::CueContent;
+use subtitles::{CueContent, Showing};
 
 pub use controls::format_time;
 pub use drag::{DraggedBlock, move_window_once_dragged};
@@ -122,7 +122,7 @@ pub struct PlayerView {
     /// The frame handed to gpui in the last render (and so maybe in use on the GPU).
     drawn: Option<PictureId>,
     /// The subtitles handed to gpui in the last render.
-    cues: Vec<Arc<CueContent>>,
+    cues: Showing,
     /// The audio and subtitle track menu is open.
     tracks_open: bool,
     /// The panels it shows over its video.
@@ -288,7 +288,7 @@ impl PlayerView {
             scrub: None,
             level: 0.0,
             drawn: None,
-            cues: Vec::new(),
+            cues: Showing::default(),
             tracks_open: false,
             over_video: settings.over_video,
             osd: None,
@@ -549,10 +549,13 @@ impl PlayerView {
 
     /// Show `cues` from now on. Bitmap subtitles that go off screen are
     /// released like frames.
-    fn show_cues(&mut self, cues: Vec<Arc<CueContent>>) {
-        for old in std::mem::replace(&mut self.cues, cues) {
-            if !self.cues.iter().any(|cue| Arc::ptr_eq(cue, &old)) {
-                self.bury_cue(&old);
+    fn show_cues(&mut self, cues: Showing) {
+        if Arc::ptr_eq(&self.cues, &cues) {
+            return;
+        }
+        for old in std::mem::replace(&mut self.cues, cues).iter() {
+            if !self.cues.iter().any(|cue| Arc::ptr_eq(cue, old)) {
+                self.bury_cue(old);
             }
         }
     }
@@ -647,8 +650,8 @@ impl PlayerView {
         for picture in player.frame().into_iter().chain(cover) {
             self.graveyard.bury(picture);
         }
-        for cue in std::mem::take(&mut self.cues) {
-            self.bury_cue(&cue);
+        for cue in std::mem::take(&mut self.cues).iter() {
+            self.bury_cue(cue);
         }
         self.graveyard = graveyard;
     }
@@ -659,8 +662,8 @@ impl PlayerView {
         for picture in self.playback.take_pictures() {
             self.graveyard.bury(picture);
         }
-        for cue in std::mem::take(&mut self.cues) {
-            self.bury_cue(&cue);
+        for cue in std::mem::take(&mut self.cues).iter() {
+            self.bury_cue(cue);
         }
     }
 

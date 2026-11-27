@@ -23,8 +23,8 @@ fn area(bounds: &Bounds<Pixels>) -> f32 {
 fn what_shows_around_a_clip_is_the_rest_of_the_window(tc: TestCase) {
     let inner = tc.draw(rectangle());
     let outer = tc.draw(rectangle());
-    assert_eq!(masks(inner, false, outer), [inner]);
-    let bands = masks(inner, true, outer);
+    assert_eq!(masks(inner, false, outer).collect::<Vec<_>>(), [inner]);
+    let bands: Vec<_> = masks(inner, true, outer).collect();
     assert!(bands.len() <= 4);
     for (at, band) in bands.iter().enumerate() {
         assert!(area(band) > 0.0, "{band:?}");

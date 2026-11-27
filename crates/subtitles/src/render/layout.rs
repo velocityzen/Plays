@@ -33,7 +33,9 @@ pub trait Framing {
     /// Where a part of the decoded picture (`[x, y, width, height]`, in
     /// fractions of it) shows, in fractions of the shown picture (past 0
     /// to 1 where cropped away), and how to sample a picture of just that
-    /// part to draw it there.
+    /// part to draw it there. Points go where an affine map takes them
+    /// (turns, mirrors, crops): text laid out is kept while three corners
+    /// go where they went.
     fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform);
 }
 
@@ -296,6 +298,7 @@ fn shape(
     window: &mut Window,
 ) -> Vec<Rc<WrappedLine>> {
     let weight = style.weight.value();
+    let font = gpui::font(family.clone());
     let runs: Vec<TextRun> = text
         .spans
         .iter()
@@ -312,7 +315,7 @@ fn shape(
                 } else {
                     FontStyle::Normal
                 },
-                ..gpui::font(family.clone())
+                ..font.clone()
             },
             color,
             background_color: None,

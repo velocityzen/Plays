@@ -174,5 +174,4 @@ To do:
 
 Allocations, bytes and time measured: `BENCHMARKS.md`.
 
-- MM-619 fewer allocations per frame
 - MM-620 the stream server through this crate

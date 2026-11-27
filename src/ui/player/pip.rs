@@ -12,8 +12,8 @@ use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use futures::future::{self, Either};
 use gpui::{Bounds, Context, Point, Task, Window};
-use subtitles::CueContent;
 use subtitles::render::raster;
+use subtitles::{CueContent, Showing};
 
 use super::{PlayerEvent, PlayerView};
 use crate::media::Picture;
@@ -49,7 +49,7 @@ pub(super) struct PipSession {
 struct Layout {
     /// Held, so none is let go of while laid out and another made where it
     /// was taken for it.
-    cues: Vec<Arc<CueContent>>,
+    cues: Showing,
     style: SubtitleStyle,
     picture: (u32, u32),
     framing: Framing,

@@ -12,7 +12,7 @@ use gpui::{
 use subtitles::render::raster::{self, Paint, Target};
 use subtitles::render::{Layout, overlay};
 use subtitles::text::parse_plain;
-use subtitles::{CueContent, SubtitleStyle};
+use subtitles::{CueContent, Showing, SubtitleStyle};
 
 mod common;
 
@@ -26,20 +26,20 @@ fn main() {
 /// A font every Mac has.
 const FONT: &str = "Helvetica";
 
-fn plain() -> Vec<Arc<CueContent>> {
+fn plain() -> Showing {
     let text = parse_plain("Where are you going,\nso late at night?").expect("words");
-    vec![Arc::new(CueContent {
+    Arc::new([Arc::new(CueContent {
         texts: vec![text],
         bitmaps: Vec::new(),
-    })]
+    })])
 }
 
-fn styled() -> Vec<Arc<CueContent>> {
+fn styled() -> Showing {
     let script = common::script();
-    vec![Arc::new(CueContent {
+    Arc::new([Arc::new(CueContent {
         texts: vec![common::line(&script, common::LINE)],
         bitmaps: Vec::new(),
-    })]
+    })])
 }
 
 /// A screenshot's pixels, 1920 × 1080, in sRGB.
@@ -138,7 +138,7 @@ fn painted(bencher: Bencher, element: impl Fn() -> AnyElement) {
 }
 
 /// The block with subtitles over it, as Plays makes it each frame.
-fn subtitled(cues: &[Arc<CueContent>]) -> AnyElement {
+fn subtitled(cues: &Showing) -> AnyElement {
     let layout = Layout {
         framing: None,
         cover: false,
@@ -150,7 +150,7 @@ fn subtitled(cues: &[Arc<CueContent>]) -> AnyElement {
     };
     div()
         .size_full()
-        .child(overlay(cues.to_vec(), layout))
+        .child(overlay(cues.clone(), layout))
         .into_any_element()
 }
 

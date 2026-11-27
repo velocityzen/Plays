@@ -11,8 +11,8 @@ use gpui::{
     SharedString, UniformListScrollHandle, Window, black, canvas, div, fill, linear_color_stop,
     linear_gradient, point, px, rgb, size, transparent_black, uniform_list,
 };
-use subtitles::CueContent;
 use subtitles::ass::parse_ass;
+use subtitles::{CueContent, Showing};
 
 use super::form::{group, percent_slider, range_slider, row, set};
 use super::languages::{List, languages_group};
@@ -270,19 +270,22 @@ fn swatches(id: &'static str, key: &'static str, selected: Rgb, theme: &Theme) -
 }
 
 /// The preview's cue, read once.
-static PREVIEW_CUE: LazyLock<Option<Arc<CueContent>>> = LazyLock::new(|| {
-    parse_ass(r"Subtitles look like this,\N{\i1}and like this in italics.{\i0}").map(|text| {
-        Arc::new(CueContent {
-            texts: vec![text],
-            bitmaps: Vec::new(),
+static PREVIEW_CUE: LazyLock<Showing> = LazyLock::new(|| {
+    parse_ass(r"Subtitles look like this,\N{\i1}and like this in italics.{\i0}")
+        .map(|text| {
+            Arc::new(CueContent {
+                texts: vec![text],
+                bitmaps: Vec::new(),
+            })
         })
-    })
+        .into_iter()
+        .collect()
 });
 
 /// A 16:9 block with a letterboxed picture and a cue on it, drawn the way a
 /// player draws its subtitles.
 fn preview(style: &SubtitleStyle, theme: &Theme) -> AnyElement {
-    let cues = PREVIEW_CUE.iter().cloned().collect();
+    let cues = PREVIEW_CUE.clone();
     Card::new()
         .flex()
         .justify_center()
