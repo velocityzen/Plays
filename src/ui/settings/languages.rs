@@ -3,23 +3,26 @@
 //! dragged to another's place, or moves up or down, or goes, and Add
 //! Language puts another last, from a menu what's typed narrows.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Corner, Entity, Focusable as _, KeyBinding, Pixels, Point,
-    SharedString, Subscription, Window, actions, div, point,
+    AnyElement, App, Context, Corner, Div, Entity, Focusable as _, KeyBinding, Pixels,
+    SharedString, Stateful, Subscription, Window, actions, canvas, div, point,
 };
 
 use super::SettingsView;
 use super::form::{group, row, set};
 use crate::media::tracks::{language_name, languages, same_language};
 use crate::settings::Settings;
-use crate::ui::components::{Button, Icon, MenuRow, Panel, Popover, Sizable as _};
+use crate::ui::components::{Button, ComponentSize, Icon, MenuRow, Panel, Popover, Sizable as _};
 use crate::ui::text_input::{Edited, TextInput};
-use crate::ui::theme::Theme;
 use crate::ui::theme::settings::{
-    LANGUAGE_BUTTON_WIDTH, LANGUAGE_DRAG_OFFSET, LANGUAGE_GRIP, LANGUAGE_MENU_MAX_HEIGHT,
-    LANGUAGE_MENU_TOP, LANGUAGE_MENU_WIDTH,
+    LANGUAGE_BUTTON_WIDTH, LANGUAGE_GRIP, LANGUAGE_MENU_MAX_HEIGHT, LANGUAGE_MENU_TOP,
+    LANGUAGE_MENU_WIDTH,
 };
+use crate::ui::theme::{Theme, controls, radius};
 
 actions!(language_menu, [AddFirst, Shut]);
 
@@ -132,7 +135,7 @@ pub(super) fn languages_group(
         theme,
         add_language(view, list, chosen, theme, cx),
     )];
-    rows.extend((0..chosen.len()).map(|at| language_row(list, chosen, at, theme)));
+    rows.extend((0..chosen.len()).map(|at| language_row(list, chosen, at, theme, cx)));
     group(Some("Languages"), theme, rows)
 }
 
@@ -151,74 +154,42 @@ struct DraggedLanguage {
     from: usize,
 }
 
-/// What follows the mouse while a language is dragged: its name, beside
-/// the pointer.
-struct DraggedName {
-    name: SharedString,
-    /// Where its row was pressed: gpui draws a drag from there, as far
-    /// from the mouse as the row's corner was.
-    pressed: Point<Pixels>,
+/// What follows the mouse while a language is dragged: its row, as wide as
+/// it is in the list, lifted off it. gpui draws it as far from the mouse as
+/// the row was where it was pressed, so it moves from where the row is.
+struct DraggedRow {
+    list: List,
+    chosen: Vec<String>,
+    at: usize,
+    width: Pixels,
 }
 
-impl Render for DraggedName {
+impl Render for DraggedRow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        div().child(
-            div()
-                .absolute()
-                .left(self.pressed.x + LANGUAGE_DRAG_OFFSET.x)
-                .top(self.pressed.y + LANGUAGE_DRAG_OFFSET.y)
-                .child(
-                    Panel::new()
-                        .px_2()
-                        .py_1()
-                        .text_sm()
-                        .text_color(theme.text)
-                        .child(self.name.clone()),
-                ),
-        )
+        // Drawn over the window, apart from the pane: with its card's look,
+        // no border to move what's on it, and the pane's font.
+        row_look(self.list, &self.chosen, self.at, &theme)
+            .debug_selector(|| "dragged-language".into())
+            .w(self.width)
+            .superellipse(ComponentSize::default().pick(radius::CARD))
+            .bg(theme.surface)
+            .shadow_lg()
+            .font_family(theme.font.clone())
+            .text_color(theme.text)
     }
 }
 
-/// The language at `at` in `list`: its name after a grip, dragged by its
-/// row onto another's to take its place, and its buttons.
-fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme) -> AnyElement {
-    let name = SharedString::from(language_name(&chosen[at]));
-    let dragged_name = name.clone();
-    let (id, key, highlight) = (list.id(), list.key(), theme.drop_highlight);
-    let chosen_then = chosen.to_vec();
-    let elsewhere = move |dragged: &DraggedLanguage| dragged.list == list && dragged.from != at;
+/// A language's row as it looks: its name after a grip, and its buttons.
+fn row_look(list: List, chosen: &[String], at: usize, theme: &Theme) -> Stateful<Div> {
     div()
-        .id((SharedString::from(format!("{id}-row")), at))
-        .debug_selector(move || format!("{id}-row-{at}"))
+        .id((SharedString::from(format!("{}-row", list.id())), at))
         .flex()
         .items_center()
         .justify_between()
         .gap_4()
         .px_3()
         .py_2p5()
-        .cursor_grab()
-        .on_drag(
-            DraggedLanguage { list, from: at },
-            move |_, pressed, _, cx| {
-                cx.new(|_| DraggedName {
-                    name: dragged_name.clone(),
-                    pressed,
-                })
-            },
-        )
-        .drag_over::<DraggedLanguage>(move |style, dragged, _, _| {
-            if elsewhere(dragged) {
-                style.bg(highlight)
-            } else {
-                style
-            }
-        })
-        .on_drop(move |dragged: &DraggedLanguage, _, cx| {
-            if elsewhere(dragged) {
-                set(key, moved(&chosen_then, dragged.from, at), cx);
-            }
-        })
         .child(
             div()
                 .flex()
@@ -230,9 +201,70 @@ fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme) -> AnyE
                         .size(LANGUAGE_GRIP)
                         .color(theme.text_muted),
                 )
-                .child(div().min_w_0().truncate().text_sm().child(name)),
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .child(language_name(&chosen[at])),
+                ),
         )
         .child(moves(list, chosen, at))
+}
+
+/// Fills the row it's in, noting how wide that is as it's drawn.
+fn measure(width: Rc<Cell<Pixels>>) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| width.set(bounds.size.width),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The language at `at` in `list`, dragged by its row onto another's to
+/// take its place. While it's dragged its place is left empty.
+fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme, cx: &App) -> AnyElement {
+    let (id, key, highlight) = (list.id(), list.key(), theme.drop_highlight);
+    let chosen_then = chosen.to_vec();
+    let elsewhere = move |dragged: &DraggedLanguage| dragged.list == list && dragged.from != at;
+    let lifted = cx
+        .active_drag_value::<DraggedLanguage>()
+        .is_some_and(|dragged| dragged.list == list && dragged.from == at);
+    let width = Rc::new(Cell::new(Pixels::ZERO));
+    let measured = width.clone();
+    let dragged = chosen.to_vec();
+    div()
+        .debug_selector(move || format!("{id}-row-{at}"))
+        .relative()
+        .child(
+            row_look(list, chosen, at, theme)
+                .cursor_grab()
+                .when(lifted, |this| this.invisible())
+                .on_drag(DraggedLanguage { list, from: at }, move |_, _, _, cx| {
+                    cx.new(|_| DraggedRow {
+                        list,
+                        chosen: dragged.clone(),
+                        at,
+                        width: width.get(),
+                    })
+                })
+                .drag_over::<DraggedLanguage>(move |style, dragged, _, _| {
+                    if elsewhere(dragged) {
+                        style.bg(highlight)
+                    } else {
+                        style
+                    }
+                })
+                .on_drop(move |dragged: &DraggedLanguage, _, cx| {
+                    if elsewhere(dragged) {
+                        set(key, moved(&chosen_then, dragged.from, at), cx);
+                    }
+                }),
+        )
+        .child(measure(measured))
         .into_any_element()
 }
 
@@ -345,13 +377,17 @@ fn language_menu(
         added
     };
     let first = offered.first().map(|&(code, _)| adding(code));
+    // Names in line with what's typed in the search, inside its frame.
+    let inset = ComponentSize::default().pick(controls::PADDING) + controls::BORDER;
     let rows = offered
         .iter()
         .map(|&(code, name)| {
             let added = adding(code);
             MenuRow::new(SharedString::from(format!("{}-{code}", list.id())), name)
+                .uncheckable()
                 .detail(div().text_color(theme.text_muted).child(code))
                 .mx_1()
+                .px(inset)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     shut(view, window, cx);
                     set(list.key(), &added, cx);

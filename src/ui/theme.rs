@@ -488,6 +488,9 @@ pub mod controls {
     pub const HEIGHT: [Pixels; 3] = [px(22.), px(28.), px(34.)];
     /// The room on their sides, and on a wide button's.
     pub const PADDING: [Pixels; 3] = [px(8.), px(10.), px(12.)];
+    /// Their frame's line, as `border_1` draws it, inside the room on
+    /// their sides.
+    pub const BORDER: Pixels = px(1.);
     pub const WIDE_PADDING: [Pixels; 3] = [px(12.), px(16.), px(20.)];
     /// An icon next to a button's label.
     pub const BUTTON_ICON: [Pixels; 3] = [px(12.), px(14.), px(16.)];
@@ -646,7 +649,7 @@ pub mod gallery {
 
 /// The Settings window.
 pub mod settings {
-    use gpui::{Pixels, Point, Size, point, px, size};
+    use gpui::{Pixels, Size, point, px, size};
 
     pub const SIDEBAR_WIDTH: Pixels = px(200.);
     /// Room above the sidebar's first row: under the traffic lights on
@@ -711,8 +714,6 @@ pub mod settings {
     pub const LANGUAGE_MENU_MAX_HEIGHT: Pixels = px(280.);
     /// The grip before a chosen language, which drags it to another's place.
     pub const LANGUAGE_GRIP: Pixels = px(14.);
-    /// Where a language dragged shows its name, from the pointer.
-    pub const LANGUAGE_DRAG_OFFSET: Point<Pixels> = point(px(12.), px(12.));
     /// The most a command's hotkey chips take before wrapping.
     pub const HOTKEY_KEYS_MAX_WIDTH: Pixels = px(280.);
     /// The most a credit's license takes in About, such as "MIT OR

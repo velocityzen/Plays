@@ -1,7 +1,12 @@
-use gpui::{TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    size,
+};
 
 use super::*;
-use crate::ui::testing::{self, click, drag, drag_by, open_settings, press, shows};
+use crate::ui::testing::{
+    self, click, drag, drag_by, find, hold_from, open_settings, painted, press, shows,
+};
 
 fn list(codes: &[&str]) -> Vec<String> {
     codes.iter().map(|&code| code.to_owned()).collect()
@@ -156,5 +161,94 @@ fn languages_are_found_by_typing_and_dragged_into_their_order(cx: &mut TestAppCo
             ["ara", "ger", "fre"],
             "{pane}: on itself"
         );
+    }
+}
+
+/// Where `text` is drawn, each time it is.
+fn drawn(cx: &mut VisualTestContext, text: &str) -> Vec<Bounds<Pixels>> {
+    painted(cx)
+        .into_iter()
+        .filter(|(painted, _)| painted == text)
+        .map(|(_, bounds)| bounds)
+        .collect()
+}
+
+/// Whether `a` is where `b` is, to within a pixel's rounding.
+fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+    (a.x - b.x).abs() < px(0.5) && (a.y - b.y).abs() < px(0.5)
+}
+
+#[gpui::test]
+fn a_language_is_dragged_by_its_whole_row_its_place_left_empty(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    settings.simulate_resize(size(px(720.), px(1800.)));
+    settings.update(|_, cx| set("languages.subtitles", list(&["rus", "eng"]), cx));
+    click(&mut settings, "pane-Subtitles");
+    let row = find(&mut settings, "subtitle-languages-row-1");
+    let [name] = drawn(&mut settings, "English")[..] else {
+        panic!("English is drawn once, on its row");
+    };
+
+    // Not as far as the other row, so let go it stays.
+    let by = point(px(60.), px(-12.));
+    let at = hold_from(&mut settings, row.center(), by);
+    let dragged = find(&mut settings, "dragged-language");
+    assert_eq!(dragged.size, row.size, "as wide and tall as its row");
+    assert!(
+        near(dragged.origin, row.origin + by),
+        "moved as far as the mouse from where it was: {dragged:?} from {row:?}"
+    );
+    let [moved] = drawn(&mut settings, "English")[..] else {
+        panic!("English is drawn once, on the row dragged: its place is empty");
+    };
+    assert!(
+        near(moved.origin, name.origin + by) && moved.size == name.size,
+        "its name as on its row, on one line: {moved:?}, was {name:?}"
+    );
+    assert_eq!(
+        drawn(&mut settings, "Russian").len(),
+        1,
+        "the other row stays as it was"
+    );
+
+    settings.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settings.run_until_parked();
+    assert!(
+        !shows(&mut settings, "dragged-language"),
+        "let go, it's gone"
+    );
+    assert_eq!(
+        drawn(&mut settings, "English"),
+        [name],
+        "and back on its row, in its place"
+    );
+}
+
+#[gpui::test]
+fn the_menus_languages_line_up_with_its_search(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    settings.simulate_resize(size(px(720.), px(1800.)));
+    click(&mut settings, "pane-Audio");
+    click(&mut settings, "audio-languages-add");
+    let search = find(&mut settings, "text-input");
+    // What's typed starts inside the search's frame and the room on its
+    // sides.
+    let typed = search.left() + ComponentSize::default().pick(controls::PADDING) + controls::BORDER;
+    for (selector, name) in [
+        ("audio-languages-afr", "Afrikaans"),
+        ("audio-languages-ara", "Arabic"),
+    ] {
+        let row = find(&mut settings, selector);
+        let [at] = drawn(&mut settings, name)[..] else {
+            panic!("{name} is drawn once");
+        };
+        assert_eq!(
+            row.left(),
+            search.left(),
+            "{name}'s row is as wide as the search"
+        );
+        assert_eq!(at.left(), typed, "{name} starts where what's typed does");
     }
 }

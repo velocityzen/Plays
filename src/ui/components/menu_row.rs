@@ -20,6 +20,8 @@ pub struct MenuRow {
     id: ElementId,
     label: SharedString,
     checked: bool,
+    /// Whether room is kept before the name for the check.
+    checkable: bool,
     detail: Option<AnyElement>,
     overlay: bool,
     size: ComponentSize,
@@ -33,6 +35,7 @@ impl MenuRow {
             id: id.into(),
             label: label.into(),
             checked: false,
+            checkable: true,
             detail: None,
             overlay: false,
             size: ComponentSize::Medium,
@@ -44,6 +47,13 @@ impl MenuRow {
     /// Shows the check: it is the one picked.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
+        self
+    }
+
+    /// Never checked, as in a menu that adds what's picked: the name
+    /// starts where the check would be, in line with what's above it.
+    pub fn uncheckable(mut self) -> Self {
+        self.checkable = false;
         self
     }
 
@@ -107,12 +117,14 @@ impl RenderOnce for MenuRow {
             .superellipse(size.pick(radius::ITEM))
             // A character rather than an icon, so it turns white with the
             // rest of the row.
-            .child(
-                div()
-                    .flex_none()
-                    .w(size.pick(CHECK_WIDTH))
-                    .when(self.checked, |this| this.child("✓")),
-            )
+            .when(self.checkable, |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .w(size.pick(CHECK_WIDTH))
+                        .when(self.checked, |this| this.child("✓")),
+                )
+            })
             .child(div().flex_1().min_w_0().truncate().child(self.label))
             .when_some(self.detail, |this, detail| {
                 this.child(

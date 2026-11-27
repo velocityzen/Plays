@@ -2160,7 +2160,10 @@ impl Interactivity {
                             && let Some((drag_value, drag_listener)) = drag_listener.take()
                         {
                             *clicked_state.borrow_mut() = ElementClickedState::default();
-                            let cursor_offset = event.position - hitbox.origin;
+                            // Plays: from where it was pressed, not where the
+                            // mouse got to as the drag began, so what's
+                            // dragged moves with it from where it was.
+                            let cursor_offset = mouse_down.position - hitbox.origin;
                             let drag =
                                 (drag_listener)(drag_value.as_ref(), cursor_offset, window, cx);
                             cx.active_drag = Some(AnyDrag {

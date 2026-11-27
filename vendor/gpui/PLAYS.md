@@ -390,6 +390,12 @@ The window's callbacks then do nothing (`update_from_platform`) rather than
 log "window not found", and `App::dispatch_action`, as a menu does, takes a
 closed window in front as none.
 
+`src/elements/div.rs` and `src/app.rs`: a drag's `cursor_offset` is from
+where the mouse was pressed, not where it had got to as the drag began, so
+what's dragged moves with the mouse from where it was rather than lagging
+the threshold. `App::active_drag_value` reads what's being dragged, as a
+`T`, so the element it was dragged from can show its place empty.
+
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.
 

@@ -250,6 +250,17 @@ pub fn drag_by(cx: &mut VisualTestContext, selector: &'static str, by: Point<Pix
 /// down, move the mouse by `by`, a few steps at a time as a mouse goes,
 /// and let go there.
 pub fn drag_from(cx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>) {
+    let at = hold_from(cx, from, by);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+}
+
+/// As `drag_from`, but holding the button down at the end: where the
+/// mouse is, to let go there.
+pub fn hold_from(
+    cx: &mut VisualTestContext,
+    from: Point<Pixels>,
+    by: Point<Pixels>,
+) -> Point<Pixels> {
     const STEPS: u8 = 4;
     cx.simulate_mouse_move(from, None, Modifiers::none());
     cx.run_until_parked();
@@ -260,7 +271,8 @@ pub fn drag_from(cx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixe
         at = point(from.x + by.x * share, from.y + by.y * share);
         cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
     }
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    at
 }
 
 /// Drag the middle of the element tagged `from` to the middle of the one
