@@ -121,6 +121,7 @@ on its own. Clippy lints in the root `Cargo.toml` apply to all.
 | `crates/network` | What the casting crates share: connecting, connections taken, bounded HTTP and RTSP, mDNS |
 | `crates/ffmpeg-link` | Links the static FFmpeg into Plays and the stream server's tests |
 | `crates/hdr` | HDR's light for Plays and the stream server: PQ, HLG, the tone curve, Dolby Vision's reshaping |
+| `crates/subtitles` | Subtitles read and timed: cues, ASS and SSA scripts, WebVTT settings, bitmaps' pictures, the style; with its `gpui` feature, laid out, painted and drawn into pixels |
 | `crates/ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all: colors, channel layouts, tags, frame planes, subtitle text, side data; files opened reaching only files, streams as Plays waits on them; FFmpeg's set-up |
 | `crates/completions` | Shell completion scripts for a clap command line |
 | `crates/file-types` | The formats Plays opens, and what macOS and Linux are told of them, with an icon each |
@@ -288,18 +289,22 @@ flowchart LR
 
 ## Subtitles
 
-- `src/media/subtitles.rs`: cues; text through FFmpeg's ASS lines, bitmaps
-  as images placed in fractions of the picture; karaoke sung, and lines
-  that move, fade or change read again, as cues play
-- `src/media/ass.rs`: an ASS or SSA track's header and override tags, a
-  line read at a moment into it
+- `src/media/subtitles.rs`: FFmpeg's decoding into the crate's cues: text
+  as ASS lines or plain, WebVTT's settings beside it, bitmaps as palette
+  indices placed in fractions of the picture
+- `crates/subtitles`: cues, karaoke sung and lines that move, fade or
+  change read again as they play (`cue.rs`); a folder for each format:
+  `ass/` (a script's header, its events' fields, their override tags, a
+  line read at a moment into it), `webvtt/`, `text/`, `bitmap/`; what each
+  format does and what's left: `crates/subtitles/FEATURES.md`
 - `src/media/external.rs`: subtitle files beside a video; encoding by
   `chardetng`, converted by FFmpeg's iconv
-- `src/ui/subtitles.rs`: paints a block's cues, and the Settings preview
-- `src/ui/ass.rs`: ASS and SSA lines laid out as their script has them,
-  clipped lines' marks within their rectangles
-- `src/ui/overlay.rs`: subtitles into pixels, for screenshots and Picture
-  in Picture, clipped through a target that takes only what's in
+- `crates/subtitles/src/render/` (`gpui`): text laid out in the settings'
+  style (`layout.rs`) or as its script has it (`styled.rs`), painted over
+  a block's picture and the Settings preview (`paint.rs`), and drawn into
+  pixels for screenshots and Picture in Picture, clipped through a target
+  that takes only what's in (`raster.rs`); the picture's framing is
+  Plays' (`src/ui/framing.rs`)
 
 ## The rest of the media engine
 

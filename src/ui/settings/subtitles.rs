@@ -11,12 +11,13 @@ use gpui::{
     SharedString, UniformListScrollHandle, Window, black, canvas, div, fill, linear_color_stop,
     linear_gradient, point, px, rgb, size, transparent_black, uniform_list,
 };
+use subtitles::CueContent;
+use subtitles::ass::parse_ass;
 
 use super::form::{group, percent_slider, range_slider, row, set};
 use super::languages::{List, languages_group};
 use super::{Pane, SettingsView};
 use crate::media::Orientation;
-use crate::media::subtitles::{CueContent, parse_ass};
 use crate::settings::{
     Rgb, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle,
     fields,
@@ -25,7 +26,6 @@ use crate::ui::components::{
     Button, Card, ComponentSize, MenuRow, Panel, Popover, Segmented, Switch,
 };
 use crate::ui::framing::{self, Adjustments, Framing};
-use crate::ui::subtitles;
 use crate::ui::theme::settings::{
     FONT_BUTTON_WIDTH, FONT_MENU_HEIGHT, FONT_MENU_TOP, FONT_MENU_WIDTH, PREVIEW_PICTURE,
     PREVIEW_SIZE, PREVIEW_SKY, PREVIEW_SUN, PREVIEW_SUN_CENTER, PREVIEW_SUN_SIZE, SUBTITLES_COLOR,
@@ -306,14 +306,15 @@ fn preview(style: &SubtitleStyle, theme: &Theme) -> AnyElement {
                     .left_0()
                     .size_full(),
                 )
-                .child(subtitles::overlay(
+                .child(subtitles::render::overlay(
                     cues,
-                    subtitles::Layout {
+                    subtitles::render::Layout {
                         framing: Framing::new(
                             PREVIEW_PICTURE,
                             Orientation::UPRIGHT,
                             &Adjustments::default(),
-                        ),
+                        )
+                        .map(|framing| Box::new(framing) as Box<dyn subtitles::render::Framing>),
                         cover: false,
                         controls_height: px(0.),
                         controls_pinned: false,

@@ -6,7 +6,7 @@
 //! block has may be scaled down or on the GPU; a live stream's can't be,
 //! so it's the picture the block shows, at the size it plays at. Bitmap subtitles go onto it
 //! where the stream places them, before the picture is turned and cropped,
-//! as on screen; text subtitles after, as `ui::overlay` draws them. HDR video is tone mapped, or kept
+//! as on screen; text subtitles after, as the `subtitles` crate draws them. HDR video is tone mapped, or kept
 //! in a 16-bit PNG whose cICP chunk says it is BT.2020 PQ or HLG; subtitles
 //! go over it at HDR reference white.
 
@@ -16,10 +16,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use gpui::{ContentTransform, RenderImage, TextSystem};
+use gpui::{ContentTransform, TextSystem};
+use subtitles::bitmap::Image;
+use subtitles::render::raster::{self, Paint, Target, bilinear};
 
 use super::framing::{Adjustments, Framing};
-use super::overlay::{self, Paint, Target, bilinear};
 use crate::media::hdr::{self, Transfer};
 use crate::media::picture::rows;
 use crate::media::still::{self, Still};
@@ -36,7 +37,7 @@ pub struct Request {
     pub orientation: Orientation,
     pub adjustments: Adjustments,
     /// Bitmap subtitles: BGRA images and where they go on the picture.
-    pub bitmaps: Vec<(Arc<RenderImage>, [f32; 4])>,
+    pub bitmaps: Vec<(Image, [f32; 4])>,
     /// Text subtitles, laid out over a picture `TEXT_HEIGHT` tall.
     pub text: Vec<Paint>,
     pub text_system: Arc<TextSystem>,
@@ -78,7 +79,7 @@ pub fn take(request: Request) -> Result<PathBuf> {
     };
     let mut canvas = Canvas::from(still);
     for (image, rect) in &request.bitmaps {
-        overlay::draw_image(&mut canvas, image, *rect, ContentTransform::IDENTITY);
+        raster::draw_image(&mut canvas, image, *rect, ContentTransform::IDENTITY);
     }
     let framing = Framing::new(
         (canvas.width as u32, canvas.height as u32),
@@ -87,7 +88,7 @@ pub fn take(request: Request) -> Result<PathBuf> {
     )
     .context("the picture has no size")?;
     let mut canvas = canvas.framed(&framing);
-    overlay::draw_text(&mut canvas, &request.text, &request.text_system);
+    raster::draw_text(&mut canvas, &request.text, &request.text_system);
 
     let bytes = canvas.encode(settings)?;
     let name = file_name(&request.source.name(), request.position);

@@ -73,14 +73,12 @@ fn frames_go_at_the_windows_size_as_subtitles_come_and_go(cx: &mut gpui::TestApp
     fitting.window = Some((480.0, 270.0, 2.0));
     assert_eq!(size(fit(&mut fitting, &frame)), (960, 540));
     // A bitmap subtitle of opaque white over all of it.
-    let white = RenderImage::new(vec![image::Frame::new(
-        image::RgbaImage::from_raw(1, 1, vec![255; 4]).unwrap(),
-    )]);
+    let white = subtitles::bitmap::Image::from_bgra(1, 1, vec![255; 4]).unwrap();
     let subtitles = Subtitles {
         size: fitting.size((1920, 1080), &as_it_is),
         text: Vec::new(),
         bitmaps: vec![(
-            Arc::new(white),
+            white,
             [0.0, 0.0, 1.0, 1.0],
             gpui::ContentTransform::IDENTITY,
         )],

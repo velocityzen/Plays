@@ -46,6 +46,7 @@ use ffmpeg::format::stream::Disposition;
 use ffmpeg::{Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
+use subtitles::Cue;
 
 pub(crate) use convert::output_size;
 pub(super) use convert::{convert_pixels, set_aspect, set_colorspace};
@@ -60,7 +61,7 @@ use super::external::{self, Reading, SubtitleFile};
 use super::orientation::Orientation;
 use super::picking::Wanted;
 use super::source::Source;
-use super::subtitles::{Cue, SubtitleDecoder};
+use super::subtitles::SubtitleDecoder;
 use super::tracks::{Track, TrackKind};
 use audio::AudioDecoder;
 use demux::{

@@ -233,6 +233,7 @@ mod tests;
 - `src/api/tests/`, `src/api/*/tests/`: commands, events, the socket
 - `src/cast/tests/`: each protocol's profiles, AirPlay pairings, the cast link
 - `crates/*/src/tests/`: each crate on its own, protocols against fake devices
+- `crates/subtitles/src/*/tests/`: each subtitle format's reading, and their layout and drawing
 - `*_properties.rs`: parsers fed what a hostile device or client might send
 - `*_fuzz.rs`: the protocol crates' parsers on what a device might send, run long
 
@@ -327,7 +328,9 @@ time); Vulkan can be software (lavapipe). It uses `Xvfb`, `openbox`,
 - `undocumented_unsafe_blocks`: every unsafe block and impl has a
   `// SAFETY:` comment just above it.
 - The crates in `crates/` know nothing of Plays or gpui (the protocol
-  crates nothing of FFmpeg either), and build and test on their own.
+  crates nothing of FFmpeg either), and build and test on their own;
+  `crates/subtitles` draws with gpui only with its `gpui` feature
+  (`cargo test -p subtitles --features gpui`).
 - Everything Plays changes in `vendor/gpui` is marked "Plays" in the code
   and described in `vendor/gpui/PLAYS.md`, which says how to update gpui
   too; `vendor/xattr/PLAYS.md` does the same for xattr.

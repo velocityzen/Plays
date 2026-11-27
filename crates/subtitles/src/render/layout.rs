@@ -1,53 +1,40 @@
-//! Subtitles drawn over a block's picture: text centered near its bottom (or
-//! top, or middle, if the cue says), sized to the picture, styled as the
-//! settings say (or an ASS or SSA track's script, see [`ass`](super::ass)),
-//! and lifted above the controls while they show; bitmaps go where the
-//! stream places them on the picture, and turn and crop with it.
+//! Text subtitles laid out as marks to paint: in the settings' style, near
+//! the bottom of the picture (or top, or middle, if the cue says), sized
+//! to it, and above the controls while they show; an ASS or SSA track's
+//! as its script has them (see [`styled`](crate::render::styled)).
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ContentMask, ContentTransform, Corners, Font, FontStyle, FontWeight, Hsla, Pixels,
-    SharedString, TextAlign, TextRun, Window, WrappedLine, canvas, fill, point, px, rgb, size,
+    Bounds, ContentTransform, Font, FontStyle, FontWeight, Hsla, Pixels, SharedString, TextAlign,
+    TextRun, Window, WrappedLine, point, px, rgb, size,
 };
 
-use super::ass;
-use super::framing::Framing;
-use super::theme::subtitles::{
+use crate::cue::{CueContent, Placement, Text};
+use crate::render::styled;
+use crate::render::theme::{
     ABOVE_CONTROLS, BACKGROUND_PADDING, BACKGROUND_RADIUS, EDGE_OPACITY, EDGE_WIDTH, FONT_SIZE,
     LINE_HEIGHT, MAX_FONT_SIZE, MIN_BOTTOM, MIN_FONT_SIZE, SHADOW_OFFSET, WRAP_WIDTH,
 };
-use crate::media::subtitles::{CueContent, Placement, Text};
-use crate::settings::{SubtitleArea, SubtitleEdge, SubtitleStyle};
+use crate::style::{SubtitleEdge, SubtitleStyle};
 
-/// How the block around the subtitles is laid out, and how they look.
-pub struct Layout {
-    /// How the picture shows, which is fitted to the block.
-    pub framing: Option<Framing>,
-    /// The picture fills the block (cropped) rather than fitting in it.
-    pub cover: bool,
-    /// How tall the controls are at the bottom of the block.
-    pub controls_height: Pixels,
-    /// The controls show whether or not the mouse is over the block.
-    pub controls_pinned: bool,
-    pub mouse_in_window: bool,
-    /// The font when the style doesn't name one.
-    pub font: SharedString,
-    pub style: SubtitleStyle,
-}
+/// How a picture shows: where it fits in a block, and how it's turned and
+/// cropped, which subtitles placed on it follow.
+pub trait Framing {
+    /// Where the picture goes in `bounds`: fitted in them, or covering
+    /// them.
+    fn fit(&self, bounds: Bounds<Pixels>, cover: bool) -> Bounds<Pixels>;
 
-/// An element covering the block that draws `cues`.
-pub fn overlay(cues: Vec<Arc<CueContent>>, layout: Layout) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| paint(&cues, &layout, bounds, window, cx),
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    /// How wide and tall the decoded picture is when what's kept of it
+    /// shows at `shown`: before it's turned, and with what's cropped away.
+    fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32);
+
+    /// Where a part of the decoded picture (`[x, y, width, height]`, in
+    /// fractions of it) shows, in fractions of the shown picture (past 0
+    /// to 1 where cropped away), and how to sample a picture of just that
+    /// part to draw it there.
+    fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform);
 }
 
 /// An outline is the text drawn in the edge color all around itself first.
@@ -81,134 +68,6 @@ struct Metrics {
     wrap_width: f32,
 }
 
-pub(crate) fn paint(
-    cues: &[Arc<CueContent>],
-    layout: &Layout,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let picture = layout
-        .framing
-        .map_or(bounds, |framing| framing.fit(bounds, layout.cover));
-    // Cropped away with the picture.
-    window.with_content_mask(Some(ContentMask { bounds: picture }), |window| {
-        for bitmap in cues.iter().flat_map(|cue| &cue.bitmaps) {
-            let ([x, y, width, height], content) = layout
-                .framing
-                .map_or((bitmap.rect, ContentTransform::IDENTITY), |framing| {
-                    framing.place(bitmap.rect)
-                });
-            let rect = Bounds {
-                origin: point(
-                    picture.origin.x + picture.size.width * x,
-                    picture.origin.y + picture.size.height * y,
-                ),
-                size: size(picture.size.width * width, picture.size.height * height),
-            };
-            let image = bitmap.image.clone();
-            let _ = window.paint_image_with_content(
-                rect,
-                Corners::default(),
-                0.,
-                image,
-                0,
-                false,
-                content,
-            );
-        }
-    });
-
-    let style = layout.style.clamped();
-    // Text is sized by the part of the picture that is in the block, and
-    // goes on it or anywhere in the block.
-    let visible = picture.intersect(&bounds);
-    let area = match style.area {
-        SubtitleArea::Picture => visible,
-        SubtitleArea::Block => bounds,
-    };
-    let controls_showing = layout.controls_pinned
-        || (layout.mouse_in_window && bounds.contains(&window.mouse_position()));
-    let place = TextPlace {
-        picture,
-        framing: layout.framing,
-        visible,
-        area,
-        controls_top: controls_showing.then(|| bounds.bottom() - layout.controls_height),
-    };
-    let family = family(&style, &layout.font);
-    let window_bounds = Bounds {
-        origin: point(px(0.), px(0.)),
-        size: window.viewport_size(),
-    };
-    for mark in &text_marks(cues, &style, &family, &place, window) {
-        paint_mark(mark, window_bounds, window, cx);
-    }
-}
-
-/// Paint `mark`; what's clipped to show outside a rectangle shows in the
-/// rest of `window_bounds`.
-fn paint_mark(mark: &TextMark, window_bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    match mark {
-        TextMark::Background {
-            bounds,
-            radius,
-            color,
-        } => window.paint_quad(fill(*bounds, *color).superellipse(*radius)),
-        TextMark::Line {
-            line,
-            area,
-            line_height,
-            align,
-        } => {
-            let _ = line.paint(area.origin, *line_height, *align, Some(*area), window, cx);
-        }
-        TextMark::Clipped {
-            bounds,
-            inverse,
-            marks,
-        } => {
-            for mask in masks(*bounds, *inverse, window_bounds) {
-                window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                    for mark in marks {
-                        paint_mark(mark, window_bounds, window, cx);
-                    }
-                });
-            }
-        }
-    }
-}
-
-/// Where what's clipped to `inner` shows: within it, or (`inverse`) in
-/// the rest of `outer`, the bands above and below it, as wide as `outer`,
-/// and those beside it, as tall as `inner`; those with nothing in them
-/// left out.
-pub(crate) fn masks(
-    inner: Bounds<Pixels>,
-    inverse: bool,
-    outer: Bounds<Pixels>,
-) -> Vec<Bounds<Pixels>> {
-    if !inverse {
-        return vec![inner];
-    }
-    let (left, right) = (outer.left(), outer.right());
-    let (top, bottom) = (outer.top(), outer.bottom());
-    let inner_top = inner.top().clamp(top, bottom);
-    let inner_bottom = inner.bottom().clamp(inner_top, bottom);
-    let inner_left = inner.left().clamp(left, right);
-    let inner_right = inner.right().clamp(inner_left, right);
-    [
-        (point(left, top), point(right, inner_top)),
-        (point(left, inner_bottom), point(right, bottom)),
-        (point(left, inner_top), point(inner_left, inner_bottom)),
-        (point(inner_right, inner_top), point(right, inner_bottom)),
-    ]
-    .into_iter()
-    .map(|(from, to)| Bounds::from_corners(from, to))
-    .filter(|band| band.size.width > px(0.) && band.size.height > px(0.))
-    .collect()
-}
-
 /// The font family `style` names, or `default` if it names none.
 pub(crate) fn family(style: &SubtitleStyle, default: &SharedString) -> SharedString {
     if style.font.is_empty() {
@@ -219,12 +78,12 @@ pub(crate) fn family(style: &SubtitleStyle, default: &SharedString) -> SharedStr
 }
 
 /// Where text subtitles go.
-pub(crate) struct TextPlace {
+pub(crate) struct TextPlace<'a> {
     /// Where the whole picture shows, some of it outside the block if it
     /// covers it.
     pub picture: Bounds<Pixels>,
     /// How it shows.
-    pub framing: Option<Framing>,
+    pub framing: Option<&'a dyn Framing>,
     /// The part of the picture that shows, which the text is sized by.
     pub visible: Bounds<Pixels>,
     /// Where the text goes.
@@ -274,7 +133,7 @@ pub(crate) fn text_marks(
         .flat_map(|cue| &cue.texts)
         .partition(|text| style.file_styles && text.styled.is_some());
     let mut marks = plain_marks(&plain, style, family, place, window);
-    marks.extend(ass::styled_marks(
+    marks.extend(styled::styled_marks(
         &styled, style.size, family, place, window,
     ));
     marks
@@ -475,5 +334,9 @@ fn shape(
 }
 
 #[cfg(test)]
-#[path = "tests/subtitles.rs"]
+#[path = "tests/layout.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/layout_properties.rs"]
+mod properties;

@@ -156,6 +156,21 @@ impl Framing {
     }
 }
 
+/// Subtitles go on the picture as it shows.
+impl subtitles::render::Framing for Framing {
+    fn fit(&self, bounds: Bounds<Pixels>, cover: bool) -> Bounds<Pixels> {
+        Framing::fit(self, bounds, cover)
+    }
+
+    fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32) {
+        Framing::decoded(self, shown)
+    }
+
+    fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
+        Framing::place(self, rect)
+    }
+}
+
 /// Sampling for a picture turned to `orientation`, of which the part
 /// `kept` (across and down, centered) shows. A point of the shown picture,
 /// in fractions of it, is one of the turned picture, which turns back into

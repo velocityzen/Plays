@@ -14,13 +14,14 @@ use std::sync::Arc;
 use futures::channel::mpsc::UnboundedSender;
 #[cfg(not(target_os = "macos"))]
 use gpui::{Bounds, Pixels, Window};
-use gpui::{ContentTransform, RenderImage, TextSystem};
+use gpui::{ContentTransform, TextSystem};
 
 #[cfg(not(target_os = "macos"))]
 use crate::media::Picture;
 #[cfg(not(target_os = "macos"))]
 use crate::ui::framing::Framing;
-use crate::ui::overlay::Paint;
+use subtitles::bitmap::Image;
+use subtitles::render::raster::Paint;
 
 #[cfg(target_os = "macos")]
 mod burn_in;
@@ -72,7 +73,7 @@ pub struct Subtitles {
     pub text: Vec<Paint>,
     /// Bitmaps, where they go on the picture as it shows and how to sample
     /// them there.
-    pub bitmaps: Vec<(Arc<RenderImage>, [f32; 4], ContentTransform)>,
+    pub bitmaps: Vec<(Image, [f32; 4], ContentTransform)>,
     pub text_system: Arc<TextSystem>,
 }
 

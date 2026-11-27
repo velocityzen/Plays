@@ -2,7 +2,8 @@ use hegel::TestCase;
 use hegel::generators::{self as gs, Generator};
 
 use super::*;
-use crate::media::subtitles::properties::assert_well_formed;
+use crate::cue::properties::assert_well_formed;
+use crate::text::parse_plain;
 
 /// ASS dialogue text: override blocks of the tags read and some that
 /// aren't, transitions of them, line breaks and hard spaces among any
@@ -55,12 +56,6 @@ fn styled_chars(text: &Text) -> Vec<(char, bool, bool)> {
         at += span.len;
     }
     chars
-}
-
-#[hegel::test]
-fn any_dialogue_line_gives_text_it_ends_with(tc: TestCase) {
-    let line = tc.draw(gs::text());
-    assert!(line.ends_with(Dialogue::parse(&line).text));
 }
 
 #[hegel::test]
@@ -174,4 +169,17 @@ fn a_color_and_its_alpha_are_set_in_either_order(tc: TestCase) {
     let expected = (rgb << 8) | u32::from(255 - alpha);
     assert_eq!(fill(format!("{color}{see_through}")), expected);
     assert_eq!(fill(format!("{see_through}{color}")), expected);
+}
+
+#[hegel::test]
+fn any_ass_text_reads_as_lines_its_spans_cover(tc: TestCase) {
+    if let Some(text) = parse_ass(&tc.draw(ass())) {
+        assert_well_formed(&text);
+    }
+}
+
+#[hegel::test]
+fn ass_text_with_nothing_to_read_in_it_reads_as_plain(tc: TestCase) {
+    let source = tc.draw(gs::from_regex(r"[^{\\]*"));
+    assert_eq!(parse_ass(&source), parse_plain(&source));
 }

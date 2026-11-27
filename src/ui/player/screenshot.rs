@@ -4,10 +4,10 @@
 use std::path::Path;
 
 use gpui::{AppContext as _, Context, Window};
+use subtitles::render::raster;
 
 use super::PlayerView;
 use crate::settings::Settings;
-use crate::ui::overlay;
 use crate::ui::screenshot::{self, Frame, Request};
 use crate::ui::theme::Theme;
 
@@ -55,7 +55,7 @@ impl PlayerView {
         let style = settings.subtitles.clone();
         let font = Theme::get(window, cx).font;
         let text = self.framing().map_or_else(Vec::new, |framing| {
-            overlay::text_overlay(&cues, &style, &font, framing.size, Some(framing), window)
+            raster::text_overlay(&cues, &style, &font, framing.size, Some(&framing), window)
         });
         let request = Request {
             source: self.playback.local().source().clone(),

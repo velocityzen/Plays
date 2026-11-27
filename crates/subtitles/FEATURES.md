@@ -1,0 +1,177 @@
+# Subtitles: features and to do
+
+Per format: what's read and drawn, and what's left, by Linear ticket.
+FFmpeg 9.1 decodes; text reaches the crate as ASS events or plain text,
+bitmaps as palette indices.
+
+## ASS and SSA
+
+Read:
+
+- PlayResX and PlayResY, one from the other, 384×288 without either
+- `[V4+ Styles]` and `[V4 Styles]` by their Format line: name, font, size,
+  four colours, bold, italic, underline, strikeout, BorderStyle 1 and 3,
+  outline, shadow, alignment (SSA's too), margins
+- events in FFmpeg's fields; event margins
+- `\N`, `\h`, override blocks; unknown tags passed over; drawings skipped
+- `\fn` `\fs` `\b0` `\b1` `\i` `\u` `\s` `\r` `\rStyle`
+- `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\shad`
+- `\an` `\a` `\pos` `\move`
+- `\clip` `\iclip` (rectangles)
+- `\fad` `\fade`
+- `\t` on colours, alphas, sizes, outlines, shadows and clips
+- `\k` `\ko` `\kf` `\K`
+
+Drawn:
+
+- in script coordinates on the picture, turned and cropped with it
+- placed by alignment and margins, or `\pos` and `\move`
+- bottom lines stacked upward, top lines downward
+- shadow, outline, fill; BorderStyle 3 boxes; underline, strikeout
+- rectangular clips on screen, in screenshots and Picture in Picture
+- karaoke, moves, fades and transitions at each moment
+
+Different on purpose:
+
+- the size setting scales ASS sizes
+- a line at most the picture's height; wrapped at least a quarter of its
+  width
+- bottom lines lifted above the controls
+- unpositioned lines in the visible part of a cropped picture
+- a missing font is the settings' font
+- with file styles off, positioned and clipped lines are flattened too
+- positioned text isn't clipped to the video
+
+To do:
+
+- MM-590 SSA: outline colour, shadow alpha, AlphaLevel, no Format line
+- MM-591 headers: repeated style names, Default's shadow, loose values
+- MM-592 tags: `\kt`, `\fs±`, `\fsc`, karaoke lengths, arguments, weights
+- MM-593 `\n`, `\h`, empty lines, WrapStyle, `\q`
+- MM-594 layers and collisions
+- MM-595 ScaledBorderAndShadow, LayoutRes, outlines and shadows per axis
+- MM-596 boxes per run, BorderStyle 4, outlined underlines
+- MM-597 `\kf` and `\K` sweeps
+- MM-598 Banner and Scroll
+- MM-599 Spacing, `\fsp`, equal scales
+- MM-600 fonts in the file and attachments, font matching, Kerning
+- MM-601 YCbCr Matrix
+- MM-589 turning, unequal scales, blur, shaped clips, drawings, fonts and
+  sizes changed mid-line (a rasterizer of our own)
+- MM-602 outlines as one image (MM-589's rasterizer)
+- MM-603 `@` fonts, Language, base direction
+
+## SubRip (SRT)
+
+Read: text, line breaks, `<b>`, `<i>`, a leading `{\anN}` as top, middle
+or bottom; files in other encodings.
+
+To do:
+
+- MM-604 `X1:`–`Y2:` coordinates
+- MM-611 `<u>`, `<s>`, `<font>`, left and right
+- MM-612 the ASS tags and entities FFmpeg strips
+
+## WebVTT
+
+Read: text, `<b>`, `<i>`, FFmpeg's entities, `line:` (a percentage to its
+third, a negative number at the bottom).
+
+To do:
+
+- MM-605 a literal `{`
+- MM-609 positive lines, `position`, `size`, `align`, `vertical`,
+  `region`; cast placement
+- MM-611 `<u>`
+- MM-615 classes, `<v>`, `<lang>`, ruby, STYLE, REGION, WebVTT in MP4
+
+## MP4 timed text (mov_text, tx3g)
+
+Read: text, bold, italic.
+
+To do:
+
+- MM-611 underline, colours, sizes, fonts, highlight, justification,
+  default style
+- MM-616 karaoke, blink, scroll, text box
+
+## SubViewer, MicroDVD, MPSub and other plain-text formats
+
+Read: text, line breaks; MicroDVD's italic, bold, `{P:0}` at the top, its
+fps line.
+
+To do:
+
+- MM-605 a literal `{`
+- MM-607 MicroDVD without an fps line
+- MM-604 MicroDVD's `{o:}`
+- MM-611 MicroDVD's styles
+- MM-614 `.mpl` `.rt` `.jss` `.pjs` `.aqt` `.stl` files
+
+## SAMI
+
+Read: text, `<BR>`, `<b>`, `<i>`, Source as an italic line, `&nbsp;` that
+clears, encodings.
+
+To do:
+
+- MM-612 one language by CLASS, entities, STYLE
+- MM-611 `<font>`, `<u>`, `<s>`
+
+## CEA-608
+
+Read, as tracks of their own (MP4 `c608`, MXF): words, rows, italics,
+CC1, pop-on, roll-up, paint-on.
+
+To do:
+
+- MM-604 rows where they go
+- MM-606 timing; the cast's last caption
+- MM-611 colours, underline
+- MM-614 captions in the video stream; `.scc`
+
+## PGS
+
+Drawn: objects where the canvas puts them, YCbCr palettes (BT.709 above
+576 lines, BT.601 below), palette fades; on screen, in screenshots, in
+Picture in Picture, burnt into casts.
+
+To do:
+
+- MM-608 a canvas of another shape
+- MM-613 forced only
+- MM-614 casting `.sup` files
+- MM-616 object cropping
+
+## VobSub
+
+Read: the `.idx` palette, size, delay, language and title; HD palettes;
+16 alpha levels.
+
+To do:
+
+- MM-607 every language in an `.idx`
+- MM-613 forced only, custom colours and other keys, a VOB's IFO palette
+- MM-614 casting `.idx` files
+
+## DVB
+
+Drawn: regions where the display window puts them, colour tables,
+time-outs.
+
+To do:
+
+- MM-608 no display definition
+
+## Not read
+
+- TTML and IMSC: MM-615
+- CEA-708, Teletext, ARIB, HDMV TextST: MM-616
+- embedded text in old encodings: MM-610
+
+## The crate
+
+- MM-617 timed lines read once, not at each moment
+- MM-618 allocations measured
+- MM-619 fewer allocations per frame
+- MM-620 the stream server through this crate

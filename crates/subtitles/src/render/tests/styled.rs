@@ -4,15 +4,12 @@ use std::sync::Arc;
 use gpui::TestAppContext;
 
 use super::*;
-use crate::media::Orientation;
-use crate::media::ass::{self as script, Dialogue, Script};
-use crate::media::subtitles::CueContent;
-use crate::settings::SubtitleStyle;
-use crate::ui::framing::{Adjustments, Framing};
-use crate::ui::overlay;
-use crate::ui::screenshot::Canvas;
-use crate::ui::screenshot::tests::{GREY, canvas, extent};
-use crate::ui::subtitles::text_marks;
+use crate::ass::{self as script, Dialogue, Script};
+use crate::cue::CueContent;
+use crate::render::layout::text_marks;
+use crate::render::raster;
+use crate::render::testing::{Canvas, GREY, Turned, canvas, extent, near};
+use crate::style::SubtitleStyle;
 
 /// A font every test machine has.
 const FONT: &str = "Helvetica";
@@ -40,23 +37,22 @@ fn texts(font: &str, lines: &[(&str, &str)]) -> Vec<Text> {
         .collect()
 }
 
-/// A picture `width` × `height` turned `turns` quarter turns, shown at
-/// its size at the top left of the block, which it fills.
-fn place(width: u32, height: u32, turns: i32) -> TextPlace {
-    let framing = Framing::new(
-        (width, height),
-        Orientation::new(turns, false),
-        &Adjustments::default(),
-    )
-    .unwrap();
-    let (shown_width, shown_height) = framing.size;
+/// A picture `width` × `height`, upright or (`turned`) a quarter turn
+/// clockwise, shown at its size at the top left of the block, which it
+/// fills.
+fn place(width: f32, height: f32, turned: bool) -> TextPlace<'static> {
+    let framing = Turned {
+        size: (width, height),
+        turned,
+    };
+    let (shown_width, shown_height) = framing.shown();
     let picture = Bounds {
         origin: point(px(0.), px(0.)),
         size: size(px(shown_width), px(shown_height)),
     };
     TextPlace {
         picture,
-        framing: Some(framing),
+        framing: Some(Box::leak(Box::new(framing))),
         visible: picture,
         area: picture,
         controls_top: None,
@@ -149,13 +145,16 @@ fn drawn(texts: Vec<Text>, style: &SubtitleStyle) -> Canvas {
         texts,
         bitmaps: Vec::new(),
     });
-    let framing = Framing::new((640, 360), Orientation::UPRIGHT, &Adjustments::default());
+    let framing = Turned {
+        size: (640.0, 360.0),
+        turned: false,
+    };
     let font = SharedString::from(FONT);
     let paints = cx.add_empty_window().update(|window, _| {
-        overlay::text_overlay(&[cue], style, &font, (640.0, 360.0), framing, window)
+        raster::text_overlay(&[cue], style, &font, (640.0, 360.0), Some(&framing), window)
     });
     let mut picture = canvas(640, 360, |_, _| [GREY; 3]);
-    overlay::draw_text(&mut picture, &paints, &text_system);
+    raster::draw_text(&mut picture, &paints, &text_system);
     cx.quit();
     picture
 }
@@ -168,14 +167,6 @@ fn shade(canvas: &Canvas) -> Option<[f32; 4]> {
     extent(canvas, |pixel| pixel.iter().all(|c| *c < 11000))
 }
 
-#[track_caller]
-fn near(seen: f32, expected: f32, slack: f32) {
-    assert!(
-        (seen - expected).abs() <= slack,
-        "{seen}, not {expected} (±{slack})"
-    );
-}
-
 #[test]
 fn lines_go_where_their_alignments_and_margins_say() {
     let lines = [
@@ -186,7 +177,7 @@ fn lines_go_where_their_alignments_and_margins_say() {
     let areas = laid_out(
         texts(FONT, &lines),
         &SubtitleStyle::default(),
-        &place(640, 360, 0),
+        &place(640.0, 360.0, false),
     );
     let [(top_left, left), (bottom_right, right), (middle, center)] = areas[..] else {
         panic!("{} lines", areas.len());
@@ -210,7 +201,7 @@ fn lines_go_where_their_alignments_and_margins_say() {
         size: 2.0,
         ..SubtitleStyle::default()
     };
-    let areas = laid_out(texts(FONT, &lines), &style, &place(1280, 720, 0));
+    let areas = laid_out(texts(FONT, &lines), &style, &place(1280.0, 720.0, false));
     near(f32::from(areas[0].0.top()), 80.0, 0.01);
     near(f32::from(areas[0].0.size.height), 36.0 * 2.0 * 2.0, 0.01);
     near(f32::from(areas[1].0.size.width), 1280.0 - 100.0, 0.01);
@@ -220,7 +211,7 @@ fn lines_go_where_their_alignments_and_margins_say() {
     let areas = laid_out(
         texts(FONT, &[("Wide", "Squeezed")]),
         &SubtitleStyle::default(),
-        &place(640, 360, 0),
+        &place(640.0, 360.0, false),
     );
     near(f32::from(areas[0].0.size.width), 160.0, 0.01);
     near(f32::from(areas[0].0.left()), 240.0, 0.01);
@@ -232,7 +223,7 @@ fn a_scripts_font_size_is_its_lines_height() {
     let lines = lines_in(
         texts("Arial", &[("Default", "Hello")]),
         &SubtitleStyle::default(),
-        &place(640, 360, 0),
+        &place(640.0, 360.0, false),
     );
     let layout = &lines[0].0.unwrapped_layout;
     let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
@@ -250,14 +241,14 @@ fn lines_along_an_edge_stack_the_first_nearest_it() {
         ("Default", r"{\an8}Under it"),
     ];
     let style = SubtitleStyle::default();
-    let areas = laid_out(texts(FONT, &lines), &style, &place(640, 360, 0));
+    let areas = laid_out(texts(FONT, &lines), &style, &place(640.0, 360.0, false));
     let bottoms: Vec<f32> = [0, 2].map(|at| f32::from(areas[at].0.bottom())).into();
     assert_eq!(bottoms, [320.0, 284.0]);
     let tops: Vec<f32> = [1, 3].map(|at| f32::from(areas[at].0.top())).into();
     assert_eq!(tops, [40.0, 76.0]);
 
     // Above the controls while they show.
-    let mut lifted = place(640, 360, 0);
+    let mut lifted = place(640.0, 360.0, false);
     lifted.controls_top = Some(px(300.));
     let areas = laid_out(texts(FONT, &lines), &style, &lifted);
     let bottom = f32::from(areas[0].0.bottom());
@@ -270,7 +261,7 @@ fn lines_along_an_edge_stack_the_first_nearest_it() {
         file_styles: false,
         ..style
     };
-    let areas = laid_out(texts(FONT, &lines), &plain, &place(640, 360, 0));
+    let areas = laid_out(texts(FONT, &lines), &plain, &place(640.0, 360.0, false));
     assert!(areas.iter().all(|(_, align)| *align == TextAlign::Center));
     assert!(areas.iter().all(|(area, _)| f32::from(area.left()) != 20.0));
 }
@@ -282,7 +273,7 @@ fn pos_puts_a_line_where_it_says_on_the_picture() {
         ("Default", r"{\an1\pos(600,300)}Y"),
     ];
     let style = SubtitleStyle::default();
-    let areas = laid_out(texts(FONT, &lines), &style, &place(640, 360, 0));
+    let areas = laid_out(texts(FONT, &lines), &style, &place(640.0, 360.0, false));
     let center = |area: Bounds<Pixels>| {
         let center = area.center();
         (f32::from(center.x), f32::from(center.y))
@@ -296,7 +287,7 @@ fn pos_puts_a_line_where_it_says_on_the_picture() {
     near(f32::from(areas[1].0.bottom()), 300.0, 0.01);
 
     // Turned with the picture, which shows 360 × 640.
-    let turned = place(640, 360, 1);
+    let turned = place(640.0, 360.0, true);
     let areas = laid_out(texts(FONT, &lines), &style, &turned);
     let framing = turned.framing.unwrap();
     let ([x, y, ..], _) = framing.place([100.0 / 640.0, 50.0 / 360.0, 0.0, 0.0]);
@@ -439,13 +430,13 @@ fn a_clip_turns_with_the_picture() {
             near(f32::from(seen), expected, 0.01);
         }
     };
-    let clips = clips_in(texts(FONT, &lines), &place(640, 360, 0));
+    let clips = clips_in(texts(FONT, &lines), &place(640.0, 360.0, false));
     assert_eq!(clips.len(), 2);
     corners_near(clips[0].0, [10.0, 20.0, 30.0, 40.0]);
     assert_eq!((clips[0].1, clips[1].1), (false, true));
     // Turned a quarter clockwise, the canvas's top left is the picture's
     // top right.
-    let clips = clips_in(texts(FONT, &lines), &place(640, 360, 1));
+    let clips = clips_in(texts(FONT, &lines), &place(640.0, 360.0, true));
     corners_near(clips[0].0, [320.0, 10.0, 340.0, 30.0]);
 }
 

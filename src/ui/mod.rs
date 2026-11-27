@@ -1,5 +1,4 @@
 pub mod about;
-mod ass;
 pub mod blackout;
 pub mod components;
 #[cfg(test)]
@@ -15,7 +14,6 @@ mod linux_shaders;
 pub mod markdown;
 pub mod name_sheet;
 pub mod open_url;
-mod overlay;
 pub mod pairing;
 pub mod palette;
 pub mod pip;
@@ -23,7 +21,6 @@ pub mod player;
 pub mod screenshot;
 pub mod sentence;
 pub mod settings;
-mod subtitles;
 mod system_colors;
 #[cfg(test)]
 pub mod testing;

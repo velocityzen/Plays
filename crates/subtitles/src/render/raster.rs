@@ -9,15 +9,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph, Pixels, RenderImage,
-    Rgba, SharedString, TextSystem, Window, point, px, size,
+    Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph, Pixels, Rgba,
+    SharedString, TextSystem, Window, point, px, size,
 };
 
-use super::framing::Framing;
-use super::subtitles::{self, TextMark, TextPlace};
-use super::theme::subtitles::TEXT_HEIGHT;
-use crate::media::subtitles::CueContent;
-use crate::settings::SubtitleStyle;
+use crate::bitmap::Image;
+use crate::cue::CueContent;
+use crate::render::layout::{self, Framing, TextMark, TextPlace};
+use crate::render::theme::TEXT_HEIGHT;
+use crate::style::SubtitleStyle;
 
 /// Something text subtitles draw.
 pub enum Paint {
@@ -45,7 +45,7 @@ pub fn text_overlay(
     style: &SubtitleStyle,
     font: &SharedString,
     picture: (f32, f32),
-    framing: Option<Framing>,
+    framing: Option<&dyn Framing>,
     window: &mut Window,
 ) -> Vec<Paint> {
     let (width, height) = picture;
@@ -64,9 +64,9 @@ pub fn text_overlay(
         area: bounds,
         controls_top: None,
     };
-    let family = subtitles::family(&style, font);
+    let family = layout::family(&style, font);
     let mut paints = Vec::new();
-    for mark in subtitles::text_marks(cues, &style, &family, &place, window) {
+    for mark in layout::text_marks(cues, &style, &family, &place, window) {
         add_paints(mark, &mut paints);
     }
     paints
@@ -129,14 +129,13 @@ pub trait Target {
 /// gives it for a turned picture).
 pub fn draw_image(
     target: &mut impl Target,
-    image: &RenderImage,
+    image: &Image,
     rect: [f32; 4],
     sampling: ContentTransform,
 ) {
-    let (Some(bytes), image_size) = (image.as_bytes(0), image.size(0)) else {
-        return;
-    };
-    let (image_width, image_height) = (image_size.width.0 as usize, image_size.height.0 as usize);
+    let bytes = image.bgra();
+    let (image_width, image_height) = image.size();
+    let (image_width, image_height) = (image_width as usize, image_height as usize);
     if image_width == 0 || image_height == 0 || bytes.len() < image_width * image_height * 4 {
         return;
     }
@@ -263,7 +262,7 @@ impl Target for Clipped<'_> {
 }
 
 /// A rounded box, given at `1 / scale` of the target's size.
-pub(crate) fn fill_rounded(
+pub fn fill_rounded(
     target: &mut (impl Target + ?Sized),
     bounds: Bounds<Pixels>,
     radius: f32,
@@ -329,11 +328,11 @@ fn draw_glyph(target: &mut (impl Target + ?Sized), raster: &GlyphRaster, glyph: 
 }
 
 /// The pixels from `start` for `length` that are on a side of `limit`
-/// pixels.
+/// pixels; none when it's past them.
 fn span(start: f32, length: f32, limit: usize) -> std::ops::Range<usize> {
     let first = start.floor().max(0.0) as usize;
     let end = ((start + length).ceil().max(0.0) as usize).min(limit);
-    first.min(end)..end
+    first..end
 }
 
 /// `origin + step`, if it is on a side of `limit` pixels.
@@ -344,7 +343,7 @@ fn offset(origin: i32, step: usize, limit: usize) -> Option<usize> {
 
 /// A picture `width` x `height` read at a point between pixels, `pixel`
 /// giving each pixel; the edges extend outwards.
-pub(crate) fn bilinear<const N: usize>(
+pub fn bilinear<const N: usize>(
     x: f32,
     y: f32,
     width: usize,
@@ -420,5 +419,9 @@ impl GlyphCache {
 }
 
 #[cfg(test)]
-#[path = "tests/overlay.rs"]
+#[path = "tests/raster.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/raster_properties.rs"]
+mod properties;

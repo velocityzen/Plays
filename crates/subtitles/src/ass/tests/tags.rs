@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::subtitles::{Clip, Span};
+use crate::cue::{Clip, Span};
 
 const FORMAT_LINE: &str = "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
                            OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, \
@@ -36,154 +36,6 @@ fn looks(text: &Text) -> Vec<(&str, Span)> {
             (part, *span)
         })
         .collect()
-}
-
-fn look(text: &Text, at: usize) -> Look {
-    text.spans[at].look.unwrap()
-}
-
-#[test]
-fn reads_dialogue_lines() {
-    let line = Dialogue::parse("12,0,Sign,Actor,0,15,0,,Hello, world");
-    assert_eq!(
-        line,
-        Dialogue {
-            style: "Sign",
-            margins: [None, Some(15.0), None],
-            text: "Hello, world",
-        }
-    );
-    let line = Dialogue::parse("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi, there");
-    assert_eq!((line.style, line.text), ("Default", "Hi, there"));
-    // Too few fields to be a line: all of it is its text.
-    assert_eq!(Dialogue::parse("Just words").text, "Just words");
-}
-
-#[test]
-fn a_scripts_header_sets_its_canvas_and_styles() {
-    let script = script();
-    assert_eq!(script.canvas, (640.0, 360.0));
-
-    let text = line(&script, "Default", [0; 3], "Hello");
-    let styled = text.styled.as_ref().unwrap();
-    assert_eq!(
-        (
-            styled.canvas,
-            styled.alignment,
-            styled.margins,
-            styled.position
-        ),
-        ((640.0, 360.0), 2, [10.0, 12.0, 14.0], None)
-    );
-    assert_eq!(
-        (
-            &*styled.font,
-            styled.size,
-            styled.outline,
-            styled.shadow,
-            styled.boxed
-        ),
-        ("Arial", 20.0, 2.0, 1.5, false)
-    );
-    assert_eq!(
-        look(&text, 0),
-        Look {
-            fill: 0xffff_ffff,
-            secondary: 0xff00_00ff,
-            outline: 0x0000_00ff,
-            // &H80: half see-through.
-            shadow: 0x0000_007f,
-            underline: false,
-            strikeout: false,
-            karaoke: None,
-        }
-    );
-    assert!(!text.spans[0].italic && !text.spans[0].bold);
-    assert_eq!(text.placement, Placement::Bottom);
-
-    // Margins a line gives are its own, the others its style's.
-    let sign = line(&script, "Sign", [0, 0, 40], "Sign");
-    let styled = sign.styled.as_ref().unwrap();
-    assert_eq!(
-        (
-            &*styled.font,
-            styled.alignment,
-            styled.margins,
-            styled.boxed
-        ),
-        ("Georgia", 8, [5.0, 6.0, 40.0], true)
-    );
-    assert_eq!(sign.placement, Placement::Top);
-    assert!(sign.spans[0].bold && sign.spans[0].italic);
-    let look = look(&sign, 0);
-    assert_eq!((look.fill, look.outline), (0xffff_00ff, 0x0000_ffff));
-    assert!(look.underline && !look.strikeout);
-
-    // A style is named in any case and with a leading `*`; one it
-    // doesn't have is its Default.
-    for (name, font, size) in [
-        ("sign", "Georgia", 30.0),
-        ("*Sign", "Georgia", 30.0),
-        ("Missing", "Arial", 20.0),
-    ] {
-        let styled = line(&script, name, [0; 3], "x").styled.unwrap();
-        assert_eq!((&*styled.font, styled.size), (font, size), "{name}");
-    }
-}
-
-#[test]
-fn a_header_without_sizes_or_styles_is_taken_as_libass_takes_it() {
-    let canvas = |info: &str| Script::parse(&format!("[Script Info]\n{info}")).canvas;
-    assert_eq!(canvas(""), (384.0, 288.0));
-    assert_eq!(canvas("PlayResX: 640"), (640.0, 480.0));
-    assert_eq!(canvas("PlayResX: 1280"), (1280.0, 1024.0));
-    assert_eq!(canvas("PlayResY: 480"), (640.0, 480.0));
-    assert_eq!(canvas("PlayResY: 1024"), (1280.0, 1024.0));
-    assert_eq!(canvas("PlayResX: 0\nPlayResY: -5"), (384.0, 288.0));
-
-    let script = Script::parse("");
-    let text = line(&script, "Default", [0; 3], "x");
-    let styled = text.styled.as_ref().unwrap();
-    assert_eq!(
-        (&*styled.font, styled.size, styled.alignment, styled.margins),
-        ("Arial", 18.0, 2, [20.0; 3])
-    );
-    assert_eq!(look(&text, 0).secondary, 0x00ff_ffff);
-}
-
-#[test]
-fn an_ssa_header_is_read_in_its_own_terms() {
-    let script = Script::parse(
-        "[Script Info]\nScriptType: v4.00\n\n[V4 Styles]\n\
-         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, \
-         BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, \
-         MarginV, AlphaLevel, Encoding\n\
-         Style: Default,Tahoma,24,255,65535,16711680,0,-1,0,1,2,1,6,10,10,10,0,0\n",
-    );
-    let text = line(&script, "Default", [0; 3], "x");
-    let look = look(&text, 0);
-    // Decimal colors, blue-green-red, opaque.
-    assert_eq!(
-        (look.fill, look.secondary, look.outline),
-        (0xff00_00ff, 0xffff_00ff, 0x0000_ffff)
-    );
-    assert!(text.spans[0].bold);
-    // SSA's 6 is the top center.
-    assert_eq!(text.styled.unwrap().alignment, 8);
-
-    let legacy = |n: u8| {
-        let script = Script::parse(&format!(
-            "[V4 Styles]\nFormat: Name, Alignment\nStyle: Default,{n}"
-        ));
-        line(&script, "Default", [0; 3], "x")
-            .styled
-            .unwrap()
-            .alignment
-    };
-    let keypad: Vec<u8> = [1, 2, 3, 9, 10, 11, 5, 6, 7].map(legacy).into();
-    assert_eq!(keypad, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    // Those SSA has no place for, as VSFilter takes them.
-    assert_eq!((legacy(4), legacy(8)), (6, 3));
 }
 
 #[test]
@@ -595,4 +447,44 @@ fn colors_read_as_ass_writes_them() {
     assert_eq!(parse_color("65280"), Some(0x00ff_00ff));
     assert_eq!(parse_color("&Hnope&"), None);
     assert_eq!(parse_color(""), None);
+}
+
+fn styled(text: &Text) -> Vec<(&str, bool, bool)> {
+    let mut at = 0;
+    text.spans
+        .iter()
+        .map(|span| {
+            let part = &text.text[at..at + span.len];
+            at += span.len;
+            (part, span.italic, span.bold)
+        })
+        .collect()
+}
+
+#[test]
+fn parses_ass_markup() {
+    let text = parse_ass(r"{\i1}Hello{\i0}\Nworld\hagain").unwrap();
+    assert_eq!(text.text, "Hello\nworld\u{a0}again");
+    assert_eq!(
+        styled(&text),
+        [("Hello", true, false), ("\nworld\u{a0}again", false, false)]
+    );
+    assert_eq!(text.placement, Placement::Bottom);
+
+    let text = parse_ass(r"{\an8\b1}Top{\b0} line").unwrap();
+    assert_eq!(text.placement, Placement::Top);
+    assert_eq!(
+        styled(&text),
+        [("Top", false, true), (" line", false, false)]
+    );
+
+    // Font tags and positions are ignored, drawings are skipped, blank
+    // lines and spaces around lines are dropped.
+    let text =
+        parse_ass(r"{\fnArial\fs20\bord2\pos(10,20)} One \N\N{\p1}m 0 0 l 1 1{\p0}Two ").unwrap();
+    assert_eq!(text.text, "One\nTwo");
+    assert_eq!(parse_ass(r"{\p1}m 0 0 l 10 10"), None);
+    assert_eq!(parse_ass(r" \N "), None);
+    // An unclosed brace is just text.
+    assert_eq!(parse_ass("a { b").unwrap().text, "a { b");
 }

@@ -1,25 +1,14 @@
-//! ASS and SSA subtitles' own looks: a track's header (the size its
-//! script is in, and its styles), and the override tags of its dialogue
-//! lines (`{\c&H0000FF&}`, `{\an7\pos(20,30)}`, `{\k20}`), which set how
-//! each part of a line looks and where the line goes. A line that moves,
-//! fades or changes as it shows (`\move`, `\fad`, `\t`) is read again for
-//! each moment it's drawn at, as libass reads it. Without a header, as for
-//! every other text format FFmpeg turns into ASS, only the words, line
-//! breaks, italics, bold and placement are kept.
+//! An ASS line's override tags (`{\c&H0000FF&}`, `{\an7\pos(20,30)}`,
+//! `{\k20}`), which set how each part of it looks and where it goes. A
+//! line that moves, fades or changes as it shows (`\move`, `\fad`, `\t`)
+//! is read again for each moment it's drawn at, as libass reads it.
 
 use std::sync::Arc;
 
-use super::subtitles::{CharStyle, Clip, Karaoke, Look, Placement, Styled, Text, build_text};
+use super::dialogue::Dialogue;
+use super::script::{CANVAS, Script, Style, from_legacy, is_bold, number, parse_color};
+use crate::cue::{CharStyle, Clip, Karaoke, Look, Placement, Styled, Text, build_text};
 
-/// What a script is drawn on when its header doesn't say (libass's).
-const CANVAS: (f32, f32) = (384.0, 288.0);
-/// The sizes a script can say it's drawn on.
-const SIZES: std::ops::RangeInclusive<f32> = 1.0..=65_536.0;
-/// The fields of a style line when the header doesn't list them.
-const FORMAT: &str = "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \
-                      BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, \
-                      Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, \
-                      Encoding";
 /// The override tags known, longest first, so each is told from those it
 /// starts with (`\bord` from `\b`). Those not read here are skipped.
 const TAGS: &[&str] = &[
@@ -34,230 +23,6 @@ const ANIMATED: &[&str] = &[
     "c", "1c", "2c", "3c", "4c", "alpha", "1a", "2a", "3a", "4a", "fs", "bord", "shad", "clip",
     "iclip",
 ];
-
-/// A track's header: the size its positions and sizes are in, and its
-/// styles.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Script {
-    pub canvas: (f32, f32),
-    styles: Arc<[Style]>,
-}
-
-/// A style a script names, as its lines start out.
-#[derive(Clone, Debug, PartialEq)]
-struct Style {
-    name: String,
-    font: Arc<str>,
-    size: f32,
-    /// Colors, 0xRRGGBBAA: the fill, the fill until sung, the outline (or
-    /// box), and the shadow.
-    fill: u32,
-    secondary: u32,
-    outline_color: u32,
-    shadow_color: u32,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    strikeout: bool,
-    /// A box behind each row rather than an outline.
-    boxed: bool,
-    outline: f32,
-    shadow: f32,
-    /// As a numeric keypad lays it out.
-    alignment: u8,
-    margins: [f32; 3],
-}
-
-impl Default for Style {
-    /// libass's, for a line whose style the script doesn't have.
-    fn default() -> Self {
-        Self {
-            name: "Default".to_owned(),
-            font: "Arial".into(),
-            size: 18.0,
-            fill: 0xffff_ffff,
-            secondary: 0x00ff_ffff,
-            outline_color: 0x0000_00ff,
-            shadow_color: 0x0000_007f,
-            bold: false,
-            italic: false,
-            underline: false,
-            strikeout: false,
-            boxed: false,
-            outline: 2.0,
-            shadow: 2.0,
-            alignment: 2,
-            margins: [20.0; 3],
-        }
-    }
-}
-
-impl Script {
-    /// The `[Script Info]` and `[V4+ Styles]` (or SSA's `[V4 Styles]`) of
-    /// `header`; what they leave out, as libass takes it.
-    pub fn parse(header: &str) -> Self {
-        let (mut width, mut height) = (None, None);
-        let mut styles = Vec::new();
-        let mut section = String::new();
-        let mut format = fields(FORMAT);
-        for line in header.lines().map(str::trim) {
-            if line.starts_with('[') {
-                section = line.to_ascii_lowercase();
-                format = fields(FORMAT);
-                continue;
-            }
-            let Some((key, value)) = line.split_once(':') else {
-                continue;
-            };
-            let (key, value) = (key.trim().to_ascii_lowercase(), value.trim());
-            match (section.as_str(), key.as_str()) {
-                ("[script info]", "playresx") => {
-                    width = number(value).filter(|w| SIZES.contains(w))
-                }
-                ("[script info]", "playresy") => {
-                    height = number(value).filter(|h| SIZES.contains(h))
-                }
-                ("[v4+ styles]" | "[v4 styles]", "format") => format = fields(value),
-                ("[v4+ styles]" | "[v4 styles]", "style") => {
-                    styles.push(style(&format, value, section == "[v4 styles]"));
-                }
-                _ => {}
-            }
-        }
-        let canvas = match (width, height) {
-            (Some(width), Some(height)) => (width, height),
-            (Some(width), None) if width == 1280.0 => (width, 1024.0),
-            (Some(width), None) => (width, width * 3.0 / 4.0),
-            (None, Some(height)) if height == 1024.0 => (1280.0, height),
-            (None, Some(height)) => (height * 4.0 / 3.0, height),
-            (None, None) => CANVAS,
-        };
-        Self {
-            canvas,
-            styles: styles.into(),
-        }
-    }
-
-    /// The style `name`d, as libass finds it: a leading `*` aside, in any
-    /// case.
-    fn named(&self, name: &str) -> Option<Style> {
-        let name = name.trim().trim_start_matches('*');
-        self.styles
-            .iter()
-            .find(|style| style.name.eq_ignore_ascii_case(name))
-            .cloned()
-    }
-
-    /// The style `name`d, else the script's Default, else libass's.
-    fn style(&self, name: &str) -> Style {
-        self.named(name)
-            .or_else(|| self.named("Default"))
-            .unwrap_or_default()
-    }
-}
-
-/// The names of the fields a `Format:` line lists, lower case.
-fn fields(format: &str) -> Vec<String> {
-    format
-        .split(',')
-        .map(|field| field.trim().to_ascii_lowercase())
-        .collect()
-}
-
-/// A `Style:` line's values, in `format`'s fields. SSA's (`legacy`)
-/// numbers its alignments its own way and calls the outline's color the
-/// tertiary one.
-fn style(format: &[String], values: &str, legacy: bool) -> Style {
-    let mut style = Style::default();
-    for (field, value) in format.iter().zip(values.splitn(format.len(), ',')) {
-        let value = value.trim();
-        let number = number(value);
-        match (field.as_str(), number) {
-            ("name", _) => value.clone_into(&mut style.name),
-            ("fontname", _) => style.font = value.into(),
-            ("fontsize", Some(size)) if size > 0.0 => style.size = size,
-            ("primarycolour", _) => set_color(&mut style.fill, value),
-            ("secondarycolour", _) => set_color(&mut style.secondary, value),
-            ("outlinecolour" | "tertiarycolour", _) => set_color(&mut style.outline_color, value),
-            ("backcolour", _) => set_color(&mut style.shadow_color, value),
-            ("bold", Some(bold)) => style.bold = is_bold(bold),
-            ("italic", Some(on)) => style.italic = on != 0.0,
-            ("underline", Some(on)) => style.underline = on != 0.0,
-            ("strikeout", Some(on)) => style.strikeout = on != 0.0,
-            ("borderstyle", Some(border)) => style.boxed = border == 3.0 || border == 4.0,
-            ("outline", Some(width)) if width >= 0.0 => style.outline = width,
-            ("shadow", Some(offset)) if offset >= 0.0 => style.shadow = offset,
-            ("alignment", Some(alignment)) => {
-                let alignment = alignment as u8;
-                style.alignment = match (legacy, alignment) {
-                    // As VSFilter takes those SSA has no place for.
-                    (true, 8) => from_legacy(3),
-                    (true, 4) => from_legacy(11),
-                    (true, _) => from_legacy(alignment),
-                    (false, 1..=9) => alignment,
-                    (false, _) => 2,
-                };
-            }
-            ("marginl", Some(margin)) => style.margins[0] = margin.max(0.0),
-            ("marginr", Some(margin)) => style.margins[1] = margin.max(0.0),
-            ("marginv", Some(margin)) => style.margins[2] = margin.max(0.0),
-            _ => {}
-        }
-    }
-    style
-}
-
-fn number(value: &str) -> Option<f32> {
-    value
-        .trim()
-        .parse::<f32>()
-        .ok()
-        .filter(|number| number.is_finite())
-}
-
-/// Bold, as `-1` and `1` say, or a weight of 600 or more.
-fn is_bold(value: f32) -> bool {
-    value == -1.0 || value == 1.0 || value >= 600.0
-}
-
-/// SSA's alignments, 1 to 3 along the bottom, 5 to 7 the top and 9 to 11
-/// the middle, as a numeric keypad lays them out.
-fn from_legacy(alignment: u8) -> u8 {
-    let across = match alignment & 3 {
-        0 => 2,
-        across => across,
-    };
-    let up = if alignment & 4 != 0 {
-        6
-    } else if alignment & 8 != 0 {
-        3
-    } else {
-        0
-    };
-    across + up
-}
-
-/// A color as ASS writes it, `&HAABBGGRR&` (its alpha 0 for opaque) or a
-/// decimal number, as 0xRRGGBBAA.
-fn parse_color(value: &str) -> Option<u32> {
-    let value = value.trim().trim_end_matches('&');
-    let code = match value
-        .strip_prefix("&H")
-        .or_else(|| value.strip_prefix("&h"))
-    {
-        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-        None => value.parse::<i64>().ok()? as u32,
-    };
-    let [red, green, blue, alpha] = code.to_le_bytes();
-    Some(u32::from_be_bytes([red, green, blue, 255 - alpha]))
-}
-
-/// Set `color` to `value`, its alpha too.
-fn set_color(color: &mut u32, value: &str) {
-    if let Some(parsed) = parse_color(value) {
-        *color = parsed;
-    }
-}
 
 /// `k` of the way from `from` to `to`.
 fn toward(from: f32, to: f32, k: f32) -> f32 {
@@ -312,41 +77,6 @@ fn faded(color: u32, fade: u8) -> u32 {
     let fade = u32::from(fade);
     let alpha = alpha + fade - (alpha * fade + 0x7f) / 0xff;
     (color & 0xffff_ff00) | (255 - alpha.min(255))
-}
-
-/// A dialogue line as FFmpeg gives it:
-/// `ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text` (older
-/// versions gave the whole `Dialogue:` line, with its times).
-#[derive(Debug, PartialEq)]
-pub struct Dialogue<'a> {
-    pub style: &'a str,
-    /// Margins the line sets in place of its style's: none where it says 0.
-    pub margins: [Option<f32>; 3],
-    pub text: &'a str,
-}
-
-impl<'a> Dialogue<'a> {
-    pub fn parse(line: &'a str) -> Self {
-        let (count, style) = if line.starts_with("Dialogue:") {
-            (10, 3)
-        } else {
-            (9, 2)
-        };
-        let parts: Vec<&str> = line.splitn(count, ',').collect();
-        if parts.len() < count {
-            return Self {
-                style: "",
-                margins: [None; 3],
-                text: line,
-            };
-        }
-        let margin = |at: usize| number(parts[style + 2 + at]).filter(|margin| *margin > 0.0);
-        Self {
-            style: parts[style].trim(),
-            margins: [margin(0), margin(1), margin(2)],
-            text: parts[count - 1],
-        }
-    }
 }
 
 /// How the line reads so far: what the next character looks like.
@@ -876,10 +606,17 @@ fn override_tag(state: &mut State, singing: &mut Singing, style: &Style, name: &
     }
 }
 
+/// ASS dialogue text, as any text track's reads: override blocks (`{\i1}`)
+/// set the style and placement, `\N` breaks lines, `\h` is a hard space;
+/// drawings are skipped.
+pub fn parse_ass(source: &str) -> Option<Text> {
+    parse(source, None)
+}
+
 #[cfg(test)]
-#[path = "tests/ass.rs"]
+#[path = "tests/tags.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "tests/ass_properties.rs"]
+#[path = "tests/tags_properties.rs"]
 mod properties;

@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use subtitles::Placement;
+
 use super::*;
 use crate::files::test_folder;
 use crate::media::audio::Mixer;
 use crate::media::decoder::MediaInfo;
 use crate::media::still::{self, Still};
-use crate::media::subtitles::Placement;
 use crate::media::tests::{http, made, options, stream_media, wait_until};
 use crate::media::tracks::TrackKind;
 

@@ -6,7 +6,7 @@
 //! the pixels each sample covers.
 
 use crate::media::hdr::{self, Transfer};
-use crate::ui::overlay::Target;
+use subtitles::render::raster::Target;
 
 /// Subtitles drawn at a frame's size, in its signal: premultiplied R'G'B'
 /// and alpha, by row. Rows nothing covers have none.

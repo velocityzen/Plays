@@ -15,12 +15,12 @@ use gpui::{
     WrappedLine, point, px, rgba, size,
 };
 
-use super::subtitles::{TextMark, TextPlace, row_widths};
-use super::theme::subtitles::{
+use crate::cue::{Look, Span, Styled, Text};
+use crate::render::layout::{TextMark, TextPlace, row_widths};
+use crate::render::theme::{
     ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS, RULE_WIDTH, STRIKEOUT_HEIGHT,
     UNDERLINE_DEPTH,
 };
-use crate::media::subtitles::{Look, Span, Styled, Text};
 
 /// How a span looks when its script doesn't say: as libass's own style.
 const PLAIN: Look = Look {
@@ -543,5 +543,5 @@ fn rules(
 }
 
 #[cfg(test)]
-#[path = "tests/ass.rs"]
+#[path = "tests/styled.rs"]
 mod tests;

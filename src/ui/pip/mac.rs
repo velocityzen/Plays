@@ -64,6 +64,7 @@ use objc::runtime::{BOOL, Class, NO, Object, Protocol, Sel, YES};
 use objc::{Encode, Encoding, class, msg_send, sel, sel_impl};
 use parking_lot::Mutex;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use subtitles::render::raster;
 
 use super::burn_in::{Overlay, Sample, Ycc};
 use super::gamma::Curve;
@@ -75,7 +76,6 @@ use crate::media::hdr::Transfer;
 use crate::media::picture::PictureId;
 use crate::media::{Orientation, Picture};
 use crate::ui::framing::Framing;
-use crate::ui::overlay;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1483,9 +1483,9 @@ impl Fitting {
         {
             let mut drawn = Overlay::new(size.0 as usize, size.1 as usize, transfer);
             for (image, rect, sampling) in &subtitles.bitmaps {
-                overlay::draw_image(&mut drawn, image, *rect, *sampling);
+                raster::draw_image(&mut drawn, image, *rect, *sampling);
             }
-            overlay::draw_text(&mut drawn, &subtitles.text, &subtitles.text_system);
+            raster::draw_text(&mut drawn, &subtitles.text, &subtitles.text_system);
             self.burned = Some((transfer, drawn));
         }
         self.burned.as_ref().map(|(_, drawn)| drawn)

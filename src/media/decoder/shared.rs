@@ -10,12 +10,12 @@ use std::time::Duration;
 
 use gpui::RenderImage;
 use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
+use subtitles::CueQueue;
 
 use super::MediaInfo;
 use crate::media::audio::AudioSource;
 use crate::media::clock::Clock;
 use crate::media::picture::Picture;
-use crate::media::subtitles::CueQueue;
 use crate::media::tracks::TrackKind;
 
 pub struct VideoFrame {

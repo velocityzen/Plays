@@ -1318,7 +1318,7 @@ fn bitmap_subtitles_leave_the_gpu_once_they_are_off_screen(cx: &mut TestAppConte
                 .subtitles()
                 .iter()
                 .flat_map(|cue| &cue.bitmaps)
-                .map(|bitmap| bitmap.image.id)
+                .map(|bitmap| bitmap.image.render_image().id)
                 .collect::<Vec<_>>()
         })
     };

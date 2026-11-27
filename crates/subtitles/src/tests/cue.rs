@@ -1,0 +1,269 @@
+use super::*;
+use crate::ass::{Dialogue, Script};
+use crate::text::parse_plain;
+
+fn cue(start: f64, end: Option<f64>) -> Cue {
+    let content = CueContent {
+        texts: parse_plain("x").into_iter().collect(),
+        bitmaps: Vec::new(),
+    };
+    Cue::new(start, end, Some(Arc::new(content)))
+}
+
+#[test]
+fn shows_cues_in_their_time() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(1.0, Some(3.0)));
+    queue.push(cue(2.0, Some(4.0)));
+    assert_eq!(queue.showing(0.5).len(), 0);
+    assert_eq!(queue.showing(1.5).len(), 1);
+    assert_eq!(queue.showing(2.5).len(), 2);
+    assert_eq!(queue.showing(3.5).len(), 1);
+    assert_eq!(queue.showing(4.0).len(), 0);
+    assert_eq!(queue.cues.len(), 2, "kept a while, to go back to");
+    assert_eq!(queue.showing(4.0 + KEEP).len(), 0);
+    assert!(queue.cues.is_empty());
+}
+
+#[test]
+fn cues_a_long_way_ahead_are_forgotten_until_read_again() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(KEEP + 10.0, Some(KEEP + 12.0)));
+    assert_eq!(queue.showing(11.0).len(), 0);
+    assert_eq!(queue.cues.len(), 1, "within a while of the playhead");
+    assert_eq!(queue.showing(9.0).len(), 0);
+    assert!(queue.cues.is_empty());
+    assert_eq!(queue.showing(KEEP + 11.0).len(), 0);
+}
+
+#[test]
+fn shows_cues_later_or_earlier_by_the_delay() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(1.0, Some(3.0)));
+    queue.delay = 1.5;
+    assert_eq!(queue.showing(2.0).len(), 0);
+    assert_eq!(queue.showing(2.5).len(), 1);
+    assert_eq!(queue.showing(4.4).len(), 1);
+    assert_eq!(queue.showing(4.5).len(), 0);
+    // Back earlier, it shows again: ended cues are kept a while.
+    queue.delay = -0.5;
+    assert_eq!(queue.showing(0.4).len(), 0);
+    assert_eq!(queue.showing(0.5).len(), 1);
+    assert_eq!(queue.showing(2.5).len(), 0);
+    // Clearing for another track keeps the delay.
+    queue.clear();
+    assert_eq!(queue.delay, -0.5);
+}
+
+#[test]
+fn open_cues_end_at_the_next_one() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(1.0, None));
+    assert_eq!(queue.showing(100.0).len(), 1);
+    queue.clear();
+    queue.push(cue(1.0, None));
+    queue.push(cue(5.0, None));
+    let first = queue.showing(2.0);
+    assert_eq!(first.len(), 1);
+    let second = queue.showing(5.0);
+    assert_eq!(second.len(), 1);
+    assert!(!Arc::ptr_eq(&first[0], &second[0]));
+    // A cue with nothing in it clears the screen.
+    queue.push(Cue::new(6.0, None, None));
+    assert_eq!(queue.showing(5.5).len(), 1);
+    assert_eq!(queue.showing(6.0).len(), 0);
+}
+
+#[test]
+fn a_cue_decoded_again_is_kept_once() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(1.0, Some(3.0)));
+    queue.push(cue(1.0, Some(3.0)));
+    assert_eq!(queue.showing(2.0).len(), 1);
+    // Something else starting then is another cue.
+    let content = CueContent {
+        texts: parse_plain("y").into_iter().collect(),
+        bitmaps: Vec::new(),
+    };
+    queue.push(Cue::new(1.0, Some(3.0), Some(Arc::new(content))));
+    assert_eq!(queue.showing(2.0).len(), 2);
+}
+
+#[test]
+fn cues_starting_together_show_in_the_order_they_were_read() {
+    let said = |text: &str| {
+        let content = CueContent {
+            texts: parse_plain(text).into_iter().collect(),
+            bitmaps: Vec::new(),
+        };
+        Cue::new(1.0, None, Some(Arc::new(content)))
+    };
+    let mut queue = CueQueue::default();
+    for text in ["a", "b", "c"] {
+        queue.push(said(text));
+    }
+    let shown: Vec<_> = queue
+        .showing(2.0)
+        .iter()
+        .map(|cue| cue.texts[0].text.clone())
+        .collect();
+    assert_eq!(shown, ["a", "b", "c"]);
+}
+
+#[test]
+fn bitmaps_in_one_place_but_of_other_sizes_are_other_cues() {
+    let picture = |width: u32| {
+        let image = Image::from_bgra(width, 1, vec![255; width as usize * 4]).unwrap();
+        let content = CueContent {
+            texts: Vec::new(),
+            bitmaps: vec![Bitmap {
+                image,
+                rect: [0.1, 0.8, 0.5, 0.1],
+            }],
+        };
+        Cue::new(1.0, Some(3.0), Some(Arc::new(content)))
+    };
+    let mut queue = CueQueue::default();
+    queue.push(picture(2));
+    queue.push(picture(2));
+    assert_eq!(queue.showing(2.0).len(), 1);
+    queue.push(picture(3));
+    assert_eq!(queue.showing(2.0).len(), 2);
+}
+
+#[test]
+fn open_cues_go_on_only_as_far_as_the_playhead_saw() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(5.0, None));
+    // Seeked to where it was, it goes on.
+    queue.seeked(5.5, 5.5);
+    assert_eq!(queue.showing(5.5).len(), 1);
+    // Back a frame from 6: still showing, and from where it started.
+    queue.seeked(6.0, 5.96);
+    assert_eq!(queue.showing(5.96).len(), 1);
+    assert_eq!(queue.showing(5.0).len(), 1);
+    // Read again from before it started, it is still one cue.
+    queue.push(cue(5.0, None));
+    assert_eq!(queue.showing(5.5).len(), 1);
+    // Past where it was seen, it isn't known to show, so it doesn't.
+    queue.seeked(6.0, 20.0);
+    assert_eq!(queue.showing(20.0).len(), 0);
+    assert_eq!(queue.showing(5.5).len(), 1);
+}
+
+/// A line of a script with no header of its own, as a cue from 1s to 5s.
+fn karaoke(source: &str) -> Cue {
+    lines(&[source])
+}
+
+/// Lines of a script with no header of its own, as a cue from 1s to 5s.
+fn lines(sources: &[&str]) -> Cue {
+    let script = Script::parse("");
+    let texts = sources
+        .iter()
+        .map(|source| {
+            let line = Dialogue::parse(source);
+            ass::parse(line.text, Some((&script, &line))).unwrap()
+        })
+        .collect();
+    let content = CueContent {
+        texts,
+        bitmaps: Vec::new(),
+    };
+    Cue::new(1.0, Some(5.0), Some(Arc::new(content)))
+}
+
+/// The fill and outline of each part of the cue showing at `time`.
+fn colors(queue: &mut CueQueue, time: f64) -> Vec<(u32, u32)> {
+    queue.showing(time)[0].texts[0]
+        .spans
+        .iter()
+        .map(|span| {
+            let look = span.look.unwrap();
+            (look.fill, look.outline)
+        })
+        .collect()
+}
+
+#[test]
+fn karaoke_is_sung_as_its_cue_plays() {
+    let mut queue = CueQueue::default();
+    queue.push(karaoke(r"0,0,Default,,0,0,0,,{\k50}Ka{\ko100}ra"));
+    let (white, cyan, black) = (0xffff_ffff, 0x00ff_ffff, 0x0000_00ff);
+    // Not yet sung, in the secondary color; a `\ko` syllable without
+    // its outline till then.
+    assert_eq!(colors(&mut queue, 1.2), [(white, black), (cyan, 0)]);
+    let first = queue.showing(1.2);
+    let again = queue.showing(1.4);
+    assert!(Arc::ptr_eq(&first[0], &again[0]), "the same till the next");
+    assert_eq!(colors(&mut queue, 1.5), [(white, black), (white, black)]);
+    assert!(!Arc::ptr_eq(&first[0], &queue.showing(1.5)[0]));
+    assert!(
+        queue.showing(1.5)[0].texts[0].spans.iter().all(|span| span
+            .look
+            .unwrap()
+            .karaoke
+            .is_none()),
+        "as it shows, it's sung or not"
+    );
+    // Later by the delay too.
+    queue.delay = 1.0;
+    assert_eq!(colors(&mut queue, 2.2), [(white, black), (cyan, 0)]);
+}
+
+#[test]
+fn a_cue_without_karaoke_shows_as_it_was_decoded() {
+    let mut queue = CueQueue::default();
+    let cue = karaoke(r"0,0,Default,,0,0,0,,{\c&H0000FF&}Plain");
+    let content = cue.content.clone().unwrap();
+    queue.push(cue);
+    assert!(Arc::ptr_eq(&queue.showing(2.0)[0], &content));
+}
+
+/// Where the cue showing at `time` puts its last line.
+fn position(queue: &mut CueQueue, time: f64) -> Option<(f32, f32)> {
+    let showing = queue.showing(time);
+    showing[0].texts.last()?.styled.as_ref()?.position
+}
+
+#[test]
+fn a_line_that_moves_is_read_again_as_its_cue_plays() {
+    let mut queue = CueQueue::default();
+    queue.push(lines(&[
+        r"0,0,Default,,0,0,0,,{\pos(1,2)}still",
+        r"0,0,Default,,0,0,0,,{\move(0,0,400,0)}x",
+    ]));
+    let still = &queue.showing(3.0)[0].texts[0];
+    assert_eq!(still.text, "still", "lines that don't move go along");
+    // Over the 4 seconds it shows.
+    assert_eq!(position(&mut queue, 1.0), Some((0.0, 0.0)));
+    assert_eq!(position(&mut queue, 3.0), Some((200.0, 0.0)));
+    assert_eq!(position(&mut queue, 4.5), Some((350.0, 0.0)));
+    let first = queue.showing(3.0);
+    let again = queue.showing(3.0004);
+    assert!(
+        Arc::ptr_eq(&first[0], &again[0]),
+        "the same within a millisecond"
+    );
+    assert!(!Arc::ptr_eq(&first[0], &queue.showing(3.5)[0]));
+
+    // Once it's there, it shows as it did.
+    let mut queue = CueQueue::default();
+    queue.push(karaoke(r"0,0,Default,,0,0,0,,{\move(0,0,400,0,0,1000)}x"));
+    let there = queue.showing(2.5);
+    assert!(Arc::ptr_eq(&there[0], &queue.showing(3.5)[0]));
+    assert_eq!(position(&mut queue, 3.5), Some((400.0, 0.0)));
+}
+
+#[test]
+fn a_line_fades_as_its_karaoke_is_sung() {
+    let mut queue = CueQueue::default();
+    queue.push(karaoke(
+        r"0,0,Default,,0,0,0,,{\fad(1000,0)\k100}Ka{\k100}ra",
+    ));
+    // Halfway in, the first syllable sung and the second not.
+    assert_eq!(
+        colors(&mut queue, 1.5),
+        [(0xffff_ff80, 0x0000_0080), (0x00ff_ff80, 0x0000_0080)]
+    );
+}

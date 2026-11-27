@@ -1,0 +1,212 @@
+use hegel::TestCase;
+use hegel::generators::{self as gs, Generator};
+
+use super::*;
+use crate::ass::{Dialogue, Script};
+use crate::text::parse_plain;
+
+/// `text` is lines, none blank or begun or ended blank, its spans covering
+/// it, each a different style from the one before.
+pub(crate) fn assert_well_formed(text: &Text) {
+    let mut at = 0;
+    for span in &text.spans {
+        assert!(span.len > 0);
+        at += span.len;
+        assert!(text.text.is_char_boundary(at));
+    }
+    assert_eq!(at, text.text.len());
+    for pair in text.spans.windows(2) {
+        assert_ne!(Span { len: 0, ..pair[0] }, Span { len: 0, ..pair[1] });
+    }
+    for line in text.text.split('\n') {
+        assert!(!line.is_empty());
+        assert_eq!(line.trim(), line);
+    }
+}
+
+/// Karaoke syllables of any lengths and kinds, with words between them.
+#[hegel::composite]
+fn karaoke(tc: &TestCase) -> String {
+    let syllable = gs::from_regex(r"\{\\(k|K|kf|ko)[0-9]{1,3}\}[a-z]{1,3}");
+    tc.draw(gs::vecs(syllable).min_size(1).max_size(7)).concat()
+}
+
+#[hegel::test]
+fn karaoke_shows_sung_what_is_due_by_then(tc: TestCase) {
+    let script = Script::parse("");
+    let source = format!("0,0,Default,,0,0,0,,{}", tc.draw(karaoke()));
+    let line = Dialogue::parse(&source);
+    let text = ass::parse(line.text, Some((&script, &line))).unwrap();
+    let content = Arc::new(CueContent {
+        texts: vec![text.clone()],
+        bitmaps: Vec::new(),
+    });
+    let mut queue = CueQueue::default();
+    queue.push(Cue::new(0.0, None, Some(content)));
+    let time = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(10.0));
+    let showing = queue.showing(time);
+    let shown = &showing[0].texts[0];
+    assert_eq!(shown.text, text.text);
+    for (span, decoded) in shown.spans.iter().zip(&text.spans) {
+        let (look, decoded) = (span.look.unwrap(), decoded.look.unwrap());
+        let karaoke = decoded.karaoke.unwrap();
+        assert_eq!(look.karaoke, None);
+        let sung = f64::from(karaoke.at) <= time * 1000.0;
+        assert_eq!(
+            look.fill,
+            if sung {
+                decoded.fill
+            } else {
+                decoded.secondary
+            }
+        );
+        let outline = if sung || karaoke.outlined {
+            decoded.outline
+        } else {
+            decoded.outline & 0xffff_ff00
+        };
+        assert_eq!(look.outline, outline);
+    }
+    // Shown again, unchanged, it's the same.
+    assert!(Arc::ptr_eq(&showing[0], &queue.showing(time)[0]));
+}
+
+/// What can happen to a queue: a cue decoded (starting, perhaps ending,
+/// and saying a letter or clearing the screen), a seek, the delay set,
+/// and the cues showing asked for; times in quarter seconds, so cues
+/// start together or well apart.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Push(f64, Option<f64>, Option<char>),
+    Seek(f64, f64),
+    Delay(f64),
+    Show(f64),
+}
+
+#[hegel::composite]
+fn step(tc: &TestCase) -> Step {
+    let quarters = |most: u16| {
+        gs::integers::<u16>()
+            .max_value(most)
+            .map(|q| f64::from(q) / 4.0)
+    };
+    // Mostly cues decoded and shown, so there's often something to show.
+    match tc.draw(gs::integers::<u8>().max_value(7)) {
+        0..=3 => {
+            // Often within a couple of seconds of each other, so cues start
+            // together or one just after another.
+            let start = if tc.draw(gs::booleans()) {
+                tc.draw(quarters(8))
+            } else {
+                tc.draw(quarters(400))
+            };
+            let lasting = tc.draw(gs::optional(quarters(40)));
+            let letter = tc.draw(gs::optional(gs::sampled_from(vec!['a', 'b'])));
+            Step::Push(start, lasting.map(|lasting| start + lasting), letter)
+        }
+        4 => {
+            // Often in place, or near the cues that start together.
+            let from = tc.draw(quarters(480));
+            match tc.draw(gs::integers::<u8>().max_value(2)) {
+                0 => Step::Seek(from, from),
+                1 => Step::Seek(from, tc.draw(quarters(8))),
+                _ => Step::Seek(from, tc.draw(quarters(480))),
+            }
+        }
+        5 => Step::Delay(tc.draw(quarters(40)) - 5.0),
+        _ => {
+            // Often where the cues that start together show.
+            let most = if tc.draw(gs::booleans()) { 16 } else { 480 };
+            Step::Show(tc.draw(quarters(most)))
+        }
+    }
+}
+
+/// A queue as a list: each cue's start, end and letter, in start order.
+#[derive(Default)]
+struct Model {
+    delay: f64,
+    cues: Vec<(f64, Option<f64>, char)>,
+}
+
+impl Model {
+    fn push(&mut self, start: f64, end: Option<f64>, letter: Option<char>) {
+        for cue in &mut self.cues {
+            if cue.1.is_none() && cue.0 < start {
+                cue.1 = Some(start);
+            }
+        }
+        let Some(letter) = letter else {
+            return;
+        };
+        match self
+            .cues
+            .iter_mut()
+            .find(|cue| cue.0 == start && cue.2 == letter)
+        {
+            Some(known) => known.1 = end,
+            None => {
+                let at = self.cues.iter().filter(|cue| cue.0 <= start).count();
+                self.cues.insert(at, (start, end, letter));
+            }
+        }
+    }
+
+    fn seek(&mut self, from: f64, to: f64) {
+        let (from, to) = (from - self.delay, to - self.delay);
+        for cue in &mut self.cues {
+            let known = cue.0.max(from);
+            if cue.1.is_none() && to > known {
+                cue.1 = Some(known);
+            }
+        }
+    }
+
+    fn show(&mut self, time: f64) -> String {
+        let time = time - self.delay;
+        self.cues.retain(|&(start, end, _)| {
+            end.is_none_or(|end| end > time - KEEP) && start < time + KEEP
+        });
+        self.cues
+            .iter()
+            .filter(|&&(start, end, _)| start <= time && end.is_none_or(|end| end > time))
+            .map(|cue| cue.2)
+            .collect()
+    }
+}
+
+#[hegel::test]
+fn the_cues_showing_are_those_whose_time_it_is(tc: TestCase) {
+    let mut queue = CueQueue::default();
+    let mut model = Model::default();
+    for step in tc.draw(gs::vecs(step()).min_size(4).max_size(32)) {
+        match step {
+            Step::Push(start, end, letter) => {
+                let content = letter.map(|letter| {
+                    Arc::new(CueContent {
+                        texts: parse_plain(&letter.to_string()).into_iter().collect(),
+                        bitmaps: Vec::new(),
+                    })
+                });
+                queue.push(Cue::new(start, end, content));
+                model.push(start, end, letter);
+            }
+            Step::Seek(from, to) => {
+                queue.seeked(from, to);
+                model.seek(from, to);
+            }
+            Step::Delay(delay) => {
+                queue.delay = delay;
+                model.delay = delay;
+            }
+            Step::Show(time) => {
+                let shown: String = queue
+                    .showing(time)
+                    .iter()
+                    .map(|cue| cue.texts[0].text.as_str())
+                    .collect();
+                assert_eq!(shown, model.show(time), "at {time}");
+            }
+        }
+    }
+}

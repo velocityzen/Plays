@@ -186,3 +186,22 @@ fn knows_the_decoded_size_from_what_shows_of_it() {
     let both = framing(Orientation::new(1, false), None, Some(square));
     assert_eq!(both.decoded(shown(540.0, 540.0)), (960.0, 540.0));
 }
+
+#[test]
+fn subtitles_are_framed_as_the_picture_is() {
+    let framing = framing(Orientation::new(1, true), None, Some(CROPS[0]));
+    let framed: &dyn subtitles::render::Framing = &framing;
+    let bounds = Bounds {
+        origin: point(px(10.), px(20.)),
+        size: size(px(640.), px(360.)),
+    };
+    for cover in [false, true] {
+        assert_eq!(framed.fit(bounds, cover), framing.fit(bounds, cover));
+    }
+    assert_eq!(framed.decoded(bounds), framing.decoded(bounds));
+    let rect = [0.1, 0.2, 0.3, 0.4];
+    let (placed, sampling) = framed.place(rect);
+    let (expected, expected_sampling) = framing.place(rect);
+    assert_eq!(placed, expected);
+    assert!(close(sampling, expected_sampling));
+}

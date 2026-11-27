@@ -12,13 +12,13 @@ use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use futures::future::{self, Either};
 use gpui::{Bounds, Context, Point, Task, Window};
+use subtitles::CueContent;
+use subtitles::render::raster;
 
 use super::{PlayerEvent, PlayerView};
 use crate::media::Picture;
-use crate::media::subtitles::CueContent;
 use crate::settings::{Settings, SubtitleStyle};
 use crate::ui::framing::Framing;
-use crate::ui::overlay;
 use crate::ui::pip::{self, Pip, PipEvent, Playback, Subtitles};
 use crate::ui::theme::Theme;
 
@@ -249,22 +249,21 @@ impl PlayerView {
         }
         let (width, height) = layout.size;
         let font = Theme::get(window, cx).font;
-        let framing = Some(layout.framing);
-        let text = overlay::text_overlay(
+        let text = raster::text_overlay(
             &self.cues,
             &layout.style,
             &font,
             (width as f32, height as f32),
-            framing,
+            Some(&layout.framing),
             window,
         );
         let bitmaps: Vec<_> = self
             .cues
             .iter()
             .flat_map(|cue| &cue.bitmaps)
-            .filter_map(|bitmap| {
-                let (rect, sampling) = framing.as_ref()?.place(bitmap.rect);
-                Some((bitmap.image.clone(), rect, sampling))
+            .map(|bitmap| {
+                let (rect, sampling) = layout.framing.place(bitmap.rect);
+                (bitmap.image.clone(), rect, sampling)
             })
             .collect();
         (!text.is_empty() || !bitmaps.is_empty()).then(|| Subtitles {

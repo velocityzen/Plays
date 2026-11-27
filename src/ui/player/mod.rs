@@ -36,6 +36,7 @@ use gpui::{
     App, Bounds, ClickEvent, Context, CursorStyle, Div, EventEmitter, Hsla, MouseButton,
     MouseMoveEvent, Pixels, Point, SharedString, Stateful, Task, Window, black, div,
 };
+use subtitles::CueContent;
 
 pub use controls::format_time;
 pub use drag::{DraggedBlock, move_window_once_dragged};
@@ -44,7 +45,6 @@ pub use osd::update_note;
 
 use super::components::Panel;
 use super::framing::{Adjustments, Framing};
-use super::subtitles;
 use super::theme::Theme;
 use super::theme::motion::LEVEL_FALLOFF;
 use crate::api::events::cues;
@@ -52,7 +52,6 @@ use crate::api::{self, Id, Invocation, Run};
 use crate::media::decoder::MediaInfo;
 use crate::media::picking::{Picked, Wanted};
 use crate::media::picture::PictureId;
-use crate::media::subtitles::CueContent;
 use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 use crate::progress::{self, Kept, Note};
 use crate::recents;
@@ -560,7 +559,8 @@ impl PlayerView {
 
     fn bury_cue(&self, cue: &CueContent) {
         for bitmap in &cue.bitmaps {
-            self.graveyard.bury(Picture::Image(bitmap.image.clone()));
+            self.graveyard
+                .bury(Picture::Image(bitmap.image.render_image()));
         }
     }
 
@@ -940,10 +940,11 @@ impl PlayerView {
         theme: &Theme,
         style: SubtitleStyle,
     ) -> impl IntoElement {
-        subtitles::overlay(
+        subtitles::render::overlay(
             self.cues.clone(),
-            subtitles::Layout {
-                framing,
+            subtitles::render::Layout {
+                framing: framing
+                    .map(|framing| Box::new(framing) as Box<dyn subtitles::render::Framing>),
                 cover,
                 controls_height,
                 controls_pinned: reveal.pinned,

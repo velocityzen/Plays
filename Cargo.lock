@@ -4925,6 +4925,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stream-server",
+ "subtitles",
  "unicode-segmentation",
  "updater",
  "url",
@@ -6457,6 +6458,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "subtitles"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "hegeltest",
+ "image",
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

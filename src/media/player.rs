@@ -5,13 +5,13 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
+use subtitles::CueContent;
 
 use super::audio::Mixer;
 use super::decoder::{self, Command, DecodeOptions, MediaInfo, SeekMode, Shared, VideoFrame};
 use super::picking::Wanted;
 use super::picture::Picture;
 use super::source::Source;
-use super::subtitles::CueContent;
 use super::tempo::{MAX_SPEED, MIN_SPEED};
 use super::tracks::TrackKind;
 
