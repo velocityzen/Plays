@@ -55,7 +55,7 @@ impl CueContent {
     }
 
     /// As it shows at `moment`: its lines that move, fade or change as
-    /// they show read again for then.
+    /// they show worked out for then.
     fn at(&self, moment: Moment) -> Self {
         let texts = self
             .texts
@@ -103,7 +103,7 @@ pub struct Text {
     pub placement: Placement,
     /// Where and how big an ASS or SSA track's script draws it.
     pub styled: Option<Styled>,
-    /// What it's read again from as it shows, if it moves, fades or
+    /// What it's worked out from as it shows, if it moves, fades or
     /// changes.
     pub timed: Option<Arc<Timed>>,
 }

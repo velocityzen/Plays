@@ -29,7 +29,8 @@ Drawn:
 - bottom lines stacked upward, top lines downward
 - shadow, outline, fill; BorderStyle 3 boxes; underline, strikeout
 - rectangular clips on screen, in screenshots and Picture in Picture
-- karaoke, moves, fades and transitions at each moment
+- karaoke, moves, fades and transitions at each moment, from lines read
+  once
 
 Different on purpose:
 
@@ -173,6 +174,5 @@ To do:
 
 Allocations, bytes and time measured: `BENCHMARKS.md`.
 
-- MM-617 timed lines read once, not at each moment
 - MM-619 fewer allocations per frame
 - MM-620 the stream server through this crate

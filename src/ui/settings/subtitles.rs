@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use gpui::prelude::*;
 use gpui::{
@@ -269,20 +269,20 @@ fn swatches(id: &'static str, key: &'static str, selected: Rgb, theme: &Theme) -
         .into_any_element()
 }
 
-const PREVIEW_TEXT: &str = r"Subtitles look like this,\N{\i1}and like this in italics.{\i0}";
+/// The preview's cue, read once.
+static PREVIEW_CUE: LazyLock<Option<Arc<CueContent>>> = LazyLock::new(|| {
+    parse_ass(r"Subtitles look like this,\N{\i1}and like this in italics.{\i0}").map(|text| {
+        Arc::new(CueContent {
+            texts: vec![text],
+            bitmaps: Vec::new(),
+        })
+    })
+});
 
 /// A 16:9 block with a letterboxed picture and a cue on it, drawn the way a
 /// player draws its subtitles.
 fn preview(style: &SubtitleStyle, theme: &Theme) -> AnyElement {
-    let cues = parse_ass(PREVIEW_TEXT)
-        .map(|text| {
-            Arc::new(CueContent {
-                texts: vec![text],
-                bitmaps: Vec::new(),
-            })
-        })
-        .into_iter()
-        .collect();
+    let cues = PREVIEW_CUE.iter().cloned().collect();
     Card::new()
         .flex()
         .justify_center()

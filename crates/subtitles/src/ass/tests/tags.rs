@@ -85,6 +85,45 @@ fn override_tags_color_and_style_what_follows() {
     let fills: Vec<u32> = text.spans.iter().map(|s| s.look.unwrap().fill).collect();
     assert_eq!(fills, [0xffff_ffff, 0xffff_00ff, 0xffff_ffff]);
     assert!(text.spans[1].bold && !text.spans[2].bold);
+    // With no value, as the line's style has it.
+    let text = line(&script, "Sign", [0; 3], r"{\b0\i0}A{\b\i}B");
+    let (a, b) = (text.spans[0], text.spans[1]);
+    assert!(!a.bold && !a.italic && b.bold && b.italic);
+}
+
+#[test]
+fn each_color_and_alpha_is_its_own() {
+    let script = script();
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"A{\2c&H00FF00&\3c&H00FF00&\4c&H00FF00&}B{\2c\3c\4c}C{\2a&h80&}D{\3a&H40&}E{\4a&HFF&}F",
+    );
+    let colors: Vec<(&str, [u32; 4])> = looks(&text)
+        .iter()
+        .map(|(part, span)| {
+            let look = span.look.unwrap();
+            (
+                *part,
+                [look.fill, look.secondary, look.outline, look.shadow],
+            )
+        })
+        .collect();
+    let white = 0xffff_ffff;
+    assert_eq!(
+        colors,
+        [
+            ("A", [white, 0xff00_00ff, 0x0000_00ff, 0x0000_007f]),
+            ("B", [white, 0x00ff_00ff, 0x00ff_00ff, 0x00ff_007f]),
+            // With no color, each is back as the style has it.
+            ("C", [white, 0xff00_00ff, 0x0000_00ff, 0x0000_007f]),
+            // Alphas in either case.
+            ("D", [white, 0xff00_007f, 0x0000_00ff, 0x0000_007f]),
+            ("E", [white, 0xff00_007f, 0x0000_00bf, 0x0000_007f]),
+            ("F", [white, 0xff00_007f, 0x0000_00bf, 0x0000_0000]),
+        ]
+    );
 }
 
 #[test]
@@ -260,9 +299,15 @@ fn a_move_goes_from_one_point_to_the_other_as_the_line_shows() {
     for moving in [r"{\move(0,0,100,200)}x", r"{\move(0,0,100,200,0,-5)}x"] {
         assert_eq!(position_at(&script, moving, 250), Some((25.0, 50.0)));
     }
-    // A `\pos` before it puts the line in its place.
-    let placed = r"{\pos(5,6)\move(0,0,100,200)}x";
-    assert_eq!(position_at(&script, placed, 500), Some((5.0, 6.0)));
+    // A `\pos` before it puts the line in its place, where it stays.
+    let placed = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\pos(5,6)\move(0,0,100,200)}x",
+    );
+    assert_eq!(placed.styled.unwrap().position, Some((5.0, 6.0)));
+    assert_eq!(placed.timed, None);
     // A move of five numbers isn't one, and lines that don't move, fade or
     // change aren't read again.
     for still in [r"{\move(1,2,3,4,5)}x", r"{\pos(1,2)\c&HFF&}x", "x"] {
@@ -322,6 +367,26 @@ fn fades_fade_the_whole_line_in_and_out_as_it_shows() {
         fills_at(&script, r"{\fad(100,0)\fad(0,0)}x", 0),
         [0xffff_ff00]
     );
+    // However little.
+    let text = line(&script, "Default", [0; 3], r"{\fade(1,1,1,0,0,0,0)}x");
+    assert_eq!(text.spans[0].look.unwrap().fill, 0xffff_fffe);
+}
+
+#[test]
+fn times_far_past_a_line_are_as_far_as_it_goes() {
+    let script = script();
+    assert_eq!(
+        fills_at(&script, r"{\t(-1e30,0,\c&H000000&)}x", 500),
+        [0x0000_00ff]
+    );
+    let (x, _) = position_at(&script, r"{\move(0,0,100,0,-1e30,1e30)}x", 500).unwrap();
+    assert!((x - 50.0).abs() < 0.01, "{x}");
+    for fade in [
+        r"{\fade(255,0,255,-1,0,-1e30,-1)}x",
+        r"{\fad(-1e30,-1e30)}x",
+    ] {
+        assert_eq!(fills_at(&script, fade, 500), [0xffff_ffff], "{fade}");
+    }
 }
 
 #[test]
@@ -372,13 +437,14 @@ fn transitions_change_colors_sizes_and_outlines_as_the_line_shows() {
         fills_at(&script, r"{\c&H0000FF&\t(0,1000,\c&HFF0000&)}x", 500),
         [0x7f00_7fff]
     );
-    // What can't change as the line shows is passed over, as is a
-    // transition of four numbers.
-    let text = line_at(
+    // What can't change as the line shows is passed over, and a
+    // transition of only that doesn't change the line, as one of four
+    // numbers doesn't.
+    let text = line(
         &script,
+        "Default",
+        [0; 3],
         r"{\t(0,1000,\b1\i1\an8\pos(1,2)\fs+5)}x",
-        1000,
-        1000,
     );
     let styled = text.styled.as_ref().unwrap();
     assert!(!text.spans[0].bold && !text.spans[0].italic);
@@ -386,6 +452,7 @@ fn transitions_change_colors_sizes_and_outlines_as_the_line_shows() {
         (styled.alignment, styled.position, styled.size),
         (2, None, 20.0)
     );
+    assert_eq!(text.timed, None);
     let past = line_at(&script, r"{\t(0,1000,-1,\fs40)}x", 500, 1000);
     assert_eq!(past.styled.unwrap().size, 40.0);
     let four = line(&script, "Default", [0; 3], r"{\t(0,1,2,3,\c&H000000&)}x");
@@ -415,6 +482,7 @@ fn clips_keep_a_line_within_a_rectangle_or_outside_it() {
         "the last is the line's"
     );
     assert_eq!(clip("x"), None);
+    assert_eq!(clip(r"{\clip(1,2,3,4,5)}x"), None, "nor of five numbers");
     assert_eq!(
         line(&script, "Default", [0; 3], r"{\clip(1,2,3,4)}x").timed,
         None
@@ -437,6 +505,8 @@ fn without_a_script_only_words_style_and_placement_are_kept() {
     assert_eq!(text.styled, None);
     assert_eq!(text.spans[0].look, None);
     assert_eq!(text.placement, Placement::Top);
+    let moving = parse(r"{\move(0,0,1,1)\fad(1,1)\t(\c&HFF&)}x", None).unwrap();
+    assert_eq!(moving.timed, None, "nor what it'd be read again for");
 }
 
 #[test]
