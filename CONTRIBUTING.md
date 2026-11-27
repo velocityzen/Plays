@@ -185,6 +185,17 @@ cargo run -p airplay --example airplay -- list
 `hand_over_as_another_process` and `command_line_as_another_process` are
 ignored too: other tests run them in the test binary started again.
 
+### Benchmarks
+
+```bash
+cargo bench -p subtitles --features gpui   # subtitles' allocations, bytes and time
+```
+
+- divan's, in `crates/*/benches/`, a file for each part of the crate;
+  each run's allocations, grows and bytes beside its time.
+- `crates/subtitles/BENCHMARKS.md` keeps the numbers; run them before
+  and after a change that moves them, and write the new ones down.
+
 ### Where they live
 
 - In a `tests` folder beside the code, a file named after each code file:

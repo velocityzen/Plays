@@ -171,7 +171,8 @@ To do:
 
 ## The crate
 
+Allocations, bytes and time measured: `BENCHMARKS.md`.
+
 - MM-617 timed lines read once, not at each moment
-- MM-618 allocations measured
 - MM-619 fewer allocations per frame
 - MM-620 the stream server through this crate

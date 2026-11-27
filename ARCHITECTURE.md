@@ -296,7 +296,8 @@ flowchart LR
   change read again as they play (`cue.rs`); a folder for each format:
   `ass/` (a script's header, its events' fields, their override tags, a
   line read at a moment into it), `webvtt/`, `text/`, `bitmap/`; what each
-  format does and what's left: `crates/subtitles/FEATURES.md`
+  format does and what's left: `crates/subtitles/FEATURES.md`; its
+  allocations and times: `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video; encoding by
   `chardetng`, converted by FFmpeg's iconv
 - `crates/subtitles/src/render/` (`gpui`): text laid out in the settings'
