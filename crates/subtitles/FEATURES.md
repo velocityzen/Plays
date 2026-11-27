@@ -38,6 +38,8 @@ Read:
   in it at once
 - `\k` `\ko` `\kf` `\K` `\kt`, timed as libass times them, lengths less
   than none too
+- Effects: `Banner`, `Scroll up`, `Scroll down`, as libass reads them; a
+  banner wraps only at line breaks, its fade width passed over
 
 Drawn:
 
@@ -58,6 +60,9 @@ Drawn:
 - rectangular clips on screen, in screenshots and Picture in Picture
 - `\kf` and `\K` swept from the left; what of a syllable a row or a change
   of style starts, sung as it ends
+- banners across, scrolls up or down shown only between their heights, a
+  unit each delay in whole pixels of the LayoutRes or the video's; never
+  moved out of other lines' way
 - karaoke, moves, fades and transitions at each moment, from lines read
   once
 
@@ -69,13 +74,13 @@ Different on purpose:
 - bottom lines lifted above the controls
 - unpositioned lines in the visible part of a cropped picture
 - a missing font is the settings' font
-- with file styles off, positioned and clipped lines are flattened too,
-  those placed by `\pos` in the third of the picture it puts them in
+- with file styles off, positioned, clipped and scrolling lines are
+  flattened too, those placed by `\pos` in the third of the picture it
+  puts them in
 - positioned text isn't clipped to the video
 
 To do:
 
-- MM-598 Banner and Scroll
 - MM-599 Spacing, `\fsp`, equal scales
 - MM-600 fonts in the file and attachments, font matching, Kerning
 - MM-601 YCbCr Matrix

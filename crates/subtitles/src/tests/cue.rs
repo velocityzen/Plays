@@ -379,3 +379,55 @@ fn a_line_fades_as_its_karaoke_is_sung() {
         [(0xffff_ff80, 0x0000_0080), (0x00ff_ff80, 0x0000_0080)]
     );
 }
+
+/// How far a banner of `delay` and `layout` has moved its line `since`
+/// milliseconds in, in a script 640 across, of a video `video` across.
+fn shift(delay: i32, layout: Option<f32>, video: Option<f32>, since: i64) -> f32 {
+    let scroll = Scroll {
+        direction: ScrollDirection::Left,
+        between: [0.0; 2],
+        delay,
+        layout,
+        since,
+    };
+    scroll.shift(640.0, video)
+}
+
+#[test]
+fn a_scroll_moves_a_unit_each_delay_in_whole_pixels_of_its_layout() {
+    assert_eq!(shift(10, None, None, 1000), 100.0);
+    assert_eq!(shift(10, None, None, 15), 1.5);
+    assert_eq!(shift(10, None, None, 0), 0.0);
+    // A millisecond at least.
+    assert_eq!(shift(0, None, None, 1000), 1000.0);
+    assert_eq!(shift(-5, None, None, 1000), 1000.0);
+    // In whole pixels of its layout: 5 is 2 of 1280's, 4 milliseconds a
+    // unit; and 10 of 320's.
+    assert_eq!(shift(5, Some(1280.0), None, 1000), 250.0);
+    assert_eq!(shift(1, Some(1280.0), None, 1000), 500.0);
+    assert_eq!(shift(5, Some(320.0), None, 1000), 200.0);
+    assert_eq!(shift(5, Some(960.0), None, 1350), 300.0);
+    // The video's pixels if the script has no layout, its own otherwise.
+    assert_eq!(shift(5, None, Some(1280.0), 1000), 250.0);
+    assert_eq!(shift(5, Some(320.0), Some(1280.0), 1000), 200.0);
+    // As far as a delay goes.
+    let most = (1000.0 / (f64::from(i32::MAX) * 0.5)) as f32;
+    assert_eq!(shift(i32::MAX, Some(320.0), None, 1000), most);
+    let banner = Scroll {
+        direction: ScrollDirection::Right,
+        between: [0.0; 2],
+        delay: 1,
+        layout: None,
+        since: 0,
+    };
+    assert!(banner.is_across());
+    for way in [ScrollDirection::Up, ScrollDirection::Down] {
+        assert!(
+            !Scroll {
+                direction: way,
+                ..banner
+            }
+            .is_across()
+        );
+    }
+}

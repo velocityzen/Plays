@@ -303,8 +303,60 @@ pub struct Styled {
     pub read_order: Option<i32>,
     /// Moved out of the way of others on its layer where it would overlap
     /// them, and kept where it is while it shows: not if `\pos`, `\move`,
-    /// `\t` or `\org` place or change it.
+    /// `\t` or `\org` place or change it, or it scrolls.
     pub collides: bool,
+    /// How its Banner or Scroll effect moves it, if it has one.
+    pub scroll: Option<Box<Scroll>>,
+}
+
+/// How a Banner or Scroll effect moves a line, as libass moves it: a unit
+/// of its script each `delay` milliseconds, as VSFilter has it, in whole
+/// pixels of its layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scroll {
+    pub direction: ScrollDirection,
+    /// Up or down: the top and bottom of where it shows, in its script.
+    pub between: [f32; 2],
+    pub delay: i32,
+    /// LayoutResX for a banner, LayoutResY for a scroll, if its script has
+    /// them; else its delay's in the video's own pixels.
+    pub layout: Option<f32>,
+    /// How long it's moved for, in milliseconds.
+    pub since: i64,
+}
+
+/// Which way a line scrolls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollDirection {
+    /// A banner, in from the right.
+    Left,
+    /// A banner, in from the left.
+    Right,
+    /// In from the bottom of where it shows.
+    Up,
+    /// In from the top.
+    Down,
+}
+
+impl Scroll {
+    /// Whether it moves its line across, a banner, or up or down.
+    pub fn is_across(&self) -> bool {
+        matches!(
+            self.direction,
+            ScrollDirection::Left | ScrollDirection::Right
+        )
+    }
+
+    /// How far it's moved its line, in units of a script `canvas` long
+    /// its way, its layout else `video` pixels (else the canvas) long:
+    /// its delay in whole pixels of that, a millisecond at least.
+    pub fn shift(&self, canvas: f32, video: Option<f32>) -> f32 {
+        let layout = self.layout.or(video).unwrap_or(canvas);
+        let scale = f64::from(layout) / f64::from(canvas);
+        let pixels = (f64::from(self.delay) / scale).max(1.0) as i32;
+        let delay = f64::from(pixels) * scale;
+        (self.since as f64 / delay) as f32
+    }
 }
 
 /// How a line wraps into rows where it's wider than its margins, as its
@@ -330,6 +382,17 @@ pub struct Clip {
     /// Left, top, right and bottom.
     pub rect: [f32; 4],
     pub inverse: bool,
+}
+
+impl Clip {
+    /// Its rectangle's corners, the top left first, whichever it was given.
+    pub(crate) fn ordered(self) -> Self {
+        let [x1, y1, x2, y2] = self.rect;
+        Self {
+            rect: [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)],
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

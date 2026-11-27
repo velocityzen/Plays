@@ -22,7 +22,7 @@ use gpui::{
     WindowTextSystem, WrappedLine, point, px, rgba, size,
 };
 
-use crate::cue::{BorderStyle, Look, Singing, Span, Styled, Text, Wrap};
+use crate::cue::{BorderStyle, Look, ScrollDirection, Singing, Span, Styled, Text, Wrap};
 use crate::render::layout::{TextMark, TextPlace, row_widths};
 use crate::render::theme::{ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS};
 
@@ -594,8 +594,43 @@ fn row(line: &Line) -> u8 {
 }
 
 /// Where a line goes by its alignment and margins, or `\pos`, as if it
-/// were the only one: the left of where it wraps, and its top.
+/// were the only one, and as far as its Banner or Scroll has moved it
+/// one way: the left of where it wraps, and its top.
 fn alone(line: &Line, place: &TextPlace) -> (f32, f32) {
+    let (x, y) = still(line, place);
+    let Some(scroll) = line.styled.scroll.as_deref() else {
+        return (x, y);
+    };
+    let styled = line.styled;
+    let (canvas_width, canvas_height) = styled.canvas;
+    let video = place.framing.and_then(|framing| framing.pixels());
+    let across = |x| on_picture(styled, place, (x, 0.0)).0;
+    let down = |y| on_picture(styled, place, (0.0, y)).1;
+    let (left, right) = line.extent;
+    let [top, bottom] = scroll.between;
+    match scroll.direction {
+        ScrollDirection::Left => {
+            let shift = scroll.shift(canvas_width, video.map(|(width, _)| width));
+            (across(canvas_width - shift) - left, y)
+        }
+        ScrollDirection::Right => {
+            let shift = scroll.shift(canvas_width, video.map(|(width, _)| width));
+            (across(shift) - right, y)
+        }
+        ScrollDirection::Up => {
+            let shift = scroll.shift(canvas_height, video.map(|(_, height)| height));
+            (x, down(bottom - shift))
+        }
+        ScrollDirection::Down => {
+            let shift = scroll.shift(canvas_height, video.map(|(_, height)| height));
+            (x, down(top + shift) - line.height)
+        }
+    }
+}
+
+/// Where a line goes by its alignment and margins, or `\pos`, as if it
+/// were the only one: the left of where it wraps, and its top.
+fn still(line: &Line, place: &TextPlace) -> (f32, f32) {
     let visible = place.visible;
     let (left, top) = (f32::from(visible.left()), f32::from(visible.top()));
     let (width, height) = (

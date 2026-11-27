@@ -10,8 +10,8 @@ use std::sync::Arc;
 use super::dialogue::Dialogue;
 use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{
-    BorderStyle, CharStyle, Clip, Karaoke, KaraokeEffect, Look, Placement, Styled, Syllable, Text,
-    TextBuilder, Wrap, merge_spans,
+    BorderStyle, CharStyle, Clip, Karaoke, KaraokeEffect, Look, Placement, Scroll, Styled,
+    Syllable, Text, TextBuilder, Wrap, merge_spans,
 };
 
 /// The override tags known, longest first, so each is told from those it
@@ -412,6 +412,22 @@ struct Tagged {
     fixed: bool,
 }
 
+/// `clip`, for a line of `base` that scrolls up or down, only where it
+/// does, as libass clips one: within its canvas if it has none.
+fn scrolled(clip: Option<Clip>, base: &Base) -> Option<Clip> {
+    let Some(scroll) = base.scroll.filter(|scroll| !scroll.is_across()) else {
+        return clip;
+    };
+    let [top, bottom] = scroll.between;
+    let [left, above, right, below] =
+        clip.map_or([0.0, 0.0, base.canvas.0, base.canvas.1], |clip| clip.rect);
+    let top = above.max(top);
+    Some(Clip {
+        rect: [left, top, right, below.min(bottom).max(top)],
+        inverse: clip.is_some_and(|clip| clip.inverse),
+    })
+}
+
 /// How a WrapStyle wraps, as libass has it: rows evened but for 1, 2 and
 /// those past 3.
 fn wrapping(style: i32) -> Wrap {
@@ -436,6 +452,8 @@ struct Base {
     borders: Option<(f32, f32)>,
     layer: i32,
     read_order: Option<i32>,
+    /// How its Banner or Scroll effect moves it, from its start.
+    scroll: Option<Scroll>,
 }
 
 /// A line that moves, fades or changes as it shows: what it shows at each
@@ -458,7 +476,9 @@ pub fn at(timed: &Timed, moment: Moment) -> Option<Text> {
 /// and what it's worked out from if it moves, fades or changes as it shows.
 pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text> {
     let style = script.map_or_else(Style::default, |(script, line)| script.style(line.style));
-    let mut line = Tagged::read(source, script.map(|(script, _)| script), &style);
+    let scroll = script.and_then(|(script, line)| line.scroll(script));
+    let banner = scroll.is_some_and(|scroll| scroll.is_across());
+    let mut line = Tagged::read(source, script.map(|(script, _)| script), &style, banner);
     let base = Base {
         state: State::of(&style),
         alignment: style.alignment,
@@ -470,9 +490,10 @@ pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text>
         borders: script.and_then(|(script, _)| script.borders),
         layer: script.map_or(0, |(_, line)| line.layer),
         read_order: script.and_then(|(_, line)| line.read_order),
+        scroll,
     };
     let mut text = line.at(&base, Moment::START)?;
-    if script.is_some() && line.is_timed() {
+    if script.is_some() && (line.is_timed() || base.scroll.is_some()) {
         line.words.shrink_to_fit();
         line.ops.shrink_to_fit();
         text.timed = Some(Arc::new(Timed { line, base }));
@@ -488,15 +509,20 @@ pub fn parse_ass(source: &str) -> Option<Text> {
 }
 
 impl Tagged {
-    /// `source`, a line of `script` if it has one, in `style`.
-    fn read(source: &str, script: Option<&Script>, style: &Style) -> Self {
+    /// `source`, a line of `script` if it has one, in `style`; a banner
+    /// wraps only at line breaks, unless its `\q` says otherwise.
+    fn read(source: &str, script: Option<&Script>, style: &Style, banner: bool) -> Self {
         let mut line = Self {
             words: String::with_capacity(source.len()),
             ops: Vec::new(),
             alignment: None,
             position: None,
             fade: None,
-            wrap: script.map_or(0, |script| script.wrap),
+            wrap: if banner {
+                2
+            } else {
+                script.map_or(0, |script| script.wrap)
+            },
             fixed: false,
         };
         let mut drawing = false;
@@ -686,13 +712,13 @@ impl Tagged {
                 wrap: wrapping(self.wrap),
                 layer: base.layer,
                 read_order: base.read_order,
-                collides: !self.fixed && self.position.is_none(),
-                clip: clip.map(|clip: Clip| {
-                    let [x1, y1, x2, y2] = clip.rect;
-                    Clip {
-                        rect: [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)],
-                        ..clip
-                    }
+                collides: !self.fixed && self.position.is_none() && base.scroll.is_none(),
+                clip: scrolled(clip.map(Clip::ordered), base),
+                scroll: base.scroll.map(|scroll| {
+                    Box::new(Scroll {
+                        since: moment.since,
+                        ..scroll
+                    })
                 }),
             }
         });

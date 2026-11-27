@@ -21,8 +21,8 @@ pub mod text;
 pub mod webvtt;
 
 pub use cue::{
-    Bitmap, Clip, Cue, CueContent, CueQueue, Karaoke, KaraokeEffect, Look, Placement, Showing,
-    Singing, Span, Styled, Syllable, Text, Wrap,
+    Bitmap, Clip, Cue, CueContent, CueQueue, Karaoke, KaraokeEffect, Look, Placement, Scroll,
+    ScrollDirection, Showing, Singing, Span, Styled, Syllable, Text, Wrap,
 };
 pub use style::{
     Rgb, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, SubtitleArea, SubtitleEdge,

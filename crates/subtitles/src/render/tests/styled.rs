@@ -1352,3 +1352,166 @@ fn a_line_keeps_its_place_while_it_shows() {
         named(&[("Two", 320.0)])
     );
 }
+
+/// A line of `text` in the Default style of the script `texts` has, with
+/// the Effect `effect`, as it shows `since` seconds in.
+fn effected_at(effect: &str, text: &str, since: f64) -> Text {
+    let script = script_in(FONT);
+    let source = format!("0,0,Default,,0,0,0,{effect},{text}");
+    let line = Dialogue::parse(&source);
+    let start = script::parse(line.text, Some((&script, &line))).unwrap();
+    let timed = start.timed.as_ref().expect("a line that moves");
+    script::at(timed, script::Moment::new(since, None)).unwrap()
+}
+
+/// Where the white of that line goes, drawn as `drawn` draws it.
+fn scrolled_at(effect: &str, text: &str, since: f64) -> Option<[f32; 4]> {
+    let text = effected_at(effect, text, since);
+    ink(&drawn(vec![text], &SubtitleStyle::default()))
+}
+
+#[test]
+fn a_banner_goes_across_a_unit_each_delay() {
+    let still = ink(&drawn(
+        texts(FONT, &[("Default", "HHHH")]),
+        &SubtitleStyle::default(),
+    ))
+    .unwrap();
+    // In from the right, as low as its alignment and margins have it.
+    assert_eq!(scrolled_at("Banner;10", "HHHH", 0.0), None, "not in yet");
+    let [left, top, right, bottom] = scrolled_at("Banner;10", "HHHH", 1.0).unwrap();
+    assert!((540.0..544.0).contains(&left), "{left}");
+    assert_eq!((top, bottom), (still[1], still[3]));
+    let [later, _, later_right, _] = scrolled_at("Banner;10", "HHHH", 2.0).unwrap();
+    near(left - later, 100.0, 1.0);
+    near(right - later_right, 100.0, 1.0);
+    // In from the left, its right edge as far as it's gone.
+    assert_eq!(scrolled_at("Banner;10;1", "HHHH", 0.0), None, "not in yet");
+    let [left, _, right, _] = scrolled_at("Banner;10;1", "HHHH", 3.0).unwrap();
+    assert!((296.0..=300.0).contains(&right), "{right}");
+    let [later, _, _, _] = scrolled_at("Banner;10;1", "HHHH", 3.5).unwrap();
+    near(later - left, 50.0, 1.0);
+    // As high as `\pos` says.
+    let [_, _, _, bottom] = scrolled_at("Banner;10", r"{\pos(100,100)}HHHH", 1.0).unwrap();
+    assert!(bottom < 100.0 && bottom > 85.0, "{bottom}");
+}
+
+/// How far across the white of `canvas` goes, above `middle` or below.
+fn across_rows(canvas: &Canvas, middle: f32) -> [(f32, f32); 2] {
+    let mut rows = [(f32::INFINITY, f32::NEG_INFINITY); 2];
+    for (at, pixel) in canvas.pixels.iter().enumerate() {
+        if white(*pixel) {
+            let (x, y) = ((at % canvas.width) as f32, (at / canvas.width) as f32);
+            let row = &mut rows[usize::from(y > middle)];
+            *row = (row.0.min(x), row.1.max(x + 1.0));
+        }
+    }
+    rows
+}
+
+#[test]
+fn a_banners_rows_line_up_as_its_alignment_says() {
+    let rows = |text: &str| {
+        let canvas = drawn(
+            vec![effected_at("Banner;10", text, 3.0)],
+            &SubtitleStyle::default(),
+        );
+        let [_, top, _, bottom] = ink(&canvas).unwrap();
+        across_rows(&canvas, (top + bottom) / 2.0)
+    };
+    // The widest's left as far in as it's gone, the rest lined up with it.
+    let [(left, right), (short_left, short_right)] = rows(r"{\an1}HHHH\NHH");
+    assert!((340.0..344.0).contains(&left), "{left}");
+    near(short_left, left, 1.0);
+    assert!(short_right < right - 20.0, "{short_right} of {right}");
+    let [(left, right), (short_left, short_right)] = rows(r"{\an2}HHHH\NHH");
+    assert!((340.0..344.0).contains(&left), "{left}");
+    near(short_left + short_right, left + right, 2.0);
+    let [(_, right), (short_left, short_right)] = rows(r"{\an3}HHHH\NHH");
+    near(short_right, right, 1.0);
+    assert!(short_left > 340.0 + 20.0, "{short_left}");
+}
+
+/// How far a line of `effect`, in a script with more `info`, moves left
+/// and up from 1 to 2 seconds in, in a picture 640 × 360 of a video
+/// `video` pixels big.
+fn moved_in(effect: &str, info: &str, video: Option<(f32, f32)>) -> (f32, f32) {
+    let script = script_with(FONT, info);
+    let source = format!("0,0,Default,,0,0,0,{effect},HHHH");
+    let line = Dialogue::parse(&source);
+    let start = script::parse(line.text, Some((&script, &line))).unwrap();
+    let timed = start.timed.as_ref().unwrap();
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(640.), px(360.)),
+    };
+    let framing = Known(video);
+    let place = TextPlace {
+        picture,
+        framing: Some(&framing),
+        visible: picture,
+        area: picture,
+        controls_top: None,
+    };
+    let corner = |since| {
+        let text = script::at(timed, script::Moment::new(since, None)).unwrap();
+        let lines = lines_in(vec![text], &SubtitleStyle::default(), &place);
+        lines[0].1.origin
+    };
+    let (from, to) = (corner(1.0), corner(2.0));
+    (f32::from(from.x - to.x), f32::from(from.y - to.y))
+}
+
+#[test]
+fn a_scrolls_delay_is_in_whole_pixels_of_its_layout_or_the_video() {
+    let moves = |effect: &str, info: &str, video, (left, up): (f32, f32)| {
+        let (across, down) = moved_in(effect, info, video);
+        near(across, left, 0.01);
+        near(down, up, 0.01);
+    };
+    let hd = Some((1280.0, 720.0));
+    moves("Banner;5", "", None, (200.0, 0.0));
+    // 5 is 2 of 1280's, 4 milliseconds a unit.
+    moves("Banner;5", "", hd, (250.0, 0.0));
+    moves("Banner;5;1", "", hd, (-250.0, 0.0));
+    let layout = "LayoutResX: 320\nLayoutResY: 1080";
+    moves("Banner;5", layout, hd, (200.0, 0.0));
+    // Up and down, in its height: 5 is 2 of 720's, and 1 of 1080's, 3
+    // milliseconds a unit.
+    let up = "Scroll up;0;360;5";
+    moves(up, "", hd, (0.0, 250.0));
+    moves("Scroll down;0;360;5", "", hd, (0.0, -250.0));
+    moves(up, layout, hd, (0.0, 1000.0 / 3.0));
+}
+
+#[test]
+fn a_scroll_goes_up_or_down_between_its_heights_only() {
+    let up = "Scroll up;100;300;10";
+    assert_eq!(scrolled_at(up, "HHHH", 0.0), None, "below where it shows");
+    let [_, top, _, bottom] = scrolled_at(up, "HHHH", 1.0).unwrap();
+    let tall = bottom - top;
+    let [_, later, _, _] = scrolled_at(up, "HHHH", 1.5).unwrap();
+    near(top - later, 50.0, 1.0);
+    assert!(top > 200.0 && top < 215.0, "{top}");
+    // Cut off at the top of where it shows.
+    let [_, top, _, bottom] = scrolled_at(up, "HHHH", 2.2).unwrap();
+    near(top, 100.0, 1.0);
+    assert!(bottom - top < tall, "{top}..{bottom}");
+    assert_eq!(scrolled_at(up, "HHHH", 3.0), None, "above where it shows");
+    // Down, its bottom as far as it's gone, across as it would be.
+    let still = ink(&drawn(
+        texts(FONT, &[("Default", "HHHH")]),
+        &SubtitleStyle::default(),
+    ))
+    .unwrap();
+    let down = "Scroll down;100;300;10";
+    assert_eq!(scrolled_at(down, "HHHH", 0.0), None, "above where it shows");
+    let [left, top, right, bottom] = scrolled_at(down, "HHHH", 1.0).unwrap();
+    assert_eq!((left, right), (still[0], still[2]));
+    assert!(bottom < 200.0 && bottom > 185.0, "{bottom}");
+    let [_, later, _, _] = scrolled_at(down, "HHHH", 1.5).unwrap();
+    near(later - top, 50.0, 1.0);
+    // Across as `\pos` says.
+    let [left, ..] = scrolled_at(down, r"{\an7\pos(100,0)}HHHH", 1.0).unwrap();
+    near(left, 100.0, 4.0);
+}

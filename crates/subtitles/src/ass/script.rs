@@ -67,6 +67,8 @@ pub struct Script {
     /// ScaledBorderAndShadow says so, else LayoutResX and LayoutResY if it
     /// has both; none for the video's own pixels.
     pub(super) borders: Option<(f32, f32)>,
+    /// LayoutResX and LayoutResY, if it has both.
+    pub(super) layout: Option<(f32, f32)>,
 }
 
 /// A style a script names, as its lines start out.
@@ -202,12 +204,13 @@ impl Script {
                 .zip(info)
                 .all(|(key, has)| has == FFMPEG_INFO.contains(key))
             && matches!(&styles[..], [style] if style.name == "Default");
+        let layout = Some(layout)
+            .filter(|(x, y)| *x > 0 && *y > 0)
+            .map(|(x, y)| (x as f32, y as f32));
         let borders = if scaled.unwrap_or(custom || ffmpeg) {
             Some(canvas)
         } else {
-            Some(layout)
-                .filter(|(x, y)| *x > 0 && *y > 0)
-                .map(|(x, y)| (x as f32, y as f32))
+            layout
         };
         Self {
             canvas,
@@ -215,6 +218,7 @@ impl Script {
             events,
             wrap,
             borders,
+            layout,
         }
     }
 

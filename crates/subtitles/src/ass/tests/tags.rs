@@ -1,5 +1,5 @@
 use super::*;
-use crate::cue::{Clip, Span};
+use crate::cue::{Clip, ScrollDirection, Span, Wrap};
 
 const FORMAT_LINE: &str = "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
                            OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, \
@@ -1058,4 +1058,100 @@ fn a_line_collides_unless_it_is_placed_or_changes() {
     let text = parse(dialogue.text, Some((&script, &dialogue))).unwrap();
     let styled = text.styled.unwrap();
     assert_eq!((styled.layer, styled.read_order), (4, None));
+}
+
+/// `text` as a line of `script` in its Default style, with the Effect
+/// `effect`.
+fn effected(script: &Script, effect: &str, text: &str) -> Text {
+    let source = format!("0,0,Default,,0,0,0,{effect},{text}");
+    let dialogue = Dialogue::parse(&source);
+    parse(dialogue.text, Some((script, &dialogue))).unwrap()
+}
+
+#[test]
+fn a_banner_or_scroll_moves_its_line_as_it_shows_and_never_collides() {
+    let script = script();
+    let text = effected(&script, "Banner;10", "Hi");
+    let styled = text.styled.as_ref().unwrap();
+    let scroll = styled.scroll.as_deref().unwrap();
+    assert_eq!(
+        (scroll.direction, scroll.delay, scroll.since),
+        (ScrollDirection::Left, 10, 0)
+    );
+    assert!(!styled.collides);
+    let timed = text.timed.as_ref().expect("a line that moves as it shows");
+    let later = at(timed, Moment::new(1.5, None)).unwrap();
+    assert_eq!(later.styled.unwrap().scroll.unwrap().since, 1500);
+    let up = effected(&script, r"Scroll up;1;2;3", r"{\pos(5,6)}Hi");
+    let styled = up.styled.unwrap();
+    assert_eq!(styled.scroll.unwrap().direction, ScrollDirection::Up);
+    assert_eq!(styled.position, Some((5.0, 6.0)));
+    // An effect that isn't one, still.
+    let still = effected(&script, "Banner", "Hi");
+    assert!(still.timed.is_none());
+    assert!(still.styled.unwrap().scroll.is_none());
+    // Without a script, nothing moves it.
+    assert!(parse_ass("Hi").unwrap().styled.is_none());
+}
+
+#[test]
+fn a_banner_wraps_only_at_line_breaks_unless_its_q_says() {
+    let script = script();
+    let banner = |text: &str| {
+        let text = effected(&script, "Banner;10", text);
+        (text.text.clone(), text.styled.unwrap().wrap)
+    };
+    assert_eq!(banner(r"a\nb c"), ("a\nb c".to_owned(), Wrap::Never));
+    assert_eq!(banner(r"a{\q1}\nb"), ("a b".to_owned(), Wrap::Full));
+    // A `\q` out of its values is the script's.
+    assert_eq!(banner(r"{\q9}a\nb"), ("a b".to_owned(), Wrap::Even));
+    let scroll = effected(&script, "Scroll down;1;2;3", r"a\nb");
+    assert_eq!(
+        (scroll.text, scroll.styled.unwrap().wrap),
+        ("a b".to_owned(), Wrap::Even)
+    );
+}
+
+#[test]
+fn a_scroll_shows_only_between_its_heights() {
+    let script = script();
+    let clip = |effect: &str, text: &str| effected(&script, effect, text).styled.unwrap().clip;
+    let within = |rect: [f32; 4]| {
+        Some(Clip {
+            rect,
+            inverse: false,
+        })
+    };
+    let up = "Scroll up;300;100;10";
+    assert_eq!(clip(up, "Hi"), within([0.0, 100.0, 640.0, 300.0]));
+    assert_eq!(
+        clip("Scroll down;100;300;10", "Hi"),
+        within([0.0, 100.0, 640.0, 300.0])
+    );
+    // Within its canvas, its clip too, and outside it, or nowhere.
+    assert_eq!(
+        clip("Scroll up;-50;500;10", "Hi"),
+        within([0.0, 0.0, 640.0, 360.0])
+    );
+    assert_eq!(
+        clip(up, r"{\clip(300,350,10,50)}Hi"),
+        within([10.0, 100.0, 300.0, 300.0])
+    );
+    assert_eq!(
+        clip(up, r"{\iclip(10,150,300,200)}Hi"),
+        Some(Clip {
+            rect: [10.0, 150.0, 300.0, 200.0],
+            inverse: true
+        })
+    );
+    assert_eq!(
+        clip(up, r"{\clip(0,0,640,50)}Hi"),
+        within([0.0, 100.0, 640.0, 100.0])
+    );
+    // A banner's is its own.
+    assert_eq!(clip("Banner;10", "Hi"), None);
+    assert_eq!(
+        clip("Banner;10", r"{\clip(1,2,3,4)}Hi"),
+        within([1.0, 2.0, 3.0, 4.0])
+    );
 }

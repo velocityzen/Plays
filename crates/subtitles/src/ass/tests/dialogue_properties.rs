@@ -35,7 +35,7 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
         let at = tc.draw(gs::integers::<usize>().max_value(left.len() - 1));
         fields.push(left.remove(at));
     }
-    let (style, text) = (word(), tc.draw(gs::text()));
+    let (style, effect, text) = (word(), word(), tc.draw(gs::text()));
     let margins: [i32; 3] = std::array::from_fn(|_| tc.draw(gs::integers::<i32>()));
     let (read_order, layer) = (
         tc.draw(gs::integers::<i32>()),
@@ -48,6 +48,7 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
             "MarginL" => margins[0].to_string(),
             "MarginR" => margins[1].to_string(),
             "MarginV" => margins[2].to_string(),
+            "Effect" => effect.clone(),
             _ => word(),
         })
         .collect();
@@ -81,6 +82,7 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
                 margin(1, "MarginR"),
                 margin(2, "MarginV")
             ],
+            effect: if has("Effect") { effect.trim() } else { "" },
             text: &text,
         }
     );
