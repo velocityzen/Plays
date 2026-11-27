@@ -202,6 +202,7 @@ fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> 
             }],
             placement: Placement::Bottom,
             styled: None,
+            timed: None,
         }],
         bitmaps: Vec::new(),
     });

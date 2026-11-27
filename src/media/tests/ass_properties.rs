@@ -5,15 +5,20 @@ use super::*;
 use crate::media::subtitles::properties::assert_well_formed;
 
 /// ASS dialogue text: override blocks of the tags read and some that
-/// aren't, line breaks and hard spaces among any text, and braces left
-/// open.
+/// aren't, transitions of them, line breaks and hard spaces among any
+/// text, and braces left open.
 #[hegel::composite]
 fn ass(tc: &TestCase) -> String {
     let piece = hegel::one_of!(
         gs::text(),
         gs::from_regex(
-            r"\{(\\(i|b|u|s|r|p|an|a|c|1c|2c|3c|4c|alpha|1a|2a|3a|4a|k|K|kf|ko|bord|shad|fs|fn|fscx|t|xbord)[-+0-9&HA-Fa-z.]{0,9}|\\(pos|move|t|clip)\([-0-9,.]{0,12}\)?)*\}"
+            r"\{(\\(i|b|u|s|r|p|an|a|c|1c|2c|3c|4c|alpha|1a|2a|3a|4a|k|K|kf|ko|bord|shad|fs|fn|fscx|t|xbord)[-+0-9&HA-Fa-z.]{0,9}|\\(pos|move|t|clip|iclip|fad|fade)\([-0-9,.]{0,16}\)?)*\}"
         ),
+        gs::from_regex(concat!(
+            r"\{(\\move\(([-0-9]{1,4},){3,5}[-0-9]{1,4}\)|\\fade?\(([-0-9]{1,4},){1,6}[-0-9]{1,4}\)",
+            r"|\\i?clip\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\t\(([-0-9.]{1,4},){0,3}",
+            r"(\\(c|3c|alpha|1a|fs|bord|shad|b)[-+0-9&HA-Fa-f.]{0,9}|\\i?clip\(([-0-9]{1,4},){3}[-0-9]{1,4}\))*\))*\}"
+        )),
         gs::sampled_from(vec![r"\N", r"\n", r"\h", "{", "}", " "]).map(str::to_owned),
     );
     tc.draw(gs::vecs(piece).max_size(11)).concat()
@@ -91,6 +96,46 @@ fn karaoke_syllables_never_go_back(tc: TestCase) {
         .map(|karaoke| karaoke.at)
         .collect();
     assert!(sung.is_sorted(), "{sung:?}");
+}
+
+/// A moment into a line, and how long it shows.
+#[hegel::composite]
+fn moment(tc: &TestCase) -> Moment {
+    let milliseconds = || gs::integers::<i64>().min_value(0).max_value(100_000);
+    Moment {
+        since: tc.draw(milliseconds()),
+        duration: tc.draw(milliseconds()),
+    }
+}
+
+#[hegel::test]
+fn a_line_reads_as_the_same_words_at_any_moment_and_can_be_drawn(tc: TestCase) {
+    let source = tc.draw(ass());
+    let script = Script::parse("");
+    let line = Dialogue::parse("0,0,Default,,0,0,0,,");
+    let Some(start) = parse(&source, Some((&script, &line))) else {
+        return;
+    };
+    let Some(timed) = &start.timed else {
+        return;
+    };
+    let text = at(timed, tc.draw(moment())).unwrap();
+    assert_well_formed(&text);
+    assert_eq!(text.text, start.text);
+    assert_eq!(styled_chars(&text), styled_chars(&start));
+    assert_eq!(text.placement, start.placement);
+    let styled = text.styled.unwrap();
+    assert!(styled.size > 0.0 && styled.size.is_finite());
+    assert!(styled.outline >= 0.0 && styled.shadow >= 0.0);
+    assert!(
+        styled
+            .position
+            .is_none_or(|(x, y)| x.is_finite() && y.is_finite())
+    );
+    if let Some(clip) = styled.clip {
+        let [left, top, right, bottom] = clip.rect;
+        assert!(left <= right && top <= bottom, "{clip:?}");
+    }
 }
 
 #[hegel::test]

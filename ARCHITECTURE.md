@@ -289,14 +289,17 @@ flowchart LR
 ## Subtitles
 
 - `src/media/subtitles.rs`: cues; text through FFmpeg's ASS lines, bitmaps
-  as images placed in fractions of the picture; karaoke sung as cues play
-- `src/media/ass.rs`: an ASS or SSA track's header and override tags
+  as images placed in fractions of the picture; karaoke sung, and lines
+  that move, fade or change read again, as cues play
+- `src/media/ass.rs`: an ASS or SSA track's header and override tags, a
+  line read at a moment into it
 - `src/media/external.rs`: subtitle files beside a video; encoding by
   `chardetng`, converted by FFmpeg's iconv
 - `src/ui/subtitles.rs`: paints a block's cues, and the Settings preview
-- `src/ui/ass.rs`: ASS and SSA lines laid out as their script has them
+- `src/ui/ass.rs`: ASS and SSA lines laid out as their script has them,
+  clipped lines' marks within their rectangles
 - `src/ui/overlay.rs`: subtitles into pixels, for screenshots and Picture
-  in Picture
+  in Picture, clipped through a target that takes only what's in
 
 ## The rest of the media engine
 

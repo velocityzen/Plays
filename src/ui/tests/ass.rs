@@ -80,13 +80,49 @@ fn lines_in(
         .add_empty_window()
         .update(|window, _| text_marks(&[cue], style, &family, place, window));
     cx.quit();
-    marks
+    unclipped(marks)
         .into_iter()
         .filter_map(|mark| match mark {
             TextMark::Line {
                 line, area, align, ..
             } => Some((line, area, align)),
-            TextMark::Background { .. } => None,
+            _ => None,
+        })
+        .collect()
+}
+
+/// `marks`, those clipped among them as they'd be without.
+fn unclipped(marks: Vec<TextMark>) -> Vec<TextMark> {
+    marks
+        .into_iter()
+        .flat_map(|mark| match mark {
+            TextMark::Clipped { marks, .. } => unclipped(marks),
+            mark => vec![mark],
+        })
+        .collect()
+}
+
+/// Where each line of the `texts` that's clipped in `place` shows, or
+/// (if inverse) doesn't.
+fn clips_in(texts: Vec<Text>, place: &TextPlace) -> Vec<(Bounds<Pixels>, bool)> {
+    let mut cx = TestAppContext::with_native_text();
+    let cue = Arc::new(CueContent {
+        texts,
+        bitmaps: Vec::new(),
+    });
+    let family = SharedString::from(FONT);
+    let style = SubtitleStyle::default();
+    let marks = cx
+        .add_empty_window()
+        .update(|window, _| text_marks(&[cue], &style, &family, place, window));
+    cx.quit();
+    marks
+        .into_iter()
+        .filter_map(|mark| match mark {
+            TextMark::Clipped {
+                bounds, inverse, ..
+            } => Some((bounds, inverse)),
+            _ => None,
         })
         .collect()
 }
@@ -368,6 +404,49 @@ fn underlines_and_strikethroughs_rule_across_the_letters() {
     };
     assert!(!across(&plain));
     assert!(across(&draw(r"{\s1}HH HH")));
+}
+
+#[test]
+fn a_clipped_line_shows_only_within_its_rectangle_or_outside_it() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
+    let plain = draw(r"{\bord2}HHHH");
+    let [left, _, right, _] = ink(&plain).unwrap();
+    assert!(left < 300.0 && right > 340.0, "{left}..{right}");
+    // Its outline too.
+    let within = draw(r"{\bord2\clip(0,0,320,360)}HHHH");
+    let outside = draw(r"{\bord2\iclip(0,0,320,360)}HHHH");
+    for (at, pixel) in plain.pixels.iter().enumerate() {
+        let (shown, hidden) = if at % plain.width < 320 {
+            (&within, &outside)
+        } else {
+            (&outside, &within)
+        };
+        assert_eq!(shown.pixels[at], *pixel, "at {at}");
+        assert_eq!(hidden.pixels[at], [GREY; 3], "at {at}");
+    }
+}
+
+#[test]
+fn a_clip_turns_with_the_picture() {
+    let lines = [
+        ("Default", r"{\clip(10,20,30,40)}x"),
+        ("Default", r"{\iclip(10,20,30,40)}y"),
+    ];
+    let corners_near = |bounds: Bounds<Pixels>, expected: [f32; 4]| {
+        let seen = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()];
+        for (seen, expected) in seen.into_iter().zip(expected) {
+            near(f32::from(seen), expected, 0.01);
+        }
+    };
+    let clips = clips_in(texts(FONT, &lines), &place(640, 360, 0));
+    assert_eq!(clips.len(), 2);
+    corners_near(clips[0].0, [10.0, 20.0, 30.0, 40.0]);
+    assert_eq!((clips[0].1, clips[1].1), (false, true));
+    // Turned a quarter clockwise, the canvas's top left is the picture's
+    // top right.
+    let clips = clips_in(texts(FONT, &lines), &place(640, 360, 1));
+    corners_near(clips[0].0, [320.0, 10.0, 340.0, 30.0]);
 }
 
 #[test]

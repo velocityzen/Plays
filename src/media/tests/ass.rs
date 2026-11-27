@@ -1,5 +1,5 @@
 use super::*;
-use crate::media::subtitles::Span;
+use crate::media::subtitles::{Clip, Span};
 
 const FORMAT_LINE: &str = "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
                            OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, \
@@ -248,7 +248,7 @@ fn the_first_place_a_line_is_given_wins() {
         (7, Some((10.0, 20.0)), Placement::Top)
     );
     assert_eq!(placed(r"{\an4}x{\an9}y"), (4, None, Placement::Middle));
-    // A `\move` stays where it starts; `\a` counts SSA's way.
+    // A `\move` starts where it starts; `\a` counts SSA's way.
     assert_eq!(
         placed(r"{\move(5,6,100,200,0,500)\a10}x"),
         (5, Some((5.0, 6.0)), Placement::Middle)
@@ -279,11 +279,23 @@ fn a_line_is_sized_by_its_first_letter() {
         ("Helvetica", 30.0, 4.0, 0.0)
     );
     // Back to the style's with no value, and relative sizes aren't read.
-    let text = line(&script, "Default", [0; 3], r"{\fs30\fs\bord\fn\fs+4}x");
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\fs30\fs\bord5\bord\shad5\shad\fn\fs+4}x",
+    );
     let styled = text.styled.unwrap();
     assert_eq!(
-        (&*styled.font, styled.size, styled.outline),
-        ("Arial", 20.0, 2.0)
+        (&*styled.font, styled.size, styled.outline, styled.shadow),
+        ("Arial", 20.0, 2.0, 1.5)
+    );
+    // No size is the style's, and outlines and shadows below none none.
+    let text = line(&script, "Default", [0; 3], r"{\fs0\bord-3\shad-2}x");
+    let styled = text.styled.unwrap();
+    assert_eq!(
+        (styled.size, styled.outline, styled.shadow),
+        (20.0, 0.0, 0.0)
     );
 }
 
@@ -322,17 +334,249 @@ fn tags_with_parentheses_and_those_not_read_are_passed_over() {
         &script,
         "Default",
         [0; 3],
-        r"{\t(0,500,\c&H0000FF&\b1)\fscx120\frz10\xbord3\blur2\clip(0,0,5,5)\fad(10,20)}x{\b1}y",
+        r"{\org(1,2)\fscx120\frz10\xbord3\blur2\clip(m 0 0 l 5 0 5 5)\fad(1,2,3)}x{\b1}y",
     );
     assert_eq!(text.text, "xy");
     let x = text.spans[0];
     assert!(!x.bold && x.look.unwrap().fill == 0xffff_ffff);
-    assert_eq!(
-        text.styled.as_ref().unwrap().outline,
-        2.0,
-        "\\xbord isn't \\bord"
-    );
+    let styled = text.styled.as_ref().unwrap();
+    assert_eq!(styled.outline, 2.0, "\\xbord isn't \\bord");
+    assert_eq!(styled.clip, None, "a clip to a shape isn't read");
+    assert_eq!(text.timed, None, "nor a fade of three");
     assert!(text.spans[1].bold);
+}
+
+/// `text` as a line of `script` in its Default style, as it shows
+/// `since` milliseconds into the `duration` it shows for.
+fn line_at(script: &Script, text: &str, since: i64, duration: i64) -> Text {
+    let start = line(script, "Default", [0; 3], text);
+    let timed = start
+        .timed
+        .as_ref()
+        .expect("a line that changes as it shows");
+    at(timed, Moment { since, duration }).unwrap()
+}
+
+/// Where `text`'s line is `since` milliseconds into the second it shows.
+fn position_at(script: &Script, text: &str, since: i64) -> Option<(f32, f32)> {
+    line_at(script, text, since, 1000).styled.unwrap().position
+}
+
+/// The fill of each span of `text`'s line `since` milliseconds into the
+/// second it shows.
+fn fills_at(script: &Script, text: &str, since: i64) -> Vec<u32> {
+    let text = line_at(script, text, since, 1000);
+    text.spans
+        .iter()
+        .map(|span| span.look.unwrap().fill)
+        .collect()
+}
+
+#[test]
+fn moments_are_whole_milliseconds_into_a_line() {
+    assert_eq!(
+        Moment::new(1.234_56, Some(5.0)),
+        Moment {
+            since: 1234,
+            duration: 5000
+        }
+    );
+    assert_eq!(Moment::new(-1.0, None), Moment::START);
+}
+
+#[test]
+fn a_move_goes_from_one_point_to_the_other_as_the_line_shows() {
+    let script = script();
+    let moving = r"{\move(0,0,100,200,100,300)}x";
+    let seen: Vec<_> = [0, 100, 200, 300, 400]
+        .map(|since| position_at(&script, moving, since).unwrap())
+        .into();
+    assert_eq!(
+        seen,
+        [
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (50.0, 100.0),
+            (100.0, 200.0),
+            (100.0, 200.0)
+        ]
+    );
+    // Its times either way round.
+    let back = r"{\move(0,0,100,200,300,100)}x";
+    assert_eq!(position_at(&script, back, 200), Some((50.0, 100.0)));
+    // Without times, or with none after the start, all the while it shows.
+    for moving in [r"{\move(0,0,100,200)}x", r"{\move(0,0,100,200,0,-5)}x"] {
+        assert_eq!(position_at(&script, moving, 250), Some((25.0, 50.0)));
+    }
+    // A `\pos` before it puts the line in its place.
+    let placed = r"{\pos(5,6)\move(0,0,100,200)}x";
+    assert_eq!(position_at(&script, placed, 500), Some((5.0, 6.0)));
+    // A move of five numbers isn't one, and lines that don't move, fade or
+    // change aren't read again.
+    for still in [r"{\move(1,2,3,4,5)}x", r"{\pos(1,2)\c&HFF&}x", "x"] {
+        assert_eq!(line(&script, "Default", [0; 3], still).timed, None);
+    }
+}
+
+#[test]
+fn fades_fade_the_whole_line_in_and_out_as_it_shows() {
+    let script = script();
+    let fade = r"x{\fad(100,200)}y";
+    let opacities = |since| -> Vec<u32> {
+        fills_at(&script, fade, since)
+            .into_iter()
+            .map(|fill| fill & 0xff)
+            .collect()
+    };
+    // Out of sight at the start, halfway in, in, halfway out and gone at
+    // the end, before the fade in the line too.
+    for (since, opacity) in [
+        (0, 0),
+        (50, 128),
+        (100, 255),
+        (800, 255),
+        (900, 128),
+        (1000, 0),
+    ] {
+        assert_eq!(opacities(since), [opacity; 1], "at {since}");
+    }
+    // Its outlines and shadows too, from how see-through they are.
+    let text = line_at(&script, r"{\1a&H80&\fad(100,200)}x", 50, 1000);
+    let look = text.spans[0].look.unwrap();
+    assert_eq!(
+        [look.fill, look.secondary, look.outline, look.shadow],
+        [0xffff_ff40, 0xff00_0080, 0x0000_0080, 0x0000_0040]
+    );
+    // Seven numbers: alphas and the times between them.
+    let fade = r"{\fade(255,0,128,0,100,500,600)}x";
+    for (since, fill) in [
+        (50, 0xffff_ff80),
+        (300, 0xffff_ffff),
+        (550, 0xffff_ffbf),
+        (700, 0xffff_ff7f),
+    ] {
+        assert_eq!(fills_at(&script, fade, since), [fill], "at {since}");
+    }
+    // -1 at both ends for the line's own, and at one as it is; alphas
+    // past 255 as 255.
+    let fade = r"{\fade(255,0,255,-1,100,200,-1)}x";
+    assert_eq!(fills_at(&script, fade, 900), [0xffff_ff80]);
+    let fade = r"{\fade(255,0,255,-1,100,200,300)}x";
+    assert_eq!(fills_at(&script, fade, 250), [0xffff_ff80]);
+    let fade = r"{\fade(300,0,0,0,100,200,300)}x";
+    assert_eq!(fills_at(&script, fade, 0), [0xffff_ff00]);
+    // The first fade is the line's.
+    assert_eq!(
+        fills_at(&script, r"{\fad(100,0)\fad(0,0)}x", 0),
+        [0xffff_ff00]
+    );
+}
+
+#[test]
+fn transitions_change_colors_sizes_and_outlines_as_the_line_shows() {
+    let script = script();
+    let changing = r"{\t(100,300,\c&H0000FF&\fs40\bord6\shad3.5)}x";
+    let at = |since| {
+        let text = line_at(&script, changing, since, 1000);
+        let styled = text.styled.unwrap();
+        let fill = text.spans[0].look.unwrap().fill;
+        (fill, styled.size, styled.outline, styled.shadow)
+    };
+    assert_eq!(at(0), (0xffff_ffff, 20.0, 2.0, 1.5));
+    assert_eq!(at(200), (0xff7f_7fff, 30.0, 4.0, 2.5));
+    assert_eq!(at(300), (0xff00_00ff, 40.0, 6.0, 3.5));
+    // Faster or slower as it says, to the end without times, and from
+    // when it says to the end with an end of 0.
+    let black = |tags: &str| format!(r"{{\t({tags}\c&H000000&)}}x");
+    for (tags, since, fill) in [
+        ("0,1000,2,", 500, 0xbfbf_bfff),
+        ("2,", 500, 0xbfbf_bfff),
+        ("", 500, 0x7f7f_7fff),
+        ("500,0,", 750, 0x7f7f_7fff),
+        ("500,0,", 400, 0xffff_ffff),
+        // No further than all the way.
+        ("0,1000,-1,", 500, 0x0000_00ff),
+    ] {
+        assert_eq!(
+            fills_at(&script, &black(tags), since),
+            [fill],
+            "{tags} {since}"
+        );
+    }
+    // Alphas too, each color's from its own.
+    let text = line_at(&script, r"{\t(0,1000,\alpha&HFF&)}x", 500, 1000);
+    let look = text.spans[0].look.unwrap();
+    assert_eq!(
+        [look.fill, look.secondary, look.outline, look.shadow].map(|c| c & 0xff),
+        [128, 128, 128, 64]
+    );
+    // From where the line is then, for what follows it, and in order with
+    // the tags around it.
+    assert_eq!(
+        fills_at(&script, r"x{\t(0,1000,\c&H000000&)}y{\c&H0000FF&}z", 500),
+        [0xffff_ffff, 0x7f7f_7fff, 0xff00_00ff]
+    );
+    assert_eq!(
+        fills_at(&script, r"{\c&H0000FF&\t(0,1000,\c&HFF0000&)}x", 500),
+        [0x7f00_7fff]
+    );
+    // What can't change as the line shows is passed over, as is a
+    // transition of four numbers.
+    let text = line_at(
+        &script,
+        r"{\t(0,1000,\b1\i1\an8\pos(1,2)\fs+5)}x",
+        1000,
+        1000,
+    );
+    let styled = text.styled.as_ref().unwrap();
+    assert!(!text.spans[0].bold && !text.spans[0].italic);
+    assert_eq!(
+        (styled.alignment, styled.position, styled.size),
+        (2, None, 20.0)
+    );
+    let past = line_at(&script, r"{\t(0,1000,-1,\fs40)}x", 500, 1000);
+    assert_eq!(past.styled.unwrap().size, 40.0);
+    let four = line(&script, "Default", [0; 3], r"{\t(0,1,2,3,\c&H000000&)}x");
+    assert_eq!(four.timed, None);
+}
+
+#[test]
+fn clips_keep_a_line_within_a_rectangle_or_outside_it() {
+    let script = script();
+    let clip = |text: &str| line(&script, "Default", [0; 3], text).styled.unwrap().clip;
+    let within = |rect| {
+        Some(Clip {
+            rect,
+            inverse: false,
+        })
+    };
+    assert_eq!(
+        clip(r"{\clip(30,40,10,20)}x"),
+        within([10.0, 20.0, 30.0, 40.0])
+    );
+    assert_eq!(
+        clip(r"{\clip(1,2,3,4)}x{\iclip(5,6,7,8)}y"),
+        Some(Clip {
+            rect: [5.0, 6.0, 7.0, 8.0],
+            inverse: true
+        }),
+        "the last is the line's"
+    );
+    assert_eq!(clip("x"), None);
+    assert_eq!(
+        line(&script, "Default", [0; 3], r"{\clip(1,2,3,4)}x").timed,
+        None
+    );
+    // Changing as it shows, from the one before or from the whole canvas.
+    let clip_at = |text: &str| line_at(&script, text, 500, 1000).styled.unwrap().clip;
+    assert_eq!(
+        clip_at(r"{\clip(0,0,100,100)\t(0,1000,\clip(50,50,150,150))}x"),
+        within([25.0, 25.0, 125.0, 125.0])
+    );
+    assert_eq!(
+        clip_at(r"{\t(0,1000,\clip(0,0,0,0))}x"),
+        within([0.0, 0.0, 320.0, 180.0])
+    );
 }
 
 #[test]

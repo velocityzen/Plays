@@ -19,7 +19,7 @@ use ffmpeg::{Packet, Rational, codec};
 use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 
-use super::ass::{self, Dialogue, Script};
+use super::ass::{self, Dialogue, Moment, Script, Timed};
 
 const AV_TIME_BASE: f64 = 1_000_000.0;
 
@@ -60,12 +60,34 @@ impl CueContent {
         Some(syllables.filter(|karaoke| karaoke.is_sung(since)).count())
     }
 
-    /// As it shows `since` seconds after it starts: what isn't sung yet in
-    /// its secondary color, and without its outline if it's to have none
-    /// till then.
-    fn singing(&self, since: f64) -> Self {
-        let mut texts = self.texts.clone();
-        for look in texts
+    /// It has lines that move, fade or change as they show.
+    fn is_timed(&self) -> bool {
+        self.texts.iter().any(|text| text.timed.is_some())
+    }
+
+    /// As it shows at `moment`: its lines that move, fade or change as
+    /// they show read again for then.
+    fn at(&self, moment: Moment) -> Self {
+        let texts = self
+            .texts
+            .iter()
+            .filter_map(|text| match &text.timed {
+                Some(timed) => ass::at(timed, moment),
+                None => Some(text.clone()),
+            })
+            .collect();
+        Self {
+            texts,
+            bitmaps: self.bitmaps.clone(),
+        }
+    }
+
+    /// Sung as it is `since` seconds after it starts: what isn't sung yet
+    /// in its secondary color, and without its outline if it's to have
+    /// none till then.
+    fn sing(&mut self, since: f64) {
+        for look in self
+            .texts
             .iter_mut()
             .flat_map(|text| &mut text.spans)
             .filter_map(|span| span.look.as_mut())
@@ -80,10 +102,6 @@ impl CueContent {
                 }
             }
         }
-        Self {
-            texts,
-            bitmaps: self.bitmaps.clone(),
-        }
     }
 }
 
@@ -96,6 +114,9 @@ pub struct Text {
     pub placement: Placement,
     /// Where and how big an ASS or SSA track's script draws it.
     pub styled: Option<Styled>,
+    /// What it's read again from as it shows, if it moves, fades or
+    /// changes.
+    pub timed: Option<Arc<Timed>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -157,6 +178,16 @@ pub struct Styled {
     /// A box behind each row, in its outline color, rather than an
     /// outline.
     pub boxed: bool,
+    pub clip: Option<Clip>,
+}
+
+/// Where on its canvas a line shows: within a rectangle, or only outside
+/// it (`inverse`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clip {
+    /// Left, top, right and bottom.
+    pub rect: [f32; 4],
+    pub inverse: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -181,9 +212,14 @@ pub struct Cue {
     pub end: Option<f64>,
     /// `None` for a cue that only clears the screen.
     pub content: Option<Arc<CueContent>>,
-    /// What it showed last, with so many of its karaoke syllables sung.
-    shown: Option<(usize, Arc<CueContent>)>,
+    /// What it showed last, and when.
+    shown: Option<(Showing, Arc<CueContent>)>,
 }
+
+/// When a cue shows as it does: so many milliseconds in, if it has lines
+/// that move, fade or change, and with so many karaoke syllables sung, if
+/// it has any.
+type Showing = (Option<i64>, Option<usize>);
 
 impl Cue {
     pub fn new(start: f64, end: Option<f64>, content: Option<Arc<CueContent>>) -> Self {
@@ -195,21 +231,33 @@ impl Cue {
         }
     }
 
-    /// What it shows `since` seconds after it starts: the same, till
-    /// another karaoke syllable is sung.
+    /// What it shows `since` seconds after it starts: the same, till a
+    /// line of it moves, fades or changes, or another karaoke syllable is
+    /// sung.
     fn shows(&mut self, since: f64) -> Option<Arc<CueContent>> {
         let content = self.content.as_ref()?;
-        let Some(sung) = content.sung(since) else {
+        let moment = Moment::new(since, self.end.map(|end| end - self.start));
+        let when = (
+            content.is_timed().then_some(moment.since),
+            content.sung(since),
+        );
+        if when == (None, None) {
             return Some(content.clone());
-        };
-        match &self.shown {
-            Some((shown, showing)) if *shown == sung => Some(showing.clone()),
-            _ => {
-                let showing = Arc::new(content.singing(since));
-                self.shown = Some((sung, showing.clone()));
-                Some(showing)
-            }
         }
+        if let Some((shown, showing)) = &self.shown
+            && *shown == when
+        {
+            return Some(showing.clone());
+        }
+        let mut showing = content.at(moment);
+        showing.sing(since);
+        // A line that's done moving shows as it did.
+        let showing = match self.shown.take() {
+            Some((_, shown)) if shown.texts == showing.texts => shown,
+            _ => Arc::new(showing),
+        };
+        self.shown = Some((when, showing.clone()));
+        Some(showing)
     }
 }
 
@@ -618,6 +666,7 @@ pub(super) fn build_text(
         spans,
         placement,
         styled,
+        timed: None,
     })
 }
 

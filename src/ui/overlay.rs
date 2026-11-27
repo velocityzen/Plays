@@ -2,7 +2,8 @@
 //! screenshots, and into the frames Picture in Picture shows. Text is laid
 //! out as on a block showing just the picture, `TEXT_HEIGHT` pixels tall,
 //! then drawn at the size of the pixels with the glyphs gpui draws on
-//! screen; bitmaps are stretched over where the stream places them.
+//! screen, clipped lines only within or outside their rectangles; bitmaps
+//! are stretched over where the stream places them.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,6 +28,13 @@ pub enum Paint {
         color: Hsla,
     },
     Glyph(LineGlyph),
+    /// Paints that show only within `bounds`, or (`inverse`) only outside
+    /// them.
+    Clipped {
+        bounds: Bounds<Pixels>,
+        inverse: bool,
+        paints: Vec<Paint>,
+    },
 }
 
 /// Lay out the text of `cues` for a picture shown at `picture` size (as
@@ -59,29 +67,49 @@ pub fn text_overlay(
     let family = subtitles::family(&style, font);
     let mut paints = Vec::new();
     for mark in subtitles::text_marks(cues, &style, &family, &place, window) {
-        match mark {
-            TextMark::Background {
-                bounds,
-                radius,
-                color,
-            } => paints.push(Paint::Box {
-                bounds,
-                radius,
-                color,
-            }),
-            TextMark::Line {
-                line,
-                area,
-                line_height,
-                align,
-            } => paints.extend(
-                line.glyphs(area.origin, line_height, align, Some(area))
-                    .into_iter()
-                    .map(Paint::Glyph),
-            ),
-        }
+        add_paints(mark, &mut paints);
     }
     paints
+}
+
+/// What `mark` paints, added to `paints`.
+fn add_paints(mark: TextMark, paints: &mut Vec<Paint>) {
+    match mark {
+        TextMark::Background {
+            bounds,
+            radius,
+            color,
+        } => paints.push(Paint::Box {
+            bounds,
+            radius,
+            color,
+        }),
+        TextMark::Line {
+            line,
+            area,
+            line_height,
+            align,
+        } => paints.extend(
+            line.glyphs(area.origin, line_height, align, Some(area))
+                .into_iter()
+                .map(Paint::Glyph),
+        ),
+        TextMark::Clipped {
+            bounds,
+            inverse,
+            marks,
+        } => {
+            let mut clipped = Vec::new();
+            for mark in marks {
+                add_paints(mark, &mut clipped);
+            }
+            paints.push(Paint::Clipped {
+                bounds,
+                inverse,
+                paints: clipped,
+            });
+        }
+    }
 }
 
 /// Pixels subtitles can be drawn into.
@@ -156,7 +184,23 @@ pub fn draw_image(
 /// Draw text subtitles laid out `TEXT_HEIGHT` tall, scaled to the target.
 pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextSystem) {
     let scale = target.size().1 as f32 / TEXT_HEIGHT;
-    let mut glyphs = GlyphCache::default();
+    draw_paints(
+        target,
+        paints,
+        scale,
+        &mut GlyphCache::default(),
+        text_system,
+    );
+}
+
+/// Draw `paints`, given at `1 / scale` of the target's size.
+fn draw_paints(
+    target: &mut dyn Target,
+    paints: &[Paint],
+    scale: f32,
+    glyphs: &mut GlyphCache,
+    text_system: &TextSystem,
+) {
     for paint in paints {
         match paint {
             Paint::Box {
@@ -169,13 +213,58 @@ pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextS
                     draw_glyph(target, &raster, glyph);
                 }
             }
+            Paint::Clipped {
+                bounds,
+                inverse,
+                paints,
+            } => {
+                let mut clipped = Clipped {
+                    target: &mut *target,
+                    rect: [
+                        f32::from(bounds.left()) * scale,
+                        f32::from(bounds.top()) * scale,
+                        f32::from(bounds.right()) * scale,
+                        f32::from(bounds.bottom()) * scale,
+                    ],
+                    inverse: *inverse,
+                };
+                draw_paints(&mut clipped, paints, scale, glyphs, text_system);
+            }
+        }
+    }
+}
+
+/// A target drawn into only where a pixel's center is within `rect`
+/// (left, top, right and bottom, in its pixels), or (`inverse`) only
+/// where it's outside.
+struct Clipped<'a> {
+    target: &'a mut dyn Target,
+    rect: [f32; 4],
+    inverse: bool,
+}
+
+impl Target for Clipped<'_> {
+    fn size(&self) -> (usize, usize) {
+        self.target.size()
+    }
+
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        self.target.signal(srgb)
+    }
+
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        let [left, top, right, bottom] = self.rect;
+        let (x_center, y_center) = (x as f32 + 0.5, y as f32 + 0.5);
+        let within = (left..right).contains(&x_center) && (top..bottom).contains(&y_center);
+        if within != self.inverse {
+            self.target.blend(x, y, signal, alpha);
         }
     }
 }
 
 /// A rounded box, given at `1 / scale` of the target's size.
 pub(crate) fn fill_rounded(
-    target: &mut impl Target,
+    target: &mut (impl Target + ?Sized),
     bounds: Bounds<Pixels>,
     radius: f32,
     color: Hsla,
@@ -208,7 +297,7 @@ pub(crate) fn fill_rounded(
     }
 }
 
-fn draw_glyph(target: &mut impl Target, raster: &GlyphRaster, glyph: &LineGlyph) {
+fn draw_glyph(target: &mut (impl Target + ?Sized), raster: &GlyphRaster, glyph: &LineGlyph) {
     let (width, height) = (raster.size.width.0 as usize, raster.size.height.0 as usize);
     let (target_width, target_height) = target.size();
     let Rgba { r, g, b, a } = glyph.color.into();

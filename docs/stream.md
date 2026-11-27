@@ -84,7 +84,7 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 - WebVTT: beside the video, placed by its line; in Matroska and WebM
 - MP4 timed text
 - ASS and SSA: beside the video and in Matroska, styles, placement,
-  karaoke, drawings skipped
+  karaoke, moves, drawings skipped
 - VobSub, in Matroska and VOB
 - DVB, in MPEG-TS
 

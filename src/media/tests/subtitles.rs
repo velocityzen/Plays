@@ -164,11 +164,21 @@ fn open_cues_go_on_only_as_far_as_the_playhead_saw() {
 
 /// A line of a script with no header of its own, as a cue from 1s to 5s.
 fn karaoke(source: &str) -> Cue {
+    lines(&[source])
+}
+
+/// Lines of a script with no header of its own, as a cue from 1s to 5s.
+fn lines(sources: &[&str]) -> Cue {
     let script = Script::parse("");
-    let line = Dialogue::parse(source);
-    let text = ass::parse(line.text, Some((&script, &line))).unwrap();
+    let texts = sources
+        .iter()
+        .map(|source| {
+            let line = Dialogue::parse(source);
+            ass::parse(line.text, Some((&script, &line))).unwrap()
+        })
+        .collect();
     let content = CueContent {
-        texts: vec![text],
+        texts,
         bitmaps: Vec::new(),
     };
     Cue::new(1.0, Some(5.0), Some(Arc::new(content)))
@@ -221,6 +231,54 @@ fn a_cue_without_karaoke_shows_as_it_was_decoded() {
     assert!(Arc::ptr_eq(&queue.showing(2.0)[0], &content));
 }
 
+/// Where the cue showing at `time` puts its last line.
+fn position(queue: &mut CueQueue, time: f64) -> Option<(f32, f32)> {
+    let showing = queue.showing(time);
+    showing[0].texts.last()?.styled.as_ref()?.position
+}
+
+#[test]
+fn a_line_that_moves_is_read_again_as_its_cue_plays() {
+    let mut queue = CueQueue::default();
+    queue.push(lines(&[
+        r"0,0,Default,,0,0,0,,{\pos(1,2)}still",
+        r"0,0,Default,,0,0,0,,{\move(0,0,400,0)}x",
+    ]));
+    let still = &queue.showing(3.0)[0].texts[0];
+    assert_eq!(still.text, "still", "lines that don't move go along");
+    // Over the 4 seconds it shows.
+    assert_eq!(position(&mut queue, 1.0), Some((0.0, 0.0)));
+    assert_eq!(position(&mut queue, 3.0), Some((200.0, 0.0)));
+    assert_eq!(position(&mut queue, 4.5), Some((350.0, 0.0)));
+    let first = queue.showing(3.0);
+    let again = queue.showing(3.0004);
+    assert!(
+        Arc::ptr_eq(&first[0], &again[0]),
+        "the same within a millisecond"
+    );
+    assert!(!Arc::ptr_eq(&first[0], &queue.showing(3.5)[0]));
+
+    // Once it's there, it shows as it did.
+    let mut queue = CueQueue::default();
+    queue.push(karaoke(r"0,0,Default,,0,0,0,,{\move(0,0,400,0,0,1000)}x"));
+    let there = queue.showing(2.5);
+    assert!(Arc::ptr_eq(&there[0], &queue.showing(3.5)[0]));
+    assert_eq!(position(&mut queue, 3.5), Some((400.0, 0.0)));
+}
+
+#[test]
+fn a_line_fades_as_its_karaoke_is_sung() {
+    let mut queue = CueQueue::default();
+    queue.push(karaoke(
+        r"0,0,Default,,0,0,0,,{\fad(1000,0)\k100}Ka{\k100}ra",
+    ));
+    // Halfway in, the first syllable sung and the second not.
+    assert_eq!(
+        colors(&mut queue, 1.5),
+        [(0xffff_ff80, 0x0000_0080), (0x00ff_ff80, 0x0000_0080)]
+    );
+}
+
 /// The texts of the cues in a subtitle file named `name`, made of
 /// `contents`.
 fn decoded(name: &str, contents: &str) -> Vec<Text> {
@@ -248,9 +306,10 @@ fn an_ass_files_lines_keep_how_its_script_draws_them() {
                   [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, \
                   Effect, Text\n\
                   Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello {\\c&H0000FF&}red\n\
-                  Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,40,,{\\pos(320,40)}Sign\n";
+                  Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,40,,{\\pos(320,40)}Sign\n\
+                  Dialogue: 0,0:00:05.00,0:00:06.00,Sign,,0,0,40,,{\\move(0,0,100,0)}Moving\n";
     let texts = decoded("styled.ass", script);
-    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert_eq!(texts.len(), 3, "{texts:?}");
     let fills: Vec<u32> = texts[0]
         .spans
         .iter()
@@ -272,6 +331,17 @@ fn an_ass_files_lines_keep_how_its_script_draws_them() {
             styled.position
         ),
         ("Courier", 8, [10.0, 10.0, 40.0], Some((320.0, 40.0)))
+    );
+    // A line that moves is read again in its style, with its margins.
+    let moment = Moment {
+        since: 500,
+        duration: 1000,
+    };
+    let moving = ass::at(texts[2].timed.as_ref().unwrap(), moment).unwrap();
+    let styled = moving.styled.unwrap();
+    assert_eq!(
+        (&*styled.font, styled.margins, styled.position),
+        ("Courier", [10.0, 10.0, 40.0], Some((50.0, 0.0)))
     );
 
     // Another format's header is FFmpeg's own, so its lines are as the

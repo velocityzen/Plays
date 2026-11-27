@@ -4,7 +4,8 @@
 //! says, all at the size the picture shows the script's canvas at. Lines
 //! placed by their alignment stack, the first nearest its edge, and go in
 //! the part of the picture that shows; those placed by `\pos` go where it
-//! says on the picture, wherever it is.
+//! says on the picture, wherever it is. A clipped line shows only within
+//! its rectangle on the picture, or only outside it.
 
 use std::f32::consts::TAU;
 use std::rc::Rc;
@@ -54,6 +55,8 @@ struct Line<'a> {
     shadow: f32,
     /// The left of where it wraps, and its top.
     origin: (f32, f32),
+    /// Where it shows, or (if inverse) doesn't.
+    clip: Option<(Bounds<Pixels>, bool)>,
 }
 
 /// Lay out `texts`, sized `size` times as their scripts say, in their
@@ -181,6 +184,16 @@ fn shape<'a>(
         .iter()
         .map(|line| f32::from(line.size(px(line_height)).height))
         .sum();
+    let clip = styled.clip.map(|clip| {
+        let [left, top, right, bottom] = clip.rect;
+        let (x1, y1) = on_picture(styled, place, (left, top));
+        let (x2, y2) = on_picture(styled, place, (right, bottom));
+        let bounds = Bounds::from_corners(
+            point(px(x1.min(x2)), px(y1.min(y2))),
+            point(px(x1.max(x2)), px(y1.max(y2))),
+        );
+        (bounds, clip.inverse)
+    });
     Some(Line {
         text,
         styled,
@@ -196,6 +209,7 @@ fn shape<'a>(
         outline,
         shadow,
         origin: (0.0, 0.0),
+        clip,
     })
 }
 
@@ -340,7 +354,7 @@ fn ring(width: f32) -> Vec<(f32, f32)> {
 }
 
 /// What a line draws, back to front: its shadow, its outline or box, its
-/// text, and its underlines and strikethroughs.
+/// text, and its underlines and strikethroughs; clipped, if it is.
 fn marks(line: &Line) -> Vec<TextMark> {
     let align = align(line.styled.alignment);
     let line_height = px(line.line_height);
@@ -416,7 +430,14 @@ fn marks(line: &Line) -> Vec<TextMark> {
         let spans = (&line.text.spans[..], *start);
         marks.extend(rules(fill, spans, rows, *top, line.line_height));
     }
-    marks
+    match line.clip {
+        Some((bounds, inverse)) => vec![TextMark::Clipped {
+            bounds,
+            inverse,
+            marks,
+        }],
+        None => marks,
+    }
 }
 
 /// A box behind each row of `line`'s `parts`, as far out as its outline is

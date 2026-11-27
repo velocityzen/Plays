@@ -53,8 +53,9 @@ GPU-accelerated UI framework.
 
 - Switch audio, subtitle and video tracks
 - Text subtitles (SRT, ASS, WebVTT, MP4 timed text), styled in Settings;
-  ASS and SSA in their own fonts, colors, outlines, places and karaoke;
-  bitmap subtitles (PGS, VobSub, DVB)
+  ASS and SSA in their own fonts, colors, outlines, places and karaoke,
+  moving, fading, changing and clipped as they say; bitmap subtitles (PGS,
+  VobSub, DVB)
 - Subtitle files beside the video, in legacy encodings too
 - Preferred audio and subtitle languages
 - Audio and subtitle delay
@@ -225,10 +226,9 @@ don't allow is in [docs/failures.md](docs/failures.md).
 - Live streams but HLS can't be seeked.
 - HDR goes brighter than SDR white only on macOS, and is tone mapped by
   its peak alone (MaxCLL, the mastering display's), not scene by scene.
-- ASS and SSA lines don't move, fade, turn, scale, blur or clip
-  (`\move` stays where it starts), keep one size and font per line, and
-  lines placed alike stack rather than dodge each other. Drawings aren't
-  drawn.
+- ASS and SSA lines don't turn, stretch one way or blur, clip only to
+  rectangles, keep one size and font per line, and lines placed alike
+  stack rather than dodge each other. Drawings aren't drawn.
 - On Linux, frames decoded on the GPU are copied back to memory to be
   drawn. Lower Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound: ALSA names a TV's HDMI
