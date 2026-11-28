@@ -784,7 +784,7 @@ pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoi
             class: track.class.clone(),
         },
         None => match track.captions {
-            Some(video) => SubtitleSource::Captions(video),
+            Some((video, kind)) => SubtitleSource::Captions(video, kind),
             None => SubtitleSource::Track(index),
         },
     };

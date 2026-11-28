@@ -758,3 +758,56 @@ fn a_subtitle_files_lines_are_drawn_with_its_attachments_then_the_videos() {
         .unwrap();
     assert_eq!(fonts.take(), [b"own".to_vec(), b"video's".to_vec()]);
 }
+
+/// What `decoder`, CEA-708's, gives of a packet of a picture shown at
+/// `pts` holding a DTVCC packet of service 1's `block`: when its cue
+/// starts and ends, and its words.
+fn dtvcc(
+    decoder: &mut SubtitleDecoder,
+    block: &[u8],
+    pts: i64,
+) -> Option<(f64, Option<f64>, Vec<String>)> {
+    let mut data = vec![0, 1 << 5 | u8::try_from(block.len()).unwrap()];
+    data.extend(block);
+    data.resize(data.len().next_multiple_of(2), 0);
+    data[0] = u8::try_from(data.len() / 2).unwrap();
+    let pairs: Vec<u8> = data
+        .chunks(2)
+        .enumerate()
+        .flat_map(|(at, pair)| [if at == 0 { 0xFF } else { 0xFE }, pair[0], pair[1]])
+        .collect();
+    let mut made = ffmpeg_safe::CaptionPacket::default();
+    let cue = decoder.decode(made.of(&pairs, pts), 0.5)?;
+    let words = cue.content.iter().flat_map(|content| &content.texts);
+    Some((
+        cue.start,
+        cue.end,
+        words.map(|text| text.text.clone()).collect(),
+    ))
+}
+
+#[test]
+fn cea708s_captions_give_a_cue_as_what_shows_changes() {
+    let parameters = ffmpeg_safe::caption_parameters();
+    let time_base = ffmpeg_next::Rational::new(1, 10);
+    let mut decoder = SubtitleDecoder::new(0, &parameters, time_base, None, None, None, None)
+        .unwrap()
+        .cea708(true);
+    let window = [0x98, 0x20, 74, 105, 0x70, 31, 0x09];
+    let hi = [&window[..], b"Hi"].concat();
+    assert_eq!(
+        dtvcc(&mut decoder, &hi, 10),
+        Some((0.5, None, vec!["Hi".into()]))
+    );
+    // A window cleared that isn't there changes nothing.
+    assert_eq!(dtvcc(&mut decoder, &[0x88, 0x02], 12), None);
+    assert_eq!(
+        dtvcc(&mut decoder, &[0x8C, 0xFF], 20),
+        Some((1.5, None, vec![]))
+    );
+    assert_eq!(dtvcc(&mut decoder, &[0x88, 0x02], 22), None);
+    // After a seek, nothing written shows, nor goes.
+    assert!(dtvcc(&mut decoder, &hi, 30).is_some());
+    decoder.reset();
+    assert_eq!(dtvcc(&mut decoder, b"x", 40), None);
+}

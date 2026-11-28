@@ -135,8 +135,8 @@ Samples too big to commit, in `ignore/`:
 
 ## Not tested
 
-- PGS, CEA-708 captions: no encoder makes them; CEA-608 in the video only
-  as Plays' tests write it
+- PGS, CEA-708 captions: no encoder makes them; CEA-608 and CEA-708 in
+  the video only as Plays' tests write them
 - MV-HEVC in a made file: no encoder here makes it (x265 is built without
   multiview), so only the Dolby Vision 20 sample has a second view
 - HDR10+

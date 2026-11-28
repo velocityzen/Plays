@@ -702,7 +702,7 @@ fn video_work(
                     SubtitleSource::Pictures { path, stream } => {
                         Overlay::file((path, *stream), (media.info.start, from_time), size, coding)
                     }
-                    SubtitleSource::File { .. } | SubtitleSource::Captions(_) => return None,
+                    SubtitleSource::File { .. } | SubtitleSource::Captions(..) => return None,
                 };
                 opened
                     .inspect_err(|err| log::warn!("the subtitles can't be drawn in: {err}"))

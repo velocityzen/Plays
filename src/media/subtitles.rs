@@ -24,6 +24,7 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
 use subtitles::ass::{self, Defaults, Script};
 use subtitles::bitmap::{Image, fit, pgs, pixels, vobsub};
+use subtitles::captions::Cea708;
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
@@ -91,6 +92,10 @@ pub struct SubtitleDecoder {
     sami: Option<sami::Reader>,
     class: Option<String>,
     line: String,
+    /// Its CEA-708 captions, decoded here, as FFmpeg has no decoder of
+    /// them, where it's theirs rather than CEA-608's; and what they show.
+    cea708: Option<Cea708>,
+    showing: Option<Arc<CueContent>>,
 }
 
 impl SubtitleDecoder {
@@ -139,7 +144,17 @@ impl SubtitleDecoder {
             sami: (parameters.id() == codec::Id::SAMI).then(sami::Reader::default),
             class: None,
             line: String::new(),
+            cea708: None,
+            showing: None,
         })
+    }
+
+    /// Decoding the DTVCC packets of a picture's pairs, CEA-708's
+    /// captions, on a picture `wide` (16:9) or not, rather than CEA-608's.
+    #[must_use]
+    pub fn cea708(mut self, wide: bool) -> Self {
+        self.cea708 = Some(Cea708::new(wide));
+        self
     }
 
     /// Showing a SAMI file's paragraphs of `class` alone, if it's given
@@ -160,6 +175,10 @@ impl SubtitleDecoder {
 
     pub fn reset(&mut self) {
         self.decoder.flush();
+        if let Some(captions) = &mut self.cea708 {
+            captions.clear();
+        }
+        self.showing = None;
     }
 
     /// Decode a packet into a cue, timed on the media's timeline (which
@@ -167,6 +186,9 @@ impl SubtitleDecoder {
     pub fn decode(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
         if self.sami.is_some() {
             return self.sync(packet, offset);
+        }
+        if self.cea708.is_some() {
+            return self.dtvcc(packet, offset);
         }
         if let (Some(crops), Some(data)) = (&mut self.pgs, packet.data()) {
             crops.read(data);
@@ -239,6 +261,32 @@ impl SubtitleDecoder {
             end.filter(|end| *end > start),
             (!content.is_empty()).then(|| Arc::new(content)),
         ))
+    }
+
+    /// The cue a packet of a picture's pairs shows from that picture till
+    /// the next, if their DTVCC packets change what shows.
+    fn dtvcc(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
+        let captions = self.cea708.as_mut()?;
+        if !captions.read(packet.data()?) {
+            return None;
+        }
+        let mut texts = Vec::new();
+        captions.shown(&mut texts);
+        let same = match &self.showing {
+            Some(showing) => showing.texts == texts,
+            None => texts.is_empty(),
+        };
+        if same {
+            return None;
+        }
+        let start = packet.pts()? as f64 * self.time_base - offset;
+        self.showing = (!texts.is_empty()).then(|| {
+            Arc::new(CueContent {
+                texts,
+                ..CueContent::default()
+            })
+        });
+        Some(Cue::new(start, None, self.showing.clone()))
     }
 
     /// A SAMI packet's cue, shown till the next of its class: FFmpeg's

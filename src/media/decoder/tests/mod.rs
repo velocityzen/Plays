@@ -4,9 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use ffmpeg::Rational;
+use ffmpeg_next as ffmpeg;
+
 use super::captions::VideoCaptions;
-use super::captions::tests::{HOLDING, captioned, decoding};
-use super::{DecodeOptions, Decoders, open_input};
+use super::captions::tests::{HOLDING, captioned, decoding, read};
+use super::{DecodeOptions, Decoders, StreamInfo, open_input};
 use crate::files;
 use crate::media::source::Source;
 
@@ -39,6 +42,19 @@ fn a_playlist_on_disk_reaches_no_network() {
 }
 
 #[test]
+fn a_video_is_wide_by_its_size_and_its_pixels_shape_or_where_unknown() {
+    let input = ffmpeg_safe::input_file(&captioned()).unwrap();
+    let mut stream = StreamInfo::of(&input.stream(0).unwrap());
+    // 160×120.
+    assert!(!stream.wide());
+    stream.aspect = Some(Rational::new(16, 9));
+    assert!(stream.wide());
+    stream.aspect = None;
+    stream.parameters = ffmpeg::codec::Parameters::new();
+    assert!(stream.wide());
+}
+
+#[test]
 fn a_seek_drops_the_captions_held() {
     let (_, packets, mut decoder) = decoding();
     let input = ffmpeg_safe::input_file(&captioned()).unwrap();
@@ -50,7 +66,7 @@ fn a_seek_drops_the_captions_held() {
     decoders.captions = VideoCaptions::of(&decoders.streams[0]);
     let captions = decoders.captions.as_mut().unwrap();
     for packet in &packets[..HOLDING] {
-        captions.read(packet, Some(&mut decoder), 0.0, |_| {});
+        read(captions, packet, Some(&mut decoder), |_| {});
     }
     decoders.reset(0.0);
     let mut given = 0;

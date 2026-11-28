@@ -1,6 +1,6 @@
 //! Subtitles for a cast: every cue of a text track in the media, of a
-//! subtitle file, or of the CEA-608 captions a video stream's packets
-//! carry, read once through the `subtitles` crate as the player reads them,
+//! subtitle file, or of the CEA-608 or CEA-708 captions a video stream's
+//! packets carry, read once through the `subtitles` crate as the player reads them,
 //! and written as WebVTT (for HLS and Chromecast) or SRT (for DLNA TVs).
 //! Picture subtitles (PGS, DVD) have no text: they go drawn into the
 //! video, where it is re-encoded (see `overlay`).
@@ -16,7 +16,7 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{CaptionPacket, SubtitleText};
 use subtitles::Text;
 use subtitles::ass::{self, Defaults, Script};
-use subtitles::captions::{Captions, Ordered, Video};
+use subtitles::captions::{Captions, Cea708, Kind, Ordered, Video};
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
@@ -50,9 +50,9 @@ pub enum SubtitleSource {
     /// by its index there: drawn into the video where that is re-encoded,
     /// timed from the media's start.
     Pictures { path: PathBuf, stream: usize },
-    /// The CEA-608 captions the packets of a video stream of the cast's
+    /// The captions of a kind the packets of a video stream of the cast's
     /// own media carry, by its index: served beside the media as text.
-    Captions(usize),
+    Captions(usize, Kind),
 }
 
 impl SubtitleSource {
@@ -60,7 +60,7 @@ impl SubtitleSource {
     pub(crate) fn track(&self) -> Option<usize> {
         match self {
             Self::Track(index) => Some(*index),
-            Self::File { .. } | Self::Pictures { .. } | Self::Captions(_) => None,
+            Self::File { .. } | Self::Pictures { .. } | Self::Captions(..) => None,
         }
     }
 }
@@ -100,7 +100,7 @@ pub(crate) fn read(
             encoding.as_deref(),
             class.as_deref(),
         ),
-        SubtitleSource::Captions(video) => return captions(*video, source, stop),
+        SubtitleSource::Captions(video, kind) => return captions((*video, *kind), source, stop),
         SubtitleSource::Pictures { .. } => {
             return Err(Error::Unsupported("pictures have no text to serve".into()));
         }
@@ -161,35 +161,85 @@ fn ahead(source: &Source, stop: Arc<AtomicBool>) -> Result<(Input, f64), Error> 
     Ok((input, start))
 }
 
-/// Every cue of the CEA-608 captions the packets of the media's `video`
+/// Every cue of the captions of `kind` the packets of the media's `video`
 /// stream carry, given in the order its pictures show, as FFmpeg's
-/// decoders give them.
-fn captions(video: usize, source: &Source, stop: Arc<AtomicBool>) -> Result<Vec<Cue>, Error> {
+/// decoders give them: CEA-608's decoded by FFmpeg, CEA-708's by the
+/// `subtitles` crate, as the player decodes them.
+fn captions(
+    (video, kind): (usize, Kind),
+    source: &Source,
+    stop: Arc<AtomicBool>,
+) -> Result<Vec<Cue>, Error> {
     let (mut input, offset) = ahead(source, stop)?;
-    let (parameters, time_base) = {
+    let (parameters, time_base, shape) = {
         let stream = input
             .stream(video)
             .ok_or_else(|| Error::Unsupported(format!("there is no stream {video}")))?;
-        (stream.parameters(), stream.time_base())
+        let parameters = stream.parameters();
+        let shape = ffmpeg_safe::container_aspect(&stream)
+            .or_else(|| ffmpeg_safe::coded_aspect(&parameters))
+            .map_or(1.0, f64::from);
+        (parameters, stream.time_base(), shape)
     };
     let carrier = Video::named(parameters.id().name())
         .ok_or_else(|| Error::Unsupported(format!("stream {video} carries no captions")))?;
-    let mut reader = Captions::new(carrier, ffmpeg_safe::extradata(&parameters));
-    let mut decoder =
-        ffmpeg_safe::subtitle_decoder(&ffmpeg_safe::caption_parameters(), time_base, None, None)
-            .map_err(|err| Error::Source(format!("can't read the captions: {err}")))?;
+    let reader = Captions::new(carrier, ffmpeg_safe::extradata(&parameters));
     set_discard(&mut input, Some(video));
 
-    let time_base = f64::from(time_base);
-    let mut words = Words::of_track(ffmpeg::codec::Id::EIA_608, &decoder, None, None);
     let mut gathered = Gathered::default();
-    let mut made = CaptionPacket::default();
-    let mut give = |pts, pairs: &[u8]| {
-        let packet = made.of(pairs, pts);
-        if let Some(given) = words.cue(&mut decoder, packet, (time_base, offset)) {
-            gathered.take(given);
+    match kind {
+        Kind::Cea608 => {
+            let mut decoder = ffmpeg_safe::subtitle_decoder(
+                &ffmpeg_safe::caption_parameters(),
+                time_base,
+                None,
+                None,
+            )
+            .map_err(|err| Error::Source(format!("can't read the captions: {err}")))?;
+            let mut words = Words::of_track(ffmpeg::codec::Id::EIA_608, &decoder, None, None);
+            let (mut made, mut kept) = (CaptionPacket::default(), Vec::new());
+            let time_base = f64::from(time_base);
+            pictures(&mut input, (video, reader), |pts, pairs| {
+                kept.clear();
+                kind.keep(pairs, &mut kept);
+                let packet = made.of(&kept, pts);
+                if let Some(given) = words.cue(&mut decoder, packet, (time_base, offset)) {
+                    gathered.take(given);
+                }
+            });
         }
-    };
+        Kind::Cea708 => {
+            let wide = ffmpeg_safe::coded_size(&parameters)
+                .is_none_or(|size| Cea708::is_wide(size, shape));
+            let (mut captions, mut texts) = (Cea708::new(wide), Vec::new());
+            let time_base = f64::from(time_base);
+            pictures(&mut input, (video, reader), |pts, pairs| {
+                if !captions.read(pairs) {
+                    return;
+                }
+                captions.shown(&mut texts);
+                // Shown till what shows changes.
+                let same = gathered
+                    .showing
+                    .as_ref()
+                    .map_or(texts.is_empty(), |cue| cue.texts == texts);
+                if !same {
+                    let start = pts as f64 * time_base - offset;
+                    gathered.take((start, None, std::mem::take(&mut texts)));
+                }
+            });
+        }
+    }
+    Ok(gathered.cues())
+}
+
+/// Each of the media's `video` pictures' pairs, as `reader` reads them
+/// from its packets, given in the order the pictures show, with when.
+fn pictures(
+    input: &mut Input,
+    (video, mut reader): (usize, Captions),
+    mut give: impl FnMut(i64, &[u8]),
+) {
     let mut ordered = Ordered::default();
     let mut pairs = Vec::new();
     for (stream, packet) in input.packets() {
@@ -201,7 +251,6 @@ fn captions(video: usize, source: &Source, stop: Arc<AtomicBool>) -> Result<Vec<
         ordered.push((packet.pts(), packet.dts()), &pairs, &mut give);
     }
     ordered.finish(&mut give);
-    Ok(gathered.cues())
 }
 
 /// A track's cues, gathered as its packets give them.

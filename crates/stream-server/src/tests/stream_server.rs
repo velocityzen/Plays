@@ -1452,7 +1452,7 @@ fn serves_subtitles_from_a_file() {
 #[test]
 fn serves_the_captions_a_videos_packets_carry() {
     let server = server();
-    let captions = SubtitleSource::Captions(0);
+    let captions = SubtitleSource::Captions(0, subtitles::captions::Kind::Cea608);
     let mut request_ =
         CastRequest::new(Source::File(fixture("clip-eia608.mp4")), hls(Segments::Ts));
     request_.subtitles = Some(captions.clone());
@@ -1469,6 +1469,18 @@ fn serves_the_captions_a_videos_packets_carry() {
     assert!(
         master.contains("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Closed captions\","),
         "{master}"
+    );
+    // 708's, each window where it's anchored on a 4:3 picture's grid,
+    // its 32 columns as wide as the safe title area.
+    let captions = SubtitleSource::Captions(0, subtitles::captions::Kind::Cea708);
+    let mut request_ =
+        CastRequest::new(Source::File(fixture("clip-eia608.mp4")), hls(Segments::Ts));
+    request_.subtitles = Some(captions);
+    let cast = server.add(request_, LOCALHOST).unwrap();
+    assert_eq!(
+        get(&cast.webvtt_url().unwrap()).text(),
+        "WEBVTT\n\n00:00:00.520 --> 00:00:01.000 line:88.933%,end position:20%,line-left size:80% align:left\nHello\n\n\
+         00:00:01.960 --> 00:00:05.960 line:88.933%,end position:20%,line-left size:80% align:left\nBye\n\n"
     );
 }
 

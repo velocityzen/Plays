@@ -86,6 +86,17 @@ pub fn coded_aspect(parameters: &codec::Parameters) -> Option<Rational> {
     shape(unsafe { (*parameters.as_ptr()).sample_aspect_ratio })
 }
 
+/// The size `parameters`' pictures are coded at, where they give one.
+pub fn coded_size(parameters: &codec::Parameters) -> Option<(u32, u32)> {
+    // SAFETY: as above, for the parameters.
+    let (width, height) = unsafe {
+        let raw = parameters.as_ptr();
+        ((*raw).width, (*raw).height)
+    };
+    let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    (size.0 > 0 && size.1 > 0).then_some(size)
+}
+
 /// `ratio`, where it's a shape: above nothing either way.
 fn shape(ratio: ffi::AVRational) -> Option<Rational> {
     (ratio.num > 0 && ratio.den > 0).then(|| ratio.into())

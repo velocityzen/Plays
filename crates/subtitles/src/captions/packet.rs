@@ -3,6 +3,36 @@
 //! T.35's, the US's, ATSC's `GA94`), and MPEG-2's user data in A/53's,
 //! SCTE-20's or a DVD's form, whichever a stream's was first found in.
 
+/// Which captions of a video's `cc_data`: the first field's CEA-608
+/// pairs, or CEA-708's DTVCC packets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Cea608,
+    Cea708,
+}
+
+impl Kind {
+    /// Whether a triplet read, whose first byte is `flags`, is of these
+    /// captions.
+    pub fn has(self, flags: u8) -> bool {
+        match self {
+            Self::Cea608 => flags & 0x03 == 0,
+            Self::Cea708 => flags & 0x02 != 0,
+        }
+    }
+
+    /// The triplets of these captions among `pairs`, appended to `kept`:
+    /// for a decoder that takes them alone, as FFmpeg's `eia_608` does,
+    /// which reads a field of a DTVCC packet's first triplet.
+    pub fn keep(self, pairs: &[u8], kept: &mut Vec<u8>) {
+        for pair in pairs.as_chunks::<3>().0 {
+            if self.has(pair[0]) {
+                kept.extend_from_slice(pair);
+            }
+        }
+    }
+}
+
 /// A video's codec, which says where its captions are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Video {
@@ -83,8 +113,8 @@ impl Captions {
         }
     }
 
-    /// Append the first field's pairs `packet` carries to `pairs`, three
-    /// bytes each.
+    /// Append the first field's pairs and the DTVCC packets' triplets
+    /// `packet` carries to `pairs`, three bytes each, in its order.
     pub fn read(&mut self, packet: &[u8], pairs: &mut Vec<u8>) {
         let header = match self.video {
             Video::Mpeg2 => return self.mpeg2(packet, pairs),
@@ -132,7 +162,7 @@ impl Captions {
         {
             let count = usize::from(flags & 0x1F);
             if let Some(cc) = cc.get(..count * 3).filter(|_| count > 0) {
-                first_field(cc, pairs);
+                valid(cc, pairs);
                 self.form = Some(Form::A53);
             }
         } else if open(Form::Scte20)
@@ -268,14 +298,15 @@ fn a53(data: &[u8], pairs: &mut Vec<u8>) {
     };
     let count = usize::from(flags & 0x1F);
     if flags & 0x40 != 0 && count * 3 < cc.len() {
-        first_field(&cc[..count * 3], pairs);
+        valid(&cc[..count * 3], pairs);
     }
 }
 
-/// The valid pairs of the first field, of `cc`'s three bytes each.
-fn first_field(cc: &[u8], pairs: &mut Vec<u8>) {
+/// The valid triplets of `cc`, three bytes each: the first field's pairs
+/// and DTVCC's, not the second field's.
+fn valid(cc: &[u8], pairs: &mut Vec<u8>) {
     for pair in cc.as_chunks::<3>().0 {
-        if pair[0] & 0x07 == 0x04 {
+        if pair[0] & 0x04 != 0 && pair[0] & 0x03 != 1 {
             pairs.extend_from_slice(pair);
         }
     }

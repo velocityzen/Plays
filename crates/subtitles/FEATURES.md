@@ -213,6 +213,19 @@ order its pictures show: A/53's in H.264 and HEVC SEI and MPEG-2 user
 data, SCTE-20's, a DVD's; a track once a packet carries any; on screen
 and cast.
 
+## CEA-708
+
+Read from a video's own packets as 608's are, and decoded here (FFmpeg
+has no decoder): service 1's windows, each where it's anchored on a 16:9
+or 4:3 picture's grid, the highest in priority last; rows and columns,
+the pen's place, carriage returns that scroll, backspaces, clears,
+hiding, toggling and deleting; italics, underline, colours (under file
+styles); G0, G1, G2, G3 and 16-bit characters; a track once service 1
+writes; on screen and cast.
+
+Passed over: delays (DLY, DLC), effects, fills, borders, fonts and sizes,
+other services.
+
 ## PGS
 
 Drawn: objects where the canvas puts them, YCbCr palettes (BT.709 above
@@ -246,7 +259,7 @@ time-outs; on 720×576 without a display definition, on screen and cast.
 ## Not read
 
 - TTML and IMSC: MM-615
-- CEA-708, Teletext, ARIB, HDMV TextST: MM-616
+- Teletext, ARIB, HDMV TextST: MM-616
 
 ## The crate
 

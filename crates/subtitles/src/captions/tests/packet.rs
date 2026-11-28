@@ -9,6 +9,9 @@ const FIRST: [[u8; 3]; 2] = [[0xFC, 0x94, 0x20], [0xFC, 0xC8, 0x49]];
 /// The second field's, and padding, whose zeros the SEI escapes.
 const OTHERS: [[u8; 3]; 2] = [[0xFD, 0x80, 0x80], [0xFA, 0x00, 0x00]];
 
+/// A DTVCC packet's start and the rest of it.
+const DTVCC: [[u8; 3]; 2] = [[0xFF, 0x02, 0x21], [0xFE, 0x41, 0x00]];
+
 /// The pairs, all of them, the first field's among the others'.
 fn all() -> Vec<u8> {
     [FIRST[0], OTHERS[0], OTHERS[1], FIRST[1]].concat()
@@ -370,6 +373,27 @@ fn reads_a53s_captions_from_mpeg2s_user_data() {
     let mut unprocessed = mpeg2_a53(&all());
     unprocessed[9] &= !0x40;
     assert_eq!(read(&mut captions, &[&unprocessed]), NONE);
+}
+
+#[test]
+fn reads_dtvccs_triplets_in_order_with_the_first_fields_pairs() {
+    let pairs = [FIRST[0], DTVCC[0], OTHERS[0], OTHERS[1], DTVCC[1], FIRST[1]].concat();
+    let wanted = [FIRST[0], DTVCC[0], DTVCC[1], FIRST[1]].concat();
+    let sei = h264_sei(&t35(&GA94, &cc_data(&pairs)));
+    let mut captions = Captions::new(Video::H264, &[]);
+    let read_from_sei = read(&mut captions, &[&annex_b(&[&sei, &SLICE])]);
+    assert_eq!(read_from_sei, wanted);
+    let packet = [picture(true), mpeg2_a53(&pairs), MPEG2_SLICE.to_vec()].concat();
+    let mut captions = Captions::new(Video::Mpeg2, &[]);
+    assert_eq!(read(&mut captions, &[&packet]), wanted);
+    // Each kind kept apart, for a decoder of it alone.
+    let kept = |kind: Kind| {
+        let mut kept = Vec::new();
+        kind.keep(&wanted, &mut kept);
+        kept
+    };
+    assert_eq!(kept(Kind::Cea608), FIRST.concat());
+    assert_eq!(kept(Kind::Cea708), DTVCC.concat());
 }
 
 #[test]

@@ -4,7 +4,7 @@ use ffmpeg_next::codec::Id;
 use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{Dictionary, Rational, ffi, media};
 
-use super::{Described, coded_aspect, container_aspect, frame_rate, language};
+use super::{Described, coded_aspect, coded_size, container_aspect, frame_rate, language};
 use crate::input_file;
 
 /// A fixture of the workspace's.
@@ -65,6 +65,24 @@ fn video(set: impl FnOnce(*mut ffi::AVStream)) -> (Input, usize) {
     // SAFETY: the stream is ours and open.
     set(unsafe { stream.as_mut_ptr() });
     (input, index)
+}
+
+#[test]
+fn a_streams_coded_size_is_its_parameters_where_they_give_one() {
+    let size = |width, height| {
+        let (input, index) = video(|stream| {
+            // SAFETY: plain numbers of an open stream's parameters.
+            unsafe {
+                (*(*stream).codecpar).width = width;
+                (*(*stream).codecpar).height = height;
+            }
+        });
+        coded_size(&input.stream(index).unwrap().parameters())
+    };
+    assert_eq!(size(720, 480), Some((720, 480)));
+    for (width, height) in [(0, 480), (720, 0), (-720, 480), (720, -480)] {
+        assert_eq!(size(width, height), None, "{width}×{height}");
+    }
 }
 
 #[test]

@@ -48,6 +48,7 @@ use ffmpeg::{Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 use subtitles::bitmap::vobsub;
+use subtitles::captions::{Cea708, Kind};
 use subtitles::{Cue, Fonts};
 
 pub(crate) use convert::output_size;
@@ -375,16 +376,20 @@ impl StreamInfo {
         }
     }
 
+    /// Whether the video's picture is wide (16:9) rather than 4:3, as
+    /// its size and the shape of its pixels say: wide where they don't.
+    fn wide(&self) -> bool {
+        let shape = self
+            .aspect
+            .or_else(|| ffmpeg_safe::coded_aspect(&self.parameters))
+            .map_or(1.0, f64::from);
+        self.coded_size()
+            .is_none_or(|size| Cea708::is_wide(size, shape))
+    }
+
     /// The video's size before scaling or aspect-ratio correction.
     fn coded_size(&self) -> Option<(u32, u32)> {
-        // SAFETY: the parameters are owned and valid while `self` is. Read
-        // through the pointer, never a reference: a file can hold numbers
-        // their Rust enums have no variant for.
-        let (width, height) = unsafe {
-            let raw = self.parameters.as_ptr();
-            ((*raw).width, (*raw).height)
-        };
-        (width > 0 && height > 0).then_some((width as u32, height as u32))
+        ffmpeg_safe::coded_size(&self.parameters)
     }
 }
 
@@ -623,10 +628,10 @@ impl Decoders {
     /// `index`: from the next decoded, in place of what played. Says
     /// whether they are.
     fn play_captions(&mut self, index: usize, demuxer: &Demuxer, shared: &Shared) -> Result<bool> {
-        let Some(captions) = self
+        let Some((captions, kind)) = self
             .captions
             .as_ref()
-            .filter(|captions| captions.track == Some(index))
+            .and_then(|captions| Some((captions, captions.kind(index)?)))
         else {
             return Ok(false);
         };
@@ -640,6 +645,10 @@ impl Decoders {
             None,
             None,
         )?;
+        let decoder = match kind {
+            Kind::Cea608 => decoder,
+            Kind::Cea708 => decoder.cea708(video.wide()),
+        };
         shared.subtitles().clear();
         // They come with the video's packets.
         self.play_subtitles(decoder, None, None, demuxer);
@@ -1226,7 +1235,8 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
             Next::End => {
                 v.finish(session);
                 if let Some(captions) = &mut decoders.captions {
-                    let decoder = playing_captions(&mut decoders.subtitle, captions);
+                    // It decodes them if they're what's playing.
+                    let decoder = decoders.subtitle.as_mut();
                     captions.finish(decoder, session.start_offset(), |cue| {
                         queue_cue(Some(cue), session);
                     });
@@ -1243,7 +1253,7 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
 /// Read a packet of the video for the captions it carries: their track,
 /// once one does, and their cues, while they play.
 fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Session) {
-    let next = decoders.streams.len() + decoders.files.len();
+    let first = decoders.streams.len() + decoders.files.len();
     let Some(captions) = decoders
         .captions
         .as_mut()
@@ -1251,25 +1261,15 @@ fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Ses
     else {
         return;
     };
-    let decoder = playing_captions(&mut decoders.subtitle, captions);
-    let found = captions.read(packet, decoder, session.start_offset(), |cue| {
+    // It decodes them if they're what's playing.
+    let decoder = decoders.subtitle.as_mut();
+    captions.read(packet, decoder, session.start_offset(), |cue| {
         queue_cue(Some(cue), session);
     });
-    if found {
-        captions.track = Some(next);
-        let track = Track::captions(next, captions.video);
+    while let Some((index, kind)) = captions.number(first) {
+        let track = Track::captions(index, captions.video, kind);
         session.shared.update_info(|info| info.tracks.push(track));
     }
-}
-
-/// The subtitles playing, if they're `captions`.
-fn playing_captions<'a>(
-    subtitle: &'a mut Option<SubtitleDecoder>,
-    captions: &VideoCaptions,
-) -> Option<&'a mut SubtitleDecoder> {
-    subtitle
-        .as_mut()
-        .filter(|subtitle| captions.track == Some(subtitle.index))
 }
 
 /// Decode an audio packet if the sound queued has room; a scrub is silent.

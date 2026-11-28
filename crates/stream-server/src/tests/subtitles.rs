@@ -429,8 +429,8 @@ fn fixture(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
-    let read_from = |media: std::path::PathBuf, video| {
-        let subtitles = SubtitleSource::Captions(video);
+    let read_from = |media: std::path::PathBuf, (video, kind)| {
+        let subtitles = SubtitleSource::Captions(video, kind);
         read(
             &subtitles,
             &Source::File(media),
@@ -452,7 +452,7 @@ fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
         (1960, 5960, vec![span("OK", false, false)]),
     ];
     assert_eq!(
-        timed(read_from(fixture("clip-eia608.mp4"), 0).unwrap()),
+        timed(read_from(fixture("clip-eia608.mp4"), (0, Kind::Cea608)).unwrap()),
         shown
     );
     // Timed from where the media starts.
@@ -465,12 +465,30 @@ fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
         .status()
         .expect("ffmpeg makes the test's Matroska");
     assert!(made.success());
-    assert_eq!(timed(read_from(later, 0).unwrap()), shown);
+    assert_eq!(
+        timed(read_from(later.clone(), (0, Kind::Cea608)).unwrap()),
+        shown
+    );
+    // 708's, its windows shown as they're written, till they change.
+    let written = [
+        (520, 1000, vec![span("Hello", false, false)]),
+        (1960, 5960, vec![span("Bye", false, false)]),
+    ];
+    for media in [fixture("clip-eia608.mp4"), later] {
+        assert_eq!(timed(read_from(media, (0, Kind::Cea708)).unwrap()), written);
+    }
+    assert_eq!(
+        read_from(fixture("clip.mp4"), (0, Kind::Cea708)).unwrap(),
+        []
+    );
     // None, where none are carried, or can be.
-    assert_eq!(read_from(fixture("clip.mp4"), 0).unwrap(), []);
+    assert_eq!(
+        read_from(fixture("clip.mp4"), (0, Kind::Cea608)).unwrap(),
+        []
+    );
     for stream in [1, 2] {
         assert!(matches!(
-            read_from(fixture("clip.mp4"), stream),
+            read_from(fixture("clip.mp4"), (stream, Kind::Cea608)),
             Err(Error::Unsupported(_))
         ));
     }

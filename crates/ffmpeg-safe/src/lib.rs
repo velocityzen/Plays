@@ -24,7 +24,7 @@ pub use plane::{bottom_up, plane, plane_mut};
 pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Rpu, coded, frame, has_coded, rpu, sys,
 };
-pub use stream::{Described, coded_aspect, container_aspect, frame_rate, language};
+pub use stream::{Described, coded_aspect, coded_size, container_aspect, frame_rate, language};
 pub use subtitle::{
     SubtitleText, ass_line, cue_identifier, cue_settings, fitted_to_height, shown_till_next,
     subtitle_decoder, subtitle_position,
