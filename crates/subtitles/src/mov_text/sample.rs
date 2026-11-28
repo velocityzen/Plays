@@ -1,12 +1,12 @@
 //! A timed text sample: its text, UTF-8, or UTF-16 after a byte order
 //! mark, then the boxes that style (`styl`), highlight (`hlit`, `hclr`),
 //! sing (`krok`), link (`href`) and blink (`blnk`) its characters,
-//! counted from 0 at its first, line breaks too. Its scrolling (`dlay`),
-//! text box (`tbox`) and wrapping (`twrp`) are passed over.
+//! counted from 0 at its first, line breaks too; its text box (`tbox`)
+//! and scroll delay (`dlay`). Its wrapping (`twrp`) is passed over.
 
 use std::borrow::Cow;
 
-use super::entry::{CONTINUOUS_KARAOKE, Entry, Style};
+use super::entry::{CONTINUOUS_KARAOKE, Entry, Style, text_box_of};
 use crate::Text;
 use crate::cue::{CharStyle, TextBuilder};
 use crate::webvtt::mp4::boxes;
@@ -38,6 +38,10 @@ pub struct Sample<'a> {
     karaoke: Option<(u32, &'a [[u8; 8]])>,
     links: Vec<(u16, u16)>,
     blinks: Vec<(u16, u16)>,
+    /// Its text box, over its entry's: top, left, bottom and right.
+    text_box: Option<[i16; 4]>,
+    /// How long it's held still while it scrolls, in its track's ticks.
+    delay: u32,
 }
 
 /// What shows of a sample from a moment on.
@@ -65,6 +69,8 @@ impl<'a> Sample<'a> {
             karaoke: None,
             links: Vec::new(),
             blinks: Vec::new(),
+            text_box: None,
+            delay: 0,
         };
         for (kind, content) in boxes(modifiers) {
             match &kind {
@@ -95,6 +101,14 @@ impl<'a> Sample<'a> {
                 }
                 b"href" => sample.links.extend(range(content)),
                 b"blnk" => sample.blinks.extend(range(content)),
+                b"tbox" => {
+                    let text_box = content.first_chunk::<8>().map(text_box_of);
+                    sample.text_box = text_box.or(sample.text_box);
+                }
+                b"dlay" => {
+                    let delay = content.first_chunk::<4>().copied();
+                    sample.delay = delay.map_or(sample.delay, u32::from_be_bytes);
+                }
                 _ => {}
             }
         }
@@ -106,7 +120,8 @@ impl<'a> Sample<'a> {
     /// last `tick` seconds: `each` text, from when to when it shows, a
     /// moment at a time as its karaoke sings and its blinking text goes
     /// and comes back, those it shows nothing in left out. Blinking text
-    /// shows throughout a sample that's open.
+    /// shows throughout a sample that's open, and text scrolls only in
+    /// one that isn't (`Entry::placed`).
     pub fn shows(
         &self,
         entry: &Entry,
@@ -147,7 +162,8 @@ impl<'a> Sample<'a> {
             if next.is_some_and(|(_, next)| next == from.1) {
                 continue;
             }
-            if let Some(text) = self.text(entry, from.1) {
+            let timing = (length, from.0, f64::from(self.delay) * tick);
+            if let Some(text) = self.text(entry, from.1, timing) {
                 let till = next.map_or(end, |(at, _)| Some(start + at));
                 each(start + from.0, till, text);
             }
@@ -184,7 +200,9 @@ impl<'a> Sample<'a> {
     /// Its text as it shows at `moment`, starting from `entry`; none if
     /// it's nothing but spaces. Its size is its first letter's to the
     /// entry's, and its fonts those of the entry's other than its own.
-    fn text(&self, entry: &Entry, moment: Moment) -> Option<Text> {
+    /// It's placed in its text box, scrolled through it as `timing` says
+    /// (`Entry::placed`).
+    fn text(&self, entry: &Entry, moment: Moment, timing: (Option<f64>, f64, f64)) -> Option<Text> {
         let within = |range: Option<(u16, u16)>, at: usize| {
             range.is_some_and(|(first, past)| usize::from(first) <= at && at < usize::from(past))
         };
@@ -241,6 +259,12 @@ impl<'a> Sample<'a> {
             text.push(c, looks);
         }
         let mut text = text.finish((entry.placement, entry.align), None)?;
+        if let Some((cue_box, text_box)) =
+            entry.placed(self.text_box.unwrap_or(entry.text_box), timing)
+        {
+            text.cue_box = Some(cue_box);
+            text.text_box = Some(Box::new(text_box));
+        }
         if let Some(size) = size.filter(|&size| size > 0 && entry.style.size > 0) {
             text.size = f32::from(size) / f32::from(entry.style.size);
         }

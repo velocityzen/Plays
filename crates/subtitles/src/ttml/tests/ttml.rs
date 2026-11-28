@@ -83,6 +83,7 @@ fn a_documents_paragraphs_show_as_they_say_in_their_regions() {
             placement: Placement::Bottom,
             align: Align::Center,
             cue_box: Some(cue_box),
+            text_box: None,
             styled: None,
             timed: None,
             size: 1.0,

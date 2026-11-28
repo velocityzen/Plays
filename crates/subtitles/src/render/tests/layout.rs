@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{SharedString, TestAppContext};
 
-use crate::webvtt::{CueBox, Header};
+use crate::webvtt::{Anchor, CueBox, Header};
 
 use super::*;
 use crate::cue::Span;
@@ -28,6 +28,7 @@ fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> 
             placement: Placement::Bottom,
             align: Align::Center,
             cue_box: None,
+            text_box: None,
             styled: None,
             timed: None,
             size: 1.0,
@@ -248,6 +249,7 @@ fn vtt(text: &str, settings: &str) -> Text {
         placement: Placement::Bottom,
         align: Align::Center,
         cue_box: CueBox::of(settings),
+        text_box: None,
         styled: None,
         timed: None,
         size: 1.0,
@@ -269,9 +271,19 @@ fn laid_out_in(
     texts: &[Text],
     style: &SubtitleStyle,
 ) -> Vec<TextMark> {
+    laid_out_on(family, ((0.0, 0.0), (width, height)), texts, style)
+}
+
+/// `laid_out_in`'s marks, its picture's top left at `(x, y)`.
+fn laid_out_on(
+    family: &str,
+    ((x, y), (width, height)): ((f32, f32), (f32, f32)),
+    texts: &[Text],
+    style: &SubtitleStyle,
+) -> Vec<TextMark> {
     let mut cx = TestAppContext::with_native_text();
     let bounds = Bounds {
-        origin: point(px(0.), px(0.)),
+        origin: point(px(x), px(y)),
         size: size(px(width), px(height)),
     };
     let place = TextPlace {
@@ -526,6 +538,7 @@ fn tagged(parts: &[(&str, bool, bool, Option<u32>)], align: Align) -> Text {
         placement: Placement::Bottom,
         align,
         cue_box: None,
+        text_box: None,
         styled: None,
         timed: None,
         size: 1.0,
@@ -975,4 +988,111 @@ fn a_regions_webvtt_cues_stack_up_from_its_bottom_cut_off_at_its_top() {
     // Its top left 10% down, as wide as the picture.
     near(&clipped[1].0, &[0.0, 36.0, 640.0, row]);
     near(&clipped[1].1, &[0.0, 36.0, 640.0, row]);
+}
+
+/// A line of timed text in its box (its left, top, right and bottom as
+/// shares of the picture), at its top, centered, scrolling as `marquee`
+/// says.
+fn boxed(text: &str, rect: [f32; 4], marquee: Option<Marquee>) -> Text {
+    let [left, top, right, _] = rect;
+    Text {
+        cue_box: Some(CueBox {
+            line: Some(Line::Share {
+                at: top,
+                anchor: Anchor::Start,
+            }),
+            across: Some((left, right - left)),
+            align: Align::Center,
+            region: None,
+        }),
+        text_box: Some(Box::new(TextBox { rect, marquee })),
+        ..vtt(text, "")
+    }
+}
+
+/// Each box `marks` clip to, and where the lines in it go.
+fn clipped(marks: &[TextMark]) -> Vec<([f32; 4], Vec<f32>)> {
+    marks
+        .iter()
+        .filter_map(|mark| match mark {
+            TextMark::Clipped {
+                bounds,
+                inverse: false,
+                marks,
+            } => Some((rect(*bounds), line_areas(marks))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn timed_text_is_clipped_to_its_box_and_scrolls_through_it() {
+    // A tenth in from each side, from half way down to three quarters.
+    let rect = [0.1, 0.5, 0.9, 0.75];
+    let bounds = [64.0, 180.0, 512.0, 90.0];
+    let (row, _) = rows();
+    let shown = |text: &str, marquee| {
+        let marks = laid_out(640.0, 360.0, &[boxed(text, rect, marquee)], &plain());
+        let mut clipped = clipped(&marks);
+        assert_eq!((marks.len(), clipped.len()), (1, 1), "its box's alone");
+        near(&clipped[0].0, &bounds);
+        clipped.remove(0).1
+    };
+    near(&shown("HH", None), &[64.0, 180.0, 512.0, row]);
+    // On a picture moved right and down, its box with it.
+    let picture = ((100.0, 50.0), (640.0, 360.0));
+    let moved = laid_out_on(FONT, picture, &[boxed("HH", rect, None)], &plain());
+    let moved = clipped(&moved).remove(0);
+    near(&moved.0, &[164.0, 230.0, 512.0, 90.0]);
+    near(&moved.1, &[164.0, 230.0, 512.0, row]);
+    let scrolled = |direction, at| {
+        let marquee = Marquee {
+            direction,
+            scrolls: (true, true),
+            delay: 0.0,
+            length: 1.0,
+            from: 0.0,
+            at,
+        };
+        shown("HH", Some(marquee))
+    };
+    // Up, in from below its box and out above it; down, the other way.
+    let (up, down) = (ScrollDirection::Up, ScrollDirection::Down);
+    let top = |direction, at| scrolled(direction, at)[1];
+    near(&[top(up, 0.0), top(up, 1.0)], &[270.0, 180.0 - row]);
+    near(&[top(down, 0.0), top(down, 1.0)], &[180.0 - row, 270.0]);
+    // Still once it's come in, 90 down, and a row to go out.
+    let coming = 90.0 / (90.0 + row);
+    near(&[top(up, coming), top(up, coming / 2.0)], &[180.0, 225.0]);
+    // Across, its row as wide as its words, from beside its box to beside
+    // it on the other side.
+    let (left, right) = (ScrollDirection::Left, ScrollDirection::Right);
+    let across = |direction, at| {
+        let areas = scrolled(direction, at);
+        (areas[0], areas[2])
+    };
+    let (start, wide) = across(left, 0.0);
+    assert!(wide < 512.0 / 4.0, "{wide}");
+    let starts = [
+        across(left, 1.0).0,
+        across(right, 0.0).0,
+        across(right, 1.0).0,
+    ];
+    near(
+        &[&[start][..], &starts].concat(),
+        &[576.0, 64.0 - wide, 64.0 - wide, 576.0],
+    );
+    let middle = Marquee {
+        direction: left,
+        scrolls: (true, true),
+        delay: 1.0,
+        length: 1.0,
+        from: 0.0,
+        at: 0.5,
+    };
+    near(&shown("HH", Some(middle))[..1], &[320.0 - wide / 2.0]);
+    // A ticker's words in one row, however long.
+    let ticker = shown(&"HH ".repeat(40), Some(middle));
+    assert_eq!(ticker.len(), 4, "one row");
+    assert!(ticker[2] > 512.0, "{ticker:?}");
 }

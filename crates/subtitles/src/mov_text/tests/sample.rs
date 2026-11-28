@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::mov_text::{Frame, SCROLL_IN, SCROLL_OUT};
 use crate::testing::{mov_text_entry, mov_text_sample};
 use crate::{Align, Placement, Span};
 
@@ -485,4 +486,80 @@ fn blinking_text_goes_every_other_moment() {
         .map(|(start, end, _)| (start, end))
         .collect();
     assert_eq!(times, [(0.0, Some(0.5)), (1.0, Some(1.5))]);
+}
+
+#[test]
+fn a_samples_text_box_and_scroll_delay_are_its_own() {
+    // Its entry's box its region, the bottom half of a picture 640 × 480;
+    // scrolled in, then out.
+    let entry = Entry {
+        flags: SCROLL_IN | SCROLL_OUT,
+        frame: Some(Frame {
+            picture: (640.0, 480.0),
+            region: [0.0, 240.0, 640.0, 240.0],
+        }),
+        ..Entry::default()
+    };
+    let text_box = |sample: &[u8]| *text_of(sample, &entry).text_box.unwrap();
+    let region = [0.0, 0.5, 1.0, 1.0];
+    let plain = mov_text_sample("Hi", &[]);
+    assert_eq!(text_box(&plain).rect, region);
+    assert_eq!(text_box(&plain).marquee.unwrap().delay, 0.0);
+    // Its entry's own box, where it has none.
+    let boxed = Entry {
+        text_box: [48, 64, 192, 576],
+        ..entry.clone()
+    };
+    let entrys = text_of(&plain, &boxed).text_box.unwrap();
+    assert_eq!(entrys.rect, [0.1, 0.6, 0.9, 0.9]);
+    // Its own box over its entry's, and held still 250 of its ticks.
+    let tbox = vec![0, 48, 0, 64, 0, 192, 2, 64];
+    let dlay = 250u32.to_be_bytes().to_vec();
+    let own = mov_text_sample("Hi", &[(b"tbox", tbox.clone()), (b"dlay", dlay.clone())]);
+    assert_eq!(text_box(&own).rect, [0.1, 0.6, 0.9, 0.9]);
+    assert_eq!(text_box(&own).marquee.unwrap().delay, 0.25);
+    // Too short for what they hold, passed over.
+    let short = mov_text_sample(
+        "Hi",
+        &[(b"tbox", tbox[..7].to_vec()), (b"dlay", dlay[..3].to_vec())],
+    );
+    assert_eq!(text_box(&short).rect, region);
+    assert_eq!(text_box(&short).marquee.unwrap().delay, 0.0);
+    // The last whole one of each.
+    let whole = vec![0, 0, 0, 0, 0, 240, 2, 128];
+    let again = mov_text_sample(
+        "Hi",
+        &[
+            (b"tbox", whole),
+            (b"tbox", tbox.clone()),
+            (b"tbox", tbox[..7].to_vec()),
+            (b"dlay", dlay.clone()),
+            (b"dlay", dlay[..3].to_vec()),
+        ],
+    );
+    assert_eq!(text_box(&again).rect, [0.1, 0.6, 0.9, 0.9]);
+    assert_eq!(text_box(&again).marquee.unwrap().delay, 0.25);
+    // Each text it shows as its karaoke sings is as far into it as it is.
+    let sung = mov_text_sample("Hi", &[(b"krok", karaoke(500, &[(1000, 0, 2)]))]);
+    let mut froms = Vec::new();
+    Sample::read(&sung)
+        .unwrap()
+        .shows(&entry, (2.0, Some(4.0)), 0.001, |start, _, text| {
+            let marquee = text.marquee().copied().unwrap();
+            froms.push((start, marquee.from, marquee.at, marquee.length));
+        });
+    assert_eq!(
+        froms,
+        [
+            (2.0, 0.0, 0.0, 2.0),
+            (2.5, 0.25, 0.25, 2.0),
+            (3.0, 0.5, 0.5, 2.0)
+        ]
+    );
+    // Where it's not known where its track is, nowhere.
+    let unframed = Entry {
+        frame: None,
+        ..entry.clone()
+    };
+    assert_eq!(text_of(&own, &unframed).cue_box, None);
 }

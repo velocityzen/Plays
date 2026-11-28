@@ -1,18 +1,25 @@
 //! A timed text track's sample entry, its fields as FFmpeg gives them
 //! (its extradata): its display flags, justification, background,
-//! default style and fonts (`ftab`). Its default text box is passed over.
+//! default text box, default style and fonts (`ftab`); and where its
+//! track is on the picture, which its file's movie says (`Frame`).
 
 use std::sync::Arc;
 
 use crate::webvtt::mp4::boxes;
-use crate::{Align, Placement};
+use crate::webvtt::{Anchor, CueBox, Line};
+use crate::{Align, Marquee, Placement, ScrollDirection, TextBox};
 
 /// The display flag of karaoke that highlights everything up to the
 /// characters it sings, not those alone.
 pub const CONTINUOUS_KARAOKE: u32 = 0x800;
+/// The display flags of text scrolled in, and out, and the way it's
+/// scrolled (`direction`).
+pub const SCROLL_IN: u32 = 0x20;
+pub const SCROLL_OUT: u32 = 0x40;
+const DIRECTION: u32 = 0x180;
 
 /// What a track's samples start from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub flags: u32,
     /// Where its text goes, as its justification says, down and across.
@@ -21,9 +28,23 @@ pub struct Entry {
     /// Its text box's background, 0xRRGGBBAA, which highlighted text
     /// takes as its own color where no highlight color is given.
     pub background: u32,
+    /// Its default text box: its top, left, bottom and right, in its
+    /// track's pixels from its region's top left.
+    pub text_box: [i16; 4],
     pub style: Style,
     /// Its fonts' IDs and names.
     pub fonts: Vec<(u16, Arc<str>)>,
+    /// Where its track is on the picture, where its file says.
+    pub frame: Option<Frame>,
+}
+
+/// Where a track's text region is on its movie's picture: the picture's
+/// width and height, and the region's left, top, width and height, in
+/// the movie's pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub picture: (f64, f64),
+    pub region: [f64; 4],
 }
 
 /// How a run of characters looks.
@@ -49,8 +70,10 @@ impl Default for Entry {
             placement: Placement::Bottom,
             align: Align::Center,
             background: 0x0000_00FF,
+            text_box: [0; 4],
             style: Style::default(),
             fonts: Vec::new(),
+            frame: None,
         }
     }
 }
@@ -86,9 +109,9 @@ impl Entry {
         let (flags, rest) = fields.split_first_chunk::<4>()?;
         let (&[across, down], rest) = rest.split_first_chunk::<2>()?;
         let (background, rest) = rest.split_first_chunk::<4>()?;
-        // Past its default text box, and its default style's first and
-        // last character, both 0.
-        let style = rest.get(12..)?.first_chunk::<8>()?;
+        let (text_box, rest) = rest.split_first_chunk::<8>()?;
+        // Past its default style's first and last character, both 0.
+        let style = rest.get(4..)?.first_chunk::<8>()?;
         Some(Self {
             flags: u32::from_be_bytes(*flags),
             placement: match down.cast_signed() {
@@ -102,9 +125,83 @@ impl Entry {
                 _ => Align::Center,
             },
             background: u32::from_be_bytes(*background),
+            text_box: text_box_of(text_box),
             style: Style::read(style),
             fonts: Vec::new(),
+            frame: None,
         })
+    }
+
+    /// Where `text_box` (a sample's, else its default) puts its text on
+    /// the picture, as its justification lines it up in it; clipped to
+    /// it, and scrolled through it over a sample `length` seconds long,
+    /// its cue from `from` seconds into it, held still for `delay`
+    /// seconds, where its display flags say. An empty box is its region;
+    /// none where that's empty too, or where it isn't known.
+    pub fn placed(
+        &self,
+        text_box: [i16; 4],
+        (length, from, delay): (Option<f64>, f64, f64),
+    ) -> Option<(CueBox, TextBox)> {
+        let [left, top, right, bottom] = self.rect(text_box)?;
+        let (at, anchor) = match self.placement {
+            Placement::Top => (top, Anchor::Start),
+            Placement::Middle => (f64::midpoint(top, bottom), Anchor::Center),
+            Placement::Bottom => (bottom, Anchor::End),
+        };
+        let scrolls = (self.flags & SCROLL_IN != 0, self.flags & SCROLL_OUT != 0);
+        let marquee = length
+            .filter(|&length| length > 0.0 && scrolls != (false, false))
+            .map(|length| Marquee {
+                direction: match self.flags & DIRECTION {
+                    0 => ScrollDirection::Up,
+                    0x80 => ScrollDirection::Left,
+                    0x100 => ScrollDirection::Down,
+                    _ => ScrollDirection::Right,
+                },
+                scrolls,
+                delay: (delay / length).clamp(0.0, 1.0) as f32,
+                length: length as f32,
+                from: (from / length) as f32,
+                at: (from / length) as f32,
+            });
+        let cue_box = CueBox {
+            line: Some(Line::Share {
+                at: at as f32,
+                anchor,
+            }),
+            across: Some((left as f32, (right - left) as f32)),
+            align: self.align,
+            region: None,
+        };
+        let text_box = TextBox {
+            rect: [left, top, right, bottom].map(|share| share as f32),
+            marquee,
+        };
+        Some((cue_box, text_box))
+    }
+
+    /// `text_box`'s left, top, right and bottom, as shares of the
+    /// picture's width and height; or, where it's empty, its region's.
+    fn rect(&self, [top, left, bottom, right]: [i16; 4]) -> Option<[f64; 4]> {
+        let Frame {
+            picture: (width, height),
+            region: [x, y, wide, high],
+        } = self.frame?;
+        let [top, left, bottom, right] = [top, left, bottom, right].map(f64::from);
+        let [left, top, right, bottom] = if right > left && bottom > top {
+            [x + left, y + top, x + right, y + bottom]
+        } else if wide > 0.0 && high > 0.0 {
+            [x, y, x + wide, y + high]
+        } else {
+            return None;
+        };
+        (width > 0.0 && height > 0.0).then_some([
+            left / width,
+            top / height,
+            right / width,
+            bottom / height,
+        ])
     }
 
     /// The name of its font `id`, if it has one.
@@ -113,6 +210,12 @@ impl Entry {
             .iter()
             .find_map(|(known, name)| (*known == id).then_some(name))
     }
+}
+
+/// A box record's top, left, bottom and right.
+pub(super) fn text_box_of(record: &[u8; 8]) -> [i16; 4] {
+    let [a, b, c, d, e, f, g, h] = *record;
+    [[a, b], [c, d], [e, f], [g, h]].map(i16::from_be_bytes)
 }
 
 /// A font table's fonts: as many as it counts, of those it has room for.

@@ -183,22 +183,25 @@ default style's); its default style's bold, italic, underline, colour
 and justification; the font table; highlight behind its
 colour, else in inverse video; karaoke, continuous or not, a cue each
 time it changes; links underlined and blue; blinking text, half a second
-out of each second for two minutes at most. QuickTime's own text
-(`text`) is FFmpeg's.
+out of each second for two minutes at most; a sample's text box
+(`tbox`, else the default one) on the picture, where the file's `moov`
+places its track, its text clipped to it and justified in it; scrolling
+in and out, up, down, left or right, at an even speed, still for its
+delay (`dlay`). QuickTime's own text (`text`) is FFmpeg's.
 
 Different on purpose:
 
 - blinking text left out with its place while it's out
 - a sample in one size, its first letter's
+- text scrolling across on one row
+- cast still, in its box
 
-Passed over: wrapping (`twrp`), its text box's background.
+Passed over: wrapping (`twrp`), its text box's background, the fill
+region flag.
 
 To do:
 
 - MM-631 vertical text, laid out across for now
-- MM-616 scrolling (`dlay`, display flags) and text boxes (`tbox`, the
-  default one): a track's place on the picture, which FFmpeg keeps for
-  video alone
 
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 

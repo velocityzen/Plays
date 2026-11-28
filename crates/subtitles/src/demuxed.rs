@@ -49,8 +49,9 @@ impl Demuxed {
         if !self.in_moov() {
             return self;
         }
-        match moov::read_file(path).track(id) {
-            Some(track) => self.in_track(track),
+        let movie = moov::read_file(path);
+        match movie.track(id) {
+            Some(track) => self.in_track(&movie, track),
             None => self,
         }
     }
@@ -58,15 +59,31 @@ impl Demuxed {
     /// Whether its file's movie says more of it than FFmpeg gives
     /// (`in_track`).
     fn in_moov(&self) -> bool {
-        matches!(self, Self::Mp4Webvtt(_))
+        matches!(self, Self::Mp4Webvtt(_) | Self::MovText(_))
     }
 
-    /// It as `track`, its file's, says it is, where FFmpeg passes that
-    /// over: a WebVTT track's header in its sample entry.
-    fn in_track(self, track: &moov::Track) -> Self {
+    /// It as `track`, of `movie`, says it is, where FFmpeg passes that
+    /// over: a WebVTT track's header in its sample entry, and where a
+    /// timed text track is on the picture.
+    fn in_track(self, movie: &moov::Movie, track: &moov::Track) -> Self {
         match self {
             Self::Mp4Webvtt(_) if track.code == *b"wvtt" => {
                 Self::Mp4Webvtt(webvtt::mp4::header(&track.entry))
+            }
+            Self::MovText(entry) if track.code == *b"tx3g" => {
+                let moov::Region {
+                    x,
+                    y,
+                    width,
+                    height,
+                } = track.region;
+                Self::MovText(mov_text::Entry {
+                    frame: movie.size.map(|picture| mov_text::Frame {
+                        picture,
+                        region: [x, y, width, height],
+                    }),
+                    ..entry
+                })
             }
             demuxed => demuxed,
         }

@@ -108,14 +108,25 @@ pub fn webvtt_mp4(header: &str, samples: &[(u32, &[VttCue])]) -> Vec<u8> {
         .iter()
         .map(|(length, cues)| (*length, vtt_sample(cues)))
         .collect();
-    text_mp4((b"wvtt", &mp4_box(b"vttC", header.as_bytes())), &data)
+    text_mp4((b"wvtt", &mp4_box(b"vttC", header.as_bytes())), &data, None)
 }
 
 /// An MP4 of a timed text track alone (`tx3g`), its sample entry's
 /// fields from its display flags on `entry`, its samples one after
 /// another, each its milliseconds and its bytes.
 pub fn mov_text_mp4(entry: &[u8], samples: &[(u32, Vec<u8>)]) -> Vec<u8> {
-    text_mp4((b"tx3g", entry), samples)
+    text_mp4((b"tx3g", entry), samples, None)
+}
+
+/// Where a test MP4's text track is: its movie's picture's width and
+/// height, and the track's region on it, its left, top, width and
+/// height.
+pub type Placed = ((u32, u32), [i32; 4]);
+
+/// `mov_text_mp4`'s movie, its track `placed` on a picture, which a
+/// track of no media after it is as big as.
+pub fn mov_text_mp4_on(entry: &[u8], samples: &[(u32, Vec<u8>)], placed: Placed) -> Vec<u8> {
+    text_mp4((b"tx3g", entry), samples, Some(placed))
 }
 
 /// A timed text sample entry's fields, its display flags on: `flags`,
@@ -147,10 +158,30 @@ pub fn mov_text_sample(text: &str, boxes: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         .collect()
 }
 
-/// An MP4 of a text track alone, its sample entry of `kind` holding
-/// `fields` after its own, and `samples`, each its milliseconds and
-/// bytes.
-fn text_mp4((kind, fields): (&[u8; 4], &[u8]), samples: &[(u32, Vec<u8>)]) -> Vec<u8> {
+/// A matrix that moves what it's applied to to `(x, y)`, 16.16.
+fn matrix((x, y): (i32, i32)) -> Vec<u8> {
+    let matrix = [
+        0x1_0000,
+        0,
+        0,
+        0,
+        0x1_0000,
+        0,
+        x << 16,
+        y << 16,
+        0x4000_0000,
+    ];
+    matrix.map(i32::to_be_bytes).concat()
+}
+
+/// An MP4 of a text track, its sample entry of `kind` holding `fields`
+/// after its own, and `samples`, each its milliseconds and bytes: alone,
+/// or `placed` on a picture.
+fn text_mp4(
+    (kind, fields): (&[u8; 4], &[u8]),
+    samples: &[(u32, Vec<u8>)],
+    placed: Option<Placed>,
+) -> Vec<u8> {
     let data: Vec<&[u8]> = samples.iter().map(|(_, data)| &data[..]).collect();
     let duration = samples
         .iter()
@@ -159,8 +190,13 @@ fn text_mp4((kind, fields): (&[u8; 4], &[u8]), samples: &[(u32, Vec<u8>)]) -> Ve
         .to_be_bytes();
     let count = u32::try_from(samples.len()).unwrap().to_be_bytes();
     let full = |kind: &[u8; 4], content: &[u8]| mp4_box(kind, &[&[0; 4][..], content].concat());
-    let matrix = [0x1_0000u32, 0, 0, 0, 0x1_0000, 0, 0, 0, 0x4000_0000].map(u32::to_be_bytes);
-    let matrix = matrix.concat();
+    let ((width, height), [x, y, wide, high]) = placed.unwrap_or_default();
+    let header = |id: u32, at, (width, height)| {
+        let start = [&[0, 0, 0, 3][..], &[0; 8], &id.to_be_bytes(), &[0; 4]].concat();
+        let size = [width << 16, height << 16].map(u32::to_be_bytes).concat();
+        let end = [&[0; 16][..], &matrix(at), &size].concat();
+        [start, duration.to_vec(), end].concat()
+    };
     let thousand = 1000u32.to_be_bytes();
     let entry = [&[0; 6][..], &[0, 1], fields].concat();
     let times: Vec<u8> = samples
@@ -198,24 +234,25 @@ fn text_mp4((kind, fields): (&[u8; 4], &[u8]), samples: &[(u32, Vec<u8>)]) -> Ve
             mp4_box(b"dinf", &dref),
             mp4_box(b"stbl", &stbl.concat()),
         ];
+        // In English: its letters less 0x60, five bits each.
+        let mdhd = full(
+            b"mdhd",
+            &[&[0; 8][..], &thousand, &duration, &[0x15, 0xC7, 0, 0]].concat(),
+        );
         let mdia = [
-            // In English: its letters less 0x60, five bits each.
-            full(
-                b"mdhd",
-                &[&[0; 8][..], &thousand, &duration, &[0x15, 0xC7, 0, 0]].concat(),
-            ),
+            mdhd.clone(),
             full(b"hdlr", &[&[0; 4][..], b"text", &[0; 12], b"\0"].concat()),
             mp4_box(b"minf", &minf.concat()),
         ];
-        let tkhd = [
-            &[0, 0, 0, 3][..],
-            &[0; 8],
-            &1u32.to_be_bytes(),
-            &[0; 4],
-            &duration,
-        ];
-        let tkhd = [&tkhd.concat()[..], &[0; 16], &matrix, &[0; 8]].concat();
+        let region = (wide.cast_unsigned(), high.cast_unsigned());
+        let tkhd = header(1, (x, y), region);
         let trak = [mp4_box(b"tkhd", &tkhd), mp4_box(b"mdia", &mdia.concat())];
+        // A picture's track, of no samples, after it.
+        let picture = placed.map(|_| {
+            let tkhd = header(2, (0, 0), (width, height));
+            let trak = [mp4_box(b"tkhd", &tkhd), mp4_box(b"mdia", &mdhd)];
+            mp4_box(b"trak", &trak.concat())
+        });
         let mvhd = [
             &[0; 8][..],
             &thousand,
@@ -226,15 +263,16 @@ fn text_mp4((kind, fields): (&[u8; 4], &[u8]), samples: &[(u32, Vec<u8>)]) -> Ve
         let mvhd = [
             &mvhd.concat()[..],
             &[0; 10],
-            &matrix,
+            &matrix((0, 0)),
             &[0; 24],
-            &2u32.to_be_bytes(),
+            &3u32.to_be_bytes(),
         ]
         .concat();
-        mp4_box(
-            b"moov",
-            &[full(b"mvhd", &mvhd), mp4_box(b"trak", &trak.concat())].concat(),
-        )
+        let traks = [mp4_box(b"trak", &trak.concat())]
+            .into_iter()
+            .chain(picture);
+        let traks: Vec<u8> = traks.flatten().collect();
+        mp4_box(b"moov", &[full(b"mvhd", &mvhd), traks].concat())
     };
     let chunk = u32::try_from(ftyp.len() + moov(0).len() + 8).unwrap();
     [ftyp, moov(chunk), mp4_box(b"mdat", &data.concat())].concat()

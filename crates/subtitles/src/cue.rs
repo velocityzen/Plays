@@ -89,9 +89,11 @@ impl CueContent {
             })
     }
 
-    /// It has lines that move, fade or change as they show.
+    /// It has lines that move, fade or change as they show, or scroll.
     fn is_timed(&self) -> bool {
-        self.texts.iter().any(|text| text.timed.is_some())
+        self.texts
+            .iter()
+            .any(|text| text.timed.is_some() || text.marquee().is_some())
     }
 
     /// As it shows at `moment`: its lines that move, fade or change as
@@ -102,7 +104,7 @@ impl CueContent {
             .iter()
             .filter_map(|text| match &text.timed {
                 Some(timed) => ass::at(timed, moment),
-                None => Some(text.clone()),
+                None => Some(text.scrolled(moment.since)),
             })
             .collect();
         Self {
@@ -156,6 +158,9 @@ pub struct Text {
     pub align: Align,
     /// Where a WebVTT cue's settings put its box, over `placement`.
     pub cue_box: Option<CueBox>,
+    /// The box MP4 timed text is clipped to and scrolls in, where its
+    /// file places its track.
+    pub text_box: Option<Box<TextBox>>,
     /// Where and how big an ASS or SSA track's script draws it.
     pub styled: Option<Styled>,
     /// What it's worked out from as it shows, if it moves, fades or
@@ -167,6 +172,28 @@ pub struct Text {
     pub size: f32,
     /// The fonts its spans are in under file styles (`Span::font`).
     pub fonts: Vec<Arc<str>>,
+}
+
+impl Text {
+    /// How it scrolls through its box, where it's MP4 timed text that
+    /// does.
+    pub fn marquee(&self) -> Option<&Marquee> {
+        self.text_box.as_ref()?.marquee.as_ref()
+    }
+
+    /// It `since` milliseconds into its cue: as far as its marquee has
+    /// scrolled it then.
+    fn scrolled(&self, since: i64) -> Self {
+        let mut text = self.clone();
+        let marquee = text
+            .text_box
+            .as_mut()
+            .and_then(|text_box| text_box.marquee.as_mut());
+        if let Some(marquee) = marquee {
+            *marquee = marquee.at(since);
+        }
+        text
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -420,6 +447,80 @@ pub struct Scroll {
     pub layout: Option<f32>,
     /// How long it's moved for, in milliseconds.
     pub since: i64,
+}
+
+/// The box MP4 timed text is drawn in on the picture, clipped to it, and
+/// how it scrolls through it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextBox {
+    /// Its left, top, right and bottom, as shares of the picture's width
+    /// and height.
+    pub rect: [f32; 4],
+    pub marquee: Option<Marquee>,
+}
+
+/// How text scrolls through its box over its sample, as 3GPP's marquee
+/// moves it: in from just outside it to where it would be still, held
+/// there a while, then out till it's just outside again, at an even
+/// speed, all in its sample's time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Marquee {
+    /// The way it moves: up, in from the bottom; left, in from the right.
+    pub direction: ScrollDirection,
+    /// Whether it comes in, and whether it goes out.
+    pub scrolls: (bool, bool),
+    /// How long it's held still, as a share of its sample's time.
+    pub delay: f32,
+    /// How long its sample shows, in seconds.
+    pub length: f32,
+    /// How far into its sample its cue starts, and how far it is now, as
+    /// shares of its time.
+    pub from: f32,
+    pub at: f32,
+}
+
+impl Marquee {
+    /// Whether it moves its text across, or up or down.
+    pub fn is_across(&self) -> bool {
+        matches!(
+            self.direction,
+            ScrollDirection::Left | ScrollDirection::Right
+        )
+    }
+
+    /// It `since` milliseconds into its cue.
+    #[must_use]
+    pub fn at(self, since: i64) -> Self {
+        let at = self.from + since as f32 / 1000.0 / self.length;
+        Self {
+            at: at.clamp(0.0, 1.0),
+            ..self
+        }
+    }
+
+    /// How far it's moved its text its way, now, from where it would be
+    /// still: `into` short of there where it starts, if it comes in, and
+    /// `out_of` past there where it ends, if it goes out.
+    pub fn moved(&self, (into, out_of): (f32, f32)) -> f32 {
+        let into = if self.scrolls.0 { into.max(0.0) } else { 0.0 };
+        let out_of = if self.scrolls.1 { out_of.max(0.0) } else { 0.0 };
+        let way = into + out_of;
+        if way <= 0.0 {
+            return 0.0;
+        }
+        // Its time but its delay, shared as its way is.
+        let moving = (1.0 - self.delay).max(0.0);
+        let coming = moving * into / way;
+        if self.at < coming {
+            return (self.at / coming - 1.0) * into;
+        }
+        let held = coming + self.delay;
+        let going = moving * out_of / way;
+        if self.at <= held {
+            return 0.0;
+        }
+        ((self.at - held) / going).min(1.0) * out_of
+    }
 }
 
 /// Which way a line scrolls.
@@ -892,6 +993,7 @@ impl TextBuilder {
             placement,
             align,
             cue_box: None,
+            text_box: None,
             styled,
             timed: None,
             size: 1.0,

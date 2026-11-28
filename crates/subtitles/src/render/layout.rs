@@ -12,7 +12,7 @@ use gpui::{
     TextRun, Window, WrappedLine, point, px, rgb, rgba, size,
 };
 
-use crate::cue::{Align, CueContent, Placement, Span, Text};
+use crate::cue::{Align, CueContent, Marquee, Placement, ScrollDirection, Span, Text, TextBox};
 use crate::render::styled::{self, Places, Rules};
 use crate::render::theme::{
     ABOVE_CONTROLS, BACKGROUND_PADDING, BACKGROUND_RADIUS, EDGE_OPACITY, EDGE_WIDTH, FONT_SIZE,
@@ -78,6 +78,8 @@ struct Block {
     line: Option<Line>,
     /// The region a WebVTT cue's settings put it in, over both.
     region: Option<Region>,
+    /// MP4 timed text's box, which it's clipped to and scrolls in.
+    text_box: Option<TextBox>,
     lines: Vec<Rc<WrappedLine>>,
     /// The same lines in the edge color, if there is an edge.
     edges: Vec<Rc<WrappedLine>>,
@@ -250,7 +252,7 @@ fn plain_marks(
             if lined {
                 taken.push(block.extent(y));
             }
-            draw(block, y, style, &mut marks);
+            draw(block, (0.0, y), style, &mut marks);
             y += block.height;
         }
     }
@@ -277,7 +279,7 @@ fn plain_marks(
         let mut y = f32::from(bounds.bottom()) - inside().map(|block| block.height).sum::<f32>();
         let mut clipped = Vec::new();
         for block in inside() {
-            draw(block, y, style, &mut clipped);
+            draw(block, (0.0, y), style, &mut clipped);
             y += block.height;
         }
         marks.push(TextMark::Clipped {
@@ -286,22 +288,102 @@ fn plain_marks(
             marks: clipped,
         });
     }
+    let between = (top + offset, bottom);
     for block in &blocks {
-        let Some(line) = block.line else {
+        let (Some(line), None) = (block.line, block.text_box) else {
             continue;
         };
-        let between = (top + offset, bottom);
         let (wanted, step) = wanted(line, block, metrics.line_height, (top, height), between);
         let y = settle(block, wanted, step, between, &taken);
         taken.push(block.extent(y));
-        draw(block, y, style, &mut marks);
+        draw(block, (0.0, y), style, &mut marks);
     }
+    let area = [left, top, width, height];
+    marks.extend(
+        blocks
+            .iter()
+            .filter_map(|block| in_text_box(block, metrics.line_height, area, between, style)),
+    );
     marks
 }
 
-/// `block`'s marks with its top at `y`, as `style` draws text in rows as
-/// its metrics say: each row's background, edges and rules under its text.
-fn draw(block: &Block, mut y: f32, style: &SubtitleStyle, marks: &mut Vec<TextMark>) {
+/// `block` in its text box on `area` (its left, top, width and height),
+/// as far as it's scrolled, clipped to it; none if it has none.
+fn in_text_box(
+    block: &Block,
+    line_height: f32,
+    [left, top, width, height]: [f32; 4],
+    between: (f32, f32),
+    style: &SubtitleStyle,
+) -> Option<TextMark> {
+    let (Some(line), Some(text_box)) = (block.line, block.text_box) else {
+        return None;
+    };
+    let [l, t, r, b] = text_box.rect;
+    let corners = [
+        left + l * width,
+        top + t * height,
+        left + r * width,
+        top + b * height,
+    ];
+    let (y, _) = wanted(line, block, line_height, (top, height), between);
+    let (dx, dy) = scrolled(block, text_box.marquee, y, corners);
+    let mut clipped = Vec::new();
+    draw(block, (dx, y + dy), style, &mut clipped);
+    let [l, t, r, b] = corners;
+    Some(TextMark::Clipped {
+        bounds: Bounds {
+            origin: point(px(l), px(t)),
+            size: size(px(r - l), px(b - t)),
+        },
+        inverse: false,
+        marks: clipped,
+    })
+}
+
+/// Where a ticker's rows, `lines`, start, lined up in its box (from `x`,
+/// `room` wide) as its widest is, and how wide that is.
+fn in_a_row(lines: &[Rc<WrappedLine>], align: TextAlign, (x, room): (f32, f32)) -> (f32, f32) {
+    let widest = lines
+        .iter()
+        .map(|line| f32::from(line.width()))
+        .fold(0.0, f32::max);
+    (x + lined_up(align, room, widest), widest)
+}
+
+/// How far `marquee` has moved `block`, its top at `y` where it would be
+/// still, through its box (its left, top, right and bottom): across, and
+/// down.
+fn scrolled(
+    block: &Block,
+    marquee: Option<Marquee>,
+    y: f32,
+    [left, top, right, bottom]: [f32; 4],
+) -> (f32, f32) {
+    let Some(marquee) = marquee else {
+        return (0.0, 0.0);
+    };
+    let [first, _, last, _] = block.extent(y);
+    // From just outside its box, and till it's just outside it.
+    let way = match marquee.direction {
+        ScrollDirection::Up => (bottom - y, y + block.height - top),
+        ScrollDirection::Down => (y + block.height - top, bottom - y),
+        ScrollDirection::Left => (right - first, last - left),
+        ScrollDirection::Right => (last - left, right - first),
+    };
+    let moved = marquee.moved(way);
+    match marquee.direction {
+        ScrollDirection::Up => (0.0, -moved),
+        ScrollDirection::Down => (0.0, moved),
+        ScrollDirection::Left => (-moved, 0.0),
+        ScrollDirection::Right => (moved, 0.0),
+    }
+}
+
+/// `block`'s marks with its top at `y`, moved `dx` across, as `style`
+/// draws text in rows as its metrics say: each row's background, edges
+/// and rules under its text.
+fn draw(block: &Block, (dx, mut y): (f32, f32), style: &SubtitleStyle, marks: &mut Vec<TextMark>) {
     let metrics = &block.metrics;
     let edge_offsets: &[(f32, f32)] = match style.edge {
         SubtitleEdge::None => &[],
@@ -312,7 +394,7 @@ fn draw(block: &Block, mut y: f32, style: &SubtitleStyle, marks: &mut Vec<TextMa
     let edge_color = Hsla::from(rgb(style.edge_color.0)).opacity(EDGE_OPACITY);
     let background = Hsla::from(rgb(style.background.0)).opacity(style.background_opacity);
     let line_height = px(metrics.line_height);
-    let x = block.x;
+    let x = block.x + dx;
     let line_mark = |line: &Rc<WrappedLine>, (x, y): (f32, f32)| TextMark::Line {
         line: line.clone(),
         area: Bounds {
@@ -399,8 +481,13 @@ fn block(
             metrics.wrap_width,
         ),
     };
+    let text_box = text.text_box.as_deref().copied();
+    // Scrolled across, its rows run on past its box, as a ticker's.
+    let ticker = text_box
+        .and_then(|text_box| text_box.marquee)
+        .is_some_and(|marquee| marquee.is_across());
     let metrics = Metrics {
-        wrap_width,
+        wrap_width: if ticker { f32::MAX } else { wrap_width },
         ..*metrics
     };
     let settings_color: Hsla = rgb(style.color.0).into();
@@ -422,6 +509,11 @@ fn block(
         .iter()
         .map(|line| f32::from(line.size(px(metrics.line_height)).height))
         .sum();
+    let (x, wrap_width) = if ticker {
+        in_a_row(&lines, align, (x, wrap_width))
+    } else {
+        (x, wrap_width)
+    };
     let ruled = text
         .spans
         .iter()
@@ -450,6 +542,7 @@ fn block(
         placement: text.placement,
         line: cue_box.and_then(|cue_box| cue_box.line),
         region: cue_box.and_then(|cue_box| cue_box.region),
+        text_box,
         lines,
         edges,
         height,

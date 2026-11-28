@@ -1,6 +1,6 @@
 use super::*;
 use crate::Placement;
-use crate::testing::{mov_text_entry, mov_text_sample, webvtt_mp4};
+use crate::testing::{mov_text_entry, mov_text_mp4, mov_text_mp4_on, mov_text_sample, webvtt_mp4};
 use crate::webvtt::{matroska, mp4};
 
 /// A box of `kind` holding `content`.
@@ -178,15 +178,15 @@ fn an_mp4_webvtt_tracks_header_is_its_files_sample_entrys() {
     let others = [
         Demuxed::MatroskaWebvtt(Header::default()),
         Demuxed::Ttml(ttml::mp4::TAG),
-        Demuxed::MovText(mov_text::Entry::default()),
     ];
     assert!(!others.iter().any(Demuxed::in_moov));
+    let movie = moov::Movie::default();
     let track = moov::Track {
         code: *b"wvtt",
         entry: boxed(b"vttC", b"WEBVTT\n\nSTYLE\n::cue { color: red }\n"),
         ..moov::Track::default()
     };
-    let read = given_header.clone().in_track(&track);
+    let read = given_header.clone().in_track(&movie, &track);
     let sample = boxed(b"vttc", &boxed(b"payl", b"Hi"));
     assert_eq!(
         given(&read, &sample, None, (1.0, None)),
@@ -197,9 +197,12 @@ fn an_mp4_webvtt_tracks_header_is_its_files_sample_entrys() {
         code: *b"tx3g",
         ..track.clone()
     };
-    assert_eq!(given_header.clone().in_track(&timed_text), given_header);
+    assert_eq!(
+        given_header.clone().in_track(&movie, &timed_text),
+        given_header
+    );
     let ttml = Demuxed::Ttml(ttml::mp4::TAG);
-    assert_eq!(ttml.clone().in_track(&track), ttml);
+    assert_eq!(ttml.clone().in_track(&movie, &track), ttml);
     // Read from its file, by its stream's ID.
     let folder = std::env::temp_dir().join("subtitles-tests/demuxed");
     std::fs::create_dir_all(&folder).unwrap();
@@ -209,4 +212,75 @@ fn an_mp4_webvtt_tracks_header_is_its_files_sample_entrys() {
     assert_eq!(given_header.clone().in_file(&path, 1), read);
     assert_eq!(given_header.clone().in_file(&path, 2), given_header);
     assert_eq!(ttml.clone().in_file(&path, 1), ttml);
+}
+
+#[test]
+fn a_timed_text_tracks_region_on_its_picture_is_its_files() {
+    let given_entry = Demuxed::of("mov_text", mov_text::TAG, &mov_text_entry(0, [0, 0])).unwrap();
+    assert!(given_entry.in_moov());
+    let track = moov::Track {
+        id: 1,
+        region: moov::Region {
+            x: 0.0,
+            y: 240.0,
+            width: 640.0,
+            height: 240.0,
+        },
+        code: *b"tx3g",
+        entry: Vec::new(),
+    };
+    let movie = moov::Movie {
+        size: Some((640.0, 480.0)),
+        tracks: vec![track.clone()],
+    };
+    let Demuxed::MovText(entry) = given_entry.clone() else {
+        panic!("timed text");
+    };
+    let framed = Demuxed::MovText(mov_text::Entry {
+        frame: Some(mov_text::Frame {
+            picture: (640.0, 480.0),
+            region: [0.0, 240.0, 640.0, 240.0],
+        }),
+        ..entry
+    });
+    assert_eq!(given_entry.clone().in_track(&movie, &track), framed);
+    // Its cues in its region, where it has one.
+    let sample = mov_text_sample("Hi", &[]);
+    let placed = |demuxed: &Demuxed| given(demuxed, &sample, None, (1.0, None))[0].2[0].2;
+    assert!(placed(&framed));
+    assert!(!placed(&given_entry));
+    // No picture, or another kind of track's, as it is.
+    let pictureless = moov::Movie::default();
+    assert_eq!(
+        given_entry.clone().in_track(&pictureless, &track),
+        given_entry
+    );
+    let webvtt = moov::Track {
+        code: *b"wvtt",
+        ..track.clone()
+    };
+    assert_eq!(given_entry.clone().in_track(&movie, &webvtt), given_entry);
+    // Read from its file, by its stream's ID.
+    let folder = std::env::temp_dir().join("subtitles-tests/demuxed");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("timed-text.mp4");
+    let samples = [(500, sample.clone())];
+    let file = mov_text_mp4_on(
+        &mov_text_entry(0, [0, 0]),
+        &samples,
+        ((640, 480), [0, 240, 640, 240]),
+    );
+    std::fs::write(&path, file).unwrap();
+    assert_eq!(given_entry.clone().in_file(&path, 1), framed);
+    assert_eq!(given_entry.clone().in_file(&path, 2), given_entry);
+    let unplaced = folder.join("unplaced-timed-text.mp4");
+    std::fs::write(
+        &unplaced,
+        mov_text_mp4(&mov_text_entry(0, [0, 0]), &samples),
+    )
+    .unwrap();
+    let Demuxed::MovText(read) = given_entry.clone().in_file(&unplaced, 1) else {
+        panic!("timed text");
+    };
+    assert_eq!(read.frame, None, "a track as big as nothing");
 }

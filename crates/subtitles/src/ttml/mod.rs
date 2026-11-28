@@ -667,6 +667,7 @@ impl Builder {
                 align,
                 region: None,
             }),
+            text_box: None,
             styled: None,
             timed: None,
             size: 1.0,

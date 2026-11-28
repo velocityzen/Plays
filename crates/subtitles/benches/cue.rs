@@ -1,11 +1,13 @@
 //! The cue queue asked what shows, a frame at a time (60 a second): lines
-//! that stay as they are, one that moves and fades, and karaoke.
+//! that stay as they are, one that moves and fades, karaoke, and timed
+//! text scrolling through its box.
 
 use std::sync::Arc;
 
 use divan::{AllocProfiler, Bencher};
 use subtitles::text::parse_plain;
-use subtitles::{Cue, CueContent, CueQueue, Text};
+use subtitles::webvtt::{Anchor, CueBox, Line};
+use subtitles::{Align, Cue, CueContent, CueQueue, Marquee, ScrollDirection, Text, TextBox};
 
 mod common;
 
@@ -61,4 +63,31 @@ fn moving_line(bencher: Bencher) {
 fn karaoke(bencher: Bencher) {
     let script = common::script();
     frames(bencher, queue(vec![common::line(&script, common::KARAOKE)]));
+}
+
+#[divan::bench]
+fn scrolling_line(bencher: Bencher) {
+    let mut text = parse_plain("Where are you going, so late at night?").expect("words");
+    let marquee = Marquee {
+        direction: ScrollDirection::Left,
+        scrolls: (true, true),
+        delay: 0.5,
+        length: 10.0,
+        from: 0.0,
+        at: 0.0,
+    };
+    text.cue_box = Some(CueBox {
+        line: Some(Line::Share {
+            at: 0.8,
+            anchor: Anchor::Start,
+        }),
+        across: Some((0.1, 0.8)),
+        align: Align::Center,
+        region: None,
+    });
+    text.text_box = Some(Box::new(TextBox {
+        rect: [0.1, 0.8, 0.9, 0.9],
+        marquee: Some(marquee),
+    }));
+    frames(bencher, queue(vec![text]));
 }

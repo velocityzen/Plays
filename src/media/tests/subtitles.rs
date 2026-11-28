@@ -3,11 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use subtitles::ass::{self, Moment};
+use subtitles::mov_text::{SCROLL_IN, SCROLL_OUT};
 use subtitles::testing::{
-    mov_text_entry, mov_text_mp4, mov_text_sample, pgs, pgs_cropped, pgs_shown,
+    mov_text_entry, mov_text_mp4, mov_text_mp4_on, mov_text_sample, pgs, pgs_cropped, pgs_shown,
 };
 use subtitles::webvtt::{CueBox, Region};
-use subtitles::{Align, Cue, Fonts, Placement, Span, Text};
+use subtitles::{Align, Cue, Fonts, Marquee, Placement, ScrollDirection, Span, Text};
 
 use super::{SubtitleDecoder, attached_fonts};
 use crate::files::test_folder;
@@ -608,6 +609,46 @@ fn a_mov_text_tracks_karaoke_links_and_blinking_show_as_they_change() {
             (0.5, Some(1.0), "Hi go".to_owned(), vec![plain, link]),
         ]
     );
+}
+
+#[test]
+fn a_mov_text_tracks_text_box_is_on_its_picture_and_its_text_scrolls_through_it() {
+    let folder = test_folder("mov-text-text-box");
+    fs::create_dir_all(&folder).unwrap();
+    // Its box a tenth in from each side of the lower half of 640 by 480,
+    // its text in from the right and out to the left, still a quarter of
+    // its second.
+    let text_box = [0i16, 64, 120, 576].map(i16::to_be_bytes).concat();
+    let delay = 250u32.to_be_bytes().to_vec();
+    let sample = mov_text_sample("Go", &[(b"tbox", text_box), (b"dlay", delay)]);
+    let flags = SCROLL_IN | SCROLL_OUT | 0x80;
+    let entry = mov_text_entry(flags, [0, 0]);
+    let path = folder.join("marquee.mp4");
+    let placed = ((640, 480), [0, 240, 640, 240]);
+    fs::write(&path, mov_text_mp4_on(&entry, &[(1000, sample)], placed)).unwrap();
+    let cues = cues_of(&path, &Video::default());
+    let text = &cues[0].content.as_ref().unwrap().texts[0];
+    assert!(text.cue_box.is_some());
+    let text_box = text.text_box.as_ref().unwrap();
+    assert_eq!(text_box.rect, [0.1, 0.5, 0.9, 0.75]);
+    assert_eq!(
+        text_box.marquee,
+        Some(Marquee {
+            direction: ScrollDirection::Left,
+            scrolls: (true, true),
+            delay: 0.25,
+            length: 1.0,
+            from: 0.0,
+            at: 0.0,
+        })
+    );
+    // Beside a movie that doesn't say where it goes, where FFmpeg puts it.
+    let unplaced = folder.join("unplaced.mp4");
+    let sample = mov_text_sample("Go", &[]);
+    fs::write(&unplaced, mov_text_mp4(&entry, &[(1000, sample)])).unwrap();
+    let cues = cues_of(&unplaced, &Video::default());
+    let text = &cues[0].content.as_ref().unwrap().texts[0];
+    assert_eq!((text.cue_box, &text.text_box), (None, &None));
 }
 
 #[test]

@@ -2,7 +2,9 @@ use super::*;
 
 use std::sync::atomic::AtomicBool;
 
-use subtitles::testing::{mov_text_entry, mov_text_mp4, mov_text_sample, webvtt_mkv, webvtt_mp4};
+use subtitles::testing::{
+    mov_text_entry, mov_text_mp4, mov_text_mp4_on, mov_text_sample, webvtt_mkv, webvtt_mp4,
+};
 use subtitles::{Align, Placement};
 
 /// Where a cue goes: its row, and its column.
@@ -500,6 +502,26 @@ fn a_mov_text_tracks_karaoke_and_blinking_cast_a_cue_each_time_they_change_it() 
          00:00:00.250 --> 00:00:00.500\n<i>Hi</i> now\n\n\
          00:00:00.500 --> 00:00:01.000\n<i>Hi</i>\n\n\
          00:00:01.000 --> 00:00:01.200\n<i>Hi</i> now\n\n"
+    );
+}
+
+#[test]
+fn a_mov_text_tracks_text_box_is_cast_where_it_is_on_the_picture() {
+    // A tenth in from each side of the lower half of 640 by 480, its text
+    // scrolling up, cast still in its box.
+    let text_box = [0i16, 64, 120, 576].map(i16::to_be_bytes).concat();
+    let sample = mov_text_sample("Up", &[(b"tbox", text_box)]);
+    let entry = mov_text_entry(subtitles::mov_text::SCROLL_IN, [0, 0]);
+    let mp4 = written(
+        "mov-text",
+        "text-box.mp4",
+        mov_text_mp4_on(&entry, &[(1000, sample)], ((640, 480), [0, 240, 640, 240])),
+    );
+    assert_eq!(
+        webvtt(&cues_of(mp4), None, None),
+        "WEBVTT\n\n\
+         00:00:00.000 --> 00:00:01.000 line:50%,start position:10%,line-left size:80% align:left\n\
+         Up\n\n"
     );
 }
 

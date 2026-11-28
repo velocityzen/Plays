@@ -1,5 +1,6 @@
 use super::*;
 use crate::testing::{mov_text_entry, mp4_box};
+use crate::webvtt::{Anchor, Line};
 
 #[test]
 fn an_entry_says_where_its_text_goes_and_how_it_starts() {
@@ -27,11 +28,13 @@ fn an_entry_says_where_its_text_goes_and_how_it_starts() {
     assert_eq!(placed([5, 5]), (Align::Center, Placement::Bottom));
     let mut fields = mov_text_entry(0, [0, 0]);
     fields[6..10].copy_from_slice(&[1, 2, 3, 4]);
+    fields[10..18].copy_from_slice(&[0, 1, 0, 2, 0, 3, 0xFF, 0xFC]);
     // Its face: bold, italic and underlined; its color.
     fields[24] = 7;
     fields[26..30].copy_from_slice(&[0xFF, 0, 0, 0x80]);
     let entry = Entry::read(&fields);
     assert_eq!(entry.background, 0x0102_0304);
+    assert_eq!(entry.text_box, [1, 2, 3, -4]);
     assert_eq!(
         entry.style,
         Style {
@@ -91,4 +94,137 @@ fn an_entrys_fonts_are_those_its_font_table_counts_and_has_room_for() {
     // Names not in UTF-8, replaced.
     let latin = with(&[mp4_box(b"ftab", &[0, 1, 0, 3, 2, b'E', 0xE9])]);
     assert_eq!(latin.fonts, [(3, "E\u{FFFD}".into())]);
+}
+
+/// An entry of `flags`, justified as `justified` says, on a picture
+/// 640 × 480, its region its bottom half.
+fn framed(flags: u32, justified: [i8; 2]) -> Entry {
+    Entry {
+        frame: Some(Frame {
+            picture: (640.0, 480.0),
+            region: [0.0, 240.0, 640.0, 240.0],
+        }),
+        ..Entry::read(&mov_text_entry(flags, justified))
+    }
+}
+
+/// Where `entry` puts `text_box`, still: its line, left and width, and
+/// box.
+fn placed(entry: &Entry, text_box: [i16; 4]) -> Option<(Line, (f32, f32), [f32; 4])> {
+    let (cue_box, text_box) = entry.placed(text_box, (Some(2.0), 0.0, 0.0))?;
+    assert_eq!((cue_box.align, cue_box.region), (entry.align, None));
+    assert_eq!(text_box.marquee, None);
+    Some((cue_box.line?, cue_box.across?, text_box.rect))
+}
+
+#[test]
+fn a_text_box_is_placed_in_its_region_on_the_picture_as_its_entry_justifies_it() {
+    // From its region's top left: a tenth in from each side, 48 down to
+    // 192.
+    let text_box = [48, 64, 192, 576];
+    let rect = [0.1, 0.6, 0.9, 0.9];
+    let line = |at, anchor| Line::Share { at, anchor };
+    let justified = [
+        ([0, 0], line(0.6, Anchor::Start)),
+        ([1, 1], line(0.75, Anchor::Center)),
+        ([-1, -1], line(0.9, Anchor::End)),
+    ];
+    for (justified, line) in justified {
+        let entry = framed(0, justified);
+        assert_eq!(
+            placed(&entry, text_box),
+            Some((line, (0.1, 0.8), rect)),
+            "{justified:?}"
+        );
+    }
+    // An empty box is its region; an empty region, nowhere.
+    let entry = framed(0, [1, -1]);
+    let region = Some((
+        Line::Share {
+            at: 1.0,
+            anchor: Anchor::End,
+        },
+        (0.0, 1.0),
+        [0.0, 0.5, 1.0, 1.0],
+    ));
+    for empty in [
+        [0; 4],
+        [48, 64, 48, 576],
+        [48, 64, 192, 64],
+        [192, 576, 48, 64],
+    ] {
+        assert_eq!(placed(&entry, empty), region, "{empty:?}");
+    }
+    let sized = |region| Entry {
+        frame: Some(Frame {
+            picture: (640.0, 480.0),
+            region,
+        }),
+        ..entry.clone()
+    };
+    assert_eq!(placed(&sized([0.0, 240.0, 0.0, 240.0]), [0; 4]), None);
+    assert_eq!(placed(&sized([0.0, 240.0, 640.0, 0.0]), [0; 4]), None);
+    assert!(placed(&sized([0.0, 0.0, 0.0, 0.0]), text_box).is_some());
+    // A region moved right, its box and itself with it.
+    let moved = sized([64.0, 240.0, 320.0, 240.0]);
+    let [left, top, right, bottom] = placed(&moved, text_box).unwrap().2;
+    assert_eq!([left, top, right, bottom], [0.2, 0.6, 1.0, 0.9]);
+    let [left, top, right, bottom] = placed(&moved, [0; 4]).unwrap().2;
+    assert_eq!([left, top, right, bottom], [0.1, 0.5, 0.6, 1.0]);
+    // Of a picture of no size, or where it isn't known: nowhere.
+    for picture in [(0.0, 480.0), (640.0, 0.0)] {
+        let flat = Entry {
+            frame: Some(Frame {
+                picture,
+                region: [0.0, 0.0, 640.0, 480.0],
+            }),
+            ..entry.clone()
+        };
+        assert_eq!(placed(&flat, text_box), None, "{picture:?}");
+    }
+    assert_eq!(
+        Entry::default().placed(text_box, (Some(2.0), 0.0, 0.0)),
+        None
+    );
+}
+
+#[test]
+fn text_scrolls_through_its_box_as_its_entrys_display_flags_say() {
+    let marquee = |flags: u32, timing| {
+        let (_, text_box) = framed(flags, [1, -1]).placed([0; 4], timing)?;
+        text_box.marquee
+    };
+    // A sample 2 seconds long, its cue half a second into it, held still
+    // half a second.
+    let timing = (Some(2.0), 0.5, 0.5);
+    let ways = [
+        (0, ScrollDirection::Up),
+        (0x80, ScrollDirection::Left),
+        (0x100, ScrollDirection::Down),
+        (0x180, ScrollDirection::Right),
+    ];
+    for (way, direction) in ways {
+        assert_eq!(
+            marquee(SCROLL_IN | way, timing),
+            Some(Marquee {
+                direction,
+                scrolls: (true, false),
+                delay: 0.25,
+                length: 2.0,
+                from: 0.25,
+                at: 0.25,
+            }),
+            "{way:#x}"
+        );
+    }
+    let scrolls = |flags| marquee(flags, timing).map(|marquee| marquee.scrolls);
+    assert_eq!(scrolls(SCROLL_OUT), Some((false, true)));
+    assert_eq!(scrolls(SCROLL_IN | SCROLL_OUT), Some((true, true)));
+    assert_eq!(scrolls(0x180), None, "a way, but neither in nor out");
+    // Held longer than it shows, it's held throughout.
+    let held = marquee(SCROLL_IN, (Some(2.0), 0.0, 3.0)).unwrap();
+    assert_eq!(held.delay, 1.0);
+    // Open, or of no length, it doesn't scroll.
+    assert_eq!(marquee(SCROLL_IN, (None, 0.0, 0.0)), None);
+    assert_eq!(marquee(SCROLL_IN, (Some(0.0), 0.0, 0.0)), None);
 }

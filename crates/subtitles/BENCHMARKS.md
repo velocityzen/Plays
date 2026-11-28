@@ -65,8 +65,8 @@ Measured with MM-615; timed text with MM-616.
 | | Allocations | Grows | Bytes | Time |
 |-|-:|-:|-:|-:|
 | `matroska_block`: a cue, its settings and identifier beside it | 3 | 0 | 621 B | 487 ns |
-| `mov_text_karaoke`: four words sung, a cue each | 13 | 0 | 2.42 KB | 1.2 µs |
-| `mov_text_sample`: two lines, a run styled | 3 | 0 | 614 B | 409 ns |
+| `mov_text_karaoke`: four words sung, a cue each | 13 | 0 | 2.71 KB | 1.1 µs |
+| `mov_text_sample`: two lines, a run styled | 3 | 0 | 686 B | 435 ns |
 | `mp4_sample`: two cues, each placed | 5 | 0 | 1.71 KB | 998 ns |
 | `ttml_sample`: two paragraphs | 20 | 3 | 3.60 KB | 2.1 µs |
 
@@ -80,11 +80,14 @@ Measured with MM-615.
 
 ## cue, a frame
 
+`scrolling_line` measured with MM-616.
+
 | | Allocations | Grows | Bytes | Time |
 |-|-:|-:|-:|-:|
 | `still_lines`: two | 0 | 0 | 0 B | 20 ns |
 | `moving_line` | 5 | 0 | 1.19 KB | 244 ns |
 | `karaoke` | 0 | 0 | 0 B | 17 ns |
+| `scrolling_line`: timed text through its box | 6 | 0 | 1.43 KB | 85 ns |
 
 ## render, a frame
 

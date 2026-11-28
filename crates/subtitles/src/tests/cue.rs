@@ -521,3 +521,88 @@ fn a_formats_fonts_are_numbered_from_0_as_they_come_up_to_254() {
     assert_eq!(font_number("B", &mut fonts), Some(1));
     assert_eq!(fonts.len(), 255);
 }
+
+/// A marquee moving up through a sample, `scrolls` in and out, held still
+/// for `delay` of it, `at` so far through it.
+fn marquee(scrolls: (bool, bool), delay: f32, at: f32) -> Marquee {
+    Marquee {
+        direction: ScrollDirection::Up,
+        scrolls,
+        delay,
+        length: 2.0,
+        from: 0.0,
+        at,
+    }
+}
+
+#[test]
+fn a_marquee_comes_in_holds_and_goes_out_at_an_even_speed() {
+    // 30 to come in, 10 to go out: its three quarters not held shared so.
+    let moved = |scrolls, delay, at| marquee(scrolls, delay, at).moved((30.0, 10.0));
+    let both = (true, true);
+    let ways = [
+        (0.0, -30.0),
+        (0.281_25, -15.0),
+        (0.562_5, 0.0),
+        (0.8125, 0.0),
+        (0.906_25, 5.0),
+        (1.0, 10.0),
+    ];
+    for (at, way) in ways {
+        assert_eq!(moved(both, 0.25, at), way, "{at}");
+    }
+    // In alone, held at its end; out alone, held at its start.
+    assert_eq!(moved((true, false), 0.25, 0.375), -15.0);
+    assert_eq!(moved((true, false), 0.25, 0.9), 0.0);
+    assert_eq!(moved((false, true), 0.25, 0.1), 0.0);
+    assert_eq!(moved((false, true), 0.25, 0.625), 5.0);
+    // Held throughout, or with nowhere to go.
+    assert_eq!(moved(both, 1.0, 0.5), 0.0);
+    assert_eq!(moved((false, false), 0.0, 0.5), 0.0);
+    assert_eq!(moved((false, true), 0.0, 0.0), 0.0, "still where it starts");
+    assert_eq!(moved(both, 0.0, 1.5), 10.0, "past its end, just outside");
+    assert_eq!(marquee(both, 0.0, 0.5).moved((-5.0, -5.0)), 0.0);
+    // No way out: all its time is its way in.
+    assert_eq!(marquee(both, 0.0, 0.25).moved((10.0, -5.0)), -7.5);
+    // No way in: all of it its way out.
+    assert_eq!(marquee(both, 0.0, 0.5).moved((-5.0, 10.0)), 5.0);
+    // Its way.
+    let across = |direction| {
+        let marquee = Marquee {
+            direction,
+            ..marquee(both, 0.0, 0.0)
+        };
+        marquee.is_across()
+    };
+    assert!(across(ScrollDirection::Left) && across(ScrollDirection::Right));
+    assert!(!across(ScrollDirection::Up) && !across(ScrollDirection::Down));
+}
+
+#[test]
+fn text_that_scrolls_is_read_again_as_its_cue_plays() {
+    let mut text = parse_plain("x").unwrap();
+    let still = text.clone();
+    // Its cue from half way through its sample, 8 seconds long.
+    let scrolling = Marquee {
+        length: 8.0,
+        from: 0.5,
+        ..marquee((true, true), 0.0, 0.5)
+    };
+    text.text_box = Some(Box::new(TextBox {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        marquee: Some(scrolling),
+    }));
+    assert_eq!(text.marquee(), Some(&scrolling));
+    assert_eq!(still.marquee(), None);
+    let content = CueContent {
+        texts: vec![still, text],
+        bitmaps: Vec::new(),
+    };
+    let mut queue = CueQueue::default();
+    queue.push(Cue::new(1.0, Some(5.0), Some(Arc::new(content))));
+    let mut at = |time| queue.showing(time)[0].texts[1].marquee().unwrap().at;
+    assert_eq!(at(1.0), 0.5);
+    assert_eq!(at(3.0), 0.75);
+    assert_eq!(at(4.0), 0.875);
+    assert_eq!(scrolling.at(16_000).at, 1.0, "no further than its end");
+}
