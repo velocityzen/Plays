@@ -42,6 +42,14 @@ Measured with MM-614.
 | `packet_read`: an SEI's pair and a 4 KB slice | 0 | 0 | 0 B | 34 ns |
 | `pictures_ordered`: a picture's pair, of I, P, B, B | 0 | 0 | 0 B | 9.8 ns |
 
+## webvtt, a cue written
+
+Measured with MM-620.
+
+| | Allocations | Grows | Bytes | Time |
+|-|-:|-:|-:|-:|
+| `cue_written`: two rows at the top, one italic | 0 | 0 | 0 B | 359 ns |
+
 ## cue, a frame
 
 | | Allocations | Grows | Bytes | Time |

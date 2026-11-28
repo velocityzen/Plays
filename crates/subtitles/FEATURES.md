@@ -112,6 +112,9 @@ right, `{\i1}`, `{\pos}`); MicroDVD's `{y:}` and `{c:}`; entities;
 braces that aren't tags; `X1:`–`Y2:` coordinates as the third they're in;
 files and a video's own tracks in other encodings; on screen and cast.
 
+Written, for DLNA casts: words, italics and bold, their tags opened and
+closed on each line; no blank lines.
+
 To do:
 
 - MM-611 `<font size>` and `<font face>`
@@ -124,6 +127,9 @@ Drawn and cast: each cue's box as its settings place it, `line` (rows from
 the top or bottom, or a percentage down, lined up on it), `position`,
 `size` and `align`; boxes moved clear of each other as the spec moves
 them.
+
+Written, for casts: words, italics and bold, escaped; each cue in its box,
+else its row and column.
 
 Different on purpose:
 
@@ -219,6 +225,5 @@ time-outs; on 720×576 without a display definition, on screen and cast.
 
 ## The crate
 
-Allocations, bytes and time measured: `BENCHMARKS.md`.
-
-- MM-620 the stream server through this crate
+Allocations, bytes and time measured: `BENCHMARKS.md`. The stream server
+reads text through it, as Plays does, and writes its cues out with it.

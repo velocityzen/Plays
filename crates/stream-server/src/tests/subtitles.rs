@@ -2,148 +2,78 @@ use super::*;
 
 use std::sync::atomic::AtomicBool;
 
-const TOP_LEFT: Placement = Placement {
-    vertical: Vertical::Top,
-    horizontal: Horizontal::Left,
-};
-const MIDDLE_RIGHT: Placement = Placement {
-    vertical: Vertical::Middle,
-    horizontal: Horizontal::Right,
-};
-const TOP: Placement = Placement {
-    vertical: Vertical::Top,
-    horizontal: Horizontal::Center,
-};
+use subtitles::{Align, Placement};
 
-fn span(text: &str, italic: bool, bold: bool) -> Span {
-    Span {
-        text: text.into(),
-        italic,
-        bold,
+/// Where a cue goes: its row, and its column.
+type Placed = (Placement, Align);
+
+const BOTTOM: Placed = (Placement::Bottom, Align::Center);
+const TOP: Placed = (Placement::Top, Align::Center);
+const TOP_LEFT: Placed = (Placement::Top, Align::Left);
+const TOP_RIGHT: Placed = (Placement::Top, Align::Right);
+const MIDDLE_LEFT: Placed = (Placement::Middle, Align::Left);
+const MIDDLE_RIGHT: Placed = (Placement::Middle, Align::Right);
+
+/// A run of words, and whether they're italic and bold.
+fn span(text: &str, italic: bool, bold: bool) -> (String, bool, bool) {
+    (text.into(), italic, bold)
+}
+
+/// A cue's words, in runs of the same italics and bold, each text's from
+/// a line of its own.
+fn spans(cue: &Cue) -> Vec<(String, bool, bool)> {
+    let mut runs: Vec<(String, bool, bool)> = Vec::new();
+    let mut push = |words: &str, italic, bold| match runs.last_mut() {
+        Some(last) if (last.1, last.2) == (italic, bold) => last.0.push_str(words),
+        _ => runs.push(span(words, italic, bold)),
+    };
+    for (number, text) in cue.texts.iter().enumerate() {
+        if number > 0 {
+            push("\n", false, false);
+        }
+        let mut at = 0;
+        for part in &text.spans {
+            push(&text.text[at..at + part.len], part.italic, part.bold);
+            at += part.len;
+        }
     }
+    runs
+}
+
+/// Where a cue goes: where its first text does.
+fn placed(cue: &Cue) -> Placed {
+    cue.texts
+        .first()
+        .map_or(BOTTOM, |text| (text.placement, text.align))
 }
 
 #[test]
-fn reads_ass_styles_and_breaks() {
-    assert_eq!(
-        from_ass(r"{\i1}Hello{\i0}\Nworld\hagain"),
-        vec![
-            span("Hello", true, false),
-            span("\nworld\u{a0}again", false, false)
-        ]
-    );
-    assert_eq!(
-        from_ass(r"{\b1\i1}both{\r}plain"),
-        vec![span("both", true, true), span("plain", false, false)]
-    );
-    assert_eq!(
-        from_ass(r"{\p1}m 0 0 l 10 10{\p0}text"),
-        vec![span("text", false, false)]
-    );
-    assert_eq!(dialogue_text("0,0,Default,,0,0,0,,Hi, there"), "Hi, there");
-    // A brace as FFmpeg writes one, and its other.
-    assert_eq!(from_ass(r"a\{{}b\}c"), vec![span("a{b}c", false, false)]);
-}
-
-#[test]
-fn writes_webvtt_and_srt() {
-    let cues = vec![
-        Cue {
-            start: 0.2,
-            end: 1.0,
-            spans: vec![span("A & B", false, false), span("\nleaning", true, false)],
-            placement: Placement::default(),
-            cue_box: None,
-        },
-        Cue {
-            start: 3661.5,
-            end: 3662.0,
-            spans: vec![span("late", false, false)],
-            placement: TOP_LEFT,
-            cue_box: None,
-        },
-        Cue {
-            start: 3663.0,
-            end: 3664.0,
-            spans: vec![span("aside", false, false)],
-            placement: MIDDLE_RIGHT,
-            cue_box: None,
-        },
+fn writes_the_cues_showing_as_webvtt_and_all_of_them_as_srt() {
+    let cue = |start, end, source| Cue {
+        start,
+        end,
+        texts: subtitles::ass::parse_ass(source).into_iter().collect(),
+    };
+    let cues = [
+        cue(0.2, 1.0, r"A & B\N{\i1}leaning"),
+        cue(3661.5, 3662.0, r"{\an7}late"),
     ];
     assert_eq!(
         webvtt(&cues, None, Some(900_000)),
         "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n\
-             00:00:00.200 --> 00:00:01.000\nA &amp; B\n<i>leaning</i>\n\n\
-             01:01:01.500 --> 01:01:02.000 line:0 position:5% align:left\nlate\n\n\
-             01:01:03.000 --> 01:01:04.000 line:50%,center position:95% align:right\naside\n\n"
+         00:00:00.200 --> 00:00:01.000\nA &amp; B\n<i>leaning</i>\n\n\
+         01:01:01.500 --> 01:01:02.000 line:0 position:5% align:left\nlate\n\n"
     );
     assert_eq!(webvtt(&cues, Some((1.0, 2.0)), None), "WEBVTT\n\n");
     assert_eq!(
+        webvtt(&cues, Some((0.5, 1.5)), None),
+        "WEBVTT\n\n00:00:00.200 --> 00:00:01.000\nA &amp; B\n<i>leaning</i>\n\n"
+    );
+    assert_eq!(
         srt(&cues),
         "1\n00:00:00,200 --> 00:00:01,000\nA & B\n<i>leaning</i>\n\n\
-             2\n01:01:01,500 --> 01:01:02,000\nlate\n\n\
-             3\n01:01:03,000 --> 01:01:04,000\naside\n\n"
+         2\n01:01:01,500 --> 01:01:02,000\nlate\n\n"
     );
-}
-
-#[test]
-fn tidies_blank_lines_and_ends() {
-    assert_eq!(
-        tidy(vec![
-            span(" one\r\n\r\n", false, false),
-            span("two \n", true, false)
-        ]),
-        vec![span("one\n", false, false), span("two", true, false)]
-    );
-}
-
-#[test]
-fn places_cues_as_ass_and_ssa_align_them() {
-    let at = |vertical, horizontal| Placement {
-        vertical,
-        horizontal,
-    };
-    use Horizontal::{Center, Left, Right};
-    use Vertical::{Bottom, Middle, Top};
-    let numpad = [
-        at(Bottom, Left),
-        at(Bottom, Center),
-        at(Bottom, Right),
-        at(Middle, Left),
-        at(Middle, Center),
-        at(Middle, Right),
-        at(Top, Left),
-        at(Top, Center),
-        at(Top, Right),
-    ];
-    for (alignment, placement) in (1..).zip(numpad) {
-        assert_eq!(Placement::numpad(alignment), Some(placement), "{alignment}");
-    }
-    assert_eq!(Placement::numpad(0), None);
-    assert_eq!(Placement::numpad(10), None);
-    let legacy = [
-        (1, at(Bottom, Left)),
-        (2, at(Bottom, Center)),
-        (3, at(Bottom, Right)),
-        (5, at(Top, Left)),
-        (6, at(Top, Center)),
-        (7, at(Top, Right)),
-        (9, at(Middle, Left)),
-        (10, at(Middle, Center)),
-        (11, at(Middle, Right)),
-    ];
-    for (alignment, placement) in legacy {
-        assert_eq!(Placement::legacy(alignment), Some(placement), "{alignment}");
-    }
-    for alignment in [0, 4, 8, 12, 13] {
-        assert_eq!(Placement::legacy(alignment), None, "{alignment}");
-    }
-    let size = (300.0, 300.0);
-    assert_eq!(Placement::at(0.0, 0.0, size), at(Top, Left));
-    assert_eq!(Placement::at(150.0, 99.0, size), at(Top, Center));
-    assert_eq!(Placement::at(150.0, 100.0, size), at(Middle, Center));
-    assert_eq!(Placement::at(200.0, 200.0, size), at(Bottom, Right));
-    assert_eq!(Placement::at(-10.0, 900.0, size), at(Bottom, Left));
 }
 
 const HEADER: &str = "[Script Info]
@@ -162,87 +92,48 @@ Format: Layer, Start, End, Style, Text
 ";
 
 #[test]
-fn reads_where_a_headers_styles_go_and_the_size_of_its_picture() {
-    let styles = Styles::of(HEADER);
-    assert_eq!(styles.size, (1920.0, 1080.0));
-    assert_eq!(styles.placements.len(), 2, "{styles:?}");
-    assert_eq!(styles.placements["Default"], Placement::default());
-    assert_eq!(styles.placements["Sign"], TOP);
+fn an_ass_files_lines_go_where_their_styles_or_tags_put_them() {
+    let lines = [
+        ("Sign", "Hi", TOP),
+        ("*Sign", "Hi", TOP),
+        // An unknown style is the default.
+        ("Nobody", "Hi", BOTTOM),
+        ("Default", r"{\an7}Hi", TOP_LEFT),
+        ("Sign", r"{\an2}Hi", BOTTOM),
+        // SSA's, and the first of them.
+        ("Default", r"{\a5}Hi{\an6}", TOP_LEFT),
+        ("Default", r"{\an6\an7}Hi", MIDDLE_RIGHT),
+        // Colours and fades aren't alignments.
+        ("Sign", r"{\alpha&H80&}Hi", TOP),
+        ("Default", r"{\a5\alpha&H80&}Hi", TOP_LEFT),
+        // Where it's put, on the header's picture, over any alignment.
+        ("Default", r"{\an2\pos(1800,500)}Hi", MIDDLE_RIGHT),
+        ("Default", r"{\move(100,50,900,1000)}Hi", TOP_LEFT),
+        ("Default", r"{\pos(100,50)}{\pos(1800,500)}Hi", TOP_LEFT),
+        ("Default", r"{\an9}{\an1}Hi", TOP_RIGHT),
+        ("Default", r"{\pos(100,540)}Aside", MIDDLE_LEFT),
+    ];
+    let mut ass = HEADER.to_owned();
+    for (second, (style, text, _)) in lines.iter().enumerate() {
+        ass.push_str(&format!(
+            "Dialogue: 0,0:00:{second:02}.00,0:00:{second:02}.50,{style},{text}\n"
+        ));
+    }
+    let cues = cues_of(written("ass-placement", "styled.ass", &ass));
+    let placements: Vec<_> = cues.iter().map(placed).collect();
+    let expected: Vec<_> = lines.iter().map(|(_, _, placed)| *placed).collect();
+    assert_eq!(placements, expected, "{cues:?}");
+    assert_eq!(spans(&cues[0]), [span("Hi", false, false)]);
+    // Kept without what their script draws them with.
+    let texts = || cues.iter().flat_map(|cue| &cue.texts);
+    assert!(texts().all(|text| text.styled.is_none() && text.timed.is_none()));
 
-    // SSA's alignment, and the size players take when it isn't given.
-    let ssa = "[V4 Styles]\nFormat: Name, Alignment\nStyle: Up, 6\n";
-    let styles = Styles::of(ssa);
-    assert_eq!(styles.placements["Up"], TOP);
-    assert_eq!(styles.size, (384.0, 288.0));
-    assert_eq!(Styles::of("PlayResX: 640").size, (640.0, 480.0));
-    assert_eq!(Styles::of("PlayResY: 720").size, (960.0, 720.0));
-    assert_eq!(Styles::of("PlayResX: 0\nPlayResY: 0").size, (384.0, 288.0));
-
-    // Styles before the format of them, or without an alignment, say nothing.
-    let unformatted = "[V4+ Styles]\nStyle: Sign,Arial,48,8,20\n";
-    assert!(Styles::of(unformatted).placements.is_empty());
-    let no_alignment = "[V4+ Styles]\nFormat: Name, Fontname\nStyle: Sign,Arial\n";
-    assert!(Styles::of(no_alignment).placements.is_empty());
-    // A section's format ends with it.
-    let after = "[V4+ Styles]\nFormat: Name, Alignment\n[Fonts]\nStyle: Sign, 8\n";
-    assert!(Styles::of(after).placements.is_empty());
-}
-
-#[test]
-fn an_events_tags_place_it_over_its_style() {
-    let styles = Styles::of(HEADER);
-    let placement = |line: &str| styles.placement(line);
-    assert_eq!(placement("0,0,Sign,,0,0,0,,Hi"), TOP);
-    assert_eq!(placement("0,0,*Sign,,0,0,0,,Hi"), TOP);
-    assert_eq!(
-        placement("Dialogue: 0,0:00:00.00,0:00:01.00,Sign,,0,0,0,,Hi"),
-        TOP
-    );
-    // An unknown style is the default.
-    assert_eq!(placement("0,0,Nobody,,0,0,0,,Hi"), Placement::default());
-    let raised = Styles::of("[V4+ Styles]\nFormat: Name, Alignment\nStyle: Default, 8\n");
-    assert_eq!(raised.placement("0,0,Nobody,,0,0,0,,Hi"), TOP);
-    assert_eq!(placement(r"0,0,Default,,0,0,0,,{\an7}Hi"), TOP_LEFT);
-    assert_eq!(
-        placement(r"0,0,Sign,,0,0,0,,{\an2}Hi"),
-        Placement::default()
-    );
-    // SSA's, and the first of them.
-    assert_eq!(placement(r"0,0,Default,,0,0,0,,{\a5}Hi{\an6}"), TOP_LEFT);
-    assert_eq!(placement(r"0,0,Default,,0,0,0,,{\an6\an7}Hi"), MIDDLE_RIGHT);
-    assert_eq!(placement(r"0,0,Default,,0,0,0,,{\a5\a11}Hi"), TOP_LEFT);
-    // Colours and fades aren't alignments.
-    assert_eq!(placement(r"0,0,Sign,,0,0,0,,{\alpha&H80&\a&H00&}Hi"), TOP);
-    assert_eq!(
-        placement(r"0,0,Default,,0,0,0,,{\a5\alpha&H80&}Hi"),
-        TOP_LEFT
-    );
-    // Where it's put, on the header's picture, over any alignment.
-    assert_eq!(
-        placement(r"0,0,Default,,0,0,0,,{\an2\pos(1800,500)}Hi"),
-        MIDDLE_RIGHT
-    );
-    assert_eq!(
-        placement(r"0,0,Default,,0,0,0,,{\move(100,50,900,1000)}Hi"),
-        TOP_LEFT
-    );
-    assert_eq!(placement(r"0,0,Sign,,0,0,0,,{\pos(1800, x)}Hi"), TOP);
-    assert_eq!(
-        placement(r"0,0,Default,,0,0,0,,{\pos(100,50)}{\pos(1800,500)}Hi"),
-        TOP_LEFT
-    );
-    assert_eq!(
-        placement(r"0,0,Default,,0,0,0,,{\an9}{\an1}Hi"),
-        Placement {
-            vertical: Vertical::Top,
-            horizontal: Horizontal::Right,
-        }
-    );
-    // An unclosed block says nothing.
-    assert_eq!(
-        placement(r"0,0,Default,,0,0,0,,{\an8 Hi"),
-        Placement::default()
-    );
+    // SSA's alignment.
+    let ssa = "[Script Info]\nScriptType: v4.00\n\n[V4 Styles]\nFormat: Name, Alignment\n\
+               Style: Up, 6\n\n[Events]\nFormat: Marked, Start, End, Style, Text\n\
+               Dialogue: Marked=0,0:00:00.00,0:00:01.00,Up,Hi\n";
+    let cues = cues_of(written("ass-placement", "legacy.ssa", ssa));
+    assert_eq!(cues.iter().map(placed).collect::<Vec<_>>(), [TOP]);
 }
 
 /// A subtitle file, `name` in a folder of the test's own.
@@ -283,9 +174,9 @@ fn an_srt_cue_goes_where_its_tag_puts_it() {
     let srt = "1\n00:00:00,200 --> 00:00:01,000\n{\\an8}Up\n\n\
                2\n00:00:01,200 --> 00:00:01,900\nDown\n\n";
     let cues = cues_of(written("srt-placement", "tagged.srt", srt));
-    let placements: Vec<_> = cues.iter().map(|cue| cue.placement).collect();
-    assert_eq!(placements, [TOP, Placement::default()]);
-    assert_eq!(cues[0].spans, [span("Up", false, false)]);
+    let placements: Vec<_> = cues.iter().map(placed).collect();
+    assert_eq!(placements, [TOP, BOTTOM]);
+    assert_eq!(spans(&cues[0]), [span("Up", false, false)]);
 }
 
 #[test]
@@ -293,10 +184,10 @@ fn an_srt_cues_markup_and_coordinates_are_read_as_theyre_written() {
     let srt = "1\n00:00:00,200 --> 00:00:01,000\n{\\an7}{\\i1}Tom &amp; Jerry{\\i0} &lt;3\n\n\
                2\n00:00:01,200 --> 00:00:01,900 X1:600 X2:700 Y1:200 Y2:280\nAside\n\n";
     let cues = cues_of(written("srt-markup", "marked.srt", srt));
-    let placements: Vec<_> = cues.iter().map(|cue| cue.placement).collect();
+    let placements: Vec<_> = cues.iter().map(placed).collect();
     assert_eq!(placements, [TOP_LEFT, MIDDLE_RIGHT]);
     assert_eq!(
-        cues[0].spans,
+        spans(&cues[0]),
         [span("Tom & Jerry", true, false), span(" <3", false, false)]
     );
 }
@@ -315,25 +206,17 @@ fn a_sami_files_class_shows_till_its_next_sync() {
     let timed = |class| {
         cues_of_class(path.clone(), class)
             .into_iter()
-            .map(|cue| (cue.start, cue.end, cue.spans, cue.placement))
+            .map(|cue| (cue.start, cue.end, spans(&cue), placed(&cue)))
             .collect::<Vec<_>>()
     };
     let plain = |text| vec![span(text, false, false)];
-    assert_eq!(
-        timed(Some("KRCC")),
-        [(1.0, 3.0, plain("안녕"), Placement::default())]
-    );
+    assert_eq!(timed(Some("KRCC")), [(1.0, 3.0, plain("안녕"), BOTTOM)]);
     // The last for as long as cues of unknown length show.
     assert_eq!(
         timed(Some("ENCC")),
         [
             (1.0, 2.0, vec![span("Hello", true, false)], TOP),
-            (
-                3.0,
-                3.0 + UNKNOWN_LENGTH,
-                plain("Bye"),
-                Placement::default()
-            ),
+            (3.0, 3.0 + UNKNOWN_LENGTH, plain("Bye"), BOTTOM),
         ]
     );
     // All of them, as FFmpeg joins them, a SYNC any of which clears
@@ -343,7 +226,7 @@ fn a_sami_files_class_shows_till_its_next_sync() {
         [(
             1.0,
             2.0,
-            vec![span("안녕\n", false, false), span("Hello", true, false)],
+            vec![span("안녕", false, false), span("\nHello", true, false)],
             TOP
         )]
     );
@@ -355,7 +238,7 @@ fn a_webvtt_cue_goes_in_the_box_its_settings_give() {
                00:00.200 --> 00:01.000 line:12 position:10%,line-left size:50% align:start\nUp\n\n\
                00:01.200 --> 00:01.900 line:auto\nDown\n\n";
     let cues = cues_of(written("vtt-placement", "placed.vtt", vtt));
-    let boxes: Vec<_> = cues.iter().map(|cue| cue.cue_box).collect();
+    let boxes: Vec<_> = cues.iter().map(|cue| cue.texts[0].cue_box).collect();
     assert_eq!(
         boxes,
         [
@@ -390,8 +273,8 @@ fn a_files_stream_is_read_by_its_index() {
     let texts = |stream| -> Vec<String> {
         let cues = cues_in((both.clone(), stream), None);
         cues.iter()
-            .flat_map(|cue| &cue.spans)
-            .map(|span| span.text.clone())
+            .flat_map(|cue| &cue.texts)
+            .map(|text| text.text.clone())
             .collect()
     };
     assert_eq!(texts(0), ["Hello"]);
@@ -404,31 +287,56 @@ fn text_in_an_old_encoding_it_isnt_told_is_read_as_it_looks() {
     let srt = b"1\n00:00:00,200 --> 00:00:01,000\n\
                 \xcf\xf0\xe8\xe2\xe5\xf2, \xea\xe0\xea \xe4\xe5\xeb\xe0?\n\n";
     let cues = cues_of(written("old-encoding", "windows-1251.srt", srt));
-    let spans: Vec<_> = cues.iter().map(|cue| cue.spans.clone()).collect();
+    let spans: Vec<_> = cues.iter().map(spans).collect();
     assert_eq!(spans, [vec![span("Привет, как дела?", false, false)]]);
 }
 
 #[test]
-fn an_ass_cue_goes_where_its_style_or_tags_put_it() {
-    let ass = format!(
-        "{HEADER}Dialogue: 0,0:00:00.20,0:00:01.00,Sign,Up\n\
-         Dialogue: 0,0:00:01.20,0:00:01.90,Default,{{\\pos(100,540)}}Aside\n\
-         Dialogue: 0,0:00:02.00,0:00:02.50,Default,Down\n"
+fn a_mov_text_tracks_justification_places_its_cues() {
+    let srt = written(
+        "mov-text",
+        "plain.srt",
+        "1\n00:00:00,200 --> 00:00:01,000\nUp\n",
     );
-    let cues = cues_of(written("ass-placement", "styled.ass", &ass));
-    let placements: Vec<_> = cues.iter().map(|cue| cue.placement).collect();
+    let mp4 = srt.with_file_name("justified.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&srt)
+        .args(["-c:s", "mov_text"])
+        .arg(&mp4)
+        .status()
+        .expect("ffmpeg makes the test's MP4");
+    assert!(made.success());
     assert_eq!(
-        placements,
-        [
-            TOP,
-            Placement {
-                vertical: Vertical::Middle,
-                horizontal: Horizontal::Left,
-            },
-            Placement::default()
-        ],
-        "{cues:?}"
+        cues_of(mp4.clone()).iter().map(placed).collect::<Vec<_>>(),
+        [BOTTOM]
     );
+    // Its sample description's justification, across then down, as the
+    // top left: after its type, reserved bytes, reference and flags.
+    let mut bytes = std::fs::read(&mp4).unwrap();
+    let at = bytes
+        .windows(4)
+        .position(|window| window == b"tx3g")
+        .unwrap()
+        + 16;
+    assert_eq!(bytes[at..at + 2], [0x01, 0xFF], "centred, at the bottom");
+    bytes[at..at + 2].copy_from_slice(&[0, 0]);
+    std::fs::write(&mp4, bytes).unwrap();
+    let cues = cues_of(mp4);
+    assert_eq!(cues.iter().map(placed).collect::<Vec<_>>(), [TOP_LEFT]);
+    assert_eq!(spans(&cues[0]), [span("Up", false, false)]);
+}
+
+#[test]
+fn a_cue_of_blank_words_is_left_out() {
+    let srt = written(
+        "blank",
+        "blank.srt",
+        "1\n00:00:00,000 --> 00:00:01,000\nHi\n\n2\n00:00:01,000 --> 00:00:02,000\n&nbsp;\n",
+    );
+    let cues = cues_of(srt);
+    let words: Vec<_> = cues.iter().map(spans).collect();
+    assert_eq!(words, [vec![span("Hi", false, false)]]);
 }
 
 #[test]
@@ -444,7 +352,7 @@ fn a_caption_shows_from_when_its_shown_till_the_next() {
     let cues = cues_of(written("captions", "captions.scc", &scc));
     let timed: Vec<_> = cues
         .iter()
-        .map(|cue| (cue.start, cue.end, cue.spans.clone()))
+        .map(|cue| (cue.start, cue.end, spans(cue)))
         .collect();
     assert_eq!(
         timed,
@@ -477,7 +385,7 @@ fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
     let timed = |cues: Vec<Cue>| -> Vec<_> {
         let ms = |time: f64| (time * 1000.0).round() as i64;
         cues.into_iter()
-            .map(|cue| (ms(cue.start), ms(cue.end), cue.spans))
+            .map(|cue| (ms(cue.start), ms(cue.end), spans(&cue)))
             .collect()
     };
     // Shown at its 14th picture, 0.52 s in, whose packet comes before
@@ -517,9 +425,7 @@ fn delays_cues_keeping_them_from_before_the_start() {
     let cue = |start, end| Cue {
         start,
         end,
-        spans: Vec::new(),
-        placement: Placement::default(),
-        cue_box: None,
+        texts: Vec::new(),
     };
     let cues = [cue(1.0, 3.0), cue(5.0, 6.0)];
     let times = |delay| -> Vec<(f64, f64)> {

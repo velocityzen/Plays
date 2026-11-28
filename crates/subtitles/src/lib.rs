@@ -4,6 +4,8 @@
 //! - each format's reading: ASS and SSA (`ass`), WebVTT (`webvtt`),
 //!   SubRip's markup (`srt`), SAMI's SYNCs and classes (`sami`), plain
 //!   text (`text`), and bitmaps' pictures (`bitmap`)
+//! - cues written as WebVTT and SubRip, as casts take them (`webvtt`,
+//!   `srt`)
 //! - CEA-608 captions read from a video's own packets (`captions`)
 //! - how subtitles look, as the settings have it (`style`)
 //! - Y'CbCr encodings, which ASS colors are carried between (`ycbcr`)

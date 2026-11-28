@@ -59,6 +59,10 @@ name = "captions"
 harness = false
 
 [[bench]]
+name = "webvtt"
+harness = false
+
+[[bench]]
 name = "render"
 harness = false
 required-features = ["gpui"]
