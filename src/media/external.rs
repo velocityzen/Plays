@@ -20,21 +20,22 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use anyhow::{Context as _, Result, anyhow, bail};
 use ffmpeg::{Dictionary, Packet, codec, media};
 use ffmpeg_next as ffmpeg;
-use subtitles::{Fonts, webvtt};
+use subtitles::{Cue, CueContent, Fonts, ttml, webvtt};
 
 use super::source::{is_file, is_folder};
 use super::subtitles::{SubtitleDecoder, attached_fonts};
 use super::tracks::{FileStream, Track, language_code, language_name};
 
-/// The subtitle files FFmpeg reads, by extension.
+/// The subtitle files FFmpeg reads, and TTML's, which the `subtitles`
+/// crate reads, by extension.
 const EXTENSIONS: &[&str] = &[
     "srt", "ass", "ssa", "vtt", "webvtt", "sup", "idx", "sub", "smi", "sami", "scc", "mks", "mpl",
-    "mpl2", "rt", "jss", "pjs", "aqt", "stl",
+    "mpl2", "rt", "jss", "pjs", "aqt", "stl", "ttml", "dfxp",
 ];
 
-/// The ones that aren't text in an encoding to tell: bitmaps, and
-/// Matroska's, whose text is UTF-8.
-const UNTOLD_EXTENSIONS: &[&str] = &["sup", "idx", "mks"];
+/// The ones that aren't text in an encoding to tell: bitmaps,
+/// Matroska's, whose text is UTF-8, and TTML's XML, which says its own.
+const UNTOLD_EXTENSIONS: &[&str] = &["sup", "idx", "mks", "ttml", "dfxp"];
 
 /// How many subtitle files are opened at once.
 const OPENED_AT_ONCE: usize = 8;
@@ -305,10 +306,16 @@ pub fn tracks(video: &Path) -> Vec<Track> {
 
 impl Found {
     /// The file's subtitle streams as tracks, numbered as it numbers them,
-    /// if FFmpeg can read it: a VobSub index's languages each one.
+    /// if FFmpeg can read it: a VobSub index's languages each one. A TTML
+    /// file's text is its one track, in the language it says.
     pub fn tracks(&self) -> Result<Vec<Track>> {
         #[cfg(test)]
         slow::wait(&slow::TO_OPEN, &self.path);
+        if ttml::is_named(&self.path) {
+            let bytes = fs::read(&self.path).context("reading it")?;
+            let language = ttml::Document::language(&bytes).context("it isn't TTML")?;
+            return Ok(vec![self.named(Track::ttml(language))]);
+        }
         let input = ffmpeg_safe::input_file(&self.path).context("FFmpeg can't read it")?;
         let tracks: Vec<Track> = input
             .streams()
@@ -392,12 +399,40 @@ pub struct Video {
     pub fonts: Option<Arc<Fonts>>,
 }
 
-/// A subtitle file being played: all its packets, in time order, and the
-/// next one to decode.
+/// A subtitle file being played: all of it, in time order, and the next
+/// to give.
 pub struct SubtitleFile {
-    packets: Vec<Packet>,
-    time_base: f64,
+    held: Held,
     next: usize,
+}
+
+/// What a subtitle file holds, read.
+enum Held {
+    /// Its packets, to decode, timed in `f64` seconds a tick.
+    Packets(Vec<Packet>, f64),
+    /// Its cues, read whole (TTML's), each its start, its end and what it
+    /// shows.
+    Cues(Vec<(f64, Option<f64>, Arc<CueContent>)>),
+}
+
+/// What's due next from a subtitle file.
+pub enum Due<'a> {
+    /// A packet to decode.
+    Packet(&'a Packet),
+    /// A cue decoded.
+    Cue(Cue),
+}
+
+impl Due<'_> {
+    /// The cue it gives: a packet's decoded by `decoder`, timed on the
+    /// media's timeline (which starts at `offset` in the file's
+    /// timestamps), else its own.
+    pub fn cue(self, decoder: &mut SubtitleDecoder, offset: f64) -> Option<Cue> {
+        match self {
+            Self::Packet(packet) => decoder.decode(packet, offset),
+            Self::Cue(cue) => Some(cue),
+        }
+    }
 }
 
 impl SubtitleFile {
@@ -415,6 +450,9 @@ impl SubtitleFile {
     ) -> Result<(SubtitleDecoder, Self)> {
         #[cfg(test)]
         slow::wait(&slow::TO_READ, path);
+        if ttml::is_named(path) {
+            return Ok((SubtitleDecoder::given(index), Self::ttml(path)?));
+        }
         let mut options = Dictionary::new();
         if let Some(frame_rate) = video.frame_rate {
             // MicroDVD's fallback, which it's otherwise timed at 23.976.
@@ -460,36 +498,75 @@ impl SubtitleFile {
         Ok((
             decoder,
             Self {
-                packets,
-                time_base: f64::from(time_base),
+                held: Held::Packets(packets, f64::from(time_base)),
                 next: 0,
             },
         ))
     }
 
-    fn time(&self, packet: &Packet) -> f64 {
-        packet
-            .pts()
-            .or(packet.dts())
-            .map_or(f64::NEG_INFINITY, |time| time as f64 * self.time_base)
+    /// A TTML file, read whole by the `subtitles` crate, as FFmpeg can't.
+    fn ttml(path: &Path) -> Result<Self> {
+        let bytes = fs::read(path).context("reading it")?;
+        let document = ttml::Document::read(&bytes).context("it isn't TTML")?;
+        let cues = document
+            .cues
+            .into_iter()
+            .map(|shown| {
+                let content = CueContent {
+                    texts: shown.texts,
+                    bitmaps: Vec::new(),
+                };
+                (shown.start, shown.end, Arc::new(content))
+            })
+            .collect();
+        Ok(Self {
+            held: Held::Cues(cues),
+            next: 0,
+        })
+    }
+
+    /// When what's at `at` is due, in seconds.
+    fn time(&self, at: usize) -> Option<f64> {
+        match &self.held {
+            Held::Packets(packets, time_base) => Some(sent(packets.get(at)?, *time_base)),
+            Held::Cues(cues) => Some(cues.get(at)?.0),
+        }
     }
 
     /// Go back to a little before `time`.
     pub fn seek(&mut self, time: f64) {
-        self.next = self
-            .packets
-            .partition_point(|packet| self.time(packet) < time - LOOKBACK);
+        let before = |at: f64| at < time - LOOKBACK;
+        self.next = match &self.held {
+            Held::Packets(packets, time_base) => {
+                packets.partition_point(|packet| before(sent(packet, *time_base)))
+            }
+            Held::Cues(cues) => cues.partition_point(|(start, _, _)| before(*start)),
+        };
     }
 
-    /// The next packet, if it is due by `until`.
-    pub fn next(&mut self, until: f64) -> Option<&Packet> {
-        let packet = self.packets.get(self.next)?;
-        if self.time(packet) > until {
+    /// What's next, if it is due by `until`.
+    pub fn next(&mut self, until: f64) -> Option<Due<'_>> {
+        if self.time(self.next)? > until {
             return None;
         }
+        let at = self.next;
         self.next += 1;
-        Some(packet)
+        Some(match &self.held {
+            Held::Packets(packets, _) => Due::Packet(&packets[at]),
+            Held::Cues(cues) => {
+                let (start, end, content) = &cues[at];
+                Due::Cue(Cue::new(*start, *end, Some(content.clone())))
+            }
+        })
     }
+}
+
+/// When `packet` is due, in seconds of `time_base`.
+fn sent(packet: &Packet, time_base: f64) -> f64 {
+    packet
+        .pts()
+        .or(packet.dts())
+        .map_or(f64::NEG_INFINITY, |time| time as f64 * time_base)
 }
 
 /// What reading a subtitle file gives: its decoder and its packets.

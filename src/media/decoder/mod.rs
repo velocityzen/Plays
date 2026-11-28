@@ -1328,10 +1328,10 @@ fn decode_subtitles(session: &Session, decoders: &mut Decoders, demuxer: &Demuxe
             Some(file) => {
                 let now = shared.clock().now();
                 let until = shared.subtitles().cue_time(now) + SUBTITLE_FILE_AHEAD;
-                while let Some(packet) = file.next(until) {
+                while let Some(due) = file.next(until) {
                     progressed = true;
                     // Its times start with the video's.
-                    queue_cue(s.decode(packet, 0.0), session);
+                    queue_cue(due.cue(s, 0.0), session);
                 }
             }
             None => {

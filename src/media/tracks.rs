@@ -127,6 +127,25 @@ impl Track {
         }
     }
 
+    /// A TTML file's text, which FFmpeg can't read, as a track: the
+    /// file's one, in `language` if it says.
+    pub fn ttml(language: Option<String>) -> Self {
+        Self {
+            index: 0,
+            kind: TrackKind::Subtitle,
+            language,
+            title: None,
+            codec: "ttml".into(),
+            format: None,
+            default: false,
+            forced: false,
+            hearing_impaired: false,
+            file: None,
+            class: None,
+            captions: None,
+        }
+    }
+
     /// What the menu calls the track: its language and title, or its
     /// `number` among the tracks of its kind (from 1) when it has neither.
     pub fn label(&self, number: usize) -> String {

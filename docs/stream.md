@@ -90,6 +90,8 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 - MPL2, RealText, JACOsub, PJS, AQTitle, Spruce STL, SCC and `.webvtt`
   beside the video; a `.mks` beside it, each stream a track, cast as
   itself
+- TTML (`.ttml`, `.dfxp`) beside the video, read whole: its styles, and
+  its regions placed as WebVTT boxes
 - DVB, in MPEG-TS
 
 ## Network

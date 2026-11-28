@@ -50,6 +50,14 @@ Measured with MM-620.
 |-|-:|-:|-:|-:|
 | `cue_written`: two rows at the top, one italic | 0 | 0 | 0 B | 359 ns |
 
+## ttml, a file read
+
+Measured with MM-615.
+
+| | Allocations | Grows | Bytes | Time |
+|-|-:|-:|-:|-:|
+| `document_read`: 100 paragraphs in a region, a span of each styled | 322 | 22 | 75.8 KB | 96 µs |
+
 ## cue, a frame
 
 | | Allocations | Grows | Bytes | Time |

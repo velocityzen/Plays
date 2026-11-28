@@ -171,7 +171,13 @@ fn tells_text_encodings() {
     let path = dir.join("cp1251.srt");
     fs::write(&path, &cp1251).unwrap();
     assert_eq!(text_encoding(&path), Some("windows-1251"));
-    for name in ["disc.sup", "disc.idx", "tracks.mks"] {
+    for name in [
+        "disc.sup",
+        "disc.idx",
+        "tracks.mks",
+        "film.ttml",
+        "film.dfxp",
+    ] {
         let untold = dir.join(name);
         fs::write(&untold, &cp1251).unwrap();
         assert_eq!(text_encoding(&untold), None, "{name}");
@@ -246,8 +252,8 @@ fn played(path: &Path, stream: usize, video: &Video) -> Vec<(f64, String)> {
     let (mut decoder, mut file) =
         SubtitleFile::open((path, stream), 0, video, &AtomicBool::new(false)).unwrap();
     let mut cues = Vec::new();
-    while let Some(packet) = file.next(f64::INFINITY) {
-        let Some(cue) = decoder.decode(packet, 0.0) else {
+    while let Some(due) = file.next(f64::INFINITY) {
+        let Some(cue) = due.cue(&mut decoder, 0.0) else {
             continue;
         };
         let texts = cue.content.iter().flat_map(|content| &content.texts);
@@ -400,8 +406,8 @@ fn synced(path: &Path, class: Option<&str>) -> Vec<(f64, Option<String>)> {
         SubtitleFile::open((path, 0), 0, &Video::default(), &AtomicBool::new(false)).unwrap();
     let mut decoder = decoder.showing(class.map(str::to_owned));
     let mut cues = Vec::new();
-    while let Some(packet) = file.next(f64::INFINITY) {
-        let Some(cue) = decoder.decode(packet, 0.5) else {
+    while let Some(due) = file.next(f64::INFINITY) {
+        let Some(cue) = due.cue(&mut decoder, 0.5) else {
             continue;
         };
         // Each till the next of its class.
@@ -497,4 +503,82 @@ fn microdvd_without_a_frame_rate_is_timed_in_the_videos_frames() {
     // FFmpeg's guess without a video's.
     assert_eq!(at("frames.sub", None), 2.085);
     assert_eq!(at("own.sub", Some(25.0)), 2.5);
+}
+
+#[test]
+fn a_ttml_file_is_a_track_in_the_language_it_says_playing_its_cues() {
+    let ttml = "<?xml version='1.0' encoding='UTF-8'?>\n\
+                <tt xmlns='http://www.w3.org/ns/ttml' xml:lang='de'><body>\
+                <p begin='1s' end='2s'>Hallo</p><p begin='3s' end='4s'>Welt</p>\
+                </body></tt>";
+    let dfxp = "<tt xmlns='http://www.w3.org/2006/10/ttaf1'><body/></tt>";
+    let folder = folder_of(
+        "ttml",
+        &[
+            ("Movie.mkv", ""),
+            ("Movie.ttml", ttml),
+            ("Movie.en.DFXP", dfxp),
+            ("Movie.fr.ttml", "not TTML"),
+        ],
+    );
+    let path = folder.join("Movie.ttml");
+    let mut listed: Vec<_> = tracks(&folder.join("Movie.mkv"))
+        .into_iter()
+        .map(|track| {
+            let text = track.is_text();
+            let name = track
+                .file
+                .map(|file| file.path.strip_prefix(&folder).unwrap().to_owned());
+            (name, track.codec, track.language, track.title, text)
+        })
+        .collect();
+    listed.sort();
+    let track = |name: &str, language: &str| {
+        let language = Some(language.to_owned());
+        (
+            Some(PathBuf::from(name)),
+            "ttml".to_owned(),
+            language,
+            None,
+            true,
+        )
+    };
+    assert_eq!(
+        listed,
+        [track("Movie.en.DFXP", "en"), track("Movie.ttml", "de")]
+    );
+    // Its cues, as the crate reads them.
+    let video = Video::default();
+    assert_eq!(
+        played(&path, 0, &video),
+        [(1.0, "Hallo".to_owned()), (3.0, "Welt".to_owned())]
+    );
+    let (mut decoder, mut file) =
+        SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
+    let mut next = |until| {
+        let cue = file.next(until)?.cue(&mut decoder, 0.0)?;
+        Some((cue.start, cue.end))
+    };
+    assert_eq!(next(0.5), None);
+    assert_eq!(next(1.0), Some((1.0, Some(2.0))));
+    assert_eq!(next(f64::INFINITY), Some((3.0, Some(4.0))));
+    assert_eq!(next(f64::INFINITY), None);
+    // A seek goes back to those starting a little before it.
+    file.seek(32.0);
+    assert_eq!(
+        file.next(f64::INFINITY)
+            .and_then(|due| due.cue(&mut decoder, 0.0))
+            .map(|cue| cue.start),
+        Some(3.0)
+    );
+    file.seek(33.5);
+    assert!(file.next(f64::INFINITY).is_none());
+    // One that isn't TTML isn't read.
+    let opened = SubtitleFile::open(
+        (&folder.join("Movie.fr.ttml"), 0),
+        0,
+        &video,
+        &AtomicBool::new(false),
+    );
+    assert!(opened.is_err());
 }

@@ -303,12 +303,13 @@ flowchart LR
   SAMI's markup as ASS, cues written), `sami/` (a SYNC's paragraphs of a
   class, a header's classes), `text/`, `bitmap/` (a VobSub index's header,
   a VOB's IFO), `captions/` (CEA-608 in a video's packets, put in the
-  order its pictures show); what each format does and what's left:
+  order its pictures show), `ttml/` (a TTML file read whole: its XML,
+  times, styles and regions); what each format does and what's left:
   `crates/subtitles/FEATURES.md`; its allocations and times:
   `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video, each stream a
-  track, a SAMI file's classes each one; encoding by `chardetng`,
-  converted by FFmpeg's iconv
+  track, a SAMI file's classes each one, a TTML file's cues read whole;
+  encoding by `chardetng`, converted by FFmpeg's iconv
 - `crates/subtitles/src/render/` (`gpui`): text laid out in the settings'
   style (`layout.rs`) or as its script has it (`styled.rs`), painted over
   a block's picture and the Settings preview (`paint.rs`), and drawn into

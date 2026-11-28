@@ -60,7 +60,8 @@ impl Drop for Decoded {
 
 pub struct SubtitleDecoder {
     pub index: usize,
-    decoder: ffmpeg::decoder::Subtitle,
+    /// FFmpeg's decoder of it, unless its cues are given decoded.
+    decoder: Option<ffmpeg::decoder::Subtitle>,
     time_base: f64,
     /// The video's coded size: what bitmaps are placed on when the stream
     /// doesn't say, and on SD video the shape a PGS canvas fits to.
@@ -130,7 +131,7 @@ impl SubtitleDecoder {
             index,
             script,
             defaults,
-            decoder,
+            decoder: Some(decoder),
             time_base: f64::from(time_base),
             canvas,
             till_next: ffmpeg_safe::shown_till_next(parameters.id()),
@@ -147,6 +148,32 @@ impl SubtitleDecoder {
             cea708: None,
             showing: None,
         })
+    }
+
+    /// A decoder for a track read whole, whose cues are given decoded (a
+    /// TTML file's), with nothing to decode itself.
+    pub fn given(index: usize) -> Self {
+        Self {
+            index,
+            decoder: None,
+            time_base: 1.0,
+            canvas: None,
+            script: None,
+            defaults: Defaults::default(),
+            till_next: false,
+            fitted: false,
+            vobsub: vobsub::Index::default(),
+            pgs: None,
+            text: SubtitleText::told(None),
+            srt: false,
+            webvtt: false,
+            header: webvtt::Header::default(),
+            sami: None,
+            class: None,
+            line: String::new(),
+            cea708: None,
+            showing: None,
+        }
     }
 
     /// Decoding the DTVCC packets of a picture's pairs, CEA-708's
@@ -174,7 +201,9 @@ impl SubtitleDecoder {
     }
 
     pub fn reset(&mut self) {
-        self.decoder.flush();
+        if let Some(decoder) = &mut self.decoder {
+            decoder.flush();
+        }
         if let Some(captions) = &mut self.cea708 {
             captions.clear();
         }
@@ -194,7 +223,7 @@ impl SubtitleDecoder {
             crops.read(data);
         }
         let mut subtitle = Decoded(ffmpeg::Subtitle::new());
-        match self.decoder.decode(packet, &mut subtitle.0) {
+        match self.decoder.as_mut()?.decode(packet, &mut subtitle.0) {
             Ok(true) => {}
             Ok(false) => return None,
             Err(err) => {
@@ -314,11 +343,14 @@ impl SubtitleDecoder {
 
     /// The size bitmaps are placed on: the stream's own, else the video's.
     fn canvas(&self) -> Option<(u32, u32)> {
+        let Some(decoder) = &self.decoder else {
+            return self.canvas;
+        };
         // SAFETY: the decoder's context is valid while it is. Read through
         // the pointer, never a reference: it holds the file's numbers, which
         // its Rust enums may have no variant for.
         let (width, height) = unsafe {
-            let raw = self.decoder.as_ptr();
+            let raw = decoder.as_ptr();
             ((*raw).width, (*raw).height)
         };
         if width > 0 && height > 0 {

@@ -26,8 +26,8 @@ fn cues_of(path: &Path, video: &Video) -> Vec<Cue> {
     let (mut decoder, mut file) =
         SubtitleFile::open((path, 0), 0, video, &AtomicBool::new(false)).unwrap();
     let mut cues = Vec::new();
-    while let Some(packet) = file.next(f64::INFINITY) {
-        cues.extend(decoder.decode(packet, 0.0));
+    while let Some(due) = file.next(f64::INFINITY) {
+        cues.extend(due.cue(&mut decoder, 0.0));
     }
     cues
 }
@@ -715,8 +715,8 @@ fn an_ass_files_lines_are_drawn_with_its_fonts_then_the_videos() {
     };
     let (mut decoder, mut file) =
         SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
-    let packet = file.next(f64::INFINITY).unwrap();
-    let content = decoder.decode(packet, 0.0).unwrap().content.unwrap();
+    let due = file.next(f64::INFINITY).unwrap();
+    let content = due.cue(&mut decoder, 0.0).unwrap().content.unwrap();
     let fonts = content.texts[0]
         .styled
         .as_ref()
@@ -746,8 +746,8 @@ fn a_subtitle_files_lines_are_drawn_with_its_attachments_then_the_videos() {
     };
     let (mut decoder, mut file) =
         SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
-    let packet = file.next(f64::INFINITY).unwrap();
-    let content = decoder.decode(packet, 0.0).unwrap().content.unwrap();
+    let due = file.next(f64::INFINITY).unwrap();
+    let content = due.cue(&mut decoder, 0.0).unwrap().content.unwrap();
     assert_eq!(content.texts[0].text, "Hello");
     let fonts = content.texts[0]
         .styled

@@ -1,11 +1,12 @@
 //! Subtitles for a cast: every cue of a text track in the media, of a
-//! subtitle file, or of the CEA-608 or CEA-708 captions a video stream's
-//! packets carry, read once through the `subtitles` crate as the player reads them,
-//! and written as WebVTT (for HLS and Chromecast) or SRT (for DLNA TVs).
+//! subtitle file (TTML's read whole, as FFmpeg can't), or of the CEA-608
+//! or CEA-708 captions a video stream's packets carry, read once through
+//! the `subtitles` crate as the player reads them, and written as WebVTT
+//! (for HLS and Chromecast) or SRT (for DLNA TVs).
 //! Picture subtitles (PGS, DVD) have no text: they go drawn into the
 //! video, where it is re-encoded (see `overlay`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -20,6 +21,7 @@ use subtitles::captions::{Captions, Cea708, Kind, Ordered, Video};
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
+use subtitles::ttml;
 use subtitles::webvtt::{self, CueBox};
 
 use crate::Error;
@@ -80,6 +82,11 @@ pub(crate) fn read(
     source: &Source,
     stop: Arc<AtomicBool>,
 ) -> Result<Vec<Cue>, Error> {
+    if let SubtitleSource::File { path, .. } = subtitles
+        && ttml::is_named(path)
+    {
+        return read_ttml(path);
+    }
     // An embedded track is timed from the start of the media it is in; a
     // file from zero, where the media starts too.
     let (mut input, offset, index, encoding, class) = match subtitles {
@@ -138,6 +145,20 @@ pub(crate) fn read(
         if let Some(given) = words.cue(&mut decoder, &packet, (time_base, offset)) {
             gathered.take(given);
         }
+    }
+    Ok(gathered.cues())
+}
+
+/// Every cue of the TTML file at `path`, which FFmpeg can't read: read
+/// whole by the `subtitles` crate, timed from zero.
+fn read_ttml(path: &Path) -> Result<Vec<Cue>, Error> {
+    let bytes = std::fs::read(path)
+        .map_err(|err| Error::Source(format!("can't read {}: {err}", path.display())))?;
+    let document = ttml::Document::read(&bytes)
+        .ok_or_else(|| Error::Unsupported(format!("{} isn't TTML", path.display())))?;
+    let mut gathered = Gathered::default();
+    for shown in document.cues {
+        gathered.take((shown.start, shown.end, shown.texts));
     }
     Ok(gathered.cues())
 }

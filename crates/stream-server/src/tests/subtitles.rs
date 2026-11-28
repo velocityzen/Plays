@@ -307,6 +307,33 @@ fn a_webvtt_cue_in_a_region_is_cast_at_the_regions_bottom() {
 }
 
 #[test]
+fn a_ttml_file_is_read_whole_its_regions_cast_where_they_are() {
+    let ttml = "<tt xmlns='http://www.w3.org/ns/ttml' \
+                xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><layout>\
+                <region xml:id='low' tts:origin='10% 80%' tts:extent='80% 10%' \
+                tts:displayAlign='after' tts:textAlign='center'/></layout></head><body>\
+                <p begin='0.2s' end='1s' region='low'>Hi<br/>there</p><p begin='2s'>Last</p>\
+                </body></tt>";
+    let cues = cues_of(written("ttml", "file.TTML", ttml));
+    assert_eq!(
+        webvtt(&cues, None, None),
+        "WEBVTT\n\n\
+         00:00:00.200 --> 00:00:01.000 line:90%,end position:10%,line-left size:80%\n\
+         Hi\nthere\n\n\
+         00:00:02.000 --> 00:00:06.000\nLast\n\n"
+    );
+    let not = written("ttml", "not.dfxp", "<html/>");
+    let media = Source::File(std::path::PathBuf::from("unused.mp4"));
+    let file = SubtitleSource::File {
+        path: not,
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    assert!(read(&file, &media, Arc::new(AtomicBool::new(false))).is_err());
+}
+
+#[test]
 fn a_files_stream_is_read_by_its_index() {
     let srt = |text| format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
     let english = written("streams", "en.srt", srt("Hello"));

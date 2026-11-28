@@ -256,9 +256,43 @@ To do:
 Drawn: regions where the display window puts them, colour tables,
 time-outs; on 720×576 without a display definition, on screen and cast.
 
+## TTML
+
+`.ttml` and `.dfxp` files beside the video, read whole (FFmpeg reads
+neither): TTML 1's, 2's and DFXP's namespaces; IMSC and EBU-TT-D as TTML;
+UTF-8, UTF-16, else Latin-1; the language its root's `xml:lang` says.
+
+Timed: `begin`, `end` and `dur` of `body`, `div`, `p` and `span`, within
+their parents, in turn in a `seq`; clock times, in frames and sub-frames
+too, and offsets in `h`, `m`, `s`, `ms`, `f` and `t`, by `ttp:frameRate`,
+`frameRateMultiplier`, `subFrameRate` and `tickRate`; what shows changes
+as a paragraph or a span begins or ends.
+
+Styled: styles referred to (chained), a region's, and inline, down from
+the body: `tts:color` and `backgroundColor` (under file styles),
+`fontWeight`, `fontStyle`, `textDecoration`, `textAlign`, `visibility`,
+`display`; spaces as `xml:space` says; `<br/>`.
+
+Placed: a region's `tts:origin` and `tts:extent` (percentages, pixels of
+the root's `tts:extent`, cells of `ttp:cellResolution`) and
+`tts:displayAlign`, its paragraphs one text in its box; on screen and
+cast.
+
+Different on purpose:
+
+- a paragraph in no region, or one that can't be placed, at the bottom
+  in the middle, as other text
+- a paragraph's background behind its text, not its block
+- hidden text left out with its place
+- a region's background, `set`, images and metadata passed over
+
+To do:
+
+- MM-611 `tts:fontSize`, `tts:fontFamily`
+- MM-615 TTML in MP4 (`stpp`) and Matroska
+
 ## Not read
 
-- TTML and IMSC: MM-615
 - Teletext, ARIB, HDMV TextST: MM-616
 
 ## The crate

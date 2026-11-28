@@ -1,0 +1,738 @@
+//! TTML, and the profiles of it subtitles are written in (IMSC, EBU-TT-D,
+//! DFXP), in files of their own (`.ttml`, `.dfxp`), which FFmpeg can't
+//! read: read whole, into what shows from each moment a paragraph or a
+//! span of one begins or ends to the next, as TTML's intermediate
+//! documents have it, each region's paragraphs one text, placed where
+//! the region is.
+
+mod style;
+mod time;
+mod xml;
+
+use std::borrow::Cow;
+use std::ops::Range;
+use std::path::Path;
+
+use self::style::{Length, Sheet, Style};
+use self::time::Rates;
+use self::xml::{Attributes, Name, Namespace, Reader, Token};
+use crate::webvtt::{Anchor, CueBox, Line};
+use crate::{Align, Placement, Span, Text};
+
+/// The extensions of TTML files.
+pub const EXTENSIONS: [&str; 2] = ["ttml", "dfxp"];
+
+/// Whether the file at `path` is named as a TTML file is, whatever the
+/// case of its extension.
+pub fn is_named(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
+}
+
+/// What a TTML document shows.
+#[derive(Debug, Default, PartialEq)]
+pub struct Document {
+    /// Its language, as its root's `xml:lang` says.
+    pub language: Option<String>,
+    /// What shows, in time order, one after another.
+    pub cues: Vec<Shown>,
+}
+
+/// What shows from `start` till `end`, in seconds: the text of each
+/// region that has any then.
+#[derive(Debug, PartialEq)]
+pub struct Shown {
+    pub start: f64,
+    /// `None` where it shows till the media's end.
+    pub end: Option<f64>,
+    pub texts: Vec<Text>,
+}
+
+impl Document {
+    /// The document `bytes` hold, if they're TTML: its root a `tt`.
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let (language, builder) = build(bytes)?;
+        Some(Self {
+            language,
+            cues: builder.shown(),
+        })
+    }
+
+    /// The language of the document `bytes` hold, as its root says, if
+    /// they're TTML; the rest isn't read.
+    pub fn language(bytes: &[u8]) -> Option<Option<String>> {
+        let document = decode(bytes);
+        root(&mut Reader::new(&document), &mut Builder::default())
+    }
+}
+
+/// The document `bytes` hold read, if they're TTML: its language, and
+/// its paragraphs.
+fn build(bytes: &[u8]) -> Option<(Option<String>, Builder)> {
+    let document = decode(bytes);
+    let mut reader = Reader::new(&document);
+    let mut builder = Builder::default();
+    let language = root(&mut reader, &mut builder)?;
+    while let Some(token) = reader.next() {
+        match token {
+            Token::Start {
+                name, attributes, ..
+            } => builder.start(name, &attributes),
+            Token::End(_) => builder.end(),
+            Token::Text(text) => builder.text(&text),
+        }
+    }
+    Some((language, builder))
+}
+
+/// The document's root read, if it's a `tt`: its language.
+fn root(reader: &mut Reader<'_>, builder: &mut Builder) -> Option<Option<String>> {
+    loop {
+        match reader.next()? {
+            Token::Start {
+                name, attributes, ..
+            } if name.is("tt") => return Some(builder.root(&attributes)),
+            Token::Text(_) => {}
+            _ => return None,
+        }
+    }
+}
+
+/// `bytes` as text: UTF-16 where its mark or its first `<` says, else
+/// UTF-8, else Latin-1.
+fn decode(bytes: &[u8]) -> Cow<'_, str> {
+    let utf16 = |bytes: &[u8], read: fn([u8; 2]) -> u16| {
+        let units = bytes.as_chunks::<2>().0.iter().map(|pair| read(*pair));
+        Cow::Owned(
+            char::decode_utf16(units)
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect(),
+        )
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [b'<', 0, ..] => utf16(bytes, u16::from_le_bytes),
+        [0, b'<', ..] => utf16(bytes, u16::from_be_bytes),
+        _ => match std::str::from_utf8(bytes) {
+            Ok(text) => Cow::Borrowed(text),
+            Err(_) => Cow::Owned(bytes.iter().map(|&byte| char::from(byte)).collect()),
+        },
+    }
+}
+
+/// The elements read, as where they are allows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Element {
+    Head,
+    Styling,
+    Layout,
+    Region,
+    Body,
+    Div,
+    P,
+    Span,
+    Br,
+    /// One whose content's passed over, but its own attributes read.
+    Read,
+}
+
+/// A region set out in the layout.
+#[derive(Debug)]
+struct Region {
+    id: Box<str>,
+    /// The styles it refers to, and those it holds and its own
+    /// attributes say, the latter over the former.
+    refers: String,
+    nested: Style,
+    inline: Style,
+    /// Those applied, once the styles are all set out.
+    style: Style,
+    /// Where its text goes, if it can be placed.
+    placed: Option<Placed>,
+}
+
+/// Where a region's text goes: its line, its left and width, and which
+/// third of the picture that's in.
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+    line: Line,
+    across: (f32, f32),
+    placement: Placement,
+}
+
+/// An element of the body's, as it's timed and styled.
+#[derive(Clone, Debug)]
+struct Frame {
+    begin: f64,
+    end: f64,
+    /// Whether its children follow one another, and where the next one
+    /// begins if they do.
+    sequence: bool,
+    next: f64,
+    style: Style,
+    region: Option<usize>,
+    /// Whether its spaces and line feeds are kept (`xml:space`).
+    preserve: bool,
+}
+
+/// A paragraph read: when it shows, where, how its rows line up, and its
+/// runs of text.
+#[derive(Debug)]
+struct Paragraph {
+    begin: f64,
+    end: f64,
+    region: Option<usize>,
+    align: Option<Align>,
+    runs: Range<usize>,
+}
+
+/// Text of a paragraph's, styled and timed alike: where it is in what's
+/// read, how it looks and how long it is, and when it shows.
+#[derive(Debug)]
+struct Run {
+    at: usize,
+    span: Span,
+    begin: f64,
+    end: f64,
+    /// Whether its spaces are kept (`xml:space`).
+    preserve: bool,
+}
+
+#[derive(Default)]
+struct Builder {
+    rates: Rates,
+    /// The root container's size in pixels, across and down, where it
+    /// says, and its grid's columns and rows.
+    size: [Option<f32>; 2],
+    cells: [f32; 2],
+    preserve: bool,
+    sheet: Sheet,
+    regions: Vec<Region>,
+    /// The elements open below the root, and those of the body's content
+    /// as they're timed and styled.
+    open: Vec<Element>,
+    frames: Vec<Frame>,
+    /// How deep in elements passed over it is.
+    skipping: usize,
+    paragraphs: Vec<Paragraph>,
+    runs: Vec<Run>,
+    text: String,
+    /// Where the paragraph open's runs and text begin.
+    paragraph: Option<(usize, usize)>,
+}
+
+/// A grid's columns and rows where its document doesn't say.
+const CELLS: [f32; 2] = [32.0, 15.0];
+
+impl Builder {
+    /// What the root element says of the document; its language.
+    fn root(&mut self, attributes: &Attributes<'_, '_>) -> Option<String> {
+        self.rates = Rates::of(attributes);
+        self.cells = attributes
+            .get(Namespace::Parameter, "cellResolution")
+            .and_then(|value| {
+                let mut parts = value.split_ascii_whitespace().map(str::parse::<f32>);
+                let cells = [parts.next()?.ok()?, parts.next()?.ok()?];
+                cells.iter().all(|count| *count >= 1.0).then_some(cells)
+            })
+            .unwrap_or(CELLS);
+        if let Some(extent) = attributes.get(Namespace::Styling, "extent") {
+            let mut parts = extent.split_ascii_whitespace().map(|part| {
+                part.strip_suffix("px")
+                    .and_then(|pixels| pixels.parse::<f32>().ok())
+            });
+            self.size = [parts.next().flatten(), parts.next().flatten()];
+        }
+        self.preserve = attributes.get(Namespace::Xml, "space").as_deref() == Some("preserve");
+        attributes
+            .get(Namespace::Xml, "lang")
+            .map(|language| language.trim().to_owned())
+            .filter(|language| !language.is_empty())
+    }
+
+    fn start(&mut self, name: Name<'_>, attributes: &Attributes<'_, '_>) {
+        if self.skipping > 0 {
+            self.skipping += 1;
+            return;
+        }
+        let parent = self.open.last().copied();
+        let element = match (parent, name.namespace, name.local) {
+            (_, namespace, _) if namespace != Namespace::Ttml => None,
+            (None, _, "head") => Some(Element::Head),
+            (Some(Element::Head), _, "styling") => Some(Element::Styling),
+            (Some(Element::Head), _, "layout") => Some(Element::Layout),
+            (Some(Element::Styling), _, "style") => {
+                self.sheet.add(attributes);
+                Some(Element::Read)
+            }
+            (Some(Element::Layout), _, "region") => self.region(attributes),
+            (Some(Element::Region), _, "style") => {
+                if let Some(region) = self.regions.last_mut() {
+                    region.nested = region.nested.and(&Style::read(attributes));
+                    if let Some(refers) = attributes.get(Namespace::None, "style") {
+                        region.refers.push(' ');
+                        region.refers.push_str(&refers);
+                    }
+                }
+                Some(Element::Read)
+            }
+            (None, _, "body") => {
+                self.resolve();
+                Some(Element::Body)
+            }
+            (Some(Element::Body | Element::Div), _, "div") => Some(Element::Div),
+            (Some(Element::Body | Element::Div), _, "p") => Some(Element::P),
+            (Some(Element::P | Element::Span), _, "span") => Some(Element::Span),
+            (Some(Element::P | Element::Span), _, "br") => Some(Element::Br),
+            _ => None,
+        };
+        let Some(element) = element else {
+            self.skipping = 1;
+            return;
+        };
+        if matches!(
+            element,
+            Element::Body | Element::Div | Element::P | Element::Span
+        ) {
+            let Some(frame) = self.frame(element, attributes) else {
+                self.skipping = 1;
+                return;
+            };
+            if element == Element::P {
+                self.paragraph = Some((self.runs.len(), self.text.len()));
+            }
+            self.frames.push(frame);
+        }
+        if element == Element::Br {
+            self.trim();
+            if let Some(frame) = self.frames.last() {
+                let (style, begin, end) = (frame.style, frame.begin, frame.end);
+                let preserve = frame.preserve;
+                let at = self.text.len();
+                self.text.push('\n');
+                self.run(at, &style, (begin, end), preserve);
+            }
+        }
+        self.open.push(element);
+    }
+
+    /// A region of the layout's, if it has an id to be named by.
+    fn region(&mut self, attributes: &Attributes<'_, '_>) -> Option<Element> {
+        let id = attributes.get(Namespace::Xml, "id")?;
+        self.regions.push(Region {
+            id: id.into(),
+            refers: attributes
+                .get(Namespace::None, "style")
+                .unwrap_or_default()
+                .into_owned(),
+            nested: Style::default(),
+            inline: Style::read(attributes),
+            style: Style::default(),
+            placed: None,
+        });
+        Some(Element::Region)
+    }
+
+    /// The styles, and the regions' styles and places, worked out, once
+    /// the head's set them out.
+    fn resolve(&mut self) {
+        self.sheet.resolve();
+        for region in &mut self.regions {
+            region.style = self
+                .sheet
+                .referred(&region.refers)
+                .and(&region.nested)
+                .and(&region.inline);
+        }
+        let (size, cells) = (self.size, self.cells);
+        for region in &mut self.regions {
+            region.placed = placed(&region.style, size, cells);
+        }
+    }
+
+    /// How a content element is timed and styled, within its parent; none
+    /// where it isn't shown (`tts:display="none"`).
+    fn frame(&self, element: Element, attributes: &Attributes<'_, '_>) -> Option<Frame> {
+        let parent = self.frames.last();
+        // Its times are offsets, never before its parent's begin.
+        let (till, reference) = match parent {
+            Some(parent) if parent.sequence => (parent.end, parent.next),
+            Some(parent) => (parent.end, parent.begin),
+            None => (f64::INFINITY, 0.0),
+        };
+        let time = |name| {
+            attributes
+                .get(Namespace::None, name)
+                .and_then(|value| self.rates.seconds(&value))
+        };
+        let begin = reference + time("begin").unwrap_or(0.0);
+        let mut end = time("end").map_or(f64::INFINITY, |end| reference + end);
+        if let Some(duration) = time("dur") {
+            end = end.min(begin + duration);
+        }
+        let own = self.sheet.of(attributes);
+        if own.display_none {
+            return None;
+        }
+        let region = match attributes.get(Namespace::None, "region") {
+            Some(id) => self.regions.iter().rposition(|region| *region.id == *id),
+            None => parent.and_then(|parent| parent.region),
+        };
+        let mut style = match parent {
+            // A span's what's behind its paragraph's text too.
+            Some(parent) if element == Element::Span => parent.style.and(&own),
+            Some(parent) => parent.style.inherited().and(&own),
+            None => own,
+        };
+        if element == Element::P
+            && let Some(region) = region.and_then(|region| self.regions.get(region))
+        {
+            style = region.style.inherited().and(&style);
+        }
+        Some(Frame {
+            begin,
+            end: end.min(till),
+            sequence: attributes.get(Namespace::None, "timeContainer").as_deref() == Some("seq"),
+            next: begin,
+            style,
+            region,
+            preserve: match attributes.get(Namespace::Xml, "space").as_deref() {
+                Some("preserve") => true,
+                Some("default") => false,
+                _ => parent.map_or(self.preserve, |parent| parent.preserve),
+            },
+        })
+    }
+
+    fn end(&mut self) {
+        if self.skipping > 0 {
+            self.skipping -= 1;
+            return;
+        }
+        let Some(element) = self.open.pop() else {
+            return;
+        };
+        if !matches!(
+            element,
+            Element::Body | Element::Div | Element::P | Element::Span
+        ) {
+            return;
+        }
+        if element == Element::P {
+            self.paragraph_end();
+        }
+        let Some(frame) = self.frames.pop() else {
+            return;
+        };
+        // In a sequence, the next begins as this ends.
+        if let Some(parent) = self.frames.last_mut() {
+            parent.next = frame.end;
+        }
+    }
+
+    /// The paragraph open ends: its runs are one, if it shows.
+    fn paragraph_end(&mut self) {
+        self.trim();
+        let (Some((first, _)), Some(frame)) = (self.paragraph.take(), self.frames.last()) else {
+            return;
+        };
+        if first < self.runs.len() && frame.begin < frame.end {
+            self.paragraphs.push(Paragraph {
+                begin: frame.begin,
+                end: frame.end,
+                region: frame.region,
+                align: frame.style.text_align,
+                runs: first..self.runs.len(),
+            });
+        }
+    }
+
+    /// Text of the paragraph open's, its spaces run together as XML's
+    /// default has them, where they aren't kept.
+    fn text(&mut self, text: &str) {
+        let Some((_, start)) = self.paragraph.filter(|_| self.skipping == 0) else {
+            return;
+        };
+        let Some(frame) = self.frames.last() else {
+            return;
+        };
+        if frame.style.hidden == Some(true) || frame.begin >= frame.end {
+            return;
+        }
+        let (style, begin, end, preserve) = (frame.style, frame.begin, frame.end, frame.preserve);
+        let at = self.text.len();
+        for c in text.chars() {
+            match c {
+                '\r' if preserve => {}
+                '\n' if preserve => self.text.push('\n'),
+                ' ' | '\t' | '\n' | '\r' => {
+                    let before = self.text[start..].chars().next_back();
+                    if preserve || !matches!(before, None | Some(' ' | '\n')) {
+                        self.text.push(' ');
+                    }
+                }
+                c => self.text.push(c),
+            }
+        }
+        self.run(at, &style, (begin, end), preserve);
+    }
+
+    /// The paragraph open's text from `at` on as a run, or as more of the
+    /// last if it's styled and timed alike.
+    fn run(&mut self, at: usize, style: &Style, (begin, end): (f64, f64), preserve: bool) {
+        let len = self.text.len() - at;
+        if len == 0 {
+            return;
+        }
+        let span = Span {
+            len,
+            italic: style.italic.unwrap_or(false),
+            bold: style.bold.unwrap_or(false),
+            underline: style.underline.unwrap_or(false),
+            strikeout: style.strikeout.unwrap_or(false),
+            color: style.color,
+            background: style.background.flatten(),
+            look: None,
+        };
+        let first = self.paragraph.map_or(0, |(first, _)| first);
+        if let Some(last) = self.runs[first..].last_mut()
+            && same_look(&last.span, &span)
+            && (last.begin, last.end, last.preserve) == (begin, end, preserve)
+        {
+            last.span.len += len;
+            return;
+        }
+        self.runs.push(Run {
+            at,
+            span,
+            begin,
+            end,
+            preserve,
+        });
+    }
+
+    /// A space ending the paragraph open's line goes, where spaces aren't
+    /// kept.
+    fn trim(&mut self) {
+        let Some((first, start)) = self.paragraph else {
+            return;
+        };
+        if self.frames.last().is_some_and(|frame| frame.preserve)
+            || self.text.len() <= start
+            || !self.text.ends_with(' ')
+        {
+            return;
+        }
+        self.text.pop();
+        if let Some(run) = self.runs[first..].last_mut() {
+            run.span.len -= 1;
+            if run.span.len == 0 {
+                self.runs.pop();
+            }
+        }
+    }
+
+    /// What shows from each moment a paragraph or a run begins or ends to
+    /// the next, those alike one after another as one.
+    fn shown(self) -> Vec<Shown> {
+        let mut moments = Vec::with_capacity(2 * (self.paragraphs.len() + self.runs.len()));
+        moments.extend(
+            self.paragraphs
+                .iter()
+                .flat_map(|paragraph| [paragraph.begin, paragraph.end])
+                .chain(self.runs.iter().flat_map(|run| [run.begin, run.end])),
+        );
+        moments.sort_by(f64::total_cmp);
+        moments.dedup();
+        let mut order: Vec<usize> = (0..self.paragraphs.len()).collect();
+        order.sort_by(|a, b| {
+            self.paragraphs[*a]
+                .begin
+                .total_cmp(&self.paragraphs[*b].begin)
+        });
+        let mut next = 0;
+        let mut showing: Vec<usize> = Vec::new();
+        // Each moment's texts, a region's each, made in the same buffers,
+        // and copied out at their size where they're new.
+        let mut regions: Vec<Option<usize>> = Vec::new();
+        let mut made: Vec<Text> = Vec::new();
+        // Most often one a paragraph.
+        let mut cues: Vec<Shown> = Vec::with_capacity(self.paragraphs.len());
+        for pair in moments.windows(2) {
+            let (start, end) = (pair[0], pair[1]);
+            while let Some(&at) = order.get(next)
+                && self.paragraphs[at].begin <= start
+            {
+                showing.push(at);
+                next += 1;
+            }
+            showing.retain(|&at| self.paragraphs[at].end > start);
+            showing.sort_unstable();
+            regions.clear();
+            for paragraph in showing.iter().map(|&at| &self.paragraphs[at]) {
+                let runs = self.runs[paragraph.runs.clone()]
+                    .iter()
+                    .filter(|run| run.begin <= start && end <= run.end);
+                let region = paragraph
+                    .region
+                    .filter(|&region| self.regions[region].placed.is_some());
+                let at = match regions.iter().position(|known| *known == region) {
+                    Some(at) => at,
+                    None => {
+                        regions.push(region);
+                        let at = regions.len() - 1;
+                        match made.get_mut(at) {
+                            Some(text) => self.place(text, region, paragraph.align),
+                            None => made.push(self.text_in(region, paragraph.align)),
+                        }
+                        at
+                    }
+                };
+                append(&mut made[at], runs, &self.text);
+            }
+            let texts = || {
+                made[..regions.len()]
+                    .iter()
+                    .filter(|text| !text.text.trim().is_empty())
+            };
+            let end = end.is_finite().then_some(end);
+            match cues.last_mut() {
+                Some(last) if last.end == Some(start) && last.texts.iter().eq(texts()) => {
+                    last.end = end;
+                }
+                _ if texts().next().is_none() => {}
+                _ => {
+                    let mut copied = Vec::with_capacity(texts().count());
+                    copied.extend(texts().cloned());
+                    cues.push(Shown {
+                        start,
+                        end,
+                        texts: copied,
+                    });
+                }
+            }
+        }
+        cues
+    }
+
+    /// `text` emptied, and placed where `region` is, its rows lined up as
+    /// `align` says (`text_in`).
+    fn place(&self, text: &mut Text, region: Option<usize>, align: Option<Align>) {
+        let placed = self.text_in(region, align);
+        text.text.clear();
+        text.spans.clear();
+        text.placement = placed.placement;
+        text.align = placed.align;
+        text.cue_box = placed.cue_box;
+    }
+
+    /// An empty text, placed where `region` is, its rows lined up as
+    /// `align` says, else from the start in a region and in the middle
+    /// without one.
+    fn text_in(&self, region: Option<usize>, align: Option<Align>) -> Text {
+        let placed = region.and_then(|region| self.regions[region].placed);
+        let align = align.unwrap_or(match placed {
+            Some(_) => Align::Left,
+            None => Align::Center,
+        });
+        Text {
+            text: String::new(),
+            spans: Vec::new(),
+            placement: placed.map_or(Placement::Bottom, |placed| placed.placement),
+            align,
+            cue_box: placed.map(|placed| CueBox {
+                line: Some(placed.line),
+                across: Some(placed.across),
+                align,
+                region: None,
+            }),
+            styled: None,
+            timed: None,
+        }
+    }
+}
+
+/// Where the text of a region `style` sets out goes, on a root container
+/// of `size` pixels, if given, and `cells` columns and rows.
+fn placed(style: &Style, size: [Option<f32>; 2], cells: [f32; 2]) -> Option<Placed> {
+    let origin = style.origin.unwrap_or([Length::Share(0.0); 2]);
+    let extent = style.extent.unwrap_or([Length::Share(1.0); 2]);
+    let share = |length: Length, axis: usize| length.share(size[axis], cells[axis]);
+    let (left, top) = (share(origin[0], 0)?, share(origin[1], 1)?);
+    let (width, height) = (share(extent[0], 0)?, share(extent[1], 1)?);
+    let anchor = style.display_align.unwrap_or(Anchor::Start);
+    Some(Placed {
+        line: Line::Share {
+            at: top + height * anchor.share(),
+            anchor,
+        },
+        across: (left, width),
+        placement: match anchor {
+            Anchor::Start => Placement::Top,
+            Anchor::Center => Placement::Middle,
+            Anchor::End => Placement::Bottom,
+        },
+    })
+}
+
+/// A paragraph's `runs` added to `text`, on a line of their own after
+/// what's there; a space starting or ending its line, or following
+/// another, passed over where spaces aren't kept, as where a span between
+/// two doesn't show then.
+fn append<'a>(text: &mut Text, runs: impl Iterator<Item = &'a Run>, read: &str) {
+    let mut started = false;
+    let mut kept = false;
+    for run in runs {
+        let mut piece = &read[run.at..run.at + run.span.len];
+        let line_start = !started || text.text.ends_with([' ', '\n']);
+        if !run.preserve && line_start {
+            piece = piece.strip_prefix(' ').unwrap_or(piece);
+        }
+        if piece.is_empty() {
+            continue;
+        }
+        if !started {
+            if !text.text.is_empty() {
+                text.text.push('\n');
+                if let Some(last) = text.spans.last_mut() {
+                    last.len += 1;
+                }
+            }
+            started = true;
+        }
+        text.text.push_str(piece);
+        let span = Span {
+            len: piece.len(),
+            ..run.span
+        };
+        match text.spans.last_mut() {
+            Some(last) if same_look(last, &span) => last.len += span.len,
+            _ => text.spans.push(span),
+        }
+        kept = run.preserve;
+    }
+    if started && !kept && text.text.ends_with(' ') {
+        text.text.pop();
+        if let Some(last) = text.spans.last_mut() {
+            last.len -= 1;
+            if last.len == 0 {
+                text.spans.pop();
+            }
+        }
+    }
+}
+
+/// Whether two spans look alike, however long.
+fn same_look(a: &Span, b: &Span) -> bool {
+    Span { len: 0, ..*a } == Span { len: 0, ..*b }
+}
+
+#[cfg(test)]
+#[path = "tests/ttml.rs"]
+mod tests;

@@ -4,6 +4,7 @@
 //! - each format's reading: ASS and SSA (`ass`), WebVTT (`webvtt`),
 //!   SubRip's markup (`srt`), SAMI's SYNCs and classes (`sami`), plain
 //!   text (`text`), and bitmaps' pictures (`bitmap`)
+//! - TTML files, which FFmpeg can't read, read whole (`ttml`)
 //! - cues written as WebVTT and SubRip, as casts take them (`webvtt`,
 //!   `srt`)
 //! - CEA-608 captions read from a video's own packets (`captions`)
@@ -15,7 +16,8 @@
 //!
 //! Decoding is FFmpeg's, outside: every text format reaches here as ASS
 //! events or plain text, but SubRip's and SAMI's, which come as they're
-//! written, and bitmaps as palette indices. Where a picture shows, turned
+//! written, TTML's, which FFmpeg can't read and comes as a file, and
+//! bitmaps as palette indices. Where a picture shows, turned
 //! and cropped, is the player's to say, through `render::Framing`.
 
 pub mod ass;
@@ -30,6 +32,7 @@ mod style;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod text;
+pub mod ttml;
 pub mod webvtt;
 mod ycbcr;
 

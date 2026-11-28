@@ -158,7 +158,7 @@ One Plays runs at a time: `plays FILE…` hands files to the one running.
   `Movie.en.srt`, `Movie.English.forced.ass` and so on, also in a `Subs`
   or `Subtitles` folder, and everything in `Subs/Movie/`. Each language
   of a SAMI file or a VobSub index, and each track of a `.mks`, is a
-  track of its own.
+  track of its own. TTML (`.ttml`, `.dfxp`) too.
 - **Cover art**: a sound file's own, else `cover.jpg` (or `.jpeg`, `.png`,
   `.tif`, `.tiff`) beside it.
 - **Settings** are in `~/Library/Application Support/plays/settings.json`

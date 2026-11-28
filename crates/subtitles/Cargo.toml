@@ -63,6 +63,10 @@ name = "webvtt"
 harness = false
 
 [[bench]]
+name = "ttml"
+harness = false
+
+[[bench]]
 name = "render"
 harness = false
 required-features = ["gpui"]
