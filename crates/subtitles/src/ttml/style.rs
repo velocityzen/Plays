@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use super::xml::{Attributes, Namespace};
 use crate::Align;
+use crate::css;
 use crate::cue::font_number;
-use crate::srt::named_color;
 use crate::webvtt::Anchor;
 
 /// What a style says, each where it says it.
@@ -371,13 +371,7 @@ fn family(value: &str) -> Option<Option<&str>> {
         "proportionalSansSerif",
         "proportionalSerif",
     ];
-    let first = value.split(',').next()?.trim();
-    let name = match first.as_bytes() {
-        [quote @ (b'"' | b'\''), .., end] if end == quote => &first[1..first.len() - 1],
-        _ if GENERIC.contains(&first) => return Some(None),
-        _ => first,
-    };
-    (!name.is_empty()).then_some(Some(name))
+    css::family(value, &GENERIC)
 }
 
 /// The first of `ids`, and what's after it.
@@ -392,25 +386,16 @@ fn next_id(ids: &str) -> Option<(&str, &str)> {
 /// A TTML colour, 0xRRGGBBAA: `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`,
 /// `rgba(r,g,b,a)` in 0 to 255, or a name.
 pub fn color(value: &str) -> Option<u32> {
-    if let Some(hex) = value.strip_prefix('#') {
-        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        let number = u32::from_str_radix(hex, 16).ok()?;
-        return match hex.len() {
-            6 => Some(number << 8 | 0xFF),
-            8 => Some(number),
-            _ => None,
-        };
+    if let Some(digits) = value.strip_prefix('#') {
+        let (rgb, alpha) = css::hex(digits).filter(|_| matches!(digits.len(), 6 | 8))?;
+        return Some(rgb << 8 | u32::from(alpha));
     }
-    if let Some(args) = value
-        .strip_prefix("rgba(")
-        .or_else(|| value.strip_prefix("rgb("))
-        .and_then(|args| args.strip_suffix(')'))
-    {
+    let function = css::arguments(value, "rgba")
+        .map(|args| (args, 4))
+        .or_else(|| Some((css::arguments(value, "rgb")?, 3)));
+    if let Some((args, count)) = function {
         let mut channels = args.split(',').map(|channel| channel.trim().parse::<u8>());
         let mut rgba = [0xFF; 4];
-        let count = if value.starts_with("rgba(") { 4 } else { 3 };
         for channel in &mut rgba[..count] {
             *channel = channels.next()?.ok()?;
         }
@@ -418,7 +403,7 @@ pub fn color(value: &str) -> Option<u32> {
     }
     match value {
         "transparent" => Some(0),
-        name => named_color(name).map(|rgb| rgb << 8 | 0xFF),
+        name => css::named(name).map(|rgb| rgb << 8 | 0xFF),
     }
 }
 

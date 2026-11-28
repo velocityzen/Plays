@@ -8,7 +8,7 @@ use crate::ass::{self as script, Dialogue, Script};
 use crate::cue::{CueContent, Fonts};
 use crate::render::layout::{Framing, text_marks};
 use crate::render::raster;
-use crate::render::testing::{Canvas, Encoded, GREY, Known, Turned, canvas, extent, near};
+use crate::render::testing::{Canvas, GREY, Turned, Upright, canvas, extent, near};
 use crate::style::SubtitleStyle;
 use crate::ycbcr::{Matrix, YCbCr};
 
@@ -544,8 +544,8 @@ fn border_units(info: &str, framing: Option<&dyn Framing>) -> (f32, f32) {
 
 #[test]
 fn outlines_and_shadows_are_in_the_canvas_the_layout_or_the_videos_pixels() {
-    let hd = &Known(Some((1920.0, 1080.0)));
-    let unknown = &Known(None);
+    let hd = &Upright(Some((1920.0, 1080.0)), None);
+    let unknown = &Upright(None, None);
     let scaled = "ScaledBorderAndShadow: yes";
     assert_eq!(border_units(scaled, Some(hd)), (2.0, 2.0));
     assert_eq!(
@@ -1744,7 +1744,7 @@ fn moved_in(effect: &str, info: &str, video: Option<(f32, f32)>) -> (f32, f32) {
         origin: point(px(0.), px(0.)),
         size: size(px(640.), px(360.)),
     };
-    let framing = Known(video);
+    let framing = Upright(video, None);
     let place = TextPlace {
         picture,
         framing: Some(&framing),
@@ -2095,7 +2095,7 @@ fn painted_in(matrix: &str, video: Option<YCbCr>, text: &str) -> (Vec<Hsla>, Vec
             &SubtitleStyle::default(),
             &font,
             (640.0, 360.0),
-            Some(&Encoded(video)),
+            Some(&Upright(None, video)),
             &mut Places::default(),
             window,
         )

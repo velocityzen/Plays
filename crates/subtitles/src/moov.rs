@@ -11,6 +11,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use crate::mp4;
+
 /// The sample entries read: WebVTT's and timed text's.
 pub const CODES: [[u8; 4]; 2] = [*b"wvtt", *b"tx3g"];
 /// The most of a track's sample descriptions read; a text track's are a
@@ -208,26 +210,11 @@ fn each_box<F: Read + Seek>(
         let Some(header) = read_span(file, (at, end), &mut header) else {
             return;
         };
-        let (Some(size), Some(&kind)) = (
-            header.first_chunk::<4>(),
-            header.get(4..).and_then(<[u8]>::first_chunk::<4>),
-        ) else {
+        let Some((kind, length, size)) = mp4::header(header) else {
             return;
         };
-        let (content, next) = match u32::from_be_bytes(*size) {
-            0 => (at + 8, Some(end)),
-            1 => {
-                let Some(large) = header.get(8..).and_then(<[u8]>::first_chunk::<8>) else {
-                    return;
-                };
-                let size = u64::from_be_bytes(*large);
-                (at + 16, at.checked_add(size).filter(|_| size >= 16))
-            }
-            size => (
-                at + 8,
-                at.checked_add(u64::from(size)).filter(|_| size >= 8),
-            ),
-        };
+        let content = at + u64::from(length);
+        let next = size.map_or(Some(end), |size| at.checked_add(size));
         let Some(next) = next.filter(|next| *next <= end) else {
             return;
         };

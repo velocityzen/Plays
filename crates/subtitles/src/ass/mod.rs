@@ -8,6 +8,8 @@
 mod dialogue;
 mod script;
 mod tags;
+#[cfg(test)]
+mod testing;
 
 pub use dialogue::Dialogue;
 pub use script::Script;

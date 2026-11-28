@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use super::text::{Element, Style};
+use crate::css;
 use crate::cue::font_number;
-use crate::srt::named_color;
 
 /// The rules of a file's STYLE blocks, in the order they apply: by
 /// specificity, then as they're written.
@@ -469,13 +469,7 @@ fn family(value: &str) -> Option<Option<&str>> {
         "fantasy",
         "system-ui",
     ];
-    let first = value.split(',').next()?.trim();
-    let name = match first.as_bytes() {
-        [quote @ (b'"' | b'\''), .., end] if end == quote => &first[1..first.len() - 1],
-        _ if GENERIC.contains(&first) => return Some(None),
-        _ => first,
-    };
-    (!name.is_empty()).then_some(Some(name))
+    css::family(value, &GENERIC)
 }
 
 /// Whether `font-weight: value` is bold, where it's read.
@@ -499,32 +493,10 @@ fn italic(value: &str) -> Option<bool> {
 
 /// A CSS colour, 0xRRGGBB, and its alpha.
 fn color(value: &str) -> Option<(u32, u8)> {
-    if let Some(hex) = value.strip_prefix('#') {
-        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        let number = u32::from_str_radix(hex, 16).ok()?;
-        // Each of three or four digits twice.
-        let doubled = |number: u32| {
-            (0..3).fold(0, |rgb, at| {
-                let digit = number >> (8 - at * 4) & 0xF;
-                (rgb << 8) | (digit * 0x11)
-            })
-        };
-        return match hex.len() {
-            3 => Some((doubled(number), 0xFF)),
-            4 => Some((doubled(number >> 4), (number & 0xF) as u8 * 0x11)),
-            6 => Some((number, 0xFF)),
-            8 => Some((number >> 8, number as u8)),
-            _ => None,
-        };
+    if let Some(digits) = value.strip_prefix('#') {
+        return css::hex(digits);
     }
-    let function = ["rgba(", "rgb("].iter().find_map(|name| {
-        value
-            .get(..name.len())
-            .filter(|start| start.eq_ignore_ascii_case(name))
-            .and_then(|_| value[name.len()..].strip_suffix(')'))
-    });
+    let function = css::arguments(value, "rgba").or_else(|| css::arguments(value, "rgb"));
     if let Some(args) = function {
         let mut parts = args
             .split([',', '/', ' ', '\t'])
@@ -563,7 +535,7 @@ fn color(value: &str) -> Option<(u32, u8)> {
     if value.eq_ignore_ascii_case("rebeccapurple") {
         return Some((0x66_33_99, 0xFF));
     }
-    named_color(value)
+    css::named(value)
         .or_else(|| {
             // Grey as gray, and gray as grey, as CSS knows both.
             let mut swapped = [0_u8; 24];
@@ -574,7 +546,7 @@ fn color(value: &str) -> Option<(u32, u8)> {
                 .windows(4)
                 .position(|word| word == b"grey" || word == b"gray")?;
             swapped[at + 2] ^= b'a' ^ b'e';
-            named_color(std::str::from_utf8(swapped).ok()?)
+            css::named(std::str::from_utf8(swapped).ok()?)
         })
         .map(|rgb| (rgb, 0xFF))
 }

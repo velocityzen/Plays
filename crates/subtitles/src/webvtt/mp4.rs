@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 
 use super::Header;
+use crate::mp4::boxes;
 
 /// A sample entry's or a sample's code: `wvtt`, as FFmpeg gives it.
 pub const TAG: u32 = u32::from_le_bytes(*b"wvtt");
@@ -49,27 +50,6 @@ fn of_kind(bytes: &[u8], kind: [u8; 4]) -> Option<&[u8]> {
     boxes(bytes)
         .find(|(known, _)| *known == kind)
         .map(|(_, content)| content)
-}
-
-/// The boxes `bytes` holds, each its type and content, as far as they're
-/// whole.
-pub(crate) fn boxes(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
-    std::iter::from_fn(move || {
-        let (size, after) = rest.split_first_chunk::<4>()?;
-        let (kind, after) = after.split_first_chunk::<4>()?;
-        let (content, next) = match u32::from_be_bytes(*size) {
-            // To the end.
-            0 => (after, &[][..]),
-            1 => {
-                let (size, after) = after.split_first_chunk::<8>()?;
-                let size = usize::try_from(u64::from_be_bytes(*size)).ok()?;
-                after.split_at_checked(size.checked_sub(16)?)?
-            }
-            size => after.split_at_checked(usize::try_from(size).ok()?.checked_sub(8)?)?,
-        };
-        rest = next;
-        Some((*kind, content))
-    })
 }
 
 #[cfg(test)]

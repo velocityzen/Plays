@@ -10,8 +10,8 @@ use std::sync::Arc;
 use super::dialogue::Dialogue;
 use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{
-    Align, BorderStyle, CharStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll,
-    Styled, Syllable, Text, TextBuilder, Wrap, merge_spans,
+    Align, BorderStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll, Span, Styled,
+    Syllable, Text, TextBuilder, Wrap, merge_spans,
 };
 use crate::ycbcr::YCbCr;
 
@@ -453,7 +453,7 @@ struct Tagged {
 /// `clip`, for a line of `base` that scrolls up or down, only where it
 /// does, as libass clips one: within its canvas if it has none.
 fn scrolled(clip: Option<Clip>, base: &Base) -> Option<Clip> {
-    let Some(scroll) = base.scroll.filter(|scroll| !scroll.is_across()) else {
+    let Some(scroll) = base.scroll.filter(|scroll| !scroll.direction.is_across()) else {
         return clip;
     };
     let [top, bottom] = scroll.between;
@@ -553,7 +553,7 @@ pub fn parse_event(event: &str, script: Option<&Script>, defaults: &Defaults) ->
 /// A line in `style`, of `script` if it has one.
 fn parse_in(source: &str, script: Option<(&Script, &Dialogue)>, style: &Style) -> Option<Text> {
     let scroll = script.and_then(|(script, line)| line.scroll(script));
-    let banner = scroll.is_some_and(|scroll| scroll.is_across());
+    let banner = scroll.is_some_and(|scroll| scroll.direction.is_across());
     let mut line = Tagged::read(source, script.map(|(script, _)| script), style, banner);
     let base = Base {
         state: State::of(style),
@@ -863,17 +863,17 @@ fn sized(first: &State, base: &Base) -> f32 {
 
 /// How a letter in `state` looks: under a script, as `karaoke` has it;
 /// without one, in its fill where that isn't white, and in `font`.
-fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>, font: u8) -> CharStyle {
+fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>, font: u8) -> Span {
     let fill = state.look.fill >> 8;
-    CharStyle {
+    Span {
         italic: state.italic,
         bold: state.bold,
         underline: state.look.underline,
         strikeout: state.look.strikeout,
         color: (base.margins.is_none() && fill != WHITE).then_some(fill),
-        background: None,
         look: base.margins.map(|_| state.letter(karaoke)),
         font,
+        ..Span::default()
     }
 }
 

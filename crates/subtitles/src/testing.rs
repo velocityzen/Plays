@@ -158,6 +158,35 @@ pub fn mov_text_sample(text: &str, boxes: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         .collect()
 }
 
+/// A track header of `version` (1 its times in 64 bits, else 32): track
+/// `id`, `duration` long, moved to `at` and `size` big, 16.16.
+pub fn mp4_tkhd(
+    version: u8,
+    id: u32,
+    duration: u32,
+    at: (i32, i32),
+    (width, height): (u32, u32),
+) -> Vec<u8> {
+    let wide = usize::from(version == 1) * 4;
+    let duration = if version == 1 {
+        u64::from(duration).to_be_bytes().to_vec()
+    } else {
+        duration.to_be_bytes().to_vec()
+    };
+    let size = [width << 16, height << 16].map(u32::to_be_bytes).concat();
+    let content = [
+        &[version, 0, 0, 3][..],
+        &vec![0; 8 + 2 * wide],
+        &id.to_be_bytes(),
+        &[0; 4],
+        &duration,
+        &[0; 16],
+        &matrix(at),
+        &size,
+    ];
+    mp4_box(b"tkhd", &content.concat())
+}
+
 /// A matrix that moves what it's applied to to `(x, y)`, 16.16.
 fn matrix((x, y): (i32, i32)) -> Vec<u8> {
     let matrix = [
@@ -183,20 +212,11 @@ fn text_mp4(
     placed: Option<Placed>,
 ) -> Vec<u8> {
     let data: Vec<&[u8]> = samples.iter().map(|(_, data)| &data[..]).collect();
-    let duration = samples
-        .iter()
-        .map(|(length, _)| length)
-        .sum::<u32>()
-        .to_be_bytes();
+    let length = samples.iter().map(|(length, _)| length).sum::<u32>();
+    let duration = length.to_be_bytes();
     let count = u32::try_from(samples.len()).unwrap().to_be_bytes();
     let full = |kind: &[u8; 4], content: &[u8]| mp4_box(kind, &[&[0; 4][..], content].concat());
     let ((width, height), [x, y, wide, high]) = placed.unwrap_or_default();
-    let header = |id: u32, at, (width, height)| {
-        let start = [&[0, 0, 0, 3][..], &[0; 8], &id.to_be_bytes(), &[0; 4]].concat();
-        let size = [width << 16, height << 16].map(u32::to_be_bytes).concat();
-        let end = [&[0; 16][..], &matrix(at), &size].concat();
-        [start, duration.to_vec(), end].concat()
-    };
     let thousand = 1000u32.to_be_bytes();
     let entry = [&[0; 6][..], &[0, 1], fields].concat();
     let times: Vec<u8> = samples
@@ -245,12 +265,12 @@ fn text_mp4(
             mp4_box(b"minf", &minf.concat()),
         ];
         let region = (wide.cast_unsigned(), high.cast_unsigned());
-        let tkhd = header(1, (x, y), region);
-        let trak = [mp4_box(b"tkhd", &tkhd), mp4_box(b"mdia", &mdia.concat())];
+        let tkhd = mp4_tkhd(0, 1, length, (x, y), region);
+        let trak = [tkhd, mp4_box(b"mdia", &mdia.concat())];
         // A picture's track, of no samples, after it.
         let picture = placed.map(|_| {
-            let tkhd = header(2, (0, 0), (width, height));
-            let trak = [mp4_box(b"tkhd", &tkhd), mp4_box(b"mdia", &mdhd)];
+            let tkhd = mp4_tkhd(0, 2, length, (0, 0), (width, height));
+            let trak = [tkhd, mp4_box(b"mdia", &mdhd)];
             mp4_box(b"trak", &trak.concat())
         });
         let mvhd = [

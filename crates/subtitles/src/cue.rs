@@ -480,14 +480,6 @@ pub struct Marquee {
 }
 
 impl Marquee {
-    /// Whether it moves its text across, or up or down.
-    pub fn is_across(&self) -> bool {
-        matches!(
-            self.direction,
-            ScrollDirection::Left | ScrollDirection::Right
-        )
-    }
-
     /// It `since` milliseconds into its cue.
     #[must_use]
     pub fn at(self, since: i64) -> Self {
@@ -536,15 +528,14 @@ pub enum ScrollDirection {
     Down,
 }
 
-impl Scroll {
-    /// Whether it moves its line across, a banner, or up or down.
-    pub fn is_across(&self) -> bool {
-        matches!(
-            self.direction,
-            ScrollDirection::Left | ScrollDirection::Right
-        )
+impl ScrollDirection {
+    /// Whether it's across, a banner's, or up or down.
+    pub fn is_across(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
     }
+}
 
+impl Scroll {
     /// How far it's moved its line, in units of a script `canvas` long
     /// its way, its layout else `video` pixels (else the canvas) long:
     /// its delay in whole pixels of that, a millisecond at least.
@@ -814,20 +805,6 @@ impl CueQueue {
     }
 }
 
-/// How a character of a line looks.
-#[derive(Clone, Copy, Default, PartialEq)]
-pub(crate) struct CharStyle {
-    pub italic: bool,
-    pub bold: bool,
-    pub underline: bool,
-    pub strikeout: bool,
-    pub color: Option<u32>,
-    pub background: Option<u32>,
-    pub look: Option<Look>,
-    /// From 1, which of the line's fonts it's in (`TextBuilder::font`).
-    pub font: u8,
-}
-
 /// The number of font `name` among `fonts`, from 0, it added if it's new;
 /// none past 255 of them, as a span counts its text's from 1.
 pub(crate) fn font_number(name: &str, fonts: &mut Vec<Arc<str>>) -> Option<u8> {
@@ -864,7 +841,7 @@ pub(crate) struct TextBuilder {
     spans: Vec<Span>,
     /// How the last letter kept looks, or the first character, if none is
     /// yet.
-    last: Option<CharStyle>,
+    last: Option<Span>,
     /// Whether the line so far has more than spaces, and any line has.
     started: bool,
     any: bool,
@@ -904,8 +881,8 @@ impl TextBuilder {
         number
     }
 
-    /// `c`, styled as `style` says.
-    pub(crate) fn push(&mut self, c: char, style: CharStyle) {
+    /// `c`, styled as `style` says, its length aside.
+    pub(crate) fn push(&mut self, c: char, style: Span) {
         self.last.get_or_insert(style);
         match c {
             '\n' => {
@@ -953,18 +930,11 @@ impl TextBuilder {
         self.started = false;
     }
 
-    fn add(&mut self, c: char, style: CharStyle) {
+    fn add(&mut self, c: char, style: Span) {
         self.text.push(c);
         let span = Span {
             len: c.len_utf8(),
-            italic: style.italic,
-            bold: style.bold,
-            underline: style.underline,
-            strikeout: style.strikeout,
-            color: style.color,
-            background: style.background,
-            look: style.look,
-            font: style.font,
+            ..style
         };
         match self.spans.last_mut() {
             Some(last)

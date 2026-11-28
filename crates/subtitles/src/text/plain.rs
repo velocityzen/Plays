@@ -1,7 +1,7 @@
 //! Text as it is: what FFmpeg decodes of a text format that isn't turned
 //! into ASS.
 
-use crate::cue::{Align, CharStyle, Placement, Text, TextBuilder};
+use crate::cue::{Align, Placement, Span, Text, TextBuilder};
 
 /// Plain text, as it is: its lines trimmed, blank ones dropped.
 pub fn parse_plain(source: &str) -> Option<Text> {
@@ -13,11 +13,11 @@ pub fn parse_plain(source: &str) -> Option<Text> {
         .filter(|line| !line.is_empty())
     {
         if !first {
-            text.push('\n', CharStyle::default());
+            text.push('\n', Span::default());
         }
         first = false;
         for c in line.chars() {
-            text.push(c, CharStyle::default());
+            text.push(c, Span::default());
         }
     }
     text.finish((Placement::Bottom, Align::Center), None)

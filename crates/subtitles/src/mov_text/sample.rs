@@ -8,8 +8,9 @@ use std::borrow::Cow;
 
 use super::entry::{CONTINUOUS_KARAOKE, Entry, Style, text_box_of};
 use crate::Text;
-use crate::cue::{CharStyle, TextBuilder};
-use crate::webvtt::mp4::boxes;
+use crate::cue::{Span, TextBuilder};
+use crate::mp4::boxes;
+use crate::utf16;
 
 /// How long blinking text shows, then how long it doesn't, in seconds.
 pub const BLINK: f64 = 0.5;
@@ -237,13 +238,13 @@ impl<'a> Sample<'a> {
             }
             let linked = self.links.iter().any(|&link| within(Some(link), at));
             let color = if linked { LINK } else { style.color >> 8 };
-            let mut looks = CharStyle {
+            let mut looks = Span {
                 italic: style.italic,
                 bold: style.bold,
                 underline: style.underline || linked,
                 color: (color != WHITE).then_some(color),
                 font: font.1,
-                ..CharStyle::default()
+                ..Span::default()
             };
             if within(self.highlight, at) || within(moment.sung, at) {
                 // Its background in the highlight color; or, without one,
@@ -274,24 +275,7 @@ impl<'a> Sample<'a> {
 
 /// The text of `bytes`: UTF-16 after a byte order mark, else UTF-8.
 fn decoded(bytes: &[u8]) -> Cow<'_, str> {
-    let units = |big: bool| {
-        bytes[2..].as_chunks::<2>().0.iter().map(move |&unit| {
-            if big {
-                u16::from_be_bytes(unit)
-            } else {
-                u16::from_le_bytes(unit)
-            }
-        })
-    };
-    match bytes {
-        [0xFE, 0xFF, ..] => char::decode_utf16(units(true))
-            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect(),
-        [0xFF, 0xFE, ..] => char::decode_utf16(units(false))
-            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect(),
-        _ => String::from_utf8_lossy(bytes),
-    }
+    utf16::marked(bytes).map_or_else(|| String::from_utf8_lossy(bytes), Cow::Owned)
 }
 
 /// A style record's characters, the first and the first past them, and

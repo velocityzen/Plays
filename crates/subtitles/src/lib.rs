@@ -29,10 +29,12 @@
 pub mod ass;
 pub mod bitmap;
 pub mod captions;
+mod css;
 mod cue;
 pub mod demuxed;
 pub mod moov;
 pub mod mov_text;
+mod mp4;
 #[cfg(feature = "gpui")]
 pub mod render;
 pub mod sami;
@@ -42,6 +44,7 @@ mod style;
 pub mod testing;
 pub mod text;
 pub mod ttml;
+mod utf16;
 pub mod webvtt;
 mod ycbcr;
 

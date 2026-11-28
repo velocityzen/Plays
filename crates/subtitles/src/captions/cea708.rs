@@ -5,7 +5,7 @@
 //! edges, fonts and sizes, a window's fill and border, and its effects are
 //! Settings', as other captions' are.
 
-use crate::cue::{Align, CharStyle, Placement, Text, TextBuilder};
+use crate::cue::{Align, Placement, Span, Text, TextBuilder};
 use crate::webvtt::{Anchor, CueBox, Line};
 
 /// The service read: the main captions.
@@ -389,8 +389,8 @@ impl Default for Pen {
 impl Pen {
     /// A character's look: under file styles, colours but the default
     /// pen's, which Settings' stand for.
-    fn style(self) -> CharStyle {
-        CharStyle {
+    fn style(self) -> Span {
+        Span {
             italic: self.italic,
             underline: self.underline,
             color: self
@@ -398,7 +398,7 @@ impl Pen {
                 .filter(|&color| color != WHITE)
                 .map(|color| color >> 8),
             background: self.background.filter(|&background| background != BLACK),
-            ..CharStyle::default()
+            ..Span::default()
         }
     }
 }

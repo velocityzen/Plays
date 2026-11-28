@@ -1,13 +1,9 @@
 use super::*;
 use crate::Placement;
-use crate::testing::{mov_text_entry, mov_text_mp4, mov_text_mp4_on, mov_text_sample, webvtt_mp4};
+use crate::testing::{
+    mov_text_entry, mov_text_mp4, mov_text_mp4_on, mov_text_sample, mp4_box, webvtt_mp4,
+};
 use crate::webvtt::{matroska, mp4};
-
-/// A box of `kind` holding `content`.
-fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
-    let size = u32::try_from(content.len() + 8).unwrap();
-    [&size.to_be_bytes()[..], kind, content].concat()
-}
 
 /// A cue's times, and its texts' words, colours and whether they're
 /// placed.
@@ -34,7 +30,7 @@ fn given(
 
 #[test]
 fn streams_ffmpeg_cant_decode_are_known_by_their_codec_tag_and_header() {
-    let entry = boxed(b"vttC", b"WEBVTT\n\nSTYLE\n::cue { color: red }\n");
+    let entry = mp4_box(b"vttC", b"WEBVTT\n\nSTYLE\n::cue { color: red }\n");
     let Some(Demuxed::Mp4Webvtt(header)) = Demuxed::of("none", mp4::TAG, &entry) else {
         panic!("WebVTT in MP4");
     };
@@ -79,10 +75,10 @@ fn streams_ffmpeg_cant_decode_are_known_by_their_codec_tag_and_header() {
 fn a_packets_cues_are_read_as_its_container_holds_them() {
     let header = "WEBVTT\n\nSTYLE\n::cue(#red) { color: red }\n";
     // MP4's: a sample's cues at once.
-    let mp4 = Demuxed::of("none", mp4::TAG, &boxed(b"vttC", header.as_bytes())).unwrap();
-    let first = [boxed(b"iden", b"red"), boxed(b"payl", b"One")].concat();
-    let second = [boxed(b"sttg", b"line:0"), boxed(b"payl", b"Two")].concat();
-    let sample = [boxed(b"vttc", &first), boxed(b"vttc", &second)].concat();
+    let mp4 = Demuxed::of("none", mp4::TAG, &mp4_box(b"vttC", header.as_bytes())).unwrap();
+    let first = [mp4_box(b"iden", b"red"), mp4_box(b"payl", b"One")].concat();
+    let second = [mp4_box(b"sttg", b"line:0"), mp4_box(b"payl", b"Two")].concat();
+    let sample = [mp4_box(b"vttc", &first), mp4_box(b"vttc", &second)].concat();
     assert_eq!(
         given(&mp4, &sample, None, (1.0, Some(2.0))),
         [(
@@ -94,8 +90,8 @@ fn a_packets_cues_are_read_as_its_container_holds_them() {
             ]
         )]
     );
-    assert_eq!(given(&mp4, &boxed(b"vtte", b""), None, (2.0, None)), []);
-    let blank = boxed(b"vttc", &boxed(b"payl", b" "));
+    assert_eq!(given(&mp4, &mp4_box(b"vtte", b""), None, (2.0, None)), []);
+    let blank = mp4_box(b"vttc", &mp4_box(b"payl", b" "));
     assert_eq!(given(&mp4, &blank, None, (2.0, None)), []);
     // Matroska's: a block's, its settings and identifier beside it.
     let mkv = Demuxed::of("none", 0, header.as_bytes()).unwrap();
@@ -183,11 +179,11 @@ fn an_mp4_webvtt_tracks_header_is_its_files_sample_entrys() {
     let movie = moov::Movie::default();
     let track = moov::Track {
         code: *b"wvtt",
-        entry: boxed(b"vttC", b"WEBVTT\n\nSTYLE\n::cue { color: red }\n"),
+        entry: mp4_box(b"vttC", b"WEBVTT\n\nSTYLE\n::cue { color: red }\n"),
         ..moov::Track::default()
     };
     let read = given_header.clone().in_track(&movie, &track);
-    let sample = boxed(b"vttc", &boxed(b"payl", b"Hi"));
+    let sample = mp4_box(b"vttc", &mp4_box(b"payl", b"Hi"));
     assert_eq!(
         given(&read, &sample, None, (1.0, None)),
         [(1.0, None, vec![("Hi".to_owned(), Some(0xFF_0000), false)])]

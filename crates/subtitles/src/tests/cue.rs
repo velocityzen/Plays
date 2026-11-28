@@ -442,23 +442,12 @@ fn a_scroll_moves_a_unit_each_delay_in_whole_pixels_of_its_layout() {
     // As far as a delay goes.
     let most = (1000.0 / (f64::from(i32::MAX) * 0.5)) as f32;
     assert_eq!(shift(i32::MAX, Some(320.0), None, 1000), most);
-    let banner = Scroll {
-        direction: ScrollDirection::Right,
-        between: [0.0; 2],
-        delay: 1,
-        layout: None,
-        since: 0,
-    };
-    assert!(banner.is_across());
-    for way in [ScrollDirection::Up, ScrollDirection::Down] {
-        assert!(
-            !Scroll {
-                direction: way,
-                ..banner
-            }
-            .is_across()
-        );
-    }
+}
+
+#[test]
+fn left_and_right_are_across_up_and_down_not() {
+    assert!(ScrollDirection::Left.is_across() && ScrollDirection::Right.is_across());
+    assert!(!ScrollDirection::Up.is_across() && !ScrollDirection::Down.is_across());
 }
 
 #[test]
@@ -496,9 +485,9 @@ fn a_lines_fonts_are_numbered_from_1_as_they_come_up_to_255() {
     let font = text.font(&b);
     text.push(
         'x',
-        CharStyle {
+        Span {
             font,
-            ..CharStyle::default()
+            ..Span::default()
         },
     );
     let text = text
@@ -566,16 +555,6 @@ fn a_marquee_comes_in_holds_and_goes_out_at_an_even_speed() {
     assert_eq!(marquee(both, 0.0, 0.25).moved((10.0, -5.0)), -7.5);
     // No way in: all of it its way out.
     assert_eq!(marquee(both, 0.0, 0.5).moved((-5.0, 10.0)), 5.0);
-    // Its way.
-    let across = |direction| {
-        let marquee = Marquee {
-            direction,
-            ..marquee(both, 0.0, 0.0)
-        };
-        marquee.is_across()
-    };
-    assert!(across(ScrollDirection::Left) && across(ScrollDirection::Right));
-    assert!(!across(ScrollDirection::Up) && !across(ScrollDirection::Down));
 }
 
 #[test]

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::Sheet;
-use crate::cue::{Align, CharStyle, Placement, Text, TextBuilder};
+use crate::cue::{Align, Placement, Span, Text, TextBuilder};
 use crate::srt::char_of;
 
 /// How deep elements nest, kept: as SubRip's fonts.
@@ -251,16 +251,16 @@ impl Style {
     }
 
     /// How a character looks in it, in the text's font `font`.
-    fn of_char(self, font: u8) -> CharStyle {
-        CharStyle {
+    fn of_char(self, font: u8) -> Span {
+        Span {
             italic: self.italic,
             bold: self.bold,
             underline: self.underline,
             strikeout: self.strikeout,
             color: self.color,
             background: self.background,
-            look: None,
             font,
+            ..Span::default()
         }
     }
 }

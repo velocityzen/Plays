@@ -485,7 +485,7 @@ fn block(
     // Scrolled across, its rows run on past its box, as a ticker's.
     let ticker = text_box
         .and_then(|text_box| text_box.marquee)
-        .is_some_and(|marquee| marquee.is_across());
+        .is_some_and(|marquee| marquee.direction.is_across());
     let metrics = Metrics {
         wrap_width: if ticker { f32::MAX } else { wrap_width },
         ..*metrics

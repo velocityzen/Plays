@@ -139,11 +139,11 @@ pub(crate) fn near(seen: f32, expected: f32, slack: f32) {
     );
 }
 
-/// An upright picture, shown as big as it's decoded, of so many pixels
-/// across and down, if that's known.
-pub(crate) struct Known(pub(crate) Option<(f32, f32)>);
+/// An upright picture, shown as big as it's decoded: of so many pixels
+/// across and down, and encoded as Y'CbCr as it says, where that's known.
+pub(crate) struct Upright(pub(crate) Option<(f32, f32)>, pub(crate) Option<YCbCr>);
 
-impl Framing for Known {
+impl Framing for Upright {
     fn fit(&self, bounds: Bounds<Pixels>, _: bool) -> Bounds<Pixels> {
         bounds
     }
@@ -159,26 +159,8 @@ impl Framing for Known {
     fn pixels(&self) -> Option<(f32, f32)> {
         self.0
     }
-}
-
-/// An upright picture, shown as big as it's decoded, encoded as Y'CbCr
-/// as it says, if it is.
-pub(crate) struct Encoded(pub(crate) Option<YCbCr>);
-
-impl Framing for Encoded {
-    fn fit(&self, bounds: Bounds<Pixels>, _: bool) -> Bounds<Pixels> {
-        bounds
-    }
-
-    fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32) {
-        (f32::from(shown.size.width), f32::from(shown.size.height))
-    }
-
-    fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
-        (rect, ContentTransform::IDENTITY)
-    }
 
     fn ycbcr(&self) -> Option<YCbCr> {
-        self.0
+        self.1
     }
 }

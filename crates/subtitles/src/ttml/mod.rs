@@ -18,6 +18,7 @@ use std::sync::Arc;
 use self::style::{Length, Sheet, Style};
 use self::time::Rates;
 use self::xml::{Attributes, Name, Namespace, Reader, Token};
+use crate::utf16;
 use crate::webvtt::{Anchor, CueBox, Line};
 use crate::{Align, Placement, Span, Text};
 
@@ -108,19 +109,12 @@ fn root(reader: &mut Reader<'_>, builder: &mut Builder) -> Option<Option<String>
 /// `bytes` as text: UTF-16 where its mark or its first `<` says, else
 /// UTF-8, else Latin-1.
 fn decode(bytes: &[u8]) -> Cow<'_, str> {
-    let utf16 = |bytes: &[u8], read: fn([u8; 2]) -> u16| {
-        let units = bytes.as_chunks::<2>().0.iter().map(|pair| read(*pair));
-        Cow::Owned(
-            char::decode_utf16(units)
-                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect(),
-        )
-    };
+    if let Some(text) = utf16::marked(bytes) {
+        return Cow::Owned(text);
+    }
     match bytes {
-        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
-        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
-        [b'<', 0, ..] => utf16(bytes, u16::from_le_bytes),
-        [0, b'<', ..] => utf16(bytes, u16::from_be_bytes),
+        [b'<', 0, ..] => Cow::Owned(utf16::decode(bytes, u16::from_le_bytes)),
+        [0, b'<', ..] => Cow::Owned(utf16::decode(bytes, u16::from_be_bytes)),
         _ => match std::str::from_utf8(bytes) {
             Ok(text) => Cow::Borrowed(text),
             Err(_) => Cow::Owned(bytes.iter().map(|&byte| char::from(byte)).collect()),

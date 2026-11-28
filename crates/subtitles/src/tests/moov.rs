@@ -1,70 +1,39 @@
 use std::io::Cursor;
 
 use super::*;
+use crate::testing::{mp4_box, mp4_tkhd};
 
 /// The text tracks `file` has.
 fn text_tracks(file: &mut Cursor<impl AsRef<[u8]>>) -> Vec<Track> {
     read(file).tracks
 }
 
-/// A box of `kind` holding `content`.
-fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
-    let size = u32::try_from(content.len() + 8).unwrap();
-    [&size.to_be_bytes()[..], kind, content].concat()
-}
-
-/// A track header of `version`: track `id`, moved to `(x, y)`, `size`
-/// big, 16.16.
-fn tkhd(version: u8, id: u32, (x, y): (i32, i32), (width, height): (u32, u32)) -> Vec<u8> {
-    let wide = usize::from(version == 1) * 4;
-    let mut header = vec![version, 0, 0, 1];
-    header.resize(4 + 8 + 2 * wide, 0);
-    header.extend(id.to_be_bytes());
-    header.resize(header.len() + 4 + 4 + wide + 8 + 8, 0);
-    for entry in [
-        0x1_0000,
-        0,
-        0,
-        0,
-        0x1_0000,
-        0,
-        x * 0x1_0000,
-        y * 0x1_0000,
-        0x4000_0000,
-    ] {
-        header.extend(i32::to_be_bytes(entry));
-    }
-    header.extend((width * 0x1_0000).to_be_bytes());
-    header.extend((height * 0x1_0000).to_be_bytes());
-    boxed(b"tkhd", &header)
-}
-
 /// A track whose header is `header`, its one sample entry coded `code`
 /// holding `fields` after its own 8 bytes.
 fn trak(header: &[u8], code: &[u8; 4], fields: &[u8]) -> Vec<u8> {
-    boxed(b"trak", &[header, &mdia(&stsd(code, fields))].concat())
+    mp4_box(b"trak", &[header, &mdia(&stsd(code, fields))].concat())
 }
 
 /// Sample descriptions of one entry, coded `code`, holding `fields` after
 /// its own 8 bytes.
 fn stsd(code: &[u8; 4], fields: &[u8]) -> Vec<u8> {
-    let entry = boxed(code, &[&[0, 0, 0, 0, 0, 0, 0, 1][..], fields].concat());
-    boxed(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &entry].concat())
+    let entry = mp4_box(code, &[&[0, 0, 0, 0, 0, 0, 0, 1][..], fields].concat());
+    mp4_box(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &entry].concat())
 }
 
 /// A media box whose sample table holds `descriptions`.
 fn mdia(descriptions: &[u8]) -> Vec<u8> {
-    let stbl = boxed(
+    let stbl = mp4_box(
         b"stbl",
-        &[&boxed(b"stts", &[0; 8])[..], descriptions].concat(),
+        &[&mp4_box(b"stts", &[0; 8])[..], descriptions].concat(),
     );
-    let minf = boxed(b"minf", &[boxed(b"nmhd", &[0; 4]), stbl].concat());
-    boxed(b"mdia", &[boxed(b"mdhd", &[0; 24]), minf].concat())
+    let minf = mp4_box(b"minf", &[mp4_box(b"nmhd", &[0; 4]), stbl].concat());
+    mp4_box(b"mdia", &[mp4_box(b"mdhd", &[0; 24]), minf].concat())
 }
 
 /// WebVTT's config, after an entry's own fields.
 fn vttc() -> Vec<u8> {
-    boxed(b"vttC", b"WEBVTT\n\nSTYLE\n::cue { color: red }\n")
+    mp4_box(b"vttC", b"WEBVTT\n\nSTYLE\n::cue { color: red }\n")
 }
 
 fn webvtt() -> Track {
@@ -98,16 +67,16 @@ fn timed_text() -> Track {
 /// A movie of a video, `webvtt()` and `timed_text()`, its media first.
 fn movie() -> Vec<u8> {
     let moov = [
-        boxed(b"mvhd", &[0; 100]),
-        trak(&tkhd(0, 1, (0, 0), (720, 480)), b"avc1", &[0; 70]),
-        trak(&tkhd(0, 2, (10, 400), (640, 80)), b"wvtt", &vttc()),
-        trak(&tkhd(1, 3, (-4, 0), (320, 60)), b"tx3g", b"fields"),
+        mp4_box(b"mvhd", &[0; 100]),
+        trak(&mp4_tkhd(0, 1, 0, (0, 0), (720, 480)), b"avc1", &[0; 70]),
+        trak(&mp4_tkhd(0, 2, 0, (10, 400), (640, 80)), b"wvtt", &vttc()),
+        trak(&mp4_tkhd(1, 3, 0, (-4, 0), (320, 60)), b"tx3g", b"fields"),
     ]
     .concat();
     [
-        boxed(b"ftyp", b"isom\0\0\0\0"),
-        boxed(b"mdat", &[0xAB; 1000]),
-        boxed(b"moov", &moov),
+        mp4_box(b"ftyp", b"isom\0\0\0\0"),
+        mp4_box(b"mdat", &[0xAB; 1000]),
+        mp4_box(b"moov", &moov),
     ]
     .concat()
 }
@@ -120,9 +89,9 @@ fn a_movies_text_tracks_are_read_from_its_moov_wherever_it_is() {
         "after its media, version 1's header too"
     );
     // Before its media, which runs to the end, and with a size of 64 bits.
-    let moov = boxed(
+    let moov = mp4_box(
         b"moov",
-        &trak(&tkhd(0, 2, (10, 400), (640, 80)), b"wvtt", &vttc()),
+        &trak(&mp4_tkhd(0, 2, 0, (10, 400), (640, 80)), b"wvtt", &vttc()),
     );
     let large = [
         &1_u32.to_be_bytes()[..],
@@ -149,7 +118,7 @@ fn a_movie_cut_short_has_its_text_tracks_once_its_moov_is_whole() {
     }
     // Its moov first, its media cut short.
     let moov = &movie[16 + 1008..];
-    let fast = [moov, &boxed(b"mdat", &[0xAB; 100])[..50]].concat();
+    let fast = [moov, &mp4_box(b"mdat", &[0xAB; 100])[..50]].concat();
     assert_eq!(
         text_tracks(&mut Cursor::new(fast)),
         [webvtt(), timed_text()]
@@ -188,7 +157,7 @@ fn boxes_as_short_as_their_headers_and_one_to_the_files_end_are_read() {
     let movie = movie();
     let to_end = [&0_u32.to_be_bytes()[..], &movie[16 + 1008 + 4..]].concat();
     let large = [&1_u32.to_be_bytes()[..], b"skip", &16_u64.to_be_bytes()].concat();
-    let file = [&boxed(b"free", &[])[..], &large, &to_end].concat();
+    let file = [&mp4_box(b"free", &[])[..], &large, &to_end].concat();
     assert_eq!(
         text_tracks(&mut Cursor::new(file)),
         [webvtt(), timed_text()]
@@ -197,31 +166,35 @@ fn boxes_as_short_as_their_headers_and_one_to_the_files_end_are_read() {
 
 #[test]
 fn only_a_tracks_first_media_and_sample_descriptions_are_read() {
-    let header = tkhd(0, 2, (10, 400), (640, 80));
-    let only = |traks: &[u8]| text_tracks(&mut Cursor::new(boxed(b"moov", traks)));
+    let header = mp4_tkhd(0, 2, 0, (10, 400), (640, 80));
+    let only = |traks: &[u8]| text_tracks(&mut Cursor::new(mp4_box(b"moov", traks)));
     let text = stsd(b"wvtt", &vttc());
     let sound = stsd(b"mp4a", &[0; 20]);
     let twice = mdia(&[&text[..], &sound].concat());
     assert_eq!(
-        only(&boxed(b"trak", &[&header[..], &twice].concat())),
+        only(&mp4_box(b"trak", &[&header[..], &twice].concat())),
         [webvtt()],
         "its first descriptions"
     );
     let twice = [&header[..], &mdia(&text), &mdia(&sound)].concat();
-    assert_eq!(only(&boxed(b"trak", &twice)), [webvtt()], "its first media");
+    assert_eq!(
+        only(&mp4_box(b"trak", &twice)),
+        [webvtt()],
+        "its first media"
+    );
     // An entry longer than its descriptions, though more follows them.
     let mut long = text;
     let size = u32::from_be_bytes(*long[16..].first_chunk::<4>().unwrap()) + 8;
     long[16..20].copy_from_slice(&size.to_be_bytes());
-    let long = boxed(b"trak", &[&header[..], &mdia(&long)].concat());
-    let video = trak(&tkhd(0, 1, (0, 0), (720, 480)), b"avc1", &[0; 70]);
+    let long = mp4_box(b"trak", &[&header[..], &mdia(&long)].concat());
+    let video = trak(&mp4_tkhd(0, 1, 0, (0, 0), (720, 480)), b"avc1", &[0; 70]);
     assert_eq!(only(&[long, video].concat()), []);
 }
 
 #[test]
 fn only_text_tracks_entries_are_read_as_long_as_they_are_short() {
-    let only = |trak: Vec<u8>| text_tracks(&mut Cursor::new(boxed(b"moov", &trak)));
-    let header = tkhd(0, 2, (10, 400), (640, 80));
+    let only = |trak: Vec<u8>| text_tracks(&mut Cursor::new(mp4_box(b"moov", &trak)));
+    let header = mp4_tkhd(0, 2, 0, (10, 400), (640, 80));
     assert_eq!(only(trak(&header, b"mp4a", &[0; 20])), []);
     assert_eq!(only(trak(&header, b"wvtt", &[])).len(), 1, "empty");
     let long = vec![0; usize::try_from(MOST).unwrap()];
@@ -235,7 +208,7 @@ fn only_text_tracks_entries_are_read_as_long_as_they_are_short() {
     // With no header, it can't be known by its stream.
     let headless = trak(&[], b"wvtt", &vttc());
     assert_eq!(only(headless), []);
-    let short = boxed(b"tkhd", &[0; 83]);
+    let short = mp4_box(b"tkhd", &[0; 83]);
     assert_eq!(
         only(trak(&short, b"wvtt", &vttc())),
         [],
@@ -247,19 +220,19 @@ fn only_text_tracks_entries_are_read_as_long_as_they_are_short() {
 fn a_movies_picture_is_as_big_as_its_biggest_other_track() {
     assert_eq!(read(&mut Cursor::new(movie())).size, Some((720.0, 480.0)));
     let moov = [
-        trak(&tkhd(0, 1, (0, 0), (0, 0)), b"mp4a", &[0; 28]),
-        trak(&tkhd(0, 2, (0, 0), (160, 120)), b"jpeg", &[0; 70]),
-        trak(&tkhd(0, 3, (0, 0), (1920, 1080)), b"hvc1", &[0; 70]),
-        trak(&tkhd(0, 4, (0, 0), (640, 360)), b"avc1", &[0; 70]),
-        trak(&tkhd(0, 5, (0, 0), (3840, 2160)), b"tx3g", &[]),
+        trak(&mp4_tkhd(0, 1, 0, (0, 0), (0, 0)), b"mp4a", &[0; 28]),
+        trak(&mp4_tkhd(0, 2, 0, (0, 0), (160, 120)), b"jpeg", &[0; 70]),
+        trak(&mp4_tkhd(0, 3, 0, (0, 0), (1920, 1080)), b"hvc1", &[0; 70]),
+        trak(&mp4_tkhd(0, 4, 0, (0, 0), (640, 360)), b"avc1", &[0; 70]),
+        trak(&mp4_tkhd(0, 5, 0, (0, 0), (3840, 2160)), b"tx3g", &[]),
     ]
     .concat();
-    let movie = read(&mut Cursor::new(boxed(b"moov", &moov)));
+    let movie = read(&mut Cursor::new(mp4_box(b"moov", &moov)));
     assert_eq!(movie.size, Some((1920.0, 1080.0)), "not its text's");
     assert_eq!(movie.tracks.len(), 1);
-    let sound = boxed(
+    let sound = mp4_box(
         b"moov",
-        &trak(&tkhd(0, 1, (0, 0), (0, 0)), b"mp4a", &[0; 28]),
+        &trak(&mp4_tkhd(0, 1, 0, (0, 0), (0, 0)), b"mp4a", &[0; 28]),
     );
     assert_eq!(read(&mut Cursor::new(sound)).size, None);
 }

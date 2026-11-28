@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::webvtt::mp4::boxes;
+use crate::mp4::boxes;
 use crate::webvtt::{Anchor, CueBox, Line};
 use crate::{Align, Marquee, Placement, ScrollDirection, TextBox};
 

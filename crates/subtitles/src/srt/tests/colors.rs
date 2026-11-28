@@ -17,9 +17,4 @@ fn colors_are_read_as_ffmpeg_reads_them() {
     assert_eq!(parse("12345"), None);
     assert_eq!(parse("nope"), None);
     assert_eq!(parse(""), None);
-    assert!(
-        NAMES
-            .windows(2)
-            .all(|pair| pair[0].0.to_ascii_lowercase() < pair[1].0.to_ascii_lowercase())
-    );
 }
