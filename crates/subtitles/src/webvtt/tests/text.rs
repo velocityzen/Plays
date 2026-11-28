@@ -5,7 +5,7 @@ use super::*;
 type Run = (String, [bool; 3], Option<u32>, Option<u32>);
 
 fn runs(source: &str) -> Vec<Run> {
-    let text = parse(source).expect(source);
+    let text = parse(source, &Sheet::default(), None).expect(source);
     let mut at = 0;
     text.spans
         .iter()
@@ -24,7 +24,7 @@ fn runs(source: &str) -> Vec<Run> {
 }
 
 fn words(source: &str) -> String {
-    parse(source).expect(source).text
+    parse(source, &Sheet::default(), None).expect(source).text
 }
 
 fn plain(words: &str) -> Run {
@@ -34,7 +34,9 @@ fn plain(words: &str) -> Run {
 const YELLOW: u32 = 0xFF_FF_00;
 const BLUE: u32 = 0x00_00_FF;
 const RED: u32 = 0xFF_00_00;
-const BLACK: u32 = 0x00_00_00;
+/// What's behind text, opaque blue and black.
+const BEHIND_BLUE: u32 = 0x00_00_FF_FF;
+const BEHIND_BLACK: u32 = 0x00_00_00_FF;
 
 #[test]
 fn bold_italic_and_underline_are_kept_with_the_default_classes_colours() {
@@ -53,7 +55,7 @@ fn bold_italic_and_underline_are_kept_with_the_default_classes_colours() {
         runs("<c.yellow>Y</c><c.bg_blue.red.loud>R</c><b.cyan>C</b><c.loud>L</c>"),
         [
             ("Y".into(), [false; 3], Some(YELLOW), None),
-            ("R".into(), [false; 3], Some(RED), Some(BLUE)),
+            ("R".into(), [false; 3], Some(RED), Some(BEHIND_BLUE)),
             ("C".into(), [false, true, false], Some(0x00_FF_FF), None),
             plain("L"),
         ]
@@ -62,7 +64,7 @@ fn bold_italic_and_underline_are_kept_with_the_default_classes_colours() {
     // colour of the eight.
     assert_eq!(runs("<c.blue.red>a</c>")[0].2, Some(BLUE));
     assert_eq!(runs("<c.red.blue>a</c>")[0].2, Some(BLUE));
-    assert_eq!(runs("<c.bg_black.bg_white>a</c>")[0].3, Some(BLACK));
+    assert_eq!(runs("<c.bg_black.bg_white>a</c>")[0].3, Some(BEHIND_BLACK));
     for (class, color) in COLORS {
         assert_eq!(runs(&format!("<c.{class}>a</c>"))[0].2, Some(color));
     }
@@ -70,8 +72,13 @@ fn bold_italic_and_underline_are_kept_with_the_default_classes_colours() {
     assert_eq!(
         runs("<c.bg_black><i>a <c.yellow>b</c></i></c>"),
         [
-            ("a ".into(), [true, false, false], None, Some(BLACK)),
-            ("b".into(), [true, false, false], Some(YELLOW), Some(BLACK)),
+            ("a ".into(), [true, false, false], None, Some(BEHIND_BLACK)),
+            (
+                "b".into(),
+                [true, false, false],
+                Some(YELLOW),
+                Some(BEHIND_BLACK)
+            ),
         ]
     );
 }
@@ -138,6 +145,6 @@ fn references_are_read_and_spaces_run_together_as_css_pre_line_has_them() {
     assert_eq!(words("a  \t b\0c"), "a bc");
     assert_eq!(words("\n a <b> </b> \r\n b \rc\n"), "a\nb\nc");
     assert_eq!(words("a\n\nb"), "a\n\nb");
-    assert_eq!(parse(" <b> </b>\t"), None);
-    assert_eq!(parse(""), None);
+    assert_eq!(parse(" <b> </b>\t", &Sheet::default(), None), None);
+    assert_eq!(parse("", &Sheet::default(), None), None);
 }

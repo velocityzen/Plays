@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui::{
     Bounds, ContentTransform, Font, FontStyle, FontWeight, Hsla, Pixels, SharedString, TextAlign,
-    TextRun, Window, WrappedLine, point, px, rgb, size,
+    TextRun, Window, WrappedLine, point, px, rgb, rgba, size,
 };
 
 use crate::cue::{Align, CueContent, Placement, Span, Text};
@@ -467,7 +467,7 @@ fn highlights(
     glyphs(text, lines, place, |i, span, [left, top, width], _| {
         if let Some(background) = span.background {
             let bounds = [left, top, width, line_height];
-            run_on(&mut highlights, (i, bounds, rgb(background).into()));
+            run_on(&mut highlights, (i, bounds, rgba(background).into()));
         }
     });
     highlights

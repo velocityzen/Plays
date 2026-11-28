@@ -238,7 +238,7 @@ fn a_webvtt_cues_classes_colour_its_words_and_a_rubys_text_follows_its_base() {
                <ruby>漢字<rt>かんじ</rt></ruby> <00:01.500>now &amp; then\n\n";
     let texts = decoded("classes.vtt", vtt);
     let hi = Span {
-        background: Some(0x00_00_FF),
+        background: Some(0x00_00_FF_FF),
         ..plain(false, false, false, Some(0xFF_FF_00))
     };
     assert_eq!(
@@ -264,6 +264,33 @@ fn a_webvtt_cues_classes_colour_its_words_and_a_rubys_text_follows_its_base() {
     );
     // Its settings still place it.
     assert_eq!(texts[0].cue_box, CueBox::of("line:0"));
+}
+
+#[test]
+fn a_webvtt_files_style_blocks_style_its_cues() {
+    let vtt = "WEBVTT\n\n\
+               STYLE\n::cue(.loud) { color: #f00; font-weight: bold }\n\
+               ::cue(#intro) { background: rgba(0, 0, 0, 0.5) }\n\n\
+               intro\n00:00.000 --> 00:01.000\n<c.loud>Hi</c> there\n\n\
+               00:01.000 --> 00:02.000\n<c.loud>Bye</c>\n\n";
+    let texts = decoded("styled.vtt", vtt);
+    let behind = |span: Span| Span {
+        background: Some(0x00_00_00_80),
+        ..span
+    };
+    let loud = plain(true, false, false, Some(0xFF_00_00));
+    assert_eq!(
+        looks(&texts),
+        [
+            (
+                "Hi there",
+                Placement::Bottom,
+                Align::Center,
+                vec![behind(loud), behind(plain(false, false, false, None))]
+            ),
+            ("Bye", Placement::Bottom, Align::Center, vec![loud]),
+        ]
+    );
 }
 
 #[test]

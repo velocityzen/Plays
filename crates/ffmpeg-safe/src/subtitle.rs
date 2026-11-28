@@ -119,6 +119,16 @@ pub fn cue_settings(packet: &Packet) -> Option<Cow<'_, str>> {
     .map(String::from_utf8_lossy)
 }
 
+/// The identifier a WebVTT cue's `packet` carries beside its words, if it
+/// has one. Bytes that aren't UTF-8 are replaced.
+pub fn cue_identifier(packet: &Packet) -> Option<Cow<'_, str>> {
+    side_data(
+        packet,
+        ffi::AVPacketSideDataType::AV_PKT_DATA_WEBVTT_IDENTIFIER,
+    )
+    .map(String::from_utf8_lossy)
+}
+
 /// A SubRip cue's `X1:`–`Y2:` coordinates, as its `packet` carries them:
 /// left, top, right and bottom.
 pub fn subtitle_position(packet: &Packet) -> Option<[i32; 4]> {

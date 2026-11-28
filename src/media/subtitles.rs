@@ -79,8 +79,10 @@ pub struct SubtitleDecoder {
     text: SubtitleText,
     /// Whether it's SubRip, read as its packets have it, into `line`.
     srt: bool,
-    /// Whether it's WebVTT, read as its packets have it.
+    /// Whether it's WebVTT, read as its packets have it, looking as its
+    /// file's STYLE blocks say (`sheet`).
     webvtt: bool,
+    sheet: webvtt::Sheet,
     /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
     /// `line`: its paragraphs of `class` alone, if it's given one.
     sami: Option<sami::Reader>,
@@ -129,6 +131,7 @@ impl SubtitleDecoder {
             text: SubtitleText::told(encoding),
             srt: parameters.id() == codec::Id::SUBRIP,
             webvtt: parameters.id() == codec::Id::WEBVTT,
+            sheet: webvtt::Sheet::default(),
             sami: (parameters.id() == codec::Id::SAMI).then(sami::Reader::default),
             class: None,
             line: String::new(),
@@ -140,6 +143,14 @@ impl SubtitleDecoder {
     #[must_use]
     pub fn showing(mut self, class: Option<String>) -> Self {
         self.class = class;
+        self
+    }
+
+    /// A WebVTT track's cues looking as `sheet` says, its file's STYLE
+    /// blocks.
+    #[must_use]
+    pub fn styled(mut self, sheet: webvtt::Sheet) -> Self {
+        self.sheet = sheet;
         self
     }
 
@@ -191,9 +202,11 @@ impl SubtitleDecoder {
                     content.texts.extend(ass::parse(&self.line, None));
                 }
                 Rect::Ass(_) if self.webvtt => {
+                    let id = ffmpeg_safe::cue_identifier(packet);
+                    let source = self.text.packet(packet);
                     content
                         .texts
-                        .extend(webvtt::parse(&self.text.packet(packet)));
+                        .extend(webvtt::parse(&source, &self.sheet, id.as_deref()));
                 }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);

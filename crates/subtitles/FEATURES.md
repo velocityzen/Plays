@@ -126,6 +126,12 @@ Read as it's written, not as FFmpeg decodes it: text, `<b>`, `<i>`,
 text; under file styles), `<v>` and `<lang>` by their words, character
 references; spaces run together as `pre-line` has them.
 
+A file's STYLE blocks, which FFmpeg drops, read from the file: `::cue` and
+`::cue()` of an element's name, classes and `[voice]` or `[lang]`, or a
+cue's `#id`, by specificity, then order, over the default classes; their
+`color`, `background` and `background-color` (with alpha), `font-weight`,
+`font-style` and `text-decoration` (under file styles).
+
 Drawn and cast: each cue's box as its settings place it, `line` (rows from
 the top or bottom, or a percentage down, lined up on it), `position`,
 `size` and `align`; boxes moved clear of each other as the spec moves
@@ -141,11 +147,14 @@ Different on purpose:
 - a box without `position` or `size` as wide as other text wraps
 - `vertical` passed over: text is laid out across only
 - ruby text in parentheses after its base: a row is of one size
-- timestamps passed over: only STYLE's `:past` and `:future` use them
+- timestamps passed over, and with them `:past` and `:future`
+- rules of elements in or beside others passed over
 
 To do:
 
-- MM-615 STYLE, REGION and `region`, WebVTT in MP4
+- MM-611 STYLE's sizes and fonts
+- MM-615 REGION and `region`, WebVTT in MP4 and in Matroska's
+  `S_TEXT/WEBVTT`
 
 ## MP4 timed text (mov_text, tx3g)
 

@@ -279,6 +279,21 @@ fn a_webvtt_cues_words_are_read_as_the_player_reads_them() {
 }
 
 #[test]
+fn a_webvtt_files_style_blocks_style_its_cues_words() {
+    let vtt = "WEBVTT\n\n\
+               STYLE\n::cue(.loud) { font-weight: bold }\n::cue(#calm) { font-style: italic }\n\n\
+               00:00.200 --> 00:01.000\n<c.loud>Hi</c> there\n\n\
+               calm\n00:01.200 --> 00:01.900\nBye\n\n";
+    let cues = cues_of(written("vtt-styles", "styled.vtt", vtt));
+    assert_eq!(
+        webvtt(&cues, None, None),
+        "WEBVTT\n\n\
+         00:00:00.200 --> 00:00:01.000\n<b>Hi</b> there\n\n\
+         00:00:01.200 --> 00:00:01.900\n<i>Bye</i>\n\n"
+    );
+}
+
+#[test]
 fn a_files_stream_is_read_by_its_index() {
     let srt = |text| format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
     let english = written("streams", "en.srt", srt("Hello"));

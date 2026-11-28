@@ -11,7 +11,7 @@
 //! playhead.
 
 use std::fs::{self, DirEntry, File};
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use anyhow::{Context as _, Result, anyhow, bail};
 use ffmpeg::{Dictionary, Packet, codec, media};
 use ffmpeg_next as ffmpeg;
-use subtitles::Fonts;
+use subtitles::{Fonts, webvtt};
 
 use super::source::{is_file, is_folder};
 use super::subtitles::{SubtitleDecoder, attached_fonts};
@@ -434,7 +434,7 @@ impl SubtitleFile {
             log::info!("{}: reading it as {encoding}", path.display());
         }
         let fonts = Fonts::new(attached_fonts(&input), video.fonts.clone());
-        let decoder = SubtitleDecoder::new(
+        let mut decoder = SubtitleDecoder::new(
             index,
             &parameters,
             time_base,
@@ -443,6 +443,10 @@ impl SubtitleFile {
             fonts,
             None,
         )?;
+        // FFmpeg drops a WebVTT file's STYLE blocks.
+        if input.format().name() == "webvtt" {
+            decoder = decoder.styled(webvtt_sheet(path));
+        }
         let mut packets: Vec<Packet> = Vec::new();
         for (stream, packet) in input.packets() {
             if stop.load(Ordering::Relaxed) {
@@ -560,6 +564,18 @@ pub fn text_encoding(path: &Path) -> Option<&'static str> {
         .ok()?;
     let whole = bytes.len() < ENCODING_SAMPLE_BYTES as usize;
     encoding(&bytes, whole)
+}
+
+/// The rules of the STYLE blocks of the WebVTT file at `path`, which it
+/// has before its first cue; none if it can't be read. Not for the UI
+/// thread.
+pub fn webvtt_sheet(path: &Path) -> webvtt::Sheet {
+    File::open(path)
+        .and_then(|file| webvtt::Sheet::read(BufReader::new(file)))
+        .unwrap_or_else(|err| {
+            log::debug!("{}: no STYLE blocks read: {err}", path.display());
+            webvtt::Sheet::default()
+        })
 }
 
 /// The encoding of `bytes`, a whole file or its start, by its iconv name;

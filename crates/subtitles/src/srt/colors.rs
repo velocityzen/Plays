@@ -26,12 +26,16 @@ pub(super) fn parse(value: &str) -> Option<u32> {
             _ => return None,
         }
     } else {
-        NAMES
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(digits))?
-            .1
+        named(digits)?
     };
     Some((rgb >> 16) | (rgb & 0xFF_00) | (rgb & 0xFF) << 16)
+}
+
+/// The color FFmpeg knows by `name`, in any case, as 0xRRGGBB.
+pub(crate) fn named(name: &str) -> Option<u32> {
+    NAMES
+        .iter()
+        .find_map(|(known, rgb)| known.eq_ignore_ascii_case(name).then_some(*rgb))
 }
 
 /// The colors FFmpeg knows by name, as 0xRRGGBB.

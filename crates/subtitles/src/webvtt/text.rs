@@ -3,6 +3,7 @@
 //! every other tag with its classes, so the default colour classes don't
 //! show, and runs a ruby's text on from its base.
 
+use super::Sheet;
 use crate::cue::{Align, CharStyle, Placement, Text, TextBuilder};
 use crate::srt::char_of;
 
@@ -26,25 +27,27 @@ const COLORS: [(&str, u32); 8] = [
 /// What ends a start tag's name or class, and starts its annotation.
 const SPACES: [char; 5] = [' ', '\t', '\n', '\x0C', '\r'];
 
-/// A cue's text: `<b>`, `<i>` and `<u>`, the default colour classes on any
-/// element (under file styles), a ruby's text in parentheses after its
-/// base, `<v>` and `<lang>` by their words alone, timestamps passed over,
-/// character references read; spaces run together as CSS's `pre-line`
-/// has them, and line breaks at its ends dropped. None if it's nothing
-/// but spaces.
-pub fn parse(source: &str) -> Option<Text> {
+/// The text of a cue identified as `id`: `<b>`, `<i>` and `<u>`, the
+/// default colour classes on any element (under file styles), then what
+/// the rules of its file's `sheet` say of it and its elements, a ruby's
+/// text in parentheses after its base, `<v>` and `<lang>` by their words
+/// alone, timestamps passed over, character references read; spaces run
+/// together as CSS's `pre-line` has them, and line breaks at its ends
+/// dropped. None if it's nothing but spaces.
+pub fn parse(source: &str, sheet: &Sheet, id: Option<&str>) -> Option<Text> {
     let source = source.trim_matches(SPACES);
     let mut text = Kept {
         text: TextBuilder::with_capacity(source.len()),
         spaced: false,
     };
     let mut open = Open::default();
+    sheet.cue(id, &mut open.cue);
     let mut at = 0;
     while let Some(c) = source[at..].chars().next() {
         at += c.len_utf8();
         let style = open.style();
         match c {
-            '<' => at = tag(source, at, &mut open, &mut text),
+            '<' => at = tag(source, at, (&mut open, sheet), &mut text),
             '&' => {
                 let (c, next) = reference(source, at);
                 text.put(c, style);
@@ -82,9 +85,10 @@ impl Kept {
 }
 
 /// The tag whose `<` comes just before `at` in `source`, up to its `>` or
-/// the end: an element opened or closed as the spec's rules have it, and
-/// a timestamp or an unknown tag passed over. Where what follows starts.
-fn tag(source: &str, at: usize, open: &mut Open, text: &mut Kept) -> usize {
+/// the end: an element opened, styled as `sheet` says, or closed, as the
+/// spec's rules have it, and a timestamp or an unknown tag passed over.
+/// Where what follows starts.
+fn tag(source: &str, at: usize, (open, sheet): (&mut Open, &Sheet), text: &mut Kept) -> usize {
     let rest = &source[at..];
     let (inside, next) = match rest.find('>') {
         Some(end) => (&rest[..end], at + end + 1),
@@ -104,9 +108,10 @@ fn tag(source: &str, at: usize, open: &mut Open, text: &mut Kept) -> usize {
     if element == Element::RubyText && open.current() != Some(Element::Ruby) {
         return next;
     }
-    let classes = rest
-        .strip_prefix('.')
-        .map_or("", |rest| rest.split(SPACES).next().unwrap_or_default());
+    let (classes, annotation) = match rest.strip_prefix('.') {
+        Some(rest) => rest.split_once(SPACES).unwrap_or((rest, "")),
+        None => ("", rest),
+    };
     let mut style = open.style().with_classes(classes);
     match element {
         Element::Italic => style.italic = true,
@@ -114,6 +119,11 @@ fn tag(source: &str, at: usize, open: &mut Open, text: &mut Kept) -> usize {
         Element::Underline => style.underline = true,
         _ => {}
     }
+    sheet.element(
+        element,
+        (classes, annotation.trim_matches(SPACES)),
+        &mut style,
+    );
     if open.push(element, style) && element == Element::RubyText {
         text.put('(', style);
     }
@@ -141,7 +151,7 @@ fn reference(source: &str, at: usize) -> (char, usize) {
 
 /// The spec's elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Element {
+pub(super) enum Element {
     Class,
     Italic,
     Bold,
@@ -164,7 +174,7 @@ impl Element {
         ("lang", Self::Language),
     ];
 
-    fn named(name: &str) -> Option<Self> {
+    pub(super) fn named(name: &str) -> Option<Self> {
         Self::NAMES
             .iter()
             .find_map(|&(known, element)| (known == name).then_some(element))
@@ -178,14 +188,16 @@ impl Element {
     }
 }
 
-/// How a part of a cue looks, as the elements it's in say.
+/// How a part of a cue looks, as the elements it's in say: its colour
+/// 0xRRGGBB, what's behind it 0xRRGGBBAA.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Style {
-    italic: bool,
-    bold: bool,
-    underline: bool,
-    color: Option<u32>,
-    background: Option<u32>,
+pub(super) struct Style {
+    pub italic: bool,
+    pub bold: bool,
+    pub underline: bool,
+    pub strikeout: bool,
+    pub color: Option<u32>,
+    pub background: Option<u32>,
 }
 
 impl Style {
@@ -207,7 +219,7 @@ impl Style {
             self.color = Some(COLORS[at].1);
         }
         if let Some(at) = background {
-            self.background = Some(COLORS[at].1);
+            self.background = Some(COLORS[at].1 << 8 | 0xFF);
         }
         self
     }
@@ -217,7 +229,7 @@ impl Style {
             italic: self.italic,
             bold: self.bold,
             underline: self.underline,
-            strikeout: false,
+            strikeout: self.strikeout,
             color: self.color,
             background: self.background,
             look: None,
@@ -225,11 +237,13 @@ impl Style {
     }
 }
 
-/// The elements open, innermost last, each with how what's in it looks.
+/// The elements open, innermost last, each with how what's in it looks,
+/// in a cue that looks as `cue` says.
 #[derive(Default)]
 struct Open {
     elements: [(Option<Element>, Style); DEPTH],
     len: usize,
+    cue: Style,
 }
 
 impl Open {
@@ -241,7 +255,7 @@ impl Open {
     fn style(&self) -> Style {
         self.len
             .checked_sub(1)
-            .map_or_else(Style::default, |at| self.elements[at].1)
+            .map_or(self.cue, |at| self.elements[at].1)
     }
 
     /// `element` opened, if there's room; whether it is.

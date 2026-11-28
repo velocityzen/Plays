@@ -176,8 +176,8 @@ pub struct Span {
     /// Its fill, 0xRRGGBB, where tags set one on a line without a script:
     /// drawn under file styles.
     pub color: Option<u32>,
-    /// What's behind it, 0xRRGGBB, where a WebVTT cue's classes set it:
-    /// drawn under file styles.
+    /// What's behind it, 0xRRGGBBAA, where a WebVTT cue's classes or its
+    /// file's STYLE blocks set it: drawn under file styles.
     pub background: Option<u32>,
     /// Its colors and lines, as an ASS or SSA track's script has them.
     pub look: Option<Look>,

@@ -616,7 +616,8 @@ fn highlighted(parts: &[(&str, Option<u32>)]) -> Text {
 
 #[test]
 fn a_spans_background_is_drawn_behind_its_words_under_file_styles() {
-    let (yellow, blue) = (0xFF_FF_00, 0x00_00_FF);
+    // Opaque, and half see-through.
+    let (yellow, blue) = (0xFF_FF_00_FF, 0x00_00_FF_80);
     let mut text = highlighted(&[
         ("HH", None),
         ("HH", Some(yellow)),
@@ -644,7 +645,7 @@ fn a_spans_background_is_drawn_behind_its_words_under_file_styles() {
         {
             near(&[*left, *width], &[x(from), x(to) - x(from)]);
             near(&[*down, *tall], &[top, height]);
-            assert_eq!(*color, Hsla::from(rgb(of)));
+            assert_eq!(*color, Hsla::from(rgba(of)));
         }
         let first_line = marks
             .iter()
