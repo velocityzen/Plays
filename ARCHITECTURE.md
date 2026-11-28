@@ -209,6 +209,8 @@ sound heard. No sound, wall time. A gap in the sound plays as silence.
   packets queued with the video's; frames wait for theirs, paired by time
 - `src/media/decoder/base_layer.rs`: HEVC of more than one layer goes to the
   GPU as its base layer alone, as VideoToolbox won't take MV-HEVC's second view
+- `src/media/decoder/captions.rs`: CEA-608 captions in the video's packets,
+  a track once one carries any, decoded from them while it's picked
 - `src/media/decoder/shared.rs`: what a player and its threads share; each
   seek starts a generation, and nothing from an earlier one is handed out
 - `src/media/player.rs`: the UI-side handle, ticked as its block draws; a
@@ -299,9 +301,10 @@ flowchart LR
   line read once into what its tags do and worked out at a moment from
   it), `webvtt/`, `srt/` (SubRip's and SAMI's markup as ASS), `sami/`
   (a SYNC's paragraphs of a class, a header's classes), `text/`,
-  `bitmap/` (a VobSub index's header, a VOB's IFO); what each
-  format does and what's left: `crates/subtitles/FEATURES.md`; its
-  allocations and times: `crates/subtitles/BENCHMARKS.md`
+  `bitmap/` (a VobSub index's header, a VOB's IFO), `captions/`
+  (CEA-608 in a video's packets, put in the order its pictures show);
+  what each format does and what's left: `crates/subtitles/FEATURES.md`;
+  its allocations and times: `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video, each stream a
   track, a SAMI file's classes each one; encoding by `chardetng`,
   converted by FFmpeg's iconv
@@ -636,7 +639,8 @@ flowchart LR
 - `adjust.rs`: the block's crop, aspect, turns, flips and gamma, re-encoded
 - `hdr.rs`: HDR fitted to SDR for a device not given it, as Plays shows it,
   coded for BT.1886; Dolby Vision's IPT reshaped into HDR10 or SDR
-- `subtitles.rs`: text subtitles as WebVTT, placed as ASS puts them, or SRT
+- `subtitles.rs`: text subtitles as WebVTT, placed as ASS puts them, or SRT;
+  the captions a video's packets carry too
 - `playlist.rs`: the master, media and subtitle playlists
 - `http.rs`, `server.rs`: HTTP/1.1, a thread per connection, a token per cast
 

@@ -13,6 +13,7 @@ fn subtitle(language: Option<&str>, title: Option<&str>) -> Track {
         hearing_impaired: false,
         file: None,
         class: None,
+        captions: None,
     }
 }
 

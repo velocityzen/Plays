@@ -48,6 +48,9 @@ pub struct Track {
     /// The class of a SAMI file's paragraphs it shows, where the file
     /// sets out several, each a language's.
     pub class: Option<String>,
+    /// The video stream whose packets carry it, for CEA-608 captions in
+    /// the video rather than a stream of their own.
+    pub captions: Option<usize>,
 }
 
 impl Track {
@@ -95,7 +98,27 @@ impl Track {
             hearing_impaired: disposition.contains(Disposition::HEARING_IMPAIRED),
             file: None,
             class: None,
+            captions: None,
         })
+    }
+
+    /// The CEA-608 captions the packets of video stream `video` carry, as
+    /// track `index`.
+    pub fn captions(index: usize, video: usize) -> Self {
+        Self {
+            index,
+            kind: TrackKind::Subtitle,
+            language: None,
+            title: Some("Closed captions".into()),
+            codec: "eia_608".into(),
+            format: None,
+            default: false,
+            forced: false,
+            hearing_impaired: false,
+            file: None,
+            class: None,
+            captions: Some(video),
+        }
     }
 
     /// What the menu calls the track: its language and title, or its

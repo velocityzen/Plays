@@ -22,6 +22,7 @@
 
 mod audio;
 mod base_layer;
+mod captions;
 mod convert;
 mod cover_file;
 mod demux;
@@ -65,6 +66,7 @@ use super::source::Source;
 use super::subtitles::{SubtitleDecoder, attached_fonts};
 use super::tracks::{Track, TrackKind};
 use audio::AudioDecoder;
+use captions::VideoCaptions;
 use demux::{
     Demuxer, FILE_READ_AHEAD, Next, PacketQueue, Packets, STREAM_READ_AHEAD, StopOnDrop, demux,
     packet_time,
@@ -415,6 +417,8 @@ struct Decoders {
     reading: Option<Reading>,
     /// The number of the last pick of subtitles done.
     subtitle_pick: u64,
+    /// The CEA-608 captions the video's packets may carry.
+    captions: Option<VideoCaptions>,
 }
 
 impl Decoders {
@@ -434,6 +438,7 @@ impl Decoders {
             subtitle_file: None,
             reading: None,
             subtitle_pick: 0,
+            captions: None,
         }
     }
 
@@ -507,10 +512,8 @@ impl Decoders {
                 // The other track's cues go.
                 cues.clear();
                 drop(cues);
-                self.subtitle = Some(decoder);
-                self.subtitle_file = Some(file);
                 // A file's subtitles don't come from the demuxer.
-                demuxer.select(TrackKind::Subtitle, None);
+                self.play_subtitles(decoder, Some(file), None, demuxer);
             }
             Err(err) => log::warn!("{name}: can't play that track: {err:#}"),
         }
@@ -569,18 +572,15 @@ impl Decoders {
                 self.reading = None;
                 return Ok(());
             }
-            if self.read_subtitles(index, shared)? {
+            if self.play_captions(index, demuxer, shared)? || self.read_subtitles(index, shared)? {
                 return Ok(());
             }
             let decoder = self.open_subtitles(index)?;
-            self.reading = None;
             // The other track's cues go; this one's come from the packets
             // kept of it, without a seek.
             shared.subtitles().clear();
             let queue = PacketQueue::new(index, f64::from(self.stream(index)?.time_base));
-            self.subtitle = Some(decoder);
-            self.subtitle_file = None;
-            demuxer.select(kind, Some(queue));
+            self.play_subtitles(decoder, None, Some(queue), demuxer);
             return Ok(());
         }
         let stream = self.stream(index)?;
@@ -619,6 +619,48 @@ impl Decoders {
         Ok(())
     }
 
+    /// Play the captions the video's packets carry, if they're track
+    /// `index`: from the next decoded, in place of what played. Says
+    /// whether they are.
+    fn play_captions(&mut self, index: usize, demuxer: &Demuxer, shared: &Shared) -> Result<bool> {
+        let Some(captions) = self
+            .captions
+            .as_ref()
+            .filter(|captions| captions.track == Some(index))
+        else {
+            return Ok(false);
+        };
+        let video = &self.streams[captions.video];
+        let decoder = SubtitleDecoder::new(
+            index,
+            &ffmpeg_safe::caption_parameters(),
+            video.time_base,
+            self.canvas,
+            None,
+            None,
+            None,
+        )?;
+        shared.subtitles().clear();
+        // They come with the video's packets.
+        self.play_subtitles(decoder, None, None, demuxer);
+        Ok(true)
+    }
+
+    /// Play `decoder`'s subtitles in place of what played (or was being
+    /// read to), from `file`, or else `queue`'s packets, if any.
+    fn play_subtitles(
+        &mut self,
+        decoder: SubtitleDecoder,
+        file: Option<SubtitleFile>,
+        queue: Option<PacketQueue>,
+        demuxer: &Demuxer,
+    ) {
+        self.reading = None;
+        self.subtitle = Some(decoder);
+        self.subtitle_file = file;
+        demuxer.select(TrackKind::Subtitle, queue);
+    }
+
     /// The packets to queue for `video`: its stream's, and its enhancement
     /// layer's when that has one of its own.
     fn video_queue(&self, video: &VideoDecoder) -> Option<PacketQueue> {
@@ -644,6 +686,9 @@ impl Decoders {
         }
         if let Some(file) = &mut self.subtitle_file {
             file.seek(cue_time);
+        }
+        if let Some(captions) = &mut self.captions {
+            captions.reset();
         }
     }
 }
@@ -829,6 +874,7 @@ fn open_best_video(
             Ok(decoder) => {
                 decoders.canvas = info.coded_size();
                 decoders.frame_rate = info.frame_rate;
+                decoders.captions = VideoCaptions::of(info);
                 decoders.video = Some(decoder.with_layers(info, &decoders.streams));
             }
             Err(err) => log::warn!("{source}: skipping video: {err:#}"),
@@ -1174,10 +1220,17 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
                     .start_offset
                     .or_else(|| packet_time(&packet, v.time_base));
                 v.decode(&packet, session);
+                read_captions(&packet, decoders, session);
                 progressed = true;
             }
             Next::End => {
                 v.finish(session);
+                if let Some(captions) = &mut decoders.captions {
+                    let decoder = playing_captions(&mut decoders.subtitle, captions);
+                    captions.finish(decoder, session.start_offset(), |cue| {
+                        queue_cue(Some(cue), session);
+                    });
+                }
                 progressed = true;
             }
             Next::Later => shared.set_video_ended(session.serial),
@@ -1185,6 +1238,38 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
         }
     }
     progressed
+}
+
+/// Read a packet of the video for the captions it carries: their track,
+/// once one does, and their cues, while they play.
+fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Session) {
+    let next = decoders.streams.len() + decoders.files.len();
+    let Some(captions) = decoders
+        .captions
+        .as_mut()
+        .filter(|captions| captions.video == packet.stream())
+    else {
+        return;
+    };
+    let decoder = playing_captions(&mut decoders.subtitle, captions);
+    let found = captions.read(packet, decoder, session.start_offset(), |cue| {
+        queue_cue(Some(cue), session);
+    });
+    if found {
+        captions.track = Some(next);
+        let track = Track::captions(next, captions.video);
+        session.shared.update_info(|info| info.tracks.push(track));
+    }
+}
+
+/// The subtitles playing, if they're `captions`.
+fn playing_captions<'a>(
+    subtitle: &'a mut Option<SubtitleDecoder>,
+    captions: &VideoCaptions,
+) -> Option<&'a mut SubtitleDecoder> {
+    subtitle
+        .as_mut()
+        .filter(|subtitle| captions.track == Some(subtitle.index))
 }
 
 /// Decode an audio packet if the sound queued has room; a scrub is silent.

@@ -15,6 +15,7 @@ fn track(index: usize, kind: TrackKind, language: Option<&str>) -> Track {
         hearing_impaired: false,
         file: None,
         class: None,
+        captions: None,
     }
 }
 

@@ -497,6 +497,34 @@ fn a_picture_subtitle_file_is_drawn_into_the_video_it_casts(cx: &mut TestAppCont
     );
 }
 
+#[gpui::test]
+fn captions_the_videos_packets_carry_are_cast_beside_it(cx: &mut TestAppContext) {
+    let tv = FakeDevice::start(Kind::Tv);
+    let (window, mut cx) = start(cx, &tv, "clip-eia608.mp4", true);
+    let view = block(window, &cx);
+    let captions = |cx: &VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let info = view.player().info()?;
+            info.tracks(TrackKind::Subtitle)
+                .find(|track| track.captions.is_some())
+                .map(|track| track.index)
+        })
+    };
+    wait(&mut cx, "the captions' track", |cx| captions(cx).is_some());
+    let index = captions(&cx);
+    view.update(&mut cx, |view, cx| {
+        view.select_track(TrackKind::Subtitle, index, cx);
+    });
+    cast(&mut cx, &tv);
+    let track = last(&tv, "LOAD")["media"]["tracks"][0].clone();
+    let (_, vtt) = get(track["trackContentId"].as_str().unwrap());
+    let vtt = String::from_utf8(vtt).unwrap();
+    assert!(
+        vtt.contains("00:00:00.520 --> 00:00:01.000") && vtt.contains("HI"),
+        "{vtt}"
+    );
+}
+
 /// Cast `clip.mp4` to a TV and end it there as `end` does: the block's
 /// cast ends too, leaving what plays there as it is.
 fn ends_the_cast(cx: &mut TestAppContext, end: impl FnOnce(&FakeDevice)) {

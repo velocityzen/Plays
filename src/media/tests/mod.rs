@@ -952,7 +952,7 @@ fn loops_when_asked() {
 }
 
 /// The words of the subtitles showing now.
-fn subtitle_text(player: &Player) -> Vec<String> {
+pub(super) fn subtitle_text(player: &Player) -> Vec<String> {
     player
         .subtitles()
         .iter()
@@ -961,7 +961,7 @@ fn subtitle_text(player: &Player) -> Vec<String> {
 }
 
 /// Seek, and wait until the picture is there and the subtitles say `expected`.
-fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) -> Vec<String> {
+pub(super) fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) -> Vec<String> {
     player.seek(time);
     let landed = wait_until(Duration::from_secs(5), || {
         player.tick();

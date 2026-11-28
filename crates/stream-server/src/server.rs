@@ -473,7 +473,7 @@ impl CastState {
                 self.media.info.stream(*index).map(|stream| &stream.kind),
                 Some(StreamKind::Subtitle { text: false })
             ),
-            SubtitleSource::File { .. } => false,
+            SubtitleSource::File { .. } | SubtitleSource::Captions(_) => false,
             SubtitleSource::Pictures { .. } => true,
         };
         let Some(source) = source.filter(|source| !pictures(source)) else {
@@ -490,6 +490,7 @@ impl CastState {
                     stream.and_then(|stream| stream.language.clone()),
                 )
             }
+            SubtitleSource::Captions(_) => ("Closed captions".into(), None),
             SubtitleSource::File { path, .. } | SubtitleSource::Pictures { path, .. } => (
                 path.file_stem().map_or_else(
                     || "Subtitles".into(),

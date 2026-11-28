@@ -178,9 +178,10 @@ in the third they're in, italics, underline, colours (under file styles),
 CC1, pop-on, roll-up, paint-on; each caption as it's shown, till the
 next, on screen and cast; `.scc` files.
 
-To do:
-
-- MM-614 captions in the video stream
+Read from a video's own packets, as FFmpeg's decoders read them, in the
+order its pictures show: A/53's in H.264 and HEVC SEI and MPEG-2 user
+data, SCTE-20's, a DVD's; a track once a packet carries any; on screen
+and cast.
 
 ## PGS
 

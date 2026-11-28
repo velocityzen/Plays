@@ -456,6 +456,62 @@ fn a_caption_shows_from_when_its_shown_till_the_next() {
     );
 }
 
+/// A fixture of Plays' tests.
+fn fixture(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures")
+        .join(name)
+}
+
+#[test]
+fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
+    let read_from = |media: std::path::PathBuf, video| {
+        let subtitles = SubtitleSource::Captions(video);
+        read(
+            &subtitles,
+            &Source::File(media),
+            Arc::new(AtomicBool::new(false)),
+        )
+    };
+    // In milliseconds.
+    let timed = |cues: Vec<Cue>| -> Vec<_> {
+        let ms = |time: f64| (time * 1000.0).round() as i64;
+        cues.into_iter()
+            .map(|cue| (ms(cue.start), ms(cue.end), cue.spans))
+            .collect()
+    };
+    // Shown at its 14th picture, 0.52 s in, whose packet comes before
+    // those of the two showing before it, which load it, and wiped at its
+    // 26th; and shown at its last, given at its end, till the next.
+    let shown = [
+        (520, 1000, vec![span("HI", false, false)]),
+        (1960, 5960, vec![span("OK", false, false)]),
+    ];
+    assert_eq!(
+        timed(read_from(fixture("clip-eia608.mp4"), 0).unwrap()),
+        shown
+    );
+    // Timed from where the media starts.
+    let later = written("captions", "later.mkv", b"");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(fixture("clip-eia608.mp4"))
+        .args(["-c", "copy", "-output_ts_offset", "2"])
+        .arg(&later)
+        .status()
+        .expect("ffmpeg makes the test's Matroska");
+    assert!(made.success());
+    assert_eq!(timed(read_from(later, 0).unwrap()), shown);
+    // None, where none are carried, or can be.
+    assert_eq!(read_from(fixture("clip.mp4"), 0).unwrap(), []);
+    for stream in [1, 2] {
+        assert!(matches!(
+            read_from(fixture("clip.mp4"), stream),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}
+
 #[test]
 fn delays_cues_keeping_them_from_before_the_start() {
     let cue = |start, end| Cue {

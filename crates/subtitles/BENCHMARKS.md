@@ -33,6 +33,15 @@ Measured with MM-600, on an Apple M4 Max, macOS 27.2, Rust 1.100.
 | `indices_into_pixels`: 1440 × 120 | 1 | 0 | 691 KB | 75 µs |
 | `pixels_into_a_picture` | 2 | 0 | 152 B | 18 ns |
 
+## captions, a packet
+
+Measured with MM-614.
+
+| | Allocations | Grows | Bytes | Time |
+|-|-:|-:|-:|-:|
+| `packet_read`: an SEI's pair and a 4 KB slice | 0 | 0 | 0 B | 34 ns |
+| `pictures_ordered`: a picture's pair, of I, P, B, B | 0 | 0 | 0 B | 9.8 ns |
+
 ## cue, a frame
 
 | | Allocations | Grows | Bytes | Time |

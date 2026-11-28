@@ -763,9 +763,9 @@ pub(super) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick {
         .map_or(Pick::Best, Pick::Stream)
 }
 
-/// The subtitles showing, to send along: text ones, and picture ones,
-/// the media's or a file's, which the stream server draws into video it
-/// re-encodes.
+/// The subtitles showing, to send along: text ones, the captions the
+/// video's packets carry, and picture ones, the media's or a file's, which
+/// the stream server draws into video it re-encodes.
 pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoice> {
     let index = info.subtitle_track?;
     let (number, track) = info
@@ -783,7 +783,10 @@ pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoi
             encoding: None,
             class: track.class.clone(),
         },
-        None => SubtitleSource::Track(index),
+        None => match track.captions {
+            Some(video) => SubtitleSource::Captions(video),
+            None => SubtitleSource::Track(index),
+        },
     };
     Some(SubtitleChoice {
         source,

@@ -4,6 +4,7 @@
 //! - each format's reading: ASS and SSA (`ass`), WebVTT (`webvtt`),
 //!   SubRip's markup (`srt`), SAMI's SYNCs and classes (`sami`), plain
 //!   text (`text`), and bitmaps' pictures (`bitmap`)
+//! - CEA-608 captions read from a video's own packets (`captions`)
 //! - how subtitles look, as the settings have it (`style`)
 //! - Y'CbCr encodings, which ASS colors are carried between (`ycbcr`)
 //! - with the `gpui` feature, their layout and drawing (`render`)
@@ -17,6 +18,7 @@
 
 pub mod ass;
 pub mod bitmap;
+pub mod captions;
 mod cue;
 #[cfg(feature = "gpui")]
 pub mod render;

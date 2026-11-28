@@ -41,6 +41,11 @@
 #                HEVC whose codes are IPT, half a skin tone, half green, each
 #                frame with profile 5's RPU: made by Plays' own tests, as no
 #                ffmpeg tool writes an RPU
+# clip-eia608.mp4  clip.mp4's picture with CEA-608 captions in its SEI, as
+#                A/53 carries them: HI from 0.52 s, its end decoded before
+#                its letters, to 1 s, OK from its last picture at 1.96 s;
+#                made by Plays' own tests, as no ffmpeg tool writes them
+#                there
 # uncommon-order.mov  0.5 s of 440 Hz on the right only, 8 kHz PCM, its
 #                channels in an order of their own: the right, then the
 #                left; last by name, so the files beside the others stay
@@ -247,6 +252,9 @@ PY
 
 (cd ../.. && cargo test -q --bin plays media::dovi::tests::plays_profile_20_as_ipt)
 cp "${TMPDIR:-/tmp}/plays-tests/profile-20.mp4" clip-dv-ipt.mp4
+
+(cd ../.. && cargo test -q --bin plays media::decoder::captions::tests::captions_the_videos_packets_carry_are_a_track_that_shows_them)
+cp "${TMPDIR:-/tmp}/plays-tests/captions.mp4" clip-eia608.mp4
 
 # MOV keeps PCM's channels in the order they're joined in.
 "${ffmpeg[@]}" -f lavfi -i "sine=frequency=440:sample_rate=8000:duration=0.5" \

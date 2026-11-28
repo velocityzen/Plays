@@ -59,6 +59,8 @@ GPU-accelerated UI framework.
   they say; bitmap subtitles (PGS, VobSub, DVB)
 - Subtitle files beside the video, and a video's own text tracks, in
   legacy encodings too
+- Closed captions (CEA-608): a track of their own, an `.scc` file, or
+  carried in the video
 - Preferred audio and subtitle languages, found by typing and dragged into
   order
 - Audio and subtitle delay

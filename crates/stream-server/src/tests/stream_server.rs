@@ -1450,6 +1450,29 @@ fn serves_subtitles_from_a_file() {
 }
 
 #[test]
+fn serves_the_captions_a_videos_packets_carry() {
+    let server = server();
+    let captions = SubtitleSource::Captions(0);
+    let mut request_ =
+        CastRequest::new(Source::File(fixture("clip-eia608.mp4")), hls(Segments::Ts));
+    request_.subtitles = Some(captions.clone());
+    let cast = server.add(request_, LOCALHOST).unwrap();
+    // Served as text, not drawn in.
+    assert_eq!(cast.plan().subtitles, None);
+    assert_eq!(cast.draws(Some(&captions)), None);
+    assert_eq!(
+        get(&cast.webvtt_url().unwrap()).text(),
+        "WEBVTT\n\n00:00:00.520 --> 00:00:01.000 line:50%,center position:5% align:left\nHI\n\n\
+         00:00:01.960 --> 00:00:05.960 line:50%,center position:5% align:left\nOK\n\n"
+    );
+    let master = get(&cast.url()).text();
+    assert!(
+        master.contains("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Closed captions\","),
+        "{master}"
+    );
+}
+
+#[test]
 fn serves_subtitles_later_or_earlier_than_their_times() {
     let server = server();
     let delayed = |delay| {

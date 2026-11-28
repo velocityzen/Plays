@@ -2,6 +2,7 @@
 //! soundly, files opened as themselves, and FFmpeg set up once.
 //! clippy.toml bans the ffmpeg-next calls these stand in for.
 
+mod captions;
 mod colors;
 mod init;
 mod input;
@@ -13,6 +14,7 @@ mod stream;
 mod subtitle;
 mod tag;
 
+pub use captions::{CaptionPacket, caption_parameters};
 pub use colors::{Colors, Tags, is_rgb};
 pub use init::init;
 pub use input::{FILE_PROTOCOLS, input_file, input_file_with, input_stream, network_options};
