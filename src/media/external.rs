@@ -24,15 +24,17 @@ use subtitles::Fonts;
 
 use super::source::{is_file, is_folder};
 use super::subtitles::{SubtitleDecoder, attached_fonts};
-use super::tracks::{Track, language_code, language_name};
+use super::tracks::{FileStream, Track, language_code, language_name};
 
 /// The subtitle files FFmpeg reads, by extension.
 const EXTENSIONS: &[&str] = &[
-    "srt", "ass", "ssa", "vtt", "sup", "idx", "sub", "smi", "sami",
+    "srt", "ass", "ssa", "vtt", "webvtt", "sup", "idx", "sub", "smi", "sami", "scc", "mks", "mpl",
+    "mpl2", "rt", "jss", "pjs", "aqt", "stl",
 ];
 
-/// The ones that are bitmaps rather than text.
-const BITMAP_EXTENSIONS: &[&str] = &["sup", "idx"];
+/// The ones that aren't text in an encoding to tell: bitmaps, and
+/// Matroska's, whose text is UTF-8.
+const UNTOLD_EXTENSIONS: &[&str] = &["sup", "idx", "mks"];
 
 /// How many subtitle files are opened at once.
 const OPENED_AT_ONCE: usize = 8;
@@ -324,7 +326,10 @@ impl Found {
     /// `track` of this file, as its name says too.
     fn named(&self, mut track: Track) -> Track {
         let naming = &self.naming;
-        track.file = Some(self.path.clone());
+        track.file = Some(FileStream {
+            path: self.path.clone(),
+            stream: track.index,
+        });
         // VobSub says its language, and its title; text files only have
         // their names.
         track.language = track.language.or_else(|| naming.language.clone());
@@ -544,7 +549,7 @@ impl Drop for Reading {
 pub fn text_encoding(path: &Path) -> Option<&'static str> {
     let name = path.file_name()?.to_str()?;
     let (_, extension) = split_extension(name)?;
-    if BITMAP_EXTENSIONS.contains(&extension.as_str()) {
+    if UNTOLD_EXTENSIONS.contains(&extension.as_str()) {
         return None;
     }
     let mut bytes = Vec::new();

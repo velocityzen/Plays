@@ -207,6 +207,6 @@ fn track_json(track: &Track, number: usize) -> Value {
         "default": track.default,
         "forced": track.forced,
         "hearing_impaired": track.hearing_impaired,
-        "file": track.file.as_ref().map(|file| file.display().to_string()),
+        "file": track.file.as_ref().map(|file| file.path.display().to_string()),
     })
 }

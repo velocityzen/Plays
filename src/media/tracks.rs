@@ -18,6 +18,14 @@ pub enum TrackKind {
     Subtitle,
 }
 
+/// A subtitle file beside the video, and which of its streams a track is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileStream {
+    pub path: PathBuf,
+    /// The stream's index in the file.
+    pub stream: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     /// The stream's index in the file. Subtitle files beside it are
@@ -34,9 +42,9 @@ pub struct Track {
     pub default: bool,
     pub forced: bool,
     pub hearing_impaired: bool,
-    /// The subtitle file, for subtitles beside the video rather than a
-    /// stream in it.
-    pub file: Option<PathBuf>,
+    /// The subtitle file, and the stream in it, for subtitles beside the
+    /// video rather than a stream in it.
+    pub file: Option<FileStream>,
     /// The class of a SAMI file's paragraphs it shows, where the file
     /// sets out several, each a language's.
     pub class: Option<String>,
@@ -172,6 +180,8 @@ pub fn codec_display_name(codec: &str) -> String {
         "dvd_subtitle" => "VobSub",
         "dvb_subtitle" => "DVB",
         "eia_608" => "CEA-608",
+        "realtext" => "RealText",
+        "jacosub" => "JACOsub",
         other if other.starts_with("pcm_") => "PCM",
         other => return other.to_uppercase(),
     };

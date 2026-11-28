@@ -776,8 +776,9 @@ pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoi
         return None;
     }
     let source = match &track.file {
-        Some(path) => SubtitleSource::File {
-            path: path.clone(),
+        Some(file) => SubtitleSource::File {
+            path: file.path.clone(),
+            stream: file.stream,
             encoding: None,
             class: track.class.clone(),
         },

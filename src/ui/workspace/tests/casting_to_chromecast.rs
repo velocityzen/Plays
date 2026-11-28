@@ -424,6 +424,44 @@ fn a_sami_files_language_is_cast_alone(cx: &mut TestAppContext) {
     assert!(vtt.contains("Hello") && !vtt.contains("안녕"), "{vtt}");
 }
 
+#[gpui::test]
+fn a_subtitle_files_second_stream_is_cast_as_itself(cx: &mut TestAppContext) {
+    let srt = |text| format!("1\n00:00:00,200 --> 00:00:01,000\n{text}\n");
+    let (english, french) = (srt("Hello"), srt("Bonjour"));
+    let mks = crate::media::tests::made::made_from(
+        "ffmpeg",
+        "cast/two-languages.mks",
+        &[("en.srt", &english), ("fr.srt", &french)],
+        &[
+            "-i", "en.srt", "-i", "fr.srt", "-map", "0", "-map", "1", "-c:s", "srt", "-f",
+            "matroska",
+        ],
+    );
+    let dir = crate::files::test_folder("chromecast-mks");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("clip-subs.mkv");
+    std::fs::copy(testing::fixture("clip-subs.mkv"), &file).unwrap();
+    std::fs::copy(mks, dir.join("clip-subs.mks")).unwrap();
+    let tv = FakeDevice::start(Kind::Tv);
+    let (window, mut cx) = start(cx, &tv, file.to_str().unwrap(), true);
+    let view = block(window, &cx);
+    let second = view.read_with(&cx, |view, _| {
+        let info = view.player().info().unwrap();
+        info.tracks(TrackKind::Subtitle)
+            .find(|track| track.file.as_ref().is_some_and(|file| file.stream == 1))
+            .map(|track| track.index)
+            .expect("its second stream beside it")
+    });
+    view.update(&mut cx, |view, cx| {
+        view.select_track(TrackKind::Subtitle, Some(second), cx);
+    });
+    cast(&mut cx, &tv);
+    let track = last(&tv, "LOAD")["media"]["tracks"][0].clone();
+    let (_, vtt) = get(track["trackContentId"].as_str().unwrap());
+    let vtt = String::from_utf8(vtt).unwrap();
+    assert!(vtt.contains("Bonjour") && !vtt.contains("Hello"), "{vtt}");
+}
+
 /// Cast `clip.mp4` to a TV and end it there as `end` does: the block's
 /// cast ends too, leaving what plays there as it is.
 fn ends_the_cast(cx: &mut TestAppContext, end: impl FnOnce(&FakeDevice)) {

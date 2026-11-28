@@ -39,12 +39,13 @@ pub enum SubtitleSource {
     /// ones are served beside the media, picture ones drawn into its video
     /// where that is re-encoded.
     Track(usize),
-    /// A subtitle file (SRT, ASS, WebVTT and the like), with its text's
-    /// encoding by iconv name when it is neither UTF-8 nor UTF-16, and
-    /// the class of a SAMI file's paragraphs to show, where it's one
-    /// language of several.
+    /// A subtitle stream of a file (SRT, ASS, WebVTT and the like), by
+    /// its index there, with its text's encoding by iconv name when it is
+    /// neither UTF-8 nor UTF-16, and the class of a SAMI file's paragraphs
+    /// to show, where it's one language of several.
     File {
         path: PathBuf,
+        stream: usize,
         encoding: Option<String>,
         class: Option<String>,
     },
@@ -307,11 +308,7 @@ pub(crate) fn read(
     };
     let index = match subtitles {
         SubtitleSource::Track(index) => *index,
-        SubtitleSource::File { .. } => input
-            .streams()
-            .best(Type::Subtitle)
-            .map(|stream| stream.index())
-            .ok_or_else(|| Error::Unsupported("the file has no subtitles in it".into()))?,
+        SubtitleSource::File { stream, .. } => *stream,
     };
     // An embedded track is timed from the start of the media it is in; a
     // file from zero, where the media starts too.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::media::tracks::FileStream;
 
 /// A track of `kind` at `index`, in `language`.
 fn track(index: usize, kind: TrackKind, language: Option<&str>) -> Track {
@@ -36,7 +37,10 @@ fn forced(mut track: Track) -> Track {
 }
 
 fn beside(mut track: Track) -> Track {
-    track.file = Some("Movie.srt".into());
+    track.file = Some(FileStream {
+        path: "Movie.srt".into(),
+        stream: 0,
+    });
     track
 }
 

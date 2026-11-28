@@ -470,7 +470,7 @@ impl SubtitleFile {
             path: track
                 .file
                 .as_ref()
-                .map(|path| path.display().to_string())
+                .map(|file| file.path.display().to_string())
                 .unwrap_or_default(),
             codec: track.codec.clone(),
             language: track.language.clone(),

@@ -1430,6 +1430,7 @@ fn serves_subtitles_from_a_file() {
     let mut request_ = CastRequest::new(Source::File(fixture("clip.mp4")), Profile::default());
     request_.subtitles = Some(SubtitleSource::File {
         path: fixture("clip.srt"),
+        stream: 0,
         encoding: None,
         class: None,
     });
@@ -1455,6 +1456,7 @@ fn serves_subtitles_later_or_earlier_than_their_times() {
         let mut request = CastRequest::new(Source::File(fixture("clip.mp4")), Profile::default());
         request.subtitles = Some(SubtitleSource::File {
             path: fixture("clip.srt"),
+            stream: 0,
             encoding: None,
             class: None,
         });

@@ -87,6 +87,9 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
   karaoke, moves, drawings skipped
 - VobSub, in Matroska and VOB, beside the video: forced alone, custom
   colours, origin; a title set's VOB with its IFO's palette
+- MPL2, RealText, JACOsub, PJS, AQTitle, Spruce STL, SCC and `.webvtt`
+  beside the video; a `.mks` beside it, each stream a track, cast as
+  itself
 - DVB, in MPEG-TS
 
 ## Network

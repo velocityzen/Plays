@@ -45,8 +45,19 @@ fn describes_formats() {
     assert_eq!(audio.detail(), "E-AC-3 · 5.1");
     assert_eq!(subtitle(None, None).detail(), "SRT");
     let mut external = subtitle(None, None);
-    external.file = Some("Movie.srt".into());
+    external.file = Some(FileStream {
+        path: "Movie.srt".into(),
+        stream: 0,
+    });
     assert_eq!(external.detail(), "SRT · External");
+    for (codec, name) in [
+        ("realtext", "RealText"),
+        ("jacosub", "JACOsub"),
+        ("mpl2", "MPL2"),
+    ] {
+        external.codec = codec.to_owned();
+        assert_eq!(external.detail(), format!("{name} · External"));
+    }
 }
 
 #[test]

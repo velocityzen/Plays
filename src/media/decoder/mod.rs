@@ -787,13 +787,13 @@ fn add_subtitle_files(
     decoders: &mut Decoders,
 ) {
     for mut track in looking.join().unwrap_or_default() {
-        let Some(path) = track.file.clone() else {
+        let Some(file) = track.file.clone() else {
             continue;
         };
-        // Numbered as its file numbers it, till now.
-        let stream = track.index;
         track.index = decoders.streams.len() + decoders.files.len();
-        decoders.files.push((path, stream, track.class.clone()));
+        decoders
+            .files
+            .push((file.path, file.stream, track.class.clone()));
         tracks.push(track);
     }
 }

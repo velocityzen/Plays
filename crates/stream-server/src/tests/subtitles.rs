@@ -262,8 +262,15 @@ fn cues_of(path: std::path::PathBuf) -> Vec<Cue> {
 
 /// The cues of a file, of a SAMI file's `class` alone if it's given one.
 fn cues_of_class(path: std::path::PathBuf, class: Option<&str>) -> Vec<Cue> {
+    cues_in((path, 0), class)
+}
+
+/// The cues of `stream` of a file, of a SAMI file's `class` alone if it's
+/// given one.
+fn cues_in((path, stream): (std::path::PathBuf, usize), class: Option<&str>) -> Vec<Cue> {
     let subtitles = SubtitleSource::File {
         path,
+        stream,
         encoding: None,
         class: class.map(str::to_owned),
     };
@@ -362,6 +369,33 @@ fn a_webvtt_cue_goes_in_the_box_its_settings_give() {
          00:00:00.200 --> 00:00:01.000 line:12 position:10%,line-left size:50% align:left\nUp\n\n\
          00:00:01.200 --> 00:00:01.900\nDown\n\n"
     );
+}
+
+#[test]
+fn a_files_stream_is_read_by_its_index() {
+    let srt = |text| format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
+    let english = written("streams", "en.srt", srt("Hello"));
+    let french = written("streams", "fr.srt", srt("Bonjour"));
+    let both = english.with_file_name("both.mks");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&english)
+        .arg("-i")
+        .arg(&french)
+        .args(["-map", "0", "-map", "1", "-c:s", "srt", "-f", "matroska"])
+        .arg(&both)
+        .status()
+        .expect("ffmpeg makes the test's Matroska");
+    assert!(made.success());
+    let texts = |stream| -> Vec<String> {
+        let cues = cues_in((both.clone(), stream), None);
+        cues.iter()
+            .flat_map(|cue| &cue.spans)
+            .map(|span| span.text.clone())
+            .collect()
+    };
+    assert_eq!(texts(0), ["Hello"]);
+    assert_eq!(texts(1), ["Bonjour"]);
 }
 
 #[test]

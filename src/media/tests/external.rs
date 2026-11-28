@@ -74,6 +74,7 @@ fn finds_files_for_a_video() {
         "Movie.de.idx",
         "Movie.de.sub",
         "Movie.fr.sub",
+        "Movie.ja.MKS",
         "Subs/Movie.es.vtt",
         "Subs/movie/2_English.srt",
     ] {
@@ -93,14 +94,16 @@ fn finds_files_for_a_video() {
             "Movie.de.idx",
             "movie.en.forced.ASS",
             "Movie.fr.sub",
+            "Movie.ja.MKS",
             "Movie.srt",
             "Subs/Movie.es.vtt",
             "Subs/movie/2_English.srt",
         ]
     );
     assert!(found[1].1.forced);
-    assert_eq!(found[3].1, Naming::default());
-    assert_eq!(found[5].1.language.as_deref(), Some("eng"));
+    assert_eq!(found[3].1.language.as_deref(), Some("ja"));
+    assert_eq!(found[4].1, Naming::default());
+    assert_eq!(found[6].1.language.as_deref(), Some("eng"));
 }
 
 /// On a share far away each look at a file is a trip: only those named
@@ -168,9 +171,11 @@ fn tells_text_encodings() {
     let path = dir.join("cp1251.srt");
     fs::write(&path, &cp1251).unwrap();
     assert_eq!(text_encoding(&path), Some("windows-1251"));
-    let bitmap = dir.join("disc.sup");
-    fs::write(&bitmap, [0xff, 0xfe, 0x80]).unwrap();
-    assert_eq!(text_encoding(&bitmap), None);
+    for name in ["disc.sup", "disc.idx", "tracks.mks"] {
+        let untold = dir.join(name);
+        fs::write(&untold, &cp1251).unwrap();
+        assert_eq!(text_encoding(&untold), None, "{name}");
+    }
 
     // A file ending partway through a character isn't UTF-8; one longer
     // than what's read of it, cut there, is.
@@ -215,12 +220,22 @@ fn a_vobsub_indexs_languages_are_tracks_of_their_own() {
         .into_iter()
         .map(|track| (track.index, track.language, track.title, track.file))
         .collect();
-    let file = Some(path);
+    let file = |stream| {
+        Some(FileStream {
+            path: path.clone(),
+            stream,
+        })
+    };
     assert_eq!(
         tracks,
         [
-            (0, Some("en".to_owned()), None, file.clone()),
-            (1, Some("de".to_owned()), Some("Deutsch".to_owned()), file),
+            (0, Some("en".to_owned()), None, file(0)),
+            (
+                1,
+                Some("de".to_owned()),
+                Some("Deutsch".to_owned()),
+                file(1)
+            ),
         ]
     );
 }
@@ -294,6 +309,78 @@ fn a_files_subtitle_streams_are_its_tracks_each_playing_its_own() {
     for other in [0, 3] {
         let opened = SubtitleFile::open((&path, other), 0, &video, &AtomicBool::new(false));
         assert!(opened.is_err(), "stream {other}");
+    }
+}
+
+#[test]
+fn files_of_each_format_ffmpeg_reads_beside_the_video_play() {
+    let hello = "Hello there";
+    let files = [
+        (
+            "Movie.aqt",
+            "-->> 000025\nHello there\n\n-->> 000075\n\n",
+            hello,
+        ),
+        (
+            "Movie.jss",
+            "#TIMERES 100\n0:00:01.00 0:00:03.00 D Hello there\n",
+            hello,
+        ),
+        (
+            "Movie.mpl",
+            "[10][30]Hello there\n[40][50]Bye\n[60][70]Bye\n",
+            hello,
+        ),
+        (
+            "Movie.mpl2",
+            "[10][30]Hello there\n[40][50]Bye\n[60][70]Bye\n",
+            hello,
+        ),
+        ("Movie.pjs", "10,30,\"Hello there\"\n", hello),
+        (
+            "Movie.rt",
+            "<window duration=\"0:00:10.00\">\n<time begin=\"1.00\" end=\"3.00\"/>Hello there\n</window>\n",
+            hello,
+        ),
+        // "HELLO", popped on.
+        (
+            "Movie.scc",
+            "Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9420 94ae 94ae 9452 9452 97a2 97a2 \
+             c845 4c4c 4f80 942c 942c 8080 8080 942f 942f\n",
+            "HELLO",
+        ),
+        (
+            "Movie.stl",
+            "$FontName = Arial\n00:00:01:00 , 00:00:03:00 , Hello there\n",
+            hello,
+        ),
+        (
+            "Movie.webvtt",
+            "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello there\n",
+            hello,
+        ),
+    ];
+    let mut beside: Vec<_> = files.iter().map(|(name, text, _)| (*name, *text)).collect();
+    beside.push(("Movie.mkv", ""));
+    let folder = folder_of("each-format", &beside);
+    let found = find(&folder.join("Movie.mkv"));
+    let names: Vec<_> = found
+        .iter()
+        .map(|found| found.path.file_name().unwrap().to_str().unwrap())
+        .collect();
+    let expected: Vec<_> = files.iter().map(|(name, _, _)| *name).collect();
+    assert_eq!(names, expected);
+    for (found, (name, _, words)) in found.iter().zip(files) {
+        let [track] = &found.tracks().unwrap()[..] else {
+            panic!("{name}: not one track");
+        };
+        let stream = track.file.as_ref().unwrap().stream;
+        let shown = played(&found.path, stream, &Video::default());
+        assert_eq!(
+            shown.first(),
+            Some(&(1.0, words.to_owned())),
+            "{name}: {shown:?}"
+        );
     }
 }
 

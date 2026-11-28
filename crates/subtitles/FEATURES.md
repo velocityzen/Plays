@@ -150,12 +150,13 @@ To do:
 
 Read: text, line breaks, a literal `{`; MicroDVD's italic, bold,
 underline, strikeout, colours (under file styles), `{P:0}` at the top,
-`{o:}` as the third it's in, its fps line, else the video's frame rate.
+`{o:}` as the third it's in, its fps line, else the video's frame rate;
+MPL2 (`.mpl`, `.mpl2`), RealText, JACOsub, Phoenix Japanimation, AQTitle
+and Spruce STL files, as FFmpeg reads them.
 
 To do:
 
 - MM-611 MicroDVD's sizes, fonts, `{DEFAULT}` styles
-- MM-614 `.mpl` `.rt` `.jss` `.pjs` `.aqt` `.stl` files
 
 ## SAMI
 
@@ -175,11 +176,11 @@ To do:
 Read, as tracks of their own (MP4 `c608`, MXF): words, rows and columns
 in the third they're in, italics, underline, colours (under file styles),
 CC1, pop-on, roll-up, paint-on; each caption as it's shown, till the
-next, on screen and cast.
+next, on screen and cast; `.scc` files.
 
 To do:
 
-- MM-614 captions in the video stream; `.scc`
+- MM-614 captions in the video stream
 
 ## PGS
 
