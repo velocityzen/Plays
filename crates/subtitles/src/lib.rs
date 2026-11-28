@@ -27,7 +27,7 @@ pub mod webvtt;
 mod ycbcr;
 
 pub use cue::{
-    Bitmap, Clip, Cue, CueContent, CueQueue, Fonts, Karaoke, KaraokeEffect, Look, Placement,
+    Align, Bitmap, Clip, Cue, CueContent, CueQueue, Fonts, Karaoke, KaraokeEffect, Look, Placement,
     Scroll, ScrollDirection, Showing, Singing, Span, Styled, Syllable, Text, Wrap,
 };
 pub use style::{

@@ -62,16 +62,16 @@ static FEATURES: LazyLock<[[FontFeatures; 2]; 2]> = LazyLock::new(|| {
 /// below its baseline the underline's middle is, how far above it the
 /// strikethrough's, and how thick they are.
 #[derive(Clone, Copy, Debug)]
-struct Rules {
-    underline: f32,
-    strikeout: f32,
-    thickness: f32,
+pub(crate) struct Rules {
+    pub underline: f32,
+    pub strikeout: f32,
+    pub thickness: f32,
 }
 
 impl Rules {
     /// As `font`'s underline is at `font_size`, a pixel thick at least, and
     /// strikethroughs halfway up its x-height.
-    fn of(text_system: &WindowTextSystem, font: FontId, font_size: Pixels) -> Self {
+    pub(crate) fn of(text_system: &WindowTextSystem, font: FontId, font_size: Pixels) -> Self {
         Self {
             underline: -f32::from(text_system.underline_position(font, font_size)),
             strikeout: f32::from(text_system.x_height(font, font_size)) / 2.0,

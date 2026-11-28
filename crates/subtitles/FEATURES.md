@@ -105,18 +105,19 @@ To do:
 
 ## SubRip (SRT)
 
-Read: text, line breaks, `<b>`, `<i>`, a leading `{\anN}` as top, middle
-or bottom, `X1:`–`Y2:` coordinates as the third they're in; files and a
-video's own tracks in other encodings.
+Read: text, line breaks, `<b>`, `<i>`, `<u>`, `<s>`, `<font color>`
+(under file styles), a leading `{\anN}` as top, middle or bottom, left,
+centre or right, `X1:`–`Y2:` coordinates as the third they're in; files
+and a video's own tracks in other encodings.
 
 To do:
 
-- MM-611 `<u>`, `<s>`, `<font>`, left and right
+- MM-611 `<font size>` and `<font face>`
 - MM-612 the ASS tags and entities FFmpeg strips
 
 ## WebVTT
 
-Read: text, `<b>`, `<i>`, FFmpeg's entities, a literal `{`.
+Read: text, `<b>`, `<i>`, `<u>`, FFmpeg's entities, a literal `{`.
 
 Drawn and cast: each cue's box as its settings place it, `line` (rows from
 the top or bottom, or a percentage down, lined up on it), `position`,
@@ -132,50 +133,48 @@ Different on purpose:
 
 To do:
 
-- MM-611 `<u>`
 - MM-615 classes, `<v>`, `<lang>`, ruby, STYLE, REGION and `region`,
   WebVTT in MP4
 
 ## MP4 timed text (mov_text, tx3g)
 
-Read: text, bold, italic.
+Read: text, bold, italic, underline, colours (under file styles).
 
 To do:
 
-- MM-611 underline, colours, sizes, fonts, highlight, justification,
-  default style
+- MM-611 sizes, fonts, highlight, justification, default style
 - MM-616 karaoke, blink, scroll, text box
 
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 
-Read: text, line breaks, a literal `{`; MicroDVD's italic, bold, `{P:0}` at
-the top, `{o:}` as the third it's in, its fps line, else the video's frame
-rate.
+Read: text, line breaks, a literal `{`; MicroDVD's italic, bold,
+underline, strikeout, colours (under file styles), `{P:0}` at the top,
+`{o:}` as the third it's in, its fps line, else the video's frame rate.
 
 To do:
 
-- MM-611 MicroDVD's styles
+- MM-611 MicroDVD's sizes, fonts, `{DEFAULT}` styles
 - MM-614 `.mpl` `.rt` `.jss` `.pjs` `.aqt` `.stl` files
 
 ## SAMI
 
-Read: text, `<BR>`, `<b>`, `<i>`, Source as an italic line, `&nbsp;` that
-clears, encodings.
+Read: text, `<BR>`, `<b>`, `<i>`, `<u>`, `<s>`, `<font color>` (under file
+styles), Source as an italic line, `&nbsp;` that clears, encodings.
 
 To do:
 
 - MM-612 one language by CLASS, entities, STYLE
-- MM-611 `<font>`, `<u>`, `<s>`
+- MM-611 `<font size>` and `<font face>`
 
 ## CEA-608
 
-Read, as tracks of their own (MP4 `c608`, MXF): words, rows in the third
-they're in, italics, CC1, pop-on, roll-up, paint-on; each caption as it's
-shown, till the next, on screen and cast.
+Read, as tracks of their own (MP4 `c608`, MXF): words, rows and columns
+in the third they're in, italics, underline, colours (under file styles),
+CC1, pop-on, roll-up, paint-on; each caption as it's shown, till the
+next, on screen and cast.
 
 To do:
 
-- MM-611 colours, underline
 - MM-614 captions in the video stream; `.scc`
 
 ## PGS

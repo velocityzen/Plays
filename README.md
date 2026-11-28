@@ -52,7 +52,8 @@ GPU-accelerated UI framework.
 ### Tracks and subtitles
 
 - Switch audio, subtitle and video tracks
-- Text subtitles (SRT, ASS, WebVTT, MP4 timed text), styled in Settings;
+- Text subtitles (SRT, ASS, WebVTT, MP4 timed text), styled in Settings,
+  underlined, struck out, colored and lined up left or right as they say;
   ASS and SSA in their own fonts, those they or the file bring too, colors,
   outlines, places and karaoke, moving, fading, changing and clipped as
   they say; bitmap subtitles (PGS, VobSub, DVB)

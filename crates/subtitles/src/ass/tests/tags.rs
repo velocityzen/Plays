@@ -1,5 +1,5 @@
 use super::*;
-use crate::cue::{Clip, ScrollDirection, Span, Wrap};
+use crate::cue::{Align, Clip, ScrollDirection, Span, Wrap};
 
 const FORMAT_LINE: &str = "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
                            OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, \
@@ -805,6 +805,65 @@ fn without_a_script_only_words_style_and_placement_are_kept() {
         (r"{\an8\pos(1)}x", Placement::Top),
     ] {
         assert_eq!(parse_ass(source).unwrap().placement, placement, "{source}");
+    }
+}
+
+#[test]
+fn without_a_script_underlines_strikeouts_colors_and_columns_are_kept() {
+    let text = parse_ass(
+        r"{\u1}under{\u0} {\s1}struck{\s0} {\c&H0000FF&}red{\1a&H80&\c&HFFFFFF&} white{\1c&H00FF00&}green",
+    )
+    .unwrap();
+    let mut at = 0;
+    let spans: Vec<_> = text
+        .spans
+        .iter()
+        .map(|span| {
+            let part = &text.text[at..at + span.len];
+            at += span.len;
+            (part, span.underline, span.strikeout, span.color)
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("under", true, false, None),
+            (" ", false, false, None),
+            ("struck", false, true, None),
+            (" ", false, false, None),
+            ("red", false, false, Some(0xFF_00_00)),
+            (" white", false, false, None),
+            ("green", false, false, Some(0x00_FF_00)),
+        ],
+        "the style's fill, whatever its alpha, isn't a color of its own"
+    );
+    let script = script();
+    let scripted = line(&script, "Default", [0; 3], r"{\u1\c&H0000FF&}x");
+    assert_eq!(
+        (scripted.spans[0].underline, scripted.spans[0].color),
+        (true, None),
+        "a script's colors are its looks'"
+    );
+    // Its column, or the third of the canvas its point is in.
+    for (source, align) in [
+        ("x", Align::Center),
+        (r"{\an1}x", Align::Left),
+        (r"{\an4}x", Align::Left),
+        (r"{\an7}x", Align::Left),
+        (r"{\an8}x", Align::Center),
+        (r"{\an3}x", Align::Right),
+        (r"{\an9}x", Align::Right),
+        (r"{\a3}x", Align::Right),
+        (r"{\a5}x", Align::Left),
+        (r"{\an7\pos(192,1)}x", Align::Center),
+        (r"{\pos(127,1)}x", Align::Left),
+        (r"{\pos(128,1)}x", Align::Center),
+        (r"{\pos(256,1)}x", Align::Right),
+        (r"{\an1\pos(-5,1)}x", Align::Left),
+        (r"{\an1\pos(999,1)}x", Align::Right),
+        (r"{\move(300,1,1,1)}x", Align::Right),
+    ] {
+        assert_eq!(parse_ass(source).unwrap().align, align, "{source}");
     }
 }
 

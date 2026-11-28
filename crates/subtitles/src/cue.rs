@@ -151,6 +151,9 @@ pub struct Text {
     /// How each part of `text` is styled, in order, covering all of it.
     pub spans: Vec<Span>,
     pub placement: Placement,
+    /// How its rows line up across, as its tags or a WebVTT cue's
+    /// settings say.
+    pub align: Align,
     /// Where a WebVTT cue's settings put its box, over `placement`.
     pub cue_box: Option<CueBox>,
     /// Where and how big an ASS or SSA track's script draws it.
@@ -166,6 +169,13 @@ pub struct Span {
     pub len: usize,
     pub italic: bool,
     pub bold: bool,
+    /// Underlined and struck out, as its tags say, with a script or
+    /// without.
+    pub underline: bool,
+    pub strikeout: bool,
+    /// Its fill, 0xRRGGBB, where tags set one on a line without a script:
+    /// drawn under file styles.
+    pub color: Option<u32>,
     /// Its colors and lines, as an ASS or SSA track's script has them.
     pub look: Option<Look>,
 }
@@ -470,6 +480,15 @@ impl Clip {
     }
 }
 
+/// How a line's rows line up across.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Placement {
     #[default]
@@ -687,6 +706,9 @@ impl CueQueue {
 pub(crate) struct CharStyle {
     pub italic: bool,
     pub bold: bool,
+    pub underline: bool,
+    pub strikeout: bool,
+    pub color: Option<u32>,
     pub look: Option<Look>,
 }
 
@@ -792,6 +814,9 @@ impl TextBuilder {
             len: c.len_utf8(),
             italic: style.italic,
             bold: style.bold,
+            underline: style.underline,
+            strikeout: style.strikeout,
+            color: style.color,
             look: style.look,
         };
         match self.spans.last_mut() {
@@ -807,13 +832,19 @@ impl TextBuilder {
         }
     }
 
-    /// The line, placed and styled so; none if it's nothing but spaces.
-    pub(crate) fn finish(mut self, placement: Placement, styled: Option<Styled>) -> Option<Text> {
+    /// The line, placed, lined up and styled so; none if it's nothing but
+    /// spaces.
+    pub(crate) fn finish(
+        mut self,
+        (placement, align): (Placement, Align),
+        styled: Option<Styled>,
+    ) -> Option<Text> {
         self.end_line();
         self.any.then_some(Text {
             text: self.text,
             spans: self.spans,
             placement,
+            align,
             cue_box: None,
             styled,
             timed: None,

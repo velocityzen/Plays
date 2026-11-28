@@ -10,8 +10,8 @@ use std::sync::Arc;
 use super::dialogue::Dialogue;
 use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{
-    BorderStyle, CharStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll, Styled,
-    Syllable, Text, TextBuilder, Wrap, merge_spans,
+    Align, BorderStyle, CharStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll,
+    Styled, Syllable, Text, TextBuilder, Wrap, merge_spans,
 };
 use crate::ycbcr::YCbCr;
 
@@ -703,13 +703,7 @@ impl Tagged {
                             first = Some(state.clone());
                         }
                         let karaoke = singer.glyph(c, std::mem::take(&mut restyled));
-                        let look = base.margins.map(|_| state.letter(karaoke));
-                        let style = CharStyle {
-                            italic: state.italic,
-                            bold: state.bold,
-                            look,
-                        };
-                        builder.push(c, style);
+                        builder.push(c, char_style(&state, base, karaoke));
                     }
                     last = Some(state.clone());
                     start = *end;
@@ -732,7 +726,10 @@ impl Tagged {
         let alignment = self.alignment.unwrap_or(base.alignment);
         let position = self.position.map(|position| position.at(moment));
         let start = self.position.map(|position| position.at(Moment::START));
-        let placement = placement(start, alignment, base.canvas.1);
+        let placement = (
+            placement(start, alignment, base.canvas.1),
+            column(start, alignment, base.canvas.0),
+        );
         let styled = base.margins.map(|margins| {
             let first = first.unwrap_or(state);
             let [across, down] = first.scale;
@@ -802,6 +799,37 @@ fn placement(start: Option<(f32, f32)>, alignment: u8, height: f32) -> Placement
             7..=9 => Placement::Top,
             4..=6 => Placement::Middle,
             _ => Placement::Bottom,
+        },
+    }
+}
+
+/// How a letter in `state` looks: under a script, as `karaoke` has it;
+/// without one, in the fill its tags set where they set one.
+fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>) -> CharStyle {
+    let fill = state.look.fill >> 8;
+    CharStyle {
+        italic: state.italic,
+        bold: state.bold,
+        underline: state.look.underline,
+        strikeout: state.look.strikeout,
+        color: (base.margins.is_none() && fill != base.state.look.fill >> 8).then_some(fill),
+        look: base.margins.map(|_| state.letter(karaoke)),
+    }
+}
+
+/// How a line's rows line up across without its script: by the third of
+/// a canvas `width` wide its point `start`s in, if it's placed, as the cast
+/// has it; else by the column of its `alignment`.
+fn column(start: Option<(f32, f32)>, alignment: u8, width: f32) -> Align {
+    match start {
+        Some((x, _)) => {
+            let third = (x / width.max(1.0) * 3.0).floor().clamp(0.0, 2.0);
+            [Align::Left, Align::Center, Align::Right][third as usize]
+        }
+        None => match alignment % 3 {
+            1 => Align::Left,
+            0 => Align::Right,
+            _ => Align::Center,
         },
     }
 }

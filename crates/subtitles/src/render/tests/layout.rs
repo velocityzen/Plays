@@ -26,6 +26,7 @@ fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> 
                 ..Span::default()
             }],
             placement: Placement::Bottom,
+            align: Align::Center,
             cue_box: None,
             styled: None,
             timed: None,
@@ -243,6 +244,7 @@ fn vtt(text: &str, settings: &str) -> Text {
             ..Span::default()
         }],
         placement: Placement::Bottom,
+        align: Align::Center,
         cue_box: CueBox::of(settings),
         styled: None,
         timed: None,
@@ -488,4 +490,264 @@ fn a_webvtt_cues_boxes_line_up_with_its_rows() {
     cx.quit();
     let [left, ..] = ink(&picture).expect("drawn");
     assert!(left < 8.0, "at the left: {left}");
+}
+
+/// A line of `parts`, each its words, whether they're underlined and
+/// struck out, and the color tags give them, its rows lined up as `align`
+/// says.
+fn tagged(parts: &[(&str, bool, bool, Option<u32>)], align: Align) -> Text {
+    Text {
+        text: parts.iter().map(|(words, ..)| *words).collect(),
+        spans: parts
+            .iter()
+            .map(|&(words, underline, strikeout, color)| Span {
+                len: words.len(),
+                underline,
+                strikeout,
+                color,
+                ..Span::default()
+            })
+            .collect(),
+        placement: Placement::Bottom,
+        align,
+        cue_box: None,
+        styled: None,
+        timed: None,
+    }
+}
+
+/// Where a line is drawn, the line, and its rules: each's left, top, width
+/// and height, and color.
+type Ruled = (Bounds<Pixels>, Rc<WrappedLine>, Vec<([f32; 4], Hsla)>);
+
+/// The line `marks` draw, and its rules.
+fn ruled(marks: &[TextMark]) -> Ruled {
+    let (area, line) = marks
+        .iter()
+        .find_map(|mark| match mark {
+            TextMark::Line { area, line, .. } => Some((*area, line.clone())),
+            _ => None,
+        })
+        .expect("a line");
+    let rules = marks
+        .iter()
+        .filter_map(|mark| match mark {
+            TextMark::Background { bounds, color, .. } => Some((
+                [
+                    f32::from(bounds.left()),
+                    f32::from(bounds.top()),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                ],
+                *color,
+            )),
+            _ => None,
+        })
+        .collect();
+    (area, line, rules)
+}
+
+#[test]
+fn underlines_and_strikeouts_go_under_and_through_their_words_in_their_colors() {
+    let text = tagged(
+        &[
+            ("HH", false, false, None),
+            ("HH", true, false, Some(0xFF_00_00)),
+            ("HH", true, false, None),
+            ("HH", false, true, None),
+        ],
+        Align::Left,
+    );
+    let white = Hsla::from(rgb(0xFF_FF_FF));
+    let red = Hsla::from(rgb(0xFF_00_00));
+    let rule = |rules: &[([f32; 4], Hsla)], i: usize| rules[i];
+    for file_styles in [true, false] {
+        let style = SubtitleStyle {
+            file_styles,
+            ..plain()
+        };
+        let (area, line, rules) =
+            ruled(&laid_out(640.0, 360.0, std::slice::from_ref(&text), &style));
+        let x = |index| f32::from(area.left() + line.unwrapped_layout.x_for_index(index));
+        // Where colors meet, a rule of each; else one.
+        let underlines = if file_styles {
+            vec![(x(2), x(4) - x(2), red), (x(4), x(6) - x(4), white)]
+        } else {
+            vec![(x(2), x(6) - x(2), white)]
+        };
+        assert_eq!(
+            rules.len(),
+            underlines.len() + 1,
+            "file styles {file_styles}"
+        );
+        let [_, top, _, height] = rule(&rules, 0).0;
+        for (i, (left, width, color)) in underlines.into_iter().enumerate() {
+            let ([at, down, wide, _], drawn) = rule(&rules, i);
+            near(&[at, down, wide], &[left, top, width]);
+            assert_eq!(drawn, color, "file styles {file_styles}");
+        }
+        let ([struck_left, struck_top, struck_width, struck_height], color) =
+            rule(&rules, rules.len() - 1);
+        near(&[struck_left, struck_width], &[x(6), x(8) - x(6)]);
+        assert_eq!(color, white);
+        assert!(height > 0.0 && height == struck_height);
+        let baseline = f32::from(area.top() + line.unwrapped_layout.ascent);
+        assert!(
+            struck_top < baseline && baseline < top,
+            "{struck_top} through, {top} under {baseline}"
+        );
+    }
+}
+
+#[test]
+fn rules_go_on_their_line_in_runs_and_under_the_edge() {
+    let struck = tagged(&[("HH", false, true, None)], Align::Left);
+    let (_, _, rules) = ruled(&laid_out(640.0, 360.0, &[struck], &plain()));
+    assert_eq!(rules.len(), 1, "struck out alone");
+    // On the line its words are on, one a run of them.
+    let second = tagged(
+        &[
+            ("Hi\n", false, false, None),
+            ("HH", true, false, None),
+            ("HH", false, false, None),
+            ("HH", true, false, None),
+        ],
+        Align::Left,
+    );
+    let marks = laid_out(640.0, 360.0, &[second], &plain());
+    let lines: Vec<_> = marks
+        .iter()
+        .filter_map(|mark| match mark {
+            TextMark::Line { area, line, .. } => Some((*area, line.clone())),
+            _ => None,
+        })
+        .collect();
+    let (_, _, rules) = ruled(&marks);
+    let (area, line) = &lines[1];
+    let x = |index| f32::from(area.left() + line.unwrapped_layout.x_for_index(index));
+    let spans: Vec<_> = rules
+        .iter()
+        .map(|([left, _, width, _], _)| [*left, *width])
+        .collect();
+    near(
+        spans.as_flattened(),
+        &[x(0), x(2) - x(0), x(4), x(6) - x(4)],
+    );
+    assert!(
+        rules
+            .iter()
+            .all(|([_, top, ..], _)| *top > f32::from(area.top()))
+    );
+    // Under the edge too, in its color, where the edge is.
+    let text = tagged(
+        &[
+            ("HH", false, false, None),
+            ("HH", true, false, Some(0xFF_00_00)),
+            ("HH", true, false, None),
+            ("HH", false, true, None),
+        ],
+        Align::Left,
+    );
+    let outlined = SubtitleStyle {
+        edge: SubtitleEdge::Outline,
+        ..plain()
+    };
+    let (_, _, rules) = ruled(&laid_out(640.0, 360.0, &[text], &outlined));
+    let black = Hsla::from(rgb(0)).opacity(EDGE_OPACITY);
+    let edged: Vec<_> = rules.iter().filter(|(_, color)| *color == black).collect();
+    assert_eq!(
+        (edged.len(), rules.len()),
+        (3 * OUTLINE.len(), 3 * (OUTLINE.len() + 1))
+    );
+    let main: Vec<_> = rules[rules.len() - 3..]
+        .iter()
+        .map(|([left, top, ..], _)| (*left, *top))
+        .collect();
+    assert!(
+        edged
+            .iter()
+            .all(|([left, top, ..], _)| !main.contains(&(*left, *top)))
+    );
+}
+
+#[test]
+fn a_lines_rows_and_rules_line_up_in_its_column() {
+    let long = "Underlined words long enough to wrap onto a second row and then a third one";
+    for (align, lined) in [
+        (Align::Left, TextAlign::Left),
+        (Align::Center, TextAlign::Center),
+        (Align::Right, TextAlign::Right),
+    ] {
+        let marks = laid_out(
+            640.0,
+            360.0,
+            &[tagged(&[(long, true, false, None)], align)],
+            &plain(),
+        );
+        let (area, line, rules) = ruled(&marks);
+        let aligned = marks.iter().find_map(|mark| match mark {
+            TextMark::Line { align, .. } => Some(*align),
+            _ => None,
+        });
+        assert_eq!(aligned, Some(lined));
+        assert_eq!(
+            rules.len(),
+            line.wrap_boundaries().len() + 1,
+            "a rule a row"
+        );
+        assert!(rules.len() > 1, "wrapped");
+        let (row, _) = rows();
+        for (i, ([left, top, width, _], _)) in rules.iter().enumerate() {
+            let before = left - f32::from(area.left());
+            let after = f32::from(area.right()) - (left + width);
+            match align {
+                Align::Left => near(&[before], &[0.0]),
+                Align::Center => near(&[before], &[after]),
+                Align::Right => near(&[after], &[0.0]),
+            }
+            near(&[top - rules[0].0[1]], &[i as f32 * row]);
+        }
+    }
+}
+
+#[test]
+fn a_tags_color_is_drawn_under_file_styles() {
+    let draw = |file_styles: bool| {
+        let mut cx = TestAppContext::with_native_text();
+        let text_system = cx.update(|cx| cx.text_system().clone());
+        let cue = Arc::new(CueContent {
+            texts: vec![tagged(
+                &[("HHHH", true, false, Some(0xFF_00_00))],
+                Align::Center,
+            )],
+            bitmaps: Vec::new(),
+        });
+        let font = SharedString::from(FONT);
+        let style = SubtitleStyle {
+            file_styles,
+            ..plain()
+        };
+        let paints = cx.add_empty_window().update(|window, _| {
+            raster::text_overlay(
+                &[cue],
+                &style,
+                &font,
+                (640.0, 360.0),
+                None,
+                &mut Places::default(),
+                window,
+            )
+        });
+        let mut picture = canvas(640, 360, |_, _| [GREY; 3]);
+        raster::draw_text(&mut picture, &paints, &text_system);
+        cx.quit();
+        (
+            extent(&picture, |pixel| pixel[0] > 54000 && pixel[1] < 11000),
+            extent(&picture, |pixel| pixel[1] > 54000),
+        )
+    };
+    let (red, white) = draw(true);
+    assert!(red.is_some() && white.is_none(), "{red:?} {white:?}");
+    let (red, white) = draw(false);
+    assert!(red.is_none() && white.is_some(), "{red:?} {white:?}");
 }

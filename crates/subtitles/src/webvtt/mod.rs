@@ -2,4 +2,5 @@
 
 mod settings;
 
-pub use settings::{Align, Anchor, CueBox, Line};
+pub use crate::cue::Align;
+pub use settings::{Anchor, CueBox, Line};

@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::cue::Align;
+
 /// Where a WebVTT cue's box goes, as its settings place it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CueBox {
@@ -53,15 +55,6 @@ impl Anchor {
             Self::End => "end",
         }
     }
-}
-
-/// How a cue's text lines up in its box.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Align {
-    Left,
-    #[default]
-    Center,
-    Right,
 }
 
 impl CueBox {
