@@ -282,6 +282,9 @@ Small files in `tests/fixtures`, committed so tests run without the
 `ffmpeg` tool. `script/make-fixtures` makes them again and lists what each
 is; it needs `ffmpeg` with `libx264`. Run it only to change them.
 
+FFmpeg's subtitle samples (`fate-suite.ffmpeg.org/sub`) go in
+`ignore/subtitles`, not committed; a test skips each one not there.
+
 ### Smoke runs
 
 Headless windows have no native window behind them; smoke runs drive the

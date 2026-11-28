@@ -32,6 +32,20 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// One of FFmpeg's samples of subtitles (`fate-suite.ffmpeg.org/sub`),
+/// where it's been put in `ignore/subtitles`, as they're FFmpeg's to give
+/// out; none, said so, where it hasn't.
+pub fn sample(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("ignore/subtitles")
+        .join(name);
+    let there = path.is_file();
+    if !there {
+        eprintln!("{name} isn't in ignore/subtitles: not checked");
+    }
+    there.then_some(path)
+}
+
 /// An episode's chapters: an intro to 1 s, its story, and credits from 2 s
 /// to its end at 6 s.
 const EPISODE_CHAPTERS: &str = ";FFMETADATA1\n\

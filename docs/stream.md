@@ -95,6 +95,9 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
   styles, and its regions placed as WebVTT boxes
 - DVB, in MPEG-TS
 - PGS: `.sup` beside the video, its segments timed as a Blu-ray's
+- FFmpeg's samples, where they're in `ignore/subtitles`: PGS (`.sup`,
+  Matroska), VobSub, DVB, MP4 timed text, WebVTT, ASS, SSA, SAMI,
+  SubRip, MicroDVD, SCTE-20 captions
 
 ## Network
 
