@@ -776,6 +776,7 @@ pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoi
         Some(file) if !track.is_text() => SubtitleSource::Pictures {
             path: file.path.clone(),
             stream: file.stream,
+            forced: info.forced_subtitles,
         },
         Some(file) => SubtitleSource::File {
             path: file.path.clone(),
@@ -785,6 +786,7 @@ pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoi
         },
         None => match track.captions {
             Some((video, kind)) => SubtitleSource::Captions(video, kind),
+            None if info.forced_subtitles => SubtitleSource::Forced(index),
             None => SubtitleSource::Track(index),
         },
     };

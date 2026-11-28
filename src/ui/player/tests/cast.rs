@@ -1,6 +1,7 @@
 use super::*;
 use crate::media::Orientation;
 use crate::media::details::VideoDetails;
+use crate::media::tracks::{FileStream, Track};
 use crate::ui::framing::{ASPECT_RATIOS, CROPS};
 
 /// A video the file says to turn a quarter clockwise, sent with
@@ -89,4 +90,52 @@ fn bends_the_picture_there_by_the_gamma_for_its_kind_of_video() {
         picture_adjustments(&Adjustments::default(), &sound, &settings),
         None
     );
+}
+
+/// PGS in English, track `index`, in `file` if it's beside the video.
+fn pictures(index: usize, file: Option<FileStream>) -> Track {
+    Track {
+        index,
+        kind: TrackKind::Subtitle,
+        language: Some("eng".to_owned()),
+        title: None,
+        codec: "hdmv_pgs_subtitle".to_owned(),
+        format: None,
+        default: false,
+        forced: false,
+        hearing_impaired: false,
+        file,
+        class: None,
+        captions: None,
+    }
+}
+
+#[gpui::test]
+fn sends_picture_subtitles_forced_events_alone_as_they_show_here(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| cx.set_global(Settings::default()));
+    let beside = FileStream {
+        path: "film.sup".into(),
+        stream: 0,
+    };
+    let showing = |index, forced| MediaInfo {
+        tracks: vec![pictures(2, None), pictures(5, Some(beside.clone()))],
+        subtitle_track: Some(index),
+        forced_subtitles: forced,
+        ..MediaInfo::default()
+    };
+    cx.update(|cx| {
+        let sent = |info: MediaInfo| subtitle_choice(&info, cx).map(|choice| choice.source);
+        assert_eq!(sent(showing(2, false)), Some(SubtitleSource::Track(2)));
+        assert_eq!(sent(showing(2, true)), Some(SubtitleSource::Forced(2)));
+        for forced in [false, true] {
+            assert_eq!(
+                sent(showing(5, forced)),
+                Some(SubtitleSource::Pictures {
+                    path: "film.sup".into(),
+                    stream: 0,
+                    forced,
+                })
+            );
+        }
+    });
 }

@@ -23,6 +23,7 @@ fn block(id: Id) -> BlockSeen {
         muted: false,
         speed: 1.0,
         tracks: [None; 3],
+        forced_subtitles: false,
         chapter: None,
         casting: None,
         picture_in_picture: false,
@@ -504,6 +505,31 @@ fn muting_and_subtitles_are_told_turning_on_and_off() {
                 json!({"kind": "subtitles", "track": null})
             ),
             ("block.subtitles.off", json!({})),
+        ]
+    );
+}
+
+#[test]
+fn forced_subtitles_alone_are_told_turning_on_and_off() {
+    let mut here = opened(block(Id::next()));
+    here.tracks[2] = Some(1);
+    let alone = BlockSeen {
+        forced_subtitles: true,
+        ..here.clone()
+    };
+    assert_eq!(
+        said(&block_changes(&here, &alone)),
+        [("block.subtitles.forced.on", json!({}))]
+    );
+    assert!(block_changes(&alone, &alone).is_empty());
+    let mut hidden = here.clone();
+    hidden.tracks[2] = None;
+    assert_eq!(
+        kinds(&block_changes(&alone, &hidden)),
+        [
+            "block.playback.track_changed",
+            "block.subtitles.off",
+            "block.subtitles.forced.off"
         ]
     );
 }

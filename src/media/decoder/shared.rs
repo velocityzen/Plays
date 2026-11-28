@@ -192,6 +192,19 @@ impl Shared {
         Some(self.picks[pick_slot(kind)].fetch_add(1, Ordering::Relaxed) + 1)
     }
 
+    /// Say the subtitles playing show their forced events `alone`, or all
+    /// of them, unless they do already or none play. The pick's number if
+    /// it changed, to send the decode thread with (see `played_subtitles`).
+    pub fn select_forced(&self, alone: bool) -> Option<u64> {
+        let mut info = self.info.lock();
+        let info = info
+            .as_mut()
+            .filter(|info| info.subtitle_track.is_some() && info.forced_subtitles != alone)?;
+        Arc::make_mut(info).forced_subtitles = alone;
+        let slot = pick_slot(TrackKind::Subtitle);
+        Some(self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
     /// Say track `index` plays for `kind`, as the decode thread finds once
     /// it has done pick number `pick`, unless a later one is to come: that
     /// shows till then. Said of an earlier pick, it would hide the later,
@@ -203,6 +216,21 @@ impl Shared {
         }
         if let Some(info) = info.as_mut() {
             Arc::make_mut(info).select(kind, index);
+        }
+    }
+
+    /// Say subtitle track `index` plays, its forced events `alone` or not,
+    /// as the decode thread finds once it has done pick number `pick`, as
+    /// `played` says a track.
+    pub(super) fn played_subtitles(&self, index: Option<usize>, alone: bool, pick: u64) {
+        let mut info = self.info.lock();
+        if self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != pick {
+            return;
+        }
+        if let Some(info) = info.as_mut() {
+            let info = Arc::make_mut(info);
+            info.subtitle_track = index;
+            info.forced_subtitles = alone && index.is_some();
         }
     }
 

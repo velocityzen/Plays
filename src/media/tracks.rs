@@ -183,6 +183,13 @@ impl Track {
         ffmpeg_safe::Described::named(&self.codec).text
     }
 
+    /// Picture subtitles whose events FFmpeg marks forced, which can show
+    /// alone: PGS and VobSub.
+    pub fn marks_forced(&self) -> bool {
+        self.kind == TrackKind::Subtitle
+            && matches!(self.codec.as_str(), "hdmv_pgs_subtitle" | "dvd_subtitle")
+    }
+
     /// The codec and format, such as "E-AC-3 · 5.1", and "External" for
     /// a subtitle file.
     pub fn detail(&self) -> String {

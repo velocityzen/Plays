@@ -344,6 +344,45 @@ fn takes_a_vobsubs_forced_subpictures_alone_moved_and_in_its_indexs_colors() {
         pictures(&taken(&index, (720, 480))),
         [(3.0, (110, 380), colors)]
     );
+    // Asked for all, its forced alone still, as its index says.
+    let mut input = ffmpeg_safe::input_file(&index).unwrap();
+    let source = Source::File(index.clone());
+    let mut all = Overlay::open(&input, 0, (720, 480), SDR, &source)
+        .unwrap()
+        .forced_alone(false);
+    for (_, packet) in input.packets() {
+        all.take(&packet);
+    }
+    assert_eq!(pictures(&all).len(), 1);
+}
+
+#[test]
+fn takes_a_tracks_forced_pictures_alone_where_asked() {
+    let shape = ((100, 400), (200, 20));
+    let boxes = [
+        subtitles::testing::pgs_shown((720, 480), shape, false, (1.0, 2.0)),
+        subtitles::testing::pgs_shown((720, 480), shape, true, (3.0, 4.0)),
+    ];
+    let sup = written("forced.sup", &boxes.concat());
+    let starts = |overlay: Overlay| {
+        let mut input = ffmpeg_safe::input_file(&sup).unwrap();
+        let mut overlay = overlay;
+        for (_, packet) in input.packets() {
+            overlay.take(&packet);
+        }
+        pictures(&overlay)
+            .into_iter()
+            .map(|(start, _, _)| start)
+            .collect::<Vec<_>>()
+    };
+    let input = ffmpeg_safe::input_file(&sup).unwrap();
+    let source = Source::File(sup.clone());
+    let opened = || Overlay::open(&input, 0, (720, 480), SDR, &source).unwrap();
+    assert_eq!(starts(opened()), [1.0, 3.0]);
+    assert_eq!(starts(opened().forced_alone(false)), [1.0, 3.0]);
+    assert_eq!(starts(opened().forced_alone(true)), [3.0]);
+    let file = Overlay::file((&sup, 0), (0.0, 0.0), (720, 480), SDR).unwrap();
+    assert_eq!(starts(file.forced_alone(true)), [3.0]);
 }
 
 #[test]

@@ -1259,6 +1259,33 @@ A block was unmuted.
 - Returns: nothing.
 - Events: [`block.subtitles.off`](#blocksubtitlesoff), [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
+#### Forced Subtitles Only
+
+`block.subtitles.forced.toggle`: Show only the forced events of the picture subtitles showing, such as a film's foreign lines, or all of them again.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.on`](#blocksubtitlesforcedon), [`block.subtitles.forced.off`](#blocksubtitlesforcedoff).
+
+#### Show Forced Subtitles Only
+
+`block.subtitles.forced.on`: Show only the forced events of the picture subtitles showing, unless only those show already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.on`](#blocksubtitlesforcedon).
+
+#### Show All Subtitles
+
+`block.subtitles.forced.off`: Show all the events of the picture subtitles showing, unless all show already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.off`](#blocksubtitlesforcedoff).
+
 #### Bigger Subtitles
 
 `block.subtitles.bigger`: Make every file's subtitles bigger.
@@ -1377,6 +1404,33 @@ A block was unmuted.
 - Returns: nothing.
 - Events: [`block.subtitles.off`](#blocksubtitlesoff), [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
+#### Forced Subtitles Only in Window
+
+`window.subtitles.forced.toggle`: Show only the forced events of the picture subtitles showing in every file in the window if each shows all of them, else all of them in each.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.on`](#blocksubtitlesforcedon), [`block.subtitles.forced.off`](#blocksubtitlesforcedoff).
+
+#### Show Forced Subtitles Only in Window
+
+`window.subtitles.forced.on`: Show only the forced events of the picture subtitles showing in every file in the window.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.on`](#blocksubtitlesforcedon).
+
+#### Show All Subtitles in Window
+
+`window.subtitles.forced.off`: Show all the events of the picture subtitles showing in every file in the window.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.off`](#blocksubtitlesforcedoff).
+
 #### Subtitles Earlier in Window
 
 `window.subtitles.earlier`: Show the subtitles of every file in the window a little earlier.
@@ -1452,6 +1506,33 @@ A block was unmuted.
 - Returns: nothing.
 - Events: [`block.subtitles.off`](#blocksubtitlesoff), [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
+#### Forced Subtitles Only in Every Window
+
+`app.subtitles.forced.toggle`: Show only the forced events of the picture subtitles showing in every file in every window if each shows all of them, else all of them in each.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.on`](#blocksubtitlesforcedon), [`block.subtitles.forced.off`](#blocksubtitlesforcedoff).
+
+#### Show Forced Subtitles Only in Every Window
+
+`app.subtitles.forced.on`: Show only the forced events of the picture subtitles showing in every file in every window.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.on`](#blocksubtitlesforcedon).
+
+#### Show All Subtitles in Every Window
+
+`app.subtitles.forced.off`: Show all the events of the picture subtitles showing in every file in every window.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.subtitles.forced.off`](#blocksubtitlesforcedoff).
+
 #### Subtitles Earlier in Every Window
 
 `app.subtitles.earlier`: Show the subtitles of every file in every window a little earlier.
@@ -1498,6 +1579,24 @@ A block's subtitles hid: no subtitle track is picked now.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
 - Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.off`](#hide-subtitles-in-every-window).
+
+#### block.subtitles.forced.on
+
+A block's picture subtitles show their forced events alone.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+- Caused by: [`block.subtitles.forced.toggle`](#forced-subtitles-only), [`block.subtitles.forced.on`](#blocksubtitlesforcedon), [`window.subtitles.forced.toggle`](#forced-subtitles-only-in-window), [`window.subtitles.forced.on`](#show-forced-subtitles-only-in-window), [`app.subtitles.forced.toggle`](#forced-subtitles-only-in-every-window), or [`app.subtitles.forced.on`](#show-forced-subtitles-only-in-every-window).
+
+#### block.subtitles.forced.off
+
+A block's subtitles show all their events, where they showed their forced ones alone.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
+- Caused by: [`block.subtitles.forced.toggle`](#forced-subtitles-only), [`block.subtitles.forced.off`](#blocksubtitlesforcedoff), [`window.subtitles.forced.toggle`](#forced-subtitles-only-in-window), [`window.subtitles.forced.off`](#show-all-subtitles-in-window), [`app.subtitles.forced.toggle`](#forced-subtitles-only-in-every-window), or [`app.subtitles.forced.off`](#show-all-subtitles-in-every-window).
 
 ## Video
 
@@ -2637,7 +2736,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, delays in seconds, quarter turns clockwise, the output it plays through of its own, and the panels over its video it shows, of controls, top_bar, track_switcher and notes.
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, the output it plays through of its own, and the panels over its video it shows, of controls, top_bar, track_switcher and notes.
 - Events: none.
 
 #### Go to Block

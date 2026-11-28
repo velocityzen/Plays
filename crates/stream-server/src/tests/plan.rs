@@ -83,6 +83,11 @@ fn re_encodes_video_for_picture_subtitles_where_it_can() {
     let drawn = planned(&h264, &mkv, Some(&pictures));
     assert_eq!(drawn.delivery, Delivery::Hls(Segments::Ts));
     assert_eq!(drawn.subtitles, Some(SubtitleSource::Track(2)));
+    // Its forced events alone, as it is.
+    let forced = SubtitleSource::Forced(2);
+    let drawn = planned(&h264, &mkv, Some(&forced));
+    assert_eq!(drawn.delivery, Delivery::Hls(Segments::Ts));
+    assert_eq!(drawn.subtitles, Some(forced));
 
     // A device that decodes nothing this computer encodes gets it copied.
     let vp9 = Profile {
@@ -113,6 +118,7 @@ fn re_encodes_video_for_picture_subtitles_where_it_can() {
     let file = SubtitleSource::Pictures {
         path: "film.sup".into(),
         stream: 0,
+        forced: false,
     };
     let drawn = planned(&h264, &Profile::default(), Some(&file));
     assert!(matches!(drawn.video, Some(VideoPlan::Encode { .. })));
@@ -122,6 +128,13 @@ fn re_encodes_video_for_picture_subtitles_where_it_can() {
         planned(&sound, &Profile::default(), Some(&file)).subtitles,
         None
     );
+    let forced = SubtitleSource::Pictures {
+        path: "film.sup".into(),
+        stream: 0,
+        forced: true,
+    };
+    let drawn = planned(&h264, &Profile::default(), Some(&forced));
+    assert_eq!(drawn.subtitles, Some(forced));
     let text = SubtitleSource::File {
         path: "film.srt".into(),
         stream: 0,

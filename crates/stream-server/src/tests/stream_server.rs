@@ -1939,6 +1939,7 @@ fn draws_a_files_picture_subtitles_into_video_it_re_encodes() {
     let pictures = SubtitleSource::Pictures {
         path: path.clone(),
         stream: 0,
+        forced: false,
     };
     let server = server();
     let cast = |subtitles: Option<&SubtitleSource>| {
@@ -1958,6 +1959,13 @@ fn draws_a_files_picture_subtitles_into_video_it_re_encodes() {
     let own = cast(Some(&SubtitleSource::Track(2)));
     let plain = cast(None);
     assert_eq!(plain.draws(Some(&pictures)), Some(pictures));
+    // Their forced events alone, of which they have none.
+    let forced = SubtitleSource::Pictures {
+        path: path.clone(),
+        stream: 0,
+        forced: true,
+    };
+    let forced = [cast(Some(&forced)), cast(Some(&SubtitleSource::Forced(2)))];
 
     let (drawn, own, plain) = (
         first_frames(&drawn),
@@ -1967,6 +1975,14 @@ fn draws_a_files_picture_subtitles_into_video_it_re_encodes() {
     assert_eq!(drawn.len(), 50);
     assert!(drawn == own, "drawn as the media's own are");
     assert!(drawn != plain, "drawn in at all");
+    for forced in &forced {
+        assert_eq!(
+            forced.plan().describe(),
+            "re-encoded to H.264, subtitles drawn in"
+        );
+        assert_eq!(forced.webvtt_url(), None);
+        assert!(first_frames(forced) == plain, "none forced");
+    }
     let _ = fs::remove_file(&path);
     let _ = fs::remove_file(&media);
 }

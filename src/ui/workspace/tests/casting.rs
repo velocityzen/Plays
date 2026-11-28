@@ -797,16 +797,25 @@ fn picture_subtitles_have_the_video_re_encoded_to_be_drawn_in(cx: &mut TestAppCo
         !stays_here(window, cx).contains(&PICTURES_STAY)
     });
 
+    // Their forced events alone, drawn in again.
+    view.update(&mut cx, |view, cx| view.turn_forced(|_| true, cx));
+    wait(&mut cx, "it to load again", |_| {
+        loads(&fake, &tv).len() == 3
+    });
+    let forced = loads(&fake, &tv).remove(2);
+    assert_ne!(forced.url, drawn.url);
+    assert_eq!(forced.subtitles, None);
+
     // Turned off, it is served again without them.
     view.update(&mut cx, |view, cx| {
         view.select_track(TrackKind::Subtitle, None, cx)
     });
     wait(&mut cx, "it to load again", |_| {
-        loads(&fake, &tv).len() == 3
+        loads(&fake, &tv).len() == 4
     });
-    let plain = loads(&fake, &tv).remove(2);
-    assert_ne!(plain.url, drawn.url);
-    assert_eq!(get(&drawn.url).0, 404);
+    let plain = loads(&fake, &tv).remove(3);
+    assert_ne!(plain.url, forced.url);
+    assert_eq!(get(&forced.url).0, 404);
 }
 
 /// Open the file before (`-1`) or after (`1`) the block's in its folder,

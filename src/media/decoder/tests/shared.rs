@@ -149,3 +149,39 @@ fn the_decode_thread_says_what_plays_once_it_has_done_the_last_pick() {
     assert_eq!(info.selected(TrackKind::Audio), Some(1), "3 can't play");
     assert_eq!(info.selected(TrackKind::Subtitle), Some(4));
 }
+
+/// Forced events alone are picked for the subtitles showing, in turn with
+/// picks of them: what the decode thread says of an earlier pick doesn't
+/// hide a later one, and another track picked shows whole.
+#[test]
+fn forced_events_alone_are_picked_in_turn_with_the_subtitles() {
+    let shared = Shared::new(None, 1.0);
+    let kind = TrackKind::Subtitle;
+    assert_eq!(shared.select_forced(true), None, "not known yet");
+    shared.set_info(MediaInfo::default());
+    let shown = || {
+        let info = shared.info().unwrap();
+        (info.selected(kind), info.forced_subtitles)
+    };
+    assert_eq!(shared.select_forced(true), None, "none show");
+    let picked = shared.select_track(kind, Some(2)).unwrap();
+    let alone = shared.select_forced(true).expect("a change");
+    assert!(alone > picked);
+    assert_eq!(shown(), (Some(2), true), "shown right away");
+    assert_eq!(shared.select_forced(true), None, "no change");
+    shared.played_subtitles(Some(2), false, picked);
+    assert_eq!(shown(), (Some(2), true), "as last picked");
+    shared.played_subtitles(Some(2), true, alone);
+    assert_eq!(shown(), (Some(2), true));
+    // Another track shows whole; the same one stays as it is.
+    shared.select_track(kind, Some(2));
+    assert_eq!(shown(), (Some(2), true));
+    let other = shared.select_track(kind, Some(3)).unwrap();
+    assert_eq!(shown(), (Some(3), false));
+    // A track that can't be played: the one before put back, forced.
+    shared.played_subtitles(Some(2), true, other);
+    assert_eq!(shown(), (Some(2), true));
+    let whole = shared.select_forced(false).unwrap();
+    shared.played_subtitles(None, true, whole);
+    assert_eq!(shown(), (None, false), "none to show alone");
+}

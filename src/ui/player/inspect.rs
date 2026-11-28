@@ -102,6 +102,7 @@ impl PlayerView {
                 .iter()
                 .map(|&(kind, name)| (name.to_owned(), json!(self.picked(kind))))
                 .collect::<Map<_, _>>(),
+            "forced_subtitles": self.shows_forced_alone(),
             "delays": {
                 "audio": milliseconds(player.audio_delay()),
                 "subtitles": milliseconds(player.subtitle_delay()),
@@ -170,6 +171,7 @@ impl PlayerView {
             muted: player.is_muted(),
             speed: player.speed(),
             tracks: TRACKS.map(track),
+            forced_subtitles: self.shows_forced_alone(),
             chapter: self.chapter().map(|at| at + 1),
             casting: self.casting().map(device_json),
             picture_in_picture: self.in_picture_in_picture(),

@@ -236,6 +236,50 @@ fn a_vobsub_index_shows_forced_subpictures_alone_moved_and_in_its_own_colors() {
     );
 }
 
+#[test]
+fn picture_subtitles_forced_alone_show_their_forced_events_alone() {
+    let folder = test_folder("forced-alone");
+    fs::create_dir_all(&folder).unwrap();
+    // Two boxes, the second forced, shown at 1 and 3.
+    let shape = ((100, 400), (200, 20));
+    let sup = folder.join("boxes.sup");
+    let boxes = [
+        pgs_shown((720, 480), shape, false, (1.0, 2.0)),
+        pgs_shown((720, 480), shape, true, (3.0, 4.0)),
+    ];
+    fs::write(&sup, boxes.concat()).unwrap();
+    let starts = |path: &Path, alone: bool| {
+        let (decoder, mut file) =
+            SubtitleFile::open((path, 0), 0, &Video::default(), &AtomicBool::new(false)).unwrap();
+        let mut decoder = decoder.forced_alone(alone);
+        let mut starts = Vec::new();
+        while let Some(due) = file.next(f64::INFINITY) {
+            due.cues(&mut decoder, 0.0, |cue| {
+                if cue
+                    .content
+                    .iter()
+                    .any(|content| !content.bitmaps.is_empty())
+                {
+                    starts.push(cue.start);
+                }
+            });
+        }
+        starts
+    };
+    assert_eq!(starts(&sup, false), [1.0, 3.0]);
+    assert_eq!(starts(&sup, true), [3.0]);
+    // A VobSub index's own forced subs stay alone, though not asked to.
+    let index = folder.join("forced.idx");
+    fs::copy(boxes_sub(&folder), index.with_extension("sub")).unwrap();
+    let header = "# VobSub index file, v7 (do not modify this line!)\n\
+                  size: 720x480\nforced subs: ON\nid: en, index: 0\n\
+                  timestamp: 00:00:01:000, filepos: 000000000\n\
+                  timestamp: 00:00:03:000, filepos: 000000800\n";
+    fs::write(&index, header).unwrap();
+    assert_eq!(starts(&index, false), [3.0]);
+    assert_eq!(starts(&index, true), [3.0]);
+}
+
 /// The texts of the cues in a subtitle file named `name`, made of
 /// `contents`.
 fn decoded(name: &str, contents: &str) -> Vec<Text> {

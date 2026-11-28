@@ -85,6 +85,33 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["captions", "off", "none"])
     .setting("subtitles.off"),
     Spec::block(
+        "block.subtitles.forced.toggle",
+        "Forced Subtitles Only",
+        "Show only the forced events of the picture subtitles showing, such as a film's foreign lines, or all of them again.",
+        |player, _, cx| player.turn_forced(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
+    .keywords(&["captions", "foreign", "pgs", "vobsub"])
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.shows_forced_alone()))
+    }),
+    Spec::block(
+        "block.subtitles.forced.on",
+        "Show Forced Subtitles Only",
+        "Show only the forced events of the picture subtitles showing, unless only those show already.",
+        |player, _, cx| player.turn_forced(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.on"])
+    .keywords(&["captions", "foreign", "pgs", "vobsub"]),
+    Spec::block(
+        "block.subtitles.forced.off",
+        "Show All Subtitles",
+        "Show all the events of the picture subtitles showing, unless all show already.",
+        |player, _, cx| player.turn_forced(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.off"])
+    .keywords(&["captions", "foreign", "pgs", "vobsub"]),
+    Spec::block(
         "block.subtitles.bigger",
         "Bigger Subtitles",
         "Make every file's subtitles bigger.",
@@ -211,6 +238,30 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["every", "all", "captions", "off", "none"]),
     Spec::blocks(
+        "window.subtitles.forced.toggle",
+        "Forced Subtitles Only in Window",
+        "Show only the forced events of the picture subtitles showing in every file in the window if each shows all of them, else all of them in each.",
+        |players, cx| players.turn_forced(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
+    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
+    Spec::blocks(
+        "window.subtitles.forced.on",
+        "Show Forced Subtitles Only in Window",
+        "Show only the forced events of the picture subtitles showing in every file in the window.",
+        |players, cx| players.turn_forced(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.on"])
+    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
+    Spec::blocks(
+        "window.subtitles.forced.off",
+        "Show All Subtitles in Window",
+        "Show all the events of the picture subtitles showing in every file in the window.",
+        |players, cx| players.turn_forced(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.off"])
+    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
+    Spec::blocks(
         "window.subtitles.earlier",
         "Subtitles Earlier in Window",
         "Show the subtitles of every file in the window a little earlier.",
@@ -291,6 +342,30 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["every", "all", "captions", "off", "none"]),
     Spec::every_block(
+        "app.subtitles.forced.toggle",
+        "Forced Subtitles Only in Every Window",
+        "Show only the forced events of the picture subtitles showing in every file in every window if each shows all of them, else all of them in each.",
+        |players, cx| players.turn_forced(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
+    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
+    Spec::every_block(
+        "app.subtitles.forced.on",
+        "Show Forced Subtitles Only in Every Window",
+        "Show only the forced events of the picture subtitles showing in every file in every window.",
+        |players, cx| players.turn_forced(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.on"])
+    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
+    Spec::every_block(
+        "app.subtitles.forced.off",
+        "Show All Subtitles in Every Window",
+        "Show all the events of the picture subtitles showing in every file in every window.",
+        |players, cx| players.turn_forced(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.subtitles.forced.off"])
+    .keywords(&["every", "all", "captions", "foreign", "pgs", "vobsub"]),
+    Spec::every_block(
         "app.subtitles.earlier",
         "Subtitles Earlier in Every Window",
         "Show the subtitles of every file in every window a little earlier.",
@@ -330,6 +405,16 @@ pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.subtitles.off",
         "A block's subtitles hid: no subtitle track is picked now.",
+        &[],
+    ),
+    EventKind::block(
+        "block.subtitles.forced.on",
+        "A block's picture subtitles show their forced events alone.",
+        &[],
+    ),
+    EventKind::block(
+        "block.subtitles.forced.off",
+        "A block's subtitles show all their events, where they showed their forced ones alone.",
         &[],
     ),
 ];

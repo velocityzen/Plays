@@ -254,6 +254,7 @@ fn wanted(source: &Source, cx: &App) -> Wanted {
         picked,
         audio_languages: languages.audio.clone(),
         subtitle_languages: languages.subtitles.clone(),
+        forced_language: None,
     }
 }
 

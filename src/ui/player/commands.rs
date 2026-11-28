@@ -5,7 +5,7 @@ use gpui::{App, ClipboardItem, Context};
 use super::PlayerView;
 use super::controls::format_time;
 use super::osd::TrackReel;
-use super::tracks::track_choices;
+use super::tracks::{shows_forced, track_choices};
 use crate::app::refresh_menus;
 use crate::media::chapters::{self, Chapter};
 use crate::media::tracks::TrackKind;
@@ -239,6 +239,43 @@ impl PlayerView {
     pub fn shows_subtitles(&self) -> bool {
         let info = self.playback.local().info();
         info.is_some_and(|info| info.subtitle_track.is_some())
+    }
+
+    /// Whether the subtitles showing show their forced events alone.
+    pub fn shows_forced_alone(&self) -> bool {
+        let info = self.playback.local().info();
+        info.is_some_and(|info| info.forced_subtitles)
+    }
+
+    /// Whether the subtitles showing are pictures whose events FFmpeg
+    /// marks forced, which can show alone.
+    pub fn shows_pictures(&self) -> bool {
+        let info = self.playback.local().info();
+        info.is_some_and(|info| shows_forced(&info))
+    }
+
+    /// Show the forced events alone of the picture subtitles showing, or
+    /// all of them, as `turn` has it, given whether they do: nothing if
+    /// they're as it has them, or none show that FFmpeg marks forced.
+    pub fn turn_forced(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
+        let Some(info) = self.playback.local().info() else {
+            return;
+        };
+        if !shows_forced(&info) {
+            self.note("No picture subtitles", cx);
+            return;
+        }
+        let alone = turn(info.forced_subtitles);
+        if alone == info.forced_subtitles {
+            return;
+        }
+        self.show_forced(alone, cx);
+        let note = if alone {
+            "Forced subtitles only"
+        } else {
+            "All subtitles"
+        };
+        self.note_change(note, cx);
     }
 
     /// Hide the subtitles showing, or show the ones hidden (or the first),

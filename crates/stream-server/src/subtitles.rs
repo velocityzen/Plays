@@ -38,6 +38,10 @@ pub enum SubtitleSource {
     /// ones are served beside the media, picture ones drawn into its video
     /// where that is re-encoded.
     Track(usize),
+    /// A picture subtitle track of the cast's own media, by stream index,
+    /// its forced events alone: drawn into its video where that is
+    /// re-encoded.
+    Forced(usize),
     /// A subtitle stream of a file (SRT, ASS, WebVTT and the like), by
     /// its index there, with its text's encoding by iconv name when it is
     /// neither UTF-8 nor UTF-16, and the class of a SAMI file's paragraphs
@@ -49,9 +53,14 @@ pub enum SubtitleSource {
         class: Option<String>,
     },
     /// A picture subtitle stream of a file (PGS's `.sup`, a VobSub index),
-    /// by its index there: drawn into the video where that is re-encoded,
-    /// timed from the media's start.
-    Pictures { path: PathBuf, stream: usize },
+    /// by its index there, its `forced` events alone or all of them: drawn
+    /// into the video where that is re-encoded, timed from the media's
+    /// start.
+    Pictures {
+        path: PathBuf,
+        stream: usize,
+        forced: bool,
+    },
     /// The captions of a kind the packets of a video stream of the cast's
     /// own media carry, by its index: served beside the media as text.
     Captions(usize, Kind),
@@ -61,7 +70,7 @@ impl SubtitleSource {
     /// The media's stream it is, if it's one of the media's.
     pub(crate) fn track(&self) -> Option<usize> {
         match self {
-            Self::Track(index) => Some(*index),
+            Self::Track(index) | Self::Forced(index) => Some(*index),
             Self::File { .. } | Self::Pictures { .. } | Self::Captions(..) => None,
         }
     }
@@ -108,7 +117,7 @@ pub(crate) fn read(
             class.as_deref(),
         ),
         SubtitleSource::Captions(video, kind) => return captions((*video, *kind), source, stop),
-        SubtitleSource::Pictures { .. } => {
+        SubtitleSource::Pictures { .. } | SubtitleSource::Forced(_) => {
             return Err(Error::Unsupported("pictures have no text to serve".into()));
         }
     };

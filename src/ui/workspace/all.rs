@@ -164,6 +164,20 @@ impl Players {
         self.each(cx, |view, cx| view.turn_subtitles(|_| shown, cx));
     }
 
+    /// Show the forced events alone of the picture subtitles showing in
+    /// them all, or all their events in all, as `turn` has it, given
+    /// whether each showing picture subtitles shows their forced alone.
+    pub fn turn_forced(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+        let alone = turn(self.all(cx, |view| {
+            !view.shows_pictures() || view.shows_forced_alone()
+        }));
+        self.each(cx, |view, cx| {
+            if view.shows_pictures() {
+                view.turn_forced(|_| alone, cx);
+            }
+        });
+    }
+
     /// Mute them all, or unmute them all, as `turn` has it, given whether
     /// all are muted.
     pub fn turn_mute(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {

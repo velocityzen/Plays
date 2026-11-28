@@ -37,6 +37,20 @@ fn forced(mut track: Track) -> Track {
     track
 }
 
+/// As PGS, whose events FFmpeg marks forced.
+fn pictures(mut track: Track) -> Track {
+    track.codec = "hdmv_pgs_subtitle".to_owned();
+    track
+}
+
+/// Shown, its forced events `alone` or not.
+fn shown(index: usize, alone: bool) -> Option<Showing> {
+    Some(Showing {
+        index,
+        forced: alone,
+    })
+}
+
 fn beside(mut track: Track) -> Track {
     track.file = Some(FileStream {
         path: "Movie.srt".into(),
@@ -50,6 +64,20 @@ fn wanting(audio: &[&str], subtitles: &[&str]) -> Wanted {
         picked: Picked::default(),
         audio_languages: audio.iter().map(|&l| l.to_owned()).collect(),
         subtitle_languages: subtitles.iter().map(|&l| l.to_owned()).collect(),
+        forced_language: None,
+    }
+}
+
+/// What `subtitle_track` shows while no audio plays, which is whole.
+trait Whole {
+    fn whole(&self, tracks: &[Track]) -> Option<usize>;
+}
+
+impl Whole for Wanted {
+    fn whole(&self, tracks: &[Track]) -> Option<usize> {
+        let showing = self.subtitle_track(tracks, None)?;
+        assert!(!showing.forced, "{showing:?} whole");
+        Some(showing.index)
     }
 }
 
@@ -119,19 +147,12 @@ fn subtitles_show_in_the_first_language_preferred_the_file_has() {
         subtitles(3, "fre"),
         subtitles(4, "ger"),
     ];
+    assert_eq!(wanting(&[], &[]).whole(&tracks), Some(2), "the default");
+    assert_eq!(wanting(&[], &["fre"]).whole(&tracks), Some(3));
+    assert_eq!(wanting(&[], &["ita", "de", "fr"]).whole(&tracks), Some(4));
+    assert_eq!(wanting(&[], &["ita"]).whole(&tracks), Some(2));
     assert_eq!(
-        wanting(&[], &[]).subtitle_track(&tracks),
-        Some(2),
-        "the default"
-    );
-    assert_eq!(wanting(&[], &["fre"]).subtitle_track(&tracks), Some(3));
-    assert_eq!(
-        wanting(&[], &["ita", "de", "fr"]).subtitle_track(&tracks),
-        Some(4)
-    );
-    assert_eq!(wanting(&[], &["ita"]).subtitle_track(&tracks), Some(2));
-    assert_eq!(
-        wanting(&["ger"], &[]).subtitle_track(&tracks),
+        wanting(&["ger"], &[]).whole(&tracks),
         Some(2),
         "audio's languages are its own"
     );
@@ -148,7 +169,7 @@ fn subtitles_in_a_language_are_a_file_beside_else_the_default_else_the_first_who
         subtitles(6, "ger"),
         subtitles(7, "ger"),
     ];
-    let show = |language: &str, tracks: &[Track]| wanting(&[], &[language]).subtitle_track(tracks);
+    let show = |language: &str, tracks: &[Track]| wanting(&[], &[language]).whole(tracks);
     assert_eq!(show("eng", &tracks), Some(4), "the file beside");
     assert_eq!(show("eng", &tracks[..3]), Some(3), "the default");
     assert_eq!(show("eng", &tracks[..2]), Some(2), "the first whole");
@@ -164,7 +185,7 @@ fn subtitles_in_a_language_are_a_file_beside_else_the_default_else_the_first_who
 #[test]
 fn subtitles_with_no_language_preferred_are_as_the_file_wants() {
     let none = wanting(&[], &[]);
-    let show = |tracks: &[Track]| none.subtitle_track(tracks);
+    let show = |tracks: &[Track]| none.whole(tracks);
     let tracks = [
         subtitles(1, "eng"),
         forced(subtitles(2, "eng")),
@@ -192,16 +213,12 @@ fn subtitles_picked_in_the_file_show_again_or_stay_hidden() {
     ];
     let mut wanted = wanting(&[], &["eng"]);
     wanted.picked.subtitles = Some(Subtitles::Track(3));
-    assert_eq!(wanted.subtitle_track(&tracks), Some(3), "over the language");
+    assert_eq!(wanted.whole(&tracks), Some(3), "over the language");
     wanted.picked.subtitles = Some(Subtitles::Off);
-    assert_eq!(wanted.subtitle_track(&tracks), None, "hidden");
+    assert_eq!(wanted.whole(&tracks), None, "hidden");
     for gone in [1, 9] {
         wanted.picked.subtitles = Some(Subtitles::Track(gone));
-        assert_eq!(
-            wanted.subtitle_track(&tracks),
-            Some(2),
-            "no subtitles {gone}"
-        );
+        assert_eq!(wanted.whole(&tracks), Some(2), "no subtitles {gone}");
     }
 }
 
@@ -241,7 +258,12 @@ fn picks_are_kept_short() {
         subtitles: Some(Subtitles::Off),
     };
     assert_eq!(json(off), r#"{"subtitles":"off"}"#);
-    for picked in [Picked::default(), picked, off] {
+    let forced = Picked {
+        audio: None,
+        subtitles: Some(Subtitles::Forced(3)),
+    };
+    assert_eq!(json(forced), r#"{"subtitles":{"forced":3}}"#);
+    for picked in [Picked::default(), picked, off, forced] {
         let read: Picked = serde_json::from_str(&json(picked)).unwrap();
         assert_eq!(read, picked);
     }
@@ -312,9 +334,9 @@ fn a_file_plays_in_the_languages_carried_to_it_unless_picked_in_it() {
         picked: Picked::default(),
         audio_languages: languages(&["eng"]),
         subtitle_languages: languages(&["eng", "fre"]),
+        forced_language: None,
     };
-    let tracks_for =
-        |wanted: &Wanted| (wanted.audio_track(&tracks), wanted.subtitle_track(&tracks));
+    let tracks_for = |wanted: &Wanted| (wanted.audio_track(&tracks), wanted.whole(&tracks));
     let japanese_french = Carried {
         audio: Some("ja".to_owned()),
         subtitles: Some(Shown::In("fre".to_owned())),
@@ -362,4 +384,119 @@ fn a_file_plays_in_the_languages_carried_to_it_unless_picked_in_it() {
         "hidden, but picked in it"
     );
     assert_eq!(preferred.clone().carrying(&Carried::default()), preferred);
+}
+
+#[test]
+fn forced_events_alone_are_picked_kept_and_shown_again() {
+    let mut picked = Picked::default();
+    picked.pick_forced(3, true);
+    assert_eq!(picked.subtitles, Some(Subtitles::Forced(3)));
+    picked.pick_forced(3, false);
+    assert_eq!(picked.subtitles, Some(Subtitles::Track(3)));
+    let tracks = [
+        audio(1, "eng"),
+        default(subtitles(2, "eng")),
+        pictures(subtitles(3, "eng")),
+        subtitles(4, "fre"),
+    ];
+    let mut wanted = wanting(&["eng"], &["fre"]);
+    wanted.picked.subtitles = Some(Subtitles::Forced(3));
+    assert_eq!(wanted.subtitle_track(&tracks, Some(1)), shown(3, true));
+    // Text has no forced events: as if none were picked; as a track gone.
+    for whole in [2, 4, 9] {
+        wanted.picked.subtitles = Some(Subtitles::Forced(whole));
+        assert_eq!(
+            wanted.subtitle_track(&tracks, Some(1)),
+            shown(4, false),
+            "{whole}"
+        );
+    }
+}
+
+#[test]
+fn forced_events_alone_go_on_in_their_language_before_those_preferred() {
+    let tracks = [
+        audio(1, "eng"),
+        subtitles(2, "eng"),
+        pictures(subtitles(3, "fre")),
+        default(pictures(subtitles(4, "fre"))),
+        default(subtitles(5, "fre")),
+    ];
+    let picked = Picked {
+        audio: None,
+        subtitles: Some(Subtitles::Forced(3)),
+    };
+    let carried = Carried::default().on(picked, &tracks);
+    assert_eq!(carried.subtitles, Some(Shown::Forced("fre".to_owned())));
+    let wanted = wanting(&[], &["eng"]).carrying(&carried);
+    assert_eq!(wanted.forced_language.as_deref(), Some("fre"));
+    assert_eq!(wanted.subtitle_languages, ["eng"], "not shown whole");
+    assert_eq!(
+        wanted.subtitle_track(&tracks, Some(1)),
+        shown(4, true),
+        "its default"
+    );
+    assert_eq!(wanted.subtitle_track(&tracks[..3], Some(1)), shown(3, true));
+    assert_eq!(
+        wanted.subtitle_track(&tracks[..2], Some(1)),
+        shown(2, false),
+        "with no pictures in it, as preferred"
+    );
+    let mut own = wanted.clone();
+    own.picked.subtitles = Some(Subtitles::Track(5));
+    assert_eq!(
+        own.subtitle_track(&tracks, Some(1)),
+        shown(5, false),
+        "picked"
+    );
+    own.picked.subtitles = Some(Subtitles::Off);
+    assert_eq!(own.subtitle_track(&tracks, Some(1)), None, "hidden");
+    // Pictures in no known language carry none, as a track does.
+    let unknown = [track(6, TrackKind::Subtitle, None)].map(pictures);
+    let picked = Picked {
+        audio: None,
+        subtitles: Some(Subtitles::Forced(6)),
+    };
+    assert_eq!(carried.on(picked, &unknown).subtitles, None);
+}
+
+#[test]
+fn where_nothing_shows_pictures_in_the_audios_language_show_their_forced_events() {
+    let tracks = [
+        audio(1, "eng"),
+        audio(2, "jpn"),
+        track(3, TrackKind::Audio, None),
+        subtitles(4, "jpn"),
+        pictures(subtitles(5, "en")),
+        pictures(subtitles(6, "jpn")),
+        pictures(subtitles(7, "jpn")),
+    ];
+    let none = wanting(&[], &[]);
+    assert_eq!(
+        none.subtitle_track(&tracks, Some(1)),
+        shown(5, true),
+        "any code"
+    );
+    assert_eq!(
+        none.subtitle_track(&tracks, Some(2)),
+        shown(6, true),
+        "the first"
+    );
+    assert_eq!(
+        none.subtitle_track(&tracks[..5], Some(2)),
+        None,
+        "text has no forced events"
+    );
+    assert_eq!(none.subtitle_track(&tracks, Some(3)), None, "no language");
+    assert_eq!(none.subtitle_track(&tracks, None), None, "no audio");
+    assert_eq!(none.subtitle_track(&tracks, Some(5)), None, "not audio");
+    let mut off = none.clone();
+    off.picked.subtitles = Some(Subtitles::Off);
+    assert_eq!(off.subtitle_track(&tracks, Some(1)), None, "hidden");
+    // Any shown whole first: in a language preferred, or the default.
+    let preferred = wanting(&[], &["jpn"]);
+    assert_eq!(preferred.subtitle_track(&tracks, Some(1)), shown(4, false));
+    let mut defaulted = tracks.to_vec();
+    defaulted[6].default = true;
+    assert_eq!(none.subtitle_track(&defaulted, Some(1)), shown(7, false));
 }

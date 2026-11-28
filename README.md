@@ -57,6 +57,8 @@ GPU-accelerated UI framework.
   ASS and SSA in their own fonts, those they or the file bring too, colors,
   outlines, places and karaoke, moving, fading, changing and clipped as
   they say; bitmap subtitles (PGS, VobSub, DVB)
+- Forced subtitles only, from PGS and VobSub: where nothing else shows, in
+  the audio's language
 - Subtitle files beside the video, and a video's own text tracks, in
   legacy encodings too
 - Closed captions (CEA-608): a track of their own, an `.scc` file, or

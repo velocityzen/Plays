@@ -74,6 +74,24 @@ fn tells_text_subtitles_from_pictures() {
 }
 
 #[test]
+fn pgs_and_vobsub_alone_mark_events_forced() {
+    let mut track = subtitle(None, None);
+    assert!(!track.marks_forced());
+    for (codec, marks) in [
+        ("hdmv_pgs_subtitle", true),
+        ("dvd_subtitle", true),
+        ("dvb_subtitle", false),
+        ("ass", false),
+    ] {
+        track.codec = codec.to_owned();
+        assert_eq!(track.marks_forced(), marks, "{codec}");
+    }
+    track.codec = "hdmv_pgs_subtitle".to_owned();
+    track.kind = TrackKind::Video;
+    assert!(!track.marks_forced(), "not subtitles");
+}
+
+#[test]
 fn names_languages() {
     assert_eq!(language_name("eng"), "English");
     assert_eq!(language_name("pt-BR"), "Portuguese (BR)");

@@ -213,7 +213,8 @@ pub(crate) struct Overlay {
     canvas: (u32, u32),
     /// Whether the canvas is fitted to the frame's height.
     fitted: bool,
-    /// What a VobSub track's index says of how its subpictures show.
+    /// What a VobSub track's index says of how its subpictures show; and
+    /// whether a picture track's forced events show alone.
     vobsub: vobsub::Index,
     /// The part of each object a PGS track's latest composition shows.
     pgs: Option<pgs::Crops>,
@@ -317,6 +318,14 @@ impl Overlay {
             patches: None,
             file: None,
         })
+    }
+
+    /// As it is, its forced events drawn `alone`, if so, as well as where
+    /// its VobSub index says they are.
+    #[must_use]
+    pub fn forced_alone(mut self, alone: bool) -> Self {
+        self.vobsub.forced_only |= alone;
+        self
     }
 
     /// The media's stream it takes packets of: none, where they're a

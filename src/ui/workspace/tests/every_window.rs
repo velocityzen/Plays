@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::{open, times, wait_for_frames};
 use crate::api::{self, Error, Invocation};
+use crate::settings::Settings;
 use crate::ui::player::PlayerView;
 use crate::ui::testing::{self, click, press, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -213,4 +214,62 @@ fn play_and_pause_set_a_block_or_a_window_as_asked_whatever_it_was(cx: &mut Test
         run(&mut cx, pause).unwrap();
         assert_eq!(playing(&windows, &cx), [true, false]);
     }
+}
+
+#[gpui::test]
+fn forced_subtitles_alone_turn_where_picture_subtitles_show(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    // French text in the other, which shows whole.
+    cx.update(|_, cx| {
+        Settings::update(cx, false, |s| {
+            s.languages.subtitles = vec!["fre".to_owned()]
+        });
+    });
+    let paths = vec![
+        crate::media::tests::forced_media(),
+        testing::fixture("clip-languages.mkv"),
+    ];
+    window
+        .update(&mut cx, |workspace, _, cx| workspace.open_paths(paths, cx))
+        .unwrap();
+    let blocks = |cx: &mut VisualTestContext| {
+        window
+            .read_with(cx, |workspace, _| {
+                workspace
+                    .blocks
+                    .iter()
+                    .map(|block| block.view.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap()
+    };
+    let shown = wait_until(&mut cx, |cx| {
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        let blocks = blocks(cx);
+        blocks.len() == 2
+            && blocks[0].read_with(cx, |view, _| view.shows_forced_alone())
+            && blocks[1].read_with(cx, |view, _| view.shows_subtitles())
+    });
+    assert!(shown, "the pictures' forced alone, and the text whole");
+    let [pictures, text] = <[_; 2]>::try_from(blocks(&mut cx)).unwrap();
+    let seen = |cx: &mut VisualTestContext| {
+        let pictures = pictures.read_with(cx, |view, _| (view.shows_forced_alone(), view.noted()));
+        let text = text.read_with(cx, |view, _| (view.shows_subtitles(), view.noted()));
+        (pictures, text)
+    };
+
+    run(&mut cx, Invocation::new("window.subtitles.forced.toggle")).unwrap();
+    assert_eq!(
+        seen(&mut cx),
+        ((false, Some("All subtitles".to_owned())), (true, None)),
+        "the text left as it is"
+    );
+    run(&mut cx, Invocation::new("window.subtitles.forced.toggle")).unwrap();
+    assert_eq!(
+        seen(&mut cx),
+        (
+            (true, Some("Forced subtitles only".to_owned())),
+            (true, None)
+        )
+    );
 }

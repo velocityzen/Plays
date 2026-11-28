@@ -342,6 +342,23 @@ impl Playback {
         }
     }
 
+    /// Show the subtitles showing's forced events `alone`, or all of them,
+    /// here and on the device, which draws picture subtitles into its
+    /// video.
+    pub fn show_forced(&mut self, alone: bool, cx: &App) {
+        if !self.player.show_forced(alone) {
+            return;
+        }
+        let Some(cast) = &mut self.cast else {
+            return;
+        };
+        if !cast.picture_here {
+            let info = self.player.info();
+            cast.link
+                .set_subtitles(info.as_ref().and_then(|info| subtitle_choice(info, cx)));
+        }
+    }
+
     /// Hear the sound `delay` seconds after the picture (negative: before
     /// it): a picture following a device's sound follows it that much
     /// later, and a device playing both is sent it with the block's other
@@ -584,5 +601,21 @@ impl PlayerView {
     pub fn select_track(&mut self, kind: TrackKind, index: Option<usize>, cx: &App) {
         self.playback.select_track(kind, index, cx);
         self.picked.pick(kind, index);
+    }
+
+    /// Show the subtitles showing's forced events `alone`, or all of them,
+    /// here and on the device: picked, so its file shows them so again as
+    /// it opens again.
+    pub fn show_forced(&mut self, alone: bool, cx: &App) {
+        let Some(index) = self
+            .playback
+            .local()
+            .info()
+            .and_then(|info| info.subtitle_track)
+        else {
+            return;
+        };
+        self.playback.show_forced(alone, cx);
+        self.picked.pick_forced(index, alone);
     }
 }

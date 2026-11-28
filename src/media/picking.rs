@@ -1,7 +1,9 @@
 //! Which tracks play as a file opens: the ones picked in it before, as
 //! `progress` keeps them with where it was left; else, opened in another's
 //! place, those in the languages picked there; else those in the first
-//! language Settings prefer that it has; else the ones it wants played.
+//! language Settings prefer that it has; else the ones it wants played;
+//! else, for subtitles, the forced events of a picture track in the
+//! audio's language, as a Blu-ray player shows a film's foreign lines.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,12 +22,22 @@ pub struct Picked {
     pub subtitles: Option<Subtitles>,
 }
 
-/// Subtitles picked: a track, by its index, or none.
+/// Subtitles picked: a track, by its index, or its forced events alone,
+/// or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Subtitles {
     Off,
     Track(usize),
+    Forced(usize),
+}
+
+/// Subtitles to show: a track, by its index, and whether its forced
+/// events alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Showing {
+    pub index: usize,
+    pub forced: bool,
 }
 
 impl Picked {
@@ -44,6 +56,16 @@ impl Picked {
             TrackKind::Video => {}
         }
     }
+
+    /// Note subtitle track `index` picked to show its forced events
+    /// `alone`, or whole.
+    pub fn pick_forced(&mut self, index: usize, alone: bool) {
+        self.subtitles = Some(if alone {
+            Subtitles::Forced(index)
+        } else {
+            Subtitles::Track(index)
+        });
+    }
 }
 
 /// The languages picked in a block's files, for the files it plays in
@@ -57,11 +79,13 @@ pub struct Carried {
     pub subtitles: Option<Shown>,
 }
 
-/// Subtitles carried to another file: hidden, or in a language.
+/// Subtitles carried to another file: hidden, or in a language, or the
+/// forced events alone of picture subtitles in a language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     Off,
     In(String),
+    Forced(String),
 }
 
 impl Carried {
@@ -83,6 +107,9 @@ impl Carried {
         let subtitles = match picked.subtitles {
             Some(Subtitles::Off) => Some(Shown::Off),
             Some(Subtitles::Track(index)) => language(TrackKind::Subtitle, index).map(Shown::In),
+            Some(Subtitles::Forced(index)) => {
+                language(TrackKind::Subtitle, index).map(Shown::Forced)
+            }
             None => self.subtitles,
         };
         Self { audio, subtitles }
@@ -98,6 +125,9 @@ pub struct Wanted {
     pub audio_languages: Vec<String>,
     /// The languages to show its subtitles in, first first.
     pub subtitle_languages: Vec<String>,
+    /// The language to show picture subtitles' forced events alone in,
+    /// carried from the file played before.
+    pub forced_language: Option<String>,
 }
 
 /// Whether `track` is in `language`.
@@ -128,6 +158,7 @@ impl Wanted {
                 self.picked.subtitles.get_or_insert(Subtitles::Off);
             }
             Some(Shown::In(language)) => first(&mut self.subtitle_languages, language),
+            Some(Shown::Forced(language)) => self.forced_language = Some(language.clone()),
             None => {}
         }
         self
@@ -153,20 +184,47 @@ impl Wanted {
         })
     }
 
-    /// The subtitles to show, if any: those picked before, if the file has
-    /// them, or none if they were hidden. Else in the first language
-    /// preferred it has: a file beside the video, else its default track in
-    /// that language, else its first, forced ones last. Else a subtitle
-    /// file beside the video, which someone put there to be shown, else the
-    /// ones the file wants shown: its default track, or else a forced one.
-    pub fn subtitle_track(&self, tracks: &[Track]) -> Option<usize> {
+    /// The subtitles to show, if any, as the `audio` track plays: those
+    /// picked before, if the file has them, or none if they were hidden.
+    /// Else the forced events alone of its picture subtitles in the
+    /// language they showed alone in before. Else in the first language
+    /// preferred it has: a file beside the video, else its default track
+    /// in that language, else its first, forced ones last. Else a subtitle
+    /// file beside the video, which someone put there to be shown, else
+    /// the ones the file wants shown: its default track, or else a forced
+    /// one. Else the forced events alone of its picture subtitles in the
+    /// audio's language.
+    pub fn subtitle_track(&self, tracks: &[Track], audio: Option<usize>) -> Option<Showing> {
         let subtitles = || tracks.iter().filter(|t| t.kind == TrackKind::Subtitle);
+        let whole = |t: &Track| Showing {
+            index: t.index,
+            forced: false,
+        };
+        let forced = |t: &Track| Showing {
+            index: t.index,
+            forced: true,
+        };
         match self.picked.subtitles {
             Some(Subtitles::Off) => return None,
-            Some(Subtitles::Track(index)) if subtitles().any(|t| t.index == index) => {
-                return Some(index);
+            Some(Subtitles::Track(index)) => {
+                if let Some(track) = subtitles().find(|t| t.index == index) {
+                    return Some(whole(track));
+                }
             }
-            _ => {}
+            Some(Subtitles::Forced(index)) => {
+                if let Some(track) = subtitles().find(|t| t.index == index && t.marks_forced()) {
+                    return Some(forced(track));
+                }
+            }
+            None => {}
+        }
+        // Its default track in `language`, else its first.
+        let pictures = |language: &str| {
+            let written = || subtitles().filter(|t| t.marks_forced() && in_language(t, language));
+            written().find(|t| t.default).or_else(|| written().next())
+        };
+        if let Some(track) = self.forced_language.as_deref().and_then(pictures) {
+            return Some(forced(track));
         }
         let preferred = self.subtitle_languages.iter().find_map(|language| {
             let written = || subtitles().filter(|t| in_language(t, language));
@@ -178,12 +236,19 @@ impl Wanted {
                 .or_else(|| written().next())
         });
         let files = || subtitles().filter(|t| t.file.is_some() && !t.forced);
+        let spoken = || {
+            let audio = tracks
+                .iter()
+                .find(|t| t.kind == TrackKind::Audio && Some(t.index) == audio)?;
+            pictures(audio.language.as_deref()?)
+        };
         preferred
             .or_else(|| files().find(|t| t.default))
             .or_else(|| files().next())
             .or_else(|| subtitles().find(|t| t.default))
             .or_else(|| subtitles().find(|t| t.forced))
-            .map(|t| t.index)
+            .map(whole)
+            .or_else(|| spoken().map(forced))
     }
 }
 

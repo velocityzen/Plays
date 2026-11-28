@@ -219,7 +219,7 @@ fn four() -> Invocation {
 /// unless it turns a feature on or off, or its namespace says otherwise.
 fn ways(spec: &Spec, world: &World) -> Vec<Way> {
     let plan = Plan { id: spec.id, world };
-    if let Some(ways) = switch_ways(&plan) {
+    if let Some(ways) = forced_ways(&plan).or_else(|| switch_ways(&plan)) {
         return ways;
     }
     match spec.namespace() {
@@ -241,6 +241,22 @@ fn switch_ways(plan: &Plan) -> Option<Vec<Way>> {
     };
     let before = command(&format!("{feature}.{from}"));
     Some(vec![way(vec![before], vec![plan.it(), plan.it()])])
+}
+
+/// Forced events alone turned on and off in clip-dvdsub.mkv's VobSub,
+/// shown whole in a third block in the front window, the one keys go
+/// to; `.off` from them shown alone.
+fn forced_ways(plan: &Plan) -> Option<Vec<Way>> {
+    let (_, switch) = plan.id.split_once(".subtitles.forced.")?;
+    let mut before = vec![
+        open(&["clip-dvdsub.mkv"]),
+        command("block.focus").on_block("3"),
+        command("block.subtitles.select_track").with_args(json!({"number": 1})),
+    ];
+    if switch == "off" {
+        before.push(command("block.subtitles.forced.on"));
+    }
+    Some(vec![way(before, vec![plan.it(), plan.it()])])
 }
 
 fn window_ways(plan: &Plan) -> Option<Vec<Way>> {

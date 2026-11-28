@@ -62,7 +62,7 @@ use super::chapters::Chapter;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::external::{self, Reading, SubtitleFile};
 use super::orientation::Orientation;
-use super::picking::Wanted;
+use super::picking::{Showing, Wanted};
 use super::source::Source;
 use super::subtitles::{SubtitleDecoder, attached_fonts};
 use super::tracks::{Track, TrackKind};
@@ -100,6 +100,13 @@ pub enum Command {
         /// Its number, as `Shared::select_track` gave it.
         pick: u64,
     },
+    /// Show the subtitles playing's forced events alone, or all of them:
+    /// they start again with the packets kept of them.
+    Forced {
+        alone: bool,
+        /// Its number, as `Shared::select_forced` gave it.
+        pick: u64,
+    },
     Stop,
 }
 
@@ -135,6 +142,8 @@ pub struct MediaInfo {
     pub video_track: Option<usize>,
     pub audio_track: Option<usize>,
     pub subtitle_track: Option<usize>,
+    /// Whether the subtitles playing show their forced events alone.
+    pub forced_subtitles: bool,
     /// The file's format and the streams playing, as it has them.
     pub container: ContainerDetails,
     pub video_details: Option<VideoDetails>,
@@ -162,11 +171,16 @@ impl MediaInfo {
         }
     }
 
+    /// Say track `index` plays for `kind`: for subtitles another track
+    /// whole.
     pub fn select(&mut self, kind: TrackKind, index: Option<usize>) {
         match kind {
             TrackKind::Video => self.video_track = index,
             TrackKind::Audio => self.audio_track = index,
-            TrackKind::Subtitle => self.subtitle_track = index,
+            TrackKind::Subtitle => {
+                self.forced_subtitles &= self.subtitle_track == index;
+                self.subtitle_track = index;
+            }
         }
     }
 
@@ -422,6 +436,8 @@ struct Decoders {
     reading: Option<Reading>,
     /// The number of the last pick of subtitles done.
     subtitle_pick: u64,
+    /// Whether the subtitles playing show their forced events alone.
+    forced_alone: bool,
     /// The CEA-608 captions the video's packets may carry.
     captions: Option<VideoCaptions>,
 }
@@ -443,6 +459,7 @@ impl Decoders {
             subtitle_file: None,
             reading: None,
             subtitle_pick: 0,
+            forced_alone: false,
             captions: None,
         }
     }
@@ -522,12 +539,17 @@ impl Decoders {
             }
             Err(err) => log::warn!("{name}: can't play that track: {err:#}"),
         }
-        shared.played(
-            TrackKind::Subtitle,
+        self.say_subtitles(shared);
+        true
+    }
+
+    /// Say what subtitles play, and how, as of the last pick done.
+    fn say_subtitles(&self, shared: &Shared) {
+        shared.played_subtitles(
             self.selected(TrackKind::Subtitle),
+            self.forced_alone,
             self.subtitle_pick,
         );
-        true
     }
 
     /// Play another track, or no subtitles (video and audio can't be turned
@@ -542,16 +564,47 @@ impl Decoders {
         shared: &Arc<Shared>,
         name: &str,
     ) {
-        if self.selected(kind) != index
-            && let Err(err) = self.try_switch(kind, index, demuxer, shared)
-        {
-            log::warn!("{name}: can't play that track: {err:#}");
-        }
-        if kind == TrackKind::Subtitle {
-            self.subtitle_pick = pick;
+        if self.selected(kind) != index {
+            // Another subtitle track shows whole.
+            let forced = kind == TrackKind::Subtitle && std::mem::take(&mut self.forced_alone);
+            if let Err(err) = self.try_switch(kind, index, demuxer, shared) {
+                log::warn!("{name}: can't play that track: {err:#}");
+                self.forced_alone = forced;
+            }
         }
         // Whatever happened, say what plays.
-        shared.played(kind, self.selected(kind), pick);
+        if kind == TrackKind::Subtitle {
+            self.subtitle_pick = pick;
+            self.say_subtitles(shared);
+        } else {
+            shared.played(kind, self.selected(kind), pick);
+        }
+    }
+
+    /// Show the subtitles playing's forced events `alone`, or all of them,
+    /// as pick number `pick` asks: opened again, so what shows is decoded
+    /// again from the packets kept of them, or their file read again.
+    fn show_forced(
+        &mut self,
+        alone: bool,
+        pick: u64,
+        demuxer: &Demuxer,
+        shared: &Arc<Shared>,
+        name: &str,
+    ) {
+        if let Some(index) = self.selected(TrackKind::Subtitle)
+            && self.forced_alone != alone
+        {
+            self.forced_alone = alone;
+            self.subtitle = None;
+            self.subtitle_file = None;
+            self.reading = None;
+            if let Err(err) = self.try_switch(TrackKind::Subtitle, Some(index), demuxer, shared) {
+                log::warn!("{name}: can't play those subtitles: {err:#}");
+            }
+        }
+        self.subtitle_pick = pick;
+        self.say_subtitles(shared);
     }
 
     fn try_switch(
@@ -665,7 +718,7 @@ impl Decoders {
         demuxer: &Demuxer,
     ) {
         self.reading = None;
-        self.subtitle = Some(decoder);
+        self.subtitle = Some(decoder.forced_alone(self.forced_alone));
         self.subtitle_file = file;
         demuxer.select(TrackKind::Subtitle, queue);
     }
@@ -737,7 +790,7 @@ fn run(
         cover_file::show(source, shared, options.max_short_side);
     }
     start_subtitles(
-        wanted.subtitle_track(&tracks),
+        wanted.subtitle_track(&tracks, decoders.selected(TrackKind::Audio)),
         &mut decoders,
         shared,
         source,
@@ -783,8 +836,15 @@ fn run(
         let Some(Received { seek, selects }) = receive(commands) else {
             return Ok(());
         };
-        for (kind, index, pick) in selects {
-            decoders.switch(kind, index, pick, &demuxer, shared, &name);
+        for select in selects {
+            match select {
+                Select::Track(kind, index, pick) => {
+                    decoders.switch(kind, index, pick, &demuxer, shared, &name);
+                }
+                Select::Forced(alone, pick) => {
+                    decoders.show_forced(alone, pick, &demuxer, shared, &name);
+                }
+            }
         }
         if let Some((time, serial, mode)) = seek {
             seek_to(&mut session, &mut decoders, &demuxer, time, serial, mode);
@@ -917,18 +977,20 @@ fn open_audio(
     Ok(())
 }
 
-/// Start the subtitles to show from the start, track `index`, if any, as
-/// `picking::Wanted` picks them.
+/// Start the subtitles to show from the start, as `showing` has them, if
+/// any, as `picking::Wanted` picks them.
 fn start_subtitles(
-    index: Option<usize>,
+    showing: Option<Showing>,
     decoders: &mut Decoders,
     shared: &Arc<Shared>,
     source: &Source,
 ) {
-    if let Some(index) = index {
+    if let Some(Showing { index, forced }) = showing {
+        decoders.forced_alone = forced;
         let started = decoders.read_subtitles(index, shared).and_then(|read| {
             if !read {
-                decoders.subtitle = Some(decoders.open_subtitles(index)?);
+                let decoder = decoders.open_subtitles(index)?;
+                decoders.subtitle = Some(decoder.forced_alone(forced));
             }
             Ok(())
         });
@@ -998,6 +1060,7 @@ fn media_info(
         video_track: decoders.selected(TrackKind::Video),
         audio_track: decoders.selected(TrackKind::Audio),
         subtitle_track: decoders.selected(TrackKind::Subtitle),
+        forced_subtitles: decoders.forced_alone && decoders.selected(TrackKind::Subtitle).is_some(),
         tracks,
         container: ContainerDetails::of(input),
         video_details: video.map(|v| VideoDetails::of(&v.decoder)),
@@ -1116,8 +1179,15 @@ fn start_demuxer(
 struct Received {
     /// The latest seek, as `(time, serial, mode)`.
     seek: Option<(f64, u64, SeekMode)>,
-    /// Each pick of a track, with its number.
-    selects: Vec<(TrackKind, Option<usize>, u64)>,
+    /// Each pick, in turn.
+    selects: Vec<Select>,
+}
+
+/// A pick, with its number: of a track of a kind, or none, or of the
+/// subtitles' forced events alone or not.
+enum Select {
+    Track(TrackKind, Option<usize>, u64),
+    Forced(bool, u64),
 }
 
 /// Take the commands waiting, or `None` once the decode thread should stop.
@@ -1135,7 +1205,10 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
             match command {
                 Command::Stop => return None,
                 Command::Seek { time, serial, mode } => seek = Some((time, serial, mode)),
-                Command::Select { kind, index, pick } => selects.push((kind, index, pick)),
+                Command::Select { kind, index, pick } => {
+                    selects.push(Select::Track(kind, index, pick));
+                }
+                Command::Forced { alone, pick } => selects.push(Select::Forced(alone, pick)),
             }
             command = match commands.try_recv() {
                 Ok(next) => next,

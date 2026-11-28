@@ -1272,6 +1272,7 @@ fn opens_with_the_tracks_wanted() {
         picked: Picked::default(),
         audio_languages: audio.iter().map(|&l| l.to_owned()).collect(),
         subtitle_languages: subtitles.iter().map(|&l| l.to_owned()).collect(),
+        forced_language: None,
     };
     let (_, audio, subtitles) = opened_wanting(Wanted::default(), &mixer);
     assert_eq!((audio, subtitles), (Some(1), None), "as the file has it");
@@ -1296,6 +1297,184 @@ fn opens_with_the_tracks_wanted() {
     picked.picked.subtitles = Some(Subtitles::Off);
     let (_, audio, subtitles) = opened_wanting(picked, &mixer);
     assert_eq!((audio, subtitles), (Some(1), None), "hidden before");
+}
+
+/// Four seconds of video, English sound, and English PGS, not the
+/// default: a box from 1 to 2, then a forced one from 3 to 4.
+pub(crate) fn forced_media() -> PathBuf {
+    let folder = crate::files::test_folder("forced-pgs");
+    std::fs::create_dir_all(&folder).unwrap();
+    let shape = ((100, 400), (200, 20));
+    let sets = [
+        subtitles::testing::pgs_shown((720, 480), shape, false, (1.0, 2.0)),
+        subtitles::testing::pgs_shown((720, 480), shape, true, (3.0, 4.0)),
+    ];
+    let sup = folder.join("boxes.sup");
+    std::fs::write(&sup, sets.concat()).unwrap();
+    media(
+        "forced.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x120:rate=25:duration=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=4",
+            // At its own times, not moved to start at 0.
+            "-itsoffset",
+            "1",
+            "-i",
+            sup.to_str().unwrap(),
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-c:v",
+            "libx264",
+            "-g",
+            "25",
+            "-c:a",
+            "aac",
+            "-c:s",
+            "copy",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:s:0",
+            "language=eng",
+            "-disposition:s:0",
+            "0",
+            "-f",
+            "matroska",
+        ],
+    )
+}
+
+/// Whether a picture subtitle shows at `time`, within a while.
+fn pictures_at(player: &mut Player, time: f64) -> bool {
+    player.seek(time);
+    wait_until(Duration::from_secs(2), || {
+        player.tick();
+        player.subtitles().iter().any(|cue| !cue.bitmaps.is_empty())
+    })
+}
+
+#[test]
+fn where_nothing_else_shows_the_audios_pictures_show_their_forced_events_alone() {
+    let mixer = Mixer::detached(48_000);
+    let open = |wanted: Wanted| {
+        let mut player = Player::open(
+            Source::File(forced_media()),
+            Some(mixer.clone()),
+            PlayerOptions {
+                wanted,
+                ..options(false, false)
+            },
+        );
+        assert!(wait_until(Duration::from_secs(5), || {
+            player.tick();
+            player.frame_pts().is_some()
+        }));
+        player
+    };
+    let showing = |player: &Player| {
+        let info = player.info().unwrap();
+        (info.subtitle_track, info.forced_subtitles)
+    };
+    let mut player = open(Wanted::default());
+    assert_eq!(showing(&player), (Some(2), true));
+    assert!(pictures_at(&mut player, 3.5), "the forced one");
+    assert!(!pictures_at(&mut player, 1.5), "not the other");
+    assert!(player.show_forced(false));
+    assert_eq!(showing(&player), (Some(2), false), "right away");
+    assert!(!player.show_forced(false), "as it is");
+    assert!(pictures_at(&mut player, 1.5), "all of them");
+    assert!(player.show_forced(true));
+    assert!(player.subtitles().is_empty(), "gone right away");
+    assert!(!pictures_at(&mut player, 1.5), "alone again");
+    // A track that can't play leaves them so.
+    player.select_track(TrackKind::Subtitle, Some(99));
+    let put_back = wait_until(Duration::from_secs(2), || {
+        player.tick();
+        showing(&player) == (Some(2), true)
+    });
+    assert!(put_back, "{:?}", showing(&player));
+    player.select_track(TrackKind::Subtitle, None);
+    assert_eq!(showing(&player), (None, false));
+    assert!(!player.show_forced(true), "none show");
+    // Picked again, whole.
+    player.select_track(TrackKind::Subtitle, Some(2));
+    assert!(pictures_at(&mut player, 1.5), "picked whole");
+    assert_eq!(showing(&player), (Some(2), false));
+    drop(player);
+
+    let picked = |subtitles| Wanted {
+        picked: Picked {
+            audio: None,
+            subtitles: Some(subtitles),
+        },
+        ..Wanted::default()
+    };
+    let mut whole = open(picked(Subtitles::Track(2)));
+    assert_eq!(showing(&whole), (Some(2), false), "picked whole");
+    assert!(pictures_at(&mut whole, 1.5));
+    drop(whole);
+    let alone = open(picked(Subtitles::Forced(2)));
+    assert_eq!(showing(&alone), (Some(2), true), "picked alone");
+    drop(alone);
+    let off = open(picked(Subtitles::Off));
+    assert_eq!(showing(&off), (None, false), "hidden");
+}
+
+#[test]
+fn a_picture_file_gone_when_its_forced_events_turn_shows_nothing() {
+    let folder = crate::files::test_folder("forced-beside");
+    std::fs::create_dir_all(&folder).unwrap();
+    let video = folder.join("beside.mkv");
+    std::fs::copy(forced_media(), &video).unwrap();
+    let shape = ((100, 400), (200, 20));
+    let sets = [
+        subtitles::testing::pgs_shown((720, 480), shape, false, (1.0, 2.0)),
+        subtitles::testing::pgs_shown((720, 480), shape, true, (3.0, 4.0)),
+    ];
+    let sup = folder.join("beside.sup");
+    std::fs::write(&sup, sets.concat()).unwrap();
+    // After the video's own three streams.
+    let file = 3;
+    let mut player = Player::open(
+        Source::File(video),
+        Some(Mixer::detached(48_000)),
+        PlayerOptions {
+            wanted: Wanted {
+                picked: Picked {
+                    audio: None,
+                    subtitles: Some(Subtitles::Track(file)),
+                },
+                ..Wanted::default()
+            },
+            ..options(false, false)
+        },
+    );
+    let showing = |player: &mut Player| {
+        player.tick();
+        player
+            .info()
+            .map(|info| (info.subtitle_track, info.forced_subtitles))
+    };
+    let read = wait_until(Duration::from_secs(5), || {
+        showing(&mut player) == Some((Some(file), false))
+    });
+    assert!(read, "{:?}", showing(&mut player));
+
+    std::fs::remove_file(&sup).unwrap();
+    assert!(player.show_forced(true));
+    let none = wait_until(Duration::from_secs(5), || {
+        showing(&mut player) == Some((None, false))
+    });
+    assert!(none, "{:?}", showing(&mut player));
 }
 
 /// Seek or skip, and wait until the picture and the playhead are at `expected`.

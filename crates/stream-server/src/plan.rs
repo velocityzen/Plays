@@ -403,7 +403,7 @@ fn picture(media: &MediaInfo, subtitles: Option<&SubtitleSource>) -> Option<Subt
             media.stream(*index).map(|stream| &stream.kind),
             Some(StreamKind::Subtitle { text: false })
         ),
-        SubtitleSource::Pictures { .. } => true,
+        SubtitleSource::Pictures { .. } | SubtitleSource::Forced(_) => true,
         SubtitleSource::File { .. } | SubtitleSource::Captions(..) => false,
     };
     pictures.then(|| subtitles.cloned()).flatten()

@@ -1,7 +1,8 @@
 use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
+use serde_json::json;
 
 use super::*;
-use crate::api::{self, Invocation};
+use crate::api::{self, Invocation, Target};
 use crate::media::tests::made::media;
 use crate::media::tracks::TrackKind;
 use crate::ui::framing::{ASPECT_RATIOS, CROPS};
@@ -188,5 +189,113 @@ fn subtitles_are_told_how_the_video_is_encoded(cx: &mut TestAppContext) {
     assert_eq!(
         framing.and_then(|framing| subtitles::render::Framing::ycbcr(&framing)),
         video
+    );
+}
+
+#[gpui::test]
+fn forced_subtitles_alone_turn_on_and_off_in_picture_subtitles(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![crate::media::tests::forced_media()], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    let shown = testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |view, _| view.shows_forced_alone())
+    });
+    assert!(shown, "nothing else shows, so the audio's pictures, forced");
+    let run = |command: &str, cx: &mut VisualTestContext| {
+        TestAppContext::update(cx, |cx| api::run(Invocation::new(command), cx)).unwrap();
+        let noted = block.read_with(cx, |view, _| view.noted());
+        let state = TestAppContext::update(cx, |cx| {
+            api::state("block.subtitles.forced.toggle", &Target::default(), cx)
+        });
+        let inspected =
+            TestAppContext::update(cx, |cx| api::run(Invocation::new("block.inspect"), cx));
+        (
+            state.unwrap(),
+            inspected.unwrap()["forced_subtitles"].clone(),
+            noted,
+        )
+    };
+    let all = (json!(false), json!(false), Some("All subtitles".to_owned()));
+    let forced = (
+        json!(true),
+        json!(true),
+        Some("Forced subtitles only".to_owned()),
+    );
+
+    assert_eq!(run("block.subtitles.forced.toggle", &mut cx), all);
+    // As they are, they're left so, the note showing too.
+    let before = |cx: &mut VisualTestContext| block.update(cx, |view, cx| view.note("Before", cx));
+    before(&mut cx);
+    assert_eq!(
+        run("block.subtitles.forced.off", &mut cx),
+        (json!(false), json!(false), Some("Before".to_owned()))
+    );
+    assert_eq!(run("block.subtitles.forced.toggle", &mut cx), forced);
+    before(&mut cx);
+    assert_eq!(
+        run("block.subtitles.forced.on", &mut cx),
+        (json!(true), json!(true), Some("Before".to_owned()))
+    );
+    assert_eq!(run("block.subtitles.forced.off", &mut cx), all);
+
+    // Kept for the file, to show so again.
+    block.update(&mut cx, |view, cx| {
+        view.play_instead(fixture("clip.mp4"), cx)
+    });
+    opened(window, &mut cx);
+    block.update(&mut cx, |view, cx| {
+        view.play_instead(crate::media::tests::forced_media(), cx)
+    });
+    let shown = testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |view, _| view.shows_subtitles())
+    });
+    assert!(shown);
+    assert!(
+        block.read_with(&cx, |view, _| !view.shows_forced_alone()),
+        "all of them"
+    );
+    assert_eq!(run("block.subtitles.forced.on", &mut cx), forced);
+
+    block.update(&mut cx, |view, cx| view.turn_subtitles(|_| false, cx));
+    assert_eq!(
+        run("block.subtitles.forced.on", &mut cx),
+        (
+            json!(false),
+            json!(false),
+            Some("No picture subtitles".to_owned())
+        ),
+        "none show"
+    );
+}
+
+#[gpui::test]
+fn text_subtitles_show_whole(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, false, |s| {
+            s.languages.subtitles = vec!["eng".to_owned()]
+        });
+    });
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    block.update(&mut cx, |view, cx| view.turn_forced(|_| true, cx));
+    let turned = block.read_with(&cx, |view, _| {
+        (
+            view.shows_subtitles(),
+            view.shows_forced_alone(),
+            view.noted(),
+        )
+    });
+    assert_eq!(
+        turned,
+        (true, false, Some("No picture subtitles".to_owned()))
     );
 }

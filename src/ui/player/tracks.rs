@@ -3,7 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, ElementId, MouseDownEvent, Window, div};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::PlayerView;
 use crate::media::decoder::MediaInfo;
@@ -111,12 +111,42 @@ impl PlayerView {
                     .w(TRACK_MENU_WIDTH)
                     .when(!first, |this| this.border_l_1().border_color(theme.border))
                     .child(track_heading_row(heading, theme))
-                    .child(list),
+                    .child(list)
+                    .when(
+                        kind == TrackKind::Subtitle && shows_forced(info),
+                        |column| column.child(self.forced_row(info, theme, cx)),
+                    ),
             );
             first = false;
         }
         menu.into_any_element()
     }
+}
+
+impl PlayerView {
+    /// Below the subtitles, the row that shows their forced events alone
+    /// or all of them.
+    fn forced_row(&self, info: &MediaInfo, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        div().border_t_1().border_color(theme.border).py_1().child(
+            MenuRow::new("forced", "Forced only")
+                .checked(info.forced_subtitles)
+                .mx_1()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.tracks_open = false;
+                    cx.notify();
+                    this.send("block.subtitles.forced.toggle", Value::Null, cx);
+                })),
+        )
+    }
+}
+
+/// Whether the subtitles showing are pictures whose events FFmpeg marks
+/// forced, which can show alone.
+pub(super) fn shows_forced(info: &MediaInfo) -> bool {
+    info.subtitle_track.is_some_and(|index| {
+        info.tracks(TrackKind::Subtitle)
+            .any(|track| track.index == index && track.marks_forced())
+    })
 }
 
 /// The command that plays a track of `kind`.
@@ -158,3 +188,7 @@ fn track_heading_row(heading: &'static str, theme: &Theme) -> Div {
         .text_color(theme.text_muted)
         .child(heading)
 }
+
+#[cfg(test)]
+#[path = "tests/tracks.rs"]
+mod tests;

@@ -86,6 +86,8 @@ pub struct BlockSeen {
     /// The tracks picked, numbered from 1 among their kind's, in the order
     /// of `TRACKS`.
     pub tracks: [Option<usize>; 3],
+    /// Its subtitles show their forced events alone.
+    pub forced_subtitles: bool,
     /// The chapter it's in, from 1.
     pub chapter: Option<usize>,
     /// The device it casts to.
@@ -477,6 +479,10 @@ fn playing_changes(
     let [.., subtitles] = block.tracks;
     let shown = ["block.subtitles.on", "block.subtitles.off"];
     if let Some(kind) = switched(subtitles_were.is_some(), subtitles.is_some(), shown) {
+        tell(kind, json!({}));
+    }
+    let forced = ["block.subtitles.forced.on", "block.subtitles.forced.off"];
+    if let Some(kind) = switched(old.forced_subtitles, block.forced_subtitles, forced) {
         tell(kind, json!({}));
     }
     if old.chapter != block.chapter {

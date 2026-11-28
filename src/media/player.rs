@@ -557,6 +557,21 @@ impl Player {
         }
     }
 
+    /// Show the forced events of the subtitles showing alone, or all of
+    /// them; they start again with the packets kept of them. Whether that
+    /// changes how they show.
+    pub fn show_forced(&mut self, alone: bool) -> bool {
+        let Some(pick) = self.shared.select_forced(alone) else {
+            return false;
+        };
+        self.send(Command::Forced { alone, pick });
+        // Those showing may not be forced; forced ones still show whole.
+        if alone {
+            self.shared.subtitles().clear();
+        }
+        true
+    }
+
     /// Tell the decode thread, waking it.
     fn send(&self, command: Command) {
         let _ = self.commands.send(command);

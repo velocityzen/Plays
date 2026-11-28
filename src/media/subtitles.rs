@@ -79,7 +79,8 @@ pub struct SubtitleDecoder {
     till_next: bool,
     /// Whether its bitmaps' canvas is fitted to the picture's height.
     fitted: bool,
-    /// What a VobSub track's index says of how its subpictures show.
+    /// What a VobSub track's index says of how its subpictures show; and
+    /// whether a picture track's forced events show alone.
     vobsub: vobsub::Index,
     /// The part of each object a PGS track's latest composition shows.
     pgs: Option<pgs::Crops>,
@@ -171,6 +172,14 @@ impl SubtitleDecoder {
             cea708: None,
             showing: None,
         })
+    }
+
+    /// As it is, its pictures' forced events shown `alone`, if so, as well
+    /// as where its VobSub index says they are.
+    #[must_use]
+    pub fn forced_alone(mut self, alone: bool) -> Self {
+        self.vobsub.forced_only |= alone;
+        self
     }
 
     /// A decoder for a track read whole, whose cues are given decoded (a

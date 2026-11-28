@@ -699,8 +699,17 @@ fn video_work(
                     SubtitleSource::Track(index) => {
                         Overlay::open(input, *index, size, coding, &media.source)
                     }
-                    SubtitleSource::Pictures { path, stream } => {
+                    SubtitleSource::Forced(index) => {
+                        Overlay::open(input, *index, size, coding, &media.source)
+                            .map(|overlay| overlay.forced_alone(true))
+                    }
+                    SubtitleSource::Pictures {
+                        path,
+                        stream,
+                        forced,
+                    } => {
                         Overlay::file((path, *stream), (media.info.start, from_time), size, coding)
+                            .map(|overlay| overlay.forced_alone(*forced))
                     }
                     SubtitleSource::File { .. } | SubtitleSource::Captions(..) => return None,
                 };

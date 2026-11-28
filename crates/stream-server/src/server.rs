@@ -474,14 +474,14 @@ impl CastState {
                 Some(StreamKind::Subtitle { text: false })
             ),
             SubtitleSource::File { .. } | SubtitleSource::Captions(..) => false,
-            SubtitleSource::Pictures { .. } => true,
+            SubtitleSource::Pictures { .. } | SubtitleSource::Forced(_) => true,
         };
         let Some(source) = source.filter(|source| !pictures(source)) else {
             *slot = None;
             return;
         };
         let (name, language) = match &source {
-            SubtitleSource::Track(index) => {
+            SubtitleSource::Track(index) | SubtitleSource::Forced(index) => {
                 let stream = self.media.info.stream(*index);
                 (
                     stream
