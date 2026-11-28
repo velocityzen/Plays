@@ -301,11 +301,11 @@ impl Cast {
         &self.state.media.info
     }
 
-    /// The stream of `subtitles` a cast of its streams with them would
-    /// have drawn into the video: picture subtitles in the media, where the
-    /// video is, or can be, re-encoded. While it differs from what the plan
-    /// draws, other subtitles need the media served again.
-    pub fn draws(&self, subtitles: Option<&SubtitleSource>) -> Option<usize> {
+    /// What of `subtitles` a cast of its streams with them would have
+    /// drawn into the video: picture subtitles, of the media or a file,
+    /// where the video is, or can be, re-encoded. While it differs from
+    /// what the plan draws, other subtitles need the media served again.
+    pub fn draws(&self, subtitles: Option<&SubtitleSource>) -> Option<SubtitleSource> {
         let request = CastRequest {
             subtitles: subtitles.cloned(),
             ..self.state.request.clone()
@@ -474,6 +474,7 @@ impl CastState {
                 Some(StreamKind::Subtitle { text: false })
             ),
             SubtitleSource::File { .. } => false,
+            SubtitleSource::Pictures { .. } => true,
         };
         let Some(source) = source.filter(|source| !pictures(source)) else {
             *slot = None;
@@ -489,7 +490,7 @@ impl CastState {
                     stream.and_then(|stream| stream.language.clone()),
                 )
             }
-            SubtitleSource::File { path, .. } => (
+            SubtitleSource::File { path, .. } | SubtitleSource::Pictures { path, .. } => (
                 path.file_stem().map_or_else(
                     || "Subtitles".into(),
                     |stem| stem.to_string_lossy().into_owned(),

@@ -462,6 +462,41 @@ fn a_subtitle_files_second_stream_is_cast_as_itself(cx: &mut TestAppContext) {
     assert!(vtt.contains("Bonjour") && !vtt.contains("Hello"), "{vtt}");
 }
 
+#[gpui::test]
+fn a_picture_subtitle_file_is_drawn_into_the_video_it_casts(cx: &mut TestAppContext) {
+    let dir = crate::files::test_folder("chromecast-sup");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("clip.mp4");
+    std::fs::copy(testing::fixture("clip.mp4"), &file).unwrap();
+    let shape = ((100, 400), (200, 20));
+    let sup = subtitles::testing::pgs_shown((720, 480), shape, false, (0.2, 1.0));
+    std::fs::write(dir.join("clip.sup"), sup).unwrap();
+    let tv = FakeDevice::start(Kind::Tv);
+    let (window, mut cx) = start(cx, &tv, file.to_str().unwrap(), true);
+    let view = block(window, &cx);
+    let pictures = view.read_with(&cx, |view, _| {
+        let info = view.player().info().unwrap();
+        info.tracks(TrackKind::Subtitle)
+            .find(|track| track.file.is_some())
+            .map(|track| track.index)
+            .expect("the .sup beside it")
+    });
+    view.update(&mut cx, |view, cx| {
+        view.select_track(TrackKind::Subtitle, Some(pictures), cx);
+    });
+    cast(&mut cx, &tv);
+    let media = last(&tv, "LOAD")["media"].clone();
+    let url = media["contentId"].as_str().unwrap();
+    assert!(
+        url.ends_with("master.m3u8"),
+        "an MP4 it'd send as it is re-encoded to draw them in: {url}"
+    );
+    assert!(
+        media["tracks"].as_array().is_none_or(Vec::is_empty),
+        "no text beside it: {media}"
+    );
+}
+
 /// Cast `clip.mp4` to a TV and end it there as `end` does: the block's
 /// cast ends too, leaving what plays there as it is.
 fn ends_the_cast(cx: &mut TestAppContext, end: impl FnOnce(&FakeDevice)) {

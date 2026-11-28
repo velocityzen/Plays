@@ -103,8 +103,8 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 - Files as they are: MP4, M4A, Matroska
 - HLS of MPEG-TS and fragmented MP4: H.264 copied or re-encoded, FFV1 to
   HEVC 10-bit, AC-3 and E-AC-3 copied, sound to AAC or AC-3, delayed,
-  live; WebVTT renditions; picture subtitles drawn in; turned, cropped and
-  gamma
+  live; WebVTT renditions; picture subtitles drawn in, the media's or a
+  `.sup` or `.mks` file's; turned, cropped and gamma
 - MPEG-TS from a time (DLNA), with SubRip
 - HDR10 and HLG for a device not given them, 8-bit or 10-bit: fitted to
   SDR in BT.709; Dolby Vision as its base layer, HDR10 or HLG

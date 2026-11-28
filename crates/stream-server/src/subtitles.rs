@@ -49,6 +49,20 @@ pub enum SubtitleSource {
         encoding: Option<String>,
         class: Option<String>,
     },
+    /// A picture subtitle stream of a file (PGS's `.sup`, a VobSub index),
+    /// by its index there: drawn into the video where that is re-encoded,
+    /// timed from the media's start.
+    Pictures { path: PathBuf, stream: usize },
+}
+
+impl SubtitleSource {
+    /// The media's stream it is, if it's one of the media's.
+    pub(crate) fn track(&self) -> Option<usize> {
+        match self {
+            Self::Track(index) => Some(*index),
+            Self::File { .. } | Self::Pictures { .. } => None,
+        }
+    }
 }
 
 /// A run of text in one style; `\n` breaks lines.
@@ -291,24 +305,30 @@ pub(crate) fn read(
     source: &Source,
     stop: Arc<AtomicBool>,
 ) -> Result<Vec<Cue>, Error> {
-    let (mut input, encoding) = match subtitles {
-        SubtitleSource::Track(_) => {
+    let (mut input, index, encoding, class) = match subtitles {
+        SubtitleSource::Track(index) => {
             if source.is_live() {
                 return Err(Error::Unsupported(
                     "a live stream's subtitle track can't be read ahead".into(),
                 ));
             }
-            (media::open(source, stop)?, None)
+            (media::open(source, stop)?, *index, None, None)
         }
-        SubtitleSource::File { path, encoding, .. } => (
+        SubtitleSource::File {
+            path,
+            stream,
+            encoding,
+            class,
+        } => (
             ffmpeg_safe::input_file(path)
                 .map_err(|err| Error::Source(format!("can't open {}: {err}", path.display())))?,
+            *stream,
             encoding.as_deref(),
+            class.as_deref(),
         ),
-    };
-    let index = match subtitles {
-        SubtitleSource::Track(index) => *index,
-        SubtitleSource::File { stream, .. } => *stream,
+        SubtitleSource::Pictures { .. } => {
+            return Err(Error::Unsupported("pictures have no text to serve".into()));
+        }
     };
     // An embedded track is timed from the start of the media it is in; a
     // file from zero, where the media starts too.
@@ -322,7 +342,7 @@ pub(crate) fn read(
                 start as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE)
             }
         }
-        SubtitleSource::File { .. } => 0.0,
+        _ => 0.0,
     };
     let (parameters, time_base) = {
         let stream = input
@@ -341,10 +361,6 @@ pub(crate) fn read(
     set_discard(&mut input, Some(index));
 
     let time_base = f64::from(time_base);
-    let class = match subtitles {
-        SubtitleSource::File { class, .. } => class.as_deref(),
-        SubtitleSource::Track(_) => None,
-    };
     let mut words = Words::of_track(parameters.id(), encoding, class);
     let mut cues = Vec::new();
     // The cue shown till the next, while it shows.

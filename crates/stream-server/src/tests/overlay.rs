@@ -343,6 +343,53 @@ fn draws_a_dvd_title_sets_subpictures_in_the_palette_of_the_ifo_beside_its_vob()
 }
 
 #[test]
+fn reads_a_files_subtitles_as_the_video_plays_timed_from_the_medias_start() {
+    let shape = ((100, 400), (200, 20));
+    let sets = [(1.0, 2.0), (3.0, 4.0), (45.0, 46.0)]
+        .map(|shown| subtitles::testing::pgs_shown((720, 480), shape, false, shown));
+    let sup = written("played.sup", &sets.concat());
+    // The media starts at 10; what shows at `time`, read to there.
+    let opened = |from| Overlay::file((&sup, 0), (10.0, from), (720, 480), SDR).unwrap();
+    let at = |overlay: &mut Overlay, time| {
+        overlay.read_to(time);
+        overlay.sets.at(time).map(|set| set.start)
+    };
+    let mut overlay = opened(10.0);
+    assert_eq!(overlay.stream(), None);
+    assert_eq!(at(&mut overlay, 10.5), None);
+    assert_eq!(at(&mut overlay, 11.5), Some(11.0));
+    // Read no further than that.
+    assert_eq!(overlay.sets.made, 1);
+    assert_eq!(at(&mut overlay, 12.5), None);
+    assert_eq!(at(&mut overlay, 13.5), Some(13.0));
+    assert_eq!(at(&mut overlay, 55.5), Some(55.0));
+    // Only what may still show is kept, and once the file's read, it's
+    // read no more.
+    assert_eq!(overlay.sets.sets.len(), 1);
+    overlay.read_to(100.0);
+    assert!(overlay.file.as_ref().is_some_and(|file| file.ended));
+    // Played from later, read from 30 seconds before: past the sets that
+    // started before then, all of them where none did, keeping as it
+    // reads only what may still show.
+    for (from, made) in [(40.5, 4), (41.5, 3), (43.5, 1), (44.5, 0)] {
+        let mut later = opened(from);
+        later.read_to(54.0);
+        assert_eq!(later.sets.made, made, "from {from}");
+        assert!(later.sets.sets.len() <= 1, "from {from}");
+        assert_eq!(at(&mut later, 55.5), Some(55.0), "from {from}");
+    }
+    // A set showing from before then, the file's first, is read whole.
+    let long = written(
+        "long.sup",
+        &subtitles::testing::pgs_shown((720, 480), shape, false, (35.0, 50.0)),
+    );
+    let mut later = Overlay::file((&long, 0), (0.0, 40.0), (720, 480), SDR).unwrap();
+    assert_eq!(at(&mut later, 40.5), Some(35.0));
+    // Its stream, of those there are.
+    assert!(Overlay::file((&sup, 1), (0.0, 0.0), (720, 480), SDR).is_err());
+}
+
+#[test]
 fn takes_the_frames_colors() {
     use ffi::AVColorSpace::*;
     use ffi::AVColorTransferCharacteristic::*;

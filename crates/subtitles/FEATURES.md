@@ -188,12 +188,11 @@ Drawn: objects where the canvas puts them, YCbCr palettes (BT.709 above
 576 lines, BT.601 below), palette fades; a canvas of another shape fitted
 to the picture's height, centred, into the letterbox where it's wider, in
 the video's pixels on SD; on screen, in screenshots, in Picture in
-Picture, burnt into casts.
+Picture, burnt into casts, a `.sup` file's too.
 
 To do:
 
 - MM-613 forced events alone, of a picked track or the audio's language
-- MM-614 casting `.sup` files
 - MM-616 object cropping
 
 ## VobSub
@@ -201,12 +200,11 @@ To do:
 Read: the `.idx` palette, size, delay, language and title, each language
 a track; HD palettes; 16 alpha levels; `forced subs`, `custom colors`
 and `org` (`bitmap/vobsub.rs`); a DVD title set's VOB in its IFO's
-palette; on screen and cast.
+palette; on screen and cast, an `.idx` file's too.
 
 To do:
 
 - MM-613 forced events alone where the index doesn't say
-- MM-614 casting `.idx` files
 
 ## DVB
 

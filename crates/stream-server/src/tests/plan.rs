@@ -70,7 +70,7 @@ fn re_encodes_video_for_picture_subtitles_where_it_can() {
             ..
         })
     ));
-    assert_eq!(drawn.subtitles, Some(2));
+    assert_eq!(drawn.subtitles, Some(SubtitleSource::Track(2)));
     let plain = planned(&h264, &Profile::default(), None);
     assert!(matches!(plain.video, Some(VideoPlan::Copy { .. })));
     assert_eq!(plain.subtitles, None);
@@ -82,7 +82,7 @@ fn re_encodes_video_for_picture_subtitles_where_it_can() {
     assert_eq!(planned(&h264, &mkv, None).delivery, Delivery::File);
     let drawn = planned(&h264, &mkv, Some(&pictures));
     assert_eq!(drawn.delivery, Delivery::Hls(Segments::Ts));
-    assert_eq!(drawn.subtitles, Some(2));
+    assert_eq!(drawn.subtitles, Some(SubtitleSource::Track(2)));
 
     // A device that decodes nothing this computer encodes gets it copied.
     let vp9 = Profile {
@@ -108,6 +108,29 @@ fn re_encodes_video_for_picture_subtitles_where_it_can() {
     let alone = planned(&sound, &Profile::default(), Some(&pictures));
     assert_eq!(alone.delivery, Delivery::File);
     assert_eq!(alone.subtitles, None);
+
+    // A file's are drawn in as the media's are; a file of text isn't.
+    let file = SubtitleSource::Pictures {
+        path: "film.sup".into(),
+        stream: 0,
+    };
+    let drawn = planned(&h264, &Profile::default(), Some(&file));
+    assert!(matches!(drawn.video, Some(VideoPlan::Encode { .. })));
+    assert_eq!(drawn.subtitles, Some(file.clone()));
+    assert_eq!(drawn.describe(), "re-encoded to H.264, subtitles drawn in");
+    assert_eq!(
+        planned(&sound, &Profile::default(), Some(&file)).subtitles,
+        None
+    );
+    let text = SubtitleSource::File {
+        path: "film.srt".into(),
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    let beside = planned(&h264, &Profile::default(), Some(&text));
+    assert!(matches!(beside.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(beside.subtitles, None);
 }
 
 #[test]

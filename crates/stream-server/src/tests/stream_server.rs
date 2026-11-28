@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -1752,8 +1752,11 @@ fn re_encodes_video_it_would_copy_to_draw_picture_subtitles_in() {
         let drawn = dvd_cast(&server, profile.clone(), true);
         assert_eq!(drawn.plan().delivery, Delivery::Hls(Segments::Ts));
         assert!(matches!(drawn.plan().video, Some(VideoPlan::Encode { .. })));
-        assert_eq!(drawn.plan().subtitles, Some(2));
-        assert_eq!(drawn.draws(Some(&SubtitleSource::Track(2))), Some(2));
+        assert_eq!(drawn.plan().subtitles, Some(SubtitleSource::Track(2)));
+        assert_eq!(
+            drawn.draws(Some(&SubtitleSource::Track(2))),
+            Some(SubtitleSource::Track(2))
+        );
         assert_eq!(drawn.draws(None), None);
         // Pictures have no text to serve beside it.
         assert_eq!(drawn.webvtt_url(), None);
@@ -1763,7 +1766,10 @@ fn re_encodes_video_it_would_copy_to_draw_picture_subtitles_in() {
         let plain = dvd_cast(&server, profile, false);
         assert!(matches!(plain.plan().video, Some(VideoPlan::Copy { .. })));
         assert_eq!(plain.plan().subtitles, None);
-        assert_eq!(plain.draws(Some(&SubtitleSource::Track(2))), Some(2));
+        assert_eq!(
+            plain.draws(Some(&SubtitleSource::Track(2))),
+            Some(SubtitleSource::Track(2))
+        );
         assert_eq!(plain.draws(None), None);
     }
 }
@@ -1853,7 +1859,7 @@ fn draws_picture_subtitles_later_than_their_times() {
     request.subtitles = Some(SubtitleSource::Track(2));
     request.subtitle_delay = 5.0;
     let late = server.add(request, LOCALHOST).unwrap();
-    assert_eq!(late.plan().subtitles, Some(2));
+    assert_eq!(late.plan().subtitles, Some(SubtitleSource::Track(2)));
     let plain = dvd_cast(&server, profile, false);
     let (late, plain) = (first_frames(&late), first_frames(&plain));
     assert_eq!(late.len(), plain.len());
@@ -1868,6 +1874,68 @@ fn draws_picture_subtitles_later_than_their_times() {
     }
 }
 
+/// A file's picture subtitles are drawn in as the media's own are.
+#[cfg(target_os = "macos")]
+#[test]
+fn draws_a_files_picture_subtitles_into_video_it_re_encodes() {
+    let profile = Profile {
+        max_size: Some((80, 60)),
+        ..hls(Segments::Ts)
+    };
+    let ffmpeg = |args: &[&str], to: &Path| {
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(fixture("clip-dvdsub.mkv"))
+            .args(args)
+            .arg(to)
+            .status()
+            .expect("ffmpeg makes the test's Matroska");
+        assert!(made.success());
+    };
+    // The fixture, starting two seconds in, and its DVD subtitles in a
+    // file of their own, whose times count from its start.
+    let media = written(b"", "mkv");
+    ffmpeg(
+        &["-map", "0", "-c", "copy", "-output_ts_offset", "2"],
+        &media,
+    );
+    let path = written(b"", "mks");
+    ffmpeg(&["-map", "0:2", "-c", "copy", "-f", "matroska"], &path);
+    let pictures = SubtitleSource::Pictures {
+        path: path.clone(),
+        stream: 0,
+    };
+    let server = server();
+    let cast = |subtitles: Option<&SubtitleSource>| {
+        let mut request = CastRequest::new(Source::File(media.clone()), profile.clone());
+        request.subtitles = subtitles.cloned();
+        server.add(request, LOCALHOST).unwrap()
+    };
+    let drawn = cast(Some(&pictures));
+    assert_eq!(drawn.plan().subtitles, Some(pictures.clone()));
+    assert_eq!(
+        drawn.plan().describe(),
+        "re-encoded to H.264, subtitles drawn in"
+    );
+    assert_eq!(drawn.draws(Some(&pictures)), Some(pictures.clone()));
+    assert_eq!(drawn.webvtt_url(), None);
+    // The media's own, to match.
+    let own = cast(Some(&SubtitleSource::Track(2)));
+    let plain = cast(None);
+    assert_eq!(plain.draws(Some(&pictures)), Some(pictures));
+
+    let (drawn, own, plain) = (
+        first_frames(&drawn),
+        first_frames(&own),
+        first_frames(&plain),
+    );
+    assert_eq!(drawn.len(), 50);
+    assert!(drawn == own, "drawn as the media's own are");
+    assert!(drawn != plain, "drawn in at all");
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_file(&media);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn draws_picture_subtitles_into_video_it_re_encodes() {
@@ -1879,15 +1947,21 @@ fn draws_picture_subtitles_into_video_it_re_encodes() {
     let server = server();
     let drawn = dvd_cast(&server, profile.clone(), true);
     let plain = dvd_cast(&server, profile.clone(), false);
-    assert_eq!(drawn.plan().subtitles, Some(2));
+    assert_eq!(drawn.plan().subtitles, Some(SubtitleSource::Track(2)));
     assert_eq!(
         drawn.plan().describe(),
         "re-encoded to H.264, subtitles drawn in"
     );
     assert_eq!(plain.plan().subtitles, None);
     assert_eq!(drawn.webvtt_url(), None);
-    assert_eq!(drawn.draws(Some(&SubtitleSource::Track(2))), Some(2));
-    assert_eq!(plain.draws(Some(&SubtitleSource::Track(2))), Some(2));
+    assert_eq!(
+        drawn.draws(Some(&SubtitleSource::Track(2))),
+        Some(SubtitleSource::Track(2))
+    );
+    assert_eq!(
+        plain.draws(Some(&SubtitleSource::Track(2))),
+        Some(SubtitleSource::Track(2))
+    );
     assert_eq!(drawn.draws(None), None);
 
     // Text subtitles go beside it, not drawn in.

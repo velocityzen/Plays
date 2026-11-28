@@ -90,8 +90,9 @@ pub struct Plan {
     pub delivery: Delivery,
     pub video: Option<VideoPlan>,
     pub audio: Option<AudioPlan>,
-    /// The picture subtitle stream drawn into the video, by index.
-    pub subtitles: Option<usize>,
+    /// The picture subtitles drawn into the video: a stream of the media,
+    /// or of a file beside it.
+    pub subtitles: Option<SubtitleSource>,
     /// Seconds the sound is sent after the picture (negative: before it).
     pub audio_delay: f64,
     /// What's done to the picture as it's re-encoded.
@@ -384,27 +385,28 @@ fn adjusted(video: Option<&VideoPlan>, adjustments: Option<Adjustments>) -> Opti
     adjustments.filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
 }
 
-/// The stream of `subtitles` drawn into `video`: picture subtitles in the
-/// media, where the video is re-encoded.
+/// The `subtitles` drawn into `video`: picture subtitles, where the video
+/// is re-encoded.
 fn drawn(
     media: &MediaInfo,
     video: Option<&VideoPlan>,
     subtitles: Option<&SubtitleSource>,
-) -> Option<usize> {
+) -> Option<SubtitleSource> {
     picture(media, subtitles).filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
 }
 
-/// The picture subtitle stream of `media` that `subtitles` is, if it is
-/// one.
-fn picture(media: &MediaInfo, subtitles: Option<&SubtitleSource>) -> Option<usize> {
-    let Some(SubtitleSource::Track(index)) = subtitles else {
-        return None;
+/// `subtitles`, if they're pictures: a picture subtitle stream of
+/// `media`, or of a file.
+fn picture(media: &MediaInfo, subtitles: Option<&SubtitleSource>) -> Option<SubtitleSource> {
+    let pictures = match subtitles? {
+        SubtitleSource::Track(index) => matches!(
+            media.stream(*index).map(|stream| &stream.kind),
+            Some(StreamKind::Subtitle { text: false })
+        ),
+        SubtitleSource::Pictures { .. } => true,
+        SubtitleSource::File { .. } => false,
     };
-    matches!(
-        media.stream(*index).map(|stream| &stream.kind),
-        Some(StreamKind::Subtitle { text: false })
-    )
-    .then_some(*index)
+    pictures.then(|| subtitles.cloned()).flatten()
 }
 
 fn pick(media: &MediaInfo, pick: Pick, video: bool) -> Result<Option<usize>, Error> {

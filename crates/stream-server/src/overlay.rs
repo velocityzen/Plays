@@ -6,8 +6,12 @@
 //!
 //! A display set shows until the next one, or its own end where it has
 //! one; a set with no pictures clears what showed.
+//!
+//! A file's (a `.sup`, a VobSub index) is read as the video plays, a
+//! packet ahead, timed from the media's start.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::slice;
 
 use ffmpeg::codec::subtitle::{Bitmap, Rect};
@@ -24,6 +28,9 @@ use crate::subtitles::Decoded;
 
 /// Leeway for times read from timestamps, in seconds.
 const EPSILON: f64 = 1e-3;
+/// How long before where it starts a file's subtitles are read from, for
+/// what still shows there, in seconds.
+const LOOKBACK: f64 = 30.0;
 /// How bright subtitles' white is in PQ, as BT.2408 has graphics white.
 const PQ_WHITE_NITS: f64 = 203.0;
 /// The scene light giving 75% of HLG's signal, BT.2408's graphics white.
@@ -212,9 +219,22 @@ pub(crate) struct Overlay {
     sets: Sets,
     /// The showing set's pictures as drawn, by its id.
     patches: Option<(u64, Vec<Patch>)>,
+    /// The file the subtitles are in, where they aren't the media's.
+    file: Option<OwnFile>,
 }
 
-// SAFETY: the decoder is used by one thread at a time, the job's.
+/// Subtitles in a file of their own, read as the video plays.
+struct OwnFile {
+    input: Input,
+    /// Where the media starts, which the file's times count from.
+    start: f64,
+    /// The stream's next packet, read but not yet due.
+    next: Option<Packet>,
+    ended: bool,
+}
+
+// SAFETY: the decoder and the file are used by one thread at a time, the
+// job's.
 unsafe impl Send for Overlay {}
 
 impl Overlay {
@@ -228,6 +248,46 @@ impl Overlay {
         coding: Coding,
         source: &Source,
     ) -> Result<Self, Error> {
+        let palette = match source {
+            Source::File(path) => vobsub::ifo_beside(path),
+            Source::Stream { .. } => None,
+        };
+        Self::of(input, stream, size, coding, palette.as_deref())
+    }
+
+    /// For the subtitles in `stream` of the file at `path`, timed from
+    /// the media's `start`, read from a while before `from` as the video
+    /// plays, over video of `size`, drawn into frames coded as `coding`
+    /// says.
+    pub fn file(
+        (path, stream): (&Path, usize),
+        (start, from): (f64, f64),
+        size: (u32, u32),
+        coding: Coding,
+    ) -> Result<Self, Error> {
+        let mut input = ffmpeg_safe::input_file(path)
+            .map_err(|err| Error::Source(format!("can't open {}: {err}", path.display())))?;
+        let mut overlay = Self::of(&input, stream, size, coding, None)?;
+        let before = from - start - LOOKBACK;
+        if before > 0.0 {
+            seek_before(&mut input, stream, before);
+        }
+        overlay.file = Some(OwnFile {
+            input,
+            start,
+            next: None,
+            ended: false,
+        });
+        Ok(overlay)
+    }
+
+    fn of(
+        input: &Input,
+        stream: usize,
+        size: (u32, u32),
+        coding: Coding,
+        palette: Option<&Path>,
+    ) -> Result<Self, Error> {
         let fail = |err: ffmpeg::Error| Error::Source(format!("can't decode the subtitles: {err}"));
         let (parameters, time_base) = {
             let stream = input
@@ -235,13 +295,8 @@ impl Overlay {
                 .ok_or_else(|| Error::Source(format!("there is no stream {stream}")))?;
             (stream.parameters(), stream.time_base())
         };
-        let palette = match source {
-            Source::File(path) => vobsub::ifo_beside(path),
-            Source::Stream { .. } => None,
-        };
         let decoder =
-            ffmpeg_safe::subtitle_decoder(&parameters, time_base, None, palette.as_deref())
-                .map_err(fail)?;
+            ffmpeg_safe::subtitle_decoder(&parameters, time_base, None, palette).map_err(fail)?;
         let vobsub = if parameters.id() == codec::Id::DVD_SUBTITLE {
             vobsub::Index::of(ffmpeg_safe::extradata(&parameters))
         } else {
@@ -257,11 +312,46 @@ impl Overlay {
             coding,
             sets: Sets::default(),
             patches: None,
+            file: None,
         })
     }
 
-    pub fn stream(&self) -> usize {
-        self.stream
+    /// The media's stream it takes packets of: none, where they're a
+    /// file's.
+    pub fn stream(&self) -> Option<usize> {
+        self.file.is_none().then_some(self.stream)
+    }
+
+    /// Take a file's packets due by `time`, keeping only the sets that
+    /// may still show.
+    fn read_to(&mut self, time: f64) {
+        while let Some(packet) = self.due(time) {
+            self.take(&packet);
+            self.sets.at(time);
+        }
+    }
+
+    /// The file's next packet, if it's due by `time`.
+    fn due(&mut self, time: f64) -> Option<Packet> {
+        let stream = self.stream;
+        let file = self.file.as_mut()?;
+        if file.next.is_none() && !file.ended {
+            file.next = file
+                .input
+                .packets()
+                .find(|(of, _)| of.index() == stream)
+                .map(|(_, packet)| packet);
+            file.ended = file.next.is_none();
+        }
+        let at = file
+            .next
+            .as_ref()?
+            .pts()
+            .map(|pts| pts as f64 * self.time_base);
+        // One of no time is taken at once.
+        at.is_none_or(|at| file.start + at <= time + EPSILON)
+            .then(|| file.next.take())
+            .flatten()
     }
 
     /// Decode a packet of the subtitles.
@@ -283,6 +373,8 @@ impl Overlay {
         else {
             return;
         };
+        // A file's times count from where the media starts.
+        let base = base + self.file.as_ref().map_or(0.0, |file| file.start);
         let start = base + f64::from(subtitle.start()) / 1000.0;
         let end = match subtitle.end() {
             0 | u32::MAX if packet.duration() > 0 => {
@@ -315,6 +407,7 @@ impl Overlay {
 
     /// Blend into `frame`, NV12 or P010, what shows at `time`.
     pub fn draw(&mut self, frame: &mut frame::Video, time: f64) {
+        self.read_to(time);
         let ten_bit = match frame.format() {
             Pixel::NV12 => false,
             Pixel::P010LE => true,
@@ -346,6 +439,25 @@ impl Overlay {
         for patch in patches {
             blend_chroma(chroma, stride, patch, ten_bit);
         }
+    }
+}
+
+/// Seek `input` to its packets of `stream` from at or before `time`, in
+/// seconds; else back to its start. FFmpeg's index of a `.sup` holds a
+/// display set's last packet, so a seek goes past the rest of it, or past
+/// the first set to one after `time`.
+fn seek_before(input: &mut Input, stream: usize, time: f64) {
+    let ts = (time * f64::from(ffi::AV_TIME_BASE)).round() as i64;
+    // SAFETY: the context is open; seeking to the packet at or before
+    // `ts`.
+    unsafe { ffi::avformat_seek_file(input.as_mut_ptr(), -1, i64::MIN, ts, ts, 0) };
+    let landed = input
+        .packets()
+        .find(|(of, _)| of.index() == stream)
+        .and_then(|(of, packet)| Some(packet.pts()? as f64 * f64::from(of.time_base())));
+    if landed.is_none_or(|at| at > time) {
+        // SAFETY: as above; to its first byte.
+        unsafe { ffi::av_seek_frame(input.as_mut_ptr(), -1, 0, ffi::AVSEEK_FLAG_BYTE) };
     }
 }
 

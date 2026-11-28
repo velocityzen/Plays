@@ -32,6 +32,7 @@ use crate::plan::{AudioPlan, Plan, VideoPlan};
 use crate::playlist;
 use crate::profile::Segments;
 use crate::segments::{Domain, Timeline, set_discard_all_but};
+use crate::subtitles::SubtitleSource;
 use crate::sync::{self, lock};
 
 /// How close a timestamp may fall short of a segment's start and still be
@@ -284,7 +285,13 @@ impl Pipeline {
         let keep: Vec<usize> = video
             .into_iter()
             .chain(audio)
-            .chain(media.plan.subtitles)
+            .chain(
+                media
+                    .plan
+                    .subtitles
+                    .as_ref()
+                    .and_then(SubtitleSource::track),
+            )
             .collect();
         set_discard_all_but(&mut input, &keep, false);
         // Sound sent later is read from earlier on.
@@ -392,7 +399,7 @@ impl Pipeline {
                 overlay: Some(overlay),
                 ..
             } = &mut track.work
-                && overlay.stream() == index
+                && overlay.stream() == Some(index)
             {
                 overlay.take(&packet);
             }
@@ -685,10 +692,19 @@ fn video_work(
             let reshapes = info.is_some_and(|video| video.ipt);
             let colors = kept_colors(Colors::of(&parameters), *ten_bit, *hdr, reshapes);
             let size = info.map_or((*width, *height), |video| (video.width, video.height));
-            let overlay = media.plan.subtitles.and_then(|subtitles| {
+            let overlay = media.plan.subtitles.as_ref().and_then(|subtitles| {
                 // Coded as what's sent is, at its height.
                 let coding = Coding::of(colors.as_ref(), *height);
-                Overlay::open(input, subtitles, size, coding, &media.source)
+                let opened = match subtitles {
+                    SubtitleSource::Track(index) => {
+                        Overlay::open(input, *index, size, coding, &media.source)
+                    }
+                    SubtitleSource::Pictures { path, stream } => {
+                        Overlay::file((path, *stream), (media.info.start, from_time), size, coding)
+                    }
+                    SubtitleSource::File { .. } => return None,
+                };
+                opened
                     .inspect_err(|err| log::warn!("the subtitles can't be drawn in: {err}"))
                     .ok()
             });
