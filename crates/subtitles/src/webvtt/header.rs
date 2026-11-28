@@ -3,7 +3,8 @@
 
 use std::io::{self, BufRead};
 
-use super::{Regions, Sheet};
+use super::{CueBox, Regions, Sheet, parse};
+use crate::Text;
 
 /// What a file's STYLE and REGION blocks say.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -73,6 +74,20 @@ impl Header {
             sheet: Sheet::parse(&css),
             regions,
         })
+    }
+
+    /// The text of a cue of this file's identified as `identifier`, as
+    /// its rules have it look, in the box its `settings` set among its
+    /// regions, where they set one; none if it's nothing but spaces.
+    pub fn text(
+        &self,
+        payload: &str,
+        identifier: Option<&str>,
+        settings: Option<&str>,
+    ) -> Option<Text> {
+        let mut text = parse(payload, &self.sheet, identifier)?;
+        text.cue_box = settings.and_then(|settings| CueBox::of_in(settings, &self.regions));
+        Some(text)
     }
 }
 

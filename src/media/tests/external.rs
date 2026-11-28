@@ -1,4 +1,7 @@
 use super::*;
+use subtitles::testing::{webvtt_mkv, webvtt_mp4};
+
+use crate::media::subtitles::tests::cue_of;
 
 fn naming(middle: &str) -> Naming {
     Naming::parse(middle)
@@ -253,11 +256,10 @@ fn played(path: &Path, stream: usize, video: &Video) -> Vec<(f64, String)> {
         SubtitleFile::open((path, stream), 0, video, &AtomicBool::new(false)).unwrap();
     let mut cues = Vec::new();
     while let Some(due) = file.next(f64::INFINITY) {
-        let Some(cue) = due.cue(&mut decoder, 0.0) else {
-            continue;
-        };
-        let texts = cue.content.iter().flat_map(|content| &content.texts);
-        cues.extend(texts.map(|text| (cue.start, text.text.clone())));
+        due.cues(&mut decoder, 0.0, |cue| {
+            let texts = cue.content.iter().flat_map(|content| &content.texts);
+            cues.extend(texts.map(|text| (cue.start, text.text.clone())));
+        });
     }
     cues
 }
@@ -316,6 +318,96 @@ fn a_files_subtitle_streams_are_its_tracks_each_playing_its_own() {
         let opened = SubtitleFile::open((&path, other), 0, &video, &AtomicBool::new(false));
         assert!(opened.is_err(), "stream {other}");
     }
+}
+
+#[test]
+fn subtitles_ffmpeg_demuxes_but_cant_decode_are_tracks_the_crate_reads() {
+    let folder = crate::files::test_folder("demuxed");
+    fs::create_dir_all(&folder).unwrap();
+    let header = "WEBVTT\n\nSTYLE\n::cue(#red) { color: red }\n";
+    let red = [(Some("red"), Some("line:0"), "Hi")];
+    let mp4 = folder.join("webvtt.mp4");
+    let samples = [(500, &[][..]), (500, &red), (1000, &[(None, None, "Bye")])];
+    fs::write(&mp4, webvtt_mp4(header, &samples)).unwrap();
+    let mkv = folder.join("webvtt.mkv");
+    let blocks = [
+        (500, 500, "Hi", Some("line:0\nred")),
+        (1000, 0, "Bye", None),
+    ];
+    fs::write(&mkv, webvtt_mkv(header, &blocks)).unwrap();
+    let srt = "1\n00:00:00,500 --> 00:00:01,000\nHi\n\n2\n00:00:01,200 --> 00:00:01,800\nBye\n";
+    let ttml = crate::media::tests::made::made_from(
+        "ffmpeg",
+        "external/ttml.mp4",
+        &[("s.srt", srt)],
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=16x16:duration=2",
+            "-i",
+            "s.srt",
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-c:v",
+            "libx264",
+            "-c:s",
+            "ttml",
+        ],
+    );
+    let listed = |path: &Path| {
+        let found = Found {
+            path: path.to_owned(),
+            naming: Naming::default(),
+        };
+        let tracks = found.tracks().unwrap().into_iter();
+        tracks
+            .map(|track| (track.index, track.is_text(), track.codec))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&mp4), [(0, true, "webvtt".to_owned())]);
+    assert_eq!(listed(&mkv), [(0, true, "webvtt".to_owned())]);
+    assert_eq!(listed(&ttml), [(1, true, "ttml".to_owned())]);
+    let video = Video::default();
+    let words = [(0.5, "Hi".to_owned()), (1.0, "Bye".to_owned())];
+    assert_eq!(played(&mp4, 0, &video), words);
+    assert_eq!(played(&mkv, 0, &video), words);
+    assert_eq!(
+        played(&ttml, 1, &video),
+        [(0.5, "Hi".to_owned()), (1.2, "Bye".to_owned())]
+    );
+    // Timed on the media's, which starts half a second in, their settings
+    // placing the first, a Matroska track's header styling it (FFmpeg
+    // keeps no MP4 track's), and a block of no length shown till the next.
+    let seen = |path: &Path| {
+        let stop = AtomicBool::new(false);
+        let (mut decoder, mut file) = SubtitleFile::open((path, 0), 0, &video, &stop).unwrap();
+        let mut seen = Vec::new();
+        while let Some(due) = file.next(f64::INFINITY) {
+            due.cues(&mut decoder, 0.5, |cue| {
+                let text = &cue.content.as_ref().unwrap().texts[0];
+                let style = (text.spans[0].color, text.cue_box.is_some());
+                seen.push((cue.start, cue.end, style));
+            });
+        }
+        seen
+    };
+    assert_eq!(
+        seen(&mkv),
+        [
+            (0.0, Some(0.5), (Some(0xFF_0000), true)),
+            (0.5, None, (None, false))
+        ]
+    );
+    assert_eq!(
+        seen(&mp4),
+        [
+            (0.0, Some(0.5), (None, true)),
+            (0.5, Some(1.5), (None, false))
+        ]
+    );
 }
 
 #[test]
@@ -407,7 +499,7 @@ fn synced(path: &Path, class: Option<&str>) -> Vec<(f64, Option<String>)> {
     let mut decoder = decoder.showing(class.map(str::to_owned));
     let mut cues = Vec::new();
     while let Some(due) = file.next(f64::INFINITY) {
-        let Some(cue) = due.cue(&mut decoder, 0.5) else {
+        let Some(cue) = cue_of(due, &mut decoder, 0.5) else {
             continue;
         };
         // Each till the next of its class.
@@ -556,7 +648,7 @@ fn a_ttml_file_is_a_track_in_the_language_it_says_playing_its_cues() {
     let (mut decoder, mut file) =
         SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
     let mut next = |until| {
-        let cue = file.next(until)?.cue(&mut decoder, 0.0)?;
+        let cue = cue_of(file.next(until)?, &mut decoder, 0.0)?;
         Some((cue.start, cue.end))
     };
     assert_eq!(next(0.5), None);
@@ -567,7 +659,7 @@ fn a_ttml_file_is_a_track_in_the_language_it_says_playing_its_cues() {
     file.seek(32.0);
     assert_eq!(
         file.next(f64::INFINITY)
-            .and_then(|due| due.cue(&mut decoder, 0.0))
+            .and_then(|due| cue_of(due, &mut decoder, 0.0))
             .map(|cue| cue.start),
         Some(3.0)
     );

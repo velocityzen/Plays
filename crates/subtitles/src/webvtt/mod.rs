@@ -1,9 +1,12 @@
 //! WebVTT: a cue's text (`text`) and how a file's STYLE blocks have it
 //! look (`style`), where it goes, from its settings (`settings`) and the
 //! file's REGION blocks (`region`), both read from its header (`header`),
-//! and cues written as WebVTT (`write`).
+//! cues written as WebVTT (`write`), and WebVTT as MP4 (`mp4`) and
+//! Matroska (`matroska`) hold it, which FFmpeg doesn't read.
 
 mod header;
+pub mod matroska;
+pub mod mp4;
 mod region;
 mod settings;
 mod style;

@@ -294,17 +294,18 @@ flowchart LR
 - `src/media/subtitles.rs`: FFmpeg's decoding into the crate's cues: text
   as ASS lines or plain, SubRip's and SAMI's as their packets have them,
   WebVTT's settings beside it, bitmaps as palette indices placed in
-  fractions of the picture
+  fractions of the picture; packets FFmpeg can't decode read by the crate
 - `crates/subtitles`: cues, karaoke sung and lines that move, fade or
   change worked out as they play (`cue.rs`); a folder for each format:
   `ass/` (a script's header, its events' fields, their override tags, a
   line read once into what its tags do and worked out at a moment from
-  it), `webvtt/` (a cue's settings, cues written), `srt/` (SubRip's and
+  it), `webvtt/` (a cue's settings, cues written, in MP4 and Matroska), `srt/` (SubRip's and
   SAMI's markup as ASS, cues written), `sami/` (a SYNC's paragraphs of a
   class, a header's classes), `text/`, `bitmap/` (a VobSub index's header,
   a VOB's IFO), `captions/` (CEA-608 in a video's packets, put in the
   order its pictures show), `ttml/` (a TTML file read whole: its XML,
-  times, styles and regions); what each format does and what's left:
+  times, styles and regions; in MP4), `demuxed.rs` (what FFmpeg demuxes
+  but can't decode, by its codec, tag and header); what each format does and what's left:
   `crates/subtitles/FEATURES.md`; its allocations and times:
   `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video, each stream a
@@ -341,7 +342,9 @@ flowchart LR
   stream opened as Plays waits on one (`input_stream`), FFmpeg set up
   once, its network too (`init`), and what both read alike: a codec as
   FFmpeg's table describes it (`Described`), a frame rate, a language,
-  pixels' shape, NAL units, extradata, a subtitle decoder falling back
+  pixels' shape, NAL units, extradata, a codec's tag, subtitles (WebVTT
+  in MP4 too, which FFmpeg reads as data), a Matroska block's addition,
+  a subtitle decoder falling back
   from its encoding, giving text as it is where it's told none;
   `clippy.toml` bans the calls that don't
 - `src/media/tracks.rs`: tracks, their menu names, and languages

@@ -443,6 +443,24 @@ fn subtitles_are_text_or_pictures() {
         (&subtitles["codec"], &subtitles["subtitle"]),
         (&json!("dvd_subtitle"), &json!({"text": false}))
     );
+    // WebVTT in MP4, which FFmpeg reads as data it can't decode, is the
+    // text the `subtitles` crate reads.
+    let folder = crate::files::test_folder("probe-demuxed");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("webvtt.mp4");
+    let samples = [(500, &[(None, None, "Hi")][..])];
+    fs::write(&path, subtitles::testing::webvtt_mp4("WEBVTT\n", &samples)).unwrap();
+    let vtt = probed(&path);
+    let subtitles = stream(&vtt, 0);
+    assert_eq!(
+        (
+            &subtitles["kind"],
+            &subtitles["codec"],
+            &subtitles["codec_tag"]
+        ),
+        (&json!("subtitle"), &json!("webvtt"), &json!("wvtt"))
+    );
+    assert_eq!(subtitles["subtitle"], json!({"text": true}));
 }
 
 #[test]

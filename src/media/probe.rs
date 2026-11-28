@@ -14,11 +14,13 @@ use ffmpeg::util::format::Sample;
 use ffmpeg::{Rational, codec, ffi, media};
 use ffmpeg_next as ffmpeg;
 use serde::Serialize;
+use subtitles::demuxed::Demuxed;
 
 use super::chapters::Chapter;
 use super::decoder;
 use super::orientation::Orientation;
 use super::source::Source;
+use super::subtitles::demuxed_of;
 use super::tracks::Track;
 use super::{details, external};
 use ffmpeg_safe::{Colors, sys};
@@ -237,11 +239,15 @@ impl StreamProbe {
         let kind = match parameters.medium() {
             media::Type::Video => Kind::Video,
             media::Type::Audio => Kind::Audio,
-            media::Type::Subtitle => Kind::Subtitle,
+            _ if ffmpeg_safe::is_subtitles(&parameters) => Kind::Subtitle,
             media::Type::Attachment => Kind::Attachment,
             _ => Kind::Data,
         };
         let cover = disposition.contains(Disposition::ATTACHED_PIC);
+        // Subtitles FFmpeg can't decode, by the codec they're read as.
+        let demuxed = (kind == Kind::Subtitle)
+            .then(|| demuxed_of(&parameters))
+            .flatten();
         let ffmpeg_safe::Described {
             long_name: codec_name,
             text,
@@ -249,7 +255,10 @@ impl StreamProbe {
         Self {
             index: stream.index(),
             kind,
-            codec: parameters.id().name().to_owned(),
+            codec: demuxed
+                .as_ref()
+                .map_or_else(|| parameters.id().name(), Demuxed::codec)
+                .to_owned(),
             codec_name,
             codec_tag: fourcc(tag_code),
             profile: details::profile_name(codec, profile),
@@ -262,7 +271,9 @@ impl StreamProbe {
             cover,
             video: (kind == Kind::Video).then(|| VideoProbe::of(stream, &parameters)),
             audio: (kind == Kind::Audio).then(|| AudioProbe::of(&parameters)),
-            subtitle: (kind == Kind::Subtitle).then_some(SubtitleProbe { text }),
+            subtitle: (kind == Kind::Subtitle).then_some(SubtitleProbe {
+                text: text || demuxed.is_some(),
+            }),
         }
     }
 }

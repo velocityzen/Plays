@@ -1,11 +1,11 @@
 //! What a stream is, as FFmpeg has it: its codec as FFmpeg's table
-//! describes it, how often its frames come, its language, and its pixels'
-//! shape.
+//! describes it, whether it's subtitles, how often its frames come, its
+//! language, and its pixels' shape.
 
 use std::ffi::{CStr, CString};
 
 use ffmpeg_next::format::stream::Stream;
-use ffmpeg_next::{DictionaryRef, Rational, codec, ffi};
+use ffmpeg_next::{DictionaryRef, Rational, codec, ffi, media};
 
 use crate::tag;
 
@@ -95,6 +95,24 @@ pub fn coded_size(parameters: &codec::Parameters) -> Option<(u32, u32)> {
     };
     let size = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
     (size.0 > 0 && size.1 > 0).then_some(size)
+}
+
+/// The code `parameters`' container gives their codec by (MP4's sample
+/// entry's), as FFmpeg reads it: its first byte lowest.
+pub fn codec_tag(parameters: &codec::Parameters) -> u32 {
+    // SAFETY: as above, for the parameters.
+    unsafe { (*parameters.as_ptr()).codec_tag }
+}
+
+/// Whether `parameters` are subtitles': FFmpeg's, or WebVTT's in MP4
+/// (`wvtt`), which FFmpeg reads as data, their decoding left to its
+/// caller.
+pub fn is_subtitles(parameters: &codec::Parameters) -> bool {
+    match parameters.medium() {
+        media::Type::Subtitle => true,
+        media::Type::Data => codec_tag(parameters) == u32::from_le_bytes(*b"wvtt"),
+        _ => false,
+    }
 }
 
 /// `ratio`, where it's a shape: above nothing either way.

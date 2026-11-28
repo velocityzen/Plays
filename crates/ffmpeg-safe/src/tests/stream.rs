@@ -4,7 +4,10 @@ use ffmpeg_next::codec::Id;
 use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{Dictionary, Rational, ffi, media};
 
-use super::{Described, coded_aspect, coded_size, container_aspect, frame_rate, language};
+use super::{
+    Described, codec_tag, coded_aspect, coded_size, container_aspect, frame_rate, is_subtitles,
+    language,
+};
 use crate::input_file;
 
 /// A fixture of the workspace's.
@@ -160,4 +163,30 @@ fn a_streams_pixels_are_shaped_as_its_container_or_its_pictures_say() {
     );
     assert_eq!(shapes((0, 1), (1, 0)), (None, None));
     assert_eq!(shapes((-4, 3), (4, -3)), (None, None));
+}
+
+#[test]
+fn a_streams_codec_tag_is_its_parameters() {
+    let mut parameters = ffmpeg_next::codec::Parameters::new();
+    assert_eq!(codec_tag(&parameters), 0);
+    // SAFETY: a plain number of parameters of our own.
+    unsafe { (*parameters.as_mut_ptr()).codec_tag = u32::from_le_bytes(*b"wvtt") };
+    assert_eq!(codec_tag(&parameters).to_le_bytes(), *b"wvtt");
+}
+
+#[test]
+fn subtitles_are_ffmpegs_and_webvtt_in_mp4_it_reads_as_data() {
+    let is = |medium: ffi::AVMediaType, tag: &[u8; 4]| {
+        let mut parameters = ffmpeg_next::codec::Parameters::new();
+        // SAFETY: plain numbers of parameters of our own.
+        unsafe {
+            (*parameters.as_mut_ptr()).codec_type = medium;
+            (*parameters.as_mut_ptr()).codec_tag = u32::from_le_bytes(*tag);
+        }
+        is_subtitles(&parameters)
+    };
+    assert!(is(ffi::AVMediaType::AVMEDIA_TYPE_SUBTITLE, b"\0\0\0\0"));
+    assert!(is(ffi::AVMediaType::AVMEDIA_TYPE_DATA, b"wvtt"));
+    assert!(!is(ffi::AVMediaType::AVMEDIA_TYPE_DATA, b"tmcd"));
+    assert!(!is(ffi::AVMediaType::AVMEDIA_TYPE_VIDEO, b"wvtt"));
 }

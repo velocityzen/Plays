@@ -143,6 +143,11 @@ stacks it up from its region's bottom, newest last, cut off at its top;
 `position`, `size` and `align` across the region; left for `vertical`,
 `line` or `size` after it, as the spec leaves it.
 
+In MP4 (`wvtt`), which FFmpeg reads as data, and Matroska
+(`S_TEXT/WEBVTT`), which it can't name: each cue's identifier, settings
+and payload, as a sample's boxes or a block and its addition hold them; a
+Matroska track's header as a file's.
+
 Written, for casts: words, italics and bold, escaped; each cue in its box,
 else its row and column.
 
@@ -163,7 +168,7 @@ Different on purpose:
 To do:
 
 - MM-611 STYLE's sizes and fonts
-- MM-615 WebVTT in MP4 and in Matroska's `S_TEXT/WEBVTT`
+- MM-615 an MP4 track's header (`vttC`), which FFmpeg drops
 
 ## MP4 timed text (mov_text, tx3g)
 
@@ -278,6 +283,10 @@ the root's `tts:extent`, cells of `ttp:cellResolution`) and
 `tts:displayAlign`, its paragraphs one text in its box; on screen and
 cast.
 
+In MP4 (`stpp`, and ISMV's `dfxp`), which FFmpeg demuxes but can't
+decode: a document a sample, timed on the track's (ISMV's from the
+sample's start), cut to the sample.
+
 Different on purpose:
 
 - a paragraph in no region, or one that can't be placed, at the bottom
@@ -289,7 +298,6 @@ Different on purpose:
 To do:
 
 - MM-611 `tts:fontSize`, `tts:fontFamily`
-- MM-615 TTML in MP4 (`stpp`) and Matroska
 
 ## Not read
 

@@ -3,8 +3,9 @@
 //! read: read whole, into what shows from each moment a paragraph or a
 //! span of one begins or ends to the next, as TTML's intermediate
 //! documents have it, each region's paragraphs one text, placed where
-//! the region is.
+//! the region is; and in MP4, a document a sample (`mp4`).
 
+pub mod mp4;
 mod style;
 mod time;
 mod xml;

@@ -58,6 +58,16 @@ Measured with MM-615.
 |-|-:|-:|-:|-:|
 | `document_read`: 100 paragraphs in a region, a span of each styled | 322 | 22 | 75.8 KB | 96 µs |
 
+## demuxed, a packet
+
+Measured with MM-615.
+
+| | Allocations | Grows | Bytes | Time |
+|-|-:|-:|-:|-:|
+| `matroska_block`: a cue, its settings and identifier beside it | 3 | 0 | 621 B | 487 ns |
+| `mp4_sample`: two cues, each placed | 5 | 0 | 1.71 KB | 998 ns |
+| `ttml_sample`: two paragraphs | 20 | 3 | 3.60 KB | 2.1 µs |
+
 ## cue, a frame
 
 | | Allocations | Grows | Bytes | Time |

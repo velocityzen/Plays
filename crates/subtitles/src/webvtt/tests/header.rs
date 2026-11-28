@@ -58,3 +58,22 @@ fn region_blocks_before_the_first_cue_are_read() {
     let unclosed = read("WEBVTT\n\nREGION\nid:open").regions;
     assert_eq!(unclosed.named("open"), Some(Region::default()));
 }
+
+#[test]
+fn a_cues_text_is_styled_and_placed_as_its_file_says() {
+    let header = read("WEBVTT\n\nREGION\nid:r width:40%\n\nSTYLE\n::cue(#hi) { color: red }\n\n");
+    let text = header.text("Hi", Some("hi"), Some("line:0")).unwrap();
+    assert_eq!(text.spans[0].color, Some(0xFF_00_00));
+    assert!(text.cue_box.is_some());
+    assert_eq!(text.cue_box, CueBox::of_in("line:0", &header.regions));
+    let in_region = header.text("Hi", None, Some("region:r")).unwrap();
+    assert!(
+        in_region
+            .cue_box
+            .is_some_and(|cue_box| cue_box.region.is_some())
+    );
+    let plain = header.text("Hi", None, None).unwrap();
+    assert_eq!((plain.spans[0].color, plain.cue_box), (None, None));
+    assert_eq!(header.text("Hi", None, Some("x")).unwrap().cue_box, None);
+    assert_eq!(header.text(" \n", None, None), None);
+}

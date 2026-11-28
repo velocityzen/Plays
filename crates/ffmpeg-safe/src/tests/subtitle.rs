@@ -5,8 +5,8 @@ use ffmpeg_next::codec::subtitle::{Ass, Rect, Text};
 use ffmpeg_next::{Packet, Rational, Subtitle, codec, decoder, ffi};
 
 use super::{
-    SubtitleText, ass_line, cue_settings, fitted_to_height, shown_till_next, subtitle_decoder,
-    subtitle_position,
+    SubtitleText, ass_line, block_addition, cue_settings, fitted_to_height, shown_till_next,
+    subtitle_decoder, subtitle_position,
 };
 
 /// What `text` reads of a rect holding `ass` as its ASS line and `text`
@@ -297,4 +297,40 @@ fn a_subrip_cues_text_and_coordinates_are_read_from_its_packets() {
         SubtitleText::told(Some("windows-1252")).packet(&cyrillic),
         "Ïðèâåò"
     );
+}
+
+/// `packet` given side data of `kind` holding `bytes`.
+fn with_side_data(packet: &mut Packet, kind: ffi::AVPacketSideDataType, bytes: &[u8]) {
+    use ffmpeg_next::packet::Mut;
+    // SAFETY: the packet is ours; FFmpeg gives room for `bytes`, which
+    // they're copied into.
+    unsafe {
+        let data = ffi::av_packet_new_side_data(packet.as_mut_ptr(), kind, bytes.len());
+        assert!(!data.is_null());
+        ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+    }
+}
+
+#[test]
+fn a_matroska_blocks_additions_are_read_by_their_id() {
+    use ffi::AVPacketSideDataType::{
+        AV_PKT_DATA_MATROSKA_BLOCKADDITIONAL as ADDITIONAL, AV_PKT_DATA_WEBVTT_SETTINGS,
+    };
+    let mut packet = Packet::copy(b"Hi");
+    assert_eq!(block_addition(&packet, 1), None);
+    let addition = |id: u64, data: &[u8]| [&id.to_be_bytes()[..], data].concat();
+    with_side_data(
+        &mut packet,
+        AV_PKT_DATA_WEBVTT_SETTINGS,
+        &addition(1, b"not"),
+    );
+    assert_eq!(block_addition(&packet, 1), None);
+    with_side_data(&mut packet, ADDITIONAL, &addition(1, b"line:0\nhello"));
+    assert_eq!(block_addition(&packet, 1), Some(&b"line:0\nhello"[..]));
+    assert_eq!(block_addition(&packet, 4), None);
+    // A block's last.
+    with_side_data(&mut packet, ADDITIONAL, &addition(4, b""));
+    assert_eq!(block_addition(&packet, 4), Some(&b""[..]));
+    with_side_data(&mut packet, ADDITIONAL, &[0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(block_addition(&packet, 1), None);
 }

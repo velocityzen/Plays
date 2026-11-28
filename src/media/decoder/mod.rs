@@ -1067,7 +1067,7 @@ fn start_demuxer(
             spare: decoders
                 .streams
                 .iter()
-                .filter(|s| s.parameters.medium() == media::Type::Subtitle)
+                .filter(|s| ffmpeg_safe::is_subtitles(&s.parameters))
                 .map(|s| PacketQueue::new(s.index, f64::from(s.time_base)))
                 .collect(),
             cover_index: cover.map(|c| c.index),
@@ -1238,7 +1238,7 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
                     // It decodes them if they're what's playing.
                     let decoder = decoders.subtitle.as_mut();
                     captions.finish(decoder, session.start_offset(), |cue| {
-                        queue_cue(Some(cue), session);
+                        queue_cue(cue, session);
                     });
                 }
                 progressed = true;
@@ -1264,7 +1264,7 @@ fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Ses
     // It decodes them if they're what's playing.
     let decoder = decoders.subtitle.as_mut();
     captions.read(packet, decoder, session.start_offset(), |cue| {
-        queue_cue(Some(cue), session);
+        queue_cue(cue, session);
     });
     while let Some((index, kind)) = captions.number(first) {
         let track = Track::captions(index, captions.video, kind);
@@ -1331,13 +1331,15 @@ fn decode_subtitles(session: &Session, decoders: &mut Decoders, demuxer: &Demuxe
                 while let Some(due) = file.next(until) {
                     progressed = true;
                     // Its times start with the video's.
-                    queue_cue(due.cue(s, 0.0), session);
+                    due.cues(s, 0.0, |cue| queue_cue(cue, session));
                 }
             }
             None => {
                 while let Next::Packet(packet) = demuxer.pop(TrackKind::Subtitle, session.serial) {
                     progressed = true;
-                    queue_cue(s.decode(&packet, session.start_offset()), session);
+                    s.decode(&packet, session.start_offset(), |cue| {
+                        queue_cue(cue, session);
+                    });
                 }
             }
         }
@@ -1347,10 +1349,7 @@ fn decode_subtitles(session: &Session, decoders: &mut Decoders, demuxer: &Demuxe
 
 /// Add a decoded cue to those around the playhead. Those over before a
 /// seek's target are kept too, for going back.
-fn queue_cue(cue: Option<Cue>, session: &Session) {
-    let Some(cue) = cue else {
-        return;
-    };
+fn queue_cue(cue: Cue, session: &Session) {
     let now = session.shared.clock().now();
     let mut cues = session.shared.subtitles();
     cues.prune(now);

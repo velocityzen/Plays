@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use ffmpeg::format::context::Input;
+use subtitles::testing::{webvtt_mkv, webvtt_mp4};
 
 use super::*;
 
@@ -295,6 +296,37 @@ fn reads_the_frame_rate_as_the_player_does() {
     assert_eq!(rate((25, 1), (50, 1)), Some(25.0));
     assert_eq!(rate((0, 0), (30_000, 1001)), Some(30_000.0 / 1001.0));
     assert_eq!(rate((481, 1), (25, 1)), None);
+}
+
+/// Subtitles FFmpeg demuxes but can't decode are text, as the `subtitles`
+/// crate reads them: WebVTT in MP4, which FFmpeg reads as data, and in
+/// Matroska.
+#[test]
+fn reads_subtitles_ffmpeg_cant_decode_as_text() {
+    crate::init();
+    let folder = std::env::temp_dir()
+        .join("plays-stream-server-tests")
+        .join("demuxed-info");
+    fs::create_dir_all(&folder).unwrap();
+    let header = "WEBVTT\n";
+    let files = [
+        (
+            "webvtt.mp4",
+            webvtt_mp4(header, &[(500, &[(None, None, "Hi")])]),
+        ),
+        ("webvtt.mkv", webvtt_mkv(header, &[(0, 500, "Hi", None)])),
+    ];
+    for (name, bytes) in files {
+        let path = folder.join(name);
+        fs::write(&path, bytes).unwrap();
+        let input = open(&Source::File(path), Arc::default()).unwrap();
+        let info = MediaInfo::read(&input, name);
+        let kind = info.stream(0).map(|stream| &stream.kind);
+        assert!(
+            matches!(kind, Some(StreamKind::Subtitle { text: true })),
+            "{name}: {kind:?}"
+        );
+    }
 }
 
 /// A stream tagged as in no language, or one unknown, has none.

@@ -2,6 +2,7 @@ use super::*;
 
 use std::sync::atomic::AtomicBool;
 
+use subtitles::testing::{webvtt_mkv, webvtt_mp4};
 use subtitles::{Align, Placement};
 
 /// Where a cue goes: its row, and its column.
@@ -358,6 +359,59 @@ fn a_files_stream_is_read_by_its_index() {
     };
     assert_eq!(texts(0), ["Hello"]);
     assert_eq!(texts(1), ["Bonjour"]);
+}
+
+#[test]
+fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
+    let header = "WEBVTT\n\nSTYLE\n::cue(#calm) { font-style: italic }\n";
+    let calm = [(Some("calm"), Some("line:0"), "Hi")];
+    let samples = [(500, &[][..]), (500, &calm), (1000, &[(None, None, "Bye")])];
+    let mp4 = written("demuxed", "webvtt.mp4", webvtt_mp4(header, &samples));
+    let blocks = [
+        (500, 500, "Hi", Some("line:0\ncalm")),
+        (1000, 0, "Bye", None),
+    ];
+    let mkv = written("demuxed", "webvtt.mkv", webvtt_mkv(header, &blocks));
+    // Their settings place the first, and a Matroska track's header styles
+    // it: FFmpeg keeps no MP4 track's. A block of no length shows till the
+    // next, or a while.
+    let cast = |hi, bye| {
+        format!(
+            "WEBVTT\n\n00:00:00.500 --> 00:00:01.000 line:0\n{hi}\n\n\
+             00:00:01.000 --> 00:00:0{bye}.000\nBye\n\n"
+        )
+    };
+    assert_eq!(webvtt(&cues_of(mp4), None, None), cast("Hi", 2));
+    assert_eq!(
+        webvtt(&cues_of(mkv.clone()), None, None),
+        cast("<i>Hi</i>", 5)
+    );
+    // A video's own, timed on it from where it starts.
+    let stop = Arc::new(AtomicBool::new(false));
+    let own = read(&SubtitleSource::Track(0), &Source::File(mkv), stop).unwrap();
+    let times: Vec<_> = own.iter().map(|cue| (cue.start, cue.end)).collect();
+    assert_eq!(times, [(0.0, 0.5), (0.5, 4.5)]);
+    // TTML's, its second track's alone.
+    let srt = |name, text| {
+        let cue = format!("1\n00:00:00,500 --> 00:00:01,000\n{text}\n");
+        written("demuxed", name, cue)
+    };
+    let (first, second) = (srt("first.srt", "Hi"), srt("second.srt", "Bye"));
+    let ttml = first.with_file_name("ttml.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&first)
+        .arg("-i")
+        .arg(&second)
+        .args(["-map", "0", "-map", "1", "-c:s", "ttml"])
+        .arg(&ttml)
+        .status()
+        .expect("ffmpeg makes the test's MP4");
+    assert!(made.success());
+    assert_eq!(
+        webvtt(&cues_in((ttml, 1), None), None, None),
+        "WEBVTT\n\n00:00:00.500 --> 00:00:01.000\nBye\n\n"
+    );
 }
 
 #[test]

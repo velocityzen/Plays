@@ -10,7 +10,9 @@
 //! joins SAMI's languages; WebVTT's settings, which place its box, are
 //! left beside its words. Bitmap formats
 //! (PGS, VobSub, DVB) become images placed on the picture as fractions of
-//! its size.
+//! its size. WebVTT in MP4 and Matroska and TTML in MP4, which FFmpeg
+//! demuxes but has no decoder for, are read by the crate from their
+//! packets (`subtitles::demuxed`).
 
 use std::path::Path;
 use std::slice;
@@ -25,10 +27,11 @@ use ffmpeg_safe::SubtitleText;
 use subtitles::ass::{self, Defaults, Script};
 use subtitles::bitmap::{Image, fit, pgs, pixels, vobsub};
 use subtitles::captions::Cea708;
+use subtitles::demuxed::Demuxed;
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
-use subtitles::webvtt::{self, CueBox};
+use subtitles::webvtt::{self, CueBox, matroska};
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
 
 const AV_TIME_BASE: f64 = 1_000_000.0;
@@ -60,8 +63,10 @@ impl Drop for Decoded {
 
 pub struct SubtitleDecoder {
     pub index: usize,
-    /// FFmpeg's decoder of it, unless its cues are given decoded.
+    /// FFmpeg's decoder of it, unless its cues are given decoded or it's
+    /// read by the crate (`demuxed`).
     decoder: Option<ffmpeg::decoder::Subtitle>,
+    demuxed: Option<Demuxed>,
     time_base: f64,
     /// The video's coded size: what bitmaps are placed on when the stream
     /// doesn't say, and on SD video the shape a PGS canvas fits to.
@@ -99,6 +104,16 @@ pub struct SubtitleDecoder {
     showing: Option<Arc<CueContent>>,
 }
 
+/// The subtitles of `parameters`, where FFmpeg demuxes them but can't
+/// decode them: read by the `subtitles` crate.
+pub fn demuxed_of(parameters: &codec::Parameters) -> Option<Demuxed> {
+    Demuxed::of(
+        parameters.id().name(),
+        ffmpeg_safe::codec_tag(parameters),
+        ffmpeg_safe::extradata(parameters),
+    )
+}
+
 impl SubtitleDecoder {
     /// A decoder for a subtitle stream. Text in another `encoding` than
     /// UTF-8 (an iconv name) is converted, where FFmpeg can; told none, it's
@@ -115,6 +130,13 @@ impl SubtitleDecoder {
         fonts: Option<Arc<Fonts>>,
         palette: Option<&Path>,
     ) -> Result<Self> {
+        if let Some(demuxed) = demuxed_of(parameters) {
+            return Ok(Self {
+                demuxed: Some(demuxed),
+                time_base: f64::from(time_base),
+                ..Self::given(index)
+            });
+        }
         let decoder = ffmpeg_safe::subtitle_decoder(parameters, time_base, encoding, palette)
             .context("opening the subtitle decoder")?;
         let header = header(&decoder);
@@ -132,6 +154,7 @@ impl SubtitleDecoder {
             script,
             defaults,
             decoder: Some(decoder),
+            demuxed: None,
             time_base: f64::from(time_base),
             canvas,
             till_next: ffmpeg_safe::shown_till_next(parameters.id()),
@@ -156,6 +179,7 @@ impl SubtitleDecoder {
         Self {
             index,
             decoder: None,
+            demuxed: None,
             time_base: 1.0,
             canvas: None,
             script: None,
@@ -210,9 +234,36 @@ impl SubtitleDecoder {
         self.showing = None;
     }
 
-    /// Decode a packet into a cue, timed on the media's timeline (which
-    /// starts at `offset` in the file's timestamps).
-    pub fn decode(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
+    /// Decode a packet into the cues it gives, timed on the media's
+    /// timeline (which starts at `offset` in the file's timestamps), to
+    /// `each`: one, if any, but a TTML sample's in MP4, one each time what
+    /// it shows changes.
+    pub fn decode(&mut self, packet: &Packet, offset: f64, mut each: impl FnMut(Cue)) {
+        let Some(demuxed) = &self.demuxed else {
+            if let Some(cue) = self.cue(packet, offset) {
+                each(cue);
+            }
+            return;
+        };
+        let (Some(pts), Some(data)) = (packet.pts(), packet.data()) else {
+            return;
+        };
+        let start = pts as f64 * self.time_base;
+        let end =
+            (packet.duration() > 0).then(|| start + packet.duration() as f64 * self.time_base);
+        let addition = ffmpeg_safe::block_addition(packet, matroska::ADDITION);
+        demuxed.cues(data, addition, (start, end), |start, end, texts| {
+            let content = CueContent {
+                texts,
+                ..CueContent::default()
+            };
+            let end = end.map(|end| end - offset);
+            each(Cue::new(start - offset, end, Some(Arc::new(content))));
+        });
+    }
+
+    /// The cue a packet FFmpeg decodes gives, if any.
+    fn cue(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
         if self.sami.is_some() {
             return self.sync(packet, offset);
         }
@@ -470,4 +521,4 @@ fn header(decoder: &ffmpeg::decoder::Subtitle) -> Option<String> {
 
 #[cfg(test)]
 #[path = "tests/subtitles.rs"]
-mod tests;
+pub(crate) mod tests;

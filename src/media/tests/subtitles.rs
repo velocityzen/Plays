@@ -9,8 +9,15 @@ use subtitles::{Align, Cue, Fonts, Placement, Span, Text};
 
 use super::{SubtitleDecoder, attached_fonts};
 use crate::files::test_folder;
-use crate::media::external::{SubtitleFile, Video};
+use crate::media::external::{Due, SubtitleFile, Video};
 use crate::media::tests::made;
+
+/// The one cue `due` gives, if any.
+pub(crate) fn cue_of(due: Due<'_>, decoder: &mut SubtitleDecoder, offset: f64) -> Option<Cue> {
+    let mut given = None;
+    due.cues(decoder, offset, |cue| given = Some(cue));
+    given
+}
 
 /// The cues of a subtitle file named `name`, made of `contents`.
 fn cues(name: &str, contents: &str) -> Vec<Cue> {
@@ -27,7 +34,7 @@ fn cues_of(path: &Path, video: &Video) -> Vec<Cue> {
         SubtitleFile::open((path, 0), 0, video, &AtomicBool::new(false)).unwrap();
     let mut cues = Vec::new();
     while let Some(due) = file.next(f64::INFINITY) {
-        cues.extend(due.cue(&mut decoder, 0.0));
+        due.cues(&mut decoder, 0.0, |cue| cues.push(cue));
     }
     cues
 }
@@ -664,7 +671,7 @@ fn an_embedded_tracks_text_in_an_old_encoding_is_read_as_it_looks() {
         SubtitleDecoder::new(index, &parameters, time_base, None, None, None, None).unwrap();
     let texts: Vec<String> = input
         .packets()
-        .filter_map(|(_, packet)| decoder.decode(&packet, 0.0))
+        .filter_map(|(_, packet)| cue_of(Due::Packet(&packet), &mut decoder, 0.0))
         .flat_map(|cue| {
             cue.content
                 .into_iter()
@@ -716,7 +723,7 @@ fn an_ass_files_lines_are_drawn_with_its_fonts_then_the_videos() {
     let (mut decoder, mut file) =
         SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
     let due = file.next(f64::INFINITY).unwrap();
-    let content = due.cue(&mut decoder, 0.0).unwrap().content.unwrap();
+    let content = cue_of(due, &mut decoder, 0.0).unwrap().content.unwrap();
     let fonts = content.texts[0]
         .styled
         .as_ref()
@@ -747,7 +754,7 @@ fn a_subtitle_files_lines_are_drawn_with_its_attachments_then_the_videos() {
     let (mut decoder, mut file) =
         SubtitleFile::open((&path, 0), 0, &video, &AtomicBool::new(false)).unwrap();
     let due = file.next(f64::INFINITY).unwrap();
-    let content = due.cue(&mut decoder, 0.0).unwrap().content.unwrap();
+    let content = cue_of(due, &mut decoder, 0.0).unwrap().content.unwrap();
     assert_eq!(content.texts[0].text, "Hello");
     let fonts = content.texts[0]
         .styled
@@ -777,7 +784,7 @@ fn dtvcc(
         .flat_map(|(at, pair)| [if at == 0 { 0xFF } else { 0xFE }, pair[0], pair[1]])
         .collect();
     let mut made = ffmpeg_safe::CaptionPacket::default();
-    let cue = decoder.decode(made.of(&pairs, pts), 0.5)?;
+    let cue = cue_of(Due::Packet(made.of(&pairs, pts)), decoder, 0.5)?;
     let words = cue.content.iter().flat_map(|content| &content.texts);
     Some((
         cue.start,

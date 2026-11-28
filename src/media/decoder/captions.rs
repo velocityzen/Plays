@@ -160,9 +160,7 @@ fn give(
 ) {
     kept.clear();
     kind.keep(pairs, kept);
-    if let Some(decoded) = decoder.decode(made.of(kept, pts), offset) {
-        cue(decoded);
-    }
+    decoder.decode(made.of(kept, pts), offset, cue);
 }
 
 #[cfg(test)]

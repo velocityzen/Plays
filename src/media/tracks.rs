@@ -12,6 +12,8 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::DolbyVision;
 use subtitles::captions::Kind;
 
+use super::subtitles::demuxed_of;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrackKind {
     Video,
@@ -58,7 +60,8 @@ pub struct Track {
 impl Track {
     /// The stream as a track, if it is one that can be played: not cover
     /// art, nor Dolby Vision's enhancement layer, which plays with its
-    /// base layer, and with a decoder for it.
+    /// base layer, and with a decoder for it, FFmpeg's or, for subtitles
+    /// it demuxes but can't decode, the `subtitles` crate's.
     pub fn of(stream: &Stream) -> Option<Self> {
         let parameters = stream.parameters();
         let disposition = stream.disposition();
@@ -70,10 +73,15 @@ impl Track {
                 TrackKind::Video
             }
             media::Type::Audio => TrackKind::Audio,
-            media::Type::Subtitle => TrackKind::Subtitle,
+            _ if ffmpeg_safe::is_subtitles(&parameters) => TrackKind::Subtitle,
             _ => return None,
         };
-        ffmpeg::decoder::find(parameters.id())?;
+        let demuxed = (kind == TrackKind::Subtitle)
+            .then(|| demuxed_of(&parameters))
+            .flatten();
+        if demuxed.is_none() {
+            ffmpeg::decoder::find(parameters.id())?;
+        }
         let metadata = stream.metadata();
         let tag = |key: &CStr| ffmpeg_safe::tag(&metadata, key);
         // SAFETY: the parameters belong to the stream, which outlives this
@@ -93,7 +101,9 @@ impl Track {
             kind,
             language: ffmpeg_safe::language(&metadata),
             title: tag(c"title"),
-            codec: parameters.id().name().to_owned(),
+            codec: demuxed
+                .map_or_else(|| parameters.id().name(), |demuxed| demuxed.codec())
+                .to_owned(),
             format,
             default: disposition.contains(Disposition::DEFAULT),
             forced: disposition.contains(Disposition::FORCED),

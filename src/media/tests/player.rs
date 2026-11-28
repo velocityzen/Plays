@@ -631,7 +631,7 @@ const ASS: &str = "[Script Info]\nScriptType: v4.00+\nPlayResX: 160\nPlayResY: 1
 
 /// Subtitles of each kind show their words in their time, where they go:
 /// WebVTT beside the video and in Matroska and WebM, MP4's timed text,
-/// and ASS in Matroska.
+/// TTML in MP4, which FFmpeg can't decode, and ASS in Matroska.
 #[test]
 fn shows_subtitles_of_each_kind() {
     let picture = halves("160x120", "25", "1");
@@ -661,6 +661,10 @@ fn shows_subtitles_of_each_kind() {
                 ("s.srt", SUBRIP),
                 "-c:v libx264 -c:s mov_text",
             ),
+            (Placement::Bottom, None),
+        ),
+        (
+            with("ttml.mp4", ("s.srt", SUBRIP), "-c:v libx264 -c:s ttml"),
             (Placement::Bottom, None),
         ),
         (

@@ -95,3 +95,201 @@ pub fn ifo(ycrcb: [u8; 3]) -> Vec<u8> {
     }
     ifo
 }
+
+/// A WebVTT cue of an MP4's or a Matroska file's: its identifier,
+/// settings and payload.
+pub type VttCue<'a> = (Option<&'a str>, Option<&'a str>, &'a str);
+
+/// An MP4 of a WebVTT track alone (`wvtt`), its header `header`, its
+/// samples one after another, each its milliseconds and the cues it
+/// shows: an empty one (`vtte`) where it shows none.
+pub fn webvtt_mp4(header: &str, samples: &[(u32, &[VttCue])]) -> Vec<u8> {
+    let data: Vec<Vec<u8>> = samples.iter().map(|(_, cues)| vtt_sample(cues)).collect();
+    let duration = samples
+        .iter()
+        .map(|(length, _)| length)
+        .sum::<u32>()
+        .to_be_bytes();
+    let count = u32::try_from(samples.len()).unwrap().to_be_bytes();
+    let full = |kind: &[u8; 4], content: &[u8]| mp4_box(kind, &[&[0; 4][..], content].concat());
+    let matrix = [0x1_0000u32, 0, 0, 0, 0x1_0000, 0, 0, 0, 0x4000_0000].map(u32::to_be_bytes);
+    let matrix = matrix.concat();
+    let thousand = 1000u32.to_be_bytes();
+    let entry = [&[0; 6][..], &[0, 1], &mp4_box(b"vttC", header.as_bytes())].concat();
+    let times: Vec<u8> = samples
+        .iter()
+        .flat_map(|(length, _)| [1u32.to_be_bytes(), length.to_be_bytes()].concat())
+        .collect();
+    let sizes: Vec<u8> = data
+        .iter()
+        .flat_map(|sample| u32::try_from(sample.len()).unwrap().to_be_bytes())
+        .collect();
+    let ftyp = mp4_box(b"ftyp", b"isom\0\0\x02\0isomiso6mp41");
+    // Its samples in one chunk, after it.
+    let moov = |chunk: u32| {
+        let stbl = [
+            full(
+                b"stsd",
+                &[&1u32.to_be_bytes()[..], &mp4_box(b"wvtt", &entry)].concat(),
+            ),
+            full(b"stts", &[&count[..], &times].concat()),
+            full(
+                b"stsc",
+                &[1u32, 1, samples.len() as u32, 1]
+                    .map(u32::to_be_bytes)
+                    .concat(),
+            ),
+            full(b"stsz", &[&[0; 4][..], &count, &sizes].concat()),
+            full(b"stco", &[1, chunk].map(u32::to_be_bytes).concat()),
+        ];
+        let dref = full(
+            b"dref",
+            &[&1u32.to_be_bytes()[..], &mp4_box(b"url ", &[0, 0, 0, 1])].concat(),
+        );
+        let minf = [
+            full(b"nmhd", &[]),
+            mp4_box(b"dinf", &dref),
+            mp4_box(b"stbl", &stbl.concat()),
+        ];
+        let mdia = [
+            // In English: its letters less 0x60, five bits each.
+            full(
+                b"mdhd",
+                &[&[0; 8][..], &thousand, &duration, &[0x15, 0xC7, 0, 0]].concat(),
+            ),
+            full(b"hdlr", &[&[0; 4][..], b"text", &[0; 12], b"\0"].concat()),
+            mp4_box(b"minf", &minf.concat()),
+        ];
+        let tkhd = [
+            &[0, 0, 0, 3][..],
+            &[0; 8],
+            &1u32.to_be_bytes(),
+            &[0; 4],
+            &duration,
+        ];
+        let tkhd = [&tkhd.concat()[..], &[0; 16], &matrix, &[0; 8]].concat();
+        let trak = [mp4_box(b"tkhd", &tkhd), mp4_box(b"mdia", &mdia.concat())];
+        let mvhd = [
+            &[0; 8][..],
+            &thousand,
+            &duration,
+            &0x1_0000u32.to_be_bytes(),
+            &[1, 0],
+        ];
+        let mvhd = [
+            &mvhd.concat()[..],
+            &[0; 10],
+            &matrix,
+            &[0; 24],
+            &2u32.to_be_bytes(),
+        ]
+        .concat();
+        mp4_box(
+            b"moov",
+            &[full(b"mvhd", &mvhd), mp4_box(b"trak", &trak.concat())].concat(),
+        )
+    };
+    let chunk = u32::try_from(ftyp.len() + moov(0).len() + 8).unwrap();
+    [ftyp, moov(chunk), mp4_box(b"mdat", &data.concat())].concat()
+}
+
+/// A `wvtt` sample showing `cues`: an empty one (`vtte`) where it shows
+/// none.
+fn vtt_sample(cues: &[VttCue]) -> Vec<u8> {
+    if cues.is_empty() {
+        return mp4_box(b"vtte", &[]);
+    }
+    let cue = |(identifier, settings, payload): &VttCue| {
+        let parts = [
+            identifier.map(|identifier| mp4_box(b"iden", identifier.as_bytes())),
+            settings.map(|settings| mp4_box(b"sttg", settings.as_bytes())),
+            Some(mp4_box(b"payl", payload.as_bytes())),
+        ];
+        mp4_box(
+            b"vttc",
+            &parts.into_iter().flatten().collect::<Vec<_>>().concat(),
+        )
+    };
+    cues.iter().flat_map(cue).collect()
+}
+
+/// An MP4 box of `kind` holding `content`.
+fn mp4_box(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+    let size = u32::try_from(content.len() + 8).unwrap();
+    [&size.to_be_bytes()[..], kind, content].concat()
+}
+
+/// A Matroska file of a WebVTT track alone (`S_TEXT/WEBVTT`), its header
+/// `header`, each block its start and length in milliseconds (none where
+/// it's 0), its payload, and its addition of ID 1, its cue's settings
+/// and identifier a line each, where it has one.
+pub fn webvtt_mkv(header: &str, blocks: &[(i16, u32, &str, Option<&str>)]) -> Vec<u8> {
+    let end = blocks
+        .iter()
+        .map(|(start, length, ..)| f64::from(*start) + f64::from(*length))
+        .fold(0.0, f64::max);
+    let head = [
+        ebml_uint(&[0x42, 0x86], 1),
+        ebml_uint(&[0x42, 0xF7], 1),
+        ebml_uint(&[0x42, 0xF2], 4),
+        ebml_uint(&[0x42, 0xF3], 8),
+        ebml(&[0x42, 0x82], b"matroska"),
+        ebml_uint(&[0x42, 0x87], 4),
+        ebml_uint(&[0x42, 0x85], 2),
+    ];
+    let info = [
+        ebml_uint(&[0x2A, 0xD7, 0xB1], 1_000_000),
+        ebml(&[0x44, 0x89], &end.to_be_bytes()),
+        ebml(&[0x4D, 0x80], b"Plays"),
+        ebml(&[0x57, 0x41], b"Plays"),
+    ];
+    let track = [
+        ebml_uint(&[0xD7], 1),
+        ebml_uint(&[0x73, 0xC5], 1),
+        ebml_uint(&[0x83], 0x11),
+        ebml_uint(&[0x9C], 0),
+        ebml_uint(&[0x55, 0xEE], 1),
+        ebml(&[0x86], b"S_TEXT/WEBVTT"),
+        ebml(&[0x63, 0xA2], header.as_bytes()),
+    ];
+    let groups: Vec<Vec<u8>> = blocks
+        .iter()
+        .map(|(start, length, payload, addition)| {
+            let block = [&[0x81][..], &start.to_be_bytes(), &[0], payload.as_bytes()].concat();
+            let additions = addition.map(|addition| {
+                let more = [ebml_uint(&[0xEE], 1), ebml(&[0xA5], addition.as_bytes())];
+                ebml(&[0x75, 0xA1], &ebml(&[0xA6], &more.concat()))
+            });
+            let length = (*length > 0).then(|| ebml_uint(&[0x9B], u64::from(*length)));
+            let group = [Some(ebml(&[0xA1], &block)), length, additions];
+            ebml(
+                &[0xA0],
+                &group.into_iter().flatten().collect::<Vec<_>>().concat(),
+            )
+        })
+        .collect();
+    let cluster = [vec![ebml_uint(&[0xE7], 0)], groups].concat();
+    let segment = [
+        ebml(&[0x15, 0x49, 0xA9, 0x66], &info.concat()),
+        ebml(&[0x16, 0x54, 0xAE, 0x6B], &ebml(&[0xAE], &track.concat())),
+        ebml(&[0x1F, 0x43, 0xB6, 0x75], &cluster.concat()),
+    ];
+    [
+        ebml(&[0x1A, 0x45, 0xDF, 0xA3], &head.concat()),
+        ebml(&[0x18, 0x53, 0x80, 0x67], &segment.concat()),
+    ]
+    .concat()
+}
+
+/// An EBML element of `id` holding `content`, its size in eight bytes.
+fn ebml(id: &[u8], content: &[u8]) -> Vec<u8> {
+    let size = (content.len() as u64 | 1 << 56).to_be_bytes();
+    [id, &size, content].concat()
+}
+
+/// An EBML element of `id` holding `value`, in as few bytes as it takes.
+fn ebml_uint(id: &[u8], value: u64) -> Vec<u8> {
+    let bytes = value.to_be_bytes();
+    let first = bytes.iter().position(|byte| *byte != 0).unwrap_or(7);
+    ebml(id, &bytes[first..])
+}

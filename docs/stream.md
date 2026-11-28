@@ -81,7 +81,8 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 
 - SubRip: in Matroska and beside the video, UTF-8 and Windows-1251, its
   markup
-- WebVTT: beside the video, placed by its line; in Matroska and WebM
+- WebVTT: beside the video, placed by its line; in Matroska and WebM; in
+  MP4 and Matroska's `S_TEXT/WEBVTT`, which FFmpeg can't decode
 - MP4 timed text
 - ASS and SSA: beside the video and in Matroska, styles, placement,
   karaoke, moves, drawings skipped
@@ -90,8 +91,8 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 - MPL2, RealText, JACOsub, PJS, AQTitle, Spruce STL, SCC and `.webvtt`
   beside the video; a `.mks` beside it, each stream a track, cast as
   itself
-- TTML (`.ttml`, `.dfxp`) beside the video, read whole: its styles, and
-  its regions placed as WebVTT boxes
+- TTML (`.ttml`, `.dfxp`) beside the video, read whole, and in MP4: its
+  styles, and its regions placed as WebVTT boxes
 - DVB, in MPEG-TS
 
 ## Network

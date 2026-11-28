@@ -142,6 +142,18 @@ pub fn subtitle_position(packet: &Packet) -> Option<[i32; 4]> {
     }))
 }
 
+/// The addition of ID `id` a Matroska block's `packet` carries beside
+/// it, if it carries one: FFmpeg keeps a block's last.
+pub fn block_addition(packet: &Packet, id: u64) -> Option<&[u8]> {
+    let bytes = side_data(
+        packet,
+        ffi::AVPacketSideDataType::AV_PKT_DATA_MATROSKA_BLOCKADDITIONAL,
+    )?;
+    // Its ID first, in 8 bytes.
+    let (own, addition) = bytes.split_first_chunk::<8>()?;
+    (u64::from_be_bytes(*own) == id).then_some(addition)
+}
+
 /// The side data of `kind` that `packet` carries, if it has some.
 fn side_data(packet: &Packet, kind: ffi::AVPacketSideDataType) -> Option<&[u8]> {
     let mut size = 0;

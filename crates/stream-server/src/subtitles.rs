@@ -12,17 +12,17 @@ use std::sync::atomic::AtomicBool;
 
 use ffmpeg::codec::subtitle::Rect;
 use ffmpeg::format::context::Input;
-use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{CaptionPacket, SubtitleText};
 use subtitles::Text;
 use subtitles::ass::{self, Defaults, Script};
 use subtitles::captions::{Captions, Cea708, Kind, Ordered, Video};
+use subtitles::demuxed::Demuxed;
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
 use subtitles::ttml;
-use subtitles::webvtt::{self, CueBox};
+use subtitles::webvtt::{self, CueBox, matroska};
 
 use crate::Error;
 use crate::media::{self, Source};
@@ -116,13 +116,21 @@ pub(crate) fn read(
         let stream = input
             .stream(index)
             .ok_or_else(|| Error::Unsupported(format!("there is no stream {index}")))?;
-        if stream.parameters().medium() != Type::Subtitle {
+        if !ffmpeg_safe::is_subtitles(&stream.parameters()) {
             return Err(Error::Unsupported(format!(
                 "stream {index} isn't subtitles"
             )));
         }
         (stream.parameters(), stream.time_base())
     };
+    if let Some(demuxed) = demuxed_of(&parameters) {
+        return Ok(read_demuxed(
+            &mut input,
+            (index, f64::from(time_base)),
+            &demuxed,
+            offset,
+        ));
+    }
     let mut decoder = ffmpeg_safe::subtitle_decoder(&parameters, time_base, encoding, None)
         .map_err(|err| Error::Source(format!("can't read the subtitles: {err}")))?;
     set_discard(&mut input, Some(index));
@@ -147,6 +155,44 @@ pub(crate) fn read(
         }
     }
     Ok(gathered.cues())
+}
+
+/// The subtitles of `parameters`, where FFmpeg demuxes them but can't
+/// decode them: read by the `subtitles` crate.
+pub(crate) fn demuxed_of(parameters: &ffmpeg::codec::Parameters) -> Option<Demuxed> {
+    Demuxed::of(
+        parameters.id().name(),
+        ffmpeg_safe::codec_tag(parameters),
+        ffmpeg_safe::extradata(parameters),
+    )
+}
+
+/// Every cue of stream `index` of `input`, its packets `time_base` apart,
+/// which FFmpeg demuxes but can't decode: read by the `subtitles` crate,
+/// timed on the media's timeline, which starts at `offset`.
+fn read_demuxed(
+    input: &mut Input,
+    (index, time_base): (usize, f64),
+    demuxed: &Demuxed,
+    offset: f64,
+) -> Vec<Cue> {
+    set_discard(input, Some(index));
+    let mut gathered = Gathered::default();
+    for (stream, packet) in input.packets() {
+        let (Some(pts), Some(data)) = (packet.pts(), packet.data()) else {
+            continue;
+        };
+        if stream.index() != index {
+            continue;
+        }
+        let start = pts as f64 * time_base;
+        let end = (packet.duration() > 0).then(|| start + packet.duration() as f64 * time_base);
+        let addition = ffmpeg_safe::block_addition(&packet, matroska::ADDITION);
+        demuxed.cues(data, addition, (start, end), |start, end, texts| {
+            gathered.take((start - offset, end.map(|end| end - offset), texts));
+        });
+    }
+    gathered.cues()
 }
 
 /// Every cue of the TTML file at `path`, which FFmpeg can't read: read

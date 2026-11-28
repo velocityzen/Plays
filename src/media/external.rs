@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use ffmpeg::{Dictionary, Packet, codec, media};
+use ffmpeg::{Dictionary, Packet, codec};
 use ffmpeg_next as ffmpeg;
 use subtitles::{Cue, CueContent, Fonts, ttml, webvtt};
 
@@ -319,7 +319,7 @@ impl Found {
         let input = ffmpeg_safe::input_file(&self.path).context("FFmpeg can't read it")?;
         let tracks: Vec<Track> = input
             .streams()
-            .filter(|stream| stream.parameters().medium() == media::Type::Subtitle)
+            .filter(|stream| ffmpeg_safe::is_subtitles(&stream.parameters()))
             .filter_map(|stream| Some((Track::of(&stream)?, stream)))
             .flat_map(|(track, stream)| by_class(track, &stream.parameters()))
             .map(|track| self.named(track))
@@ -424,13 +424,13 @@ pub enum Due<'a> {
 }
 
 impl Due<'_> {
-    /// The cue it gives: a packet's decoded by `decoder`, timed on the
-    /// media's timeline (which starts at `offset` in the file's
-    /// timestamps), else its own.
-    pub fn cue(self, decoder: &mut SubtitleDecoder, offset: f64) -> Option<Cue> {
+    /// The cues it gives, to `each`: a packet's decoded by `decoder`,
+    /// timed on the media's timeline (which starts at `offset` in the
+    /// file's timestamps), else its own.
+    pub fn cues(self, decoder: &mut SubtitleDecoder, offset: f64, mut each: impl FnMut(Cue)) {
         match self {
-            Self::Packet(packet) => decoder.decode(packet, offset),
-            Self::Cue(cue) => Some(cue),
+            Self::Packet(packet) => decoder.decode(packet, offset, each),
+            Self::Cue(cue) => each(cue),
         }
     }
 }
@@ -462,7 +462,7 @@ impl SubtitleFile {
             .context("FFmpeg can't read it")?;
         let stream = input
             .stream(stream)
-            .filter(|stream| stream.parameters().medium() == media::Type::Subtitle)
+            .filter(|stream| ffmpeg_safe::is_subtitles(&stream.parameters()))
             .context("it has no such subtitles")?;
         let stream_index = stream.index();
         let time_base = stream.time_base();

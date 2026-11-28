@@ -15,6 +15,7 @@ use ffmpeg_safe::{DisplayMatrix, DolbyVision, tag};
 use crate::Error;
 use crate::adjust::Adjustments;
 use crate::profile::{AudioCodec, Container, Hdr, VideoCodec};
+use crate::subtitles::demuxed_of;
 
 /// Where a cast's media comes from.
 #[derive(Clone, PartialEq, Debug)]
@@ -140,8 +141,10 @@ impl MediaInfo {
                 let kind = match parameters.medium() {
                     Type::Video => StreamKind::Video(video_info(&stream)),
                     Type::Audio => StreamKind::Audio(audio_info(&parameters)),
-                    Type::Subtitle => StreamKind::Subtitle {
-                        text: ffmpeg_safe::Described::of(parameters.id()).text,
+                    // Text the `subtitles` crate reads, where FFmpeg can't.
+                    _ if ffmpeg_safe::is_subtitles(&parameters) => StreamKind::Subtitle {
+                        text: ffmpeg_safe::Described::of(parameters.id()).text
+                            || demuxed_of(&parameters).is_some(),
                     },
                     _ => StreamKind::Other,
                 };
