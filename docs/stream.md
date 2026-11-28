@@ -94,6 +94,7 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 - TTML (`.ttml`, `.dfxp`) beside the video, read whole, and in MP4: its
   styles, and its regions placed as WebVTT boxes
 - DVB, in MPEG-TS
+- PGS: `.sup` beside the video, its segments timed as a Blu-ray's
 
 ## Network
 

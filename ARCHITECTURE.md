@@ -315,7 +315,8 @@ flowchart LR
   `crates/subtitles/FEATURES.md`; its allocations and times:
   `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video, each stream a
-  track, a SAMI file's classes each one, a TTML file's cues read whole;
+  track, its packets decoded in its order, a SAMI file's classes each
+  one, a TTML file's cues read whole;
   encoding by `chardetng`, converted by FFmpeg's iconv
 - `crates/subtitles/src/render/` (`gpui`): text laid out in the settings'
   style (`layout.rs`) or as its script has it (`styled.rs`), painted over

@@ -399,8 +399,8 @@ pub struct Video {
     pub fonts: Option<Arc<Fonts>>,
 }
 
-/// A subtitle file being played: all of it, in time order, and the next
-/// to give.
+/// A subtitle file being played: all of it, in the order it's decoded,
+/// and the next to give.
 pub struct SubtitleFile {
     held: Held,
     next: usize,
@@ -408,8 +408,12 @@ pub struct SubtitleFile {
 
 /// What a subtitle file holds, read.
 enum Held {
-    /// Its packets, to decode, timed in `f64` seconds a tick.
-    Packets(Vec<Packet>, f64),
+    /// Its packets, to decode in its order, each with when it's due, in
+    /// seconds: when it's sent, or the latest before it is, if later.
+    /// A PGS display set's segments, each a packet of a `.sup` file, so
+    /// decode together, its composition first though it's sent last.
+    /// FFmpeg's text demuxers put their lines in order.
+    Packets(Vec<(f64, Packet)>),
     /// Its cues, read whole (TTML's), each its start, its end and what it
     /// shows.
     Cues(Vec<(f64, Option<f64>, Arc<CueContent>)>),
@@ -487,20 +491,22 @@ impl SubtitleFile {
         if input.format().name() == "webvtt" {
             decoder = decoder.styled(webvtt_header(path));
         }
-        let mut packets: Vec<Packet> = Vec::new();
+        let time_base = f64::from(time_base);
+        let mut packets = Vec::new();
+        let mut due = f64::NEG_INFINITY;
         for (stream, packet) in input.packets() {
             if stop.load(Ordering::Relaxed) {
                 bail!("no longer wanted");
             }
             if stream.index() == stream_index {
-                packets.push(packet);
+                due = due.max(sent(&packet, time_base));
+                packets.push((due, packet));
             }
         }
-        packets.sort_by_key(|packet| packet.pts().or(packet.dts()).unwrap_or(i64::MIN));
         Ok((
             decoder,
             Self {
-                held: Held::Packets(packets, f64::from(time_base)),
+                held: Held::Packets(packets),
                 next: 0,
             },
         ))
@@ -530,7 +536,7 @@ impl SubtitleFile {
     /// When what's at `at` is due, in seconds.
     fn time(&self, at: usize) -> Option<f64> {
         match &self.held {
-            Held::Packets(packets, time_base) => Some(sent(packets.get(at)?, *time_base)),
+            Held::Packets(packets) => Some(packets.get(at)?.0),
             Held::Cues(cues) => Some(cues.get(at)?.0),
         }
     }
@@ -539,9 +545,7 @@ impl SubtitleFile {
     pub fn seek(&mut self, time: f64) {
         let before = |at: f64| at < time - LOOKBACK;
         self.next = match &self.held {
-            Held::Packets(packets, time_base) => {
-                packets.partition_point(|packet| before(sent(packet, *time_base)))
-            }
+            Held::Packets(packets) => packets.partition_point(|(due, _)| before(*due)),
             Held::Cues(cues) => cues.partition_point(|(start, _, _)| before(*start)),
         };
     }
@@ -554,7 +558,7 @@ impl SubtitleFile {
         let at = self.next;
         self.next += 1;
         Some(match &self.held {
-            Held::Packets(packets, _) => Due::Packet(&packets[at]),
+            Held::Packets(packets) => Due::Packet(&packets[at].1),
             Held::Cues(cues) => {
                 let (start, end, content) = &cues[at];
                 Due::Cue(Cue::new(*start, *end, Some(content.clone())))
@@ -563,7 +567,7 @@ impl SubtitleFile {
     }
 }
 
-/// When `packet` is due, in seconds of `time_base`.
+/// When `packet` is sent, in seconds of `time_base`.
 fn sent(packet: &Packet, time_base: f64) -> f64 {
     packet
         .pts()

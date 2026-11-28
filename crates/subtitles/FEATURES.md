@@ -259,22 +259,16 @@ at the object's place, read from the composition FFmpeg doesn't apply; a
 canvas of another shape fitted to the picture's height, centred, into the
 letterbox where it's wider, in the video's pixels on SD; on screen, in
 screenshots, in Picture in Picture, burnt into casts, a `.sup` file's
-too.
-
-To do:
-
-- MM-613 forced events alone, of a picked track or the audio's language
+too, its segments decoded in its order; forced events alone, of a picked
+track or the audio's language.
 
 ## VobSub
 
 Read: the `.idx` palette, size, delay, language and title, each language
 a track; HD palettes; 16 alpha levels; `forced subs`, `custom colors`
 and `org` (`bitmap/vobsub.rs`); a DVD title set's VOB in its IFO's
-palette; on screen and cast, an `.idx` file's too.
-
-To do:
-
-- MM-613 forced events alone where the index doesn't say
+palette; on screen and cast, an `.idx` file's too; forced events alone
+where the index doesn't say.
 
 ## DVB
 

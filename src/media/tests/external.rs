@@ -1,5 +1,5 @@
 use super::*;
-use subtitles::testing::{webvtt_mkv, webvtt_mp4};
+use subtitles::testing::{pgs, webvtt_mkv, webvtt_mp4};
 
 use crate::media::subtitles::tests::cue_of;
 
@@ -249,19 +249,72 @@ fn a_vobsub_indexs_languages_are_tracks_of_their_own() {
     );
 }
 
-/// The texts of the cues in stream `stream` of the file at `path`, played
-/// with `video`, and when each starts.
-fn played(path: &Path, stream: usize, video: &Video) -> Vec<(f64, String)> {
+/// The cues of stream `stream` of the file at `path`, played with `video`.
+fn cues_in(path: &Path, stream: usize, video: &Video) -> Vec<Cue> {
     let (mut decoder, mut file) =
         SubtitleFile::open((path, stream), 0, video, &AtomicBool::new(false)).unwrap();
     let mut cues = Vec::new();
     while let Some(due) = file.next(f64::INFINITY) {
-        due.cues(&mut decoder, 0.0, |cue| {
-            let texts = cue.content.iter().flat_map(|content| &content.texts);
-            cues.extend(texts.map(|text| (cue.start, text.text.clone())));
-        });
+        due.cues(&mut decoder, 0.0, |cue| cues.push(cue));
     }
     cues
+}
+
+/// The texts of the cues in stream `stream` of the file at `path`, played
+/// with `video`, and when each starts.
+fn played(path: &Path, stream: usize, video: &Video) -> Vec<(f64, String)> {
+    let cues = cues_in(path, stream, video);
+    let texts = cues.iter().flat_map(|cue| {
+        let texts = cue.content.iter().flat_map(|content| &content.texts);
+        texts.map(|text| (cue.start, text.text.clone()))
+    });
+    texts.collect()
+}
+
+/// When each cue starts, in whole milliseconds, and how many pictures it
+/// shows.
+fn pictures(cues: &[Cue]) -> Vec<(i64, usize)> {
+    cues.iter()
+        .map(|cue| {
+            let shown = cue
+                .content
+                .as_ref()
+                .map_or(0, |content| content.bitmaps.len());
+            ((cue.start * 1000.0).round() as i64, shown)
+        })
+        .collect()
+}
+
+#[test]
+fn a_sup_files_segments_are_decoded_in_its_order_each_composition_timed_last() {
+    // As a Blu-ray's: the segments after each composition are decoded a
+    // tenth of a second before it shows.
+    let mut sup = pgs((1920, 1080), (100, 900), (200, 50));
+    let mut at = 0;
+    while let Some(header) = sup.get_mut(at..at + 13) {
+        let length = usize::from(u16::from_be_bytes([header[11], header[12]]));
+        if header[10] != 0x16 {
+            let pts = u32::from_be_bytes([header[2], header[3], header[4], header[5]]);
+            header[2..6].copy_from_slice(&(pts - 9_000).to_be_bytes());
+        }
+        at += 13 + length;
+    }
+    let folder = crate::files::test_folder("sup-order");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Movie.sup");
+    fs::write(&path, sup).unwrap();
+    let cues = cues_in(&path, 0, &Video::default());
+    assert_eq!(pictures(&cues), [(1000, 1), (2000, 0)]);
+    // A seek goes back to a display set's start, never into one.
+    let stop = AtomicBool::new(false);
+    let (mut decoder, mut file) =
+        SubtitleFile::open((&path, 0), 0, &Video::default(), &stop).unwrap();
+    file.seek(LOOKBACK + 1.95);
+    let mut cues = Vec::new();
+    while let Some(due) = file.next(f64::INFINITY) {
+        due.cues(&mut decoder, 0.0, |cue| cues.push(cue));
+    }
+    assert_eq!(pictures(&cues), [(2000, 0)]);
 }
 
 #[test]
