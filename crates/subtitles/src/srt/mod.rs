@@ -7,5 +7,6 @@ mod colors;
 mod markup;
 pub(crate) mod write;
 
+pub(crate) use markup::char_of;
 pub use markup::{Coordinates, markup, to_ass};
 pub use write::write_cue;

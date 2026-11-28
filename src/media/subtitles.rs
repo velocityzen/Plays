@@ -1,13 +1,14 @@
 //! Subtitles: text and bitmap subtitle streams decoded by FFmpeg into the
 //! cues of the `subtitles` crate, which the block draws over the video.
 //!
-//! FFmpeg turns every text format (WebVTT, MP4 timed text, ASS) into ASS
-//! dialogue lines, WebVTT's settings, which place its box, left beside its
-//! words; an ASS or SSA track's header is its script, and the header it
-//! writes for another sets out how its lines start, as an MP4 timed text
-//! or MicroDVD track's default style has them. SubRip and SAMI are
-//! read as they're written, their markup by the `subtitles` crate, as
-//! FFmpeg strips some of SubRip's and joins SAMI's languages. Bitmap formats
+//! FFmpeg turns every text format (MP4 timed text, ASS) into ASS
+//! dialogue lines; an ASS or SSA track's header is its script, and the
+//! header it writes for another sets out how its lines start, as an MP4
+//! timed text or MicroDVD track's default style has them. SubRip, WebVTT
+//! and SAMI are read as they're written, their markup by the `subtitles`
+//! crate, as FFmpeg strips some of SubRip's, drops WebVTT's classes and
+//! joins SAMI's languages; WebVTT's settings, which place its box, are
+//! left beside its words. Bitmap formats
 //! (PGS, VobSub, DVB) become images placed on the picture as fractions of
 //! its size.
 
@@ -26,7 +27,7 @@ use subtitles::bitmap::{Image, fit, pixels, vobsub};
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
-use subtitles::webvtt::CueBox;
+use subtitles::webvtt::{self, CueBox};
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
 
 const AV_TIME_BASE: f64 = 1_000_000.0;
@@ -78,6 +79,8 @@ pub struct SubtitleDecoder {
     text: SubtitleText,
     /// Whether it's SubRip, read as its packets have it, into `line`.
     srt: bool,
+    /// Whether it's WebVTT, read as its packets have it.
+    webvtt: bool,
     /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
     /// `line`: its paragraphs of `class` alone, if it's given one.
     sami: Option<sami::Reader>,
@@ -125,6 +128,7 @@ impl SubtitleDecoder {
             vobsub: vobsub_index(parameters),
             text: SubtitleText::told(encoding),
             srt: parameters.id() == codec::Id::SUBRIP,
+            webvtt: parameters.id() == codec::Id::WEBVTT,
             sami: (parameters.id() == codec::Id::SAMI).then(sami::Reader::default),
             class: None,
             line: String::new(),
@@ -185,6 +189,11 @@ impl SubtitleDecoder {
                     let at = ffmpeg_safe::subtitle_position(packet);
                     srt::to_ass(&self.text.packet(packet), at, &mut self.line);
                     content.texts.extend(ass::parse(&self.line, None));
+                }
+                Rect::Ass(_) if self.webvtt => {
+                    content
+                        .texts
+                        .extend(webvtt::parse(&self.text.packet(packet)));
                 }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);

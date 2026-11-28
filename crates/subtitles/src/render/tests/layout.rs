@@ -599,6 +599,71 @@ fn underlines_and_strikeouts_go_under_and_through_their_words_in_their_colors() 
     }
 }
 
+/// A line of `parts`, each its words and the background its classes give.
+fn highlighted(parts: &[(&str, Option<u32>)]) -> Text {
+    let mut text = tagged(
+        &parts
+            .iter()
+            .map(|&(words, _)| (words, false, false, None))
+            .collect::<Vec<_>>(),
+        Align::Left,
+    );
+    for (span, (_, background)) in text.spans.iter_mut().zip(parts) {
+        span.background = *background;
+    }
+    text
+}
+
+#[test]
+fn a_spans_background_is_drawn_behind_its_words_under_file_styles() {
+    let (yellow, blue) = (0xFF_FF_00, 0x00_00_FF);
+    let mut text = highlighted(&[
+        ("HH", None),
+        ("HH", Some(yellow)),
+        ("H H", Some(yellow)),
+        ("HH", Some(blue)),
+    ]);
+    // Its words' colour doesn't split what's behind them.
+    text.spans[2].color = Some(0xFF_00_00);
+    for file_styles in [true, false] {
+        let style = SubtitleStyle {
+            file_styles,
+            ..plain()
+        };
+        let marks = laid_out(640.0, 360.0, std::slice::from_ref(&text), &style);
+        let (area, line, behind) = ruled(&marks);
+        if !file_styles {
+            assert_eq!(behind, [], "Settings' looks alone");
+            continue;
+        }
+        let x = |index| f32::from(area.left() + line.unwrapped_layout.x_for_index(index));
+        let (top, height) = (f32::from(area.top()), f32::from(area.size.height));
+        assert_eq!(behind.len(), 2);
+        for (([left, down, width, tall], color), (from, to, of)) in
+            behind.iter().zip([(2, 7, yellow), (7, 9, blue)])
+        {
+            near(&[*left, *width], &[x(from), x(to) - x(from)]);
+            near(&[*down, *tall], &[top, height]);
+            assert_eq!(*color, Hsla::from(rgb(of)));
+        }
+        let first_line = marks
+            .iter()
+            .position(|mark| matches!(mark, TextMark::Line { .. }));
+        assert!(
+            matches!(marks.first(), Some(TextMark::Background { .. })) && first_line > Some(1),
+            "behind the words"
+        );
+    }
+    // On the line its words are on.
+    let second = highlighted(&[("HH\n", None), ("HH", Some(blue))]);
+    let marks = laid_out(640.0, 360.0, &[second], &plain());
+    let kinds: Vec<_> = marks
+        .iter()
+        .map(|mark| matches!(mark, TextMark::Line { .. }))
+        .collect();
+    assert_eq!(kinds, [true, false, true]);
+}
+
 #[test]
 fn rules_go_on_their_line_in_runs_and_under_the_edge() {
     let struck = tagged(&[("HH", false, true, None)], Align::Left);

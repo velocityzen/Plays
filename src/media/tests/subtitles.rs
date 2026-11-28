@@ -230,6 +230,43 @@ fn a_webvtt_cues_settings_place_its_box() {
 }
 
 #[test]
+fn a_webvtt_cues_classes_colour_its_words_and_a_rubys_text_follows_its_base() {
+    let vtt = "WEBVTT\n\n\
+               00:00.000 --> 00:01.000 line:0\n\
+               <c.yellow.bg_blue>Hi</c> <v Bo><b>there</b></v>\n\n\
+               00:01.000 --> 00:02.000\n\
+               <ruby>漢字<rt>かんじ</rt></ruby> <00:01.500>now &amp; then\n\n";
+    let texts = decoded("classes.vtt", vtt);
+    let hi = Span {
+        background: Some(0x00_00_FF),
+        ..plain(false, false, false, Some(0xFF_FF_00))
+    };
+    assert_eq!(
+        looks(&texts),
+        [
+            (
+                "Hi there",
+                Placement::Bottom,
+                Align::Center,
+                vec![
+                    hi,
+                    plain(false, false, false, None),
+                    plain(true, false, false, None)
+                ]
+            ),
+            (
+                "漢字(かんじ) now & then",
+                Placement::Bottom,
+                Align::Center,
+                vec![plain(false, false, false, None)]
+            ),
+        ]
+    );
+    // Its settings still place it.
+    assert_eq!(texts[0].cue_box, CueBox::of("line:0"));
+}
+
+#[test]
 fn a_caption_shows_from_when_its_shown_till_the_next() {
     // Loaded and shown at a second, wiped at three.
     let scc = "Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9470 c849 942f\n\n00:00:03:00\t942c\n";
@@ -351,6 +388,7 @@ fn plain(bold: bool, italic: bool, underline: bool, color: Option<u32>) -> Span 
         underline,
         strikeout: false,
         color,
+        background: None,
         look: None,
     }
 }

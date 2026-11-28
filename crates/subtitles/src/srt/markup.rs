@@ -322,7 +322,7 @@ fn entity(source: &str, at: usize, out: &mut String) -> usize {
 
 /// The character an entity named `name` stands for: `&amp;`, `&lt;`,
 /// `&gt;`, `&quot;`, `&apos;`, `&nbsp;` in any case, or a number.
-fn char_of(name: &str) -> Option<char> {
+pub(crate) fn char_of(name: &str) -> Option<char> {
     if let Some(number) = name.strip_prefix('#') {
         let code = match number.strip_prefix(['x', 'X']) {
             Some(hex) => u32::from_str_radix(hex, 16),

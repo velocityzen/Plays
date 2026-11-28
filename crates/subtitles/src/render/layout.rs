@@ -85,10 +85,10 @@ struct Block {
     wrap_width: f32,
     /// How its rows line up in it.
     align: TextAlign,
-    /// Its underlines and strikethroughs: the line each is under, where in
-    /// it (left, top, width and height from where it's drawn), and its
-    /// color.
-    rules: Vec<(usize, [f32; 4], Hsla)>,
+    /// Its underlines and strikethroughs.
+    rules: Vec<Mark>,
+    /// What's behind its spans that have a background, under file styles.
+    highlights: Vec<Mark>,
 }
 
 impl Block {
@@ -306,6 +306,13 @@ fn draw(
         if style.background_opacity > 0.0 {
             marks.extend(backgrounds(line, (x, y), block, metrics, background));
         }
+        marks.extend(
+            block
+                .highlights
+                .iter()
+                .filter(|(of, ..)| *of == i)
+                .map(|(_, bounds, color)| rule(*bounds, (x, y), *color)),
+        );
         let rules = block.rules.iter().filter(|(of, ..)| *of == i);
         if let Some(edge) = block.edges.get(i) {
             for (dx, dy) in edge_offsets {
@@ -394,6 +401,12 @@ fn block(
     } else {
         Vec::new()
     };
+    let highlighted = style.file_styles && text.spans.iter().any(|span| span.background.is_some());
+    let highlights = if highlighted {
+        highlights(text, &lines, (wrap_width, align), metrics.line_height)
+    } else {
+        Vec::new()
+    };
     Block {
         placement: text.placement,
         line: cue_box.and_then(|cue_box| cue_box.line),
@@ -404,6 +417,7 @@ fn block(
         wrap_width,
         align,
         rules,
+        highlights,
     }
 }
 
@@ -418,8 +432,78 @@ fn rules(
     (wrap_width, align): (f32, TextAlign),
     (ruled, line_height): (Rules, f32),
     color: &dyn Fn(&Span) -> Hsla,
-) -> Vec<(usize, [f32; 4], Hsla)> {
-    let mut rules: Vec<(usize, [f32; 4], Hsla)> = Vec::new();
+) -> Vec<Mark> {
+    let mut rules = Vec::new();
+    let place = (wrap_width, align, line_height);
+    glyphs(
+        text,
+        lines,
+        place,
+        |i, span, [left, top, width], baseline| {
+            let top = top - ruled.thickness / 2.0;
+            let marked = [
+                (span.underline, baseline + ruled.underline),
+                (span.strikeout, baseline - ruled.strikeout),
+            ];
+            for (_, middle) in marked.into_iter().filter(|(on, _)| *on) {
+                let bounds = [left, top + middle, width, ruled.thickness];
+                run_on(&mut rules, (i, bounds, color(span)));
+            }
+        },
+    );
+    rules
+}
+
+/// What's behind the glyphs of `text`'s spans that have a background,
+/// shaped as `lines`: each row's height, lined up as `rules` are.
+fn highlights(
+    text: &Text,
+    lines: &[Rc<WrappedLine>],
+    (wrap_width, align): (f32, TextAlign),
+    line_height: f32,
+) -> Vec<Mark> {
+    let mut highlights = Vec::new();
+    let place = (wrap_width, align, line_height);
+    glyphs(text, lines, place, |i, span, [left, top, width], _| {
+        if let Some(background) = span.background {
+            let bounds = [left, top, width, line_height];
+            run_on(&mut highlights, (i, bounds, rgb(background).into()));
+        }
+    });
+    highlights
+}
+
+/// What's drawn of a line of a block: the line it's of, where in it
+/// (left, top, width and height from where it's drawn), and its color.
+type Mark = (usize, [f32; 4], Hsla);
+
+/// `mark` added to `marks`, run on from the last where it's the same
+/// color, as high, on the same line, and goes on from it.
+fn run_on(marks: &mut Vec<Mark>, (i, bounds, color): Mark) {
+    match marks.last_mut() {
+        Some((of, last, was))
+            if *of == i
+                && *was == color
+                && last[1] == bounds[1]
+                && (last[0] + last[2] - bounds[0]).abs() < NEAR =>
+        {
+            last[2] += bounds[2];
+        }
+        _ => marks.push((i, bounds, color)),
+    }
+}
+
+/// Each glyph of `text`, shaped as `lines`, given with the line it's of,
+/// its span, its left and its row's top (each row lined up across
+/// `wrap_width` as `align` says, as gpui lines them up, in rows
+/// `line_height` tall) and how far it reaches across; and its line's
+/// baseline.
+fn glyphs(
+    text: &Text,
+    lines: &[Rc<WrappedLine>],
+    (wrap_width, align, line_height): (f32, TextAlign, f32),
+    mut each: impl FnMut(usize, &Span, [f32; 3], f32),
+) {
     let mut start = 0;
     for ((i, line), part) in lines.iter().enumerate().zip(text.text.split('\n')) {
         let layout = &line.unwrapped_layout;
@@ -454,31 +538,10 @@ fn rules(
             };
             let left = lined_up(align, wrap_width, widths.get(row).copied().unwrap_or(0.0)) + x
                 - row_start;
-            let top = row as f32 * line_height - ruled.thickness / 2.0;
-            let marked = [
-                (span.underline, baseline + ruled.underline),
-                (span.strikeout, baseline - ruled.strikeout),
-            ];
-            for (_, middle) in marked.into_iter().filter(|(on, _)| *on) {
-                let bounds = [left, top + middle, end - x, ruled.thickness];
-                let color = color(span);
-                // Run on from the glyph before, where it's the same.
-                match rules.last_mut() {
-                    Some((of, last, was))
-                        if *of == i
-                            && *was == color
-                            && last[1] == bounds[1]
-                            && (last[0] + last[2] - left).abs() < NEAR =>
-                    {
-                        last[2] += bounds[2];
-                    }
-                    _ => rules.push((i, bounds, color)),
-                }
-            }
+            each(i, span, [left, row as f32 * line_height, end - x], baseline);
         }
         start += part.len() + 1;
     }
-    rules
 }
 
 /// The span of `spans` that byte `at` of their text is in.

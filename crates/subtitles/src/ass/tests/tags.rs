@@ -1321,6 +1321,7 @@ fn a_tracks_defaults_start_its_lines_as_without_a_script() {
         underline,
         strikeout: false,
         color,
+        background: None,
         look: None,
     };
     let red = Some(0xFF_0000);

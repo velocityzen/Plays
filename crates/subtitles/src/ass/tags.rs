@@ -852,6 +852,7 @@ fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>) -> CharStyl
         underline: state.look.underline,
         strikeout: state.look.strikeout,
         color: (base.margins.is_none() && fill != WHITE).then_some(fill),
+        background: None,
         look: base.margins.map(|_| state.letter(karaoke)),
     }
 }

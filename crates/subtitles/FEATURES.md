@@ -121,7 +121,10 @@ To do:
 
 ## WebVTT
 
-Read: text, `<b>`, `<i>`, `<u>`, FFmpeg's entities, a literal `{`.
+Read as it's written, not as FFmpeg decodes it: text, `<b>`, `<i>`,
+`<u>`, the default colour classes on any element (`bg_` ones behind the
+text; under file styles), `<v>` and `<lang>` by their words, character
+references; spaces run together as `pre-line` has them.
 
 Drawn and cast: each cue's box as its settings place it, `line` (rows from
 the top or bottom, or a percentage down, lined up on it), `position`,
@@ -137,11 +140,12 @@ Different on purpose:
   above the controls while they show
 - a box without `position` or `size` as wide as other text wraps
 - `vertical` passed over: text is laid out across only
+- ruby text in parentheses after its base: a row is of one size
+- timestamps passed over: only STYLE's `:past` and `:future` use them
 
 To do:
 
-- MM-615 classes, `<v>`, `<lang>`, ruby, STYLE, REGION and `region`,
-  WebVTT in MP4
+- MM-615 STYLE, REGION and `region`, WebVTT in MP4
 
 ## MP4 timed text (mov_text, tx3g)
 

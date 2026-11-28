@@ -281,6 +281,8 @@ struct Words<'a> {
     till_next: bool,
     /// Whether it's SubRip, read as its packets have it, into `line`.
     srt: bool,
+    /// Whether it's WebVTT, read as its packets have it.
+    webvtt: bool,
     /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
     /// `line`: its paragraphs of `class` alone, if it's given one.
     sami: Option<sami::Reader>,
@@ -310,6 +312,7 @@ impl<'a> Words<'a> {
             defaults,
             till_next: ffmpeg_safe::shown_till_next(id),
             srt: id == ffmpeg::codec::Id::SUBRIP,
+            webvtt: id == ffmpeg::codec::Id::WEBVTT,
             sami: (id == ffmpeg::codec::Id::SAMI).then(sami::Reader::default),
             class,
             line: String::new(),
@@ -364,6 +367,7 @@ impl<'a> Words<'a> {
                     srt::to_ass(&self.text.packet(packet), at, &mut self.line);
                     ass::parse(&self.line, None)
                 }
+                Rect::Ass(_) if self.webvtt => webvtt::parse(&self.text.packet(packet)),
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);
                     ass::parse_event(&event, self.script.as_ref(), &self.defaults)

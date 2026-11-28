@@ -255,6 +255,30 @@ fn a_webvtt_cue_goes_in_the_box_its_settings_give() {
 }
 
 #[test]
+fn a_webvtt_cues_words_are_read_as_the_player_reads_them() {
+    let vtt = "WEBVTT\n\n\
+               00:00.200 --> 00:01.000\n<c.yellow><b>Hi</b></c> <v Bo>there</v>\n\n\
+               00:01.200 --> 00:01.900\n<ruby>漢字<rt>かんじ</rt></ruby> &amp; <i.red>you</i>\n\n";
+    let cues = cues_of(written("vtt-classes", "classes.vtt", vtt));
+    assert_eq!(
+        cues.iter().map(spans).collect::<Vec<_>>(),
+        [
+            vec![span("Hi", false, true), span(" there", false, false)],
+            vec![
+                span("漢字(かんじ) & ", false, false),
+                span("you", true, false)
+            ],
+        ]
+    );
+    assert_eq!(
+        webvtt(&cues, None, None),
+        "WEBVTT\n\n\
+         00:00:00.200 --> 00:00:01.000\n<b>Hi</b> there\n\n\
+         00:00:01.200 --> 00:00:01.900\n漢字(かんじ) &amp; <i>you</i>\n\n"
+    );
+}
+
+#[test]
 fn a_files_stream_is_read_by_its_index() {
     let srt = |text| format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
     let english = written("streams", "en.srt", srt("Hello"));
