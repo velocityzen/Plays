@@ -6,6 +6,7 @@ use ffmpeg_next::{Packet, Rational, Subtitle, codec, decoder, ffi};
 
 use super::{
     SubtitleText, ass_line, cue_settings, fitted_to_height, shown_till_next, subtitle_decoder,
+    subtitle_position,
 };
 
 /// What `text` reads of a rect holding `ass` as its ASS line and `text`
@@ -246,4 +247,53 @@ fn a_subtitle_decoder_told_no_encoding_gives_text_that_isnt_utf8_as_it_is() {
         .collect();
     assert_eq!(lines.len(), 1);
     assert!(lines[0].ends_with(",Привет"), "{lines:?}");
+}
+
+#[test]
+fn a_subrip_cues_text_and_coordinates_are_read_from_its_packets() {
+    let path = std::env::temp_dir().join(format!("ffmpeg-safe-srt-{}.srt", std::process::id()));
+    let mut srt = b"1\n00:00:00,000 --> 00:00:01,000 X1:100 X2:200 Y1:50 Y2:80\n{\\i1}Up\n\n\
+                    2\n00:00:01,000 --> 00:00:02,000\n"
+        .to_vec();
+    srt.extend(b"\xcf\xf0\xe8\xe2\xe5\xf2\n\n");
+    std::fs::write(&path, srt).unwrap();
+    let mut input = crate::input_file(&path).expect("the file");
+    let mut text = SubtitleText::told(Some("windows-1251"));
+    let cues: Vec<(String, Option<[i32; 4]>)> = input
+        .packets()
+        .map(|(_, packet)| {
+            let words = text.packet(&packet).trim_end().to_owned();
+            (words, subtitle_position(&packet))
+        })
+        .collect();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        cues,
+        [
+            (r"{\i1}Up".to_owned(), Some([100, 50, 200, 80])),
+            ("Привет".to_owned(), None),
+        ]
+    );
+    // Without the nuls after it, in the encoding its file was found in.
+    let packet = Packet::copy(b"\x8f\xf0\xe8\0\0");
+    assert_eq!(
+        SubtitleText::told(Some("MACCYRILLIC")).packet(&packet),
+        "При"
+    );
+    assert_eq!(
+        SubtitleText::told(Some("windows-1251")).packet(&packet),
+        "Џри"
+    );
+    assert_eq!(
+        SubtitleText::told(Some("nope")).packet(&Packet::copy(b"ok\0")),
+        "ok"
+    );
+    assert_eq!(SubtitleText::default().packet(&Packet::empty()), "");
+    // Told, whatever it looks like.
+    let cyrillic = Packet::copy(b"\xcf\xf0\xe8\xe2\xe5\xf2");
+    assert_eq!(SubtitleText::default().packet(&cyrillic), "Привет");
+    assert_eq!(
+        SubtitleText::told(Some("windows-1252")).packet(&cyrillic),
+        "Ïðèâåò"
+    );
 }

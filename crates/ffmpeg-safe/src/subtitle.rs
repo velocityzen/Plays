@@ -3,12 +3,14 @@
 //! without looking, and read a rect without text from a null pointer; its
 //! packets' side data is read as a Rust enum of the kinds it knows, which
 //! a kind newer than it isn't. A track's text that isn't UTF-8 is read in
-//! the encoding it looks to be in (`SubtitleText`).
+//! the encoding its file was found in, or that it looks to be in
+//! (`SubtitleText`).
 
 use std::borrow::Cow;
 use std::ffi::{CStr, c_char};
 
 use chardetng::EncodingDetector;
+use encoding_rs::Encoding;
 use ffmpeg_next::codec::subtitle::{Ass, Text};
 use ffmpeg_next::packet::Ref;
 use ffmpeg_next::{Dictionary, Error, Packet, Rational, codec, decoder, ffi};
@@ -25,19 +27,48 @@ pub fn ass_line<'a>(rect: &Ass<'a>) -> Cow<'a, str> {
 }
 
 /// A subtitle track's text, read as UTF-8 where it is, and otherwise in
-/// the encoding its lines that aren't look to be in so far, as a file's
-/// is: a decoder not told an encoding gives its text as it is
-/// (`subtitle_decoder`). Where a line has been UTF-8 beyond ASCII, bytes
-/// that aren't are replaced.
+/// the encoding its file was found in, or that its lines that aren't
+/// look to be in so far, as a file's is: a decoder not told an encoding
+/// gives its text as it is (`subtitle_decoder`), and a packet's text is
+/// as it's written. Where a line has been UTF-8 beyond ASCII, bytes that
+/// aren't are replaced.
 #[derive(Default)]
 pub struct SubtitleText {
     /// What its lines that aren't UTF-8 look like, and how many of their
     /// bytes it's seen; boxed, as most tracks are UTF-8.
     seen: Option<Box<(EncodingDetector, usize)>>,
     utf8: bool,
+    /// The encoding its file was found in.
+    told: Option<&'static Encoding>,
 }
 
 impl SubtitleText {
+    /// A track whose file was found to be in `encoding`, an iconv name as
+    /// `subtitle_decoder` takes, if it's one encoding_rs knows.
+    pub fn told(encoding: Option<&str>) -> Self {
+        Self {
+            told: encoding.and_then(|name| {
+                if name.eq_ignore_ascii_case("MACCYRILLIC") {
+                    Some(encoding_rs::X_MAC_CYRILLIC)
+                } else {
+                    Encoding::for_label(name.as_bytes())
+                }
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// The text `packet` carries, as it's written, without the nuls after
+    /// it: SubRip's.
+    pub fn packet<'a>(&mut self, packet: &'a Packet) -> Cow<'a, str> {
+        let bytes = packet.data().unwrap_or_default();
+        let end = bytes
+            .iter()
+            .rposition(|byte| *byte != 0)
+            .map_or(0, |at| at + 1);
+        self.read(&bytes[..end])
+    }
+
     /// An ASS rect's event line.
     pub fn ass<'a>(&mut self, rect: &Ass<'a>) -> Cow<'a, str> {
         // SAFETY: as in `ass_line`.
@@ -56,6 +87,7 @@ impl SubtitleText {
                 self.utf8 |= !text.is_ascii();
                 Cow::Borrowed(text)
             }
+            Err(_) if let Some(told) = self.told => told.decode_without_bom_handling(bytes).0,
             Err(_) if self.utf8 => String::from_utf8_lossy(bytes),
             Err(_) => {
                 let seen = self
@@ -79,23 +111,38 @@ impl SubtitleText {
 /// The settings a WebVTT cue's `packet` carries beside its words, if it
 /// has any. Bytes that aren't UTF-8 are replaced.
 pub fn cue_settings(packet: &Packet) -> Option<Cow<'_, str>> {
+    side_data(
+        packet,
+        ffi::AVPacketSideDataType::AV_PKT_DATA_WEBVTT_SETTINGS,
+    )
+    .map(String::from_utf8_lossy)
+}
+
+/// A SubRip cue's `X1:`–`Y2:` coordinates, as its `packet` carries them:
+/// left, top, right and bottom.
+pub fn subtitle_position(packet: &Packet) -> Option<[i32; 4]> {
+    let bytes = side_data(
+        packet,
+        ffi::AVPacketSideDataType::AV_PKT_DATA_SUBTITLE_POSITION,
+    )?;
+    let words: &[u8; 16] = bytes.try_into().ok()?;
+    Some(std::array::from_fn(|at| {
+        i32::from_le_bytes([0, 1, 2, 3].map(|byte| words[at * 4 + byte]))
+    }))
+}
+
+/// The side data of `kind` that `packet` carries, if it has some.
+fn side_data(packet: &Packet, kind: ffi::AVPacketSideDataType) -> Option<&[u8]> {
     let mut size = 0;
     // SAFETY: the packet is FFmpeg's while it's borrowed; it gives a
     // pointer to its side data of the kind and how many bytes it holds, or
     // null.
-    let data = unsafe {
-        ffi::av_packet_get_side_data(
-            packet.as_ptr(),
-            ffi::AVPacketSideDataType::AV_PKT_DATA_WEBVTT_SETTINGS,
-            &raw mut size,
-        )
-    };
+    let data = unsafe { ffi::av_packet_get_side_data(packet.as_ptr(), kind, &raw mut size) };
     if data.is_null() {
         return None;
     }
     // SAFETY: `size` bytes at `data`, the packet's while it's borrowed.
-    let bytes = unsafe { std::slice::from_raw_parts(data, size) };
-    Some(String::from_utf8_lossy(bytes))
+    Some(unsafe { std::slice::from_raw_parts(data, size) })
 }
 
 /// The bytes of the text at `text`, none if it's null.

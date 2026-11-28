@@ -17,6 +17,7 @@ use ffmpeg::codec::subtitle::Rect;
 use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
+use subtitles::srt;
 use subtitles::webvtt::CueBox;
 
 use crate::Error;
@@ -25,6 +26,10 @@ use crate::segments::set_discard;
 
 /// A cue's end when its track doesn't say, in seconds after its start.
 const UNKNOWN_LENGTH: f64 = 4.0;
+
+/// The fields of an ASS event before a SubRip cue's text, as FFmpeg
+/// writes them.
+const SRT_EVENT: &str = "0,0,Default,,0,0,0,,";
 
 /// Where a cast's subtitles come from.
 #[derive(Clone, PartialEq, Debug)]
@@ -336,7 +341,7 @@ pub(crate) fn read(
 
     let time_base = f64::from(time_base);
     let till_next = ffmpeg_safe::shown_till_next(parameters.id());
-    let mut text = SubtitleText::default();
+    let mut words = Words::of_track(parameters.id(), encoding);
     let mut cues = Vec::new();
     // The cue shown till the next, while it shows.
     let mut showing: Option<Cue> = None;
@@ -365,7 +370,7 @@ pub(crate) fn read(
                 ..shown
             });
         }
-        let spans = spans_of(subtitle, &mut text);
+        let (spans, placement) = words.of(subtitle, &packet, &styles);
         if spans.is_empty() {
             continue;
         }
@@ -374,7 +379,7 @@ pub(crate) fn read(
             start,
             end,
             spans,
-            placement: placement_of(subtitle, &styles),
+            placement,
             cue_box,
         };
         match end {
@@ -417,6 +422,51 @@ fn times(
         end => Some(base + f64::from(end) / 1000.0),
     };
     Some((start, end))
+}
+
+/// How a track's words are read.
+struct Words {
+    /// Its text, in the encoding its file was found in, or looks to be in.
+    text: SubtitleText,
+    /// Whether it's SubRip, read as its packets have it, into `line`, an
+    /// event of its own.
+    srt: bool,
+    line: String,
+}
+
+impl Words {
+    /// A track of format `id`, its file found to be in `encoding`.
+    fn of_track(id: ffmpeg::codec::Id, encoding: Option<&str>) -> Self {
+        Self {
+            text: SubtitleText::told(encoding),
+            srt: id == ffmpeg::codec::Id::SUBRIP,
+            line: String::new(),
+        }
+    }
+
+    /// The words of a decoded `subtitle` of `packet`, and where they go as
+    /// `styles` place them.
+    fn of(
+        &mut self,
+        subtitle: &ffmpeg::Subtitle,
+        packet: &ffmpeg::Packet,
+        styles: &Styles,
+    ) -> (Vec<Span>, Placement) {
+        if !self.srt {
+            return (
+                spans_of(subtitle, &mut self.text),
+                placement_of(subtitle, styles),
+            );
+        }
+        self.line.clear();
+        self.line.push_str(SRT_EVENT);
+        let at = ffmpeg_safe::subtitle_position(packet);
+        srt::to_ass(&self.text.packet(packet), at, &mut self.line);
+        (
+            tidy(from_ass(dialogue_text(&self.line))),
+            styles.placement(&self.line),
+        )
+    }
 }
 
 /// A decoded subtitle's text, read as its `track`'s is, each of its parts

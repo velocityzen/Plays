@@ -105,15 +105,16 @@ To do:
 
 ## SubRip (SRT)
 
-Read: text, line breaks, `<b>`, `<i>`, `<u>`, `<s>`, `<font color>`
-(under file styles), a leading `{\anN}` as top, middle or bottom, left,
-centre or right, `X1:`–`Y2:` coordinates as the third they're in; files
-and a video's own tracks in other encodings.
+Read as it's written, not as FFmpeg converts it: text, line breaks,
+`<b>`, `<i>`, `<u>`, `<s>`, `<font color>` (under file styles), `<br>`;
+ASS override blocks (`{\anN}` as top, middle or bottom, left, centre or
+right, `{\i1}`, `{\pos}`); MicroDVD's `{y:}` and `{c:}`; entities;
+braces that aren't tags; `X1:`–`Y2:` coordinates as the third they're in;
+files and a video's own tracks in other encodings; on screen and cast.
 
 To do:
 
 - MM-611 `<font size>` and `<font face>`
-- MM-612 the ASS tags and entities FFmpeg strips
 
 ## WebVTT
 

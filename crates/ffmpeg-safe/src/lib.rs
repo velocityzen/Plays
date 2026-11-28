@@ -25,5 +25,6 @@ pub use side_data::{
 pub use stream::{Described, coded_aspect, container_aspect, frame_rate, language};
 pub use subtitle::{
     SubtitleText, ass_line, cue_settings, fitted_to_height, shown_till_next, subtitle_decoder,
+    subtitle_position,
 };
 pub use tag::{tag, tags};

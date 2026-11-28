@@ -276,6 +276,19 @@ fn an_srt_cue_goes_where_its_tag_puts_it() {
 }
 
 #[test]
+fn an_srt_cues_markup_and_coordinates_are_read_as_theyre_written() {
+    let srt = "1\n00:00:00,200 --> 00:00:01,000\n{\\an7}{\\i1}Tom &amp; Jerry{\\i0} &lt;3\n\n\
+               2\n00:00:01,200 --> 00:00:01,900 X1:600 X2:700 Y1:200 Y2:280\nAside\n\n";
+    let cues = cues_of(written("srt-markup", "marked.srt", srt));
+    let placements: Vec<_> = cues.iter().map(|cue| cue.placement).collect();
+    assert_eq!(placements, [TOP_LEFT, MIDDLE_RIGHT]);
+    assert_eq!(
+        cues[0].spans,
+        [span("Tom & Jerry", true, false), span(" <3", false, false)]
+    );
+}
+
+#[test]
 fn a_webvtt_cue_goes_in_the_box_its_settings_give() {
     let vtt = "WEBVTT\n\n\
                00:00.200 --> 00:01.000 line:12 position:10%,line-left size:50% align:start\nUp\n\n\

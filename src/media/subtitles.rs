@@ -1,9 +1,11 @@
 //! Subtitles: text and bitmap subtitle streams decoded by FFmpeg into the
 //! cues of the `subtitles` crate, which the block draws over the video.
 //!
-//! FFmpeg turns every text format (SRT, WebVTT, MP4 timed text, ASS) into
-//! ASS dialogue lines, WebVTT's settings, which place its box, left beside
-//! its words; an ASS or SSA track's header is its script. Bitmap formats
+//! FFmpeg turns every text format (WebVTT, MP4 timed text, ASS) into ASS
+//! dialogue lines, WebVTT's settings, which place its box, left beside its
+//! words; an ASS or SSA track's header is its script. SubRip is read as
+//! it's written, its markup by the `subtitles` crate, as FFmpeg strips
+//! some of it. Bitmap formats
 //! (PGS, VobSub, DVB) become images placed on the picture as fractions of
 //! its size.
 
@@ -18,6 +20,7 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
 use subtitles::ass::{self, Dialogue, Script};
 use subtitles::bitmap::{Image, fit, pixels};
+use subtitles::srt;
 use subtitles::text::parse_plain;
 use subtitles::webvtt::CueBox;
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
@@ -62,9 +65,12 @@ pub struct SubtitleDecoder {
     till_next: bool,
     /// Whether its bitmaps' canvas is fitted to the picture's height.
     fitted: bool,
-    /// Its text, read in the encoding it looks to be in where it isn't
-    /// UTF-8.
+    /// Its text, read in the encoding its file was found in, or looks to
+    /// be in, where it isn't UTF-8.
     text: SubtitleText,
+    /// Whether it's SubRip, read as its packets have it, into `line`.
+    srt: bool,
+    line: String,
 }
 
 impl SubtitleDecoder {
@@ -91,7 +97,9 @@ impl SubtitleDecoder {
             canvas,
             till_next: ffmpeg_safe::shown_till_next(parameters.id()),
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
-            text: SubtitleText::default(),
+            text: SubtitleText::told(encoding),
+            srt: parameters.id() == codec::Id::SUBRIP,
+            line: String::new(),
         })
     }
 
@@ -133,6 +141,12 @@ impl SubtitleDecoder {
         let mut content = CueContent::default();
         for rect in subtitle.rects() {
             match rect {
+                Rect::Ass(_) if self.srt => {
+                    self.line.clear();
+                    let at = ffmpeg_safe::subtitle_position(packet);
+                    srt::to_ass(&self.text.packet(packet), at, &mut self.line);
+                    content.texts.extend(ass::parse(&self.line, None));
+                }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);
                     let line = self.script.as_ref().map_or_else(

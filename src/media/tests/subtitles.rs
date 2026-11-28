@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use subtitles::ass::{self, Moment};
 use subtitles::testing::pgs;
 use subtitles::webvtt::CueBox;
-use subtitles::{Cue, Fonts, Text};
+use subtitles::{Align, Cue, Fonts, Placement, Text};
 
 use super::{SubtitleDecoder, attached_fonts};
 use crate::files::test_folder;
@@ -240,6 +240,47 @@ fn an_ass_files_lines_keep_how_its_script_draws_them() {
     assert_eq!(texts[0].styled, None);
     assert!(texts[0].spans.iter().all(|span| span.look.is_none()));
     assert!(texts[0].spans.last().unwrap().italic);
+}
+
+#[test]
+fn a_subrip_files_markup_is_read_as_its_written() {
+    let srt = "1\n00:00:01,000 --> 00:00:02,000\n\
+               {\\an8}{\\i1}Tom &amp; Jerry{\\i0} &lt;3\n\n\
+               2\n00:00:02,000 --> 00:00:03,000 X1:0 X2:100 Y1:0 Y2:50\n\
+               <font color=\"red\">red</font>&nbsp;{sic}\n";
+    let texts = decoded("markup.srt", srt);
+    let parts = |text: &Text| {
+        let mut at = 0;
+        text.spans
+            .iter()
+            .map(|span| {
+                let part = text.text[at..at + span.len].to_owned();
+                at += span.len;
+                (part, span.italic, span.color)
+            })
+            .collect::<Vec<_>>()
+    };
+    // Its override blocks, which FFmpeg strips, and its entities.
+    assert_eq!(texts[0].placement, Placement::Top);
+    assert_eq!(
+        parts(&texts[0]),
+        [
+            ("Tom & Jerry".to_owned(), true, None),
+            (" <3".to_owned(), false, None)
+        ]
+    );
+    // Its coordinates, its tags and braces that aren't.
+    assert_eq!(
+        (texts[1].placement, texts[1].align),
+        (Placement::Top, Align::Left)
+    );
+    assert_eq!(
+        parts(&texts[1]),
+        [
+            ("red".to_owned(), false, Some(0xFF_00_00)),
+            ("\u{a0}{sic}".to_owned(), false, None)
+        ]
+    );
 }
 
 /// An EBML element: its id, how long its data is in 8 bytes, and its data.

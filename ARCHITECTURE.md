@@ -290,13 +290,15 @@ flowchart LR
 ## Subtitles
 
 - `src/media/subtitles.rs`: FFmpeg's decoding into the crate's cues: text
-  as ASS lines or plain, WebVTT's settings beside it, bitmaps as palette
-  indices placed in fractions of the picture
+  as ASS lines or plain, SubRip's as its packets have it, WebVTT's
+  settings beside it, bitmaps as palette indices placed in fractions of
+  the picture
 - `crates/subtitles`: cues, karaoke sung and lines that move, fade or
   change worked out as they play (`cue.rs`); a folder for each format:
   `ass/` (a script's header, its events' fields, their override tags, a
   line read once into what its tags do and worked out at a moment from
-  it), `webvtt/`, `text/`, `bitmap/`; what each
+  it), `webvtt/`, `srt/` (SubRip's markup as ASS), `text/`,
+  `bitmap/`; what each
   format does and what's left: `crates/subtitles/FEATURES.md`; its
   allocations and times: `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video; encoding by
@@ -323,7 +325,8 @@ flowchart LR
   whatever encoding they're in, a frame's planes sliced to its
   pictures, none stored bottom up, a subtitle's text checked for UTF-8,
   a track's that isn't read in the encoding it looks to be in
-  (`SubtitleText`), a WebVTT cue's settings,
+  (`SubtitleText`), or that its file was found in, a WebVTT cue's
+  settings, a SubRip cue's coordinates,
   side data read as FFmpeg's structs (`sys`) once checked as big as one
   (`coded`, `frame`, `rpu`): HDR10's, the display matrix, Dolby Vision's
   configuration and RPU, a file opened reaching only files
