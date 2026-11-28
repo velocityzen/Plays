@@ -4,7 +4,9 @@ use std::ptr;
 use ffmpeg_next::codec::subtitle::{Ass, Rect, Text};
 use ffmpeg_next::{Packet, Rational, Subtitle, codec, decoder, ffi};
 
-use super::{ass_line, fitted_to_height, plain_text, shown_till_next, subtitle_decoder};
+use super::{
+    ass_line, cue_settings, fitted_to_height, plain_text, shown_till_next, subtitle_decoder,
+};
 
 /// What `ass_line` and `plain_text` read of a rect holding `ass` as its
 /// ASS line and `text` as its plain text, as a decoder leaves it; null
@@ -147,4 +149,30 @@ fn a_caption_is_given_as_it_shows_till_the_next() {
     unsafe { ffi::avsubtitle_free(subtitle.as_mut_ptr()) };
     assert_eq!(end, u32::MAX);
     assert_eq!(lines, [r"0,0,Default,,0,0,0,,{\an7}{\pos(38,243)}HI"]);
+}
+
+#[test]
+fn a_webvtt_cues_settings_are_read_from_its_packet() {
+    let path =
+        std::env::temp_dir().join(format!("ffmpeg-safe-settings-{}.vtt", std::process::id()));
+    let mut vtt = b"WEBVTT\n\n00:00.000 --> 00:01.000 line:0 position:10%\nUp\n\n\
+                    00:01.000 --> 00:02.000\nPlain\n\n\
+                    00:02.000 --> 00:03.000 align:"
+        .to_vec();
+    vtt.extend(b"\xffend\nOdd\n\n");
+    std::fs::write(&path, vtt).unwrap();
+    let mut input = crate::input_file(&path).expect("the file");
+    let settings: Vec<Option<String>> = input
+        .packets()
+        .map(|(_, packet)| cue_settings(&packet).map(|settings| settings.into_owned()))
+        .collect();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        settings,
+        [
+            Some("line:0 position:10%".to_owned()),
+            None,
+            Some("align:\u{fffd}end".to_owned()),
+        ]
+    );
 }

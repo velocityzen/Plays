@@ -1,7 +1,8 @@
 //! Text subtitles laid out as marks to paint: in the settings' style, near
-//! the bottom of the picture (or top, or middle, if the cue says), sized
-//! to it, and above the controls while they show; an ASS or SSA track's
-//! as its script has them (see [`styled`](crate::render::styled)).
+//! the bottom of the picture (or top, or middle, if the cue says, or in
+//! the box a WebVTT cue's settings give it), sized to it, and above the
+//! controls while they show; an ASS or SSA track's as its script has them
+//! (see [`styled`](crate::render::styled)).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use crate::render::theme::{
     LINE_HEIGHT, MAX_FONT_SIZE, MIN_BOTTOM, MIN_FONT_SIZE, SHADOW_OFFSET, WRAP_WIDTH,
 };
 use crate::style::{SubtitleEdge, SubtitleStyle};
+use crate::webvtt::{Align, Line};
 use crate::ycbcr::YCbCr;
 
 /// How a picture shows: where it fits in a block, and how it's turned and
@@ -72,13 +74,38 @@ const SHADOW: [(f32, f32); 1] = [(SHADOW_OFFSET, SHADOW_OFFSET)];
 /// A cue's text, shaped for painting.
 struct Block {
     placement: Placement,
+    /// Where a WebVTT cue's settings put it, over `placement`.
+    line: Option<Line>,
     lines: Vec<Rc<WrappedLine>>,
     /// The same lines in the edge color, if there is an edge.
     edges: Vec<Rc<WrappedLine>>,
     height: f32,
+    /// The left of the box its rows wrap in, and its width.
+    x: f32,
+    wrap_width: f32,
+    /// How its rows line up in it.
+    align: TextAlign,
 }
 
+impl Block {
+    /// Its left, top, right and bottom with its top at `y`: as wide as
+    /// its widest line, lined up in its box.
+    fn extent(&self, y: f32) -> [f32; 4] {
+        let widest = self
+            .lines
+            .iter()
+            .map(|line| f32::from(line.width()))
+            .fold(0.0, f32::max);
+        let left = self.x + lined_up(self.align, self.wrap_width, widest);
+        [left, y, left + widest, y + self.height]
+    }
+}
+
+/// How near boxes may come, in pixels, and still be clear of each other.
+const NEAR: f32 = 0.5;
+
 /// The sizes text is drawn at.
+#[derive(Clone, Copy)]
 struct Metrics {
     font_size: f32,
     line_height: f32,
@@ -159,7 +186,9 @@ pub(crate) fn text_marks(
     marks
 }
 
-/// Lay out `texts` in `place` as `style` says.
+/// Lay out `texts` in `place` as `style` says: those a WebVTT cue's
+/// settings give a line on it, clear of the rest; the rest stacked at the
+/// top, middle or bottom.
 fn plain_marks(
     texts: &[&Text],
     style: &SubtitleStyle,
@@ -178,30 +207,9 @@ fn plain_marks(
         line_height: font_size * LINE_HEIGHT,
         wrap_width: width * WRAP_WIDTH,
     };
-    let text_color: Hsla = rgb(style.color.0).into();
-    let edge_color = Hsla::from(rgb(style.edge_color.0)).opacity(EDGE_OPACITY);
-
     let blocks: Vec<Block> = texts
         .iter()
-        .map(|text| {
-            let lines = shape(text, text_color, &metrics, family, style, window);
-            let edges = match style.edge {
-                SubtitleEdge::None => Vec::new(),
-                SubtitleEdge::Outline | SubtitleEdge::Shadow => {
-                    shape(text, edge_color, &metrics, family, style, window)
-                }
-            };
-            let height = lines
-                .iter()
-                .map(|line| f32::from(line.size(px(metrics.line_height)).height))
-                .sum();
-            Block {
-                placement: text.placement,
-                lines,
-                edges,
-                height,
-            }
-        })
+        .map(|text| block(text, &metrics, (left, width), family, style, window))
         .collect();
     let mut marks = Vec::new();
     if blocks.is_empty() {
@@ -215,7 +223,6 @@ fn plain_marks(
         bottom = bottom.min(f32::from(above_controls));
     }
 
-    let x = left + (width - metrics.wrap_width) / 2.0;
     let edge_offsets: &[(f32, f32)] = match style.edge {
         SubtitleEdge::None => &[],
         SubtitleEdge::Outline => &OUTLINE,
@@ -224,53 +231,210 @@ fn plain_marks(
     let edge_width = (font_size * EDGE_WIDTH).max(1.0);
     let background = Hsla::from(rgb(style.background.0)).opacity(style.background_opacity);
     let line_height = px(metrics.line_height);
-    let line_mark = |line: &Rc<WrappedLine>, (x, y): (f32, f32)| TextMark::Line {
-        line: line.clone(),
-        area: Bounds {
-            origin: point(px(x), px(y)),
-            size: size(px(metrics.wrap_width), line.size(line_height).height),
-        },
-        line_height,
-        align: TextAlign::Center,
-        lowered: px(0.),
+    let mut draw = |block: &Block, mut y: f32| {
+        let x = block.x;
+        let line_mark = |line: &Rc<WrappedLine>, (x, y): (f32, f32)| TextMark::Line {
+            line: line.clone(),
+            area: Bounds {
+                origin: point(px(x), px(y)),
+                size: size(px(block.wrap_width), line.size(line_height).height),
+            },
+            line_height,
+            align: block.align,
+            lowered: px(0.),
+        };
+        for (i, line) in block.lines.iter().enumerate() {
+            if style.background_opacity > 0.0 {
+                marks.extend(backgrounds(line, (x, y), block, &metrics, background));
+            }
+            if let Some(edge) = block.edges.get(i) {
+                for (dx, dy) in edge_offsets {
+                    marks.push(line_mark(edge, (x + dx * edge_width, y + dy * edge_width)));
+                }
+            }
+            marks.push(line_mark(line, (x, y)));
+            y += f32::from(line.size(line_height).height);
+        }
     };
+    // Where blocks went, which those on a line of their own go clear of.
+    let lined = blocks.iter().any(|block| block.line.is_some());
+    let mut taken = Vec::new();
     for placement in [Placement::Top, Placement::Middle, Placement::Bottom] {
-        let blocks: Vec<&Block> = blocks.iter().filter(|b| b.placement == placement).collect();
-        let total: f32 = blocks.iter().map(|b| b.height).sum();
+        let stacked = || {
+            blocks
+                .iter()
+                .filter(move |block| block.line.is_none() && block.placement == placement)
+        };
+        let total: f32 = stacked().map(|block| block.height).sum();
         let mut y = match placement {
             Placement::Top => top + offset,
             Placement::Middle => top + (height - total) / 2.0,
             Placement::Bottom => bottom - total,
         };
-        for block in blocks {
-            for (i, line) in block.lines.iter().enumerate() {
-                if style.background_opacity > 0.0 {
-                    marks.extend(backgrounds(line, x, y, &metrics, background));
-                }
-                if let Some(edge) = block.edges.get(i) {
-                    for (dx, dy) in edge_offsets {
-                        marks.push(line_mark(edge, (x + dx * edge_width, y + dy * edge_width)));
-                    }
-                }
-                marks.push(line_mark(line, (x, y)));
-                y += f32::from(line.size(line_height).height);
+        for block in stacked() {
+            if lined {
+                taken.push(block.extent(y));
             }
+            draw(block, y);
+            y += block.height;
         }
+    }
+    for block in &blocks {
+        let Some(line) = block.line else {
+            continue;
+        };
+        let between = (top + offset, bottom);
+        let (wanted, step) = wanted(line, block, metrics.line_height, (top, height), between);
+        let y = settle(block, wanted, step, between, &taken);
+        taken.push(block.extent(y));
+        draw(block, y);
     }
     marks
 }
 
-/// A box behind each row a line of text wrapped into, but empty ones.
+/// A cue's text shaped as `metrics` say, in the box its WebVTT settings
+/// give it across the area from `left`, `width` wide, or in the middle.
+fn block(
+    text: &Text,
+    metrics: &Metrics,
+    (left, width): (f32, f32),
+    family: &SharedString,
+    style: &SubtitleStyle,
+    window: &mut Window,
+) -> Block {
+    let cue_box = text.cue_box;
+    let (x, wrap_width) = match cue_box.and_then(|cue_box| cue_box.across) {
+        // Never narrower than a letter, nor past the right.
+        Some((at, share)) => {
+            let wrap_width = (share * width).max(metrics.font_size);
+            (
+                (left + at * width).min(left + width - wrap_width),
+                wrap_width,
+            )
+        }
+        None => (
+            left + (width - metrics.wrap_width) / 2.0,
+            metrics.wrap_width,
+        ),
+    };
+    let metrics = Metrics {
+        wrap_width,
+        ..*metrics
+    };
+    let lines = shape(
+        text,
+        rgb(style.color.0).into(),
+        &metrics,
+        family,
+        style,
+        window,
+    );
+    let edges = match style.edge {
+        SubtitleEdge::None => Vec::new(),
+        SubtitleEdge::Outline | SubtitleEdge::Shadow => {
+            let edge_color = Hsla::from(rgb(style.edge_color.0)).opacity(EDGE_OPACITY);
+            shape(text, edge_color, &metrics, family, style, window)
+        }
+    };
+    let height = lines
+        .iter()
+        .map(|line| f32::from(line.size(px(metrics.line_height)).height))
+        .sum();
+    Block {
+        placement: text.placement,
+        line: cue_box.and_then(|cue_box| cue_box.line),
+        lines,
+        edges,
+        height,
+        x,
+        wrap_width,
+        align: match cue_box.map(|cue_box| cue_box.align) {
+            Some(Align::Left) => TextAlign::Left,
+            Some(Align::Right) => TextAlign::Right,
+            Some(Align::Center) | None => TextAlign::Center,
+        },
+    }
+}
+
+/// Where `block`'s top is wanted on its `line`, and the way it moves to
+/// be clear: rows down from the top or up from the bottom of where text
+/// stacks (`upper` to `lower`), a row (`step`) at a time on its way; a
+/// share of the whole way down the area (`top`, `height` tall), to where
+/// it's nearest.
+fn wanted(
+    line: Line,
+    block: &Block,
+    step: f32,
+    (top, height): (f32, f32),
+    (upper, lower): (f32, f32),
+) -> (f32, Option<f32>) {
+    match line {
+        Line::Rows(rows) if rows >= 0 => (upper + rows as f32 * step, Some(step)),
+        Line::Rows(rows) => (lower + (rows + 1) as f32 * step - block.height, Some(-step)),
+        Line::Share { at, anchor } => (top + at * height - anchor.share() * block.height, None),
+    }
+}
+
+/// Where a block wanted with its top at `wanted` goes, between `upper` and
+/// `lower`, clear of what's `taken`, as the WebVTT spec moves cue boxes:
+/// moved a row (`step`) at a time its own way, then the other; or, without
+/// a step, to the nearest place, just above or below what's in the way,
+/// the higher of two as near. Where nowhere is clear, there.
+fn settle(
+    block: &Block,
+    wanted: f32,
+    step: Option<f32>,
+    (upper, lower): (f32, f32),
+    taken: &[[f32; 4]],
+) -> f32 {
+    let fitted = wanted.min(lower - block.height).max(upper);
+    let fits = |y: f32| y >= upper - NEAR && y + block.height <= lower + NEAR;
+    let clear = |y: f32| {
+        let [left, top, right, bottom] = block.extent(y);
+        taken.iter().all(|&[l, t, r, b]| {
+            r <= left + NEAR || l >= right - NEAR || b <= top + NEAR || t >= bottom - NEAR
+        })
+    };
+    let Some(step) = step else {
+        let beside = taken
+            .iter()
+            .flat_map(|&[_, top, _, bottom]| [bottom, top - block.height]);
+        return std::iter::once(fitted)
+            .chain(beside)
+            .filter(|&y| fits(y) && clear(y))
+            .min_by(|a, b| {
+                (a - fitted)
+                    .abs()
+                    .total_cmp(&(b - fitted).abs())
+                    .then(a.total_cmp(b))
+            })
+            .unwrap_or(fitted);
+    };
+    for step in [step, -step] {
+        let mut y = fitted;
+        while fits(y) {
+            if clear(y) {
+                return y;
+            }
+            y += step;
+        }
+    }
+    fitted
+}
+
+/// A box behind each row a line of text wrapped into, but empty ones,
+/// lined up as `block`'s rows are.
 fn backgrounds(
     line: &WrappedLine,
-    x: f32,
-    y: f32,
+    (x, y): (f32, f32),
+    block: &Block,
     metrics: &Metrics,
     color: Hsla,
 ) -> impl Iterator<Item = TextMark> {
     let padding = metrics.font_size * BACKGROUND_PADDING;
-    let (wrap_width, line_height) = (metrics.wrap_width, metrics.line_height);
+    let line_height = metrics.line_height;
     let radius = px(metrics.font_size * BACKGROUND_RADIUS);
+    let (wrap_width, align) = (block.wrap_width, block.align);
     row_widths(line)
         .into_iter()
         .enumerate()
@@ -278,7 +442,7 @@ fn backgrounds(
         .map(move |(row, width)| TextMark::Background {
             bounds: Bounds {
                 origin: point(
-                    px(x + (wrap_width - width) / 2.0 - padding),
+                    px(x + lined_up(align, wrap_width, width) - padding),
                     px(y + row as f32 * line_height),
                 ),
                 size: size(px(width + 2.0 * padding), px(line_height)),
@@ -286,6 +450,16 @@ fn backgrounds(
             radius,
             color,
         })
+}
+
+/// How far into `room` a row `width` wide starts, lined up as `align`
+/// says, as gpui lines rows up.
+fn lined_up(align: TextAlign, room: f32, width: f32) -> f32 {
+    match align {
+        TextAlign::Left => 0.0,
+        TextAlign::Center => (room - width) / 2.0,
+        TextAlign::Right => room - width,
+    }
 }
 
 /// How wide each row of a wrapped line is, measured as gpui centers them:

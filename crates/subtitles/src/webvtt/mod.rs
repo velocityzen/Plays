@@ -2,4 +2,4 @@
 
 mod settings;
 
-pub use settings::line_placement;
+pub use settings::{Align, Anchor, CueBox, Line};

@@ -23,5 +23,7 @@ pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Rpu, coded, frame, has_coded, rpu, sys,
 };
 pub use stream::{Described, coded_aspect, container_aspect, frame_rate, language};
-pub use subtitle::{ass_line, fitted_to_height, plain_text, shown_till_next, subtitle_decoder};
+pub use subtitle::{
+    ass_line, cue_settings, fitted_to_height, plain_text, shown_till_next, subtitle_decoder,
+};
 pub use tag::{tag, tags};

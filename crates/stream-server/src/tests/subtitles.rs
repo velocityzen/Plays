@@ -53,18 +53,21 @@ fn writes_webvtt_and_srt() {
             end: 1.0,
             spans: vec![span("A & B", false, false), span("\nleaning", true, false)],
             placement: Placement::default(),
+            cue_box: None,
         },
         Cue {
             start: 3661.5,
             end: 3662.0,
             spans: vec![span("late", false, false)],
             placement: TOP_LEFT,
+            cue_box: None,
         },
         Cue {
             start: 3663.0,
             end: 3664.0,
             spans: vec![span("aside", false, false)],
             placement: MIDDLE_RIGHT,
+            cue_box: None,
         },
     ];
     assert_eq!(
@@ -273,6 +276,28 @@ fn an_srt_cue_goes_where_its_tag_puts_it() {
 }
 
 #[test]
+fn a_webvtt_cue_goes_in_the_box_its_settings_give() {
+    let vtt = "WEBVTT\n\n\
+               00:00.200 --> 00:01.000 line:12 position:10%,line-left size:50% align:start\nUp\n\n\
+               00:01.200 --> 00:01.900 line:auto\nDown\n\n";
+    let cues = cues_of(written("vtt-placement", "placed.vtt", vtt));
+    let boxes: Vec<_> = cues.iter().map(|cue| cue.cue_box).collect();
+    assert_eq!(
+        boxes,
+        [
+            CueBox::of("line:12 position:10%,line-left size:50% align:start"),
+            CueBox::of("line:auto"),
+        ]
+    );
+    assert_eq!(
+        webvtt(&cues, None, None),
+        "WEBVTT\n\n\
+         00:00:00.200 --> 00:00:01.000 line:12 position:10%,line-left size:50% align:left\nUp\n\n\
+         00:00:01.200 --> 00:00:01.900\nDown\n\n"
+    );
+}
+
+#[test]
 fn an_ass_cue_goes_where_its_style_or_tags_put_it() {
     let ass = format!(
         "{HEADER}Dialogue: 0,0:00:00.20,0:00:01.00,Sign,Up\n\
@@ -327,6 +352,7 @@ fn delays_cues_keeping_them_from_before_the_start() {
         end,
         spans: Vec::new(),
         placement: Placement::default(),
+        cue_box: None,
     };
     let cues = [cue(1.0, 3.0), cue(5.0, 6.0)];
     let times = |delay| -> Vec<(f64, f64)> {

@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use subtitles::Placement;
+use subtitles::webvtt::Line;
+use subtitles::{Placement, Text};
 
 use super::*;
 use crate::files::test_folder;
@@ -586,16 +587,21 @@ fn mixes_surround_sound_down_to_both_sides() {
     });
 }
 
-/// The words of the subtitles showing, run together, and where each goes.
-fn words(player: &Player) -> (String, Vec<Placement>) {
+/// The words of the subtitles showing, run together, and where each goes:
+/// its placement, and the line its WebVTT settings give it.
+fn words(player: &Player) -> (String, Vec<(Placement, Option<Line>)>) {
     let cues = player.subtitles();
     let texts = cues.iter().flat_map(|cue| &cue.texts);
     let words = texts.clone().map(|text| text.text.as_str()).collect();
-    (words, texts.map(|text| text.placement).collect())
+    let line = |text: &Text| text.cue_box.and_then(|cue_box| cue_box.line);
+    (
+        words,
+        texts.map(|text| (text.placement, line(text))).collect(),
+    )
 }
 
 /// What `path` shows half a second in, its first subtitle track picked.
-fn shown_half_way(path: &Path) -> (String, Vec<Placement>) {
+fn shown_half_way(path: &Path) -> (String, Vec<(Placement, Option<Line>)>) {
     let mut player = Player::open(Source::File(path.to_owned()), None, options(false, false));
     assert!(wait_until(Duration::from_secs(5), || {
         player.tick();
@@ -640,14 +646,14 @@ fn shows_subtitles_of_each_kind() {
         &[("clip.vtt", WEBVTT)],
     );
     let kinds = [
-        (beside, Placement::Top),
+        (beside, (Placement::Bottom, Some(Line::Rows(0)))),
         (
             with("vtt.mkv", ("s.srt", SUBRIP), "-c:v libx264 -c:s webvtt"),
-            Placement::Bottom,
+            (Placement::Bottom, None),
         ),
         (
             with("vtt.webm", ("s.srt", SUBRIP), "-c:v libvpx-vp9 -c:s webvtt"),
-            Placement::Bottom,
+            (Placement::Bottom, None),
         ),
         (
             with(
@@ -655,11 +661,11 @@ fn shows_subtitles_of_each_kind() {
                 ("s.srt", SUBRIP),
                 "-c:v libx264 -c:s mov_text",
             ),
-            Placement::Bottom,
+            (Placement::Bottom, None),
         ),
         (
             with("ass.mkv", ("s.ass", ASS), "-c:v libx264 -c:s copy"),
-            Placement::Top,
+            (Placement::Top, None),
         ),
     ];
     for (path, placement) in kinds {

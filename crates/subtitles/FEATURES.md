@@ -116,15 +116,25 @@ To do:
 
 ## WebVTT
 
-Read: text, `<b>`, `<i>`, FFmpeg's entities, a literal `{`, `line:` (a
-percentage to its third, a negative number at the bottom).
+Read: text, `<b>`, `<i>`, FFmpeg's entities, a literal `{`.
+
+Drawn and cast: each cue's box as its settings place it, `line` (rows from
+the top or bottom, or a percentage down, lined up on it), `position`,
+`size` and `align`; boxes moved clear of each other as the spec moves
+them.
+
+Different on purpose:
+
+- rows counted between where other text stacks at the top and bottom,
+  above the controls while they show
+- a box without `position` or `size` as wide as other text wraps
+- `vertical` passed over: text is laid out across only
 
 To do:
 
-- MM-609 positive lines, `position`, `size`, `align`, `vertical`,
-  `region`; cast placement
 - MM-611 `<u>`
-- MM-615 classes, `<v>`, `<lang>`, ruby, STYLE, REGION, WebVTT in MP4
+- MM-615 classes, `<v>`, `<lang>`, ruby, STYLE, REGION and `region`,
+  WebVTT in MP4
 
 ## MP4 timed text (mov_text, tx3g)
 

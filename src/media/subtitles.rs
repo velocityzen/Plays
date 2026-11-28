@@ -2,15 +2,15 @@
 //! cues of the `subtitles` crate, which the block draws over the video.
 //!
 //! FFmpeg turns every text format (SRT, WebVTT, MP4 timed text, ASS) into
-//! ASS dialogue lines, WebVTT's line left beside its words; an ASS or SSA
-//! track's header is its script. Bitmap formats (PGS, VobSub, DVB) become
-//! images placed on the picture as fractions of its size.
+//! ASS dialogue lines, WebVTT's settings, which place its box, left beside
+//! its words; an ASS or SSA track's header is its script. Bitmap formats
+//! (PGS, VobSub, DVB) become images placed on the picture as fractions of
+//! its size.
 
 use std::slice;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use ffmpeg::codec::packet::side_data;
 use ffmpeg::codec::subtitle::{self as rect, Rect};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, Rational, codec, media};
@@ -18,7 +18,7 @@ use ffmpeg_next as ffmpeg;
 use subtitles::ass::{self, Dialogue, Script};
 use subtitles::bitmap::{Image, fit, pixels};
 use subtitles::text::parse_plain;
-use subtitles::webvtt::line_placement;
+use subtitles::webvtt::CueBox;
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
 
 const AV_TIME_BASE: f64 = 1_000_000.0;
@@ -143,10 +143,11 @@ impl SubtitleDecoder {
                 Rect::None(_) => {}
             }
         }
-        if let Some(placement) = cue_settings(packet).and_then(|settings| line_placement(&settings))
+        if let Some(cue_box) =
+            ffmpeg_safe::cue_settings(packet).and_then(|settings| CueBox::of(&settings))
         {
             for text in &mut content.texts {
-                text.placement = placement;
+                text.cue_box = Some(cue_box);
             }
         }
         Some(Cue::new(
@@ -217,14 +218,6 @@ impl SubtitleDecoder {
             None => bitmap,
         })
     }
-}
-
-/// A WebVTT cue's settings, which its packet carries beside its words.
-fn cue_settings(packet: &Packet) -> Option<String> {
-    packet
-        .side_data()
-        .find(|data| data.kind() == side_data::Type::WebVTTSettings)
-        .map(|data| String::from_utf8_lossy(data.data()).into_owned())
 }
 
 /// The fonts `input`'s attachments hold, as mpv takes them: those of a

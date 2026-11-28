@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::ass::{self, Moment, Timed};
 use crate::bitmap::{Image, fit};
+use crate::webvtt::CueBox;
 use crate::ycbcr::YCbCr;
 
 /// What a cue shows.
@@ -150,6 +151,8 @@ pub struct Text {
     /// How each part of `text` is styled, in order, covering all of it.
     pub spans: Vec<Span>,
     pub placement: Placement,
+    /// Where a WebVTT cue's settings put its box, over `placement`.
+    pub cue_box: Option<CueBox>,
     /// Where and how big an ASS or SSA track's script draws it.
     pub styled: Option<Styled>,
     /// What it's worked out from as it shows, if it moves, fades or
@@ -811,6 +814,7 @@ impl TextBuilder {
             text: self.text,
             spans: self.spans,
             placement,
+            cue_box: None,
             styled,
             timed: None,
         })

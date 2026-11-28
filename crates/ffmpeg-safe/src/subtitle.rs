@@ -1,12 +1,15 @@
-//! A subtitle's text, and a decoder for it. ffmpeg-next's `Ass::get` and
-//! `Text::get` take a rect's bytes for UTF-8 without looking, and read a
-//! rect without text from a null pointer.
+//! A subtitle's text, a WebVTT cue's settings, and a decoder for them.
+//! ffmpeg-next's `Ass::get` and `Text::get` take a rect's bytes for UTF-8
+//! without looking, and read a rect without text from a null pointer; its
+//! packets' side data is read as a Rust enum of the kinds it knows, which
+//! a kind newer than it isn't.
 
 use std::borrow::Cow;
 use std::ffi::{CStr, c_char};
 
 use ffmpeg_next::codec::subtitle::{Ass, Text};
-use ffmpeg_next::{Dictionary, Error, Rational, codec, decoder};
+use ffmpeg_next::packet::Ref;
+use ffmpeg_next::{Dictionary, Error, Packet, Rational, codec, decoder, ffi};
 
 /// An ASS rect's event line. Bytes that aren't UTF-8 are replaced.
 pub fn ass_line<'a>(rect: &Ass<'a>) -> Cow<'a, str> {
@@ -18,6 +21,28 @@ pub fn ass_line<'a>(rect: &Ass<'a>) -> Cow<'a, str> {
 pub fn plain_text<'a>(rect: &Text<'a>) -> Cow<'a, str> {
     // SAFETY: as in `ass_line`.
     unsafe { read((*rect.as_ptr()).text) }
+}
+
+/// The settings a WebVTT cue's `packet` carries beside its words, if it
+/// has any. Bytes that aren't UTF-8 are replaced.
+pub fn cue_settings(packet: &Packet) -> Option<Cow<'_, str>> {
+    let mut size = 0;
+    // SAFETY: the packet is FFmpeg's while it's borrowed; it gives a
+    // pointer to its side data of the kind and how many bytes it holds, or
+    // null.
+    let data = unsafe {
+        ffi::av_packet_get_side_data(
+            packet.as_ptr(),
+            ffi::AVPacketSideDataType::AV_PKT_DATA_WEBVTT_SETTINGS,
+            &raw mut size,
+        )
+    };
+    if data.is_null() {
+        return None;
+    }
+    // SAFETY: `size` bytes at `data`, the packet's while it's borrowed.
+    let bytes = unsafe { std::slice::from_raw_parts(data, size) };
+    Some(String::from_utf8_lossy(bytes))
 }
 
 /// The text at `text`, none if it's null.

@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use gpui::{SharedString, TestAppContext};
 
+use crate::webvtt::CueBox;
+
 use super::*;
 use crate::cue::Span;
 use crate::render::raster;
@@ -24,6 +26,7 @@ fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> 
                 ..Span::default()
             }],
             placement: Placement::Bottom,
+            cue_box: None,
             styled: None,
             timed: None,
         }],
@@ -229,4 +232,260 @@ fn an_empty_row_has_no_box() {
         .filter(|mark| matches!(mark, TextMark::Background { .. }))
         .count();
     assert_eq!(boxes, 2);
+}
+
+/// A cue of `text` that WebVTT `settings` place.
+fn vtt(text: &str, settings: &str) -> Text {
+    Text {
+        text: text.into(),
+        spans: vec![Span {
+            len: text.len(),
+            ..Span::default()
+        }],
+        placement: Placement::Bottom,
+        cue_box: CueBox::of(settings),
+        styled: None,
+        timed: None,
+    }
+}
+
+/// The marks `texts` are laid out as in `style`, on a picture `width` ×
+/// `height` that shows whole.
+fn laid_out(width: f32, height: f32, texts: &[Text], style: &SubtitleStyle) -> Vec<TextMark> {
+    let mut cx = TestAppContext::with_native_text();
+    let bounds = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(width), px(height)),
+    };
+    let place = TextPlace {
+        picture: bounds,
+        framing: None,
+        visible: bounds,
+        area: bounds,
+        controls_top: None,
+    };
+    let texts: Vec<&Text> = texts.iter().collect();
+    let font = SharedString::from(FONT);
+    let marks = cx
+        .add_empty_window()
+        .update(|window, _| plain_marks(&texts, style, &font, &place, window));
+    cx.quit();
+    marks
+}
+
+/// Where each line of `texts` goes on a 640 × 360 picture, and how its
+/// rows line up there.
+fn lines(texts: &[Text]) -> Vec<([f32; 4], TextAlign)> {
+    laid_out(640.0, 360.0, texts, &plain())
+        .into_iter()
+        .filter_map(|mark| match mark {
+            TextMark::Line { area, align, .. } => Some((
+                [
+                    f32::from(area.left()),
+                    f32::from(area.top()),
+                    f32::from(area.size.width),
+                    f32::from(area.size.height),
+                ],
+                align,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tops(texts: &[Text]) -> Vec<f32> {
+    lines(texts)
+        .iter()
+        .map(|([_, top, _, _], _)| *top)
+        .collect()
+}
+
+#[track_caller]
+fn near(seen: &[f32], expected: &[f32]) {
+    assert!(
+        seen.len() == expected.len()
+            && seen.iter().zip(expected).all(|(a, b)| (a - b).abs() < 0.01),
+        "{seen:?}, not {expected:?}"
+    );
+}
+
+/// How tall a row is on a 640 × 360 picture, and how far text stacks from
+/// its top and bottom.
+fn rows() -> (f32, f32) {
+    let style = plain();
+    let font = (360.0 * FONT_SIZE).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE) * style.size;
+    (font * LINE_HEIGHT, (360.0 * style.position).max(MIN_BOTTOM))
+}
+
+#[test]
+fn a_webvtt_cue_goes_on_its_line_rows_from_the_top_or_bottom_or_a_share_down() {
+    let (row, offset) = rows();
+    let last = 360.0 - offset - row;
+    let top = |settings: &str| tops(&[vtt("Hi", settings)]);
+    near(&top("line:0"), &[offset]);
+    near(&top("line:2"), &[offset + 2.0 * row]);
+    near(&top("line:12"), &[offset + 12.0 * row]);
+    near(&top("line:-1"), &[last]);
+    near(&top("line:-3"), &[last - 2.0 * row]);
+    // As those placed by none, or by no line.
+    near(&top(""), &[last]);
+    near(&top("line:auto align:left"), &[last]);
+    near(&top("line:50%,center"), &[180.0 - row / 2.0]);
+    near(&top("line:25%"), &[90.0]);
+    near(&top("line:75%,end"), &[270.0 - row]);
+    // Kept where text stacks.
+    near(&top("line:40"), &[last]);
+    near(&top("line:-40"), &[offset]);
+    near(&top("line:0%"), &[offset]);
+    near(&top("line:100%,end"), &[last]);
+}
+
+#[test]
+fn a_webvtt_cue_lines_up_in_the_box_its_position_and_size_give() {
+    let one = |settings: &str| lines(&[vtt("Hi", settings)])[0];
+    let ([left, _, width, _], align) = one("position:10%,line-left size:50% align:left");
+    near(&[left, width], &[64.0, 320.0]);
+    assert_eq!(align, TextAlign::Left);
+    // Otherwise as wide as text goes, its alignment read.
+    let default = 640.0 * WRAP_WIDTH;
+    let ([left, _, width, _], align) = one("align:end");
+    near(&[left, width], &[(640.0 - default) / 2.0, default]);
+    assert_eq!(align, TextAlign::Right);
+    assert_eq!(one("line:0").1, TextAlign::Center);
+    assert_eq!(one("").1, TextAlign::Center);
+    // Never narrower than a letter, nor past the right.
+    let font = rows().0 / LINE_HEIGHT;
+    let ([left, _, width, _], _) = one("position:100%,line-left");
+    near(&[left, width], &[640.0 - font, font]);
+    // Rows wrap in it.
+    let words = "a line long enough to wrap in a narrow box";
+    let height = |settings: &str| lines(&[vtt(words, settings)])[0].0[3];
+    assert!(height("size:20%") > height("") + rows().0, "wraps more");
+}
+
+#[test]
+fn webvtt_cues_on_lines_go_clear_of_each_other_and_of_the_rest() {
+    let (row, offset) = rows();
+    let last = 360.0 - offset - row;
+    // On to the next row on their way, down from the top and up from the
+    // bottom.
+    near(
+        &tops(&[vtt("One", "line:0"), vtt("Two", "line:0")]),
+        &[offset, offset + row],
+    );
+    near(
+        &tops(&[vtt("Stacked", ""), vtt("Last", "line:-1")]),
+        &[last, last - row],
+    );
+    // A share of the way down, to the nearest place, the higher of two.
+    near(
+        &tops(&[vtt("Low", "line:80%"), vtt("Lower", "line:85%")]),
+        &[288.0, 288.0 + row],
+    );
+    near(
+        &tops(&[vtt("Low", "line:80%"), vtt("Higher", "line:75%")]),
+        &[288.0, 288.0 - row],
+    );
+    let middle = 180.0 - row / 2.0;
+    near(
+        &tops(&[
+            vtt("Middle", "line:50%,center"),
+            vtt("Same", "line:50%,center"),
+        ]),
+        &[middle, middle - row],
+    );
+    // The other way where theirs leaves no room.
+    near(
+        &tops(&[vtt("Bottom", "line:-1"), vtt("Past it", "line:40")]),
+        &[last, last - row],
+    );
+    near(
+        &tops(&[vtt("Three", "line:3"), vtt("Four", "line:3")]),
+        &[offset + 3.0 * row, offset + 4.0 * row],
+    );
+    near(
+        &tops(&[vtt("Third", "line:-3"), vtt("Fourth", "line:-3")]),
+        &[last - 2.0 * row, last - 3.0 * row],
+    );
+    // Where nowhere's clear, where they were wanted.
+    let rows_between = ((last - offset) / row).floor() as usize + 1;
+    let mut full: Vec<Text> = (0..=rows_between).map(|_| vtt("Row", "line:0")).collect();
+    full.push(vtt("Middle", "line:50%,center"));
+    full.push(vtt("Last", "line:-1"));
+    let mut expected: Vec<f32> = (0..rows_between).map(|n| offset + n as f32 * row).collect();
+    expected.extend([offset, 180.0 - row / 2.0, last]);
+    near(&tops(&full), &expected);
+    // Side by side on the same row, in their boxes or lined up apart in
+    // one.
+    near(
+        &tops(&[
+            vtt("Left", "line:0 position:0%,line-left size:40%"),
+            vtt("Right", "line:0 position:100%,line-right size:40%"),
+        ]),
+        &[offset, offset],
+    );
+    near(
+        &tops(&[
+            vtt("Left", "line:0 align:left"),
+            vtt("Right", "line:0 align:right"),
+        ]),
+        &[offset, offset],
+    );
+}
+
+#[test]
+fn a_webvtt_cues_boxes_line_up_with_its_rows() {
+    let boxed = SubtitleStyle {
+        background_opacity: 1.0,
+        ..plain()
+    };
+    let edges = |settings: &str| {
+        let marks = laid_out(640.0, 360.0, &[vtt("HHHH", settings)], &boxed);
+        let line = marks.iter().find_map(|mark| match mark {
+            TextMark::Line { area, line, .. } => Some((*area, f32::from(line.width()))),
+            _ => None,
+        });
+        let backing = marks.iter().find_map(|mark| match mark {
+            TextMark::Background { bounds, .. } => Some(*bounds),
+            _ => None,
+        });
+        let ((area, width), backing) = (line.unwrap(), backing.unwrap());
+        let padding = (f32::from(backing.size.width) - width) / 2.0;
+        (
+            f32::from(backing.left()) + padding - f32::from(area.left()),
+            f32::from(area.right()) - (f32::from(backing.right()) - padding),
+        )
+    };
+    let (left, right) = edges("size:50% align:left");
+    near(&[left], &[0.0]);
+    assert!(right > 100.0, "{right}");
+    let (left, right) = edges("size:50% align:right");
+    near(&[right], &[0.0]);
+    assert!(left > 100.0, "{left}");
+    let (left, right) = edges("size:50%");
+    near(&[left], &[right]);
+    // Drawn so.
+    let mut cx = TestAppContext::with_native_text();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let cue = Arc::new(CueContent {
+        texts: vec![vtt("HHHH", "position:0%,line-left size:50% align:left")],
+        bitmaps: Vec::new(),
+    });
+    let font = SharedString::from(FONT);
+    let paints = cx.add_empty_window().update(|window, _| {
+        raster::text_overlay(
+            &[cue],
+            &plain(),
+            &font,
+            (640.0, 360.0),
+            None,
+            &mut Places::default(),
+            window,
+        )
+    });
+    let mut picture = canvas(640, 360, |_, _| [GREY; 3]);
+    raster::draw_text(&mut picture, &paints, &text_system);
+    cx.quit();
+    let [left, ..] = ink(&picture).expect("drawn");
+    assert!(left < 8.0, "at the left: {left}");
 }

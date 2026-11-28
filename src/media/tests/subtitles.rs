@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use subtitles::ass::{self, Moment};
 use subtitles::testing::pgs;
+use subtitles::webvtt::CueBox;
 use subtitles::{Cue, Fonts, Text};
 
 use super::attached_fonts;
@@ -140,6 +141,29 @@ fn decoded(name: &str, contents: &str) -> Vec<Text> {
         .iter()
         .flat_map(|cue| cue.content.iter().flat_map(|content| content.texts.clone()))
         .collect()
+}
+
+#[test]
+fn a_webvtt_cues_settings_place_its_box() {
+    let vtt = "WEBVTT\n\n\
+               00:00.000 --> 00:01.000 line:12 position:10%,line-left size:50% align:start\n\
+               Up\nhere\n\n\
+               00:01.000 --> 00:02.000\nDown\n\n\
+               00:02.000 --> 00:03.000 vertical:rl\nPassed over\n\n";
+    let placed: Vec<_> = decoded("placed.vtt", vtt)
+        .iter()
+        .map(|text| (text.text.clone(), text.cue_box))
+        .collect();
+    let cue_box = CueBox::of("line:12 position:10%,line-left size:50% align:start");
+    assert!(cue_box.is_some());
+    assert_eq!(
+        placed,
+        [
+            ("Up\nhere".to_owned(), cue_box),
+            ("Down".to_owned(), None),
+            ("Passed over".to_owned(), None),
+        ]
+    );
 }
 
 #[test]

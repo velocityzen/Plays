@@ -2,7 +2,8 @@
 //! subtitle file, read once and written as WebVTT (for HLS and Chromecast)
 //! or SRT (for DLNA TVs). Italic and bold are kept, and in WebVTT where a
 //! cue goes: at the top, in the middle or at the bottom, to the left, in
-//! the centre or to the right, as its ASS style or tags put it. Picture
+//! the centre or to the right, as its ASS style or tags put it, or in the
+//! box a WebVTT cue's settings give it. Picture
 //! subtitles (PGS, DVD) have no text: they go drawn into the
 //! video, where it is re-encoded (see `overlay`).
 
@@ -15,6 +16,8 @@ use std::sync::atomic::AtomicBool;
 use ffmpeg::codec::subtitle::Rect;
 use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
+
+use subtitles::webvtt::CueBox;
 
 use crate::Error;
 use crate::media::{self, Source};
@@ -53,6 +56,8 @@ pub(crate) struct Cue {
     pub end: f64,
     pub spans: Vec<Span>,
     pub placement: Placement,
+    /// Where a WebVTT cue's settings put its box, over `placement`.
+    pub cue_box: Option<CueBox>,
 }
 
 /// Where a cue goes on the picture, in thirds of it. Bottom centre, where
@@ -363,11 +368,13 @@ pub(crate) fn read(
         if spans.is_empty() {
             continue;
         }
+        let cue_box = ffmpeg_safe::cue_settings(&packet).and_then(|settings| CueBox::of(&settings));
         let cue = |end| Cue {
             start,
             end,
             spans,
             placement: placement_of(subtitle, &styles),
+            cue_box,
         };
         match end {
             // Till the next, or for as long as cues of unknown length show.
@@ -685,12 +692,15 @@ pub(crate) fn webvtt(cues: &[Cue], range: Option<(f64, f64)>, mpegts: Option<u64
         }
         let _ = write!(
             out,
-            "{} --> {}{}\n{}\n\n",
+            "{} --> {}",
             timestamp(cue.start, '.'),
-            timestamp(cue.end, '.'),
-            cue.placement.webvtt(),
-            markup(cue, true)
+            timestamp(cue.end, '.')
         );
+        let _ = match cue.cue_box {
+            Some(cue_box) => write!(out, "{cue_box}"),
+            None => out.write_str(&cue.placement.webvtt()),
+        };
+        let _ = write!(out, "\n{}\n\n", markup(cue, true));
     }
     out
 }
