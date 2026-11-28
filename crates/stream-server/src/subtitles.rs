@@ -98,10 +98,14 @@ pub(crate) fn read(
     }
     // An embedded track is timed from the start of the media it is in; a
     // file from zero, where the media starts too.
-    let (mut input, offset, index, encoding, class) = match subtitles {
+    let (mut input, offset, (index, file), encoding, class) = match subtitles {
         SubtitleSource::Track(index) => {
             let (input, offset) = ahead(source, stop)?;
-            (input, offset, *index, None, None)
+            let file = match source {
+                Source::File(path) => Some(path.as_path()),
+                Source::Stream { .. } => None,
+            };
+            (input, offset, (*index, file), None, None)
         }
         SubtitleSource::File {
             path,
@@ -112,7 +116,7 @@ pub(crate) fn read(
             ffmpeg_safe::input_file(path)
                 .map_err(|err| Error::Source(format!("can't open {}: {err}", path.display())))?,
             0.0,
-            *stream,
+            (*stream, Some(path.as_path())),
             encoding.as_deref(),
             class.as_deref(),
         ),
@@ -121,7 +125,7 @@ pub(crate) fn read(
             return Err(Error::Unsupported("pictures have no text to serve".into()));
         }
     };
-    let (parameters, time_base) = {
+    let (parameters, time_base, id) = {
         let stream = input
             .stream(index)
             .ok_or_else(|| Error::Unsupported(format!("there is no stream {index}")))?;
@@ -130,9 +134,14 @@ pub(crate) fn read(
                 "stream {index} isn't subtitles"
             )));
         }
-        (stream.parameters(), stream.time_base())
+        (stream.parameters(), stream.time_base(), stream.id())
     };
     if let Some(demuxed) = demuxed_of(&parameters) {
+        // Where its file's movie says more of it than FFmpeg gives.
+        let demuxed = match file {
+            Some(path) => demuxed.in_file(path, id),
+            None => demuxed,
+        };
         return Ok(read_demuxed(
             &mut input,
             (index, f64::from(time_base)),

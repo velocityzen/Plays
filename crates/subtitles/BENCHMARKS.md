@@ -70,6 +70,14 @@ Measured with MM-615; timed text with MM-616.
 | `mp4_sample`: two cues, each placed | 5 | 0 | 1.71 KB | 998 ns |
 | `ttml_sample`: two paragraphs | 20 | 3 | 3.60 KB | 2.1 µs |
 
+## moov, a file's text tracks
+
+Measured with MM-615.
+
+| | Allocations | Grows | Bytes | Time |
+|-|-:|-:|-:|-:|
+| `movie_read`: video, sound and WebVTT, after their media | 2 | 0 | 302 B | 188 ns |
+
 ## cue, a frame
 
 | | Allocations | Grows | Bytes | Time |

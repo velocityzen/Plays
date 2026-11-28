@@ -379,8 +379,9 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_tracks_the_crate_reads() {
         [(0.5, "Hi".to_owned()), (1.2, "Bye".to_owned())]
     );
     // Timed on the media's, which starts half a second in, their settings
-    // placing the first, a Matroska track's header styling it (FFmpeg
-    // keeps no MP4 track's), and a block of no length shown till the next.
+    // placing the first, their track's header styling it (an MP4's read
+    // from its movie, as FFmpeg keeps none), and a block of no length
+    // shown till the next.
     let seen = |path: &Path| {
         let stop = AtomicBool::new(false);
         let (mut decoder, mut file) = SubtitleFile::open((path, 0), 0, &video, &stop).unwrap();
@@ -404,7 +405,7 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_tracks_the_crate_reads() {
     assert_eq!(
         seen(&mp4),
         [
-            (0.0, Some(0.5), (None, true)),
+            (0.0, Some(0.5), (Some(0xFF_0000), true)),
             (0.5, Some(1.5), (None, false))
         ]
     );

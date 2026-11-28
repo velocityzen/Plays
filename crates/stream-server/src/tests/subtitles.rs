@@ -372,25 +372,31 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
         (1000, 0, "Bye", None),
     ];
     let mkv = written("demuxed", "webvtt.mkv", webvtt_mkv(header, &blocks));
-    // Their settings place the first, and a Matroska track's header styles
-    // it: FFmpeg keeps no MP4 track's. A block of no length shows till the
-    // next, or a while.
+    // Their settings place the first, and their track's header styles it,
+    // an MP4's read from its movie, as FFmpeg keeps none. A block of no
+    // length shows till the next, or a while.
     let cast = |hi, bye| {
         format!(
             "WEBVTT\n\n00:00:00.500 --> 00:00:01.000 line:0\n{hi}\n\n\
              00:00:01.000 --> 00:00:0{bye}.000\nBye\n\n"
         )
     };
-    assert_eq!(webvtt(&cues_of(mp4), None, None), cast("Hi", 2));
+    assert_eq!(
+        webvtt(&cues_of(mp4.clone()), None, None),
+        cast("<i>Hi</i>", 2)
+    );
     assert_eq!(
         webvtt(&cues_of(mkv.clone()), None, None),
         cast("<i>Hi</i>", 5)
     );
     // A video's own, timed on it from where it starts.
     let stop = Arc::new(AtomicBool::new(false));
-    let own = read(&SubtitleSource::Track(0), &Source::File(mkv), stop).unwrap();
+    let own = read(&SubtitleSource::Track(0), &Source::File(mkv), stop.clone()).unwrap();
     let times: Vec<_> = own.iter().map(|cue| (cue.start, cue.end)).collect();
     assert_eq!(times, [(0.0, 0.5), (0.5, 4.5)]);
+    // An MP4's styled by its movie's header too.
+    let own = read(&SubtitleSource::Track(0), &Source::File(mp4), stop).unwrap();
+    assert_eq!(webvtt(&own, None, None), cast("<i>Hi</i>", 2));
     // TTML's, its second track's alone.
     let srt = |name, text| {
         let cue = format!("1\n00:00:00,500 --> 00:00:01,000\n{text}\n");

@@ -148,7 +148,8 @@ stacks it up from its region's bottom, newest last, cut off at its top;
 In MP4 (`wvtt`), which FFmpeg reads as data, and Matroska
 (`S_TEXT/WEBVTT`), which it can't name: each cue's identifier, settings
 and payload, as a sample's boxes or a block and its addition hold them; a
-Matroska track's header as a file's.
+Matroska track's header as a file's; an MP4 track's (`vttC`), which
+FFmpeg drops, read from its file's `moov`, where it's a file.
 
 Written, for casts: words, italics and bold, escaped; each cue in its box,
 else its row and column.
@@ -171,7 +172,6 @@ Different on purpose:
 To do:
 
 - MM-631 `vertical`, laid out across for now
-- MM-615 an MP4 track's header (`vttC`), which FFmpeg drops
 
 ## MP4 timed text (mov_text, tx3g)
 

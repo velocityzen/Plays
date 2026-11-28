@@ -308,7 +308,8 @@ flowchart LR
   times, styles and regions; in MP4), `mov_text/` (MP4 timed text's
   sample entry, and its samples a moment at a time), `demuxed.rs` (what
   FFmpeg demuxes but can't decode, or not all of, by its codec, tag and
-  header); what each format does and what's left:
+  header), `moov.rs` (an MP4 file's text tracks, as its `moov` describes
+  them); what each format does and what's left:
   `crates/subtitles/FEATURES.md`; its allocations and times:
   `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video, each stream a

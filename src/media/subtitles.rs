@@ -233,6 +233,15 @@ impl SubtitleDecoder {
         self
     }
 
+    /// As it is, read as its stream of ID `id` (FFmpeg's) in the file at
+    /// `path` is, where the file's movie says more of it than FFmpeg gives
+    /// (`Demuxed::in_file`).
+    #[must_use]
+    pub fn in_file(mut self, path: &Path, id: i32) -> Self {
+        self.demuxed = self.demuxed.map(|demuxed| demuxed.in_file(path, id));
+        self
+    }
+
     pub fn reset(&mut self) {
         if let Some(decoder) = &mut self.decoder {
             decoder.flush();

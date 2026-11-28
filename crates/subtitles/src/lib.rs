@@ -7,7 +7,9 @@
 //! - TTML files, which FFmpeg can't read, read whole (`ttml`)
 //! - what FFmpeg demuxes but can't decode, read from its packets:
 //!   WebVTT in MP4 and Matroska, TTML in MP4, and MP4 timed text, whose
-//!   decoder reads only some of it (`demuxed`, `mov_text`)
+//!   decoder reads only some of it (`demuxed`, `mov_text`), and what an
+//!   MP4 file's `moov` says of their tracks that FFmpeg passes over
+//!   (`moov`)
 //! - cues written as WebVTT and SubRip, as casts take them (`webvtt`,
 //!   `srt`)
 //! - CEA-608 captions read from a video's own packets (`captions`)
@@ -29,6 +31,7 @@ pub mod bitmap;
 pub mod captions;
 mod cue;
 pub mod demuxed;
+pub mod moov;
 pub mod mov_text;
 #[cfg(feature = "gpui")]
 pub mod render;

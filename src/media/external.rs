@@ -465,6 +465,7 @@ impl SubtitleFile {
             .filter(|stream| ffmpeg_safe::is_subtitles(&stream.parameters()))
             .context("it has no such subtitles")?;
         let stream_index = stream.index();
+        let id = stream.id();
         let time_base = stream.time_base();
         let parameters = stream.parameters();
         let encoding = text_encoding(path);
@@ -480,7 +481,8 @@ impl SubtitleFile {
             encoding,
             fonts,
             None,
-        )?;
+        )?
+        .in_file(path, id);
         // FFmpeg drops a WebVTT file's STYLE and REGION blocks.
         if input.format().name() == "webvtt" {
             decoder = decoder.styled(webvtt_header(path));

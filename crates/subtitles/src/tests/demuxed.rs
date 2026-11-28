@@ -1,6 +1,6 @@
 use super::*;
 use crate::Placement;
-use crate::testing::{mov_text_entry, mov_text_sample};
+use crate::testing::{mov_text_entry, mov_text_sample, webvtt_mp4};
 use crate::webvtt::{matroska, mp4};
 
 /// A box of `kind` holding `content`.
@@ -164,4 +164,49 @@ fn a_packets_cues_are_read_as_its_container_holds_them() {
     );
     assert_eq!(given(&movtext, &[0, 0], None, (1.0, None)), []);
     assert_eq!(given(&movtext, &[0], None, (1.0, None)), []);
+}
+
+#[test]
+fn an_mp4_webvtt_tracks_header_is_its_files_sample_entrys() {
+    let given_header = Demuxed::of("none", mp4::TAG, b"").unwrap();
+    assert_eq!(
+        given_header,
+        Demuxed::Mp4Webvtt(Header::default()),
+        "FFmpeg's"
+    );
+    assert!(given_header.in_moov());
+    let others = [
+        Demuxed::MatroskaWebvtt(Header::default()),
+        Demuxed::Ttml(ttml::mp4::TAG),
+        Demuxed::MovText(mov_text::Entry::default()),
+    ];
+    assert!(!others.iter().any(Demuxed::in_moov));
+    let track = moov::Track {
+        code: *b"wvtt",
+        entry: boxed(b"vttC", b"WEBVTT\n\nSTYLE\n::cue { color: red }\n"),
+        ..moov::Track::default()
+    };
+    let read = given_header.clone().in_track(&track);
+    let sample = boxed(b"vttc", &boxed(b"payl", b"Hi"));
+    assert_eq!(
+        given(&read, &sample, None, (1.0, None)),
+        [(1.0, None, vec![("Hi".to_owned(), Some(0xFF_0000), false)])]
+    );
+    // Another kind of track's, or another stream, as they are.
+    let timed_text = moov::Track {
+        code: *b"tx3g",
+        ..track.clone()
+    };
+    assert_eq!(given_header.clone().in_track(&timed_text), given_header);
+    let ttml = Demuxed::Ttml(ttml::mp4::TAG);
+    assert_eq!(ttml.clone().in_track(&track), ttml);
+    // Read from its file, by its stream's ID.
+    let folder = std::env::temp_dir().join("subtitles-tests/demuxed");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("webvtt.mp4");
+    let header = "WEBVTT\n\nSTYLE\n::cue { color: red }\n";
+    std::fs::write(&path, webvtt_mp4(header, &[(500, &[])])).unwrap();
+    assert_eq!(given_header.clone().in_file(&path, 1), read);
+    assert_eq!(given_header.clone().in_file(&path, 2), given_header);
+    assert_eq!(ttml.clone().in_file(&path, 1), ttml);
 }

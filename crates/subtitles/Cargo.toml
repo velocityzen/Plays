@@ -71,6 +71,10 @@ name = "demuxed"
 harness = false
 
 [[bench]]
+name = "moov"
+harness = false
+
+[[bench]]
 name = "render"
 harness = false
 required-features = ["gpui"]

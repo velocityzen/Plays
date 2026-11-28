@@ -350,6 +350,8 @@ pub(crate) fn fetch_small(url: &str, limit: usize) -> Result<Option<fetch::Fetch
 /// What the decode thread keeps of each stream once the demux thread has the file.
 struct StreamInfo {
     index: usize,
+    /// Its container's ID of it: an MP4 track's.
+    id: i32,
     parameters: codec::Parameters,
     time_base: Rational,
     /// For video, when the file gives a plausible one.
@@ -366,6 +368,7 @@ impl StreamInfo {
         let parameters = stream.parameters();
         Self {
             index: stream.index(),
+            id: stream.id(),
             // An attachment's are the file it holds: the fonts among them
             // are kept as `Decoders::fonts`, the rest not at all.
             parameters: if parameters.medium() == media::Type::Attachment {
@@ -426,6 +429,9 @@ struct Decoders {
     fonts: Option<Arc<Fonts>>,
     /// The IFO beside a DVD's VOB, which its subpictures' palette is in.
     palette: Option<PathBuf>,
+    /// The file it is, where it's one, whose movie may say more of its
+    /// subtitles than FFmpeg gives.
+    file: Option<PathBuf>,
     video: Option<VideoDecoder>,
     audio: Option<AudioDecoder>,
     subtitle: Option<SubtitleDecoder>,
@@ -443,8 +449,16 @@ struct Decoders {
 }
 
 impl Decoders {
-    /// For `input`'s streams, none of them open.
-    fn new(input: &ffmpeg::format::context::Input, options: DecodeOptions) -> Self {
+    /// For `input`'s streams, opened from `source`, none of them open.
+    fn new(
+        input: &ffmpeg::format::context::Input,
+        options: DecodeOptions,
+        source: &Source,
+    ) -> Self {
+        let file = match source {
+            Source::File(path) => Some(path.clone()),
+            Source::Url(_) => None,
+        };
         Self {
             streams: input.streams().map(|s| StreamInfo::of(&s)).collect(),
             options,
@@ -452,7 +466,8 @@ impl Decoders {
             frame_rate: None,
             files: Vec::new(),
             fonts: Fonts::new(attached_fonts(input), None),
-            palette: None,
+            palette: file.as_deref().and_then(vobsub::ifo_beside),
+            file,
             video: None,
             audio: None,
             subtitle: None,
@@ -486,7 +501,7 @@ impl Decoders {
     /// A decoder for subtitle stream `index`.
     fn open_subtitles(&self, index: usize) -> Result<SubtitleDecoder> {
         let stream = self.stream(index)?;
-        SubtitleDecoder::new(
+        let decoder = SubtitleDecoder::new(
             index,
             &stream.parameters,
             stream.time_base,
@@ -494,7 +509,11 @@ impl Decoders {
             None,
             self.fonts.clone(),
             self.palette.as_deref(),
-        )
+        )?;
+        Ok(match &self.file {
+            Some(path) => decoder.in_file(path, stream.id),
+            None => decoder,
+        })
     }
 
     /// Start reading subtitles `index` if they come from a file, on a
@@ -771,10 +790,7 @@ fn run(
     })?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
-    let mut decoders = Decoders::new(&input, options);
-    if let Source::File(path) = source {
-        decoders.palette = vobsub::ifo_beside(path);
-    }
+    let mut decoders = Decoders::new(&input, options, source);
     if let Some(looking) = looking {
         add_subtitle_files(looking, &mut tracks, &mut decoders);
     }
