@@ -396,8 +396,9 @@ struct Decoders {
     /// are timed in when they don't say how many a second.
     frame_rate: Option<f64>,
     /// The subtitle streams of the files beside the video, numbered after
-    /// its streams: each file, and the stream's index in it.
-    files: Vec<(PathBuf, usize)>,
+    /// its streams: each file, the stream's index in it, and the SAMI
+    /// class it shows, if it shows one alone.
+    files: Vec<(PathBuf, usize, Option<String>)>,
     /// The fonts the file's attachments hold, which its ASS and SSA tracks,
     /// and those of the files beside it, are drawn with.
     fonts: Option<Arc<Fonts>>,
@@ -784,8 +785,8 @@ fn add_subtitle_files(
         // Numbered as its file numbers it, till now.
         let stream = track.index;
         track.index = decoders.streams.len() + decoders.files.len();
+        decoders.files.push((path, stream, track.class.clone()));
         tracks.push(track);
-        decoders.files.push((path, stream));
     }
 }
 

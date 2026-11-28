@@ -737,6 +737,7 @@ fn with_encoding(mut choice: SubtitleChoice) -> SubtitleChoice {
     if let SubtitleSource::File {
         path,
         encoding: encoding @ None,
+        ..
     } = &mut choice.source
     {
         *encoding = text_encoding(path).map(str::to_owned);

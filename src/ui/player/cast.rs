@@ -779,6 +779,7 @@ pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoi
         Some(path) => SubtitleSource::File {
             path: path.clone(),
             encoding: None,
+            class: track.class.clone(),
         },
         None => SubtitleSource::Track(index),
     };

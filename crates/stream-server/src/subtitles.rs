@@ -17,6 +17,7 @@ use ffmpeg::codec::subtitle::Rect;
 use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
+use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::webvtt::CueBox;
 
@@ -39,10 +40,13 @@ pub enum SubtitleSource {
     /// where that is re-encoded.
     Track(usize),
     /// A subtitle file (SRT, ASS, WebVTT and the like), with its text's
-    /// encoding by iconv name when it is neither UTF-8 nor UTF-16.
+    /// encoding by iconv name when it is neither UTF-8 nor UTF-16, and
+    /// the class of a SAMI file's paragraphs to show, where it's one
+    /// language of several.
     File {
         path: PathBuf,
         encoding: Option<String>,
+        class: Option<String>,
     },
 }
 
@@ -295,7 +299,7 @@ pub(crate) fn read(
             }
             (media::open(source, stop)?, None)
         }
-        SubtitleSource::File { path, encoding } => (
+        SubtitleSource::File { path, encoding, .. } => (
             ffmpeg_safe::input_file(path)
                 .map_err(|err| Error::Source(format!("can't open {}: {err}", path.display())))?,
             encoding.as_deref(),
@@ -340,8 +344,11 @@ pub(crate) fn read(
     set_discard(&mut input, Some(index));
 
     let time_base = f64::from(time_base);
-    let till_next = ffmpeg_safe::shown_till_next(parameters.id());
-    let mut words = Words::of_track(parameters.id(), encoding);
+    let class = match subtitles {
+        SubtitleSource::File { class, .. } => class.as_deref(),
+        SubtitleSource::Track(_) => None,
+    };
+    let mut words = Words::of_track(parameters.id(), encoding, class);
     let mut cues = Vec::new();
     // The cue shown till the next, while it shows.
     let mut showing: Option<Cue> = None;
@@ -349,17 +356,9 @@ pub(crate) fn read(
         if stream.index() != index {
             continue;
         }
-        let mut subtitle = Decoded(ffmpeg::Subtitle::new());
-        match decoder.decode(&packet, &mut subtitle.0) {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(err) => {
-                log::debug!("a cue didn't decode: {err}");
-                continue;
-            }
-        }
-        let subtitle = &subtitle.0;
-        let Some((start, end)) = times(subtitle, &packet, (time_base, offset), till_next) else {
+        let Some((start, end, spans, placement)) =
+            words.cue(&mut decoder, &packet, (time_base, offset), &styles)
+        else {
             continue;
         };
         if let Some(shown) = showing.take()
@@ -370,7 +369,6 @@ pub(crate) fn read(
                 ..shown
             });
         }
-        let (spans, placement) = words.of(subtitle, &packet, &styles);
         if spans.is_empty() {
             continue;
         }
@@ -424,24 +422,77 @@ fn times(
     Some((start, end))
 }
 
+/// A cue a packet gives: when it starts, and ends unless it's shown till
+/// the next, its words, and where they go.
+type Given = (f64, Option<f64>, Vec<Span>, Placement);
+
 /// How a track's words are read.
-struct Words {
+struct Words<'a> {
     /// Its text, in the encoding its file was found in, or looks to be in.
     text: SubtitleText,
+    /// Whether its cues are given as they show, each till the next.
+    till_next: bool,
     /// Whether it's SubRip, read as its packets have it, into `line`, an
     /// event of its own.
     srt: bool,
+    /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
+    /// `line`: its paragraphs of `class` alone, if it's given one.
+    sami: Option<sami::Reader>,
+    class: Option<&'a str>,
     line: String,
 }
 
-impl Words {
-    /// A track of format `id`, its file found to be in `encoding`.
-    fn of_track(id: ffmpeg::codec::Id, encoding: Option<&str>) -> Self {
+impl<'a> Words<'a> {
+    /// A track of format `id`, its file found to be in `encoding`, showing
+    /// a SAMI file's paragraphs of `class` alone, if it's given one.
+    fn of_track(id: ffmpeg::codec::Id, encoding: Option<&str>, class: Option<&'a str>) -> Self {
         Self {
             text: SubtitleText::told(encoding),
+            till_next: ffmpeg_safe::shown_till_next(id),
             srt: id == ffmpeg::codec::Id::SUBRIP,
+            sami: (id == ffmpeg::codec::Id::SAMI).then(sami::Reader::default),
+            class,
             line: String::new(),
         }
+    }
+
+    /// The cue `packet` gives, timed on the media's timeline, which starts
+    /// at `offset` in its timestamps, `time_base` apart, placed as
+    /// `styles` place it. SAMI's, which `decoder` isn't given, show till
+    /// the next SYNC of their class: FFmpeg's decoder joins every class's
+    /// paragraphs, and turns away a SYNC any of which clears.
+    fn cue(
+        &mut self,
+        decoder: &mut ffmpeg::decoder::Subtitle,
+        packet: &ffmpeg::Packet,
+        (time_base, offset): (f64, f64),
+        styles: &Styles,
+    ) -> Option<Given> {
+        if let Some(reader) = &mut self.sami {
+            let start = packet.pts()? as f64 * time_base - offset;
+            self.line.clear();
+            self.line.push_str(SRT_EVENT);
+            let source = self.text.packet(packet);
+            let spans = match reader.to_ass(&source, self.class, &mut self.line) {
+                Synced::Passes => return None,
+                Synced::Clears => Vec::new(),
+                Synced::Shows => tidy(from_ass(dialogue_text(&self.line))),
+            };
+            return Some((start, None, spans, styles.placement(&self.line)));
+        }
+        let mut subtitle = Decoded(ffmpeg::Subtitle::new());
+        match decoder.decode(packet, &mut subtitle.0) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(err) => {
+                log::debug!("a cue didn't decode: {err}");
+                return None;
+            }
+        }
+        let subtitle = &subtitle.0;
+        let (start, end) = times(subtitle, packet, (time_base, offset), self.till_next)?;
+        let (spans, placement) = self.of(subtitle, packet, styles);
+        Some((start, end, spans, placement))
     }
 
     /// The words of a decoded `subtitle` of `packet`, and where they go as

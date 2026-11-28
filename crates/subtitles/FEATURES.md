@@ -159,12 +159,15 @@ To do:
 
 ## SAMI
 
-Read: text, `<BR>`, `<b>`, `<i>`, `<u>`, `<s>`, `<font color>` (under file
-styles), Source as an italic line, `&nbsp;` that clears, encodings.
+Read as it's written, not as FFmpeg decodes it: text, `<BR>`, `<b>`,
+`<i>`, `<u>`, `<s>`, `<font color>` (under file styles), entities and
+ASS blocks as SubRip's; Source as an italic line; `&nbsp;` that clears;
+each class STYLE gives a language a track of its own, in that language,
+each cue showing till the next SYNC of its class; encodings; on screen
+and cast.
 
 To do:
 
-- MM-612 one language by CLASS, entities, STYLE
 - MM-611 `<font size>` and `<font face>`
 
 ## CEA-608

@@ -18,13 +18,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use ffmpeg::{Dictionary, Packet, media};
+use ffmpeg::{Dictionary, Packet, codec, media};
 use ffmpeg_next as ffmpeg;
 use subtitles::Fonts;
 
 use super::source::{is_file, is_folder};
 use super::subtitles::{SubtitleDecoder, attached_fonts};
-use super::tracks::{Track, language_code};
+use super::tracks::{Track, language_code, language_name};
 
 /// The subtitle files FFmpeg reads, by extension.
 const EXTENSIONS: &[&str] = &[
@@ -311,7 +311,8 @@ impl Found {
         let tracks: Vec<Track> = input
             .streams()
             .filter(|stream| stream.parameters().medium() == media::Type::Subtitle)
-            .filter_map(|stream| Track::of(&stream))
+            .filter_map(|stream| Some((Track::of(&stream)?, stream)))
+            .flat_map(|(track, stream)| by_class(track, &stream.parameters()))
             .map(|track| self.named(track))
             .collect();
         if tracks.is_empty() {
@@ -339,6 +340,37 @@ impl Found {
         }
         track
     }
+}
+
+/// `track` as the tracks it is: a SAMI stream whose header sets out
+/// several classes, each a language's, one a class, in its language and
+/// called as its class is, unless that's the language's name; else
+/// itself.
+fn by_class(track: Track, parameters: &codec::Parameters) -> Vec<Track> {
+    if parameters.id() != codec::Id::SAMI {
+        return vec![track];
+    }
+    let header = String::from_utf8_lossy(ffmpeg_safe::extradata(parameters));
+    let classes = subtitles::sami::classes(&header);
+    if classes.len() < 2 {
+        return vec![track];
+    }
+    classes
+        .into_iter()
+        .map(|class| {
+            let language = class
+                .language
+                .as_deref()
+                .and_then(|code| code.split(['-', '_']).next());
+            let named = |title: &String| language.is_some_and(|code| language_name(code) == *title);
+            Track {
+                title: class.title.filter(|title| !named(title)),
+                language: class.language,
+                class: Some(class.name),
+                ..track.clone()
+            }
+        })
+        .collect()
 }
 
 /// What a subtitle file takes from the video it goes with.
@@ -458,9 +490,10 @@ pub struct Reading {
 
 impl Reading {
     /// Read stream `stream` of the file at `path` as track `index`
-    /// (`SubtitleFile::open`), calling `done` once it has.
+    /// (`SubtitleFile::open`), showing a SAMI file's paragraphs of `class`
+    /// alone if it's given one, calling `done` once it has.
     pub fn start(
-        (path, stream): (PathBuf, usize),
+        (path, stream, class): (PathBuf, usize, Option<String>),
         index: usize,
         video: Video,
         done: impl FnOnce() + Send + 'static,
@@ -472,6 +505,7 @@ impl Reading {
             .name("subtitle file".into())
             .spawn(move || {
                 let file = SubtitleFile::open((&path, stream), index, &video, &stopped)
+                    .map(|(decoder, file)| (decoder.showing(class), file))
                     .with_context(|| format!("reading {}", path.display()));
                 if sender.send(file).is_ok() {
                     done();

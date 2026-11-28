@@ -2,8 +2,8 @@
 //!
 //! - cues, what each shows and when, kept around the playhead (`cue`)
 //! - each format's reading: ASS and SSA (`ass`), WebVTT (`webvtt`),
-//!   SubRip's markup (`srt`), plain text (`text`), and bitmaps' pictures
-//!   (`bitmap`)
+//!   SubRip's markup (`srt`), SAMI's SYNCs and classes (`sami`), plain
+//!   text (`text`), and bitmaps' pictures (`bitmap`)
 //! - how subtitles look, as the settings have it (`style`)
 //! - Y'CbCr encodings, which ASS colors are carried between (`ycbcr`)
 //! - with the `gpui` feature, their layout and drawing (`render`)
@@ -11,16 +11,16 @@
 //!   (`testing`)
 //!
 //! Decoding is FFmpeg's, outside: every text format reaches here as ASS
-//! events or plain text, but SubRip's, which comes as it's written, and
-//! bitmaps as palette indices. Where a picture
-//! shows, turned and cropped, is the player's to say, through
-//! `render::Framing`.
+//! events or plain text, but SubRip's and SAMI's, which come as they're
+//! written, and bitmaps as palette indices. Where a picture shows, turned
+//! and cropped, is the player's to say, through `render::Framing`.
 
 pub mod ass;
 pub mod bitmap;
 mod cue;
 #[cfg(feature = "gpui")]
 pub mod render;
+pub mod sami;
 pub mod srt;
 mod style;
 #[cfg(any(test, feature = "testing"))]

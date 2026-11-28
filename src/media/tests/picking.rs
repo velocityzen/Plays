@@ -13,6 +13,7 @@ fn track(index: usize, kind: TrackKind, language: Option<&str>) -> Track {
         forced: false,
         hearing_impaired: false,
         file: None,
+        class: None,
     }
 }
 

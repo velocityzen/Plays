@@ -1431,6 +1431,7 @@ fn serves_subtitles_from_a_file() {
     request_.subtitles = Some(SubtitleSource::File {
         path: fixture("clip.srt"),
         encoding: None,
+        class: None,
     });
     let cast = server.add(request_, LOCALHOST).unwrap();
     let vtt = get(&cast.webvtt_url().unwrap());
@@ -1455,6 +1456,7 @@ fn serves_subtitles_later_or_earlier_than_their_times() {
         request.subtitles = Some(SubtitleSource::File {
             path: fixture("clip.srt"),
             encoding: None,
+            class: None,
         });
         request.subtitle_delay = delay;
         server.add(request, LOCALHOST).unwrap()

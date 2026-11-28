@@ -290,19 +290,21 @@ flowchart LR
 ## Subtitles
 
 - `src/media/subtitles.rs`: FFmpeg's decoding into the crate's cues: text
-  as ASS lines or plain, SubRip's as its packets have it, WebVTT's
-  settings beside it, bitmaps as palette indices placed in fractions of
-  the picture
+  as ASS lines or plain, SubRip's and SAMI's as their packets have them,
+  WebVTT's settings beside it, bitmaps as palette indices placed in
+  fractions of the picture
 - `crates/subtitles`: cues, karaoke sung and lines that move, fade or
   change worked out as they play (`cue.rs`); a folder for each format:
   `ass/` (a script's header, its events' fields, their override tags, a
   line read once into what its tags do and worked out at a moment from
-  it), `webvtt/`, `srt/` (SubRip's markup as ASS), `text/`,
+  it), `webvtt/`, `srt/` (SubRip's and SAMI's markup as ASS), `sami/`
+  (a SYNC's paragraphs of a class, a header's classes), `text/`,
   `bitmap/`; what each
   format does and what's left: `crates/subtitles/FEATURES.md`; its
   allocations and times: `crates/subtitles/BENCHMARKS.md`
-- `src/media/external.rs`: subtitle files beside a video; encoding by
-  `chardetng`, converted by FFmpeg's iconv
+- `src/media/external.rs`: subtitle files beside a video, each stream a
+  track, a SAMI file's classes each one; encoding by `chardetng`,
+  converted by FFmpeg's iconv
 - `crates/subtitles/src/render/` (`gpui`): text laid out in the settings'
   style (`layout.rs`) or as its script has it (`styled.rs`), painted over
   a block's picture and the Settings preview (`paint.rs`), and drawn into

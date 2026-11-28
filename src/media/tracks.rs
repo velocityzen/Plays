@@ -37,6 +37,9 @@ pub struct Track {
     /// The subtitle file, for subtitles beside the video rather than a
     /// stream in it.
     pub file: Option<PathBuf>,
+    /// The class of a SAMI file's paragraphs it shows, where the file
+    /// sets out several, each a language's.
+    pub class: Option<String>,
 }
 
 impl Track {
@@ -83,6 +86,7 @@ impl Track {
             forced: disposition.contains(Disposition::FORCED),
             hearing_impaired: disposition.contains(Disposition::HEARING_IMPAIRED),
             file: None,
+            class: None,
         })
     }
 

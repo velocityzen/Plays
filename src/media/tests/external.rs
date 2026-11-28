@@ -297,6 +297,93 @@ fn a_files_subtitle_streams_are_its_tracks_each_playing_its_own() {
     }
 }
 
+/// A SAMI file's header, setting out `classes`.
+fn sami_with(classes: &str, body: &str) -> String {
+    format!(
+        "<SAMI>\n<HEAD>\n<STYLE TYPE=\"text/css\">\n<!--\nP {{ margin-left: 8pt; }}\n\
+         {classes}-->\n</STYLE>\n</HEAD>\n<BODY>\n{body}</BODY>\n</SAMI>\n"
+    )
+}
+
+/// What the SAMI file at `path` shows of `class`, or of all its classes,
+/// and when, on a timeline half a second in: each cue's text, or none
+/// where it clears.
+fn synced(path: &Path, class: Option<&str>) -> Vec<(f64, Option<String>)> {
+    let (decoder, mut file) =
+        SubtitleFile::open((path, 0), 0, &Video::default(), &AtomicBool::new(false)).unwrap();
+    let mut decoder = decoder.showing(class.map(str::to_owned));
+    let mut cues = Vec::new();
+    while let Some(packet) = file.next(f64::INFINITY) {
+        let Some(cue) = decoder.decode(packet, 0.5) else {
+            continue;
+        };
+        // Each till the next of its class.
+        assert_eq!(cue.end, None);
+        let text = cue.content.map(|content| content.texts[0].text.clone());
+        cues.push((cue.start, text));
+    }
+    cues
+}
+
+#[test]
+fn a_sami_files_languages_are_tracks_of_their_own_each_showing_its_own() {
+    let classes = ".KRCC { Name: Korean; lang: ko-KR; SAMIType: CC; }\n\
+                   .ENCC { Name: English captions; lang: en-US; SAMIType: CC; }\n";
+    let body = "<SYNC Start=1000><P Class=KRCC>안녕<P Class=ENCC>Hello &amp; <i>hi</i>\n\
+                <SYNC Start=2000><P Class=ENCC>&nbsp;\n\
+                <SYNC Start=3000><P Class=KRCC>&nbsp;<P Class=ENCC>Bye\n";
+    let one = ".ENCC { Name: English; lang: en-US; }\n";
+    let folder = folder_of(
+        "sami-languages",
+        &[
+            ("Movie.smi", &sami_with(classes, body)),
+            ("One.smi", &sami_with(one, body)),
+        ],
+    );
+    let path = folder.join("Movie.smi");
+    let found = |path: &Path| {
+        let found = Found {
+            path: path.to_owned(),
+            naming: Naming::default(),
+        };
+        found
+            .tracks()
+            .unwrap()
+            .into_iter()
+            .map(|track| (track.index, track.language, track.title, track.class))
+            .collect::<Vec<_>>()
+    };
+    let some = |text: &str| Some(text.to_owned());
+    // A class's name that's its language's says nothing more.
+    assert_eq!(
+        found(&path),
+        [
+            (0, some("ko-KR"), None, some("KRCC")),
+            (0, some("en-US"), some("English captions"), some("ENCC")),
+        ]
+    );
+    // One class is the file's one track.
+    assert_eq!(
+        found(&folder.join("One.smi")),
+        [(0, None, some("One.smi"), None)]
+    );
+    // Each shows till the next SYNC of its class.
+    assert_eq!(
+        synced(&path, Some("KRCC")),
+        [(0.5, some("안녕")), (2.5, None)]
+    );
+    assert_eq!(
+        synced(&path, Some("ENCC")),
+        [(0.5, some("Hello & hi")), (1.5, None), (2.5, some("Bye"))]
+    );
+    // All of them, as FFmpeg joins them, a SYNC any of which clears
+    // clearing.
+    assert_eq!(
+        synced(&path, None),
+        [(0.5, some("안녕\nHello & hi")), (1.5, None), (2.5, None)]
+    );
+}
+
 #[test]
 fn microdvd_without_a_frame_rate_is_timed_in_the_videos_frames() {
     let folder = folder_of(

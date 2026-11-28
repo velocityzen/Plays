@@ -257,9 +257,15 @@ fn written(test: &str, name: &str, text: impl AsRef<[u8]>) -> std::path::PathBuf
 }
 
 fn cues_of(path: std::path::PathBuf) -> Vec<Cue> {
+    cues_of_class(path, None)
+}
+
+/// The cues of a file, of a SAMI file's `class` alone if it's given one.
+fn cues_of_class(path: std::path::PathBuf, class: Option<&str>) -> Vec<Cue> {
     let subtitles = SubtitleSource::File {
         path,
         encoding: None,
+        class: class.map(str::to_owned),
     };
     let media = Source::File(std::path::PathBuf::from("unused.mp4"));
     read(&subtitles, &media, Arc::new(AtomicBool::new(false))).unwrap()
@@ -285,6 +291,54 @@ fn an_srt_cues_markup_and_coordinates_are_read_as_theyre_written() {
     assert_eq!(
         cues[0].spans,
         [span("Tom & Jerry", true, false), span(" <3", false, false)]
+    );
+}
+
+#[test]
+fn a_sami_files_class_shows_till_its_next_sync() {
+    let sami = "<SAMI>\n<HEAD>\n<STYLE TYPE=\"text/css\">\n<!--\n\
+                .KRCC { Name: Korean; lang: ko-KR; }\n\
+                .ENCC { Name: English; lang: en-US; }\n\
+                -->\n</STYLE>\n</HEAD>\n<BODY>\n\
+                <SYNC Start=1000><P Class=KRCC>안녕<P Class=ENCC>{\\an8}<i>Hello</i>\n\
+                <SYNC Start=2000><P Class=ENCC>&nbsp;\n\
+                <SYNC Start=3000><P Class=KRCC>&nbsp;<P Class=ENCC>Bye\n\
+                </BODY>\n</SAMI>\n";
+    let path = written("sami-classes", "classes.smi", sami);
+    let timed = |class| {
+        cues_of_class(path.clone(), class)
+            .into_iter()
+            .map(|cue| (cue.start, cue.end, cue.spans, cue.placement))
+            .collect::<Vec<_>>()
+    };
+    let plain = |text| vec![span(text, false, false)];
+    assert_eq!(
+        timed(Some("KRCC")),
+        [(1.0, 3.0, plain("안녕"), Placement::default())]
+    );
+    // The last for as long as cues of unknown length show.
+    assert_eq!(
+        timed(Some("ENCC")),
+        [
+            (1.0, 2.0, vec![span("Hello", true, false)], TOP),
+            (
+                3.0,
+                3.0 + UNKNOWN_LENGTH,
+                plain("Bye"),
+                Placement::default()
+            ),
+        ]
+    );
+    // All of them, as FFmpeg joins them, a SYNC any of which clears
+    // clearing.
+    assert_eq!(
+        timed(None),
+        [(
+            1.0,
+            2.0,
+            vec![span("안녕\n", false, false), span("Hello", true, false)],
+            TOP
+        )]
     );
 }
 

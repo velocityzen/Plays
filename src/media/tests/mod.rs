@@ -1679,6 +1679,32 @@ fn microdvd_beside_the_video_is_timed_in_its_frames() {
     assert_eq!(subtitles_at(&mut player, 2.08, &["Frames"]), ["Frames"]);
 }
 
+#[test]
+fn each_language_of_a_sami_file_beside_the_video_shows_its_own() {
+    let clip = clip_at_25("sami");
+    let sami = "<SAMI>\n<HEAD>\n<STYLE TYPE=\"text/css\">\n<!--\n\
+                .KRCC { Name: Korean; lang: ko-KR; }\n\
+                .ENCC { Name: English; lang: en-US; }\n\
+                -->\n</STYLE>\n</HEAD>\n<BODY>\n\
+                <SYNC Start=1000><P Class=KRCC>안녕<P Class=ENCC>Hello\n\
+                <SYNC Start=2000><P Class=ENCC>&nbsp;\n\
+                <SYNC Start=3000><P Class=KRCC>&nbsp;<P Class=ENCC>Bye\n\
+                </BODY>\n</SAMI>\n";
+    let path = in_own_folder(&clip, "sami-languages", &[("clip.smi", sami)]);
+    let (mut player, _mixer) = opened(path);
+    let info = player.info().unwrap();
+    let tracks: Vec<_> = info.tracks(TrackKind::Subtitle).cloned().collect();
+    let labels: Vec<_> = tracks.iter().map(|track| track.label(0)).collect();
+    assert_eq!(labels, ["Korean (KR)", "English (US)"]);
+    // Korean's still shows once English's clears.
+    player.select_track(TrackKind::Subtitle, Some(tracks[0].index));
+    assert_eq!(subtitles_at(&mut player, 2.5, &["안녕"]), ["안녕"]);
+    player.select_track(TrackKind::Subtitle, Some(tracks[1].index));
+    assert_eq!(subtitles_at(&mut player, 1.5, &["Hello"]), ["Hello"]);
+    assert_eq!(subtitles_at(&mut player, 2.5, &[]), Vec::<String>::new());
+    assert_eq!(subtitles_at(&mut player, 3.5, &["Bye"]), ["Bye"]);
+}
+
 /// A 10-second video, `clip.mkv`, with `files` beside it (name and what it
 /// says), in a folder of the test's own, `dir`.
 fn video_with_subtitle_files(dir: &str, files: &[(&str, &str)]) -> PathBuf {

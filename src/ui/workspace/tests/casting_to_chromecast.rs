@@ -386,6 +386,44 @@ fn other_subtitles_load_it_again_with_them(cx: &mut TestAppContext) {
     assert!(sent(&tv, "EDIT_TRACKS_INFO").is_empty());
 }
 
+#[gpui::test]
+fn a_sami_files_language_is_cast_alone(cx: &mut TestAppContext) {
+    let dir = crate::files::test_folder("chromecast-sami");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("clip-subs.mkv");
+    std::fs::copy(testing::fixture("clip-subs.mkv"), &file).unwrap();
+    std::fs::write(
+        dir.join("clip-subs.smi"),
+        "<SAMI>\n<HEAD>\n<STYLE TYPE=\"text/css\">\n<!--\n\
+         .KRCC { Name: Korean; lang: ko-KR; }\n\
+         .ENCC { Name: English; lang: en-US; }\n\
+         -->\n</STYLE>\n</HEAD>\n<BODY>\n\
+         <SYNC Start=200><P Class=KRCC>안녕<P Class=ENCC>Hello\n\
+         <SYNC Start=1000><P Class=KRCC>&nbsp;<P Class=ENCC>&nbsp;\n\
+         </BODY>\n</SAMI>\n",
+    )
+    .unwrap();
+    let tv = FakeDevice::start(Kind::Tv);
+    let (window, mut cx) = start(cx, &tv, file.to_str().unwrap(), true);
+    let view = block(window, &cx);
+    let english = view.read_with(&cx, |view, _| {
+        let info = view.player().info().unwrap();
+        info.tracks(TrackKind::Subtitle)
+            .find(|track| track.class.as_deref() == Some("ENCC"))
+            .map(|track| track.index)
+            .expect("English beside it")
+    });
+    view.update(&mut cx, |view, cx| {
+        view.select_track(TrackKind::Subtitle, Some(english), cx);
+    });
+    cast(&mut cx, &tv);
+    let track = last(&tv, "LOAD")["media"]["tracks"][0].clone();
+    assert_eq!(track["language"], "en-US");
+    let (_, vtt) = get(track["trackContentId"].as_str().unwrap());
+    let vtt = String::from_utf8(vtt).unwrap();
+    assert!(vtt.contains("Hello") && !vtt.contains("안녕"), "{vtt}");
+}
+
 /// Cast `clip.mp4` to a TV and end it there as `end` does: the block's
 /// cast ends too, leaving what plays there as it is.
 fn ends_the_cast(cx: &mut TestAppContext, end: impl FnOnce(&FakeDevice)) {

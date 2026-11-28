@@ -3,9 +3,9 @@
 //!
 //! FFmpeg turns every text format (WebVTT, MP4 timed text, ASS) into ASS
 //! dialogue lines, WebVTT's settings, which place its box, left beside its
-//! words; an ASS or SSA track's header is its script. SubRip is read as
-//! it's written, its markup by the `subtitles` crate, as FFmpeg strips
-//! some of it. Bitmap formats
+//! words; an ASS or SSA track's header is its script. SubRip and SAMI are
+//! read as they're written, their markup by the `subtitles` crate, as
+//! FFmpeg strips some of SubRip's and joins SAMI's languages. Bitmap formats
 //! (PGS, VobSub, DVB) become images placed on the picture as fractions of
 //! its size.
 
@@ -20,6 +20,7 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
 use subtitles::ass::{self, Dialogue, Script};
 use subtitles::bitmap::{Image, fit, pixels};
+use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
 use subtitles::webvtt::CueBox;
@@ -70,6 +71,10 @@ pub struct SubtitleDecoder {
     text: SubtitleText,
     /// Whether it's SubRip, read as its packets have it, into `line`.
     srt: bool,
+    /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
+    /// `line`: its paragraphs of `class` alone, if it's given one.
+    sami: Option<sami::Reader>,
+    class: Option<String>,
     line: String,
 }
 
@@ -99,8 +104,18 @@ impl SubtitleDecoder {
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
             text: SubtitleText::told(encoding),
             srt: parameters.id() == codec::Id::SUBRIP,
+            sami: (parameters.id() == codec::Id::SAMI).then(sami::Reader::default),
+            class: None,
             line: String::new(),
         })
+    }
+
+    /// Showing a SAMI file's paragraphs of `class` alone, if it's given
+    /// one, rather than all of them.
+    #[must_use]
+    pub fn showing(mut self, class: Option<String>) -> Self {
+        self.class = class;
+        self
     }
 
     pub fn reset(&mut self) {
@@ -110,6 +125,9 @@ impl SubtitleDecoder {
     /// Decode a packet into a cue, timed on the media's timeline (which
     /// starts at `offset` in the file's timestamps).
     pub fn decode(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
+        if self.sami.is_some() {
+            return self.sync(packet, offset);
+        }
         let mut subtitle = Decoded(ffmpeg::Subtitle::new());
         match self.decoder.decode(packet, &mut subtitle.0) {
             Ok(true) => {}
@@ -173,6 +191,29 @@ impl SubtitleDecoder {
             end.filter(|end| *end > start),
             (!content.is_empty()).then(|| Arc::new(content)),
         ))
+    }
+
+    /// A SAMI packet's cue, shown till the next of its class: FFmpeg's
+    /// decoder joins every class's paragraphs, ends each SYNC at the next
+    /// whatever its class, and turns away one any of which clears. None
+    /// for a SYNC with nothing of its class.
+    fn sync(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
+        let start = packet.pts()? as f64 * self.time_base - offset;
+        let reader = self.sami.as_mut()?;
+        self.line.clear();
+        let source = self.text.packet(packet);
+        let text = match reader.to_ass(&source, self.class.as_deref(), &mut self.line) {
+            Synced::Passes => return None,
+            Synced::Clears => None,
+            Synced::Shows => ass::parse(&self.line, None),
+        };
+        let content = text.map(|text| {
+            Arc::new(CueContent {
+                texts: vec![text],
+                ..CueContent::default()
+            })
+        });
+        Some(Cue::new(start, None, content))
     }
 
     /// The size bitmaps are placed on: the stream's own, else the video's.
