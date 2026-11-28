@@ -23,7 +23,7 @@ use ffmpeg::{Packet, Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
 use subtitles::ass::{self, Defaults, Script};
-use subtitles::bitmap::{Image, fit, pixels, vobsub};
+use subtitles::bitmap::{Image, fit, pgs, pixels, vobsub};
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
@@ -74,6 +74,8 @@ pub struct SubtitleDecoder {
     fitted: bool,
     /// What a VobSub track's index says of how its subpictures show.
     vobsub: vobsub::Index,
+    /// The part of each object a PGS track's latest composition shows.
+    pgs: Option<pgs::Crops>,
     /// Its text, read in the encoding its file was found in, or looks to
     /// be in, where it isn't UTF-8.
     text: SubtitleText,
@@ -129,6 +131,7 @@ impl SubtitleDecoder {
             till_next: ffmpeg_safe::shown_till_next(parameters.id()),
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
             vobsub: vobsub_index(parameters),
+            pgs: (parameters.id() == codec::Id::HDMV_PGS_SUBTITLE).then(pgs::Crops::default),
             text: SubtitleText::told(encoding),
             srt: parameters.id() == codec::Id::SUBRIP,
             webvtt: parameters.id() == codec::Id::WEBVTT,
@@ -165,6 +168,9 @@ impl SubtitleDecoder {
         if self.sami.is_some() {
             return self.sync(packet, offset);
         }
+        if let (Some(crops), Some(data)) = (&mut self.pgs, packet.data()) {
+            crops.read(data);
+        }
         let mut subtitle = Decoded(ffmpeg::Subtitle::new());
         match self.decoder.decode(packet, &mut subtitle.0) {
             Ok(true) => {}
@@ -194,7 +200,7 @@ impl SubtitleDecoder {
         };
 
         let mut content = CueContent::default();
-        for rect in subtitle.rects() {
+        for (at, rect) in subtitle.rects().enumerate() {
             match rect {
                 Rect::Ass(_) if self.srt => {
                     self.line.clear();
@@ -217,7 +223,7 @@ impl SubtitleDecoder {
                         .extend(ass::parse_event(&event, script, &self.defaults));
                 }
                 Rect::Text(text) => content.texts.extend(parse_plain(&self.text.plain(&text))),
-                Rect::Bitmap(bitmap) => content.bitmaps.extend(self.bitmap(&bitmap)),
+                Rect::Bitmap(bitmap) => content.bitmaps.extend(self.bitmap(&bitmap, at)),
                 Rect::None(_) => {}
             }
         }
@@ -274,7 +280,9 @@ impl SubtitleDecoder {
         }
     }
 
-    fn bitmap(&self, bitmap: &rect::Bitmap) -> Option<Bitmap> {
+    /// A subtitle's `at`th rect, its picture placed on its canvas: of a
+    /// PGS object, the part its composition shows.
+    fn bitmap(&self, bitmap: &rect::Bitmap, at: usize) -> Option<Bitmap> {
         let (canvas_width, canvas_height) = self.canvas()?;
         // SAFETY: the rect belongs to the subtitle being read. Its `data[0]`
         // holds `h` rows of `w` palette indices, `linesize[0]` bytes apart,
@@ -296,6 +304,8 @@ impl SubtitleDecoder {
                 return None;
             }
             let indices = slice::from_raw_parts(raw.data[0], stride * (height - 1) + width);
+            let crop = self.pgs.and_then(|crops| crops.of(at));
+            let (indices, (width, height)) = pgs::cropped(indices, stride, (width, height), crop)?;
             let palette = slice::from_raw_parts(
                 raw.data[1].cast::<u32>(),
                 raw.nb_colors.clamp(0, 256) as usize,

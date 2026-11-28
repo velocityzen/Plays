@@ -238,6 +238,26 @@ fn draws_pgs_fitted_to_the_frames_height() {
 }
 
 #[test]
+fn draws_the_part_of_a_pgs_object_its_composition_crops() {
+    // 50×8 of a 200×20 box, at (100, 400) of 720×480.
+    let sup = subtitles::testing::pgs_cropped((720, 480), ((100, 400), (200, 20)), [10, 5, 50, 8]);
+    let overlay = taken(&written("cropped.sup", &sup), (720, 480));
+    assert!(overlay.pgs.is_some());
+    let pictures: Vec<_> = overlay
+        .sets
+        .sets
+        .iter()
+        .flat_map(|set| &set.pictures)
+        .map(|picture| {
+            let opaque = picture.indices.iter().all(|&index| index == 1);
+            (picture.x, picture.y, picture.width, picture.height, opaque)
+        })
+        .collect();
+    assert_eq!(pictures, [(100, 400, 50, 8, true)]);
+    assert_eq!(overlay.sets.sets[0].pictures[0].indices.len(), 50 * 8);
+}
+
+#[test]
 fn takes_dvb_without_a_display_definition_to_be_on_720_by_576() {
     // `clip-dvdsub.mkv`'s bars through a VobSub of no size, so made DVB
     // that says none.
@@ -260,6 +280,8 @@ fn takes_dvb_without_a_display_definition_to_be_on_720_by_576() {
         assert!(made.success());
     }
     let overlay = taken(&dvb, (160, 120));
+    // Not read for PGS's crops.
+    assert!(overlay.pgs.is_none());
     let canvases: Vec<_> = overlay
         .sets
         .sets

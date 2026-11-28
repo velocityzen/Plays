@@ -216,15 +216,16 @@ and cast.
 ## PGS
 
 Drawn: objects where the canvas puts them, YCbCr palettes (BT.709 above
-576 lines, BT.601 below), palette fades; a canvas of another shape fitted
-to the picture's height, centred, into the letterbox where it's wider, in
-the video's pixels on SD; on screen, in screenshots, in Picture in
-Picture, burnt into casts, a `.sup` file's too.
+576 lines, BT.601 below), palette fades; a cropped object's part alone,
+at the object's place, read from the composition FFmpeg doesn't apply; a
+canvas of another shape fitted to the picture's height, centred, into the
+letterbox where it's wider, in the video's pixels on SD; on screen, in
+screenshots, in Picture in Picture, burnt into casts, a `.sup` file's
+too.
 
 To do:
 
 - MM-613 forced events alone, of a picked track or the audio's language
-- MM-616 object cropping
 
 ## VobSub
 

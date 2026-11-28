@@ -15,6 +15,29 @@ pub fn pgs_shown(
     forced: bool,
     (shown, cleared): (f64, f64),
 ) -> Vec<u8> {
+    pgs_track(canvas, (at, size), (forced, None), (shown, cleared))
+}
+
+/// A PGS track, as a `.sup` file holds it, of an opaque box `size` on a
+/// canvas of `canvas`, its part `crop` (left, top, width and height of
+/// it) shown at `at`, from a second till two.
+pub fn pgs_cropped(
+    canvas: (u16, u16),
+    (at, size): ((u16, u16), (u16, u16)),
+    crop: [u16; 4],
+) -> Vec<u8> {
+    pgs_track(canvas, (at, size), (false, Some(crop)), (1.0, 2.0))
+}
+
+/// A PGS track of an opaque box at `at` of `size` on a canvas of
+/// `canvas`, `forced` or not, `cropped` or not, shown from `shown` till
+/// `cleared`.
+fn pgs_track(
+    canvas: (u16, u16),
+    (at, size): ((u16, u16), (u16, u16)),
+    (forced, cropped): (bool, Option<[u16; 4]>),
+    (shown, cleared): (f64, f64),
+) -> Vec<u8> {
     fn segment(out: &mut Vec<u8>, time: f64, kind: u8, payload: &[u8]) {
         out.extend(b"PG");
         out.extend(((time * 90_000.0) as u32).to_be_bytes());
@@ -29,13 +52,15 @@ pub fn pgs_shown(
     let mut out = Vec::new();
     // The composition of the box (object 0) at its place, starting an
     // epoch with palette 0, its window, the palette, the box, its end.
-    let flags = if forced { 0x40 } else { 0 };
+    let flags = if forced { 0x40 } else { 0 } | if cropped.is_some() { 0x80 } else { 0 };
+    let crop = cropped.map_or(Vec::new(), |crop| crop.map(u16::to_be_bytes).concat());
     let composition = [
         &cw[..],
         &ch,
         &[0x10, 0, 0, 0x80, 0, 0, 1, 0, 0, 0, flags],
         &x,
         &y,
+        &crop,
     ]
     .concat();
     segment(&mut out, shown, 0x16, &composition);

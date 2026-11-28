@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use subtitles::ass::{self, Moment};
-use subtitles::testing::{pgs, pgs_shown};
+use subtitles::testing::{pgs, pgs_cropped, pgs_shown};
 use subtitles::webvtt::{CueBox, Region};
 use subtitles::{Align, Cue, Fonts, Placement, Span, Text};
 
@@ -87,6 +87,36 @@ fn a_pgs_canvas_is_fitted_to_the_pictures_height_and_on_sd_video_its_pixels_are_
         (720, 480),
     );
     near(&own, ([0.25, 0.9, 0.5, 0.05], None));
+}
+
+#[test]
+fn a_pgs_objects_crop_shows_that_part_where_the_object_goes() {
+    let folder = test_folder("pgs-crop");
+    fs::create_dir_all(&folder).unwrap();
+    let shown = |name: &str, crop| {
+        let path = folder.join(name);
+        fs::write(
+            &path,
+            pgs_cropped((720, 480), ((100, 400), (200, 20)), crop),
+        )
+        .unwrap();
+        bitmaps(&cues_of(&path, &Video::default()))
+    };
+    // 50×8 of a 200×20 box, at (100, 400) of 720×480.
+    let part = [100.0 / 720.0, 400.0 / 480.0, 50.0 / 720.0, 8.0 / 480.0];
+    near(&shown("part.sup", [10, 5, 50, 8]), (part, Some(1.5)));
+    // As much of it as is in the box.
+    let edge = [100.0 / 720.0, 400.0 / 480.0, 10.0 / 720.0, 5.0 / 480.0];
+    near(&shown("edge.sup", [190, 15, 50, 8]), (edge, Some(1.5)));
+    // Read of PGS tracks alone.
+    let open = |path: &Path| {
+        let stop = AtomicBool::new(false);
+        SubtitleFile::open((path, 0), 0, &Video::default(), &stop)
+            .unwrap()
+            .0
+    };
+    let dvd = boxes_sub(&folder);
+    assert!(open(&dvd).pgs.is_none());
 }
 
 #[test]

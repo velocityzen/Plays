@@ -19,7 +19,7 @@ use ffmpeg::format::Pixel;
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
-use subtitles::bitmap::{fit, vobsub};
+use subtitles::bitmap::{fit, pgs, vobsub};
 
 use crate::Error;
 use crate::encode::Colors;
@@ -215,6 +215,8 @@ pub(crate) struct Overlay {
     fitted: bool,
     /// What a VobSub track's index says of how its subpictures show.
     vobsub: vobsub::Index,
+    /// The part of each object a PGS track's latest composition shows.
+    pgs: Option<pgs::Crops>,
     coding: Coding,
     sets: Sets,
     /// The showing set's pictures as drawn, by its id.
@@ -309,6 +311,7 @@ impl Overlay {
             canvas: size,
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
             vobsub,
+            pgs: (parameters.id() == codec::Id::HDMV_PGS_SUBTITLE).then(pgs::Crops::default),
             coding,
             sets: Sets::default(),
             patches: None,
@@ -356,6 +359,9 @@ impl Overlay {
 
     /// Decode a packet of the subtitles.
     pub fn take(&mut self, packet: &Packet) {
+        if let (Some(crops), Some(data)) = (&mut self.pgs, packet.data()) {
+            crops.read(data);
+        }
         let mut decoded = Decoded(ffmpeg::Subtitle::new());
         match self.decoder.decode(packet, &mut decoded.0) {
             Ok(true) => {}
@@ -397,8 +403,12 @@ impl Overlay {
         };
         let pictures = subtitle
             .rects()
-            .filter_map(|rect| match rect {
-                Rect::Bitmap(bitmap) => picture(&bitmap, &self.vobsub),
+            .enumerate()
+            .filter_map(|(at, rect)| match rect {
+                Rect::Bitmap(bitmap) => {
+                    let crop = self.pgs.and_then(|crops| crops.of(at));
+                    picture(&bitmap, &self.vobsub, crop)
+                }
                 _ => None,
             })
             .collect();
@@ -462,8 +472,8 @@ fn seek_before(input: &mut Input, stream: usize, time: f64) {
 }
 
 /// A decoded rect's picture, copied out of it, as a VobSub track's
-/// `index` shows it: if it does.
-fn picture(bitmap: &Bitmap, index: &vobsub::Index) -> Option<Picture> {
+/// `index` shows it, if it does: of a PGS object, its part `crop`.
+fn picture(bitmap: &Bitmap, index: &vobsub::Index, crop: Option<pgs::Crop>) -> Option<Picture> {
     // SAFETY: the rect belongs to a subtitle being read. Its `data[0]`
     // holds `h` rows of `w` palette indices, `linesize[0]` bytes apart,
     // and `data[1]` its `nb_colors` palette entries.
@@ -481,6 +491,7 @@ fn picture(bitmap: &Bitmap, index: &vobsub::Index) -> Option<Picture> {
             return None;
         }
         let rows = slice::from_raw_parts(raw.data[0], stride * (height - 1) + width);
+        let (rows, (width, height)) = pgs::cropped(rows, stride, (width, height), crop)?;
         let palette = slice::from_raw_parts(
             raw.data[1].cast::<u32>(),
             raw.nb_colors.clamp(0, 256) as usize,
