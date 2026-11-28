@@ -1,4 +1,5 @@
 use super::*;
+use crate::webvtt::Regions;
 
 fn line(settings: &str) -> Option<Line> {
     CueBox::of(settings).expect(settings).line
@@ -110,4 +111,74 @@ fn a_box_is_written_as_the_settings_that_place_it() {
         assert_eq!(placed.to_string(), written, "{settings:?}");
         assert_eq!(CueBox::of(written).unwrap_or(placed), placed, "{written:?}");
     }
+}
+
+/// A file's regions: `low`, 40% wide and two rows tall, its bottom left
+/// at 10% across and 90% down; `right`, 40% wide, its top left 90%
+/// across; `left`, 40% wide, its bottom middle at the bottom left.
+fn regions() -> Regions {
+    let mut regions = Regions::default();
+    regions.add("id:low width:40% lines:2 viewportanchor:10%,90%");
+    regions.add("id:right width:40% regionanchor:0%,0% viewportanchor:90%,0%");
+    regions.add("id:left width:40% regionanchor:50%,0% viewportanchor:0%,100%");
+    regions
+}
+
+fn in_region(settings: &str) -> CueBox {
+    CueBox::of_in(settings, &regions()).expect(settings)
+}
+
+#[test]
+fn a_cue_in_a_region_goes_across_it_without_a_line() {
+    let low = regions().named("low");
+    assert!(low.is_some());
+    let placed = in_region("region:low");
+    assert_eq!((placed.region, placed.line), (low, None));
+    near(placed.across, (0.1, 0.4));
+    // Its position and size of the region's width.
+    near(
+        in_region("region:low position:50%,line-left").across,
+        (0.3, 0.2),
+    );
+    near(in_region("align:end region:low").across, (0.1, 0.4));
+    assert_eq!(in_region("align:end region:low").align, Align::Right);
+    // As much of it as is on the picture.
+    near(in_region("region:right").across, (0.9, 0.1));
+    near(in_region("region:left").across, (0.0, 0.2));
+    // A line, a size or a vertical after it takes it out of its region;
+    // before it, they don't.
+    for settings in [
+        "region:low line:0",
+        "region:low size:50%",
+        "region:low vertical:rl",
+    ] {
+        assert_eq!(in_region(settings).region, None, "{settings:?}");
+    }
+    assert_eq!(in_region("region:low vertical:lr").region, None);
+    assert_eq!(in_region("region:low line:auto").region, low);
+    assert_eq!(in_region("region:low size:100%").region, low);
+    assert_eq!(in_region("region:low vertical:x").region, low);
+    let lined = in_region("line:0 size:50% vertical:rl region:low");
+    assert_eq!((lined.region, lined.line), (low, None));
+    near(lined.across, (0.2, 0.2));
+    // One it doesn't name leaves it in none.
+    assert_eq!(in_region("region:low region:high").region, None);
+    assert_eq!(CueBox::of_in("region:high", &regions()), None);
+}
+
+#[test]
+fn a_cue_in_a_region_is_written_at_the_regions_bottom() {
+    assert_eq!(
+        in_region("region:low align:start").to_string(),
+        " line:90%,end position:10%,line-left size:40% align:left"
+    );
+    // Its bottom on the picture, as the spec's rows are 6% tall.
+    assert_eq!(
+        in_region("region:right").to_string(),
+        " line:18%,end position:90%,line-left size:10%"
+    );
+    assert_eq!(
+        in_region("region:left").to_string(),
+        " line:100%,end position:0%,line-left size:20%"
+    );
 }

@@ -137,6 +137,12 @@ the top or bottom, or a percentage down, lined up on it), `position`,
 `size` and `align`; boxes moved clear of each other as the spec moves
 them.
 
+A file's REGION blocks, which FFmpeg drops, read from the file: `id`,
+`width`, `lines`, `regionanchor` and `viewportanchor`. A cue's `region`
+stacks it up from its region's bottom, newest last, cut off at its top;
+`position`, `size` and `align` across the region; left for `vertical`,
+`line` or `size` after it, as the spec leaves it.
+
 Written, for casts: words, italics and bold, escaped; each cue in its box,
 else its row and column.
 
@@ -146,6 +152,10 @@ Different on purpose:
   above the controls while they show
 - a box without `position` or `size` as wide as other text wraps
 - `vertical` passed over: text is laid out across only
+- a region's rows as tall as other text's; `scroll:up`'s slide passed
+  over, cues moving up at once
+- a cue in a region cast at the region's bottom, by `line`, `position`
+  and `size`, for a receiver to stack
 - ruby text in parentheses after its base: a row is of one size
 - timestamps passed over, and with them `:past` and `:future`
 - rules of elements in or beside others passed over
@@ -153,8 +163,7 @@ Different on purpose:
 To do:
 
 - MM-611 STYLE's sizes and fonts
-- MM-615 REGION and `region`, WebVTT in MP4 and in Matroska's
-  `S_TEXT/WEBVTT`
+- MM-615 WebVTT in MP4 and in Matroska's `S_TEXT/WEBVTT`
 
 ## MP4 timed text (mov_text, tx3g)
 

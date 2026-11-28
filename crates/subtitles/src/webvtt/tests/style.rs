@@ -7,8 +7,7 @@ type Run = (String, [bool; 4], Option<u32>, Option<u32>);
 
 /// The sheet of a file whose STYLE block is `css`.
 fn sheet(css: &str) -> Sheet {
-    let file = format!("WEBVTT\n\nSTYLE\n{css}\n\n00:00.000 --> 00:01.000\nx\n");
-    Sheet::read(file.as_bytes()).unwrap()
+    Sheet::parse(css)
 }
 
 /// The runs of a cue identified as `id` of `source` in a file of `css`.
@@ -48,34 +47,6 @@ fn flags(declarations: &str) -> [bool; 4] {
 
 const PLAIN: [bool; 4] = [false; 4];
 const BOLD: [bool; 4] = [false, true, false, false];
-
-#[test]
-fn style_blocks_before_the_first_cue_are_read() {
-    let file = "\u{FEFF}WEBVTT\r\nKind: captions\r\n\r\n\
-                STYLE \r\n::cue { color: red }\r\n\r\n\
-                NOTE\r\n::cue { color: blue }\r\n\r\n\
-                STYLES\n::cue { color: blue }\n\n\
-                STYLE\n/* A comment, { } */\n::cue(b) {\n  color: #0f0;\n\
-                text-decoration: underline\nline-through;\n}\n\n\
-                00:00.000 --> 00:01.000\n<b>a</b>\n\n\
-                STYLE\n::cue { color: yellow }\n";
-    let sheet = Sheet::read(file.as_bytes()).unwrap();
-    let text = parse("<b>a</b> b", &sheet, None).unwrap();
-    let looks: Vec<_> = text
-        .spans
-        .iter()
-        .map(|span| (span.color, span.underline && span.strikeout))
-        .collect();
-    // Its lines apart, as they're written.
-    assert_eq!(looks, [(Some(0x00_FF_00), true), (Some(0xFF_00_00), false)]);
-    assert_eq!(Sheet::read(&b"WEBVTT\n"[..]).unwrap(), Sheet::default());
-    // A block that never ends, but at the file's.
-    let unclosed = Sheet::read(&b"WEBVTT\n\nSTYLE\n::cue { color: red"[..]).unwrap();
-    assert_eq!(
-        parse("a", &unclosed, None).unwrap().spans[0].color,
-        Some(0xFF_00_00)
-    );
-}
 
 #[test]
 fn rules_match_elements_by_name_class_and_attribute_and_cues_by_identifier() {

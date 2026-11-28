@@ -1,8 +1,8 @@
 //! Text subtitles laid out as marks to paint: in the settings' style, near
 //! the bottom of the picture (or top, or middle, if the cue says, or in
-//! the box a WebVTT cue's settings give it), sized to it, and above the
-//! controls while they show; an ASS or SSA track's as its script has them
-//! (see [`styled`](crate::render::styled)).
+//! the box a WebVTT cue's settings give it, or stacked in its region),
+//! sized to it, and above the controls while they show; an ASS or SSA
+//! track's as its script has them (see [`styled`](crate::render::styled)).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use crate::render::theme::{
     LINE_HEIGHT, MAX_FONT_SIZE, MIN_BOTTOM, MIN_FONT_SIZE, SHADOW_OFFSET, WRAP_WIDTH,
 };
 use crate::style::{SubtitleEdge, SubtitleStyle};
-use crate::webvtt::Line;
+use crate::webvtt::{Line, Region};
 use crate::ycbcr::YCbCr;
 
 /// How a picture shows: where it fits in a block, and how it's turned and
@@ -76,6 +76,8 @@ struct Block {
     placement: Placement,
     /// Where a WebVTT cue's settings put it, over `placement`.
     line: Option<Line>,
+    /// The region a WebVTT cue's settings put it in, over both.
+    region: Option<Region>,
     lines: Vec<Rc<WrappedLine>>,
     /// The same lines in the edge color, if there is an edge.
     edges: Vec<Rc<WrappedLine>>,
@@ -191,8 +193,8 @@ pub(crate) fn text_marks(
 }
 
 /// Lay out `texts` in `place` as `style` says: those a WebVTT cue's
-/// settings give a line on it, clear of the rest; the rest stacked at the
-/// top, middle or bottom.
+/// settings put in a region stacked up in it, those they give a line on
+/// it clear of the rest; the rest stacked at the top, middle or bottom.
 fn plain_marks(
     texts: &[&Text],
     style: &SubtitleStyle,
@@ -227,15 +229,14 @@ fn plain_marks(
         bottom = bottom.min(f32::from(above_controls));
     }
 
-    let mut draw = |block: &Block, y: f32| draw(block, y, style, &metrics, &mut marks);
     // Where blocks went, which those on a line of their own go clear of.
     let lined = blocks.iter().any(|block| block.line.is_some());
     let mut taken = Vec::new();
     for placement in [Placement::Top, Placement::Middle, Placement::Bottom] {
         let stacked = || {
-            blocks
-                .iter()
-                .filter(move |block| block.line.is_none() && block.placement == placement)
+            blocks.iter().filter(move |block| {
+                block.line.is_none() && block.region.is_none() && block.placement == placement
+            })
         };
         let total: f32 = stacked().map(|block| block.height).sum();
         let mut y = match placement {
@@ -247,9 +248,41 @@ fn plain_marks(
             if lined {
                 taken.push(block.extent(y));
             }
-            draw(block, y);
+            draw(block, y, style, &metrics, &mut marks);
             y += block.height;
         }
+    }
+    // Each region's blocks, the first of it found, stacked up from its
+    // bottom, those past its top cut off.
+    for (at, region) in blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(at, block)| Some((at, block.region?)))
+    {
+        if blocks[..at]
+            .iter()
+            .any(|block| block.region == Some(region))
+        {
+            continue;
+        }
+        let (across, wide) = region.across();
+        let (down, high) = region.down(metrics.line_height / height);
+        let bounds = Bounds {
+            origin: point(px(left + across * width), px(top + down * height)),
+            size: size(px(wide * width), px(high * height)),
+        };
+        let inside = || blocks.iter().filter(|block| block.region == Some(region));
+        let mut y = f32::from(bounds.bottom()) - inside().map(|block| block.height).sum::<f32>();
+        let mut clipped = Vec::new();
+        for block in inside() {
+            draw(block, y, style, &metrics, &mut clipped);
+            y += block.height;
+        }
+        marks.push(TextMark::Clipped {
+            bounds,
+            inverse: false,
+            marks: clipped,
+        });
     }
     for block in &blocks {
         let Some(line) = block.line else {
@@ -259,7 +292,7 @@ fn plain_marks(
         let (wanted, step) = wanted(line, block, metrics.line_height, (top, height), between);
         let y = settle(block, wanted, step, between, &taken);
         taken.push(block.extent(y));
-        draw(block, y);
+        draw(block, y, style, &metrics, &mut marks);
     }
     marks
 }
@@ -332,7 +365,8 @@ fn draw(
 }
 
 /// A cue's text shaped as `metrics` say, in the box its WebVTT settings
-/// give it across the area from `left`, `width` wide, or in the middle.
+/// (or its region) give it across the area from `left`, `width` wide, or
+/// in the middle.
 fn block(
     text: &Text,
     metrics: &Metrics,
@@ -410,6 +444,7 @@ fn block(
     Block {
         placement: text.placement,
         line: cue_box.and_then(|cue_box| cue_box.line),
+        region: cue_box.and_then(|cue_box| cue_box.region),
         lines,
         edges,
         height,

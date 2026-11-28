@@ -1,11 +1,16 @@
 //! A WebVTT cue's settings, which FFmpeg leaves beside its words: where
 //! its box goes, as the WebVTT spec lays boxes out for text running left
-//! to right. `vertical` is passed over, as text is laid out across only,
-//! and `region`, as no regions are read.
+//! to right, and the region it's in. `vertical` is passed over, as text
+//! is laid out across only, but for taking a cue out of its region.
 
 use std::fmt;
 
+use super::{Region, Regions};
 use crate::cue::Align;
+
+/// How tall a row of a region is, as a share of the picture's height, as
+/// the spec has it for a cast's cues, which a receiver lays out.
+const ROW: f32 = 0.06;
 
 /// Where a WebVTT cue's box goes, as its settings place it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,10 +18,14 @@ pub struct CueBox {
     /// Its line; `None` for `auto`, at the bottom with cues of none.
     pub line: Option<Line>,
     /// Its left and width, as shares of the picture's width, where its
-    /// position or size says; else as wide as text is, in the middle.
+    /// position or size or region says; else as wide as text is, in the
+    /// middle.
     pub across: Option<(f32, f32)>,
     /// How its text lines up in it.
     pub align: Align,
+    /// The region it stacks up in, from the bottom; where it has one, it
+    /// has no line, and its position and size are of the region's width.
+    pub region: Option<Region>,
 }
 
 /// Where a cue box's line is.
@@ -58,9 +67,17 @@ impl Anchor {
 }
 
 impl CueBox {
-    /// The box a cue's `settings` place it in; `None` where they set none
-    /// of its line, position, size or alignment that reads.
+    /// The box a cue's `settings` place it in, in a file of no regions.
     pub fn of(settings: &str) -> Option<Self> {
+        Self::of_in(settings, &Regions::default())
+    }
+
+    /// The box a cue's `settings` place it in, in a file of `regions`;
+    /// `None` where they set none of its line, position, size, alignment
+    /// or region that reads. As the spec has it, a region is left for a
+    /// vertical cue, a line but `auto` or a size but 100%, if they come
+    /// after it.
+    pub fn of_in(settings: &str, regions: &Regions) -> Option<Self> {
         let mut said = false;
         let mut line = None;
         let mut position = None;
@@ -68,15 +85,36 @@ impl CueBox {
         let mut align = Align::Center;
         // The side a position's alignment takes from `align`'s.
         let mut side = Anchor::Center;
+        let mut region = None;
         for (name, value) in settings
             .split_whitespace()
             .filter_map(|setting| setting.split_once(':'))
         {
             let read = match name {
-                "line" => line_of(value).map(|read| line = read),
+                "line" => line_of(value).map(|read| {
+                    if read.is_some() {
+                        region = None;
+                    }
+                    line = read;
+                }),
                 "position" => position_of(value).map(|read| position = Some(read)),
-                "size" => percent(value).map(|read| size = Some(read)),
+                "size" => percent(value).map(|read| {
+                    if read != 100.0 {
+                        region = None;
+                    }
+                    size = Some(read);
+                }),
                 "align" => align_of(value).map(|read| (align, side) = read),
+                "region" => {
+                    region = regions.named(value);
+                    region.map(drop)
+                }
+                "vertical" => {
+                    if matches!(value, "rl" | "lr") {
+                        region = None;
+                    }
+                    None
+                }
                 _ => None,
             };
             said |= read.is_some();
@@ -97,18 +135,40 @@ impl CueBox {
             let width = size.unwrap_or(100.0).min(most);
             ((at - width * anchor.share()) / 100.0, width / 100.0)
         });
+        let Some(inside) = region else {
+            return Some(Self {
+                line,
+                across,
+                align,
+                region,
+            });
+        };
+        // Of the region's width, as much as is on the picture.
+        let (left, width) = inside.across();
+        let (at, share) = across.unwrap_or((0.0, 1.0));
+        let start = (left + at * width).clamp(0.0, 1.0);
+        let end = (left + (at + share) * width).clamp(0.0, 1.0);
         Some(Self {
-            line,
-            across,
+            line: None,
+            across: Some((start, end - start)),
             align,
+            region,
         })
     }
 }
 
-/// The cue settings that place a cue here, each after a space.
+/// The cue settings that place a cue here, each after a space: one in a
+/// region at the region's bottom, as its rows are as the spec has them.
 impl fmt::Display for CueBox {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.line {
+        let line = self.region.map_or(self.line, |region| {
+            let (top, height) = region.down(ROW);
+            Some(Line::Share {
+                at: (top + height).clamp(0.0, 1.0),
+                anchor: Anchor::End,
+            })
+        });
+        match line {
             Some(Line::Rows(rows)) => write!(out, " line:{rows}")?,
             Some(Line::Share { at, anchor }) => {
                 write!(out, " line:{}%,{}", hundredths(at), anchor.name())?;
@@ -202,7 +262,7 @@ fn anchor_of(value: &str) -> Option<Anchor> {
 }
 
 /// A WebVTT percentage, 0 to 100, then `%`.
-fn percent(value: &str) -> Option<f32> {
+pub(super) fn percent(value: &str) -> Option<f32> {
     let number = value.strip_suffix('%').filter(|number| decimal(number))?;
     let percent: f32 = number.parse().ok()?;
     (percent <= 100.0).then_some(percent)

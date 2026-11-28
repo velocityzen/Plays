@@ -1,9 +1,7 @@
 //! A WebVTT file's STYLE blocks: the CSS rules of `::cue` and `::cue()`
 //! that say how its cues' text looks, as far as rows in one size and font
 //! show it: colour, background, weight, slant and lines. FFmpeg drops
-//! these blocks, so they're read from the file.
-
-use std::io::{self, BufRead};
+//! these blocks, so they're read from the file (see `Header`).
 
 use super::text::{Element, Style};
 use crate::srt::named_color;
@@ -58,44 +56,8 @@ struct Declared {
 }
 
 impl Sheet {
-    /// The rules of the STYLE blocks a WebVTT `file` has before its first
-    /// cue. Bytes that aren't UTF-8 are replaced.
-    ///
-    /// # Errors
-    ///
-    /// Where `file` can't be read.
-    pub fn read(mut file: impl BufRead) -> io::Result<Self> {
-        let mut css = String::new();
-        let mut line = Vec::new();
-        // Whether the next line starts a block, and whether the one it's in
-        // is a STYLE block.
-        let (mut starting, mut styles) = (true, false);
-        loop {
-            line.clear();
-            if file.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            let text = String::from_utf8_lossy(&line);
-            let text = text.trim_end_matches(['\n', '\r']);
-            if text.contains("-->") {
-                break;
-            }
-            if text.is_empty() {
-                starting = true;
-            } else if starting {
-                starting = false;
-                styles = text
-                    .strip_prefix("STYLE")
-                    .is_some_and(|rest| rest.trim_start_matches([' ', '\t']).is_empty());
-            } else if styles {
-                css.push_str(text);
-                css.push('\n');
-            }
-        }
-        Ok(Self::parse(&css))
-    }
-
-    fn parse(css: &str) -> Self {
+    /// The rules of the STYLE blocks whose lines are `css`.
+    pub(super) fn parse(css: &str) -> Self {
         let css = uncommented(css);
         let mut rules = Vec::new();
         let mut rest = css.as_str();

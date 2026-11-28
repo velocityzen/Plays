@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use subtitles::ass::{self, Moment};
 use subtitles::testing::{pgs, pgs_shown};
-use subtitles::webvtt::CueBox;
+use subtitles::webvtt::{CueBox, Region};
 use subtitles::{Align, Cue, Fonts, Placement, Span, Text};
 
 use super::{SubtitleDecoder, attached_fonts};
@@ -291,6 +291,26 @@ fn a_webvtt_files_style_blocks_style_its_cues() {
             ("Bye", Placement::Bottom, Align::Center, vec![loud]),
         ]
     );
+}
+
+#[test]
+fn a_webvtt_files_regions_place_its_cues() {
+    let vtt = "WEBVTT\n\n\
+               REGION\nid:low width:40% lines:2 viewportanchor:10%,90%\n\n\
+               00:00.000 --> 00:01.000 region:low\nHi\n\n\
+               00:01.000 --> 00:02.000 region:high\nBye\n\n";
+    let texts = decoded("regions.vtt", vtt);
+    let low = Region {
+        width: 0.4,
+        lines: 2,
+        anchor: (0.0, 1.0),
+        viewport: (0.1, 0.9),
+    };
+    let regions: Vec<_> = texts
+        .iter()
+        .map(|text| text.cue_box.and_then(|cue_box| cue_box.region))
+        .collect();
+    assert_eq!(regions, [Some(low), None]);
 }
 
 #[test]

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{SharedString, TestAppContext};
 
-use crate::webvtt::CueBox;
+use crate::webvtt::{CueBox, Header};
 
 use super::*;
 use crate::cue::Span;
@@ -816,4 +816,81 @@ fn a_tags_color_is_drawn_under_file_styles() {
     assert!(red.is_some() && white.is_none(), "{red:?} {white:?}");
     let (red, white) = draw(false);
     assert!(red.is_none() && white.is_some(), "{red:?} {white:?}");
+}
+
+/// Left, top, width and height.
+fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
+    [
+        f32::from(bounds.left()),
+        f32::from(bounds.top()),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+    ]
+}
+
+/// Where each line of `marks` goes, all its numbers in a row.
+fn line_areas(marks: &[TextMark]) -> Vec<f32> {
+    marks
+        .iter()
+        .filter_map(|mark| match mark {
+            TextMark::Line { area, .. } => Some(rect(*area)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn a_regions_webvtt_cues_stack_up_from_its_bottom_cut_off_at_its_top() {
+    let header = "WEBVTT\n\n\
+                  REGION\nid:low width:50% lines:2 viewportanchor:10%,80%\n\n\
+                  REGION\nid:high lines:1 regionanchor:0%,0% viewportanchor:0%,10%\n";
+    let regions = Header::read(header.as_bytes()).unwrap().regions;
+    let cue = |text: &str, settings: &str| Text {
+        cue_box: CueBox::of_in(settings, &regions),
+        ..vtt(text, "")
+    };
+    let texts = [
+        cue("A", "region:low"),
+        cue("B", "region:high"),
+        cue("C", ""),
+        cue("D", "region:low"),
+        cue("E", "region:low"),
+    ];
+    let marks = laid_out(640.0, 360.0, &texts, &plain());
+    let (row, offset) = rows();
+    // Those in none, as ever.
+    let wide = 640.0 * WRAP_WIDTH;
+    near(
+        &line_areas(&marks),
+        &[(640.0 - wide) / 2.0, 360.0 - offset - row, wide, row],
+    );
+    let clipped: Vec<_> = marks
+        .iter()
+        .filter_map(|mark| match mark {
+            TextMark::Clipped {
+                bounds,
+                inverse: false,
+                marks,
+            } => Some((rect(*bounds), line_areas(marks))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clipped.len(), 2);
+    // Its bottom left 10% across and 80% down, two rows of the three
+    // showing, the newest last.
+    let bottom = 288.0;
+    near(&clipped[0].0, &[64.0, bottom - 2.0 * row, 320.0, 2.0 * row]);
+    near(
+        &clipped[0].1,
+        &[
+            [64.0, bottom - 3.0 * row, 320.0, row],
+            [64.0, bottom - 2.0 * row, 320.0, row],
+            [64.0, bottom - row, 320.0, row],
+        ]
+        .concat(),
+    );
+    // Its top left 10% down, as wide as the picture.
+    near(&clipped[1].0, &[0.0, 36.0, 640.0, row]);
+    near(&clipped[1].1, &[0.0, 36.0, 640.0, row]);
 }

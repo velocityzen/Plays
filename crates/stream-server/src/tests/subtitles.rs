@@ -294,6 +294,19 @@ fn a_webvtt_files_style_blocks_style_its_cues_words() {
 }
 
 #[test]
+fn a_webvtt_cue_in_a_region_is_cast_at_the_regions_bottom() {
+    let vtt = "WEBVTT\n\n\
+               REGION\nid:low width:40% lines:2 viewportanchor:10%,90%\n\n\
+               00:00.200 --> 00:01.000 region:low\nHi\n\n";
+    let cues = cues_of(written("vtt-regions", "regions.vtt", vtt));
+    assert_eq!(
+        webvtt(&cues, None, None),
+        "WEBVTT\n\n\
+         00:00:00.200 --> 00:00:01.000 line:90%,end position:10%,line-left size:40%\nHi\n\n"
+    );
+}
+
+#[test]
 fn a_files_stream_is_read_by_its_index() {
     let srt = |text| format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
     let english = written("streams", "en.srt", srt("Hello"));

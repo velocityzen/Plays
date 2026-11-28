@@ -443,9 +443,9 @@ impl SubtitleFile {
             fonts,
             None,
         )?;
-        // FFmpeg drops a WebVTT file's STYLE blocks.
+        // FFmpeg drops a WebVTT file's STYLE and REGION blocks.
         if input.format().name() == "webvtt" {
-            decoder = decoder.styled(webvtt_sheet(path));
+            decoder = decoder.styled(webvtt_header(path));
         }
         let mut packets: Vec<Packet> = Vec::new();
         for (stream, packet) in input.packets() {
@@ -566,15 +566,15 @@ pub fn text_encoding(path: &Path) -> Option<&'static str> {
     encoding(&bytes, whole)
 }
 
-/// The rules of the STYLE blocks of the WebVTT file at `path`, which it
+/// The STYLE and REGION blocks of the WebVTT file at `path`, which it
 /// has before its first cue; none if it can't be read. Not for the UI
 /// thread.
-pub fn webvtt_sheet(path: &Path) -> webvtt::Sheet {
+pub fn webvtt_header(path: &Path) -> webvtt::Header {
     File::open(path)
-        .and_then(|file| webvtt::Sheet::read(BufReader::new(file)))
+        .and_then(|file| webvtt::Header::read(BufReader::new(file)))
         .unwrap_or_else(|err| {
-            log::debug!("{}: no STYLE blocks read: {err}", path.display());
-            webvtt::Sheet::default()
+            log::debug!("{}: no STYLE or REGION blocks read: {err}", path.display());
+            webvtt::Header::default()
         })
 }
 
