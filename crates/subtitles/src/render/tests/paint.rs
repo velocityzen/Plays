@@ -69,7 +69,99 @@ impl Framing for Cropped {
     }
 
     fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
-        (rect, ContentTransform::IDENTITY)
+        let (across, down) = self.0;
+        let [x, y, width, height] = rect;
+        let kept = |at: f32, part: f32| (at - 0.5) / part + 0.5;
+        (
+            [
+                kept(x, across),
+                kept(y, down),
+                width / across,
+                height / down,
+            ],
+            ContentTransform::IDENTITY,
+        )
+    }
+}
+
+fn bitmap(rect: [f32; 4], fitted: Option<f32>) -> Bitmap {
+    Bitmap {
+        image: crate::bitmap::Image::from_bgra(1, 1, vec![255; 4]).unwrap(),
+        rect,
+        fitted,
+    }
+}
+
+#[track_caller]
+fn near_bounds(seen: Bounds<Pixels>, expected: Bounds<Pixels>) {
+    let sides = |b: Bounds<Pixels>| [b.left(), b.top(), b.right(), b.bottom()].map(f32::from);
+    assert!(
+        sides(seen)
+            .iter()
+            .zip(sides(expected))
+            .all(|(seen, expected)| (seen - expected).abs() < 0.01),
+        "{seen:?}, not {expected:?}"
+    );
+}
+
+#[test]
+fn a_pgs_canvas_fits_the_pictures_height_and_others_stretch_over_it() {
+    // 1920×800 shown at 960×400; a line low across the middle half of
+    // its canvas.
+    let picture = bounds(0.0, 0.0, 960.0, 400.0);
+    let line = [0.25, 0.8, 0.5, 0.1];
+    let (stretched, _) = bitmap_place(&bitmap(line, None), picture, None);
+    near_bounds(stretched, bounds(240.0, 320.0, 720.0, 360.0));
+    // A 16:9 canvas is 400 px tall, so 711 across, from 124.
+    let fitted = bitmap(line, Some(16.0 / 9.0));
+    let (rect, _) = bitmap_place(&fitted, picture, None);
+    near_bounds(rect, bounds(302.222, 320.0, 657.778, 360.0));
+    let upright = &Turned {
+        size: (1920.0, 800.0),
+        turned: false,
+    };
+    let (rect, _) = bitmap_place(&fitted, picture, Some(upright));
+    near_bounds(rect, bounds(302.222, 320.0, 657.778, 360.0));
+    // Fitted to the picture as decoded, then turned with it: its bottom
+    // is the shown picture's left.
+    let turned = &Turned {
+        size: (1920.0, 800.0),
+        turned: true,
+    };
+    let (rect, sampling) = bitmap_place(&fitted, bounds(0.0, 0.0, 400.0, 960.0), Some(turned));
+    near_bounds(rect, bounds(40.0, 302.222, 80.0, 657.778));
+    assert_eq!(sampling.origin, [0.0, 1.0]);
+    // Half of it kept across: fitted to the whole, the part kept shows.
+    let (rect, _) = bitmap_place(
+        &fitted,
+        bounds(0.0, 0.0, 480.0, 400.0),
+        Some(&Cropped((0.5, 1.0))),
+    );
+    near_bounds(rect, bounds(62.222, 320.0, 417.778, 360.0));
+}
+
+#[test]
+fn bitmaps_show_in_the_letterbox_but_not_where_the_picture_is_cropped() {
+    let block = bounds(0.0, 0.0, 640.0, 360.0);
+    let picture = bounds(80.0, 0.0, 560.0, 360.0);
+    assert_eq!(bitmap_bounds(picture, block, None), block);
+    let upright = &Turned {
+        size: (480.0, 360.0),
+        turned: false,
+    };
+    let turned = &Turned {
+        size: (360.0, 480.0),
+        turned: true,
+    };
+    for framing in [upright as &dyn Framing, turned, &Cropped((1.0, 1.0))] {
+        assert_eq!(bitmap_bounds(picture, block, Some(framing)), block);
+    }
+    for kept in [(0.5, 1.0), (1.0, 0.75), (0.999, 1.0)] {
+        assert_eq!(
+            bitmap_bounds(picture, block, Some(&Cropped(kept))),
+            picture,
+            "{kept:?}"
+        );
     }
 }
 

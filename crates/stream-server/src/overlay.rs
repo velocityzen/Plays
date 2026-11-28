@@ -1,7 +1,8 @@
 //! Picture subtitles (PGS, DVD and the like) drawn into video as it is
 //! re-encoded. The track's packets are decoded as the media is read, and
 //! each frame gets what shows at its time: the pictures, their canvas
-//! stretched over the frame, in the frame's own colors, blended in.
+//! stretched over the frame, or PGS's fitted to its height, centred, as
+//! the player fits it, in the frame's own colors, blended in.
 //!
 //! A display set shows until the next one, or its own end where it has
 //! one; a set with no pictures clears what showed.
@@ -14,6 +15,7 @@ use ffmpeg::format::Pixel;
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
+use subtitles::bitmap::fit;
 
 use crate::Error;
 use crate::encode::Colors;
@@ -201,6 +203,8 @@ pub(crate) struct Overlay {
     time_base: f64,
     /// The canvas where the decoder doesn't say: the video's size.
     canvas: (u32, u32),
+    /// Whether the canvas is fitted to the frame's height.
+    fitted: bool,
     coding: Coding,
     sets: Sets,
     /// The showing set's pictures as drawn, by its id.
@@ -241,6 +245,7 @@ impl Overlay {
             stream,
             time_base: f64::from(time_base),
             canvas: size,
+            fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
             coding,
             sets: Sets::default(),
             patches: None,
@@ -312,10 +317,11 @@ impl Overlay {
         };
         let size = (frame.width() as usize, frame.height() as usize);
         if self.patches.as_ref().is_none_or(|(id, _)| *id != set.id) {
+            let across = across(set.canvas, self.fitted.then_some(self.canvas), size);
             let patches = set
                 .pictures
                 .iter()
-                .filter_map(|picture| patch(picture, set.canvas, size, &self.coding))
+                .filter_map(|picture| patch(picture, (set.canvas, across), size, &self.coding))
                 .collect();
             self.patches = Some((set.id, patches));
         }
@@ -370,11 +376,24 @@ fn picture(bitmap: &Bitmap) -> Option<Picture> {
     }
 }
 
+/// Where a set's `canvas` goes across a frame of `size` square pixels: its
+/// left and width, in fractions of the frame's width. All of it, or for
+/// PGS's, on video coded `fitted`, fitted to its height without
+/// stretching, centred, as the player fits it.
+fn across(canvas: (u32, u32), fitted: Option<(u32, u32)>, size: (usize, usize)) -> [f64; 2] {
+    let Some(video) = fitted else {
+        return [0.0, 1.0];
+    };
+    let shape = fit::sd_shape(video).unwrap_or(size.0 as f32 / size.1 as f32);
+    fit::across(canvas.0 as f32 / canvas.1 as f32, shape).map(f64::from)
+}
+
 /// `picture` as drawn into a frame of `size`, its `canvas` stretched over
-/// the frame.
+/// the frame, or across the part of it `from` and `across` (in fractions
+/// of its width) say.
 fn patch(
     picture: &Picture,
-    canvas: (u32, u32),
+    (canvas, [from, across]): ((u32, u32), [f64; 2]),
     size: (usize, usize),
     coding: &Coding,
 ) -> Option<Patch> {
@@ -391,17 +410,19 @@ fn patch(
         .iter()
         .map(|&index| colors.get(usize::from(index)).copied().unwrap_or_default())
         .collect();
-    let scale = |frame: usize, canvas: u32| frame as f64 / f64::from(canvas.max(1));
+    let scale = |frame: f64, canvas: u32| frame / f64::from(canvas.max(1));
+    let scale_x = scale(size.0 as f64 * across, canvas.0);
+    // Where it starts, in canvas pixels from the frame's left.
     let (left, columns) = taps(
-        f64::from(picture.x),
+        f64::from(picture.x) + size.0 as f64 * from / scale_x,
         picture.width,
-        scale(size.0, canvas.0),
+        scale_x,
         size.0,
     )?;
     let (top, rows) = taps(
         f64::from(picture.y),
         picture.height,
-        scale(size.1, canvas.1),
+        scale(size.1 as f64, canvas.1),
         size.1,
     )?;
     // Across, then down.

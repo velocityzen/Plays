@@ -4,7 +4,7 @@ use std::ptr;
 use ffmpeg_next::codec::subtitle::{Ass, Rect, Text};
 use ffmpeg_next::{Packet, Rational, Subtitle, codec, decoder, ffi};
 
-use super::{ass_line, plain_text, shown_till_next, subtitle_decoder};
+use super::{ass_line, fitted_to_height, plain_text, shown_till_next, subtitle_decoder};
 
 /// What `ass_line` and `plain_text` read of a rect holding `ass` as its
 /// ASS line and `text` as its plain text, as a decoder leaves it; null
@@ -111,6 +111,18 @@ fn captions(pairs: &[[u8; 2]], pts: i64) -> Packet {
     let mut packet = Packet::copy(&data);
     packet.set_pts(Some(pts));
     packet
+}
+
+#[test]
+fn only_pgs_canvases_are_fitted_to_the_pictures_height() {
+    assert!(fitted_to_height(codec::Id::HDMV_PGS_SUBTITLE));
+    for stretched in [
+        codec::Id::DVD_SUBTITLE,
+        codec::Id::DVB_SUBTITLE,
+        codec::Id::XSUB,
+    ] {
+        assert!(!fitted_to_height(stretched), "{stretched:?}");
+    }
 }
 
 #[test]

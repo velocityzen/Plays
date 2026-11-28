@@ -4,13 +4,14 @@
 //! their words, line breaks, italics, bold and placement (top, middle or
 //! bottom) are kept, WebVTT's from its cue's line. An ASS or SSA track's
 //! keep how its script draws them too (see [`ass`](crate::ass)). Bitmaps
-//! are images placed on the picture as fractions of its size.
+//! are images placed on the picture as fractions of its size, or fitted
+//! to its height (PGS's).
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::ass::{self, Moment, Timed};
-use crate::bitmap::Image;
+use crate::bitmap::{Image, fit};
 use crate::ycbcr::YCbCr;
 
 /// What a cue shows.
@@ -31,11 +32,9 @@ impl CueContent {
     fn same_as(&self, other: &Self) -> bool {
         self.texts == other.texts
             && self.bitmaps.len() == other.bitmaps.len()
-            && self
-                .bitmaps
-                .iter()
-                .zip(&other.bitmaps)
-                .all(|(a, b)| a.rect == b.rect && a.image.size() == b.image.size())
+            && self.bitmaps.iter().zip(&other.bitmaps).all(|(a, b)| {
+                a.rect == b.rect && a.fitted == b.fitted && a.image.size() == b.image.size()
+            })
     }
 
     /// Its karaoke syllables.
@@ -217,7 +216,9 @@ impl Look {
         }
     }
 
-    /// How far through its karaoke syllable it is, as it shows.
+    /// How far through its karaoke syllable it is, as it shows: for
+    /// drawing it.
+    #[cfg(any(test, feature = "gpui"))]
     pub(crate) fn singing(&self) -> Option<Singing> {
         match self.karaoke {
             Some(Karaoke::Singing(singing)) => Some(singing),
@@ -477,8 +478,27 @@ pub enum Placement {
 #[derive(Clone)]
 pub struct Bitmap {
     pub image: Image,
-    /// Left, top, width and height, as fractions of the picture's size.
+    /// Left, top, width and height, as fractions of the picture's size,
+    /// or of the canvas's where it's `fitted`.
     pub rect: [f32; 4],
+    /// The canvas's width over height, where it's fitted to the picture's
+    /// height without stretching, centred across, as mpv fits PGS's;
+    /// `None` where it's stretched over the picture.
+    pub fitted: Option<f32>,
+}
+
+impl Bitmap {
+    /// Where it shows on a picture that shows `aspect` wide for each unit
+    /// tall (as decoded, before it's turned), in fractions of it: past 0
+    /// to 1 where its canvas is the wider.
+    pub fn rect_on(&self, aspect: f32) -> [f32; 4] {
+        let Some(canvas) = self.fitted else {
+            return self.rect;
+        };
+        let [left, width] = fit::across(canvas, aspect);
+        let [x, y, w, h] = self.rect;
+        [left + x * width, y, w * width, h]
+    }
 }
 
 /// A decoded subtitle and when it shows, in seconds of the media's timeline.

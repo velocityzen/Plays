@@ -278,7 +278,8 @@ impl PlayerView {
             .iter()
             .flat_map(|cue| &cue.bitmaps)
             .map(|bitmap| {
-                let (rect, sampling) = layout.framing.place(bitmap.rect);
+                let rect = bitmap.rect_on(layout.framing.aspect());
+                let (rect, sampling) = layout.framing.place(rect);
                 (bitmap.image.clone(), rect, sampling)
             })
             .collect();

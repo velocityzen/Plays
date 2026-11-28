@@ -6,6 +6,8 @@
 //! - how subtitles look, as the settings have it (`style`)
 //! - Y'CbCr encodings, which ASS colors are carried between (`ycbcr`)
 //! - with the `gpui` feature, their layout and drawing (`render`)
+//! - with the `testing` feature, tracks made for other crates' tests
+//!   (`testing`)
 //!
 //! Decoding is FFmpeg's, outside: every text format reaches here as ASS
 //! events or plain text, and bitmaps as palette indices. Where a picture
@@ -18,6 +20,8 @@ mod cue;
 #[cfg(feature = "gpui")]
 pub mod render;
 mod style;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod text;
 pub mod webvtt;
 mod ycbcr;

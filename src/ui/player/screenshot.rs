@@ -48,14 +48,18 @@ impl PlayerView {
         } else {
             Showing::default()
         };
+        let framing = self.framing();
         let bitmaps = cues
             .iter()
             .flat_map(|cue| &cue.bitmaps)
-            .map(|bitmap| (bitmap.image.clone(), bitmap.rect))
+            .map(|bitmap| {
+                let rect = framing.map_or(bitmap.rect, |framing| bitmap.rect_on(framing.aspect()));
+                (bitmap.image.clone(), rect)
+            })
             .collect();
         let style = settings.subtitles.clone();
         let font = Theme::get(window, cx).font;
-        let text = self.framing().map_or_else(Vec::new, |framing| {
+        let text = framing.map_or_else(Vec::new, |framing| {
             let places = &mut Places::default();
             raster::text_overlay(
                 &cues,

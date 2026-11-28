@@ -13,6 +13,8 @@ workspace = true
 # Subtitles laid out, painted and drawn into pixels with gpui (`render`),
 # and bitmaps' pictures held as gpui draws them.
 gpui = ["dep:gpui", "dep:image", "dep:log"]
+# `testing`: PGS tracks made from bytes, for other crates' tests.
+testing = []
 
 [dependencies]
 # Text shaped, laid out and painted, and glyphs rasterized for pixels.

@@ -16,7 +16,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use subtitles::ass::{self, Dialogue, Script};
-use subtitles::bitmap::{Image, pixels};
+use subtitles::bitmap::{Image, fit, pixels};
 use subtitles::text::parse_plain;
 use subtitles::webvtt::line_placement;
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
@@ -52,13 +52,15 @@ pub struct SubtitleDecoder {
     pub index: usize,
     decoder: ffmpeg::decoder::Subtitle,
     time_base: f64,
-    /// The picture size bitmaps are placed on when the stream doesn't say:
-    /// the video's coded size.
+    /// The video's coded size: what bitmaps are placed on when the stream
+    /// doesn't say, and on SD video the shape a PGS canvas fits to.
     canvas: Option<(u32, u32)>,
     /// How an ASS or SSA track's lines are drawn.
     script: Option<Script>,
     /// Whether its cues are given as they show, each till the next.
     till_next: bool,
+    /// Whether its bitmaps' canvas is fitted to the picture's height.
+    fitted: bool,
 }
 
 impl SubtitleDecoder {
@@ -83,6 +85,7 @@ impl SubtitleDecoder {
             time_base: f64::from(time_base),
             canvas,
             till_next: ffmpeg_safe::shown_till_next(parameters.id()),
+            fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
         })
     }
 
@@ -193,7 +196,7 @@ impl SubtitleDecoder {
             (pixels, width as u32, height as u32, raw.x, raw.y)
         };
         let (cw, ch) = (canvas_width as f32, canvas_height as f32);
-        Some(Bitmap {
+        let bitmap = Bitmap {
             image: Image::from_bgra(width, height, pixels)?,
             rect: [
                 x as f32 / cw,
@@ -201,6 +204,17 @@ impl SubtitleDecoder {
                 width as f32 / cw,
                 height as f32 / ch,
             ],
+            fitted: self.fitted.then_some(cw / ch),
+        };
+        // On SD video, a PGS canvas's pixels are the video's, as decoded:
+        // placed on its shape now, it's stretched with the picture.
+        Some(match self.canvas.and_then(fit::sd_shape) {
+            Some(shape) => Bitmap {
+                rect: bitmap.rect_on(shape),
+                fitted: None,
+                ..bitmap
+            },
+            None => bitmap,
         })
     }
 }

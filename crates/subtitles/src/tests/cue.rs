@@ -177,24 +177,53 @@ fn cues_starting_together_show_in_the_order_they_were_read() {
 }
 
 #[test]
-fn bitmaps_in_one_place_but_of_other_sizes_are_other_cues() {
-    let picture = |width: u32| {
+fn bitmaps_in_one_place_but_of_other_sizes_or_fits_are_other_cues() {
+    let picture = |width: u32, fitted: Option<f32>| {
         let image = Image::from_bgra(width, 1, vec![255; width as usize * 4]).unwrap();
         let content = CueContent {
             texts: Vec::new(),
             bitmaps: vec![Bitmap {
                 image,
                 rect: [0.1, 0.8, 0.5, 0.1],
+                fitted,
             }],
         };
         Cue::new(1.0, Some(3.0), Some(Arc::new(content)))
     };
     let mut queue = CueQueue::default();
-    queue.push(picture(2));
-    queue.push(picture(2));
+    queue.push(picture(2, None));
+    queue.push(picture(2, None));
     assert_eq!(queue.showing(2.0).len(), 1);
-    queue.push(picture(3));
+    queue.push(picture(3, None));
     assert_eq!(queue.showing(2.0).len(), 2);
+    queue.push(picture(3, Some(16.0 / 9.0)));
+    assert_eq!(queue.showing(2.0).len(), 3);
+}
+
+#[test]
+fn a_fitted_bitmap_goes_across_its_canvas_fitted_to_the_pictures_height() {
+    let stretched = Bitmap {
+        image: Image::from_bgra(1, 1, vec![255; 4]).unwrap(),
+        rect: [0.25, 0.8, 0.5, 0.1],
+        fitted: None,
+    };
+    assert_eq!(stretched.rect_on(2.4), [0.25, 0.8, 0.5, 0.1]);
+    // A 16:9 canvas on a 2.4:1 picture is 0.74 of its width, from 0.13.
+    let fitted = Bitmap {
+        fitted: Some(16.0 / 9.0),
+        ..stretched
+    };
+    let placed = fitted.rect_on(2.4);
+    let expected = [0.12963 + 0.25 * 0.74074, 0.8, 0.5 * 0.74074, 0.1];
+    assert!(
+        placed
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() < 1e-4),
+        "{placed:?}"
+    );
+    // On a picture of its own shape, where the stream puts it.
+    assert_eq!(fitted.rect_on(16.0 / 9.0), [0.25, 0.8, 0.5, 0.1]);
 }
 
 #[test]

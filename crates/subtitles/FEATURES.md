@@ -171,12 +171,13 @@ To do:
 ## PGS
 
 Drawn: objects where the canvas puts them, YCbCr palettes (BT.709 above
-576 lines, BT.601 below), palette fades; on screen, in screenshots, in
-Picture in Picture, burnt into casts.
+576 lines, BT.601 below), palette fades; a canvas of another shape fitted
+to the picture's height, centred, into the letterbox where it's wider, in
+the video's pixels on SD; on screen, in screenshots, in Picture in
+Picture, burnt into casts.
 
 To do:
 
-- MM-608 a canvas of another shape
 - MM-613 forced only
 - MM-614 casting `.sup` files
 - MM-616 object cropping
@@ -194,11 +195,7 @@ To do:
 ## DVB
 
 Drawn: regions where the display window puts them, colour tables,
-time-outs.
-
-To do:
-
-- MM-608 no display definition
+time-outs; on 720×576 without a display definition, on screen and cast.
 
 ## Not read
 

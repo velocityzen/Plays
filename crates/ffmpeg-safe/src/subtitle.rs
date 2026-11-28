@@ -42,6 +42,13 @@ pub fn shown_till_next(id: codec::Id) -> bool {
     id == codec::Id::EIA_608
 }
 
+/// Whether `id`'s bitmaps' canvas is fitted to the picture's height
+/// without stretching, centred across, rather than stretched over it:
+/// PGS's, as mpv fits them.
+pub fn fitted_to_height(id: codec::Id) -> bool {
+    id == codec::Id::HDMV_PGS_SUBTITLE
+}
+
 /// A decoder for a subtitle stream, converting its text from `encoding`
 /// (an iconv name) where FFmpeg can, and as it is where it can't. Those
 /// `shown_till_next` are given as they show.

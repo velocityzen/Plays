@@ -27,6 +27,9 @@ rayon = "1.12"
 network = { path = "../network" }
 # A listener over IPv4 and IPv6 both.
 socket2 = "0.6"
+# Where a picture subtitle track's canvas goes on the frame, as the player
+# places it.
+subtitles = { path = "../subtitles" }
 
 [build-dependencies]
 ffmpeg-link = { path = "../ffmpeg-link" }
@@ -34,5 +37,7 @@ ffmpeg-link = { path = "../ffmpeg-link" }
 [dev-dependencies]
 # Profile 5's RPU and HDR10's metadata on frames.
 hdr = { path = "../hdr", features = ["testing"] }
+# PGS tracks made from bytes.
+subtitles = { path = "../subtitles", features = ["testing"] }
 # The property tests.
 hegeltest = "0.54"

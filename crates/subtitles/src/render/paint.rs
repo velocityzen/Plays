@@ -2,8 +2,9 @@
 //! bottom (or top, or middle, if the cue says), sized to the picture,
 //! styled as the settings say (or an ASS or SSA track's script, see
 //! [`styled`](crate::render::styled)), and lifted above the controls while they
-//! show; bitmaps go where the stream places them on the picture, and turn
-//! and crop with it. A clipped line shows only within its rectangle, or
+//! show; bitmaps go where the stream places them on the picture, a PGS
+//! canvas fitted to its height, past its sides where the canvas is the
+//! wider, and turn and crop with it. A clipped line shows only within its rectangle, or
 //! only outside it, in bands around it. Text is laid out again only when
 //! what it's laid out for changes, and kept from frame to frame; when only
 //! what shows changes, an ASS or SSA track's lines keep their places.
@@ -16,7 +17,7 @@ use gpui::{
     canvas, fill, point, px, size,
 };
 
-use crate::cue::Showing;
+use crate::cue::{Bitmap, Showing};
 use crate::render::layout::{Framing, TextMark, TextPlace, family, text_marks};
 use crate::render::styled::Places;
 use crate::style::{SubtitleArea, SubtitleStyle};
@@ -58,20 +59,10 @@ fn paint(
 ) {
     let framing = layout.framing.as_deref();
     let picture = framing.map_or(bounds, |framing| framing.fit(bounds, layout.cover));
-    // Cropped away with the picture.
-    window.with_content_mask(Some(ContentMask { bounds: picture }), |window| {
+    let shown = bitmap_bounds(picture, bounds, framing);
+    window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
         for bitmap in cues.iter().flat_map(|cue| &cue.bitmaps) {
-            let ([x, y, width, height], content) = framing
-                .map_or((bitmap.rect, ContentTransform::IDENTITY), |framing| {
-                    framing.place(bitmap.rect)
-                });
-            let rect = Bounds {
-                origin: point(
-                    picture.origin.x + picture.size.width * x,
-                    picture.origin.y + picture.size.height * y,
-                ),
-                size: size(picture.size.width * width, picture.size.height * height),
-            };
+            let (rect, content) = bitmap_place(bitmap, picture, framing);
             let image = bitmap.image.render_image();
             let _ = window.paint_image_with_content(
                 rect,
@@ -252,6 +243,55 @@ fn paint_mark(mark: &TextMark, window_bounds: Bounds<Pixels>, window: &mut Windo
                 });
             }
         }
+    }
+}
+
+/// Where `bitmap` shows on `picture`, and how to sample its image to draw
+/// it there: its canvas fitted to the picture as it shows, turned and
+/// cropped with it.
+pub(crate) fn bitmap_place(
+    bitmap: &Bitmap,
+    picture: Bounds<Pixels>,
+    framing: Option<&dyn Framing>,
+) -> (Bounds<Pixels>, ContentTransform) {
+    let (width, height) = framing.map_or(
+        (
+            f32::from(picture.size.width),
+            f32::from(picture.size.height),
+        ),
+        |framing| framing.decoded(picture),
+    );
+    let rect = bitmap.rect_on(width / height);
+    let ([x, y, width, height], content) = framing
+        .map_or((rect, ContentTransform::IDENTITY), |framing| {
+            framing.place(rect)
+        });
+    let rect = Bounds {
+        origin: point(
+            picture.origin.x + picture.size.width * x,
+            picture.origin.y + picture.size.height * y,
+        ),
+        size: size(picture.size.width * width, picture.size.height * height),
+    };
+    (rect, content)
+}
+
+/// Where bitmaps show: anywhere in the block, into the letterbox where a
+/// canvas is wider than the picture; only on what's kept of a cropped
+/// picture.
+pub(crate) fn bitmap_bounds(
+    picture: Bounds<Pixels>,
+    bounds: Bounds<Pixels>,
+    framing: Option<&dyn Framing>,
+) -> Bounds<Pixels> {
+    // The whole picture shows past what's kept of it.
+    let [_, _, width, height] = framing.map_or([0.0, 0.0, 1.0, 1.0], |framing| {
+        framing.place([0.0, 0.0, 1.0, 1.0]).0
+    });
+    if width.max(height) > 1.0 + 1e-4 {
+        picture
+    } else {
+        bounds
     }
 }
 

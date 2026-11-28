@@ -29,6 +29,9 @@ fn bar(x: i32, y: i32, width: usize, height: usize) -> Picture {
     }
 }
 
+/// A canvas over all of the frame.
+const WHOLE: [f64; 2] = [0.0, 1.0];
+
 fn sets() -> Sets {
     let mut sets = Sets::default();
     sets.add(0.2, Some(1.0), vec![bar(0, 0, 4, 4)], (8, 8));
@@ -110,7 +113,7 @@ fn colors_go_into_hdr_in_bt2020s_primaries() {
 
 #[test]
 fn copies_a_picture_at_the_canvas_size() {
-    let patch = patch(&bar(2, 1, 4, 3), (8, 8), (8, 8), &SDR).unwrap();
+    let patch = patch(&bar(2, 1, 4, 3), ((8, 8), WHOLE), (8, 8), &SDR).unwrap();
     // A pixel of nothing either side.
     assert_eq!((patch.x, patch.y), (1, 0));
     assert_eq!((patch.width, patch.height), (6, 5));
@@ -124,7 +127,7 @@ fn copies_a_picture_at_the_canvas_size() {
 #[test]
 fn scales_a_picture_with_its_canvas() {
     // Twice the size, interpolated.
-    let big = patch(&bar(2, 2, 4, 4), (8, 8), (16, 16), &SDR).unwrap();
+    let big = patch(&bar(2, 2, 4, 4), ((8, 8), WHOLE), (16, 16), &SDR).unwrap();
     let opaque = |patch: &Patch| {
         let mut found = (usize::MAX, usize::MAX, 0, 0);
         for (index, pixel) in patch.pixels.iter().enumerate() {
@@ -145,19 +148,125 @@ fn scales_a_picture_with_its_canvas() {
     let edge = big.pixels[(8 - big.y) * big.width + (4 - big.x)];
     assert!((edge[3] - 0.75).abs() < 1e-3, "{edge:?}");
     // Half the size, averaged: its outline and middle mix to gray.
-    let small = patch(&bar(2, 2, 4, 4), (8, 8), (4, 4), &SDR).unwrap();
+    let small = patch(&bar(2, 2, 4, 4), ((8, 8), WHOLE), (4, 4), &SDR).unwrap();
     assert_eq!(opaque(&small), (1, 1, 2, 2));
     let inside = small.pixels[(1 - small.y) * small.width + (1 - small.x)];
     assert!((inside[0] - 0.25).abs() < 1e-3, "{inside:?}");
     // A quarter of the size: all of a corner's 4x4 pixels averaged,
     // 7 of the 16 outline.
-    let quarter = patch(&bar(0, 0, 8, 8), (8, 8), (2, 2), &SDR).unwrap();
+    let quarter = patch(&bar(0, 0, 8, 8), ((8, 8), WHOLE), (2, 2), &SDR).unwrap();
     assert!(
         (quarter.pixels[0][0] - 9.0 / 16.0).abs() < 1e-3,
         "{quarter:?}"
     );
     // Off the frame, nothing.
-    assert!(patch(&bar(20, 2, 4, 4), (8, 8), (8, 8), &SDR).is_none());
+    assert!(patch(&bar(20, 2, 4, 4), ((8, 8), WHOLE), (8, 8), &SDR).is_none());
+}
+
+#[test]
+fn a_pgs_canvas_is_fitted_to_the_frames_height_and_others_stretch_over_it() {
+    let near = |seen: [f64; 2], expected: [f64; 2]| {
+        assert!(
+            seen.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-4),
+            "{seen:?}, not {expected:?}"
+        );
+    };
+    // 1920×1080 on a 1920×800 encode, sent at 960×400: 26% narrower.
+    near(
+        across((1920, 1080), Some((1920, 800)), (960, 400)),
+        [0.129_63, 0.740_74],
+    );
+    // On 720×576 video, its pixels the video's, however it's sent.
+    near(
+        across((1920, 1080), Some((720, 576)), (1024, 576)),
+        [-0.211_11, 1.422_22],
+    );
+    near(across((720, 576), Some((720, 576)), (1024, 576)), WHOLE);
+    // Others' over all of it.
+    near(across((1920, 1080), None, (960, 400)), WHOLE);
+}
+
+#[test]
+fn draws_a_picture_across_the_part_its_canvas_takes() {
+    // An 8-wide canvas over the middle half of an 8-wide frame: half the
+    // size, from 2.
+    let patch = patch(&bar(0, 0, 8, 8), ((8, 8), [0.25, 0.5]), (8, 8), &SDR).unwrap();
+    assert_eq!((patch.x, patch.width), (1, 6));
+    let alpha: Vec<f32> = patch.pixels[..6].iter().map(|pixel| pixel[3]).collect();
+    assert_eq!(alpha, [0.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
+    // Down, as it was.
+    assert_eq!((patch.y, patch.height), (0, 8));
+}
+
+/// `bytes` written to a file of its own, named `name`.
+fn written(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("stream-server-overlay-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// The overlay of the subtitles of the file at `path`, over video of
+/// `size`, with all of them taken.
+fn taken(path: &std::path::Path, size: (u32, u32)) -> Overlay {
+    let mut input = ffmpeg_safe::input_file(path).unwrap();
+    let mut overlay = Overlay::open(&input, 0, size, SDR).unwrap();
+    for (_, packet) in input.packets() {
+        overlay.take(&packet);
+    }
+    overlay
+}
+
+/// Where the pictures showing at `time` go in a frame of `size`: their
+/// left and width.
+fn drawn(overlay: &mut Overlay, time: f64, size: (u32, u32)) -> Vec<(usize, usize)> {
+    let mut frame = frame::Video::new(Pixel::NV12, size.0, size.1);
+    overlay.draw(&mut frame, time);
+    let (_, patches) = overlay.patches.as_ref().expect("drawn");
+    patches.iter().map(|patch| (patch.x, patch.width)).collect()
+}
+
+#[test]
+fn draws_pgs_fitted_to_the_frames_height() {
+    // A line across the middle half of a 1920×1080 canvas, on a 1920×800
+    // encode sent at 192×80: from 60 to 132, not 47 to 145.
+    let sup = subtitles::testing::pgs((1920, 1080), (480, 960), (960, 54));
+    let mut overlay = taken(&written("canvas.sup", &sup), (1920, 800));
+    assert_eq!(drawn(&mut overlay, 1.5, (192, 80)), [(60, 72)]);
+}
+
+#[test]
+fn takes_dvb_without_a_display_definition_to_be_on_720_by_576() {
+    // `clip-dvdsub.mkv`'s bars through a VobSub of no size, so made DVB
+    // that says none.
+    let dvd = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/clip-dvdsub.mkv");
+    let sizeless = written("sizeless.sub", &[]);
+    let dvb = written("no-display.ts", &[]);
+    for (from, to, how) in [
+        (&dvd, &sizeless, ["-c:s", "copy", "-f", "vob"]),
+        (&sizeless, &dvb, ["-c:s", "dvbsub", "-f", "mpegts"]),
+    ] {
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(from)
+            .args(["-map", "0:s"])
+            .args(how)
+            .arg(to)
+            .status()
+            .expect("ffmpeg makes the test's DVB");
+        assert!(made.success());
+    }
+    let overlay = taken(&dvb, (160, 120));
+    let canvases: Vec<_> = overlay
+        .sets
+        .sets
+        .iter()
+        .filter(|set| !set.pictures.is_empty())
+        .map(|set| set.canvas)
+        .collect();
+    assert_eq!(canvases, [(720, 576), (720, 576)]);
 }
 
 #[test]

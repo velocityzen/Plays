@@ -3,11 +3,13 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use subtitles::ass::{self, Moment};
+use subtitles::testing::pgs;
 use subtitles::{Cue, Fonts, Text};
 
 use super::attached_fonts;
 use crate::files::test_folder;
 use crate::media::external::{SubtitleFile, Video};
+use crate::media::tests::made;
 
 /// The cues of a subtitle file named `name`, made of `contents`.
 fn cues(name: &str, contents: &str) -> Vec<Cue> {
@@ -15,13 +17,120 @@ fn cues(name: &str, contents: &str) -> Vec<Cue> {
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join(name);
     fs::write(&path, contents).unwrap();
+    cues_of(&path, &Video::default())
+}
+
+/// The cues of the subtitle file at `path`, beside `video`.
+fn cues_of(path: &Path, video: &Video) -> Vec<Cue> {
     let (mut decoder, mut file) =
-        SubtitleFile::open((&path, 0), 0, &Video::default(), &AtomicBool::new(false)).unwrap();
+        SubtitleFile::open((path, 0), 0, video, &AtomicBool::new(false)).unwrap();
     let mut cues = Vec::new();
     while let Some(packet) = file.next(f64::INFINITY) {
         cues.extend(decoder.decode(packet, 0.0));
     }
     cues
+}
+
+/// Where the bitmaps of `cues` go, and the shape of the canvas they're
+/// fitted to, if they are.
+fn bitmaps(cues: &[Cue]) -> Vec<([f32; 4], Option<f32>)> {
+    cues.iter()
+        .flat_map(|cue| cue.content.iter().flat_map(|content| &content.bitmaps))
+        .map(|bitmap| (bitmap.rect, bitmap.fitted))
+        .collect()
+}
+
+#[track_caller]
+fn near(seen: &[([f32; 4], Option<f32>)], expected: ([f32; 4], Option<f32>)) {
+    let [(rect, fitted)] = seen else {
+        panic!("{seen:?}, not one bitmap");
+    };
+    assert!(
+        rect.iter()
+            .zip(expected.0)
+            .all(|(a, b)| (a - b).abs() < 1e-4)
+            && *fitted == expected.1,
+        "{seen:?}, not {expected:?}"
+    );
+}
+
+#[test]
+fn a_pgs_canvas_is_fitted_to_the_pictures_height_and_on_sd_video_its_pixels_are_the_videos() {
+    let folder = test_folder("pgs-canvas");
+    fs::create_dir_all(&folder).unwrap();
+    let on = |name: &str, sup: Vec<u8>, video: (u32, u32)| {
+        let path = folder.join(name);
+        fs::write(&path, sup).unwrap();
+        let video = Video {
+            canvas: Some(video),
+            ..Video::default()
+        };
+        bitmaps(&cues_of(&path, &video))
+    };
+    // A line across the middle half of a 1920×1080 canvas, low.
+    let line = || pgs((1920, 1080), (480, 960), (960, 54));
+    let placed = [0.25, 960.0 / 1080.0, 0.5, 0.05];
+    // On a 1920×800 encode, fitted as it shows.
+    near(
+        &on("hd.sup", line(), (1920, 800)),
+        (placed, Some(16.0 / 9.0)),
+    );
+    // On 720×576, its pixels the video's: 1.42 times as wide as the video,
+    // its middle half from 0.14.
+    let sd = [0.144_44, 960.0 / 1080.0, 0.711_11, 0.05];
+    near(&on("sd.sup", line(), (720, 576)), (sd, None));
+    // An SD canvas on SD video: over all of it, as it's decoded.
+    let own = on(
+        "own.sup",
+        pgs((720, 480), (180, 432), (360, 24)),
+        (720, 480),
+    );
+    near(&own, ([0.25, 0.9, 0.5, 0.05], None));
+}
+
+#[test]
+fn dvb_without_a_display_definition_is_placed_on_720_by_576() {
+    // `clip-dvdsub.mkv`'s bars, 80×16 at (40, 96) of 160×120, through a
+    // VobSub of no size, so drawn as DVB that says none.
+    let dvd = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip-dvdsub.mkv");
+    let sizeless = made::media(
+        "subtitles/sizeless.sub",
+        &[
+            "-i",
+            dvd.to_str().unwrap(),
+            "-map",
+            "0:s",
+            "-c:s",
+            "copy",
+            "-f",
+            "vob",
+        ],
+    );
+    let dvb = made::media(
+        "subtitles/no-display.ts",
+        &[
+            "-i",
+            sizeless.to_str().unwrap(),
+            "-map",
+            "0:s",
+            "-c:s",
+            "dvbsub",
+            "-f",
+            "mpegts",
+        ],
+    );
+    let video = Video {
+        canvas: Some((160, 120)),
+        ..Video::default()
+    };
+    let first = bitmaps(&cues_of(&dvb, &video))[..1].to_vec();
+    near(
+        &first,
+        (
+            [40.0 / 720.0, 96.0 / 576.0, 80.0 / 720.0, 16.0 / 576.0],
+            None,
+        ),
+    );
 }
 
 /// The texts of the cues in a subtitle file named `name`, made of

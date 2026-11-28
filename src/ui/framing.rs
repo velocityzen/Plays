@@ -128,6 +128,17 @@ impl Framing {
         self.kept
     }
 
+    /// How wide the decoded picture shows for each unit tall, before it's
+    /// turned: at the viewer's aspect ratio, else its own.
+    pub fn aspect(&self) -> f32 {
+        let (width, height) = (self.size.0 / self.kept.0, self.size.1 / self.kept.1);
+        if self.orientation.sideways() {
+            height / width
+        } else {
+            width / height
+        }
+    }
+
     /// How wide and tall the decoded picture is when what's kept of it
     /// shows at `shown`: before it's turned, and with what's cropped away.
     pub fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32) {
