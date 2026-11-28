@@ -15,7 +15,7 @@ use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{CaptionPacket, SubtitleText};
 use subtitles::Text;
-use subtitles::ass::{self, Dialogue, Script};
+use subtitles::ass::{self, Defaults, Script};
 use subtitles::captions::{Captions, Ordered, Video};
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
@@ -273,8 +273,10 @@ type Given = (f64, Option<f64>, Vec<Text>);
 struct Words<'a> {
     /// Its text, in the encoding its file was found in, or looks to be in.
     text: SubtitleText,
-    /// How its header's script places its lines.
+    /// How an ASS or SSA track's script places its lines.
     script: Option<Script>,
+    /// How another track's lines start, as its header says.
+    defaults: Defaults,
     /// Whether its cues are given as they show, each till the next.
     till_next: bool,
     /// Whether it's SubRip, read as its packets have it, into `line`.
@@ -296,9 +298,16 @@ impl<'a> Words<'a> {
         encoding: Option<&str>,
         class: Option<&'a str>,
     ) -> Self {
+        let ass = matches!(id, ffmpeg::codec::Id::ASS | ffmpeg::codec::Id::SSA);
+        let (script, defaults) = match header(decoder) {
+            Some(header) if ass => (Some(Script::parse(&header)), Defaults::default()),
+            Some(header) => (None, Defaults::of(&header)),
+            None => (None, Defaults::default()),
+        };
         Self {
             text: SubtitleText::told(encoding),
-            script: script(decoder),
+            script,
+            defaults,
             till_next: ffmpeg_safe::shown_till_next(id),
             srt: id == ffmpeg::codec::Id::SUBRIP,
             sami: (id == ffmpeg::codec::Id::SAMI).then(sami::Reader::default),
@@ -357,14 +366,7 @@ impl<'a> Words<'a> {
                 }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);
-                    let line = self.script.as_ref().map_or_else(
-                        || Dialogue::parse(&event),
-                        |script| Dialogue::of(&event, script),
-                    );
-                    ass::parse(
-                        line.text,
-                        self.script.as_ref().map(|script| (script, &line)),
-                    )
+                    ass::parse_event(&event, self.script.as_ref(), &self.defaults)
                 }
                 Rect::Text(text) => parse_plain(&self.text.plain(&text)),
                 Rect::Bitmap(_) | Rect::None(_) => None,
@@ -405,10 +407,10 @@ pub(crate) fn delayed(cues: &[Cue], delay: f64) -> Vec<Cue> {
         .collect()
 }
 
-/// The script a track's header sets out: an ASS or SSA track's own, or
-/// the one FFmpeg writes for text it turns into ASS, whose default style
-/// holds what a track says of its lines, as mov_text's justification.
-fn script(decoder: &ffmpeg::decoder::Subtitle) -> Option<Script> {
+/// A text track's header: an ASS or SSA track's own, or the one FFmpeg
+/// writes for another, whose default style holds what a track says of its
+/// lines, as mov_text's justification.
+fn header(decoder: &ffmpeg::decoder::Subtitle) -> Option<std::borrow::Cow<'_, str>> {
     // SAFETY: the decoder is open, and its header, where it has one, is
     // `subtitle_header_size` bytes it owns.
     let header = unsafe {
@@ -421,7 +423,7 @@ fn script(decoder: &ffmpeg::decoder::Subtitle) -> Option<Script> {
             _ => return None,
         }
     };
-    Some(Script::parse(&header))
+    Some(header)
 }
 
 /// A decoded `AVSubtitle`, freed when dropped.

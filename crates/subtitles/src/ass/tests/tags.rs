@@ -1291,3 +1291,74 @@ fn a_scroll_shows_only_between_its_heights() {
         within([1.0, 2.0, 3.0, 4.0])
     );
 }
+
+/// A header as FFmpeg writes one for a text track, its Default style in
+/// `fill` (`&HBBGGRR`), bold, italic and underlined as `on` (`0` or `-1`),
+/// at `alignment`.
+fn header(fill: &str, on: &str, alignment: u8) -> String {
+    format!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\n\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \
+         BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, \
+         BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+         Style: Default,Serif,40,{fill},{fill},&H0,&H0,{on},{on},{on},0,100,100,0,0,1,1,0,\
+         {alignment},10,10,10,1\n\n[Events]\n"
+    )
+}
+
+#[test]
+fn a_tracks_defaults_start_its_lines_as_without_a_script() {
+    let defaults = Defaults::of(&header("&H0000FF", "-1", 7));
+    let source = r"Red{\i0\u0} plain{\c&HFFFFFF&} white{\r} again";
+    let text = parse_defaulted(source, &defaults).unwrap();
+    // In Settings' size and font.
+    assert_eq!(text.styled, None);
+    assert_eq!((text.placement, text.align), (Placement::Top, Align::Left));
+    let span = |len, italic, underline, color| Span {
+        len,
+        italic,
+        bold: true,
+        underline,
+        strikeout: false,
+        color,
+        look: None,
+    };
+    let red = Some(0xFF_0000);
+    assert_eq!(
+        looks(&text),
+        [
+            ("Red", span(3, true, true, red)),
+            (" plain", span(6, false, false, red)),
+            (" white", span(6, false, false, None)),
+            (" again", span(6, true, true, red)),
+        ]
+    );
+    // FFmpeg's own, which every other text track has, are none.
+    let own = Defaults::of(&header("&Hffffff", "0", 2));
+    for source in [source, r"{\an9}Up {\b1}here"] {
+        assert_eq!(
+            parse_defaulted(source, &own),
+            parse(source, None),
+            "{source}"
+        );
+        assert_eq!(
+            parse_defaulted(source, &Defaults::default()),
+            parse(source, None)
+        );
+    }
+}
+
+#[test]
+fn an_event_is_read_by_its_script_else_from_its_tracks_defaults() {
+    let script = script();
+    let event = r"0,0,Sign,,1,2,3,,{\i0}Exit";
+    assert_eq!(
+        parse_event(event, Some(&script), &Defaults::default()),
+        Some(line(&script, "Sign", [1, 2, 3], r"{\i0}Exit"))
+    );
+    let defaults = Defaults::of(&header("&H0000FF", "-1", 7));
+    assert_eq!(
+        parse_event(event, None, &defaults),
+        parse_defaulted(r"{\i0}Exit", &defaults)
+    );
+}

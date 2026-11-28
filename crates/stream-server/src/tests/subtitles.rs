@@ -292,7 +292,7 @@ fn text_in_an_old_encoding_it_isnt_told_is_read_as_it_looks() {
 }
 
 #[test]
-fn a_mov_text_tracks_justification_places_its_cues() {
+fn a_mov_text_tracks_default_style_places_and_styles_its_cues() {
     let srt = written(
         "mov-text",
         "plain.srt",
@@ -312,7 +312,9 @@ fn a_mov_text_tracks_justification_places_its_cues() {
         [BOTTOM]
     );
     // Its sample description's justification, across then down, as the
-    // top left: after its type, reserved bytes, reference and flags.
+    // top left: after its type, reserved bytes, reference and flags. And
+    // its style record's face, after its background, box, start, end and
+    // font, as bold and italic.
     let mut bytes = std::fs::read(&mp4).unwrap();
     let at = bytes
         .windows(4)
@@ -320,11 +322,13 @@ fn a_mov_text_tracks_justification_places_its_cues() {
         .unwrap()
         + 16;
     assert_eq!(bytes[at..at + 2], [0x01, 0xFF], "centred, at the bottom");
+    assert_eq!(bytes[at + 20], 0, "neither bold nor italic");
     bytes[at..at + 2].copy_from_slice(&[0, 0]);
+    bytes[at + 20] = 3;
     std::fs::write(&mp4, bytes).unwrap();
     let cues = cues_of(mp4);
     assert_eq!(cues.iter().map(placed).collect::<Vec<_>>(), [TOP_LEFT]);
-    assert_eq!(spans(&cues[0]), [span("Up", false, false)]);
+    assert_eq!(spans(&cues[0]), [span("Up", true, true)]);
 }
 
 #[test]

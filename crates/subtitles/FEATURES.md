@@ -145,24 +145,26 @@ To do:
 
 ## MP4 timed text (mov_text, tx3g)
 
-Read: text, bold, italic, underline, colours (under file styles).
+Read: text, bold, italic, underline, colours (under file styles); its
+default style's bold, italic, underline, colour and justification.
 
 To do:
 
-- MM-611 sizes, fonts, highlight, justification, default style
+- MM-611 sizes, fonts, highlight
 - MM-616 karaoke, blink, scroll, text box
 
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 
 Read: text, line breaks, a literal `{`; MicroDVD's italic, bold,
 underline, strikeout, colours (under file styles), `{P:0}` at the top,
-`{o:}` as the third it's in, its fps line, else the video's frame rate;
-MPL2 (`.mpl`, `.mpl2`), RealText, JACOsub, Phoenix Japanimation, AQTitle
-and Spruce STL files, as FFmpeg reads them.
+`{o:}` as the third it's in, its fps line, else the video's frame rate,
+its `{DEFAULT}` line's italic, bold, underline, colour and `{P:}`; MPL2
+(`.mpl`, `.mpl2`), RealText, JACOsub, Phoenix Japanimation, AQTitle and
+Spruce STL files, as FFmpeg reads them.
 
 To do:
 
-- MM-611 MicroDVD's sizes, fonts, `{DEFAULT}` styles
+- MM-611 MicroDVD's sizes and fonts
 
 ## SAMI
 

@@ -3,7 +3,9 @@
 //!
 //! FFmpeg turns every text format (WebVTT, MP4 timed text, ASS) into ASS
 //! dialogue lines, WebVTT's settings, which place its box, left beside its
-//! words; an ASS or SSA track's header is its script. SubRip and SAMI are
+//! words; an ASS or SSA track's header is its script, and the header it
+//! writes for another sets out how its lines start, as an MP4 timed text
+//! or MicroDVD track's default style has them. SubRip and SAMI are
 //! read as they're written, their markup by the `subtitles` crate, as
 //! FFmpeg strips some of SubRip's and joins SAMI's languages. Bitmap formats
 //! (PGS, VobSub, DVB) become images placed on the picture as fractions of
@@ -19,7 +21,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
-use subtitles::ass::{self, Dialogue, Script};
+use subtitles::ass::{self, Defaults, Script};
 use subtitles::bitmap::{Image, fit, pixels, vobsub};
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
@@ -63,6 +65,8 @@ pub struct SubtitleDecoder {
     canvas: Option<(u32, u32)>,
     /// How an ASS or SSA track's lines are drawn.
     script: Option<Script>,
+    /// How another text track's lines start, as its header says.
+    defaults: Defaults,
     /// Whether its cues are given as they show, each till the next.
     till_next: bool,
     /// Whether its bitmaps' canvas is fitted to the picture's height.
@@ -99,9 +103,20 @@ impl SubtitleDecoder {
     ) -> Result<Self> {
         let decoder = ffmpeg_safe::subtitle_decoder(parameters, time_base, encoding, palette)
             .context("opening the subtitle decoder")?;
+        let header = header(&decoder);
+        let ass = matches!(parameters.id(), codec::Id::ASS | codec::Id::SSA);
+        let (script, defaults) = match header.as_deref() {
+            Some(header) if ass => (
+                Some(Script::parse(header).with_fonts(fonts)),
+                Defaults::default(),
+            ),
+            Some(header) => (None, Defaults::of(header)),
+            None => (None, Defaults::default()),
+        };
         Ok(Self {
             index,
-            script: script(&decoder, parameters.id()).map(|script| script.with_fonts(fonts)),
+            script,
+            defaults,
             decoder,
             time_base: f64::from(time_base),
             canvas,
@@ -173,12 +188,10 @@ impl SubtitleDecoder {
                 }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);
-                    let line = self.script.as_ref().map_or_else(
-                        || Dialogue::parse(&event),
-                        |script| Dialogue::of(&event, script),
-                    );
-                    let script = self.script.as_ref().map(|script| (script, &line));
-                    content.texts.extend(ass::parse(line.text, script));
+                    let script = self.script.as_ref();
+                    content
+                        .texts
+                        .extend(ass::parse_event(&event, script, &self.defaults));
                 }
                 Rect::Text(text) => content.texts.extend(parse_plain(&self.text.plain(&text))),
                 Rect::Bitmap(bitmap) => content.bitmaps.extend(self.bitmap(&bitmap)),
@@ -326,12 +339,9 @@ fn vobsub_index(parameters: &codec::Parameters) -> vobsub::Index {
     vobsub::Index::of(ffmpeg_safe::extradata(parameters))
 }
 
-/// The script an ASS or SSA track's header sets out. Other formats' are
-/// FFmpeg's own, which say nothing of how a file wants them drawn.
-fn script(decoder: &ffmpeg::decoder::Subtitle, id: codec::Id) -> Option<Script> {
-    if !matches!(id, codec::Id::ASS | codec::Id::SSA) {
-        return None;
-    }
+/// A text track's header: an ASS or SSA track's own, or the one FFmpeg
+/// writes for another.
+fn header(decoder: &ffmpeg::decoder::Subtitle) -> Option<String> {
     // SAFETY: the decoder's context is valid while it is, and its header,
     // when it has one, `subtitle_header_size` bytes.
     let header = unsafe {
@@ -342,7 +352,7 @@ fn script(decoder: &ffmpeg::decoder::Subtitle, id: codec::Id) -> Option<Script> 
         }
         String::from_utf8_lossy(slice::from_raw_parts(data, size as usize)).into_owned()
     };
-    Some(Script::parse(&header))
+    Some(header)
 }
 
 #[cfg(test)]

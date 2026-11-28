@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use subtitles::ass::{self, Moment};
 use subtitles::testing::{pgs, pgs_shown};
 use subtitles::webvtt::CueBox;
-use subtitles::{Align, Cue, Fonts, Placement, Text};
+use subtitles::{Align, Cue, Fonts, Placement, Span, Text};
 
 use super::{SubtitleDecoder, attached_fonts};
 use crate::files::test_folder;
@@ -303,6 +303,115 @@ fn an_ass_files_lines_keep_how_its_script_draws_them() {
     assert_eq!(texts[0].styled, None);
     assert!(texts[0].spans.iter().all(|span| span.look.is_none()));
     assert!(texts[0].spans.last().unwrap().italic);
+}
+
+/// A mov_text track of one cue, "Up", in an MP4 as FFmpeg writes one but
+/// for its sample description's default style: `face` (1 bold, 2 italic,
+/// 4 underlined), in `color` (RGBA), justified as `justified` says across
+/// then down (0 at the start, 1 the middle, 0xFF the end). Written into
+/// `folder`.
+fn mov_text(folder: &Path, face: u8, color: [u8; 4], justified: [u8; 2]) -> PathBuf {
+    let srt = "1\n00:00:00,200 --> 00:00:01,000\nUp\n";
+    let args = ["-i", "up.srt", "-c:s", "mov_text"];
+    let made = made::made_from("ffmpeg", "subtitles/up.mp4", &[("up.srt", srt)], &args);
+    let mut bytes = fs::read(made).unwrap();
+    // Past its type, reserved bytes and reference: its display flags, its
+    // justification, background and box, then its style record's start,
+    // end and font before its face, size and color.
+    let at = bytes.windows(4).position(|bytes| bytes == b"tx3g").unwrap() + 12;
+    assert_eq!(bytes[at + 4..at + 6], [1, 0xFF], "centred, at the bottom");
+    assert_eq!(bytes[at + 24], 0, "neither bold, italic nor underlined");
+    assert_eq!(bytes[at + 26..at + 30], [0xFF; 4], "white");
+    bytes[at + 4..at + 6].copy_from_slice(&justified);
+    bytes[at + 24] = face;
+    bytes[at + 26..at + 30].copy_from_slice(&color);
+    let path = folder.join(format!("up-{face}.mp4"));
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// Each text's words, where it goes, and how each span looks.
+fn looks(texts: &[Text]) -> Vec<(&str, Placement, Align, Vec<Span>)> {
+    let span = |span: &Span| Span { len: 0, ..*span };
+    texts
+        .iter()
+        .map(|text| {
+            let spans = text.spans.iter().map(span).collect();
+            (text.text.as_str(), text.placement, text.align, spans)
+        })
+        .collect()
+}
+
+/// A span of a line without a script, all but its length.
+fn plain(bold: bool, italic: bool, underline: bool, color: Option<u32>) -> Span {
+    Span {
+        len: 0,
+        italic,
+        bold,
+        underline,
+        strikeout: false,
+        color,
+        look: None,
+    }
+}
+
+#[test]
+fn a_mov_text_tracks_default_style_starts_its_lines() {
+    let folder = test_folder("mov-text-defaults");
+    fs::create_dir_all(&folder).unwrap();
+    let texts = |path: &Path| -> Vec<Text> {
+        let cues = cues_of(path, &Video::default());
+        let contents = cues.iter().flat_map(|cue| cue.content.clone());
+        contents.flat_map(|content| content.texts.clone()).collect()
+    };
+    let written = texts(&mov_text(&folder, 0, [0xFF; 4], [1, 0xFF]));
+    assert_eq!(
+        looks(&written),
+        [(
+            "Up",
+            Placement::Bottom,
+            Align::Center,
+            vec![plain(false, false, false, None)]
+        )]
+    );
+    let styled = texts(&mov_text(&folder, 7, [0xFF, 0, 0, 0xFF], [0, 0]));
+    assert_eq!(
+        looks(&styled),
+        [(
+            "Up",
+            Placement::Top,
+            Align::Left,
+            vec![plain(true, true, true, Some(0xFF_0000))]
+        )]
+    );
+    // In Settings' size and font.
+    assert!(styled[0].styled.is_none());
+}
+
+#[test]
+fn a_microdvd_files_default_line_starts_its_lines() {
+    // A line's own tags over them.
+    let sub =
+        "{1}{1}25\n{DEFAULT}{}{Y:b,u}{C:$0000FF}{P:1}\n{25}{50}Up\n{75}{100}{c:$FFFFFF}Here\n";
+    let texts = decoded("defaulted.sub", sub);
+    let (top, red) = (Placement::Top, Some(0xFF_0000));
+    assert_eq!(
+        looks(&texts),
+        [
+            (
+                "Up",
+                top,
+                Align::Center,
+                vec![plain(true, false, true, red)]
+            ),
+            (
+                "Here",
+                top,
+                Align::Center,
+                vec![plain(true, false, true, None)]
+            ),
+        ]
+    );
 }
 
 #[test]

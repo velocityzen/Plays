@@ -15,6 +15,10 @@ use crate::cue::{
 };
 use crate::ycbcr::YCbCr;
 
+/// The fill of a line without a script, as 0xRRGGBB: libass's default
+/// style's.
+const WHITE: u32 = 0x00ff_ffff;
+
 /// The override tags known, longest first, so each is told from those it
 /// starts with (`\bord` from `\b`). Those not read here are skipped.
 const TAGS: &[&str] = &[
@@ -513,11 +517,46 @@ pub fn at(timed: &Timed, moment: Moment) -> Option<Text> {
 /// and what it's worked out from if it moves, fades or changes as it shows.
 pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text> {
     let style = script.map_or_else(Style::default, |(script, line)| script.style(line.style));
+    parse_in(source, script, &style)
+}
+
+/// The look a text track's lines start in where its header sets one out,
+/// as FFmpeg writes mov_text's and MicroDVD's: its Default style's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Defaults(Style);
+
+impl Defaults {
+    /// Those of the header FFmpeg wrote for a track.
+    pub fn of(header: &str) -> Self {
+        Self(Script::parse(header).style("Default"))
+    }
+}
+
+/// A text track's line, as one without a script, but starting in its
+/// `defaults`' italics, bold, rules, fill and alignment.
+pub fn parse_defaulted(source: &str, defaults: &Defaults) -> Option<Text> {
+    parse_in(source, None, &defaults.0)
+}
+
+/// The line of a text track's `event`, as FFmpeg gives one: by the
+/// `script` of an ASS or SSA track, else from another's `defaults`.
+pub fn parse_event(event: &str, script: Option<&Script>, defaults: &Defaults) -> Option<Text> {
+    match script {
+        Some(script) => {
+            let line = Dialogue::of(event, script);
+            parse(line.text, Some((script, &line)))
+        }
+        None => parse_defaulted(Dialogue::parse(event).text, defaults),
+    }
+}
+
+/// A line in `style`, of `script` if it has one.
+fn parse_in(source: &str, script: Option<(&Script, &Dialogue)>, style: &Style) -> Option<Text> {
     let scroll = script.and_then(|(script, line)| line.scroll(script));
     let banner = scroll.is_some_and(|scroll| scroll.is_across());
-    let mut line = Tagged::read(source, script.map(|(script, _)| script), &style, banner);
+    let mut line = Tagged::read(source, script.map(|(script, _)| script), style, banner);
     let base = Base {
-        state: State::of(&style),
+        state: State::of(style),
         alignment: style.alignment,
         border_style: style.border_style,
         canvas: script.map_or(CANVAS, |(script, _)| script.canvas),
@@ -804,7 +843,7 @@ fn placement(start: Option<(f32, f32)>, alignment: u8, height: f32) -> Placement
 }
 
 /// How a letter in `state` looks: under a script, as `karaoke` has it;
-/// without one, in the fill its tags set where they set one.
+/// without one, in its fill where that isn't white.
 fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>) -> CharStyle {
     let fill = state.look.fill >> 8;
     CharStyle {
@@ -812,7 +851,7 @@ fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>) -> CharStyl
         bold: state.bold,
         underline: state.look.underline,
         strikeout: state.look.strikeout,
-        color: (base.margins.is_none() && fill != base.state.look.fill >> 8).then_some(fill),
+        color: (base.margins.is_none() && fill != WHITE).then_some(fill),
         look: base.margins.map(|_| state.letter(karaoke)),
     }
 }
