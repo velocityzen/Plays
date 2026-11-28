@@ -1158,6 +1158,50 @@ fn switches_audio_and_subtitle_tracks() {
     assert_eq!(player.info().unwrap().subtitle_track, None);
 }
 
+#[test]
+fn a_dvds_subpictures_are_drawn_in_the_palette_of_the_ifo_beside_its_vob() {
+    let dvd = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip-dvdsub.mkv");
+    let remux = "-map 0:v -map 0:s -c:v mpeg2video -c:s copy -f vob";
+    let args: Vec<&str> = ["-i", dvd.to_str().unwrap()]
+        .into_iter()
+        .chain(remux.split(' '))
+        .collect();
+    let vob = media("clip-dvdsub.vob", &args);
+    // A title set's, beside an IFO whose every color is CCIR's red.
+    let folder = crate::files::test_folder("ifo-palette");
+    std::fs::create_dir_all(&folder).unwrap();
+    let title = folder.join("VTS_01_1.VOB");
+    std::fs::copy(&vob, &title).unwrap();
+    std::fs::write(
+        folder.join("VTS_01_0.IFO"),
+        subtitles::testing::ifo([81, 240, 90]),
+    )
+    .unwrap();
+    let (mut player, _mixer) = opened(title);
+    let info = player.info().unwrap();
+    let track = info.tracks(TrackKind::Subtitle).next().unwrap().index;
+    player.select_track(TrackKind::Subtitle, Some(track));
+    player.seek(0.5);
+    let mut pixels = Vec::new();
+    let shown = wait_until(Duration::from_secs(5), || {
+        player.tick();
+        let cues = player.subtitles();
+        if let Some(bitmap) = cues.iter().flat_map(|cue| &cue.bitmaps).next() {
+            pixels = bitmap.image.bgra().to_vec();
+        }
+        !pixels.is_empty()
+    });
+    assert!(shown, "no picture subtitle");
+    let opaque: Vec<_> = pixels.chunks(4).filter(|pixel| pixel[3] == 255).collect();
+    assert!(!opaque.is_empty());
+    assert!(
+        opaque
+            .iter()
+            .all(|pixel| pixel[2] > 0xF0 && pixel[1] < 0x10 && pixel[0] < 0x10),
+        "{opaque:?}"
+    );
+}
+
 /// `tracks_media` opened wanting `wanted`, once it's known: the audio and
 /// subtitle tracks it plays.
 /// A picture subtitle is placed on the size its track gives or, where it

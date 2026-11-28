@@ -15,10 +15,11 @@ use ffmpeg::format::Pixel;
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
-use subtitles::bitmap::fit;
+use subtitles::bitmap::{fit, vobsub};
 
 use crate::Error;
 use crate::encode::Colors;
+use crate::media::Source;
 use crate::subtitles::Decoded;
 
 /// Leeway for times read from timestamps, in seconds.
@@ -205,6 +206,8 @@ pub(crate) struct Overlay {
     canvas: (u32, u32),
     /// Whether the canvas is fitted to the frame's height.
     fitted: bool,
+    /// What a VobSub track's index says of how its subpictures show.
+    vobsub: vobsub::Index,
     coding: Coding,
     sets: Sets,
     /// The showing set's pictures as drawn, by its id.
@@ -216,12 +219,14 @@ unsafe impl Send for Overlay {}
 
 impl Overlay {
     /// For the subtitles in `stream` of `input`, over video of `size`,
-    /// drawn into frames coded as `coding` says.
+    /// drawn into frames coded as `coding` says; a DVD title set's in the
+    /// palette of the IFO beside its VOB, read from `source`.
     pub fn open(
         input: &Input,
         stream: usize,
         size: (u32, u32),
         coding: Coding,
+        source: &Source,
     ) -> Result<Self, Error> {
         let fail = |err: ffmpeg::Error| Error::Source(format!("can't decode the subtitles: {err}"));
         let (parameters, time_base) = {
@@ -230,22 +235,25 @@ impl Overlay {
                 .ok_or_else(|| Error::Source(format!("there is no stream {stream}")))?;
             (stream.parameters(), stream.time_base())
         };
-        let mut decoder = codec::context::Context::from_parameters(parameters.clone())
-            .map_err(fail)?
-            .decoder();
-        decoder.set_packet_time_base(time_base);
-        let codec = ffmpeg::decoder::find(parameters.id())
-            .ok_or_else(|| Error::Source("there is no decoder for the subtitles".into()))?;
-        let decoder = decoder
-            .open_as(codec)
-            .and_then(|opened| opened.subtitle())
-            .map_err(fail)?;
+        let palette = match source {
+            Source::File(path) => vobsub::ifo_beside(path),
+            Source::Stream { .. } => None,
+        };
+        let decoder =
+            ffmpeg_safe::subtitle_decoder(&parameters, time_base, None, palette.as_deref())
+                .map_err(fail)?;
+        let vobsub = if parameters.id() == codec::Id::DVD_SUBTITLE {
+            vobsub::Index::of(ffmpeg_safe::extradata(&parameters))
+        } else {
+            vobsub::Index::default()
+        };
         Ok(Self {
             decoder,
             stream,
             time_base: f64::from(time_base),
             canvas: size,
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
+            vobsub,
             coding,
             sets: Sets::default(),
             patches: None,
@@ -298,7 +306,7 @@ impl Overlay {
         let pictures = subtitle
             .rects()
             .filter_map(|rect| match rect {
-                Rect::Bitmap(bitmap) => picture(&bitmap),
+                Rect::Bitmap(bitmap) => picture(&bitmap, &self.vobsub),
                 _ => None,
             })
             .collect();
@@ -341,13 +349,17 @@ impl Overlay {
     }
 }
 
-/// A decoded rect's picture, copied out of it.
-fn picture(bitmap: &Bitmap) -> Option<Picture> {
+/// A decoded rect's picture, copied out of it, as a VobSub track's
+/// `index` shows it: if it does.
+fn picture(bitmap: &Bitmap, index: &vobsub::Index) -> Option<Picture> {
     // SAFETY: the rect belongs to a subtitle being read. Its `data[0]`
     // holds `h` rows of `w` palette indices, `linesize[0]` bytes apart,
     // and `data[1]` its `nb_colors` palette entries.
     unsafe {
         let raw = &*bitmap.as_ptr();
+        if !index.shows(raw.flags & ffi::AV_SUBTITLE_FLAG_FORCED != 0) {
+            return None;
+        }
         let (width, height) = (raw.w.max(0) as usize, raw.h.max(0) as usize);
         let stride = raw.linesize[0].max(0) as usize;
         if width == 0 || height == 0 || stride < width {
@@ -365,13 +377,14 @@ fn picture(bitmap: &Bitmap) -> Option<Picture> {
         for row in rows.chunks(stride).take(height) {
             indices.extend_from_slice(&row[..width]);
         }
+        let (x, y) = index.place((raw.x, raw.y));
         Some(Picture {
-            x: raw.x,
-            y: raw.y,
+            x,
+            y,
             width,
             height,
             indices,
-            palette: palette.to_vec(),
+            palette: index.palette(palette).to_vec(),
         })
     }
 }

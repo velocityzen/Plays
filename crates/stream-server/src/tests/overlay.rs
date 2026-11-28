@@ -211,7 +211,8 @@ fn written(name: &str, bytes: &[u8]) -> std::path::PathBuf {
 /// `size`, with all of them taken.
 fn taken(path: &std::path::Path, size: (u32, u32)) -> Overlay {
     let mut input = ffmpeg_safe::input_file(path).unwrap();
-    let mut overlay = Overlay::open(&input, 0, size, SDR).unwrap();
+    let source = Source::File(path.to_path_buf());
+    let mut overlay = Overlay::open(&input, 0, size, SDR, &source).unwrap();
     for (_, packet) in input.packets() {
         overlay.take(&packet);
     }
@@ -267,6 +268,78 @@ fn takes_dvb_without_a_display_definition_to_be_on_720_by_576() {
         .map(|set| set.canvas)
         .collect();
     assert_eq!(canvases, [(720, 576), (720, 576)]);
+}
+
+/// Two boxes 200×20 at (100, 400) of 720×480, the second forced, shown
+/// at 1 and 3, as a VobSub's DVD subpictures, a pack each, at `to`: made
+/// from a `.sup` of its name.
+fn boxes_sub(to: &std::path::Path) {
+    let shape = ((100, 400), (200, 20));
+    let boxes = [
+        subtitles::testing::pgs_shown((720, 480), shape, false, (1.0, 2.0)),
+        subtitles::testing::pgs_shown((720, 480), shape, true, (3.0, 4.0)),
+    ];
+    let name = to.with_extension("sup");
+    let sup = written(name.file_name().unwrap().to_str().unwrap(), &boxes.concat());
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(sup)
+        .args(["-c:s", "dvdsub", "-f", "vob"])
+        .arg(to)
+        .status()
+        .expect("ffmpeg makes the test's VobSub");
+    assert!(made.success());
+}
+
+/// The pictures of the sets of `overlay` that show some: when, where and
+/// in what colors.
+fn pictures(overlay: &Overlay) -> Vec<(f64, (i32, i32), Vec<u32>)> {
+    overlay
+        .sets
+        .sets
+        .iter()
+        .flat_map(|set| {
+            set.pictures
+                .iter()
+                .map(|picture| (set.start, (picture.x, picture.y), picture.palette.clone()))
+        })
+        .collect()
+}
+
+#[test]
+fn takes_a_vobsubs_forced_subpictures_alone_moved_and_in_its_indexs_colors() {
+    let index = written("forced.idx", &[]);
+    boxes_sub(&index.with_extension("sub"));
+    let header = "# VobSub index file, v7 (do not modify this line!)\n\
+                  size: 720x480\norg: 10, -20\n\
+                  custom colors: ON, tridx: 1000, colors: 000000, ff0000, 00ff00, 0000ff\n\
+                  forced subs: ON\nid: en, index: 0\n\
+                  timestamp: 00:00:01:000, filepos: 000000000\n\
+                  timestamp: 00:00:03:000, filepos: 000000800\n";
+    std::fs::write(&index, header).unwrap();
+    let colors = vec![0, 0xFF_FF_00_00, 0xFF_00_FF_00, 0xFF_00_00_FF];
+    assert_eq!(
+        pictures(&taken(&index, (720, 480))),
+        [(3.0, (110, 380), colors)]
+    );
+}
+
+#[test]
+fn draws_a_dvd_title_sets_subpictures_in_the_palette_of_the_ifo_beside_its_vob() {
+    let vob = written("VTS_01_1.VOB", &[]);
+    boxes_sub(&vob);
+    // Every color of its palette CCIR's red.
+    written("VTS_01_0.IFO", &subtitles::testing::ifo([81, 240, 90]));
+    let shown = pictures(&taken(&vob, (720, 480)));
+    assert_eq!(shown.len(), 2);
+    for (_, _, palette) in shown {
+        let seen: Vec<_> = palette.iter().filter(|color| *color >> 24 != 0).collect();
+        assert!(!seen.is_empty());
+        assert!(
+            seen.iter().all(|color| *color & 0xF0_F0_F0 == 0xF0_00_00),
+            "{palette:08x?}"
+        );
+    }
 }
 
 #[test]

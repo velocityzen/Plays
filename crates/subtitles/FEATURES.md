@@ -191,18 +191,20 @@ Picture, burnt into casts.
 
 To do:
 
-- MM-613 forced only
+- MM-613 forced events alone, of a picked track or the audio's language
 - MM-614 casting `.sup` files
 - MM-616 object cropping
 
 ## VobSub
 
 Read: the `.idx` palette, size, delay, language and title, each language
-a track; HD palettes; 16 alpha levels.
+a track; HD palettes; 16 alpha levels; `forced subs`, `custom colors`
+and `org` (`bitmap/vobsub.rs`); a DVD title set's VOB in its IFO's
+palette; on screen and cast.
 
 To do:
 
-- MM-613 forced only, custom colours and other keys, a VOB's IFO palette
+- MM-613 forced events alone where the index doesn't say
 - MM-614 casting `.idx` files
 
 ## DVB

@@ -85,7 +85,8 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 - MP4 timed text
 - ASS and SSA: beside the video and in Matroska, styles, placement,
   karaoke, moves, drawings skipped
-- VobSub, in Matroska and VOB
+- VobSub, in Matroska and VOB, beside the video: forced alone, custom
+  colours, origin; a title set's VOB with its IFO's palette
 - DVB, in MPEG-TS
 
 ## Network

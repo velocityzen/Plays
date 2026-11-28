@@ -338,7 +338,7 @@ pub(crate) fn read(
         }
         (stream.parameters(), stream.time_base())
     };
-    let mut decoder = ffmpeg_safe::subtitle_decoder(&parameters, time_base, encoding)
+    let mut decoder = ffmpeg_safe::subtitle_decoder(&parameters, time_base, encoding, None)
         .map_err(|err| Error::Source(format!("can't read the subtitles: {err}")))?;
     let styles = Styles::of(&header(&decoder));
     set_discard(&mut input, Some(index));

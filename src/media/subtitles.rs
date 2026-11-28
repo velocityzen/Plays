@@ -9,6 +9,7 @@
 //! (PGS, VobSub, DVB) become images placed on the picture as fractions of
 //! its size.
 
+use std::path::Path;
 use std::slice;
 use std::sync::Arc;
 
@@ -19,7 +20,7 @@ use ffmpeg::{Packet, Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
 use subtitles::ass::{self, Dialogue, Script};
-use subtitles::bitmap::{Image, fit, pixels};
+use subtitles::bitmap::{Image, fit, pixels, vobsub};
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
@@ -66,6 +67,8 @@ pub struct SubtitleDecoder {
     till_next: bool,
     /// Whether its bitmaps' canvas is fitted to the picture's height.
     fitted: bool,
+    /// What a VobSub track's index says of how its subpictures show.
+    vobsub: vobsub::Index,
     /// Its text, read in the encoding its file was found in, or looks to
     /// be in, where it isn't UTF-8.
     text: SubtitleText,
@@ -83,7 +86,8 @@ impl SubtitleDecoder {
     /// UTF-8 (an iconv name) is converted, where FFmpeg can; told none, it's
     /// read in the encoding it looks to be in. An ASS or SSA
     /// track's lines are drawn with the fonts its script brings, then
-    /// `fonts`, its file's.
+    /// `fonts`, its file's. A DVD's subpictures are drawn in the palette
+    /// of the IFO at `palette`, where one's given.
     pub fn new(
         index: usize,
         parameters: &codec::Parameters,
@@ -91,8 +95,9 @@ impl SubtitleDecoder {
         canvas: Option<(u32, u32)>,
         encoding: Option<&str>,
         fonts: Option<Arc<Fonts>>,
+        palette: Option<&Path>,
     ) -> Result<Self> {
-        let decoder = ffmpeg_safe::subtitle_decoder(parameters, time_base, encoding)
+        let decoder = ffmpeg_safe::subtitle_decoder(parameters, time_base, encoding, palette)
             .context("opening the subtitle decoder")?;
         Ok(Self {
             index,
@@ -102,6 +107,7 @@ impl SubtitleDecoder {
             canvas,
             till_next: ffmpeg_safe::shown_till_next(parameters.id()),
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
+            vobsub: vobsub_index(parameters),
             text: SubtitleText::told(encoding),
             srt: parameters.id() == codec::Id::SUBRIP,
             sami: (parameters.id() == codec::Id::SAMI).then(sami::Reader::default),
@@ -239,6 +245,12 @@ impl SubtitleDecoder {
         // and `data[1]` its `nb_colors` palette entries.
         let (pixels, width, height, x, y) = unsafe {
             let raw = &*bitmap.as_ptr();
+            if !self
+                .vobsub
+                .shows(raw.flags & ffmpeg::ffi::AV_SUBTITLE_FLAG_FORCED != 0)
+            {
+                return None;
+            }
             let (width, height) = (raw.w.max(0) as usize, raw.h.max(0) as usize);
             let stride = raw.linesize[0].max(0) as usize;
             if width == 0 || height == 0 || stride < width {
@@ -252,8 +264,10 @@ impl SubtitleDecoder {
                 raw.data[1].cast::<u32>(),
                 raw.nb_colors.clamp(0, 256) as usize,
             );
+            let palette = self.vobsub.palette(palette);
             let pixels = pixels(indices, stride, (width, height), palette)?;
-            (pixels, width as u32, height as u32, raw.x, raw.y)
+            let (x, y) = self.vobsub.place((raw.x, raw.y));
+            (pixels, width as u32, height as u32, x, y)
         };
         let (cw, ch) = (canvas_width as f32, canvas_height as f32);
         let bitmap = Bitmap {
@@ -301,6 +315,15 @@ pub fn attached_fonts(input: &Input) -> Vec<Vec<u8>> {
         .map(|stream| ffmpeg_safe::extradata(&stream.parameters()).to_vec())
         .filter(|font| !font.is_empty())
         .collect()
+}
+
+/// What a VobSub track's index, its header, says of how it shows; nothing
+/// for other tracks.
+fn vobsub_index(parameters: &codec::Parameters) -> vobsub::Index {
+    if parameters.id() != codec::Id::DVD_SUBTITLE {
+        return vobsub::Index::default();
+    }
+    vobsub::Index::of(ffmpeg_safe::extradata(parameters))
 }
 
 /// The script an ASS or SSA track's header sets out. Other formats' are

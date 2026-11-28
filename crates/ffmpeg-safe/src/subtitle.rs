@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::ffi::{CStr, c_char};
+use std::path::Path;
 
 use chardetng::EncodingDetector;
 use encoding_rs::Encoding;
@@ -178,11 +179,13 @@ pub fn fitted_to_height(id: codec::Id) -> bool {
 /// (an iconv name) where FFmpeg can, and giving it as it is where it
 /// can't or isn't told one, for `SubtitleText` to read, rather than
 /// dropping what isn't UTF-8. Those `shown_till_next` are given as they
-/// show.
+/// show. A DVD's subpictures are drawn in the palette of the IFO at
+/// `palette`, where one's given, as a VOB holds none of its own.
 pub fn subtitle_decoder(
     parameters: &codec::Parameters,
     time_base: Rational,
     encoding: Option<&str>,
+    palette: Option<&Path>,
 ) -> Result<decoder::Subtitle, Error> {
     let open = |encoding: Option<&str>| {
         let context = codec::context::Context::from_parameters(parameters.clone())?;
@@ -197,6 +200,11 @@ pub fn subtitle_decoder(
         }
         if shown_till_next(parameters.id()) {
             options.set("real_time", "1");
+        }
+        if parameters.id() == codec::Id::DVD_SUBTITLE
+            && let Some(ifo) = palette.and_then(Path::to_str)
+        {
+            options.set("ifo_palette", ifo);
         }
         decoder.open_as_with(codec, options)?.subtitle()
     };

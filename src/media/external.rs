@@ -429,8 +429,15 @@ impl SubtitleFile {
             log::info!("{}: reading it as {encoding}", path.display());
         }
         let fonts = Fonts::new(attached_fonts(&input), video.fonts.clone());
-        let decoder =
-            SubtitleDecoder::new(index, &parameters, time_base, video.canvas, encoding, fonts)?;
+        let decoder = SubtitleDecoder::new(
+            index,
+            &parameters,
+            time_base,
+            video.canvas,
+            encoding,
+            fonts,
+            None,
+        )?;
         let mut packets: Vec<Packet> = Vec::new();
         for (stream, packet) in input.packets() {
             if stop.load(Ordering::Relaxed) {

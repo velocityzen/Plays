@@ -299,7 +299,7 @@ flowchart LR
   line read once into what its tags do and worked out at a moment from
   it), `webvtt/`, `srt/` (SubRip's and SAMI's markup as ASS), `sami/`
   (a SYNC's paragraphs of a class, a header's classes), `text/`,
-  `bitmap/`; what each
+  `bitmap/` (a VobSub index's header, a VOB's IFO); what each
   format does and what's left: `crates/subtitles/FEATURES.md`; its
   allocations and times: `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video, each stream a

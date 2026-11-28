@@ -132,7 +132,8 @@ const AS_IT_IS: i32 = 2;
 #[test]
 fn a_subtitle_decoder_converts_from_its_encoding_where_ffmpeg_can() {
     let time_base = Rational::new(1, 1000);
-    let open = |encoding| converting(&subtitle_decoder(&subrip(), time_base, encoding).unwrap());
+    let open =
+        |encoding| converting(&subtitle_decoder(&subrip(), time_base, encoding, None).unwrap());
     assert_eq!(
         open(Some("WINDOWS-1252")),
         (Some("WINDOWS-1252".to_owned()), CONVERTED, time_base)
@@ -144,7 +145,7 @@ fn a_subtitle_decoder_converts_from_its_encoding_where_ffmpeg_can() {
     );
     assert_eq!(open(None), (None, AS_IT_IS, time_base));
     let none = codec::Parameters::new();
-    assert!(subtitle_decoder(&none, time_base, None).is_err());
+    assert!(subtitle_decoder(&none, time_base, None, None).is_err());
 }
 
 /// A packet of CEA-608 byte pairs for the first field at `pts`, each byte
@@ -183,7 +184,7 @@ fn a_caption_is_given_as_it_shows_till_the_next() {
     assert!(shown_till_next(codec::Id::EIA_608));
     assert!(!shown_till_next(codec::Id::SUBRIP));
     let eia_608 = parameters(ffi::AVCodecID::AV_CODEC_ID_EIA_608);
-    let mut decoder = subtitle_decoder(&eia_608, Rational::new(1, 1000), None).unwrap();
+    let mut decoder = subtitle_decoder(&eia_608, Rational::new(1, 1000), None, None).unwrap();
     // Loading a caption, on row 15, HI, then its end, which shows it.
     let shown = captions(&[[0x14, 0x20], [0x14, 0x70], *b"HI", [0x14, 0x2f]], 1000);
     let mut subtitle = Subtitle::new();
@@ -231,7 +232,7 @@ fn a_webvtt_cues_settings_are_read_from_its_packet() {
 #[test]
 fn a_subtitle_decoder_told_no_encoding_gives_text_that_isnt_utf8_as_it_is() {
     let time_base = Rational::new(1, 1000);
-    let mut decoder = subtitle_decoder(&subrip(), time_base, None).unwrap();
+    let mut decoder = subtitle_decoder(&subrip(), time_base, None, None).unwrap();
     let mut packet = Packet::copy(b"\xcf\xf0\xe8\xe2\xe5\xf2");
     packet.set_pts(Some(0));
     packet.set_duration(1000);

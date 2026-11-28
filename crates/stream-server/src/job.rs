@@ -687,7 +687,8 @@ fn video_work(
             let size = info.map_or((*width, *height), |video| (video.width, video.height));
             let overlay = media.plan.subtitles.and_then(|subtitles| {
                 // Coded as what's sent is, at its height.
-                Overlay::open(input, subtitles, size, Coding::of(colors.as_ref(), *height))
+                let coding = Coding::of(colors.as_ref(), *height);
+                Overlay::open(input, subtitles, size, coding, &media.source)
                     .inspect_err(|err| log::warn!("the subtitles can't be drawn in: {err}"))
                     .ok()
             });

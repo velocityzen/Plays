@@ -46,6 +46,7 @@ use ffmpeg::format::stream::Disposition;
 use ffmpeg::{Rational, codec, media};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
+use subtitles::bitmap::vobsub;
 use subtitles::{Cue, Fonts};
 
 pub(crate) use convert::output_size;
@@ -402,6 +403,8 @@ struct Decoders {
     /// The fonts the file's attachments hold, which its ASS and SSA tracks,
     /// and those of the files beside it, are drawn with.
     fonts: Option<Arc<Fonts>>,
+    /// The IFO beside a DVD's VOB, which its subpictures' palette is in.
+    palette: Option<PathBuf>,
     video: Option<VideoDecoder>,
     audio: Option<AudioDecoder>,
     subtitle: Option<SubtitleDecoder>,
@@ -424,6 +427,7 @@ impl Decoders {
             frame_rate: None,
             files: Vec::new(),
             fonts: Fonts::new(attached_fonts(input), None),
+            palette: None,
             video: None,
             audio: None,
             subtitle: None,
@@ -462,6 +466,7 @@ impl Decoders {
             self.canvas,
             None,
             self.fonts.clone(),
+            self.palette.as_deref(),
         )
     }
 
@@ -660,6 +665,9 @@ fn run(
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
     let mut decoders = Decoders::new(&input, options);
+    if let Source::File(path) = source {
+        decoders.palette = vobsub::ifo_beside(path);
+    }
     if let Some(looking) = looking {
         add_subtitle_files(looking, &mut tracks, &mut decoders);
     }

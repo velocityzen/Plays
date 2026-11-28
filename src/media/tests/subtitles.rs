@@ -1,9 +1,9 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use subtitles::ass::{self, Moment};
-use subtitles::testing::pgs;
+use subtitles::testing::{pgs, pgs_shown};
 use subtitles::webvtt::CueBox;
 use subtitles::{Align, Cue, Fonts, Placement, Text};
 
@@ -131,6 +131,69 @@ fn dvb_without_a_display_definition_is_placed_on_720_by_576() {
             [40.0 / 720.0, 96.0 / 576.0, 80.0 / 720.0, 16.0 / 576.0],
             None,
         ),
+    );
+}
+
+/// Two boxes 200×20 at (100, 400) of 720×480, the second forced, shown
+/// at 1 and 3, as a VobSub's DVD subpictures, a pack each: its `.sub`.
+fn boxes_sub(folder: &Path) -> PathBuf {
+    let shape = ((100, 400), (200, 20));
+    let sup = folder.join("boxes.sup");
+    let boxes = [
+        pgs_shown((720, 480), shape, false, (1.0, 2.0)),
+        pgs_shown((720, 480), shape, true, (3.0, 4.0)),
+    ];
+    fs::write(&sup, boxes.concat()).unwrap();
+    let to_dvd = ["-c:s", "dvdsub", "-f", "vob"];
+    let args: Vec<&str> = ["-i", sup.to_str().unwrap()]
+        .into_iter()
+        .chain(to_dvd)
+        .collect();
+    made::media("subtitles/boxes.sub", &args)
+}
+
+#[test]
+fn a_vobsub_index_shows_forced_subpictures_alone_moved_and_in_its_own_colors() {
+    let folder = test_folder("vobsub-index");
+    fs::create_dir_all(&folder).unwrap();
+    let sub = boxes_sub(&folder);
+    let shown = |name: &str, header: &str| {
+        let index = folder.join(format!("{name}.idx"));
+        fs::copy(&sub, index.with_extension("sub")).unwrap();
+        let head = "# VobSub index file, v7 (do not modify this line!)\nsize: 720x480\n";
+        let packs = "id: en, index: 0\n\
+                     timestamp: 00:00:01:000, filepos: 000000000\n\
+                     timestamp: 00:00:03:000, filepos: 000000800\n";
+        fs::write(&index, format!("{head}{header}{packs}")).unwrap();
+        let cues = cues_of(&index, &Video::default());
+        cues.into_iter()
+            .filter(|cue| {
+                cue.content
+                    .iter()
+                    .any(|content| !content.bitmaps.is_empty())
+            })
+            .collect::<Vec<_>>()
+    };
+    let starts = |cues: &[Cue]| cues.iter().map(|cue| cue.start).collect::<Vec<_>>();
+    let boxed = [100.0 / 720.0, 400.0 / 480.0, 200.0 / 720.0, 20.0 / 480.0];
+    // Both, where it says nothing of them.
+    let plain = shown("plain", "");
+    assert_eq!(starts(&plain), [1.0, 3.0]);
+    near(&bitmaps(&plain[..1]), (boxed, None));
+    // The forced alone, moved, every pixel the index's red.
+    let header = "org: 10, -20\n\
+                  custom colors: ON, tridx: 0000, colors: ff0000, ff0000, ff0000, ff0000\n\
+                  forced subs: ON\n";
+    let forced = shown("forced", header);
+    assert_eq!(starts(&forced), [3.0]);
+    let moved = [110.0 / 720.0, 380.0 / 480.0, boxed[2], boxed[3]];
+    near(&bitmaps(&forced), (moved, None));
+    let image = &forced[0].content.as_ref().unwrap().bitmaps[0].image;
+    assert!(
+        image
+            .bgra()
+            .chunks(4)
+            .all(|pixel| pixel == [0, 0, 255, 255])
     );
 }
 
@@ -374,7 +437,7 @@ fn an_embedded_tracks_text_in_an_old_encoding_is_read_as_it_looks() {
     let (index, parameters, time_base) = (stream.index(), stream.parameters(), stream.time_base());
     // As the player opens a video's own tracks: told no encoding.
     let mut decoder =
-        SubtitleDecoder::new(index, &parameters, time_base, None, None, None).unwrap();
+        SubtitleDecoder::new(index, &parameters, time_base, None, None, None, None).unwrap();
     let texts: Vec<String> = input
         .packets()
         .filter_map(|(_, packet)| decoder.decode(&packet, 0.0))
