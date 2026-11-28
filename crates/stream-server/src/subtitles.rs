@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicBool;
 use ffmpeg::codec::subtitle::Rect;
 use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
-
+use ffmpeg_safe::SubtitleText;
 use subtitles::webvtt::CueBox;
 
 use crate::Error;
@@ -336,6 +336,7 @@ pub(crate) fn read(
 
     let time_base = f64::from(time_base);
     let till_next = ffmpeg_safe::shown_till_next(parameters.id());
+    let mut text = SubtitleText::default();
     let mut cues = Vec::new();
     // The cue shown till the next, while it shows.
     let mut showing: Option<Cue> = None;
@@ -364,7 +365,7 @@ pub(crate) fn read(
                 ..shown
             });
         }
-        let spans = spans_of(subtitle);
+        let spans = spans_of(subtitle, &mut text);
         if spans.is_empty() {
             continue;
         }
@@ -418,14 +419,15 @@ fn times(
     Some((start, end))
 }
 
-/// A decoded subtitle's text, each of its parts on lines of its own.
-fn spans_of(subtitle: &ffmpeg::Subtitle) -> Vec<Span> {
+/// A decoded subtitle's text, read as its `track`'s is, each of its parts
+/// on lines of its own.
+fn spans_of(subtitle: &ffmpeg::Subtitle, track: &mut SubtitleText) -> Vec<Span> {
     let mut spans = Vec::new();
     for rect in subtitle.rects() {
         let more = match rect {
-            Rect::Ass(ass) => from_ass(dialogue_text(&ffmpeg_safe::ass_line(&ass))),
+            Rect::Ass(ass) => from_ass(dialogue_text(&track.ass(&ass))),
             Rect::Text(text) => vec![Span {
-                text: ffmpeg_safe::plain_text(&text).trim().to_owned(),
+                text: track.plain(&text).trim().to_owned(),
                 ..Span::default()
             }],
             Rect::Bitmap(_) | Rect::None(_) => Vec::new(),

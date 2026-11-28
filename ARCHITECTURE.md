@@ -322,6 +322,8 @@ flowchart LR
   one in an uncommon order points into the frame, tags read as text in
   whatever encoding they're in, a frame's planes sliced to its
   pictures, none stored bottom up, a subtitle's text checked for UTF-8,
+  a track's that isn't read in the encoding it looks to be in
+  (`SubtitleText`), a WebVTT cue's settings,
   side data read as FFmpeg's structs (`sys`) once checked as big as one
   (`coded`, `frame`, `rpu`): HDR10's, the display matrix, Dolby Vision's
   configuration and RPU, a file opened reaching only files
@@ -330,7 +332,8 @@ flowchart LR
   once, its network too (`init`), and what both read alike: a codec as
   FFmpeg's table describes it (`Described`), a frame rate, a language,
   pixels' shape, NAL units, extradata, a subtitle decoder falling back
-  from its encoding; `clippy.toml` bans the calls that don't
+  from its encoding, giving text as it is where it's told none;
+  `clippy.toml` bans the calls that don't
 - `src/media/tracks.rs`: tracks, their menu names, and languages
 - `src/media/picking.rs`: which tracks play (`Wanted`): those picked
   before (`Picked`), else preferred languages, else FFmpeg's best

@@ -7,7 +7,7 @@ use subtitles::testing::pgs;
 use subtitles::webvtt::CueBox;
 use subtitles::{Cue, Fonts, Text};
 
-use super::attached_fonts;
+use super::{SubtitleDecoder, attached_fonts};
 use crate::files::test_folder;
 use crate::media::external::{SubtitleFile, Video};
 use crate::media::tests::made;
@@ -252,9 +252,10 @@ fn element(id: &[u8], data: &[u8]) -> Vec<u8> {
 }
 
 /// A Matroska file at `path` holding `attachments`, each a name, a media
-/// type and its bytes, and an ASS track of a `script` and a line, if it's
-/// given; written by hand, as FFmpeg here writes no Matroska.
-fn matroska(path: &Path, script: Option<(&str, &str)>, attachments: &[(&str, &str, &[u8])]) {
+/// type and its bytes, and a text track of a line, if it's given: its
+/// codec, the header it's of (ASS's script) and the line; written by hand,
+/// as FFmpeg here writes no Matroska.
+fn matroska(path: &Path, track: Option<(&str, &str, &[u8])>, attachments: &[(&str, &str, &[u8])]) {
     let header = [
         element(&[0x42, 0x86], &[1]),
         element(&[0x42, 0xf7], &[1]),
@@ -289,21 +290,23 @@ fn matroska(path: &Path, script: Option<(&str, &str)>, attachments: &[(&str, &st
     // to.
     let mut cluster = element(&[0xe7], &[0]);
     let mut segment = element(&[0x15, 0x49, 0xa9, 0x66], &info);
-    if let Some((script, line)) = script {
-        let track = [
+    if let Some((codec, header, line)) = track {
+        let mut track = [
             element(&[0xd7], &[1]),
             element(&[0x73, 0xc5], &[1]),
             element(&[0x83], &[0x11]),
-            element(&[0x86], b"S_TEXT/ASS"),
-            element(&[0x63, 0xa2], script.as_bytes()),
+            element(&[0x86], codec.as_bytes()),
         ]
         .concat();
+        if !header.is_empty() {
+            track.extend(element(&[0x63, 0xa2], header.as_bytes()));
+        }
         segment.extend(element(
             &[0x16, 0x54, 0xae, 0x6b],
             &element(&[0xae], &track),
         ));
         // Track 1, at 0, of no flags; a second long.
-        let block = [&[0x81, 0, 0, 0], line.as_bytes()].concat();
+        let block = [&[0x81, 0, 0, 0], line].concat();
         let group = [element(&[0xa1], &block), element(&[0x9b], &[0x03, 0xe8])].concat();
         cluster.extend(element(&[0xa0], &group));
     }
@@ -315,6 +318,33 @@ fn matroska(path: &Path, script: Option<(&str, &str)>, attachments: &[(&str, &st
     ]
     .concat();
     fs::write(path, file).unwrap();
+}
+
+#[test]
+fn an_embedded_tracks_text_in_an_old_encoding_is_read_as_it_looks() {
+    let folder = test_folder("embedded encoding");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("windows-1251.mkv");
+    // "Привет, как дела?" in Windows-1251, in a track that says it's UTF-8.
+    let line = b"\xcf\xf0\xe8\xe2\xe5\xf2, \xea\xe0\xea \xe4\xe5\xeb\xe0?";
+    matroska(&path, Some(("S_TEXT/UTF8", "", line)), &[]);
+    let mut input = ffmpeg_safe::input_file(&path).unwrap();
+    let stream = input.streams().next().unwrap();
+    let (index, parameters, time_base) = (stream.index(), stream.parameters(), stream.time_base());
+    // As the player opens a video's own tracks: told no encoding.
+    let mut decoder =
+        SubtitleDecoder::new(index, &parameters, time_base, None, None, None).unwrap();
+    let texts: Vec<String> = input
+        .packets()
+        .filter_map(|(_, packet)| decoder.decode(&packet, 0.0))
+        .flat_map(|cue| {
+            cue.content
+                .into_iter()
+                .flat_map(|content| content.texts.clone())
+        })
+        .map(|text| text.text)
+        .collect();
+    assert_eq!(texts, ["Привет, как дела?"]);
 }
 
 #[test]
@@ -379,7 +409,7 @@ fn a_subtitle_files_lines_are_drawn_with_its_attachments_then_the_videos() {
     let line = "1,0,Default,,0,0,0,,Hello";
     matroska(
         &path,
-        Some((script, line)),
+        Some(("S_TEXT/ASS", script, line.as_bytes())),
         &[("own.ttf", "font/ttf", b"own")],
     );
     let video = Video {

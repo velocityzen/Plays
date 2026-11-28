@@ -15,6 +15,7 @@ use ffmpeg::codec::subtitle::{self as rect, Rect};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, Rational, codec, media};
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::SubtitleText;
 use subtitles::ass::{self, Dialogue, Script};
 use subtitles::bitmap::{Image, fit, pixels};
 use subtitles::text::parse_plain;
@@ -61,11 +62,15 @@ pub struct SubtitleDecoder {
     till_next: bool,
     /// Whether its bitmaps' canvas is fitted to the picture's height.
     fitted: bool,
+    /// Its text, read in the encoding it looks to be in where it isn't
+    /// UTF-8.
+    text: SubtitleText,
 }
 
 impl SubtitleDecoder {
     /// A decoder for a subtitle stream. Text in another `encoding` than
-    /// UTF-8 (an iconv name) is converted, where FFmpeg can. An ASS or SSA
+    /// UTF-8 (an iconv name) is converted, where FFmpeg can; told none, it's
+    /// read in the encoding it looks to be in. An ASS or SSA
     /// track's lines are drawn with the fonts its script brings, then
     /// `fonts`, its file's.
     pub fn new(
@@ -86,6 +91,7 @@ impl SubtitleDecoder {
             canvas,
             till_next: ffmpeg_safe::shown_till_next(parameters.id()),
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
+            text: SubtitleText::default(),
         })
     }
 
@@ -128,7 +134,7 @@ impl SubtitleDecoder {
         for rect in subtitle.rects() {
             match rect {
                 Rect::Ass(rect) => {
-                    let event = ffmpeg_safe::ass_line(&rect);
+                    let event = self.text.ass(&rect);
                     let line = self.script.as_ref().map_or_else(
                         || Dialogue::parse(&event),
                         |script| Dialogue::of(&event, script),
@@ -136,9 +142,7 @@ impl SubtitleDecoder {
                     let script = self.script.as_ref().map(|script| (script, &line));
                     content.texts.extend(ass::parse(line.text, script));
                 }
-                Rect::Text(text) => content
-                    .texts
-                    .extend(parse_plain(&ffmpeg_safe::plain_text(&text))),
+                Rect::Text(text) => content.texts.extend(parse_plain(&self.text.plain(&text))),
                 Rect::Bitmap(bitmap) => content.bitmaps.extend(self.bitmap(&bitmap)),
                 Rect::None(_) => {}
             }

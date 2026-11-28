@@ -34,6 +34,9 @@ disallowed-methods = [
     { path = "ffmpeg_next::format::input", reason = "what the file names is followed over any protocol: use ffmpeg_safe::input_file" },
     # A subtitle's text is taken for UTF-8 without looking, and one without
     # any read from a null pointer.
-    { path = "ffmpeg_next::codec::subtitle::rect::Ass::get", reason = "it takes the line for UTF-8 without looking: use ffmpeg_safe::ass_line" },
-    { path = "ffmpeg_next::codec::subtitle::rect::Text::get", reason = "it takes the text for UTF-8 without looking: use ffmpeg_safe::plain_text" },
+    { path = "ffmpeg_next::codec::subtitle::rect::Ass::get", reason = "it takes the line for UTF-8 without looking: use ffmpeg_safe::SubtitleText::ass or ffmpeg_safe::ass_line" },
+    { path = "ffmpeg_next::codec::subtitle::rect::Text::get", reason = "it takes the text for UTF-8 without looking: use ffmpeg_safe::SubtitleText::plain" },
+    # A packet's side data is read as a Rust enum of the kinds ffmpeg-next
+    # knows, which one newer than it isn't.
+    { path = "ffmpeg_next::codec::packet::packet::Packet::side_data", reason = "it reads each kind as an enum a newer one isn't: use ffmpeg_safe::cue_settings or av_packet_get_side_data" },
 ]

@@ -246,7 +246,7 @@ fn an_events_tags_place_it_over_its_style() {
 }
 
 /// A subtitle file, `name` in a folder of the test's own.
-fn written(test: &str, name: &str, text: &str) -> std::path::PathBuf {
+fn written(test: &str, name: &str, text: impl AsRef<[u8]>) -> std::path::PathBuf {
     let folder = std::env::temp_dir()
         .join("plays-stream-server-tests")
         .join(test);
@@ -295,6 +295,16 @@ fn a_webvtt_cue_goes_in_the_box_its_settings_give() {
          00:00:00.200 --> 00:00:01.000 line:12 position:10%,line-left size:50% align:left\nUp\n\n\
          00:00:01.200 --> 00:00:01.900\nDown\n\n"
     );
+}
+
+#[test]
+fn text_in_an_old_encoding_it_isnt_told_is_read_as_it_looks() {
+    // "Привет, как дела?" in Windows-1251, as a video's own track may be.
+    let srt = b"1\n00:00:00,200 --> 00:00:01,000\n\
+                \xcf\xf0\xe8\xe2\xe5\xf2, \xea\xe0\xea \xe4\xe5\xeb\xe0?\n\n";
+    let cues = cues_of(written("old-encoding", "windows-1251.srt", srt));
+    let spans: Vec<_> = cues.iter().map(|cue| cue.spans.clone()).collect();
+    assert_eq!(spans, [vec![span("Привет, как дела?", false, false)]]);
 }
 
 #[test]

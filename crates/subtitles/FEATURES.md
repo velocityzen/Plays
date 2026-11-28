@@ -106,8 +106,8 @@ To do:
 ## SubRip (SRT)
 
 Read: text, line breaks, `<b>`, `<i>`, a leading `{\anN}` as top, middle
-or bottom, `X1:`–`Y2:` coordinates as the third they're in; files in other
-encodings.
+or bottom, `X1:`–`Y2:` coordinates as the third they're in; files and a
+video's own tracks in other encodings.
 
 To do:
 
@@ -211,7 +211,6 @@ time-outs; on 720×576 without a display definition, on screen and cast.
 
 - TTML and IMSC: MM-615
 - CEA-708, Teletext, ARIB, HDMV TextST: MM-616
-- embedded text in old encodings: MM-610
 
 ## The crate
 

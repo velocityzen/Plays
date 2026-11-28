@@ -56,7 +56,8 @@ GPU-accelerated UI framework.
   ASS and SSA in their own fonts, those they or the file bring too, colors,
   outlines, places and karaoke, moving, fading, changing and clipped as
   they say; bitmap subtitles (PGS, VobSub, DVB)
-- Subtitle files beside the video, in legacy encodings too
+- Subtitle files beside the video, and a video's own text tracks, in
+  legacy encodings too
 - Preferred audio and subtitle languages, found by typing and dragged into
   order
 - Audio and subtitle delay

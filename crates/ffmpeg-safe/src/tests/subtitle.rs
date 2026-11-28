@@ -5,13 +5,17 @@ use ffmpeg_next::codec::subtitle::{Ass, Rect, Text};
 use ffmpeg_next::{Packet, Rational, Subtitle, codec, decoder, ffi};
 
 use super::{
-    ass_line, cue_settings, fitted_to_height, plain_text, shown_till_next, subtitle_decoder,
+    SubtitleText, ass_line, cue_settings, fitted_to_height, shown_till_next, subtitle_decoder,
 };
 
-/// What `ass_line` and `plain_text` read of a rect holding `ass` as its
-/// ASS line and `text` as its plain text, as a decoder leaves it; null
-/// where none.
-fn read(ass: Option<&CStr>, text: Option<&CStr>) -> (String, String) {
+/// What `text` reads of a rect holding `ass` as its ASS line and `text`
+/// as its plain text, as a decoder leaves it, null where none; and what
+/// `ass_line` reads of it.
+fn read(
+    track: &mut SubtitleText,
+    ass: Option<&CStr>,
+    text: Option<&CStr>,
+) -> (String, String, String) {
     let pointer =
         |text: Option<&CStr>| text.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut());
     // SAFETY: a rect is numbers and pointers, all of them zero or null as
@@ -21,29 +25,70 @@ fn read(ass: Option<&CStr>, text: Option<&CStr>) -> (String, String) {
     rect.text = pointer(text);
     // SAFETY: the rect, and the text it points to, live till both are read.
     let (ass, plain) = unsafe { (Ass::wrap(&rect), Text::wrap(&rect)) };
-    (ass_line(&ass).into_owned(), plain_text(&plain).into_owned())
+    (
+        track.ass(&ass).into_owned(),
+        track.plain(&plain).into_owned(),
+        ass_line(&ass).into_owned(),
+    )
 }
 
 #[test]
 fn reads_a_rects_text() {
+    let line = "0,0,Default,,0,0,0,,Grüße";
     assert_eq!(
-        read(Some(c"0,0,Default,,0,0,0,,Grüße"), Some(c"Hello, world")),
-        ("0,0,Default,,0,0,0,,Grüße".into(), "Hello, world".into())
+        read(
+            &mut SubtitleText::default(),
+            Some(c"0,0,Default,,0,0,0,,Grüße"),
+            Some(c"Hello, world")
+        ),
+        (line.into(), "Hello, world".into(), line.into())
     );
 }
 
 #[test]
-fn replaces_what_isnt_utf8() {
+fn a_tracks_text_that_isnt_utf8_is_read_in_the_encoding_it_looks_to_be_in() {
+    let mut track = SubtitleText::default();
+    // Windows-1251, then Latin-1 as Windows-1251 reads it, as a track is
+    // in one encoding.
+    let (russian, _, lossy) = read(
+        &mut track,
+        Some(c"\xcf\xf0\xe8\xe2\xe5\xf2, \xea\xe0\xea \xe4\xe5\xeb\xe0?"),
+        None,
+    );
+    assert_eq!(russian, "Привет, как дела?");
+    assert!(lossy.contains('\u{fffd}'), "{lossy}");
+    let (_, plain, _) = read(
+        &mut track,
+        None,
+        Some(c"\xc4\xe0, \xf1\xef\xe0\xf1\xe8\xe1\xee"),
+    );
+    assert_eq!(plain, "Да, спасибо");
+    let mut latin = SubtitleText::default();
+    let (german, ..) = read(&mut latin, Some(c"Gr\xfc\xdfe aus K\xf6ln"), None);
+    assert_eq!(german, "Grüße aus Köln");
+}
+
+#[test]
+fn a_utf8_tracks_bytes_that_arent_are_replaced() {
+    let mut track = SubtitleText::default();
+    read(&mut track, Some(c"Grüße"), None);
     // Latin-1, and a sequence cut short.
     assert_eq!(
-        read(Some(c"Gr\xfc\xdfe"), Some(c"\xe2\x82 world")),
-        ("Gr\u{fffd}\u{fffd}e".into(), "\u{fffd} world".into())
+        read(&mut track, Some(c"Gr\xfc\xdfe"), Some(c"\xe2\x82 world")),
+        (
+            "Gr\u{fffd}\u{fffd}e".into(),
+            "\u{fffd} world".into(),
+            "Gr\u{fffd}\u{fffd}e".into()
+        )
     );
 }
 
 #[test]
 fn a_rect_without_text_reads_as_empty() {
-    assert_eq!(read(None, None), (String::new(), String::new()));
+    assert_eq!(
+        read(&mut SubtitleText::default(), None, None),
+        (String::new(), String::new(), String::new())
+    );
 }
 
 /// Codec parameters of subtitles in `id`'s codec.
@@ -63,9 +108,9 @@ fn subrip() -> codec::Parameters {
     parameters(ffi::AVCodecID::AV_CODEC_ID_SUBRIP)
 }
 
-/// The encoding `decoder` converts its text from, and the time base it
-/// takes packets in.
-fn converting(decoder: &decoder::Subtitle) -> (Option<String>, Rational) {
+/// The encoding `decoder` converts its text from, how (FFmpeg's
+/// `FF_SUB_CHARENC_MODE`), and the time base it takes packets in.
+fn converting(decoder: &decoder::Subtitle) -> (Option<String>, i32, Rational) {
     // SAFETY: the decoder is open while borrowed; its encoding is null or a
     // terminated string it keeps.
     unsafe {
@@ -73,10 +118,15 @@ fn converting(decoder: &decoder::Subtitle) -> (Option<String>, Rational) {
         let encoding = (*raw).sub_charenc;
         (
             (!encoding.is_null()).then(|| CStr::from_ptr(encoding).to_string_lossy().into_owned()),
+            (*raw).sub_charenc_mode,
             (*raw).pkt_timebase.into(),
         )
     }
 }
+
+/// `FF_SUB_CHARENC_MODE_PRE_DECODER` and `FF_SUB_CHARENC_MODE_IGNORE`.
+const CONVERTED: i32 = 1;
+const AS_IT_IS: i32 = 2;
 
 #[test]
 fn a_subtitle_decoder_converts_from_its_encoding_where_ffmpeg_can() {
@@ -84,14 +134,14 @@ fn a_subtitle_decoder_converts_from_its_encoding_where_ffmpeg_can() {
     let open = |encoding| converting(&subtitle_decoder(&subrip(), time_base, encoding).unwrap());
     assert_eq!(
         open(Some("WINDOWS-1252")),
-        (Some("WINDOWS-1252".to_owned()), time_base)
+        (Some("WINDOWS-1252".to_owned()), CONVERTED, time_base)
     );
     assert_eq!(
         open(Some("no such encoding")),
-        (None, time_base),
+        (None, AS_IT_IS, time_base),
         "as it is"
     );
-    assert_eq!(open(None), (None, time_base));
+    assert_eq!(open(None), (None, AS_IT_IS, time_base));
     let none = codec::Parameters::new();
     assert!(subtitle_decoder(&none, time_base, None).is_err());
 }
@@ -175,4 +225,25 @@ fn a_webvtt_cues_settings_are_read_from_its_packet() {
             Some("align:\u{fffd}end".to_owned()),
         ]
     );
+}
+
+#[test]
+fn a_subtitle_decoder_told_no_encoding_gives_text_that_isnt_utf8_as_it_is() {
+    let time_base = Rational::new(1, 1000);
+    let mut decoder = subtitle_decoder(&subrip(), time_base, None).unwrap();
+    let mut packet = Packet::copy(b"\xcf\xf0\xe8\xe2\xe5\xf2");
+    packet.set_pts(Some(0));
+    packet.set_duration(1000);
+    let mut subtitle = Subtitle::new();
+    assert!(decoder.decode(&packet, &mut subtitle).unwrap(), "a cue");
+    let mut track = SubtitleText::default();
+    let lines: Vec<String> = subtitle
+        .rects()
+        .filter_map(|rect| match rect {
+            Rect::Ass(line) => Some(track.ass(&line).into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].ends_with(",Привет"), "{lines:?}");
 }
