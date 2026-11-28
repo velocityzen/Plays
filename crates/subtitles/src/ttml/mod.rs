@@ -761,3 +761,7 @@ fn same_look(a: &Span, b: &Span) -> bool {
 #[cfg(test)]
 #[path = "tests/ttml.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/ttml_properties.rs"]
+mod properties;

@@ -101,3 +101,7 @@ fn named(line: &str, name: &str) -> bool {
 #[cfg(test)]
 #[path = "tests/header.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/header_properties.rs"]
+mod properties;

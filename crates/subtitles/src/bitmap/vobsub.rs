@@ -136,3 +136,7 @@ fn hex(text: &str) -> u32 {
 #[cfg(test)]
 #[path = "tests/vobsub.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/vobsub_properties.rs"]
+mod properties;

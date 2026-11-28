@@ -54,3 +54,7 @@ pub fn classes(header: &str) -> Vec<Class> {
 #[cfg(test)]
 #[path = "tests/header.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/header_properties.rs"]
+mod properties;

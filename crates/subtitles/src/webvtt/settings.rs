@@ -279,3 +279,7 @@ fn decimal(number: &str) -> bool {
 #[cfg(test)]
 #[path = "tests/settings.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/settings_properties.rs"]
+mod properties;

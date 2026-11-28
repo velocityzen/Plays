@@ -106,3 +106,7 @@ fn point(value: &str) -> Option<(f32, f32)> {
 #[cfg(test)]
 #[path = "tests/region.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/region_properties.rs"]
+mod properties;

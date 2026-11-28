@@ -137,3 +137,7 @@ fn digits(part: &str) -> Option<f64> {
 #[cfg(test)]
 #[path = "tests/time.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/time_properties.rs"]
+mod properties;

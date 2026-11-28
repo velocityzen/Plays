@@ -90,3 +90,7 @@ pub fn cropped(
 #[cfg(test)]
 #[path = "tests/pgs.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/pgs_properties.rs"]
+mod properties;

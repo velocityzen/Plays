@@ -55,3 +55,7 @@ fn of_kind(bytes: &[u8], kind: [u8; 4]) -> Option<&[u8]> {
 #[cfg(test)]
 #[path = "tests/mp4.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/mp4_properties.rs"]
+mod properties;

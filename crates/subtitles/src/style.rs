@@ -147,3 +147,7 @@ impl SubtitleStyle {
 #[cfg(test)]
 #[path = "tests/style.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/style_properties.rs"]
+mod properties;

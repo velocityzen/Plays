@@ -554,3 +554,7 @@ fn color(value: &str) -> Option<(u32, u8)> {
 #[cfg(test)]
 #[path = "tests/style.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/style_properties.rs"]
+mod properties;

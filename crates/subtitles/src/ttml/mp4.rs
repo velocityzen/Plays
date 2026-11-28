@@ -30,3 +30,7 @@ pub fn sample(bytes: &[u8], tag: u32, (start, end): (f64, Option<f64>)) -> Optio
 #[cfg(test)]
 #[path = "tests/mp4.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/mp4_properties.rs"]
+mod properties;

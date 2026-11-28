@@ -345,3 +345,7 @@ pub(crate) fn char_of(name: &str) -> Option<char> {
 #[cfg(test)]
 #[path = "tests/markup.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/markup_properties.rs"]
+mod properties;

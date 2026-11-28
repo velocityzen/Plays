@@ -548,3 +548,7 @@ fn rgba(code: u32) -> u32 {
 #[cfg(test)]
 #[path = "tests/script.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/script_properties.rs"]
+mod properties;

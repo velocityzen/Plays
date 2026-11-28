@@ -122,3 +122,7 @@ fn close(out: &mut String, (italic, bold): (bool, bool)) {
 #[cfg(test)]
 #[path = "tests/write.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/write_properties.rs"]
+mod properties;

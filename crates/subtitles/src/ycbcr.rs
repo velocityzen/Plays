@@ -119,3 +119,7 @@ fn code(value: f32) -> u8 {
 #[cfg(test)]
 #[path = "tests/ycbcr.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/ycbcr_properties.rs"]
+mod properties;

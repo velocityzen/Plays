@@ -226,3 +226,7 @@ fn each_box<F: Read + Seek>(
 #[cfg(test)]
 #[path = "tests/moov.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/moov_properties.rs"]
+mod properties;

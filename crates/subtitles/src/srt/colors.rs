@@ -36,3 +36,7 @@ pub(super) fn parse(value: &str) -> Option<u32> {
 #[cfg(test)]
 #[path = "tests/colors.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/colors_properties.rs"]
+mod properties;

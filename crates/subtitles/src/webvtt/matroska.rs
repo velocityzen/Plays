@@ -34,3 +34,7 @@ pub fn addition(addition: &str) -> (Option<&str>, Option<&str>) {
 #[cfg(test)]
 #[path = "tests/matroska.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/matroska_properties.rs"]
+mod properties;

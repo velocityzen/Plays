@@ -53,3 +53,7 @@ pub fn write_cue(out: &mut String, (start, end): (f64, f64), texts: &[Text]) {
 #[cfg(test)]
 #[path = "tests/write.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/write_properties.rs"]
+mod properties;

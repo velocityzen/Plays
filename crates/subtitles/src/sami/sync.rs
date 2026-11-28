@@ -141,3 +141,7 @@ fn attribute<'a>(tag: &'a str, name: &str) -> &'a str {
 #[cfg(test)]
 #[path = "tests/sync.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/sync_properties.rs"]
+mod properties;

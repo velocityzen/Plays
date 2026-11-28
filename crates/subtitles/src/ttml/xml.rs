@@ -343,3 +343,7 @@ fn declaration_length(rest: &str) -> usize {
 #[cfg(test)]
 #[path = "tests/xml.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/xml_properties.rs"]
+mod properties;

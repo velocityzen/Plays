@@ -591,3 +591,7 @@ impl Window {
 #[cfg(test)]
 #[path = "tests/cea708.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/cea708_properties.rs"]
+mod properties;

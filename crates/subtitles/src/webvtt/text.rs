@@ -328,3 +328,7 @@ impl Open {
 #[cfg(test)]
 #[path = "tests/text.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/text_properties.rs"]
+mod properties;

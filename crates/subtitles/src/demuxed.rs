@@ -160,3 +160,7 @@ impl Demuxed {
 #[cfg(test)]
 #[path = "tests/demuxed.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/demuxed_properties.rs"]
+mod properties;

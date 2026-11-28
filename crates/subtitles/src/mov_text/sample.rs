@@ -304,3 +304,7 @@ fn range(bytes: &[u8]) -> Option<(u16, u16)> {
 #[cfg(test)]
 #[path = "tests/sample.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/sample_properties.rs"]
+mod properties;

@@ -260,3 +260,7 @@ impl Style {
 #[cfg(test)]
 #[path = "tests/entry.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/entry_properties.rs"]
+mod properties;
