@@ -60,11 +60,13 @@ Measured with MM-615.
 
 ## demuxed, a packet
 
-Measured with MM-615.
+Measured with MM-615; timed text with MM-616.
 
 | | Allocations | Grows | Bytes | Time |
 |-|-:|-:|-:|-:|
 | `matroska_block`: a cue, its settings and identifier beside it | 3 | 0 | 621 B | 487 ns |
+| `mov_text_karaoke`: four words sung, a cue each | 13 | 0 | 2.42 KB | 1.2 µs |
+| `mov_text_sample`: two lines, a run styled | 3 | 0 | 614 B | 409 ns |
 | `mp4_sample`: two cues, each placed | 5 | 0 | 1.71 KB | 998 ns |
 | `ttml_sample`: two paragraphs | 20 | 3 | 3.60 KB | 2.1 µs |
 

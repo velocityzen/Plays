@@ -83,7 +83,7 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
   markup
 - WebVTT: beside the video, placed by its line; in Matroska and WebM; in
   MP4 and Matroska's `S_TEXT/WEBVTT`, which FFmpeg can't decode
-- MP4 timed text
+- MP4 timed text: its default style, karaoke, links and blinking text
 - ASS and SSA: beside the video and in Matroska, styles, placement,
   karaoke, moves, drawings skipped
 - VobSub, in Matroska and VOB, beside the video: forced alone, custom

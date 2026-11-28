@@ -53,7 +53,7 @@ fn of_kind(bytes: &[u8], kind: [u8; 4]) -> Option<&[u8]> {
 
 /// The boxes `bytes` holds, each its type and content, as far as they're
 /// whole.
-fn boxes(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+pub(crate) fn boxes(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     std::iter::from_fn(move || {
         let (size, after) = rest.split_first_chunk::<4>()?;
         let (kind, after) = after.split_first_chunk::<4>()?;

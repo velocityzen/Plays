@@ -6,7 +6,8 @@
 //!   text (`text`), and bitmaps' pictures (`bitmap`)
 //! - TTML files, which FFmpeg can't read, read whole (`ttml`)
 //! - what FFmpeg demuxes but can't decode, read from its packets:
-//!   WebVTT in MP4 and Matroska, TTML in MP4 (`demuxed`)
+//!   WebVTT in MP4 and Matroska, TTML in MP4, and MP4 timed text, whose
+//!   decoder reads only some of it (`demuxed`, `mov_text`)
 //! - cues written as WebVTT and SubRip, as casts take them (`webvtt`,
 //!   `srt`)
 //! - CEA-608 captions read from a video's own packets (`captions`)
@@ -19,15 +20,16 @@
 //! Decoding is FFmpeg's, outside: every text format reaches here as ASS
 //! events or plain text, but SubRip's and SAMI's, which come as they're
 //! written, TTML's, which FFmpeg can't read and comes as a file or as
-//! packets, WebVTT's in MP4 and Matroska, which come as packets, and
-//! bitmaps as palette indices. Where a picture shows, turned
-//! and cropped, is the player's to say, through `render::Framing`.
+//! packets, WebVTT's in MP4 and Matroska and MP4 timed text, which come
+//! as packets, and bitmaps as palette indices. Where a picture shows,
+//! turned and cropped, is the player's to say, through `render::Framing`.
 
 pub mod ass;
 pub mod bitmap;
 pub mod captions;
 mod cue;
 pub mod demuxed;
+pub mod mov_text;
 #[cfg(feature = "gpui")]
 pub mod render;
 pub mod sami;

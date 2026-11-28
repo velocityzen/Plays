@@ -1,4 +1,6 @@
 use super::*;
+use crate::Placement;
+use crate::testing::{mov_text_entry, mov_text_sample};
 use crate::webvtt::{matroska, mp4};
 
 /// A box of `kind` holding `content`.
@@ -19,7 +21,8 @@ fn given(
     times: (f64, Option<f64>),
 ) -> Vec<Given> {
     let mut cues = Vec::new();
-    demuxed.cues(data, addition, times, |start, end, texts| {
+    // Ticks of 2 ms.
+    demuxed.cues(data, addition, times, 0.002, |start, end, texts| {
         let texts = texts
             .into_iter()
             .map(|text| (text.text, text.spans[0].color, text.cue_box.is_some()))
@@ -45,12 +48,20 @@ fn streams_ffmpeg_cant_decode_are_known_by_their_codec_tag_and_header() {
     for tag in [ttml::mp4::TAG, ttml::mp4::ISMV_TAG] {
         assert_eq!(Demuxed::of("ttml", tag, b""), Some(Demuxed::Ttml(tag)));
     }
+    let entry = mov_text_entry(0, [0, 0]);
+    let Some(Demuxed::MovText(read)) = Demuxed::of("mov_text", mov_text::TAG, &entry) else {
+        panic!("timed text");
+    };
+    assert_eq!(read.placement, Placement::Top);
     for (codec, tag, extradata) in [
         ("none", 0, &b""[..]),
         ("webvtt", mp4::TAG, b""),
         ("subrip", 0, b"WEBVTT"),
         ("ttml", 0, b""),
         ("none", ttml::mp4::TAG, b""),
+        // QuickTime's own text, FFmpeg's.
+        ("mov_text", u32::from_le_bytes(*b"text"), &entry),
+        ("subrip", mov_text::TAG, b""),
     ] {
         assert_eq!(Demuxed::of(codec, tag, extradata), None, "{codec}");
     }
@@ -58,9 +69,10 @@ fn streams_ffmpeg_cant_decode_are_known_by_their_codec_tag_and_header() {
         Demuxed::Mp4Webvtt(Header::default()),
         Demuxed::MatroskaWebvtt(Header::default()),
         Demuxed::Ttml(ttml::mp4::TAG),
+        Demuxed::MovText(mov_text::Entry::default()),
     ]
     .map(|demuxed| demuxed.codec());
-    assert_eq!(codecs, ["webvtt", "webvtt", "ttml"]);
+    assert_eq!(codecs, ["webvtt", "webvtt", "ttml", "mov_text"]);
 }
 
 #[test]
@@ -126,4 +138,30 @@ fn a_packets_cues_are_read_as_its_container_holds_them() {
         ]
     );
     assert_eq!(given(&ttml, b"WEBVTT", None, (0.0, None)), []);
+    // Timed text's: a sample's, each time its karaoke changes it, counted
+    // in the track's ticks.
+    let movtext = Demuxed::MovText(mov_text::Entry::default());
+    let krok = [
+        &250u32.to_be_bytes()[..],
+        &[0, 1],
+        &500u32.to_be_bytes(),
+        &[0, 0, 0, 2],
+    ]
+    .concat();
+    let sample = mov_text_sample("Hi", &[(b"krok", krok)]);
+    let times = |cues: Vec<Given>| {
+        cues.into_iter()
+            .map(|(start, end, texts)| (start, end, texts.len()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        times(given(&movtext, &sample, None, (1.0, Some(3.0)))),
+        [
+            (1.0, Some(1.5), 1),
+            (1.5, Some(2.0), 1),
+            (2.0, Some(3.0), 1)
+        ]
+    );
+    assert_eq!(given(&movtext, &[0, 0], None, (1.0, None)), []);
+    assert_eq!(given(&movtext, &[0], None, (1.0, None)), []);
 }

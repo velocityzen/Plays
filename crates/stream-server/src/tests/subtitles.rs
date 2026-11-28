@@ -2,7 +2,7 @@ use super::*;
 
 use std::sync::atomic::AtomicBool;
 
-use subtitles::testing::{webvtt_mkv, webvtt_mp4};
+use subtitles::testing::{mov_text_entry, mov_text_mp4, mov_text_sample, webvtt_mkv, webvtt_mp4};
 use subtitles::{Align, Placement};
 
 /// Where a cue goes: its row, and its column.
@@ -462,6 +462,39 @@ fn a_mov_text_tracks_default_style_places_and_styles_its_cues() {
     let cues = cues_of(mp4);
     assert_eq!(cues.iter().map(placed).collect::<Vec<_>>(), [TOP_LEFT]);
     assert_eq!(spans(&cues[0]), [span("Up", true, true)]);
+}
+
+#[test]
+fn a_mov_text_tracks_karaoke_and_blinking_cast_a_cue_each_time_they_change_it() {
+    // "Hi" sung till 250 ms, "now" blinking, styled italic as its record
+    // says.
+    let krok = [
+        &0u32.to_be_bytes()[..],
+        &[0, 1],
+        &250u32.to_be_bytes(),
+        &[0, 0, 0, 2],
+    ]
+    .concat();
+    let styl = [&[0, 1, 0, 0, 0, 2][..], &[0, 1, 2, 18], &[0xFF; 4]].concat();
+    let boxes = [
+        (b"krok", krok),
+        (b"blnk", vec![0, 3, 0, 6]),
+        (b"styl", styl),
+    ];
+    let samples = [(1200, mov_text_sample("Hi now", &boxes))];
+    let mp4 = written(
+        "mov-text",
+        "boxes.mp4",
+        mov_text_mp4(&mov_text_entry(0, [1, -1]), &samples),
+    );
+    assert_eq!(
+        webvtt(&cues_of(mp4), None, None),
+        "WEBVTT\n\n\
+         00:00:00.000 --> 00:00:00.250\n<i>Hi</i> now\n\n\
+         00:00:00.250 --> 00:00:00.500\n<i>Hi</i> now\n\n\
+         00:00:00.500 --> 00:00:01.000\n<i>Hi</i>\n\n\
+         00:00:01.000 --> 00:00:01.200\n<i>Hi</i> now\n\n"
+    );
 }
 
 #[test]

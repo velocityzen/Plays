@@ -1,18 +1,18 @@
 //! Subtitles: text and bitmap subtitle streams decoded by FFmpeg into the
 //! cues of the `subtitles` crate, which the block draws over the video.
 //!
-//! FFmpeg turns every text format (MP4 timed text, ASS) into ASS
-//! dialogue lines; an ASS or SSA track's header is its script, and the
-//! header it writes for another sets out how its lines start, as an MP4
-//! timed text or MicroDVD track's default style has them. SubRip, WebVTT
-//! and SAMI are read as they're written, their markup by the `subtitles`
-//! crate, as FFmpeg strips some of SubRip's, drops WebVTT's classes and
-//! joins SAMI's languages; WebVTT's settings, which place its box, are
-//! left beside its words. Bitmap formats
-//! (PGS, VobSub, DVB) become images placed on the picture as fractions of
-//! its size. WebVTT in MP4 and Matroska and TTML in MP4, which FFmpeg
-//! demuxes but has no decoder for, are read by the crate from their
-//! packets (`subtitles::demuxed`).
+//! FFmpeg turns every text format (ASS, MicroDVD) into ASS dialogue
+//! lines; an ASS or SSA track's header is its script, and the header it
+//! writes for another sets out how its lines start, as a MicroDVD
+//! track's default style has them. SubRip, WebVTT and SAMI are read as
+//! they're written, their markup by the `subtitles` crate, as FFmpeg
+//! strips some of SubRip's, drops WebVTT's classes and joins SAMI's
+//! languages; WebVTT's settings, which place its box, are left beside its
+//! words. Bitmap formats (PGS, VobSub, DVB) become images placed on the
+//! picture as fractions of its size. WebVTT in MP4 and Matroska and TTML
+//! in MP4, which FFmpeg demuxes but has no decoder for, and MP4 timed
+//! text, whose decoder reads only some of it, are read by the crate from
+//! their packets (`subtitles::demuxed`).
 
 use std::path::Path;
 use std::slice;
@@ -252,14 +252,20 @@ impl SubtitleDecoder {
         let end =
             (packet.duration() > 0).then(|| start + packet.duration() as f64 * self.time_base);
         let addition = ffmpeg_safe::block_addition(packet, matroska::ADDITION);
-        demuxed.cues(data, addition, (start, end), |start, end, texts| {
-            let content = CueContent {
-                texts,
-                ..CueContent::default()
-            };
-            let end = end.map(|end| end - offset);
-            each(Cue::new(start - offset, end, Some(Arc::new(content))));
-        });
+        demuxed.cues(
+            data,
+            addition,
+            (start, end),
+            self.time_base,
+            |start, end, texts| {
+                let content = CueContent {
+                    texts,
+                    ..CueContent::default()
+                };
+                let end = end.map(|end| end - offset);
+                each(Cue::new(start - offset, end, Some(Arc::new(content))));
+            },
+        );
     }
 
     /// The cue a packet FFmpeg decodes gives, if any.

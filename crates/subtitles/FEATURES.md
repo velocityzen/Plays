@@ -2,7 +2,7 @@
 
 Per format: what's read and drawn, and what's left, by Linear ticket.
 FFmpeg 9.1 decodes; text reaches the crate as ASS events or plain text,
-bitmaps as palette indices.
+bitmaps as palette indices, but what the crate reads from its packets.
 
 ## ASS and SSA
 
@@ -172,13 +172,29 @@ To do:
 
 ## MP4 timed text (mov_text, tx3g)
 
-Read: text, bold, italic, underline, colours (under file styles); its
-default style's bold, italic, underline, colour and justification.
+Read by the crate from its packets (`mov_text`), as FFmpeg's decoder
+reads styles and highlight alone: text in UTF-8 or UTF-16, line breaks,
+braces and backslashes as words; a style record's bold, italic,
+underline and colour (under file styles); its default style's bold,
+italic, underline, colour and justification; highlight behind its
+colour, else in inverse video; karaoke, continuous or not, a cue each
+time it changes; links underlined and blue; blinking text, half a second
+out of each second for two minutes at most. QuickTime's own text
+(`text`) is FFmpeg's.
+
+Different on purpose:
+
+- blinking text left out with its place while it's out
+
+Passed over: wrapping (`twrp`), vertical text, its text box's
+background.
 
 To do:
 
-- MM-611 sizes, fonts, highlight
-- MM-616 karaoke, blink, scroll, text box
+- MM-611 sizes, fonts
+- MM-616 scrolling (`dlay`, display flags) and text boxes (`tbox`, the
+  default one): a track's place on the picture, which FFmpeg keeps for
+  video alone
 
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 

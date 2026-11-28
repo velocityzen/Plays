@@ -188,9 +188,15 @@ fn read_demuxed(
         let start = pts as f64 * time_base;
         let end = (packet.duration() > 0).then(|| start + packet.duration() as f64 * time_base);
         let addition = ffmpeg_safe::block_addition(&packet, matroska::ADDITION);
-        demuxed.cues(data, addition, (start, end), |start, end, texts| {
-            gathered.take((start - offset, end.map(|end| end - offset), texts));
-        });
+        demuxed.cues(
+            data,
+            addition,
+            (start, end),
+            time_base,
+            |start, end, texts| {
+                gathered.take((start - offset, end.map(|end| end - offset), texts));
+            },
+        );
     }
     gathered.cues()
 }
@@ -545,7 +551,7 @@ pub(crate) fn delayed(cues: &[Cue], delay: f64) -> Vec<Cue> {
 
 /// A text track's header: an ASS or SSA track's own, or the one FFmpeg
 /// writes for another, whose default style holds what a track says of its
-/// lines, as mov_text's justification.
+/// lines, as MicroDVD's default line.
 fn header(decoder: &ffmpeg::decoder::Subtitle) -> Option<std::borrow::Cow<'_, str>> {
     // SAFETY: the decoder is open, and its header, where it has one, is
     // `subtitle_header_size` bytes it owns.

@@ -104,7 +104,54 @@ pub type VttCue<'a> = (Option<&'a str>, Option<&'a str>, &'a str);
 /// samples one after another, each its milliseconds and the cues it
 /// shows: an empty one (`vtte`) where it shows none.
 pub fn webvtt_mp4(header: &str, samples: &[(u32, &[VttCue])]) -> Vec<u8> {
-    let data: Vec<Vec<u8>> = samples.iter().map(|(_, cues)| vtt_sample(cues)).collect();
+    let data: Vec<(u32, Vec<u8>)> = samples
+        .iter()
+        .map(|(length, cues)| (*length, vtt_sample(cues)))
+        .collect();
+    text_mp4((b"wvtt", &mp4_box(b"vttC", header.as_bytes())), &data)
+}
+
+/// An MP4 of a timed text track alone (`tx3g`), its sample entry's
+/// fields from its display flags on `entry`, its samples one after
+/// another, each its milliseconds and its bytes.
+pub fn mov_text_mp4(entry: &[u8], samples: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    text_mp4((b"tx3g", entry), samples)
+}
+
+/// A timed text sample entry's fields, its display flags on: `flags`,
+/// justified as `justified` says across then down (0 at the start, 1 the
+/// middle, -1 the end), its default style white, on black, its font
+/// table empty.
+pub fn mov_text_entry(flags: u32, justified: [i8; 2]) -> Vec<u8> {
+    let style = [&[0; 4][..], &[0, 1, 0, 18], &[0xFF; 4]].concat();
+    [
+        &flags.to_be_bytes()[..],
+        &justified.map(i8::cast_unsigned),
+        &[0, 0, 0, 0xFF],
+        &[0; 8],
+        &style,
+        &mp4_box(b"ftab", &[0, 0]),
+    ]
+    .concat()
+}
+
+/// A timed text sample of `text` (UTF-8), then `boxes`, each its type and
+/// content.
+pub fn mov_text_sample(text: &str, boxes: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let length = u16::try_from(text.len()).unwrap().to_be_bytes();
+    let boxes = boxes.iter().map(|(kind, content)| mp4_box(kind, content));
+    [&length[..], text.as_bytes()]
+        .concat()
+        .into_iter()
+        .chain(boxes.flatten())
+        .collect()
+}
+
+/// An MP4 of a text track alone, its sample entry of `kind` holding
+/// `fields` after its own, and `samples`, each its milliseconds and
+/// bytes.
+fn text_mp4((kind, fields): (&[u8; 4], &[u8]), samples: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let data: Vec<&[u8]> = samples.iter().map(|(_, data)| &data[..]).collect();
     let duration = samples
         .iter()
         .map(|(length, _)| length)
@@ -115,7 +162,7 @@ pub fn webvtt_mp4(header: &str, samples: &[(u32, &[VttCue])]) -> Vec<u8> {
     let matrix = [0x1_0000u32, 0, 0, 0, 0x1_0000, 0, 0, 0, 0x4000_0000].map(u32::to_be_bytes);
     let matrix = matrix.concat();
     let thousand = 1000u32.to_be_bytes();
-    let entry = [&[0; 6][..], &[0, 1], &mp4_box(b"vttC", header.as_bytes())].concat();
+    let entry = [&[0; 6][..], &[0, 1], fields].concat();
     let times: Vec<u8> = samples
         .iter()
         .flat_map(|(length, _)| [1u32.to_be_bytes(), length.to_be_bytes()].concat())
@@ -130,7 +177,7 @@ pub fn webvtt_mp4(header: &str, samples: &[(u32, &[VttCue])]) -> Vec<u8> {
         let stbl = [
             full(
                 b"stsd",
-                &[&1u32.to_be_bytes()[..], &mp4_box(b"wvtt", &entry)].concat(),
+                &[&1u32.to_be_bytes()[..], &mp4_box(kind, &entry)].concat(),
             ),
             full(b"stts", &[&count[..], &times].concat()),
             full(

@@ -1,11 +1,12 @@
 //! Subtitles FFmpeg demuxes but has no decoder for, read here from their
 //! packets: WebVTT in MP4 (`webvtt::mp4`) and in Matroska
-//! (`webvtt::matroska`), and TTML in MP4 (`ttml::mp4`).
+//! (`webvtt::matroska`), and TTML in MP4 (`ttml::mp4`); and MP4 timed
+//! text (`mov_text`), whose decoder reads only some of it.
 
 use crate::webvtt::{self, Header};
-use crate::{Text, ttml};
+use crate::{Text, mov_text, ttml};
 
-/// A subtitle stream FFmpeg demuxes but can't decode.
+/// A subtitle stream FFmpeg demuxes but can't decode, or not all of.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Demuxed {
     /// WebVTT in MP4, its header its sample entry's, where it's given.
@@ -14,6 +15,8 @@ pub enum Demuxed {
     MatroskaWebvtt(Header),
     /// TTML in MP4, or in ISMV, as it's tagged.
     Ttml(u32),
+    /// MP4 timed text, starting as its sample entry says.
+    MovText(mov_text::Entry),
 }
 
 impl Demuxed {
@@ -29,6 +32,9 @@ impl Demuxed {
                 Some(Self::MatroskaWebvtt(webvtt::matroska::header(extradata)))
             }
             "ttml" if tag == ttml::mp4::TAG || tag == ttml::mp4::ISMV_TAG => Some(Self::Ttml(tag)),
+            "mov_text" if tag == mov_text::TAG => {
+                Some(Self::MovText(mov_text::Entry::read(extradata)))
+            }
             _ => None,
         }
     }
@@ -38,19 +44,22 @@ impl Demuxed {
         match self {
             Self::Mp4Webvtt(_) | Self::MatroskaWebvtt(_) => "webvtt",
             Self::Ttml(_) => "ttml",
+            Self::MovText(_) => "mov_text",
         }
     }
 
     /// What a packet holding `data` shows from `start` till `end`
     /// (seconds; `None` where it's open), `addition` its Matroska block's
-    /// (of ID `webvtt::matroska::ADDITION`): `each` cue's times and
-    /// texts, in order, none where it shows nothing. Bytes that aren't
-    /// UTF-8 are replaced.
+    /// (of ID `webvtt::matroska::ADDITION`), in a stream whose ticks last
+    /// `tick` seconds (its time base, which timed text's karaoke counts
+    /// in): `each` cue's times and texts, in order, none where it shows
+    /// nothing. Bytes that aren't UTF-8 are replaced.
     pub fn cues(
         &self,
         data: &[u8],
         addition: Option<&[u8]>,
         (start, end): (f64, Option<f64>),
+        tick: f64,
         mut each: impl FnMut(f64, Option<f64>, Vec<Text>),
     ) {
         match self {
@@ -85,6 +94,13 @@ impl Demuxed {
                     .flatten()
                 {
                     each(shown.start, shown.end, shown.texts);
+                }
+            }
+            Self::MovText(entry) => {
+                if let Some(sample) = mov_text::Sample::read(data) {
+                    sample.shows(entry, (start, end), tick, |start, end, text| {
+                        each(start, end, vec![text]);
+                    });
                 }
             }
         }

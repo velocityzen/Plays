@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use subtitles::ass::{self, Moment};
-use subtitles::testing::{pgs, pgs_cropped, pgs_shown};
+use subtitles::testing::{
+    mov_text_entry, mov_text_mp4, mov_text_sample, pgs, pgs_cropped, pgs_shown,
+};
 use subtitles::webvtt::{CueBox, Region};
 use subtitles::{Align, Cue, Fonts, Placement, Span, Text};
 
@@ -508,6 +510,59 @@ fn a_mov_text_tracks_default_style_starts_its_lines() {
     );
     // In Settings' size and font.
     assert!(styled[0].styled.is_none());
+}
+
+#[test]
+fn a_mov_text_tracks_karaoke_links_and_blinking_show_as_they_change() {
+    let folder = test_folder("mov-text-boxes");
+    fs::create_dir_all(&folder).unwrap();
+    // "Hi" sung for half a second, "go" linked, "now" blinking.
+    let krok = [
+        &0u32.to_be_bytes()[..],
+        &[0, 1],
+        &500u32.to_be_bytes(),
+        &[0, 0, 0, 2],
+    ]
+    .concat();
+    let boxes = [
+        (b"krok", krok),
+        (b"href", vec![0, 3, 0, 5, 0, 0]),
+        (b"blnk", vec![0, 6, 0, 9]),
+    ];
+    let sample = mov_text_sample("Hi go now", &boxes);
+    let path = folder.join("boxes.mp4");
+    let entry = mov_text_entry(0, [1, -1]);
+    fs::write(&path, mov_text_mp4(&entry, &[(1000, sample)])).unwrap();
+    let shown: Vec<_> = cues_of(&path, &Video::default())
+        .iter()
+        .map(|cue| {
+            let text = &cue.content.as_ref().unwrap().texts[0];
+            let looks = text
+                .spans
+                .iter()
+                .map(|span| (span.underline, span.color, span.background));
+            (
+                cue.start,
+                cue.end,
+                text.text.clone(),
+                looks.collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let plain = (false, None, None);
+    let link = (true, Some(subtitles::mov_text::LINK), None);
+    assert_eq!(
+        shown,
+        [
+            (
+                0.0,
+                Some(0.5),
+                "Hi go now".to_owned(),
+                vec![(false, Some(0), Some(0xFFFF_FFFF)), plain, link, plain]
+            ),
+            (0.5, Some(1.0), "Hi go".to_owned(), vec![plain, link]),
+        ]
+    );
 }
 
 #[test]
