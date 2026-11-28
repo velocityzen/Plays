@@ -30,6 +30,8 @@ fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> 
             cue_box: None,
             styled: None,
             timed: None,
+            size: 1.0,
+            fonts: Vec::new(),
         }],
         bitmaps: Vec::new(),
     });
@@ -248,12 +250,25 @@ fn vtt(text: &str, settings: &str) -> Text {
         cue_box: CueBox::of(settings),
         styled: None,
         timed: None,
+        size: 1.0,
+        fonts: Vec::new(),
     }
 }
 
 /// The marks `texts` are laid out as in `style`, on a picture `width` ×
 /// `height` that shows whole.
 fn laid_out(width: f32, height: f32, texts: &[Text], style: &SubtitleStyle) -> Vec<TextMark> {
+    laid_out_in(FONT, (width, height), texts, style)
+}
+
+/// The marks `texts` are laid out as, in font `family` and `style`, on a
+/// picture `width` × `height` that shows whole.
+fn laid_out_in(
+    family: &str,
+    (width, height): (f32, f32),
+    texts: &[Text],
+    style: &SubtitleStyle,
+) -> Vec<TextMark> {
     let mut cx = TestAppContext::with_native_text();
     let bounds = Bounds {
         origin: point(px(0.), px(0.)),
@@ -267,7 +282,7 @@ fn laid_out(width: f32, height: f32, texts: &[Text], style: &SubtitleStyle) -> V
         controls_top: None,
     };
     let texts: Vec<&Text> = texts.iter().collect();
-    let font = SharedString::from(FONT);
+    let font = SharedString::from(family.to_owned());
     let marks = cx
         .add_empty_window()
         .update(|window, _| plain_marks(&texts, style, &font, &place, window));
@@ -513,6 +528,8 @@ fn tagged(parts: &[(&str, bool, bool, Option<u32>)], align: Align) -> Text {
         cue_box: None,
         styled: None,
         timed: None,
+        size: 1.0,
+        fonts: Vec::new(),
     }
 }
 
@@ -816,6 +833,71 @@ fn a_tags_color_is_drawn_under_file_styles() {
     assert!(red.is_some() && white.is_none(), "{red:?} {white:?}");
     let (red, white) = draw(false);
     assert!(red.is_none() && white.is_some(), "{red:?} {white:?}");
+}
+
+#[test]
+fn under_file_styles_a_text_is_drawn_at_its_size_and_its_spans_in_their_fonts() {
+    let span = |len, font| Span {
+        len,
+        font,
+        ..Span::default()
+    };
+    let text = Text {
+        spans: vec![span(4, 2), span(5, 1), span(4, 0)],
+        size: 2.0,
+        fonts: vec!["Times".into(), "No Font Is Called This".into()],
+        ..vtt("Big serif rest", "")
+    };
+    // Each line's height, and the fonts of its runs of glyphs in turn.
+    let drawn = |file_styles: bool| {
+        let style = SubtitleStyle {
+            file_styles,
+            ..plain()
+        };
+        // Not gpui's own fallback, which a font not installed would get.
+        let marks = laid_out_in(
+            "Courier",
+            (640.0, 360.0),
+            std::slice::from_ref(&text),
+            &style,
+        );
+        marks
+            .iter()
+            .filter_map(|mark| match mark {
+                TextMark::Line {
+                    line, line_height, ..
+                } => {
+                    let mut fonts: Vec<_> = line
+                        .unwrapped_layout
+                        .runs
+                        .iter()
+                        .map(|run| run.font_id)
+                        .collect();
+                    fonts.dedup();
+                    let size = f32::from(line.unwrapped_layout.font_size);
+                    Some((f32::from(*line_height), size, fonts))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (row, _) = rows();
+    let [(height, size, ref fonts)] = drawn(true)[..] else {
+        panic!("one line");
+    };
+    near(&[height, size], &[2.0 * row, 2.0 * row / LINE_HEIGHT]);
+    // Times, between the settings' font for one not installed and the
+    // settings' own.
+    let [settings, times, again] = fonts[..] else {
+        panic!("{fonts:?}");
+    };
+    assert_ne!(settings, times);
+    assert_eq!(settings, again);
+    let [(height, size, ref fonts)] = drawn(false)[..] else {
+        panic!("one line");
+    };
+    near(&[height, size], &[row, row / LINE_HEIGHT]);
+    assert_eq!(fonts.len(), 1, "the settings' alone");
 }
 
 /// Left, top, width and height.

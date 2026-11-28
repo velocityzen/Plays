@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 use crate::cue::{Align, Clip, ScrollDirection, Span, Wrap};
 
@@ -1292,6 +1294,47 @@ fn a_scroll_shows_only_between_its_heights() {
     );
 }
 
+#[test]
+fn without_a_script_a_line_is_sized_by_its_first_letter_and_in_its_tags_fonts() {
+    // As its first letter's size is to its style's, libass's 18, as
+    // FFmpeg writes SubRip's and SAMI's `<font size>`.
+    assert_eq!(parse_ass(r"  {\fs36}Big {\fs9}small").unwrap().size, 2.0);
+    assert_eq!(parse_ass(r"{\fs9} {\fs36}Big").unwrap().size, 2.0);
+    // Grown by a tenth of its size each.
+    assert_eq!(parse_ass(r"{\fs+5}x").unwrap().size, 1.5);
+    assert_eq!(parse_ass("x").unwrap().size, 1.0);
+    // None, or less, is its style's.
+    assert_eq!(parse_ass(r"{\fs0}x").unwrap().size, 1.0);
+    assert_eq!(parse_ass(r"{\fs-20}x").unwrap().size, 1.0);
+    let text = parse_ass(r"{\fnCourier}mono {\fn}plain {\fnTimes}serif {\fnCourier}mono").unwrap();
+    assert_eq!(text.fonts, [Arc::from("Courier"), Arc::from("Times")]);
+    let fonts: Vec<_> = looks(&text)
+        .into_iter()
+        .map(|(part, span)| (part, span.font))
+        .collect();
+    assert_eq!(
+        fonts,
+        [("mono ", 1), ("plain ", 0), ("serif ", 2), ("mono", 1)]
+    );
+    // Its style's is the settings'.
+    let own = parse_ass(r"{\fnArial}x{\r}y").unwrap();
+    assert!(own.fonts.is_empty());
+    assert_eq!(own.spans.len(), 1);
+    // From a track's defaults, whose size is 40 and font Serif.
+    let defaults = Defaults::of(&header("&Hffffff", "0", 2));
+    let defaulted = parse_defaulted(r"{\fs60\fnSerif}x", &defaults).unwrap();
+    assert_eq!((defaulted.size, defaulted.fonts.len()), (1.5, 0));
+    let sizeless = Defaults::of(&header("&Hffffff", "0", 2).replace("Serif,40", "Serif,0"));
+    assert_eq!(parse_defaulted(r"{\fs20}x", &sizeless).unwrap().size, 1.0);
+    // A script's lines are sized and in fonts as their script has them.
+    let script = script();
+    let scripted = line(&script, "Default", [0; 3], r"{\fs99\fnCourier}x");
+    assert_eq!((scripted.size, scripted.fonts.len()), (1.0, 0));
+    assert_eq!(scripted.spans[0].font, 0);
+    let styled = scripted.styled.unwrap();
+    assert_eq!((styled.size, &*styled.font), (99.0, "Courier"));
+}
+
 /// A header as FFmpeg writes one for a text track, its Default style in
 /// `fill` (`&HBBGGRR`), bold, italic and underlined as `on` (`0` or `-1`),
 /// at `alignment`.
@@ -1323,6 +1366,7 @@ fn a_tracks_defaults_start_its_lines_as_without_a_script() {
         color,
         background: None,
         look: None,
+        font: 0,
     };
     let red = Some(0xFF_0000);
     assert_eq!(

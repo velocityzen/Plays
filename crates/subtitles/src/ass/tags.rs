@@ -737,12 +737,17 @@ impl Tagged {
             match op {
                 Op::Words(end) => {
                     let mut restyled = last.as_ref().is_some_and(|last| *last != state);
+                    // Without a script, its own font where its tags change it.
+                    let font = match base.margins {
+                        None if state.font != base.state.font => builder.font(&state.font),
+                        _ => 0,
+                    };
                     for c in self.words[start..*end].chars() {
                         if !c.is_whitespace() && first.is_none() {
                             first = Some(state.clone());
                         }
                         let karaoke = singer.glyph(c, std::mem::take(&mut restyled));
-                        builder.push(c, char_style(&state, base, karaoke));
+                        builder.push(c, char_style(&state, base, karaoke, font));
                     }
                     last = Some(state.clone());
                     start = *end;
@@ -769,8 +774,9 @@ impl Tagged {
             placement(start, alignment, base.canvas.1),
             column(start, alignment, base.canvas.0),
         );
+        let first = first.unwrap_or(state);
+        let size = sized(&first, base);
         let styled = base.margins.map(|margins| {
-            let first = first.unwrap_or(state);
             let [across, down] = first.scale;
             let scale = if across == down { across } else { 1.0 };
             Styled {
@@ -802,6 +808,7 @@ impl Tagged {
             }
         });
         let mut text = builder.finish(placement, styled)?;
+        text.size = size;
         if let Some(fade) = self
             .fade
             .map(|fade| fade.at(moment))
@@ -842,9 +849,21 @@ fn placement(start: Option<(f32, f32)>, alignment: u8, height: f32) -> Placement
     }
 }
 
+/// The size of a line without a script whose first letter is as `first`:
+/// as that is to its style's, in `base`. A script's lines are sized by
+/// their tags alone.
+fn sized(first: &State, base: &Base) -> f32 {
+    let size = first.size / base.state.size;
+    if base.margins.is_none() && size.is_finite() && size > 0.0 {
+        size
+    } else {
+        1.0
+    }
+}
+
 /// How a letter in `state` looks: under a script, as `karaoke` has it;
-/// without one, in its fill where that isn't white.
-fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>) -> CharStyle {
+/// without one, in its fill where that isn't white, and in `font`.
+fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>, font: u8) -> CharStyle {
     let fill = state.look.fill >> 8;
     CharStyle {
         italic: state.italic,
@@ -854,6 +873,7 @@ fn char_style(state: &State, base: &Base, karaoke: Option<Syllable>) -> CharStyl
         color: (base.margins.is_none() && fill != WHITE).then_some(fill),
         background: None,
         look: base.margins.map(|_| state.letter(karaoke)),
+        font,
     }
 }
 

@@ -3,7 +3,9 @@ use crate::ttml::xml::{Reader, Token};
 
 /// What `<s {attributes}/>` says, `tts:` bound to TTML's styles.
 fn style(attributes: &str) -> Style {
-    with_tag(attributes, Style::read)
+    with_tag(attributes, |attributes| {
+        Style::read(attributes, &mut Vec::new())
+    })
 }
 
 /// `read` of the attributes of `<s {attributes}/>`.
@@ -64,6 +66,8 @@ fn an_elements_styling_attributes_say_how_it_looks() {
             display_align: Some(Anchor::End),
             origin: Some([Length::Share(0.1), Length::Share(0.8)]),
             extent: Some([Length::Pixels(80.0), Length::Cells(2.0)]),
+            font_size: Some(FontSize::Is(Length::Cells(2.0))),
+            font: None,
         }
     );
     assert_eq!(style(""), Style::default());
@@ -170,7 +174,8 @@ fn a_style_over_another_says_what_it_says_and_the_rest_is_the_others() {
         "tts:color='red' tts:backgroundColor='blue' tts:fontWeight='bold' \
          tts:fontStyle='italic' tts:textDecoration='underline lineThrough' \
          tts:textAlign='right' tts:visibility='hidden' tts:display='none' \
-         tts:displayAlign='center' tts:origin='1% 2%' tts:extent='3% 4%'",
+         tts:displayAlign='center' tts:origin='1% 2%' tts:extent='3% 4%' \
+         tts:fontSize='2c' tts:fontFamily='Serif'",
     );
     assert_eq!(Style::default().and(&every), every);
     assert_eq!(every.and(&Style::default()), every);
@@ -178,7 +183,7 @@ fn a_style_over_another_says_what_it_says_and_the_rest_is_the_others() {
         "tts:color='blue' tts:backgroundColor='red' tts:fontWeight='normal' \
          tts:fontStyle='normal' tts:textDecoration='none' tts:textAlign='left' \
          tts:visibility='visible' tts:displayAlign='after' tts:origin='5% 6%' \
-         tts:extent='7% 8%'",
+         tts:extent='7% 8%' tts:fontSize='10px' tts:fontFamily='monospace'",
     );
     // But `display`, which none over it undoes.
     assert_eq!(
@@ -212,6 +217,97 @@ fn a_style_over_another_says_what_it_says_and_the_rest_is_the_others() {
         ),
         (None, false, None, None, None)
     );
+}
+
+#[test]
+fn font_sizes_are_lengths_down_or_shares_of_what_theyre_in() {
+    for (value, size) in [
+        ("2c", Some(FontSize::Is(Length::Cells(2.0)))),
+        ("24px", Some(FontSize::Is(Length::Pixels(24.0)))),
+        ("10%", Some(FontSize::Times(0.1))),
+        ("1c 2c", Some(FontSize::Is(Length::Cells(2.0)))),
+        ("2c 150%", Some(FontSize::Times(1.5))),
+        ("150%", Some(FontSize::Times(1.5))),
+        ("2em", Some(FontSize::Times(2.0))),
+        ("1c 2c 3c", None),
+        ("0c", None),
+        ("-1c", None),
+        ("0%", None),
+        ("NaNem", None),
+        ("1e39%", None),
+        ("1e39c", None),
+        ("xem", None),
+        ("big", None),
+        ("", None),
+    ] {
+        assert_eq!(
+            style(&format!("tts:fontSize='{value}'")).font_size,
+            size,
+            "{value}"
+        );
+    }
+    // What was read stays.
+    let size = |attributes: &str| style(attributes).font_size;
+    assert_eq!(
+        size("tts:fontSize='2c' tts:fontSize='x'"),
+        size("tts:fontSize='2c'")
+    );
+    // Over another, a share of it; a length its own.
+    let and = |under: &str, over: &str| {
+        let style = |value: &str| style(&format!("tts:fontSize='{value}'"));
+        style(under).and(&style(over)).font_size
+    };
+    assert_eq!(and("2c", "150%"), Some(FontSize::Is(Length::Cells(3.0))));
+    assert_eq!(and("40px", "50%"), Some(FontSize::Is(Length::Pixels(20.0))));
+    assert_eq!(and("200%", "2em"), Some(FontSize::Times(4.0)));
+    assert_eq!(and("2c", "1c"), Some(FontSize::Is(Length::Cells(1.0))));
+    assert_eq!(and("2c", "x"), Some(FontSize::Is(Length::Cells(2.0))));
+    assert_eq!(and("x", "50%"), Some(FontSize::Times(0.5)));
+    // In cells, on a root container of so many rows and pixels.
+    assert_eq!(FontSize::Times(1.5).cells(None, 15.0), Some(1.5));
+    assert_eq!(
+        FontSize::Is(Length::Cells(2.0)).cells(None, 15.0),
+        Some(2.0)
+    );
+    assert_eq!(
+        FontSize::Is(Length::Pixels(144.0)).cells(Some(1080.0), 15.0),
+        Some(2.0)
+    );
+    assert_eq!(FontSize::Is(Length::Pixels(144.0)).cells(None, 15.0), None);
+}
+
+#[test]
+fn a_font_is_the_first_family_named_a_generic_one_the_settings() {
+    let mut fonts = Vec::new();
+    let mut font = |value: &str| {
+        with_tag(&format!("tts:fontFamily=\"{value}\""), |attributes| {
+            Style::read(attributes, &mut fonts).font
+        })
+    };
+    assert_eq!(font("Arial, sansSerif"), Some(Some(0)));
+    assert_eq!(font("'Times New Roman', serif"), Some(Some(1)));
+    assert_eq!(font(" Arial "), Some(Some(0)));
+    assert_eq!(font("proportionalSansSerif, Arial"), Some(None));
+    assert_eq!(font("default"), Some(None));
+    assert_eq!(font("''"), None);
+    assert_eq!(font(""), None);
+    // What was read stays.
+    assert_eq!(font("Arial\" tts:fontFamily=\""), Some(Some(0)));
+    assert_eq!(fonts, [Arc::from("Arial"), Arc::from("Times New Roman")]);
+    // A sheet's styles and an element's own name the sheet's fonts.
+    let mut sheet = Sheet::default();
+    with_tag("xml:id='a' tts:fontFamily='Mono'", |attributes| {
+        sheet.add(attributes)
+    });
+    sheet.resolve();
+    let own = with_tag("style='a' tts:fontFamily='Sans'", |attributes| {
+        sheet.of(attributes)
+    });
+    assert_eq!(
+        (sheet.referred("a").font, own.font),
+        (Some(Some(0)), Some(Some(1)))
+    );
+    assert_eq!(sheet.fonts, [Arc::from("Mono"), Arc::from("Sans")]);
 }
 
 #[test]

@@ -1,8 +1,11 @@
 //! TTML's styles: what an element's `tts:` attributes, and the styles it
 //! refers to, say of its text and of the region it's in.
 
+use std::sync::Arc;
+
 use super::xml::{Attributes, Namespace};
 use crate::Align;
+use crate::cue::font_number;
 use crate::srt::named_color;
 use crate::webvtt::Anchor;
 
@@ -28,6 +31,67 @@ pub struct Style {
     /// A region's top left and its size, across and down.
     pub origin: Option<[Length; 2]>,
     pub extent: Option<[Length; 2]>,
+    pub font_size: Option<FontSize>,
+    /// Its font, of its sheet's (`Sheet::fonts`), else none for a generic
+    /// family: the settings'.
+    pub font: Option<Option<u8>>,
+}
+
+/// How tall text's letters are: so many times what it's in, or a length
+/// down the root container, its default one cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FontSize {
+    Times(f32),
+    Is(Length),
+}
+
+impl FontSize {
+    /// The last of one or two sizes (across, then down), more than none.
+    fn read(value: &str) -> Option<Self> {
+        let mut sizes = value.split_ascii_whitespace();
+        let first = sizes.next()?;
+        let last = match (sizes.next(), sizes.next()) {
+            (None, _) => first,
+            (Some(down), None) => down,
+            _ => return None,
+        };
+        let times = last
+            .strip_suffix('%')
+            .map(|share| (share, 100.0))
+            .or_else(|| last.strip_suffix("em").map(|em| (em, 1.0)));
+        let size = match times {
+            Some((number, per)) => Self::Times(number.parse::<f32>().ok()? / per),
+            None => Self::Is(Length::read(last)?),
+        };
+        let number = match size {
+            Self::Times(number)
+            | Self::Is(Length::Share(number) | Length::Pixels(number) | Length::Cells(number)) => {
+                number
+            }
+        };
+        (number.is_finite() && number > 0.0).then_some(size)
+    }
+
+    /// `times` as big.
+    fn scaled(self, times: f32) -> Self {
+        match self {
+            Self::Times(size) => Self::Times(size * times),
+            Self::Is(length) => Self::Is(match length {
+                Length::Share(share) => Length::Share(share * times),
+                Length::Pixels(pixels) => Length::Pixels(pixels * times),
+                Length::Cells(count) => Length::Cells(count * times),
+            }),
+        }
+    }
+
+    /// How many cells tall it is, on a root container `height` pixels
+    /// tall, if that's known, of `rows`.
+    pub fn cells(self, height: Option<f32>, rows: f32) -> Option<f32> {
+        match self {
+            Self::Times(size) => Some(size),
+            Self::Is(length) => length.share(height, rows).map(|share| share * rows),
+        }
+    }
 }
 
 /// A length on the root container: a share of it, pixels of its extent,
@@ -72,20 +136,27 @@ impl Length {
 }
 
 impl Style {
-    /// What an element's `tts:` attributes say.
-    pub fn read(attributes: &Attributes<'_, '_>) -> Self {
+    /// What an element's `tts:` attributes say, the fonts they name added
+    /// to `fonts`.
+    pub fn read(attributes: &Attributes<'_, '_>, fonts: &mut Vec<Arc<str>>) -> Self {
         let mut style = Self::default();
         for (name, value) in attributes.iter() {
             if name.namespace == Namespace::Styling {
-                style.set(name.local, value.trim());
+                style.set(name.local, value.trim(), fonts);
             }
         }
         style
     }
 
     /// What `tts:{property}="{value}"` says.
-    fn set(&mut self, property: &str, value: &str) {
+    fn set(&mut self, property: &str, value: &str, fonts: &mut Vec<Arc<str>>) {
         match property {
+            "fontSize" => self.font_size = FontSize::read(value).or(self.font_size),
+            "fontFamily" => {
+                let font =
+                    family(value).map(|named| named.and_then(|name| font_number(name, fonts)));
+                self.font = font.or(self.font);
+            }
             "color" => self.color = color(value).map(|rgba| rgba >> 8).or(self.color),
             "backgroundColor" => {
                 self.background = color(value)
@@ -173,6 +244,11 @@ impl Style {
         self.display_align = over.display_align.or(self.display_align);
         self.origin = over.origin.or(self.origin);
         self.extent = over.extent.or(self.extent);
+        self.font_size = match (self.font_size, over.font_size) {
+            (Some(under), Some(FontSize::Times(times))) => Some(under.scaled(times)),
+            (under, over) => over.or(under),
+        };
+        self.font = over.font.or(self.font);
         self
     }
 
@@ -197,6 +273,8 @@ impl Style {
 pub struct Sheet {
     styles: Vec<(Box<str>, Style, Box<str>)>,
     resolved: Vec<Style>,
+    /// The fonts its document's styles name, each once.
+    pub fonts: Vec<Arc<str>>,
 }
 
 /// How deep styles that refer to others are followed.
@@ -218,8 +296,8 @@ impl Sheet {
             return;
         };
         let refers = attributes.get(Namespace::None, "style").unwrap_or_default();
-        self.styles
-            .push((id.into(), Style::read(attributes), refers.into()));
+        let style = Style::read(attributes, &mut self.fonts);
+        self.styles.push((id.into(), style, refers.into()));
     }
 
     /// Each style's references followed, once they're all set out: those
@@ -271,13 +349,35 @@ impl Sheet {
 
     /// What an element says of its style: those it refers to, then its own
     /// attributes.
-    pub fn of(&self, attributes: &Attributes<'_, '_>) -> Style {
+    pub fn of(&mut self, attributes: &Attributes<'_, '_>) -> Style {
         let referred = attributes
             .get(Namespace::None, "style")
             .map(|ids| self.referred(&ids))
             .unwrap_or_default();
-        referred.and(&Style::read(attributes))
+        referred.and(&Style::read(attributes, &mut self.fonts))
     }
+}
+
+/// The first family `tts:fontFamily="value"` names, quoted or not, where
+/// it's read; none for a generic one.
+fn family(value: &str) -> Option<Option<&str>> {
+    const GENERIC: [&str; 8] = [
+        "default",
+        "monospace",
+        "sansSerif",
+        "serif",
+        "monospaceSansSerif",
+        "monospaceSerif",
+        "proportionalSansSerif",
+        "proportionalSerif",
+    ];
+    let first = value.split(',').next()?.trim();
+    let name = match first.as_bytes() {
+        [quote @ (b'"' | b'\''), .., end] if end == quote => &first[1..first.len() - 1],
+        _ if GENERIC.contains(&first) => return Some(None),
+        _ => first,
+    };
+    (!name.is_empty()).then_some(Some(name))
 }
 
 /// The first of `ids`, and what's after it.

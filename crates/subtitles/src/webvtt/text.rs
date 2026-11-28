@@ -3,6 +3,8 @@
 //! every other tag with its classes, so the default colour classes don't
 //! show, and runs a ruby's text on from its base.
 
+use std::sync::Arc;
+
 use super::Sheet;
 use crate::cue::{Align, CharStyle, Placement, Text, TextBuilder};
 use crate::srt::char_of;
@@ -33,12 +35,15 @@ const SPACES: [char; 5] = [' ', '\t', '\n', '\x0C', '\r'];
 /// text in parentheses after its base, `<v>` and `<lang>` by their words
 /// alone, timestamps passed over, character references read; spaces run
 /// together as CSS's `pre-line` has them, and line breaks at its ends
-/// dropped. None if it's nothing but spaces.
+/// dropped; sized as its first letter is. None if it's nothing but spaces.
 pub fn parse(source: &str, sheet: &Sheet, id: Option<&str>) -> Option<Text> {
     let source = source.trim_matches(SPACES);
     let mut text = Kept {
         text: TextBuilder::with_capacity(source.len()),
         spaced: false,
+        fonts: &sheet.fonts,
+        font: (None, 0),
+        size: None,
     };
     let mut open = Open::default();
     sheet.cue(id, &mut open.cue);
@@ -62,17 +67,28 @@ pub fn parse(source: &str, sheet: &Sheet, id: Option<&str>) -> Option<Text> {
         }
     }
     while open.close(&mut text) {}
-    text.text.finish((Placement::Bottom, Align::Center), None)
+    let size = text.size;
+    let mut text = text.text.finish((Placement::Bottom, Align::Center), None)?;
+    if let Some(size) = size.filter(|size| size.is_finite() && *size > 0.0) {
+        text.size = size;
+    }
+    Some(text)
 }
 
 /// The text so far.
-struct Kept {
+struct Kept<'a> {
     text: TextBuilder,
     /// Whether the last kept is a space, which more run into.
     spaced: bool,
+    /// Its sheet's fonts, the last of them kept, and its number in the
+    /// text.
+    fonts: &'a [Arc<str>],
+    font: (Option<u8>, u8),
+    /// Its first letter's size.
+    size: Option<f32>,
 }
 
-impl Kept {
+impl Kept<'_> {
     /// `c`, styled as `style` says; a tab as a space.
     fn put(&mut self, c: char, style: Style) {
         let c = if c == '\t' { ' ' } else { c };
@@ -80,7 +96,14 @@ impl Kept {
             return;
         }
         self.spaced = c == ' ';
-        self.text.push(c, style.of_char());
+        if !c.is_whitespace() {
+            self.size.get_or_insert(style.size.unwrap_or(1.0));
+        }
+        if style.font != self.font.0 {
+            let named = style.font.and_then(|at| self.fonts.get(usize::from(at)));
+            self.font = (style.font, named.map_or(0, |name| self.text.font(name)));
+        }
+        self.text.push(c, style.of_char(self.font.1));
     }
 }
 
@@ -189,8 +212,9 @@ impl Element {
 }
 
 /// How a part of a cue looks, as the elements it's in say: its colour
-/// 0xRRGGBB, what's behind it 0xRRGGBBAA.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 0xRRGGBB, what's behind it 0xRRGGBBAA, its size as a share of the
+/// cue's own and its font of the file's sheet's (none for the settings').
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Style {
     pub italic: bool,
     pub bold: bool,
@@ -198,6 +222,8 @@ pub(super) struct Style {
     pub strikeout: bool,
     pub color: Option<u32>,
     pub background: Option<u32>,
+    pub size: Option<f32>,
+    pub font: Option<u8>,
 }
 
 impl Style {
@@ -224,7 +250,8 @@ impl Style {
         self
     }
 
-    fn of_char(self) -> CharStyle {
+    /// How a character looks in it, in the text's font `font`.
+    fn of_char(self, font: u8) -> CharStyle {
         CharStyle {
             italic: self.italic,
             bold: self.bold,
@@ -233,6 +260,7 @@ impl Style {
             color: self.color,
             background: self.background,
             look: None,
+            font,
         }
     }
 }

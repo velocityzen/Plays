@@ -161,6 +161,12 @@ pub struct Text {
     /// What it's worked out from as it shows, if it moves, fades or
     /// changes.
     pub timed: Option<Arc<Timed>>,
+    /// How many times the settings' size it's drawn at under file styles,
+    /// as its first letter's size is to its track's: 1 but where a text
+    /// format's tags size it. An ASS or SSA track's is its script's.
+    pub size: f32,
+    /// The fonts its spans are in under file styles (`Span::font`).
+    pub fonts: Vec<Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -181,6 +187,9 @@ pub struct Span {
     pub background: Option<u32>,
     /// Its colors and lines, as an ASS or SSA track's script has them.
     pub look: Option<Look>,
+    /// Which of its text's `fonts` it's in under file styles, from 1; 0
+    /// for the settings' font.
+    pub font: u8,
 }
 
 /// How a part of a line looks, as its script has it. Colors are
@@ -714,6 +723,22 @@ pub(crate) struct CharStyle {
     pub color: Option<u32>,
     pub background: Option<u32>,
     pub look: Option<Look>,
+    /// From 1, which of the line's fonts it's in (`TextBuilder::font`).
+    pub font: u8,
+}
+
+/// The number of font `name` among `fonts`, from 0, it added if it's new;
+/// none past 255 of them, as a span counts its text's from 1.
+pub(crate) fn font_number(name: &str, fonts: &mut Vec<Arc<str>>) -> Option<u8> {
+    let at = match fonts.iter().position(|font| &**font == name) {
+        Some(at) => at,
+        None if fonts.len() < usize::from(u8::MAX) => {
+            fonts.push(name.into());
+            fonts.len() - 1
+        }
+        None => return None,
+    };
+    u8::try_from(at).ok()
 }
 
 /// `spans` with neighbours of one style merged, after their looks changed.
@@ -747,6 +772,7 @@ pub(crate) struct TextBuilder {
     /// How long the text, its spans and the last span were before the
     /// spaces at the end of the line so far.
     before_spaces: Option<(usize, usize, usize)>,
+    fonts: Vec<Arc<str>>,
 }
 
 impl TextBuilder {
@@ -760,7 +786,21 @@ impl TextBuilder {
             any: false,
             broken: false,
             before_spaces: None,
+            fonts: Vec::new(),
         }
+    }
+
+    /// The number of `font` among the line's, from 1, for a character's
+    /// style; 0, the settings' font, past 255 of them.
+    pub(crate) fn font(&mut self, font: &Arc<str>) -> u8 {
+        if let Some(at) = self.fonts.iter().position(|known| known == font) {
+            return u8::try_from(at + 1).unwrap_or(0);
+        }
+        let Ok(number) = u8::try_from(self.fonts.len() + 1) else {
+            return 0;
+        };
+        self.fonts.push(font.clone());
+        number
     }
 
     /// `c`, styled as `style` says.
@@ -823,6 +863,7 @@ impl TextBuilder {
             color: style.color,
             background: style.background,
             look: style.look,
+            font: style.font,
         };
         match self.spans.last_mut() {
             Some(last)
@@ -853,6 +894,8 @@ impl TextBuilder {
             cue_box: None,
             styled,
             timed: None,
+            size: 1.0,
+            fonts: self.fonts,
         })
     }
 }

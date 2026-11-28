@@ -13,6 +13,7 @@ mod xml;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use self::style::{Length, Sheet, Style};
 use self::time::Rates;
@@ -199,6 +200,8 @@ struct Paragraph {
 struct Run {
     at: usize,
     span: Span,
+    /// How many cells tall its letters are.
+    size: f32,
     begin: f64,
     end: f64,
     /// Whether its spaces are kept (`xml:space`).
@@ -275,7 +278,8 @@ impl Builder {
             (Some(Element::Layout), _, "region") => self.region(attributes),
             (Some(Element::Region), _, "style") => {
                 if let Some(region) = self.regions.last_mut() {
-                    region.nested = region.nested.and(&Style::read(attributes));
+                    let nested = Style::read(attributes, &mut self.sheet.fonts);
+                    region.nested = region.nested.and(&nested);
                     if let Some(refers) = attributes.get(Namespace::None, "style") {
                         region.refers.push(' ');
                         region.refers.push_str(&refers);
@@ -333,7 +337,7 @@ impl Builder {
                 .unwrap_or_default()
                 .into_owned(),
             nested: Style::default(),
-            inline: Style::read(attributes),
+            inline: Style::read(attributes, &mut self.sheet.fonts),
             style: Style::default(),
             placed: None,
         });
@@ -359,7 +363,8 @@ impl Builder {
 
     /// How a content element is timed and styled, within its parent; none
     /// where it isn't shown (`tts:display="none"`).
-    fn frame(&self, element: Element, attributes: &Attributes<'_, '_>) -> Option<Frame> {
+    fn frame(&mut self, element: Element, attributes: &Attributes<'_, '_>) -> Option<Frame> {
+        let own = self.sheet.of(attributes);
         let parent = self.frames.last();
         // Its times are offsets, never before its parent's begin.
         let (till, reference) = match parent {
@@ -377,7 +382,6 @@ impl Builder {
         if let Some(duration) = time("dur") {
             end = end.min(begin + duration);
         }
-        let own = self.sheet.of(attributes);
         if own.display_none {
             return None;
         }
@@ -500,10 +504,18 @@ impl Builder {
             color: style.color,
             background: style.background.flatten(),
             look: None,
+            // Its sheet's, counted from 1 as a text's are.
+            font: style.font.flatten().map_or(0, |at| at.saturating_add(1)),
         };
+        let size = style
+            .font_size
+            .and_then(|size| size.cells(self.size[1], self.cells[1]))
+            .filter(|size| size.is_finite() && *size > 0.0)
+            .unwrap_or(1.0);
         let first = self.paragraph.map_or(0, |(first, _)| first);
         if let Some(last) = self.runs[first..].last_mut()
             && same_look(&last.span, &span)
+            && last.size.to_bits() == size.to_bits()
             && (last.begin, last.end, last.preserve) == (begin, end, preserve)
         {
             last.span.len += len;
@@ -512,6 +524,7 @@ impl Builder {
         self.runs.push(Run {
             at,
             span,
+            size,
             begin,
             end,
             preserve,
@@ -595,7 +608,7 @@ impl Builder {
                         at
                     }
                 };
-                append(&mut made[at], runs, &self.text);
+                append(&mut made[at], runs, (&self.text, &self.sheet.fonts));
             }
             let texts = || {
                 made[..regions.len()]
@@ -628,6 +641,7 @@ impl Builder {
         let placed = self.text_in(region, align);
         text.text.clear();
         text.spans.clear();
+        text.fonts.clear();
         text.placement = placed.placement;
         text.align = placed.align;
         text.cue_box = placed.cue_box;
@@ -655,6 +669,8 @@ impl Builder {
             }),
             styled: None,
             timed: None,
+            size: 1.0,
+            fonts: Vec::new(),
         }
     }
 }
@@ -682,13 +698,19 @@ fn placed(style: &Style, size: [Option<f32>; 2], cells: [f32; 2]) -> Option<Plac
     })
 }
 
-/// A paragraph's `runs` added to `text`, on a line of their own after
-/// what's there; a space starting or ending its line, or following
-/// another, passed over where spaces aren't kept, as where a span between
-/// two doesn't show then.
-fn append<'a>(text: &mut Text, runs: impl Iterator<Item = &'a Run>, read: &str) {
+/// A paragraph's `runs` of what's `read` added to `text`, on a line of
+/// their own after what's there; a space starting or ending its line, or
+/// following another, passed over where spaces aren't kept, as where a
+/// span between two doesn't show then. The text is as big as its first
+/// letter, and in its document's `fonts` where a span is.
+fn append<'a>(
+    text: &mut Text,
+    runs: impl Iterator<Item = &'a Run>,
+    (read, fonts): (&str, &[Arc<str>]),
+) {
     let mut started = false;
     let mut kept = false;
+    let mut sized = !text.text.trim().is_empty();
     for run in runs {
         let mut piece = &read[run.at..run.at + run.span.len];
         let line_start = !started || text.text.ends_with([' ', '\n']);
@@ -708,6 +730,13 @@ fn append<'a>(text: &mut Text, runs: impl Iterator<Item = &'a Run>, read: &str) 
             started = true;
         }
         text.text.push_str(piece);
+        if !sized && !piece.trim().is_empty() {
+            text.size = run.size;
+            sized = true;
+        }
+        if run.span.font > 0 && text.fonts.is_empty() {
+            text.fonts = fonts.to_vec();
+        }
         let span = Span {
             len: piece.len(),
             ..run.span

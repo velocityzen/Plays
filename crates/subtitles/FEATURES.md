@@ -106,7 +106,8 @@ To do:
 ## SubRip (SRT)
 
 Read as it's written, not as FFmpeg converts it: text, line breaks,
-`<b>`, `<i>`, `<u>`, `<s>`, `<font color>` (under file styles), `<br>`;
+`<b>`, `<i>`, `<u>`, `<s>`, `<font color>`, `<font face>` and
+`<font size>` (under file styles; a size as ASS's 18), `<br>`;
 ASS override blocks (`{\anN}` as top, middle or bottom, left, centre or
 right, `{\i1}`, `{\pos}`); MicroDVD's `{y:}` and `{c:}`; entities;
 braces that aren't tags; `X1:`–`Y2:` coordinates as the third they're in;
@@ -115,9 +116,9 @@ files and a video's own tracks in other encodings; on screen and cast.
 Written, for DLNA casts: words, italics and bold, their tags opened and
 closed on each line; no blank lines.
 
-To do:
+Different on purpose:
 
-- MM-611 `<font size>` and `<font face>`
+- a line in one size, its first letter's
 
 ## WebVTT
 
@@ -130,7 +131,8 @@ A file's STYLE blocks, which FFmpeg drops, read from the file: `::cue` and
 `::cue()` of an element's name, classes and `[voice]` or `[lang]`, or a
 cue's `#id`, by specificity, then order, over the default classes; their
 `color`, `background` and `background-color` (with alpha), `font-weight`,
-`font-style` and `text-decoration` (under file styles).
+`font-style`, `text-decoration`, `font-size` (`%`, `em`, `rem`, `vh`,
+keywords) and `font-family`'s first (under file styles).
 
 Drawn and cast: each cue's box as its settings place it, `line` (rows from
 the top or bottom, or a percentage down, lined up on it), `position`,
@@ -156,18 +158,19 @@ Different on purpose:
 - rows counted between where other text stacks at the top and bottom,
   above the controls while they show
 - a box without `position` or `size` as wide as other text wraps
-- `vertical` passed over: text is laid out across only
 - a region's rows as tall as other text's; `scroll:up`'s slide passed
   over, cues moving up at once
 - a cue in a region cast at the region's bottom, by `line`, `position`
   and `size`, for a receiver to stack
 - ruby text in parentheses after its base: a row is of one size
+- a cue in one size, its first letter's; `px` sizes passed over
+- a generic family, or one not installed, as the settings' font
 - timestamps passed over, and with them `:past` and `:future`
 - rules of elements in or beside others passed over
 
 To do:
 
-- MM-611 STYLE's sizes and fonts
+- MM-631 `vertical`, laid out across for now
 - MM-615 an MP4 track's header (`vttC`), which FFmpeg drops
 
 ## MP4 timed text (mov_text, tx3g)
@@ -175,8 +178,9 @@ To do:
 Read by the crate from its packets (`mov_text`), as FFmpeg's decoder
 reads styles and highlight alone: text in UTF-8 or UTF-16, line breaks,
 braces and backslashes as words; a style record's bold, italic,
-underline and colour (under file styles); its default style's bold,
-italic, underline, colour and justification; highlight behind its
+underline, colour, font and size (under file styles; sizes as the
+default style's); its default style's bold, italic, underline, colour
+and justification; the font table; highlight behind its
 colour, else in inverse video; karaoke, continuous or not, a cue each
 time it changes; links underlined and blue; blinking text, half a second
 out of each second for two minutes at most. QuickTime's own text
@@ -185,13 +189,13 @@ out of each second for two minutes at most. QuickTime's own text
 Different on purpose:
 
 - blinking text left out with its place while it's out
+- a sample in one size, its first letter's
 
-Passed over: wrapping (`twrp`), vertical text, its text box's
-background.
+Passed over: wrapping (`twrp`), its text box's background.
 
 To do:
 
-- MM-611 sizes, fonts
+- MM-631 vertical text, laid out across for now
 - MM-616 scrolling (`dlay`, display flags) and text boxes (`tbox`, the
   default one): a track's place on the picture, which FFmpeg keeps for
   video alone
@@ -199,28 +203,25 @@ To do:
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 
 Read: text, line breaks, a literal `{`; MicroDVD's italic, bold,
-underline, strikeout, colours (under file styles), `{P:0}` at the top,
+underline, strikeout, colours, fonts and sizes (under file styles; sizes
+as its default's), `{P:0}` at the top,
 `{o:}` as the third it's in, its fps line, else the video's frame rate,
 its `{DEFAULT}` line's italic, bold, underline, colour and `{P:}`; MPL2
 (`.mpl`, `.mpl2`), RealText, JACOsub, Phoenix Japanimation, AQTitle and
 Spruce STL files, as FFmpeg reads them.
 
-To do:
+Different on purpose:
 
-- MM-611 MicroDVD's sizes and fonts
+- a line in one size, its first letter's
 
 ## SAMI
 
 Read as it's written, not as FFmpeg decodes it: text, `<BR>`, `<b>`,
-`<i>`, `<u>`, `<s>`, `<font color>` (under file styles), entities and
-ASS blocks as SubRip's; Source as an italic line; `&nbsp;` that clears;
+`<i>`, `<u>`, `<s>`, `<font color>`, `<font face>` and `<font size>`
+(under file styles, as SubRip's), entities and ASS blocks as SubRip's; Source as an italic line; `&nbsp;` that clears;
 each class STYLE gives a language a track of its own, in that language,
 each cue showing till the next SYNC of its class; encodings; on screen
 and cast.
-
-To do:
-
-- MM-611 `<font size>` and `<font face>`
 
 ## CEA-608
 
@@ -290,7 +291,8 @@ too, and offsets in `h`, `m`, `s`, `ms`, `f` and `t`, by `ttp:frameRate`,
 as a paragraph or a span begins or ends.
 
 Styled: styles referred to (chained), a region's, and inline, down from
-the body: `tts:color` and `backgroundColor` (under file styles),
+the body: `tts:color`, `backgroundColor`, `fontSize` (cells, pixels,
+percentages, `em`) and `fontFamily`'s first (under file styles),
 `fontWeight`, `fontStyle`, `textDecoration`, `textAlign`, `visibility`,
 `display`; spaces as `xml:space` says; `<br/>`.
 
@@ -309,15 +311,14 @@ Different on purpose:
   in the middle, as other text
 - a paragraph's background behind its text, not its block
 - hidden text left out with its place
+- a region's text in one size, its first letter's
+- a generic family, or one not installed, as the settings' font
 - a region's background, `set`, images and metadata passed over
-
-To do:
-
-- MM-611 `tts:fontSize`, `tts:fontFamily`
 
 ## Not read
 
-- Teletext, ARIB, HDMV TextST: MM-616
+- Teletext, ARIB: MM-632
+- HDMV TextST: MM-633
 
 ## The crate
 

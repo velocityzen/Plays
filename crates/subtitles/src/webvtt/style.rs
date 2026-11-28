@@ -1,9 +1,12 @@
 //! A WebVTT file's STYLE blocks: the CSS rules of `::cue` and `::cue()`
-//! that say how its cues' text looks, as far as rows in one size and font
-//! show it: colour, background, weight, slant and lines. FFmpeg drops
-//! these blocks, so they're read from the file (see `Header`).
+//! that say how its cues' text looks: colour, background, weight, slant,
+//! lines, size and font. FFmpeg drops these blocks, so they're read from
+//! the file (see `Header`).
+
+use std::sync::Arc;
 
 use super::text::{Element, Style};
+use crate::cue::font_number;
 use crate::srt::named_color;
 
 /// The rules of a file's STYLE blocks, in the order they apply: by
@@ -11,6 +14,8 @@ use crate::srt::named_color;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sheet {
     rules: Vec<Rule>,
+    /// The fonts its rules name, each once.
+    pub(super) fonts: Vec<Arc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +51,10 @@ enum Attribute {
 /// What a rule sets, where it sets it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Declared {
+    size: Option<Size>,
+    /// Its sheet's font it names, if any, else none for a generic family:
+    /// the settings' font.
+    font: Option<Option<u8>>,
     color: Option<u32>,
     /// None for transparent.
     background: Option<Option<u32>>,
@@ -60,6 +69,7 @@ impl Sheet {
     pub(super) fn parse(css: &str) -> Self {
         let css = uncommented(css);
         let mut rules = Vec::new();
+        let mut fonts = Vec::new();
         let mut rest = css.as_str();
         while let Some(open) = rest.find('{') {
             // Past an at-rule's statement; an at-rule's block is no rule's.
@@ -69,7 +79,7 @@ impl Sheet {
                 .trim();
             let (block, after) = block(&rest[open + 1..]);
             rest = after;
-            let declared = Declared::parse(block);
+            let declared = Declared::parse(block, &mut fonts);
             rules.extend(
                 prelude
                     .split(',')
@@ -78,7 +88,7 @@ impl Sheet {
             );
         }
         rules.sort_by_key(|rule| rule.target.specificity());
-        Self { rules }
+        Self { rules, fonts }
     }
 
     /// How a cue identified as `id` looks as its rules say.
@@ -301,9 +311,18 @@ fn uncommented(css: &str) -> String {
     kept
 }
 
+/// A font size: so many times what it's in, or the cue's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Size {
+    Times(f32),
+    Is(f32),
+}
+
 impl Declared {
     /// A block's declarations, as far as they're read; the last of each.
-    fn parse(block: &str) -> Self {
+    /// The fonts it names are added to `fonts`, as many as can be told
+    /// apart.
+    fn parse(block: &str, fonts: &mut Vec<Arc<str>>) -> Self {
         let mut declared = Self::default();
         for declaration in block.split(';') {
             let Some((name, value)) = declaration.split_once(':') else {
@@ -330,6 +349,12 @@ impl Declared {
                     let found = words(value).find_map(color);
                     declared.background = Some(found.and_then(opaque));
                 }
+                "font-size" => declared.size = size(value).or(declared.size),
+                "font-family" => {
+                    let font =
+                        family(value).map(|named| named.and_then(|name| font_number(name, fonts)));
+                    declared.font = font.or(declared.font);
+                }
                 "font-weight" => declared.bold = bold(value).or(declared.bold),
                 "font-style" => declared.italic = italic(value).or(declared.italic),
                 "text-decoration" | "text-decoration-line" => {
@@ -343,6 +368,12 @@ impl Declared {
     }
 
     fn apply(&self, style: &mut Style) {
+        match self.size {
+            Some(Size::Times(times)) => style.size = Some(style.size.unwrap_or(1.0) * times),
+            Some(Size::Is(size)) => style.size = Some(size),
+            None => {}
+        }
+        style.font = self.font.unwrap_or(style.font);
         if let Some(color) = self.color {
             style.color = Some(color);
         }
@@ -384,6 +415,67 @@ fn words(value: &str) -> impl Iterator<Item = &str> {
         rest = rest[end..].trim_start();
         Some(word)
     })
+}
+
+/// A `font-size` unit, and the size a number of them is.
+type Unit = (&'static str, fn(f32) -> Size);
+
+/// `font-size: value`, where it's read: a share of what it's in, else
+/// of the cue's own size, which is 5vh and `medium`.
+fn size(value: &str) -> Option<Size> {
+    const KEYWORDS: [(&str, f32); 8] = [
+        ("xx-small", 3.0 / 5.0),
+        ("x-small", 3.0 / 4.0),
+        ("small", 8.0 / 9.0),
+        ("medium", 1.0),
+        ("large", 6.0 / 5.0),
+        ("x-large", 3.0 / 2.0),
+        ("xx-large", 2.0),
+        ("xxx-large", 3.0),
+    ];
+    match value {
+        "larger" => return Some(Size::Times(1.2)),
+        "smaller" => return Some(Size::Times(1.0 / 1.2)),
+        _ => {}
+    }
+    if let Some((_, size)) = KEYWORDS.iter().find(|(name, _)| *name == value) {
+        return Some(Size::Is(*size));
+    }
+    // As CSS reads a number: its exponent too, `1e3em` a thousand ems.
+    let units: [Unit; 4] = [
+        ("%", |share| Size::Times(share / 100.0)),
+        ("rem", Size::Is),
+        ("em", Size::Times),
+        ("vh", |height| Size::Is(height / 5.0)),
+    ];
+    let (number, unit) = units
+        .iter()
+        .find_map(|(unit, size)| Some((value.strip_suffix(unit)?, size)))?;
+    let number = number
+        .parse::<f32>()
+        .ok()
+        .filter(|number| number.is_finite() && *number > 0.0)?;
+    Some(unit(number))
+}
+
+/// The first family `font-family: value` names, where it's read; none
+/// for a generic one.
+fn family(value: &str) -> Option<Option<&str>> {
+    const GENERIC: [&str; 6] = [
+        "serif",
+        "sans-serif",
+        "monospace",
+        "cursive",
+        "fantasy",
+        "system-ui",
+    ];
+    let first = value.split(',').next()?.trim();
+    let name = match first.as_bytes() {
+        [quote @ (b'"' | b'\''), .., end] if end == quote => &first[1..first.len() - 1],
+        _ if GENERIC.contains(&first) => return Some(None),
+        _ => first,
+    };
+    (!name.is_empty()).then_some(Some(name))
 }
 
 /// Whether `font-weight: value` is bold, where it's read.

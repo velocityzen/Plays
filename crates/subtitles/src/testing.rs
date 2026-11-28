@@ -261,7 +261,7 @@ fn vtt_sample(cues: &[VttCue]) -> Vec<u8> {
 }
 
 /// An MP4 box of `kind` holding `content`.
-fn mp4_box(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+pub fn mp4_box(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
     let size = u32::try_from(content.len() + 8).unwrap();
     [&size.to_be_bytes()[..], kind, content].concat()
 }

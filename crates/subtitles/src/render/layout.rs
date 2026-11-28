@@ -91,6 +91,8 @@ struct Block {
     rules: Vec<Mark>,
     /// What's behind its spans that have a background, under file styles.
     highlights: Vec<Mark>,
+    /// The sizes it's drawn at: under file styles, as its text's size says.
+    metrics: Metrics,
 }
 
 impl Block {
@@ -248,7 +250,7 @@ fn plain_marks(
             if lined {
                 taken.push(block.extent(y));
             }
-            draw(block, y, style, &metrics, &mut marks);
+            draw(block, y, style, &mut marks);
             y += block.height;
         }
     }
@@ -275,7 +277,7 @@ fn plain_marks(
         let mut y = f32::from(bounds.bottom()) - inside().map(|block| block.height).sum::<f32>();
         let mut clipped = Vec::new();
         for block in inside() {
-            draw(block, y, style, &metrics, &mut clipped);
+            draw(block, y, style, &mut clipped);
             y += block.height;
         }
         marks.push(TextMark::Clipped {
@@ -292,20 +294,15 @@ fn plain_marks(
         let (wanted, step) = wanted(line, block, metrics.line_height, (top, height), between);
         let y = settle(block, wanted, step, between, &taken);
         taken.push(block.extent(y));
-        draw(block, y, style, &metrics, &mut marks);
+        draw(block, y, style, &mut marks);
     }
     marks
 }
 
 /// `block`'s marks with its top at `y`, as `style` draws text in rows as
-/// `metrics` say: each row's background, edges and rules under its text.
-fn draw(
-    block: &Block,
-    mut y: f32,
-    style: &SubtitleStyle,
-    metrics: &Metrics,
-    marks: &mut Vec<TextMark>,
-) {
+/// its metrics say: each row's background, edges and rules under its text.
+fn draw(block: &Block, mut y: f32, style: &SubtitleStyle, marks: &mut Vec<TextMark>) {
+    let metrics = &block.metrics;
     let edge_offsets: &[(f32, f32)] = match style.edge {
         SubtitleEdge::None => &[],
         SubtitleEdge::Outline => &OUTLINE,
@@ -364,9 +361,10 @@ fn draw(
     }
 }
 
-/// A cue's text shaped as `metrics` say, in the box its WebVTT settings
-/// (or its region) give it across the area from `left`, `width` wide, or
-/// in the middle.
+/// A cue's text shaped as `metrics` say, under file styles at its own
+/// size and in its spans' fonts, in the box its WebVTT settings (or its
+/// region) give it across the area from `left`, `width` wide, or in the
+/// middle.
 fn block(
     text: &Text,
     metrics: &Metrics,
@@ -375,6 +373,12 @@ fn block(
     style: &SubtitleStyle,
     window: &mut Window,
 ) -> Block {
+    let size = if style.file_styles { text.size } else { 1.0 };
+    let metrics = &Metrics {
+        font_size: metrics.font_size * size,
+        line_height: metrics.line_height * size,
+        ..*metrics
+    };
     let cue_box = text.cue_box;
     let align = match cue_box.map_or(text.align, |cue_box| cue_box.align) {
         Align::Left => TextAlign::Left,
@@ -405,12 +409,13 @@ fn block(
         Some(color) if style.file_styles => rgb(color).into(),
         _ => settings_color,
     };
-    let lines = shape(text, &color, &metrics, family, style, window);
+    let families = families(text, family, style, window);
+    let lines = shape(text, &color, &metrics, &families, style, window);
     let edges = match style.edge {
         SubtitleEdge::None => Vec::new(),
         SubtitleEdge::Outline | SubtitleEdge::Shadow => {
             let edge_color = Hsla::from(rgb(style.edge_color.0)).opacity(EDGE_OPACITY);
-            shape(text, &|_| edge_color, &metrics, family, style, window)
+            shape(text, &|_| edge_color, &metrics, &families, style, window)
         }
     };
     let height = lines
@@ -453,7 +458,33 @@ fn block(
         align,
         rules,
         highlights,
+        metrics,
     }
+}
+
+/// The font `family` first, then those of `text`'s spans in turn
+/// (`Span::font`): under file styles, each that's installed, else
+/// `family`.
+fn families(
+    text: &Text,
+    family: &SharedString,
+    style: &SubtitleStyle,
+    window: &Window,
+) -> Vec<SharedString> {
+    let mut families = Vec::with_capacity(text.fonts.len() + 1);
+    families.push(family.clone());
+    families.extend(text.fonts.iter().map(|font| {
+        if !style.file_styles || font.is_empty() {
+            return family.clone();
+        }
+        let named = SharedString::from(font.clone());
+        let installed = window
+            .text_system()
+            .font_id(&gpui::font(named.clone()))
+            .is_ok();
+        if installed { named } else { family.clone() }
+    }));
+    families
 }
 
 /// Where the underlines and strikethroughs of `text`, shaped as `lines`,
@@ -715,22 +746,27 @@ pub(crate) fn row_widths(line: &WrappedLine) -> Vec<f32> {
         .collect()
 }
 
+/// `text` shaped in rows as `metrics` say, each span in its color and in
+/// its font of `families` (`families`).
 fn shape(
     text: &Text,
     color: &dyn Fn(&Span) -> Hsla,
     metrics: &Metrics,
-    family: &SharedString,
+    families: &[SharedString],
     style: &SubtitleStyle,
     window: &mut Window,
 ) -> Vec<Rc<WrappedLine>> {
     let weight = style.weight.value();
-    let font = gpui::font(family.clone());
     let runs: Vec<TextRun> = text
         .spans
         .iter()
         .map(|span| TextRun {
             len: span.len,
             font: Font {
+                family: families
+                    .get(usize::from(span.font))
+                    .unwrap_or(&families[0])
+                    .clone(),
                 weight: FontWeight(if span.bold {
                     (weight + 300.0).min(900.0)
                 } else {
@@ -741,7 +777,7 @@ fn shape(
                 } else {
                     FontStyle::Normal
                 },
-                ..font.clone()
+                ..gpui::font(families[0].clone())
             },
             color: color(span),
             background_color: None,

@@ -99,8 +99,8 @@ fn text_group(
             row(
                 "File's own styles",
                 Some(
-                    "ASS and SSA subtitles in the fonts, colors and places their files \
-                     give them, sized as below"
+                    "Subtitles in the fonts, sizes, colors and places their files give \
+                     them, scaled by the size below"
                         .into(),
                 ),
                 theme,

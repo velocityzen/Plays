@@ -482,3 +482,42 @@ fn fonts_are_taken_once_their_own_then_their_files() {
     assert_ne!(*own, *other);
     assert_eq!(format!("{other:?}"), "Fonts { pending: 1, then: None }");
 }
+
+#[test]
+fn a_lines_fonts_are_numbered_from_1_as_they_come_up_to_255() {
+    let mut text = TextBuilder::with_capacity(1);
+    let (a, b) = (Arc::from("A"), Arc::from("B"));
+    assert_eq!([text.font(&a), text.font(&b), text.font(&a)], [1, 2, 1]);
+    for number in 3..=u8::MAX {
+        assert_eq!(text.font(&Arc::from(number.to_string())), number);
+    }
+    assert_eq!(text.font(&Arc::from("past")), 0, "the settings'");
+    assert_eq!(text.font(&b), 2);
+    let font = text.font(&b);
+    text.push(
+        'x',
+        CharStyle {
+            font,
+            ..CharStyle::default()
+        },
+    );
+    let text = text
+        .finish((Placement::Bottom, Align::Center), None)
+        .unwrap();
+    assert_eq!((text.fonts.len(), text.spans[0].font), (255, 2));
+    assert_eq!(text.size, 1.0);
+}
+
+#[test]
+fn a_formats_fonts_are_numbered_from_0_as_they_come_up_to_254() {
+    let mut fonts = Vec::new();
+    assert_eq!(font_number("A", &mut fonts), Some(0));
+    assert_eq!(font_number("B", &mut fonts), Some(1));
+    assert_eq!(font_number("A", &mut fonts), Some(0));
+    for number in 2..u8::MAX {
+        assert_eq!(font_number(&number.to_string(), &mut fonts), Some(number));
+    }
+    assert_eq!(font_number("past", &mut fonts), None);
+    assert_eq!(font_number("B", &mut fonts), Some(1));
+    assert_eq!(fonts.len(), 255);
+}

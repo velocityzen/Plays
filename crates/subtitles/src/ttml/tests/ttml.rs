@@ -85,6 +85,8 @@ fn a_documents_paragraphs_show_as_they_say_in_their_regions() {
             cue_box: Some(cue_box),
             styled: None,
             timed: None,
+            size: 1.0,
+            fonts: Vec::new(),
         }]
     );
     assert_eq!(document.cues[1].texts[0].spans, [span(11, |_| {})]);
@@ -608,6 +610,62 @@ fn a_regions_paragraphs_are_styled_one_after_another_each_moment_its_own() {
                     anchor: Anchor::Start
                 })
             ),
+        ]
+    );
+}
+
+#[test]
+fn a_text_is_as_big_as_its_first_letter_in_cells_and_its_spans_in_their_fonts() {
+    let document = read(
+        "ttp:cellResolution='32 10' tts:extent='640px 480px'",
+        "<head><styling>\
+           <style xml:id='big' tts:fontSize='2c' tts:fontFamily='Gill Sans, serif'/>\
+           <style xml:id='mono' tts:fontFamily='Menlo'/>\
+         </styling><layout>\
+           <region xml:id='r' tts:fontSize='150%'/>\
+         </layout></head>\
+         <body>\
+           <p begin='0s' end='1s' style='big'>Big <span style='mono'>mono</span> \
+             <span tts:fontFamily='monospace'>plain</span></p>\
+           <p begin='1s' end='2s'> <span tts:fontSize='96px'>tall</span> small</p>\
+           <p begin='2s' end='3s' region='r'>half <span tts:fontSize='50%'>more</span></p>\
+           <p begin='3s' end='4s'>plain</p>\
+           <p begin='4s' end='5s' region='r'>first</p>\
+           <p begin='4s' end='5s' region='r' tts:fontSize='3c'>second</p>\
+           <p begin='5s' end='6s' xml:space='preserve'>  <span tts:fontSize='96px'>kept</span></p>\
+           <p begin='6s' end='7s' tts:fontSize='1e30%'><span tts:fontSize='1e30%'>huge</span></p>\
+           <p begin='7s' end='8s' tts:fontSize='1e-30%'><span tts:fontSize='1e-30%'>tiny</span></p>\
+         </body>",
+    );
+    let texts: Vec<_> = document
+        .cues
+        .iter()
+        .map(|cue| {
+            let text = &cue.texts[0];
+            let fonts: Vec<_> = text
+                .spans
+                .iter()
+                .map(|span| (span.len, span.font))
+                .collect();
+            (text.size, text.fonts.clone(), fonts)
+        })
+        .collect();
+    let named = vec![Arc::from("Gill Sans"), Arc::from("Menlo")];
+    assert_eq!(
+        texts,
+        [
+            (2.0, named, vec![(4, 1), (4, 2), (1, 1), (5, 0)]),
+            // 96 of 480 pixels is a fifth, two of ten rows.
+            (2.0, Vec::new(), vec![(10, 0)]),
+            // Its region's, a share of the cell it is by default.
+            (1.5, Vec::new(), vec![(9, 0)]),
+            (1.0, Vec::new(), vec![(5, 0)]),
+            // A region's text as big as its first paragraph's letter.
+            (1.5, Vec::new(), vec![(12, 0)]),
+            (2.0, Vec::new(), vec![(6, 0)]),
+            // Too big or too small to be a size: the cell's.
+            (1.0, Vec::new(), vec![(4, 0)]),
+            (1.0, Vec::new(), vec![(4, 0)]),
         ]
     );
 }

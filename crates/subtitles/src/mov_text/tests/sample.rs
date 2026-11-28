@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use super::*;
-use crate::testing::mov_text_sample;
+use crate::testing::{mov_text_entry, mov_text_sample};
 use crate::{Align, Placement, Span};
 
 /// What a part of a line looks like: its words, then whether they're
@@ -212,6 +214,81 @@ fn style_records_style_their_characters_over_the_default() {
     assert_eq!(looks, [plain("ab", None, None)]);
 }
 
+/// A style record of characters `first` till `past` in font `font`,
+/// `size` tall, white.
+fn sized(first: u16, past: u16, font: u16, size: u8) -> Vec<u8> {
+    [
+        &range(first, past)[..],
+        &font.to_be_bytes(),
+        &[0, size, 0xFF, 0xFF, 0xFF, 0xFF],
+    ]
+    .concat()
+}
+
+/// The one text `sample` shows from 0 till 1, starting from `entry`.
+fn text_of(sample: &[u8], entry: &Entry) -> Text {
+    let mut texts = Vec::new();
+    Sample::read(sample)
+        .unwrap()
+        .shows(entry, (0.0, Some(1.0)), 0.001, |_, _, text| {
+            texts.push(text)
+        });
+    assert_eq!(texts.len(), 1);
+    texts.remove(0)
+}
+
+#[test]
+fn style_records_size_their_text_and_name_its_fonts() {
+    // Its default style is in font 1, 18 tall.
+    let mut entry = Entry::read(&mov_text_entry(0, [0, 0]));
+    entry.fonts = vec![(1, "Serif".into()), (2, "Mono".into()), (4, "Sans".into())];
+    let styled_in = |entry: &Entry, records: &[Vec<u8>]| {
+        let count = u16::try_from(records.len()).unwrap().to_be_bytes();
+        let styl = [&count[..], &records.concat()].concat();
+        text_of(&mov_text_sample("big rest", &[(b"styl", styl)]), entry)
+    };
+    let styled = |records: &[Vec<u8>]| styled_in(&entry, records);
+    let fonts = |text: &Text| -> Vec<(usize, u8)> {
+        text.spans
+            .iter()
+            .map(|span| (span.len, span.font))
+            .collect()
+    };
+    // As its first letter's size is to the default's; a font not in the
+    // table, or the default's, the settings'.
+    let text = styled(&[sized(0, 3, 2, 36), sized(4, 8, 3, 9)]);
+    assert_eq!(text.size, 2.0);
+    assert_eq!(text.fonts, [Arc::from("Mono")]);
+    assert_eq!(fonts(&text), [(3, 1), (5, 0)]);
+    // Its first letter in the default style, whatever follows.
+    assert_eq!(styled(&[sized(4, 8, 2, 36)]).size, 1.0);
+    let text = styled(&[sized(0, 3, 4, 9), sized(4, 8, 2, 9), sized(8, 9, 1, 9)]);
+    assert_eq!(text.size, 0.5);
+    assert_eq!(text.fonts, [Arc::from("Sans"), Arc::from("Mono")]);
+    assert_eq!(fonts(&text), [(3, 1), (1, 0), (4, 2)]);
+    let text = styled(&[sized(0, 8, 1, 18)]);
+    assert_eq!((text.size, text.fonts.len()), (1.0, 0));
+    // Sizes of none: the default's.
+    assert_eq!(styled(&[sized(0, 8, 1, 0)]).size, 1.0);
+    let sizeless = Entry {
+        style: Style {
+            size: 0,
+            ..entry.style
+        },
+        ..entry.clone()
+    };
+    assert_eq!(styled_in(&sizeless, &[sized(0, 8, 1, 36)]).size, 1.0);
+    // As FFmpeg's decoder starts a track whose entry it can't read: 16.
+    assert_eq!(
+        styled_in(&Entry::default(), &[sized(0, 8, 1, 32)]).size,
+        2.0
+    );
+    // Its first letter, past spaces.
+    let styl = [&[0, 2][..], &sized(0, 2, 1, 9), &sized(2, 5, 1, 36)].concat();
+    let spaced = text_of(&mov_text_sample("  big", &[(b"styl", styl)]), &entry);
+    assert_eq!(spaced.size, 2.0);
+}
+
 #[test]
 fn highlighted_text_is_behind_its_color_or_in_inverse_video() {
     let entry = Entry {
@@ -271,7 +348,7 @@ fn karaoke_highlights_what_it_sings_as_its_events_go() {
     // Continuous: from the first character on, and kept sung.
     let continuous = Entry {
         flags: CONTINUOUS_KARAOKE,
-        ..entry
+        ..entry.clone()
     };
     assert_eq!(
         shown(&sample, &continuous, (1.0, None)),

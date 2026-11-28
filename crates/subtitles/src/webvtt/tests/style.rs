@@ -302,3 +302,122 @@ fn weight_slant_and_lines_are_read_as_css_writes_them() {
         PLAIN
     );
 }
+
+/// The size of a cue of `source`, by `css`.
+fn sized(css: &str, source: &str) -> f32 {
+    parse(source, &sheet(css), None).expect(source).size
+}
+
+#[test]
+fn sizes_are_read_as_css_writes_them_a_text_as_big_as_its_first_letter() {
+    let size = |value: &str| sized(&format!("::cue {{ font-size: {value} }}"), "x");
+    for (value, expected) in [
+        ("150%", 1.5),
+        ("2em", 2.0),
+        ("0.5rem", 0.5),
+        ("10vh", 2.0),
+        ("larger", 1.2),
+        ("smaller", 1.0 / 1.2),
+        ("xx-small", 0.6),
+        ("x-large", 1.5),
+        ("medium", 1.0),
+        ("120% !important", 1.2),
+        ("1e1%", 0.1),
+        ("2E0em", 2.0),
+        ("5e-1rem", 0.5),
+        (".5em", 0.5),
+        // Not read: as the cue's own.
+        ("12px", 1.0),
+        ("0%", 1.0),
+        ("-2em", 1.0),
+        ("big", 1.0),
+        ("em", 1.0),
+        ("NaNem", 1.0),
+        ("infem", 1.0),
+        ("1e39em", 1.0),
+        ("2EM", 1.0),
+    ] {
+        assert!(
+            (size(value) - expected).abs() < 1e-6,
+            "{value}: {}",
+            size(value)
+        );
+    }
+    // Shares of what it's in; its own past that.
+    let css = "::cue { font-size: 2em } ::cue(.half) { font-size: 50% } \
+               ::cue(.big) { font-size: 3rem } ::cue(.small) { font-size: small } \
+               ::cue(.twice) { font-size: 2em } ::cue(.larger) { font-size: larger }";
+    assert_eq!(sized(css, "<c.half>x</c> y"), 1.0);
+    assert_eq!(sized(css, "<c.half><c.half>x</c></c>"), 0.5);
+    assert_eq!(sized(css, "<c.half><c.big>x</c></c>"), 3.0);
+    assert_eq!(sized(css, "<c.big><c.half>x</c></c>"), 1.5);
+    assert_eq!(sized(css, "  <c.half> </c>y <c.big>z</c>"), 2.0);
+    assert_eq!(sized(css, "<c.small>x</c>"), 8.0 / 9.0);
+    assert_eq!(sized(css, "<c.twice>x</c>"), 4.0);
+    assert!((sized(css, "<c.larger>x</c>") - 2.4).abs() < 1e-6);
+    assert_eq!(sized(css, "<c.big>x</c>"), 3.0);
+    // Too big or too small to be a size: the cue's own.
+    let huge = "::cue { font-size: 1e30em } ::cue(.x) { font-size: 1e30em }";
+    assert_eq!(sized(huge, "x"), 1e30);
+    assert_eq!(sized(huge, "<c.x>x</c>"), 1.0);
+    let tiny = "::cue { font-size: 1e-30em } ::cue(.x) { font-size: 1e-30em }";
+    assert_eq!(sized(tiny, "<c.x>x</c>"), 1.0);
+    // The last read wins.
+    assert_eq!(sized("::cue { font-size: 2em; font-size: big }", "x"), 2.0);
+    assert_eq!(sized("::cue { font-size: 2em; font-size: 0% }", "x"), 2.0);
+    assert_eq!(
+        sized("::cue { font-size: 2em; font-size: 1e39em }", "x"),
+        2.0
+    );
+}
+
+#[test]
+fn fonts_are_the_first_family_named_a_generic_one_the_settings() {
+    let fonts = |css: &str, source: &str| {
+        let text = parse(source, &sheet(css), None).expect(source);
+        let mut at = 0;
+        let runs: Vec<(String, u8)> = text
+            .spans
+            .iter()
+            .map(|span| {
+                let words = text.text[at..at + span.len].to_owned();
+                at += span.len;
+                (words, span.font)
+            })
+            .collect();
+        let named: Vec<String> = text.fonts.iter().map(|font| font.to_string()).collect();
+        (runs, named)
+    };
+    let css = r#"::cue { font-family: "Times New Roman", serif }
+                 ::cue(.mono) { font-family: Courier New , monospace }
+                 ::cue(.plain) { font-family: sans-serif, Arial }
+                 ::cue(.quoted) { font-family: 'Gill Sans' }
+                 ::cue(.empty) { font-family: "" }"#;
+    let (runs, named) = fonts(
+        css,
+        "a <c.mono>b</c> <c.plain>c</c> <c.quoted>d <c.empty>e</c></c>",
+    );
+    assert_eq!(named, ["Times New Roman", "Courier New", "Gill Sans"]);
+    let words: Vec<(&str, u8)> = runs
+        .iter()
+        .map(|(words, font)| (&words[..], *font))
+        .collect();
+    assert_eq!(
+        words,
+        [
+            ("a ", 1),
+            ("b", 2),
+            (" ", 1),
+            ("c", 0),
+            (" ", 1),
+            ("d e", 3)
+        ]
+    );
+    // A sheet names each font once.
+    let again = "::cue(.a) { font-family: Mono } ::cue(.b) { font-family: Mono }";
+    assert_eq!(sheet(again).fonts, [Arc::from("Mono")]);
+    assert_eq!(
+        fonts(again, "<c.a>x</c><c.b>y</c>").0,
+        [("xy".to_owned(), 1)]
+    );
+}

@@ -182,13 +182,17 @@ impl<'a> Sample<'a> {
     }
 
     /// Its text as it shows at `moment`, starting from `entry`; none if
-    /// it's nothing but spaces.
+    /// it's nothing but spaces. Its size is its first letter's to the
+    /// entry's, and its fonts those of the entry's other than its own.
     fn text(&self, entry: &Entry, moment: Moment) -> Option<Text> {
         let within = |range: Option<(u16, u16)>, at: usize| {
             range.is_some_and(|(first, past)| usize::from(first) <= at && at < usize::from(past))
         };
         let mut styles = self.styles.iter().map(record).peekable();
         let mut text = TextBuilder::with_capacity(self.text.len());
+        let mut size = None;
+        // The last font ID read, and its number in the text.
+        let mut font = (entry.style.font, 0);
         for (at, c) in self.text.chars().enumerate() {
             while styles
                 .peek()
@@ -204,6 +208,15 @@ impl<'a> Sample<'a> {
             if c == '\r' || (moment.out && blinking) {
                 continue;
             }
+            if !c.is_whitespace() {
+                size.get_or_insert(style.size);
+            }
+            if style.font != font.0 {
+                let named = entry
+                    .font(style.font)
+                    .filter(|_| style.font != entry.style.font);
+                font = (style.font, named.map_or(0, |name| text.font(name)));
+            }
             let linked = self.links.iter().any(|&link| within(Some(link), at));
             let color = if linked { LINK } else { style.color >> 8 };
             let mut looks = CharStyle {
@@ -211,6 +224,7 @@ impl<'a> Sample<'a> {
                 bold: style.bold,
                 underline: style.underline || linked,
                 color: (color != WHITE).then_some(color),
+                font: font.1,
                 ..CharStyle::default()
             };
             if within(self.highlight, at) || within(moment.sung, at) {
@@ -226,7 +240,11 @@ impl<'a> Sample<'a> {
             }
             text.push(c, looks);
         }
-        text.finish((entry.placement, entry.align), None)
+        let mut text = text.finish((entry.placement, entry.align), None)?;
+        if let Some(size) = size.filter(|&size| size > 0 && entry.style.size > 0) {
+            text.size = f32::from(size) / f32::from(entry.style.size);
+        }
+        Some(text)
     }
 }
 

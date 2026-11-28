@@ -476,6 +476,7 @@ fn plain(bold: bool, italic: bool, underline: bool, color: Option<u32>) -> Span 
         color,
         background: None,
         look: None,
+        font: 0,
     }
 }
 
