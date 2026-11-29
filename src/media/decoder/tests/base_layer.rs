@@ -58,6 +58,7 @@ pub(super) fn start_coded(units: &[Vec<u8>]) -> Vec<u8> {
 
 /// Ten frames of HEVC with alpha, as VideoToolbox makes it: a second
 /// layer, its parameter sets in the `hvcC` and its slices in every packet.
+#[cfg(target_os = "macos")]
 pub(in crate::media::decoder) fn two_layer_media() -> std::path::PathBuf {
     media(
         "ten-frames-hevc-alpha.mp4",
@@ -248,6 +249,7 @@ fn hevc_of_one_layer_and_other_codecs_are_decoded_as_they_are() {
     assert!(BaseLayer::of(&parameters).is_none(), "cut short");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn hevc_of_two_layers_is_given_its_base_layer_alone() {
     let mut input = ffmpeg_safe::input_file(&two_layer_media()).unwrap();

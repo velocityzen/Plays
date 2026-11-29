@@ -186,6 +186,7 @@ fn as_profile_20(from: &std::path::Path, to: &std::path::Path) -> Result<(), ffm
 
 /// Profile 20's pictures are IPT, though tagged PQ: played, decoded on the
 /// GPU or in software, they show as profile 5's do.
+#[cfg(target_os = "macos")]
 #[test]
 fn plays_profile_20_as_ipt() {
     use crate::media::{still, tests::first_frame};

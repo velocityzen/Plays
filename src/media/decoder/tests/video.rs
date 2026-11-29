@@ -183,6 +183,7 @@ fn frames_the_gpu_leaves_to_the_cpu_are_said_to_be_decoded_in_software() {
     assert_eq!(decoder.reported, Some(false));
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
     use crate::media::decoder::base_layer::tests::two_layer_media;
