@@ -1,0 +1,272 @@
+use super::*;
+
+/// The edges `source` draws at `scale`, where they are.
+fn edges_of(source: &str, scale: i32) -> Vec<Edge> {
+    let mut edges = Vec::new();
+    Drawing::parse(source, scale).edges(|point| point, 0.1, &mut edges);
+    edges
+}
+
+/// The edges of a contour through `points`, closed.
+fn closed(points: &[[f32; 2]]) -> Vec<Edge> {
+    let next = points.iter().cycle().skip(1);
+    points
+        .iter()
+        .zip(next)
+        .map(|(from, to)| [*from, *to])
+        .collect()
+}
+
+#[test]
+fn lines_make_a_contour_closed_back_to_its_start() {
+    assert_eq!(
+        edges_of("m 0 0 l 10 0 10 10 0 10", 1),
+        closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    // A line back to the start isn't drawn twice.
+    assert_eq!(
+        edges_of("m 0 0 l 10 0 10 10 0 0", 1),
+        closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]),
+    );
+}
+
+#[test]
+fn a_move_closes_the_contour_before_it() {
+    let mut both = closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]);
+    both.extend(closed(&[[20.0, 20.0], [30.0, 20.0], [30.0, 30.0]]));
+    assert_eq!(
+        edges_of("m 0 0 l 10 0 10 10 m 20 20 l 30 20 30 30", 1),
+        both
+    );
+}
+
+#[test]
+fn n_moves_the_pen_without_closing_or_breaking_a_contour() {
+    // Before a contour starts, it starts where the pen is.
+    assert_eq!(
+        edges_of("m 0 0 n 5 5 l 10 5 10 10", 1),
+        closed(&[[5.0, 5.0], [10.0, 5.0], [10.0, 10.0]]),
+    );
+    // Once it has, it goes on from where it got to.
+    assert_eq!(
+        edges_of("m 0 0 l 10 0 n 50 50 l 10 10", 1),
+        closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]),
+    );
+}
+
+#[test]
+fn nothing_but_m_and_n_counts_until_the_first_point() {
+    assert_eq!(
+        edges_of("5 5 l 1 1 m 0 0 l 10 0 10 10", 1),
+        closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]),
+    );
+    assert!(Drawing::parse("n 0 0 l 10 0 10 10 m 0 0 l 5 5 0 5", 1).is_empty());
+    assert!(Drawing::parse("", 1).is_empty());
+    assert!(Drawing::parse("m 0 0", 1).is_empty());
+}
+
+#[test]
+fn numbers_pair_into_points_whatever_is_between_them() {
+    // The x the `l` began is paired with a y after the next command.
+    assert_eq!(
+        edges_of("m 0 0 l 10 b 0", 1),
+        Vec::<Edge>::new(),
+        "a Bézier of one point draws nothing",
+    );
+    assert_eq!(
+        edges_of("m 0 0 10 l 0 l 10 10", 1),
+        closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]),
+    );
+    // Commas and other letters are passed over, and spaces of any kind.
+    assert_eq!(
+        edges_of("m\t0,0 x l\n10,0;10,10", 1),
+        edges_of("m 0 0 l 10 0 10 10", 1),
+    );
+}
+
+#[test]
+fn numbers_are_cut_to_whole_ones_as_libass_cuts_them() {
+    assert_eq!(
+        edges_of("m 0.9 -0.9 l 10.7 +0 1e1 -1e1", 1),
+        closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, -10.0]]),
+    );
+    // Past what an i32 holds, the least there is.
+    assert_eq!(
+        edges_of("m 0 0 l 1e20 0 0 10", 1),
+        closed(&[[0.0, 0.0], [i32::MIN as f32, 0.0], [0.0, 10.0]]),
+    );
+}
+
+#[test]
+fn a_scale_halves_coordinates_for_each_step_past_1() {
+    assert_eq!(
+        edges_of("m 0 0 l 40 0 40 40", 3),
+        closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]),
+    );
+    for scale in [-5, 0, 1] {
+        assert_eq!(
+            edges_of("m 0 0 l 4 0 4 4", scale),
+            edges_of("m 0 0 l 4 0 4 4", 1)
+        );
+    }
+}
+
+#[test]
+fn a_bezier_takes_three_points_from_the_one_before() {
+    let edges = edges_of("m 0 0 b 0 10 10 10 10 0", 1);
+    assert_eq!(edges[0][0], [0.0, 0.0]);
+    assert_eq!(edges.last(), Some(&[[10.0, 0.0], [0.0, 0.0]]));
+    assert!(edges.len() > 4, "cut into lines: {edges:?}");
+    for pair in edges.windows(2) {
+        assert_eq!(pair[0][1], pair[1][0]);
+    }
+    // Its middle, at 7.5 down, within a tenth of a pixel.
+    let lowest = edges.iter().map(|[from, _]| from[1]).fold(0.0, f32::max);
+    assert!((7.4..=7.5).contains(&lowest), "{lowest}");
+    // Of fewer points, nothing; and a line from the pen, before one.
+    assert!(Drawing::parse("m 0 0 b 10 10 20 20", 1).is_empty());
+    assert_eq!(
+        edges_of("m 0 0 b 10 0 l 10 10", 1),
+        closed(&[[0.0, 0.0], [10.0, 10.0]]),
+        "b's points then l's, each of its own command"
+    );
+}
+
+/// The point `t` along the cubic Bézier through `points`, by de
+/// Casteljau's halving.
+fn de_casteljau(points: [[f32; 2]; 4], t: f32) -> [f32; 2] {
+    let between = |a: [f32; 2], b: [f32; 2]| [0, 1].map(|i| a[i] + (b[i] - a[i]) * t);
+    let [a, b, c, d] = points;
+    let [ab, bc, cd] = [between(a, b), between(b, c), between(c, d)];
+    between(between(ab, bc), between(bc, cd))
+}
+
+#[test]
+fn a_bezier_is_cut_into_as_few_lines_as_keep_within_the_tolerance() {
+    // Its control polygon bends by 10 at most: √(0.75 × 10 / 0.1), up.
+    let points = [[0.0, 0.0], [10.0, 0.0], [20.0, 10.0], [20.0, 20.0]];
+    assert_eq!(pieces(points, 0.1), 9);
+    assert_eq!(pieces(points, 1.0), 3);
+    let edges = edges_of("m 0 0 b 10 0 20 10 20 20", 1);
+    assert_eq!(edges.len(), 10, "and the line back");
+    for (k, [from, _]) in edges.iter().enumerate().take(9) {
+        let on = de_casteljau(points, k as f32 / 9.0);
+        assert!(
+            (from[0] - on[0]).abs() < 1e-4 && (from[1] - on[1]).abs() < 1e-4,
+            "{k}: {from:?} {on:?}"
+        );
+    }
+}
+
+#[test]
+fn a_straight_bezier_is_one_line() {
+    assert_eq!(
+        edges_of("m 0 0 b 10 0 20 0 30 0 l 30 10", 1),
+        closed(&[[0.0, 0.0], [30.0, 0.0], [30.0, 10.0]]),
+    );
+}
+
+#[test]
+fn b_splines_become_beziers_as_libass_works_them_out() {
+    assert_eq!(
+        from_spline([[0, 0], [30, 0], [30, 30], [0, 30]]),
+        [[25, 5], [30, 10], [30, 20], [25, 25]],
+    );
+    // Thirds toward 0, halves down.
+    assert_eq!(
+        from_spline([[0, 0], [3, 0], [-3, 0], [0, 0]]),
+        [[1, 0], [1, 0], [-1, 0], [-2, 0]],
+    );
+    let segments = |source: &str| Drawing::parse(source, 1).segments;
+    assert_eq!(
+        segments("m 0 0 s 30 0 30 30 0 30"),
+        vec![
+            Segment::Start([25.0, 5.0]),
+            Segment::Cubic([[30.0, 10.0], [30.0, 20.0], [25.0, 25.0]]),
+        ],
+    );
+    // `p` goes on with it.
+    assert_eq!(
+        segments("m 0 0 s 30 0 30 30 0 30 p 0 0"),
+        segments("m 0 0 s 30 0 30 30 0 30 0 0"),
+    );
+    assert_eq!(segments("m 0 0 s 30 0 30 30 0 30 p 0 0").len(), 3);
+}
+
+#[test]
+fn c_closes_a_b_spline_with_its_first_three_points() {
+    let segments = Drawing::parse("m 0 0 s 30 0 30 30 0 30 c", 1).segments;
+    assert_eq!(segments.len(), 5, "{segments:?}");
+    assert_eq!(segments[0], Segment::Start([25.0, 5.0]));
+    assert_eq!(
+        segments[4],
+        Segment::Cubic([[10.0, 0.0], [20.0, 0.0], [25.0, 5.0]]),
+    );
+    let mut edges = Vec::new();
+    Drawing { segments }.edges(|point| point, 0.1, &mut edges);
+    assert_eq!(edges.last().map(|edge| edge[1]), Some([25.0, 5.0]));
+    // Not before there are three points of it.
+    assert_eq!(
+        Drawing::parse("m 0 0 s 30 0 c 30 30", 1),
+        Drawing::parse("m 0 0 s 30 0 30 30", 1),
+    );
+}
+
+#[test]
+fn points_go_where_the_map_puts_them_before_curves_are_cut() {
+    let mut edges = Vec::new();
+    Drawing::parse("m 0 0 l 10 0 10 10", 1).edges(
+        |[x, y]| [x * 2.0 + 1.0, y * 3.0],
+        0.1,
+        &mut edges,
+    );
+    assert_eq!(edges, closed(&[[1.0, 0.0], [21.0, 0.0], [21.0, 30.0]]),);
+    let pieces_at = |scale: f32| {
+        let mut edges = Vec::new();
+        Drawing::parse("m 0 0 b 0 10 10 10 10 0", 1).edges(
+            |[x, y]| [x * scale, y * scale],
+            0.1,
+            &mut edges,
+        );
+        edges.len()
+    };
+    assert!(pieces_at(10.0) > pieces_at(1.0));
+}
+
+#[test]
+fn coverage_is_how_much_of_each_pixel_the_shape_covers() {
+    let square = closed(&[[0.0, 0.0], [10.5, 0.0], [10.5, 10.0], [0.0, 10.0]]);
+    assert_eq!(coverage(&square, 5.0, 5.0), 1.0);
+    assert_eq!(coverage(&square, 10.0, 5.0), 0.5);
+    for (x, y) in [(11.0, 5.0), (-1.0, 5.0), (5.0, 10.0), (5.0, -1.0)] {
+        assert_eq!(coverage(&square, x, y), 0.0, "{x}, {y}");
+    }
+    // Half of those the diagonal crosses.
+    let triangle = closed(&[[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]]);
+    assert!((coverage(&triangle, 5.0, 4.0) - 0.5).abs() < 1e-6);
+    assert_eq!(coverage(&triangle, 4.0, 4.0), 1.0);
+    assert_eq!(coverage(&triangle, 6.0, 4.0), 0.0);
+}
+
+#[test]
+fn covered_twice_one_way_is_covered_and_opposite_ways_isnt() {
+    let outer = closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+    let same = closed(&[[2.0, 2.0], [8.0, 2.0], [8.0, 8.0], [2.0, 8.0]]);
+    let opposite = closed(&[[2.0, 2.0], [2.0, 8.0], [8.0, 8.0], [8.0, 2.0]]);
+    let both = |inner: &[Edge]| [outer.as_slice(), inner].concat();
+    assert_eq!(coverage(&both(&same), 5.0, 5.0), 1.0);
+    assert_eq!(coverage(&both(&opposite), 5.0, 5.0), 0.0);
+    assert_eq!(coverage(&both(&opposite), 1.0, 5.0), 1.0);
+    assert_eq!(coverage(&opposite, 5.0, 5.0), 1.0, "whichever way round");
+}
+
+#[test]
+fn an_edge_counts_where_it_crosses_the_row_by_its_direction() {
+    let down = [[0.5, 0.0], [0.5, 4.0]];
+    assert_eq!(right_of(down, 1.0, 1.0), 0.5);
+    assert_eq!(right_of([down[1], down[0]], 1.0, 1.0), -0.5);
+    assert_eq!(right_of(down, 1.0, 4.0), 0.0, "below it");
+    assert_eq!(right_of(down, 1.0, 3.5), 0.25, "half the row");
+    assert_eq!(right_of([[0.0, 1.0], [9.0, 1.0]], 1.0, 1.0), 0.0, "level");
+    assert_eq!(right_of(down, 9.0, 1.0), 1.0, "all of a pixel");
+}

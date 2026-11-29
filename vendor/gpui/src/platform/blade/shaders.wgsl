@@ -548,7 +548,8 @@ struct Quad {
     border_widths: Edges,
     // Plays: see `Quad::corner_smoothing`.
     corner_smoothing: f32,
-    pad: u32,
+    // Plays: see `ClipShape`.
+    clip_shape: u32,
 }
 var<storage, read> b_quads: array<Quad>;
 
@@ -594,6 +595,8 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     }
 
     let quad = b_quads[input.quad_id];
+    // Plays: how much of it its clip shape lets show.
+    let shown = clip_shape_alpha(input.position.xy, quad.clip_shape);
 
     let background_color = gradient_color(quad.background, input.position.xy, quad.bounds,
         input.background_solid, input.background_color0, input.background_color1);
@@ -609,7 +612,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
             quad.border_widths.right == 0.0 &&
             quad.border_widths.bottom == 0.0 &&
             unrounded) {
-        return blend_color(background_color, 1.0);
+        return blend_color(background_color, shown);
     }
 
     let size = quad.bounds.size;
@@ -680,7 +683,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     // However, that might negatively impact performance in the case of
     // reasonable sizes for rounded corners.
     if (is_within_inner_straight_border && !is_near_rounded_corner) {
-        return blend_color(background_color, 1.0);
+        return blend_color(background_color, shown);
     }
 
     // Signed distance of the point to the outside edge of the quad's border. It
@@ -926,7 +929,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
                     saturate(antialias_threshold - inner_sdf));
     }
 
-    return blend_color(color, saturate(antialias_threshold - outer_sdf));
+    return blend_color(color, shown * saturate(antialias_threshold - outer_sdf));
 }
 
 // Returns the dash velocity of a corner given the dash velocity of the two
@@ -1299,7 +1302,8 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
 
 struct MonochromeSprite {
     order: u32,
-    pad: u32,
+    // Plays: see `ClipShape`.
+    clip_shape: u32,
     bounds: Bounds,
     content_mask: Bounds,
     color: Hsla,
@@ -1313,6 +1317,8 @@ struct MonoSpriteVarying {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(3) clip_distances: vec4<f32>,
+    // Plays: see `ClipShape`.
+    @location(4) @interpolate(flat) clip_shape: u32,
 }
 
 @vertex
@@ -1326,6 +1332,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
     out.color = hsla_to_rgba(sprite.color);
     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+    out.clip_shape = sprite.clip_shape;
     return out;
 }
 
@@ -1340,14 +1347,16 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
     }
 
     // convert to srgb space as the rest of the code (output swapchain) expects that
-    return blend_color(input.color, alpha_corrected);
+    // Plays: as much of it as its clip shape lets show.
+    return blend_color(input.color, alpha_corrected * clip_shape_alpha(input.position.xy, input.clip_shape));
 }
 
 // --- polychrome sprites --- //
 
 struct PolychromeSprite {
     order: u32,
-    pad: u32,
+    // Plays: see `ClipShape`.
+    clip_shape: u32,
     grayscale: u32,
     opacity: f32,
     bounds: Bounds,
@@ -1413,7 +1422,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
         let grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
         color = vec4<f32>(vec3<f32>(grayscale), sample.a);
     }
-    return blend_color(color, sprite.opacity * saturate(0.5 - distance));
+    return blend_color(color, sprite.opacity * saturate(0.5 - distance) *
+        clip_shape_alpha(input.position.xy, sprite.clip_shape));
 }
 
 // --- surfaces --- //
@@ -1926,4 +1936,90 @@ fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
     return blend_color(vec4<f32>((color * inside + vivid * outside) / alpha, alpha), 1.0);
+}
+
+// --- Plays: clip shapes --- //
+
+// Plays: see `ClipShape`.
+struct ClipShape {
+    bounds: Bounds,
+    start: u32,
+    count: u32,
+    inverse: u32,
+    pad: u32,
+}
+var<storage, read> b_clip_shapes: array<ClipShape>;
+
+// Plays: see `ClipEdge`, from `p0` to `p1`.
+struct ClipEdge {
+    p0: vec2<f32>,
+    p1: vec2<f32>,
+}
+var<storage, read> b_clip_edges: array<ClipEdge>;
+
+// Plays: how much of the pixel at `position` a clip shape lets show, its
+// `shape` numbered from 1 (0 for none, which lets it all show): as much of
+// it as the shape's edges cover, or for an inverse one as much as they
+// don't. See `ClipShape`.
+fn clip_shape_alpha(position: vec2<f32>, shape: u32) -> f32 {
+    if (shape == 0u) {
+        return 1.0;
+    }
+    let clip = b_clip_shapes[shape - 1u];
+    let corner = floor(position);
+    let end = clip.bounds.origin + clip.bounds.size;
+    var covered = 0.0;
+    if (all(corner + 1.0 > clip.bounds.origin) && all(corner < end)) {
+        var sum = 0.0;
+        for (var i = clip.start; i < clip.start + clip.count; i++) {
+            sum += clip_edge_right_of(b_clip_edges[i], corner.x + 1.0, corner.y);
+        }
+        covered = min(abs(sum), 1.0);
+    }
+    return select(covered, 1.0 - covered, clip.inverse != 0u);
+}
+
+// Plays: how much of the row of a pixel from `y` to `y + 1` is right of
+// `edge` and left of `right`, the pixel's right side: positive where the
+// edge goes down, negative where it goes up.
+fn clip_edge_right_of(edge: ClipEdge, right: f32, y: f32) -> f32 {
+    var upper = edge.p0;
+    var lower = edge.p1;
+    var direction = 1.0;
+    if (lower.y < upper.y) {
+        upper = edge.p1;
+        lower = edge.p0;
+        direction = -1.0;
+    }
+    let top = max(upper.y, y);
+    let bottom = min(lower.y, y + 1.0);
+    let height = bottom - top;
+    if (height <= 0.0) {
+        return 0.0;
+    }
+    // How far left of `right` the edge is down the row, found by how far
+    // down it that is, which a slope too steep to hold can't give; what of
+    // the pixel is right of it is that, no less than none and no more than
+    // all of it.
+    let across = lower.x - upper.x;
+    let tall = lower.y - upper.y;
+    let a = right - (upper.x + across * ((top - upper.y) / tall));
+    let b = right - (upper.x + across * ((bottom - upper.y) / tall));
+    var covered = saturate((a + b) / 2.0);
+    if (abs(b - a) > 1e-6) {
+        covered = (clip_filled(b) - clip_filled(a)) / (b - a);
+    }
+    return direction * height * covered;
+}
+
+// Plays: the integral of how much of a pixel is covered `left` of its
+// right side, none to all of it.
+fn clip_filled(left: f32) -> f32 {
+    if (left <= 0.0) {
+        return 0.0;
+    }
+    if (left < 1.0) {
+        return left * left / 2.0;
+    }
+    return left - 0.5;
 }

@@ -51,6 +51,106 @@ fn a_clipped_target_takes_only_pixels_centered_within_or_outside() {
     assert_eq!(blended([0.0, 0.0, 3.5, 0.5], false), [0.0; 4]);
 }
 
+/// The edges of a contour through `points`, closed.
+fn closed(points: &[[f32; 2]]) -> Vec<Edge> {
+    let next = points.iter().cycle().skip(1);
+    points
+        .iter()
+        .zip(next)
+        .map(|(from, to)| [*from, *to])
+        .collect()
+}
+
+#[test]
+fn a_shaped_target_takes_pixels_as_much_as_its_drawing_covers_them() {
+    let triangle = closed(&[[0.0, 0.0], [4.0, 0.0], [0.0, 4.0]]);
+    let blended = |inverse: bool| {
+        let mut target = Gray {
+            width: 5,
+            pixels: vec![0.0; 25],
+        };
+        let mut shaped = Shaped::new(&mut target, triangle.clone(), inverse);
+        for (x, y) in (0..5).flat_map(|y| (0..5).map(move |x| (x, y))) {
+            shaped.blend(x, y, [1.0; 3], 0.5);
+        }
+        assert_eq!(shaped.size(), (5, 5));
+        assert_eq!(shaped.signal([0.5; 3]), [0.5; 3]);
+        target.pixels
+    };
+    let within = blended(false);
+    let outside = blended(true);
+    for (at, (within, outside)) in within.iter().zip(&outside).enumerate() {
+        let covered = crate::ass::coverage(&triangle, (at % 5) as f32, (at / 5) as f32);
+        assert_eq!(*within, 0.5 * covered, "at {at}");
+        assert_eq!(*outside, 0.5 * (1.0 - covered), "at {at}");
+    }
+    assert_eq!(within[0], 0.5);
+    assert_eq!(within[3], 0.25, "half where the slant crosses");
+    assert_eq!(within[4], 0.0);
+    // Nothing drawn, nothing within, everything outside.
+    let mut target = Gray {
+        width: 2,
+        pixels: vec![0.0; 2],
+    };
+    Shaped::new(&mut target, Vec::new(), false).blend(0, 0, [1.0; 3], 1.0);
+    Shaped::new(&mut target, Vec::new(), true).blend(1, 0, [1.0; 3], 1.0);
+    assert_eq!(target.pixels, [0.0, 1.0]);
+}
+
+#[gpui::test]
+fn a_shaped_paint_is_clipped_to_its_drawing_scaled_to_the_target(cx: &mut gpui::TestAppContext) {
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    // A box across a row, clipped to the left of 2¼ across as laid out:
+    // drawn twice as big, the left of 4½.
+    let shaped = |inverse| Paint::Shaped {
+        edges: Arc::from(closed(&[[0.0, 0.0], [2.25, 0.0], [2.25, 1.0], [0.0, 1.0]])),
+        inverse,
+        paints: vec![Paint::Box {
+            bounds: Bounds {
+                origin: point(px(0.), px(0.)),
+                size: size(px(5.), px(1.)),
+            },
+            radius: px(0.),
+            color: Hsla::white(),
+        }],
+    };
+    for (inverse, expected) in [
+        (false, [1.0, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        (true, [0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0]),
+    ] {
+        let mut target = Gray {
+            width: 10,
+            pixels: vec![0.0; 10],
+        };
+        draw_text(
+            &mut TwiceTallGray(&mut target),
+            &[shaped(inverse)],
+            &text_system,
+        );
+        assert_eq!(target.pixels, expected, "inverse: {inverse}");
+    }
+}
+
+/// A row of gray pixels, as the first of twice `TEXT_HEIGHT` rows: drawn
+/// at twice the size it's laid out at.
+struct TwiceTallGray<'a>(&'a mut Gray);
+
+impl Target for TwiceTallGray<'_> {
+    fn size(&self) -> (usize, usize) {
+        (self.0.width, 2 * TEXT_HEIGHT as usize)
+    }
+
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        srgb
+    }
+
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        if y == 0 {
+            self.0.blend(x, y, signal, alpha);
+        }
+    }
+}
+
 #[test]
 fn samples_bitmaps_the_way_they_are_turned() {
     // A 2 x 1 image, white on the left and clear on the right, turned a
@@ -273,6 +373,12 @@ fn a_see_through_paint_cuts_made_opaque_and_an_opaque_one_doesnt() {
         paints: vec![paint(0.5)],
     };
     assert!(!cuts(&mut clipped));
+    let mut shaped = Paint::Shaped {
+        edges: Arc::from([[[0.0, 0.0], [0.0, 1.0]]]),
+        inverse: false,
+        paints: vec![paint(0.5)],
+    };
+    assert!(!cuts(&mut shaped));
 }
 
 #[gpui::test]

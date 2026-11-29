@@ -12,6 +12,7 @@ use gpui::{
     TextRun, Window, WrappedLine, point, px, rgb, rgba, size,
 };
 
+use crate::ass::Edge;
 use crate::cue::{Align, CueContent, Marquee, Placement, ScrollDirection, Span, Text, TextBox};
 use crate::render::styled::{self, Places, Rules};
 use crate::render::theme::{
@@ -172,6 +173,14 @@ pub(crate) enum TextMark {
     /// them.
     Clipped {
         bounds: Bounds<Pixels>,
+        inverse: bool,
+        marks: Vec<TextMark>,
+    },
+    /// Marks that show only within the shape `edges` outline, or
+    /// (`inverse`) only outside it, as much as it covers each pixel: an ASS
+    /// line's vector clip.
+    Shaped {
+        edges: Arc<[Edge]>,
         inverse: bool,
         marks: Vec<TextMark>,
     },

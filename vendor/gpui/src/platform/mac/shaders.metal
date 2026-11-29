@@ -20,6 +20,11 @@ float4 distance_from_clip_rect(float2 unit_vertex, Bounds_ScaledPixels bounds,
                                Bounds_ScaledPixels clip_bounds);
 float4 distance_from_clip_rect_transformed(float2 unit_vertex, Bounds_ScaledPixels bounds,
                                Bounds_ScaledPixels clip_bounds, TransformationMatrix transformation);
+float clip_shape_alpha(float2 position, uint shape,
+                       constant ClipShape *clip_shapes,
+                       constant ClipEdge *clip_edges);
+float clip_edge_right_of(ClipEdge edge, float right, float y);
+float clip_filled(float left);
 float corner_dash_velocity(float dv1, float dv2);
 float dash_alpha(float t, float period, float length, float dash_velocity,
                  float antialias_threshold);
@@ -104,8 +109,15 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
 
 fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
                               constant Quad *quads
-                              [[buffer(QuadInputIndex_Quads)]]) {
+                              [[buffer(QuadInputIndex_Quads)]],
+                              constant ClipShape *clip_shapes
+                              [[buffer(QuadInputIndex_ClipShapes)]],
+                              constant ClipEdge *clip_edges
+                              [[buffer(QuadInputIndex_ClipEdges)]]) {
   Quad quad = quads[input.quad_id];
+  // Plays: how much of it its clip shape lets show.
+  float shown = clip_shape_alpha(input.position.xy, quad.clip_shape,
+                                 clip_shapes, clip_edges);
   float4 background_color = fill_color(quad.background, input.position.xy, quad.bounds,
     input.background_solid, input.background_color0, input.background_color1);
 
@@ -120,7 +132,7 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
       quad.border_widths.right == 0.0 &&
       quad.border_widths.bottom == 0.0 &&
       unrounded) {
-    return background_color;
+    return background_color * float4(1.0, 1.0, 1.0, shown);
   }
 
   float2 size = float2(quad.bounds.size.width, quad.bounds.size.height);
@@ -185,7 +197,7 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
 
   // Fast path for points that must be part of the background
   if (is_within_inner_straight_border && !is_near_rounded_corner) {
-    return background_color;
+    return background_color * float4(1.0, 1.0, 1.0, shown);
   }
 
   // Signed distance of the point to the outside edge of the quad's border
@@ -407,7 +419,8 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
                 saturate(antialias_threshold - inner_sdf));
   }
 
-  return color * float4(1.0, 1.0, 1.0, saturate(antialias_threshold - outer_sdf));
+  return color * float4(1.0, 1.0, 1.0,
+                        shown * saturate(antialias_threshold - outer_sdf));
 }
 
 // Returns the dash velocity of a corner given the dash velocity of the two
@@ -703,6 +716,8 @@ struct MonochromeSpriteVertexOutput {
   float2 tile_position;
   float4 color [[flat]];
   float4 clip_distance;
+  // Plays: see `ClipShape`.
+  uint clip_shape [[flat]];
 };
 
 struct MonochromeSpriteFragmentInput {
@@ -710,6 +725,7 @@ struct MonochromeSpriteFragmentInput {
   float2 tile_position;
   float4 color [[flat]];
   float4 clip_distance;
+  uint clip_shape [[flat]];
 };
 
 vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
@@ -732,13 +748,16 @@ vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
       device_position,
       tile_position,
       color,
-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w},
+      sprite.clip_shape};
 }
 
 fragment float4 monochrome_sprite_fragment(
     MonochromeSpriteFragmentInput input [[stage_in]],
     constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
-    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]]) {
+    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
+    constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
   if (any(input.clip_distance < float4(0.0))) {
     return float4(0.0);
   }
@@ -748,7 +767,9 @@ fragment float4 monochrome_sprite_fragment(
   float4 sample =
       atlas_texture.sample(atlas_texture_sampler, input.tile_position);
   float4 color = input.color;
-  color.a *= sample.a;
+  // Plays: as much of it as its clip shape lets show.
+  color.a *= sample.a * clip_shape_alpha(input.position.xy, input.clip_shape,
+                                         clip_shapes, clip_edges);
   return color;
 }
 
@@ -801,7 +822,9 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
 fragment float4 polychrome_sprite_fragment(
     PolychromeSpriteFragmentInput input [[stage_in]],
     constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
-    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]]) {
+    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
+    constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
   PolychromeSprite sprite = sprites[input.sprite_id];
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
@@ -817,7 +840,9 @@ fragment float4 polychrome_sprite_fragment(
     color.g = grayscale;
     color.b = grayscale;
   }
-  color.a *= sprite.opacity * saturate(0.5 - distance);
+  color.a *= sprite.opacity * saturate(0.5 - distance) *
+             clip_shape_alpha(input.position.xy, sprite.clip_shape,
+                              clip_shapes, clip_edges);
   return color;
 }
 
@@ -1870,4 +1895,74 @@ fragment float4 backdrop_fragment(
     return float4(0.0);
   }
   return float4((color * inside + vivid * outside) / alpha, alpha);
+}
+
+// Plays: how much of the pixel at `position` a clip shape lets show, its
+// `shape` numbered from 1 (0 for none, which lets it all show): as much of
+// it as the shape's edges cover, or for an inverse one as much as they
+// don't. See `ClipShape`.
+float clip_shape_alpha(float2 position, uint shape,
+                       constant ClipShape *clip_shapes,
+                       constant ClipEdge *clip_edges) {
+  if (shape == 0) {
+    return 1.0;
+  }
+  ClipShape clip = clip_shapes[shape - 1];
+  float2 corner = floor(position);
+  float2 origin = float2(clip.bounds.origin.x, clip.bounds.origin.y);
+  float2 end = origin + float2(clip.bounds.size.width, clip.bounds.size.height);
+  float covered = 0.0;
+  if (all(corner + 1.0 > origin) && all(corner < end)) {
+    float sum = 0.0;
+    for (uint i = clip.start; i < clip.start + clip.count; i++) {
+      sum += clip_edge_right_of(clip_edges[i], corner.x + 1.0, corner.y);
+    }
+    covered = min(abs(sum), 1.0);
+  }
+  return clip.inverse != 0 ? 1.0 - covered : covered;
+}
+
+// Plays: how much of the row of a pixel from `y` to `y + 1` is right of
+// `edge` and left of `right`, the pixel's right side: positive where the
+// edge goes down, negative where it goes up.
+float clip_edge_right_of(ClipEdge edge, float right, float y) {
+  float2 from = float2(edge.from.x, edge.from.y);
+  float2 to = float2(edge.to.x, edge.to.y);
+  float direction = 1.0;
+  if (to.y < from.y) {
+    float2 lower = from;
+    from = to;
+    to = lower;
+    direction = -1.0;
+  }
+  float top = max(from.y, y);
+  float bottom = min(to.y, y + 1.0);
+  float height = bottom - top;
+  if (height <= 0.0) {
+    return 0.0;
+  }
+  // How far left of `right` the edge is down the row, found by how far
+  // down it that is, which a slope too steep to hold can't give; what of
+  // the pixel is right of it is that, no less than none and no more than
+  // all of it.
+  float across = to.x - from.x;
+  float tall = to.y - from.y;
+  float a = right - (from.x + across * ((top - from.y) / tall));
+  float b = right - (from.x + across * ((bottom - from.y) / tall));
+  float covered = abs(b - a) > 1e-6
+    ? (clip_filled(b) - clip_filled(a)) / (b - a)
+    : saturate((a + b) / 2.0);
+  return direction * height * covered;
+}
+
+// Plays: the integral of how much of a pixel is covered `left` of its
+// right side, none to all of it.
+float clip_filled(float left) {
+  if (left <= 0.0) {
+    return 0.0;
+  }
+  if (left < 1.0) {
+    return left * left / 2.0;
+  }
+  return left - 0.5;
 }

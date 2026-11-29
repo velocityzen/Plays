@@ -13,7 +13,7 @@ fn ass(tc: &TestCase) -> String {
     let piece = hegel::one_of!(
         gs::text(),
         gs::from_regex(
-            r"\{(\\(i|b|u|s|r|p|an|a|c|1c|2c|3c|4c|alpha|1a|2a|3a|4a|k|K|kf|ko|bord|shad|fs|fn|fscx|t|xbord)[-+0-9&HA-Fa-z.]{0,9}|\\(pos|move|t|clip|iclip|fad|fade)\([-0-9,.]{0,16}\)?)*\}"
+            r"\{(\\(i|b|u|s|r|p|an|a|c|1c|2c|3c|4c|alpha|1a|2a|3a|4a|k|K|kf|ko|bord|shad|fs|fn|fscx|t|xbord)[-+0-9&HA-Fa-z.]{0,9}|\\(pos|move|t|clip|iclip|fad|fade)\([-0-9,.]{0,16}\)?|\\i?clip\(([0-9],)?[-mnlbspc 0-9]{0,24}\))*\}"
         ),
         gs::from_regex(concat!(
             r"\{(\\move\(([-0-9]{1,4},){3,5}[-0-9]{1,4}\)|\\fade?\(([-0-9]{1,4},){1,6}[-0-9]{1,4}\)",

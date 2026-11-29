@@ -8,10 +8,11 @@
 use std::sync::Arc;
 
 use super::dialogue::Dialogue;
+use super::drawing::Drawing;
 use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{
-    Align, BorderStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll, Span, Styled,
-    Syllable, Text, TextBuilder, Wrap, merge_spans,
+    Align, BorderStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll, ShapeClip,
+    Span, Styled, Syllable, Text, TextBuilder, Wrap, merge_spans,
 };
 use crate::ycbcr::YCbCr;
 
@@ -48,6 +49,12 @@ fn float(arg: &str) -> f32 {
 /// A number as libass reads a tag's, as a double.
 fn double(arg: &str) -> f64 {
     let arg = arg.trim_start();
+    arg[..double_len(arg)].parse::<f64>().unwrap_or(0.0)
+}
+
+/// How long the number `arg` starts with is, as libass reads one: a
+/// sign, digits, a fraction and an exponent, as far as they go.
+pub(super) fn double_len(arg: &str) -> usize {
     let bytes = arg.as_bytes();
     let digits = |from: usize| {
         from + bytes.get(from..).map_or(0, |rest| {
@@ -65,12 +72,12 @@ fn double(arg: &str) -> f64 {
             end = exponent;
         }
     }
-    arg[..end].parse::<f64>().unwrap_or(0.0)
+    end
 }
 
 /// A whole number of `value`, as libass makes one: towards 0, and the
 /// least there is if it's past what an `i32` holds.
-fn dtoi32(value: f64) -> i32 {
+pub(super) fn dtoi32(value: f64) -> i32 {
     if value <= f64::from(i32::MIN) || value >= f64::from(i32::MAX) + 1.0 {
         i32::MIN
     } else {
@@ -448,6 +455,8 @@ struct Tagged {
     wrap: i32,
     /// A `\t` or `\org` keeps it where it is from others on its layer.
     fixed: bool,
+    /// Its first vector `\clip` or `\iclip`.
+    shape_clip: Option<ShapeClip>,
 }
 
 /// `clip`, for a line of `base` that scrolls up or down, only where it
@@ -603,6 +612,7 @@ impl Tagged {
                 script.map_or(0, |script| script.wrap)
             },
             fixed: false,
+            shape_clip: None,
         };
         let mut drawing = false;
         let mut rest = source;
@@ -675,6 +685,23 @@ impl Tagged {
             "fad" | "fade" if self.fade.is_none() => self.fade = Fade::read(args),
             // Kept where it is, as libass keeps it, whatever they say.
             "org" => self.fixed |= args.all().0 == 2,
+            // A drawing, the first of them, at a scale if it's given, a
+            // whole number; a rectangle is a change, which `\t` takes it
+            // toward, and a drawing within one is the line's.
+            "clip" | "iclip" if matches!(args.all().0, 1 | 2) => {
+                if self.shape_clip.is_none() {
+                    let (count, [first, second, ..]) = args.all();
+                    let (scale, drawing) = if count == 2 {
+                        (int(first).unwrap_or(0), second)
+                    } else {
+                        (1, first)
+                    };
+                    self.shape_clip = Some(ShapeClip {
+                        drawing: Arc::new(Drawing::parse(drawing, scale)),
+                        inverse: name == "iclip",
+                    });
+                }
+            }
             "t" => {
                 self.fixed = true;
                 let Some((times, accel, inner)) = transition(args) else {
@@ -799,6 +826,7 @@ impl Tagged {
                 read_order: base.read_order,
                 collides: !self.fixed && self.position.is_none() && base.scroll.is_none(),
                 clip: scrolled(clip.map(Clip::ordered), base),
+                shape_clip: self.shape_clip.clone(),
                 scroll: base.scroll.map(|scroll| {
                     Box::new(Scroll {
                         since: moment.since,
@@ -809,26 +837,30 @@ impl Tagged {
         });
         let mut text = builder.finish(placement, styled)?;
         text.size = size;
-        if let Some(fade) = self
-            .fade
-            .map(|fade| fade.at(moment))
-            .filter(|fade| *fade > 0)
-        {
-            for look in text.spans.iter_mut().filter_map(|span| span.look.as_mut()) {
-                for color in [
-                    &mut look.fill,
-                    &mut look.secondary,
-                    &mut look.outline,
-                    &mut look.shadow,
-                ] {
-                    *color = faded(*color, fade);
-                }
-            }
-            // Faded all the way, looks once apart can be one.
-            merge_spans(&mut text.spans);
+        if let Some(fade) = self.fade {
+            fade_text(&mut text, fade.at(moment));
         }
         Some(text)
     }
+}
+
+/// `text`'s colors faded by `fade`, as ASS writes alphas.
+fn fade_text(text: &mut Text, fade: u8) {
+    if fade == 0 {
+        return;
+    }
+    for look in text.spans.iter_mut().filter_map(|span| span.look.as_mut()) {
+        for color in [
+            &mut look.fill,
+            &mut look.secondary,
+            &mut look.outline,
+            &mut look.shadow,
+        ] {
+            *color = faded(*color, fade);
+        }
+    }
+    // Faded all the way, looks once apart can be one.
+    merge_spans(&mut text.spans);
 }
 
 /// Where a line goes without its script: placed by `\pos` or `\move`, as
@@ -1071,7 +1103,8 @@ fn change(name: &str, args: Args) -> Option<Change> {
         "2a" => see_through(Some(Slot::Secondary)),
         "3a" => see_through(Some(Slot::Outline)),
         "4a" => see_through(Some(Slot::Shadow)),
-        // A rectangle, in whole numbers; clips to other shapes aren't read.
+        // A rectangle, in whole numbers; clips to drawings are read as
+        // the line's.
         "clip" | "iclip" => match args.all() {
             (4, [x1, y1, x2, y2, ..]) => Change::Clip(Clip {
                 rect: [x1, y1, x2, y2].map(|n| whole(n) as f32),

@@ -2,8 +2,9 @@
 //! screenshots, and into the frames Picture in Picture shows. Text is laid
 //! out as on a block showing just the picture, `TEXT_HEIGHT` pixels tall,
 //! then drawn at the size of the pixels with the glyphs gpui draws on
-//! screen, clipped lines only within or outside their rectangles; bitmaps
-//! are stretched over where the stream places them.
+//! screen, clipped lines only within or outside their rectangles, and as
+//! much as their drawings cover each pixel or don't; bitmaps are stretched
+//! over where the stream places them.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use gpui::{
     SharedString, TextSystem, Window, point, px, size,
 };
 
+use crate::ass::{Edge, coverage};
 use crate::bitmap::Image;
 use crate::cue::CueContent;
 use crate::render::Places;
@@ -33,6 +35,13 @@ pub enum Paint {
     /// them.
     Clipped {
         bounds: Bounds<Pixels>,
+        inverse: bool,
+        paints: Vec<Paint>,
+    },
+    /// Paints that show only within the shape `edges` outline, or
+    /// (`inverse`) only outside it, as much as it covers each pixel.
+    Shaped {
+        edges: Arc<[Edge]>,
         inverse: bool,
         paints: Vec<Paint>,
     },
@@ -129,6 +138,21 @@ fn add_paints(mark: TextMark, paints: &mut Vec<Paint>) {
                 paints: clipped,
             });
         }
+        TextMark::Shaped {
+            edges,
+            inverse,
+            marks,
+        } => {
+            let mut shaped = Vec::new();
+            for mark in marks {
+                add_paints(mark, &mut shaped);
+            }
+            paints.push(Paint::Shaped {
+                edges,
+                inverse,
+                paints: shaped,
+            });
+        }
         TextMark::Shape { marks, grown, cut } => {
             let mut shape = Vec::new();
             for mark in marks {
@@ -155,7 +179,7 @@ fn cuts(paint: &mut Paint) -> bool {
     let color = match paint {
         Paint::Box { color, .. } => color,
         Paint::Glyph(glyph) => &mut glyph.color,
-        Paint::Clipped { .. } | Paint::Shape { .. } => return false,
+        Paint::Clipped { .. } | Paint::Shaped { .. } | Paint::Shape { .. } => return false,
     };
     let see_through = color.a < 1.0;
     color.a = 1.0;
@@ -236,6 +260,7 @@ pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextS
         scale: target.size().1 as f32 / TEXT_HEIGHT,
         glyphs: GlyphCache::default(),
         shapes: Shapes::default(),
+        edges: Vec::new(),
         silhouettes: false,
         text_system,
     };
@@ -243,12 +268,14 @@ pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextS
 }
 
 /// Paints being drawn at `scale` times the size they're given at, with
-/// the glyphs rasterized and room for the shapes drawn apart so far, an
-/// emoji by its outline (`silhouettes`) while one is.
+/// the glyphs rasterized, room for the shapes drawn apart so far and for
+/// the edges of a drawing paints are clipped to, an emoji by its outline
+/// (`silhouettes`) while one is.
 struct Drawing<'a> {
     scale: f32,
     glyphs: GlyphCache,
     shapes: Shapes,
+    edges: Vec<Edge>,
     silhouettes: bool,
     text_system: &'a TextSystem,
 }
@@ -286,6 +313,22 @@ impl Drawing<'_> {
                         inverse: *inverse,
                     };
                     self.draw(&mut clipped, paints);
+                }
+                Paint::Shaped {
+                    edges,
+                    inverse,
+                    paints,
+                } => {
+                    let mut scaled = std::mem::take(&mut self.edges);
+                    scaled.clear();
+                    scaled.extend(
+                        edges
+                            .iter()
+                            .map(|edge| edge.map(|end| end.map(|at| at * scale))),
+                    );
+                    let mut shaped = Shaped::new(&mut *target, scaled, *inverse);
+                    self.draw(&mut shaped, paints);
+                    self.edges = shaped.edges;
                 }
                 Paint::Shape { paints, grown, cut } => self.shape(target, paints, *grown, cut),
             }
@@ -333,24 +376,25 @@ impl Drawing<'_> {
         let scale = self.scale;
         let mut extent: Option<[f32; 4]> = None;
         for paint in paints {
-            let covered = match paint {
-                Paint::Box { bounds, .. } => Some([
-                    f32::from(bounds.left()) * scale,
-                    f32::from(bounds.top()) * scale,
-                    f32::from(bounds.right()) * scale,
-                    f32::from(bounds.bottom()) * scale,
-                ]),
-                Paint::Glyph(glyph) => {
-                    self.glyphs
-                        .get(glyph, scale, self.text_system)
-                        .map(|((left, top), raster)| {
+            let covered =
+                match paint {
+                    Paint::Box { bounds, .. } => Some([
+                        f32::from(bounds.left()) * scale,
+                        f32::from(bounds.top()) * scale,
+                        f32::from(bounds.right()) * scale,
+                        f32::from(bounds.bottom()) * scale,
+                    ]),
+                    Paint::Glyph(glyph) => self.glyphs.get(glyph, scale, self.text_system).map(
+                        |((left, top), raster)| {
                             let (left, top) = (left as f32, top as f32);
                             let (width, height) = (raster.size.width.0, raster.size.height.0);
                             [left, top, left + width as f32, top + height as f32]
-                        })
-                }
-                Paint::Clipped { paints, .. } | Paint::Shape { paints, .. } => self.extent(paints),
-            };
+                        },
+                    ),
+                    Paint::Clipped { paints, .. }
+                    | Paint::Shaped { paints, .. }
+                    | Paint::Shape { paints, .. } => self.extent(paints),
+                };
             extent = match (extent, covered) {
                 (Some([l, t, r, b]), Some([left, top, right, bottom])) => {
                     Some([l.min(left), t.min(top), r.max(right), b.max(bottom)])
@@ -592,6 +636,67 @@ impl Target for Clipped<'_> {
         let within = (left..right).contains(&x_center) && (top..bottom).contains(&y_center);
         if within != self.inverse {
             self.target.blend(x, y, signal, alpha);
+        }
+    }
+}
+
+/// A target drawn into as much as the shape `edges` outline (in its
+/// pixels) covers each pixel, as libass fills it, or (`inverse`) as much as
+/// it doesn't; nothing beyond `bounds`, their left, top, right and bottom.
+struct Shaped<'a> {
+    target: &'a mut dyn Target,
+    edges: Vec<Edge>,
+    bounds: [f32; 4],
+    inverse: bool,
+}
+
+impl<'a> Shaped<'a> {
+    fn new(target: &'a mut dyn Target, edges: Vec<Edge>, inverse: bool) -> Self {
+        let mut bounds = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for [x, y] in edges.iter().flatten() {
+            bounds = [
+                bounds[0].min(*x),
+                bounds[1].min(*y),
+                bounds[2].max(*x),
+                bounds[3].max(*y),
+            ];
+        }
+        Self {
+            target,
+            edges,
+            bounds,
+            inverse,
+        }
+    }
+}
+
+impl Target for Shaped<'_> {
+    fn size(&self) -> (usize, usize) {
+        self.target.size()
+    }
+
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        self.target.signal(srgb)
+    }
+
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        let [left, top, right, bottom] = self.bounds;
+        let (x, y) = (x as f32, y as f32);
+        let near = x + 1.0 > left && x < right && y + 1.0 > top && y < bottom;
+        let covered = if near {
+            coverage(&self.edges, x, y)
+        } else {
+            0.0
+        };
+        let shown = if self.inverse { 1.0 - covered } else { covered };
+        if shown > 0.0 {
+            self.target
+                .blend(x as usize, y as usize, signal, alpha * shown);
         }
     }
 }

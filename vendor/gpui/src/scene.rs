@@ -36,6 +36,10 @@ pub(crate) struct Scene {
     pub(crate) backdrops: Vec<Backdrop>,
     /// Plays: see `Visualizer`.
     pub(crate) visualizers: Vec<Visualizer>,
+    /// Plays: the shapes this frame's quads and sprites are clipped to,
+    /// and their edges, each shape's in a run. See `ClipShape`.
+    pub(crate) clip_shapes: Vec<ClipShape>,
+    pub(crate) clip_edges: Vec<ClipEdge>,
 }
 
 impl Scene {
@@ -52,6 +56,45 @@ impl Scene {
         self.surfaces.clear();
         self.backdrops.clear();
         self.visualizers.clear();
+        self.clip_shapes.clear();
+        self.clip_edges.clear();
+    }
+
+    /// Plays: add a shape of `edges` to clip to, or (`inverse`) out of;
+    /// it's numbered from 1, as primitives' `clip_shape`s name it.
+    pub fn push_clip_shape(
+        &mut self,
+        edges: impl IntoIterator<Item = [Point<ScaledPixels>; 2]>,
+        inverse: bool,
+    ) -> u32 {
+        let start = self.clip_edges.len();
+        let (mut min, mut max) = (
+            point(ScaledPixels(f32::MAX), ScaledPixels(f32::MAX)),
+            point(ScaledPixels(f32::MIN), ScaledPixels(f32::MIN)),
+        );
+        for [from, to] in edges {
+            // Across, it covers nothing.
+            if from.y == to.y {
+                continue;
+            }
+            min = min.min(&from).min(&to);
+            max = max.max(&from).max(&to);
+            self.clip_edges.push(ClipEdge { from, to });
+        }
+        let count = self.clip_edges.len() - start;
+        let bounds = if count == 0 {
+            Bounds::default()
+        } else {
+            Bounds::from_corners(min, max)
+        };
+        self.clip_shapes.push(ClipShape {
+            bounds,
+            start: start as u32,
+            count: count as u32,
+            inverse: u32::from(inverse),
+            pad: 0,
+        });
+        self.clip_shapes.len() as u32
     }
 
     pub fn len(&self) -> usize {
@@ -135,9 +178,34 @@ impl Scene {
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+        // Plays: the shapes what's replayed is clipped to, added again once
+        // each, and numbered as they are now.
+        let mut shapes = vec![0; prev_scene.clip_shapes.len()];
         for operation in &prev_scene.paint_operations[range] {
             match operation {
-                PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                PaintOperation::Primitive(primitive) => {
+                    let mut primitive = primitive.clone();
+                    if let Some(shape) = primitive.clip_shape_mut()
+                        && *shape != 0
+                    {
+                        let at = *shape as usize - 1;
+                        if shapes[at] == 0 {
+                            let ClipShape {
+                                start,
+                                count,
+                                inverse,
+                                ..
+                            } = prev_scene.clip_shapes[at];
+                            let edges = &prev_scene.clip_edges[start as usize..][..count as usize];
+                            shapes[at] = self.push_clip_shape(
+                                edges.iter().map(|edge| [edge.from, edge.to]),
+                                inverse != 0,
+                            );
+                        }
+                        *shape = shapes[at];
+                    }
+                    self.insert_primitive(primitive);
+                }
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
             }
@@ -269,6 +337,43 @@ impl Primitive {
             Primitive::Visualizer(visualizer) => &visualizer.content_mask,
         }
     }
+
+    /// Plays: the `ClipShape` it's clipped to, if it can be.
+    fn clip_shape_mut(&mut self) -> Option<&mut u32> {
+        match self {
+            Primitive::Quad(quad) => Some(&mut quad.clip_shape),
+            Primitive::MonochromeSprite(sprite) => Some(&mut sprite.clip_shape),
+            Primitive::PolychromeSprite(sprite) => Some(&mut sprite.clip_shape),
+            _ => None,
+        }
+    }
+}
+
+/// Plays: a shape quads and sprites show only within, or (`inverse`) only
+/// outside: closed contours of straight edges, `count` of
+/// `Scene::clip_edges` from `start`, in device pixels, filled as libass
+/// fills a drawing. Each pixel shows as much of it as they cover: each
+/// edge counts, with its direction, for how much of the pixel is right of
+/// it, and their sum's size is no more than all of it, so what's covered
+/// twice the same way is covered once, and twice opposite ways not at all.
+/// `bounds` is around them, and nothing outside it is covered.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub(crate) struct ClipShape {
+    pub bounds: Bounds<ScaledPixels>,
+    pub start: u32,
+    pub count: u32,
+    pub inverse: u32,
+    /// Keeps the size a multiple of 8, as WGSL lays the struct out.
+    pub pad: u32,
+}
+
+/// Plays: an edge of a `ClipShape`, from one point to another.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub(crate) struct ClipEdge {
+    pub from: Point<ScaledPixels>,
+    pub to: Point<ScaledPixels>,
 }
 
 #[cfg_attr(
@@ -773,8 +878,10 @@ pub(crate) struct Quad {
     /// Plays: how far rounded corners are superellipses rather than circular
     /// arcs, from 0 (circular). See `squircle_corner` in the shaders.
     pub corner_smoothing: f32,
-    /// Plays: keeps the size a multiple of 8, as WGSL lays the struct out.
-    pub pad: u32,
+    /// Plays: the `ClipShape` it's clipped to, numbered from 1, or 0 for
+    /// none. Its padding, which keeps the size a multiple of 8 as WGSL lays
+    /// the struct out.
+    pub clip_shape: u32,
 }
 
 impl From<Quad> for Primitive {
@@ -1005,7 +1112,9 @@ impl Default for TransformationMatrix {
 #[repr(C)]
 pub(crate) struct MonochromeSprite {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    /// Plays: the `ClipShape` it's clipped to, numbered from 1, or 0 for
+    /// none. Its padding, which aligns it to 8 bytes.
+    pub clip_shape: u32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
@@ -1023,7 +1132,9 @@ impl From<MonochromeSprite> for Primitive {
 #[repr(C)]
 pub(crate) struct PolychromeSprite {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    /// Plays: the `ClipShape` it's clipped to, numbered from 1, or 0 for
+    /// none. Its padding, which aligns it to 8 bytes.
+    pub clip_shape: u32,
     pub grayscale: bool,
     pub opacity: f32,
     pub bounds: Bounds<ScaledPixels>,

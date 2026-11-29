@@ -5,9 +5,9 @@
 use super::blade_yuv::{YuvParams, YuvTextures};
 use super::{BladeAtlas, BladeContext};
 use crate::{
-    BACKDROP_LEVELS, Backdrop, Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, Path,
-    Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
-    Visualizer, backdrop_level_region, backdrop_level_size,
+    BACKDROP_LEVELS, Backdrop, Background, Bounds, ClipEdge, ClipShape, DevicePixels, GpuSpecs,
+    MonochromeSprite, Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene,
+    Shadow, Size, Underline, Visualizer, backdrop_level_region, backdrop_level_size,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -57,6 +57,9 @@ struct SurfaceParams {
 struct ShaderQuadsData {
     globals: GlobalParams,
     b_quads: gpu::BufferPiece,
+    // Plays: see `ClipShape`.
+    b_clip_shapes: gpu::BufferPiece,
+    b_clip_edges: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -100,6 +103,9 @@ struct ShaderMonoSpritesData {
     t_sprite: gpu::TextureView,
     s_sprite: gpu::Sampler,
     b_mono_sprites: gpu::BufferPiece,
+    // Plays: see `ClipShape`.
+    b_clip_shapes: gpu::BufferPiece,
+    b_clip_edges: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -108,6 +114,9 @@ struct ShaderPolySpritesData {
     t_sprite: gpu::TextureView,
     s_sprite: gpu::Sampler,
     b_poly_sprites: gpu::BufferPiece,
+    // Plays: see `ClipShape`.
+    b_clip_shapes: gpu::BufferPiece,
+    b_clip_edges: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -1017,6 +1026,21 @@ impl BladeRenderer {
             },
         );
 
+        // Plays: the shapes quads and sprites are clipped to, for the whole
+        // frame; a default one of each where there are none, so there's
+        // something to bind.
+        let (one_shape, one_edge) = ([ClipShape::default()], [ClipEdge::default()]);
+        let clip_shapes = match scene.clip_shapes.as_slice() {
+            [] => &one_shape[..],
+            shapes => shapes,
+        };
+        let clip_edges = match scene.clip_edges.as_slice() {
+            [] => &one_edge[..],
+            edges => edges,
+        };
+        let b_clip_shapes = unsafe { self.instance_belt.alloc_typed(clip_shapes, &self.gpu) };
+        let b_clip_edges = unsafe { self.instance_belt.alloc_typed(clip_edges, &self.gpu) };
+
         profiling::scope!("render pass");
         for batch in scene.batches() {
             match batch {
@@ -1028,6 +1052,8 @@ impl BladeRenderer {
                         &ShaderQuadsData {
                             globals,
                             b_quads: instance_buf,
+                            b_clip_shapes,
+                            b_clip_edges,
                         },
                     );
                     encoder.draw(0, 4, 0, quads.len() as u32);
@@ -1146,6 +1172,8 @@ impl BladeRenderer {
                             t_sprite: tex_info.raw_view,
                             s_sprite: self.atlas_sampler,
                             b_mono_sprites: instance_buf,
+                            b_clip_shapes,
+                            b_clip_edges,
                         },
                     );
                     encoder.draw(0, 4, 0, sprites.len() as u32);
@@ -1165,6 +1193,8 @@ impl BladeRenderer {
                             t_sprite: tex_info.raw_view,
                             s_sprite: self.atlas_sampler,
                             b_poly_sprites: instance_buf,
+                            b_clip_shapes,
+                            b_clip_edges,
                         },
                     );
                     encoder.draw(0, 4, 0, sprites.len() as u32);

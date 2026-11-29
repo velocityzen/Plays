@@ -49,14 +49,16 @@ Superellipse corners (`src/styled.rs`, `src/style.rs`, `src/window.rs`,
   Apple's continuous corners. It sets the radii and `Style::corner_smoothing`
   to 0.6; `PaintQuad::superellipse` (or `corner_smoothing` for another
   amount) does the same for a quad painted directly.
-- `Quad` carries `corner_smoothing`, and `pad` so its size stays a multiple
-  of 8 as WGSL lays it out. In the quad shaders, `squircle_corner` turns a
+- `Quad` carries `corner_smoothing`, and after it what was a pad (now
+  `clip_shape`, below) so its size stays a multiple of 8 as WGSL lays it
+  out. In the quad shaders, `squircle_corner` turns a
   radius and smoothing into the corner's extent and exponent, less when the
   quad has no room, so a corner as round as it allows (a pill) stays
   circular. `squircle_sdf` is its distance field, divided by its gradient so
   antialiasing and borders are even. Quads without smoothing, and so
   everything `.rounded`, take the old code and are drawn exactly as before.
-- Images too: `PolychromeSprite` carries the smoothing (and a pad), `img`
+- Images too: `PolychromeSprite` carries the smoothing (and after it what
+  was a pad, now `clip_shape`), `img`
   passes its style's to the new `Window::paint_image_with_smoothing`, and
   the sprite shader cuts the corners with `quad_sdf_smoothed`, which is
   `quad_sdf` without smoothing.
@@ -149,6 +151,33 @@ colors are clear. It divided by their combined alpha, so the corners of a
 fully see-through rounded quad (any rounded element drawn at opacity 0, for
 example while it fades in) came out 0 / 0. The NaN stayed in the
 `RGBA16Float` drawable and showed as dashed arcs and marks.
+
+Clip shapes (`src/scene.rs`, `src/window.rs`, `src/test.rs`, `build.rs`,
+both renderers and their quad and sprite shaders; Windows draws them
+unclipped):
+
+- `Window::with_clip_shape(edges, inverse, f)` clips the quads, glyphs,
+  emoji, images and SVGs `f` paints to the shape `edges` outline, or
+  (`inverse`) to outside it: a pixel shows as much as the shape covers
+  it, each edge counted by its direction, what's covered twice the same
+  way covered once and twice opposite ways not at all, as libass fills a
+  drawing. A shape within another takes its place for what's within it.
+  Plays clips ASS lines to their vector `\clip`s and `\iclip`s with it.
+- The scene keeps the shapes (`ClipShape`: bounds, where its edges start,
+  how many, inverse) and their edges (`ClipEdge`), level ones left out;
+  `Quad`, `MonochromeSprite` and `PolychromeSprite` carry `clip_shape`,
+  where a pad was, one past the shape's index, 0 for none. Replayed views
+  take their shapes with them.
+- Both renderers write a frame's shapes and edges once, before its
+  batches, and bind them to the quad and sprite shaders, whose
+  `clip_shape_alpha` sums each edge's signed share of the pixel
+  (`clip_edge_right_of`) within the shape's bounds. The edges' coverage
+  is found by how far down an edge a row is, not its slope, which an edge
+  all but level overflows.
+- `Window::painted_clip_shapes` (test builds only) gives each shape drawn
+  last, and how much was clipped to it; `render_offscreen_clipped` draws
+  quads, and glyphs and images of white tiles, clipped to one off screen,
+  on Metal.
 
 `src/text_system/line.rs`: a line of text paints in a layer as wide as
 the width it is aligned in, not just as wide as the text. Centered text

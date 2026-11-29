@@ -181,5 +181,28 @@ pub fn render_offscreen(
         crate::BackdropStyle,
     )],
 ) -> Vec<[f32; 4]> {
-    crate::platform::metal_renderer::render_offscreen(size, quads, visualizers, backdrops)
+    crate::platform::metal_renderer::render_offscreen(
+        size,
+        quads,
+        visualizers,
+        backdrops,
+        None,
+        &[],
+    )
+}
+
+/// Plays: draws `quads` as `render_offscreen` does, then `sprites` of
+/// white tiles (each its bounds, and whether it's an image's rather than a
+/// glyph's), each clipped to a shape of `edges`, or (`inverse`) out of it,
+/// as `Window::with_clip_shape` clips. On Metal, for now.
+#[cfg(target_os = "macos")]
+pub fn render_offscreen_clipped(
+    size: crate::Size<crate::DevicePixels>,
+    quads: &[(crate::Bounds<crate::Pixels>, crate::Background)],
+    sprites: &[(crate::Bounds<crate::Pixels>, bool)],
+    edges: &[[crate::Point<crate::Pixels>; 2]],
+    inverse: bool,
+) -> Vec<[f32; 4]> {
+    let clip = Some((edges, inverse));
+    crate::platform::metal_renderer::render_offscreen(size, quads, &[], &[], clip, sprites)
 }

@@ -20,7 +20,7 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::ass::{self, Moment, Timed};
+use crate::ass::{self, Drawing, Moment, Timed};
 use crate::bitmap::{Image, fit};
 use crate::webvtt::CueBox;
 use crate::ycbcr::YCbCr;
@@ -374,6 +374,9 @@ pub struct Styled {
     /// that much bigger again. 1 where they aren't (MM-589).
     pub scale: f32,
     pub clip: Option<Clip>,
+    /// Its first vector `\clip` or `\iclip`, which it's clipped to as well
+    /// as `clip`.
+    pub shape_clip: Option<ShapeClip>,
     pub wrap: Wrap,
     /// Drawn over lines on lower layers, and kept out of the way of only
     /// those on its own.
@@ -592,6 +595,15 @@ impl Clip {
             ..self
         }
     }
+}
+
+/// A drawing a line shows only within, or (`inverse`) only outside, in
+/// its script's units on its canvas, wherever the line is placed, turned
+/// or scaled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeClip {
+    pub drawing: Arc<Drawing>,
+    pub inverse: bool,
 }
 
 /// How a line's rows line up across.

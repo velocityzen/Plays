@@ -859,6 +859,9 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// Plays: the `ClipShape` what's painted now is clipped to, from
+    /// `with_clip_shape`, numbered from 1, or 0 for none.
+    pub(crate) clip_shape: u32,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
@@ -1216,6 +1219,7 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            clip_shape: 0,
             element_opacity: 1.0,
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2392,6 +2396,31 @@ impl Window {
         }
     }
 
+    /// Plays: invoke `f`, whose quads, glyphs, emoji, SVGs and images show
+    /// only within a shape, or (`inverse`) only outside it: closed contours
+    /// of straight `edges`, in window coordinates, filled as libass fills a
+    /// drawing (see `ClipShape`). Within another, it's clipped to this one
+    /// alone. Underlines, shadows, paths and surfaces aren't clipped to it.
+    /// This method should only be called as part of the paint phase of
+    /// element drawing.
+    pub fn with_clip_shape<R>(
+        &mut self,
+        edges: impl IntoIterator<Item = [Point<Pixels>; 2]>,
+        inverse: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        let scale_factor = self.scale_factor();
+        let edges = edges
+            .into_iter()
+            .map(|edge| edge.map(|point| point.scale(scale_factor)));
+        let shape = self.next_frame.scene.push_clip_shape(edges, inverse);
+        let outer = std::mem::replace(&mut self.clip_shape, shape);
+        let result = f(self);
+        self.clip_shape = outer;
+        result
+    }
+
     /// Updates the global element offset relative to the current offset. This is used to implement
     /// scrolling. This method should only be called during the prepaint phase of element drawing.
     pub fn with_element_offset<R>(
@@ -2846,7 +2875,7 @@ impl Window {
             border_widths: quad.border_widths.scale(scale_factor),
             border_style: quad.border_style,
             corner_smoothing: quad.corner_smoothing,
-            pad: 0,
+            clip_shape: self.clip_shape,
         });
     }
 
@@ -2927,6 +2956,39 @@ impl Window {
                 );
                 let shader = VisualizerShader::decode(visualizer.kind, visualizer.params);
                 (bounds, shader, visualizer.color)
+            })
+            .collect()
+    }
+
+    /// Plays: the clip shapes the window drew last, for tests: each one's
+    /// edges, whether it's inverse, and how many quads and sprites were
+    /// clipped to it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_clip_shapes(&self) -> Vec<(Vec<[Point<Pixels>; 2]>, bool, usize)> {
+        let scale_factor = self.scale_factor();
+        let scene = &self.rendered_frame.scene;
+        let glyphs = scene.monochrome_sprites.iter().map(|sprite| sprite.clip_shape);
+        let images = scene.polychrome_sprites.iter().map(|sprite| sprite.clip_shape);
+        let quads = scene.quads.iter().map(|quad| quad.clip_shape);
+        let shapes = quads.chain(glyphs).chain(images);
+        let mut clipped = vec![0; scene.clip_shapes.len()];
+        for shape in shapes.filter(|shape| *shape != 0) {
+            clipped[shape as usize - 1] += 1;
+        }
+        let unscale = |point: Point<ScaledPixels>| {
+            crate::point(px(point.x.0 / scale_factor), px(point.y.0 / scale_factor))
+        };
+        scene
+            .clip_shapes
+            .iter()
+            .zip(clipped)
+            .map(|(shape, clipped)| {
+                let edges = &scene.clip_edges[shape.start as usize..][..shape.count as usize];
+                let edges = edges
+                    .iter()
+                    .map(|edge| [unscale(edge.from), unscale(edge.to)])
+                    .collect();
+                (edges, shape.inverse != 0, clipped)
             })
             .collect()
     }
@@ -3152,7 +3214,7 @@ impl Window {
             let content_mask = self.content_mask().scale(scale_factor);
             self.next_frame.scene.insert_primitive(MonochromeSprite {
                 order: 0,
-                pad: 0,
+                clip_shape: self.clip_shape,
                 bounds,
                 content_mask,
                 color: color.opacity(element_opacity),
@@ -3211,7 +3273,7 @@ impl Window {
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
-                pad: 0,
+                clip_shape: self.clip_shape,
                 grayscale: false,
                 bounds,
                 corner_radii: Default::default(),
@@ -3276,7 +3338,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(MonochromeSprite {
             order: 0,
-            pad: 0,
+            clip_shape: self.clip_shape,
             bounds: svg_bounds
                 .map_origin(|origin| origin.round())
                 .map_size(|size| size.ceil()),
@@ -3368,7 +3430,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
-            pad: 0,
+            clip_shape: self.clip_shape,
             grayscale,
             bounds: bounds
                 .map_origin(|origin| origin.floor())

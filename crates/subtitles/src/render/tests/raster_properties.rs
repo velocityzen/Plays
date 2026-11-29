@@ -230,6 +230,35 @@ fn a_clip_and_its_inverse_take_each_pixel_once_between_them(tc: TestCase) {
 }
 
 #[hegel::test]
+fn a_drawing_and_its_inverse_share_each_pixel_between_them(tc: TestCase) {
+    let (width, height) = (
+        tc.draw(gs::integers::<usize>().max_value(12)),
+        tc.draw(gs::integers::<usize>().max_value(12)),
+    );
+    let corners: [[f32; 2]; 3] = [0, 1, 2].map(|_| [small(&tc, 16.0), small(&tc, 16.0)]);
+    let edges: Vec<Edge> = (0..3)
+        .map(|at| [corners[at], corners[(at + 1) % 3]])
+        .collect();
+    let mut target = Recorder::new(width, height);
+    for inverse in [false, true] {
+        let mut shaped = Shaped::new(&mut target, edges.clone(), inverse);
+        for y in 0..height {
+            for x in 0..width {
+                shaped.blend(x, y, [0.5; 3], 0.5);
+            }
+        }
+    }
+    let mut shares = vec![0.0; width * height];
+    for &(x, y, alpha) in &target.blends {
+        assert!(alpha > 0.0, "({x}, {y}) blended with nothing");
+        shares[y * width + x] += alpha;
+    }
+    for (at, share) in shares.iter().enumerate() {
+        assert!((share - 0.5).abs() < 1e-5, "{corners:?} at {at}: {share}");
+    }
+}
+
+#[hegel::test]
 fn a_picture_read_between_pixels_is_between_its_neighbours(tc: TestCase) {
     let (width, height) = (
         tc.draw(gs::integers::<usize>().min_value(1).max_value(5)),

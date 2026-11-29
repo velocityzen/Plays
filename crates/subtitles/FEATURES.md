@@ -37,7 +37,7 @@ Read:
   `\xshad` `\yshad`
 - `\an` `\a` `\pos` `\move` `\q`; `\org` only as keeping a line in
   place
-- `\clip` `\iclip` (rectangles)
+- `\clip` `\iclip`: rectangles; drawings, at a scale, the first of them
 - `\fad` `\fade`
 - `\t` on colours, alphas, sizes, scales, spacing, outlines, shadows and
   clips; other tags in it at once
@@ -79,7 +79,9 @@ Drawn:
   shadow
 - outlines and shadows across and down on their own, in the canvas, the
   LayoutRes or the video's pixels
-- rectangular clips on screen, in screenshots and Picture in Picture
+- clips to rectangles and drawings on screen, in screenshots and Picture
+  in Picture; a drawing's edge pixels as much as it covers them, filled as
+  libass fills it
 - `\kf` and `\K` swept from the left; what of a syllable a row or a change
   of style starts, sung as it ends
 - banners across, scrolls up or down shown only between their heights, a
@@ -107,7 +109,7 @@ Different on purpose:
 
 To do:
 
-- MM-589 turning, unequal scales, blur, shaped clips, drawings, fonts and
+- MM-589 turning, unequal scales, blur, drawings, fonts and
   sizes changed mid-line (a rasterizer of our own), and with it outlines
   and shadows as one shape on screen
 - MM-603 `@` fonts, Language, base direction

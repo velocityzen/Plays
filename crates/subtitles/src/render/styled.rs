@@ -6,7 +6,8 @@
 //! placed by their alignment stack, the first nearest its edge, and go in
 //! the part of the picture that shows; those placed by `\pos` go where it
 //! says on the picture, wherever it is. A clipped line shows only within
-//! its rectangle on the picture, or only outside it. Lines wrap at
+//! its rectangle or drawing on the picture, or only outside it, as much
+//! as the drawing covers each pixel. Lines wrap at
 //! spaces as their scripts say, into rows as even as they go or as full.
 //! They're drawn by layer, then in the order they're in their track, and
 //! on one layer those placed by their alignments are moved out of each
@@ -25,6 +26,7 @@ use gpui::{
     WrappedLineLayout, point, px, rgba, size,
 };
 
+use crate::ass::Edge;
 use crate::cue::{BorderStyle, Look, ScrollDirection, Singing, Span, Styled, Text, Wrap};
 use crate::render::layout::{TextMark, TextPlace, row_widths};
 use crate::render::theme::{ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS};
@@ -121,6 +123,9 @@ struct Line<'a> {
     kept: Option<Area>,
     /// Where it shows, or (if inverse) doesn't.
     clip: Option<(Bounds<Pixels>, bool)>,
+    /// The edges of the drawing it shows within on the picture, or (if
+    /// inverse) outside.
+    shape_clip: Option<(Arc<[Edge]>, bool)>,
 }
 
 /// Where the lines that collide went when they were last laid out, by
@@ -343,6 +348,7 @@ fn shape<'a>(
         .map(|line| f32::from(line.size(px(line_height)).height))
         .sum();
     let clip = clip_on_picture(styled, place);
+    let shape_clip = shape_on_picture(styled, place);
     Some(Line {
         text,
         styled,
@@ -366,6 +372,7 @@ fn shape<'a>(
         origin: (0.0, 0.0),
         kept: None,
         clip,
+        shape_clip,
     })
 }
 
@@ -516,6 +523,25 @@ fn clip_on_picture(styled: &Styled, place: &TextPlace) -> Option<(Bounds<Pixels>
         (bounds, clip.inverse)
     })
 }
+
+/// The edges of the drawing `styled`'s vector clip clips to on the
+/// picture, its curves cut into lines no further than a tenth of a pixel
+/// from them, and whether it's inverse.
+fn shape_on_picture(styled: &Styled, place: &TextPlace) -> Option<(Arc<[Edge]>, bool)> {
+    styled.shape_clip.as_ref().map(|clip| {
+        let mut edges = Vec::new();
+        let map = |[x, y]: [f32; 2]| {
+            let (x, y) = on_picture(styled, place, (x, y));
+            [x, y]
+        };
+        clip.drawing.edges(map, CURVE_TOLERANCE, &mut edges);
+        (Arc::from(edges), clip.inverse)
+    })
+}
+
+/// How far a clip's drawing's curves are from the lines they're cut into,
+/// at most, in pixels.
+const CURVE_TOLERANCE: f32 = 0.1;
 
 /// How far across rows `fills`, each unwrapped, go from the left of where
 /// they're lined up across `width` as `align` says: from the leftmost to
@@ -965,8 +991,8 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
 
 /// What a line draws, back to front: its shadow, its outline or boxes, its
 /// text, and its underlines and strikethroughs, which are outlined and
-/// shadowed with it; or for BorderStyle 4, a box behind it all; clipped, if
-/// it is. Its shadow and outline are each one shape `in_pixels`, copies of
+/// shadowed with it; or for BorderStyle 4, a box behind it all; clipped to
+/// its rectangle and drawing, if it is. Its shadow and outline are each one shape `in_pixels`, copies of
 /// its text on screen.
 fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
     let parts = parts(line, align(line.styled.alignment));
@@ -1003,10 +1029,18 @@ fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
             .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first))),
     );
     marks.extend(sweeps(line, &parts, &ruled));
-    match line.clip {
+    let marks = match line.clip {
         Some((bounds, inverse)) => vec![TextMark::Clipped {
             bounds,
             inverse,
+            marks,
+        }],
+        None => marks,
+    };
+    match &line.shape_clip {
+        Some((edges, inverse)) => vec![TextMark::Shaped {
+            edges: Arc::clone(edges),
+            inverse: *inverse,
             marks,
         }],
         None => marks,

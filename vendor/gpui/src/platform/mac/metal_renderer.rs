@@ -688,6 +688,20 @@ impl MetalRenderer {
                 color_attachment.set_clear_color(metal::MTLClearColor::new(0., 0., 0., alpha));
             });
 
+        // Plays: the shapes quads and sprites are clipped to, for the whole
+        // frame.
+        let clip_shapes = write_instances(&scene.clip_shapes, instance_buffer, &mut instance_offset)
+            .zip(write_instances(&scene.clip_edges, instance_buffer, &mut instance_offset))
+            .map(|(shapes, edges)| ClipShapesAt { shapes, edges });
+        let Some(clip_shapes) = clip_shapes else {
+            command_encoder.end_encoding();
+            anyhow::bail!(
+                "scene too large: {} clip shapes, {} clip edges",
+                scene.clip_shapes.len(),
+                scene.clip_edges.len(),
+            );
+        };
+
         for batch in scene.batches() {
             let ok = match batch {
                 PrimitiveBatch::Shadows(shadows) => self.draw_shadows(
@@ -699,6 +713,7 @@ impl MetalRenderer {
                 ),
                 PrimitiveBatch::Quads(quads) => self.draw_quads(
                     quads,
+                    clip_shapes,
                     instance_buffer,
                     &mut instance_offset,
                     viewport_size,
@@ -756,6 +771,7 @@ impl MetalRenderer {
                 } => self.draw_monochrome_sprites(
                     texture_id,
                     sprites,
+                    clip_shapes,
                     instance_buffer,
                     &mut instance_offset,
                     viewport_size,
@@ -767,6 +783,7 @@ impl MetalRenderer {
                 } => self.draw_polychrome_sprites(
                     texture_id,
                     sprites,
+                    clip_shapes,
                     instance_buffer,
                     &mut instance_offset,
                     viewport_size,
@@ -1049,6 +1066,7 @@ impl MetalRenderer {
     fn draw_quads(
         &self,
         quads: &[Quad],
+        clip_shapes: ClipShapesAt,
         instance_buffer: &mut InstanceBuffer,
         instance_offset: &mut usize,
         viewport_size: Size<DevicePixels>,
@@ -1074,6 +1092,15 @@ impl MetalRenderer {
             QuadInputIndex::Quads as u64,
             Some(&instance_buffer.metal_buffer),
             *instance_offset as u64,
+        );
+        bind_clip_shapes(
+            command_encoder,
+            instance_buffer,
+            clip_shapes,
+            (
+                QuadInputIndex::ClipShapes as u64,
+                QuadInputIndex::ClipEdges as u64,
+            ),
         );
 
         command_encoder.set_vertex_bytes(
@@ -1262,6 +1289,7 @@ impl MetalRenderer {
         &self,
         texture_id: AtlasTextureId,
         sprites: &[MonochromeSprite],
+        clip_shapes: ClipShapesAt,
         instance_buffer: &mut InstanceBuffer,
         instance_offset: &mut usize,
         viewport_size: Size<DevicePixels>,
@@ -1313,6 +1341,15 @@ impl MetalRenderer {
             *instance_offset as u64,
         );
         command_encoder.set_fragment_texture(SpriteInputIndex::AtlasTexture as u64, Some(&texture));
+        bind_clip_shapes(
+            command_encoder,
+            instance_buffer,
+            clip_shapes,
+            (
+                SpriteInputIndex::ClipShapes as u64,
+                SpriteInputIndex::ClipEdges as u64,
+            ),
+        );
 
         unsafe {
             ptr::copy_nonoverlapping(
@@ -1336,6 +1373,7 @@ impl MetalRenderer {
         &self,
         texture_id: AtlasTextureId,
         sprites: &[PolychromeSprite],
+        clip_shapes: ClipShapesAt,
         instance_buffer: &mut InstanceBuffer,
         instance_offset: &mut usize,
         viewport_size: Size<DevicePixels>,
@@ -1378,6 +1416,15 @@ impl MetalRenderer {
             *instance_offset as u64,
         );
         command_encoder.set_fragment_texture(SpriteInputIndex::AtlasTexture as u64, Some(&texture));
+        bind_clip_shapes(
+            command_encoder,
+            instance_buffer,
+            clip_shapes,
+            (
+                SpriteInputIndex::ClipShapes as u64,
+                SpriteInputIndex::ClipEdges as u64,
+            ),
+        );
 
         let sprite_bytes_len = mem::size_of_val(sprites);
         let buffer_contents =
@@ -1921,6 +1968,51 @@ fn align_offset(offset: &mut usize) {
     *offset = (*offset).div_ceil(256) * 256;
 }
 
+/// Plays: where in the instance buffer a frame's clip shapes and their
+/// edges are, which its quads and sprites read.
+#[derive(Clone, Copy)]
+struct ClipShapesAt {
+    shapes: u64,
+    edges: u64,
+}
+
+/// Plays: copy `items` into the instance buffer from `instance_offset`,
+/// aligned, or one default one if there are none, so there's something to
+/// bind; where they went, if they fit.
+fn write_instances<T: Copy + Default>(
+    items: &[T],
+    instance_buffer: &InstanceBuffer,
+    instance_offset: &mut usize,
+) -> Option<u64> {
+    align_offset(instance_offset);
+    let at = *instance_offset;
+    let one = [T::default()];
+    let items = if items.is_empty() { &one[..] } else { items };
+    let len = mem::size_of_val(items);
+    if at + len > instance_buffer.size {
+        return None;
+    }
+    unsafe {
+        let contents = (instance_buffer.metal_buffer.contents() as *mut u8).add(at);
+        ptr::copy_nonoverlapping(items.as_ptr() as *const u8, contents, len);
+    }
+    *instance_offset = at + len;
+    Some(at as u64)
+}
+
+/// Plays: bind a frame's clip shapes and their edges, at `shapes` and
+/// `edges`, for a fragment shader.
+fn bind_clip_shapes(
+    command_encoder: &metal::RenderCommandEncoderRef,
+    instance_buffer: &InstanceBuffer,
+    at: ClipShapesAt,
+    (shapes, edges): (u64, u64),
+) {
+    let buffer = Some(&*instance_buffer.metal_buffer);
+    command_encoder.set_fragment_buffer(shapes, buffer, at.shapes);
+    command_encoder.set_fragment_buffer(edges, buffer, at.edges);
+}
+
 #[repr(C)]
 enum ShadowInputIndex {
     Vertices = 0,
@@ -1933,6 +2025,9 @@ enum QuadInputIndex {
     Vertices = 0,
     Quads = 1,
     ViewportSize = 2,
+    /// Plays: see `ClipShape`.
+    ClipShapes = 3,
+    ClipEdges = 4,
 }
 
 /// Plays: see `Visualizer`.
@@ -1957,6 +2052,9 @@ enum SpriteInputIndex {
     ViewportSize = 2,
     AtlasTextureSize = 3,
     AtlasTexture = 4,
+    /// Plays: see `ClipShape`.
+    ClipShapes = 5,
+    ClipEdges = 6,
 }
 
 #[repr(C)]
@@ -2188,7 +2286,9 @@ pub struct SurfaceBounds {
 /// (each its bounds, shader and color), then `backdrops` (each its bounds,
 /// corners and style) over them, with the renderer windows use but off
 /// screen, at a scale of 1, and reads back the `size` pixels it made, row
-/// by row, as the drawable has them: extended sRGB, unmultiplied.
+/// by row, as the drawable has them: extended sRGB, unmultiplied. With a
+/// `clip`, its quads, and `sprites` of white tiles (each its bounds, and
+/// whether it's an image's rather than a glyph's), are clipped to it.
 #[cfg(any(test, feature = "test-support"))]
 pub fn render_offscreen(
     size: Size<DevicePixels>,
@@ -2203,6 +2303,8 @@ pub fn render_offscreen(
         crate::Corners<crate::Pixels>,
         crate::BackdropStyle,
     )],
+    clip: Option<(&[[Point<crate::Pixels>; 2]], bool)>,
+    sprites: &[(Bounds<crate::Pixels>, bool)],
 ) -> Vec<[f32; 4]> {
     let mut renderer = MetalRenderer::new(Arc::new(Mutex::new(InstanceBufferPool::default())));
     let viewport = Bounds::new(
@@ -2211,6 +2313,10 @@ pub fn render_offscreen(
     );
     let content_mask = ContentMask { bounds: viewport };
     let mut scene = Scene::default();
+    let clip_shape = clip.map_or(0, |(edges, inverse)| {
+        let edges = edges.iter().map(|edge| edge.map(|point| point.scale(1.)));
+        scene.push_clip_shape(edges, inverse)
+    });
     for (bounds, background) in quads {
         scene.insert_primitive(Quad {
             order: 0,
@@ -2222,8 +2328,37 @@ pub fn render_offscreen(
             corner_radii: Default::default(),
             border_widths: Default::default(),
             corner_smoothing: 0.,
-            pad: 0,
+            clip_shape,
         });
+    }
+    for (at, (bounds, image)) in sprites.iter().enumerate() {
+        let tile = white_tile(&renderer, at, bounds.size, *image);
+        let (bounds, content_mask) = (bounds.scale(1.), content_mask.scale(1.));
+        if *image {
+            scene.insert_primitive(PolychromeSprite {
+                order: 0,
+                clip_shape,
+                grayscale: false,
+                opacity: 1.,
+                bounds,
+                content_mask,
+                corner_radii: Default::default(),
+                tile,
+                corner_smoothing: 0.,
+                smoothing_pad: 0,
+                content: ContentTransform::IDENTITY,
+            });
+        } else {
+            scene.insert_primitive(MonochromeSprite {
+                order: 0,
+                clip_shape,
+                bounds,
+                content_mask,
+                color: crate::white(),
+                tile,
+                transformation: crate::TransformationMatrix::unit(),
+            });
+        }
     }
     for (bounds, shader, color) in visualizers {
         let (kind, params) = shader.encode(1.);
@@ -2286,6 +2421,44 @@ pub fn render_offscreen(
             [r, g, b, a]
         })
         .collect()
+}
+
+/// Plays: a tile of `renderer`'s atlas `size` big, all white: an image's,
+/// or a glyph's mask; the `at`th of its kind.
+#[cfg(any(test, feature = "test-support"))]
+fn white_tile(
+    renderer: &MetalRenderer,
+    at: usize,
+    size: Size<crate::Pixels>,
+    image: bool,
+) -> crate::AtlasTile {
+    use crate::PlatformAtlas;
+
+    let size = size.map(|side| DevicePixels(side.0 as i32));
+    let key = if image {
+        crate::AtlasKey::Image(crate::assets::RenderImageParams {
+            image_id: crate::ImageId(at),
+            frame_index: 0,
+        })
+    } else {
+        crate::AtlasKey::Glyph(crate::text_system::RenderGlyphParams {
+            font_id: crate::FontId(at),
+            glyph_id: crate::GlyphId(0),
+            font_size: crate::px(1.),
+            subpixel_variant: point(0, 0),
+            scale_factor: 1.,
+            is_emoji: false,
+        })
+    };
+    let bytes = (size.width.0 * size.height.0) as usize * if image { 4 } else { 1 };
+    renderer
+        .sprite_atlas
+        .get_or_insert_with(&key, &mut || {
+            Ok(Some((size, std::borrow::Cow::Owned(vec![255; bytes]))))
+        })
+        .ok()
+        .flatten()
+        .expect("room for a tile")
 }
 
 /// Plays: an IEEE half float as an f32.

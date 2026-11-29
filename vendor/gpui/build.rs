@@ -152,6 +152,9 @@ mod macos {
             "BackdropPassInputIndex".into(),
             "ContentTransform".into(),
             "TransformationMatrix".into(),
+            // Plays: see `ClipShape`.
+            "ClipShape".into(),
+            "ClipEdge".into(),
         ]);
         config.no_includes = true;
         config.enumeration.prefix_with_name = true;

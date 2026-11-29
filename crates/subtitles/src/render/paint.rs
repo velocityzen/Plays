@@ -4,8 +4,9 @@
 //! [`styled`](crate::render::styled)), and lifted above the controls while they
 //! show; bitmaps go where the stream places them on the picture, a PGS
 //! canvas fitted to its height, past its sides where the canvas is the
-//! wider, and turn and crop with it. A clipped line shows only within its rectangle, or
-//! only outside it, in bands around it. Text is laid out again only when
+//! wider, and turn and crop with it. A clipped line shows only within its
+//! rectangle, or only outside it, in bands around it; within its drawing,
+//! or outside it, as much as gpui's shaders find it covers each pixel. Text is laid out again only when
 //! what it's laid out for changes, and kept from frame to frame; when only
 //! what shows changes, an ASS or SSA track's lines keep their places.
 
@@ -243,6 +244,20 @@ fn paint_mark(mark: &TextMark, window_bounds: Bounds<Pixels>, window: &mut Windo
                     }
                 });
             }
+        }
+        TextMark::Shaped {
+            edges,
+            inverse,
+            marks,
+        } => {
+            let edges = edges
+                .iter()
+                .map(|[from, to]| [point(px(from[0]), px(from[1])), point(px(to[0]), px(to[1]))]);
+            window.with_clip_shape(edges, *inverse, |window| {
+                for mark in marks {
+                    paint_mark(mark, window_bounds, window, cx);
+                }
+            });
         }
         // Made only for pixels; were it ever made here, its marks as they
         // are.

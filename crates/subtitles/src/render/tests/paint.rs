@@ -355,3 +355,205 @@ fn lines_keep_their_places_while_only_what_shows_changes() {
     });
     cx.quit();
 }
+
+/// `cues` over a window, as a block shows them, and how many times
+/// they've been rendered.
+struct Overlaid {
+    cues: Showing,
+    renders: usize,
+}
+
+impl Overlaid {
+    fn new(cues: Showing) -> Self {
+        Self { cues, renders: 0 }
+    }
+}
+
+impl Render for Overlaid {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        let layout = layout(SubtitleStyle::default(), "Helvetica");
+        gpui::div()
+            .size_full()
+            .child(overlay(self.cues.clone(), layout))
+    }
+}
+
+/// `Overlaid` cues in a view that's cached, drawn again as they were
+/// while only what's around them changes; how many times that's been
+/// rendered; and whether a box clipped to `CORNER` is drawn before them.
+struct Cached(gpui::Entity<Overlaid>, usize, bool);
+
+/// A triangle in a window's top left corner.
+const CORNER: [[f32; 2]; 3] = [[0.0, 0.0], [8.0, 0.0], [0.0, 8.0]];
+
+impl Render for Cached {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        self.1 += 1;
+        let style = gpui::StyleRefinement::default().size_full();
+        let corner = self.2.then(|| {
+            let paint = |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut gpui::App| {
+                let edges = closed(&CORNER)
+                    .into_iter()
+                    .map(|edge| edge.map(|[x, y]| point(px(x), px(y))));
+                window.with_clip_shape(edges, false, |window| {
+                    window.paint_quad(gpui::fill(bounds, gpui::black()));
+                });
+            };
+            gpui::canvas(|_, _, _| (), paint).absolute().size(px(8.))
+        });
+        gpui::div()
+            .size_full()
+            .children(corner)
+            .child(gpui::AnyView::from(self.0.clone()).cached(style))
+    }
+}
+
+#[test]
+fn a_vector_clip_paints_its_line_clipped_to_its_drawing() {
+    let mut cx = TestAppContext::with_native_text();
+    let lines = events(&[
+        (0, r"{\clip(m 0 0 l 320 0 320 360 0 360)}Hi"),
+        (1, r"{\iclip(m 0 0 l 640 0 0 360)}There"),
+        (2, "Plain"),
+    ]);
+    let (_, window) = cx.add_window_view(|_, _| Overlaid::new(lines));
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let (viewport, shapes) =
+        window.update(|window, _| (window.viewport_size(), window.painted_clip_shapes()));
+    cx.quit();
+    // On the picture, which fills the window; level edges left out.
+    let (across, down) = (
+        f32::from(viewport.width) / 640.0,
+        f32::from(viewport.height) / 360.0,
+    );
+    let at = |x: f32, y: f32| point(px(x * across), px(y * down));
+    assert_eq!(shapes.len(), 2, "{shapes:?}");
+    let (edges, inverse, clipped) = &shapes[0];
+    assert_eq!(
+        *edges,
+        [
+            [at(320.0, 0.0), at(320.0, 360.0)],
+            [at(0.0, 360.0), at(0.0, 0.0)]
+        ]
+    );
+    assert!(!inverse);
+    assert_eq!(*clipped, 2, "its letters clipped, no more");
+    let (edges, inverse, clipped) = &shapes[1];
+    assert_eq!(
+        *edges,
+        [
+            [at(640.0, 0.0), at(0.0, 360.0)],
+            [at(0.0, 360.0), at(0.0, 0.0)]
+        ]
+    );
+    assert!(*inverse);
+    assert_eq!(*clipped, 5, "its letters clipped, no more");
+}
+
+#[test]
+fn a_vector_clip_is_drawn_again_with_what_it_clips() {
+    let mut cx = TestAppContext::with_native_text();
+    let lines = events(&[(0, r"{\clip(m 0 0 l 320 0 320 360 0 360)}Hi")]);
+    let (around, window) =
+        cx.add_window_view(|_, cx| Cached(cx.new(|_| Overlaid::new(lines)), 0, false));
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let renders = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            let cached = around.read(cx);
+            (cached.1, cached.0.read(cx).renders)
+        })
+    };
+    let (around_before, cues_before) = renders(window);
+    let drawn = window.update(|window, _| window.painted_clip_shapes());
+    // What's around the cues changes, a shape drawn before them; they're
+    // drawn as they were, clipped to theirs, numbered after it.
+    window.update(|_, cx| {
+        around.update(cx, |around, cx| {
+            around.2 = true;
+            cx.notify();
+        });
+    });
+    window.run_until_parked();
+    let (around_after, cues_after) = renders(window);
+    let replayed = window.update(|window, _| window.painted_clip_shapes());
+    cx.quit();
+    assert_eq!(around_after, around_before + 1, "drawn again");
+    assert_eq!(cues_after, cues_before, "the cues as they were");
+    assert_eq!(drawn.len(), 1);
+    let at = |[x, y]: [f32; 2]| point(px(x), px(y));
+    let corner = (
+        vec![
+            [at(CORNER[1]), at(CORNER[2])],
+            [at(CORNER[2]), at(CORNER[0])],
+        ],
+        false,
+        1,
+    );
+    assert_eq!(replayed, [corner, drawn[0].clone()]);
+}
+
+/// The edges of a contour through `points`, closed.
+fn closed(points: &[[f32; 2]]) -> Vec<crate::ass::Edge> {
+    let next = points.iter().cycle().skip(1);
+    points
+        .iter()
+        .zip(next)
+        .map(|(from, to)| [*from, *to])
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gpus_clip_shapes_cover_pixels_as_screenshots_do() {
+    use gpui::{Background, DevicePixels, Hsla};
+
+    // A slanted triangle with a hole the other way round, and a square
+    // partly over both the same way round, at no whole pixels.
+    let mut edges = closed(&[[1.5, 0.5], [14.2, 3.7], [4.4, 15.1]]);
+    edges.extend(closed(&[[4.0, 4.0], [5.0, 9.0], [9.5, 5.25]]));
+    edges.extend(closed(&[
+        [6.3, 6.3],
+        [11.6, 6.3],
+        [11.6, 11.6],
+        [6.3, 11.6],
+    ]));
+    let on_screen: Vec<_> = edges
+        .iter()
+        .map(|[from, to]| [point(px(from[0]), px(from[1])), point(px(to[0]), px(to[1]))])
+        .collect();
+    // Each in white over all of it: a box, a glyph and an image.
+    let all = bounds(0.0, 0.0, 16.0, 16.0);
+    let quad = [(all, Background::from(Hsla::white()))];
+    let drawn = [
+        (&quad[..], &[][..]),
+        (&[][..], &[(all, false)][..]),
+        (&[][..], &[(all, true)][..]),
+    ];
+    for ((quads, sprites), inverse) in drawn
+        .iter()
+        .flat_map(|drawn| [(drawn, false), (drawn, true)])
+    {
+        let pixels = gpui::render_offscreen_clipped(
+            size(DevicePixels(16), DevicePixels(16)),
+            quads,
+            sprites,
+            &on_screen,
+            inverse,
+        );
+        let mut partly = 0;
+        for (at, [.., alpha]) in pixels.iter().enumerate() {
+            let (x, y) = ((at % 16) as f32, (at / 16) as f32);
+            let covered = crate::ass::coverage(&edges, x, y);
+            let expected = if inverse { 1.0 - covered } else { covered };
+            assert!(
+                (alpha - expected).abs() < 2e-3,
+                "{x}, {y}: {alpha} not {expected}"
+            );
+            partly += usize::from(covered > 0.01 && covered < 0.99);
+        }
+        assert!(partly > 20, "{partly} partly covered");
+    }
+}

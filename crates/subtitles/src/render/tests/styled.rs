@@ -4,7 +4,7 @@ use std::sync::Arc;
 use gpui::{Hsla, TestAppContext};
 
 use super::*;
-use crate::ass::{self as script, Dialogue, Script};
+use crate::ass::{self as script, Dialogue, Edge, Script};
 use crate::cue::{CueContent, Fonts};
 use crate::render::layout::{Framing, text_marks};
 use crate::render::raster;
@@ -171,7 +171,7 @@ fn unclipped(marks: Vec<TextMark>) -> Vec<TextMark> {
     marks
         .into_iter()
         .flat_map(|mark| match mark {
-            TextMark::Clipped { marks, .. } => unclipped(marks),
+            TextMark::Clipped { marks, .. } | TextMark::Shaped { marks, .. } => unclipped(marks),
             mark => vec![mark],
         })
         .collect()
@@ -204,6 +204,44 @@ fn clips_in(texts: Vec<Text>, place: &TextPlace) -> Vec<(Bounds<Pixels>, bool)> 
             TextMark::Clipped {
                 bounds, inverse, ..
             } => Some((bounds, inverse)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Each line of the `texts` that's clipped to a drawing in `place`: its
+/// edges there, whether it's inverse, and whether what it clips is also
+/// clipped to a rectangle.
+fn shapes_in(texts: Vec<Text>, place: &TextPlace) -> Vec<(Vec<Edge>, bool, bool)> {
+    let mut cx = TestAppContext::with_native_text();
+    let cue = Arc::new(CueContent {
+        texts,
+        bitmaps: Vec::new(),
+    });
+    let family = SharedString::from(FONT);
+    let style = SubtitleStyle::default();
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(
+            &[cue],
+            &style,
+            &family,
+            place,
+            &mut Places::default(),
+            window,
+        )
+    });
+    cx.quit();
+    marks
+        .into_iter()
+        .filter_map(|mark| match mark {
+            TextMark::Shaped {
+                edges,
+                inverse,
+                marks,
+            } => {
+                let rect = matches!(marks.as_slice(), [TextMark::Clipped { .. }]);
+                Some((edges.to_vec(), inverse, rect))
+            }
             _ => None,
         })
         .collect()
@@ -1337,6 +1375,84 @@ fn a_clip_turns_with_the_picture() {
 }
 
 #[test]
+fn a_vector_clip_shows_a_line_as_much_as_its_drawing_covers_each_pixel() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
+    let plain = draw(r"{\bord2}HHHH");
+    let within = draw(r"{\bord2\clip(m 0 0 l 320 0 320 360 0 360)}HHHH");
+    let outside = draw(r"{\bord2\iclip(m 0 0 l 320 0 320 360 0 360)}HHHH");
+    for (at, pixel) in plain.pixels.iter().enumerate() {
+        let (shown, hidden) = if at % plain.width < 320 {
+            (&within, &outside)
+        } else {
+            (&outside, &within)
+        };
+        assert_eq!(shown.pixels[at], *pixel, "at {at}");
+        assert_eq!(hidden.pixels[at], [GREY; 3], "at {at}");
+    }
+    // A slanted side, across the letters: a pixel it crosses shows as
+    // much of them as is above it.
+    let plain = draw("HHHH");
+    let slanted = draw(r"{\clip(m 0 0 l 640 0 640 300 0 320)}HHHH");
+    let edges = [
+        [[0.0, 0.0], [640.0, 0.0]],
+        [[640.0, 0.0], [640.0, 300.0]],
+        [[640.0, 300.0], [0.0, 320.0]],
+        [[0.0, 320.0], [0.0, 0.0]],
+    ];
+    let mut crossed = 0;
+    for (at, (pixel, seen)) in plain.pixels.iter().zip(&slanted.pixels).enumerate() {
+        let (x, y) = (at % plain.width, at / plain.width);
+        let covered = crate::ass::coverage(&edges, x as f32, y as f32);
+        for (pixel, seen) in pixel.iter().zip(seen) {
+            let grey = f32::from(GREY);
+            let expected = grey + (f32::from(*pixel) - grey) * covered;
+            assert!((f32::from(*seen) - expected).abs() <= 3.0, "at {x}, {y}");
+        }
+        crossed += usize::from(covered > 0.0 && covered < 1.0 && pixel[0] != GREY);
+    }
+    assert!(crossed > 10, "{crossed} inked pixels crossed");
+}
+
+#[test]
+fn a_vector_clip_goes_where_its_drawing_is_on_the_picture() {
+    let lines = [
+        ("Default", r"{\clip(m 10 20 l 30 20 30 40)}x"),
+        ("Default", r"{\iclip(2,m 20 40 l 60 40 60 80)}y"),
+        ("Default", r"{\clip(1,2,3,4)\clip(m 10 20 l 30 20 30 40)}z"),
+        ("Default", "w"),
+    ];
+    let edges_near = |seen: &[Edge], expected: [[f32; 2]; 3]| {
+        let next = expected.iter().cycle().skip(1);
+        let expected: Vec<Edge> = expected.iter().zip(next).map(|(a, b)| [*a, *b]).collect();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for (seen, expected) in seen
+            .iter()
+            .flatten()
+            .flatten()
+            .zip(expected.iter().flatten().flatten())
+        {
+            near(*seen, *expected, 0.01);
+        }
+    };
+    let shapes = shapes_in(texts(FONT, &lines), &place(640.0, 360.0, false));
+    assert_eq!(shapes.len(), 3);
+    let triangle = [[10.0, 20.0], [30.0, 20.0], [30.0, 40.0]];
+    for (edges, ..) in &shapes {
+        edges_near(edges, triangle);
+    }
+    let kinds: Vec<_> = shapes
+        .iter()
+        .map(|(_, inverse, rect)| (*inverse, *rect))
+        .collect();
+    assert_eq!(kinds, [(false, false), (true, false), (false, true)]);
+    // Turned a quarter clockwise, the canvas's top left is the picture's
+    // top right.
+    let shapes = shapes_in(texts(FONT, &lines), &place(640.0, 360.0, true));
+    edges_near(&shapes[0].0, [[340.0, 10.0], [340.0, 30.0], [320.0, 30.0]]);
+}
+
+#[test]
 fn outlines_ring_their_letters_more_densely_the_wider_they_are() {
     let radii = |width: f32| {
         let mut radii: Vec<(u32, usize)> = Vec::new();
@@ -2197,7 +2313,9 @@ fn painted_in(matrix: &str, video: Option<YCbCr>, text: &str) -> (Vec<Hsla>, Vec
         match paint {
             raster::Paint::Glyph(glyph) => letters.push(glyph.color),
             raster::Paint::Box { color, .. } => boxes.push(color),
-            raster::Paint::Clipped { .. } | raster::Paint::Shape { .. } => {}
+            raster::Paint::Clipped { .. }
+            | raster::Paint::Shaped { .. }
+            | raster::Paint::Shape { .. } => {}
         }
     }
     letters.dedup();

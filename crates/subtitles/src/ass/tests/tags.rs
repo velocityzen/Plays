@@ -480,7 +480,7 @@ fn tags_with_parentheses_and_those_not_read_are_passed_over() {
     assert!(!x.bold && x.look.unwrap().fill == 0xffff_ffff);
     let styled = text.styled.as_ref().unwrap();
     assert_eq!(styled.outline, [2.0; 2], "\\be isn't \\bord");
-    assert_eq!(styled.clip, None, "a clip to a shape isn't read");
+    assert_eq!(styled.clip, None, "a clip to a drawing isn't a rectangle");
     assert_eq!(text.timed, None, "nor a fade of three");
     assert!(text.spans[1].bold);
 }
@@ -719,6 +719,64 @@ fn transitions_change_colors_sizes_and_outlines_as_the_line_shows() {
     assert_eq!(past.styled.unwrap().size, 40.0);
     let four = line(&script, "Default", [0; 3], r"{\t(0,1,2,3,\c&H000000&)}x");
     assert_eq!(four.timed, None);
+}
+
+#[test]
+fn a_vector_clip_is_the_first_drawing_a_line_is_clipped_to() {
+    let script = script();
+    let shape = |text: &str| {
+        line(&script, "Default", [0; 3], text)
+            .styled
+            .unwrap()
+            .shape_clip
+    };
+    let clip = |source: &str, scale: i32, inverse: bool| {
+        Some(ShapeClip {
+            drawing: Arc::new(Drawing::parse(source, scale)),
+            inverse,
+        })
+    };
+    let square = "m 0 0 l 8 0 8 8 0 8";
+    assert_eq!(
+        shape(r"{\clip(m 0 0 l 8 0 8 8 0 8)}x"),
+        clip(square, 1, false)
+    );
+    assert_eq!(
+        shape(r"{\iclip(2,m 0 0 l 8 0 8 8 0 8)}x"),
+        clip(square, 2, true)
+    );
+    // Its scale a whole number, as libass reads one.
+    assert_eq!(
+        shape(r"{\clip(3.9,m 0 0 l 8 0 8 8 0 8)}x"),
+        clip(square, 3, false)
+    );
+    assert_eq!(
+        shape(r"{\clip(1e2,m 0 0 l 8 0 8 8 0 8)}x"),
+        clip(square, 1, false)
+    );
+    // The first, wherever it is, and within a `\t` as well.
+    assert_eq!(
+        shape(r"{\clip(m 0 0 l 8 0 8 8 0 8)}x{\iclip(m 0 0 l 5 0 5 5)}y"),
+        clip(square, 1, false)
+    );
+    assert_eq!(
+        shape(r"{\t(0,100,\iclip(m 0 0 l 8 0 8 8 0 8))\clip(m 1 1 l 2 2)}x"),
+        clip(square, 1, true)
+    );
+    // Along with a rectangle, which it doesn't take the place of.
+    let both = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\clip(m 0 0 l 8 0 8 8 0 8)\clip(1,2,3,4)}x",
+    );
+    let both = both.styled.unwrap();
+    assert!(both.clip.is_some(), "{both:?}");
+    assert_eq!(both.shape_clip, clip(square, 1, false));
+    // A drawing of nothing still clips; three numbers are neither.
+    assert_eq!(shape(r"{\clip(n 1 1)}x"), clip("", 1, false));
+    assert_eq!(shape(r"{\clip(1,2,3)}x"), None);
+    assert_eq!(shape("x"), None);
 }
 
 #[test]

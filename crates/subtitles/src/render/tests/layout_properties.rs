@@ -37,6 +37,7 @@ fn lines(tc: &TestCase) -> Vec<Text> {
             gs::from_regex(concat!(
                 r"\{(\\an[1-9]|\\pos\([-0-9]{1,4},[-0-9]{1,4}\)|\\fs[0-9]{1,4}|\\bord[0-9]{1,3}",
                 r"|\\shad[0-9]{1,3}|\\i?clip\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\[us]1|\\b1|\\i1",
+                r"|\\i?clip\(([1-4],)?m( [-0-9]{1,4}){2}( [lbs]( [-0-9]{1,4}){2,6}){0,3}\)",
                 r"|\\move\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\fad\([0-9]{1,4},[0-9]{1,4}\))*\}"
             )),
         )
@@ -110,6 +111,11 @@ fn assert_finite(marks: &[TextMark]) {
             }
             TextMark::Clipped { bounds, marks, .. } => {
                 assert!(finite(bounds), "{bounds:?}");
+                assert_finite(marks);
+            }
+            TextMark::Shaped { edges, marks, .. } => {
+                let ends = edges.iter().flatten().flatten();
+                assert!(ends.into_iter().all(|at| at.is_finite()), "{edges:?}");
                 assert_finite(marks);
             }
             TextMark::Shape { marks, grown, cut } => {
