@@ -89,6 +89,46 @@ pub struct Neighbors {
     pub all: Vec<PathBuf>,
 }
 
+impl Neighbors {
+    /// The episode after `file` in its folder: the media file whose name is
+    /// the same as its own up to a number and one more there, padded or
+    /// not, whatever follows it, such as an episode's title: `Show 9.mkv`'s
+    /// is `Show 10.mkv`, `S01E09`'s `S01E10`. Where several are, the one
+    /// the same furthest in, so `S01E02` comes after `S01E01` before
+    /// `S02E01` does, then the first by name.
+    pub fn next_episode(&self, file: &Path) -> Option<&Path> {
+        let name = file.file_name()?.as_encoded_bytes();
+        self.all
+            .iter()
+            .filter_map(|other| {
+                let at = numbered_after(name, other.file_name()?.as_encoded_bytes())?;
+                Some((at, other.as_path()))
+            })
+            .min_by_key(|&(at, _)| std::cmp::Reverse(at))
+            .map(|(_, path)| path)
+    }
+}
+
+/// Where `name`'s number starts, where `other` is the same up to it and
+/// one more there.
+fn numbered_after(name: &[u8], other: &[u8]) -> Option<usize> {
+    let same = name.iter().zip(other).take_while(|(a, b)| a == b).count();
+    let start = same - digits(name[..same].iter().rev());
+    let number = |name: &[u8]| -> Option<u64> {
+        let run = &name[start..];
+        std::str::from_utf8(&run[..digits(run.iter())])
+            .ok()?
+            .parse()
+            .ok()
+    };
+    (number(other)? == number(name)?.checked_add(1)?).then_some(start)
+}
+
+/// How many digits `bytes` starts with.
+fn digits<'a>(bytes: impl Iterator<Item = &'a u8>) -> usize {
+    bytes.take_while(|byte| byte.is_ascii_digit()).count()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     File(PathBuf),
@@ -238,3 +278,7 @@ fn url_parts(url: &str) -> (&str, &str) {
 #[cfg(test)]
 #[path = "tests/source.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/source_properties.rs"]
+mod properties;

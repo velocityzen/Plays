@@ -105,3 +105,55 @@ fn names_and_displays_urls_without_secrets() {
     );
     assert_eq!(Source::File("/videos/clip.mp4".into()).name(), "clip.mp4");
 }
+
+#[test]
+fn finds_the_next_episode_by_its_number() {
+    let next = |names: &[&str], file: &str| {
+        let folder = Neighbors {
+            all: names
+                .iter()
+                .map(|name| Path::new("/tv").join(name))
+                .collect(),
+            ..Neighbors::default()
+        };
+        folder
+            .next_episode(&Path::new("/tv").join(file))
+            .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+    };
+    // Unpadded, they aren't in order by name.
+    let plain = ["1.mkv", "10.mkv", "2.mkv", "9.mkv"];
+    assert_eq!(next(&plain, "1.mkv").as_deref(), Some("2.mkv"));
+    assert_eq!(next(&plain, "9.mkv").as_deref(), Some("10.mkv"));
+    assert_eq!(next(&plain, "10.mkv"), None, "the last");
+    let padded = ["Show 01.mkv", "Show 02.mkv", "Show 09.mkv", "Show 10.mkv"];
+    assert_eq!(next(&padded, "Show 01.mkv").as_deref(), Some("Show 02.mkv"));
+    assert_eq!(next(&padded, "Show 09.mkv").as_deref(), Some("Show 10.mkv"));
+    assert_eq!(
+        next(&["Show 9.mkv", "Show 010.mkv"], "Show 9.mkv").as_deref(),
+        Some("Show 010.mkv"),
+        "padded apart"
+    );
+    let titled = ["Show - 01 - Pilot.mkv", "Show - 02 - The Return.mp4"];
+    assert_eq!(
+        next(&titled, "Show - 01 - Pilot.mkv").as_deref(),
+        Some("Show - 02 - The Return.mp4")
+    );
+    let seasons = ["S01E01.mkv", "S01E02.mkv", "S02E01.mkv", "S02E02.mkv"];
+    assert_eq!(next(&seasons, "S01E01.mkv").as_deref(), Some("S01E02.mkv"));
+    assert_eq!(
+        next(&seasons, "S01E02.mkv").as_deref(),
+        Some("S02E01.mkv"),
+        "past a season's last, the next's first"
+    );
+    let others = [
+        "Movie.mkv",
+        "Other 2.mkv",
+        "Show 1.mkv",
+        "Show 1 extras.mkv",
+        "Show 11.mkv",
+        "Show 3.mkv",
+    ];
+    assert_eq!(next(&others, "Show 1.mkv"), None);
+    assert_eq!(next(&others, "Movie.mkv"), None, "no number");
+    assert_eq!(next(&[], "Show 1.mkv"), None, "not looked through");
+}

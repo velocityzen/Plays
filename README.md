@@ -33,6 +33,8 @@ GPU-accelerated UI framework.
 - Chapters, and Skip Intro, Skip Credits and Next Episode where they
   mark them
 - Previous and next file in the folder or playlist
+- The next episode in the folder once one ends, numbered one more,
+  padded or not, as Settings → Playback says
 - Open Recent
 - Files resume where they were left, with their tracks, picture
   adjustments and delays

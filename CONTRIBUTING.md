@@ -325,6 +325,9 @@ Scenarios:
 - `cli`: `plays`, a process of its own, over a socket `PLAYS_SOCKET`
   names: refused with 5 until control is on, then opening a clip, listing
   it, turning looping off, and waiting for it to end
+- `next-episode`: copies of `clip-chapters.mkv` and `clip.mp4` as
+  episodes 01 and 02, the first's Opening skipped, then the second playing
+  once the first ends
 
 Every run checks that:
 

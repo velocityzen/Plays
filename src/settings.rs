@@ -420,6 +420,9 @@ pub struct Settings {
     pub autoplay: bool,
     /// Several files opened at once play together or one after another.
     pub several_files: SeveralFiles,
+    /// A file played to its end, not in a playlist, goes on to its next
+    /// episode in its folder (`Neighbors::next_episode`), where there's one.
+    pub play_next_episode: bool,
     pub loop_by_default: bool,
     /// Start a file opened again where it was left, as it was set to play,
     /// within a while (`progress::KEEP_DAYS`).
@@ -480,6 +483,7 @@ impl Default for Settings {
             default_volume: 0.8,
             autoplay: true,
             several_files: SeveralFiles::Together,
+            play_next_episode: true,
             loop_by_default: false,
             resume_files: true,
             // How far the arrow keys seek.

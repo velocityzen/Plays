@@ -222,6 +222,104 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
     assert_eq!(step(1, &mut cx), (Some(2), Some(3), 0.25, -0.5));
 }
 
+/// Play `block` from just before its end, ticking it as its window does,
+/// until `done`: whether it was, in time.
+fn play_out_until(
+    block: &Entity<PlayerView>,
+    cx: &mut VisualTestContext,
+    mut done: impl FnMut(&PlayerView) -> bool,
+) -> bool {
+    block.update(cx, |view, cx| {
+        let duration = view.duration().expect("its length");
+        view.seek_to(duration - 0.2, cx);
+        view.play();
+    });
+    testing::wait_until(cx, |cx| {
+        block.update(cx, |view, cx| view.background_tick(cx));
+        block.read_with(cx, |view, _| done(view))
+    })
+}
+
+/// The name of the file `block` plays, and whether it plays it.
+fn playing_file(block: &Entity<PlayerView>, cx: &VisualTestContext) -> (String, bool) {
+    block.read_with(cx, |view, _| {
+        let name = view.file().and_then(Path::file_name).expect("a file");
+        (name.to_string_lossy().into_owned(), view.is_playing())
+    })
+}
+
+#[gpui::test]
+fn the_next_episode_plays_once_one_ends_as_settings_say(cx: &mut TestAppContext) {
+    let (first, _) = testing::episodes();
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![first], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    let known = testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |view, _| view.knows_neighbors())
+    });
+    assert!(known, "its folder is looked through");
+    for _ in 0..10 {
+        block.update(&mut cx, |view, cx| view.background_tick(cx));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        playing_file(&block, &cx),
+        ("1.mkv".to_owned(), true),
+        "playing, not yet at its end"
+    );
+
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.play_next_episode = false));
+    let ended = play_out_until(&block, &mut cx, |view| view.player().has_played_out());
+    assert!(ended, "it ends");
+    for _ in 0..10 {
+        block.update(&mut cx, |view, cx| view.background_tick(cx));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        playing_file(&block, &cx),
+        ("1.mkv".to_owned(), false),
+        "turned off"
+    );
+
+    // On, as by default, it plays, whatever Settings say of files that
+    // open.
+    cx.update(|_, cx| {
+        Settings::update(cx, false, |s| {
+            s.play_next_episode = Settings::default().play_next_episode;
+            s.autoplay = false;
+        });
+    });
+    let next = play_out_until(&block, &mut cx, |view| {
+        view.is_playing() && view.file().and_then(Path::file_name) == Some("2.mkv".as_ref())
+    });
+    assert!(
+        next,
+        "the next episode plays: {:?}",
+        playing_file(&block, &cx)
+    );
+
+    // The last one played to its end stays there.
+    let known = testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |view, _| view.knows_neighbors())
+    });
+    assert!(known, "its folder is looked through");
+    let ended = play_out_until(&block, &mut cx, |view| view.player().has_played_out());
+    assert!(ended, "the last ends");
+    for _ in 0..10 {
+        block.update(&mut cx, |view, cx| view.background_tick(cx));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        playing_file(&block, &cx),
+        ("2.mkv".to_owned(), false),
+        "the last"
+    );
+}
+
 #[gpui::test]
 fn subtitles_are_told_how_the_video_is_encoded(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);

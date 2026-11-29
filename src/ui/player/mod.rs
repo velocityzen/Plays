@@ -428,13 +428,23 @@ impl PlayerView {
         self.play_instead(path, cx);
     }
 
-    /// Play the next file in its playlist once this one has played to its
-    /// end, playing.
-    fn follow_playlist(&mut self, cx: &mut Context<Self>) {
+    /// Once this file has played to its end, play on, playing: the next
+    /// file in its playlist, if it has one, else, as Settings say, its next
+    /// episode in its folder (`Neighbors::next_episode`).
+    fn play_on(&mut self, cx: &mut Context<Self>) {
         if !self.playback.played_out() {
             return;
         }
-        if let Some(next) = self.playlist.as_mut().and_then(|playlist| playlist.step(1)) {
+        let next = match &mut self.playlist {
+            Some(playlist) => playlist.step(1),
+            None if cx.global::<Settings>().play_next_episode => self
+                .file()
+                .zip(self.neighbors.as_ref())
+                .and_then(|(file, neighbors)| neighbors.next_episode(file))
+                .map(|next| Source::File(next.to_owned())),
+            None => None,
+        };
+        if let Some(next) = next {
             self.switch_to(next, true, cx);
         }
     }
@@ -610,7 +620,7 @@ impl PlayerView {
 
     /// Keeps playback moving (frame queues, end of file, looping) while the
     /// window isn't drawing, for example when it is minimized; and plays
-    /// the next file in its playlist once one has played to its end.
+    /// on once it has played to its end (`play_on`).
     pub fn background_tick(&mut self, cx: &mut Context<Self>) {
         let was_playing = self.playback.local().is_playing();
         let tick = self.playback.tick();
@@ -622,7 +632,7 @@ impl PlayerView {
             cx.notify();
         }
         self.watch_cues(cx);
-        self.follow_playlist(cx);
+        self.play_on(cx);
     }
 
     /// Where its file is, of how long, once it has opened, and how it's

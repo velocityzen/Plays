@@ -90,10 +90,13 @@ pub enum Scenario {
     /// The command line, run as another process, asking this Plays over
     /// its socket.
     Cli,
+    /// An episode's intro skipped, and the next episode playing once it
+    /// ends.
+    NextEpisode,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -106,6 +109,7 @@ impl Scenario {
         Self::FloatOnTop,
         Self::Windows,
         Self::Cli,
+        Self::NextEpisode,
     ];
 
     pub fn name(self) -> &'static str {
@@ -122,6 +126,7 @@ impl Scenario {
             Self::FloatOnTop => "float-on-top",
             Self::Windows => "windows",
             Self::Cli => "cli",
+            Self::NextEpisode => "next-episode",
         }
     }
 
@@ -308,6 +313,7 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::FloatOnTop => float_on_top(cx).await,
             Scenario::Windows => windows(cx).await,
             Scenario::Cli => cli(cx).await,
+            Scenario::NextEpisode => next_episode(cx).await,
         };
         finish(scenario, started, result)
     })
@@ -463,6 +469,56 @@ async fn wait_for_showing(
         let shown = cx.update(showing).unwrap_or_default();
         format!("{err}, showing {shown:?}")
     })
+}
+
+/// Copies of clip-chapters.mkv, whose Opening is an intro, and clip.mp4,
+/// in this run's folder as episodes 01 and 02: the first's intro skipped,
+/// and the second playing in its place once it has played to its end,
+/// looping no more.
+async fn next_episode(cx: &mut AsyncApp) -> Result<(), String> {
+    let folder = run_folder();
+    let first = folder.join("Show 01.mkv");
+    let copied = std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::copy(fixture("clip-chapters.mkv"), &first))
+        .and_then(|_| std::fs::copy(fixture("clip.mp4"), folder.join("Show 02.mp4")));
+    copied.map_err(|err| format!("copying the episodes: {err}"))?;
+    open_paths(cx, vec![first]).await?;
+    settle(cx).await?;
+    check_playing(cx).await?;
+    with_player(cx, |view, cx| {
+        view.pause();
+        view.set_looping(false);
+        view.seek(0.3);
+        cx.notify();
+    })?;
+    wait_for(cx, "Skip Intro to show in the Opening", |cx| {
+        player_state(cx, |view| {
+            view.skip_now().map(|skip| skip.label()) == Some("Skip Intro")
+        })
+    })
+    .await?;
+    with_player(cx, |view, cx| view.skip(cx))?;
+    wait_for(cx, "the Opening to be skipped", |cx| {
+        player_state(cx, |view| {
+            view.position() > 0.75 && view.skip_now().is_none()
+        })
+    })
+    .await?;
+    with_player(cx, |view, cx| {
+        view.play();
+        cx.notify();
+    })?;
+    wait_for(cx, "Show 02.mp4 to play once Show 01.mkv ends", |cx| {
+        player_state(cx, |view| {
+            view.is_playing()
+                && view.file().and_then(|file| file.file_name()) == Some("Show 02.mp4".as_ref())
+        })
+    })
+    .await?;
+    // Looping again, to count its frames.
+    with_player(cx, |view, _| view.set_looping(true))?;
+    check_playing(cx).await?;
+    check_route(cx)
 }
 
 async fn step_back(cx: &mut AsyncApp) -> Result<(), String> {

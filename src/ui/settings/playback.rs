@@ -57,6 +57,17 @@ impl Pane for PlaybackPane {
                         .on_select(|&v, _, cx| set("several_files", v, cx)),
                 ),
                 row(
+                    "Play the next episode",
+                    Some(
+                        "Once a file ends, the one in its folder numbered one more: \
+                         Show 9, then Show 10"
+                            .into(),
+                    ),
+                    theme,
+                    Switch::new("next-episode", s.play_next_episode)
+                        .on_toggle(|&on, _, cx| set("play_next_episode", on, cx)),
+                ),
+                row(
                     "Loop new files",
                     None,
                     theme,
@@ -125,3 +136,7 @@ impl Pane for PlaybackPane {
         )]
     }
 }
+
+#[cfg(test)]
+#[path = "tests/playback.rs"]
+mod tests;

@@ -210,6 +210,12 @@ const FIELDS: &[Field] = &[
         Kind::Choice(|| choices(&SEVERAL_FILES)),
     ),
     Field::new(
+        "play_next_episode",
+        "Play the next episode",
+        "Playback",
+        Kind::Toggle,
+    ),
+    Field::new(
         "loop_by_default",
         "Loop new files",
         "Playback",
