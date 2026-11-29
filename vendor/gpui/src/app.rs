@@ -2347,6 +2347,10 @@ pub struct AnyDrag {
 
     /// The cursor style to use while dragging
     pub cursor_style: Option<CursorStyle>,
+
+    /// Plays: the window it's dragged in, the only one to draw it or show
+    /// where it would drop; another draws at the mouse it last saw.
+    pub window: WindowId,
 }
 
 /// Contains state associated with a tooltip. You'll only need this struct if you're implementing

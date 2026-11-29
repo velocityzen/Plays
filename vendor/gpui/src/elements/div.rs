@@ -2177,6 +2177,7 @@ impl Interactivity {
                                 value: drag_value,
                                 cursor_offset,
                                 cursor_style: drag_cursor_style,
+                                window: window.window_handle().window_id(),
                             });
                             pending_mouse_down.take();
                             window.refresh();
@@ -2520,8 +2521,9 @@ impl Interactivity {
             }
 
             if let Some(drag) = cx.active_drag.take() {
-                let mut can_drop = true;
-                if let Some(can_drop_predicate) = &self.can_drop_predicate {
+                // Plays: only over the window it's dragged in.
+                let mut can_drop = drag.window == window.window_handle().window_id();
+                if can_drop && let Some(can_drop_predicate) = &self.can_drop_predicate {
                     can_drop = can_drop_predicate(drag.value.as_ref(), window, cx);
                 }
 

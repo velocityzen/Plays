@@ -29,8 +29,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, AppContext, Bounds, Entity, EntityId, FullscreenStyle, Modifiers, MouseButton,
-    Pixels, TestAppContext, VisualTestContext, WindowHandle, point, px, size,
+    AnyWindowHandle, AppContext, Background, Bounds, Entity, EntityId, ExternalPaths,
+    FileDropEvent, FullscreenStyle, Modifiers, MouseButton, Pixels, TestAppContext,
+    VisualTestContext, WindowHandle, point, px, size,
 };
 
 use super::place::Place;
@@ -47,12 +48,12 @@ use crate::ui::settings::SettingsView;
 use crate::ui::testing::{
     self, OPEN_WAIT, click, double_click, find, fixture, hover, press, shows, wait_until,
 };
-use crate::ui::theme::backdrop;
 use crate::ui::theme::controls::SLIDER_KNOB;
 use crate::ui::theme::layout::{
     AUDIO_WINDOW_SIZE, BLOCK_GAP, LOGO_MAX, WINDOW_GAP, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
 use crate::ui::theme::motion::{BLACKOUT_POLL, FIT_POLL};
+use crate::ui::theme::{Theme, backdrop};
 use crate::ui::{blackout, displays};
 
 /// The lines of text drawn in the element tagged `selector`.
@@ -1349,4 +1350,51 @@ fn bitmap_subtitles_leave_the_gpu_once_they_are_off_screen(cx: &mut TestAppConte
         "{drawn:?} drawn, but only {:?} dropped",
         dropped(&mut cx)
     );
+}
+
+/// Whether the window, drawn now, lights up where what's dragged over it
+/// would drop.
+fn lights_up(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let highlight = Background::from(Theme::get(window, cx).drop_highlight);
+        window
+            .painted_quads()
+            .iter()
+            .any(|&(_, background)| background == highlight)
+    })
+}
+
+/// A file dragged over a window lights up where it would drop there only:
+/// another, drawing as it's dragged, as a playing one does every frame,
+/// lit up too, where its own mouse was last.
+#[gpui::test]
+fn a_file_dragged_over_one_window_lights_up_no_other(cx: &mut TestAppContext) {
+    let (playing, mut cx) = testing::start(cx);
+    open(playing, &mut cx, &["clip.mp4", "clip.mp4"], true);
+    let position = find(&mut cx, "block-0").center();
+    let drag_in = |cx: &mut VisualTestContext| {
+        let paths = ExternalPaths::for_test([fixture("clip-ip.mkv")]);
+        cx.simulate_event(FileDropEvent::Entered { position, paths });
+    };
+
+    drag_in(&mut cx);
+    assert!(lights_up(&mut cx), "where it's dragged");
+    cx.simulate_event(FileDropEvent::Exited);
+    assert!(!lights_up(&mut cx), "and not once it's gone");
+
+    let other = cx
+        .update(|_, cx| Workspace::open_window(WINDOW_SIZE, cx))
+        .unwrap();
+    let mut other = VisualTestContext::from_window(other.into(), &cx);
+    other.update(|window, _| window.activate_window());
+    other.run_until_parked();
+    drag_in(&mut other);
+    assert!(lights_up(&mut other), "the other window, dragged over");
+    assert!(
+        !lights_up(&mut cx),
+        "and not the one playing, its mouse last over its blocks"
+    );
+    other.simulate_event(FileDropEvent::Exited);
 }

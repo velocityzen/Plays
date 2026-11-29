@@ -225,6 +225,27 @@ fn a_language_is_dragged_by_its_whole_row_its_place_left_empty(cx: &mut TestAppC
     );
 }
 
+/// Dragged, a language is drawn in Settings only: a window that draws as
+/// it's dragged, as a playing one does every frame, drew it too, where
+/// its own mouse was last.
+#[gpui::test]
+fn a_dragged_language_is_drawn_in_settings_only(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    settings.simulate_resize(size(px(720.), px(1800.)));
+    settings.update(|_, cx| set("languages.subtitles", list(&["rus", "eng"]), cx));
+    click(&mut settings, "pane-Subtitles");
+    let row = find(&mut settings, "subtitle-languages-row-1");
+
+    let at = hold_from(&mut settings, row.center(), point(px(60.), px(-12.)));
+    assert!(shows(&mut settings, "dragged-language"), "in Settings");
+    assert!(
+        !shows(&mut cx, "dragged-language") && drawn(&mut cx, "English").is_empty(),
+        "and not in the window drawn as it's dragged"
+    );
+    settings.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+}
+
 #[gpui::test]
 fn the_menus_languages_line_up_with_its_search(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);

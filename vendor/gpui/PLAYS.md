@@ -428,6 +428,14 @@ what's dragged moves with the mouse from where it was rather than lagging
 the threshold. `App::active_drag_value` reads what's being dragged, as a
 `T`, so the element it was dragged from can show its place empty.
 
+`src/app.rs`, `src/elements/div.rs` and `src/window.rs`: a drag belongs to
+the window it's dragged in (`AnyDrag::window`), files the system drags in
+too, and only that window draws it or lights up where it would drop. Every
+window drew the app's one drag where its own mouse was last, so one drawing
+as something was dragged in another, as a playing one does, showed it too.
+`Window::painted_quads` (test builds only) gives each quad drawn, its
+bounds and background, so a test can tell what lit up.
+
 `src/elements/div.rs`: how far a box scrolls counts its border as well as
 its padding, so a bordered box scrolls to its last pixels, where it
 stopped short by its border's width. `Styled::overflow_clip_content_box`

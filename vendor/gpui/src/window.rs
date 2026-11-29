@@ -2050,7 +2050,11 @@ impl Window {
             element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
             prompt_element = Some(element);
             self.prompt = Some(prompt);
-        } else if let Some(active_drag) = cx.active_drag.take() {
+        } else if let Some(active_drag) = cx
+            .active_drag
+            .take_if(|drag| drag.window == self.handle.window_id())
+        {
+            // Plays: drawn only in the window it's dragged in.
             let mut element = active_drag.view.clone().into_any();
             let offset = self.mouse_position() - active_drag.cursor_offset;
             element.prepaint_as_root(offset, AvailableSpace::min_size(), self, cx);
@@ -3019,6 +3023,27 @@ impl Window {
             .collect()
     }
 
+    /// Plays: the quads the window drew last, for tests: each one's bounds
+    /// and background.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_quads(&self) -> Vec<(Bounds<Pixels>, Background)> {
+        let scale_factor = self.scale_factor();
+        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
+        self.rendered_frame
+            .scene
+            .quads
+            .iter()
+            .map(|quad| {
+                let bounds = quad.bounds;
+                let bounds = Bounds::new(
+                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
+                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
+                );
+                (bounds, quad.background)
+            })
+            .collect()
+    }
+
     /// Plays: the backdrops the window drew last, for tests: each one's
     /// element bounds and style, its opacity the element's times the
     /// style's.
@@ -3947,6 +3972,7 @@ impl Window {
                             view: cx.new(|_| paths).into(),
                             cursor_offset: position,
                             cursor_style: None,
+                            window: self.handle.window_id(),
                         });
                     }
                     PlatformInput::MouseMove(MouseMoveEvent {
