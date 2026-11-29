@@ -9,7 +9,7 @@ time. Divan's `AllocProfiler` counts them; `benches/` has one file for each
 part of the crate. A frame painted keeps the text laid out before it, as
 Plays draws frames.
 
-Measured with MM-600, on an Apple M4 Max, macOS 27.2, Rust 1.100.
+Measured with MM-600 (`styled_into_pixels` with MM-602), on an Apple M4 Max, macOS 27.2, Rust 1.100.
 
 ## ass
 
@@ -99,4 +99,4 @@ Measured with MM-615.
 | `plain_laid_out`: for a 1920 × 1080 screenshot | 47 | 62 | 29.7 KB | 6.0 µs |
 | `styled_laid_out` | 78 | 69 | 49.7 KB | 8.8 µs |
 | `plain_into_pixels`: laid out, drawn | 114 | 0 | 123 KB | 645 µs |
-| `styled_into_pixels` | 106 | 0 | 122 KB | 780 µs |
+| `styled_into_pixels`: its outline and shadow each one shape | 38 | 0 | 363 KB | 1.1 ms |

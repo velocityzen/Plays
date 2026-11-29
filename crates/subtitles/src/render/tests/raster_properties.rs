@@ -279,3 +279,100 @@ fn a_flat_slope_is_read_back_as_itself_between_pixels(tc: TestCase) {
     );
     assert!((read - slope(x, y)).abs() < 1e-3, "{read} at {x}, {y}");
 }
+
+#[hegel::test]
+fn a_rows_most_within_reach_is_the_most_of_those_around_each_pixel(tc: TestCase) {
+    let row = tc.draw(gs::vecs(gs::integers::<u16>()).max_size(40));
+    let reach = tc.draw(gs::integers::<usize>().max_value(25));
+    let (mut most, mut blocks) = (Vec::new(), Vec::new());
+    row_most(&row, reach, &mut most, &mut blocks);
+    let around = |x: usize| {
+        let within = x.saturating_sub(reach)..(x + reach + 1).min(row.len());
+        row[within].iter().copied().max().unwrap_or(0)
+    };
+    let looked: Vec<u16> = (0..row.len()).map(around).collect();
+    assert_eq!(most, looked);
+}
+
+#[hegel::test]
+fn a_shape_grown_keeps_what_it_covered_and_reaches_no_further_than_it_grew(tc: TestCase) {
+    let width = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+    let height = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+    let mut shapes = Shapes::default();
+    shapes.shape.clear((width, height), [0, 0, width, height]);
+    for _ in 0..tc.draw(gs::integers::<usize>().max_value(6)) {
+        let (x, y) = (
+            tc.draw(gs::integers::<usize>().max_value(width - 1)),
+            tc.draw(gs::integers::<usize>().max_value(height - 1)),
+        );
+        shapes.shape.blend(x, y, [unit(&tc); 3], unit(&tc));
+    }
+    let drawn = shapes.shape.pixels.clone();
+    let grown = [
+        tc.draw(gs::floats::<f32>().min_value(0.0).max_value(6.0)),
+        tc.draw(gs::floats::<f32>().min_value(0.0).max_value(6.0)),
+    ];
+    shapes.grow(grown);
+    let [across, down] = grown.map(|width| width.ceil() as usize + 1);
+    for (at, &pixel) in shapes.shape.pixels.iter().enumerate() {
+        let (x, y) = (at % width, at / width);
+        assert!(
+            covered(pixel) >= covered(drawn[at]),
+            "({x}, {y}) less covered"
+        );
+        let near = (y.saturating_sub(down)..(y + down + 1).min(height)).flat_map(|row| {
+            (x.saturating_sub(across)..(x + across + 1).min(width)).map(move |x| (x, row))
+        });
+        let most = near.map(|(x, y)| drawn[y * width + x] >> 8).max();
+        assert!(
+            pixel >> 8 <= most.unwrap_or(0),
+            "({x}, {y}) covered from afar"
+        );
+    }
+}
+
+/// Any box, in a color of any alpha, anywhere on a block `TEXT_HEIGHT`
+/// tall.
+fn any_box(tc: &TestCase) -> Paint {
+    Paint::Box {
+        bounds: Bounds {
+            origin: point(px(small(tc, 800.0)), px(small(tc, 800.0))),
+            size: size(px(small(tc, 400.0)), px(small(tc, 400.0))),
+        },
+        radius: px(tc.draw(gs::floats::<f32>().min_value(0.0).max_value(40.0))),
+        color: Hsla::from(gpui::Rgba {
+            r: unit(tc),
+            g: unit(tc),
+            b: unit(tc),
+            a: unit(tc),
+        }),
+    }
+}
+
+#[hegel::test(test_cases = 40)]
+fn a_shape_is_laid_over_each_pixel_once_at_most(tc: TestCase) {
+    let paints = (0..tc.draw(gs::integers::<usize>().max_value(4)))
+        .map(|_| any_box(&tc))
+        .collect();
+    let cut = (0..tc.draw(gs::integers::<usize>().max_value(2)))
+        .map(|_| any_box(&tc))
+        .collect();
+    let grown = [
+        tc.draw(gs::floats::<f32>().min_value(0.0).max_value(100.0)),
+        tc.draw(gs::floats::<f32>().min_value(0.0).max_value(100.0)),
+    ];
+    let shape = Paint::Shape { paints, grown, cut };
+    let mut target = Recorder::new(
+        tc.draw(gs::integers::<usize>().max_value(30)),
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(30)),
+    );
+    let cx = gpui::TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    draw_text(&mut target, &[shape], &text_system);
+    cx.quit();
+    let mut laid: Vec<(usize, usize)> = target.blends.iter().map(|&(x, y, _)| (x, y)).collect();
+    laid.sort_unstable();
+    let before = laid.len();
+    laid.dedup();
+    assert_eq!(laid.len(), before, "a pixel laid twice");
+}

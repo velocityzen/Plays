@@ -83,6 +83,7 @@ fn place(width: f32, height: f32, turned: bool) -> TextPlace<'static> {
         visible: picture,
         area: picture,
         controls_top: None,
+        in_pixels: false,
     }
 }
 
@@ -393,6 +394,94 @@ fn pos_puts_a_line_where_it_says_on_the_picture() {
 }
 
 #[test]
+fn an_outline_is_one_shape_cut_out_under_a_see_through_fill() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
+    let [left, top, right, bottom] = ink(&draw("HHHH")).unwrap();
+    let row = ((top + bottom) / 2.0) as usize;
+    let at = |canvas: &Canvas, x: f32| canvas.pixels[row * canvas.width + x as usize];
+    // Black at half over the grey, where its copies would overlap too.
+    let half = draw(r"{\bord6\3a&H80&}HHHH");
+    assert_eq!(at(&half, left - 3.0), [16448; 3]);
+    assert_eq!(at(&half, right + 3.0), [16448; 3]);
+    // Under white at half, the grey shows, not the outline.
+    let faint = draw(r"{\bord6\1a&H80&}HHHH");
+    assert_eq!(at(&faint, left + 2.0), [49087; 3]);
+    assert_eq!(at(&faint, right + 3.0), [0; 3]);
+    // Under opaque white, it's whole.
+    let solid = draw(r"{\bord6}HHHH");
+    assert_eq!(at(&solid, left + 2.0), [65535; 3]);
+}
+
+#[test]
+fn an_underline_is_outlined_shadowed_and_cut_out_with_its_letters() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
+    // Between two letters, where only the underline goes, at its middle.
+    let [left, _, right, _] = ink(&draw("H      H")).unwrap();
+    let x = ((left + right) / 2.0) as usize;
+    let underlined = draw(r"{\u1}H      H");
+    let at = |canvas: &Canvas, x: usize, y: usize| canvas.pixels[y * canvas.width + x];
+    let under: Vec<usize> = (0..underlined.height)
+        .filter(|&y| at(&underlined, x, y)[0] > 54000)
+        .collect();
+    let (top, bottom) = (under[0], under[under.len() - 1]);
+    // A red outline below it.
+    let outlined = draw(r"{\u1\bord4\3c&H0000FF&}H      H");
+    assert_eq!(at(&outlined, x, bottom + 2), [65535, 0, 0]);
+    // A blue shadow of it.
+    let shadowed = draw(r"{\u1\shad6\4c&HFF0000&}H      H");
+    assert_eq!(at(&shadowed, x + 6, top + 6), [0, 0, 65535]);
+    // Under it at half, the grey, not the outline.
+    let faint = draw(r"{\u1\bord4\1a&H80&\3c&H0000FF&}H      H");
+    assert_eq!(at(&faint, x, top), [49087; 3]);
+}
+
+#[test]
+fn a_wide_outline_goes_all_around_a_small_letter() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
+    let [left, top, right, bottom] = ink(&draw(".")).expect("a dot");
+    let outlined = draw(r"{\bord20}.");
+    // How far a pixel's middle is from the dot.
+    let from_dot = |x: usize, y: usize| {
+        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+        let across = (left - x).max(x - right - 1.0).max(0.0);
+        let down = (top - y).max(y - bottom - 1.0).max(0.0);
+        across.hypot(down)
+    };
+    let mut around = 0;
+    for (at, pixel) in outlined.pixels.iter().enumerate() {
+        let (x, y) = (at % outlined.width, at / outlined.width);
+        if (3.0..18.0).contains(&from_dot(x, y)) {
+            assert!(pixel[0] < 11000, "({x}, {y}) is {pixel:?}");
+            around += 1;
+        }
+    }
+    assert!(around > 900, "{around} pixels around");
+}
+
+#[test]
+fn an_emojis_outline_is_its_outline_in_the_outlines_color() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
+    let outlined = draw("{\\bord6\\3c&H0000FF&}\u{1F600}");
+    let red = extent(&outlined, |[r, g, b]| r > 54000 && g < 11000 && b < 11000);
+    let yellow = extent(&outlined, |[r, g, b]| r > 50000 && g > 35000 && b < 30000);
+    let [left, top, right, bottom] = red.expect("a red outline");
+    let [face_left, face_top, face_right, face_bottom] = yellow.expect("its face");
+    // All around its face, not copies of it.
+    for (outside, side) in [
+        (face_left - left, "left"),
+        (face_top - top, "top"),
+        (right - face_right, "right"),
+        (bottom - face_bottom, "bottom"),
+    ] {
+        assert!(outside > 4.0, "{outside} on the {side}: {red:?} {yellow:?}");
+    }
+}
+
+#[test]
 fn a_line_is_drawn_in_its_colors() {
     let style = SubtitleStyle::default();
     let red = drawn(texts(FONT, &[("Default", r"{\c&H0000FF&}HHHH")]), &style);
@@ -428,8 +517,8 @@ fn outlines_shadows_and_boxes_are_as_wide_as_the_script_says() {
     let [_, _, shadow_right, shadow_bottom] = shade(&shadowed).unwrap();
     near(shadow_right, right + 4.0, 1.5);
     near(shadow_bottom, bottom + 4.0, 1.5);
-    // An opaque shadow is the outlined text's; a see-through one is the
-    // text's alone, drawn once.
+    // A shadow is the outlined text's, a see-through one drawn once: half
+    // over the grey.
     let row = ((top + bottom) / 2.0) as usize;
     let past_outline = |canvas: &Canvas| canvas.pixels[row * canvas.width + right as usize + 6];
     let opaque = draw("Default", r"{\bord3\shad4\4a&H00&}HHHH");
@@ -439,7 +528,7 @@ fn outlines_shadows_and_boxes_are_as_wide_as_the_script_says() {
         past_outline(&opaque)
     );
     let see_through = draw("Default", r"{\bord3\shad4\4a&H80&}HHHH");
-    assert_eq!(past_outline(&see_through), [GREY; 3]);
+    assert_eq!(past_outline(&see_through), [16448; 3]);
     let see_through = draw("Default", r"{\shad4\4a&H80&}HHHH");
     assert_eq!(
         shade(&see_through),
@@ -538,6 +627,7 @@ fn border_units(info: &str, framing: Option<&dyn Framing>) -> (f32, f32) {
         visible: picture,
         area: picture,
         controls_top: None,
+        in_pixels: false,
     };
     border_scale(text.styled.as_ref().unwrap(), &place)
 }
@@ -1751,6 +1841,7 @@ fn moved_in(effect: &str, info: &str, video: Option<(f32, f32)>) -> (f32, f32) {
         visible: picture,
         area: picture,
         controls_top: None,
+        in_pixels: false,
     };
     let corner = |since| {
         let text = script::at(timed, script::Moment::new(since, None)).unwrap();
@@ -2106,7 +2197,7 @@ fn painted_in(matrix: &str, video: Option<YCbCr>, text: &str) -> (Vec<Hsla>, Vec
         match paint {
             raster::Paint::Glyph(glyph) => letters.push(glyph.color),
             raster::Paint::Box { color, .. } => boxes.push(color),
-            raster::Paint::Clipped { .. } => {}
+            raster::Paint::Clipped { .. } | raster::Paint::Shape { .. } => {}
         }
     }
     letters.dedup();

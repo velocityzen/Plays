@@ -84,6 +84,10 @@ Drawn:
   moved out of other lines' way
 - karaoke, moves, fades and transitions at each moment, from lines read
   once
+- in screenshots and Picture in Picture, an outline and a shadow each one
+  shape: an outline grown by an ellipse, cut out under a see-through or
+  fading fill; a shadow of the outlined text, an emoji's outline in the
+  outline's colour; on screen, copies of the text
 
 Different on purpose:
 
@@ -101,8 +105,8 @@ Different on purpose:
 To do:
 
 - MM-589 turning, unequal scales, blur, shaped clips, drawings, fonts and
-  sizes changed mid-line (a rasterizer of our own)
-- MM-602 outlines as one image (MM-589's rasterizer)
+  sizes changed mid-line (a rasterizer of our own), and with it outlines
+  and shadows as one shape on screen
 - MM-603 `@` fonts, Language, base direction
 
 ## SubRip (SRT)

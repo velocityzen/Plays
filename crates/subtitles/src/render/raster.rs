@@ -36,6 +36,15 @@ pub enum Paint {
         inverse: bool,
         paints: Vec<Paint>,
     },
+    /// Paints that make one shape, `grown` by an ellipse as wide across and
+    /// down: drawn apart, each pixel in the color of the paint that covers
+    /// it most, an emoji by its outline, cut out where `cut` covers it, and
+    /// laid over what's under it once.
+    Shape {
+        paints: Vec<Paint>,
+        grown: [f32; 2],
+        cut: Vec<Paint>,
+    },
 }
 
 /// Lay out the text of `cues` for a picture shown at `picture` size (as
@@ -67,6 +76,7 @@ pub fn text_overlay(
         visible: bounds,
         area: bounds,
         controls_top: None,
+        in_pixels: true,
     };
     let family = layout::family(&style, font);
     let mut paints = Vec::new();
@@ -119,7 +129,37 @@ fn add_paints(mark: TextMark, paints: &mut Vec<Paint>) {
                 paints: clipped,
             });
         }
+        TextMark::Shape { marks, grown, cut } => {
+            let mut shape = Vec::new();
+            for mark in marks {
+                add_paints(mark, &mut shape);
+            }
+            let mut cutting = Vec::new();
+            for mark in cut {
+                add_paints(mark, &mut cutting);
+            }
+            cutting.retain_mut(cuts);
+            paints.push(Paint::Shape {
+                paints: shape,
+                grown,
+                cut: cutting,
+            });
+        }
     }
+}
+
+/// Whether `paint` cuts out a shape under it, being in a color that isn't
+/// opaque, as a see-through or fading fill is; made opaque, as it cuts
+/// wholly where it covers.
+fn cuts(paint: &mut Paint) -> bool {
+    let color = match paint {
+        Paint::Box { color, .. } => color,
+        Paint::Glyph(glyph) => &mut glyph.color,
+        Paint::Clipped { .. } | Paint::Shape { .. } => return false,
+    };
+    let see_through = color.a < 1.0;
+    color.a = 1.0;
+    see_through
 }
 
 /// Pixels subtitles can be drawn into.
@@ -192,55 +232,340 @@ pub fn draw_image(
 
 /// Draw text subtitles laid out `TEXT_HEIGHT` tall, scaled to the target.
 pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextSystem) {
-    let scale = target.size().1 as f32 / TEXT_HEIGHT;
-    draw_paints(
-        target,
-        paints,
-        scale,
-        &mut GlyphCache::default(),
+    let mut drawing = Drawing {
+        scale: target.size().1 as f32 / TEXT_HEIGHT,
+        glyphs: GlyphCache::default(),
+        shapes: Shapes::default(),
+        silhouettes: false,
         text_system,
-    );
+    };
+    drawing.draw(target, paints);
 }
 
-/// Draw `paints`, given at `1 / scale` of the target's size.
-fn draw_paints(
-    target: &mut dyn Target,
-    paints: &[Paint],
+/// Paints being drawn at `scale` times the size they're given at, with
+/// the glyphs rasterized and room for the shapes drawn apart so far, an
+/// emoji by its outline (`silhouettes`) while one is.
+struct Drawing<'a> {
     scale: f32,
-    glyphs: &mut GlyphCache,
-    text_system: &TextSystem,
-) {
-    for paint in paints {
-        match paint {
-            Paint::Box {
-                bounds,
-                radius,
-                color,
-            } => fill_rounded(target, *bounds, f32::from(*radius), *color, scale),
-            Paint::Glyph(glyph) => {
-                if let Some((origin, raster)) = glyphs.get(glyph, scale, text_system) {
-                    draw_glyph(target, origin, raster, glyph);
+    glyphs: GlyphCache,
+    shapes: Shapes,
+    silhouettes: bool,
+    text_system: &'a TextSystem,
+}
+
+impl Drawing<'_> {
+    fn draw(&mut self, target: &mut dyn Target, paints: &[Paint]) {
+        let scale = self.scale;
+        for paint in paints {
+            match paint {
+                Paint::Box {
+                    bounds,
+                    radius,
+                    color,
+                } => fill_rounded(target, *bounds, f32::from(*radius), *color, scale),
+                Paint::Glyph(glyph) => {
+                    let silhouette = self.silhouettes;
+                    if let Some((origin, raster)) = self.glyphs.get(glyph, scale, self.text_system)
+                    {
+                        draw_glyph(target, origin, raster, glyph, silhouette);
+                    }
                 }
-            }
-            Paint::Clipped {
-                bounds,
-                inverse,
-                paints,
-            } => {
-                let mut clipped = Clipped {
-                    target: &mut *target,
-                    rect: [
-                        f32::from(bounds.left()) * scale,
-                        f32::from(bounds.top()) * scale,
-                        f32::from(bounds.right()) * scale,
-                        f32::from(bounds.bottom()) * scale,
-                    ],
-                    inverse: *inverse,
-                };
-                draw_paints(&mut clipped, paints, scale, glyphs, text_system);
+                Paint::Clipped {
+                    bounds,
+                    inverse,
+                    paints,
+                } => {
+                    let mut clipped = Clipped {
+                        target: &mut *target,
+                        rect: [
+                            f32::from(bounds.left()) * scale,
+                            f32::from(bounds.top()) * scale,
+                            f32::from(bounds.right()) * scale,
+                            f32::from(bounds.bottom()) * scale,
+                        ],
+                        inverse: *inverse,
+                    };
+                    self.draw(&mut clipped, paints);
+                }
+                Paint::Shape { paints, grown, cut } => self.shape(target, paints, *grown, cut),
             }
         }
     }
+
+    /// Draw `paints` apart as one shape, grown `grown` across and down,
+    /// cut out where `cut` covers it, and lay it over `target` once.
+    fn shape(&mut self, target: &mut dyn Target, paints: &[Paint], grown: [f32; 2], cut: &[Paint]) {
+        let grown = grown.map(|width| (width * self.scale).max(0.0));
+        let Some([left, top, right, bottom]) = self.extent(paints) else {
+            return;
+        };
+        // As far as it grows, and a pixel more for its soft edges.
+        let [across, down] = grown.map(|width| width + 1.0);
+        let (width, height) = target.size();
+        let within = |at: f32, limit: usize| (at.max(0.0) as usize).min(limit);
+        let rect = [
+            within((left - across).floor(), width),
+            within((top - down).floor(), height),
+            within((right + across).ceil(), width),
+            within((bottom + down).ceil(), height),
+        ];
+        if rect[0] >= rect[2] || rect[1] >= rect[3] {
+            return;
+        }
+        let mut shapes = std::mem::take(&mut self.shapes);
+        let silhouettes = std::mem::replace(&mut self.silhouettes, true);
+        shapes.shape.clear(target.size(), rect);
+        self.draw(&mut shapes.shape, paints);
+        shapes.grow(grown);
+        let cut = !cut.is_empty() && {
+            shapes.cut.clear(target.size(), rect);
+            self.draw(&mut shapes.cut, cut);
+            true
+        };
+        self.silhouettes = silhouettes;
+        shapes.lay(target, cut);
+        self.shapes = shapes;
+    }
+
+    /// The pixels `paints` cover at most, as their left, top, right and
+    /// bottom edges; none if they've nothing to cover them with.
+    fn extent(&mut self, paints: &[Paint]) -> Option<[f32; 4]> {
+        let scale = self.scale;
+        let mut extent: Option<[f32; 4]> = None;
+        for paint in paints {
+            let covered = match paint {
+                Paint::Box { bounds, .. } => Some([
+                    f32::from(bounds.left()) * scale,
+                    f32::from(bounds.top()) * scale,
+                    f32::from(bounds.right()) * scale,
+                    f32::from(bounds.bottom()) * scale,
+                ]),
+                Paint::Glyph(glyph) => {
+                    self.glyphs
+                        .get(glyph, scale, self.text_system)
+                        .map(|((left, top), raster)| {
+                            let (left, top) = (left as f32, top as f32);
+                            let (width, height) = (raster.size.width.0, raster.size.height.0);
+                            [left, top, left + width as f32, top + height as f32]
+                        })
+                }
+                Paint::Clipped { paints, .. } | Paint::Shape { paints, .. } => self.extent(paints),
+            };
+            extent = match (extent, covered) {
+                (Some([l, t, r, b]), Some([left, top, right, bottom])) => {
+                    Some([l.min(left), t.min(top), r.max(right), b.max(bottom)])
+                }
+                (extent, covered) => extent.or(covered),
+            };
+        }
+        extent
+    }
+}
+
+/// Shapes drawn apart before they're laid over a target, and room to grow
+/// them in: kept from one shape to the next, so they're allocated once.
+#[derive(Default)]
+struct Shapes {
+    shape: Layer,
+    /// What cuts the shape out.
+    cut: Layer,
+    grown: Vec<u16>,
+    row: Vec<u16>,
+    blocks: Vec<u16>,
+    signals: Vec<[f32; 3]>,
+}
+
+impl Shapes {
+    /// Grow `shape` by an ellipse `across` and `down` pixels wide: each
+    /// pixel the most of those within it, those just past its edge by as
+    /// much as it reaches them. Each row it reaches is worked out once,
+    /// for rows as far above and below.
+    fn grow(&mut self, [across, down]: [f32; 2]) {
+        if across <= 0.0 && down <= 0.0 {
+            return;
+        }
+        let width = self.shape.width();
+        let pixels = &self.shape.pixels;
+        let height = pixels.len() / width;
+        self.grown.clear();
+        self.grown.resize(pixels.len(), 0);
+        for (from, row) in pixels.chunks_exact(width).enumerate() {
+            if row.iter().all(|&pixel| pixel == 0) {
+                continue;
+            }
+            for rows in 0..=down.ceil() as usize {
+                let (half, weight) = ellipse_row(rows as f32, across, down);
+                if weight <= 0.0 {
+                    continue;
+                }
+                let (whole, part) = (half.floor() as usize, half.fract());
+                row_most(row, whole, &mut self.row, &mut self.blocks);
+                if part > 0.0 {
+                    for (x, most) in self.row.iter_mut().enumerate() {
+                        let before = x.checked_sub(whole + 1).map_or(0, |at| row[at]);
+                        let after = row.get(x + whole + 1).copied().unwrap_or(0);
+                        *most = (*most).max(scaled(before.max(after), part));
+                    }
+                }
+                if weight < 1.0 {
+                    for most in &mut self.row {
+                        *most = scaled(*most, weight);
+                    }
+                }
+                let above = from.checked_sub(rows);
+                let below = Some(from + rows).filter(|&to| rows > 0 && to < height);
+                for to in above.into_iter().chain(below) {
+                    let grown = &mut self.grown[to * width..(to + 1) * width];
+                    for (grown, &most) in grown.iter_mut().zip(&self.row) {
+                        *grown = (*grown).max(most);
+                    }
+                }
+            }
+        }
+        std::mem::swap(&mut self.shape.pixels, &mut self.grown);
+    }
+
+    /// Lay `shape` over `target`, each pixel once, cut out where the
+    /// `cut` layer covers it if it's `cut`.
+    fn lay(&mut self, target: &mut dyn Target, cut: bool) {
+        self.signals.clear();
+        let colors = self.shape.colors.iter();
+        self.signals.extend(colors.map(|&srgb| target.signal(srgb)));
+        let [left, top, ..] = self.shape.rect;
+        let width = self.shape.width();
+        for (at, &pixel) in self.shape.pixels.iter().enumerate() {
+            let mut alpha = covered(pixel);
+            if cut {
+                alpha *= 1.0 - covered(self.cut.pixels[at]);
+            }
+            if alpha > 0.0 {
+                let signal = self.signals[usize::from(pixel & 0xff)];
+                target.blend(left + at % width, top + at / width, signal, alpha);
+            }
+        }
+    }
+}
+
+/// How far across an ellipse `across` and `down` wide reaches `rows` down
+/// from its middle, and how much of that row it covers: all within it, the
+/// part of a row past its top or bottom it reaches.
+fn ellipse_row(rows: f32, across: f32, down: f32) -> (f32, f32) {
+    if rows <= down {
+        let tall = if down > 0.0 { rows / down } else { 0.0 };
+        (across * (1.0 - tall * tall).max(0.0).sqrt(), 1.0)
+    } else {
+        (0.0, (down + 1.0 - rows).max(0.0))
+    }
+}
+
+/// The most of `row` within `reach` of each of its pixels, nothing past
+/// its ends, into `most`, by van Herk and Gil-Werman's way: in `blocks`,
+/// the row with `reach` nothing either side, in blocks as wide as the
+/// reach both ways, and the most from the start of each block to each
+/// pixel, and from each pixel to its end.
+fn row_most(row: &[u16], reach: usize, most: &mut Vec<u16>, blocks: &mut Vec<u16>) {
+    most.clear();
+    if reach == 0 {
+        most.extend_from_slice(row);
+        return;
+    }
+    let window = 2 * reach + 1;
+    let length = (row.len() + 2 * reach).div_ceil(window) * window;
+    blocks.clear();
+    blocks.resize(3 * length, 0);
+    let (padded, from) = blocks.split_at_mut(length);
+    padded[reach..reach + row.len()].copy_from_slice(row);
+    let (from_start, to_end) = from.split_at_mut(length);
+    let starts = from_start.chunks_exact_mut(window);
+    let ends = to_end.chunks_exact_mut(window);
+    for ((block, starts), ends) in padded.chunks_exact(window).zip(starts).zip(ends) {
+        let mut most = 0;
+        for (&pixel, start) in block.iter().zip(starts) {
+            most = most.max(pixel);
+            *start = most;
+        }
+        let mut most = 0;
+        for (&pixel, end) in block.iter().zip(ends).rev() {
+            most = most.max(pixel);
+            *end = most;
+        }
+    }
+    let ends = to_end[..row.len()].iter();
+    most.extend(
+        ends.zip(&from_start[2 * reach..])
+            .map(|(&end, &start)| end.max(start)),
+    );
+}
+
+/// A shape drawn apart: over `rect` of a target's pixels (left, top,
+/// right and bottom), how much each is covered, the most of what's drawn
+/// over it, in the byte above which of `colors` covers it most, so the
+/// most covered is the greatest.
+#[derive(Default)]
+struct Layer {
+    target: (usize, usize),
+    rect: [usize; 4],
+    pixels: Vec<u16>,
+    colors: Vec<[f32; 3]>,
+}
+
+impl Layer {
+    /// Cleared over `rect` of a target `target` pixels across and down.
+    fn clear(&mut self, target: (usize, usize), rect: [usize; 4]) {
+        self.target = target;
+        self.rect = rect;
+        self.pixels.clear();
+        self.pixels.resize(self.width() * (rect[3] - rect[1]), 0);
+        self.colors.clear();
+    }
+
+    fn width(&self) -> usize {
+        self.rect[2] - self.rect[0]
+    }
+}
+
+impl Target for Layer {
+    fn size(&self) -> (usize, usize) {
+        self.target
+    }
+
+    /// As it is: its target's signal is taken as it's laid.
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        srgb
+    }
+
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        let [left, top, right, bottom] = self.rect;
+        if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
+            return;
+        }
+        let color = match self.colors.iter().position(|&color| color == signal) {
+            Some(color) => color,
+            None if self.colors.len() <= usize::from(u8::MAX) => {
+                self.colors.push(signal);
+                self.colors.len() - 1
+            }
+            None => return,
+        };
+        let pixel = &mut self.pixels[(y - top) * (right - left) + x - left];
+        *pixel = (*pixel).max(packed(alpha, color));
+    }
+}
+
+/// How much of a pixel `pixel`, packed, covers.
+fn covered(pixel: u16) -> f32 {
+    f32::from(pixel >> 8) / f32::from(u8::MAX)
+}
+
+/// `alpha` of the `color`th color, packed: as finely as a glyph's raster.
+fn packed(alpha: f32, color: usize) -> u16 {
+    let alpha = (alpha.clamp(0.0, 1.0) * f32::from(u8::MAX)).round() as u16;
+    alpha << 8 | color as u16
+}
+
+/// `pixel`, packed, `part` as covered.
+fn scaled(pixel: u16, part: f32) -> u16 {
+    packed(covered(pixel) * part, usize::from(pixel & 0xff))
 }
 
 /// A target drawn into only where a pixel's center is within `rect`
@@ -306,12 +631,15 @@ pub fn fill_rounded(
     }
 }
 
-/// Draw `glyph` from its `raster`, its top left pixel at `origin`.
+/// Draw `glyph` from its `raster`, its top left pixel at `origin`, an
+/// emoji in its own colors or (`silhouette`) by its outline in the
+/// glyph's.
 fn draw_glyph(
     target: &mut (impl Target + ?Sized),
     (left, top): (i32, i32),
     raster: &GlyphRaster,
     glyph: &LineGlyph,
+    silhouette: bool,
 ) {
     let (width, height) = (raster.size.width.0 as usize, raster.size.height.0 as usize);
     let (target_width, target_height) = target.size();
@@ -330,13 +658,15 @@ fn draw_glyph(
                 continue;
             };
             let i = (row * width + column) * bytes_per_pixel;
-            if glyph.is_emoji {
+            if glyph.is_emoji && !silhouette {
                 let [blue, green, red, alpha] =
                     [0, 1, 2, 3].map(|c| f32::from(raster.bytes[i + c]) / 255.0);
                 let signal = target.signal([red, green, blue]);
                 target.blend(x, y, signal, alpha);
             } else {
-                let coverage = f32::from(raster.bytes[i]) / 255.0;
+                // An emoji's outline is its alpha, after its blue, green
+                // and red.
+                let coverage = f32::from(raster.bytes[i + bytes_per_pixel - 1]) / 255.0;
                 target.blend(x, y, color, a * coverage);
             }
         }

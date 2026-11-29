@@ -91,6 +91,7 @@ fn paint(
         visible,
         area,
         controls_top: controls_showing.then(|| bounds.bottom() - layout.controls_height),
+        in_pixels: false,
     };
     let window_bounds = Bounds {
         origin: point(px(0.), px(0.)),
@@ -241,6 +242,13 @@ fn paint_mark(mark: &TextMark, window_bounds: Bounds<Pixels>, window: &mut Windo
                         paint_mark(mark, window_bounds, window, cx);
                     }
                 });
+            }
+        }
+        // Made only for pixels; were it ever made here, its marks as they
+        // are.
+        TextMark::Shape { marks, .. } => {
+            for mark in marks {
+                paint_mark(mark, window_bounds, window, cx);
             }
         }
     }

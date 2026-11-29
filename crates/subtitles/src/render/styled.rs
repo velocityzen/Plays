@@ -170,7 +170,10 @@ pub(crate) fn styled_marks(
         .filter_map(|text| shape(text, size, family, place, window))
         .collect();
     place_lines(&mut lines, place, places);
-    lines.iter().flat_map(marks).collect()
+    lines
+        .iter()
+        .flat_map(|line| marks(line, place.in_pixels))
+        .collect()
 }
 
 /// How many pixels a unit of `styled`'s script is, across and down: the
@@ -963,8 +966,9 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
 /// What a line draws, back to front: its shadow, its outline or boxes, its
 /// text, and its underlines and strikethroughs, which are outlined and
 /// shadowed with it; or for BorderStyle 4, a box behind it all; clipped, if
-/// it is.
-fn marks(line: &Line) -> Vec<TextMark> {
+/// it is. Its shadow and outline are each one shape `in_pixels`, copies of
+/// its text on screen.
+fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
     let parts = parts(line, align(line.styled.alignment));
     let text = |wrapped: &Rc<WrappedLine>, top: f32, offset: (f32, f32)| {
         row_mark(line, wrapped, top, offset)
@@ -978,47 +982,16 @@ fn marks(line: &Line) -> Vec<TextMark> {
         .flat_map(|(wrapped, part)| rule_bounds(wrapped, part, line))
         .collect();
     let mut marks = Vec::new();
-    let shadowed = (line.shadow[0], line.shadow[1]);
     if line.styled.border_style == BorderStyle::Box {
         marks.extend(box_marks(line, &parts));
     } else {
         if line.styled.border_style == BorderStyle::Back {
             marks.extend(back(line, &parts).map(|(bounds, color)| fill(bounds, color)));
         }
-        // Translucent shadows are drawn once, so they don't darken where
-        // copies would overlap.
-        let opaque = line
-            .text
-            .spans
-            .iter()
-            .all(|span| span.look.unwrap_or(PLAIN).shadow & 0xff == 0xff);
-        let outlined = line.outline.iter().any(|&width| width > 0.0);
-        let ring = ring(line.outline);
-        let mut around = vec![(0.0, 0.0)];
-        if opaque {
-            around.extend(&ring);
-        }
-        for (shadow, part) in line.shadows.iter().zip(&parts) {
-            for &(dx, dy) in &around {
-                marks.push(text(shadow, part.top, (dx + shadowed.0, dy + shadowed.1)));
-            }
-        }
-        if !line.shadows.is_empty() {
-            let grown = if opaque { line.outline } else { [0.0; 2] };
-            marks.extend(ruled.iter().map(|&(bounds, run)| {
-                fill(
-                    grow(bounds, grown) + point(px(shadowed.0), px(shadowed.1)),
-                    run.look.shadow,
-                )
-            }));
-        }
-        for (outline, part) in line.outlines.iter().zip(&parts) {
-            marks.extend(ring.iter().map(|&offset| text(outline, part.top, offset)));
-        }
-        if outlined {
-            marks.extend(ruled.iter().map(|&(bounds, run)| {
-                fill(grow(bounds, line.outline), outline_of(&run.look, run.first))
-            }));
+        if in_pixels {
+            marks.extend(shapes(line, &parts, &ruled));
+        } else {
+            marks.extend(copies(line, &parts, &ruled));
         }
     }
     for (wrapped, part) in line.fills.iter().zip(&parts) {
@@ -1038,6 +1011,95 @@ fn marks(line: &Line) -> Vec<TextMark> {
         }],
         None => marks,
     }
+}
+
+/// `line`'s shadow and outline as copies of its text and rules, as gpui
+/// draws them: its outline in rings around them, its shadow `line.shadow`
+/// off, around them too where it's opaque, once where it's see-through so
+/// it doesn't darken where copies would overlap.
+fn copies(line: &Line, parts: &[Part], ruled: &[(Bounds<Pixels>, Run)]) -> Vec<TextMark> {
+    let text = |wrapped: &Rc<WrappedLine>, top: f32, offset: (f32, f32)| {
+        row_mark(line, wrapped, top, offset)
+    };
+    let fill = |bounds, color| background(line, bounds, color);
+    let mut marks = Vec::new();
+    let shadowed = (line.shadow[0], line.shadow[1]);
+    let opaque = line
+        .text
+        .spans
+        .iter()
+        .all(|span| span.look.unwrap_or(PLAIN).shadow & 0xff == 0xff);
+    let outlined = line.outline.iter().any(|&width| width > 0.0);
+    let ring = ring(line.outline);
+    let mut around = vec![(0.0, 0.0)];
+    if opaque {
+        around.extend(&ring);
+    }
+    for (shadow, part) in line.shadows.iter().zip(parts) {
+        for &(dx, dy) in &around {
+            marks.push(text(shadow, part.top, (dx + shadowed.0, dy + shadowed.1)));
+        }
+    }
+    if !line.shadows.is_empty() {
+        let grown = if opaque { line.outline } else { [0.0; 2] };
+        marks.extend(ruled.iter().map(|&(bounds, run)| {
+            fill(
+                grow(bounds, grown) + point(px(shadowed.0), px(shadowed.1)),
+                run.look.shadow,
+            )
+        }));
+    }
+    for (outline, part) in line.outlines.iter().zip(parts) {
+        marks.extend(ring.iter().map(|&offset| text(outline, part.top, offset)));
+    }
+    if outlined {
+        marks.extend(ruled.iter().map(|&(bounds, run)| {
+            fill(grow(bounds, line.outline), outline_of(&run.look, run.first))
+        }));
+    }
+    marks
+}
+
+/// `line`'s shadow and outline, each one shape: its shadow, of its
+/// outlined letters and rules, `line.shadow` off; its outline, around
+/// them, cut out under its fill where that's see-through.
+fn shapes(line: &Line, parts: &[Part], ruled: &[(Bounds<Pixels>, Run)]) -> Vec<TextMark> {
+    let rows = |rows: &[Rc<WrappedLine>], offset: (f32, f32)| -> Vec<TextMark> {
+        rows.iter()
+            .zip(parts)
+            .map(|(row, part)| row_mark(line, row, part.top, offset))
+            .collect()
+    };
+    let rules = |(dx, dy): (f32, f32), color: &dyn Fn(Run) -> u32| -> Vec<TextMark> {
+        let off = point(px(dx), px(dy));
+        ruled
+            .iter()
+            .map(|&(bounds, run)| background(line, bounds + off, color(run)))
+            .collect()
+    };
+    let mut shapes = Vec::new();
+    let [dx, dy] = line.shadow;
+    if !line.shadows.is_empty() {
+        let mut marks = rows(&line.shadows, (dx, dy));
+        marks.extend(rules((dx, dy), &|run| run.look.shadow));
+        shapes.push(TextMark::Shape {
+            marks,
+            grown: line.outline,
+            cut: Vec::new(),
+        });
+    }
+    if line.outline.iter().any(|&width| width > 0.0) {
+        let mut marks = rows(&line.outlines, (0.0, 0.0));
+        marks.extend(rules((0.0, 0.0), &|run| outline_of(&run.look, run.first)));
+        let mut cut = rows(&line.fills, (0.0, 0.0));
+        cut.extend(rules((0.0, 0.0), &|run| fill_of(&run.look, run.first)));
+        shapes.push(TextMark::Shape {
+            marks,
+            grown: line.outline,
+            cut,
+        });
+    }
+    shapes
 }
 
 /// A row of `line` shaped as `wrapped`, from `top`, `offset` from where it

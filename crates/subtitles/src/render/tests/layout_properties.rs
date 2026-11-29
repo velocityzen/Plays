@@ -112,6 +112,14 @@ fn assert_finite(marks: &[TextMark]) {
                 assert!(finite(bounds), "{bounds:?}");
                 assert_finite(marks);
             }
+            TextMark::Shape { marks, grown, cut } => {
+                assert!(
+                    grown.iter().all(|w| w.is_finite() && *w >= 0.0),
+                    "{grown:?}"
+                );
+                assert_finite(marks);
+                assert_finite(cut);
+            }
         }
     }
 }
@@ -134,6 +142,7 @@ fn any_lines_in_any_style_lay_out_where_they_can_be_drawn(tc: TestCase) {
         visible: picture,
         area: picture,
         controls_top: tc.draw(gs::booleans()).then(|| px(height * 0.8)),
+        in_pixels: tc.draw(gs::booleans()),
     };
     let cue = Arc::new(CueContent {
         texts,

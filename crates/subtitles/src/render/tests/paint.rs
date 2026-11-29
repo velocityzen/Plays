@@ -182,6 +182,7 @@ fn place(framing: &dyn Framing) -> TextPlace<'_> {
         visible: block,
         area: block,
         controls_top: None,
+        in_pixels: false,
     }
 }
 
