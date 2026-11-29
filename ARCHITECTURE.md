@@ -488,6 +488,7 @@ flowchart TB
 - `src/ui/player/failed.rs`: a block whose drawing panics says why and stops
 - `src/ui/player/sound.rs`: a sound file's title, artist, album and quality
 - `src/ui/player/skip.rs`: Skip Intro, Skip Credits and Next Episode
+- `src/ui/player/up_next.rs`: the countdown to the next file
 - `src/ui/player/visualizer.rs`: what's drawn behind a sound file, a gpui
   shader
 - `src/ui/pip/` (macOS): frames to an `AVSampleBufferDisplayLayer` that

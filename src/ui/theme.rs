@@ -597,6 +597,10 @@ pub mod player {
     /// The cast menu: room for "Same as the App" and the app's output
     /// beside it.
     pub const CAST_MENU_WIDTH: Pixels = px(280.);
+    /// The ring counting down to the next file: its line's width, and how
+    /// big the seconds in it are, and the cross they turn into.
+    pub const UP_NEXT_RING_WIDTH: Pixels = px(2.);
+    pub const UP_NEXT_SECONDS: Pixels = px(10.);
 }
 
 /// The console over a block (`~`).

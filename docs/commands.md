@@ -140,6 +140,15 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.chapter_changed`](#blockplaybackchapter_changed), [`block.playback.opened`](#blockplaybackopened), [`block.playback.playing`](#blockplaybackplaying).
 
+#### Stay on This File
+
+`block.playback.stay`: Stop at the end of the file rather than play on to the next in its playlist, or its next episode, as the cross on the countdown to it does: its last seconds show Next Episode to play it by hand instead. For this file only.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
 #### Go to Chapter
 
 `block.playback.go_to_chapter`: Play from the start of a chapter.

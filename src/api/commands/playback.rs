@@ -156,6 +156,17 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.playing",
     ])
     .keywords(&["intro", "opening", "credits", "ending", "episode", "next"]),
+    Spec::block(
+        "block.playback.stay",
+        "Stay on This File",
+        "Stop at the end of the file rather than play on to the next in its playlist, or its \
+         next episode, as the cross on the countdown to it does: its last seconds show Next \
+         Episode to play it by hand instead. For this file only.",
+        |player, _, cx| player.stay(cx),
+    )
+    .keywords(&["cancel", "next", "episode", "countdown", "autoplay", "up next", "stop"])
+    // Whether going on to the next file at its end is called off.
+    .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.stays()))),
     Spec::block_with(
         "block.playback.go_to_chapter",
         "Go to Chapter",

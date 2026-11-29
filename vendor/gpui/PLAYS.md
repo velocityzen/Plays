@@ -500,7 +500,8 @@ styles are only painted with. Files the system drags out of a window draw
 it again, as nothing else would once the mouse has left it.
 `Window::run_next_frame` (test builds only) does what a window asked to do
 next frame, as the test platform never asks for one, so a test can tell
-it animates.
+it animates. `Window::painted_paths` (test builds only) gives each path
+drawn, its bounds and color, as `painted_quads` does each quad.
 
 `src/elements/div.rs`: how far a box scrolls counts its border as well as
 its padding, so a bordered box scrolls to its last pixels, where it

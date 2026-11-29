@@ -35,6 +35,8 @@ GPU-accelerated UI framework.
 - Previous and next file in the folder or playlist
 - The next episode in the folder once one ends, numbered one more,
   padded or not, as Settings → Playback says
+- A countdown over a video's last 15 seconds to the next file, its cross
+  to stay on this one
 - Open Recent
 - Files resume where they were left, with their tracks, picture
   adjustments and delays

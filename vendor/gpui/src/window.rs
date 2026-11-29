@@ -3219,6 +3219,27 @@ impl Window {
         asked
     }
 
+    /// Plays: the paths the window drew last, for tests: each one's bounds
+    /// and color.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_paths(&self) -> Vec<(Bounds<Pixels>, Background)> {
+        let scale_factor = self.scale_factor();
+        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
+        self.rendered_frame
+            .scene
+            .paths
+            .iter()
+            .map(|path| {
+                let bounds = path.bounds;
+                let bounds = Bounds::new(
+                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
+                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
+                );
+                (bounds, path.color)
+            })
+            .collect()
+    }
+
     /// Plays: the quads the window drew last, for tests: each one's bounds
     /// and background.
     #[cfg(any(test, feature = "test-support"))]

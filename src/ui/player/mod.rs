@@ -23,6 +23,7 @@ mod sound;
 pub mod speed;
 mod sync;
 mod tracks;
+mod up_next;
 mod visualizer;
 
 use std::cell::Cell;
@@ -116,6 +117,9 @@ pub struct PlayerView {
     /// Settings → Playback can have them; for the previous and next
     /// buttons in place of its folder's.
     playlist: Option<Playlist>,
+    /// Going on to the next file at the end of this one is called off, as
+    /// its countdown's cross does (`stay`).
+    stays: bool,
     graveyard: Graveyard,
     seek_drag: Rc<Cell<bool>>,
     volume_drag: Rc<Cell<bool>>,
@@ -327,6 +331,7 @@ impl PlayerView {
             sound: None,
             window_press: None,
             drawing_failed: None,
+            stays: false,
             #[cfg(test)]
             window_moves: 0,
             #[cfg(test)]
@@ -438,7 +443,7 @@ impl PlayerView {
     /// file in its playlist, if it has one, else, as Settings say, its next
     /// episode in its folder (`Neighbors::next_episode`).
     fn play_on(&mut self, cx: &mut Context<Self>) {
-        if !self.playback.played_out() {
+        if !self.playback.played_out() || self.stays {
             return;
         }
         let next = match &mut self.playlist {
@@ -535,6 +540,7 @@ impl PlayerView {
         self.tracks_open = false;
         self.hidden_subtitles = None;
         self.osd = None;
+        self.stays = false;
         if let Some(device) = casting {
             self.cast_once_known(device, autoplay, cx);
         }
@@ -807,7 +813,9 @@ impl PlayerView {
         let bars = self.render_bars(&reveal, info.as_deref(), &theme, window, cx);
         let osd = self.render_osd(window, cx);
         let console = self.render_console();
-        let skip = self.render_skip(cx);
+        // The countdown to the next file shows where skipping's button
+        // would, in its place.
+        let skip = self.render_up_next(cx).or_else(|| self.render_skip(cx));
 
         let surface = self.render_surface(window, cx);
 

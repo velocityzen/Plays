@@ -33,6 +33,10 @@ const ONLY: &[(&str, &str)] = &[
         "an intro or credits are one file's, skipped as its own button shows them",
     ),
     (
+        "block.playback.stay",
+        "going on to the next file is one file's, called off as its own countdown shows it",
+    ),
+    (
         "block.subtitles.bigger",
         "how subtitles look is a setting every file's follow: it acts on every window",
     ),

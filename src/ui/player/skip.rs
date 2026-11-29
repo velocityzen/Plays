@@ -79,7 +79,7 @@ impl PlayerView {
     }
 
     /// Play the next episode, as `has_next_episode` finds it.
-    fn open_next_episode(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_next_episode(&mut self, cx: &mut Context<Self>) {
         if self.playlist.is_some() {
             self.open_neighbor(1, cx);
         } else if let Some(next) = self.next_episode().map(Path::to_owned) {
