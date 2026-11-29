@@ -214,6 +214,34 @@ struct ShaderBlurLayData {
     b_clip_edges: gpu::BufferPiece,
 }
 
+/// Plays: what a shape's pass grows, as in shaders.wgsl: its region of the
+/// viewport (left, top, right and bottom), and how far it grows it across
+/// and down.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GrowPassParams {
+    region: [f32; 4],
+    grown: [f32; 2],
+    pad: [f32; 2],
+}
+
+#[derive(blade_macros::ShaderData)]
+struct ShaderGrowPassData {
+    globals: GlobalParams,
+    grow_pass: GrowPassParams,
+    t_blur_source: gpu::TextureView,
+}
+
+/// Plays: how quads and sprites are drawn: over what's drawn, as one
+/// shape, the most of them and it kept, or cutting one out, taking away as
+/// much of it as they cover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Blending {
+    Over,
+    Most,
+    Cut,
+}
+
 /// Plays: what's drawn in a blur, and room to blur it, for a size.
 struct BlurTextures {
     size: gpu::Extent,
@@ -371,6 +399,11 @@ struct BladePipelines {
     /// lays it over what's under it.
     blur_pass: gpu::RenderPipeline,
     blur_lay: gpu::RenderPipeline,
+    /// Plays: draw quads, glyphs and images as one shape, and as cutting
+    /// one out (see `Blending`), and grow one, replacing what was there.
+    shape_most: [gpu::RenderPipeline; 3],
+    shape_cut: [gpu::RenderPipeline; 3],
+    grow_pass: gpu::RenderPipeline,
 }
 
 impl BladePipelines {
@@ -398,6 +431,7 @@ impl BladePipelines {
         shader.check_struct_size::<BackdropPassParams>();
         shader.check_struct_size::<BlurPassParams>();
         shader.check_struct_size::<BlurLayParams>();
+        shader.check_struct_size::<GrowPassParams>();
         shader.check_struct_size::<Backdrop>();
         shader.check_struct_size::<Visualizer>();
 
@@ -412,6 +446,58 @@ impl BladePipelines {
             blend: Some(blend_mode),
             write_mask: gpu::ColorWrites::default(),
         }];
+        // Plays: quads and sprites as one shape, or cutting one out.
+        let shaped_kinds = [
+            (ShaderQuadsData::layout(), "vs_quad", "fs_quad"),
+            (
+                ShaderMonoSpritesData::layout(),
+                "vs_mono_sprite",
+                "fs_mono_sprite",
+            ),
+            (
+                ShaderPolySpritesData::layout(),
+                "vs_poly_sprite",
+                "fs_poly_sprite",
+            ),
+        ];
+        let shaped = |name, operation, src_factor, dst_factor| {
+            let component = gpu::BlendComponent {
+                src_factor,
+                dst_factor,
+                operation,
+            };
+            let color_targets = &[gpu::ColorTargetState {
+                format: surface_info.format,
+                blend: Some(gpu::BlendState {
+                    color: component,
+                    alpha: component,
+                }),
+                write_mask: gpu::ColorWrites::default(),
+            }];
+            shaped_kinds.each_ref().map(|(layout, vertex, fragment)| {
+                gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                    name,
+                    data_layouts: &[layout],
+                    vertex: shader.at(vertex),
+                    vertex_fetches: &[],
+                    primitive: gpu::PrimitiveState {
+                        topology: gpu::PrimitiveTopology::TriangleStrip,
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    fragment: Some(shader.at(fragment)),
+                    color_targets,
+                    multisample_state: gpu::MultisampleState::default(),
+                })
+            })
+        };
+        let (one, zero, unseen) = (
+            gpu::BlendFactor::One,
+            gpu::BlendFactor::Zero,
+            gpu::BlendFactor::OneMinusSrcAlpha,
+        );
+        let shape_most = shaped("shape-most", gpu::BlendOperation::Max, one, one);
+        let shape_cut = shaped("shape-cut", gpu::BlendOperation::Add, zero, unseen);
 
         Self {
             quads: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
@@ -644,6 +730,41 @@ impl BladePipelines {
                 }],
                 multisample_state: gpu::MultisampleState::default(),
             }),
+            shape_most,
+            shape_cut,
+            grow_pass: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                name: "grow-pass",
+                data_layouts: &[&ShaderGrowPassData::layout()],
+                vertex: shader.at("vs_grow_pass"),
+                vertex_fetches: &[],
+                primitive: gpu::PrimitiveState {
+                    topology: gpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                fragment: Some(shader.at("fs_grow_pass")),
+                color_targets: &[gpu::ColorTargetState {
+                    format: surface_info.format,
+                    blend: None,
+                    write_mask: gpu::ColorWrites::default(),
+                }],
+                multisample_state: gpu::MultisampleState::default(),
+            }),
+        }
+    }
+
+    /// Plays: the pipeline quads (`kind` 0), glyphs (1) or images (2) are
+    /// drawn with, `over` what's drawn or as a shape's.
+    fn blended<'a>(
+        &'a self,
+        over: &'a gpu::RenderPipeline,
+        kind: usize,
+        blending: Blending,
+    ) -> &'a gpu::RenderPipeline {
+        match blending {
+            Blending::Over => over,
+            Blending::Most => &self.shape_most[kind],
+            Blending::Cut => &self.shape_cut[kind],
         }
     }
 
@@ -663,6 +784,10 @@ impl BladePipelines {
         gpu.destroy_render_pipeline(&mut self.visualizers);
         gpu.destroy_render_pipeline(&mut self.blur_pass);
         gpu.destroy_render_pipeline(&mut self.blur_lay);
+        for pipeline in self.shape_most.iter_mut().chain(&mut self.shape_cut) {
+            gpu.destroy_render_pipeline(pipeline);
+        }
+        gpu.destroy_render_pipeline(&mut self.grow_pass);
     }
 }
 
@@ -1044,20 +1169,70 @@ impl BladeRenderer {
             .map(|textures| textures.textures)
     }
 
-    /// Plays: blur what's drawn in the first of `textures` as `layer` says,
-    /// a kernel at a time from one into the other, across then down, over
-    /// its region; hand back which has it.
-    fn blur(
+    /// Plays: grow the shape drawn in the first of `textures` as `layer`
+    /// says, a pass at a time from one into the other, over its region;
+    /// hand back which has it. What isn't a shape is left as it is.
+    fn grow(
         &mut self,
         layer: &BlurLayer,
         textures: &[(gpu::Texture, gpu::TextureView); 2],
         globals: GlobalParams,
     ) -> usize {
         let [width, height] = globals.viewport_size;
-        let Some(region) = layer.region(Size { width, height }) else {
+        let (Some(grown), Some(region)) = (layer.grown, layer.region(Size { width, height }))
+        else {
             return 0;
         };
+        let (passes, each) = grown.passes();
+        let params = GrowPassParams {
+            region,
+            grown: each,
+            pad: [0.; 2],
+        };
         let mut at = 0;
+        for _ in 0..passes {
+            if let mut pass = self.command_encoder.render(
+                "grow pass",
+                gpu::RenderTargetSet {
+                    colors: &[gpu::RenderTarget {
+                        view: textures[1 - at].1,
+                        init_op: gpu::InitOp::Load,
+                        finish_op: gpu::FinishOp::Store,
+                    }],
+                    depth_stencil: None,
+                },
+            ) {
+                let mut encoder = pass.with(&self.pipelines.grow_pass);
+                encoder.bind(
+                    0,
+                    &ShaderGrowPassData {
+                        globals,
+                        grow_pass: params,
+                        t_blur_source: textures[at].1,
+                    },
+                );
+                encoder.draw(0, 4, 0, 1);
+            }
+            at = 1 - at;
+        }
+        at
+    }
+
+    /// Plays: blur what's drawn in `textures[at]` as `layer` says, a kernel
+    /// at a time from one into the other, across then down, over its
+    /// region; hand back which has it.
+    fn blur(
+        &mut self,
+        layer: &BlurLayer,
+        textures: &[(gpu::Texture, gpu::TextureView); 2],
+        at: usize,
+        globals: GlobalParams,
+    ) -> usize {
+        let [width, height] = globals.viewport_size;
+        let Some(region) = layer.region(Size { width, height }) else {
+            return at;
+        };
+        let mut at = at;
         for (axis, sigma) in layer.blur.sigma.into_iter().enumerate() {
             layer.blur.kernels(sigma, |kernel| {
                 let mut params = BlurPassParams {
@@ -1272,23 +1447,36 @@ impl BladeRenderer {
         let b_projections = unsafe { self.instance_belt.alloc_typed(projections, &self.gpu) };
 
         // Plays: what's in a blur is drawn into the first of these, then
-        // blurred and laid over the frame.
+        // blurred and laid over the frame; a shape's is grown into either,
+        // the one it's in once it's grown. Quads and sprites in a shape are
+        // drawn premultiplied, the most of them kept.
         let mut blurring: Option<[(gpu::Texture, gpu::TextureView); 2]> = None;
+        let mut grown: Option<usize> = None;
+        let mut blending = Blending::Over;
+        let shaped_globals = GlobalParams {
+            premultiplied_alpha: 1,
+            ..globals
+        };
 
         profiling::scope!("render pass");
         for batch in scene.batches() {
             let (drawing_into, drawing_into_view) = match blurring {
-                Some([(texture, view), _]) => (texture, view),
+                Some(textures) => textures[grown.unwrap_or(0)],
                 None => (frame.texture(), frame.texture_view()),
+            };
+            let blended_globals = match blending {
+                Blending::Most => shaped_globals,
+                Blending::Over | Blending::Cut => globals,
             };
             match batch {
                 PrimitiveBatch::Quads(quads) => {
                     let instance_buf = unsafe { self.instance_belt.alloc_typed(quads, &self.gpu) };
-                    let mut encoder = pass.with(&self.pipelines.quads);
+                    let pipeline = self.pipelines.blended(&self.pipelines.quads, 0, blending);
+                    let mut encoder = pass.with(pipeline);
                     encoder.bind(
                         0,
                         &ShaderQuadsData {
-                            globals,
+                            globals: blended_globals,
                             b_quads: instance_buf,
                             b_clip_shapes,
                             b_clip_edges,
@@ -1398,11 +1586,13 @@ impl BladeRenderer {
                     let tex_info = self.atlas.get_texture_info(texture_id);
                     let instance_buf =
                         unsafe { self.instance_belt.alloc_typed(sprites, &self.gpu) };
-                    let mut encoder = pass.with(&self.pipelines.mono_sprites);
+                    let pipeline =
+                        (self.pipelines).blended(&self.pipelines.mono_sprites, 1, blending);
+                    let mut encoder = pass.with(pipeline);
                     encoder.bind(
                         0,
                         &ShaderMonoSpritesData {
-                            globals,
+                            globals: blended_globals,
                             gamma_ratios: self.rendering_parameters.gamma_ratios,
                             grayscale_enhanced_contrast: self
                                 .rendering_parameters
@@ -1424,11 +1614,13 @@ impl BladeRenderer {
                     let tex_info = self.atlas.get_texture_info(texture_id);
                     let instance_buf =
                         unsafe { self.instance_belt.alloc_typed(sprites, &self.gpu) };
-                    let mut encoder = pass.with(&self.pipelines.poly_sprites);
+                    let pipeline =
+                        (self.pipelines).blended(&self.pipelines.poly_sprites, 2, blending);
+                    let mut encoder = pass.with(pipeline);
                     encoder.bind(
                         0,
                         &ShaderPolySpritesData {
-                            globals,
+                            globals: blended_globals,
                             t_sprite: tex_info.raw_view,
                             s_sprite: self.atlas_sampler,
                             b_poly_sprites: instance_buf,
@@ -1518,8 +1710,11 @@ impl BladeRenderer {
                 }
                 // Plays: what's in a blur is drawn alone, cleared first, then
                 // blurred and laid over what's under it.
-                PrimitiveBatch::BlurStart => {
+                PrimitiveBatch::BlurStart(layer) => {
                     drop(pass);
+                    if layer.grown.is_some() {
+                        blending = Blending::Most;
+                    }
                     blurring = self.blur_textures();
                     let (view, init_op) = match blurring {
                         Some([(_, view), _]) => (
@@ -1540,11 +1735,36 @@ impl BladeRenderer {
                         },
                     );
                 }
+                // Plays: a shape's grown, then cut out by what's drawn over
+                // it.
+                PrimitiveBatch::BlurCut(layer) => {
+                    drop(pass);
+                    blending = Blending::Cut;
+                    grown = blurring.map(|textures| self.grow(layer, &textures, globals));
+                    let view = match (blurring, grown) {
+                        (Some(textures), Some(at)) => textures[at].1,
+                        _ => frame.texture_view(),
+                    };
+                    pass = self.command_encoder.render(
+                        "cut",
+                        gpu::RenderTargetSet {
+                            colors: &[gpu::RenderTarget {
+                                view,
+                                init_op: gpu::InitOp::Load,
+                                finish_op: gpu::FinishOp::Store,
+                            }],
+                            depth_stencil: None,
+                        },
+                    );
+                }
                 PrimitiveBatch::BlurEnd(layer) => {
                     drop(pass);
-                    let blurred = blurring
-                        .take()
-                        .map(|textures| textures[self.blur(layer, &textures, globals)].1);
+                    blending = Blending::Over;
+                    let blurred = blurring.take().map(|textures| {
+                        let at =
+                            (grown.take()).unwrap_or_else(|| self.grow(layer, &textures, globals));
+                        textures[self.blur(layer, &textures, at, globals)].1
+                    });
                     pass = self.command_encoder.render(
                         "main",
                         gpu::RenderTargetSet {

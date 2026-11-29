@@ -24,6 +24,7 @@ float clip_shape_alpha(float2 position, uint shape,
                        constant ClipShape *clip_shapes,
                        constant ClipEdge *clip_edges);
 float clip_edge_right_of(ClipEdge edge, float right, float y);
+float4 premultiplied(float4 color);
 struct Projected {
   float4 position;
   float4 clip_distance;
@@ -115,13 +116,10 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
 
-fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
-                              constant Quad *quads
-                              [[buffer(QuadInputIndex_Quads)]],
-                              constant ClipShape *clip_shapes
-                              [[buffer(QuadInputIndex_ClipShapes)]],
-                              constant ClipEdge *clip_edges
-                              [[buffer(QuadInputIndex_ClipEdges)]]) {
+// Plays: what a quad draws, unmultiplied.
+float4 quad_color(QuadFragmentInput input, constant Quad *quads,
+                  constant ClipShape *clip_shapes,
+                  constant ClipEdge *clip_edges) {
   Quad quad = quads[input.quad_id];
   // Plays: how much of it its clip shape lets show.
   float shown = clip_shape_alpha(input.position.xy, quad.clip_shape,
@@ -429,6 +427,28 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
 
   return color * float4(1.0, 1.0, 1.0,
                         shown * saturate(antialias_threshold - outer_sdf));
+}
+
+fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+                              constant Quad *quads
+                              [[buffer(QuadInputIndex_Quads)]],
+                              constant ClipShape *clip_shapes
+                              [[buffer(QuadInputIndex_ClipShapes)]],
+                              constant ClipEdge *clip_edges
+                              [[buffer(QuadInputIndex_ClipEdges)]]) {
+  return quad_color(input, quads, clip_shapes, clip_edges);
+}
+
+// Plays: as one shape (see `BlurLayer` in scene.rs), premultiplied, as
+// what it's drawn over keeps the most of it and that.
+fragment float4 quad_most_fragment(QuadFragmentInput input [[stage_in]],
+                              constant Quad *quads
+                              [[buffer(QuadInputIndex_Quads)]],
+                              constant ClipShape *clip_shapes
+                              [[buffer(QuadInputIndex_ClipShapes)]],
+                              constant ClipEdge *clip_edges
+                              [[buffer(QuadInputIndex_ClipEdges)]]) {
+  return premultiplied(quad_color(input, quads, clip_shapes, clip_edges));
 }
 
 // Returns the dash velocity of a corner given the dash velocity of the two
@@ -774,12 +794,10 @@ vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
       sprite.clip_shape};
 }
 
-fragment float4 monochrome_sprite_fragment(
-    MonochromeSpriteFragmentInput input [[stage_in]],
-    constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
-    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
-    constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
-    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
+// Plays: what a glyph draws, unmultiplied.
+float4 monochrome_sprite_color(MonochromeSpriteFragmentInput input,
+    constant MonochromeSprite *sprites, texture2d<float> atlas_texture,
+    constant ClipShape *clip_shapes, constant ClipEdge *clip_edges) {
   if (any(input.clip_distance < float4(0.0))) {
     return float4(0.0);
   }
@@ -793,6 +811,26 @@ fragment float4 monochrome_sprite_fragment(
   color.a *= sample.a * clip_shape_alpha(input.position.xy, input.clip_shape,
                                          clip_shapes, clip_edges);
   return color;
+}
+
+fragment float4 monochrome_sprite_fragment(
+    MonochromeSpriteFragmentInput input [[stage_in]],
+    constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
+    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
+    constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
+  return monochrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges);
+}
+
+// Plays: as one shape (see `BlurLayer` in scene.rs), premultiplied, as
+// what it's drawn over keeps the most of it and that.
+fragment float4 monochrome_sprite_most_fragment(
+    MonochromeSpriteFragmentInput input [[stage_in]],
+    constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
+    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
+    constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
+  return premultiplied(monochrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges));
 }
 
 struct PolychromeSpriteVertexOutput {
@@ -848,12 +886,10 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
 
-fragment float4 polychrome_sprite_fragment(
-    PolychromeSpriteFragmentInput input [[stage_in]],
-    constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
-    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
-    constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
-    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
+// Plays: what an image draws, unmultiplied.
+float4 polychrome_sprite_color(PolychromeSpriteFragmentInput input,
+    constant PolychromeSprite *sprites, texture2d<float> atlas_texture,
+    constant ClipShape *clip_shapes, constant ClipEdge *clip_edges) {
   PolychromeSprite sprite = sprites[input.sprite_id];
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
@@ -876,6 +912,26 @@ fragment float4 polychrome_sprite_fragment(
              clip_shape_alpha(input.position.xy, sprite.clip_shape,
                               clip_shapes, clip_edges);
   return color;
+}
+
+fragment float4 polychrome_sprite_fragment(
+    PolychromeSpriteFragmentInput input [[stage_in]],
+    constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
+    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
+    constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
+  return polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges);
+}
+
+// Plays: as one shape (see `BlurLayer` in scene.rs), premultiplied, as
+// what it's drawn over keeps the most of it and that.
+fragment float4 polychrome_sprite_most_fragment(
+    PolychromeSpriteFragmentInput input [[stage_in]],
+    constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
+    texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
+    constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
+  return premultiplied(polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges));
 }
 
 struct PathRasterizationVertexOutput {
@@ -2123,4 +2179,85 @@ fragment float4 blur_lay_fragment(
   float shown = clip_shape_alpha(input.position.xy, params->clip_shape,
                                  clip_shapes, clip_edges);
   return float4(color.rgb, min(color.a, 1.0)) * shown;
+}
+
+// Plays: `color`, unmultiplied, premultiplied.
+float4 premultiplied(float4 color) {
+  return float4(color.rgb * color.a, color.a);
+}
+
+// Plays: shapes (see `BlurLayer` and `Grown` in scene.rs). What's in one is
+// drawn alone, each pixel the most of what's drawn over it, premultiplied,
+// grown by `grow_pass_*` an ellipse at a time, cut out by what's drawn over
+// it then, which takes away as much of it as it covers, and blurred and
+// laid over what's under it as a blur is.
+
+// What a pass grows, in the viewport's pixels: its `region` (left, top,
+// right and bottom), nothing past which is read, and how far it grows it
+// across and down. As `GrowPassParams` in Rust.
+struct GrowPassParams {
+  float4 region;
+  float2 grown;
+  float2 pad;
+};
+
+vertex BlurVertexOutput grow_pass_vertex(
+    uint unit_vertex_id [[vertex_id]],
+    constant float2 *unit_vertices [[buffer(BlurPassInputIndex_Vertices)]],
+    constant GrowPassParams *params [[buffer(BlurPassInputIndex_Params)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(BlurPassInputIndex_ViewportSize)]]) {
+  return blur_region_vertex(unit_vertices[unit_vertex_id], params->region,
+                            viewport_size);
+}
+
+// The most of what's within an ellipse `grown` wide across and down of each
+// pixel, none past the region, as Plays' raster grows shapes: of each row
+// it reaches, all of it within it, and the pixels just past it as far as it
+// reaches them; of a row past its top or bottom, as much as it reaches it.
+// Of what's as much, the first.
+fragment float4 grow_pass_fragment(
+    BlurVertexOutput input [[stage_in]],
+    constant GrowPassParams *params [[buffer(BlurPassInputIndex_Params)]],
+    texture2d<float> source [[texture(BlurPassInputIndex_Source)]]) {
+  float2 pixel = floor(input.position.xy);
+  float4 region = params->region;
+  float across = params->grown.x;
+  float down = params->grown.y;
+  float4 most = float4(0.0);
+  int rows = int(ceil(down));
+  for (int row = 0; row <= rows && most.a < 1.0; row++) {
+    float half_width = 0.0;
+    float weight = 1.0;
+    if (float(row) <= down) {
+      float tall = down > 0.0 ? float(row) / down : 0.0;
+      half_width = across * sqrt(max(1.0 - tall * tall, 0.0));
+    } else {
+      weight = max(down + 1.0 - float(row), 0.0);
+    }
+    if (weight <= 0.0) {
+      continue;
+    }
+    float whole = floor(half_width);
+    float part = half_width - whole;
+    int reach = int(whole) + (part > 0.0 ? 1 : 0);
+    for (int side = -1; side <= 1; side += 2) {
+      float y = pixel.y + float(side * row);
+      if ((row == 0 && side > 0) || y < region.y || y >= region.w) {
+        continue;
+      }
+      for (int i = -reach; i <= reach; i++) {
+        float x = pixel.x + float(i);
+        if (x < region.x || x >= region.z) {
+          continue;
+        }
+        float scale = weight * (float(abs(i)) > whole ? part : 1.0);
+        float4 texel = source.read(uint2(uint(x), uint(y))) * scale;
+        if (texel.a > most.a) {
+          most = texel;
+        }
+      }
+    }
+  }
+  return most;
 }

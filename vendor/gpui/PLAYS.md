@@ -210,9 +210,9 @@ Windows' only have the new fields and draw sprites as they are):
   `render_offscreen_projected` draws sprites through one off screen, on
   Metal.
 
-Blurs (`src/scene.rs`, `src/window.rs`, `src/bounds_tree.rs`,
+Blurs and shapes (`src/scene.rs`, `src/window.rs`, `src/bounds_tree.rs`,
 `src/test.rs`, `build.rs`, both renderers and their shaders; Windows draws
-what's in one unblurred):
+what's in one as it is):
 
 - `Window::with_blur(blur, f)` draws what `f` paints alone, blurred as
   libass blurs: a Gaussian of `Blur::sigma` across and down, cut at three
@@ -236,10 +236,31 @@ what's in one unblurred):
   (`blur_pass`), nothing read past where it's drawn, then lay it over the
   frame (`blur_lay`). Nothing past the window is drawn, so nothing past
   it blurs onto it.
+- `Window::with_shape(grown, blur, paint)` draws what `paint` paints
+  first alone as one shape, each pixel the most of what's painted over
+  it; grows it by an ellipse `grown` wide across and down, each pixel the
+  most of those within it, those just past its edge as far as it reaches
+  them; cuts it out by what `paint` paints then, as far as that covers
+  it; then blurs and lays it as `with_blur` does. Within a blur, it's
+  drawn as it is, and what cuts it out is left out. `Window::draws_shapes`
+  says whether shapes and blurs are drawn so: not on Windows. Plays draws
+  ASS lines' outlines and shadows with it.
+- The scene draws a shape at two draw orders, what's in it and what cuts
+  it out (`Scene::push_shape`, `cut_shape`); batches stop between them
+  too (`PrimitiveBatch::BlurCut`).
+- Both renderers draw quads and sprites in a shape premultiplied, the
+  most of each channel kept (`*_most_fragment` on Metal,
+  `premultiplied_alpha` on Blade); grow it between the blur's textures
+  (`grow_pass`), as far as `GROW_REACH` device pixels a pass, past that in
+  even passes, which soften its edge a little apart from one, at most
+  `GROWN_MOST`; then draw what cuts it out erasing it. An emoji in a shape
+  grows in its own colors.
 - Test support: `Window::painted_blurs` gives each blur drawn last, where,
   how much, and how many quads and sprites it blurs;
-  `render_offscreen_blurred` draws quads and sprites blurred off screen,
-  on Metal.
+  `Window::painted_shapes` each shape, how far it's grown, and how many
+  cut it out too; `render_offscreen_blurred` and
+  `render_offscreen_shaped` draw quads and sprites blurred, or as a
+  shape, off screen, on Metal.
 
 `src/text_system/line.rs`: a line of text paints in a layer as wide as
 the width it is aligned in, not just as wide as the text. Centered text

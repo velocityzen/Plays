@@ -190,6 +190,7 @@ pub fn render_offscreen(
         &[],
         None,
         None,
+        None,
     )
 }
 
@@ -214,6 +215,7 @@ pub fn render_offscreen_clipped(
         sprites,
         None,
         None,
+        None,
     )
 }
 
@@ -235,6 +237,7 @@ pub fn render_offscreen_projected(
         &[],
         sprites,
         Some(projection),
+        None,
         None,
     )
 }
@@ -260,5 +263,35 @@ pub fn render_offscreen_blurred(
         sprites,
         None,
         Some(blur),
+        None,
+    )
+}
+
+/// Plays: draws `quads` and `sprites` as `render_offscreen_blurred` does,
+/// but as one shape (see `Window::with_shape`): each pixel the most of
+/// them, grown by an ellipse `grown` device pixels wide across and down,
+/// cut out by `cuts`, then blurred by `blur`. On Metal, for now.
+#[cfg(target_os = "macos")]
+pub fn render_offscreen_shaped(
+    size: crate::Size<crate::DevicePixels>,
+    quads: &[(crate::Bounds<crate::Pixels>, crate::Background)],
+    sprites: &[(crate::Bounds<crate::Pixels>, bool)],
+    shapes: &[(&[[crate::Point<crate::Pixels>; 2]], bool)],
+    (grown, cuts): (
+        [f32; 2],
+        &[(crate::Bounds<crate::Pixels>, crate::Background)],
+    ),
+    blur: crate::Blur,
+) -> Vec<[f32; 4]> {
+    crate::platform::metal_renderer::render_offscreen(
+        size,
+        quads,
+        &[],
+        &[],
+        shapes,
+        sprites,
+        None,
+        Some(blur),
+        Some((grown, cuts)),
     )
 }

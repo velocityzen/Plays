@@ -100,7 +100,7 @@ pub fn text_overlay(
         visible: bounds,
         area: bounds,
         controls_top: None,
-        in_pixels: true,
+        as_shapes: true,
     };
     let family = layout::family(&style, font);
     let mut paints = Vec::new();
@@ -177,7 +177,7 @@ fn add_paints(mark: TextMark, paints: &mut Vec<Paint>) {
             for mark in cut {
                 add_paints(mark, &mut cutting);
             }
-            cutting.retain_mut(cuts);
+            cutting.retain(cuts);
             paints.push(Paint::Shape {
                 paints: shape,
                 grown,
@@ -208,21 +208,18 @@ fn add_paints(mark: TextMark, paints: &mut Vec<Paint>) {
 }
 
 /// Whether `paint` cuts out a shape under it, being in a color that isn't
-/// opaque, as a see-through or fading fill is; made opaque, as it cuts
-/// wholly where it covers.
-fn cuts(paint: &mut Paint) -> bool {
+/// clear: one made opaque where a fill isn't (`styled::cut_of`).
+fn cuts(paint: &Paint) -> bool {
     let color = match paint {
         Paint::Box { color, .. } => color,
-        Paint::Glyph(glyph) => &mut glyph.color,
+        Paint::Glyph(glyph) => &glyph.color,
         Paint::Clipped { .. }
         | Paint::Shaped { .. }
         | Paint::Shape { .. }
         | Paint::Turned { .. }
         | Paint::Blurred { .. } => return false,
     };
-    let see_through = color.a < 1.0;
-    color.a = 1.0;
-    see_through
+    color.a > 0.0
 }
 
 /// Pixels subtitles can be drawn into.
@@ -581,9 +578,14 @@ impl Drawing<'_> {
                             ]
                         })
                 }
-                Paint::Clipped { paints, .. }
-                | Paint::Shaped { paints, .. }
-                | Paint::Shape { paints, .. } => self.extent(paints),
+                Paint::Clipped { paints, .. } | Paint::Shaped { paints, .. } => self.extent(paints),
+                // As far as it grows, and a pixel more for its soft edges.
+                Paint::Shape { paints, grown, .. } => {
+                    let [across, down] = grown.map(|width| (width * scale).max(0.0) + 1.0);
+                    self.extent(paints).map(|[left, top, right, bottom]| {
+                        [left - across, top - down, right + across, bottom + down]
+                    })
+                }
                 Paint::Blurred { blur, paints } => {
                     let [across, down] = blur.reach(scale).map(|reach| reach as f32);
                     self.extent(paints).map(|[left, top, right, bottom]| {

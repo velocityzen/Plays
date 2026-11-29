@@ -379,7 +379,7 @@ fn a_shape_is_laid_once_in_the_color_covering_it_most_cut_out_where_its_cut_cove
 }
 
 #[test]
-fn a_see_through_paint_cuts_made_opaque_and_an_opaque_one_doesnt() {
+fn a_paint_cuts_unless_its_clear() {
     let bounds = Bounds {
         origin: point(px(0.), px(0.)),
         size: size(px(1.), px(1.)),
@@ -394,23 +394,21 @@ fn a_see_through_paint_cuts_made_opaque_and_an_opaque_one_doesnt() {
             a,
         }),
     };
-    let mut faint = paint(0.5);
-    assert!(cuts(&mut faint));
-    assert!(matches!(faint, Paint::Box { color, .. } if color.a == 1.0));
-    assert!(cuts(&mut paint(0.0)));
-    assert!(!cuts(&mut paint(1.0)));
-    let mut clipped = Paint::Clipped {
+    assert!(cuts(&paint(1.0)));
+    assert!(cuts(&paint(0.5)));
+    assert!(!cuts(&paint(0.0)));
+    let clipped = Paint::Clipped {
         bounds,
         inverse: false,
         paints: vec![paint(0.5)],
     };
-    assert!(!cuts(&mut clipped));
-    let mut shaped = Paint::Shaped {
+    assert!(!cuts(&clipped));
+    let shaped = Paint::Shaped {
         edges: Arc::from([[[0.0, 0.0], [0.0, 1.0]]]),
         inverse: false,
         paints: vec![paint(0.5)],
     };
-    assert!(!cuts(&mut shaped));
+    assert!(!cuts(&shaped));
 }
 
 #[gpui::test]
@@ -446,6 +444,41 @@ fn boxes_drawn_as_one_shape_are_grown_and_laid_once(cx: &mut gpui::TestAppContex
     for (seen, expected) in target.pixels.iter().zip(expected) {
         assert!((seen - expected).abs() < 0.005, "{:?}", target.pixels);
     }
+}
+
+#[gpui::test]
+fn a_blurred_shape_is_blurred_from_as_far_as_its_grown(cx: &mut gpui::TestAppContext) {
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    // A box in pixels 10 and 11, grown four across, then blurred: from
+    // pixels 6 to 15, softened a pixel past them.
+    let shape = Paint::Shape {
+        paints: vec![Paint::Box {
+            bounds: Bounds {
+                origin: point(px(10.), px(0.)),
+                size: size(px(2.), px(1.)),
+            },
+            radius: px(0.),
+            color: Hsla::white(),
+        }],
+        grown: [4.0, 0.0],
+        cut: vec![],
+    };
+    let blurred = Paint::Blurred {
+        blur: gpui::Blur {
+            sigma: [0.5, 0.0],
+            passes: 0,
+        },
+        paints: vec![shape],
+    };
+    let mut target = Gray {
+        width: 24,
+        pixels: vec![0.0; 24],
+    };
+    draw_text(&mut TallGray(&mut target), &[blurred], &text_system);
+    let pixels = &target.pixels;
+    assert!(pixels[6..=15].iter().all(|&seen| seen > 0.5), "{pixels:?}");
+    assert!(pixels[5] > 0.05 && pixels[16] > 0.05, "{pixels:?}");
+    assert!(pixels[5] < 0.5 && pixels[16] < 0.5, "{pixels:?}");
 }
 
 #[gpui::test]

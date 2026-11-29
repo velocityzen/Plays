@@ -146,10 +146,11 @@ pub(crate) struct TextPlace<'a> {
     /// The top of the controls, while they show; text at the bottom goes
     /// above them.
     pub controls_top: Option<Pixels>,
-    /// Whether Plays draws it into pixels itself (`raster`), an ASS
-    /// line's outline and shadow each as one shape, rather than gpui on
-    /// screen.
-    pub in_pixels: bool,
+    /// Whether an ASS line's outline and shadow are each drawn as one
+    /// shape: into pixels Plays draws itself (`raster`), and on screen
+    /// where gpui draws them (`Window::draws_shapes`), else as copies of
+    /// its text.
+    pub as_shapes: bool,
 }
 
 /// What text subtitles draw, in order.
@@ -185,10 +186,9 @@ pub(crate) enum TextMark {
         marks: Vec<TextMark>,
     },
     /// Marks that make one shape, `grown` by an ellipse as wide across and
-    /// down: an ASS line's outline or shadow, drawn into pixels as one,
-    /// each in the color of the mark that covers it most, cut out where
-    /// `cut` covers it in a color that isn't opaque. Made `in_pixels`
-    /// alone.
+    /// down: an ASS line's outline or shadow, drawn as one, each pixel in
+    /// the color of the mark that covers it most, cut out where `cut`
+    /// covers it in a color that isn't clear. Made `as_shapes` alone.
     Shape {
         marks: Vec<TextMark>,
         grown: [f32; 2],

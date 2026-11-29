@@ -118,7 +118,7 @@ fn runs_in_any_fonts_and_sizes_share_their_rows_baseline(tc: TestCase) {
         visible: picture,
         area: picture,
         controls_top: None,
-        in_pixels: false,
+        as_shapes: false,
     };
     let mut cx = TestAppContext::with_native_text();
     let family = SharedString::from("Helvetica");

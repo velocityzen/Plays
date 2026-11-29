@@ -166,6 +166,11 @@ pub(crate) struct MetalRenderer {
     /// lays it over what's under it.
     blur_pass_pipeline_state: metal::RenderPipelineState,
     blur_lay_pipeline_state: metal::RenderPipelineState,
+    /// Plays: draws quads, glyphs and images as one shape, and as cutting
+    /// one out, and grows one (see `BlurLayer`).
+    shape_pipeline_states: ShapePipelineStates,
+    /// Plays: how quads and sprites are being drawn.
+    blending: Blending,
     /// Plays: what's drawn in a blur, and room to blur it, made for the
     /// viewport size it holds when a frame first has a blur.
     blur_textures: Option<(Size<DevicePixels>, [metal::Texture; 2])>,
@@ -450,6 +455,8 @@ impl MetalRenderer {
             DRAWABLE_FORMAT,
         );
 
+        let shape_pipeline_states = ShapePipelineStates::new(&device, &library);
+
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone()));
         let core_video_texture_cache =
@@ -476,6 +483,8 @@ impl MetalRenderer {
             visualizers_pipeline_state,
             blur_pass_pipeline_state,
             blur_lay_pipeline_state,
+            shape_pipeline_states,
+            blending: Blending::Over,
             blur_textures: None,
             backdrop_levels: None,
             edr_headroom: 1.0,
@@ -734,10 +743,14 @@ impl MetalRenderer {
         };
 
         // Plays: what's in a blur is drawn into the first of these, then
-        // blurred and laid over the target.
+        // blurred and laid over the target; a shape's is grown into either,
+        // the one it's in once it's grown.
         let mut blurring: Option<[metal::Texture; 2]> = None;
+        let mut grown: Option<usize> = None;
+        self.blending = Blending::Over;
         for batch in scene.batches() {
-            let drawing_into = blurring.as_ref().map_or(target, |textures| &*textures[0]);
+            let drawing_into =
+                (blurring.as_ref()).map_or(target, |textures| &*textures[grown.unwrap_or(0)]);
             let ok = match batch {
                 PrimitiveBatch::Shadows(shadows) => self.draw_shadows(
                     shadows,
@@ -863,7 +876,7 @@ impl MetalRenderer {
                 }
                 // Plays: what's in a blur is drawn alone, cleared first,
                 // then blurred and laid over what's under it.
-                PrimitiveBatch::BlurStart => {
+                PrimitiveBatch::BlurStart(layer) => {
                     command_encoder.end_encoding();
                     blurring = self.blur_textures(viewport_size);
                     let (into, load) = match &blurring {
@@ -875,12 +888,37 @@ impl MetalRenderer {
                             attachment.set_load_action(load);
                             attachment.set_clear_color(metal::MTLClearColor::new(0., 0., 0., 0.));
                         });
+                    if layer.grown.is_some() {
+                        self.blending = Blending::Most;
+                    }
+                    true
+                }
+                // Plays: a shape's grown, then cut out by what's drawn over
+                // it.
+                PrimitiveBatch::BlurCut(layer) => {
+                    command_encoder.end_encoding();
+                    let at = (blurring.as_ref())
+                        .map(|textures| self.grow(layer, textures, viewport_size, command_buffer));
+                    grown = at;
+                    let into = match (&blurring, at) {
+                        (Some(textures), Some(at)) => &*textures[at],
+                        _ => target,
+                    };
+                    command_encoder =
+                        new_command_encoder(command_buffer, into, viewport_size, |attachment| {
+                            attachment.set_load_action(metal::MTLLoadAction::Load);
+                        });
+                    self.blending = Blending::Cut;
                     true
                 }
                 PrimitiveBatch::BlurEnd(layer) => {
                     command_encoder.end_encoding();
+                    self.blending = Blending::Over;
                     let blurred = blurring.take().map(|textures| {
-                        let at = self.blur(layer, &textures, viewport_size, command_buffer);
+                        let at = grown.take().unwrap_or_else(|| {
+                            self.grow(layer, &textures, viewport_size, command_buffer)
+                        });
+                        let at = self.blur(layer, &textures, at, viewport_size, command_buffer);
                         textures[at].clone()
                     });
                     command_encoder = new_command_encoder(
@@ -1154,7 +1192,7 @@ impl MetalRenderer {
         }
         align_offset(instance_offset);
 
-        command_encoder.set_render_pipeline_state(&self.quads_pipeline_state);
+        command_encoder.set_render_pipeline_state(self.blended(&self.quads_pipeline_state, 0));
         command_encoder.set_vertex_buffer(
             QuadInputIndex::Vertices as u64,
             Some(&self.unit_vertices),
@@ -1391,7 +1429,8 @@ impl MetalRenderer {
             DevicePixels(texture.width() as i32),
             DevicePixels(texture.height() as i32),
         );
-        command_encoder.set_render_pipeline_state(&self.monochrome_sprites_pipeline_state);
+        command_encoder
+            .set_render_pipeline_state(self.blended(&self.monochrome_sprites_pipeline_state, 1));
         command_encoder.set_vertex_buffer(
             SpriteInputIndex::Vertices as u64,
             Some(&self.unit_vertices),
@@ -1471,7 +1510,8 @@ impl MetalRenderer {
             DevicePixels(texture.width() as i32),
             DevicePixels(texture.height() as i32),
         );
-        command_encoder.set_render_pipeline_state(&self.polychrome_sprites_pipeline_state);
+        command_encoder
+            .set_render_pipeline_state(self.blended(&self.polychrome_sprites_pipeline_state, 2));
         command_encoder.set_vertex_buffer(
             SpriteInputIndex::Vertices as u64,
             Some(&self.unit_vertices),
@@ -1705,10 +1745,10 @@ impl MetalRenderer {
         Some(textures)
     }
 
-    /// Plays: blur what's drawn in the first of `textures` as `layer` says,
-    /// a kernel at a time from one into the other, across then down, over
-    /// its region; hand back which has it.
-    fn blur(
+    /// Plays: grow the shape drawn in the first of `textures` as `layer`
+    /// says, a pass at a time from one into the other, over its region;
+    /// hand back which has it. What isn't a shape is left as it is.
+    fn grow(
         &self,
         layer: &BlurLayer,
         textures: &[metal::Texture; 2],
@@ -1716,10 +1756,88 @@ impl MetalRenderer {
         command_buffer: &metal::CommandBufferRef,
     ) -> usize {
         let viewport = size(viewport_size.width.0 as f32, viewport_size.height.0 as f32);
-        let Some(region) = layer.region(viewport) else {
+        let (Some(grown), Some(region)) = (layer.grown, layer.region(viewport)) else {
             return 0;
         };
+        let (passes, each) = grown.passes();
+        let params = GrowPassParams {
+            region,
+            grown: each,
+            pad: [0.; 2],
+        };
         let mut at = 0;
+        for _ in 0..passes {
+            let render_pass_descriptor = metal::RenderPassDescriptor::new();
+            let color_attachment = render_pass_descriptor
+                .color_attachments()
+                .object_at(0)
+                .unwrap();
+            color_attachment.set_texture(Some(&textures[1 - at]));
+            color_attachment.set_load_action(metal::MTLLoadAction::DontCare);
+            color_attachment.set_store_action(metal::MTLStoreAction::Store);
+            let command_encoder = command_buffer.new_render_command_encoder(render_pass_descriptor);
+            command_encoder.set_render_pipeline_state(&self.shape_pipeline_states.grow);
+            command_encoder.set_vertex_buffer(
+                BlurPassInputIndex::Vertices as u64,
+                Some(&self.unit_vertices),
+                0,
+            );
+            for set_bytes in [
+                metal::RenderCommandEncoderRef::set_vertex_bytes,
+                metal::RenderCommandEncoderRef::set_fragment_bytes,
+            ] {
+                set_bytes(
+                    command_encoder,
+                    BlurPassInputIndex::Params as u64,
+                    mem::size_of_val(&params) as u64,
+                    &params as *const GrowPassParams as *const _,
+                );
+            }
+            command_encoder.set_vertex_bytes(
+                BlurPassInputIndex::ViewportSize as u64,
+                mem::size_of_val(&viewport_size) as u64,
+                &viewport_size as *const Size<DevicePixels> as *const _,
+            );
+            command_encoder
+                .set_fragment_texture(BlurPassInputIndex::Source as u64, Some(&textures[at]));
+            command_encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 6);
+            command_encoder.end_encoding();
+            at = 1 - at;
+        }
+        at
+    }
+
+    /// Plays: `over`, the pipeline quads (`kind` 0), glyphs (1) or images
+    /// (2) are drawn over what's drawn by, or a shape's own for them as
+    /// they're being drawn.
+    fn blended<'a>(
+        &'a self,
+        over: &'a metal::RenderPipelineState,
+        kind: usize,
+    ) -> &'a metal::RenderPipelineStateRef {
+        match self.blending {
+            Blending::Over => over,
+            Blending::Most => &self.shape_pipeline_states.most[kind],
+            Blending::Cut => &self.shape_pipeline_states.cut[kind],
+        }
+    }
+
+    /// Plays: blur what's drawn in `textures[at]` as `layer` says, a kernel
+    /// at a time from one into the other, across then down, over its
+    /// region; hand back which has it.
+    fn blur(
+        &self,
+        layer: &BlurLayer,
+        textures: &[metal::Texture; 2],
+        at: usize,
+        viewport_size: Size<DevicePixels>,
+        command_buffer: &metal::CommandBufferRef,
+    ) -> usize {
+        let viewport = size(viewport_size.width.0 as f32, viewport_size.height.0 as f32);
+        let Some(region) = layer.region(viewport) else {
+            return at;
+        };
+        let mut at = at;
         for (axis, sigma) in layer.blur.sigma.into_iter().enumerate() {
             layer.blur.kernels(sigma, |kernel| {
                 let mut params = BlurPassParams {
@@ -2393,6 +2511,103 @@ struct BlurLayParams {
     pad: [u32; 3],
 }
 
+/// Plays: what a shape's pass grows, in the viewport's pixels: its
+/// `region` (left, top, right and bottom), nothing past which is read, and
+/// how far it grows it across and down.
+#[repr(C)]
+struct GrowPassParams {
+    region: [f32; 4],
+    grown: [f32; 2],
+    pad: [f32; 2],
+}
+
+/// Plays: how quads and sprites are drawn: over what's drawn, as one
+/// shape, the most of them and it kept, or cutting one out, taking away as
+/// much of it as they cover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Blending {
+    Over,
+    Most,
+    Cut,
+}
+
+/// Plays: the pipelines that draw quads, glyphs and images as one shape,
+/// and cutting one out, and the one that grows it, replacing what was
+/// there.
+struct ShapePipelineStates {
+    most: [metal::RenderPipelineState; 3],
+    cut: [metal::RenderPipelineState; 3],
+    grow: metal::RenderPipelineState,
+}
+
+impl ShapePipelineStates {
+    fn new(device: &metal::DeviceRef, library: &metal::LibraryRef) -> Self {
+        const KINDS: [(&str, &str); 3] = [
+            ("quad_vertex", "quad"),
+            ("monochrome_sprite_vertex", "monochrome_sprite"),
+            ("polychrome_sprite_vertex", "polychrome_sprite"),
+        ];
+        let pipeline = |label: &str, vertex: &str, fragment: &str, blending| {
+            let vertex_fn = library
+                .get_function(vertex, None)
+                .expect("error locating vertex function");
+            let fragment_fn = library
+                .get_function(fragment, None)
+                .expect("error locating fragment function");
+            let descriptor = metal::RenderPipelineDescriptor::new();
+            descriptor.set_label(label);
+            descriptor.set_vertex_function(Some(vertex_fn.as_ref()));
+            descriptor.set_fragment_function(Some(fragment_fn.as_ref()));
+            let color_attachment = descriptor.color_attachments().object_at(0).unwrap();
+            color_attachment.set_pixel_format(DRAWABLE_FORMAT);
+            match blending {
+                Blending::Over => color_attachment.set_blending_enabled(false),
+                Blending::Most => {
+                    color_attachment.set_blending_enabled(true);
+                    color_attachment.set_rgb_blend_operation(metal::MTLBlendOperation::Max);
+                    color_attachment.set_alpha_blend_operation(metal::MTLBlendOperation::Max);
+                    color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::One);
+                    color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::One);
+                    color_attachment.set_destination_rgb_blend_factor(metal::MTLBlendFactor::One);
+                    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::One);
+                }
+                Blending::Cut => {
+                    color_attachment.set_blending_enabled(true);
+                    color_attachment.set_rgb_blend_operation(metal::MTLBlendOperation::Add);
+                    color_attachment.set_alpha_blend_operation(metal::MTLBlendOperation::Add);
+                    color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::Zero);
+                    color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::Zero);
+                    color_attachment.set_destination_rgb_blend_factor(
+                        metal::MTLBlendFactor::OneMinusSourceAlpha,
+                    );
+                    color_attachment.set_destination_alpha_blend_factor(
+                        metal::MTLBlendFactor::OneMinusSourceAlpha,
+                    );
+                }
+            }
+            device
+                .new_render_pipeline_state(&descriptor)
+                .expect("could not create render pipeline state")
+        };
+        Self {
+            most: KINDS.map(|(vertex, kind)| {
+                let fragment = format!("{kind}_most_fragment");
+                pipeline(&format!("{kind}_most"), vertex, &fragment, Blending::Most)
+            }),
+            cut: KINDS.map(|(vertex, kind)| {
+                let fragment = format!("{kind}_fragment");
+                pipeline(&format!("{kind}_cut"), vertex, &fragment, Blending::Cut)
+            }),
+            grow: pipeline(
+                "grow_pass",
+                "grow_pass_vertex",
+                "grow_pass_fragment",
+                Blending::Over,
+            ),
+        }
+    }
+}
+
 #[repr(C)]
 enum SurfaceInputIndex {
     Vertices = 0,
@@ -2606,6 +2821,8 @@ pub struct SurfaceBounds {
 /// sprites' tiles fade in from their left texels to their right ones. With
 /// a `blur`, the quads and sprites are drawn alone, blurred by it, in
 /// device pixels, and laid over what's under them, clipped to the shapes.
+/// With a `shape`, they're drawn as one shape, grown by as much as it says,
+/// cut out by its quads, then blurred and laid so.
 #[cfg(any(test, feature = "test-support"))]
 pub fn render_offscreen(
     size: Size<DevicePixels>,
@@ -2624,6 +2841,7 @@ pub fn render_offscreen(
     sprites: &[(Bounds<crate::Pixels>, bool)],
     projection: Option<crate::Projection>,
     blur: Option<crate::Blur>,
+    shape: Option<([f32; 2], &[(Bounds<crate::Pixels>, crate::Background)])>,
 ) -> Vec<[f32; 4]> {
     let mut renderer = MetalRenderer::new(Arc::new(Mutex::new(InstanceBufferPool::default())));
     let viewport = Bounds::new(
@@ -2636,24 +2854,31 @@ pub fn render_offscreen(
         let edges = edges.iter().map(|edge| edge.map(|point| point.scale(1.)));
         scene.push_clip_shape(edges, *inverse, outer)
     });
-    // Blurred, nothing clips them until they're laid.
-    if let Some(blur) = blur {
-        scene.push_blur(blur, content_mask.scale(1.), clip_shape);
+    // Blurred or shaped, nothing clips them until they're laid.
+    let laid_apart = blur.is_some() || shape.is_some();
+    match (shape, blur) {
+        (Some((grown, _)), blur) => {
+            let blur = blur.unwrap_or_default();
+            scene.push_shape(grown, blur, content_mask.scale(1.), clip_shape);
+        }
+        (None, Some(blur)) => scene.push_blur(blur, content_mask.scale(1.), clip_shape),
+        (None, None) => {}
     }
-    let clip_shape = if blur.is_some() { 0 } else { clip_shape };
-    for (bounds, background) in quads {
-        scene.insert_primitive(Quad {
-            order: 0,
-            border_style: Default::default(),
-            bounds: bounds.scale(1.),
-            content_mask: content_mask.scale(1.),
-            background: *background,
-            border_color: Default::default(),
-            corner_radii: Default::default(),
-            border_widths: Default::default(),
-            corner_smoothing: 0.,
-            clip_shape,
-        });
+    let clip_shape = if laid_apart { 0 } else { clip_shape };
+    let quad = |(bounds, background): &(Bounds<crate::Pixels>, crate::Background)| Quad {
+        order: 0,
+        border_style: Default::default(),
+        bounds: bounds.scale(1.),
+        content_mask: content_mask.scale(1.),
+        background: *background,
+        border_color: Default::default(),
+        corner_radii: Default::default(),
+        border_widths: Default::default(),
+        corner_smoothing: 0.,
+        clip_shape,
+    };
+    for drawn in quads {
+        scene.insert_primitive(quad(drawn));
     }
     let projected = projection.map_or(0, |projection| scene.push_projection(&projection));
     for (at, (bounds, image)) in sprites.iter().enumerate() {
@@ -2689,7 +2914,13 @@ pub fn render_offscreen(
             });
         }
     }
-    if blur.is_some() {
+    if let Some((_, cuts)) = shape {
+        scene.cut_shape();
+        for cut in cuts {
+            scene.insert_primitive(quad(cut));
+        }
+    }
+    if laid_apart {
         scene.pop_blur();
     }
     for (bounds, shader, color) in visualizers {

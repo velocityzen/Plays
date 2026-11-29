@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ContentMask, ContentTransform, Corners, ElementId, Pixels, Point, Projection,
-    SharedString, Window, canvas, fill, point, px, size,
+    App, Blur, Bounds, ContentMask, ContentTransform, Corners, ElementId, Pixels, Point,
+    Projection, SharedString, Window, canvas, fill, point, px, size,
 };
 
 use crate::cue::{Bitmap, Showing};
@@ -94,7 +94,7 @@ fn paint(
         visible,
         area,
         controls_top: controls_showing.then(|| bounds.bottom() - layout.controls_height),
-        in_pixels: false,
+        as_shapes: window.draws_shapes(),
     };
     let window_bounds = Bounds {
         origin: point(px(0.), px(0.)),
@@ -294,19 +294,45 @@ fn paint_mark(
                 paint_all(marks, through, window, cx);
             });
         }
-        // Made only for pixels; were it ever made here, its marks as they
-        // are.
-        TextMark::Shape { marks, .. } => paint_all(marks, through, window, cx),
+        TextMark::Shape { marks, grown, cut } => {
+            paint_shape(
+                (marks, *grown, cut),
+                Blur::default(),
+                window,
+                |marks, window| {
+                    paint_all(marks, through, window, cx);
+                },
+            );
+        }
         TextMark::Transformed { projection, marks } => {
             let within = through.map_or(*projection, |outer| outer.after(projection));
             window.with_projection(*projection, |window| {
                 paint_all(marks, Some(&within), window, cx);
             });
         }
-        TextMark::Blurred { blur, marks } => {
-            window.with_blur(*blur, |window| paint_all(marks, through, window, cx));
-        }
+        // A shape blurred is grown, cut out and blurred at once.
+        TextMark::Blurred { blur, marks } => match marks.as_slice() {
+            [TextMark::Shape { marks, grown, cut }] => {
+                paint_shape((marks, *grown, cut), *blur, window, |marks, window| {
+                    paint_all(marks, through, window, cx);
+                });
+            }
+            _ => window.with_blur(*blur, |window| paint_all(marks, through, window, cx)),
+        },
     }
+}
+
+/// Paint `marks` as one shape, `grown` by an ellipse as wide across and
+/// down, cut out by `cut`, blurred as `blur` says, each with `paint_all`.
+fn paint_shape(
+    (marks, [across, down], cut): (&[TextMark], [f32; 2], &[TextMark]),
+    blur: Blur,
+    window: &mut Window,
+    mut paint_all: impl FnMut(&[TextMark], &mut Window),
+) {
+    window.with_shape([px(across), px(down)], blur, |window, cutting| {
+        paint_all(if cutting { cut } else { marks }, window);
+    });
 }
 
 /// The corners of `bounds`, around it in turn.

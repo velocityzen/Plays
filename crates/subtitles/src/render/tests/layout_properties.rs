@@ -167,7 +167,7 @@ fn any_lines_in_any_style_lay_out_where_they_can_be_drawn(tc: TestCase) {
         visible: picture,
         area: picture,
         controls_top: tc.draw(gs::booleans()).then(|| px(height * 0.8)),
-        in_pixels: tc.draw(gs::booleans()),
+        as_shapes: tc.draw(gs::booleans()),
     };
     let cue = Arc::new(CueContent {
         texts,

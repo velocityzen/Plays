@@ -219,7 +219,7 @@ fn an_empty_row_has_no_box() {
         visible: bounds,
         area: bounds,
         controls_top: None,
-        in_pixels: false,
+        as_shapes: false,
     };
     let marks = cx.add_empty_window().update(|window, _| {
         text_marks(
@@ -293,7 +293,7 @@ fn laid_out_on(
         visible: bounds,
         area: bounds,
         controls_top: None,
-        in_pixels: false,
+        as_shapes: false,
     };
     let texts: Vec<&Text> = texts.iter().collect();
     let font = SharedString::from(family.to_owned());

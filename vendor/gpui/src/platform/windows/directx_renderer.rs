@@ -285,7 +285,17 @@ impl DirectXRenderer {
 
     pub(crate) fn draw(&mut self, scene: &Scene) -> Result<()> {
         self.pre_draw()?;
+        // Plays: what cuts out a shape, which isn't drawn.
+        let mut cutting = false;
         for batch in scene.batches() {
+            match batch {
+                PrimitiveBatch::BlurCut(_) => cutting = true,
+                PrimitiveBatch::BlurEnd(_) => cutting = false,
+                _ => {}
+            }
+            if cutting {
+                continue;
+            }
             match batch {
                 PrimitiveBatch::Shadows(shadows) => self.draw_shadows(shadows),
                 PrimitiveBatch::Quads(quads) => self.draw_quads(quads),
@@ -307,8 +317,10 @@ impl DirectXRenderer {
                 PrimitiveBatch::Backdrops(_) => Ok(()),
                 // Plays: nor visualizers.
                 PrimitiveBatch::Visualizers(_) => Ok(()),
-                // Plays: what's in a blur is drawn as it is.
-                PrimitiveBatch::BlurStart | PrimitiveBatch::BlurEnd(_) => Ok(()),
+                // Plays: what's in a blur, or a shape, is drawn as it is.
+                PrimitiveBatch::BlurStart(_)
+                | PrimitiveBatch::BlurCut(_)
+                | PrimitiveBatch::BlurEnd(_) => Ok(()),
             }.context(format!("scene too large: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
                     scene.paths.len(),
                     scene.shadows.len(),

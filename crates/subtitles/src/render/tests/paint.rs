@@ -184,7 +184,7 @@ fn place(framing: &dyn Framing) -> TextPlace<'_> {
         visible: block,
         area: block,
         controls_top: None,
-        in_pixels: false,
+        as_shapes: false,
     }
 }
 
@@ -855,6 +855,146 @@ fn gpus_wide_blur_spreads_a_box_as_the_rasterizers_does() {
     assert!((mass - 36.0 * 16.0).abs() < 1.0, "{mass}");
 }
 
+/// How wide `shaped_boxes` draws, and how tall: as tall as the
+/// rasterizer's units, so a pixel is one.
+const SHAPED: (usize, usize) = (160, crate::render::theme::TEXT_HEIGHT as usize);
+
+/// Two boxes a gap apart, the first cut out in its middle, and two half
+/// see-through that overlap, drawn as one shape grown `grown` and blurred
+/// as `blur` says: each pixel's alpha on the GPU, its color premultiplied,
+/// and the rasterizer's.
+#[cfg(target_os = "macos")]
+fn shaped_boxes(grown: [f32; 2], blur: gpui::Blur) -> (Vec<f32>, Vec<f32>) {
+    use crate::render::raster::{Paint, draw_text};
+    use gpui::{Background, Blur, DevicePixels, Hsla};
+
+    let (width, height) = SHAPED;
+    let half = Hsla::white().opacity(0.5);
+    let boxes = [
+        (bounds(30.0, 300.0, 70.0, 316.0), Hsla::white()),
+        (bounds(74.0, 296.0, 100.0, 322.0), Hsla::white()),
+        (bounds(106.0, 300.0, 120.0, 312.0), half),
+        (bounds(114.0, 306.0, 128.0, 318.0), half),
+    ];
+    let cuts = [(bounds(40.0, 304.0, 60.0, 312.0), Hsla::white())];
+    let cx = TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let mut gray = Gray {
+        width,
+        pixels: vec![0.0; width * height],
+    };
+    let paint = |(bounds, color)| Paint::Box {
+        bounds,
+        radius: px(0.),
+        color,
+    };
+    let shape = Paint::Shape {
+        paints: boxes.map(paint).into(),
+        grown,
+        cut: cuts.map(paint).into(),
+    };
+    let paint = if blur == Blur::default() {
+        shape
+    } else {
+        Paint::Blurred {
+            blur,
+            paints: vec![shape],
+        }
+    };
+    draw_text(&mut gray, &[paint], &text_system);
+    cx.quit();
+    let quad = |(bounds, color)| (bounds, Background::from(color));
+    let pixels = gpui::render_offscreen_shaped(
+        size(DevicePixels(width as i32), DevicePixels(height as i32)),
+        &boxes.map(quad),
+        &[],
+        &[],
+        (grown, &cuts.map(quad)),
+        blur,
+    );
+    for [r, g, b, alpha] in &pixels {
+        assert!(
+            [r, g, b]
+                .iter()
+                .all(|channel| (*channel - alpha).abs() < 3e-3)
+        );
+    }
+    let alphas = pixels.iter().map(|[.., alpha]| *alpha).collect();
+    (alphas, gray.pixels)
+}
+
+/// `pixels`' at `x`, `y`, `SHAPED` wide.
+fn shaped_at(pixels: &[f32], x: usize, y: usize) -> f32 {
+    pixels[y * SHAPED.0 + x]
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gpus_shape_is_grown_in_a_pass_cut_out_and_blurred_as_the_rasterizers_is() {
+    use gpui::Blur;
+
+    let blur = Blur {
+        sigma: [1.5, 1.0],
+        passes: 0,
+    };
+    let grown = [
+        ([3.0, 2.0], Blur::default()),
+        ([5.5, 1.5], Blur::default()),
+        ([2.5, 4.0], blur),
+    ];
+    for (grown, blur) in grown {
+        let (pixels, expected) = shaped_boxes(grown, blur);
+        // Within the rasterizer's 8 bits a level, and a half float's
+        // rounding.
+        for (at, (alpha, expected)) in pixels.iter().zip(&expected).enumerate() {
+            let (x, y) = (at % SHAPED.0, at / SHAPED.0);
+            assert!(
+                (alpha - expected).abs() < 2.0 / 255.0,
+                "{grown:?} {blur:?} {x}, {y}: {alpha} not {expected}"
+            );
+        }
+        // Cut out in the middle of the first, the gap grown over, the
+        // most of the half see-through ones where they overlap.
+        if blur == Blur::default() {
+            assert!(shaped_at(&pixels, 50, 308) < 1e-3, "{grown:?}");
+            assert!(shaped_at(&pixels, 72, 308) > 0.999, "{grown:?}");
+            assert!(
+                (shaped_at(&pixels, 117, 309) - 0.5).abs() < 3e-3,
+                "{grown:?}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gpus_shape_grown_in_passes_is_the_rasterizers_but_where_its_edges_soften() {
+    let (width, height) = SHAPED;
+    for grown in [[12.0, 3.0], [20.0, 9.0]] {
+        let (pixels, expected) = shaped_boxes(grown, gpui::Blur::default());
+        let (mass, expected_mass) = (pixels.iter().sum::<f32>(), expected.iter().sum::<f32>());
+        assert!(
+            (mass / expected_mass - 1.0).abs() < 0.03,
+            "{grown:?}: {mass}, {expected_mass}"
+        );
+        for (at, (alpha, expected_alpha)) in pixels.iter().zip(&expected).enumerate() {
+            let (x, y) = (at % width, at / width);
+            let (mut least, mut most) = (1.0f32, 0.0f32);
+            for y in y.saturating_sub(2)..=(y + 2).min(height - 1) {
+                for x in x.saturating_sub(2)..=(x + 2).min(width - 1) {
+                    least = least.min(shaped_at(&expected, x, y));
+                    most = most.max(shaped_at(&expected, x, y));
+                }
+            }
+            assert!(
+                (alpha - expected_alpha).abs() < 2.0 / 255.0 || most - least > 0.01,
+                "{grown:?} {x}, {y}: {alpha} not {expected_alpha}"
+            );
+        }
+        assert!(shaped_at(&pixels, 50, 308) < 1e-3, "{grown:?}");
+    }
+}
+
 /// What a window showing `lines` drew: the script's units across and down
 /// in its pixels, its projections, sprites, quads and clip shapes.
 type Painted = (
@@ -1155,6 +1295,93 @@ fn a_blurred_line_paints_its_letters_in_a_blur_as_far_as_it_reaches() {
                 f32::from(letter.right()) + x,
                 f32::from(letter.bottom()) + y,
             ],
+        );
+    }
+}
+
+/// What a window showing `lines` drew: the script's units across and down
+/// in its pixels, its scale factor, its shapes and its sprites.
+type Shapes = (
+    (f32, f32),
+    f32,
+    Vec<(Bounds<Pixels>, [Pixels; 2], gpui::Blur, usize, usize)>,
+    Vec<(Bounds<Pixels>, Option<usize>)>,
+);
+
+fn painted_shapes(lines: &[(i32, &str)]) -> Shapes {
+    let mut cx = TestAppContext::with_native_text();
+    let lines = events(lines);
+    let (_, window) = cx.add_window_view(|_, _| Overlaid::new(lines));
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let painted = window.update(|window, _| {
+        let viewport = window.viewport_size();
+        (
+            (
+                f32::from(viewport.width) / 640.0,
+                f32::from(viewport.height) / 360.0,
+            ),
+            window.scale_factor(),
+            window.painted_shapes(),
+            window.painted_sprites(),
+        )
+    });
+    cx.quit();
+    painted
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn an_outlined_lines_outline_and_shadow_are_each_painted_as_one_shape() {
+    let ((across, down), scale, shapes, sprites) = painted_shapes(&[
+        (0, r"{\an7\pos(100,100)\bord3\shad2}HH"),
+        (1, r"{\an7\pos(100,200)\bord2\1a&H80&}H"),
+        (2, r"{\an7\pos(100,300)\bord2\blur1}H"),
+        (3, r"{\an7\pos(300,300)}H"),
+    ]);
+    // Its shadow and outline of its letters, grown as wide as its outline;
+    // cut out by a see-through fill; blurred with it; none for a letter
+    // with neither.
+    let kinds: Vec<([f32; 2], u8, usize, usize)> = shapes
+        .iter()
+        .map(|(_, grown, blur, drawn, cut)| (grown.map(f32::from), blur.passes, *drawn, *cut))
+        .collect();
+    let grown = |width: f32| [width * across, width * down];
+    assert_eq!(
+        kinds,
+        [
+            (grown(3.0), 0, 2, 0),
+            (grown(3.0), 0, 2, 0),
+            (grown(2.0), 0, 1, 1),
+            (grown(2.0), 0, 1, 0),
+        ]
+    );
+    let sigma = [across, down].map(|scale| scale * 0.849_321_8);
+    for (_, _, blur, ..) in &shapes[..3] {
+        assert_eq!(blur.sigma, [0.0; 2]);
+    }
+    assert_near(shapes[3].2.sigma, sigma);
+    // Where each is drawn, from its first letter by as far as it's grown
+    // and blurred.
+    assert_eq!(sprites.len(), 12, "{sprites:?}");
+    let letter = |at: usize| {
+        let (bounds, _) = sprites[at];
+        [f32::from(bounds.left()), f32::from(bounds.top())]
+    };
+    let blurred = sigma.map(|sigma| (3.0 * sigma * scale).ceil() / scale);
+    let reaches = [
+        (letter(0), grown(3.0)),
+        (letter(2), grown(3.0)),
+        (letter(7), grown(2.0)),
+        (
+            letter(10),
+            [grown(2.0)[0] + blurred[0], grown(2.0)[1] + blurred[1]],
+        ),
+    ];
+    for ((bounds, ..), ([x, y], [across, down])) in shapes.iter().zip(reaches) {
+        assert_near(
+            [f32::from(bounds.left()), f32::from(bounds.top())],
+            [x - across, y - down],
         );
     }
 }

@@ -83,7 +83,7 @@ fn place(width: f32, height: f32, turned: bool) -> TextPlace<'static> {
         visible: picture,
         area: picture,
         controls_top: None,
-        in_pixels: false,
+        as_shapes: false,
     }
 }
 
@@ -667,7 +667,7 @@ fn border_units(info: &str, framing: Option<&dyn Framing>) -> (f32, f32) {
         visible: picture,
         area: picture,
         controls_top: None,
-        in_pixels: false,
+        as_shapes: false,
     };
     border_scale(text.styled.as_ref().unwrap(), &place)
 }
@@ -1966,7 +1966,7 @@ fn moved_in(effect: &str, info: &str, video: Option<(f32, f32)>) -> (f32, f32) {
         visible: picture,
         area: picture,
         controls_top: None,
-        in_pixels: false,
+        as_shapes: false,
     };
     let corner = |since| {
         let text = script::at(timed, script::Moment::new(since, None)).unwrap();
@@ -2746,16 +2746,16 @@ fn a_drawing_is_outlined_shadowed_and_cut_out_as_its_letters_are() {
     let rect = r"{\an7\pos(0,0)\bord4\shad3\3c&H0000FF&\4c&H00FF00&\p1}m 0 0 l 100 0 100 50 0 50";
     let style = SubtitleStyle::default();
     let (white, red, green) = (color(0xffff_ffff), color(0xff00_00ff), color(0x00ff_00ff));
-    for in_pixels in [false, true] {
+    for as_shapes in [false, true] {
         let place = TextPlace {
-            in_pixels,
+            as_shapes,
             ..place(640.0, 360.0, false)
         };
         let marks = marks_in(texts(FONT, &[("Default", rect)]), &style, &place);
         let drawings = drawings_among(&marks);
         near_all(all_in(&drawings, white), [0.0, 0.0, 100.0, 50.0]);
         // As copies of it around it, or the one grown.
-        let (outline, shadow) = if in_pixels {
+        let (outline, shadow) = if as_shapes {
             ([0.0, 0.0, 100.0, 50.0], [3.0, 3.0, 103.0, 53.0])
         } else {
             ([-4.0, -4.0, 104.0, 54.0], [-1.0, -1.0, 107.0, 57.0])
@@ -2763,14 +2763,14 @@ fn a_drawing_is_outlined_shadowed_and_cut_out_as_its_letters_are() {
         near_all(all_in(&drawings, red), outline);
         near_all(all_in(&drawings, green), shadow);
         let count = |color| drawings.iter().filter(|(_, of)| *of == color).count();
-        if in_pixels {
-            // The fill, and the one the outline's cut out under.
-            assert_eq!([white, red, green].map(count), [2, 1, 1]);
+        if as_shapes {
+            // Its fill alone: an opaque one cuts nothing out.
+            assert_eq!([white, red, green].map(count), [1, 1, 1]);
         } else {
             assert_eq!(count(white), 1);
             assert!(count(red) > 1 && count(green) > 1);
         }
-        if in_pixels {
+        if as_shapes {
             let grown: Vec<[f32; 2]> = marks
                 .iter()
                 .filter_map(|mark| match mark {
@@ -2781,6 +2781,22 @@ fn a_drawing_is_outlined_shadowed_and_cut_out_as_its_letters_are() {
             assert_eq!(grown, [[4.0; 2]; 2]);
         }
     }
+    // A see-through one cuts its outline out under it, made opaque.
+    let faint = rect.replace(r"\p1", r"\1a&H80&\p1");
+    let place = TextPlace {
+        as_shapes: true,
+        ..place(640.0, 360.0, false)
+    };
+    let marks = marks_in(texts(FONT, &[("Default", faint.as_str())]), &style, &place);
+    let cuts: Vec<_> = marks
+        .iter()
+        .filter_map(|mark| match mark {
+            TextMark::Shape { cut, .. } if !cut.is_empty() => Some(drawings_among(cut)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cuts.len(), 1);
+    near_all(all_in(&cuts[0], white), [0.0, 0.0, 100.0, 50.0]);
     // In a screenshot, its shadow where the fill doesn't cover it.
     let shadowed = r"{\an7\pos(100,100)\shad3\4c&H00FF00&\p1}m 0 0 l 100 0 100 50 0 50";
     let canvas = drawn(texts(FONT, &[("Default", shadowed)]), &style);
@@ -2932,10 +2948,10 @@ fn shaped_edges(marks: &[TextMark]) -> Vec<Edge> {
 }
 
 /// The marks of the `lines` (each a style's name and text) on a picture
-/// 640 × 360, drawn into pixels if `in_pixels`.
-fn marks_of(lines: &[(&str, &str)], in_pixels: bool) -> Vec<TextMark> {
+/// 640 × 360, drawn into pixels if `as_shapes`.
+fn marks_of(lines: &[(&str, &str)], as_shapes: bool) -> Vec<TextMark> {
     let place = TextPlace {
-        in_pixels,
+        as_shapes,
         ..place(640.0, 360.0, false)
     };
     marks_in(texts(FONT, lines), &SubtitleStyle::default(), &place)
@@ -3081,11 +3097,11 @@ fn a_turned_lines_shadow_is_its_shadow_off_where_it_shows() {
         .collect();
     assert_eq!(areas.len(), 2);
     assert_eq!(areas[0], areas[1]);
-    // In pixels, one shape of it.
+    // As shapes, one shape of it, cut out under its see-through fill.
     let marks = marks_of(
         &[(
             "Default",
-            r"{\an7\pos(100,100)\org(100,100)\frz90\shad4\bord2}HH",
+            r"{\an7\pos(100,100)\org(100,100)\frz90\shad4\bord2\1a&H80&}HH",
         )],
         true,
     );
@@ -3505,7 +3521,7 @@ fn a_drawing_ending_a_stretched_row_is_laid_out_no_narrower_than_nothing() {
         visible: picture,
         area: picture,
         controls_top: None,
-        in_pixels: false,
+        as_shapes: false,
     };
     let style = SubtitleStyle {
         size: 0.5,

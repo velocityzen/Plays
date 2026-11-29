@@ -112,10 +112,11 @@ Drawn:
   moved out of other lines' way
 - karaoke, moves, fades and transitions at each moment, from lines read
   once
-- in screenshots and Picture in Picture, an outline and a shadow each one
-  shape: an outline grown by an ellipse, cut out under a see-through or
-  fading fill; a shadow of the outlined text, an emoji's outline in the
-  outline's colour; on screen, copies of the text
+- an outline and a shadow each one shape: an outline grown by an
+  ellipse, cut out under a see-through or fading fill; a shadow of the
+  outlined text; an emoji's outline in the outline's colour in
+  screenshots and Picture in Picture, in its own on screen; on screen on
+  Windows, copies of the text
 
 Different on purpose:
 
@@ -132,7 +133,8 @@ Different on purpose:
 
 To do:
 
-- outlines and shadows as one shape on screen
+- MM-664 outlines and shadows as one shape, and blurs, on screen on
+  Windows
 - MM-603 `@` fonts, Language, base direction
 
 ## SubRip (SRT)

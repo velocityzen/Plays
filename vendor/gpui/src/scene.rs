@@ -158,9 +158,9 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        // Plays: within a blur, at its order.
+        // Plays: within a blur, at its order, or its cut's.
         let order = match &self.blurring {
-            Some(blurring) => blurring.layer.order,
+            Some(blurring) => blurring.layer.order + u32::from(blurring.cutting),
             None => self.primitive_bounds.insert(bounds),
         };
         self.layer_stack.push((order, bounds));
@@ -179,13 +179,41 @@ impl Scene {
         content_mask: ContentMask<ScaledPixels>,
         clip_shape: u32,
     ) {
-        let layer = BlurLayer {
+        self.push_effect(BlurLayer {
             order: 0,
             blur,
+            grown: None,
             bounds: Bounds::default(),
             content_mask,
             clip_shape,
-        };
+        });
+    }
+
+    /// Plays: what's inserted from now to `cut_shape` is drawn alone as
+    /// one shape, grown by `grown` (see `Grown`), cut out by what's
+    /// inserted from then to `pop_blur`, blurred by `blur`, and laid over
+    /// what's under it as `push_blur` lays it (see `BlurLayer`). Within
+    /// another blur, it's drawn as it is, and what cuts it out isn't.
+    pub(crate) fn push_shape(
+        &mut self,
+        grown: [f32; 2],
+        blur: Blur,
+        content_mask: ContentMask<ScaledPixels>,
+        clip_shape: u32,
+    ) {
+        self.push_effect(BlurLayer {
+            order: 0,
+            blur,
+            grown: Some(Grown(grown)),
+            bounds: Bounds::default(),
+            content_mask,
+            clip_shape,
+        });
+    }
+
+    /// Plays: `layer` begun, at a draw order of its own, and a shape's cut
+    /// at the one after it; within another, as it is.
+    fn push_effect(&mut self, layer: BlurLayer) {
         self.paint_operations
             .push(PaintOperation::StartBlur(layer.clone()));
         if let Some(blurring) = &mut self.blurring {
@@ -193,22 +221,52 @@ impl Scene {
             return;
         }
         let order = self.primitive_bounds.reserve();
+        if layer.grown.is_some() {
+            // Its cut's, `order + 1`, as nothing's inserted between.
+            self.primitive_bounds.reserve();
+        }
         self.layer_stack.push((order, Bounds::default()));
         self.blurring = Some(Blurring {
             layer: BlurLayer { order, ..layer },
             drawn: None,
             within: 0,
+            cutting: false,
+            dropping: None,
         });
     }
 
-    /// Plays: the end of what `push_blur` blurs. If none of it shows, it's
-    /// taken out.
+    /// Plays: what's inserted from now to `pop_blur` cuts out the shape
+    /// `push_shape` began, as far as it covers it, at the order after the
+    /// shape's; within another blur, it's left out.
+    pub(crate) fn cut_shape(&mut self) {
+        self.paint_operations.push(PaintOperation::CutShape);
+        let Some(blurring) = &mut self.blurring else {
+            return;
+        };
+        if blurring.within > 0 {
+            blurring.dropping.get_or_insert(blurring.within);
+            return;
+        }
+        if blurring.layer.grown.is_none() {
+            return;
+        }
+        blurring.cutting = true;
+        if let Some((order, _)) = self.layer_stack.last_mut() {
+            *order = blurring.layer.order + 1;
+        }
+    }
+
+    /// Plays: the end of what `push_blur` blurs, or `push_shape` shapes. If
+    /// none of it shows, it's taken out.
     pub(crate) fn pop_blur(&mut self) {
         self.paint_operations.push(PaintOperation::EndBlur);
         let Some(blurring) = &mut self.blurring else {
             return;
         };
         if blurring.within > 0 {
+            if blurring.dropping == Some(blurring.within) {
+                blurring.dropping = None;
+            }
             blurring.within -= 1;
             return;
         }
@@ -219,7 +277,7 @@ impl Scene {
             return;
         };
         self.layer_stack.pop();
-        let [across, down] = layer.blur.reach(1.).map(|reach| reach as f32);
+        let [across, down] = layer.reach();
         let grown = drawn.map(|drawn| Bounds {
             origin: point(
                 drawn.origin.x - ScaledPixels(across),
@@ -237,7 +295,12 @@ impl Scene {
                 self.primitive_bounds.insert_reserved(shown, layer.order);
                 self.blurs.push(layer);
             }
-            None => self.take_out(layer.order),
+            None => {
+                if layer.grown.is_some() {
+                    self.take_out(layer.order + 1);
+                }
+                self.take_out(layer.order);
+            }
         }
         // What a layer it's within paints after it goes over it.
         if let Some((order, bounds)) = self.layer_stack.last_mut() {
@@ -286,13 +349,21 @@ impl Scene {
         if clipped_bounds.is_empty() {
             return;
         }
-        // Plays: where what's blurred is drawn.
+        // Plays: where what's blurred is drawn; what cuts out a shape
+        // within another blur is left out.
         if let Some(blurring) = &mut self.blurring {
-            blurring.drawn = Some(
-                blurring
-                    .drawn
-                    .map_or(clipped_bounds, |drawn| drawn.union(&clipped_bounds)),
-            );
+            if blurring.dropping.is_some() {
+                self.paint_operations
+                    .push(PaintOperation::Primitive(primitive));
+                return;
+            }
+            if !blurring.cutting {
+                blurring.drawn = Some(
+                    blurring
+                        .drawn
+                        .map_or(clipped_bounds, |drawn| drawn.union(&clipped_bounds)),
+                );
+            }
         }
 
         // Plays: a backdrop goes over what's drawn before it as far around
@@ -379,8 +450,12 @@ impl Scene {
                 PaintOperation::StartBlur(layer) => {
                     let clip_shape =
                         self.replay_clip_shape(layer.clip_shape, prev_scene, &mut shapes);
-                    self.push_blur(layer.blur, layer.content_mask.clone(), clip_shape);
+                    self.push_effect(BlurLayer {
+                        clip_shape,
+                        ..layer.clone()
+                    });
                 }
+                PaintOperation::CutShape => self.cut_shape(),
                 PaintOperation::EndBlur => self.pop_blur(),
             }
         }
@@ -440,6 +515,7 @@ impl Scene {
             blurs: &self.blurs,
             blurs_at: 0,
             blurring: false,
+            cutting: false,
         }
     }
 }
@@ -472,8 +548,11 @@ pub(crate) enum PaintOperation {
     Primitive(Primitive),
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
-    /// Plays: see `Scene::push_blur`; its order and bounds aren't known yet.
+    /// Plays: see `Scene::push_blur` and `push_shape`; its order and
+    /// bounds aren't known yet.
     StartBlur(BlurLayer),
+    /// Plays: see `Scene::cut_shape`.
+    CutShape,
     EndBlur,
 }
 
@@ -662,21 +741,69 @@ impl Blur {
 /// Plays: what `Window::with_blur` paints, drawn alone at its own draw
 /// order and blurred as libass blurs, by a Gaussian of `blur`'s deviations
 /// across and down, then its passes of [1 2 1] ⊗ [1 2 1] / 16, nothing past
-/// `bounds`, where it's drawn grown by as far as `blur` reaches, in device
+/// `bounds`, where it's drawn grown by as far as it reaches, in device
 /// pixels; then laid over what's under it within `content_mask` and
 /// `clip_shape` (one past the `ClipShape`'s index, 0 for none). What's
 /// painted within it isn't clipped by them, nor drawn within another
-/// blur.
+/// blur. What `Window::with_shape` paints is one too, `grown`: drawn as one
+/// shape, each pixel the most of what's drawn over it, grown, then cut out
+/// by what's drawn at the order after its own, before it's blurred.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BlurLayer {
     pub order: DrawOrder,
     pub blur: Blur,
+    pub grown: Option<Grown>,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub clip_shape: u32,
 }
 
+/// Plays: how far a shape (see `BlurLayer`) is grown, as Plays' raster
+/// grows outlines: by an ellipse as many device pixels wide across and
+/// down, each pixel the most of those within it, those just past its edge
+/// as far as it reaches them; up to `GROWN_MOST` each way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Grown(pub [f32; 2]);
+
+/// Plays: how far a shape's grown in one pass at most, across and down,
+/// in device pixels; one grown further is grown in passes each as far.
+pub(crate) const GROW_REACH: f32 = 8.;
+
+/// Plays: how far a shape's grown at most, across and down, in device
+/// pixels.
+pub(crate) const GROWN_MOST: f32 = 256.;
+
+impl Grown {
+    /// Plays: how many passes it's grown in, and by how much each: all of
+    /// it in one, up to `GROW_REACH` each way, and past that in as few
+    /// even parts as keep within it, each by an ellipse as wide as a part,
+    /// near enough as wide all together.
+    pub(crate) fn passes(&self) -> (u32, [f32; 2]) {
+        let by = self.0.map(|by| by.max(0.).min(GROWN_MOST));
+        let widest = by[0].max(by[1]);
+        if widest <= 0. {
+            return (0, [0.; 2]);
+        }
+        let passes = (widest / GROW_REACH).ceil().max(1.);
+        (passes as u32, by.map(|by| by / passes))
+    }
+
+    /// Plays: how many pixels past what's drawn it reaches across and down.
+    pub(crate) fn reach(&self) -> [f32; 2] {
+        let (passes, each) = self.passes();
+        each.map(|by| passes as f32 * by.ceil())
+    }
+}
+
 impl BlurLayer {
+    /// Plays: how many pixels past what's drawn in it it reaches, across
+    /// and down: as far as it's grown, then blurred.
+    pub(crate) fn reach(&self) -> [f32; 2] {
+        let grown = self.grown.map_or([0.; 2], |grown| grown.reach());
+        let blurred = self.blur.reach(1.);
+        [grown[0] + blurred[0] as f32, grown[1] + blurred[1] as f32]
+    }
+
     /// Plays: the pixels it's blurred over, `bounds` rounded out, in a
     /// viewport `size` (left, top, right and bottom); none if it isn't in
     /// it.
@@ -786,12 +913,16 @@ impl Blur {
     }
 }
 
-/// Plays: the blur being painted, where what's in it is drawn so far, and
-/// how many blurs within it are being painted, drawn as they are.
+/// Plays: the blur being painted, where what's in it is drawn so far, how
+/// many blurs within it are being painted, drawn as they are, whether it's
+/// a shape being cut out, and from how deep within it what cuts out a
+/// shape is being left out, if it is.
 struct Blurring {
     layer: BlurLayer,
     drawn: Option<Bounds<ScaledPixels>>,
     within: usize,
+    cutting: bool,
+    dropping: Option<usize>,
 }
 
 /// Plays: a `Projection`, in device pixels, as shaders read it: its
@@ -867,11 +998,12 @@ struct BatchIterator<'a> {
     visualizers: &'a [Visualizer],
     visualizers_start: usize,
     visualizers_iter: Peekable<slice::Iter<'a, Visualizer>>,
-    /// Plays: the blurs, the next one to start or end, and whether it's
-    /// started.
+    /// Plays: the blurs, the next one to start or end, whether it's
+    /// started, and whether it's a shape being cut out.
     blurs: &'a [BlurLayer],
     blurs_at: usize,
     blurring: bool,
+    cutting: bool,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -916,20 +1048,27 @@ impl<'a> Iterator for BatchIterator<'a> {
         let second = orders_and_kinds[1];
 
         // Plays: a blur starts before what's drawn at its order, and ends
-        // after it; batches don't reach into it, or out of it.
+        // after it, or a shape's after what cuts it out, at the order after;
+        // batches don't reach into it, or out of it.
         while let Some(blur) = self.blurs.get(self.blurs_at) {
             if self.blurring {
-                if first.0.is_some_and(|order| order <= blur.order) {
+                let last = blur.order + u32::from(self.cutting);
+                if first.0.is_some_and(|order| order <= last) {
                     break;
                 }
+                if blur.grown.is_some() && first.0 == Some(blur.order + 1) {
+                    self.cutting = true;
+                    return Some(PrimitiveBatch::BlurCut(blur));
+                }
                 self.blurring = false;
+                self.cutting = false;
                 self.blurs_at += 1;
                 return Some(PrimitiveBatch::BlurEnd(blur));
             }
             match first.0 {
                 Some(order) if order == blur.order => {
                     self.blurring = true;
-                    return Some(PrimitiveBatch::BlurStart);
+                    return Some(PrimitiveBatch::BlurStart(blur));
                 }
                 // Nothing's drawn in it.
                 Some(order) if order > blur.order => self.blurs_at += 1,
@@ -938,7 +1077,7 @@ impl<'a> Iterator for BatchIterator<'a> {
         }
         let limit = self.blurs.get(self.blurs_at).map(|blur| {
             let order = if self.blurring {
-                blur.order.saturating_add(1)
+                blur.order.saturating_add(1 + u32::from(self.cutting))
             } else {
                 blur.order
             };
@@ -1133,11 +1272,14 @@ pub(crate) enum PrimitiveBatch<'a> {
     Backdrops(&'a [Backdrop]),
     /// Plays: see `Visualizer`.
     Visualizers(&'a [Visualizer]),
-    /// Plays: what's batched up to its end is drawn alone, to be blurred
-    /// (see `BlurLayer`).
-    BlurStart,
-    /// Plays: what's drawn since its start is blurred and laid over what's
-    /// under it.
+    /// Plays: what's batched up to its end, or a shape's cut, is drawn
+    /// alone, to be blurred or made one shape (see `BlurLayer`).
+    BlurStart(&'a BlurLayer),
+    /// Plays: a shape's drawn, to be grown; what's batched up to its end
+    /// cuts it out.
+    BlurCut(&'a BlurLayer),
+    /// Plays: what's drawn since its start is grown and cut out if it's a
+    /// shape, blurred, and laid over what's under it.
     BlurEnd(&'a BlurLayer),
 }
 
@@ -1914,7 +2056,7 @@ mod tests {
     }
 
     /// What `scene` batches, each quad by its width, and where blurs start
-    /// and end.
+    /// and end, and shapes' cuts start.
     fn batched(scene: &Scene) -> Vec<String> {
         scene
             .batches()
@@ -1926,7 +2068,8 @@ mod tests {
                         .collect();
                     quads.join(" ")
                 }
-                PrimitiveBatch::BlurStart => "(".into(),
+                PrimitiveBatch::BlurStart(_) => "(".into(),
+                PrimitiveBatch::BlurCut(_) => "|".into(),
                 PrimitiveBatch::BlurEnd(_) => ")".into(),
                 other => format!("{other:?}"),
             })
@@ -2020,6 +2163,7 @@ mod tests {
         scene.blurs.push(BlurLayer {
             order,
             blur: BLUR,
+            grown: None,
             bounds: rect(0., 0., 10., 10.),
             content_mask: all(),
             clip_shape: 0,
@@ -2049,6 +2193,150 @@ mod tests {
         assert_eq!(batched(&scene), ["1", "(", "2", ")"]);
         assert_eq!(scene.blurs[0].clip_shape, 1);
         assert_eq!(scene.clip_shapes.len(), 1);
+    }
+
+    #[test]
+    fn a_shape_is_drawn_then_cut_out_between_its_start_and_end() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 1.));
+        scene.push_shape([2.5, 1.], Blur::default(), all(), 0);
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        scene.insert_primitive(quad(rect(50., 50., 60., 60.), all(), 3.));
+        scene.cut_shape();
+        scene.push_layer(rect(0., 0., 100., 100.));
+        scene.insert_primitive(quad(rect(6., 6., 8., 8.), all(), 6.));
+        scene.pop_layer();
+        scene.insert_primitive(quad(rect(70., 70., 80., 80.), all(), 7.));
+        scene.pop_blur();
+        // Over it, and apart from all of it.
+        scene.insert_primitive(quad(rect(8., 8., 12., 12.), all(), 4.));
+        scene.insert_primitive(quad(rect(200., 200., 210., 210.), all(), 5.));
+        scene.finish();
+        assert_eq!(batched(&scene), ["1 5", "(", "2 3", "|", "6 7", ")", "4"]);
+        let [layer] = &scene.blurs[..] else { panic!() };
+        // Where it's drawn grown by as far as it's grown, not where what
+        // cuts it out is.
+        assert_eq!(layer.grown, Some(Grown([2.5, 1.])));
+        assert_eq!(layer.bounds, rect(2., 4., 63., 61.));
+    }
+
+    #[test]
+    fn a_shape_nothing_cuts_out_ends_once_its_drawn() {
+        let mut scene = Scene::default();
+        scene.push_shape([1., 1.], BLUR, all(), 0);
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        scene.cut_shape();
+        scene.pop_blur();
+        scene.insert_primitive(quad(rect(8., 8., 12., 12.), all(), 4.));
+        scene.finish();
+        assert_eq!(batched(&scene), ["(", "2", ")", "4"]);
+        // Grown, then blurred.
+        assert_eq!(scene.blurs[0].bounds, rect(-3., 0., 23., 20.));
+    }
+
+    #[test]
+    fn a_shape_within_a_blur_is_drawn_as_it_is_and_what_cuts_it_out_is_left_out() {
+        let mut painted = Scene::default();
+        painted.push_blur(BLUR, all(), 0);
+        painted.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        painted.push_shape([2., 2.], BLUR, all(), 0);
+        painted.insert_primitive(quad(rect(20., 5., 25., 15.), all(), 3.));
+        painted.cut_shape();
+        painted.insert_primitive(quad(rect(20., 5., 22., 15.), all(), 6.));
+        painted.pop_blur();
+        painted.insert_primitive(quad(rect(26., 5., 28., 15.), all(), 5.));
+        painted.pop_blur();
+        let mut scene = Scene::default();
+        scene.replay(0..painted.paint_operations.len(), &painted);
+        for scene in [&mut painted, &mut scene] {
+            scene.finish();
+            assert_eq!(batched(scene), ["(", "2 3 5", ")"]);
+            let [layer] = &scene.blurs[..] else { panic!() };
+            assert_eq!(layer.grown, None);
+        }
+    }
+
+    #[test]
+    fn a_shape_that_shows_nowhere_is_taken_out_with_what_cuts_it_out() {
+        let mut scene = Scene::default();
+        let mask = ContentMask {
+            bounds: rect(100., 100., 200., 200.),
+        };
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 1.));
+        scene.push_shape([3., 3.], Blur::default(), mask.clone(), 0);
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        scene.cut_shape();
+        scene.insert_primitive(quad(rect(5., 5., 150., 150.), all(), 3.));
+        scene.pop_blur();
+        scene.finish();
+        assert_eq!(batched(&scene), ["1"]);
+        assert!(scene.blurs.is_empty());
+    }
+
+    #[test]
+    fn a_replayed_shape_is_cut_out_again() {
+        let mut painted = Scene::default();
+        painted.push_shape([1., 0.], Blur::default(), all(), 0);
+        painted.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        painted.cut_shape();
+        painted.insert_primitive(quad(rect(6., 6., 8., 8.), all(), 3.));
+        painted.pop_blur();
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 1.));
+        scene.replay(0..painted.paint_operations.len(), &painted);
+        scene.finish();
+        assert_eq!(batched(&scene), ["1", "(", "2", "|", "3", ")"]);
+        assert_eq!(scene.blurs[0].bounds, rect(4., 5., 16., 15.));
+    }
+
+    #[test]
+    fn a_blur_after_a_shape_ends_with_what_it_blurs() {
+        let mut scene = Scene::default();
+        scene.push_shape([1., 1.], Blur::default(), all(), 0);
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        scene.cut_shape();
+        scene.insert_primitive(quad(rect(6., 6., 8., 8.), all(), 3.));
+        scene.pop_blur();
+        scene.push_blur(BLUR, all(), 0);
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 4.));
+        scene.pop_blur();
+        scene.insert_primitive(quad(rect(8., 8., 12., 12.), all(), 5.));
+        scene.finish();
+        assert_eq!(
+            batched(&scene),
+            ["(", "2", "|", "3", ")", "(", "4", ")", "5"]
+        );
+    }
+
+    #[test]
+    fn a_blur_that_isnt_a_shape_isnt_cut_out() {
+        let mut scene = Scene::default();
+        scene.push_blur(BLUR, all(), 0);
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        scene.cut_shape();
+        scene.insert_primitive(quad(rect(20., 5., 30., 15.), all(), 3.));
+        scene.pop_blur();
+        scene.insert_primitive(quad(rect(8., 8., 12., 12.), all(), 4.));
+        scene.finish();
+        assert_eq!(batched(&scene), ["(", "2 3", ")", "4"]);
+        assert_eq!(scene.blurs[0].bounds, rect(-2., 1., 37., 19.));
+    }
+
+    #[test]
+    fn a_shape_is_grown_at_once_up_to_its_reach_then_in_even_parts() {
+        let passes = |by: [f32; 2]| Grown(by).passes();
+        assert_eq!(passes([3., 1.]), (1, [3., 1.]));
+        assert_eq!(passes([8., 0.]), (1, [8., 0.]));
+        assert_eq!(passes([0., 9.]), (2, [0., 4.5]));
+        assert_eq!(passes([20., 4.]), (3, [20. / 3., 4. / 3.]));
+        for nothing in [[0., 0.], [-1., -2.], [f32::NAN, 0.]] {
+            assert_eq!(passes(nothing), (0, [0.; 2]));
+        }
+        assert_eq!(passes([1e9, f32::INFINITY]), (32, [8., 8.]));
+        // As far as each pass reaches, a pixel at a time.
+        assert_eq!(Grown([3.5, 0.]).reach(), [4., 0.]);
+        assert_eq!(Grown([20., 4.]).reach(), [21., 6.]);
+        assert_eq!(Grown([0.; 2]).reach(), [0.; 2]);
     }
 
     /// The kernels `blur` blurs by along an axis of `sigma` pixels.

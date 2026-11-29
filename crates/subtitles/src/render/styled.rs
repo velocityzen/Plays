@@ -180,6 +180,9 @@ struct Line<'a> {
     shadows: Vec<Rc<WrappedLine>>,
     /// Its rows in their fills, for karaoke sweeps part way through.
     sung: Vec<Rc<WrappedLine>>,
+    /// Its rows in what they cut out of its outline drawn as one shape
+    /// (`cut_of`), if any of them cut it out.
+    cuts: Vec<Rc<WrappedLine>>,
     /// Where in `text` each row starts, in bytes.
     starts: Vec<usize>,
     /// How far below each row's top its text's is, and how tall it is: as
@@ -306,7 +309,7 @@ pub(crate) fn styled_marks(
     place_lines(&mut lines, place, places);
     lines
         .iter()
-        .flat_map(|line| marks(line, place.in_pixels))
+        .flat_map(|line| marks(line, place.as_shapes))
         .collect()
 }
 
@@ -538,6 +541,7 @@ fn shape<'a>(
     let shadowed = shadow != [0.0; 2] && border_style == BorderStyle::Outline;
     let shadows = shaped_if(shadowed, |look, _| look.shadow, window);
     let sung = shaped_if(sweeping(text), |look, _| look.fill, window);
+    let cutting = outlined && place.as_shapes && cuts_out(text);
     let starts: Vec<usize> = rows.iter().map(|row| row.start).collect();
     let extent = extent(&fills, wrap_width, align(styled.alignment));
     let sized = (&faces[..], &sizings[..], line_height);
@@ -550,6 +554,7 @@ fn shape<'a>(
         outlines,
         shadows,
         sung,
+        cuts: shaped_if(cutting, cut_of, window),
         starts,
         heights,
         drawings,
@@ -1202,6 +1207,30 @@ fn outline_of(look: &Look, first: bool) -> u32 {
     }
 }
 
+/// What a span's letters cut out of its outline drawn as one shape: all of
+/// it under them where they're filled with a color that isn't opaque, as
+/// libass cuts it, in that color made opaque; else none of it, in that
+/// color made clear.
+fn cut_of(look: &Look, first: bool) -> u32 {
+    let fill = fill_of(look, first);
+    if fill & 0xff < 0xff {
+        fill | 0xff
+    } else {
+        fill & 0xffff_ff00
+    }
+}
+
+/// Some of `text`'s letters cut out its outline drawn as one shape
+/// (`cut_of`).
+fn cuts_out(text: &Text) -> bool {
+    text.spans.iter().any(|span| {
+        let look = span.look.unwrap_or(PLAIN);
+        [true, false]
+            .into_iter()
+            .any(|first| cut_of(&look, first) & 0xff > 0)
+    })
+}
+
 /// Part of a row of it is sung, and part not.
 fn swept(singing: Singing) -> bool {
     singing.part > 0.0 && singing.part < 1.0
@@ -1502,12 +1531,12 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
 /// text, and its underlines and strikethroughs, which are outlined and
 /// shadowed with it; or for BorderStyle 4, a box behind it all; clipped to
 /// its rectangle and drawing, if it is. Its shadow and outline are each
-/// one shape `in_pixels`, copies of its text on screen. Each run of a line
+/// one shape `as_shapes`, else copies of its text. Each run of a line
 /// any of which is turned, slanted, stretched or blurred is drawn on its
 /// own, as libass draws it, through its projection, each layer of all of
 /// them before the next; a blurred one's shadow and outline blurred, and
 /// its fill too if it has no outline or it's BorderStyle 3.
-fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
+fn marks(line: &Line, as_shapes: bool) -> Vec<TextMark> {
     let parts = parts(line, align(line.styled.alignment));
     let placed = placed(line, &parts);
     let pieces = pieces(line, &parts);
@@ -1527,7 +1556,7 @@ fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
     let layers = |pieces: &[Piece]| -> [Vec<TextMark>; 4] {
         let [shadows, outlines] = if line.styled.border_style == BorderStyle::Box {
             box_marks(line, &parts, pieces)
-        } else if in_pixels {
+        } else if as_shapes {
             shapes(line, pieces, &ruled, &placed)
         } else {
             copies(line, pieces, &ruled, &placed)
@@ -1657,13 +1686,14 @@ struct Piece<'a> {
 }
 
 /// The rows of a piece of a line: in their fill colors, and in their
-/// outline and shadow colors and their fills for karaoke sweeps, if its
-/// line has them.
+/// outline and shadow colors, their fills for karaoke sweeps and what
+/// they cut out of its outline, if its line has them.
 struct Rows {
     fill: Rc<WrappedLine>,
     outline: Option<Rc<WrappedLine>>,
     shadow: Option<Rc<WrappedLine>>,
     sung: Option<Rc<WrappedLine>>,
+    cut: Option<Rc<WrappedLine>>,
 }
 
 /// How a piece of a line is drawn: as it's laid out, through a projection,
@@ -1853,6 +1883,7 @@ fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
             outline: row(&line.outlines),
             shadow: row(&line.shadows),
             sung: row(&line.sung),
+            cut: row(&line.cuts),
         })
     };
     let alignment = align(line.styled.alignment);
@@ -2126,8 +2157,8 @@ fn copies(
 
 /// `line`'s shadow and outline, each one shape: its shadow, of its
 /// outlined letters, rules and drawings (`placed`), `line.shadow` off; its
-/// outline, around them, cut out under its fill where that's see-through;
-/// each piece by piece.
+/// outline, around them, cut out under them where they're filled with a
+/// color that isn't opaque (`cut_of`); each piece by piece.
 fn shapes(
     line: &Line,
     pieces: &[Piece],
@@ -2185,12 +2216,16 @@ fn shapes(
                 &|drawn| outline_of(&drawn.look, drawn.first),
             ),
             grown: line.outline,
-            cut: all(
-                None,
-                |rows| Some(&rows.fill),
-                &|run| fill_of(&run.look, run.first),
-                &|drawn| fill_of(&drawn.look, drawn.first),
-            ),
+            cut: if line.cuts.is_empty() {
+                Vec::new()
+            } else {
+                all(
+                    None,
+                    |rows| rows.cut.as_ref(),
+                    &|run| cut_of(&run.look, run.first),
+                    &|drawn| cut_of(&drawn.look, drawn.first),
+                )
+            },
         });
     }
     [shadows, outlines]
