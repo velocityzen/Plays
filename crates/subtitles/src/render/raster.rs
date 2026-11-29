@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph, Pixels, Projection,
-    Rgba, SharedString, TextSystem, Window, point, px, size,
+    Blur, BlurKernel, Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph,
+    Pixels, Projection, Rgba, SharedString, TextSystem, Window, point, px, size,
 };
 
 use crate::ass::{Edge, coverage};
@@ -60,6 +60,13 @@ pub enum Paint {
     /// as it stretches them, then warped onto what's under them.
     Turned {
         projection: Projection,
+        paints: Vec<Paint>,
+    },
+    /// Paints drawn apart as they are, blurred as `blur` says, in the
+    /// target's pixels as they're scaled to it, then laid over what's
+    /// under them once.
+    Blurred {
+        blur: Blur,
         paints: Vec<Paint>,
     },
 }
@@ -187,6 +194,16 @@ fn add_paints(mark: TextMark, paints: &mut Vec<Paint>) {
                 paints: turned,
             });
         }
+        TextMark::Blurred { blur, marks } => {
+            let mut blurred = Vec::new();
+            for mark in marks {
+                add_paints(mark, &mut blurred);
+            }
+            paints.push(Paint::Blurred {
+                blur,
+                paints: blurred,
+            });
+        }
     }
 }
 
@@ -200,7 +217,8 @@ fn cuts(paint: &mut Paint) -> bool {
         Paint::Clipped { .. }
         | Paint::Shaped { .. }
         | Paint::Shape { .. }
-        | Paint::Turned { .. } => return false,
+        | Paint::Turned { .. }
+        | Paint::Blurred { .. } => return false,
     };
     let see_through = color.a < 1.0;
     color.a = 1.0;
@@ -284,6 +302,7 @@ pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextS
         glyphs: GlyphCache::default(),
         shapes: Shapes::default(),
         warp: Warp::default(),
+        blurring: Blurring::default(),
         edges: Vec::new(),
         silhouettes: false,
         text_system,
@@ -294,7 +313,7 @@ pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextS
 /// Paints being drawn at `scale` times the size they're given at, as many
 /// pixels up and to the left as `shift` says, glyphs `stretch` times as
 /// wide about their origins, with the glyphs rasterized, room for the
-/// shapes and turned paints drawn apart so far and for the edges of a
+/// shapes, turned and blurred paints drawn apart so far and for the edges of a
 /// drawing paints are clipped to, an emoji by its outline (`silhouettes`)
 /// while one is.
 struct Drawing<'a> {
@@ -304,6 +323,7 @@ struct Drawing<'a> {
     glyphs: GlyphCache,
     shapes: Shapes,
     warp: Warp,
+    blurring: Blurring,
     edges: Vec<Edge>,
     silhouettes: bool,
     text_system: &'a TextSystem,
@@ -378,6 +398,7 @@ impl Drawing<'_> {
                 }
                 Paint::Shape { paints, grown, cut } => self.shape(target, paints, *grown, cut),
                 Paint::Turned { projection, paints } => self.turned(target, projection, paints),
+                Paint::Blurred { blur, paints } => self.blurred(target, blur, paints),
             }
         }
     }
@@ -435,6 +456,45 @@ impl Drawing<'_> {
         }
         self.shift = shift;
         self.stretch = stretch;
+    }
+
+    /// Draw `paints` apart as they are, blur them as `blur` says and lay
+    /// them over `target` once: as far as they reach on it, from as far
+    /// past its edges as reaches onto it.
+    fn blurred(&mut self, target: &mut dyn Target, blur: &Blur, paints: &[Paint]) {
+        let reach = blur.reach(self.scale).map(|reach| reach as f32);
+        let Some(extent) = self.extent(paints) else {
+            return;
+        };
+        let (width, height) = target.size();
+        let sides = [0.0, 0.0, width as f32, height as f32];
+        let rect: [i32; 4] = std::array::from_fn(|at| {
+            let (reach, side) = (reach[at % 2], sides[at]);
+            let at = if at < 2 {
+                (extent[at] - reach).max(side - reach).floor()
+            } else {
+                (extent[at] + reach).min(side + reach).ceil()
+            };
+            at.clamp(-1e9, 1e9) as i32
+        });
+        if rect[0] >= rect[2] || rect[1] >= rect[3] {
+            return;
+        }
+        let mut blurring = std::mem::take(&mut self.blurring);
+        blurring.warp.clear(rect, false);
+        let shift = self.shift;
+        self.shift = [shift[0] + rect[0], shift[1] + rect[1]];
+        self.draw(
+            &mut Unwarped {
+                warp: &mut blurring.warp,
+                signal: &*target,
+            },
+            paints,
+        );
+        self.shift = shift;
+        blurring.blur(blur, self.scale);
+        blurring.lay(target);
+        self.blurring = blurring;
     }
 
     /// `projection` in the target's pixels: from where paints would be
@@ -524,6 +584,12 @@ impl Drawing<'_> {
                 Paint::Clipped { paints, .. }
                 | Paint::Shaped { paints, .. }
                 | Paint::Shape { paints, .. } => self.extent(paints),
+                Paint::Blurred { blur, paints } => {
+                    let [across, down] = blur.reach(scale).map(|reach| reach as f32);
+                    self.extent(paints).map(|[left, top, right, bottom]| {
+                        [left - across, top - down, right + across, bottom + down]
+                    })
+                }
                 Paint::Turned { projection, paints } => {
                     let (shift, stretch) = (self.shift, self.stretch);
                     self.shift = [0; 2];
@@ -777,6 +843,92 @@ impl Target for Unwarped<'_> {
             ];
         }
     }
+}
+
+/// Paints drawn apart to be blurred, and room to blur them in: kept from
+/// one to the next, so they're allocated once.
+#[derive(Default)]
+struct Blurring {
+    warp: Warp,
+    /// A row or column as it was, and another to blur it into.
+    line: Vec<[f32; 4]>,
+    spare: Vec<[f32; 4]>,
+}
+
+impl Blurring {
+    /// Blurred as `blur` says, `scale` pixels to each of its own, by the
+    /// kernels gpui blurs it by on screen, across then down, nothing past
+    /// its edges.
+    fn blur(&mut self, blur: &Blur, scale: f32) {
+        for (across, sigma) in [(true, blur.sigma[0]), (false, blur.sigma[1])] {
+            blur.kernels(sigma * scale, |kernel| {
+                self.along(across, |line, blurred| convolved(line, blurred, kernel));
+            });
+        }
+    }
+
+    /// Each row (`across`) or column of it blurred by `blur`, from as it
+    /// was into the spare line.
+    fn along(&mut self, across: bool, mut blur: impl FnMut(&[[f32; 4]], &mut Vec<[f32; 4]>)) {
+        let (width, height) = self.warp.size();
+        let (lines, long, step) = if across {
+            (height, width, 1)
+        } else {
+            (width, height, width)
+        };
+        for at in 0..lines {
+            let start = if across { at * width } else { at };
+            let pixels = &mut self.warp.pixels;
+            self.line.clear();
+            self.line
+                .extend((0..long).map(|along| pixels[start + along * step]));
+            blur(&self.line, &mut self.spare);
+            for (along, &pixel) in self.spare.iter().enumerate() {
+                pixels[start + along * step] = pixel;
+            }
+        }
+    }
+
+    /// Laid over `target` where it is on it, unpremultiplied, its signal
+    /// within what signals are.
+    fn lay(&self, target: &mut dyn Target) {
+        let (width, height) = target.size();
+        let (across, down) = self.warp.size();
+        let [left, top, ..] = self.warp.rect;
+        for row in 0..down {
+            let Some(y) = offset(top, row, height) else {
+                continue;
+            };
+            for column in 0..across {
+                let Some(x) = offset(left, column, width) else {
+                    continue;
+                };
+                let [r, g, b, a] = self.warp.pixels[row * across + column];
+                if a > 0.0 {
+                    let signal = [r, g, b].map(|channel| (channel / a).clamp(0.0, 1.0));
+                    target.blend(x, y, signal, a.min(1.0));
+                }
+            }
+        }
+    }
+}
+
+/// `line` blurred into `blurred` by `kernel`, nothing past its ends.
+fn convolved(line: &[[f32; 4]], blurred: &mut Vec<[f32; 4]>, kernel: &BlurKernel) {
+    let (taps, spacing) = (kernel.taps as usize, kernel.spacing as usize);
+    blurred.clear();
+    blurred.extend((0..line.len()).map(|at| {
+        let mut sum = line[at].map(|channel| channel * kernel.weights[0]);
+        for (tap, weight) in kernel.weights.iter().enumerate().take(taps + 1).skip(1) {
+            let near = [at.checked_sub(tap * spacing), Some(at + tap * spacing)];
+            for pixel in near.into_iter().flatten().filter_map(|near| line.get(near)) {
+                for (sum, channel) in sum.iter_mut().zip(pixel) {
+                    *sum += channel * weight;
+                }
+            }
+        }
+        sum
+    }));
 }
 
 /// `row` times `column`.

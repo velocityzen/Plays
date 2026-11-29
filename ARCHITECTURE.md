@@ -331,8 +331,8 @@ flowchart LR
   a block's picture and the Settings preview (`paint.rs`), and drawn into
   pixels for screenshots and Picture in Picture, clipped through a target
   that takes only what's in, an ASS line's outline and shadow each drawn
-  apart as one shape (`raster.rs`); the picture's framing is Plays'
-  (`src/ui/framing.rs`)
+  apart as one shape, blurred by gpui's kernels (`raster.rs`); the
+  picture's framing is Plays' (`src/ui/framing.rs`)
 
 ## The rest of the media engine
 

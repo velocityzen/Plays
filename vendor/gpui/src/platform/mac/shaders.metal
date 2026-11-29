@@ -2031,3 +2031,96 @@ float clip_filled(float left) {
   }
   return left - 0.5;
 }
+
+// Plays: blurs (see `BlurLayer` in scene.rs). What's in one is drawn
+// alone, blurred by `blur_pass_*` a kernel at a time, across then down,
+// and laid over what's under it by `blur_lay_*`.
+
+// A kernel's weights, its middle and up to 64 taps each way of it, padded
+// to a multiple of four.
+constant uint BLUR_PASS_WEIGHTS = 68;
+
+// What a pass makes, in the viewport's pixels: its `region` (left, top,
+// right and bottom), nothing past which is read; how far apart its taps
+// are, across and down; how many each way of the middle; and their
+// weights, from the middle out. As `BlurPassParams` in Rust.
+struct BlurPassParams {
+  float4 region;
+  float2 step;
+  uint taps;
+  uint pad;
+  float weights[BLUR_PASS_WEIGHTS];
+};
+
+// Where a blur's laid, in the viewport's pixels (left, top, right and
+// bottom), and the clip shape it's laid within. As `BlurLayParams` in
+// Rust.
+struct BlurLayParams {
+  float4 region;
+  uint clip_shape;
+  uint pad[3];
+};
+
+struct BlurVertexOutput {
+  float4 position [[position]];
+};
+
+// A corner of `region`, in the viewport's pixels, in clip space.
+BlurVertexOutput blur_region_vertex(float2 unit_vertex, float4 region,
+                                    constant Size_DevicePixels *viewport_size) {
+  float2 size = float2(viewport_size->width, viewport_size->height);
+  float2 position = mix(region.xy, region.zw, unit_vertex);
+  return BlurVertexOutput{
+      float4(position / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0)};
+}
+
+vertex BlurVertexOutput blur_pass_vertex(
+    uint unit_vertex_id [[vertex_id]],
+    constant float2 *unit_vertices [[buffer(BlurPassInputIndex_Vertices)]],
+    constant BlurPassParams *params [[buffer(BlurPassInputIndex_Params)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(BlurPassInputIndex_ViewportSize)]]) {
+  return blur_region_vertex(unit_vertices[unit_vertex_id], params->region,
+                            viewport_size);
+}
+
+// Each tap's texel times its weight, none past the region.
+fragment float4 blur_pass_fragment(
+    BlurVertexOutput input [[stage_in]],
+    constant BlurPassParams *params [[buffer(BlurPassInputIndex_Params)]],
+    texture2d<float> source [[texture(BlurPassInputIndex_Source)]]) {
+  float2 pixel = floor(input.position.xy);
+  int taps = int(params->taps);
+  float4 sum = float4(0.0);
+  for (int i = -taps; i <= taps; i++) {
+    float2 at = pixel + params->step * float(i);
+    if (all(at >= params->region.xy) && all(at < params->region.zw)) {
+      sum += source.read(uint2(at)) * params->weights[abs(i)];
+    }
+  }
+  return sum;
+}
+
+vertex BlurVertexOutput blur_lay_vertex(
+    uint unit_vertex_id [[vertex_id]],
+    constant float2 *unit_vertices [[buffer(BlurLayInputIndex_Vertices)]],
+    constant BlurLayParams *params [[buffer(BlurLayInputIndex_Params)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(BlurLayInputIndex_ViewportSize)]]) {
+  return blur_region_vertex(unit_vertices[unit_vertex_id], params->region,
+                            viewport_size);
+}
+
+// What's blurred, premultiplied, as much as its clip shape shows it. What's
+// drawn over what's drawn in it adds up its alpha, so past all of it.
+fragment float4 blur_lay_fragment(
+    BlurVertexOutput input [[stage_in]],
+    constant BlurLayParams *params [[buffer(BlurLayInputIndex_Params)]],
+    texture2d<float> blurred [[texture(BlurLayInputIndex_Source)]],
+    constant ClipShape *clip_shapes [[buffer(BlurLayInputIndex_ClipShapes)]],
+    constant ClipEdge *clip_edges [[buffer(BlurLayInputIndex_ClipEdges)]]) {
+  float4 color = blurred.read(uint2(input.position.xy));
+  float shown = clip_shape_alpha(input.position.xy, params->clip_shape,
+                                 clip_shapes, clip_edges);
+  return float4(color.rgb, min(color.a, 1.0)) * shown;
+}

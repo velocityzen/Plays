@@ -39,10 +39,11 @@ Read:
   `\xshad` `\yshad`
 - `\an` `\a` `\pos` `\move` `\q`; `\org`, the first
 - `\frx` `\fry` `\frz` `\fr` `\fax` `\fay`
+- `\blur`, 100 at most; `\be`, rounded as VSFilter rounds it, 127 at most
 - `\clip` `\iclip`: rectangles; drawings, at a scale, the first of them
 - `\fad` `\fade`
 - `\t` on colours, alphas, sizes, scales, spacing, angles, slants,
-  outlines, shadows and clips; other tags in it at once
+  outlines, shadows, blurs and clips; other tags in it at once
 - `\k` `\ko` `\kf` `\K` `\kt`, timed as libass times them, lengths less
   than none too
 - Effects: `Banner`, `Scroll up`, `Scroll down`, as libass reads them; a
@@ -88,6 +89,12 @@ Drawn:
   shadow
 - outlines and shadows across and down on their own, in the canvas, the
   LayoutRes or the video's pixels
+- blurred as libass blurs them: each run's outline and shadow, its fill
+  too without an outline or under BorderStyle 3, drawn apart, a Gaussian
+  of `\blur` cut at three deviations, then `\be`'s passes of [1 2 1], in
+  the LayoutRes or the video's pixels, within what clips them; on screen
+  through the gpui fork's blurs, in screenshots and Picture in Picture by
+  the same kernels
 - clips to rectangles and drawings on screen, in screenshots and Picture
   in Picture; a drawing's edge pixels as much as it covers them, filled as
   libass fills it
@@ -123,8 +130,8 @@ Different on purpose:
 
 To do:
 
-- MM-589 blur, fonts and sizes changed mid-line (a rasterizer of our
-  own), and with it outlines and shadows as one shape on screen
+- MM-589 fonts and sizes changed mid-line (a rasterizer of our own), and
+  with it outlines and shadows as one shape on screen
 - MM-603 `@` fonts, Language, base direction
 
 ## SubRip (SRT)

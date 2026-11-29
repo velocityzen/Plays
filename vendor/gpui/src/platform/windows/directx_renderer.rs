@@ -307,6 +307,8 @@ impl DirectXRenderer {
                 PrimitiveBatch::Backdrops(_) => Ok(()),
                 // Plays: nor visualizers.
                 PrimitiveBatch::Visualizers(_) => Ok(()),
+                // Plays: what's in a blur is drawn as it is.
+                PrimitiveBatch::BlurStart | PrimitiveBatch::BlurEnd(_) => Ok(()),
             }.context(format!("scene too large: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
                     scene.paths.len(),
                     scene.shadows.len(),

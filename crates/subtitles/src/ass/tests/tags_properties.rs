@@ -5,20 +5,21 @@ use super::*;
 use crate::cue::properties::assert_well_formed;
 use crate::text::parse_plain;
 
-/// ASS dialogue text: override blocks of the tags read, turns, slants
-/// and stretches among them, and some that aren't, transitions of them,
-/// line breaks and hard spaces among any text, and braces left open.
+/// ASS dialogue text: override blocks of the tags read, turns, slants,
+/// stretches and blurs among them, and some that aren't, transitions of
+/// them, line breaks and hard spaces among any text, and braces left
+/// open.
 #[hegel::composite]
 fn ass(tc: &TestCase) -> String {
     let piece = hegel::one_of!(
         gs::text(),
         gs::from_regex(
-            r"\{(\\(i|b|u|s|r|p|an|a|c|1c|2c|3c|4c|alpha|1a|2a|3a|4a|k|K|kf|ko|bord|shad|fs|fn|fscx|fscy|fr|frx|fry|frz|fax|fay|t|xbord)[-+0-9&HA-Fa-z.]{0,9}|\\(pos|move|t|clip|iclip|fad|fade|org)\([-0-9,.]{0,16}\)?|\\i?clip\(([0-9],)?[-mnlbspc 0-9]{0,24}\))*\}"
+            r"\{(\\(i|b|u|s|r|p|an|a|c|1c|2c|3c|4c|alpha|1a|2a|3a|4a|k|K|kf|ko|bord|shad|fs|fn|fscx|fscy|fr|frx|fry|frz|fax|fay|blur|be|t|xbord)[-+0-9&HA-Fa-z.]{0,9}|\\(pos|move|t|clip|iclip|fad|fade|org)\([-0-9,.]{0,16}\)?|\\i?clip\(([0-9],)?[-mnlbspc 0-9]{0,24}\))*\}"
         ),
         gs::from_regex(concat!(
             r"\{(\\move\(([-0-9]{1,4},){3,5}[-0-9]{1,4}\)|\\fade?\(([-0-9]{1,4},){1,6}[-0-9]{1,4}\)",
             r"|\\i?clip\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\t\(([-0-9.]{1,4},){0,3}",
-            r"(\\(c|3c|alpha|1a|fs|bord|shad|b|frz|fry|fax|fscx)[-+0-9&HA-Fa-f.]{0,9}|\\i?clip\(([-0-9]{1,4},){3}[-0-9]{1,4}\))*\))*\}"
+            r"(\\(c|3c|alpha|1a|fs|bord|shad|b|frz|fry|fax|fscx|blur|be)[-+0-9&HA-Fa-f.]{0,9}|\\i?clip\(([-0-9]{1,4},){3}[-0-9]{1,4}\))*\))*\}"
         )),
         gs::sampled_from(vec![r"\N", r"\n", r"\h", "{", "}", " "]).map(str::to_owned),
     );
@@ -167,6 +168,10 @@ fn a_line_reads_as_the_same_words_at_any_moment_and_can_be_drawn(tc: TestCase) {
         let numbers = turn.angles.iter().chain(&turn.slant);
         assert!(numbers.into_iter().all(|v| v.is_finite()), "{turn:?}");
         assert!((1e-3..=1e3).contains(&turn.stretch), "{turn:?}");
+    }
+    for look in text.spans.iter().filter_map(|span| span.look) {
+        assert!((0.0..=100.0).contains(&look.blur), "{look:?}");
+        assert!(look.be <= 127, "{look:?}");
     }
     if let Some(clip) = styled.clip {
         let [left, top, right, bottom] = clip.rect;

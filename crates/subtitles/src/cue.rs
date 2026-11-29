@@ -284,6 +284,13 @@ pub struct Look {
     pub spacing: f32,
     /// How it's turned, slanted and stretched.
     pub turn: Turn,
+    /// How far its outline, or its fill if it has none, and so its shadow,
+    /// is blurred (`\blur`), 0 to 100, in its line's `blurs`: a Gaussian's
+    /// standard deviation about 0.85 times as far.
+    pub blur: f32,
+    /// How many times they're blurred by VSFilter's 3×3 kernel after
+    /// that (`\be`), 127 at most.
+    pub be: u8,
 }
 
 /// How a part of a line is turned, slanted and stretched, as libass draws
@@ -417,6 +424,9 @@ pub struct Styled {
     /// The size outlines and shadows are in: the canvas, if they're
     /// scaled with it, or another; none for the video's own pixels.
     pub borders: Option<(f32, f32)>,
+    /// The size its blurs are in: its script's LayoutResX and LayoutResY,
+    /// if it has both; none for the video's own pixels.
+    pub blurs: Option<(f32, f32)>,
     /// What's drawn around its letters, as its style's BorderStyle says.
     pub border_style: BorderStyle,
     /// Its letters are kerned, as its script's Kerning says.

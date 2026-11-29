@@ -303,6 +303,9 @@ fn paint_mark(
                 paint_all(marks, Some(&within), window, cx);
             });
         }
+        TextMark::Blurred { blur, marks } => {
+            window.with_blur(*blur, |window| paint_all(marks, through, window, cx));
+        }
     }
 }
 

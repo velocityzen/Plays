@@ -13,6 +13,8 @@ where
     root: Option<usize>,
     nodes: Vec<Node<U>>,
     stack: Vec<usize>,
+    /// Plays: orders given out alone (see `reserve`), lowest first.
+    reserved: Vec<u32>,
 }
 
 impl<U> BoundsTree<U>
@@ -30,14 +32,44 @@ where
         self.root = None;
         self.nodes.clear();
         self.stack.clear();
+        self.reserved.clear();
     }
 
     pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
+        self.insert_ordered(new_bounds, None)
+    }
+
+    /// Plays: an order above every one given out so far, which no other
+    /// is given from now on, for what's drawn there to be drawn alone.
+    pub fn reserve(&mut self) -> u32 {
+        let most = self.root.map_or(0, |root| self.nodes[root].max_ordering());
+        let order = most.max(self.reserved.last().copied().unwrap_or(0)) + 1;
+        self.reserved.push(order);
+        order
+    }
+
+    /// Plays: `new_bounds` at `order`, one `reserve` gave out, as nothing
+    /// has been inserted since, so it's above all it intersects.
+    pub fn insert_reserved(&mut self, new_bounds: Bounds<U>, order: u32) {
+        debug_assert!(self.reserved.binary_search(&order).is_ok());
+        self.insert_ordered(new_bounds, Some(order));
+    }
+
+    /// Plays: `order`, or the next one up no other is given.
+    fn unreserved(&self, mut order: u32) -> u32 {
+        while self.reserved.binary_search(&order).is_ok() {
+            order += 1;
+        }
+        order
+    }
+
+    fn insert_ordered(&mut self, new_bounds: Bounds<U>, order: Option<u32>) -> u32 {
         // If the tree is empty, make the root the new leaf.
         if self.root.is_none() {
-            let new_node = self.push_leaf(new_bounds, 1);
+            let order = order.unwrap_or_else(|| self.unreserved(1));
+            let new_node = self.push_leaf(new_bounds, order);
             self.root = Some(new_node);
-            return 1;
+            return order;
         }
 
         // Search for the best place to add the new leaf based on heuristics.
@@ -91,7 +123,7 @@ where
             max_intersecting_ordering = cmp::max(max_intersecting_ordering, *sibling_ordering);
         }
 
-        let ordering = max_intersecting_ordering + 1;
+        let ordering = order.unwrap_or_else(|| self.unreserved(max_intersecting_ordering + 1));
         let new_node = self.push_leaf(new_bounds, ordering);
         let new_parent = self.push_internal(sibling, new_node);
 
@@ -191,6 +223,7 @@ where
             root: None,
             nodes: Vec::new(),
             stack: Vec::new(),
+            reserved: Vec::new(),
         }
     }
 }
@@ -297,6 +330,35 @@ mod tests {
         assert_eq!(tree.insert(bounds4), 1); // bounds4 does not overlap with bounds1, bounds2, or bounds3
         assert_eq!(tree.insert(bounds5), 1); // bounds5 does not overlap with any other bounds
         assert_eq!(tree.insert(bounds6), 2); // bounds6 overlaps with bounds4, so it should have a different order
+    }
+
+    #[test]
+    fn a_reserved_order_is_above_all_before_it_and_given_no_other() {
+        let mut tree = BoundsTree::<f32>::default();
+        let at = |x: f32| Bounds {
+            origin: Point { x, y: 0.0 },
+            size: Size {
+                width: 10.0,
+                height: 10.0,
+            },
+        };
+        assert_eq!(tree.insert(at(0.0)), 1);
+        assert_eq!(tree.insert(at(5.0)), 2);
+        let alone = tree.reserve();
+        assert_eq!(alone, 3);
+        // Where it's to be, though nothing's there yet.
+        tree.insert_reserved(at(20.0), alone);
+        assert_eq!(tree.insert(at(8.0)), 4);
+        assert_eq!(tree.insert(at(25.0)), 4);
+        assert_eq!(tree.insert(at(100.0)), 1);
+        // Above what's reserved, whether or not it's been inserted.
+        assert_eq!(tree.reserve(), 5);
+        assert_eq!(tree.insert(at(9.0)), 6);
+        tree.clear();
+        assert_eq!(tree.insert(at(0.0)), 1);
+        assert_eq!(tree.reserve(), 2);
+        assert_eq!(tree.reserve(), 3);
+        assert_eq!(tree.insert(at(0.0)), 4);
     }
 
     #[test]

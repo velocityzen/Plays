@@ -61,7 +61,8 @@ GPU-accelerated UI framework.
   underlined, struck out, colored and lined up left or right as they say;
   ASS and SSA in their own fonts, those they or the file bring too, colors,
   outlines, places and karaoke, moving, fading, changing, turned, slanted,
-  stretched and clipped as they say; bitmap subtitles (PGS, VobSub, DVB)
+  stretched, blurred and clipped as they say; bitmap subtitles (PGS,
+  VobSub, DVB)
 - Forced subtitles only, from PGS and VobSub: where nothing else shows, in
   the audio's language
 - Subtitle files beside the video, and a video's own text tracks, in
@@ -243,8 +244,8 @@ don't allow is in [docs/failures.md](docs/failures.md).
 
 - HDR goes brighter than SDR white only on macOS, and is tone mapped by
   its scenes' peaks, not by HDR10+'s own curves or Dolby Vision's trims.
-- ASS and SSA lines don't blur, keep one size and font per line, and
-  lines placed alike stack rather than dodge each other.
+- ASS and SSA lines keep one size and font per line, and lines placed
+  alike stack rather than dodge each other.
 - On Linux, frames decoded on the GPU are copied back to memory to be
   drawn. Lower Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound: ALSA names a TV's HDMI

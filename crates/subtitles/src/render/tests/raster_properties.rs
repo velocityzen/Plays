@@ -515,3 +515,116 @@ fn a_turned_box_shows_only_where_it_shows_from_and_all_of_it_in_front(tc: TestCa
         }
     }
 }
+
+#[hegel::test]
+fn a_blurred_box_spreads_no_further_than_its_blur_reaches(tc: TestCase) {
+    let (width, height) = (
+        tc.draw(gs::integers::<usize>().max_value(80)),
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(80)),
+    );
+    // A box and a blur in the target's pixels, around and on it, the blur
+    // as wide as it takes boxes to blur as wide some of the time.
+    let scale = height as f32 / TEXT_HEIGHT;
+    let pixels = |least: f32, most: f32| {
+        tc.draw(gs::floats::<f32>().min_value(least).max_value(most)) / scale
+    };
+    let bounds = Bounds {
+        origin: point(
+            px(pixels(-10.0, width as f32 + 10.0)),
+            px(pixels(-10.0, height as f32 + 10.0)),
+        ),
+        size: size(
+            px(pixels(-5.0, width as f32)),
+            px(pixels(-5.0, height as f32)),
+        ),
+    };
+    let widest = if tc.draw(gs::booleans()) { 30.0 } else { 3.0 };
+    let blur = Blur {
+        sigma: [0, 1].map(|_| pixels(0.0, widest)),
+        passes: tc.draw(gs::integers::<u8>().max_value(12)),
+    };
+    let Paint::Box { radius, color, .. } = any_box(&tc) else {
+        unreachable!()
+    };
+    let paint = Paint::Box {
+        bounds,
+        radius,
+        color,
+    };
+    let cx = gpui::TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let mut unblurred = Recorder::new(width, height);
+    draw_text(&mut unblurred, std::slice::from_ref(&paint), &text_system);
+    let mut blurred = Recorder::new(width, height);
+    let paints = vec![paint];
+    draw_text(
+        &mut blurred,
+        &[Paint::Blurred { blur, paints }],
+        &text_system,
+    );
+    cx.quit();
+    let reach = blur.reach(scale).map(|reach| reach as f32);
+    let sides = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()];
+    let sides = sides.map(|side| f32::from(side) * scale);
+    let [left, top] = [0, 1].map(|at| sides[at].min(sides[at + 2]).floor() - reach[at]);
+    let [right, bottom] = [0, 1].map(|at| sides[at].max(sides[at + 2]).ceil() + reach[at]);
+    for &(x, y, _) in &blurred.blends {
+        let (x, y) = (x as f32, y as f32);
+        assert!(
+            left <= x && x < right && top <= y && y < bottom,
+            "({x}, {y}) past {:?}",
+            [left, top, right, bottom]
+        );
+    }
+    let mut laid: Vec<(usize, usize)> = blurred.blends.iter().map(|&(x, y, _)| (x, y)).collect();
+    laid.sort_unstable();
+    let before = laid.len();
+    laid.dedup();
+    assert_eq!(laid.len(), before, "a pixel laid twice");
+}
+
+#[hegel::test]
+fn a_blurred_box_keeps_what_it_covered_where_all_its_blur_lands_on_its_target(tc: TestCase) {
+    let height = tc.draw(gs::integers::<usize>().min_value(30).max_value(80));
+    let scale = height as f32 / TEXT_HEIGHT;
+    let pixels =
+        |least: f32, most: f32| tc.draw(gs::floats::<f32>().min_value(least).max_value(most));
+    // No pass past what libass pads, so none of it's cut.
+    let blur = Blur {
+        sigma: [0, 1].map(|_| pixels(0.0, 3.0) / scale),
+        passes: tc.draw(gs::integers::<u8>().max_value(3)),
+    };
+    let [across, down] = blur.reach(scale).map(|reach| reach as f32);
+    // A pixel to spare each way, for the box's sides in the script's units.
+    let (wide, room) = (pixels(1.0, 20.0), height as f32 - 2.0 * down - 2.0);
+    let tall = pixels(1.0, room.min(20.0));
+    let (left, top) = (
+        across + 1.0 + pixels(0.0, 10.0),
+        down + 1.0 + pixels(0.0, room - tall),
+    );
+    let width = (left + wide + across + 1.0).ceil() as usize
+        + tc.draw(gs::integers::<usize>().max_value(5));
+    let paint = Paint::Box {
+        bounds: Bounds {
+            origin: point(px(left / scale), px(top / scale)),
+            size: size(px(wide / scale), px(tall / scale)),
+        },
+        radius: px(pixels(0.0, 10.0) / scale),
+        color: Hsla::white(),
+    };
+    let cx = gpui::TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let mut unblurred = Recorder::new(width, height);
+    draw_text(&mut unblurred, std::slice::from_ref(&paint), &text_system);
+    let mut blurred = Recorder::new(width, height);
+    let paints = vec![paint];
+    draw_text(
+        &mut blurred,
+        &[Paint::Blurred { blur, paints }],
+        &text_system,
+    );
+    cx.quit();
+    let mass = |laid: &Recorder| laid.blends.iter().map(|&(.., a)| f64::from(a)).sum::<f64>();
+    let (was, is) = (mass(&unblurred), mass(&blurred));
+    assert!((was - is).abs() <= 1e-3 * was + 1e-3, "{was}, now {is}");
+}

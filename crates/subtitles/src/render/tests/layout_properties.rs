@@ -137,6 +137,12 @@ fn assert_finite(marks: &[TextMark]) {
                 assert!(projection.stretch > 0.0 && projection.stretch.is_finite());
                 assert_finite(marks);
             }
+            TextMark::Blurred { blur, marks } => {
+                let sigma = blur.sigma;
+                assert!(sigma.iter().all(|s| s.is_finite() && *s >= 0.0), "{blur:?}");
+                assert!(blur.passes <= 127, "{blur:?}");
+                assert_finite(marks);
+            }
         }
     }
 }

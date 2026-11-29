@@ -24,7 +24,9 @@ pub(crate) type DrawOrder = u32;
 pub(crate) struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<DrawOrder>,
+    /// Each layer's order, and its bounds (Plays: to order what it paints
+    /// after a blur within it over the blur).
+    layer_stack: Vec<(DrawOrder, Bounds<ScaledPixels>)>,
     pub(crate) shadows: Vec<Shadow>,
     pub(crate) quads: Vec<Quad>,
     pub(crate) paths: Vec<Path<ScaledPixels>>,
@@ -43,6 +45,10 @@ pub(crate) struct Scene {
     /// Plays: what this frame's sprites are drawn through. See
     /// `Projection`.
     pub(crate) projections: Vec<ProjectionMatrix>,
+    /// Plays: what's blurred, each alone at its order. See `BlurLayer`.
+    pub(crate) blurs: Vec<BlurLayer>,
+    /// Plays: the blur being painted, if one is.
+    blurring: Option<Blurring>,
 }
 
 impl Scene {
@@ -62,6 +68,8 @@ impl Scene {
         self.clip_shapes.clear();
         self.clip_edges.clear();
         self.projections.clear();
+        self.blurs.clear();
+        self.blurring = None;
     }
 
     /// Plays: add `projection`, in device pixels, for sprites to be drawn
@@ -150,10 +158,113 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        let order = self.primitive_bounds.insert(bounds);
-        self.layer_stack.push(order);
+        // Plays: within a blur, at its order.
+        let order = match &self.blurring {
+            Some(blurring) => blurring.layer.order,
+            None => self.primitive_bounds.insert(bounds),
+        };
+        self.layer_stack.push((order, bounds));
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
+    }
+
+    /// Plays: what's inserted from now to `pop_blur` is drawn alone,
+    /// blurred by `blur`, in device pixels, and laid over what's under it
+    /// within `content_mask` and the clip shape `clip_shape` (see
+    /// `BlurLayer`). Within another blur, it's drawn as it is, blurred with
+    /// that one.
+    pub(crate) fn push_blur(
+        &mut self,
+        blur: Blur,
+        content_mask: ContentMask<ScaledPixels>,
+        clip_shape: u32,
+    ) {
+        let layer = BlurLayer {
+            order: 0,
+            blur,
+            bounds: Bounds::default(),
+            content_mask,
+            clip_shape,
+        };
+        self.paint_operations
+            .push(PaintOperation::StartBlur(layer.clone()));
+        if let Some(blurring) = &mut self.blurring {
+            blurring.within += 1;
+            return;
+        }
+        let order = self.primitive_bounds.reserve();
+        self.layer_stack.push((order, Bounds::default()));
+        self.blurring = Some(Blurring {
+            layer: BlurLayer { order, ..layer },
+            drawn: None,
+            within: 0,
+        });
+    }
+
+    /// Plays: the end of what `push_blur` blurs. If none of it shows, it's
+    /// taken out.
+    pub(crate) fn pop_blur(&mut self) {
+        self.paint_operations.push(PaintOperation::EndBlur);
+        let Some(blurring) = &mut self.blurring else {
+            return;
+        };
+        if blurring.within > 0 {
+            blurring.within -= 1;
+            return;
+        }
+        let Some(Blurring {
+            mut layer, drawn, ..
+        }) = self.blurring.take()
+        else {
+            return;
+        };
+        self.layer_stack.pop();
+        let [across, down] = layer.blur.reach(1.).map(|reach| reach as f32);
+        let grown = drawn.map(|drawn| Bounds {
+            origin: point(
+                drawn.origin.x - ScaledPixels(across),
+                drawn.origin.y - ScaledPixels(down),
+            ),
+            size: Size {
+                width: ScaledPixels(drawn.size.width.0 + 2. * across),
+                height: ScaledPixels(drawn.size.height.0 + 2. * down),
+            },
+        });
+        let shown = grown.map(|grown| grown.intersect(&layer.content_mask.bounds));
+        match grown.zip(shown).filter(|(_, shown)| !shown.is_empty()) {
+            Some((grown, shown)) => {
+                layer.bounds = grown;
+                self.primitive_bounds.insert_reserved(shown, layer.order);
+                self.blurs.push(layer);
+            }
+            None => self.take_out(layer.order),
+        }
+        // What a layer it's within paints after it goes over it.
+        if let Some((order, bounds)) = self.layer_stack.last_mut() {
+            *order = self.primitive_bounds.insert(*bounds);
+        }
+    }
+
+    /// Plays: what was inserted at `order` taken out, as it's all been
+    /// inserted since anything else.
+    fn take_out(&mut self, order: DrawOrder) {
+        fn take<T>(primitives: &mut Vec<T>, order: DrawOrder, of: impl Fn(&T) -> DrawOrder) {
+            while primitives
+                .last()
+                .is_some_and(|primitive| of(primitive) == order)
+            {
+                primitives.pop();
+            }
+        }
+        take(&mut self.shadows, order, |shadow| shadow.order);
+        take(&mut self.quads, order, |quad| quad.order);
+        take(&mut self.paths, order, |path| path.order);
+        take(&mut self.underlines, order, |underline| underline.order);
+        take(&mut self.monochrome_sprites, order, |sprite| sprite.order);
+        take(&mut self.polychrome_sprites, order, |sprite| sprite.order);
+        take(&mut self.surfaces, order, |surface| surface.order);
+        take(&mut self.backdrops, order, |backdrop| backdrop.order);
+        take(&mut self.visualizers, order, |visualizer| visualizer.order);
     }
 
     pub fn pop_layer(&mut self) {
@@ -175,6 +286,14 @@ impl Scene {
         if clipped_bounds.is_empty() {
             return;
         }
+        // Plays: where what's blurred is drawn.
+        if let Some(blurring) = &mut self.blurring {
+            blurring.drawn = Some(
+                blurring
+                    .drawn
+                    .map_or(clipped_bounds, |drawn| drawn.union(&clipped_bounds)),
+            );
+        }
 
         // Plays: a backdrop goes over what's drawn before it as far around
         // as it reads, not just where it draws, so that's all drawn first.
@@ -185,7 +304,7 @@ impl Scene {
         let order = self
             .layer_stack
             .last()
-            .copied()
+            .map(|(order, _)| *order)
             .unwrap_or_else(|| self.primitive_bounds.insert(claimed));
         match &mut primitive {
             Primitive::Shadow(shadow) => {
@@ -257,6 +376,12 @@ impl Scene {
                 }
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::StartBlur(layer) => {
+                    let clip_shape =
+                        self.replay_clip_shape(layer.clip_shape, prev_scene, &mut shapes);
+                    self.push_blur(layer.blur, layer.content_mask.clone(), clip_shape);
+                }
+                PaintOperation::EndBlur => self.pop_blur(),
             }
         }
     }
@@ -273,6 +398,7 @@ impl Scene {
         self.surfaces.sort_by_key(|surface| surface.order);
         self.backdrops.sort_by_key(|backdrop| backdrop.order);
         self.visualizers.sort_by_key(|visualizer| visualizer.order);
+        self.blurs.sort_by_key(|blur| blur.order);
     }
 
     #[cfg_attr(
@@ -311,6 +437,9 @@ impl Scene {
             visualizers: &self.visualizers,
             visualizers_start: 0,
             visualizers_iter: self.visualizers.iter().peekable(),
+            blurs: &self.blurs,
+            blurs_at: 0,
+            blurring: false,
         }
     }
 }
@@ -343,6 +472,9 @@ pub(crate) enum PaintOperation {
     Primitive(Primitive),
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
+    /// Plays: see `Scene::push_blur`; its order and bounds aren't known yet.
+    StartBlur(BlurLayer),
+    EndBlur,
 }
 
 #[derive(Clone)]
@@ -499,6 +631,169 @@ impl Projection {
     }
 }
 
+/// Plays: how what's painted within `Window::with_blur` is blurred, as
+/// libass blurs ASS lines: by a Gaussian of `sigma` pixels across and down
+/// (its standard deviation), then `passes` times by [1 2 1] ⊗ [1 2 1] / 16,
+/// a pixel of what it's drawn on apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Blur {
+    /// The Gaussian's standard deviation across and down, in pixels.
+    pub sigma: [f32; 2],
+    /// How many times it's blurred by the 3×3 kernel after that.
+    pub passes: u8,
+}
+
+impl Blur {
+    /// How many pixels past what's blurred it reaches across and down, at
+    /// `scale` pixels to each of its own: three of its Gaussian's standard
+    /// deviations, and as far as libass lets its passes go, the passes
+    /// themselves up to 3, then 4 up to 7, then 5.
+    pub fn reach(&self, scale: f32) -> [u32; 2] {
+        let passes = match self.passes {
+            passes @ 0..=3 => u32::from(passes),
+            4..=7 => 4,
+            _ => 5,
+        };
+        self.sigma
+            .map(|sigma| (3. * sigma * scale).ceil().clamp(0., 1e6) as u32 + passes)
+    }
+}
+
+/// Plays: what `Window::with_blur` paints, drawn alone at its own draw
+/// order and blurred as libass blurs, by a Gaussian of `blur`'s deviations
+/// across and down, then its passes of [1 2 1] ⊗ [1 2 1] / 16, nothing past
+/// `bounds`, where it's drawn grown by as far as `blur` reaches, in device
+/// pixels; then laid over what's under it within `content_mask` and
+/// `clip_shape` (one past the `ClipShape`'s index, 0 for none). What's
+/// painted within it isn't clipped by them, nor drawn within another
+/// blur.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BlurLayer {
+    pub order: DrawOrder,
+    pub blur: Blur,
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub clip_shape: u32,
+}
+
+impl BlurLayer {
+    /// Plays: the pixels it's blurred over, `bounds` rounded out, in a
+    /// viewport `size` (left, top, right and bottom); none if it isn't in
+    /// it.
+    pub(crate) fn region(&self, size: Size<f32>) -> Option<[f32; 4]> {
+        pixels_within(self.bounds, size)
+    }
+
+    /// Plays: the pixels it's laid over, within its content mask too.
+    pub(crate) fn laid(&self, size: Size<f32>) -> Option<[f32; 4]> {
+        pixels_within(self.bounds.intersect(&self.content_mask.bounds), size)
+    }
+}
+
+/// Plays: the pixels `bounds` covers, rounded out, in a viewport `size`.
+fn pixels_within(bounds: Bounds<ScaledPixels>, size: Size<f32>) -> Option<[f32; 4]> {
+    let [left, top] = [bounds.left().0, bounds.top().0].map(|at| at.floor().max(0.));
+    let right = bounds.right().0.ceil().min(size.width);
+    let bottom = bounds.bottom().0.ceil().min(size.height);
+    (right > left && bottom > top).then_some([left, top, right, bottom])
+}
+
+/// Plays: how many taps a blur's kernel has at most each way of its
+/// middle.
+pub const BLUR_TAPS: usize = 64;
+
+/// Plays: a kernel a blur blurs by along one axis, each pixel the sum of
+/// its taps' pixels times their weights, nothing past what's blurred.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlurKernel {
+    /// The taps' weights, from the middle out, all of them together one.
+    pub weights: [f32; BLUR_TAPS + 1],
+    /// How many taps there are each way of the middle.
+    pub taps: u32,
+    /// How many pixels apart they are.
+    pub spacing: u32,
+}
+
+impl BlurKernel {
+    /// Weights `weight` gives each tap from the middle out, `spacing`
+    /// pixels apart, as many as it gives more than none, up to
+    /// `BLUR_TAPS`, all of them together one.
+    fn new(spacing: u32, weight: impl Fn(u32) -> f64) -> Self {
+        let mut weights = [0.; BLUR_TAPS + 1];
+        let mut taps = 0;
+        let mut sum = 0.;
+        for at in 0..=BLUR_TAPS as u32 {
+            let weight = weight(at);
+            if weight <= 0. {
+                break;
+            }
+            weights[at as usize] = weight;
+            taps = at;
+            sum += if at == 0 { weight } else { 2. * weight };
+        }
+        Self {
+            weights: weights.map(|weight| (weight / sum) as f32),
+            taps,
+            spacing,
+        }
+    }
+}
+
+impl Blur {
+    /// Plays: give `each` the kernels it blurs by, one after another, along
+    /// an axis where its Gaussian's deviation is `sigma` pixels: the
+    /// Gaussian, out to three deviations, unless its square is 0.001 or
+    /// less; past `BLUR_TAPS`, a box as wide as its taps are then apart
+    /// first, and the taps of what's left of it; then its passes, up to
+    /// `BLUR_TAPS` at a time, as the binomial weights of twice as many.
+    pub fn kernels(&self, sigma: f32, mut each: impl FnMut(&BlurKernel)) {
+        let gaussian = |sigma: f32, spacing: u32| {
+            let (sigma, reach) = (f64::from(sigma), (3. * sigma).ceil() as u32);
+            BlurKernel::new(spacing, |at| {
+                let x = f64::from(at * spacing);
+                if at * spacing > reach {
+                    0.
+                } else {
+                    (-x * x / (2. * sigma * sigma)).exp()
+                }
+            })
+        };
+        if sigma * sigma > 0.001 {
+            let reach = (3. * sigma).ceil() as u32;
+            if reach <= BLUR_TAPS as u32 {
+                each(&gaussian(sigma, 1));
+            } else {
+                let spacing = reach.div_ceil(BLUR_TAPS as u32) | 1;
+                each(&BlurKernel::new(1, |at| {
+                    f64::from(u8::from(at <= spacing / 2))
+                }));
+                let boxed = (spacing * spacing - 1) as f32 / 12.;
+                each(&gaussian((sigma * sigma - boxed).max(0.).sqrt(), spacing));
+            }
+        }
+        let mut passes = u32::from(self.passes);
+        while passes > 0 {
+            let chunk = passes.min(BLUR_TAPS as u32);
+            passes -= chunk;
+            // From the middle out: C(2n, n + at) / 4^n, up to a factor.
+            each(&BlurKernel::new(1, |at| {
+                (0..at)
+                    .map(|i| f64::from(chunk - i) / f64::from(chunk + i + 1))
+                    .product::<f64>()
+                    * f64::from(u8::from(at <= chunk))
+            }));
+        }
+    }
+}
+
+/// Plays: the blur being painted, where what's in it is drawn so far, and
+/// how many blurs within it are being painted, drawn as they are.
+struct Blurring {
+    layer: BlurLayer,
+    drawn: Option<Bounds<ScaledPixels>>,
+    within: usize,
+}
+
 /// Plays: a `Projection`, in device pixels, as shaders read it: its
 /// matrix's rows, each padded to four, and its floor, the least W.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -572,6 +867,11 @@ struct BatchIterator<'a> {
     visualizers: &'a [Visualizer],
     visualizers_start: usize,
     visualizers_iter: Peekable<slice::Iter<'a, Visualizer>>,
+    /// Plays: the blurs, the next one to start or end, and whether it's
+    /// started.
+    blurs: &'a [BlurLayer],
+    blurs_at: usize,
+    blurring: bool,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -614,8 +914,40 @@ impl<'a> Iterator for BatchIterator<'a> {
 
         let first = orders_and_kinds[0];
         let second = orders_and_kinds[1];
+
+        // Plays: a blur starts before what's drawn at its order, and ends
+        // after it; batches don't reach into it, or out of it.
+        while let Some(blur) = self.blurs.get(self.blurs_at) {
+            if self.blurring {
+                if first.0.is_some_and(|order| order <= blur.order) {
+                    break;
+                }
+                self.blurring = false;
+                self.blurs_at += 1;
+                return Some(PrimitiveBatch::BlurEnd(blur));
+            }
+            match first.0 {
+                Some(order) if order == blur.order => {
+                    self.blurring = true;
+                    return Some(PrimitiveBatch::BlurStart);
+                }
+                // Nothing's drawn in it.
+                Some(order) if order > blur.order => self.blurs_at += 1,
+                _ => break,
+            }
+        }
+        let limit = self.blurs.get(self.blurs_at).map(|blur| {
+            let order = if self.blurring {
+                blur.order.saturating_add(1)
+            } else {
+                blur.order
+            };
+            (order, PrimitiveKind::Backdrop)
+        });
+
         let (batch_kind, max_order_and_kind) = if first.0.is_some() {
-            (first.1, (second.0.unwrap_or(u32::MAX), second.1))
+            let next = (second.0.unwrap_or(u32::MAX), second.1);
+            (first.1, limit.map_or(next, |limit| next.min(limit)))
         } else {
             return None;
         };
@@ -801,6 +1133,12 @@ pub(crate) enum PrimitiveBatch<'a> {
     Backdrops(&'a [Backdrop]),
     /// Plays: see `Visualizer`.
     Visualizers(&'a [Visualizer]),
+    /// Plays: what's batched up to its end is drawn alone, to be blurred
+    /// (see `BlurLayer`).
+    BlurStart,
+    /// Plays: what's drawn since its start is blurred and laid over what's
+    /// under it.
+    BlurEnd(&'a BlurLayer),
 }
 
 /// Plays: how an element's backdrop shows what is drawn under it, behind
@@ -1545,5 +1883,299 @@ impl PathVertex<Pixels> {
             st_position: self.st_position,
             content_mask: self.content_mask.scale(factor),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Bounds<ScaledPixels> {
+        Bounds::from_corners(
+            point(ScaledPixels(left), ScaledPixels(top)),
+            point(ScaledPixels(right), ScaledPixels(bottom)),
+        )
+    }
+
+    fn all() -> ContentMask<ScaledPixels> {
+        ContentMask {
+            bounds: rect(0., 0., 1000., 1000.),
+        }
+    }
+
+    /// A quad over `bounds`, within `mask`, told apart by its `width`.
+    fn quad(bounds: Bounds<ScaledPixels>, mask: ContentMask<ScaledPixels>, width: f32) -> Quad {
+        Quad {
+            bounds,
+            content_mask: mask,
+            corner_smoothing: width,
+            ..Default::default()
+        }
+    }
+
+    /// What `scene` batches, each quad by its width, and where blurs start
+    /// and end.
+    fn batched(scene: &Scene) -> Vec<String> {
+        scene
+            .batches()
+            .map(|batch| match batch {
+                PrimitiveBatch::Quads(quads) => {
+                    let quads: Vec<_> = quads
+                        .iter()
+                        .map(|quad| quad.corner_smoothing.to_string())
+                        .collect();
+                    quads.join(" ")
+                }
+                PrimitiveBatch::BlurStart => "(".into(),
+                PrimitiveBatch::BlurEnd(_) => ")".into(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    const BLUR: Blur = Blur {
+        sigma: [2., 1.],
+        passes: 1,
+    };
+
+    #[test]
+    fn a_blur_is_batched_alone_between_its_start_and_end() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 1.));
+        scene.push_blur(BLUR, all(), 0);
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        scene.insert_primitive(quad(rect(50., 50., 60., 60.), all(), 3.));
+        scene.pop_blur();
+        // Over it, and apart from all of it.
+        scene.insert_primitive(quad(rect(8., 8., 12., 12.), all(), 4.));
+        scene.insert_primitive(quad(rect(200., 200., 210., 210.), all(), 5.));
+        scene.finish();
+        assert_eq!(batched(&scene), ["1 5", "(", "2 3", ")", "4"]);
+        let [layer] = &scene.blurs[..] else { panic!() };
+        // What's in it grown by as far as it reaches: seven pixels across
+        // and four down.
+        assert_eq!(layer.bounds, rect(-2., 1., 67., 64.));
+        assert_eq!(
+            layer.region(Size {
+                width: 100.,
+                height: 40.
+            }),
+            Some([0., 1., 67., 40.])
+        );
+    }
+
+    #[test]
+    fn a_blurs_layers_are_its_own_and_what_a_layer_around_it_paints_after_it_is_over_it() {
+        let mut scene = Scene::default();
+        scene.push_layer(rect(0., 0., 100., 100.));
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 1.));
+        scene.push_blur(BLUR, all(), 0);
+        scene.push_layer(rect(0., 0., 100., 100.));
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        scene.pop_layer();
+        // Blurred with this one, as it is, and what's after it too.
+        scene.push_blur(BLUR, all(), 0);
+        scene.insert_primitive(quad(rect(20., 5., 25., 15.), all(), 3.));
+        scene.pop_blur();
+        scene.insert_primitive(quad(rect(26., 5., 28., 15.), all(), 5.));
+        scene.pop_blur();
+        scene.insert_primitive(quad(rect(30., 30., 40., 40.), all(), 4.));
+        scene.pop_layer();
+        scene.finish();
+        assert_eq!(batched(&scene), ["1", "(", "2 3 5", ")", "4"]);
+        assert_eq!(scene.blurs.len(), 1);
+    }
+
+    #[test]
+    fn a_blur_that_shows_nowhere_is_taken_out_and_one_that_does_is_laid_within_its_mask() {
+        let mut scene = Scene::default();
+        let mask = ContentMask {
+            bounds: rect(100., 100., 200., 200.),
+        };
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 1.));
+        scene.push_blur(BLUR, mask.clone(), 3);
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        scene.pop_blur();
+        scene.push_blur(BLUR, mask.clone(), 3);
+        scene.insert_primitive(quad(rect(90., 90., 98., 98.), all(), 3.));
+        scene.pop_blur();
+        scene.finish();
+        assert_eq!(batched(&scene), ["1", "(", "3", ")"]);
+        let [layer] = &scene.blurs[..] else { panic!() };
+        assert_eq!((layer.content_mask.clone(), layer.clip_shape), (mask, 3));
+        let size = Size {
+            width: 1000.,
+            height: 1000.,
+        };
+        assert_eq!(layer.laid(size), Some([100., 100., 105., 102.]));
+    }
+
+    #[test]
+    fn a_blur_nothing_is_drawn_in_is_passed_over() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 1.));
+        let order = scene.primitive_bounds.reserve();
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 2.));
+        scene.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 3.));
+        scene.blurs.push(BlurLayer {
+            order,
+            blur: BLUR,
+            bounds: rect(0., 0., 10., 10.),
+            content_mask: all(),
+            clip_shape: 0,
+        });
+        scene.finish();
+        assert_eq!(batched(&scene), ["1", "2 3"]);
+    }
+
+    #[test]
+    fn a_replayed_blur_is_blurred_again() {
+        let mut painted = Scene::default();
+        painted.push_clip_shape(
+            [[
+                point(ScaledPixels(0.), ScaledPixels(0.)),
+                point(ScaledPixels(5.), ScaledPixels(9.)),
+            ]],
+            false,
+            0,
+        );
+        painted.push_blur(BLUR, all(), 1);
+        painted.insert_primitive(quad(rect(5., 5., 15., 15.), all(), 2.));
+        painted.pop_blur();
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(rect(0., 0., 10., 10.), all(), 1.));
+        scene.replay(0..painted.paint_operations.len(), &painted);
+        scene.finish();
+        assert_eq!(batched(&scene), ["1", "(", "2", ")"]);
+        assert_eq!(scene.blurs[0].clip_shape, 1);
+        assert_eq!(scene.clip_shapes.len(), 1);
+    }
+
+    /// The kernels `blur` blurs by along an axis of `sigma` pixels.
+    fn kernels(blur: &Blur, sigma: f32) -> Vec<BlurKernel> {
+        let mut kernels = Vec::new();
+        blur.kernels(sigma, |kernel| kernels.push(*kernel));
+        kernels
+    }
+
+    /// A pixel spread by `kernels`, one after another, `reach` each way.
+    fn spread(kernels: &[BlurKernel], reach: usize) -> Vec<f64> {
+        let mut line = vec![0.; 2 * reach + 1];
+        line[reach] = 1.;
+        for kernel in kernels {
+            let mut next = vec![0.; line.len()];
+            for (at, next) in next.iter_mut().enumerate() {
+                for tap in -(kernel.taps as i64)..=kernel.taps as i64 {
+                    let near = at as i64 + tap * i64::from(kernel.spacing);
+                    if let Some(pixel) = usize::try_from(near).ok().and_then(|near| line.get(near))
+                    {
+                        *next += pixel * f64::from(kernel.weights[tap.unsigned_abs() as usize]);
+                    }
+                }
+            }
+            line = next;
+        }
+        line
+    }
+
+    #[test]
+    fn a_blurs_gaussian_is_weighted_out_to_three_deviations_and_none_if_it_is_slight() {
+        let blur = Blur::default();
+        let [gaussian] = kernels(&blur, 1.5)[..] else {
+            panic!()
+        };
+        assert_eq!((gaussian.taps, gaussian.spacing), (5, 1));
+        let weight = |at: f32| (-(at * at) / 4.5).exp();
+        let sum: f32 = (-5..=5).map(|at| weight(at as f32)).sum();
+        for at in 0..=5 {
+            let expected = weight(at as f32) / sum;
+            assert!((gaussian.weights[at] - expected).abs() < 1e-7, "{at}");
+        }
+        assert!(gaussian.weights[6..].iter().all(|weight| *weight == 0.));
+        assert!(kernels(&blur, 0.0316).is_empty());
+        assert_eq!(kernels(&blur, 0.0317).len(), 1);
+        assert_eq!(kernels(&blur, 21.3)[0].taps, 64);
+    }
+
+    #[test]
+    fn a_wide_blurs_gaussian_is_a_box_then_taps_as_far_apart_as_it_is_wide() {
+        for sigma in [21.4_f32, 30., 100., 850.] {
+            let kernels = kernels(&Blur::default(), sigma);
+            let [boxed, gaussian] = kernels[..] else {
+                panic!("{sigma}: {kernels:?}")
+            };
+            let spacing = gaussian.spacing;
+            assert!(spacing % 2 == 1 && spacing > 1, "{sigma}: {spacing}");
+            assert_eq!((boxed.taps, boxed.spacing), (spacing / 2, 1));
+            assert!(gaussian.taps <= BLUR_TAPS as u32);
+            let reach = (spacing / 2 + gaussian.taps * spacing) as usize;
+            assert!(
+                reach as f32 <= 3. * sigma + spacing as f32,
+                "{sigma}: {reach}"
+            );
+            let line = spread(&kernels, reach + 1);
+            let mass: f64 = line.iter().sum();
+            let variance: f64 = (line.iter().enumerate())
+                .map(|(at, pixel)| pixel * (at as f64 - (reach + 1) as f64).powi(2))
+                .sum();
+            // As a Gaussian's, cut at three deviations: 1 - 6φ(3) / (2Φ(3) - 1)
+            // of its deviation squared.
+            let cut = f64::from(sigma).powi(2) * 0.973_34;
+            assert!((mass - 1.).abs() < 1e-5, "{sigma}: {mass}");
+            assert!((variance / cut - 1.).abs() < 0.01, "{sigma}: {variance}");
+            assert_eq!((line[0], line[2 * reach + 2]), (0., 0.));
+        }
+    }
+
+    #[test]
+    fn a_blurs_passes_are_binomial_weights_up_to_sixty_four_at_a_time() {
+        let passes = |passes: u8| {
+            kernels(
+                &Blur {
+                    sigma: [0.; 2],
+                    passes,
+                },
+                0.,
+            )
+        };
+        assert!(passes(0).is_empty());
+        let [one] = passes(1)[..] else { panic!() };
+        assert_eq!((one.taps, &one.weights[..3]), (1, &[0.5, 0.25, 0.][..]));
+        let [two] = passes(2)[..] else { panic!() };
+        assert_eq!(&two.weights[..4], &[0.375, 0.25, 0.0625, 0.]);
+        let many = passes(127);
+        assert_eq!(
+            many.iter().map(|kernel| kernel.taps).collect::<Vec<_>>(),
+            [64, 63]
+        );
+        // As many passes of [1 2 1] / 4 one after another.
+        let line = spread(&many, 127);
+        let mut passed = vec![0.; 255];
+        passed[127] = 1.;
+        for _ in 0..127 {
+            passed = (0..255_usize)
+                .map(|at| {
+                    let near =
+                        |at: Option<usize>| at.and_then(|at| passed.get(at)).copied().unwrap_or(0.);
+                    (near(at.checked_sub(1)) + 2. * passed[at] + near(Some(at + 1))) / 4.
+                })
+                .collect();
+        }
+        for (at, (pixel, passed)) in line.iter().zip(&passed).enumerate() {
+            assert!((pixel - passed).abs() < 1e-6, "{at}: {pixel}, not {passed}");
+        }
+    }
+
+    #[test]
+    fn a_blurs_gaussian_comes_before_its_passes() {
+        let blur = Blur {
+            sigma: [2., 0.],
+            passes: 3,
+        };
+        let kernels = kernels(&blur, 2.);
+        assert_eq!(
+            kernels.iter().map(|kernel| kernel.taps).collect::<Vec<_>>(),
+            [6, 3]
+        );
     }
 }

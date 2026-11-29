@@ -2,11 +2,11 @@
 use crate::Inspector;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncApp, AsyncWindowContext, AvailableSpace, Backdrop, BackdropStyle, Background, BorderStyle,
-    Bounds, BoxShadow, Capslock, ContentTransform, Context, Corners, CursorStyle, Decorations,
-    DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect,
-    Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId,
-    GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
+    AsyncApp, AsyncWindowContext, AvailableSpace, Backdrop, BackdropStyle, Background, Blur,
+    BorderStyle, Bounds, BoxShadow, Capslock, ContentTransform, Context, Corners, CursorStyle,
+    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
+    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
+    GlyphId, GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
     Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
     MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
@@ -2454,6 +2454,34 @@ impl Window {
         result
     }
 
+    /// Plays: invoke `f`, all it paints drawn apart, blurred as `blur` says,
+    /// in window coordinates, and laid over what's under it once, within
+    /// the content mask and clip shape it's painted within, which don't
+    /// clip what `f` paints. Within another blur, it's blurred with that
+    /// one only. Windows draws it as it is. This method should only be
+    /// called as part of the paint phase of element drawing.
+    pub fn with_blur<R>(&mut self, blur: Blur, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.invalidator.debug_assert_paint();
+        let scale_factor = self.scale_factor();
+        let content_mask = self.content_mask().scale(scale_factor);
+        let blur = Blur {
+            sigma: blur.sigma.map(|sigma| sigma * scale_factor),
+            ..blur
+        };
+        let scene = &mut self.next_frame.scene;
+        scene.push_blur(blur, content_mask, self.clip_shape);
+        let all = ContentMask {
+            bounds: Bounds::new(Point::default(), self.viewport_size),
+        };
+        self.content_mask_stack.push(all);
+        let clip_shape = std::mem::replace(&mut self.clip_shape, 0);
+        let result = f(self);
+        self.clip_shape = clip_shape;
+        self.content_mask_stack.pop();
+        self.next_frame.scene.pop_blur();
+        result
+    }
+
     /// Plays: glyphs and images painted now are drawn through a
     /// `Projection`, and may show other than where they're painted.
     pub fn projected(&self) -> bool {
@@ -3080,6 +3108,42 @@ impl Window {
                     [g * scale_factor, h * scale_factor, i],
                 ];
                 (matrix, projection.least)
+            })
+            .collect()
+    }
+
+    /// Plays: the blurs the window drew last, for tests: where each is
+    /// drawn, grown by as far as it reaches, in logical pixels, its blur,
+    /// and how many quads and sprites are drawn in it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_blurs(&self) -> Vec<(Bounds<Pixels>, Blur, usize)> {
+        let scale_factor = self.scale_factor();
+        let scene = &self.rendered_frame.scene;
+        let quads = scene.quads.iter().map(|quad| quad.order);
+        let glyphs = scene.monochrome_sprites.iter().map(|sprite| sprite.order);
+        let images = scene.polychrome_sprites.iter().map(|sprite| sprite.order);
+        let orders: Vec<_> = quads.chain(glyphs).chain(images).collect();
+        scene
+            .blurs
+            .iter()
+            .map(|layer| {
+                let bounds = layer.bounds;
+                let bounds = Bounds::new(
+                    crate::point(
+                        px(bounds.origin.x.0 / scale_factor),
+                        px(bounds.origin.y.0 / scale_factor),
+                    ),
+                    crate::size(
+                        px(bounds.size.width.0 / scale_factor),
+                        px(bounds.size.height.0 / scale_factor),
+                    ),
+                );
+                let blur = Blur {
+                    sigma: layer.blur.sigma.map(|sigma| sigma / scale_factor),
+                    ..layer.blur
+                };
+                let drawn = orders.iter().filter(|order| **order == layer.order).count();
+                (bounds, blur, drawn)
             })
             .collect()
     }

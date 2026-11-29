@@ -220,6 +220,8 @@ impl State {
                 shadow_offset: [style.shadow; 2],
                 spacing: 0.0,
                 turn: Turn::NONE,
+                blur: 0.0,
+                be: 0,
             },
             font: style.font.clone(),
             size: style.size,
@@ -326,6 +328,9 @@ enum Change {
     Turn(usize, Option<f32>),
     /// `\fax` or `\fay`: across, 0, or down, 1.
     Slant(usize, Option<f32>),
+    /// `\blur` and `\be`, as written.
+    Blur(Option<f32>),
+    Be(Option<f32>),
     /// A color's red, green and blue, as 0xRRGGBB00.
     Color(Slot, Option<u32>),
     /// A color's alpha, or all four's, as ASS writes it: 0 for opaque.
@@ -533,6 +538,7 @@ struct Base {
     /// As the line has them, else its style; none if it isn't a script's.
     margins: Option<[f32; 3]>,
     borders: Option<(f32, f32)>,
+    blurs: Option<(f32, f32)>,
     kerning: bool,
     ycbcr: Option<YCbCr>,
     fonts: Option<Arc<Fonts>>,
@@ -611,6 +617,7 @@ fn parse_in(source: &str, script: Option<(&Script, &Dialogue)>, style: &Style) -
             std::array::from_fn(|at| line.margins[at].unwrap_or(style.margins[at]))
         }),
         borders: script.and_then(|(script, _)| script.borders),
+        blurs: script.and_then(|(script, _)| script.layout),
         kerning: script.is_some_and(|(script, _)| script.kerning),
         ycbcr: script.and_then(|(script, _)| script.ycbcr),
         fonts: script.and_then(|(script, _)| script.fonts.clone()),
@@ -885,12 +892,7 @@ impl Tagged {
         let first = first.unwrap_or(state);
         let size = sized(&first, base);
         let styled = base.margins.map(|margins| {
-            // As tall as its `\fscy` makes it, or, where that's none and
-            // so what's in it isn't drawn, as its font is.
-            let scale = match first.scale[1] {
-                down if down > 0.0 => down,
-                _ => 1.0,
-            };
+            let scale = line_scale(&first);
             Styled {
                 canvas: base.canvas,
                 alignment,
@@ -903,6 +905,7 @@ impl Tagged {
                 outline: first.look.outline_width,
                 shadow: first.look.shadow_offset,
                 borders: base.borders,
+                blurs: base.blurs,
                 kerning: base.kerning,
                 ycbcr: base.ycbcr,
                 fonts: base.fonts.clone(),
@@ -965,6 +968,15 @@ fn placement(start: Option<(f32, f32)>, alignment: u8, height: f32) -> Placement
             4..=6 => Placement::Middle,
             _ => Placement::Bottom,
         },
+    }
+}
+
+/// How tall a line is to its font, as its first letter's `\fscy` makes it,
+/// or, where that's none and so what's in it isn't drawn, as its font is.
+fn line_scale(first: &State) -> f32 {
+    match first.scale[1] {
+        down if down > 0.0 => down,
+        _ => 1.0,
     }
 }
 
@@ -1186,6 +1198,8 @@ fn change(name: &str, args: Args) -> Option<Change> {
         "shad" => Change::Shadow(Axes::Both, number),
         "xshad" => Change::Shadow(Axes::Across, number),
         "yshad" => Change::Shadow(Axes::Down, number),
+        "blur" => Change::Blur(number),
+        "be" => Change::Be(number),
         "c" | "1c" => color(Slot::Fill),
         "2c" => color(Slot::Secondary),
         "3c" => color(Slot::Outline),
@@ -1263,6 +1277,19 @@ impl Change {
             Self::Slant(axis, slant) => {
                 let now = state.slant[axis];
                 state.slant[axis] = slant.map_or(style.slant[axis], |slant| toward(now, slant, k));
+            }
+            // None without a value, as libass has them, 100 and 127 at most;
+            // `\be` rounded as VSFilter rounds it, even when it's less than
+            // none.
+            Self::Blur(blur) => {
+                let now = state.look.blur;
+                state.look.blur = blur.map_or(0.0, |blur| toward(now, blur, k).clamp(0.0, 100.0));
+            }
+            Self::Be(be) => {
+                let now = f32::from(state.look.be);
+                state.look.be = be.map_or(0, |be| {
+                    ((toward(now, be, k) + 0.5) as i32).clamp(0, 127) as u8
+                });
             }
             Self::Color(slot, rgb) => {
                 let rgb = rgb.unwrap_or_else(|| slot.of(&style.look));

@@ -150,6 +150,9 @@ mod macos {
             "VisualizerInputIndex".into(),
             "BackdropInputIndex".into(),
             "BackdropPassInputIndex".into(),
+            // Plays: see `BlurLayer`.
+            "BlurPassInputIndex".into(),
+            "BlurLayInputIndex".into(),
             "ContentTransform".into(),
             "TransformationMatrix".into(),
             // Plays: see `ClipShape`.

@@ -2325,7 +2325,8 @@ fn painted_in(matrix: &str, video: Option<YCbCr>, text: &str) -> (Vec<Hsla>, Vec
             raster::Paint::Clipped { .. }
             | raster::Paint::Shaped { .. }
             | raster::Paint::Shape { .. }
-            | raster::Paint::Turned { .. } => {}
+            | raster::Paint::Turned { .. }
+            | raster::Paint::Blurred { .. } => {}
         }
     }
     letters.dedup();
@@ -2731,7 +2732,9 @@ fn transformed(marks: &[TextMark]) -> Vec<(Projection, &[TextMark])> {
                 within.extend(transformed(marks));
                 within
             }
-            TextMark::Clipped { marks, .. } | TextMark::Shaped { marks, .. } => transformed(marks),
+            TextMark::Clipped { marks, .. }
+            | TextMark::Shaped { marks, .. }
+            | TextMark::Blurred { marks, .. } => transformed(marks),
             TextMark::Shape { marks, cut, .. } => {
                 let mut within = transformed(marks);
                 within.extend(transformed(cut));
@@ -2752,9 +2755,9 @@ fn shaped_edges(marks: &[TextMark]) -> Vec<Edge> {
                 all.extend(shaped_edges(marks));
                 all
             }
-            TextMark::Transformed { marks, .. } | TextMark::Clipped { marks, .. } => {
-                shaped_edges(marks)
-            }
+            TextMark::Transformed { marks, .. }
+            | TextMark::Clipped { marks, .. }
+            | TextMark::Blurred { marks, .. } => shaped_edges(marks),
             TextMark::Shape { marks, cut, .. } => {
                 let mut all = shaped_edges(marks);
                 all.extend(shaped_edges(cut));
@@ -3129,7 +3132,9 @@ fn what_a_turned_run_draws_with_its_letters_is_turned_with_them() {
                 TextMark::Line { .. } => "row",
                 TextMark::Clipped { .. } => "clipped",
                 TextMark::Shaped { .. } => "drawing",
-                TextMark::Shape { .. } | TextMark::Transformed { .. } => "other",
+                TextMark::Shape { .. }
+                | TextMark::Transformed { .. }
+                | TextMark::Blurred { .. } => "other",
             })
             .collect();
         kinds.sort_unstable();
@@ -3218,4 +3223,107 @@ fn turned_lines_are_drawn_into_pixels_where_they_show() {
         draw(&format!(r"{{\an7\pos(100,100)\org(20000,100)\fry90{rect}")),
         None
     );
+}
+
+/// What each mark among `marks` that draws is, wherever it is, and the
+/// blur it's within, if any.
+fn blurred_kinds(marks: &[TextMark], within: Option<Blur>) -> Vec<(&'static str, Option<Blur>)> {
+    marks
+        .iter()
+        .flat_map(|mark| match mark {
+            TextMark::Background { .. } => vec![("box", within)],
+            TextMark::Line { .. } => vec![("row", within)],
+            TextMark::Clipped { marks, .. }
+            | TextMark::Shaped { marks, .. }
+            | TextMark::Shape { marks, .. }
+            | TextMark::Transformed { marks, .. } => blurred_kinds(marks, within),
+            TextMark::Blurred { blur, marks } => blurred_kinds(marks, Some(*blur)),
+        })
+        .collect()
+}
+
+#[test]
+fn a_blurred_run_blurs_its_outline_and_shadow_and_its_fill_without_an_outline() {
+    let kinds = |text: &str| blurred_kinds(&marks_of(&[("Default", text)], false), None);
+    // A Gaussian as far as libass's: 2 / √(ln 256) of `\blur` in the
+    // video's pixels, as the script has no LayoutRes.
+    let blur = |sigma: f32, passes: u8| {
+        Some(Blur {
+            sigma: [sigma * 0.849_321_8; 2],
+            passes,
+        })
+    };
+    assert_eq!(kinds("HH"), [("row", None)]);
+    assert_eq!(kinds(r"{\blur2}HH"), [("row", blur(2.0, 0))]);
+    assert_eq!(kinds(r"{\be2}HH"), [("row", blur(0.0, 2))]);
+    // Not at all where libass skips it.
+    assert_eq!(kinds(r"{\blur0.01}HH"), [("row", None)]);
+    // Each run its own.
+    assert_eq!(
+        kinds(r"{\blur2}a{\blur0}b{\blur1\be3}c"),
+        [("row", blur(2.0, 0)), ("row", None), ("row", blur(1.0, 3))]
+    );
+    // Its outline and shadow, not its fill over them, nor where it isn't
+    // blurred.
+    let outlined = kinds(r"{\bord2\shad3\blur2}H{\blur0}H");
+    let (unblurred, around): (Vec<_>, Vec<_>) = outlined
+        .iter()
+        .copied()
+        .partition(|(_, blur)| blur.is_none());
+    assert!(around.iter().all(|kind| *kind == ("row", blur(2.0, 0))));
+    assert!(around.len() > 16, "{}", around.len());
+    // The other's shadow, outline and fill, and this one's fill.
+    assert_eq!(unblurred.len(), around.len() + 2, "{outlined:?}");
+    assert_eq!(outlined.last(), Some(&("row", None)));
+    // Boxed, all of it.
+    let boxed = blurred_kinds(&marks_of(&[("Box", r"{\blur1}HH")], false), None);
+    assert_eq!(boxed, [("box", blur(1.0, 0)), ("row", blur(1.0, 0))]);
+    // In pixels, its outline as one shape, blurred.
+    let marks = marks_of(&[("Default", r"{\bord2\blur2}HH")], true);
+    assert!(
+        matches!(&marks[..], [TextMark::Blurred { marks, .. }, TextMark::Line { .. }]
+            if matches!(&marks[..], [TextMark::Shape { .. }])),
+        "{:?}",
+        blurred_kinds(&marks, None)
+    );
+    // As far in its script's LayoutRes, here half the video's pixels.
+    let script = script_with(FONT, "LayoutResX: 320\nLayoutResY: 180");
+    let line = Dialogue::parse(r"0,0,Default,,0,0,0,,{\blur2}HH");
+    let text = script::parse(line.text, Some((&script, &line))).unwrap();
+    let place = place(640.0, 360.0, false);
+    let marks = marks_in(vec![text], &SubtitleStyle::default(), &place);
+    assert_eq!(blurred_kinds(&marks, None), [("row", blur(4.0, 0))]);
+}
+
+#[test]
+fn a_blurred_sweep_is_blurred_within_where_it_is_sung() {
+    let blur = Blur {
+        sigma: [1.0; 2],
+        passes: 0,
+    };
+    let row = || TextMark::Background {
+        bounds: Bounds::default(),
+        radius: px(0.),
+        color: Hsla::white(),
+    };
+    let clipped = |marks| TextMark::Clipped {
+        bounds: Bounds::default(),
+        inverse: false,
+        marks,
+    };
+    let marks = blurred_within_clips(blur, vec![row(), row(), clipped(vec![row()]), row()]);
+    let kinds: Vec<&str> = marks
+        .iter()
+        .map(|mark| match mark {
+            TextMark::Blurred { marks, .. } if marks.len() == 2 => "two blurred",
+            TextMark::Blurred { .. } => "blurred",
+            TextMark::Clipped { marks, .. }
+                if matches!(&marks[..], [TextMark::Blurred { marks, .. }] if marks.len() == 1) =>
+            {
+                "clipped, blurred"
+            }
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["two blurred", "clipped, blurred", "blurred"]);
 }

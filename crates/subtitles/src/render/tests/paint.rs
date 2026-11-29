@@ -715,6 +715,146 @@ fn gpus_glyphs_and_images_show_through_a_projection_where_it_maps_them() {
     }
 }
 
+/// Pixels of one channel, recording what's blended into them.
+struct Gray {
+    width: usize,
+    pixels: Vec<f32>,
+}
+
+impl crate::render::raster::Target for Gray {
+    fn size(&self) -> (usize, usize) {
+        (self.width, self.pixels.len() / self.width)
+    }
+
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        srgb
+    }
+
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        let pixel = &mut self.pixels[y * self.width + x];
+        *pixel = signal[0] * alpha + *pixel * (1.0 - alpha);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gpus_blur_spreads_a_box_as_the_rasterizers_does_laid_within_a_clip() {
+    use crate::render::raster::{Paint, draw_text};
+    use gpui::{Background, Blur, DevicePixels, Hsla};
+
+    // A target as tall as the rasterizer's units, so a pixel is one.
+    let (width, height) = (96, crate::render::theme::TEXT_HEIGHT as usize);
+    let quad = bounds(30.0, 300.0, 62.0, 316.0);
+    let cx = TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let rastered = |blur: Blur| {
+        let mut gray = Gray {
+            width,
+            pixels: vec![0.0; width * height],
+        };
+        let paint = Paint::Blurred {
+            blur,
+            paints: vec![Paint::Box {
+                bounds: quad,
+                radius: px(0.),
+                color: Hsla::white(),
+            }],
+        };
+        draw_text(&mut gray, &[paint], &text_system);
+        gray.pixels
+    };
+    let triangle = closed(&[[20.0, 290.0], [80.0, 300.0], [40.0, 330.0]]);
+    let on_screen: Vec<_> = (triangle.iter())
+        .map(|[from, to]| [point(px(from[0]), px(from[1])), point(px(to[0]), px(to[1]))])
+        .collect();
+    let clipped = [(&on_screen[..], true)];
+    let blurs = [([2.5, 1.5], 0), ([0.0, 0.0], 2), ([3.0, 0.4], 3)];
+    for (sigma, passes) in blurs {
+        let blur = Blur { sigma, passes };
+        let expected = rastered(blur);
+        // Unclipped, then clipped to outside the triangle.
+        for shapes in [&clipped[..0], &clipped[..]] {
+            let pixels = gpui::render_offscreen_blurred(
+                size(DevicePixels(width as i32), DevicePixels(height as i32)),
+                &[(quad, Background::from(Hsla::white()))],
+                &[],
+                shapes,
+                blur,
+            );
+            let mut spread = 0;
+            for (at, ([.., alpha], expected)) in pixels.iter().zip(&expected).enumerate() {
+                let (x, y) = ((at % width) as f32, (at / width) as f32);
+                let shown = match shapes {
+                    [] => 1.0,
+                    _ => 1.0 - crate::ass::coverage(&triangle, x, y),
+                };
+                let expected = expected * shown;
+                assert!(
+                    (alpha - expected).abs() < 3e-3,
+                    "{blur:?} {x}, {y}: {alpha} not {expected}"
+                );
+                spread += usize::from(expected > 0.01 && expected < 0.99);
+            }
+            assert!(spread > 50, "{blur:?}: {spread} spread");
+        }
+    }
+    cx.quit();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gpus_wide_blur_spreads_a_box_as_the_rasterizers_does() {
+    use crate::render::raster::{Paint, draw_text};
+    use gpui::{Background, Blur, DevicePixels, Hsla};
+
+    let (width, height) = (256, crate::render::theme::TEXT_HEIGHT as usize);
+    let quad = bounds(110.0, 300.0, 146.0, 316.0);
+    // Past 64 taps each way across: a box, then taps three apart.
+    let blur = Blur {
+        sigma: [24.0, 1.0],
+        passes: 1,
+    };
+    let cx = TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let mut gray = Gray {
+        width,
+        pixels: vec![0.0; width * height],
+    };
+    let paint = Paint::Blurred {
+        blur,
+        paints: vec![Paint::Box {
+            bounds: quad,
+            radius: px(0.),
+            color: Hsla::white(),
+        }],
+    };
+    draw_text(&mut gray, &[paint], &text_system);
+    cx.quit();
+    let pixels = gpui::render_offscreen_blurred(
+        size(DevicePixels(width as i32), DevicePixels(height as i32)),
+        &[(quad, Background::from(Hsla::white()))],
+        &[],
+        &[],
+        blur,
+    );
+    let (mut mass, mut expected_mass) = (0.0, 0.0);
+    for (at, ([.., alpha], expected)) in pixels.iter().zip(&gray.pixels).enumerate() {
+        let (x, y) = (at % width, at / width);
+        assert!(
+            (alpha - expected).abs() < 3e-3,
+            "{x}, {y}: {alpha} not {expected}"
+        );
+        mass += alpha;
+        expected_mass += expected;
+    }
+    // In half floats, a pass at a time.
+    assert!(
+        (mass / expected_mass - 1.0).abs() < 2e-3,
+        "{mass}, {expected_mass}"
+    );
+    assert!((mass - 36.0 * 16.0).abs() < 1.0, "{mass}");
+}
+
 /// What a window showing `lines` drew: the script's units across and down
 /// in its pixels, its projections, sprites, quads and clip shapes.
 type Painted = (
@@ -946,5 +1086,75 @@ fn marks_within_two_projections_are_drawn_through_both() {
     assert_eq!(inverses, [false, true, false], "{shapes:?}");
     for (edges, ..) in &shapes {
         assert_eq!(corners(edges), expected);
+    }
+}
+
+/// What a window showing `lines` drew: the script's units across and down
+/// in its pixels, its scale factor, its blurs and its sprites.
+type Blurred = (
+    (f32, f32),
+    f32,
+    Vec<(Bounds<Pixels>, gpui::Blur, usize)>,
+    Vec<(Bounds<Pixels>, Option<usize>)>,
+);
+
+fn painted_blurred(lines: &[(i32, &str)]) -> Blurred {
+    let mut cx = TestAppContext::with_native_text();
+    let lines = events(lines);
+    let (_, window) = cx.add_window_view(|_, _| Overlaid::new(lines));
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let painted = window.update(|window, _| {
+        let viewport = window.viewport_size();
+        (
+            (
+                f32::from(viewport.width) / 640.0,
+                f32::from(viewport.height) / 360.0,
+            ),
+            window.scale_factor(),
+            window.painted_blurs(),
+            window.painted_sprites(),
+        )
+    });
+    cx.quit();
+    painted
+}
+
+#[test]
+fn a_blurred_line_paints_its_letters_in_a_blur_as_far_as_it_reaches() {
+    let ((across, down), scale, blurs, sprites) = painted_blurred(&[
+        (0, r"{\an7\pos(100,100)\blur2}H"),
+        (1, r"{\an7\pos(100,200)\be1}H"),
+        (2, r"{\an7\pos(100,300)}H"),
+    ]);
+    // A Gaussian as wide as libass blurs `\blur2` at the script's scale,
+    // and a pass of `\be1`; the unblurred letter in neither.
+    let kinds: Vec<([f32; 2], u8)> = blurs
+        .iter()
+        .map(|(_, blur, _)| (blur.sigma, blur.passes))
+        .collect();
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    let sigma = [across, down].map(|scale| 2.0 * scale * 0.849_321_8);
+    assert_near(kinds[0].0, sigma);
+    assert_eq!(kinds[0].1, 0);
+    assert_eq!(kinds[1], ([0.0; 2], 1));
+    let drawn: Vec<usize> = blurs.iter().map(|(_, _, drawn)| *drawn).collect();
+    assert_eq!(drawn, [1, 1]);
+    assert_eq!(sprites.len(), 3, "{sprites:?}");
+    // Where each is drawn, grown by as many pixels as its blur reaches.
+    let reaches = [sigma.map(|sigma| (3.0 * sigma * scale).ceil()), [1.0; 2]];
+    for (((bounds, ..), (letter, _)), [x, y]) in blurs.iter().zip(&sprites).zip(reaches) {
+        let [x, y] = [x / scale, y / scale];
+        assert_near(
+            [f32::from(bounds.left()), f32::from(bounds.top())],
+            [f32::from(letter.left()) - x, f32::from(letter.top()) - y],
+        );
+        assert_near(
+            [f32::from(bounds.right()), f32::from(bounds.bottom())],
+            [
+                f32::from(letter.right()) + x,
+                f32::from(letter.bottom()) + y,
+            ],
+        );
     }
 }

@@ -210,6 +210,37 @@ Windows' only have the new fields and draw sprites as they are):
   `render_offscreen_projected` draws sprites through one off screen, on
   Metal.
 
+Blurs (`src/scene.rs`, `src/window.rs`, `src/bounds_tree.rs`,
+`src/test.rs`, `build.rs`, both renderers and their shaders; Windows draws
+what's in one unblurred):
+
+- `Window::with_blur(blur, f)` draws what `f` paints alone, blurred as
+  libass blurs: a Gaussian of `Blur::sigma` across and down, cut at three
+  deviations, then `passes` of [1 2 1] ⊗ [1 2 1] / 16, as far as libass
+  pads them; then laid over what's under it within the content mask and
+  clip shape it's painted in. What's painted in it is neither clipped by
+  them nor blurred again by a blur within it. Plays blurs ASS lines'
+  `\blur` and `\be` with it.
+- `Blur::kernels` gives the kernels it's blurred by, one axis at a time,
+  at most `BLUR_TAPS` taps each way: a wide Gaussian as a box, then its
+  taps that far apart; passes as binomials, 64 at a time. Plays' raster
+  blurs by them too.
+- The scene draws a blur at a draw order of its own
+  (`BoundsTree::reserve`, `insert_reserved`), where what it paints shows,
+  grown by as far as it reaches, and takes out one that shows nowhere;
+  layers within it are drawn in it. Batches stop at a blur's
+  (`PrimitiveBatch::BlurStart`, `BlurEnd`); replayed views take their
+  blurs with them.
+- Both renderers draw what's in a blur to a texture the size of the
+  viewport, blur it there kernel by kernel between it and another
+  (`blur_pass`), nothing read past where it's drawn, then lay it over the
+  frame (`blur_lay`). Nothing past the window is drawn, so nothing past
+  it blurs onto it.
+- Test support: `Window::painted_blurs` gives each blur drawn last, where,
+  how much, and how many quads and sprites it blurs;
+  `render_offscreen_blurred` draws quads and sprites blurred off screen,
+  on Metal.
+
 `src/text_system/line.rs`: a line of text paints in a layer as wide as
 the width it is aligned in, not just as wide as the text. Centered text
 (Plays' subtitles) used to fall outside its layer, so a popover drawn over

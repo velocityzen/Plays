@@ -25,8 +25,8 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, LineLayout, Pixels, Projection,
-    ShapedGlyph, ShapedRun, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
+    Blur, Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, LineLayout, Pixels,
+    Projection, ShapedGlyph, ShapedRun, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
     WrappedLine, WrappedLineLayout, point, px, rgba, size,
 };
 
@@ -51,6 +51,8 @@ const PLAIN: Look = Look {
     shadow_offset: [3.0; 2],
     spacing: 0.0,
     turn: Turn::NONE,
+    blur: 0.0,
+    be: 0,
 };
 
 /// A font's features, as libass shapes letters: kerned or not, then, for
@@ -129,6 +131,8 @@ struct Line<'a> {
     /// How many pixels a unit of its outlines and shadows is, across and
     /// down.
     borders: (f32, f32),
+    /// And of its blurs.
+    blurs: (f32, f32),
     rules: Rules,
     /// How far across its text goes from the left of where it wraps.
     extent: (f32, f32),
@@ -242,6 +246,24 @@ fn border_scale(styled: &Styled, place: &TextPlace) -> (f32, f32) {
     per(decoded(place), units)
 }
 
+/// How many pixels a unit of `styled`'s blurs is, across and down: its
+/// LayoutRes, else the video's own, else its canvas, as libass has it.
+fn blur_scale(styled: &Styled, place: &TextPlace) -> (f32, f32) {
+    let units = styled
+        .blurs
+        .or_else(|| place.framing.and_then(|framing| framing.pixels()))
+        .unwrap_or(styled.canvas);
+    per(decoded(place), units)
+}
+
+/// The encoding `styled`'s colors were chosen for and its video's, if
+/// there are both.
+fn ycbcr_of(styled: &Styled, place: &TextPlace) -> Option<(YCbCr, YCbCr)> {
+    styled
+        .ycbcr
+        .zip(place.framing.and_then(|framing| framing.ycbcr()))
+}
+
 /// How wide and tall the decoded picture shows, in pixels.
 fn decoded(place: &TextPlace) -> (f32, f32) {
     let picture = place.picture;
@@ -335,9 +357,7 @@ fn shape<'a>(
     let (drawings, widths) = drawings_of(styled, &stretches, scale);
     let rules = Rules::of(text_system, font_id, px(font_size));
     let wrap_width = wrap_width(styled, place, across);
-    let ycbcr = styled
-        .ycbcr
-        .zip(place.framing.and_then(|framing| framing.ycbcr()));
+    let ycbcr = ycbcr_of(styled, place);
     let spacings = spacings(text, across * size);
     // Each part between line breaks, in a row of its own unless it's to
     // wrap, in which case each row is shaped on its own.
@@ -411,6 +431,7 @@ fn shape<'a>(
         outline,
         shadow,
         borders,
+        blurs: blur_scale(styled, place),
         rules,
         extent,
         origin: (0.0, 0.0),
@@ -1268,9 +1289,10 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
 /// shadowed with it; or for BorderStyle 4, a box behind it all; clipped to
 /// its rectangle and drawing, if it is. Its shadow and outline are each
 /// one shape `in_pixels`, copies of its text on screen. Each run of a line
-/// any of which is turned, slanted or stretched is drawn on its own, as
-/// libass draws it, through its projection, each layer of all of them
-/// before the next.
+/// any of which is turned, slanted, stretched or blurred is drawn on its
+/// own, as libass draws it, through its projection, each layer of all of
+/// them before the next; a blurred one's shadow and outline blurred, and
+/// its fill too if it has no outline or it's BorderStyle 3.
 fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
     let parts = parts(line, align(line.styled.alignment));
     let placed = placed(line, &parts);
@@ -1284,33 +1306,69 @@ fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
         .flat_map(|(wrapped, part)| rule_bounds(wrapped, part, line))
         .collect();
     let mut marks = Vec::new();
-    if line.styled.border_style == BorderStyle::Box {
-        marks.extend(box_marks(line, &parts, &pieces));
-    } else {
-        if line.styled.border_style == BorderStyle::Back {
-            marks.extend(back(line, &parts).map(|(bounds, color)| fill(bounds, color)));
-        }
-        if in_pixels {
-            marks.extend(shapes(line, &pieces, &ruled, &placed));
+    if line.styled.border_style == BorderStyle::Back {
+        marks.extend(back(line, &parts).map(|(bounds, color)| fill(bounds, color)));
+    }
+    // Its shadow, outline, fill and sweeps, of each of `pieces`.
+    let layers = |pieces: &[Piece]| -> [Vec<TextMark>; 4] {
+        let [shadows, outlines] = if line.styled.border_style == BorderStyle::Box {
+            box_marks(line, &parts, pieces)
+        } else if in_pixels {
+            shapes(line, pieces, &ruled, &placed)
         } else {
-            marks.extend(copies(line, &pieces, &ruled, &placed));
+            copies(line, pieces, &ruled, &placed)
+        };
+        let mut fills = Vec::new();
+        layer(pieces, None, &mut fills, |piece, marks| {
+            marks.push(piece.row(line, &piece.rows.fill, (0.0, 0.0)));
+        });
+        drawings_layer(line, (pieces, &placed), None, &mut fills, |_, drawn| {
+            let color = fill_of(&drawn.look, drawn.first);
+            vec![drawn_mark(line, drawn, (0.0, 0.0), color)]
+        });
+        layer(pieces, None, &mut fills, |piece, marks| {
+            marks.extend(
+                piece
+                    .ruled(&ruled)
+                    .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first))),
+            );
+        });
+        let sweeps = sweeps(line, &parts, pieces, (&ruled, &placed));
+        [shadows, outlines, fills, sweeps]
+    };
+    let blurs: Vec<Option<Blur>> = pieces
+        .iter()
+        .map(|piece| piece.runs.first().and_then(|run| blur_of(line, &run.look)))
+        .collect();
+    if blurs.iter().all(Option::is_none) {
+        marks.extend(layers(&pieces).into_iter().flatten());
+    } else {
+        // Each piece's layers blurred on their own, as libass blurs each
+        // run: its outline and shadow, and its fill and sweeps if it has
+        // no outline or it's BorderStyle 3, within what clips them.
+        let mut each: Vec<_> = pieces
+            .iter()
+            .zip(&blurs)
+            .map(|(piece, blur)| {
+                let filled = piece.runs.iter().any(|run| {
+                    line.styled.border_style == BorderStyle::Box
+                        || run.look.outline_width == [0.0; 2]
+                });
+                (layers(std::slice::from_ref(piece)), *blur, filled)
+            })
+            .collect();
+        for at in 0..4 {
+            for (layers, blur, filled) in &mut each {
+                let layer = std::mem::take(&mut layers[at]);
+                match blur.filter(|_| at < 2 || *filled) {
+                    Some(blur) if !layer.is_empty() => {
+                        marks.extend(blurred_within_clips(blur, layer));
+                    }
+                    _ => marks.extend(layer),
+                }
+            }
         }
     }
-    layer(&pieces, None, &mut marks, |piece, marks| {
-        marks.push(piece.row(line, &piece.rows.fill, (0.0, 0.0)));
-    });
-    drawings_layer(line, (&pieces, &placed), None, &mut marks, |_, drawn| {
-        let color = fill_of(&drawn.look, drawn.first);
-        vec![drawn_mark(line, drawn, (0.0, 0.0), color)]
-    });
-    layer(&pieces, None, &mut marks, |piece, marks| {
-        marks.extend(
-            piece
-                .ruled(&ruled)
-                .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first))),
-        );
-    });
-    marks.extend(sweeps(line, &parts, &pieces, (&ruled, &placed)));
     let marks = match line.clip {
         Some((bounds, inverse)) => vec![TextMark::Clipped {
             bounds,
@@ -1327,6 +1385,43 @@ fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
         }],
         None => marks,
     }
+}
+
+/// `marks` blurred as `blur` says, within what clips them, where that is a
+/// whole one of them: a karaoke sweep's edge, as libass sweeps the bitmap
+/// it's blurred.
+fn blurred_within_clips(blur: Blur, marks: Vec<TextMark>) -> Vec<TextMark> {
+    let mut blurred = Vec::new();
+    let mut unclipped = Vec::new();
+    for mark in marks {
+        match mark {
+            TextMark::Clipped {
+                bounds,
+                inverse,
+                marks,
+            } => {
+                if !unclipped.is_empty() {
+                    blurred.push(TextMark::Blurred {
+                        blur,
+                        marks: std::mem::take(&mut unclipped),
+                    });
+                }
+                blurred.push(TextMark::Clipped {
+                    bounds,
+                    inverse,
+                    marks: vec![TextMark::Blurred { blur, marks }],
+                });
+            }
+            mark => unclipped.push(mark),
+        }
+    }
+    if !unclipped.is_empty() {
+        blurred.push(TextMark::Blurred {
+            blur,
+            marks: unclipped,
+        });
+    }
+    blurred
 }
 
 /// Glyphs of a line drawn together, and what's drawn with them: a part of
@@ -1497,14 +1592,36 @@ fn moved(mut projection: Projection, [dx, dy]: [f32; 2]) -> Projection {
     projection
 }
 
+/// How much of a `\blur` a Gaussian's standard deviation is, as libass
+/// has it: 2 / √(ln 256).
+const BLUR_DEVIATION: f32 = 0.849_321_8;
+
+/// How a run in `line` that looks as `look` does is blurred: its
+/// Gaussian's standard deviation in pixels, none where libass skips it;
+/// none if it isn't at all.
+fn blur_of(line: &Line, look: &Look) -> Option<Blur> {
+    let (across, down) = line.blurs;
+    let sigma = [across, down].map(|scale| look.blur * scale * BLUR_DEVIATION);
+    // libass blurs only if its variance either way is more than this.
+    let sigma = if sigma.iter().any(|sigma| sigma * sigma > 0.001) {
+        sigma
+    } else {
+        [0.0; 2]
+    };
+    (sigma != [0.0; 2] || look.be > 0).then_some(Blur {
+        sigma,
+        passes: look.be,
+    })
+}
+
 /// The pieces `line`, laid out in `parts`, is drawn in: each part, or if
-/// any of its glyphs are turned, slanted or stretched, each run of each,
-/// through its projection if it's turned.
+/// any of its glyphs are turned, slanted, stretched or blurred, each run of
+/// each, through its projection if it's turned.
 fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
-    let turned = parts
+    let apart = parts
         .iter()
         .flat_map(|part| &part.runs)
-        .any(|run| run.look.turn != Turn::NONE);
+        .any(|run| run.look.turn != Turn::NONE || blur_of(line, &run.look).is_some());
     let rows = |at: usize, glyphs: Option<[usize; 2]>| {
         let row = |rows: &[Rc<WrappedLine>]| {
             rows.get(at).map(|row| match glyphs {
@@ -1520,7 +1637,7 @@ fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
         })
     };
     let alignment = align(line.styled.alignment);
-    if !turned {
+    if !apart {
         return parts
             .iter()
             .enumerate()
@@ -1695,8 +1812,8 @@ fn projection(
     })
 }
 
-/// `line`'s shadow and outline as copies of its text, rules and drawings
-/// (`placed`), as gpui draws them, piece by piece: its outline in rings
+/// `line`'s shadow and outline, apart, as copies of its text, rules and
+/// drawings (`placed`), as gpui draws them, piece by piece: its outline in rings
 /// around them, its shadow `line.shadow` off, around them too where it's
 /// opaque, once where it's see-through so it doesn't darken where copies
 /// would overlap.
@@ -1705,9 +1822,9 @@ fn copies(
     pieces: &[Piece],
     ruled: &[(Bounds<Pixels>, Run)],
     placed: &[Placed],
-) -> Vec<TextMark> {
+) -> [Vec<TextMark>; 2] {
     let fill = |bounds, color| background(line, bounds, color);
-    let mut marks = Vec::new();
+    let (mut shadows, mut outlines) = (Vec::new(), Vec::new());
     let shadow = Some(line.shadow);
     let opaque = line
         .text
@@ -1720,7 +1837,7 @@ fn copies(
     if opaque {
         around.extend(&ring);
     }
-    layer(pieces, shadow, &mut marks, |piece, marks| {
+    layer(pieces, shadow, &mut shadows, |piece, marks| {
         if let Some(shadow) = &piece.rows.shadow {
             for &offset in &around {
                 marks.push(piece.row(line, shadow, piece.shadowed(line, offset)));
@@ -1732,7 +1849,7 @@ fn copies(
             line,
             (pieces, placed),
             shadow,
-            &mut marks,
+            &mut shadows,
             |piece, drawn| {
                 around
                     .iter()
@@ -1743,20 +1860,20 @@ fn copies(
             },
         );
         let grown = if opaque { line.outline } else { [0.0; 2] };
-        layer(pieces, shadow, &mut marks, |piece, marks| {
+        layer(pieces, shadow, &mut shadows, |piece, marks| {
             let (dx, dy) = piece.shadowed(line, (0.0, 0.0));
             marks.extend(piece.ruled(ruled).map(|&(bounds, run)| {
                 fill(grow(bounds, grown) + point(px(dx), px(dy)), run.look.shadow)
             }));
         });
     }
-    layer(pieces, None, &mut marks, |piece, marks| {
+    layer(pieces, None, &mut outlines, |piece, marks| {
         if let Some(outline) = &piece.rows.outline {
             marks.extend(ring.iter().map(|&offset| piece.row(line, outline, offset)));
         }
     });
     if !line.outlines.is_empty() {
-        drawings_layer(line, (pieces, placed), None, &mut marks, |_, drawn| {
+        drawings_layer(line, (pieces, placed), None, &mut outlines, |_, drawn| {
             let color = outline_of(&drawn.look, drawn.first);
             ring.iter()
                 .map(|&offset| drawn_mark(line, drawn, offset, color))
@@ -1764,13 +1881,13 @@ fn copies(
         });
     }
     if outlined {
-        layer(pieces, None, &mut marks, |piece, marks| {
+        layer(pieces, None, &mut outlines, |piece, marks| {
             marks.extend(piece.ruled(ruled).map(|&(bounds, run)| {
                 fill(grow(bounds, line.outline), outline_of(&run.look, run.first))
             }));
         });
     }
-    marks
+    [shadows, outlines]
 }
 
 /// `line`'s shadow and outline, each one shape: its shadow, of its
@@ -1782,7 +1899,7 @@ fn shapes(
     pieces: &[Piece],
     ruled: &[(Bounds<Pixels>, Run)],
     placed: &[Placed],
-) -> Vec<TextMark> {
+) -> [Vec<TextMark>; 2] {
     type Rowed = fn(&Rows) -> Option<&Rc<WrappedLine>>;
     let all =
         |shadow: Option<[f32; 2]>,
@@ -1812,9 +1929,9 @@ fn shapes(
             );
             marks
         };
-    let mut shapes = Vec::new();
+    let (mut shadows, mut outlines) = (Vec::new(), Vec::new());
     if !line.shadows.is_empty() {
-        shapes.push(TextMark::Shape {
+        shadows.push(TextMark::Shape {
             marks: all(
                 Some(line.shadow),
                 |rows| rows.shadow.as_ref(),
@@ -1826,7 +1943,7 @@ fn shapes(
         });
     }
     if line.outline.iter().any(|&width| width > 0.0) {
-        shapes.push(TextMark::Shape {
+        outlines.push(TextMark::Shape {
             marks: all(
                 None,
                 |rows| rows.outline.as_ref(),
@@ -1842,7 +1959,7 @@ fn shapes(
             ),
         });
     }
-    shapes
+    [shadows, outlines]
 }
 
 /// Where `line`'s karaoke sweeps are part way through, piece by piece: as
@@ -2049,14 +2166,14 @@ fn carried(ycbcr: Option<(YCbCr, YCbCr)>, color: u32) -> u32 {
     ycbcr.map_or(color, |(script, video)| script.carried(video, color))
 }
 
-/// The boxes of a line of BorderStyle 3, laid out in `parts`, their
-/// shadows under them all, piece by piece: through a turned piece's
+/// The shadows and boxes of a line of BorderStyle 3, apart, laid out in
+/// `parts`, piece by piece: through a turned piece's
 /// projection, each shadow its own shadow off after it.
-fn box_marks(line: &Line, parts: &[Part], pieces: &[Piece]) -> Vec<TextMark> {
+fn box_marks(line: &Line, parts: &[Part], pieces: &[Piece]) -> [Vec<TextMark>; 2] {
     let boxes = boxes(line, parts);
     let (across, down) = line.borders;
     let ours = |piece: &Piece, run: &Run| piece.has(run.part, run.glyphs[0]);
-    let mut marks = Vec::new();
+    let (mut shadows, mut outlines) = (Vec::new(), Vec::new());
     for piece in pieces {
         for &(bounds, run) in boxes.iter().filter(|(_, run)| ours(piece, run)) {
             let [dx, dy] = run.look.shadow_offset;
@@ -2066,8 +2183,8 @@ fn box_marks(line: &Line, parts: &[Part], pieces: &[Piece]) -> Vec<TextMark> {
             let (dx, dy) = (dx * across, dy * down);
             let shadow = |bounds| background(line, bounds, run.look.shadow);
             match piece.turning {
-                Turning::Flat => marks.push(shadow(bounds + point(px(dx), px(dy)))),
-                Turning::Through(projection) => marks.push(TextMark::Transformed {
+                Turning::Flat => shadows.push(shadow(bounds + point(px(dx), px(dy)))),
+                Turning::Through(projection) => shadows.push(TextMark::Transformed {
                     projection: moved(projection, [dx, dy]),
                     marks: vec![shadow(bounds)],
                 }),
@@ -2075,7 +2192,7 @@ fn box_marks(line: &Line, parts: &[Part], pieces: &[Piece]) -> Vec<TextMark> {
             }
         }
     }
-    layer(pieces, None, &mut marks, |piece, marks| {
+    layer(pieces, None, &mut outlines, |piece, marks| {
         marks.extend(
             boxes
                 .iter()
@@ -2083,7 +2200,7 @@ fn box_marks(line: &Line, parts: &[Part], pieces: &[Piece]) -> Vec<TextMark> {
                 .map(|&(bounds, run)| background(line, bounds, outline_of(&run.look, run.first))),
         );
     });
-    marks
+    [shadows, outlines]
 }
 
 /// A part of a line between line breaks, laid out: the top of its

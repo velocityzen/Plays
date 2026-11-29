@@ -1,8 +1,8 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
-    AtlasTextureId, BACKDROP_LEVELS, Backdrop, Background, Bounds, ContentMask, ContentTransform,
-    DevicePixels, MonochromeSprite, PaintSurface, Path, Point, PolychromeSprite, PrimitiveBatch,
-    Quad, ScaledPixels, Scene, Shadow, Size, Surface, Underline, Visualizer,
+    AtlasTextureId, BACKDROP_LEVELS, Backdrop, Background, BlurLayer, Bounds, ContentMask,
+    ContentTransform, DevicePixels, MonochromeSprite, PaintSurface, Path, Point, PolychromeSprite,
+    PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Surface, Underline, Visualizer,
     backdrop_level_region, backdrop_level_size, point, size,
 };
 use anyhow::Result;
@@ -162,6 +162,13 @@ pub(crate) struct MetalRenderer {
     backdrops_pipeline_state: metal::RenderPipelineState,
     /// Plays: draws visualizers, each by its own shader.
     visualizers_pipeline_state: metal::RenderPipelineState,
+    /// Plays: blurs what's drawn in a blur by a kernel along an axis, and
+    /// lays it over what's under it.
+    blur_pass_pipeline_state: metal::RenderPipelineState,
+    blur_lay_pipeline_state: metal::RenderPipelineState,
+    /// Plays: what's drawn in a blur, and room to blur it, made for the
+    /// viewport size it holds when a frame first has a blur.
+    blur_textures: Option<(Size<DevicePixels>, [metal::Texture; 2])>,
     /// Plays: what's under backdrops, from half the viewport down, then a
     /// copy of the frame they read sharp, made for the viewport size it
     /// holds when a frame first has backdrops.
@@ -433,6 +440,16 @@ impl MetalRenderer {
             DRAWABLE_FORMAT,
         );
 
+        let blur_pass_pipeline_state = build_blur_pass_pipeline_state(&device, &library);
+        let blur_lay_pipeline_state = build_path_sprite_pipeline_state(
+            &device,
+            &library,
+            "blur_lay",
+            "blur_lay_vertex",
+            "blur_lay_fragment",
+            DRAWABLE_FORMAT,
+        );
+
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone()));
         let core_video_texture_cache =
@@ -457,6 +474,9 @@ impl MetalRenderer {
             backdrop_pass_pipeline_state,
             backdrops_pipeline_state,
             visualizers_pipeline_state,
+            blur_pass_pipeline_state,
+            blur_lay_pipeline_state,
+            blur_textures: None,
             backdrop_levels: None,
             edr_headroom: 1.0,
             frames_without_hdr: None,
@@ -713,7 +733,11 @@ impl MetalRenderer {
             );
         };
 
+        // Plays: what's in a blur is drawn into the first of these, then
+        // blurred and laid over the target.
+        let mut blurring: Option<[metal::Texture; 2]> = None;
         for batch in scene.batches() {
+            let drawing_into = blurring.as_ref().map_or(target, |textures| &*textures[0]);
             let ok = match batch {
                 PrimitiveBatch::Shadows(shadows) => self.draw_shadows(
                     shadows,
@@ -750,7 +774,7 @@ impl MetalRenderer {
 
                     command_encoder = new_command_encoder(
                         command_buffer,
-                        target,
+                        drawing_into,
                         viewport_size,
                         |color_attachment| {
                             color_attachment.set_load_action(metal::MTLLoadAction::Load);
@@ -813,13 +837,13 @@ impl MetalRenderer {
                     command_encoder.end_encoding();
                     let levels = self.halve_under_backdrops(
                         backdrops,
-                        target,
+                        drawing_into,
                         viewport_size,
                         command_buffer,
                     );
                     command_encoder = new_command_encoder(
                         command_buffer,
-                        target,
+                        drawing_into,
                         viewport_size,
                         |color_attachment| {
                             color_attachment.set_load_action(metal::MTLLoadAction::Load);
@@ -831,6 +855,48 @@ impl MetalRenderer {
                             &levels,
                             instance_buffer,
                             &mut instance_offset,
+                            viewport_size,
+                            command_encoder,
+                        ),
+                        None => true,
+                    }
+                }
+                // Plays: what's in a blur is drawn alone, cleared first,
+                // then blurred and laid over what's under it.
+                PrimitiveBatch::BlurStart => {
+                    command_encoder.end_encoding();
+                    blurring = self.blur_textures(viewport_size);
+                    let (into, load) = match &blurring {
+                        Some([content, _]) => (&**content, metal::MTLLoadAction::Clear),
+                        None => (target, metal::MTLLoadAction::Load),
+                    };
+                    command_encoder =
+                        new_command_encoder(command_buffer, into, viewport_size, |attachment| {
+                            attachment.set_load_action(load);
+                            attachment.set_clear_color(metal::MTLClearColor::new(0., 0., 0., 0.));
+                        });
+                    true
+                }
+                PrimitiveBatch::BlurEnd(layer) => {
+                    command_encoder.end_encoding();
+                    let blurred = blurring.take().map(|textures| {
+                        let at = self.blur(layer, &textures, viewport_size, command_buffer);
+                        textures[at].clone()
+                    });
+                    command_encoder = new_command_encoder(
+                        command_buffer,
+                        target,
+                        viewport_size,
+                        |color_attachment| {
+                            color_attachment.set_load_action(metal::MTLLoadAction::Load);
+                        },
+                    );
+                    match blurred {
+                        Some(blurred) => self.lay_blurred(
+                            layer,
+                            &blurred,
+                            clip_shapes,
+                            instance_buffer,
                             viewport_size,
                             command_encoder,
                         ),
@@ -1612,6 +1678,157 @@ impl MetalRenderer {
         true
     }
 
+    /// Plays: what's drawn in a blur, and room to blur it, made for the
+    /// viewport.
+    fn blur_textures(&mut self, viewport_size: Size<DevicePixels>) -> Option<[metal::Texture; 2]> {
+        if viewport_size.width.0 <= 0 || viewport_size.height.0 <= 0 {
+            return None;
+        }
+        if let Some((made_for, textures)) = &self.blur_textures
+            && *made_for == viewport_size
+        {
+            return Some(textures.clone());
+        }
+        let texture = || {
+            let descriptor = metal::TextureDescriptor::new();
+            descriptor.set_width(viewport_size.width.0 as u64);
+            descriptor.set_height(viewport_size.height.0 as u64);
+            descriptor.set_pixel_format(DRAWABLE_FORMAT);
+            descriptor.set_storage_mode(metal::MTLStorageMode::Private);
+            descriptor.set_usage(
+                metal::MTLTextureUsage::RenderTarget | metal::MTLTextureUsage::ShaderRead,
+            );
+            self.device.new_texture(&descriptor)
+        };
+        let textures = [texture(), texture()];
+        self.blur_textures = Some((viewport_size, textures.clone()));
+        Some(textures)
+    }
+
+    /// Plays: blur what's drawn in the first of `textures` as `layer` says,
+    /// a kernel at a time from one into the other, across then down, over
+    /// its region; hand back which has it.
+    fn blur(
+        &self,
+        layer: &BlurLayer,
+        textures: &[metal::Texture; 2],
+        viewport_size: Size<DevicePixels>,
+        command_buffer: &metal::CommandBufferRef,
+    ) -> usize {
+        let viewport = size(viewport_size.width.0 as f32, viewport_size.height.0 as f32);
+        let Some(region) = layer.region(viewport) else {
+            return 0;
+        };
+        let mut at = 0;
+        for (axis, sigma) in layer.blur.sigma.into_iter().enumerate() {
+            layer.blur.kernels(sigma, |kernel| {
+                let mut params = BlurPassParams {
+                    region,
+                    step: [0.; 2],
+                    taps: kernel.taps,
+                    pad: 0,
+                    weights: [0.; BLUR_PASS_WEIGHTS],
+                };
+                params.step[axis] = kernel.spacing as f32;
+                params.weights[..kernel.weights.len()].copy_from_slice(&kernel.weights);
+                let render_pass_descriptor = metal::RenderPassDescriptor::new();
+                let color_attachment = render_pass_descriptor
+                    .color_attachments()
+                    .object_at(0)
+                    .unwrap();
+                color_attachment.set_texture(Some(&textures[1 - at]));
+                color_attachment.set_load_action(metal::MTLLoadAction::DontCare);
+                color_attachment.set_store_action(metal::MTLStoreAction::Store);
+                let command_encoder =
+                    command_buffer.new_render_command_encoder(render_pass_descriptor);
+                command_encoder.set_render_pipeline_state(&self.blur_pass_pipeline_state);
+                command_encoder.set_vertex_buffer(
+                    BlurPassInputIndex::Vertices as u64,
+                    Some(&self.unit_vertices),
+                    0,
+                );
+                for set_bytes in [
+                    metal::RenderCommandEncoderRef::set_vertex_bytes,
+                    metal::RenderCommandEncoderRef::set_fragment_bytes,
+                ] {
+                    set_bytes(
+                        command_encoder,
+                        BlurPassInputIndex::Params as u64,
+                        mem::size_of_val(&params) as u64,
+                        &params as *const BlurPassParams as *const _,
+                    );
+                }
+                command_encoder.set_vertex_bytes(
+                    BlurPassInputIndex::ViewportSize as u64,
+                    mem::size_of_val(&viewport_size) as u64,
+                    &viewport_size as *const Size<DevicePixels> as *const _,
+                );
+                command_encoder
+                    .set_fragment_texture(BlurPassInputIndex::Source as u64, Some(&textures[at]));
+                command_encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 6);
+                command_encoder.end_encoding();
+                at = 1 - at;
+            });
+        }
+        at
+    }
+
+    /// Plays: lay what's `blurred` for `layer` over what's under it, where
+    /// it's laid, within its clip shape.
+    fn lay_blurred(
+        &self,
+        layer: &BlurLayer,
+        blurred: &metal::TextureRef,
+        clip_shapes: ClipShapesAt,
+        instance_buffer: &InstanceBuffer,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &metal::RenderCommandEncoderRef,
+    ) -> bool {
+        let viewport = size(viewport_size.width.0 as f32, viewport_size.height.0 as f32);
+        let Some(region) = layer.laid(viewport) else {
+            return true;
+        };
+        let params = BlurLayParams {
+            region,
+            clip_shape: layer.clip_shape,
+            pad: [0; 3],
+        };
+        command_encoder.set_render_pipeline_state(&self.blur_lay_pipeline_state);
+        command_encoder.set_vertex_buffer(
+            BlurLayInputIndex::Vertices as u64,
+            Some(&self.unit_vertices),
+            0,
+        );
+        for set_bytes in [
+            metal::RenderCommandEncoderRef::set_vertex_bytes,
+            metal::RenderCommandEncoderRef::set_fragment_bytes,
+        ] {
+            set_bytes(
+                command_encoder,
+                BlurLayInputIndex::Params as u64,
+                mem::size_of_val(&params) as u64,
+                &params as *const BlurLayParams as *const _,
+            );
+        }
+        command_encoder.set_vertex_bytes(
+            BlurLayInputIndex::ViewportSize as u64,
+            mem::size_of_val(&viewport_size) as u64,
+            &viewport_size as *const Size<DevicePixels> as *const _,
+        );
+        command_encoder.set_fragment_texture(BlurLayInputIndex::Source as u64, Some(blurred));
+        bind_clip_shapes(
+            command_encoder,
+            instance_buffer,
+            clip_shapes,
+            (
+                BlurLayInputIndex::ClipShapes as u64,
+                BlurLayInputIndex::ClipEdges as u64,
+            ),
+        );
+        command_encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 6);
+        true
+    }
+
     /// Plays: the levels of what's under backdrops, then the frame's copy,
     /// made for the viewport.
     fn backdrop_levels(
@@ -1826,7 +2043,7 @@ impl MetalRenderer {
 
 fn new_command_encoder<'a>(
     command_buffer: &'a metal::CommandBufferRef,
-    target: &'a metal::TextureRef,
+    target: &metal::TextureRef,
     viewport_size: Size<DevicePixels>,
     configure_color_attachment: impl Fn(&RenderPassColorAttachmentDescriptorRef),
 ) -> &'a metal::RenderCommandEncoderRef {
@@ -1984,6 +2201,32 @@ fn build_backdrop_pass_pipeline_state(
         .expect("could not create render pipeline state")
 }
 
+/// Plays: the pipeline that blurs what's drawn in a blur by a kernel,
+/// replacing what was there.
+fn build_blur_pass_pipeline_state(
+    device: &metal::DeviceRef,
+    library: &metal::LibraryRef,
+) -> metal::RenderPipelineState {
+    let vertex_fn = library
+        .get_function("blur_pass_vertex", None)
+        .expect("error locating vertex function");
+    let fragment_fn = library
+        .get_function("blur_pass_fragment", None)
+        .expect("error locating fragment function");
+
+    let descriptor = metal::RenderPipelineDescriptor::new();
+    descriptor.set_label("blur_pass");
+    descriptor.set_vertex_function(Some(vertex_fn.as_ref()));
+    descriptor.set_fragment_function(Some(fragment_fn.as_ref()));
+    let color_attachment = descriptor.color_attachments().object_at(0).unwrap();
+    color_attachment.set_pixel_format(DRAWABLE_FORMAT);
+    color_attachment.set_blending_enabled(false);
+
+    device
+        .new_render_pipeline_state(&descriptor)
+        .expect("could not create render pipeline state")
+}
+
 // Align to multiples of 256 make Metal happy.
 fn align_offset(offset: &mut usize) {
     *offset = (*offset).div_ceil(256) * 256;
@@ -2103,6 +2346,51 @@ enum BackdropPassInputIndex {
 struct BackdropPassParams {
     region: [f32; 4],
     texels: [f32; 4],
+}
+
+/// Plays: see `BlurLayer`.
+#[repr(C)]
+enum BlurPassInputIndex {
+    Vertices = 0,
+    Params = 1,
+    ViewportSize = 2,
+    Source = 3,
+}
+
+#[repr(C)]
+enum BlurLayInputIndex {
+    Vertices = 0,
+    Params = 1,
+    ViewportSize = 2,
+    Source = 3,
+    ClipShapes = 4,
+    ClipEdges = 5,
+}
+
+/// Plays: a blur's kernel's weights, `BLUR_TAPS` and its middle, padded to
+/// a multiple of four.
+const BLUR_PASS_WEIGHTS: usize = 68;
+
+/// Plays: what a blur's pass makes, in the viewport's pixels: its `region`
+/// (left, top, right and bottom), nothing past which is read; how far
+/// apart its taps are, across and down; how many each way of the middle;
+/// and their weights from the middle out.
+#[repr(C)]
+struct BlurPassParams {
+    region: [f32; 4],
+    step: [f32; 2],
+    taps: u32,
+    pad: u32,
+    weights: [f32; BLUR_PASS_WEIGHTS],
+}
+
+/// Plays: where a blur's laid, in the viewport's pixels (left, top, right
+/// and bottom), and the clip shape it's laid within.
+#[repr(C)]
+struct BlurLayParams {
+    region: [f32; 4],
+    clip_shape: u32,
+    pad: [u32; 3],
 }
 
 #[repr(C)]
@@ -2315,7 +2603,9 @@ pub struct SurfaceBounds {
 /// `clips`, shapes each within the one before, its quads, and `sprites`
 /// of white tiles (each its bounds, and whether it's an image's rather
 /// than a glyph's), are clipped to them all. Through a `projection`, the
-/// sprites' tiles fade in from their left texels to their right ones.
+/// sprites' tiles fade in from their left texels to their right ones. With
+/// a `blur`, the quads and sprites are drawn alone, blurred by it, in
+/// device pixels, and laid over what's under them, clipped to the shapes.
 #[cfg(any(test, feature = "test-support"))]
 pub fn render_offscreen(
     size: Size<DevicePixels>,
@@ -2333,6 +2623,7 @@ pub fn render_offscreen(
     clips: &[(&[[Point<crate::Pixels>; 2]], bool)],
     sprites: &[(Bounds<crate::Pixels>, bool)],
     projection: Option<crate::Projection>,
+    blur: Option<crate::Blur>,
 ) -> Vec<[f32; 4]> {
     let mut renderer = MetalRenderer::new(Arc::new(Mutex::new(InstanceBufferPool::default())));
     let viewport = Bounds::new(
@@ -2345,6 +2636,11 @@ pub fn render_offscreen(
         let edges = edges.iter().map(|edge| edge.map(|point| point.scale(1.)));
         scene.push_clip_shape(edges, *inverse, outer)
     });
+    // Blurred, nothing clips them until they're laid.
+    if let Some(blur) = blur {
+        scene.push_blur(blur, content_mask.scale(1.), clip_shape);
+    }
+    let clip_shape = if blur.is_some() { 0 } else { clip_shape };
     for (bounds, background) in quads {
         scene.insert_primitive(Quad {
             order: 0,
@@ -2392,6 +2688,9 @@ pub fn render_offscreen(
                 projection_pad: 0,
             });
         }
+    }
+    if blur.is_some() {
+        scene.pop_blur();
     }
     for (bounds, shader, color) in visualizers {
         let (kind, params) = shader.encode(1.);

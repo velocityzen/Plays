@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Bounds, ContentTransform, Font, FontStyle, FontWeight, Hsla, Pixels, Projection, SharedString,
-    TextAlign, TextRun, Window, WrappedLine, point, px, rgb, rgba, size,
+    Blur, Bounds, ContentTransform, Font, FontStyle, FontWeight, Hsla, Pixels, Projection,
+    SharedString, TextAlign, TextRun, Window, WrappedLine, point, px, rgb, rgba, size,
 };
 
 use crate::ass::Edge;
@@ -200,6 +200,10 @@ pub(crate) enum TextMark {
         projection: Projection,
         marks: Vec<TextMark>,
     },
+    /// Marks drawn apart, then blurred as `blur` says and laid over what's
+    /// under them once: an ASS line's run's outline, shadow or fill, as
+    /// libass blurs them.
+    Blurred { blur: Blur, marks: Vec<TextMark> },
 }
 
 /// Lay out the text of `cues` in `place`, in `style` (clamped) and the

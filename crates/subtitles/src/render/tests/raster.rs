@@ -853,3 +853,184 @@ fn a_stretched_glyph_is_drawn_as_much_wider_about_its_origin() {
     expected[20..24].copy_from_slice(&[0.75, 1.0, 1.0, 0.75]);
     assert_eq!(target.pixels, expected);
 }
+
+/// One pixel of each channel in `width`, `at`.
+fn impulse(width: usize, at: usize) -> Vec<[f32; 4]> {
+    let mut line = vec![[0.0; 4]; width];
+    line[at] = [1.0; 4];
+    line
+}
+
+#[test]
+fn a_kernel_spreads_a_pixel_by_its_weights_as_far_apart_as_its_taps() {
+    let mut weights = [0.0; gpui::BLUR_TAPS + 1];
+    weights[..3].copy_from_slice(&[0.4, 0.2, 0.1]);
+    let kernel = BlurKernel {
+        weights,
+        taps: 2,
+        spacing: 3,
+    };
+    let mut blurred = Vec::new();
+    convolved(&impulse(15, 7), &mut blurred, &kernel);
+    let mut expected = [0.0; 15];
+    for (at, weight) in [(1, 0.1), (4, 0.2), (7, 0.4), (10, 0.2), (13, 0.1)] {
+        expected[at] = weight;
+    }
+    assert_eq!(
+        blurred.iter().map(|pixel| pixel[2]).collect::<Vec<_>>(),
+        expected
+    );
+    // Nothing past its ends: what's past them is gone.
+    convolved(&impulse(15, 2), &mut blurred, &kernel);
+    let kept: f32 = blurred.iter().map(|pixel| pixel[0]).sum();
+    assert!((kept - 0.7).abs() < 1e-6, "{kept}");
+}
+
+/// A white box blurred as `blur` says on a black target `width` wide and
+/// `TEXT_HEIGHT` tall, a pixel to each of the box's.
+fn blurred_box(width: usize, bounds: [f32; 4], blur: Blur) -> Gray {
+    let mut target = tall_gray(width);
+    let paint = Paint::Blurred {
+        blur,
+        paints: vec![gray_box(bounds, 1.0)],
+    };
+    let cx = gpui::TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    draw_text(&mut target, &[paint], &text_system);
+    cx.quit();
+    target
+}
+
+/// Where `gray` isn't black, left, top, right and bottom.
+fn shown(gray: &Gray) -> Option<[usize; 4]> {
+    let mut found: Option<[usize; 4]> = None;
+    for (at, _) in (gray.pixels.iter().enumerate()).filter(|(_, pixel)| **pixel > 0.0) {
+        let (x, y) = (at % gray.width, at / gray.width);
+        found = Some(found.map_or([x, y, x + 1, y + 1], |[l, t, r, b]| {
+            [l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)]
+        }));
+    }
+    found
+}
+
+#[test]
+fn a_blurred_box_keeps_what_it_covered_spread_as_far_as_its_blur_reaches() {
+    let blur = Blur {
+        sigma: [2.0, 1.0],
+        passes: 2,
+    };
+    let target = blurred_box(100, [40.0, 300.0, 20.0, 20.0], blur);
+    // Six and two pixels for the Gaussian, two for the passes.
+    assert_eq!(shown(&target), Some([32, 295, 68, 325]));
+    let mass: f32 = target.pixels.iter().sum();
+    assert!((mass - 400.0).abs() < 1e-2, "{mass}");
+    assert!(target.pixels.iter().all(|pixel| *pixel <= 1.0));
+    let at = |x: usize, y: usize| target.pixels[y * 100 + x];
+    assert!((at(50, 310) - 1.0).abs() < 1e-4, "{}", at(50, 310));
+    assert!(at(39, 310) > 0.1 && at(39, 310) < 0.5, "{}", at(39, 310));
+    assert!(at(50, 299) > 0.1 && at(50, 299) < 0.5, "{}", at(50, 299));
+    // Unblurred, a blur of nothing.
+    let unblurred = blurred_box(100, [40.0, 300.0, 20.0, 20.0], Blur::default());
+    assert_eq!(shown(&unblurred), Some([40, 300, 60, 320]));
+    assert_eq!(unblurred.pixels.iter().sum::<f32>(), 400.0);
+}
+
+#[test]
+fn a_wide_blur_spreads_a_box_about_as_a_gaussian_does() {
+    let sigma = 24.0_f64;
+    let blur = Blur {
+        sigma: [sigma as f32, 0.0],
+        passes: 0,
+    };
+    let target = blurred_box(256, [110.0, 300.0, 36.0, 16.0], blur);
+    let row = &target.pixels[310 * 256..311 * 256];
+    for (x, pixel) in row.iter().enumerate() {
+        let from = |at: f64| (-(at * at) / (2.0 * sigma * sigma)).exp();
+        let sum: f64 = (-400..=400).map(|at| from(f64::from(at))).sum();
+        let expected: f64 = (110..146)
+            .map(|at| from(f64::from(at - x as i32)))
+            .sum::<f64>()
+            / sum;
+        // A pixel more past three deviations, for the box its taps are.
+        if x.abs_diff(128) > 18 + 73 {
+            assert_eq!(*pixel, 0.0, "{x}");
+        } else {
+            assert!(
+                (f64::from(*pixel) - expected).abs() < 2e-3,
+                "{x}: {pixel}, not {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn passes_reach_as_far_as_libass_pads_them_and_what_they_spread_further_is_gone() {
+    let blurred = |passes: u8| {
+        let blur = Blur {
+            sigma: [0.0; 2],
+            passes,
+        };
+        let target = blurred_box(100, [40.0, 300.0, 20.0, 20.0], blur);
+        (shown(&target), target.pixels.iter().sum::<f32>())
+    };
+    let (three, mass) = blurred(3);
+    assert_eq!(three, Some([37, 297, 63, 323]));
+    assert!((mass - 400.0).abs() < 1e-2, "{mass}");
+    for (passes, reach) in [(5, 4), (7, 4), (8, 5), (12, 5)] {
+        let (shown, mass) = blurred(passes);
+        assert_eq!(
+            shown,
+            Some([40 - reach, 300 - reach, 60 + reach, 320 + reach]),
+            "{passes}"
+        );
+        assert!(mass < 400.0 - 0.05, "{passes}: {mass}");
+    }
+}
+
+#[test]
+fn a_box_past_a_targets_edge_is_blurred_onto_it_from_as_far_past_it_as_reaches() {
+    let blur = Blur {
+        sigma: [2.0, 2.0],
+        passes: 1,
+    };
+    // Past its left, right and bottom, against one 30 pixels within, as
+    // far onto it as it shows.
+    let bottom = TEXT_HEIGHT as usize;
+    for (past, within, (xs, ys), [dx, dy]) in [
+        ([-10.0, 300.0], [20.0, 300.0], (0..20, 290..330), [30, 0]),
+        ([90.0, 300.0], [60.0, 300.0], (80..100, 290..330), [-30, 0]),
+        (
+            [40.0, 710.0],
+            [40.0, 680.0],
+            (30..70, 700..bottom),
+            [0, -30],
+        ),
+    ] {
+        let past = blurred_box(100, [past[0], past[1], 20.0, 20.0], blur);
+        let within = blurred_box(100, [within[0], within[1], 20.0, 20.0], blur);
+        for y in ys {
+            for x in xs.clone() {
+                let moved = (y as isize + dy) as usize * 100 + (x as isize + dx) as usize;
+                let (past, within) = (past.pixels[y * 100 + x], within.pixels[moved]);
+                assert!(
+                    (past - within).abs() < 1e-6,
+                    "({x}, {y}): {past}, not {within}"
+                );
+            }
+        }
+    }
+    // A target's scale scales its blur: half as tall, half as far.
+    let mut half = Gray {
+        width: 100,
+        pixels: vec![0.0; 100 * 360],
+    };
+    let paint = Paint::Blurred {
+        blur,
+        paints: vec![gray_box([40.0, 300.0, 40.0, 40.0], 1.0)],
+    };
+    let cx = gpui::TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    draw_text(&mut half, &[paint], &text_system);
+    cx.quit();
+    assert_eq!(shown(&half), Some([16, 146, 44, 174]));
+}

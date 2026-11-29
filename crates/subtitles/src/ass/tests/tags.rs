@@ -519,6 +519,51 @@ fn outlines_and_shadows_are_set_across_and_down_on_their_own() {
 }
 
 #[test]
+fn blurs_are_read_as_libass_reads_them() {
+    let script = script();
+    let blurs = |text: &Text| -> Vec<(f32, u8)> {
+        text.spans
+            .iter()
+            .map(|span| span.look.unwrap())
+            .map(|look| (look.blur, look.be))
+            .collect()
+    };
+    let blur = |tags: &str| blurs(&line(&script, "Default", [0; 3], &format!("{{{tags}}}x")))[0];
+    assert_eq!(blur(""), (0.0, 0));
+    assert_eq!(blur(r"\blur2.5\be3"), (2.5, 3));
+    // 100 and 127 at most, none at least, and none without a value or
+    // back to the style.
+    assert_eq!(blur(r"\blur200\be200"), (100.0, 127));
+    assert_eq!(blur(r"\blur-2\be-2"), (0.0, 0));
+    assert_eq!(blur(r"\blur3\be2\blur\be"), (0.0, 0));
+    assert_eq!(blur(r"\blur3\be2\r"), (0.0, 0));
+    // `\be` a half more, then its fraction dropped, as VSFilter has it.
+    assert_eq!(blur(r"\be1.5"), (0.0, 2));
+    assert_eq!(blur(r"\be1.4"), (0.0, 1));
+    assert_eq!(blur(r"\be-1.4"), (0.0, 0));
+    // Each run its own.
+    let text = line(&script, "Default", [0; 3], r"{\blur1}a{\be2}b");
+    assert_eq!(blurs(&text), [(1.0, 0), (1.0, 2)]);
+    // Toward where a transition goes, `\be` rounded there.
+    let text = line_at(&script, r"{\blur2\be1\t(0,100,\blur6\be4)}x", 50, 1000);
+    assert_eq!(blurs(&text), [(4.0, 3)]);
+    let text = line_at(&script, r"{\be1\t(0,100,\be2)}x", 40, 1000);
+    assert_eq!(blurs(&text), [(0.0, 1)]);
+    // In the script's LayoutRes, if it has both; else the video's pixels.
+    let laid = |info: &str| {
+        let script = Script::parse(&format!("[Script Info]\n{info}\n"));
+        line(&script, "Default", [0; 3], "x").styled.unwrap().blurs
+    };
+    let layout = "LayoutResX: 1280\nLayoutResY: 720";
+    assert_eq!(laid(layout), Some((1280.0, 720.0)));
+    assert_eq!(
+        laid(&format!("{layout}\nScaledBorderAndShadow: yes")),
+        Some((1280.0, 720.0))
+    );
+    assert_eq!(laid("LayoutResX: 1280"), None);
+}
+
+#[test]
 fn each_run_has_its_own_outline_and_shadow() {
     let script = script();
     let text = line(&script, "Default", [0; 3], r"a{\bord5\xshad-2}b{\ybord1}c");
