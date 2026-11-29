@@ -168,6 +168,17 @@ plays video.mp4 song.mp3 https://example.com/live.m3u8
 
 One Plays runs at a time: `plays FILE…` hands files to the one running.
 
+### Nix
+
+On Linux, the flake builds Plays against nixpkgs' FFmpeg, to run or
+install: `plays` alone, without the desktop file and icons
+`script/install-linux` adds.
+
+```bash
+nix run github:velocityzen/Plays -- video.mp4
+nix profile install github:velocityzen/Plays
+```
+
 ## Good to know
 
 - **Subtitle files** beside `Movie.mkv` are its tracks: `Movie.srt`,
@@ -188,7 +199,7 @@ One Plays runs at a time: `plays FILE…` hands files to the one running.
   opens never reaches the network.
 - **Updates**: Plays updates itself only where it's its own, not run from
   where it was built (`target/`) or installed by a package manager,
-  Flatpak or Snap, which update it themselves. A Mac app opened where it
+  Nix, Flatpak or Snap, which update it themselves. A Mac app opened where it
   was downloaded offers to move itself to Applications, where it does.
 - **Devices sharing a name** show their addresses, so a look-alike stands
   out.

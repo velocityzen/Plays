@@ -71,6 +71,12 @@ cargo run --release -- path/to/video.mp4 path/to/song.mp3 https://example.com/li
 - gpui renders with Vulkan: a working Vulkan driver is required. Drivers
   for hardware decoding: [README.md](README.md#linux).
 
+### Nix (Linux)
+
+`nix develop` gives a shell with the packages above but Rust; then
+`script/build-ffmpeg` and `cargo run --release` as there. `nix build`
+builds the flake's package, against nixpkgs' FFmpeg, its tests off.
+
 ### One Plays at a time
 
 - With a Plays running, installed or another build, `cargo run -- FILE`
