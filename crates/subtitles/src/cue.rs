@@ -1,11 +1,21 @@
 //! Cues: what a subtitle shows and when, kept around the playhead.
 //!
-//! Every text format reaches here as ASS dialogue lines; of most, only
-//! their words, line breaks, italics, bold and placement (top, middle or
-//! bottom) are kept, WebVTT's from its cue's line. An ASS or SSA track's
-//! keep how its script draws them too (see [`ass`](crate::ass)). Bitmaps
-//! are images placed on the picture as fractions of its size, or fitted
-//! to its height (PGS's).
+//! Every format is read into them; what draws them parses nothing. What a
+//! cue shows ([`CueContent`]):
+//!
+//! - [`Text`]: its lines, its spans' bold, italics, underline, strike
+//!   out, color, background and font, how its rows line up, and whether
+//!   it goes at the top, middle or bottom; where a format has them:
+//!   - a box placing it (`cue_box`): a WebVTT cue's settings, a TTML
+//!     region, a CEA-708 window, MP4 timed text's box
+//!   - the box MP4 timed text is clipped to, and its marquee (`text_box`)
+//!   - an ASS or SSA script's layout (`styled`), its spans' colors,
+//!     outlines and karaoke (`Span::look`), and what moves, fades or
+//!     changes as it shows (`timed`)
+//! - [`Bitmap`]: an image placed on the picture as fractions of its size,
+//!   or fitted to its height (PGS's)
+//!
+//! What each format keeps and leaves out: `FEATURES.md`.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
