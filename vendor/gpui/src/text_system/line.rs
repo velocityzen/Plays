@@ -462,7 +462,9 @@ fn paint_line(
                 };
 
                 let content_mask = window.content_mask();
-                if max_glyph_bounds.intersects(&content_mask.bounds) {
+                // Plays: a glyph drawn through a projection may show where
+                // it isn't painted.
+                if window.projected() || max_glyph_bounds.intersects(&content_mask.bounds) {
                     if glyph.is_emoji {
                         window.paint_emoji(
                             glyph_origin + baseline_offset,

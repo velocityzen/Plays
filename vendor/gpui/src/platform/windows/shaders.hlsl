@@ -1086,6 +1086,10 @@ struct MonochromeSprite {
     Hsla color;
     AtlasTile tile;
     TransformationMatrix transformation;
+    // Plays: projections aren't drawn on Windows; these keep the struct the
+    // same size as gpui's `MonochromeSprite`.
+    uint projection;
+    uint projection_pad;
 };
 
 struct MonochromeSpriteVertexOutput {
@@ -1161,6 +1165,10 @@ struct PolychromeSprite {
     uint smoothing_pad;
     // Plays: see `PolychromeSprite::content`.
     ContentTransform content;
+    // Plays: projections aren't drawn on Windows; these keep the struct the
+    // same size as gpui's `PolychromeSprite`.
+    uint projection;
+    uint projection_pad;
 };
 
 struct PolychromeSpriteVertexOutput {

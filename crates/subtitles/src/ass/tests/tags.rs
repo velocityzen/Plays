@@ -236,13 +236,15 @@ fn letters_are_spaced_and_scaled_as_libass_spaces_and_scales_them() {
         r"a{\fscx100}b{\fscx}c{\fsp5\fsp}d",
     );
     assert_eq!(spacings(&text), [3.0, 1.5, 3.0]);
-    // The first letter's scales size the line where they're alike.
+    // The first letter's `\fscy` sizes the line, unless it's none and so
+    // the letter isn't drawn; its `\fscx` only stretches it.
     for (tags, size, scale) in [
         (r"\fscx200\fscy200", 40.0, 2.0),
+        (r"\fscy0", 20.0, 1.0),
         (r"\fscx50\fscy50", 10.0, 0.5),
         (r"\fscy50\fscx50", 10.0, 0.5),
         (r"\fscx200", 20.0, 1.0),
-        (r"\fscy200", 20.0, 1.0),
+        (r"\fscy200", 40.0, 2.0),
         (r"\fscx200\fscy200\fsc", 20.0, 1.0),
         (r"\fscx200\fscy200\fscx\fscy", 20.0, 1.0),
     ] {
@@ -277,6 +279,81 @@ fn letters_are_spaced_and_scaled_as_libass_spaces_and_scales_them() {
     assert_eq!(text.styled.unwrap().scale, 1.0);
     let text = line_at(&script, r"{\fsp4\fscx300\t(0,1000,\fscx-300)}x", 500, 1000);
     assert_eq!(spacings(&text), [0.0]);
+}
+
+#[test]
+fn letters_are_turned_slanted_and_stretched_as_libass_turns_them() {
+    let script = script();
+    let turns = |text: &Text| -> Vec<Turn> {
+        text.spans
+            .iter()
+            .map(|span| span.look.unwrap().turn)
+            .collect()
+    };
+    let turn = |angles, slant, stretch| Turn {
+        angles,
+        slant,
+        stretch,
+    };
+    // Each axis on its own, `\fr` as `\frz`, and the style's without a
+    // value.
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"a{\frx10\fry20\frz30}b{\fr40\fax0.5\fay-0.25}c{\frx\fry\frz\fax\fay}d",
+    );
+    assert_eq!(text.text, "abcd");
+    assert_eq!(
+        turns(&text),
+        [
+            Turn::NONE,
+            turn([10.0, 20.0, 30.0], [0.0; 2], 1.0),
+            turn([10.0, 20.0, 40.0], [0.5, -0.25], 1.0),
+            Turn::NONE,
+        ]
+    );
+    // A style's Angle turns it about z, as `\r` turns it back; its scales
+    // stretch it, as `\fscx` over `\fscy` does, but not where either is
+    // none, and a thousand times at most.
+    let angled = Script::parse(&format!(
+        "[V4+ Styles]\n{FORMAT_LINE}\n\
+         Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,200,100,0,15,1,2,2,2,10,10,10,1\n"
+    ));
+    let text = line(
+        &angled,
+        "Default",
+        [0; 3],
+        r"a{\frz5\fscx50}b{\r}c{\fscy0}d{\fscy0.01\fscx100}e{\fscy100\fscx0.01}f",
+    );
+    let z = |angle| [0.0, 0.0, angle];
+    assert_eq!(
+        turns(&text),
+        [
+            turn(z(15.0), [0.0; 2], 2.0),
+            turn(z(5.0), [0.0; 2], 0.5),
+            turn(z(15.0), [0.0; 2], 2.0),
+            turn(z(15.0), [0.0; 2], 1.0),
+            turn(z(15.0), [0.0; 2], 1000.0),
+            turn(z(15.0), [0.0; 2], 0.001),
+        ]
+    );
+    // `\frz` without a value turns it back to its style's Angle.
+    let text = line(&angled, "Default", [0; 3], r"{\frz5\frz}x");
+    assert_eq!(turns(&text), [turn(z(15.0), [0.0; 2], 2.0)]);
+    // Toward where a transition goes as the line shows.
+    let text = line_at(&script, r"{\t(0,1000,\frz90\fry-40\fax1)}x", 500, 1000);
+    assert_eq!(turns(&text), [turn([0.0, -20.0, 45.0], [0.5, 0.0], 1.0)]);
+    // A line's turned about its first `\org`, which keeps it from
+    // colliding; about its alignment's point without one.
+    let text = line(&script, "Default", [0; 3], r"{\org(10,20)}x{\org(30,40)}y");
+    let styled = text.styled.unwrap();
+    assert_eq!(styled.origin, Some((10.0, 20.0)));
+    assert!(!styled.collides);
+    let text = line(&script, "Default", [0; 3], r"{\org(10)\frz10}x");
+    let styled = text.styled.unwrap();
+    assert_eq!(styled.origin, None);
+    assert!(styled.collides);
 }
 
 fn look_of(text: &Text, at: usize) -> Look {

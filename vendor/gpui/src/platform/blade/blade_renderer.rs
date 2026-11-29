@@ -6,8 +6,9 @@ use super::blade_yuv::{YuvParams, YuvTextures};
 use super::{BladeAtlas, BladeContext};
 use crate::{
     BACKDROP_LEVELS, Backdrop, Background, Bounds, ClipEdge, ClipShape, DevicePixels, GpuSpecs,
-    MonochromeSprite, Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene,
-    Shadow, Size, Underline, Visualizer, backdrop_level_region, backdrop_level_size,
+    MonochromeSprite, Path, Point, PolychromeSprite, PrimitiveBatch, ProjectionMatrix, Quad,
+    ScaledPixels, Scene, Shadow, Size, Underline, Visualizer, backdrop_level_region,
+    backdrop_level_size,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -103,9 +104,10 @@ struct ShaderMonoSpritesData {
     t_sprite: gpu::TextureView,
     s_sprite: gpu::Sampler,
     b_mono_sprites: gpu::BufferPiece,
-    // Plays: see `ClipShape`.
+    // Plays: see `ClipShape` and `Projection`.
     b_clip_shapes: gpu::BufferPiece,
     b_clip_edges: gpu::BufferPiece,
+    b_projections: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -114,9 +116,10 @@ struct ShaderPolySpritesData {
     t_sprite: gpu::TextureView,
     s_sprite: gpu::Sampler,
     b_poly_sprites: gpu::BufferPiece,
-    // Plays: see `ClipShape`.
+    // Plays: see `ClipShape` and `Projection`.
     b_clip_shapes: gpu::BufferPiece,
     b_clip_edges: gpu::BufferPiece,
+    b_projections: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -1040,6 +1043,13 @@ impl BladeRenderer {
         };
         let b_clip_shapes = unsafe { self.instance_belt.alloc_typed(clip_shapes, &self.gpu) };
         let b_clip_edges = unsafe { self.instance_belt.alloc_typed(clip_edges, &self.gpu) };
+        // And the projections sprites are drawn through.
+        let one_projection = [ProjectionMatrix::default()];
+        let projections = match scene.projections.as_slice() {
+            [] => &one_projection[..],
+            projections => projections,
+        };
+        let b_projections = unsafe { self.instance_belt.alloc_typed(projections, &self.gpu) };
 
         profiling::scope!("render pass");
         for batch in scene.batches() {
@@ -1174,6 +1184,7 @@ impl BladeRenderer {
                             b_mono_sprites: instance_buf,
                             b_clip_shapes,
                             b_clip_edges,
+                            b_projections,
                         },
                     );
                     encoder.draw(0, 4, 0, sprites.len() as u32);
@@ -1195,6 +1206,7 @@ impl BladeRenderer {
                             b_poly_sprites: instance_buf,
                             b_clip_shapes,
                             b_clip_edges,
+                            b_projections,
                         },
                     );
                     encoder.draw(0, 4, 0, sprites.len() as u32);

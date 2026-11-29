@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Bounds, ContentTransform, Font, FontStyle, FontWeight, Hsla, Pixels, SharedString, TextAlign,
-    TextRun, Window, WrappedLine, point, px, rgb, rgba, size,
+    Bounds, ContentTransform, Font, FontStyle, FontWeight, Hsla, Pixels, Projection, SharedString,
+    TextAlign, TextRun, Window, WrappedLine, point, px, rgb, rgba, size,
 };
 
 use crate::ass::Edge;
@@ -193,6 +193,12 @@ pub(crate) enum TextMark {
         marks: Vec<TextMark>,
         grown: [f32; 2],
         cut: Vec<TextMark>,
+    },
+    /// Marks drawn through `projection`: an ASS line's run of glyphs
+    /// turned, slanted or stretched, and what's drawn with it.
+    Transformed {
+        projection: Projection,
+        marks: Vec<TextMark>,
     },
 }
 

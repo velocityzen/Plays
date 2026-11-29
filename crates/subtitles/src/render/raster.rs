@@ -3,15 +3,16 @@
 //! out as on a block showing just the picture, `TEXT_HEIGHT` pixels tall,
 //! then drawn at the size of the pixels with the glyphs gpui draws on
 //! screen, clipped lines only within or outside their rectangles, and as
-//! much as their drawings cover each pixel or don't; bitmaps are stretched
-//! over where the stream places them.
+//! much as their drawings cover each pixel or don't, turned lines drawn
+//! apart and warped where they show; bitmaps are stretched over where the
+//! stream places them.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph, Pixels, Rgba,
-    SharedString, TextSystem, Window, point, px, size,
+    Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph, Pixels, Projection,
+    Rgba, SharedString, TextSystem, Window, point, px, size,
 };
 
 use crate::ass::{Edge, coverage};
@@ -53,6 +54,13 @@ pub enum Paint {
         paints: Vec<Paint>,
         grown: [f32; 2],
         cut: Vec<Paint>,
+    },
+    /// Paints drawn through `projection`, in the units they're given in:
+    /// drawn apart as they are, glyphs as much wider about their origins
+    /// as it stretches them, then warped onto what's under them.
+    Turned {
+        projection: Projection,
+        paints: Vec<Paint>,
     },
 }
 
@@ -169,6 +177,16 @@ fn add_paints(mark: TextMark, paints: &mut Vec<Paint>) {
                 cut: cutting,
             });
         }
+        TextMark::Transformed { projection, marks } => {
+            let mut turned = Vec::new();
+            for mark in marks {
+                add_paints(mark, &mut turned);
+            }
+            paints.push(Paint::Turned {
+                projection,
+                paints: turned,
+            });
+        }
     }
 }
 
@@ -179,7 +197,10 @@ fn cuts(paint: &mut Paint) -> bool {
     let color = match paint {
         Paint::Box { color, .. } => color,
         Paint::Glyph(glyph) => &mut glyph.color,
-        Paint::Clipped { .. } | Paint::Shaped { .. } | Paint::Shape { .. } => return false,
+        Paint::Clipped { .. }
+        | Paint::Shaped { .. }
+        | Paint::Shape { .. }
+        | Paint::Turned { .. } => return false,
     };
     let see_through = color.a < 1.0;
     color.a = 1.0;
@@ -258,8 +279,11 @@ pub fn draw_image(
 pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextSystem) {
     let mut drawing = Drawing {
         scale: target.size().1 as f32 / TEXT_HEIGHT,
+        shift: [0; 2],
+        stretch: 1.0,
         glyphs: GlyphCache::default(),
         shapes: Shapes::default(),
+        warp: Warp::default(),
         edges: Vec::new(),
         silhouettes: false,
         text_system,
@@ -267,14 +291,19 @@ pub fn draw_text(target: &mut impl Target, paints: &[Paint], text_system: &TextS
     drawing.draw(target, paints);
 }
 
-/// Paints being drawn at `scale` times the size they're given at, with
-/// the glyphs rasterized, room for the shapes drawn apart so far and for
-/// the edges of a drawing paints are clipped to, an emoji by its outline
-/// (`silhouettes`) while one is.
+/// Paints being drawn at `scale` times the size they're given at, as many
+/// pixels up and to the left as `shift` says, glyphs `stretch` times as
+/// wide about their origins, with the glyphs rasterized, room for the
+/// shapes and turned paints drawn apart so far and for the edges of a
+/// drawing paints are clipped to, an emoji by its outline (`silhouettes`)
+/// while one is.
 struct Drawing<'a> {
     scale: f32,
+    shift: [i32; 2],
+    stretch: f32,
     glyphs: GlyphCache,
     shapes: Shapes,
+    warp: Warp,
     edges: Vec<Edge>,
     silhouettes: bool,
     text_system: &'a TextSystem,
@@ -283,18 +312,35 @@ struct Drawing<'a> {
 impl Drawing<'_> {
     fn draw(&mut self, target: &mut dyn Target, paints: &[Paint]) {
         let scale = self.scale;
+        let [across, down] = self.shift.map(|by| by as f32);
         for paint in paints {
             match paint {
                 Paint::Box {
                     bounds,
                     radius,
                     color,
-                } => fill_rounded(target, *bounds, f32::from(*radius), *color, scale),
+                } => {
+                    let bounds = if self.shift == [0; 2] {
+                        *bounds
+                    } else {
+                        *bounds + point(px(-across / scale), px(-down / scale))
+                    };
+                    fill_rounded(target, bounds, f32::from(*radius), *color, scale);
+                }
                 Paint::Glyph(glyph) => {
                     let silhouette = self.silhouettes;
-                    if let Some((origin, raster)) = self.glyphs.get(glyph, scale, self.text_system)
+                    let stretch = self.stretch;
+                    if let Some(((left, top), raster)) =
+                        self.glyphs.get(glyph, scale, self.text_system)
                     {
-                        draw_glyph(target, origin, raster, glyph, silhouette);
+                        let origin = (left - self.shift[0], top - self.shift[1]);
+                        if stretch == 1.0 {
+                            draw_glyph(target, origin, raster, glyph, silhouette);
+                        } else {
+                            let about = f32::from(glyph.origin.x) * scale - across;
+                            let wide = (about, stretch);
+                            draw_stretched(target, origin, raster, (glyph, silhouette), wide);
+                        }
                     }
                 }
                 Paint::Clipped {
@@ -305,10 +351,10 @@ impl Drawing<'_> {
                     let mut clipped = Clipped {
                         target: &mut *target,
                         rect: [
-                            f32::from(bounds.left()) * scale,
-                            f32::from(bounds.top()) * scale,
-                            f32::from(bounds.right()) * scale,
-                            f32::from(bounds.bottom()) * scale,
+                            f32::from(bounds.left()) * scale - across,
+                            f32::from(bounds.top()) * scale - down,
+                            f32::from(bounds.right()) * scale - across,
+                            f32::from(bounds.bottom()) * scale - down,
                         ],
                         inverse: *inverse,
                     };
@@ -324,15 +370,89 @@ impl Drawing<'_> {
                     scaled.extend(
                         edges
                             .iter()
-                            .map(|edge| edge.map(|end| end.map(|at| at * scale))),
+                            .map(|edge| edge.map(|[x, y]| [x * scale - across, y * scale - down])),
                     );
                     let mut shaped = Shaped::new(&mut *target, scaled, *inverse);
                     self.draw(&mut shaped, paints);
                     self.edges = shaped.edges;
                 }
                 Paint::Shape { paints, grown, cut } => self.shape(target, paints, *grown, cut),
+                Paint::Turned { projection, paints } => self.turned(target, projection, paints),
             }
         }
+    }
+
+    /// Draw `paints` apart as they are, then warp them onto `target`
+    /// through `projection`: only as much of them as shows on it, as many
+    /// pixels as four of it at most, as near as that can be to what shows
+    /// in its middle, and none of what would be in front of its floor.
+    /// Inside a shape, each pixel's the most of what's drawn over it, in
+    /// its color, as a shape's are.
+    fn turned(&mut self, target: &mut dyn Target, projection: &Projection, paints: &[Paint]) {
+        let (width, height) = target.size();
+        let matrix = self.in_pixels(projection);
+        let Some(inverse) = inverse(matrix) else {
+            return;
+        };
+        let (shift, stretch) = (self.shift, self.stretch);
+        self.shift = [0; 2];
+        self.stretch = stretch * projection.stretch;
+        let extent = self.extent(paints);
+        let [w, h] = [width as f32, height as f32];
+        let needed = extent.map(|extent @ [l, t, r, b]| {
+            // And the pixels it's read between around that, or all of
+            // them if some of it shows from behind the eye.
+            let [left, top, right, bottom] =
+                preimage(inverse, [0.0, 0.0, w, h]).map_or(extent, |[left, top, right, bottom]| {
+                    [
+                        l.max(left - 2.0),
+                        t.max(top - 2.0),
+                        r.min(right + 2.0),
+                        b.min(bottom + 2.0),
+                    ]
+                });
+            let middle = shows_from(inverse, [w / 2.0, h / 2.0])
+                .unwrap_or([(left + right) / 2.0, (top + bottom) / 2.0])
+                .map(|at| if at.is_finite() { at } else { 0.0 });
+            let [across, down] = cut([right - left, bottom - top], 4.0 * w * h);
+            let [left, right] = nearest([left, right], across, middle[0]);
+            let [top, bottom] = nearest([top, bottom], down, middle[1]);
+            [left.floor(), top.floor(), right.ceil(), bottom.ceil()].map(|at| at as i32)
+        });
+        if let Some(rect @ [left, top, ..]) = needed.filter(|[l, t, r, b]| l < r && t < b) {
+            let mut warp = std::mem::take(&mut self.warp);
+            warp.clear(rect, self.silhouettes);
+            self.shift = [left, top];
+            self.draw(
+                &mut Unwarped {
+                    warp: &mut warp,
+                    signal: &*target,
+                },
+                paints,
+            );
+            warp.onto(target, (matrix, inverse), projection.floor);
+            self.warp = warp;
+        }
+        self.shift = shift;
+        self.stretch = stretch;
+    }
+
+    /// `projection` in the target's pixels: from where paints would be
+    /// drawn as they are, unshifted, to where they show, shifted.
+    fn in_pixels(&self, projection: &Projection) -> [[f64; 3]; 3] {
+        let scale = f64::from(self.scale);
+        let [[a, b, c], [d, e, f], [g, h, i]] = projection.matrix.map(|row| row.map(f64::from));
+        let [across, down] = self.shift.map(f64::from);
+        let w = [g / scale, h / scale, i];
+        [
+            [
+                a - across * w[0],
+                b - across * w[1],
+                c * scale - across * w[2],
+            ],
+            [d - down * w[0], e - down * w[1], f * scale - down * w[2]],
+            w,
+        ]
     }
 
     /// Draw `paints` apart as one shape, grown `grown` across and down,
@@ -374,27 +494,54 @@ impl Drawing<'_> {
     /// bottom edges; none if they've nothing to cover them with.
     fn extent(&mut self, paints: &[Paint]) -> Option<[f32; 4]> {
         let scale = self.scale;
+        let [across, down] = self.shift.map(|by| by as f32);
+        let stretch = self.stretch;
         let mut extent: Option<[f32; 4]> = None;
         for paint in paints {
-            let covered =
-                match paint {
-                    Paint::Box { bounds, .. } => Some([
-                        f32::from(bounds.left()) * scale,
-                        f32::from(bounds.top()) * scale,
-                        f32::from(bounds.right()) * scale,
-                        f32::from(bounds.bottom()) * scale,
-                    ]),
-                    Paint::Glyph(glyph) => self.glyphs.get(glyph, scale, self.text_system).map(
-                        |((left, top), raster)| {
-                            let (left, top) = (left as f32, top as f32);
+            let covered = match paint {
+                Paint::Box { bounds, .. } => Some([
+                    f32::from(bounds.left()) * scale - across,
+                    f32::from(bounds.top()) * scale - down,
+                    f32::from(bounds.right()) * scale - across,
+                    f32::from(bounds.bottom()) * scale - down,
+                ]),
+                Paint::Glyph(glyph) => {
+                    self.glyphs
+                        .get(glyph, scale, self.text_system)
+                        .map(|((left, top), raster)| {
+                            let (left, top) = (left as f32 - across, top as f32 - down);
                             let (width, height) = (raster.size.width.0, raster.size.height.0);
-                            [left, top, left + width as f32, top + height as f32]
-                        },
-                    ),
-                    Paint::Clipped { paints, .. }
-                    | Paint::Shaped { paints, .. }
-                    | Paint::Shape { paints, .. } => self.extent(paints),
-                };
+                            let about = f32::from(glyph.origin.x) * scale - across;
+                            let wide = |x: f32| about + (x - about) * stretch;
+                            [
+                                wide(left),
+                                top,
+                                wide(left + width as f32),
+                                top + height as f32,
+                            ]
+                        })
+                }
+                Paint::Clipped { paints, .. }
+                | Paint::Shaped { paints, .. }
+                | Paint::Shape { paints, .. } => self.extent(paints),
+                Paint::Turned { projection, paints } => {
+                    let (shift, stretch) = (self.shift, self.stretch);
+                    self.shift = [0; 2];
+                    self.stretch = stretch * projection.stretch;
+                    let inner = self.extent(paints);
+                    self.shift = shift;
+                    self.stretch = stretch;
+                    let matrix = self.in_pixels(projection);
+                    // Anywhere, if any of it's behind the eye.
+                    let anywhere = [
+                        f32::NEG_INFINITY,
+                        f32::NEG_INFINITY,
+                        f32::INFINITY,
+                        f32::INFINITY,
+                    ];
+                    inner.map(|inner| shown_at(matrix, inner, projection.floor).unwrap_or(anywhere))
+                }
+            };
             extent = match (extent, covered) {
                 (Some([l, t, r, b]), Some([left, top, right, bottom])) => {
                     Some([l.min(left), t.min(top), r.max(right), b.max(bottom)])
@@ -488,6 +635,256 @@ impl Shapes {
             }
         }
     }
+}
+
+/// Paints drawn apart as they are, to be warped onto a target: over `rect`
+/// of where they'd be drawn (left, top, right and bottom, past the
+/// target's edges as they may be), each pixel's signal and alpha, over what
+/// was drawn before it, premultiplied, or (`most`) the most of it, in its
+/// signal, as a shape's are. Kept from one to the next, so it's allocated
+/// once.
+#[derive(Default)]
+struct Warp {
+    rect: [i32; 4],
+    pixels: Vec<[f32; 4]>,
+    most: bool,
+}
+
+impl Warp {
+    /// Cleared over `rect`, drawn into as `most` says.
+    fn clear(&mut self, rect: [i32; 4], most: bool) {
+        self.rect = rect;
+        self.most = most;
+        let [left, top, right, bottom] = rect.map(i64::from);
+        let area = (right - left).max(0) * (bottom - top).max(0);
+        self.pixels.clear();
+        self.pixels
+            .resize(usize::try_from(area).unwrap_or(0), [0.0; 4]);
+    }
+
+    /// How many pixels across and down it is.
+    fn size(&self) -> (usize, usize) {
+        let [left, top, right, bottom] = self.rect.map(i64::from);
+        let size = |from: i64, to: i64| usize::try_from(to - from).unwrap_or(0);
+        (size(left, right), size(top, bottom))
+    }
+
+    /// What shows of it at `x`, `y`, between its pixels, and how much: its
+    /// four pixels nearest blended, nothing past its edges; the color most
+    /// of it's from if it's the most of each.
+    fn sample(&self, x: f32, y: f32) -> Option<([f32; 3], f32)> {
+        let (width, height) = self.size();
+        let (left, top) = (x.floor(), y.floor());
+        let (fx, fy) = (x - left, y - top);
+        let mut sum = [0.0; 4];
+        let mut most = (0.0, [0.0; 3]);
+        for (dy, down) in [(0, 1.0 - fy), (1, fy)] {
+            for (dx, across) in [(0, 1.0 - fx), (1, fx)] {
+                let (column, row) = (left as i64 + dx, top as i64 + dy);
+                let (Ok(column), Ok(row)) = (usize::try_from(column), usize::try_from(row)) else {
+                    continue;
+                };
+                if column >= width || row >= height {
+                    continue;
+                }
+                let [r, g, b, a] = self.pixels[row * width + column];
+                let weight = across * down;
+                sum = [
+                    sum[0] + r * weight,
+                    sum[1] + g * weight,
+                    sum[2] + b * weight,
+                    sum[3] + a * weight,
+                ];
+                if a * weight > most.0 {
+                    most = (a * weight, [r, g, b]);
+                }
+            }
+        }
+        let [r, g, b, alpha] = sum;
+        if alpha <= 0.0 {
+            return None;
+        }
+        Some(if self.most {
+            (most.1, alpha)
+        } else {
+            ([r / alpha, g / alpha, b / alpha], alpha)
+        })
+    }
+
+    /// Lay it over `target` through `matrix`, in its pixels, from where
+    /// it's drawn to where it shows, whose `inverse` maps back: each of
+    /// the target's pixels it covers from where it shows from, none of what
+    /// would be in front of `floor`.
+    fn onto(&self, target: &mut dyn Target, (matrix, inverse): Matrices, floor: f32) {
+        let (width, height) = target.size();
+        let [left, top, right, bottom] = self.rect.map(|at| at as f32);
+        let all = [0.0, 0.0, width as f32, height as f32];
+        let [l, t, r, b] = shown_at(matrix, [left, top, right, bottom], floor).unwrap_or(all);
+        let floor = f64::from(floor);
+        for y in span(t, b - t, height) {
+            for x in span(l, r - l, width) {
+                let at = [x as f64 + 0.5, y as f64 + 0.5, 1.0];
+                let [across, down, w] = inverse.map(|row| dot(row, at));
+                // In front of the floor, as 1 / w is how far it is.
+                if !(w > 0.0 && w * floor < 1.0) {
+                    continue;
+                }
+                let (u, v) = ((across / w) as f32 - left, (down / w) as f32 - top);
+                if let Some((signal, alpha)) = self.sample(u - 0.5, v - 0.5) {
+                    target.blend(x, y, signal, alpha);
+                }
+            }
+        }
+    }
+}
+
+/// A projection in a target's pixels, and its inverse.
+type Matrices = ([[f64; 3]; 3], [[f64; 3]; 3]);
+
+/// A `Warp` drawn into, in the signal of the target it's to be laid on.
+struct Unwarped<'a> {
+    warp: &'a mut Warp,
+    signal: &'a dyn Target,
+}
+
+impl Target for Unwarped<'_> {
+    fn size(&self) -> (usize, usize) {
+        self.warp.size()
+    }
+
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        self.signal.signal(srgb)
+    }
+
+    fn blend(&mut self, x: usize, y: usize, [r, g, b]: [f32; 3], alpha: f32) {
+        let (width, height) = self.warp.size();
+        if x >= width || y >= height {
+            return;
+        }
+        let alpha = alpha.clamp(0.0, 1.0);
+        let pixel = &mut self.warp.pixels[y * width + x];
+        if self.warp.most {
+            if alpha > pixel[3] {
+                *pixel = [r, g, b, alpha];
+            }
+        } else {
+            let under = 1.0 - alpha;
+            *pixel = [
+                r * alpha + pixel[0] * under,
+                g * alpha + pixel[1] * under,
+                b * alpha + pixel[2] * under,
+                alpha + pixel[3] * under,
+            ];
+        }
+    }
+}
+
+/// `row` times `column`.
+fn dot(row: [f64; 3], column: [f64; 3]) -> f64 {
+    row[0] * column[0] + row[1] * column[1] + row[2] * column[2]
+}
+
+/// `matrix`'s inverse; none if it has none.
+fn inverse(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let cofactor = |row: usize, column: usize| {
+        let (r0, r1) = ((row + 1) % 3, (row + 2) % 3);
+        let (c0, c1) = ((column + 1) % 3, (column + 2) % 3);
+        m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
+    };
+    let det = (0..3)
+        .map(|column| m[0][column] * cofactor(0, column))
+        .sum::<f64>();
+    if !det.is_normal() {
+        return None;
+    }
+    Some(std::array::from_fn(|row| {
+        std::array::from_fn(|column| cofactor(column, row) / det)
+    }))
+}
+
+/// Where `rect` (left, top, right, bottom) shows through `matrix`, around
+/// its corners; none if any is in front of `floor`, as some of it's then
+/// anywhere.
+fn shown_at(
+    matrix: [[f64; 3]; 3],
+    [left, top, right, bottom]: [f32; 4],
+    floor: f32,
+) -> Option<[f32; 4]> {
+    let mut shown = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for [x, y] in [[left, top], [right, top], [right, bottom], [left, bottom]] {
+        let [across, down, w] = matrix.map(|row| dot(row, [f64::from(x), f64::from(y), 1.0]));
+        if w.is_nan() || w <= f64::from(floor) {
+            return None;
+        }
+        let (x, y) = ((across / w) as f32, (down / w) as f32);
+        shown = [
+            shown[0].min(x),
+            shown[1].min(y),
+            shown[2].max(x),
+            shown[3].max(y),
+        ];
+    }
+    Some(shown)
+}
+
+/// Where what shows within `rect` (left, top, right, bottom) through a
+/// projection whose `inverse` this is shows from, around where its corners
+/// do; none if any of it is behind the eye, as it's then not all of one
+/// piece.
+fn preimage(inverse: [[f64; 3]; 3], [left, top, right, bottom]: [f32; 4]) -> Option<[f32; 4]> {
+    let mut from = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for corner in [[left, top], [right, top], [right, bottom], [left, bottom]] {
+        let [x, y] = shows_from(inverse, corner)?;
+        from = [
+            from[0].min(x),
+            from[1].min(y),
+            from[2].max(x),
+            from[3].max(y),
+        ];
+    }
+    Some(from)
+}
+
+/// Where what shows at `at` through a projection whose `inverse` this is
+/// shows from; none if that's behind the eye.
+fn shows_from(inverse: [[f64; 3]; 3], [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+    let [across, down, w] = inverse.map(|row| dot(row, [f64::from(x), f64::from(y), 1.0]));
+    (w > 0.0).then(|| [(across / w) as f32, (down / w) as f32])
+}
+
+/// Sides `across` and `down` cut to `most` pixels between them at most:
+/// the longer first, and both to a square's if that's narrower.
+fn cut([across, down]: [f32; 2], most: f32) -> [f32; 2] {
+    let side = most.sqrt();
+    if across * down <= most {
+        [across, down]
+    } else if across < side {
+        [across, most / across]
+    } else if down < side {
+        [most / down, down]
+    } else {
+        [side, side]
+    }
+}
+
+/// As much of `[from, to]` as `most` takes at most, as near as it can be
+/// to `at` in the middle of it.
+fn nearest([from, to]: [f32; 2], most: f32, at: f32) -> [f32; 2] {
+    if to - from <= most {
+        return [from, to];
+    }
+    let start = (at - most / 2.0).max(from).min(to - most);
+    [start, start + most]
 }
 
 /// How far across an ellipse `across` and `down` wide reaches `rows` down
@@ -774,6 +1171,58 @@ fn draw_glyph(
                 // and red.
                 let coverage = f32::from(raster.bytes[i + bytes_per_pixel - 1]) / 255.0;
                 target.blend(x, y, color, a * coverage);
+            }
+        }
+    }
+}
+
+/// Draw `glyph` from its `raster` as `draw_glyph` does, but
+/// `wide.1` times as wide about `wide.0` across, in the target's pixels:
+/// each pixel from where its middle is on the raster, between its columns.
+fn draw_stretched(
+    target: &mut (impl Target + ?Sized),
+    (left, top): (i32, i32),
+    raster: &GlyphRaster,
+    (glyph, silhouette): (&LineGlyph, bool),
+    (about, stretch): (f32, f32),
+) {
+    let (width, height) = (raster.size.width.0 as usize, raster.size.height.0 as usize);
+    let (target_width, target_height) = target.size();
+    let Rgba { r, g, b, a } = glyph.color.into();
+    let color = target.signal([r, g, b]);
+    let bytes_per_pixel = if glyph.is_emoji { 4 } else { 1 };
+    if raster.bytes.len() < width * height * bytes_per_pixel || stretch <= 0.0 {
+        return;
+    }
+    let from = about + (left as f32 - about) * stretch;
+    let columns = span(from, width as f32 * stretch, target_width);
+    // Each channel of the raster at `column`, nothing past its edges.
+    let texel = |row: usize, column: i64, channel: usize| {
+        usize::try_from(column)
+            .ok()
+            .filter(|&column| column < width)
+            .map_or(0.0, |column| {
+                f32::from(raster.bytes[(row * width + column) * bytes_per_pixel + channel]) / 255.0
+            })
+    };
+    for row in 0..height {
+        let Some(y) = offset(top, row, target_height) else {
+            continue;
+        };
+        for x in columns.clone() {
+            let at = about + (x as f32 + 0.5 - about) / stretch - left as f32 - 0.5;
+            let (column, part) = (at.floor() as i64, at - at.floor());
+            let read = |channel| {
+                texel(row, column, channel) * (1.0 - part) + texel(row, column + 1, channel) * part
+            };
+            if glyph.is_emoji && !silhouette {
+                let [blue, green, red, alpha] = [0, 1, 2, 3].map(read);
+                let signal = target.signal([red, green, blue]);
+                target.blend(x, y, signal, alpha);
+            } else {
+                // An emoji's outline is its alpha, after its blue, green
+                // and red.
+                target.blend(x, y, color, a * read(bytes_per_pixel - 1));
             }
         }
     }

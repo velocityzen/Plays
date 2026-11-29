@@ -688,17 +688,28 @@ impl MetalRenderer {
                 color_attachment.set_clear_color(metal::MTLClearColor::new(0., 0., 0., alpha));
             });
 
-        // Plays: the shapes quads and sprites are clipped to, for the whole
-        // frame.
-        let clip_shapes = write_instances(&scene.clip_shapes, instance_buffer, &mut instance_offset)
-            .zip(write_instances(&scene.clip_edges, instance_buffer, &mut instance_offset))
-            .map(|(shapes, edges)| ClipShapesAt { shapes, edges });
+        // Plays: the shapes quads and sprites are clipped to, and the
+        // projections sprites are drawn through, for the whole frame.
+        let shapes = write_instances(&scene.clip_shapes, instance_buffer, &mut instance_offset);
+        let edges = write_instances(&scene.clip_edges, instance_buffer, &mut instance_offset);
+        let projections =
+            write_instances(&scene.projections, instance_buffer, &mut instance_offset);
+        let clip_shapes =
+            shapes
+                .zip(edges)
+                .zip(projections)
+                .map(|((shapes, edges), projections)| ClipShapesAt {
+                    shapes,
+                    edges,
+                    projections,
+                });
         let Some(clip_shapes) = clip_shapes else {
             command_encoder.end_encoding();
             anyhow::bail!(
-                "scene too large: {} clip shapes, {} clip edges",
+                "scene too large: {} clip shapes, {} clip edges, {} projections",
                 scene.clip_shapes.len(),
                 scene.clip_edges.len(),
+                scene.projections.len(),
             );
         };
 
@@ -1350,6 +1361,11 @@ impl MetalRenderer {
                 SpriteInputIndex::ClipEdges as u64,
             ),
         );
+        command_encoder.set_vertex_buffer(
+            SpriteInputIndex::Projections as u64,
+            Some(&instance_buffer.metal_buffer),
+            clip_shapes.projections,
+        );
 
         unsafe {
             ptr::copy_nonoverlapping(
@@ -1424,6 +1440,11 @@ impl MetalRenderer {
                 SpriteInputIndex::ClipShapes as u64,
                 SpriteInputIndex::ClipEdges as u64,
             ),
+        );
+        command_encoder.set_vertex_buffer(
+            SpriteInputIndex::Projections as u64,
+            Some(&instance_buffer.metal_buffer),
+            clip_shapes.projections,
         );
 
         let sprite_bytes_len = mem::size_of_val(sprites);
@@ -1969,11 +1990,13 @@ fn align_offset(offset: &mut usize) {
 }
 
 /// Plays: where in the instance buffer a frame's clip shapes and their
-/// edges are, which its quads and sprites read.
+/// edges are, which its quads and sprites read, and the projections its
+/// sprites are drawn through.
 #[derive(Clone, Copy)]
 struct ClipShapesAt {
     shapes: u64,
     edges: u64,
+    projections: u64,
 }
 
 /// Plays: copy `items` into the instance buffer from `instance_offset`,
@@ -2055,6 +2078,8 @@ enum SpriteInputIndex {
     /// Plays: see `ClipShape`.
     ClipShapes = 5,
     ClipEdges = 6,
+    /// Plays: see `Projection`.
+    Projections = 7,
 }
 
 #[repr(C)]
@@ -2289,7 +2314,8 @@ pub struct SurfaceBounds {
 /// by row, as the drawable has them: extended sRGB, unmultiplied. With
 /// `clips`, shapes each within the one before, its quads, and `sprites`
 /// of white tiles (each its bounds, and whether it's an image's rather
-/// than a glyph's), are clipped to them all.
+/// than a glyph's), are clipped to them all. Through a `projection`, the
+/// sprites' tiles fade in from their left texels to their right ones.
 #[cfg(any(test, feature = "test-support"))]
 pub fn render_offscreen(
     size: Size<DevicePixels>,
@@ -2306,6 +2332,7 @@ pub fn render_offscreen(
     )],
     clips: &[(&[[Point<crate::Pixels>; 2]], bool)],
     sprites: &[(Bounds<crate::Pixels>, bool)],
+    projection: Option<crate::Projection>,
 ) -> Vec<[f32; 4]> {
     let mut renderer = MetalRenderer::new(Arc::new(Mutex::new(InstanceBufferPool::default())));
     let viewport = Bounds::new(
@@ -2332,8 +2359,9 @@ pub fn render_offscreen(
             clip_shape,
         });
     }
+    let projected = projection.map_or(0, |projection| scene.push_projection(&projection));
     for (at, (bounds, image)) in sprites.iter().enumerate() {
-        let tile = white_tile(&renderer, at, bounds.size, *image);
+        let tile = white_tile(&renderer, at, bounds.size, *image, projected != 0);
         let (bounds, content_mask) = (bounds.scale(1.), content_mask.scale(1.));
         if *image {
             scene.insert_primitive(PolychromeSprite {
@@ -2348,6 +2376,8 @@ pub fn render_offscreen(
                 corner_smoothing: 0.,
                 smoothing_pad: 0,
                 content: ContentTransform::IDENTITY,
+                projection: projected,
+                projection_pad: 0,
             });
         } else {
             scene.insert_primitive(MonochromeSprite {
@@ -2358,6 +2388,8 @@ pub fn render_offscreen(
                 color: crate::white(),
                 tile,
                 transformation: crate::TransformationMatrix::unit(),
+                projection: projected,
+                projection_pad: 0,
             });
         }
     }
@@ -2425,13 +2457,15 @@ pub fn render_offscreen(
 }
 
 /// Plays: a tile of `renderer`'s atlas `size` big, all white: an image's,
-/// or a glyph's mask; the `at`th of its kind.
+/// or a glyph's mask; the `at`th of its kind. A `ramp` fades in from none
+/// at its left texels to all at its right ones.
 #[cfg(any(test, feature = "test-support"))]
 fn white_tile(
     renderer: &MetalRenderer,
     at: usize,
     size: Size<crate::Pixels>,
     image: bool,
+    ramp: bool,
 ) -> crate::AtlasTile {
     use crate::PlatformAtlas;
 
@@ -2451,11 +2485,19 @@ fn white_tile(
             is_emoji: false,
         })
     };
-    let bytes = (size.width.0 * size.height.0) as usize * if image { 4 } else { 1 };
+    let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+    let channels = if image { 4 } else { 1 };
+    let mut bytes = vec![255; width * height * channels];
+    if ramp {
+        for (texel, value) in bytes.chunks_exact_mut(channels).enumerate() {
+            let x = texel % width;
+            value.fill((x * 255 / (width - 1).max(1)) as u8);
+        }
+    }
     renderer
         .sprite_atlas
         .get_or_insert_with(&key, &mut || {
-            Ok(Some((size, std::borrow::Cow::Owned(vec![255; bytes]))))
+            Ok(Some((size, std::borrow::Cow::Owned(bytes.clone()))))
         })
         .ok()
         .flatten()

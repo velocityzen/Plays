@@ -522,3 +522,334 @@ fn a_cut_past_its_shape_cuts_nothing_there(cx: &mut gpui::TestAppContext) {
     draw_text(&mut TallGray(&mut target), &[shape], &text_system);
     assert_eq!(target.pixels, [0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
 }
+
+/// A box `x`, `y`, `width` and `height` in `gray`.
+fn gray_box([x, y, width, height]: [f32; 4], gray: f32) -> Paint {
+    Paint::Box {
+        bounds: Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(width), px(height)),
+        },
+        radius: px(0.),
+        color: Hsla::from(Rgba {
+            r: gray,
+            g: gray,
+            b: gray,
+            a: 1.0,
+        }),
+    }
+}
+
+/// A quarter turn the other way to a clock's about `x`, `y`.
+fn quarter_turn([x, y]: [f32; 2]) -> Projection {
+    Projection {
+        matrix: [[0.0, 1.0, x - y], [-1.0, 0.0, x + y], [0.0, 0.0, 1.0]],
+        ..Projection::IDENTITY
+    }
+}
+
+/// Gray pixels `width` across and `TEXT_HEIGHT` down, so what's drawn
+/// into them is drawn at the size it's laid out at, black.
+fn tall_gray(width: usize) -> Gray {
+    Gray {
+        width,
+        pixels: vec![0.0; width * TEXT_HEIGHT as usize],
+    }
+}
+
+/// Which of `gray`'s pixels are more than half covered, as left, top,
+/// right and bottom, past the last.
+fn more_than_half(gray: &Gray) -> Option<[usize; 4]> {
+    let mut found: Option<[usize; 4]> = None;
+    for (at, pixel) in gray.pixels.iter().enumerate() {
+        if *pixel > 0.5 {
+            let (x, y) = (at % gray.width, at / gray.width);
+            found = Some(found.map_or([x, y, x + 1, y + 1], |[l, t, r, b]| {
+                [l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)]
+            }));
+        }
+    }
+    found
+}
+
+#[gpui::test]
+fn a_turned_paint_is_drawn_apart_then_warped_where_it_shows(cx: &mut gpui::TestAppContext) {
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let turned = |at: [f32; 2], paints: Vec<Paint>| {
+        let mut target = tall_gray(32);
+        let paint = Paint::Turned {
+            projection: quarter_turn(at),
+            paints,
+        };
+        draw_text(&mut target, &[paint], &text_system);
+        target
+    };
+    // A box 10 across and 4 down, turned to be 4 across and 10 up.
+    let target = turned([10.0, 10.0], vec![gray_box([10.0, 10.0, 10.0, 4.0], 1.0)]);
+    assert_eq!(more_than_half(&target), Some([10, 0, 14, 10]));
+    let whole = target.pixels.iter().filter(|pixel| **pixel > 0.999).count();
+    assert_eq!(whole, 40);
+    // From off the target, onto it, clipped where it's drawn apart.
+    let target = turned([0.0, 10.0], vec![gray_box([-10.0, 10.0, 10.0, 4.0], 1.0)]);
+    assert_eq!(more_than_half(&target), Some([0, 10, 4, 20]));
+    let clipped = Paint::Clipped {
+        bounds: Bounds {
+            origin: point(px(-5.0), px(0.0)),
+            size: size(px(20.0), px(20.0)),
+        },
+        inverse: false,
+        paints: vec![gray_box([-10.0, 10.0, 10.0, 4.0], 1.0)],
+    };
+    let target = turned([0.0, 10.0], vec![clipped]);
+    assert_eq!(more_than_half(&target), Some([0, 10, 4, 15]));
+    // Nothing of it where it'd be in front of its floor, and so all of it
+    // with a floor past its own.
+    for (floor, shown) in [(2.0, None), (0.5, Some([2, 2, 6, 6]))] {
+        let mut target = tall_gray(8);
+        let paint = Paint::Turned {
+            projection: Projection {
+                floor,
+                ..Projection::IDENTITY
+            },
+            paints: vec![gray_box([2.0, 2.0, 4.0, 4.0], 1.0)],
+        };
+        draw_text(&mut target, &[paint], &text_system);
+        assert_eq!(more_than_half(&target), shown);
+    }
+}
+
+#[gpui::test]
+fn a_turned_paint_is_drawn_apart_as_far_as_what_shows_of_it_reaches(cx: &mut gpui::TestAppContext) {
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let turned = |mut target: Gray, projection: Projection, gray: Paint| {
+        let paint = Paint::Turned {
+            projection,
+            paints: vec![gray],
+        };
+        draw_text(&mut target, &[paint], &text_system);
+        target
+    };
+    let through = |matrix| Projection {
+        matrix,
+        ..Projection::IDENTITY
+    };
+    let square = || gray_box([15.0, 15.0, 30.0, 30.0], 1.0);
+    // Four times as big about a point past the target's right, from past
+    // its right, each pixel across a row read from as much of it.
+    let bigger = [[4.0, 0.0, -120.0], [0.0, 4.0, 0.0], [0.0, 0.0, 1.0]];
+    let target = turned(tall_gray(8), through(bigger), square());
+    assert_eq!(more_than_half(&target), Some([0, 60, 8, 180]));
+    for row in target.pixels.chunks(8) {
+        assert_eq!(row[0], row[7], "{row:?}");
+    }
+    // Slanted onto a target a pixel wide, from a strip across the box.
+    let slanted = [[0.25, 0.25, -10.0], [0.0, 0.25, 30.0], [0.0, 0.0, 1.0]];
+    let target = turned(tall_gray(1), through(slanted), square());
+    assert_eq!(more_than_half(&target), Some([0, 34, 1, 37]));
+    // A hundredth as big: no more drawn apart than four of the target,
+    // about what shows in its middle.
+    let smaller = [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, 1.0]];
+    let huge = gray_box([0.0, 0.0, 10000.0, 1000.0], 1.0);
+    let target = turned(tall_gray(100), through(smaller), huge);
+    assert_eq!(more_than_half(&target), Some([47, 5, 53, 10]));
+    // Leaning away until it's behind the eye: all of what's in front of
+    // it, as far as it shows.
+    let leaning = Projection {
+        matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-0.1, 0.0, 1.0]],
+        floor: 0.05,
+        stretch: 1.0,
+    };
+    let target = turned(
+        tall_gray(64),
+        leaning,
+        gray_box([0.0, 0.0, 20.0, 10.0], 1.0),
+    );
+    let [left, top, right, bottom] = more_than_half(&target).unwrap();
+    assert_eq!([left, top, right], [0, 0, 64]);
+    assert!(bottom > 70, "{bottom}");
+    // In perspective as far off at any scale.
+    let toward = through([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.01, 0.0, 1.0]]);
+    let scaled = |scale: usize| {
+        let gray = Gray {
+            width: 64 * scale,
+            pixels: vec![0.0; 64 * scale * TEXT_HEIGHT as usize * scale],
+        };
+        let target = turned(gray, toward, gray_box([20.0, 4.0, 40.0, 8.0], 1.0));
+        more_than_half(&target).unwrap()
+    };
+    let (once, twice) = (scaled(1), scaled(2));
+    for (once, twice) in once.into_iter().zip(twice) {
+        assert!(twice.abs_diff(once * 2) <= 1, "{once} {twice}");
+    }
+}
+
+/// Each signal laid over its pixels, one channel of it, and how much.
+#[derive(Default)]
+struct Laid(Vec<(f32, f32)>);
+
+impl Target for Laid {
+    fn size(&self) -> (usize, usize) {
+        (32, TEXT_HEIGHT as usize)
+    }
+
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        srgb
+    }
+
+    fn blend(&mut self, _: usize, _: usize, signal: [f32; 3], alpha: f32) {
+        self.0.push((signal[0], alpha));
+    }
+}
+
+#[gpui::test]
+fn a_turned_shape_is_laid_where_it_shows_in_its_own_colors(cx: &mut gpui::TestAppContext) {
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    // Two boxes side by side, an eighth of a turn over: only their own
+    // two grays laid, however their edges are warped, and where they're
+    // turned to, past where they'd be.
+    let eighth = std::f32::consts::FRAC_1_SQRT_2;
+    let turned = Paint::Turned {
+        projection: Projection {
+            matrix: [
+                [eighth, eighth, 0.0],
+                [-eighth, eighth, 16.0],
+                [0.0, 0.0, 1.0],
+            ],
+            ..Projection::IDENTITY
+        },
+        paints: vec![
+            gray_box([2.0, 2.0, 6.0, 6.0], 0.25),
+            gray_box([8.0, 2.0, 6.0, 6.0], 0.75),
+        ],
+    };
+    let shape = Paint::Shape {
+        paints: vec![turned],
+        grown: [0.0; 2],
+        cut: Vec::new(),
+    };
+    let mut laid = Laid::default();
+    draw_text(&mut laid, &[shape], &text_system);
+    let mut grays: Vec<f32> = laid.0.iter().map(|(gray, _)| *gray).collect();
+    grays.sort_by(f32::total_cmp);
+    grays.dedup();
+    assert_eq!(grays, [0.25, 0.75]);
+    let partly = laid.0.iter().filter(|(_, alpha)| *alpha < 0.99).count();
+    assert!(partly > 10, "{partly}");
+    let whole = laid.0.iter().filter(|(_, alpha)| *alpha >= 0.99).count();
+    assert!(whole > 30, "{whole}");
+    // Each pixel the most of what's over it, and read between pixels in
+    // the color of what most of it is: a box half see-through over one
+    // that's not passed over, where an opaque box and one half see-through
+    // beside it are read seven tenths from the second, its, and where two
+    // opaque ones meet, the one read nearer.
+    let shaped = |paints: Vec<Paint>, across: f32| {
+        let turned = Paint::Turned {
+            projection: Projection {
+                matrix: [[1.0, 0.0, across], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                ..Projection::IDENTITY
+            },
+            paints,
+        };
+        let shape = Paint::Shape {
+            paints: vec![turned],
+            grown: [0.0; 2],
+            cut: Vec::new(),
+        };
+        let mut laid = Laid::default();
+        draw_text(&mut laid, &[shape], &text_system);
+        laid.0
+    };
+    let half = |[x, y, width, height]: [f32; 4]| Paint::Box {
+        bounds: Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(width), px(height)),
+        },
+        radius: px(0.),
+        color: Hsla::from(Rgba {
+            r: 0.75,
+            g: 0.75,
+            b: 0.75,
+            a: 0.5,
+        }),
+    };
+    let over = shaped(
+        vec![
+            gray_box([2.0, 2.0, 6.0, 6.0], 0.25),
+            half([2.0, 2.0, 6.0, 6.0]),
+        ],
+        0.0,
+    );
+    assert!(
+        over.iter()
+            .all(|&(gray, alpha)| gray == 0.25 && alpha > 0.999),
+        "{over:?}"
+    );
+    let beside = shaped(
+        vec![
+            gray_box([2.0, 2.0, 6.0, 6.0], 0.25),
+            half([8.0, 2.0, 6.0, 6.0]),
+        ],
+        0.3,
+    );
+    let read: Vec<f32> = beside
+        .iter()
+        .filter(|(_, alpha)| (alpha - 0.65).abs() < 1e-3)
+        .map(|(gray, _)| *gray)
+        .collect();
+    assert_eq!(read, [0.75; 6], "{beside:?}");
+    // And where two opaque ones meet, read three tenths past the first's
+    // last pixel, the first's: six of its pixels to a row, five of the
+    // other's.
+    let meeting = shaped(
+        vec![
+            gray_box([2.0, 2.0, 6.0, 6.0], 0.25),
+            gray_box([8.0, 2.0, 6.0, 6.0], 0.75),
+        ],
+        0.7,
+    );
+    let opaque = |gray: f32| {
+        meeting
+            .iter()
+            .filter(|&&(read, alpha)| read == gray && alpha > 0.999)
+            .count()
+    };
+    assert_eq!([opaque(0.25), opaque(0.75)], [36, 30], "{meeting:?}");
+}
+
+#[test]
+fn a_stretched_glyph_is_drawn_as_much_wider_about_its_origin() {
+    // Any glyph, as only its color is read, white.
+    let mut cx = gpui::TestAppContext::with_native_text();
+    let glyph = cx.add_empty_window().update(|window, _| {
+        let run = gpui::TextRun {
+            len: 1,
+            font: gpui::font("Helvetica"),
+            color: Hsla::white(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let rows = window
+            .text_system()
+            .shape_text("H".into(), px(20.), &[run], None, None)
+            .unwrap();
+        rows[0]
+            .glyphs(point(px(0.), px(0.)), px(20.), gpui::TextAlign::Left, None)
+            .remove(0)
+    });
+    // A raster of two opaque pixels, ten past its origin: twice as wide,
+    // twenty past it, read between them.
+    let raster = GlyphRaster {
+        origin: point(gpui::DevicePixels(0), gpui::DevicePixels(0)),
+        size: size(gpui::DevicePixels(2), gpui::DevicePixels(1)),
+        bytes: vec![255; 2],
+    };
+    let mut target = Gray {
+        width: 32,
+        pixels: vec![0.0; 32],
+    };
+    draw_stretched(&mut target, (10, 0), &raster, (&glyph, false), (0.0, 2.0));
+    let mut expected = [0.0; 32];
+    expected[20..24].copy_from_slice(&[0.75, 1.0, 1.0, 0.75]);
+    assert_eq!(target.pixels, expected);
+}

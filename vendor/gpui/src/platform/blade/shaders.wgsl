@@ -1309,6 +1309,9 @@ struct MonochromeSprite {
     color: Hsla,
     tile: AtlasTile,
     transformation: TransformationMatrix,
+    // Plays: see `Projection`.
+    projection: u32,
+    projection_pad: u32,
 }
 var<storage, read> b_mono_sprites: array<MonochromeSprite>;
 
@@ -1316,7 +1319,8 @@ struct MonoSpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
-    @location(3) clip_distances: vec4<f32>,
+    // Plays: as far inside its clip as it shows, in perspective or not.
+    @location(3) @interpolate(linear) clip_distances: vec4<f32>,
     // Plays: see `ClipShape`.
     @location(4) @interpolate(flat) clip_shape: u32,
 }
@@ -1327,11 +1331,15 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let sprite = b_mono_sprites[instance_id];
 
     var out = MonoSpriteVarying();
-    out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
+    let position = unit_vertex * vec2<f32>(sprite.bounds.size) + sprite.bounds.origin;
+    let transformed = transpose(sprite.transformation.rotation_scale) * position + sprite.transformation.translation;
+    // Plays: drawn through its projection, if it has one.
+    let projected = project(transformed, sprite.projection, sprite.content_mask);
+    out.position = projected.position;
 
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
     out.color = hsla_to_rgba(sprite.color);
-    out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+    out.clip_distances = projected.clip_distances;
     out.clip_shape = sprite.clip_shape;
     return out;
 }
@@ -1368,6 +1376,9 @@ struct PolychromeSprite {
     smoothing_pad: u32,
     // Plays: see `PolychromeSprite::content`.
     content: ContentTransform,
+    // Plays: see `Projection`.
+    projection: u32,
+    projection_pad: u32,
 }
 var<storage, read> b_poly_sprites: array<PolychromeSprite>;
 
@@ -1388,7 +1399,8 @@ struct PolySpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) sprite_id: u32,
-    @location(3) clip_distances: vec4<f32>,
+    // Plays: as far inside its clip as it shows, in perspective or not.
+    @location(3) @interpolate(linear) clip_distances: vec4<f32>,
 }
 
 @vertex
@@ -1397,11 +1409,14 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let sprite = b_poly_sprites[instance_id];
 
     var out = PolySpriteVarying();
-    out.position = to_device_position(unit_vertex, sprite.bounds);
+    // Plays: drawn through its projection, if it has one.
+    let position = unit_vertex * vec2<f32>(sprite.bounds.size) + sprite.bounds.origin;
+    let projected = project(position, sprite.projection, sprite.content_mask);
+    out.position = projected.position;
     // Plays: the part of the image shown, turned or mirrored.
     out.tile_position = to_tile_position(content_position(unit_vertex, sprite.content), sprite.tile);
     out.sprite_id = instance_id;
-    out.clip_distances = distance_from_clip_rect(unit_vertex, sprite.bounds, sprite.content_mask);
+    out.clip_distances = projected.clip_distances;
     return out;
 }
 
@@ -1414,8 +1429,12 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     }
 
     let sprite = b_poly_sprites[input.sprite_id];
-    let distance = quad_sdf_smoothed(input.position.xy, sprite.bounds,
+    // Plays: one drawn through a projection is its tile's shape, unrounded.
+    var distance = -1.0;
+    if (sprite.projection == 0u) {
+        distance = quad_sdf_smoothed(input.position.xy, sprite.bounds,
                                      sprite.corner_radii, sprite.corner_smoothing);
+    }
 
     var color = sample;
     if ((sprite.grayscale & 0xFFu) != 0u) {
@@ -1936,6 +1955,44 @@ fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
     return blend_color(vec4<f32>((color * inside + vivid * outside) / alpha, alpha), 1.0);
+}
+
+// --- Plays: projections --- //
+
+// Plays: see `Projection`: its matrix's rows, and the least W.
+struct ProjectionMatrix {
+    rows: array<vec4<f32>, 3>,
+    least: f32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+}
+var<storage, read> b_projections: array<ProjectionMatrix>;
+
+// Plays: a sprite's corner, where it shows in clip space, and how far
+// inside each edge of its clip.
+struct Projected {
+    position: vec4<f32>,
+    clip_distances: vec4<f32>,
+}
+
+// Plays: a sprite's corner, at `position` in device pixels, drawn through
+// `projection`, numbered from 1, if it isn't 0: where it shows in clip
+// space, as far off as it is, so what's sampled across the sprite is in
+// perspective; and how far inside each edge of `clip_bounds` it shows.
+fn project(position: vec2<f32>, projection: u32, clip_bounds: Bounds) -> Projected {
+    var w = 1.0;
+    var shown = position;
+    if (projection != 0u) {
+        let matrix = b_projections[projection - 1u];
+        let at = vec3<f32>(position, 1.0);
+        w = max(dot(matrix.rows[2].xyz, at), matrix.least);
+        shown = vec2<f32>(dot(matrix.rows[0].xyz, at), dot(matrix.rows[1].xyz, at)) / w;
+    }
+    var out = Projected();
+    out.position = vec4<f32>(to_device_position_impl(shown).xy * w, 0.0, w);
+    out.clip_distances = distance_from_clip_rect_impl(shown, clip_bounds);
+    return out;
 }
 
 // --- Plays: clip shapes --- //

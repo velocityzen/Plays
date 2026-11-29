@@ -406,3 +406,112 @@ fn a_shape_is_laid_over_each_pixel_once_at_most(tc: TestCase) {
     laid.dedup();
     assert_eq!(laid.len(), before, "a pixel laid twice");
 }
+
+/// What `matrix` maps from to `[x, y]`, over how far it is, by Cramer's
+/// rule: across, down and one, each over it; none if it maps all of it
+/// onto a line.
+fn mapped_from(matrix: [[f64; 3]; 3], [x, y]: [f64; 2]) -> Option<[f64; 3]> {
+    let det = |m: [[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let whole = det(matrix);
+    let to = [x, y, 1.0];
+    (whole != 0.0).then(|| {
+        [0, 1, 2].map(|column| {
+            let mut replaced = matrix;
+            for (row, at) in replaced.iter_mut().zip(to) {
+                row[column] = at;
+            }
+            det(replaced) / whole
+        })
+    })
+}
+
+#[hegel::test]
+fn a_turned_box_shows_only_where_it_shows_from_and_all_of_it_in_front(tc: TestCase) {
+    let width = tc.draw(gs::integers::<usize>().min_value(1).max_value(40));
+    let mut target = Recorder::new(width, TEXT_HEIGHT as usize);
+    let [left, top] = [small(&tc, 10.0) + 15.0, small(&tc, 10.0) + 15.0];
+    let [across, down] = [unit(&tc) * 30.0, unit(&tc) * 30.0];
+    // Turned, slanted and sized about a point, and toward or away from
+    // the eye.
+    let angle = small(&tc, std::f32::consts::PI);
+    let (slant, scale) = (small(&tc, 1.0), 0.25 + unit(&tc) * 3.75);
+    let pivot = [unit(&tc) * 40.0, unit(&tc) * 40.0];
+    let (sin, cos) = angle.sin_cos();
+    let turned = [
+        [cos * scale, (cos * slant - sin) * scale],
+        [sin * scale, (sin * slant + cos) * scale],
+    ];
+    let moved = |row: [f32; 2], at: f32| at - row[0] * pivot[0] - row[1] * pivot[1];
+    let projection = Projection {
+        matrix: [
+            [turned[0][0], turned[0][1], moved(turned[0], pivot[0])],
+            [turned[1][0], turned[1][1], moved(turned[1], pivot[1])],
+            [small(&tc, 0.02), small(&tc, 0.02), 1.0],
+        ],
+        floor: 1e-3 + unit(&tc) / 2.0,
+        stretch: 1.0,
+    };
+    let paint = Paint::Turned {
+        projection,
+        paints: vec![Paint::Box {
+            bounds: Bounds {
+                origin: point(px(left), px(top)),
+                size: size(px(across), px(down)),
+            },
+            radius: px(0.),
+            color: Hsla::from(gpui::Rgba {
+                r: unit(&tc),
+                g: unit(&tc),
+                b: unit(&tc),
+                a: 1.0,
+            }),
+        }],
+    };
+    let cx = gpui::TestAppContext::with_native_text();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    draw_text(&mut target, &[paint], &text_system);
+    cx.quit();
+    let matrix = projection.matrix.map(|row| row.map(f64::from));
+    let floor = f64::from(projection.floor);
+    // Where each pixel it's laid on shows from: in front of its floor, and
+    // within a pixel and a half of the box, as far as the pixels it's
+    // drawn on there are read between.
+    let (right, bottom) = (left + across, top + down);
+    let shown_from = |x: usize, y: usize| {
+        let [from_x, from_y, near] = mapped_from(matrix, [x as f64 + 0.5, y as f64 + 0.5])?;
+        (near > 0.0 && near * floor < 1.0)
+            .then(|| [from_x / near, from_y / near].map(|at| at as f32))
+    };
+    for &(x, y, alpha) in &target.blends {
+        assert!(alpha > 0.0, "({x}, {y})");
+        let Some([from_x, from_y]) = shown_from(x, y) else {
+            panic!("({x}, {y}) shows from behind the eye");
+        };
+        assert!(
+            (left - 1.501..=right + 1.501).contains(&from_x)
+                && (top - 1.501..=bottom + 1.501).contains(&from_y),
+            "({x}, {y}) shows from {from_x}, {from_y}"
+        );
+    }
+    // And where it shows from well within the box, all of it, once.
+    let mut laid = vec![0.0; width * TEXT_HEIGHT as usize];
+    for &(x, y, alpha) in &target.blends {
+        assert_eq!(laid[y * width + x], 0.0, "({x}, {y}) laid twice");
+        laid[y * width + x] = alpha;
+    }
+    for (at, alpha) in laid.into_iter().enumerate() {
+        let (x, y) = (at % width, at / width);
+        let Some([from_x, from_y]) = shown_from(x, y) else {
+            continue;
+        };
+        if (left + 1.51..right - 1.51).contains(&from_x)
+            && (top + 1.51..bottom - 1.51).contains(&from_y)
+        {
+            assert!(alpha > 0.999, "({x}, {y}) from {from_x}, {from_y}: {alpha}");
+        }
+    }
+}

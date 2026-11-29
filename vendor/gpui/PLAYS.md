@@ -182,6 +182,34 @@ unclipped):
   `render_offscreen_clipped` draws quads, and glyphs and images of white
   tiles, clipped to shapes each within the last, off screen, on Metal.
 
+Projections (`src/scene.rs`, `src/window.rs`, `src/text_system/line.rs`,
+`src/test.rs`, `build.rs`, both renderers and their sprite shaders;
+Windows' only have the new fields and draw sprites as they are):
+
+- `Window::with_projection(projection, f)` draws the glyphs, emoji, SVGs
+  and images `f` paints through `projection`, then through the one it's
+  within. `Projection` is a 3×3 matrix, a point (x, y) showing at
+  (X / W, Y / W), W at least its `floor`, and a `stretch`: glyphs drawn
+  that many times as wide about their origins first. Plays turns, slants
+  and stretches ASS lines with it, as libass does.
+- The scene keeps a frame's projections in device pixels
+  (`ProjectionMatrix`, its rows padded to four as WGSL lays them out;
+  cbindgen writes the Metal header's copy). `MonochromeSprite` and
+  `PolychromeSprite` carry `projection`, one past its index, 0 for none,
+  and a pad. Replayed views take their projections with them.
+- The sprite vertex shaders run each corner through its projection
+  (`project`) and give it W, so the tile is sampled in perspective; clip
+  distances aren't. A sprite drawn through one isn't rounded.
+- A sprite, and a layer painted within a projection, are ordered by
+  where they show (`ProjectionMatrix::bounds`); a line's glyphs are
+  painted wherever its layer is, as they may show elsewhere
+  (`Window::projected`).
+- Test support: `Window::painted_projections` and
+  `Window::painted_sprites` give each projection drawn last, in window
+  coordinates, and each sprite with the projection it's drawn through;
+  `render_offscreen_projected` draws sprites through one off screen, on
+  Metal.
+
 `src/text_system/line.rs`: a line of text paints in a layer as wide as
 the width it is aligned in, not just as wide as the text. Centered text
 (Plays' subtitles) used to fall outside its layer, so a popover drawn over

@@ -6,14 +6,17 @@
 //! placed by their alignment stack, the first nearest its edge, and go in
 //! the part of the picture that shows; those placed by `\pos` go where it
 //! says on the picture, wherever it is. A line's drawings are glyphs of
-//! it, as libass sizes them, its rows as tall as they go. A clipped line
-//! shows only within its rectangle or drawing on the picture, or only
-//! outside it, as much as the drawing covers each pixel. Lines wrap at
-//! spaces as their scripts say, into rows as even as they go or as full.
-//! They're drawn by layer, then in the order they're in their track, and
-//! on one layer those placed by their alignments are moved out of each
-//! other's way where they'd overlap, as libass moves them, and keep their
-//! places while they show.
+//! it, as libass sizes them, its rows as tall as they go. Its letters are
+//! stretched one way about their origins, and each run of a look turned
+//! and slanted through a projection of its own, as libass turns them,
+//! about `\org` or its alignment's point. A clipped line shows only
+//! within its rectangle or drawing on the picture, or only outside it, as
+//! much as the drawing covers each pixel. Lines wrap at spaces as their
+//! scripts say, into rows as even as they go or as full. They're drawn by
+//! layer, then in the order they're in their track, and on one layer those
+//! placed by their alignments are moved out of each other's way where
+//! they'd overlap, as libass moves them, and keep their places while they
+//! show.
 
 use std::borrow::Cow;
 use std::f32::consts::TAU;
@@ -22,14 +25,14 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, LineLayout, Pixels, ShapedGlyph,
-    ShapedRun, SharedString, TextAlign, TextRun, Window, WindowTextSystem, WrappedLine,
-    WrappedLineLayout, point, px, rgba, size,
+    Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, LineLayout, Pixels, Projection,
+    ShapedGlyph, ShapedRun, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
+    WrappedLine, WrappedLineLayout, point, px, rgba, size,
 };
 
 use crate::ass::Edge;
 use crate::cue::{
-    BorderStyle, DRAWN, Drawn, Look, ScrollDirection, Singing, Span, Styled, Text, Wrap,
+    BorderStyle, DRAWN, Drawn, Look, ScrollDirection, Singing, Span, Styled, Text, Turn, Wrap,
 };
 use crate::render::layout::{TextMark, TextPlace, row_widths};
 use crate::render::theme::{ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS};
@@ -47,6 +50,7 @@ const PLAIN: Look = Look {
     outline_width: [2.0; 2],
     shadow_offset: [3.0; 2],
     spacing: 0.0,
+    turn: Turn::NONE,
 };
 
 /// A font's features, as libass shapes letters: kerned or not, then, for
@@ -130,6 +134,8 @@ struct Line<'a> {
     extent: (f32, f32),
     /// The left of where it wraps, and its top.
     origin: (f32, f32),
+    /// Where on the picture it's turned about, if its script says.
+    about: Option<(f32, f32)>,
     /// Where it was when last laid out, if it stays there.
     kept: Option<Area>,
     /// Where it shows, or (if inverse) doesn't.
@@ -306,8 +312,7 @@ fn shape<'a>(
     window: &mut Window,
 ) -> Option<Line<'a>> {
     let styled = text.styled.as_ref()?;
-    let scale = script_scale(styled, place);
-    let (across, down) = scale;
+    let scale @ (across, down) = script_scale(styled, place);
     let family = family_of(styled, family, window);
     // A script's font size is the height of a line: its font's win ascent
     // and descent, as libass sizes it, or its ascent and descent if it has
@@ -326,7 +331,8 @@ fn shape<'a>(
     // gpui puts a row's baseline as far from its middle as its ascent and
     // descent say, libass its win ascent down.
     let lowered = font_size * ((win_ascent - win_descent) - (ascent - descent)) / 2.0;
-    let (drawings, widths) = drawings_of(styled, scale);
+    let stretches = stretches(text);
+    let (drawings, widths) = drawings_of(styled, &stretches, scale);
     let rules = Rules::of(text_system, font_id, px(font_size));
     let wrap_width = wrap_width(styled, place, across);
     let ycbcr = styled
@@ -341,7 +347,7 @@ fn shape<'a>(
             text,
             range,
             (px(font_size), &runs),
-            &spacings,
+            (&stretches, &spacings),
             &widths,
             window,
         )
@@ -358,8 +364,7 @@ fn shape<'a>(
             shape_range(0..text.text.len(), color, window)
         }
     };
-    let borders = border_scale(styled, place);
-    let (x, y) = borders;
+    let borders @ (x, y) = border_scale(styled, place);
     let outline = [styled.outline[0] * x, styled.outline[1] * y];
     let shadow = [styled.shadow[0] * x, styled.shadow[1] * y];
     let border_style = styled.border_style;
@@ -409,6 +414,7 @@ fn shape<'a>(
         rules,
         extent,
         origin: (0.0, 0.0),
+        about: styled.origin.map(|at| on_picture(styled, place, at)),
         kept: None,
         clip: clip_on_picture(styled, place),
         shape_clip: shape_on_picture(styled, place),
@@ -428,14 +434,19 @@ fn metrics(text_system: &WindowTextSystem, font_id: FontId) -> [f32; 4] {
 
 /// `styled`'s drawings, its script's units `scale` pixels across and
 /// down, at its letters' scale too, not the size the settings give
-/// letters, as libass doesn't scale them with its fonts; and where each
-/// is and how wide, for the spaces they're in.
-fn drawings_of(styled: &Styled, (across, down): (f32, f32)) -> (Vec<Sized<'_>>, Vec<(usize, f32)>) {
-    let scale = (across * styled.scale, down * styled.scale);
+/// letters, as libass doesn't scale them with its fonts, and as much wider
+/// as `stretches` stretch their spans; and where each is and how wide, for
+/// the spaces they're in.
+fn drawings_of<'a>(
+    styled: &'a Styled,
+    stretches: &Stretches,
+    (across, down): (f32, f32),
+) -> (Vec<Sized<'a>>, Vec<(usize, f32)>) {
+    let (across, down) = (across * styled.scale, down * styled.scale);
     let drawings: Vec<Sized> = styled
         .drawings
         .iter()
-        .map(|drawn| Sized::new(drawn, scale))
+        .map(|drawn| Sized::new(drawn, (across * stretch_at(stretches, drawn.at), down)))
         .collect();
     let widths = drawings
         .iter()
@@ -485,13 +496,14 @@ fn row_heights(
 }
 
 /// The rows of `text` within `range`, between its line breaks, shaped
-/// at `font_size` in `runs`, their letters set apart as `spacings` say,
-/// and the spaces of its drawings as wide as `widths` say.
+/// at `font_size` in `runs`, their letters as much wider as `stretches`
+/// say, then set apart as `spacings` say, and the spaces of its drawings as
+/// wide as `widths` say.
 fn shape_rows(
     text: &Text,
     range: Range<usize>,
     (font_size, runs): (Pixels, &[TextRun]),
-    spacings: &[(usize, f32)],
+    (stretches, spacings): (&Stretches, &[(usize, f32)]),
     widths: &[(usize, f32)],
     window: &mut Window,
 ) -> Vec<Rc<WrappedLine>> {
@@ -509,6 +521,7 @@ fn shape_rows(
                 .map(|row| {
                     let at = from;
                     from += row.text.len() + 1;
+                    let row = stretched(row, at, stretches);
                     let row = if spacings.is_empty() {
                         row
                     } else {
@@ -532,6 +545,84 @@ fn wrap_width(styled: &Styled, place: &TextPlace, across: f32) -> f32 {
         None => visible - (left + right) * across,
     }
     .max(visible * MIN_WRAP)
+}
+
+/// Where a line's text's letters are stretched, in bytes, and how many
+/// times wider they are.
+type Stretches = [(Range<usize>, f32)];
+
+/// Where `text`'s spans that are stretched are, in bytes, and how many
+/// times wider they are; none if none are.
+fn stretches(text: &Text) -> Vec<(Range<usize>, f32)> {
+    let mut end = 0;
+    text.spans
+        .iter()
+        .filter_map(|span| {
+            let start = end;
+            end += span.len;
+            let stretch = span.look.map_or(1.0, |look| look.turn.stretch);
+            (stretch != 1.0).then_some((start..end, stretch))
+        })
+        .collect()
+}
+
+/// How many times wider `stretches` make what's at `at`.
+fn stretch_at(stretches: &Stretches, at: usize) -> f32 {
+    stretches
+        .iter()
+        .find(|(span, _)| span.contains(&at))
+        .map_or(1.0, |&(_, stretch)| stretch)
+}
+
+/// `line` with its letters in stretched spans as many times wider as they
+/// are, as libass stretches them: each glyph as much further on as those
+/// before it are wider, and the line as much wider as all of them are. Its
+/// text starts `from` bytes into its line's, which `stretches` are of.
+fn stretched(mut line: WrappedLine, from: usize, stretches: &Stretches) -> WrappedLine {
+    let row = from..from + line.text.len();
+    if !stretches
+        .iter()
+        .any(|(span, _)| span.start < row.end && row.start < span.end)
+    {
+        return line;
+    }
+    let layout = &line.unwrapped_layout;
+    // Where the glyph before was, and is now, and how stretched it is.
+    let (mut was, mut now, mut stretch) = (0.0, 0.0, 1.0);
+    let mut runs = Vec::with_capacity(layout.runs.len());
+    for run in &layout.runs {
+        let mut glyphs = Vec::with_capacity(run.glyphs.len());
+        for glyph in &run.glyphs {
+            let x = f32::from(glyph.position.x);
+            now += (x - was) * stretch;
+            was = x;
+            stretch = stretch_at(stretches, from + glyph.index);
+            glyphs.push(ShapedGlyph {
+                position: point(px(now), glyph.position.y),
+                ..glyph.clone()
+            });
+        }
+        runs.push(ShapedRun {
+            font_id: run.font_id,
+            glyphs,
+        });
+    }
+    let unwrapped = LineLayout {
+        font_size: layout.font_size,
+        width: px(now + (f32::from(layout.width) - was) * stretch).max(px(0.0)),
+        ascent: layout.ascent,
+        descent: layout.descent,
+        runs,
+        len: layout.len,
+    };
+    let layout = WrappedLineLayout {
+        unwrapped_layout: Arc::new(unwrapped),
+        wrap_boundaries: line.wrap_boundaries.clone(),
+        wrap_width: line.wrap_width,
+    };
+    let wrapped: &mut Arc<WrappedLineLayout> = &mut line;
+    *wrapped = Arc::new(layout);
+    line
 }
 
 /// How far apart `text`'s letters are, `per_unit` pixels a unit of its
@@ -1175,14 +1266,15 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
 /// What a line draws, back to front: its shadow, its outline or boxes, its
 /// text, and its underlines and strikethroughs, which are outlined and
 /// shadowed with it; or for BorderStyle 4, a box behind it all; clipped to
-/// its rectangle and drawing, if it is. Its shadow and outline are each one shape `in_pixels`, copies of
-/// its text on screen.
+/// its rectangle and drawing, if it is. Its shadow and outline are each
+/// one shape `in_pixels`, copies of its text on screen. Each run of a line
+/// any of which is turned, slanted or stretched is drawn on its own, as
+/// libass draws it, through its projection, each layer of all of them
+/// before the next.
 fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
     let parts = parts(line, align(line.styled.alignment));
     let placed = placed(line, &parts);
-    let text = |wrapped: &Rc<WrappedLine>, top: f32, offset: (f32, f32)| {
-        row_mark(line, wrapped, top, offset)
-    };
+    let pieces = pieces(line, &parts);
     let fill = |bounds, color| background(line, bounds, color);
     // Each part's underlines and strikethroughs, and the runs they're of.
     let ruled: Vec<(Bounds<Pixels>, Run)> = line
@@ -1193,31 +1285,32 @@ fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
         .collect();
     let mut marks = Vec::new();
     if line.styled.border_style == BorderStyle::Box {
-        marks.extend(box_marks(line, &parts));
+        marks.extend(box_marks(line, &parts, &pieces));
     } else {
         if line.styled.border_style == BorderStyle::Back {
             marks.extend(back(line, &parts).map(|(bounds, color)| fill(bounds, color)));
         }
         if in_pixels {
-            marks.extend(shapes(line, &parts, &ruled, &placed));
+            marks.extend(shapes(line, &pieces, &ruled, &placed));
         } else {
-            marks.extend(copies(line, &parts, &ruled, &placed));
+            marks.extend(copies(line, &pieces, &ruled, &placed));
         }
     }
-    for (wrapped, part) in line.fills.iter().zip(&parts) {
-        marks.push(text(wrapped, part.top, (0.0, 0.0)));
-    }
-    marks.extend(
-        placed
-            .iter()
-            .map(|drawn| drawn_mark(line, drawn, (0.0, 0.0), fill_of(&drawn.look, drawn.first))),
-    );
-    marks.extend(
-        ruled
-            .iter()
-            .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first))),
-    );
-    marks.extend(sweeps(line, &parts, &ruled, &placed));
+    layer(&pieces, None, &mut marks, |piece, marks| {
+        marks.push(piece.row(line, &piece.rows.fill, (0.0, 0.0)));
+    });
+    drawings_layer(line, (&pieces, &placed), None, &mut marks, |_, drawn| {
+        let color = fill_of(&drawn.look, drawn.first);
+        vec![drawn_mark(line, drawn, (0.0, 0.0), color)]
+    });
+    layer(&pieces, None, &mut marks, |piece, marks| {
+        marks.extend(
+            piece
+                .ruled(&ruled)
+                .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first))),
+        );
+    });
+    marks.extend(sweeps(line, &parts, &pieces, (&ruled, &placed)));
     let marks = match line.clip {
         Some((bounds, inverse)) => vec![TextMark::Clipped {
             bounds,
@@ -1236,22 +1329,386 @@ fn marks(line: &Line, in_pixels: bool) -> Vec<TextMark> {
     }
 }
 
+/// Glyphs of a line drawn together, and what's drawn with them: a part of
+/// it, or a run of one whose glyphs are turned, slanted or stretched.
+struct Piece<'a> {
+    rows: Rows,
+    /// The left of where its rows are lined up, their top, and how wide
+    /// they're lined up across, and how.
+    from: (f32, f32, f32),
+    align: TextAlign,
+    /// Its runs of glyphs, of one part.
+    runs: &'a [Run],
+    turning: Turning,
+    /// Where it's turned about, and the left, top and baseline of its row.
+    pivot: (f32, f32),
+    row: [f32; 3],
+}
+
+/// The rows of a piece of a line: in their fill colors, and in their
+/// outline and shadow colors and their fills for karaoke sweeps, if its
+/// line has them.
+struct Rows {
+    fill: Rc<WrappedLine>,
+    outline: Option<Rc<WrappedLine>>,
+    shadow: Option<Rc<WrappedLine>>,
+    sung: Option<Rc<WrappedLine>>,
+}
+
+/// How a piece of a line is drawn: as it's laid out, through a projection,
+/// or not at all, being behind where it's seen from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Turning {
+    Flat,
+    Through(Projection),
+    Behind,
+}
+
+impl Piece<'_> {
+    /// A row of it shaped as `wrapped`, `offset` from where it goes.
+    fn row(&self, line: &Line, wrapped: &Rc<WrappedLine>, (dx, dy): (f32, f32)) -> TextMark {
+        let line_height = px(line.line_height);
+        let (x, top, width) = self.from;
+        TextMark::Line {
+            line: wrapped.clone(),
+            area: Bounds {
+                origin: point(px(x + dx), px(top + dy)),
+                size: size(px(width), wrapped.size(line_height).height),
+            },
+            line_height,
+            align: self.align,
+            lowered: px(line.lowered),
+        }
+    }
+
+    /// Whether the `glyph`th glyph of the `part`th part is in it.
+    fn has(&self, part: usize, glyph: usize) -> bool {
+        self.runs
+            .iter()
+            .any(|run| run.part == part && (run.glyphs[0]..run.glyphs[1]).contains(&glyph))
+    }
+
+    /// Those of `placed` drawn in it.
+    fn placed<'b>(&self, placed: &'b [Placed]) -> impl Iterator<Item = &'b Placed> {
+        placed
+            .iter()
+            .filter(move |drawn| self.has(drawn.part, drawn.glyph))
+    }
+
+    /// Those of `ruled` under or through its runs.
+    fn ruled<'b>(
+        &self,
+        ruled: &'b [(Bounds<Pixels>, Run)],
+    ) -> impl Iterator<Item = &'b (Bounds<Pixels>, Run)> {
+        ruled.iter().filter(move |(_, run)| self.runs.contains(run))
+    }
+
+    /// How `drawn`, in it, is drawn: as it is, if it's turned, but slanted
+    /// from the drawing's own top, as libass slants it.
+    fn drawn(&self, line: &Line, drawn: &Placed) -> Turning {
+        match (self.turning, self.runs) {
+            (Turning::Through(_), [run]) => {
+                let [left, _, baseline] = self.row;
+                projection(line, [left, drawn.top, baseline], run, self.pivot)
+                    .map_or(Turning::Behind, Turning::Through)
+            }
+            (turning, _) => turning,
+        }
+    }
+
+    /// How far from where it's drawn its shadow is drawn, `around` that:
+    /// `line`'s shadow off, unless that's drawn through its projection.
+    fn shadowed(&self, line: &Line, (dx, dy): (f32, f32)) -> (f32, f32) {
+        match self.turning {
+            Turning::Through(_) => (dx, dy),
+            Turning::Flat | Turning::Behind => (dx + line.shadow[0], dy + line.shadow[1]),
+        }
+    }
+}
+
+/// The marks `of` makes for each of `pieces` added to `marks`: as they are
+/// for one drawn flat, through its projection for a turned one, and moved
+/// `shadow` pixels off after it, if it's a shadow; none for one behind.
+fn layer(
+    pieces: &[Piece],
+    shadow: Option<[f32; 2]>,
+    marks: &mut Vec<TextMark>,
+    mut of: impl FnMut(&Piece, &mut Vec<TextMark>),
+) {
+    for piece in pieces {
+        match piece.turning {
+            Turning::Flat => of(piece, marks),
+            Turning::Through(_) => {
+                let mut turned = Vec::new();
+                of(piece, &mut turned);
+                turned_as(piece.turning, shadow, turned, marks);
+            }
+            Turning::Behind => {}
+        }
+    }
+}
+
+/// The marks `of` makes for each drawing of `placed` in each of `pieces`
+/// added to `marks`, as `layer` adds them, but each through its own
+/// projection in a turned piece, slanted from its own top as libass
+/// slants it.
+fn drawings_layer(
+    line: &Line,
+    (pieces, placed): (&[Piece], &[Placed]),
+    shadow: Option<[f32; 2]>,
+    marks: &mut Vec<TextMark>,
+    mut of: impl FnMut(&Piece, &Placed) -> Vec<TextMark>,
+) {
+    for piece in pieces {
+        for drawn in piece.placed(placed) {
+            turned_as(piece.drawn(line, drawn), shadow, of(piece, drawn), marks);
+        }
+    }
+}
+
+/// `turned` added to `marks`, drawn as `turning` says: as they are,
+/// through its projection, moved `shadow` pixels off after it if they're
+/// a shadow, or not at all.
+fn turned_as(
+    turning: Turning,
+    shadow: Option<[f32; 2]>,
+    turned: Vec<TextMark>,
+    marks: &mut Vec<TextMark>,
+) {
+    match turning {
+        Turning::Flat => marks.extend(turned),
+        Turning::Through(projection) if !turned.is_empty() => {
+            marks.push(TextMark::Transformed {
+                projection: shadow.map_or(projection, |by| moved(projection, by)),
+                marks: turned,
+            });
+        }
+        Turning::Through(_) | Turning::Behind => {}
+    }
+}
+
+/// `projection`, then moved `by` across and down.
+fn moved(mut projection: Projection, [dx, dy]: [f32; 2]) -> Projection {
+    let [across, down, w] = &mut projection.matrix;
+    for (at, w) in w.iter().enumerate() {
+        across[at] += dx * w;
+        down[at] += dy * w;
+    }
+    projection
+}
+
+/// The pieces `line`, laid out in `parts`, is drawn in: each part, or if
+/// any of its glyphs are turned, slanted or stretched, each run of each,
+/// through its projection if it's turned.
+fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
+    let turned = parts
+        .iter()
+        .flat_map(|part| &part.runs)
+        .any(|run| run.look.turn != Turn::NONE);
+    let rows = |at: usize, glyphs: Option<[usize; 2]>| {
+        let row = |rows: &[Rc<WrappedLine>]| {
+            rows.get(at).map(|row| match glyphs {
+                Some(glyphs) => only(row, glyphs).0,
+                None => Rc::clone(row),
+            })
+        };
+        Some(Rows {
+            fill: row(&line.fills)?,
+            outline: row(&line.outlines),
+            shadow: row(&line.shadows),
+            sung: row(&line.sung),
+        })
+    };
+    let alignment = align(line.styled.alignment);
+    if !turned {
+        return parts
+            .iter()
+            .enumerate()
+            .filter_map(|(at, part)| {
+                Some(Piece {
+                    rows: rows(at, None)?,
+                    from: (line.origin.0, part.top, line.wrap_width),
+                    align: alignment,
+                    runs: &part.runs,
+                    turning: Turning::Flat,
+                    pivot: (0.0, 0.0),
+                    row: [0.0; 3],
+                })
+            })
+            .collect();
+    }
+    let pivot = pivot(line);
+    let mut pieces = Vec::new();
+    for (at, part) in parts.iter().enumerate() {
+        for run in &part.runs {
+            let (Some(rows), Some(fill), Some(&(left, _))) = (
+                rows(at, Some(run.glyphs)),
+                line.fills.get(at),
+                part.rows.get(run.row),
+            ) else {
+                continue;
+            };
+            let (_, first) = only(fill, [run.glyphs[0], run.glyphs[0]]);
+            let top = part.top + run.row as f32 * line.line_height;
+            let row = [left, top, top + line.ascent];
+            let turning = if run.look.turn == Turn::NONE {
+                Turning::Flat
+            } else {
+                projection(line, row, run, pivot).map_or(Turning::Behind, Turning::Through)
+            };
+            pieces.push(Piece {
+                rows,
+                from: (left + run.start - first, top, run.end - run.start),
+                align: TextAlign::Left,
+                runs: std::slice::from_ref(run),
+                turning,
+                pivot,
+                row,
+            });
+        }
+    }
+    pieces
+}
+
+/// `row` with only its glyphs from the `first`th to before the `end`th,
+/// in order, drawn as one row, and how far across its layout the first is,
+/// or its width if it's past its glyphs.
+fn only(row: &WrappedLine, [first, end]: [usize; 2]) -> (Rc<WrappedLine>, f32) {
+    let layout = &row.unwrapped_layout;
+    let mut glyph = 0;
+    let mut start = None;
+    let runs = layout
+        .runs
+        .iter()
+        .map(|run| {
+            let from = glyph;
+            glyph += run.glyphs.len();
+            let kept = first.clamp(from, glyph) - from..end.clamp(from, glyph) - from;
+            if start.is_none() {
+                start = run.glyphs.get(first.wrapping_sub(from));
+            }
+            ShapedRun {
+                font_id: run.font_id,
+                glyphs: run.glyphs[kept].to_vec(),
+            }
+        })
+        .filter(|run| !run.glyphs.is_empty())
+        .collect();
+    let start = start.map_or(f32::from(layout.width), |glyph| f32::from(glyph.position.x));
+    let unwrapped = LineLayout {
+        font_size: layout.font_size,
+        width: layout.width,
+        ascent: layout.ascent,
+        descent: layout.descent,
+        runs,
+        len: layout.len,
+    };
+    let mut only = row.clone();
+    let wrapped: &mut Arc<WrappedLineLayout> = &mut only;
+    *wrapped = Arc::new(WrappedLineLayout {
+        unwrapped_layout: Arc::new(unwrapped),
+        wrap_boundaries: Default::default(),
+        wrap_width: None,
+    });
+    (Rc::new(only), start)
+}
+
+/// Where `line` is turned about: its `\org` on the picture, else its
+/// alignment's point on its text, as libass turns it.
+fn pivot(line: &Line) -> (f32, f32) {
+    line.about.unwrap_or_else(|| {
+        let (x, y) = line.origin;
+        let (left, right) = line.extent;
+        let across = match align(line.styled.alignment) {
+            TextAlign::Left => x + left,
+            TextAlign::Center => x + (left + right) / 2.0,
+            TextAlign::Right => x + right,
+        };
+        let down = match row(line) {
+            0 => y + line.height,
+            1 => y + line.height / 2.0,
+            _ => y,
+        };
+        (across, down)
+    })
+}
+
+/// How far from the eye libass sees a line from, in its script's units
+/// down: 20000 of its 64ths of a pixel.
+const EYE: f32 = 20000.0 / 64.0;
+
+/// What `run` of `line` is drawn through, turned about `pivot`, as libass
+/// draws it: slanted from `top`, its letters' or a drawing's, and its own
+/// left, its row's `left` on, as its letters are stretched; turned about
+/// its z axis, then x, then y; seen from `EYE` away; its letters stretched
+/// as they are. Turned about as far from `pivot` as its shadow is, as
+/// libass turns it. Nothing in front of a sixteenth of how far its middle,
+/// on its `baseline`, is from the eye shows, and none of it if that's
+/// behind.
+fn projection(
+    line: &Line,
+    [left, top, baseline]: [f32; 3],
+    run: &Run,
+    pivot: (f32, f32),
+) -> Option<Projection> {
+    let Turn {
+        angles,
+        slant: [across, down],
+        stretch,
+    } = run.look.turn;
+    let [x, y, z] = angles.map(|degrees| f64::from(degrees).to_radians());
+    let (sx, cx) = (-x.sin(), x.cos());
+    let (sy, cy) = (y.sin(), y.cos());
+    let (sz, cz) = (-z.sin(), z.cos());
+    let (slant_x, slant_y) = (
+        f64::from(across) * f64::from(stretch),
+        f64::from(down) / f64::from(stretch),
+    );
+    let (px, py) = (
+        f64::from(pivot.0 - line.shadow[0]),
+        f64::from(pivot.1 - line.shadow[1]),
+    );
+    let (x0, top) = (f64::from(left + run.start), f64::from(top));
+    // Across and down from the pivot, slanted, as rows of a matrix of
+    // (x, y, 1).
+    let x1 = [1.0, slant_x, -px - slant_x * top];
+    let y1 = [slant_y, 1.0, -py - slant_y * x0];
+    let x2: [f64; 3] = std::array::from_fn(|at| x1[at] * cz - y1[at] * sz);
+    let y2: [f64; 3] = std::array::from_fn(|at| x1[at] * sz + y1[at] * cz);
+    let y3 = y2.map(|v| v * cx);
+    let z3 = y2.map(|v| v * sx);
+    let x4: [f64; 3] = std::array::from_fn(|at| x2[at] * cy - z3[at] * sy);
+    let z4: [f64; 3] = std::array::from_fn(|at| x2[at] * sy + z3[at] * cy);
+    let eye = f64::from(EYE * line.scale.1);
+    let w: [f64; 3] = std::array::from_fn(|at| z4[at] / eye + if at == 2 { 1.0 } else { 0.0 });
+    let row = |of: [f64; 3], from: f64| -> [f32; 3] {
+        std::array::from_fn(|at| (from * w[at] + of[at]) as f32)
+    };
+    let matrix = [row(x4, px), row(y3, py), w.map(|v| v as f32)];
+    let middle = [left + (run.start + run.end) / 2.0, baseline];
+    let [g, h, i] = matrix[2];
+    let seen = g * middle[0] + h * middle[1] + i;
+    (seen > 0.0).then_some(Projection {
+        matrix,
+        floor: seen / 16.0,
+        stretch,
+    })
+}
+
 /// `line`'s shadow and outline as copies of its text, rules and drawings
-/// (`placed`), as gpui draws them: its outline in rings around them, its
-/// shadow `line.shadow` off, around them too where it's opaque, once where
-/// it's see-through so it doesn't darken where copies would overlap.
+/// (`placed`), as gpui draws them, piece by piece: its outline in rings
+/// around them, its shadow `line.shadow` off, around them too where it's
+/// opaque, once where it's see-through so it doesn't darken where copies
+/// would overlap.
 fn copies(
     line: &Line,
-    parts: &[Part],
+    pieces: &[Piece],
     ruled: &[(Bounds<Pixels>, Run)],
     placed: &[Placed],
 ) -> Vec<TextMark> {
-    let text = |wrapped: &Rc<WrappedLine>, top: f32, offset: (f32, f32)| {
-        row_mark(line, wrapped, top, offset)
-    };
     let fill = |bounds, color| background(line, bounds, color);
     let mut marks = Vec::new();
-    let shadowed = (line.shadow[0], line.shadow[1]);
+    let shadow = Some(line.shadow);
     let opaque = line
         .text
         .spans
@@ -1263,139 +1720,153 @@ fn copies(
     if opaque {
         around.extend(&ring);
     }
-    for (shadow, part) in line.shadows.iter().zip(parts) {
-        for &(dx, dy) in &around {
-            marks.push(text(shadow, part.top, (dx + shadowed.0, dy + shadowed.1)));
+    layer(pieces, shadow, &mut marks, |piece, marks| {
+        if let Some(shadow) = &piece.rows.shadow {
+            for &offset in &around {
+                marks.push(piece.row(line, shadow, piece.shadowed(line, offset)));
+            }
         }
-    }
+    });
     if !line.shadows.is_empty() {
-        for drawn in placed {
-            marks.extend(around.iter().map(|&(dx, dy)| {
-                let offset = (dx + shadowed.0, dy + shadowed.1);
-                drawn_mark(line, drawn, offset, drawn.look.shadow)
-            }));
-        }
+        drawings_layer(
+            line,
+            (pieces, placed),
+            shadow,
+            &mut marks,
+            |piece, drawn| {
+                around
+                    .iter()
+                    .map(|&offset| {
+                        drawn_mark(line, drawn, piece.shadowed(line, offset), drawn.look.shadow)
+                    })
+                    .collect()
+            },
+        );
         let grown = if opaque { line.outline } else { [0.0; 2] };
-        marks.extend(ruled.iter().map(|&(bounds, run)| {
-            fill(
-                grow(bounds, grown) + point(px(shadowed.0), px(shadowed.1)),
-                run.look.shadow,
-            )
-        }));
+        layer(pieces, shadow, &mut marks, |piece, marks| {
+            let (dx, dy) = piece.shadowed(line, (0.0, 0.0));
+            marks.extend(piece.ruled(ruled).map(|&(bounds, run)| {
+                fill(grow(bounds, grown) + point(px(dx), px(dy)), run.look.shadow)
+            }));
+        });
     }
-    for (outline, part) in line.outlines.iter().zip(parts) {
-        marks.extend(ring.iter().map(|&offset| text(outline, part.top, offset)));
-    }
-    if !line.outlines.is_empty() {
-        for drawn in placed {
-            let color = outline_of(&drawn.look, drawn.first);
-            marks.extend(
-                ring.iter()
-                    .map(|&offset| drawn_mark(line, drawn, offset, color)),
-            );
+    layer(pieces, None, &mut marks, |piece, marks| {
+        if let Some(outline) = &piece.rows.outline {
+            marks.extend(ring.iter().map(|&offset| piece.row(line, outline, offset)));
         }
+    });
+    if !line.outlines.is_empty() {
+        drawings_layer(line, (pieces, placed), None, &mut marks, |_, drawn| {
+            let color = outline_of(&drawn.look, drawn.first);
+            ring.iter()
+                .map(|&offset| drawn_mark(line, drawn, offset, color))
+                .collect()
+        });
     }
     if outlined {
-        marks.extend(ruled.iter().map(|&(bounds, run)| {
-            fill(grow(bounds, line.outline), outline_of(&run.look, run.first))
-        }));
+        layer(pieces, None, &mut marks, |piece, marks| {
+            marks.extend(piece.ruled(ruled).map(|&(bounds, run)| {
+                fill(grow(bounds, line.outline), outline_of(&run.look, run.first))
+            }));
+        });
     }
     marks
 }
 
 /// `line`'s shadow and outline, each one shape: its shadow, of its
 /// outlined letters, rules and drawings (`placed`), `line.shadow` off; its
-/// outline, around them, cut out under its fill where that's see-through.
+/// outline, around them, cut out under its fill where that's see-through;
+/// each piece by piece.
 fn shapes(
     line: &Line,
-    parts: &[Part],
+    pieces: &[Piece],
     ruled: &[(Bounds<Pixels>, Run)],
     placed: &[Placed],
 ) -> Vec<TextMark> {
-    let rows = |rows: &[Rc<WrappedLine>], offset: (f32, f32)| -> Vec<TextMark> {
-        rows.iter()
-            .zip(parts)
-            .map(|(row, part)| row_mark(line, row, part.top, offset))
-            .collect()
-    };
-    let rules = |(dx, dy): (f32, f32), color: &dyn Fn(Run) -> u32| -> Vec<TextMark> {
-        let off = point(px(dx), px(dy));
-        ruled
-            .iter()
-            .map(|&(bounds, run)| background(line, bounds + off, color(run)))
-            .collect()
-    };
-    let drawings = |offset: (f32, f32), color: &dyn Fn(&Placed) -> u32| -> Vec<TextMark> {
-        placed
-            .iter()
-            .map(|drawn| drawn_mark(line, drawn, offset, color(drawn)))
-            .collect()
-    };
+    type Rowed = fn(&Rows) -> Option<&Rc<WrappedLine>>;
+    let all =
+        |shadow: Option<[f32; 2]>,
+         rows: Rowed,
+         rule: &dyn Fn(Run) -> u32,
+         drawing: &dyn Fn(&Placed) -> u32| {
+            let off = |piece: &Piece| match shadow {
+                Some(_) => piece.shadowed(line, (0.0, 0.0)),
+                None => (0.0, 0.0),
+            };
+            let mut marks = Vec::new();
+            layer(pieces, shadow, &mut marks, |piece, marks| {
+                marks.extend(rows(&piece.rows).map(|row| piece.row(line, row, off(piece))));
+            });
+            layer(pieces, shadow, &mut marks, |piece, marks| {
+                let (dx, dy) = off(piece);
+                marks.extend(piece.ruled(ruled).map(|&(bounds, run)| {
+                    background(line, bounds + point(px(dx), px(dy)), rule(run))
+                }));
+            });
+            drawings_layer(
+                line,
+                (pieces, placed),
+                shadow,
+                &mut marks,
+                |piece, drawn| vec![drawn_mark(line, drawn, off(piece), drawing(drawn))],
+            );
+            marks
+        };
     let mut shapes = Vec::new();
-    let [dx, dy] = line.shadow;
     if !line.shadows.is_empty() {
-        let mut marks = rows(&line.shadows, (dx, dy));
-        marks.extend(rules((dx, dy), &|run| run.look.shadow));
-        marks.extend(drawings((dx, dy), &|drawn| drawn.look.shadow));
         shapes.push(TextMark::Shape {
-            marks,
+            marks: all(
+                Some(line.shadow),
+                |rows| rows.shadow.as_ref(),
+                &|run| run.look.shadow,
+                &|drawn| drawn.look.shadow,
+            ),
             grown: line.outline,
             cut: Vec::new(),
         });
     }
     if line.outline.iter().any(|&width| width > 0.0) {
-        let mut marks = rows(&line.outlines, (0.0, 0.0));
-        marks.extend(rules((0.0, 0.0), &|run| outline_of(&run.look, run.first)));
-        marks.extend(drawings((0.0, 0.0), &|drawn| {
-            outline_of(&drawn.look, drawn.first)
-        }));
-        let mut cut = rows(&line.fills, (0.0, 0.0));
-        cut.extend(rules((0.0, 0.0), &|run| fill_of(&run.look, run.first)));
-        cut.extend(drawings((0.0, 0.0), &|drawn| {
-            fill_of(&drawn.look, drawn.first)
-        }));
         shapes.push(TextMark::Shape {
-            marks,
+            marks: all(
+                None,
+                |rows| rows.outline.as_ref(),
+                &|run| outline_of(&run.look, run.first),
+                &|drawn| outline_of(&drawn.look, drawn.first),
+            ),
             grown: line.outline,
-            cut,
+            cut: all(
+                None,
+                |rows| Some(&rows.fill),
+                &|run| fill_of(&run.look, run.first),
+                &|drawn| fill_of(&drawn.look, drawn.first),
+            ),
         });
     }
     shapes
 }
 
-/// A row of `line` shaped as `wrapped`, from `top`, `offset` from where it
-/// goes.
-fn row_mark(line: &Line, wrapped: &Rc<WrappedLine>, top: f32, (dx, dy): (f32, f32)) -> TextMark {
-    let line_height = px(line.line_height);
-    let (x, _) = line.origin;
-    TextMark::Line {
-        line: wrapped.clone(),
-        area: Bounds {
-            origin: point(px(x + dx), px(top + dy)),
-            size: size(px(line.wrap_width), wrapped.size(line_height).height),
-        },
-        line_height,
-        align: align(line.styled.alignment),
-        lowered: px(line.lowered),
-    }
-}
-
-/// Where `line`'s karaoke sweeps are part way through: as far across
-/// each sweeping run's first row as it's sung, and a line up and down past
-/// it for what letters go over, its letters, underlines and
+/// Where `line`'s karaoke sweeps are part way through, piece by piece: as
+/// far across each sweeping run's first row as it's sung, and a line up and
+/// down past it for what letters go over, its letters, underlines and
 /// strikethroughs (of those `ruled`) and drawings (of those `placed`) in
-/// their fills.
+/// their fills. `parts` are where its pieces' runs are.
 fn sweeps(
     line: &Line,
     parts: &[Part],
-    ruled: &[(Bounds<Pixels>, Run)],
-    placed: &[Placed],
+    pieces: &[Piece],
+    (ruled, placed): (&[(Bounds<Pixels>, Run)], &[Placed]),
 ) -> Vec<TextMark> {
     let height = line.line_height;
     let mut marks = Vec::new();
-    for (at, (sung, part)) in line.sung.iter().zip(parts).enumerate() {
-        for run in &part.runs {
+    layer(pieces, None, &mut marks, |piece, marks| {
+        let Some(sung) = &piece.rows.sung else {
+            return;
+        };
+        for run in piece.runs {
             let Some(singing) = run.look.singing().filter(|&singing| swept(singing)) else {
+                continue;
+            };
+            let Some(part) = parts.get(run.part) else {
                 continue;
             };
             let Some(&(left, _)) = part.rows.get(run.row).filter(|_| run.first) else {
@@ -1409,7 +1880,7 @@ fn sweeps(
                 point(px(x), px(top + down - height)),
                 point(px(x + across), px(bottom + down + height)),
             );
-            let mut sung = vec![row_mark(line, sung, part.top, (0.0, 0.0))];
+            let mut sung = vec![piece.row(line, sung, (0.0, 0.0))];
             sung.extend(
                 ruled
                     .iter()
@@ -1420,7 +1891,8 @@ fn sweeps(
                 placed
                     .iter()
                     .filter(|drawn| {
-                        drawn.part == at && (drawn.look, drawn.first) == (run.look, run.first)
+                        drawn.part == run.part
+                            && (run.glyphs[0]..run.glyphs[1]).contains(&drawn.glyph)
                     })
                     .map(|drawn| drawn_mark(line, drawn, (0.0, 0.0), drawn.look.fill)),
             );
@@ -1430,7 +1902,7 @@ fn sweeps(
                 marks: sung,
             });
         }
-    }
+    });
     marks
 }
 
@@ -1442,11 +1914,12 @@ fn parts(line: &Line, align: TextAlign) -> Vec<Part> {
         .iter()
         .zip(&line.starts)
         .zip(&line.heights)
-        .map(|((fill, &start), &(drop, tall))| {
+        .enumerate()
+        .map(|(index, ((fill, &start), &(drop, tall)))| {
             let row = (y, y + tall);
             y += tall;
             let rows = rows(fill, x, line.wrap_width, align);
-            let runs = glyph_runs(fill, (&line.text.spans, start), &rows);
+            let runs = glyph_runs((index, fill), (&line.text.spans, start), &rows);
             Part {
                 top: row.0 + drop,
                 row,
@@ -1457,15 +1930,18 @@ fn parts(line: &Line, align: TextAlign) -> Vec<Part> {
         .collect()
 }
 
-/// A drawing of a line where it's drawn: its edges, around them, how its
-/// span looks, whether that starts in its row, and which of the line's
-/// parts that is.
+/// A drawing of a line where it's drawn: its edges, around them, its top
+/// as libass slants it, how its span looks, whether that starts in its
+/// row, which of the line's parts that is, and which of the part's glyphs,
+/// in order, is its space.
 struct Placed {
     edges: Arc<[Edge]>,
     bounds: Bounds<Pixels>,
+    top: f32,
     look: Look,
     first: bool,
     part: usize,
+    glyph: usize,
 }
 
 /// Where `line`'s drawings are drawn, laid out in `parts`: each from where
@@ -1503,12 +1979,20 @@ fn placed(line: &Line, parts: &[Part]) -> Vec<Placed> {
                 return None;
             }
             let (look, first) = look_at(&line.text.spans, at, start);
+            let glyph = fill
+                .unwrapped_layout
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .position(|glyph| glyph.index >= at - start)?;
             Some(Placed {
                 edges: edges.into(),
                 bounds,
+                top: baseline - sized.above,
                 look,
                 first,
                 part: index,
+                glyph,
             })
         })
         .collect()
@@ -1565,24 +2049,41 @@ fn carried(ycbcr: Option<(YCbCr, YCbCr)>, color: u32) -> u32 {
     ycbcr.map_or(color, |(script, video)| script.carried(video, color))
 }
 
-/// The boxes of a line of BorderStyle 3, their shadows under them all.
-fn box_marks(line: &Line, parts: &[Part]) -> Vec<TextMark> {
+/// The boxes of a line of BorderStyle 3, laid out in `parts`, their
+/// shadows under them all, piece by piece: through a turned piece's
+/// projection, each shadow its own shadow off after it.
+fn box_marks(line: &Line, parts: &[Part], pieces: &[Piece]) -> Vec<TextMark> {
     let boxes = boxes(line, parts);
     let (across, down) = line.borders;
-    let shadows = boxes.iter().filter_map(|&(bounds, run)| {
-        let [dx, dy] = run.look.shadow_offset;
-        ([dx, dy] != [0.0; 2]).then(|| {
-            background(
-                line,
-                bounds + point(px(dx * across), px(dy * down)),
-                run.look.shadow,
-            )
-        })
+    let ours = |piece: &Piece, run: &Run| piece.has(run.part, run.glyphs[0]);
+    let mut marks = Vec::new();
+    for piece in pieces {
+        for &(bounds, run) in boxes.iter().filter(|(_, run)| ours(piece, run)) {
+            let [dx, dy] = run.look.shadow_offset;
+            if [dx, dy] == [0.0; 2] {
+                continue;
+            }
+            let (dx, dy) = (dx * across, dy * down);
+            let shadow = |bounds| background(line, bounds, run.look.shadow);
+            match piece.turning {
+                Turning::Flat => marks.push(shadow(bounds + point(px(dx), px(dy)))),
+                Turning::Through(projection) => marks.push(TextMark::Transformed {
+                    projection: moved(projection, [dx, dy]),
+                    marks: vec![shadow(bounds)],
+                }),
+                Turning::Behind => {}
+            }
+        }
+    }
+    layer(pieces, None, &mut marks, |piece, marks| {
+        marks.extend(
+            boxes
+                .iter()
+                .filter(|(_, run)| ours(piece, run))
+                .map(|&(bounds, run)| background(line, bounds, outline_of(&run.look, run.first))),
+        );
     });
-    let fronts = boxes
-        .iter()
-        .map(|&(bounds, run)| background(line, bounds, outline_of(&run.look, run.first)));
-    shadows.chain(fronts).collect()
+    marks
 }
 
 /// A part of a line between line breaks, laid out: the top of its
@@ -1595,12 +2096,16 @@ struct Part {
     runs: Vec<Run>,
 }
 
-/// Glyphs in a row of a part that look the same: the row, where the first
-/// is in the part's text, in bytes, where they start and end from its
-/// left, how they look, and whether their span starts in the part.
+/// Glyphs in a row of a part that look the same: the part and row, which
+/// of the part's glyphs they are, in order, from the first to past the
+/// last, where the first is in the part's text, in bytes, where they start
+/// and end from its left, how they look, and whether their span starts in
+/// the part.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Run {
+    part: usize,
     row: usize,
+    glyphs: [usize; 2],
     at: usize,
     start: f32,
     end: f32,
@@ -1620,8 +2125,9 @@ fn grow(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<Pixels> {
 /// as far out as its outline is wide across and down, a pixel at least, and
 /// how it looks; only those of its first and last rows but empty ones
 /// reach out above and below. As in VSFilter, each glyph's box, and how far
-/// out it reaches, is as much bigger again as its letters are scaled, from
-/// where it starts and from the top of its row.
+/// out it reaches, is as much bigger again as its letters are scaled, and
+/// as much wider again as they're stretched, from where it starts and from
+/// the top of its row.
 fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     let (across, down) = line.borders;
     let scale = line.styled.scale;
@@ -1639,7 +2145,7 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     let pieces = line.fills.iter().zip(&line.starts).zip(parts).enumerate();
     for (at, ((fill, &start), part)) in pieces {
         let begun = boxes.len();
-        for glyph in glyphs(fill, (&line.text.spans, start), &part.rows) {
+        for glyph in glyphs((at, fill), (&line.text.spans, start), &part.rows) {
             let look = glyph.look;
             if look.outline_width == [0.0; 2] && look.shadow_offset == [0.0; 2] {
                 continue;
@@ -1648,8 +2154,9 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
                 continue;
             };
             let [beside, pad] = look.outline_width;
+            let stretch = look.turn.stretch;
             let (beside, pad) = (
-                (beside * across * scale).max(1.0),
+                (beside * across * scale * stretch).max(1.0),
                 (pad * down * scale).max(1.0),
             );
             let above = if first == Some((at, glyph.row)) {
@@ -1679,7 +2186,7 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
                     )
                 }
                 None => (
-                    x + (glyph.end - glyph.start) * scale,
+                    x + (glyph.end - glyph.start) * scale * stretch,
                     top,
                     top + line.line_height * scale,
                 ),
@@ -1739,28 +2246,35 @@ fn back(line: &Line, parts: &[Part]) -> Option<(Bounds<Pixels>, u32)> {
     ))
 }
 
-/// The runs of glyphs in each of the `rows` of a part of a line that look
-/// the same. `spans` are the line's, and where in it the part starts.
+/// The runs of glyphs in each of the `rows` of a part of a line, the
+/// `index`th, that look the same. `spans` are the line's, and where in it
+/// the part starts.
 fn glyph_runs(
-    part: &WrappedLine,
+    (index, part): (usize, &WrappedLine),
     (spans, start): (&[Span], usize),
     rows: &[(f32, f32)],
 ) -> Vec<Run> {
-    let mut runs = glyphs(part, (spans, start), rows);
+    let mut runs = glyphs((index, part), (spans, start), rows);
     runs.dedup_by(|glyph, run| {
         let alike = (run.row, run.look, run.first) == (glyph.row, glyph.look, glyph.first);
         if alike {
             run.end = glyph.end;
+            run.glyphs[1] = glyph.glyphs[1];
         }
         alike
     });
     runs
 }
 
-/// Each glyph of a part of a line, as a run of its own: its row, where it
-/// starts and ends in it, how its span looks, and whether that starts in
-/// the part. `spans` are the line's, and where in it the part starts.
-fn glyphs(part: &WrappedLine, (spans, start): (&[Span], usize), rows: &[(f32, f32)]) -> Vec<Run> {
+/// Each glyph of a part of a line, the `index`th, as a run of its own: its
+/// row, where it starts and ends in it, how its span looks, and whether
+/// that starts in the part. `spans` are the line's, and where in it the
+/// part starts.
+fn glyphs(
+    (index, part): (usize, &WrappedLine),
+    (spans, start): (&[Span], usize),
+    rows: &[(f32, f32)],
+) -> Vec<Run> {
     let layout = &part.unwrapped_layout;
     let count = layout.runs.iter().map(|run| run.glyphs.len()).sum();
     let mut glyphs: Vec<Run> = Vec::with_capacity(count);
@@ -1786,8 +2300,11 @@ fn glyphs(part: &WrappedLine, (spans, start): (&[Span], usize), rows: &[(f32, f3
             }
             let (look, first) = span.map_or((PLAIN, true), |(_, look, first)| (look, first));
             let x = f32::from(glyph.position.x) - row_start;
+            let order = glyphs.len();
             glyphs.push(Run {
+                part: index,
                 row,
+                glyphs: [order, order + 1],
                 at: glyph.index,
                 start: x,
                 end: rows.get(row).map_or(x, |&(_, width)| width),

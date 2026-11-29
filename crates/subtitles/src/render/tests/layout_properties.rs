@@ -10,7 +10,7 @@ use crate::style::{SubtitleArea, SubtitleWeight};
 
 /// Lines of a script whose styles are any sizes, outlines, shadows and
 /// boxes, and whose text is any words and drawings in override tags that
-/// place, size, outline, clip, move, fade and lower it.
+/// place, size, outline, clip, move, fade, lower, turn, slant and stretch it.
 #[hegel::composite]
 fn lines(tc: &TestCase) -> Vec<Text> {
     let number = || gs::integers::<i32>().min_value(-50).max_value(2000);
@@ -40,7 +40,9 @@ fn lines(tc: &TestCase) -> Vec<Text> {
                 r"|\\shad[0-9]{1,3}|\\i?clip\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\[us]1|\\b1|\\i1",
                 r"|\\i?clip\(([1-4],)?m( [-0-9]{1,4}){2}( [lbs]( [-0-9]{1,4}){2,6}){0,3}\)",
                 r"|\\move\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\fad\([0-9]{1,4},[0-9]{1,4}\)",
-                r"|\\p-?[0-4]|\\pbo-?[0-9]{1,3}(\.[0-9])?)*\}"
+                r"|\\p-?[0-4]|\\pbo-?[0-9]{1,3}(\.[0-9])?|\\fr[xyz]?-?[0-9]{1,3}(\.[0-9])?",
+                r"|\\fa[xy]-?[0-9](\.[0-9]{1,2})?|\\fsc[xy][0-9]{1,4}",
+                r"|\\org\([-0-9]{1,4},[-0-9]{1,4}\))*\}"
             )),
         )
     };
@@ -127,6 +129,13 @@ fn assert_finite(marks: &[TextMark]) {
                 );
                 assert_finite(marks);
                 assert_finite(cut);
+            }
+            TextMark::Transformed { projection, marks } => {
+                let numbers = projection.matrix.iter().flatten();
+                assert!(numbers.into_iter().all(|v| v.is_finite()), "{projection:?}");
+                assert!(projection.floor > 0.0 && projection.floor.is_finite());
+                assert!(projection.stretch > 0.0 && projection.stretch.is_finite());
+                assert_finite(marks);
             }
         }
     }

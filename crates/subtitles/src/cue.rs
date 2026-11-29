@@ -282,6 +282,32 @@ pub struct Look {
     /// each after the one before, in its script's units: its Spacing or
     /// `\fsp`, times its `\fscx`.
     pub spacing: f32,
+    /// How it's turned, slanted and stretched.
+    pub turn: Turn,
+}
+
+/// How a part of a line is turned, slanted and stretched, as libass draws
+/// it: around its line's `\org`, else its alignment's point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turn {
+    /// Around the x, y and z axes, in degrees: `\frx`, `\fry`, and `\frz`
+    /// or `\fr`, else its style's Angle.
+    pub angles: [f32; 3],
+    /// How far across it leans for each pixel down (`\fax`), and down for
+    /// each across (`\fay`).
+    pub slant: [f32; 2],
+    /// How many times wider than tall its letters are drawn: its `\fscx`
+    /// over its `\fscy`.
+    pub stretch: f32,
+}
+
+impl Turn {
+    /// Drawn as it's laid out.
+    pub const NONE: Self = Self {
+        angles: [0.0; 3],
+        slant: [0.0; 2],
+        stretch: 1.0,
+    };
 }
 
 /// What's drawn around a line's letters, as its style's BorderStyle says.
@@ -379,6 +405,8 @@ pub struct Styled {
     pub margins: [f32; 3],
     /// Where its alignment's point is, from `\pos`.
     pub position: Option<(f32, f32)>,
+    /// Where it's turned around, from its first `\org`.
+    pub origin: Option<(f32, f32)>,
     pub font: Arc<str>,
     /// How tall its letters are.
     pub size: f32,
@@ -398,9 +426,9 @@ pub struct Styled {
     pub ycbcr: Option<YCbCr>,
     /// The fonts its script and its file bring, if they bring any.
     pub fonts: Option<Arc<Fonts>>,
-    /// How many times bigger its first letter's `\fscx` and `\fscy` make it,
-    /// where they're alike, which `size` is already: VSFilter's boxes are
-    /// that much bigger again. 1 where they aren't (MM-589).
+    /// How many times taller its first letter's `\fscy` makes it, which
+    /// `size` is already, and its drawings: VSFilter's boxes are that much
+    /// bigger again, and as much wider again as its letters are stretched.
     pub scale: f32,
     pub clip: Option<Clip>,
     /// Its first vector `\clip` or `\iclip`, which it's clipped to as well

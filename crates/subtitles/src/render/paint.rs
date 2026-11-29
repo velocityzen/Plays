@@ -6,16 +6,18 @@
 //! canvas fitted to its height, past its sides where the canvas is the
 //! wider, and turn and crop with it. A clipped line shows only within its
 //! rectangle, or only outside it, in bands around it; within its drawing,
-//! or outside it, as much as gpui's shaders find it covers each pixel. Text is laid out again only when
-//! what it's laid out for changes, and kept from frame to frame; when only
-//! what shows changes, an ASS or SSA track's lines keep their places.
+//! or outside it, as much as gpui's shaders find it covers each pixel. A
+//! turned line is drawn through its projections, the edges of its boxes,
+//! clips and drawings mapped through them. Text is laid out again only
+//! when what it's laid out for changes, and kept from frame to frame; when
+//! only what shows changes, an ASS or SSA track's lines keep their places.
 
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ContentMask, ContentTransform, Corners, ElementId, Pixels, SharedString, Window,
-    canvas, fill, point, px, size,
+    App, Bounds, ContentMask, ContentTransform, Corners, ElementId, Pixels, Point, Projection,
+    SharedString, Window, canvas, fill, point, px, size,
 };
 
 use crate::cue::{Bitmap, Showing};
@@ -102,7 +104,7 @@ fn paint(
         window.with_element_state(id, |laid: Option<Laid>, window| {
             let laid = Laid::kept(laid, cues, layout, &place, window);
             for mark in &laid.marks {
-                paint_mark(mark, window_bounds, window, cx);
+                paint_mark(mark, window_bounds, None, window, cx);
             }
             ((), laid)
         });
@@ -213,15 +215,42 @@ impl Laid {
     }
 }
 
-/// Paint `mark`; what's clipped to show outside a rectangle shows in the
-/// rest of `window_bounds`.
-fn paint_mark(mark: &TextMark, window_bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+/// Paint `mark`, drawn `through` a projection if it's within one; what's
+/// clipped to show outside a rectangle shows in the rest of
+/// `window_bounds`. Through a projection, gpui draws glyphs where they show,
+/// and boxes, rectangles and drawings are mapped through it: a box as a
+/// quad around where it shows, clipped to that.
+fn paint_mark(
+    mark: &TextMark,
+    window_bounds: Bounds<Pixels>,
+    through: Option<&Projection>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let paint_all = |marks: &[TextMark], through, window: &mut Window, cx: &mut App| {
+        for mark in marks {
+            paint_mark(mark, window_bounds, through, window, cx);
+        }
+    };
     match mark {
         TextMark::Background {
             bounds,
             radius,
             color,
-        } => window.paint_quad(fill(*bounds, *color).superellipse(*radius)),
+        } => match through {
+            None => window.paint_quad(fill(*bounds, *color).superellipse(*radius)),
+            Some(projection) => {
+                let corners = corners(*bounds).map(|corner| projected(projection, corner));
+                let (least, most) = corners
+                    .iter()
+                    .fold((corners[0], corners[0]), |(least, most), at| {
+                        (least.min(at), most.max(at))
+                    });
+                window.with_clip_shape(edges(corners), false, |window| {
+                    window.paint_quad(fill(Bounds::from_corners(least, most), *color));
+                });
+            }
+        },
         TextMark::Line {
             line,
             area,
@@ -236,37 +265,63 @@ fn paint_mark(mark: &TextMark, window_bounds: Bounds<Pixels>, window: &mut Windo
             bounds,
             inverse,
             marks,
-        } => {
-            for mask in masks(*bounds, *inverse, window_bounds) {
-                window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                    for mark in marks {
-                        paint_mark(mark, window_bounds, window, cx);
-                    }
+        } => match through {
+            None => {
+                for mask in masks(*bounds, *inverse, window_bounds) {
+                    window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                        paint_all(marks, through, window, cx);
+                    });
+                }
+            }
+            Some(projection) => {
+                let corners = corners(*bounds).map(|corner| projected(projection, corner));
+                window.with_clip_shape(edges(corners), *inverse, |window| {
+                    paint_all(marks, through, window, cx);
                 });
             }
-        }
+        },
         TextMark::Shaped {
             edges,
             inverse,
             marks,
         } => {
-            let edges = edges
-                .iter()
-                .map(|[from, to]| [point(px(from[0]), px(from[1])), point(px(to[0]), px(to[1]))]);
+            let at = |[x, y]: [f32; 2]| match through {
+                None => point(px(x), px(y)),
+                Some(projection) => projected(projection, [x, y]),
+            };
+            let edges = edges.iter().map(|&[from, to]| [at(from), at(to)]);
             window.with_clip_shape(edges, *inverse, |window| {
-                for mark in marks {
-                    paint_mark(mark, window_bounds, window, cx);
-                }
+                paint_all(marks, through, window, cx);
             });
         }
         // Made only for pixels; were it ever made here, its marks as they
         // are.
-        TextMark::Shape { marks, .. } => {
-            for mark in marks {
-                paint_mark(mark, window_bounds, window, cx);
-            }
+        TextMark::Shape { marks, .. } => paint_all(marks, through, window, cx),
+        TextMark::Transformed { projection, marks } => {
+            let within = through.map_or(*projection, |outer| outer.after(projection));
+            window.with_projection(*projection, |window| {
+                paint_all(marks, Some(&within), window, cx);
+            });
         }
     }
+}
+
+/// The corners of `bounds`, around it in turn.
+fn corners(bounds: Bounds<Pixels>) -> [[f32; 2]; 4] {
+    let (left, top) = (f32::from(bounds.left()), f32::from(bounds.top()));
+    let (right, bottom) = (f32::from(bounds.right()), f32::from(bounds.bottom()));
+    [[left, top], [right, top], [right, bottom], [left, bottom]]
+}
+
+/// Where `at` shows through `projection`.
+fn projected(projection: &Projection, at: [f32; 2]) -> Point<Pixels> {
+    let [x, y] = projection.apply(at);
+    point(px(x), px(y))
+}
+
+/// The edges around `corners`, in turn.
+fn edges(corners: [Point<Pixels>; 4]) -> impl Iterator<Item = [Point<Pixels>; 2]> {
+    (0..4).map(move |at| [corners[at], corners[(at + 1) % 4]])
 }
 
 /// Where `bitmap` shows on `picture`, and how to sample its image to draw

@@ -166,12 +166,14 @@ fn named(lines: &[(&str, f32)]) -> Vec<(String, f32)> {
         .collect()
 }
 
-/// `marks`, those clipped among them as they'd be without.
+/// `marks`, those clipped or transformed among them as they'd be without.
 fn unclipped(marks: Vec<TextMark>) -> Vec<TextMark> {
     marks
         .into_iter()
         .flat_map(|mark| match mark {
-            TextMark::Clipped { marks, .. } | TextMark::Shaped { marks, .. } => unclipped(marks),
+            TextMark::Clipped { marks, .. }
+            | TextMark::Shaped { marks, .. }
+            | TextMark::Transformed { marks, .. } => unclipped(marks),
             mark => vec![mark],
         })
         .collect()
@@ -1088,9 +1090,16 @@ fn alike_scales_scale_a_line_and_its_boxes_twice() {
         advance,
         0.01,
     );
-    // Unlike, the line isn't scaled, nor its boxes.
+    // Stretched, the line's no taller, nor its boxes, which are as wide as
+    // for a line as much wider and taller.
     let unlike = boxes(r"{\fscx200}HH");
     near(f32::from(unlike[0].0.size.height), 36.0 + 12.0, 0.01);
+    let alike = boxes(r"{\fscx200\fscy200}HH");
+    near(
+        f32::from(unlike[0].0.size.width),
+        f32::from(alike[0].0.size.width),
+        0.01,
+    );
 }
 
 #[test]
@@ -2315,7 +2324,8 @@ fn painted_in(matrix: &str, video: Option<YCbCr>, text: &str) -> (Vec<Hsla>, Vec
             raster::Paint::Box { color, .. } => boxes.push(color),
             raster::Paint::Clipped { .. }
             | raster::Paint::Shaped { .. }
-            | raster::Paint::Shape { .. } => {}
+            | raster::Paint::Shape { .. }
+            | raster::Paint::Turned { .. } => {}
         }
     }
     letters.dedup();
@@ -2707,5 +2717,505 @@ fn a_vector_clip_clips_a_lines_drawings_with_it() {
         marks
             .iter()
             .any(|mark| matches!(mark, TextMark::Shaped { .. }))
+    );
+}
+
+/// Each mark drawn through a projection among `marks`, wherever it is
+/// among them, in order, and its marks.
+fn transformed(marks: &[TextMark]) -> Vec<(Projection, &[TextMark])> {
+    marks
+        .iter()
+        .flat_map(|mark| match mark {
+            TextMark::Transformed { projection, marks } => {
+                let mut within = vec![(*projection, marks.as_slice())];
+                within.extend(transformed(marks));
+                within
+            }
+            TextMark::Clipped { marks, .. } | TextMark::Shaped { marks, .. } => transformed(marks),
+            TextMark::Shape { marks, cut, .. } => {
+                let mut within = transformed(marks);
+                within.extend(transformed(cut));
+                within
+            }
+            TextMark::Background { .. } | TextMark::Line { .. } => Vec::new(),
+        })
+        .collect()
+}
+
+/// The edges of every drawing or clip among `marks`, wherever it is.
+fn shaped_edges(marks: &[TextMark]) -> Vec<Edge> {
+    marks
+        .iter()
+        .flat_map(|mark| match mark {
+            TextMark::Shaped { edges, marks, .. } => {
+                let mut all = edges.to_vec();
+                all.extend(shaped_edges(marks));
+                all
+            }
+            TextMark::Transformed { marks, .. } | TextMark::Clipped { marks, .. } => {
+                shaped_edges(marks)
+            }
+            TextMark::Shape { marks, cut, .. } => {
+                let mut all = shaped_edges(marks);
+                all.extend(shaped_edges(cut));
+                all
+            }
+            TextMark::Background { .. } | TextMark::Line { .. } => Vec::new(),
+        })
+        .collect()
+}
+
+/// The marks of the `lines` (each a style's name and text) on a picture
+/// 640 × 360, drawn into pixels if `in_pixels`.
+fn marks_of(lines: &[(&str, &str)], in_pixels: bool) -> Vec<TextMark> {
+    let place = TextPlace {
+        in_pixels,
+        ..place(640.0, 360.0, false)
+    };
+    marks_in(texts(FONT, lines), &SubtitleStyle::default(), &place)
+}
+
+#[test]
+fn a_turned_line_is_drawn_through_libass_s_projection_about_its_org() {
+    let marks = marks_of(
+        &[("Default", r"{\an7\pos(100,100)\org(100,100)\frz90}HH")],
+        false,
+    );
+    let turned = transformed(&marks);
+    let [(projection, within)] = turned[..] else {
+        panic!("{}", turned.len());
+    };
+    // A quarter turn the other way to a clock's, about its `\org`.
+    near_all(projection.apply([100.0, 100.0]), [100.0, 100.0]);
+    near_all(projection.apply([150.0, 100.0]), [100.0, 50.0]);
+    near_all(projection.apply([100.0, 120.0]), [120.0, 100.0]);
+    assert_eq!(projection.stretch, 1.0);
+    // Seen from far enough away that it's flat, nothing behind the eye
+    // shown.
+    let [_, _, w] = projection.matrix;
+    near_all(w, [0.0, 0.0, 1.0]);
+    assert!(projection.floor > 0.0 && projection.floor < 1.0);
+    // Its letters drawn through it alone.
+    assert!(matches!(within, [TextMark::Line { .. }]));
+    assert_eq!(
+        marks
+            .iter()
+            .filter(|mark| matches!(mark, TextMark::Line { .. }))
+            .count(),
+        0
+    );
+    // Without an `\org`, about its alignment's point.
+    let marks = marks_of(&[("Default", r"{\an5\pos(320,180)\frz180}HH")], false);
+    let (projection, _) = transformed(&marks)[0];
+    near_all(projection.apply([330.0, 180.0]), [310.0, 180.0]);
+    near_all(projection.apply([320.0, 190.0]), [320.0, 170.0]);
+    for (an, pivot) in [(1, [100.0, 100.0]), (9, [100.0, 100.0])] {
+        let text = format!(r"{{\an{an}\pos(100,100)\frz180}}HH");
+        let marks = marks_of(&[("Default", &text)], false);
+        let (projection, _) = transformed(&marks)[0];
+        near_all(projection.apply(pivot), pivot);
+    }
+}
+
+#[test]
+fn a_turned_line_is_turned_toward_and_away_from_the_eye_and_slanted() {
+    let projection = |text: &str| {
+        let marks = marks_of(&[("Default", text)], false);
+        transformed(&marks)[0].0
+    };
+    // Turned about y, what's right of its `\org` goes away and shrinks
+    // toward it, what's left comes nearer and grows.
+    let away = projection(r"{\an7\pos(100,100)\org(320,100)\fry60}HH");
+    near_all(away.apply([320.0, 100.0]), [320.0, 100.0]);
+    let [right, _] = away.apply([420.0, 100.0]);
+    let [left, _] = away.apply([220.0, 100.0]);
+    assert!(
+        right - 320.0 < 50.0 && 320.0 - left > 50.0,
+        "{left} {right}"
+    );
+    assert!(right - 320.0 < 320.0 - left);
+    // As libass sees them, from 312.5 pixels a unit of the script away:
+    // as far as cos 60° of their distance across, over how much nearer
+    // or further they are.
+    let eye = 312.5;
+    let near_by = 1.0 - 100.0 * 60_f32.to_radians().sin() / eye;
+    let far = 1.0 + 100.0 * 60_f32.to_radians().sin() / eye;
+    near(right, 320.0 + 50.0 / far, 0.01);
+    near(left, 320.0 - 50.0 / near_by, 0.01);
+    // About x, what's below comes nearer, as far down as cos 60° over how
+    // much nearer.
+    let tipped = projection(r"{\an7\pos(100,100)\org(320,100)\frx60}HH");
+    let [_, below] = tipped.apply([320.0, 200.0]);
+    near(below, 100.0 + 50.0 / near_by, 0.01);
+    // Slanted across from its row's top, and down from its run's left,
+    // as much as it says.
+    let slanted = projection(r"{\an7\pos(100,100)\fax1\fay0.5}HH");
+    near_all(slanted.apply([100.0, 100.0]), [100.0, 100.0]);
+    near_all(slanted.apply([100.0, 120.0]), [120.0, 120.0]);
+    near_all(slanted.apply([110.0, 100.0]), [110.0, 105.0]);
+    // As its letters are stretched: across more, down less.
+    let stretched = projection(r"{\an7\pos(100,100)\fax1\fay0.5\fscx200}HH");
+    near_all(stretched.apply([100.0, 120.0]), [140.0, 120.0]);
+    near_all(stretched.apply([110.0, 100.0]), [110.0, 102.5]);
+    // Nothing in front of a sixteenth as far as its run's middle is shown.
+    let marks = marks_of(
+        &[("Default", r"{\an7\pos(100,100)\org(320,100)\fry60}HH")],
+        false,
+    );
+    let [(away, [TextMark::Line { area, .. }])] = transformed(&marks)[..] else {
+        panic!("one run");
+    };
+    let middle = f32::from(area.left()) + f32::from(area.size.width) / 2.0;
+    let [g, h, i] = away.matrix[2];
+    assert_eq!(h, 0.0);
+    near(away.floor, (g * middle + i) / 16.0, 1e-6);
+    // Seen from as much further away as the picture's bigger.
+    let marks = marks_in(
+        texts(
+            FONT,
+            &[("Default", r"{\an7\pos(100,100)\org(320,100)\fry60}HH")],
+        ),
+        &SubtitleStyle::default(),
+        &place(1280.0, 720.0, false),
+    );
+    let bigger = transformed(&marks)[0].0;
+    let [x, y] = away.apply([420.0, 150.0]);
+    near_all(bigger.apply([840.0, 300.0]), [x * 2.0, y * 2.0]);
+    // Nothing of a run whose middle is behind the eye is drawn.
+    let behind = marks_of(
+        &[("Default", r"{\an7\pos(100,100)\org(20000,100)\fry90}HH")],
+        false,
+    );
+    assert!(transformed(&behind).is_empty());
+    assert!(unclipped(behind).is_empty());
+}
+
+#[test]
+fn a_turned_lines_shadow_is_its_shadow_off_where_it_shows() {
+    let marks = marks_of(
+        &[("Default", r"{\an7\pos(100,100)\org(100,100)\frz90\shad4}HH")],
+        false,
+    );
+    let turned = transformed(&marks);
+    let (shadow, text) = (turned[0].0, turned[turned.len() - 1].0);
+    // Turned about its `\org` less its shadow, as libass turns it.
+    near_all(text.apply([96.0, 96.0]), [96.0, 96.0]);
+    for at in [[96.0, 96.0], [150.0, 120.0], [0.0, 0.0]] {
+        let [x, y] = text.apply(at);
+        near_all(shadow.apply(at), [x + 4.0, y + 4.0]);
+    }
+    // Its copy where its letters are, as its projection's moved.
+    let areas: Vec<Bounds<Pixels>> = turned
+        .iter()
+        .flat_map(|(_, marks)| marks.iter())
+        .filter_map(|mark| match mark {
+            TextMark::Line { area, .. } => Some(*area),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(areas.len(), 2);
+    assert_eq!(areas[0], areas[1]);
+    // In pixels, one shape of it.
+    let marks = marks_of(
+        &[(
+            "Default",
+            r"{\an7\pos(100,100)\org(100,100)\frz90\shad4\bord2}HH",
+        )],
+        true,
+    );
+    let shapes: Vec<&TextMark> = marks
+        .iter()
+        .filter(|mark| matches!(mark, TextMark::Shape { .. }))
+        .collect();
+    let [
+        TextMark::Shape { marks: shadow, .. },
+        TextMark::Shape {
+            marks: outline,
+            cut,
+            ..
+        },
+    ] = shapes[..]
+    else {
+        panic!("{}", shapes.len());
+    };
+    let (shadow, outline, cut) = (
+        transformed(shadow)[0].0,
+        transformed(outline)[0].0,
+        transformed(cut)[0].0,
+    );
+    assert_eq!(outline, cut);
+    let [x, y] = outline.apply([96.0, 96.0]);
+    near_all(shadow.apply([96.0, 96.0]), [x + 4.0, y + 4.0]);
+}
+
+#[test]
+fn stretched_letters_are_wider_and_drawn_wider_about_their_origins() {
+    let rows = |text: &str| {
+        lines_in(
+            texts(FONT, &[("Default", text)]),
+            &SubtitleStyle::default(),
+            &place(640.0, 360.0, false),
+        )
+    };
+    let plain = rows(r"{\an7\pos(100,100)}HHi");
+    let wide = rows(r"{\an7\pos(100,100)\fscx200}HHi");
+    let x = |lines: &[(Rc<WrappedLine>, Bounds<Pixels>, TextAlign)]| -> Vec<f32> {
+        let layout = &lines[0].0.unwrapped_layout;
+        let mut at: Vec<f32> = layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .map(|glyph| f32::from(glyph.position.x))
+            .collect();
+        at.push(f32::from(layout.width));
+        at
+    };
+    let (plain, wide) = (x(&plain), x(&wide));
+    assert_eq!(plain.len(), wide.len());
+    for (plain, wide) in plain.iter().zip(&wide) {
+        near(*wide, plain * 2.0, 0.01);
+    }
+    // Drawn twice as wide, where they are.
+    let marks = marks_of(&[("Default", r"{\an7\pos(100,100)\fscx200}HHi")], false);
+    let [(projection, _)] = transformed(&marks)[..] else {
+        panic!("one run");
+    };
+    assert_eq!(projection.matrix, Projection::IDENTITY.matrix);
+    assert_eq!(projection.stretch, 2.0);
+    // On a row of their own after others too.
+    let second = |text: &str| x(&rows(text)[1..]);
+    let plain = second(r"{\an7\pos(100,100)}a\NHHi");
+    let wide = second(r"{\an7\pos(100,100)}a\N{\fscx200}HHi");
+    assert_eq!(plain.len(), wide.len());
+    for (plain, wide) in plain.iter().zip(&wide) {
+        near(*wide, plain * 2.0, 0.01);
+    }
+    // And drawings, as wide as their points go twice.
+    let across = |text: &str| {
+        let marks = marks_of(&[("Default", text)], false);
+        let ends: Vec<f32> = shaped_edges(&marks)
+            .iter()
+            .flatten()
+            .map(|[x, _]| *x)
+            .collect();
+        let (least, most) = ends
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(l, m), x| (l.min(*x), m.max(*x)));
+        most - least
+    };
+    let rect = r"\p1}m 0 0 l 100 0 100 50 0 50";
+    let plain = across(&format!(r"{{\an7\pos(100,100){rect}"));
+    near(plain, 100.0, 0.01);
+    near(
+        across(&format!(r"{{\an7\pos(100,100)\fscx200{rect}")),
+        200.0,
+        0.01,
+    );
+    // Only those stretched: what follows moved on as much as they're wider.
+    let half = rows(r"{\an7\pos(100,100)}H{\fscx50}H{\fscx100}H");
+    let plain = x(&rows(r"{\an7\pos(100,100)}H{\fscx100}H{\fscx100}H"));
+    let advance = plain[1] - plain[0];
+    let half: Vec<f32> = half
+        .iter()
+        .map(|(line, area, _)| {
+            let layout = &line.unwrapped_layout;
+            f32::from(area.left()) + f32::from(layout.runs[0].glyphs[0].position.x)
+        })
+        .collect();
+    near_all(
+        half[..].try_into().unwrap(),
+        [100.0, 100.0 + advance, 100.0 + advance * 1.5],
+    );
+}
+
+#[test]
+fn a_turned_lines_runs_are_drawn_each_through_its_own_projection() {
+    let marks = marks_of(
+        &[("Default", r"{\an7\pos(100,100)}a{\frz30}b{\frz60}c")],
+        false,
+    );
+    // The first as it is, the others each turned, each its own glyphs
+    // where they'd be.
+    let flat: Vec<&TextMark> = marks
+        .iter()
+        .filter(|mark| matches!(mark, TextMark::Line { .. }))
+        .collect();
+    let turned = transformed(&marks);
+    assert_eq!((flat.len(), turned.len()), (1, 2));
+    assert_ne!(turned[0].0, turned[1].0);
+    let whole = lines_in(
+        texts(FONT, &[("Default", r"{\an7\pos(100,100)}abc")]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let starts: Vec<f32> = whole[0]
+        .0
+        .unwrapped_layout
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| 100.0 + f32::from(glyph.position.x))
+        .collect();
+    let lines = flat
+        .into_iter()
+        .chain(turned.iter().flat_map(|(_, marks)| marks.iter()));
+    for (mark, start) in lines.zip(starts) {
+        let TextMark::Line { line, area, .. } = mark else {
+            panic!("a row");
+        };
+        let glyphs: Vec<&ShapedGlyph> = line
+            .unwrapped_layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .collect();
+        let [glyph] = glyphs[..] else {
+            panic!("{} glyphs", glyphs.len());
+        };
+        near(
+            f32::from(area.left()) + f32::from(glyph.position.x),
+            start,
+            0.01,
+        );
+    }
+    // Its second run turned about the line's alignment point, slanted
+    // down from its own left.
+    let (projection, _) = transformed(&marks)[0];
+    assert!(projection.matrix[1][0] != 0.0);
+    let marks = marks_of(&[("Default", r"{\an7\pos(100,100)}a{\fay0.5}b")], false);
+    let [(slanted, [TextMark::Line { line, area, .. }])] = transformed(&marks)[..] else {
+        panic!("one run slanted");
+    };
+    let left =
+        f32::from(area.left()) + f32::from(line.unwrapped_layout.runs[0].glyphs[0].position.x);
+    assert!(left > 105.0, "{left}");
+    near_all(slanted.apply([left, 100.0]), [left, 100.0]);
+    near_all(slanted.apply([left + 10.0, 100.0]), [left + 10.0, 105.0]);
+}
+
+#[test]
+fn a_turned_lines_rows_are_each_turned_where_they_are() {
+    let words = "HHHH ".repeat(12);
+    let text = format!(r"{{\an7\pos(20,100)\frz1}}{words}");
+    let marks = marks_of(&[("Default", &text)], false);
+    let mut tops: Vec<(f32, f32)> = transformed(&marks)
+        .iter()
+        .flat_map(|(_, marks)| marks.iter())
+        .filter_map(|mark| match mark {
+            TextMark::Line {
+                area, line_height, ..
+            } => Some((f32::from(area.top()), f32::from(*line_height))),
+            _ => None,
+        })
+        .collect();
+    tops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    tops.dedup();
+    let [(first, tall), (second, _), ..] = tops[..] else {
+        panic!("{tops:?}");
+    };
+    near(first, 100.0, 0.01);
+    near(second, first + tall, 0.01);
+}
+
+#[test]
+fn what_a_turned_run_draws_with_its_letters_is_turned_with_them() {
+    let within = |lines: &[(&str, &str)]| -> Vec<&'static str> {
+        let marks = marks_of(lines, false);
+        let mut kinds: Vec<&str> = transformed(&marks)
+            .iter()
+            .flat_map(|(_, marks)| marks.iter())
+            .map(|mark| match mark {
+                TextMark::Background { .. } => "box",
+                TextMark::Line { .. } => "row",
+                TextMark::Clipped { .. } => "clipped",
+                TextMark::Shaped { .. } => "drawing",
+                TextMark::Shape { .. } | TextMark::Transformed { .. } => "other",
+            })
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    };
+    // Its rules and drawings.
+    assert_eq!(
+        within(&[(
+            "Default",
+            r"{\an7\pos(100,100)\frz30\u1}H{\p1}m 0 0 l 10 0 10 10 0 10"
+        )]),
+        ["box", "drawing", "row"]
+    );
+    // Its boxes, and their shadows each its own shadow off.
+    let boxed = marks_of(
+        &[("Box", r"{\an7\pos(100,100)\org(100,100)\frz90\shad3}HH")],
+        false,
+    );
+    let turned = transformed(&boxed);
+    let [(shadow, [TextMark::Background { .. }]), .., (front, _)] = turned[..] else {
+        panic!("{}", turned.len());
+    };
+    let [x, y] = front.apply([150.0, 120.0]);
+    near_all(shadow.apply([150.0, 150.0 - 30.0]), [x + 3.0, y + 3.0]);
+    // Its karaoke sweeps.
+    let mut content = CueContent {
+        texts: texts(
+            FONT,
+            &[("Default", r"{\an7\pos(100,100)\frz30\2c&H0000FF&\kf100}HH")],
+        ),
+        bitmaps: Vec::new(),
+    };
+    content.sing(0.5);
+    let marks = marks_in(
+        content.texts,
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let kinds: Vec<bool> = transformed(&marks)
+        .iter()
+        .map(|(_, marks)| matches!(marks, [TextMark::Clipped { .. }]))
+        .collect();
+    assert_eq!(kinds, [false, true]);
+}
+
+#[test]
+fn lines_not_turned_are_drawn_as_they_are() {
+    for text in [
+        r"HH",
+        r"{\frz0\fax0\fay0\fscx100\fscy100}HH",
+        r"{\frz10\frz0}HH",
+    ] {
+        let marks = marks_of(&[("Default", text)], false);
+        assert!(transformed(&marks).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn turned_lines_are_drawn_into_pixels_where_they_show() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| ink(&drawn(texts(FONT, &[("Default", text)]), &style));
+    let rect = r"\p1}m 0 0 l 200 0 200 100 0 100";
+    // A quarter turn the other way to a clock's, about its `\org`.
+    assert_eq!(
+        draw(&format!(r"{{\an7\pos(100,100)\org(100,100)\frz90{rect}")),
+        Some([100.0, 0.0, 199.0, 99.0])
+    );
+    // From off the picture, onto it.
+    assert_eq!(
+        draw(r"{\an7\pos(-150,100)\org(0,100)\frz90\p1}m 0 0 l 100 0 100 50 0 50"),
+        Some([0.0, 150.0, 49.0, 249.0])
+    );
+    // Slanted.
+    let [left, top, right, bottom] = draw(&format!(r"{{\an7\pos(100,100)\fax0.5{rect}")).unwrap();
+    assert_eq!([left, top, bottom], [100.0, 100.0, 199.0]);
+    near(right, 299.0 + 50.0, 1.0);
+    // Stretched letters twice as wide about their origins, their bearings
+    // too.
+    let [left, _, right, _] = draw(r"{\an7\pos(100,100)}HHHH").unwrap();
+    let [wide_left, _, wide_right, _] = draw(r"{\an7\pos(100,100)\fscx200}HHHH").unwrap();
+    near(wide_left - 100.0, (left - 100.0) * 2.0, 1.5);
+    near(wide_right - 100.0, (right - 100.0) * 2.0, 1.5);
+    // Behind the eye, not at all.
+    assert_eq!(
+        draw(&format!(r"{{\an7\pos(100,100)\org(20000,100)\fry90{rect}")),
+        None
     );
 }

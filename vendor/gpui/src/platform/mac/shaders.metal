@@ -24,6 +24,14 @@ float clip_shape_alpha(float2 position, uint shape,
                        constant ClipShape *clip_shapes,
                        constant ClipEdge *clip_edges);
 float clip_edge_right_of(ClipEdge edge, float right, float y);
+struct Projected {
+  float4 position;
+  float4 clip_distance;
+};
+Projected project(float2 position, uint projection,
+                  constant ProjectionMatrix *projections,
+                  Bounds_ScaledPixels clip_bounds,
+                  constant Size_DevicePixels *viewport_size);
 float clip_filled(float left);
 float corner_dash_velocity(float dv1, float dv2);
 float dash_alpha(float t, float period, float length, float dash_velocity,
@@ -724,7 +732,8 @@ struct MonochromeSpriteFragmentInput {
   float4 position [[position]];
   float2 tile_position;
   float4 color [[flat]];
-  float4 clip_distance;
+  // Plays: as far inside its clip as it shows, in perspective or not.
+  float4 clip_distance [[center_no_perspective]];
   uint clip_shape [[flat]];
 };
 
@@ -735,17 +744,30 @@ vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
     constant Size_DevicePixels *viewport_size
     [[buffer(SpriteInputIndex_ViewportSize)]],
     constant Size_DevicePixels *atlas_size
-    [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
+    [[buffer(SpriteInputIndex_AtlasTextureSize)]],
+    constant ProjectionMatrix *projections
+    [[buffer(SpriteInputIndex_Projections)]]) {
   float2 unit_vertex = unit_vertices[unit_vertex_id];
   MonochromeSprite sprite = sprites[sprite_id];
-  float4 device_position =
-      to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation, viewport_size);
-  float4 clip_distance = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds,
-                                                 sprite.content_mask.bounds, sprite.transformation);
+  float2 position =
+      unit_vertex * float2(sprite.bounds.size.width, sprite.bounds.size.height) +
+      float2(sprite.bounds.origin.x, sprite.bounds.origin.y);
+  TransformationMatrix transformation = sprite.transformation;
+  position = float2(
+      position.x * transformation.rotation_scale[0][0] +
+          position.y * transformation.rotation_scale[0][1] +
+          transformation.translation[0],
+      position.x * transformation.rotation_scale[1][0] +
+          position.y * transformation.rotation_scale[1][1] +
+          transformation.translation[1]);
+  // Plays: drawn through its projection, if it has one.
+  Projected projected = project(position, sprite.projection, projections,
+                                sprite.content_mask.bounds, viewport_size);
+  float4 clip_distance = projected.clip_distance;
   float2 tile_position = to_tile_position(unit_vertex, sprite.tile, atlas_size);
   float4 color = hsla_to_rgba(sprite.color);
   return MonochromeSpriteVertexOutput{
-      device_position,
+      projected.position,
       tile_position,
       color,
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w},
@@ -801,14 +823,21 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
     constant Size_DevicePixels *viewport_size
     [[buffer(SpriteInputIndex_ViewportSize)]],
     constant Size_DevicePixels *atlas_size
-    [[buffer(SpriteInputIndex_AtlasTextureSize)]]) {
+    [[buffer(SpriteInputIndex_AtlasTextureSize)]],
+    constant ProjectionMatrix *projections
+    [[buffer(SpriteInputIndex_Projections)]]) {
 
   float2 unit_vertex = unit_vertices[unit_vertex_id];
   PolychromeSprite sprite = sprites[sprite_id];
-  float4 device_position =
-      to_device_position(unit_vertex, sprite.bounds, viewport_size);
-  float4 clip_distance = distance_from_clip_rect(unit_vertex, sprite.bounds,
-                                                 sprite.content_mask.bounds);
+  float2 position =
+      unit_vertex * float2(sprite.bounds.size.width, sprite.bounds.size.height) +
+      float2(sprite.bounds.origin.x, sprite.bounds.origin.y);
+  // Plays: drawn through its projection, if it has one, and clipped as far
+  // off as it shows, as the clip distances are clip space's.
+  Projected projected = project(position, sprite.projection, projections,
+                                sprite.content_mask.bounds, viewport_size);
+  float4 device_position = projected.position;
+  float4 clip_distance = projected.clip_distance * device_position.w;
   // Plays: the part of the image shown, turned or mirrored.
   float2 tile_position = to_tile_position(
       content_position(unit_vertex, sprite.content), sprite.tile, atlas_size);
@@ -830,8 +859,11 @@ fragment float4 polychrome_sprite_fragment(
                                           min_filter::linear);
   float4 sample =
       atlas_texture.sample(atlas_texture_sampler, input.tile_position);
-  float distance = quad_sdf_smoothed(input.position.xy, sprite.bounds,
-                                     sprite.corner_radii, sprite.corner_smoothing);
+  // Plays: one drawn through a projection is its tile's shape, unrounded.
+  float distance = sprite.projection != 0
+      ? -1.0
+      : quad_sdf_smoothed(input.position.xy, sprite.bounds,
+                          sprite.corner_radii, sprite.corner_smoothing);
 
   float4 color = sample;
   if (sprite.grayscale) {
@@ -1924,6 +1956,35 @@ float clip_shape_alpha(float2 position, uint shape,
     at = clip.outer < at ? clip.outer : 0;
   }
   return shown;
+}
+
+// Plays: a sprite's corner, at `position` in device pixels, drawn through
+// `projection`, numbered from 1, if it isn't 0 (see `Projection`): where
+// it shows in clip space, as far off as it is, so what's sampled across
+// the sprite is in perspective; and how far inside each edge of
+// `clip_bounds` it shows.
+Projected project(float2 position, uint projection,
+                  constant ProjectionMatrix *projections,
+                  Bounds_ScaledPixels clip_bounds,
+                  constant Size_DevicePixels *viewport_size) {
+  float w = 1.0;
+  if (projection != 0) {
+    ProjectionMatrix matrix = projections[projection - 1];
+    float3 at = float3(position, 1.0);
+    float3 across = float3(matrix.rows[0][0], matrix.rows[0][1], matrix.rows[0][2]);
+    float3 down = float3(matrix.rows[1][0], matrix.rows[1][1], matrix.rows[1][2]);
+    float3 far = float3(matrix.rows[2][0], matrix.rows[2][1], matrix.rows[2][2]);
+    w = max(dot(far, at), matrix.least);
+    position = float2(dot(across, at), dot(down, at)) / w;
+  }
+  float2 viewport = float2((float)viewport_size->width,
+                           (float)viewport_size->height);
+  float2 shown = position / viewport * float2(2., -2.) + float2(-1., 1.);
+  float4 distance = float4(position.x - clip_bounds.origin.x,
+                           clip_bounds.origin.x + clip_bounds.size.width - position.x,
+                           position.y - clip_bounds.origin.y,
+                           clip_bounds.origin.y + clip_bounds.size.height - position.y);
+  return Projected{float4(shown * w, 0., w), distance};
 }
 
 // Plays: how much of the row of a pixel from `y` to `y + 1` is right of

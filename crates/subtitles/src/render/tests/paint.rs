@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::TestAppContext;
 
 use super::*;
@@ -647,5 +649,302 @@ fn gpus_shapes_within_shapes_cover_pixels_as_much_as_both_do() {
             partly += usize::from(expected > 0.01 && expected < 0.99);
         }
         assert!(partly > 10, "{partly} partly shown");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gpus_glyphs_and_images_show_through_a_projection_where_it_maps_them() {
+    use gpui::DevicePixels;
+
+    // Turned, slanted and seen in perspective.
+    let projection = Projection {
+        matrix: [[0.9, -0.3, 14.0], [0.25, 0.8, 4.0], [0.004, -0.002, 1.0]],
+        floor: 0.1,
+        stretch: 1.0,
+    };
+    let m = projection.matrix.map(|row| row.map(f64::from));
+    let cofactor = |row: usize, column: usize| {
+        let (r0, r1, c0, c1) = (
+            (row + 1) % 3,
+            (row + 2) % 3,
+            (column + 1) % 3,
+            (column + 2) % 3,
+        );
+        m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
+    };
+    let det: f64 = (0..3)
+        .map(|column| m[0][column] * cofactor(0, column))
+        .sum();
+    let inverse: [[f64; 3]; 3] =
+        std::array::from_fn(|row| std::array::from_fn(|column| cofactor(column, row) / det));
+    // A sprite 40 texels across fading in from its left texels to its
+    // right, as each pixel shows it from where it's mapped from.
+    let (left, top, width, height) = (12.0, 16.0, 40.0, 24.0);
+    let texel = |at: i64| (at.clamp(0, 39) * 255 / 39) as f64 / 255.0;
+    let ramp = |u: f64| {
+        let at = u - 0.5;
+        let (texels, part) = (at.floor() as i64, at - at.floor());
+        texel(texels) * (1.0 - part) + texel(texels + 1) * part
+    };
+    let sprite = bounds(left, top, left + width, top + height);
+    for image in [false, true] {
+        let pixels = gpui::render_offscreen_projected(
+            size(DevicePixels(64), DevicePixels(64)),
+            &[(sprite, image)],
+            projection,
+        );
+        let mut inside = 0;
+        for (at, [.., alpha]) in pixels.iter().enumerate() {
+            let (x, y) = ((at % 64) as f64 + 0.5, (at / 64) as f64 + 0.5);
+            let [across, down, w] = inverse.map(|row| row[0] * x + row[1] * y + row[2]);
+            let (u, v) = (across / w - f64::from(left), down / w - f64::from(top));
+            let alpha = f64::from(*alpha);
+            if u > 1.0 && u < 39.0 && v > 1.0 && v < 23.0 {
+                let expected = ramp(u);
+                assert!(
+                    (alpha - expected).abs() < 3e-3,
+                    "{image} {x}, {y}: {alpha} not {expected}"
+                );
+                inside += 1;
+            } else if u < -0.5 || u > 40.5 || v < -0.5 || v > 24.5 {
+                assert!(alpha < 1e-3, "{image} {x}, {y}: {alpha} past it");
+            }
+        }
+        assert!(inside > 400, "{inside}");
+    }
+}
+
+/// What a window showing `lines` drew: the script's units across and down
+/// in its pixels, its projections, sprites, quads and clip shapes.
+type Painted = (
+    (f32, f32),
+    Vec<([[f32; 3]; 3], f32)>,
+    Vec<(Bounds<Pixels>, Option<usize>)>,
+    Vec<(Bounds<Pixels>, gpui::Background)>,
+    Vec<(Vec<[Point<Pixels>; 2]>, bool, usize, Option<usize>)>,
+);
+
+fn painted_turned(lines: &[(i32, &str)]) -> Painted {
+    let mut cx = TestAppContext::with_native_text();
+    let lines = events(lines);
+    let (_, window) = cx.add_window_view(|_, _| Overlaid::new(lines));
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let painted = window.update(|window, _| {
+        let viewport = window.viewport_size();
+        (
+            (
+                f32::from(viewport.width) / 640.0,
+                f32::from(viewport.height) / 360.0,
+            ),
+            window.painted_projections(),
+            window.painted_sprites(),
+            window.painted_quads(),
+            window.painted_clip_shapes(),
+        )
+    });
+    cx.quit();
+    painted
+}
+
+/// Where `point` shows through a projection as `painted_projections`
+/// gives it.
+fn shown_through((matrix, floor): ([[f32; 3]; 3], f32), point: [f32; 2]) -> [f32; 2] {
+    let projection = Projection {
+        matrix,
+        floor,
+        stretch: 1.0,
+    };
+    projection.apply(point)
+}
+
+fn assert_near([x, y]: [f32; 2], [ex, ey]: [f32; 2]) {
+    assert!(
+        (x - ex).abs() < 0.01 && (y - ey).abs() < 0.01,
+        "{x}, {y} not {ex}, {ey}"
+    );
+}
+
+#[test]
+fn a_turned_line_paints_its_letters_through_its_projection() {
+    let ((across, down), projections, sprites, _, _) = painted_turned(&[
+        (0, r"{\an7\pos(100,100)\org(100,100)\frz90}H"),
+        (1, r"{\an7\pos(100,200)\fscx200}H"),
+        (2, r"{\an7\pos(100,300)}H"),
+    ]);
+    // The letter turned a quarter about its `\org`, and the stretched one
+    // drawn through one as it is.
+    assert_eq!(projections.len(), 2, "{projections:?}");
+    let (pivot_x, pivot_y) = (100.0 * across, 100.0 * down);
+    assert_near(
+        shown_through(projections[0], [pivot_x + 10.0, pivot_y]),
+        [pivot_x, pivot_y - 10.0],
+    );
+    assert_eq!(
+        projections[1].0,
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    );
+    let through: Vec<Option<usize>> = sprites.iter().map(|(_, through)| *through).collect();
+    assert_eq!(through, [Some(0), Some(1), None]);
+    // Stretched twice as wide about its origin.
+    let (wide, plain) = (sprites[1].0, sprites[2].0);
+    let origin = 100.0 * across;
+    assert_near(
+        [f32::from(wide.left()) - origin, f32::from(wide.size.width)],
+        [
+            (f32::from(plain.left()) - origin) * 2.0,
+            f32::from(plain.size.width) * 2.0,
+        ],
+    );
+}
+
+#[test]
+fn a_turned_drawing_is_filled_within_its_edges_mapped_through_its_projection() {
+    let ((across, down), projections, _, quads, shapes) = painted_turned(&[(
+        0,
+        r"{\an7\pos(400,100)\org(400,100)\frz90\p1}m 0 0 l 100 0 100 50 0 50",
+    )]);
+    // Its row's and its drawing's.
+    assert_eq!(projections.len(), 2, "{projections:?}");
+    assert_eq!(projections[0], projections[1]);
+    let at = |x: f32, y: f32| shown_through(projections[1], [x * across, y * down]);
+    // Its fill a quad around where it shows, clipped to its edges mapped
+    // through its projection, within the drawing's.
+    let (shown_left, shown_top) = (at(400.0, 100.0), at(500.0, 150.0));
+    let [(fill, _)] = quads[..] else {
+        panic!("{quads:?}");
+    };
+    assert_near(
+        [f32::from(fill.left()), f32::from(fill.top())],
+        [
+            shown_left[0].min(shown_top[0]),
+            shown_left[1].min(shown_top[1]),
+        ],
+    );
+    assert_near(
+        [f32::from(fill.right()), f32::from(fill.bottom())],
+        [
+            shown_left[0].max(shown_top[0]),
+            shown_left[1].max(shown_top[1]),
+        ],
+    );
+    assert_eq!(shapes.len(), 2, "{shapes:?}");
+    let (drawing, _, _, _) = &shapes[0];
+    let (box_edges, inverse, clipped, within) = &shapes[1];
+    assert!(!inverse);
+    assert_eq!((*clipped, *within), (1, Some(0)));
+    let mapped = |edges: &[[Point<Pixels>; 2]]| -> Vec<[f32; 2]> {
+        let mut ends: Vec<[f32; 2]> = edges
+            .iter()
+            .flatten()
+            .map(|point| [f32::from(point.x), f32::from(point.y)])
+            .collect();
+        ends.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        ends.dedup_by(|a, b| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01);
+        ends
+    };
+    let corners = mapped(drawing);
+    assert_eq!(corners, mapped(box_edges));
+    assert_eq!(corners.len(), 4, "{corners:?}");
+    for corner in [
+        at(400.0, 100.0),
+        at(500.0, 100.0),
+        at(500.0, 150.0),
+        at(400.0, 150.0),
+    ] {
+        assert!(
+            corners
+                .iter()
+                .any(|[x, y]| (x - corner[0]).abs() < 0.01 && (y - corner[1]).abs() < 0.01),
+            "{corner:?} in {corners:?}"
+        );
+    }
+}
+
+/// `marks` painted as they are over the whole window.
+struct Marked(Rc<Vec<TextMark>>);
+
+impl Render for Marked {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let marks = Rc::clone(&self.0);
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                for mark in marks.iter() {
+                    paint_mark(mark, bounds, None, window, cx);
+                }
+            },
+        )
+        .size_full()
+    }
+}
+
+#[test]
+fn marks_within_two_projections_are_drawn_through_both() {
+    let mut cx = TestAppContext::with_native_text();
+    let moved = Projection {
+        matrix: [[1.0, 0.0, 10.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        ..Projection::IDENTITY
+    };
+    // A quarter turn about (50, 50).
+    let turned = Projection {
+        matrix: [[0.0, 1.0, 0.0], [-1.0, 0.0, 100.0], [0.0, 0.0, 1.0]],
+        ..Projection::IDENTITY
+    };
+    let bounds = Bounds {
+        origin: point(px(40.0), px(40.0)),
+        size: size(px(20.0), px(10.0)),
+    };
+    let filled = || TextMark::Background {
+        bounds,
+        radius: px(0.0),
+        color: gpui::black(),
+    };
+    let marks = vec![TextMark::Transformed {
+        projection: moved,
+        marks: vec![TextMark::Transformed {
+            projection: turned,
+            marks: vec![
+                filled(),
+                TextMark::Clipped {
+                    bounds,
+                    inverse: true,
+                    marks: vec![filled()],
+                },
+            ],
+        }],
+    }];
+    let (_, window) = cx.add_window_view(|_, _| Marked(Rc::new(marks)));
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let (projections, shapes) =
+        window.update(|window, _| (window.painted_projections(), window.painted_clip_shapes()));
+    cx.quit();
+    // Glyphs within would be drawn through the two, one after the other.
+    let both = moved.after(&turned);
+    let matrices: Vec<[[f32; 3]; 3]> = projections.iter().map(|(matrix, _)| *matrix).collect();
+    assert_eq!(matrices, [moved.matrix, both.matrix]);
+    // The box mapped through both, and clipped outside where the rectangle
+    // shows through both: the ends of their edges, level ones left out.
+    let corners = |edges: &[[Point<Pixels>; 2]]| -> Vec<[f32; 2]> {
+        let mut ends: Vec<[f32; 2]> = edges
+            .iter()
+            .flatten()
+            .map(|at| [f32::from(at.x), f32::from(at.y)])
+            .collect();
+        ends.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        ends.dedup();
+        ends
+    };
+    let mut expected: Vec<[f32; 2]> = [[40.0, 40.0], [60.0, 40.0], [60.0, 50.0], [40.0, 50.0]]
+        .into_iter()
+        .map(|at| both.apply(at))
+        .collect();
+    expected.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let inverses: Vec<bool> = shapes.iter().map(|(_, inverse, _, _)| *inverse).collect();
+    assert_eq!(inverses, [false, true, false], "{shapes:?}");
+    for (edges, ..) in &shapes {
+        assert_eq!(corners(edges), expected);
     }
 }

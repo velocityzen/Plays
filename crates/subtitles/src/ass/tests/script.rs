@@ -1,6 +1,6 @@
 use super::*;
 use crate::ass::testing::{FORMAT_LINE, line, script};
-use crate::cue::{BorderStyle, Look, Placement, Text};
+use crate::cue::{BorderStyle, Look, Placement, Text, Turn};
 
 fn look(text: &Text, at: usize) -> Look {
     text.spans[at].look.unwrap()
@@ -46,6 +46,7 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
             outline_width: [2.0; 2],
             shadow_offset: [1.5; 2],
             spacing: 0.0,
+            turn: Turn::NONE,
         }
     );
     assert!(!text.spans[0].italic && !text.spans[0].bold);

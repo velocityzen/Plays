@@ -40,6 +40,9 @@ pub(crate) struct Scene {
     /// and their edges, each shape's in a run. See `ClipShape`.
     pub(crate) clip_shapes: Vec<ClipShape>,
     pub(crate) clip_edges: Vec<ClipEdge>,
+    /// Plays: what this frame's sprites are drawn through. See
+    /// `Projection`.
+    pub(crate) projections: Vec<ProjectionMatrix>,
 }
 
 impl Scene {
@@ -58,6 +61,20 @@ impl Scene {
         self.visualizers.clear();
         self.clip_shapes.clear();
         self.clip_edges.clear();
+        self.projections.clear();
+    }
+
+    /// Plays: add `projection`, in device pixels, for sprites to be drawn
+    /// through, numbered from 1, as their `projection`s name it.
+    pub(crate) fn push_projection(&mut self, projection: &Projection) -> u32 {
+        let [r0, r1, r2] = projection.matrix;
+        let row = |[a, b, c]: [f32; 3]| [a, b, c, 0.];
+        self.projections.push(ProjectionMatrix {
+            rows: [row(r0), row(r1), row(r2)],
+            least: projection.floor,
+            pad: [0; 3],
+        });
+        self.projections.len() as u32
     }
 
     /// Plays: add a shape of `edges` to clip to, or (`inverse`) out of,
@@ -146,9 +163,14 @@ impl Scene {
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
-        let clipped_bounds = primitive
-            .bounds()
-            .intersect(&primitive.content_mask().bounds);
+        // Plays: where it shows, if it's drawn through a projection.
+        let bounds = match primitive.projection() {
+            Some(projection @ 1..) => {
+                self.projections[projection as usize - 1].bounds(primitive.bounds())
+            }
+            _ => *primitive.bounds(),
+        };
+        let clipped_bounds = bounds.intersect(&primitive.content_mask().bounds);
 
         if clipped_bounds.is_empty() {
             return;
@@ -212,12 +234,24 @@ impl Scene {
         // Plays: the shapes what's replayed is clipped to, added again once
         // each, and numbered as they are now.
         let mut shapes = vec![0; prev_scene.clip_shapes.len()];
+        // And the projections it's drawn through.
+        let mut projections = vec![0; prev_scene.projections.len()];
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive) => {
                     let mut primitive = primitive.clone();
                     if let Some(shape) = primitive.clip_shape_mut() {
                         *shape = self.replay_clip_shape(*shape, prev_scene, &mut shapes);
+                    }
+                    if let Some(projection) = primitive.projection_mut()
+                        && *projection != 0
+                    {
+                        let at = *projection as usize - 1;
+                        if projections[at] == 0 {
+                            self.projections.push(prev_scene.projections[at]);
+                            projections[at] = self.projections.len() as u32;
+                        }
+                        *projection = projections[at];
                     }
                     self.insert_primitive(primitive);
                 }
@@ -353,6 +387,24 @@ impl Primitive {
         }
     }
 
+    /// Plays: the `Projection` it's drawn through, if it can be, numbered
+    /// from 1, or 0 for none.
+    fn projection(&self) -> Option<u32> {
+        match self {
+            Primitive::MonochromeSprite(sprite) => Some(sprite.projection),
+            Primitive::PolychromeSprite(sprite) => Some(sprite.projection),
+            _ => None,
+        }
+    }
+
+    fn projection_mut(&mut self) -> Option<&mut u32> {
+        match self {
+            Primitive::MonochromeSprite(sprite) => Some(&mut sprite.projection),
+            Primitive::PolychromeSprite(sprite) => Some(&mut sprite.projection),
+            _ => None,
+        }
+    }
+
     /// Plays: the `ClipShape` it's clipped to, if it can be.
     fn clip_shape_mut(&mut self) -> Option<&mut u32> {
         match self {
@@ -389,6 +441,100 @@ pub(crate) struct ClipShape {
 pub(crate) struct ClipEdge {
     pub from: Point<ScaledPixels>,
     pub to: Point<ScaledPixels>,
+}
+
+/// Plays: a projective transform of the plane that glyphs and images are
+/// drawn through (see `Window::with_projection`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Projection {
+    /// By rows: a point (x, y) shows at (X / W, Y / W), where (X, Y, W) is
+    /// this times (x, y, 1).
+    pub matrix: [[f32; 3]; 3],
+    /// The least W, past 0, so what would be behind the eye shows far off
+    /// in front of it.
+    pub floor: f32,
+    /// How many times as wide glyphs are drawn first, about their origins.
+    pub stretch: f32,
+}
+
+impl Projection {
+    /// Drawn as it is.
+    pub const IDENTITY: Self = Self {
+        matrix: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        floor: f32::MIN_POSITIVE,
+        stretch: 1.,
+    };
+
+    /// Where `point` shows.
+    pub fn apply(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let [across, down, w] = self.matrix.map(|[a, b, c]| a * x + b * y + c);
+        let w = w.max(self.floor);
+        [across / w, down / w]
+    }
+
+    /// `inner`, then this, its floor the greater, its stretch both.
+    pub fn after(&self, inner: &Self) -> Self {
+        let (a, b) = (self.matrix, inner.matrix);
+        Self {
+            matrix: std::array::from_fn(|row| {
+                std::array::from_fn(|column| (0..3).map(|k| a[row][k] * b[k][column]).sum())
+            }),
+            floor: self.floor.max(inner.floor),
+            stretch: self.stretch * inner.stretch,
+        }
+    }
+
+    /// The same, in units `scale` times as many: device pixels for logical
+    /// ones.
+    pub(crate) fn scaled(&self, scale: f32) -> Self {
+        let [[a, b, c], [d, e, f], [g, h, i]] = self.matrix;
+        Self {
+            matrix: [
+                [a, b, c * scale],
+                [d, e, f * scale],
+                [g / scale, h / scale, i],
+            ],
+            ..*self
+        }
+    }
+}
+
+/// Plays: a `Projection`, in device pixels, as shaders read it: its
+/// matrix's rows, each padded to four, and its floor, the least W.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub(crate) struct ProjectionMatrix {
+    pub rows: [[f32; 4]; 3],
+    pub least: f32,
+    pub pad: [u32; 3],
+}
+
+impl ProjectionMatrix {
+    /// Around where `bounds` shows through it.
+    pub(crate) fn bounds(&self, bounds: &Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        let (min, max) = (bounds.origin, bounds.bottom_right());
+        let corners = [
+            (min.x, min.y),
+            (max.x, min.y),
+            (min.x, max.y),
+            (max.x, max.y),
+        ];
+        let [r0, r1, r2] = self.rows;
+        let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for (x, y) in corners {
+            let at = |[a, b, c, _]: [f32; 4]| a * x.0 + b * y.0 + c;
+            let w = at(r2).max(self.least);
+            for (axis, row) in [r0, r1].into_iter().enumerate() {
+                let shown = at(row) / w;
+                low[axis] = low[axis].min(shown);
+                high[axis] = high[axis].max(shown);
+            }
+        }
+        Bounds::from_corners(
+            point(ScaledPixels(low[0]), ScaledPixels(low[1])),
+            point(ScaledPixels(high[0]), ScaledPixels(high[1])),
+        )
+    }
 }
 
 #[cfg_attr(
@@ -1135,6 +1281,10 @@ pub(crate) struct MonochromeSprite {
     pub color: Hsla,
     pub tile: AtlasTile,
     pub transformation: TransformationMatrix,
+    /// Plays: the `Projection` it's drawn through, numbered from 1, or 0
+    /// for none, and padding to a multiple of 8, as WGSL lays it out.
+    pub projection: u32,
+    pub projection_pad: u32,
 }
 
 impl From<MonochromeSprite> for Primitive {
@@ -1162,6 +1312,10 @@ pub(crate) struct PolychromeSprite {
     pub smoothing_pad: u32,
     /// Plays: the part of the image shown, and turned or mirrored how.
     pub content: ContentTransform,
+    /// Plays: the `Projection` it's drawn through, numbered from 1, or 0
+    /// for none, and padding to a multiple of 8, as WGSL lays it out.
+    pub projection: u32,
+    pub projection_pad: u32,
 }
 
 // Plays: WGSL puts `ContentTransform`'s vectors on 8-byte boundaries.

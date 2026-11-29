@@ -155,6 +155,8 @@ mod macos {
             // Plays: see `ClipShape`.
             "ClipShape".into(),
             "ClipEdge".into(),
+            // Plays: see `Projection`.
+            "ProjectionMatrix".into(),
         ]);
         config.no_includes = true;
         config.enumeration.prefix_with_name = true;

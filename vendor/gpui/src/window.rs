@@ -10,8 +10,8 @@ use crate::{
     Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
     MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PolychromeSprite, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
-    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    PolychromeSprite, Projection, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
+    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubscriberSet, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle, TextStyleRefinement,
@@ -862,6 +862,10 @@ pub struct Window {
     /// Plays: the `ClipShape` what's painted now is clipped to, from
     /// `with_clip_shape`, numbered from 1, or 0 for none.
     pub(crate) clip_shape: u32,
+    /// Plays: the `Projection` glyphs and images painted now are drawn
+    /// through, from `with_projection`, numbered from 1, or 0 for none,
+    /// and it, in logical pixels.
+    pub(crate) projection: (u32, Projection),
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
@@ -1220,6 +1224,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             clip_shape: 0,
+            projection: (0, Projection::IDENTITY),
             element_opacity: 1.0,
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2428,6 +2433,56 @@ impl Window {
         result
     }
 
+    /// Plays: invoke `f`, whose glyphs, emoji, SVGs and images are drawn
+    /// through `projection`, in window coordinates, and then the one this
+    /// is within, if any (see `Projection`). What else it paints is painted
+    /// as it is. This method should only be called as part of the paint
+    /// phase of element drawing.
+    pub fn with_projection<R>(
+        &mut self,
+        projection: Projection,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        let (_, outer) = self.projection;
+        let projection = outer.after(&projection);
+        let scaled = projection.scaled(self.scale_factor());
+        let at = self.next_frame.scene.push_projection(&scaled);
+        let outer = std::mem::replace(&mut self.projection, (at, projection));
+        let result = f(self);
+        self.projection = outer;
+        result
+    }
+
+    /// Plays: glyphs and images painted now are drawn through a
+    /// `Projection`, and may show other than where they're painted.
+    pub fn projected(&self) -> bool {
+        self.projection.0 != 0
+    }
+
+    /// Plays: `bounds` of a glyph whose origin is `origin`, as much wider
+    /// about it as glyphs painted now are stretched, and the projection
+    /// they're drawn through.
+    fn stretched(
+        &self,
+        bounds: Bounds<ScaledPixels>,
+        origin: Point<ScaledPixels>,
+    ) -> (Bounds<ScaledPixels>, u32) {
+        let (projection, Projection { stretch, .. }) = self.projection;
+        if stretch == 1. {
+            return (bounds, projection);
+        }
+        let left = origin.x.0 + (bounds.origin.x.0 - origin.x.0) * stretch;
+        let stretched = Bounds {
+            origin: point(ScaledPixels(left), bounds.origin.y),
+            size: size(
+                ScaledPixels(bounds.size.width.0 * stretch),
+                bounds.size.height,
+            ),
+        };
+        (stretched, projection)
+    }
+
     /// Updates the global element offset relative to the current offset. This is used to implement
     /// scrolling. This method should only be called during the prepaint phase of element drawing.
     pub fn with_element_offset<R>(
@@ -2814,11 +2869,16 @@ impl Window {
 
         let scale_factor = self.scale_factor();
         let content_mask = self.content_mask();
-        let clipped_bounds = bounds.intersect(&content_mask.bounds);
+        let clipped_bounds = match self.projection.0 {
+            0 => bounds.intersect(&content_mask.bounds).scale(scale_factor),
+            // Plays: where it shows, if what's in it is drawn through a
+            // projection.
+            at => self.next_frame.scene.projections[at as usize - 1]
+                .bounds(&bounds.scale(scale_factor))
+                .intersect(&content_mask.bounds.scale(scale_factor)),
+        };
         if !clipped_bounds.is_empty() {
-            self.next_frame
-                .scene
-                .push_layer(clipped_bounds.scale(scale_factor));
+            self.next_frame.scene.push_layer(clipped_bounds);
         }
 
         let result = f(self);
@@ -2999,6 +3059,55 @@ impl Window {
                     .collect();
                 let within = (shape.outer as usize).checked_sub(1);
                 (edges, shape.inverse != 0, clipped, within)
+            })
+            .collect()
+    }
+
+    /// Plays: the projections the window drew last, for tests: each one's
+    /// matrix, in logical pixels, and its floor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_projections(&self) -> Vec<([[f32; 3]; 3], f32)> {
+        let scale_factor = self.scale_factor();
+        self.rendered_frame
+            .scene
+            .projections
+            .iter()
+            .map(|projection| {
+                let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = projection.rows;
+                let matrix = [
+                    [a, b, c / scale_factor],
+                    [d, e, f / scale_factor],
+                    [g * scale_factor, h * scale_factor, i],
+                ];
+                (matrix, projection.least)
+            })
+            .collect()
+    }
+
+    /// Plays: the glyphs and images the window drew last, for tests: each
+    /// one's bounds, and which of its projections it's drawn through, if
+    /// any.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_sprites(&self) -> Vec<(Bounds<Pixels>, Option<usize>)> {
+        let scale_factor = self.scale_factor();
+        let unscale = |value: ScaledPixels| px(value.0 / scale_factor);
+        let scene = &self.rendered_frame.scene;
+        let glyphs = scene
+            .monochrome_sprites
+            .iter()
+            .map(|sprite| (sprite.bounds, sprite.projection));
+        let images = scene
+            .polychrome_sprites
+            .iter()
+            .map(|sprite| (sprite.bounds, sprite.projection));
+        glyphs
+            .chain(images)
+            .map(|(bounds, projection)| {
+                let bounds = Bounds::new(
+                    point(unscale(bounds.origin.x), unscale(bounds.origin.y)),
+                    size(unscale(bounds.size.width), unscale(bounds.size.height)),
+                );
+                (bounds, (projection as usize).checked_sub(1))
             })
             .collect()
     }
@@ -3242,6 +3351,7 @@ impl Window {
                 origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
             };
+            let (bounds, projection) = self.stretched(bounds, glyph_origin);
             let content_mask = self.content_mask().scale(scale_factor);
             self.next_frame.scene.insert_primitive(MonochromeSprite {
                 order: 0,
@@ -3251,6 +3361,8 @@ impl Window {
                 color: color.opacity(element_opacity),
                 tile,
                 transformation: TransformationMatrix::unit(),
+                projection,
+                projection_pad: 0,
             });
         }
         Ok(())
@@ -3299,6 +3411,7 @@ impl Window {
                 origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
             };
+            let (bounds, projection) = self.stretched(bounds, glyph_origin);
             let content_mask = self.content_mask().scale(scale_factor);
             let opacity = self.element_opacity();
 
@@ -3314,6 +3427,8 @@ impl Window {
                 corner_smoothing: 0.,
                 smoothing_pad: 0,
                 content: ContentTransform::IDENTITY,
+                projection,
+                projection_pad: 0,
             });
         }
         Ok(())
@@ -3377,6 +3492,8 @@ impl Window {
             color: color.opacity(element_opacity),
             tile,
             transformation,
+            projection: self.projection.0,
+            projection_pad: 0,
         });
 
         Ok(())
@@ -3473,6 +3590,8 @@ impl Window {
             corner_smoothing: corner_smoothing.clamp(0., 1.),
             smoothing_pad: 0,
             content,
+            projection: self.projection.0,
+            projection_pad: 0,
         });
         Ok(())
     }

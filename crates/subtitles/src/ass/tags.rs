@@ -12,7 +12,7 @@ use super::drawing::Drawing;
 use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{
     Align, BorderStyle, Clip, DRAWN, Drawn, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll,
-    ShapeClip, Span, Styled, Syllable, Text, TextBuilder, Wrap, merge_spans,
+    ShapeClip, Span, Styled, Syllable, Text, TextBuilder, Turn, Wrap, merge_spans,
 };
 use crate::ycbcr::YCbCr;
 
@@ -163,16 +163,32 @@ struct State {
     scale: [f32; 2],
     /// `\fsp`, before `\fscx`.
     spacing: f32,
+    /// `\frx`, `\fry` and `\frz`, in degrees.
+    angles: [f32; 3],
+    /// `\fax` and `\fay`.
+    slant: [f32; 2],
 }
 
 impl State {
     /// How a letter looks in it, in a karaoke `syllable` if it's in one:
-    /// set apart by its spacing times `\fscx`, and, as libass skips it, not
-    /// drawn if either scale is none.
+    /// set apart by its spacing times `\fscx`, turned and slanted, stretched
+    /// by its scales, a thousand times at most either way, and, as libass
+    /// skips it, not drawn if either scale is none.
     fn letter(&self, syllable: Option<Syllable>) -> Look {
+        let [across, down] = self.scale;
+        let stretch = if across > 0.0 && down > 0.0 {
+            (across / down).clamp(1e-3, 1e3)
+        } else {
+            1.0
+        };
         let mut look = Look {
             karaoke: syllable.map(Karaoke::Due),
-            spacing: self.spacing * self.scale[0],
+            spacing: self.spacing * across,
+            turn: Turn {
+                angles: self.angles,
+                slant: self.slant,
+                stretch,
+            },
             ..self.look
         };
         if self.scale.contains(&0.0) {
@@ -203,11 +219,14 @@ impl State {
                 outline_width: [style.outline; 2],
                 shadow_offset: [style.shadow; 2],
                 spacing: 0.0,
+                turn: Turn::NONE,
             },
             font: style.font.clone(),
             size: style.size,
             scale: style.scale,
             spacing: style.spacing,
+            angles: [0.0, 0.0, style.angle],
+            slant: [0.0; 2],
         }
     }
 }
@@ -303,6 +322,10 @@ enum Change {
     /// them.
     Scale(Axes, Option<f32>),
     Spacing(Option<f32>),
+    /// `\frx`, `\fry` or `\frz`: around which axis, 0 to 2, in degrees.
+    Turn(usize, Option<f32>),
+    /// `\fax` or `\fay`: across, 0, or down, 1.
+    Slant(usize, Option<f32>),
     /// A color's red, green and blue, as 0xRRGGBB00.
     Color(Slot, Option<u32>),
     /// A color's alpha, or all four's, as ASS writes it: 0 for opaque.
@@ -458,6 +481,8 @@ struct Tagged {
     wrap: i32,
     /// A `\t` or `\org` keeps it where it is from others on its layer.
     fixed: bool,
+    /// Where its first `\org` turns it around.
+    origin: Option<(f32, f32)>,
     /// Its first vector `\clip` or `\iclip`.
     shape_clip: Option<ShapeClip>,
 }
@@ -626,6 +651,7 @@ impl Tagged {
                 script.map_or(0, |script| script.wrap)
             },
             fixed: false,
+            origin: None,
             shape_clip: None,
         };
         let mut pen = Pen::default();
@@ -722,8 +748,14 @@ impl Tagged {
             "pos" if self.position.is_none() => self.position = point(args).map(Position::At),
             "move" if self.position.is_none() => self.position = moving(args),
             "fad" | "fade" if self.fade.is_none() => self.fade = Fade::read(args),
-            // Kept where it is, as libass keeps it, whatever they say.
-            "org" => self.fixed |= args.all().0 == 2,
+            // Turned around the first, and kept where it is, as libass
+            // keeps it.
+            "org" => {
+                if let Some(at) = point(args) {
+                    self.fixed = true;
+                    self.origin.get_or_insert(at);
+                }
+            }
             // A drawing, the first of them, at a scale if it's given, a
             // whole number; a rectangle is a change, which `\t` takes it
             // toward, and a drawing within one is the line's.
@@ -853,13 +885,18 @@ impl Tagged {
         let first = first.unwrap_or(state);
         let size = sized(&first, base);
         let styled = base.margins.map(|margins| {
-            let [across, down] = first.scale;
-            let scale = if across == down { across } else { 1.0 };
+            // As tall as its `\fscy` makes it, or, where that's none and
+            // so what's in it isn't drawn, as its font is.
+            let scale = match first.scale[1] {
+                down if down > 0.0 => down,
+                _ => 1.0,
+            };
             Styled {
                 canvas: base.canvas,
                 alignment,
                 margins,
                 position,
+                origin: self.origin,
                 font: first.font,
                 size: first.size * scale,
                 scale,
@@ -1141,6 +1178,11 @@ fn change(name: &str, args: Args) -> Option<Change> {
         // Whatever it's given.
         "fsc" => Change::Scale(Axes::Both, None),
         "fsp" => Change::Spacing(number),
+        "frx" => Change::Turn(0, number),
+        "fry" => Change::Turn(1, number),
+        "frz" | "fr" => Change::Turn(2, number),
+        "fax" => Change::Slant(0, number),
+        "fay" => Change::Slant(1, number),
         "shad" => Change::Shadow(Axes::Both, number),
         "xshad" => Change::Shadow(Axes::Across, number),
         "yshad" => Change::Shadow(Axes::Down, number),
@@ -1212,6 +1254,15 @@ impl Change {
             Self::Spacing(spacing) => {
                 state.spacing =
                     spacing.map_or(style.spacing, |spacing| toward(state.spacing, spacing, k));
+            }
+            Self::Turn(axis, angle) => {
+                let now = state.angles[axis];
+                state.angles[axis] =
+                    angle.map_or(style.angles[axis], |angle| toward(now, angle, k));
+            }
+            Self::Slant(axis, slant) => {
+                let now = state.slant[axis];
+                state.slant[axis] = slant.map_or(style.slant[axis], |slant| toward(now, slant, k));
             }
             Self::Color(slot, rgb) => {
                 let rgb = rgb.unwrap_or_else(|| slot.of(&style.look));

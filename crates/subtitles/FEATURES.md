@@ -21,8 +21,8 @@ Read:
   their own and FFmpeg's conversions; LayoutResX and LayoutResY
 - `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
   fields: name, font, size, four colours, bold, italic, underline,
-  strikeout, ScaleX, ScaleY, Spacing, BorderStyle 1, 3 and 4, outline,
-  shadow, alignment (SSA's too), margins
+  strikeout, ScaleX, ScaleY, Spacing, Angle, BorderStyle 1, 3 and 4,
+  outline, shadow, alignment (SSA's too), margins
 - SSA's back colour for outlines, half see-through shadows, AlphaLevel
 - a line's style and `\r`'s by name as libass finds them, the last of a
   name, else the last Default
@@ -37,12 +37,12 @@ Read:
   `\b` and weights `\i` `\u` `\s` `\r` `\rStyle`
 - `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\xbord` `\ybord` `\shad`
   `\xshad` `\yshad`
-- `\an` `\a` `\pos` `\move` `\q`; `\org` only as keeping a line in
-  place
+- `\an` `\a` `\pos` `\move` `\q`; `\org`, the first
+- `\frx` `\fry` `\frz` `\fr` `\fax` `\fay`
 - `\clip` `\iclip`: rectangles; drawings, at a scale, the first of them
 - `\fad` `\fade`
-- `\t` on colours, alphas, sizes, scales, spacing, outlines, shadows and
-  clips; other tags in it at once
+- `\t` on colours, alphas, sizes, scales, spacing, angles, slants,
+  outlines, shadows and clips; other tags in it at once
 - `\k` `\ko` `\kf` `\K` `\kt`, timed as libass times them, lengths less
   than none too
 - Effects: `Banner`, `Scroll up`, `Scroll down`, as libass reads them; a
@@ -73,8 +73,15 @@ Drawn:
 - in the fonts `[Fonts]` and the file's attachments bring (`Fonts`), each
   of a collection, before those installed; by family, full or PostScript
   name, in any case
-- the first letter's `\fscx` and `\fscy`, where alike; a scale of none
-  not drawn
+- the first letter's `\fscy`, unless it's none; letters stretched by
+  `\fscx` over `\fscy` about their origins, a thousand times at most
+  either way; a scale of none not drawn
+- turned and slanted as libass turns them, about `\org` or the
+  alignment's point, each run of a look through its own projection, a
+  drawing slanted from its own top; shadows off where their line shows;
+  nothing of what's behind the eye; on screen through the gpui fork's
+  projections, in screenshots and Picture in Picture drawn apart and
+  warped
 - BorderStyle 3: a box behind each run with an outline or shadow, in its
   own colours and widths, a pixel out at least, scaled twice as VSFilter
   scales it; BorderStyle 4: one box behind the line, as far out as its
@@ -116,9 +123,8 @@ Different on purpose:
 
 To do:
 
-- MM-589 turning, unequal scales, blur, fonts and
-  sizes changed mid-line (a rasterizer of our own), and with it outlines
-  and shadows as one shape on screen
+- MM-589 blur, fonts and sizes changed mid-line (a rasterizer of our
+  own), and with it outlines and shadows as one shape on screen
 - MM-603 `@` fonts, Language, base direction
 
 ## SubRip (SRT)

@@ -188,6 +188,7 @@ pub fn render_offscreen(
         backdrops,
         &[],
         &[],
+        None,
     )
 }
 
@@ -203,5 +204,26 @@ pub fn render_offscreen_clipped(
     sprites: &[(crate::Bounds<crate::Pixels>, bool)],
     shapes: &[(&[[crate::Point<crate::Pixels>; 2]], bool)],
 ) -> Vec<[f32; 4]> {
-    crate::platform::metal_renderer::render_offscreen(size, quads, &[], &[], shapes, sprites)
+    crate::platform::metal_renderer::render_offscreen(size, quads, &[], &[], shapes, sprites, None)
+}
+
+/// Plays: draws `sprites` as `render_offscreen_clipped` does, but through
+/// `projection` (see `Window::with_projection`), their tiles fading in from
+/// none at their left texels to all at their right ones. On Metal, for
+/// now.
+#[cfg(target_os = "macos")]
+pub fn render_offscreen_projected(
+    size: crate::Size<crate::DevicePixels>,
+    sprites: &[(crate::Bounds<crate::Pixels>, bool)],
+    projection: crate::Projection,
+) -> Vec<[f32; 4]> {
+    crate::platform::metal_renderer::render_offscreen(
+        size,
+        &[],
+        &[],
+        &[],
+        &[],
+        sprites,
+        Some(projection),
+    )
 }
