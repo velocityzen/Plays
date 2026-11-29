@@ -30,7 +30,7 @@
 # clip-dvdsub.mkv  clip.mp4 with DVD subtitles at clip.srt's cue times: a
 #                white bar outlined in black, low in the picture for the
 #                first cue and high for the second (written here as VobSub,
-#                as FFmpeg turns only pictures into picture subtitles)
+#                as FFmpeg turns only images into bitmap subtitles)
 # clip-odd-colors.mkv  2 s of a flat 10-bit FFV1 picture whose Matroska
 #                colors say primaries 15, transfer 40 and matrix 30,
 #                numbers FFmpeg has no names for
