@@ -43,14 +43,18 @@ pub const COMMANDS: &[Spec] = &[
          language, title, codec, format, default, forced, hearing_impaired, file}]}, \
          picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
          picture: {turns, mirrored, aspect_ratio, crop}, chapter, chapters: [{number, name, start, end}], \
-         casting: {id, kind, name} or null, output: {id, name} or null, visible}: its \
-         window's id and title, times in seconds (duration null for a live stream), frames \
+         casting: {id, kind, name} or null, output: {id, name} or null, visible, \
+         skip: {label, to} or {label, countdown} or null, stays}: its window's id and \
+         title, times in seconds (duration null for a live stream), frames \
          a second (null for sound alone), whether it waits for data to play from (just \
          opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters \
          numbered from 1, the tracks picked and the chapter by number or null, whether the \
-         subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, the output it plays through of its own, and \
+         subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, the output it plays through of its own, \
          the panels over its video it shows, of controls, top_bar, track_switcher and \
-         notes.",
+         notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro \
+         or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of \
+         the countdown to it, or null while it doesn't count down; and whether going on \
+         to the next file is called off (block.playback.stay).",
         |_, target, cx| {
             let (window, block) = target::block(target, cx)?;
             target::read(window, cx)?

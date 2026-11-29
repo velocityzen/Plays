@@ -104,7 +104,7 @@ impl Workspace {
     pub fn inspect_block(&self, block: &Entity<PlayerView>, cx: &App) -> Option<Value> {
         let at = self.blocks.iter().position(|t| t.view == *block)?;
         let front = self.active_view().as_ref() == Some(block);
-        let mut inspected = placed(block.read(cx).inspect(), at, front);
+        let mut inspected = placed(block.read(cx).inspect(cx), at, front);
         inspected.insert("window".into(), json!(self.id().to_string()));
         inspected.insert("window_title".into(), json!(self.title()));
         Some(Value::Object(inspected))

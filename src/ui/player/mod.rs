@@ -23,7 +23,6 @@ mod sound;
 pub mod speed;
 mod sync;
 mod tracks;
-mod up_next;
 mod visualizer;
 
 use std::cell::Cell;
@@ -439,19 +438,18 @@ impl PlayerView {
         self.neighbors.as_ref()?.next_episode(self.file()?)
     }
 
-    /// Once this file has played to its end, play on, playing: the next
-    /// file in its playlist, if it has one, else, as Settings say, its next
-    /// episode in its folder (`Neighbors::next_episode`).
+    /// Once this file has played to its end, play on, playing, as
+    /// `State::plays_on` says (`skip`): the next file in its playlist, if it has
+    /// one, else its next episode in its folder (`Neighbors::next_episode`).
     fn play_on(&mut self, cx: &mut Context<Self>) {
-        if !self.playback.played_out() || self.stays {
+        if !self.playback.played_out() || !self.skip_state(cx).plays_on() {
             return;
         }
         let next = match &mut self.playlist {
             Some(playlist) => playlist.step(1),
-            None if cx.global::<Settings>().play_next_episode => self
+            None => self
                 .next_episode()
                 .map(|next| Source::File(next.to_owned())),
-            None => None,
         };
         if let Some(next) = next {
             self.switch_to(next, true, cx);
@@ -813,9 +811,7 @@ impl PlayerView {
         let bars = self.render_bars(&reveal, info.as_deref(), &theme, window, cx);
         let osd = self.render_osd(window, cx);
         let console = self.render_console();
-        // The countdown to the next file shows where skipping's button
-        // would, in its place.
-        let skip = self.render_up_next(cx).or_else(|| self.render_skip(cx));
+        let skip = self.skip_now(cx).map(|skip| self.render_skip(skip, cx));
 
         let surface = self.render_surface(window, cx);
 

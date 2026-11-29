@@ -1,234 +1,259 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle, point, px};
-
 use super::*;
-use crate::media::Source;
-use crate::media::tests::made::{kept, made_in};
-use crate::ui::player::osd::Osd;
-use crate::ui::player::playlist::Playlist;
-use crate::ui::testing;
-use crate::ui::workspace::Workspace;
 
-/// `from`, copied as `name` in the media made for the tests, and again
-/// once it's made another way.
-fn copied(name: &str, from: &Path) -> PathBuf {
-    let how = fs::read_to_string(from.with_added_extension("made")).unwrap_or_default();
-    let recipe = format!("a copy of {}, made by {how}", from.display());
-    made_in(&kept(), name, &recipe, |into| {
-        fs::copy(from, into)
-            .map(drop)
-            .map_err(|err| err.to_string())
+/// A video long enough to count down.
+const LONG: f64 = 100.;
+/// A video a minute long or shorter: too short to count down.
+const SHORT: f64 = 50.;
+
+/// Next Episode, not counting down: past credits it ends with, or once
+/// going on is called off.
+const NEXT: Option<Skip> = Some(Skip::Next { countdown: None });
+
+/// What a file's chapters hold at its end.
+#[derive(Clone, Copy, Debug)]
+enum Has {
+    /// No chapters.
+    NoCredits,
+    /// Credits from 30 s before its end to 10 s before it, then a scene.
+    CreditsThenAScene,
+    /// Credits from 30 s before its end to it.
+    CreditsToTheEnd,
+    /// Credits from 30 s before its end to a hair before it, as they may
+    /// end.
+    CreditsNearlyToTheEnd,
+}
+
+use Has::*;
+
+impl Has {
+    /// The chapters of a file `duration` long: its story, then what it has.
+    fn chapters(self, duration: f64) -> Vec<Chapter> {
+        let end = match self {
+            NoCredits => return Vec::new(),
+            CreditsThenAScene => duration - 10.,
+            CreditsToTheEnd => duration,
+            CreditsNearlyToTheEnd => duration - 0.3,
+        };
+        let mut chapters = vec![
+            chapter(0., duration - 30., "Story"),
+            chapter(duration - 30., end, "Credits"),
+        ];
+        if end < duration {
+            chapters.push(chapter(end, duration, "Scene"));
+        }
+        chapters
+    }
+}
+
+fn chapter(start: f64, end: f64, title: &str) -> Chapter {
+    Chapter {
+        start,
+        end,
+        title: Some(title.into()),
+    }
+}
+
+/// A video `duration` long with what it `has`, `left` seconds before its
+/// end, `after` after it.
+fn video(duration: f64, has: Has, left: f64, after: After) -> State {
+    State {
+        chapters: has.chapters(duration),
+        position: duration - left,
+        duration: Some(duration),
+        video: true,
+        after,
+        stays: false,
+    }
+}
+
+/// Next Episode, counting down with `left` seconds left.
+fn counting(left: f64) -> Option<Skip> {
+    Some(Skip::Next {
+        countdown: Some(left),
     })
 }
 
-/// A folder of episodes `1.mkv`, `10.mkv` and `2.mkv`, the first an
-/// `episode`, so that by name `10.mkv` comes after it, and by number
-/// `2.mkv`: the first and the others.
-fn numbered() -> (PathBuf, PathBuf, PathBuf) {
-    let (first, second) = testing::episodes();
-    (
-        copied("numbered/1.mkv", &first),
-        copied("numbered/10.mkv", &second),
-        copied("numbered/2.mkv", &second),
-    )
+fn skip_credits(to: f64) -> Option<Skip> {
+    Some(Skip::Past(Part::Credits, to))
 }
 
-/// Whether `block` comes to play `path`.
-fn comes_to(block: &Entity<PlayerView>, path: &Path, cx: &mut VisualTestContext) -> bool {
-    testing::wait_until(cx, |cx| {
-        block.read_with(cx, |view, _| view.file() == Some(path))
-    })
+/// Each row's file shows Skip as it says, and plays on once it ends, or
+/// not.
+#[track_caller]
+fn check(rows: &[(State, Option<Skip>)], plays_on: bool) {
+    for (state, skip) in rows {
+        assert_eq!(state.skip(), *skip, "what Skip is, {state:?}");
+        assert_eq!(state.plays_on(), plays_on, "plays on, {state:?}");
+    }
 }
 
-/// The block `window` opens `path` in, paused, once it's open and its
-/// folder looked through.
-fn opened(
-    window: WindowHandle<Workspace>,
-    path: &Path,
-    cx: &mut VisualTestContext,
-) -> Entity<PlayerView> {
-    let paths = vec![path.to_owned()];
-    window
-        .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
-        .unwrap();
-    let block = |cx: &TestAppContext| {
-        window
-            .read_with(cx, |workspace, _| workspace.players().first().cloned())
-            .unwrap()
+#[test]
+fn a_long_video_going_on_counts_down_to_it_over_its_last_seconds() {
+    let on = |has, left| video(LONG, has, left, After::GoesOn);
+    check(
+        &[
+            (on(NoCredits, 40.), None),
+            (on(NoCredits, 12.), counting(12.)),
+            (on(CreditsThenAScene, 20.), skip_credits(90.)),
+            // Over the credits and the scene after, skipping both.
+            (on(CreditsThenAScene, 12.), counting(12.)),
+            (on(CreditsThenAScene, 5.), counting(5.)),
+            (on(CreditsToTheEnd, 20.), NEXT),
+            (on(CreditsToTheEnd, 12.), counting(12.)),
+        ],
+        true,
+    );
+    assert!(on(NoCredits, 40.).goes_on(), "to be called off");
+}
+
+#[test]
+fn called_off_a_long_video_shows_next_episode_over_its_last_seconds_and_stays() {
+    let stays = |has, left| State {
+        stays: true,
+        ..video(LONG, has, left, After::GoesOn)
     };
-    let ready = testing::wait_until(cx, |cx| {
-        block(cx).is_some_and(|block| {
-            block.read_with(cx, |view, _| {
-                view.player().is_known() && view.folder_files().is_some()
-            })
-        })
-    });
-    assert!(ready, "{} opens", path.display());
-    let block = block(cx).unwrap();
-    block.update(cx, |view, cx| {
-        view.pause();
-        view.seek(0.0);
-        cx.notify();
-    });
-    block
+    check(
+        &[
+            // Before them, as it would.
+            (stays(CreditsThenAScene, 20.), skip_credits(90.)),
+            (stays(CreditsThenAScene, 12.), NEXT),
+            (stays(CreditsToTheEnd, 12.), NEXT),
+            (stays(NoCredits, 0.), NEXT),
+        ],
+        false,
+    );
+    assert!(stays(NoCredits, 12.).goes_on(), "called off");
 }
 
-/// What skipping `block` does once it's at `time`.
-fn skip_at(block: &Entity<PlayerView>, time: f64, cx: &mut VisualTestContext) -> Option<Skip> {
-    block.update(cx, |view, cx| {
-        view.seek(time);
-        cx.notify();
-    });
-    let there = testing::wait_until(cx, |cx| {
-        block.read_with(cx, |view, _| (view.position() - time).abs() < 0.05)
-    });
-    assert!(
-        there,
-        "at {}",
-        block.read_with(cx, |view, _| view.position())
+#[test]
+fn a_next_episode_played_only_by_hand_counts_nothing_down_but_credits_to_the_end_skip_to_it() {
+    let by_hand = |has, left| video(LONG, has, left, After::ByHand);
+    check(
+        &[
+            (by_hand(NoCredits, 12.), None),
+            (by_hand(CreditsThenAScene, 12.), skip_credits(90.)),
+            (by_hand(CreditsToTheEnd, 12.), NEXT),
+            (by_hand(CreditsNearlyToTheEnd, 12.), NEXT),
+        ],
+        false,
     );
-    block.read_with(cx, |view, cx| view.skip_now(cx))
+    assert!(!by_hand(NoCredits, 12.).goes_on(), "nothing to call off");
 }
 
-/// The note `block` shows, if any.
-fn noted(block: &Entity<PlayerView>, cx: &VisualTestContext) -> Option<String> {
-    block.read_with(cx, |view, _| match &view.osd {
-        Some((Osd::Text(text), _)) => Some(text.to_string()),
-        _ => None,
-    })
+#[test]
+fn with_nothing_next_credits_to_the_end_are_left_to_play() {
+    let last = |has, left| video(LONG, has, left, After::Nothing);
+    check(
+        &[
+            (last(NoCredits, 12.), None),
+            (last(CreditsThenAScene, 12.), skip_credits(90.)),
+            (last(CreditsToTheEnd, 12.), None),
+            (last(CreditsNearlyToTheEnd, 12.), None),
+        ],
+        false,
+    );
+    assert!(!last(NoCredits, 12.).goes_on(), "nothing to call off");
 }
 
-#[gpui::test]
-fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppContext) {
-    let (first, second) = testing::episodes();
-    let (window, mut cx) = testing::start(cx);
-    let block = opened(window, &first, &mut cx);
-
-    assert_eq!(
-        skip_at(&block, 0.0, &mut cx),
-        Some(Skip::Past(Part::Intro, 1.0))
-    );
-    assert_eq!(Skip::Past(Part::Intro, 1.0).label(), "Skip Intro");
-    assert_eq!(Skip::Past(Part::Credits, 6.0).label(), "Skip Credits");
-    // A note's button, as round as the note it's on and as far in all
-    // round.
-    let (note, button) = (
-        testing::find(&mut cx, "skip-note"),
-        testing::find(&mut cx, "skip"),
-    );
-    let inset = panel::NOTE_PADDING_Y;
-    assert_eq!(button.origin, note.origin + point(inset, inset));
-    assert_eq!(button.size.width, note.size.width - inset * 2.);
-    assert_eq!(button.size.height, note.size.height - inset * 2.);
-    // A press on it doesn't drag the window by the picture under it.
-    testing::drag_by(&mut cx, "skip", point(px(-40.), px(-30.)));
-    assert_eq!(block.read_with(&cx, |view, _| view.window_moves), 0);
-    skip_at(&block, 0.0, &mut cx);
-    testing::click(&mut cx, "skip");
-    let past = testing::wait_until(&mut cx, |cx| {
-        block.read_with(cx, |view, _| (view.position() - 1.0).abs() < 0.05)
-    });
-    assert!(past, "past the intro");
-    assert!(
-        !testing::shows(&mut cx, "skip"),
-        "its story: nothing to skip"
-    );
-    block.update(&mut cx, |view, cx| view.skip(cx));
-    assert_eq!(noted(&block, &cx).as_deref(), Some("Nothing to skip"));
-
-    // Credits it ends with: the next episode in its folder.
-    assert_eq!(skip_at(&block, 2.2, &mut cx), Some(Skip::NextEpisode));
-    assert_eq!(Skip::NextEpisode.label(), "Next Episode");
-    testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &second, &mut cx), "the next episode plays");
-}
-
-#[gpui::test]
-fn skipping_plays_the_next_file_while_next_episode_shows(cx: &mut TestAppContext) {
-    let Some(long) = testing::long_video() else {
-        return;
+#[test]
+fn a_short_video_or_a_sound_file_counts_nothing_down_but_plays_on() {
+    let short = |has, left| video(SHORT, has, left, After::GoesOn);
+    let sound = |has, left| State {
+        video: false,
+        ..video(LONG, has, left, After::GoesOn)
     };
-    let next = testing::fixture("clip.mp4");
-    let (window, mut cx) = testing::start(cx);
-    let block = opened(window, &long, &mut cx);
-    let playlist = Playlist::new(vec![Source::File(long.clone()), Source::File(next.clone())]);
-    block.update(&mut cx, |view, _| view.playlist = playlist);
-    let duration = block.read_with(&cx, |view, _| view.duration().expect("its length"));
+    check(
+        &[
+            (short(NoCredits, 12.), None),
+            (short(CreditsThenAScene, 12.), skip_credits(40.)),
+            (short(CreditsToTheEnd, 12.), NEXT),
+            // A minute long, no more.
+            (video(LEAST, NoCredits, 12., After::GoesOn), None),
+            (sound(NoCredits, 12.), None),
+            (sound(CreditsThenAScene, 12.), skip_credits(90.)),
+            (sound(CreditsToTheEnd, 12.), NEXT),
+        ],
+        true,
+    );
+    let called_off = State {
+        stays: true,
+        ..short(NoCredits, 12.)
+    };
+    check(&[(called_off, None)], false);
+}
 
+#[test]
+fn an_intro_is_skipped_past_and_one_running_to_the_end_left_to_play() {
+    let with = |chapters| State {
+        chapters,
+        ..video(LONG, NoCredits, 80., After::GoesOn)
+    };
+    let cold_open = chapter(0., 10., "Story");
+    let opening = with(vec![
+        cold_open.clone(),
+        chapter(10., 30., "Intro"),
+        chapter(30., LONG, "Story"),
+    ]);
+    let to_the_end = with(vec![cold_open, chapter(10., LONG, "Intro")]);
+    check(
+        &[
+            (opening, Some(Skip::Past(Part::Intro, 30.))),
+            (to_the_end, None),
+        ],
+        true,
+    );
+}
+
+#[test]
+fn its_button_says_what_it_does() {
+    assert_eq!(Skip::Past(Part::Intro, 1.).label(), "Skip Intro");
+    assert_eq!(Skip::Past(Part::Credits, 6.).label(), "Skip Credits");
+    assert_eq!(NEXT.unwrap().label(), "Next Episode");
+    assert_eq!(counting(3.).unwrap().label(), "Next Episode");
+}
+
+#[test]
+fn a_playlist_goes_on_to_its_next_file_and_a_folder_to_its_next_episode_as_settings_say() {
+    // A playlist plays through, whatever Settings say.
+    assert_eq!(After::in_playlist(true), After::GoesOn);
+    assert_eq!(After::in_playlist(false), After::Nothing);
+    assert_eq!(After::in_folder(true, true), After::GoesOn);
+    assert_eq!(After::in_folder(true, false), After::ByHand);
+    assert_eq!(After::in_folder(false, true), After::Nothing);
+    assert_eq!(After::in_folder(false, false), After::Nothing);
+}
+
+#[test]
+fn a_video_over_a_minute_counts_down_its_last_15_seconds() {
+    assert_eq!(last_seconds(30., 100., false), None, "not yet");
+    assert_eq!(last_seconds(84.9, 100., false), None);
+    assert_eq!(last_seconds(85., 100., false), counting(15.));
+    assert_eq!(last_seconds(99.5, 100., false), counting(0.5));
+    assert_eq!(last_seconds(100., 100., false), None, "over at its end");
     assert_eq!(
-        skip_at(&block, duration - 30., &mut cx),
+        last_seconds(50., 60., false),
         None,
-        "no chapters"
+        "a minute long, no more"
     );
     assert_eq!(
-        skip_at(&block, duration - 10., &mut cx),
-        Some(Skip::NextEpisode),
-        "as its countdown to it shows"
+        last_seconds(50.5, 60.5, false),
+        counting(10.),
+        "a little over"
     );
-    block.update(&mut cx, |view, cx| view.stay(cx));
-    assert_eq!(
-        skip_at(&block, duration - 10., &mut cx),
-        Some(Skip::NextEpisode),
-        "and the button, once going on is called off"
-    );
-    block.update(&mut cx, |view, cx| view.skip(cx));
-    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
+    // Called off, Next Episode shows without counting, through the end.
+    assert_eq!(last_seconds(85., 100., true), NEXT);
+    assert_eq!(last_seconds(100., 100., true), NEXT);
+    assert_eq!(last_seconds(84.9, 100., true), None);
+    assert_eq!(last_seconds(55., 60., true), None);
 }
 
-#[gpui::test]
-fn the_next_episode_is_the_one_numbered_one_more_not_the_next_by_name(cx: &mut TestAppContext) {
-    let (first, _, two) = numbered();
-    let (window, mut cx) = testing::start(cx);
-    let block = opened(window, &first, &mut cx);
-    assert_eq!(skip_at(&block, 2.2, &mut cx), Some(Skip::NextEpisode));
-    testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &two, &mut cx), "2.mkv plays, not 10.mkv");
-}
-
-#[gpui::test]
-fn in_a_playlist_the_next_episode_is_its_next_file(cx: &mut TestAppContext) {
-    let (first, ten, _) = numbered();
-    let (window, mut cx) = testing::start(cx);
-    let block = opened(window, &first, &mut cx);
-    let playlist = |files: [&PathBuf; 2]| {
-        let mut playlist =
-            Playlist::new(files.map(|file| Source::File(file.clone())).into()).unwrap();
-        playlist.go_to(&Source::File(first.clone()));
-        Some(playlist)
-    };
-
-    // Last in it: none, though its folder has one numbered one more.
-    block.update(&mut cx, |view, _| view.playlist = playlist([&ten, &first]));
-    assert_eq!(skip_at(&block, 2.2, &mut cx), None);
-
-    block.update(&mut cx, |view, _| view.playlist = playlist([&first, &ten]));
-    assert_eq!(skip_at(&block, 2.2, &mut cx), Some(Skip::NextEpisode));
-    testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &ten, &mut cx), "its next, numbered or not");
-}
-
-#[gpui::test]
-fn credits_are_left_to_play_where_none_is_numbered_one_more(cx: &mut TestAppContext) {
-    let (first, second) = testing::episodes();
-    let first = copied("unnumbered/1.mkv", &first);
-    copied("unnumbered/3.mkv", &second);
-    let (window, mut cx) = testing::start(cx);
-    let block = opened(window, &first, &mut cx);
-    assert!(
-        block.read_with(&cx, |view, _| view.has_beside(1)),
-        "3.mkv is next by name"
-    );
-    assert_eq!(skip_at(&block, 2.2, &mut cx), None);
-    assert!(!testing::shows(&mut cx, "skip"));
-}
-
-#[gpui::test]
-fn credits_a_last_episode_ends_with_are_left_to_play(cx: &mut TestAppContext) {
-    let last = testing::episode("last-episode");
-    let (window, mut cx) = testing::start(cx);
-    let block = opened(window, &last, &mut cx);
-    assert_eq!(skip_at(&block, 2.2, &mut cx), None);
-    assert!(!testing::shows(&mut cx, "skip"));
+#[test]
+fn the_countdown_shows_whole_seconds_and_its_ring_empties() {
+    assert_eq!(seconds(15.), 15);
+    assert_eq!(seconds(14.2), 15, "rounded up");
+    assert_eq!(seconds(3.), 3);
+    assert_eq!(seconds(0.3), 1, "1 to the end");
+    assert_eq!(ring(15.), 1.);
+    assert_eq!(ring(7.5), 0.5);
+    assert_eq!(ring(0.), 0.);
 }

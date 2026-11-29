@@ -1,9 +1,11 @@
 //! What `block.ls` and `block.inspect` say of a block, as JSON: what it plays,
 //! where it is, and how it's set to play; and what events see of it.
 
+use gpui::App;
 use serde_json::{Map, Value, json};
 
 use super::PlayerView;
+use super::skip::Skip;
 use crate::api::events::{BlockSeen, TRACKS};
 use crate::cast::Device;
 use crate::media::Source;
@@ -49,9 +51,10 @@ impl PlayerView {
     /// percent), mute, speed and loop; its tracks (numbered from 1 within each
     /// kind) and those picked; the delays and picture adjustments; its
     /// chapters (from 1) and the one it's in; the device it casts to; the
-    /// output it plays through of its own, if any; and the panels it shows
-    /// over its video.
-    pub fn inspect(&self) -> Map<String, Value> {
+    /// output it plays through of its own, if any; the panels it shows
+    /// over its video; and Skip, and whether going on to the next file is
+    /// called off.
+    pub fn inspect(&self, cx: &App) -> Map<String, Value> {
         let player = self.player();
         let info = player.info();
         let tracks = |kind| -> Vec<&Track> {
@@ -118,6 +121,8 @@ impl PlayerView {
             "casting": self.casting().map(device_json),
             "output": self.sound_device(),
             "visible": self.over_video().visible(),
+            "skip": self.skip_now(cx).map(skip_json),
+            "stays": self.stays(),
         });
         if let Value::Object(more) = more {
             inspected.extend(more);
@@ -212,3 +217,17 @@ fn track_json(track: &Track, number: usize) -> Value {
         "file": track.file.as_ref().map(|file| file.path.display().to_string()),
     })
 }
+
+/// Skip, as `block.inspect` says it: its label, and where it plays on from
+/// or the seconds left of the countdown to the next file, null while it
+/// doesn't count down.
+fn skip_json(skip: Skip) -> Value {
+    match skip {
+        Skip::Past(_, to) => json!({"label": skip.label(), "to": to}),
+        Skip::Next { countdown } => json!({"label": skip.label(), "countdown": countdown}),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/inspect.rs"]
+mod tests;

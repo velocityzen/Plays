@@ -487,8 +487,11 @@ flowchart TB
 - `src/ui/player/mod.rs`: `BlockLayout`, where the window says each block is
 - `src/ui/player/failed.rs`: a block whose drawing panics says why and stops
 - `src/ui/player/sound.rs`: a sound file's title, artist, album and quality
-- `src/ui/player/skip.rs`: Skip Intro, Skip Credits and Next Episode
-- `src/ui/player/up_next.rs`: the countdown to the next file
+- `src/ui/player/skip.rs`: Skip, decided from plain values: Skip Intro,
+  Skip Credits or Next Episode, counting down to the next file over a
+  video's last seconds, and whether a file plays on once it ends
+- `src/ui/player/skip/button.rs`: Skip's button, its countdown ring, and
+  what pressing them does
 - `src/ui/player/visualizer.rs`: what's drawn behind a sound file, a gpui
   shader
 - `src/ui/pip/` (macOS): frames to an `AVSampleBufferDisplayLayer` that

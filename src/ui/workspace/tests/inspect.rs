@@ -337,7 +337,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "forced_subtitles": false,
         "delays": {"audio": 0.05, "subtitles": -0.1},
         "picture": {"turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9"},
-        "chapter": null, "chapters": [],
+        "chapter": null, "chapters": [], "skip": null, "stays": false,
         "casting": null, "output": null,
         "visible": ["controls", "top_bar", "track_switcher", "notes"],
     });
