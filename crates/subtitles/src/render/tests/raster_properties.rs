@@ -70,18 +70,19 @@ fn a_box_blends_only_on_the_pixels_it_covers(tc: TestCase) {
         a: unit(&tc),
     });
     fill_rounded(&mut target, bounds, radius, color, scale);
-    // Only where a pixel's center is within half a pixel of the box.
+    // Only where a pixel's center is within half a pixel of the box: where
+    // the pixel itself is over it, which takes no rounding to tell.
     let (x1, y1) = (left * scale, top * scale);
     let (x2, y2) = ((left + width) * scale, (top + height) * scale);
     for &(x, y, alpha) in &target.blends {
         if alpha > 0.0 {
-            let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let (x, y) = (x as f32, y as f32);
             assert!(
-                cx > x1.min(x2) - 0.5 && cx < x1.max(x2) + 0.5,
+                x + 1.0 > x1.min(x2) && x < x1.max(x2),
                 "{x} across {x1}..{x2}"
             );
             assert!(
-                cy > y1.min(y2) - 0.5 && cy < y1.max(y2) + 0.5,
+                y + 1.0 > y1.min(y2) && y < y1.max(y2),
                 "{y} down {y1}..{y2}"
             );
         }
