@@ -3327,3 +3327,43 @@ fn a_blurred_sweep_is_blurred_within_where_it_is_sung() {
         .collect();
     assert_eq!(kinds, ["two blurred", "clipped, blurred", "blurred"]);
 }
+
+#[test]
+fn a_drawing_ending_a_stretched_row_is_laid_out_no_narrower_than_nothing() {
+    // A picture a pixel wide, where the drawing's space starts a rounding
+    // error past where its row ends, as Hegel found it.
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(1.0), px(192.0)),
+    };
+    let place = TextPlace {
+        picture,
+        framing: None,
+        visible: picture,
+        area: picture,
+        controls_top: None,
+        in_pixels: false,
+    };
+    let style = SubtitleStyle {
+        size: 0.5,
+        ..SubtitleStyle::default()
+    };
+    let mut narrower = Vec::new();
+    for size in 1..=40 {
+        let script = Script::parse(&format!(
+            "[Script Info]\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Outline, Shadow\n\
+             Style: Default,{FONT},{size},0,0\n"
+        ));
+        for scale in [1, 3, 10] {
+            let line = format!(r"0,0,Default,,0,0,0,,A{{\org(0,0)\fscy{scale}\p1}}m 0 0");
+            let line = Dialogue::parse(&line);
+            let text = script::parse(line.text, Some((&script, &line))).unwrap();
+            for (_, area, _) in lines_in(vec![text], &style, &place) {
+                if area.size.width < px(0.0) {
+                    narrower.push((size, scale, area));
+                }
+            }
+        }
+    }
+    assert!(narrower.is_empty(), "{narrower:?}");
+}
