@@ -465,6 +465,44 @@ fn webvtt_cues_on_lines_go_clear_of_each_other_and_of_the_rest() {
 }
 
 #[test]
+fn lines_showing_together_stack_up_from_the_bottom_the_first_lowest_and_down_from_the_top() {
+    let (row, offset) = rows();
+    let last = 360.0 - offset - row;
+    let placed = |placement, text: &str| Text {
+        placement,
+        ..vtt(text, "")
+    };
+    near(
+        &tops(&[vtt("First", ""), vtt("Second", ""), vtt("Third", "")]),
+        &[last, last - row, last - 2.0 * row],
+    );
+    // A cue of two rows as tall as two, its rows in their order.
+    near(
+        &tops(&[vtt("One\nTwo", ""), vtt("Three", "")]),
+        &[last - row, last, last - 2.0 * row],
+    );
+    near(
+        &tops(&[
+            placed(Placement::Top, "First"),
+            placed(Placement::Top, "Second"),
+        ]),
+        &[offset, offset + row],
+    );
+    near(
+        &tops(&[
+            placed(Placement::Middle, "First"),
+            placed(Placement::Middle, "Second"),
+        ]),
+        &[180.0 - row, 180.0],
+    );
+    // A cue on a line clear of them.
+    near(
+        &tops(&[vtt("First", ""), vtt("Second", ""), vtt("Last", "line:-1")]),
+        &[last, last - row, last - 2.0 * row],
+    );
+}
+
+#[test]
 fn a_webvtt_cues_boxes_line_up_with_its_rows() {
     let boxed = SubtitleStyle {
         background_opacity: 1.0,

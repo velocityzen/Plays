@@ -110,14 +110,17 @@ fn a_block_that_isnt_a_cue_is_passed_over() {
 }
 
 #[test]
-fn cues_are_put_in_the_order_they_start() {
+fn cues_are_put_in_the_order_they_start_those_starting_together_the_last_to_end_first() {
     let file = "WEBVTT\n\n\
                 00:03.000 --> 00:04.000\nc\n\n\
                 00:01.000 --> 00:02.000\na\n\n\
                 00:03.000 --> 00:05.000\nd\n\n\
-                00:01.000 --> 00:03.000\nb";
+                00:01.000 --> 00:03.000\nb\n\n\
+                00:05.000 --> 00:06.000\ne\n\n\
+                00:05.000 --> 00:06.000\nf";
     let words: Vec<_> = shown(file).into_iter().map(|cue| cue.2).collect();
-    assert_eq!(words, ["a", "b", "c", "d"]);
+    // Those ending together too in their file's order.
+    assert_eq!(words, ["b", "a", "d", "c", "e", "f"]);
 }
 
 #[test]

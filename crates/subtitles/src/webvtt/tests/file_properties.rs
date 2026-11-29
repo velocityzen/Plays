@@ -69,7 +69,8 @@ fn cues_read_back_as_written_with_or_without_blank_lines_between_them(tc: TestCa
     let file = file.replace('\n', newline);
     let read = File::read(&file).unwrap();
     let mut expected = cues.clone();
-    expected.sort_by_key(|cue| cue.0);
+    // By start, then the one ending last first; stable.
+    expected.sort_by_key(|cue| (cue.0, std::cmp::Reverse(cue.1)));
     assert_eq!(read.cues.len(), expected.len());
     for (cue, (start, end, _, lines)) in read.cues.iter().zip(&expected) {
         assert!((cue.start - *start as f64 / 1000.0).abs() < 1e-6);
@@ -101,7 +102,7 @@ fn a_timestamp_reads_back_as_written(tc: TestCase) {
 }
 
 #[hegel::test]
-fn any_text_is_read_as_cues_in_the_order_they_start_that_show(tc: TestCase) {
+fn any_text_is_read_as_cues_that_show_by_start_then_the_last_to_end(tc: TestCase) {
     let text = tc.draw(hegel::one_of!(
         gs::text().max_size(200),
         // Lines like a WebVTT file's, more likely to be read as one.
@@ -114,7 +115,10 @@ fn any_text_is_read_as_cues_in_the_order_they_start_that_show(tc: TestCase) {
         return;
     };
     for pair in read.cues.windows(2) {
-        assert!(pair[0].start <= pair[1].start);
+        assert!(
+            pair[0].start < pair[1].start
+                || (pair[0].start == pair[1].start && pair[0].end >= pair[1].end)
+        );
     }
     for cue in &read.cues {
         assert!(cue.start < cue.end);

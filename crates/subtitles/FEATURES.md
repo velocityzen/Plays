@@ -5,6 +5,9 @@ FFmpeg 9.1 decodes; text reaches the crate as ASS events or plain text,
 bitmaps as palette indices, but what the crate reads from its packets.
 A text file's line of no length shows nothing, on screen and cast; a
 Matroska block's shows till the next on screen, a while cast.
+Lines showing at once, but ASS's under file styles, stack up from the
+bottom, the first lowest, and down from the top and middle, as libass
+and the WebVTT spec stack them.
 
 ## ASS and SSA
 
@@ -136,8 +139,9 @@ references; spaces run together as `pre-line` has them.
 A file read whole, as browsers read it, not as FFmpeg demuxes it: a block
 ends at an empty line or one with an arrow; a STYLE or REGION line
 anywhere before the first cue starts its block; a cue's identifier its
-block's first line; timestamps as the spec has them; lines ended by a CR,
-an LF or both.
+block's first line; timestamps as the spec has them; cues starting
+together in the order they end, the last first; lines ended by a CR, an
+LF or both.
 
 A file's STYLE blocks, which FFmpeg drops, read from the file: `::cue` and
 `::cue()` of an element's name, classes and `[voice]` or `[lang]`, or a

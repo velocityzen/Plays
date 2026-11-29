@@ -17,9 +17,10 @@ const SPACES: [char; 3] = [' ', '\t', '\x0C'];
 pub struct File {
     /// What its STYLE and REGION blocks before its first cue say.
     pub header: Header,
-    /// What its cues show, by when they start, each in the order its
-    /// file has it among those starting with it: those that show nothing,
-    /// or end by their start, left out.
+    /// What its cues show, by when they start, those starting together
+    /// by when they end, the last first, and those ending together too in
+    /// the order its file has them: those that show nothing, or end by
+    /// their start, left out.
     pub cues: Vec<Shown>,
 }
 
@@ -179,9 +180,13 @@ impl<'a> Reader<'a> {
             State::Cue(cue) => self.add(&cue),
             _ => {}
         }
-        if !self.cues.is_sorted_by(|a, b| a.start <= b.start) {
-            // Stable: those starting together stay in their file's order.
-            self.cues.sort_by(|a, b| a.start.total_cmp(&b.start));
+        // The spec's order: by start, then the one ending last first, which
+        // goes lowest; stable, so those ending together stay in their
+        // file's order.
+        let order =
+            |a: &Shown, b: &Shown| a.start.total_cmp(&b.start).then(b.end.total_cmp(&a.end));
+        if !self.cues.is_sorted_by(|a, b| order(a, b).is_le()) {
+            self.cues.sort_by(order);
         }
         File {
             header: self.header,

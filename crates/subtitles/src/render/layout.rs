@@ -212,7 +212,8 @@ pub(crate) fn text_marks(
 
 /// Lay out `texts` in `place` as `style` says: those a WebVTT cue's
 /// settings put in a region stacked up in it, those they give a line on
-/// it clear of the rest; the rest stacked at the top, middle or bottom.
+/// it clear of the rest; the rest stacked down from the top or middle,
+/// the first highest, or up from the bottom, the first lowest.
 fn plain_marks(
     texts: &[&Text],
     style: &SubtitleStyle,
@@ -256,18 +257,23 @@ fn plain_marks(
                 block.line.is_none() && block.region.is_none() && block.placement == placement
             })
         };
-        let total: f32 = stacked().map(|block| block.height).sum();
+        // Up from the bottom, the first lowest, as the WebVTT spec and
+        // libass stack them; down from the top and middle.
+        let up = placement == Placement::Bottom;
         let mut y = match placement {
             Placement::Top => top + offset,
-            Placement::Middle => top + (height - total) / 2.0,
-            Placement::Bottom => bottom - total,
+            Placement::Middle => {
+                top + (height - stacked().map(|block| block.height).sum::<f32>()) / 2.0
+            }
+            Placement::Bottom => bottom,
         };
         for block in stacked() {
+            let at = if up { y - block.height } else { y };
             if lined {
-                taken.push(block.extent(y));
+                taken.push(block.extent(at));
             }
-            draw(block, (0.0, y), style, &mut marks);
-            y += block.height;
+            draw(block, (0.0, at), style, &mut marks);
+            y = if up { at } else { at + block.height };
         }
     }
     // Each region's blocks, the first of it found, stacked up from its
