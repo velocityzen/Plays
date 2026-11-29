@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use gpui::prelude::*;
-use gpui::{Context, Div, MouseButton, div};
+use gpui::{App, Context, Div, MouseButton, div};
 
 use super::PlayerView;
 use super::osd::note_button;
@@ -41,10 +41,15 @@ impl Skip {
 }
 
 impl PlayerView {
-    /// What skipping does now, if anything: past the intro or credits
-    /// playing or, past credits that run to its end, on to the next
-    /// episode, where there's one (`has_next_episode`).
-    pub fn skip_now(&self) -> Option<Skip> {
+    /// What skipping does now, if anything: on to the next file over a
+    /// video's last seconds, as its countdown to it, or the button left
+    /// once that's called off, shows (`up_next_now`); else past the intro
+    /// or credits playing or, past credits that run to its end, on to the
+    /// next episode, where there's one (`has_next_episode`).
+    pub fn skip_now(&self, cx: &App) -> Option<Skip> {
+        if self.up_next_now(cx).is_some() {
+            return Some(Skip::NextEpisode);
+        }
         let (part, to) = chapters::skip(&self.chapters(), self.position())?;
         let ends = self
             .duration()
@@ -58,7 +63,7 @@ impl PlayerView {
 
     /// Skip as `skip_now` says, or say there's nothing to.
     pub fn skip(&mut self, cx: &mut Context<Self>) {
-        match self.skip_now() {
+        match self.skip_now(cx) {
             Some(Skip::Past(_, to)) => {
                 self.seek(to);
                 cx.notify();
@@ -92,7 +97,7 @@ impl PlayerView {
     /// on a note of its own, as an update ready's Dismiss is. Presses on it
     /// don't reach the picture under it.
     pub(super) fn render_skip(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let skip = self.skip_now()?;
+        let skip = self.skip_now(cx)?;
         let button = note_button(Button::new("skip", skip.label()).ghost())
             .on_click(cx.listener(|this, _, _, cx| this.skip(cx)));
         Some(

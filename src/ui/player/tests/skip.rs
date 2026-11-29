@@ -89,7 +89,7 @@ fn skip_at(block: &Entity<PlayerView>, time: f64, cx: &mut VisualTestContext) ->
         "at {}",
         block.read_with(cx, |view, _| view.position())
     );
-    block.read_with(cx, |view, _| view.skip_now())
+    block.read_with(cx, |view, cx| view.skip_now(cx))
 }
 
 /// The note `block` shows, if any.
@@ -143,6 +143,38 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     assert_eq!(Skip::NextEpisode.label(), "Next Episode");
     testing::click(&mut cx, "skip");
     assert!(comes_to(&block, &second, &mut cx), "the next episode plays");
+}
+
+#[gpui::test]
+fn skipping_plays_the_next_file_while_next_episode_shows(cx: &mut TestAppContext) {
+    let Some(long) = testing::long_video() else {
+        return;
+    };
+    let next = testing::fixture("clip.mp4");
+    let (window, mut cx) = testing::start(cx);
+    let block = opened(window, &long, &mut cx);
+    let playlist = Playlist::new(vec![Source::File(long.clone()), Source::File(next.clone())]);
+    block.update(&mut cx, |view, _| view.playlist = playlist);
+    let duration = block.read_with(&cx, |view, _| view.duration().expect("its length"));
+
+    assert_eq!(
+        skip_at(&block, duration - 30., &mut cx),
+        None,
+        "no chapters"
+    );
+    assert_eq!(
+        skip_at(&block, duration - 10., &mut cx),
+        Some(Skip::NextEpisode),
+        "as its countdown to it shows"
+    );
+    block.update(&mut cx, |view, cx| view.stay(cx));
+    assert_eq!(
+        skip_at(&block, duration - 10., &mut cx),
+        Some(Skip::NextEpisode),
+        "and the button, once going on is called off"
+    );
+    block.update(&mut cx, |view, cx| view.skip(cx));
+    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
 }
 
 #[gpui::test]

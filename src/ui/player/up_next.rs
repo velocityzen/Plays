@@ -17,9 +17,7 @@ use super::PlayerView;
 use super::osd::note_button;
 use crate::settings::Settings;
 use crate::ui::components::{Button, ComponentSize, Icon, Panel};
-use crate::ui::theme::player::{
-    CONTROLS_BUTTON_GAP, CONTROLS_INSET, UP_NEXT_RING_WIDTH, UP_NEXT_SECONDS,
-};
+use crate::ui::theme::player::{CONTROLS_INSET, UP_NEXT_RING_WIDTH, UP_NEXT_SECONDS};
 use crate::ui::theme::{controls, overlay, panel};
 
 /// How long before its end a video counts down to the next file.
@@ -157,7 +155,9 @@ impl PlayerView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(CONTROLS_BUTTON_GAP)
+                            // As far apart as buttons are, so their
+                            // hovered backgrounds don't touch.
+                            .gap_2()
                             .children(countdown)
                             .child(button),
                     )

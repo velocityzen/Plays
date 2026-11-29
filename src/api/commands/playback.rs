@@ -145,8 +145,9 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.skip",
         "Skip Intro or Credits",
         "Play on past the intro or credits playing, as its chapters mark them; past credits \
-         it ends with, play its next episode instead: the file after it in its playlist, or \
-         else the one in its folder numbered one more.",
+         it ends with, or over a video's last seconds as the countdown to it shows, play its \
+         next episode instead: the file after it in its playlist, or else the one in its \
+         folder numbered one more.",
         |player, _, cx| player.skip(cx),
     )
     .tells(&[

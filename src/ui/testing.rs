@@ -46,6 +46,25 @@ pub fn sample(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
+/// A file put in `ignore/`, as big or someone else's to give out, where
+/// it has been; none, said so, where it hasn't.
+pub fn ignored(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("ignore")
+        .join(name);
+    let there = path.is_file();
+    if !there {
+        eprintln!("{name} isn't in ignore: not checked");
+    }
+    there.then_some(path)
+}
+
+/// A video over a minute long, one of the Dolby Vision samples in
+/// `ignore/`, where it's been put.
+pub fn long_video() -> Option<PathBuf> {
+    ignored("DV FEL Test DT DL P7 CMV4.0 4000nits v3.mp4")
+}
+
 /// An episode's chapters: an intro to 1 s, its story, and credits from 2 s
 /// to its end at 6 s.
 const EPISODE_CHAPTERS: &str = ";FFMETADATA1\n\

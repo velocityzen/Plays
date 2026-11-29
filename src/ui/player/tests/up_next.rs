@@ -10,32 +10,9 @@ use crate::ui::player::osd::Osd;
 use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
 
-/// A video over a minute long, one of the Dolby Vision samples, where it's
-/// been put in `ignore/`; none, said so, where it hasn't.
-fn long_video() -> Option<PathBuf> {
-    let name = "DV FEL Test DT DL P7 CMV4.0 4000nits v3.mp4";
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("ignore")
-        .join(name);
-    let there = path.is_file();
-    if !there {
-        eprintln!("{name} isn't in ignore: not checked");
-    }
-    there.then_some(path)
-}
-
-/// A sound file over a minute long, where it's been put in `ignore/`; none,
-/// said so, where it hasn't.
+/// A sound file over a minute long, where it's been put in `ignore/`.
 fn long_sound() -> Option<PathBuf> {
-    let name = "01 Рэп больше не кал.m4a";
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("ignore")
-        .join(name);
-    let there = path.is_file();
-    if !there {
-        eprintln!("{name} isn't in ignore: not checked");
-    }
-    there.then_some(path)
+    testing::ignored("01 Рэп больше не кал.m4a")
 }
 
 /// The block `window` opens `first` in, paused at its start, `then` after
@@ -186,7 +163,9 @@ fn the_countdown_shows_whole_seconds_and_its_ring_empties() {
 
 #[gpui::test]
 fn a_video_counts_down_to_the_next_file_which_its_cross_calls_off(cx: &mut TestAppContext) {
-    let Some(long) = long_video() else { return };
+    let Some(long) = testing::long_video() else {
+        return;
+    };
     let next = fixture("clip.mp4");
     let (window, mut cx) = testing::start(cx);
     let block = opened_before(window, &long, &next, &mut cx);
@@ -204,8 +183,8 @@ fn a_video_counts_down_to_the_next_file_which_its_cross_calls_off(cx: &mut TestA
     let note = testing::find(&mut cx, "up-next-note");
     assert!(note.contains(&countdown.center()), "on its note");
     assert!(
-        countdown.right() <= testing::find(&mut cx, "up-next").left(),
-        "before its button"
+        countdown.right() + px(8.) <= testing::find(&mut cx, "up-next").left(),
+        "before its button, as far apart as buttons are"
     );
     let (text, paths) = drawn_in(countdown, &mut cx);
     assert_eq!(text, ["4"]);
@@ -247,7 +226,9 @@ fn a_video_counts_down_to_the_next_file_which_its_cross_calls_off(cx: &mut TestA
 
 #[gpui::test]
 fn the_next_episode_button_plays_it_while_counting_down(cx: &mut TestAppContext) {
-    let Some(long) = long_video() else { return };
+    let Some(long) = testing::long_video() else {
+        return;
+    };
     let next = fixture("clip.mp4");
     let (window, mut cx) = testing::start(cx);
     let block = opened_before(window, &long, &next, &mut cx);
@@ -258,7 +239,9 @@ fn the_next_episode_button_plays_it_while_counting_down(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn a_video_with_nothing_next_counts_nothing_down(cx: &mut TestAppContext) {
-    let Some(long) = long_video() else { return };
+    let Some(long) = testing::long_video() else {
+        return;
+    };
     let (window, mut cx) = testing::start(cx);
     let block = opened_before(window, &fixture("clip.mp4"), &long, &mut cx);
     block.update(&mut cx, |view, cx| view.open_next_episode(cx));
@@ -274,7 +257,7 @@ fn a_video_with_nothing_next_counts_nothing_down(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_sound_file_counts_nothing_down(cx: &mut TestAppContext) {
-    let (Some(sound), Some(long)) = (long_sound(), long_video()) else {
+    let (Some(sound), Some(long)) = (long_sound(), testing::long_video()) else {
         return;
     };
     let (window, mut cx) = testing::start(cx);

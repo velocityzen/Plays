@@ -420,7 +420,7 @@ async fn subtitles(
     }
     press_for(cx, "block.playback.play_pause")?;
     wait_for(cx, "the video to pause", |cx| {
-        player_state(cx, |view| !view.player().is_playing())
+        player_state(cx, |view, _| !view.player().is_playing())
     })
     .await?;
     with_player(cx, |view, cx| {
@@ -492,15 +492,15 @@ async fn next_episode(cx: &mut AsyncApp) -> Result<(), String> {
         cx.notify();
     })?;
     wait_for(cx, "Skip Intro to show in the Opening", |cx| {
-        player_state(cx, |view| {
-            view.skip_now().map(|skip| skip.label()) == Some("Skip Intro")
+        player_state(cx, |view, cx| {
+            view.skip_now(cx).map(|skip| skip.label()) == Some("Skip Intro")
         })
     })
     .await?;
     with_player(cx, |view, cx| view.skip(cx))?;
     wait_for(cx, "the Opening to be skipped", |cx| {
-        player_state(cx, |view| {
-            view.position() > 0.75 && view.skip_now().is_none()
+        player_state(cx, |view, cx| {
+            view.position() > 0.75 && view.skip_now(cx).is_none()
         })
     })
     .await?;
@@ -509,7 +509,7 @@ async fn next_episode(cx: &mut AsyncApp) -> Result<(), String> {
         cx.notify();
     })?;
     wait_for(cx, "Show 02.mp4 to play once Show 01.mkv ends", |cx| {
-        player_state(cx, |view| {
+        player_state(cx, |view, _| {
             view.is_playing()
                 && view.file().and_then(|file| file.file_name()) == Some("Show 02.mp4".as_ref())
         })
@@ -529,7 +529,7 @@ async fn step_back(cx: &mut AsyncApp) -> Result<(), String> {
     check_playing(cx).await?;
     press_for(cx, "block.playback.play_pause")?;
     wait_for(cx, "the video to pause", |cx| {
-        player_state(cx, |view| !view.player().is_playing())
+        player_state(cx, |view, _| !view.player().is_playing())
     })
     .await?;
     with_player(cx, |view, cx| {
@@ -1006,8 +1006,10 @@ fn showing(cx: &mut App) -> Vec<String> {
     shown
 }
 
-fn player_state(cx: &mut App, state: impl Fn(&PlayerView) -> bool) -> bool {
-    players(cx).first().is_some_and(|view| state(view.read(cx)))
+fn player_state(cx: &mut App, state: impl Fn(&PlayerView, &App) -> bool) -> bool {
+    players(cx)
+        .first()
+        .is_some_and(|view| state(view.read(cx), cx))
 }
 
 /// Change the first block's player.
