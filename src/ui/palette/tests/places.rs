@@ -10,7 +10,7 @@ use crate::recents;
 use crate::ui::palette::tests::{
     aimed_at, clear, open, open_palette, painted, palette, press_and_wait, ran, read, type_in,
 };
-use crate::ui::palette::{GO_TO, Palette};
+use crate::ui::palette::{GO_TO, Palette, search};
 use crate::ui::testing::{self, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;
@@ -175,20 +175,27 @@ fn typing_finds_places_by_name_kind_or_where_they_are(cx: &mut TestAppContext) {
 
     type_in(&mut cx, "subs");
     let subs = "clip-subs.mkv".to_owned();
+    // The other file played lately is found by its folder too, where that
+    // has the letters apart, as wherever this is checked out may.
+    let fixtures = files::shown(fixture("clip.mp4").parent().unwrap());
+    let by_folder = search::find("subs", &fixtures).map(|_| (Kind::Recent, "clip.mp4".to_owned()));
     let mut found = places(window, &cx);
-    found.sort_by_key(|(kind, _)| *kind as u8);
-    assert_eq!(
-        found,
-        [
-            (Kind::Block, subs.clone()),
-            (Kind::InFolder, subs.clone()),
-            (Kind::Recent, subs.clone())
-        ],
-        "by name"
-    );
+    found.sort_by_key(|(kind, name)| (*kind as u8, name.clone()));
+    let named: Vec<_> = [
+        (Kind::Block, subs.clone()),
+        (Kind::InFolder, subs.clone()),
+        (Kind::Recent, subs.clone()),
+    ]
+    .into_iter()
+    .chain(by_folder.clone())
+    .collect();
+    assert_eq!(found, named, "by name");
     clear(&mut cx);
     type_in(&mut cx, "recent subs");
-    assert_eq!(places(window, &cx), [(Kind::Recent, subs)], "and kind");
+    let recent: Vec<_> = std::iter::once((Kind::Recent, subs))
+        .chain(by_folder)
+        .collect();
+    assert_eq!(places(window, &cx), recent, "and kind");
     clear(&mut cx);
     type_in(&mut cx, "stg");
     assert_eq!(

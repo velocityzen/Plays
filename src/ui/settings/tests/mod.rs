@@ -20,11 +20,12 @@ use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
 use crate::media::output::DeviceInfo;
-use crate::settings::{AudioDevice, MusicMode, PanelLook, Settings, Visualizer};
+use crate::settings::{AudioDevice, MusicMode, PanelLook, Settings, Visualizer, fields};
 use crate::ui::about::{self, AboutView, REPOSITORY};
 use crate::ui::displays;
 use crate::ui::testing::{self, click, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
+use crate::ui::theme::settings::SIDEBAR_WIDTH;
 use crate::ui::workspace::forget_settings_place;
 
 mod commands;
@@ -303,7 +304,7 @@ fn music_mode_picks_the_visualizer_and_whether_the_quality_shows(cx: &mut TestAp
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     let mode = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().music_mode);
-    click(&mut settings, "pane-Music Mode");
+    click(&mut settings, "pane-Music");
     assert_eq!(
         mode(&mut settings),
         MusicMode {
@@ -321,6 +322,59 @@ fn music_mode_picks_the_visualizer_and_whether_the_quality_shows(cx: &mut TestAp
     assert!(!mode(&mut settings).show_quality);
     click(&mut settings, "show-quality");
     assert!(mode(&mut settings).show_quality);
+}
+
+#[gpui::test]
+fn every_setting_shows_on_the_pane_it_names(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    // Tall enough for every pane's rows.
+    settings.simulate_resize(size(px(720.), px(4000.)));
+    let mut titles: Vec<(&str, Vec<_>)> = Vec::new();
+    for pane in super::PANES {
+        // A tag lasts as long as the test.
+        let tag = Box::leak(format!("pane-{}", pane.name()).into_boxed_str());
+        click(&mut settings, tag);
+        // What the pane draws, right of the sidebar, which names them all.
+        let painted = testing::painted(&mut settings)
+            .into_iter()
+            .filter(|(_, bounds)| bounds.origin.x >= SIDEBAR_WIDTH)
+            .map(|(text, _)| text);
+        titles.push((pane.name(), painted.collect()));
+    }
+    let mut seen = 0;
+    for field in fields::all(&["Chromecast", "DLNA"]) {
+        let on: Vec<&str> = titles
+            .iter()
+            .filter(|(_, painted)| painted.iter().any(|text| text.as_ref() == field.title))
+            .map(|(pane, _)| *pane)
+            .collect();
+        // Those shown only as others are set, or a list's, are passed over.
+        if on.is_empty() {
+            continue;
+        }
+        seen += 1;
+        assert!(
+            on.contains(&field.pane),
+            "{} shows on {on:?}, not on {:?}",
+            field.key,
+            field.pane
+        );
+    }
+    assert!(seen >= 40, "most show: {seen}");
+}
+
+#[test]
+fn every_setting_is_on_a_pane_the_sidebar_has() {
+    let panes: Vec<&str> = super::PANES.iter().map(|pane| pane.name()).collect();
+    for field in fields::all(&["Chromecast", "DLNA"]) {
+        assert!(
+            panes.contains(&field.pane),
+            "{} is on {:?}, which isn't in {panes:?}",
+            field.key,
+            field.pane
+        );
+    }
 }
 
 #[gpui::test]

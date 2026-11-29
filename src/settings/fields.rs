@@ -268,13 +268,13 @@ const FIELDS: &[Field] = &[
     Field::new(
         "music_mode.visualizer",
         "Visualizer",
-        "Music Mode",
+        "Music",
         Kind::Choice(|| choices(&VISUALIZERS)),
     ),
     Field::new(
         "music_mode.show_quality",
         "Show quality",
-        "Music Mode",
+        "Music",
         Kind::Toggle,
     ),
     Field::new(
