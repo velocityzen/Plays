@@ -26,7 +26,7 @@ fn a_headers_regions_read_back_as_written_till_its_first_cue(tc: TestCase) {
         "",
     ]
     .join(newline);
-    let header = Header::read(file.as_bytes()).unwrap();
+    let header = Header::read(file.as_bytes());
     let region = Region {
         width: f32::from(width) / 100.0,
         lines,
@@ -40,7 +40,7 @@ fn a_headers_regions_read_back_as_written_till_its_first_cue(tc: TestCase) {
 #[hegel::test]
 fn any_bytes_are_a_header(tc: TestCase) {
     let bytes = tc.draw(gs::binary().max_size(200));
-    let header = Header::read(&bytes[..]).unwrap();
+    let header = Header::read(&bytes);
     let payload = tc.draw(gs::text().max_size(20));
     if let Some(text) = header.text(&payload, None, Some("line:0")) {
         crate::cue::properties::assert_well_formed(&text);

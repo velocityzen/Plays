@@ -2,7 +2,7 @@ use super::*;
 use crate::webvtt::{Region, parse};
 
 fn read(file: &str) -> Header {
-    Header::read(file.as_bytes()).unwrap()
+    Header::read(file.as_bytes())
 }
 
 #[test]
@@ -76,4 +76,26 @@ fn a_cues_text_is_styled_and_placed_as_its_file_says() {
     assert_eq!((plain.spans[0].color, plain.cue_box), (None, None));
     assert_eq!(header.text("Hi", None, Some("x")).unwrap().cue_box, None);
     assert_eq!(header.text(" \n", None, None), None);
+}
+
+#[test]
+fn a_style_or_region_line_anywhere_in_the_header_starts_its_block() {
+    let header = read(
+        "WEBVTT\nNOTE\na note\nSTYLE\n::cue { color: red }\nREGION\n\
+         REGION\nid:r\n00:00.000 --> 00:01.000\nSTYLE\n::cue { color: blue }",
+    );
+    let text = parse("a", &header.sheet, None).unwrap();
+    assert_eq!(text.spans[0].color, Some(0xFF_00_00));
+    // The second REGION's lines are the first STYLE's, as no blank line
+    // ends it.
+    assert_eq!(header.regions.named("r"), None);
+    let regions = read("WEBVTT\nNOTE\nREGION\nid:r\n00:00.000 --> 00:01.000").regions;
+    assert_eq!(regions.named("r"), Some(Region::default()));
+}
+
+#[test]
+fn lines_end_at_a_cr_an_lf_or_both() {
+    let lines: Vec<_> = super::lines("a\rb\r\nc\n\nd\r\r\n").collect();
+    assert_eq!(lines, ["a", "b", "c", "", "d", "", ""]);
+    assert_eq!(super::lines("").collect::<Vec<_>>(), [""]);
 }

@@ -25,9 +25,7 @@ pub struct Parts<'a> {
 /// own fields: its `vttC` box's STYLE and REGION blocks. FFmpeg keeps
 /// none.
 pub fn header(boxes: &[u8]) -> Header {
-    of_kind(boxes, *b"vttC")
-        .and_then(|config| Header::read(config).ok())
-        .unwrap_or_default()
+    of_kind(boxes, *b"vttC").map_or_else(Header::default, Header::read)
 }
 
 /// The cues `sample` shows, in order; none where it's an empty one

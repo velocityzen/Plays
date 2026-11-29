@@ -942,7 +942,7 @@ fn a_regions_webvtt_cues_stack_up_from_its_bottom_cut_off_at_its_top() {
     let header = "WEBVTT\n\n\
                   REGION\nid:low width:50% lines:2 viewportanchor:10%,80%\n\n\
                   REGION\nid:high lines:1 regionanchor:0%,0% viewportanchor:0%,10%\n";
-    let regions = Header::read(header.as_bytes()).unwrap().regions;
+    let regions = Header::read(header.as_bytes()).regions;
     let cue = |text: &str, settings: &str| Text {
         cue_box: CueBox::of_in(settings, &regions),
         ..vtt(text, "")

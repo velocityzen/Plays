@@ -1,12 +1,12 @@
-//! What a WebVTT file's header has before its first cue that FFmpeg
-//! drops: its STYLE blocks' rules and its REGION blocks' regions.
-
-use std::io::{self, BufRead};
+//! What a WebVTT header has before its first cue that FFmpeg drops: its
+//! STYLE blocks' rules and its REGION blocks' regions, read a line at a
+//! time (`Reading`), as a file read whole is (`File`) and as MP4 and
+//! Matroska keep a track's.
 
 use super::{CueBox, Regions, Sheet, parse};
 use crate::Text;
 
-/// What a file's STYLE and REGION blocks say.
+/// What a header's STYLE and REGION blocks say.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Header {
     pub sheet: Sheet,
@@ -14,66 +14,35 @@ pub struct Header {
 }
 
 /// The kind of block a line's in.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Block {
     Style,
     Region,
+    #[default]
     Other,
 }
 
+/// A header being read a line at a time: its STYLE blocks' CSS, its
+/// REGION blocks' regions, and the block its last line was in.
+#[derive(Default)]
+pub(super) struct Reading {
+    css: String,
+    regions: Regions,
+    /// The settings of the REGION block a line's in.
+    settings: String,
+    block: Block,
+}
+
 impl Header {
-    /// The STYLE and REGION blocks a WebVTT `file` has before its first
-    /// cue, read. Bytes that aren't UTF-8 are replaced.
-    ///
-    /// # Errors
-    ///
-    /// Where `file` can't be read.
-    pub fn read(mut file: impl BufRead) -> io::Result<Self> {
-        let mut css = String::new();
-        let mut regions = Regions::default();
-        // The settings of the REGION block a line's in.
-        let mut settings = String::new();
-        let mut line = Vec::new();
-        // Whether the next line starts a block, and the kind it's in.
-        let (mut starting, mut block) = (true, Block::Other);
-        loop {
-            line.clear();
-            let ended = file.read_until(b'\n', &mut line)? == 0;
-            let text = String::from_utf8_lossy(&line);
-            let text = text.trim_end_matches(['\n', '\r']);
-            let cue = text.contains("-->");
-            if ended || cue || text.is_empty() {
-                if block == Block::Region {
-                    regions.add(&settings);
-                    settings.clear();
-                }
-                if ended || cue {
-                    break;
-                }
-                starting = true;
-            } else if starting {
-                starting = false;
-                block = if named(text, "STYLE") {
-                    Block::Style
-                } else if named(text, "REGION") {
-                    Block::Region
-                } else {
-                    Block::Other
-                };
-            } else {
-                let kept = match block {
-                    Block::Style => &mut css,
-                    Block::Region => &mut settings,
-                    Block::Other => continue,
-                };
-                kept.push_str(text);
-                kept.push('\n');
-            }
+    /// The STYLE and REGION blocks a WebVTT header's `bytes` have before
+    /// their first cue. Bytes that aren't UTF-8 are replaced.
+    pub fn read(bytes: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(bytes);
+        let mut reading = Reading::default();
+        for line in lines(&text).take_while(|line| !line.contains("-->")) {
+            reading.line(line);
         }
-        Ok(Self {
-            sheet: Sheet::parse(&css),
-            regions,
-        })
+        reading.header()
     }
 
     /// The text of a cue of this file's identified as `identifier`, as
@@ -89,6 +58,64 @@ impl Header {
         text.cue_box = settings.and_then(|settings| CueBox::of_in(settings, &self.regions));
         Some(text)
     }
+}
+
+impl Reading {
+    /// Take `line` of a header, which has no arrow: as browsers read
+    /// one, a line of `STYLE` or `REGION` outside another block starts
+    /// one, as the spec has it at a block's start, wherever it is (after
+    /// a NOTE's lines, with no blank line between), and an empty line
+    /// ends it.
+    pub(super) fn line(&mut self, line: &str) {
+        let kept = match self.block {
+            _ if line.is_empty() => return self.end_block(),
+            Block::Style => &mut self.css,
+            Block::Region => &mut self.settings,
+            Block::Other => {
+                if named(line, "STYLE") {
+                    self.block = Block::Style;
+                } else if named(line, "REGION") {
+                    self.block = Block::Region;
+                }
+                return;
+            }
+        };
+        kept.push_str(line);
+        kept.push('\n');
+    }
+
+    /// The header read, its last block ended where its cues start.
+    pub(super) fn header(mut self) -> Header {
+        self.end_block();
+        Header {
+            sheet: Sheet::parse(&self.css),
+            regions: self.regions,
+        }
+    }
+
+    fn end_block(&mut self) {
+        if self.block == Block::Region {
+            self.regions.add(&self.settings);
+            self.settings.clear();
+        }
+        self.block = Block::Other;
+    }
+}
+
+/// The lines of `text`, each ended by a CR, an LF or both, as the spec
+/// splits them.
+pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let Some(at) = text.find(['\r', '\n']) else {
+            rest = None;
+            return Some(text);
+        };
+        let ending = if text[at..].starts_with("\r\n") { 2 } else { 1 };
+        rest = Some(&text[at + ending..]);
+        Some(&text[..at])
+    })
 }
 
 /// Whether a block's first line is `name`, perhaps with spaces or tabs

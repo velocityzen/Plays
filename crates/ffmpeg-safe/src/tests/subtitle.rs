@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ffi::CStr;
 use std::ptr;
 
@@ -351,4 +352,20 @@ fn a_matroska_blocks_additions_are_read_by_their_id() {
     assert_eq!(block_addition(&packet, 4), Some(&b""[..]));
     with_side_data(&mut packet, ADDITIONAL, &[0, 0, 0, 0, 0, 0, 1]);
     assert_eq!(block_addition(&packet, 1), None);
+}
+
+#[test]
+fn a_whole_files_text_is_read_in_the_encoding_its_mark_says_else_as_a_lines() {
+    let file = |told: Option<&str>, bytes: &[u8]| SubtitleText::told(told).file(bytes).into_owned();
+    assert_eq!(file(None, b"\xef\xbb\xbfWEBVTT"), "WEBVTT");
+    assert_eq!(file(None, b"\xff\xfeW\0\x1f\x04"), "WП");
+    assert_eq!(file(None, b"\xfe\xff\0W\x04\x1f"), "WП");
+    // Its mark over the encoding it was found in.
+    assert_eq!(file(Some("windows-1251"), b"\xff\xfeW\0"), "W");
+    assert_eq!(file(Some("windows-1251"), b"\xcf\xf0\xe8"), "При");
+    assert_eq!(file(None, b"\xcf\xf0\xe8\xe2\xe5\xf2"), "Привет");
+    assert!(matches!(
+        SubtitleText::default().file(b"plain"),
+        Cow::Borrowed("plain")
+    ));
 }

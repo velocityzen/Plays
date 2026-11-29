@@ -11,7 +11,7 @@
 //! playhead.
 
 use std::fs::{self, DirEntry, File};
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +20,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use anyhow::{Context as _, Result, anyhow, bail};
 use ffmpeg::{Dictionary, Packet, codec};
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::SubtitleText;
 use subtitles::{Cue, CueContent, Fonts, ttml, webvtt};
 
 use super::source::{is_file, is_folder};
@@ -414,8 +415,8 @@ enum Held {
     /// decode together, its composition first though it's sent last.
     /// FFmpeg's text demuxers put their lines in order.
     Packets(Vec<(f64, Packet)>),
-    /// Its cues, read whole (TTML's), each its start, its end and what it
-    /// shows.
+    /// Its cues, read whole (TTML's and WebVTT's), each its start, its
+    /// end and what it shows.
     Cues(Vec<(f64, Option<f64>, Arc<CueContent>)>),
 }
 
@@ -476,8 +477,13 @@ impl SubtitleFile {
         if let Some(encoding) = encoding {
             log::info!("{}: reading it as {encoding}", path.display());
         }
+        if input.format().name() == "webvtt" {
+            drop(input);
+            let file = Self::webvtt(path, encoding)?;
+            return Ok((SubtitleDecoder::given(index), file));
+        }
         let fonts = Fonts::new(attached_fonts(&input), video.fonts.clone());
-        let mut decoder = SubtitleDecoder::new(
+        let decoder = SubtitleDecoder::new(
             index,
             &parameters,
             time_base,
@@ -491,10 +497,6 @@ impl SubtitleFile {
             input.format().name(),
             parameters.id(),
         ));
-        // FFmpeg drops a WebVTT file's STYLE and REGION blocks.
-        if input.format().name() == "webvtt" {
-            decoder = decoder.styled(webvtt_header(path));
-        }
         let time_base = f64::from(time_base);
         let mut packets = Vec::new();
         let mut due = f64::NEG_INFINITY;
@@ -529,6 +531,32 @@ impl SubtitleFile {
                     bitmaps: Vec::new(),
                 };
                 (shown.start, shown.end, Arc::new(content))
+            })
+            .collect();
+        Ok(Self {
+            held: Held::Cues(cues),
+            next: 0,
+        })
+    }
+
+    /// A WebVTT file, read whole by the `subtitles` crate, as FFmpeg ends
+    /// its blocks only at blank lines, so a cue with none before it is
+    /// lost, and drops its STYLE and REGION blocks; its text in
+    /// `encoding`, an iconv name, where it isn't UTF-8 and has no byte
+    /// order mark.
+    fn webvtt(path: &Path, encoding: Option<&str>) -> Result<Self> {
+        let bytes = fs::read(path).context("reading it")?;
+        let text = SubtitleText::told(encoding).file(&bytes);
+        let file = webvtt::File::read(&text).context("it isn't WebVTT")?;
+        let cues = file
+            .cues
+            .into_iter()
+            .map(|shown| {
+                let content = CueContent {
+                    texts: vec![shown.text],
+                    bitmaps: Vec::new(),
+                };
+                (shown.start, Some(shown.end), Arc::new(content))
             })
             .collect();
         Ok(Self {
@@ -651,18 +679,6 @@ pub fn text_encoding(path: &Path) -> Option<&'static str> {
         .ok()?;
     let whole = bytes.len() < ENCODING_SAMPLE_BYTES as usize;
     encoding(&bytes, whole)
-}
-
-/// The STYLE and REGION blocks of the WebVTT file at `path`, which it
-/// has before its first cue; none if it can't be read. Not for the UI
-/// thread.
-pub fn webvtt_header(path: &Path) -> webvtt::Header {
-    File::open(path)
-        .and_then(|file| webvtt::Header::read(BufReader::new(file)))
-        .unwrap_or_else(|err| {
-            log::debug!("{}: no STYLE or REGION blocks read: {err}", path.display());
-            webvtt::Header::default()
-        })
 }
 
 /// The encoding of `bytes`, a whole file or its start, by its iconv name;

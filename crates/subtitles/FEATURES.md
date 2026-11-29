@@ -133,6 +133,12 @@ Read as it's written, not as FFmpeg decodes it: text, `<b>`, `<i>`,
 text; under file styles), `<v>` and `<lang>` by their words, character
 references; spaces run together as `pre-line` has them.
 
+A file read whole, as browsers read it, not as FFmpeg demuxes it: a block
+ends at an empty line or one with an arrow; a STYLE or REGION line
+anywhere before the first cue starts its block; a cue's identifier its
+block's first line; timestamps as the spec has them; lines ended by a CR,
+an LF or both.
+
 A file's STYLE blocks, which FFmpeg drops, read from the file: `::cue` and
 `::cue()` of an element's name, classes and `[voice]` or `[lang]`, or a
 cue's `#id`, by specificity, then order, over the default classes; their

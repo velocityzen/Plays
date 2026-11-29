@@ -8,11 +8,13 @@
 //! they're written, their markup by the `subtitles` crate, as FFmpeg
 //! strips some of SubRip's, drops WebVTT's classes and joins SAMI's
 //! languages; WebVTT's settings, which place its box, are left beside its
-//! words. Bitmap formats (PGS, VobSub, DVB) become images placed on the
-//! picture as fractions of its size. WebVTT in MP4 and Matroska and TTML
-//! in MP4, which FFmpeg demuxes but has no decoder for, and MP4 timed
-//! text, whose decoder reads only some of it, are read by the crate from
-//! their packets (`subtitles::demuxed`).
+//! words, and a WebVTT file is read whole by the crate, as FFmpeg splits
+//! its cues only at blank lines (`external`). Bitmap formats (PGS,
+//! VobSub, DVB) become images placed on the picture as fractions of its
+//! size. WebVTT in MP4 and Matroska and TTML in MP4, which FFmpeg demuxes
+//! but has no decoder for, and MP4 timed text, whose decoder reads only
+//! some of it, are read by the crate from their packets
+//! (`subtitles::demuxed`).
 
 use std::path::Path;
 use std::slice;
@@ -31,7 +33,7 @@ use subtitles::demuxed::Demuxed;
 use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
-use subtitles::webvtt::{self, CueBox, matroska};
+use subtitles::webvtt::{self, CueBox, Sheet, matroska};
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
 
 const AV_TIME_BASE: f64 = 1_000_000.0;
@@ -92,11 +94,9 @@ pub struct SubtitleDecoder {
     text: SubtitleText,
     /// Whether it's SubRip, read as its packets have it, into `line`.
     srt: bool,
-    /// Whether it's WebVTT, read as its packets have it, looking as its
-    /// file's STYLE blocks say and placed in its REGION blocks' regions
-    /// (`header`).
+    /// Whether it's WebVTT, read as its packets have it: a stream's, as
+    /// a file is read whole (`external`).
     webvtt: bool,
-    header: webvtt::Header,
     /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
     /// `line`: its paragraphs of `class` alone, if it's given one.
     sami: Option<sami::Reader>,
@@ -169,7 +169,6 @@ impl SubtitleDecoder {
             text: SubtitleText::told(encoding),
             srt: parameters.id() == codec::Id::SUBRIP,
             webvtt: parameters.id() == codec::Id::WEBVTT,
-            header: webvtt::Header::default(),
             sami: (parameters.id() == codec::Id::SAMI).then(sami::Reader::default),
             class: None,
             line: String::new(),
@@ -205,7 +204,6 @@ impl SubtitleDecoder {
             text: SubtitleText::told(None),
             srt: false,
             webvtt: false,
-            header: webvtt::Header::default(),
             sami: None,
             class: None,
             line: String::new(),
@@ -235,14 +233,6 @@ impl SubtitleDecoder {
     #[must_use]
     pub fn showing(mut self, class: Option<String>) -> Self {
         self.class = class;
-        self
-    }
-
-    /// A WebVTT track's cues looking and placed as `header` says, its
-    /// file's STYLE and REGION blocks.
-    #[must_use]
-    pub fn styled(mut self, header: webvtt::Header) -> Self {
-        self.header = header;
         self
     }
 
@@ -355,7 +345,7 @@ impl SubtitleDecoder {
                     let source = self.text.packet(packet);
                     content
                         .texts
-                        .extend(webvtt::parse(&source, &self.header.sheet, id.as_deref()));
+                        .extend(webvtt::parse(&source, &Sheet::default(), id.as_deref()));
                 }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);
@@ -369,8 +359,8 @@ impl SubtitleDecoder {
                 Rect::None(_) => {}
             }
         }
-        if let Some(cue_box) = ffmpeg_safe::cue_settings(packet)
-            .and_then(|settings| CueBox::of_in(&settings, &self.header.regions))
+        if let Some(cue_box) =
+            ffmpeg_safe::cue_settings(packet).and_then(|settings| CueBox::of(&settings))
         {
             for text in &mut content.texts {
                 text.cue_box = Some(cue_box);

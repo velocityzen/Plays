@@ -118,7 +118,7 @@ fn a_header_maps_its_zero_to_the_medias(tc: TestCase) {
     let mpegts = tc.draw(gs::optional(gs::integers::<u64>()));
     let mut out = String::new();
     write_header(&mut out, mpegts);
-    let header = Header::read(out.as_bytes()).unwrap();
+    let header = Header::read(out.as_bytes());
     assert_eq!(header, Header::default());
     assert!(out.starts_with("WEBVTT\n") && out.ends_with("\n\n"));
     assert_eq!(

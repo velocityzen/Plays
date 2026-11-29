@@ -76,6 +76,9 @@ pub enum Scenario {
     SubtitlesAss,
     /// The same of web-platform-tests' WebVTT cue that its settings place.
     SubtitlesWebvttLine,
+    /// The same of web-platform-tests' WebVTT file whose blocks have no
+    /// blank lines between them.
+    SubtitlesWebvttStyle,
     /// The same of libpgs-js's own PGS test file.
     SubtitlesPgs,
     /// Stepping a frame forward and back, through B-frames.
@@ -90,13 +93,14 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
         Self::Subtitles,
         Self::SubtitlesAss,
         Self::SubtitlesWebvttLine,
+        Self::SubtitlesWebvttStyle,
         Self::SubtitlesPgs,
         Self::StepBack,
         Self::FloatOnTop,
@@ -112,6 +116,7 @@ impl Scenario {
             Self::Subtitles => "subtitles",
             Self::SubtitlesAss => "subtitles-ass",
             Self::SubtitlesWebvttLine => "subtitles-webvtt-line",
+            Self::SubtitlesWebvttStyle => "subtitles-webvtt-style",
             Self::SubtitlesPgs => "subtitles-pgs",
             Self::StepBack => "step-back",
             Self::FloatOnTop => "float-on-top",
@@ -128,6 +133,12 @@ impl Scenario {
             Self::SubtitlesWebvttLine => {
                 ("wpt/line_0.vtt", 0.5, &["This is a test subtitle (placed)"])
             }
+            // Two cues from 0 to 5 s, after a NOTE and a STYLE.
+            Self::SubtitlesWebvttStyle => (
+                "wpt/embedded_style_selectors.vtt",
+                0.5,
+                &["This is a test subtitle", "Here is a second subtitle"],
+            ),
             // "Hello World!" from 1 to 2 s, on a canvas of 128×64.
             Self::SubtitlesPgs => ("libpgs-js/test.sup", 1.5, &["a picture at 3%, 50%"]),
             _ => return None,
@@ -286,12 +297,13 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::Several => several(cx).await,
             Scenario::Close => close(cx).await,
             Scenario::Subtitles => subtitles(cx, fixture("clip.mp4"), 0.5, &["First"]).await,
-            Scenario::SubtitlesAss | Scenario::SubtitlesWebvttLine | Scenario::SubtitlesPgs => {
-                match scenario.sample() {
-                    Some(sample) => sample_subtitles(cx, sample).await,
-                    None => Err("no test file to play".into()),
-                }
-            }
+            Scenario::SubtitlesAss
+            | Scenario::SubtitlesWebvttLine
+            | Scenario::SubtitlesWebvttStyle
+            | Scenario::SubtitlesPgs => match scenario.sample() {
+                Some(sample) => sample_subtitles(cx, sample).await,
+                None => Err("no test file to play".into()),
+            },
             Scenario::StepBack => step_back(cx).await,
             Scenario::FloatOnTop => float_on_top(cx).await,
             Scenario::Windows => windows(cx).await,

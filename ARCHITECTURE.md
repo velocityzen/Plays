@@ -307,8 +307,9 @@ flowchart LR
   change worked out as they play (`cue.rs`); a folder for each format:
   `ass/` (a script's header, its events' fields, their override tags, a
   line read once into what its tags do and worked out at a moment from
-  it), `webvtt/` (a cue's settings, cues written, in MP4 and Matroska), `srt/` (SubRip's and
-  SAMI's markup as ASS, cues written), `sami/` (a SYNC's paragraphs of a
+  it), `webvtt/` (a file read whole, a cue's settings, cues written, in
+  MP4 and Matroska), `srt/` (SubRip's and SAMI's markup as ASS, cues
+  written), `sami/` (a SYNC's paragraphs of a
   class, a header's classes), `text/`, `bitmap/` (a VobSub index's header,
   a VOB's IFO), `captions/` (CEA-608 in a video's packets, put in the
   order its pictures show), `ttml/` (a TTML file read whole: its XML,
@@ -323,7 +324,7 @@ flowchart LR
   `crates/subtitles/BENCHMARKS.md`
 - `src/media/external.rs`: subtitle files beside a video, each stream a
   track, its packets decoded in its order, a SAMI file's classes each
-  one, a TTML file's cues read whole;
+  one, a TTML or WebVTT file's cues read whole;
   encoding by `chardetng`, converted by FFmpeg's iconv
 - `crates/subtitles/src/render/` (`gpui`): text laid out in the settings'
   style (`layout.rs`) or as its script has it (`styled.rs`), painted over
@@ -348,7 +349,8 @@ flowchart LR
   whatever encoding they're in, a frame's planes sliced to its
   pictures, none stored bottom up, a subtitle's text checked for UTF-8,
   a track's that isn't read in the encoding it looks to be in
-  (`SubtitleText`), or that its file was found in, a WebVTT cue's
+  (`SubtitleText`), or that its file was found in, a whole file's by its
+  byte order mark, a WebVTT cue's
   settings, a SubRip cue's coordinates,
   side data read as FFmpeg's structs (`sys`) once checked as big as one
   (`coded`, `frame`, `rpu`): HDR10's, the display matrix, Dolby Vision's

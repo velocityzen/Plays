@@ -82,6 +82,16 @@ impl SubtitleText {
         self.read(unsafe { bytes((*rect.as_ptr()).text) })
     }
 
+    /// A whole file's text, read whole rather than by FFmpeg: in the
+    /// encoding its byte order mark says, without it, where it starts
+    /// with one, else as a line of it is.
+    pub fn file<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, str> {
+        match Encoding::for_bom(bytes) {
+            Some((encoding, length)) => encoding.decode_without_bom_handling(&bytes[length..]).0,
+            None => self.read(bytes),
+        }
+    }
+
     fn read<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, str> {
         match std::str::from_utf8(bytes) {
             Ok(text) => {

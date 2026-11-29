@@ -19,7 +19,7 @@ pub fn is_header(private: &[u8]) -> bool {
 
 /// The STYLE and REGION blocks of a track's header, its private data.
 pub fn header(private: &[u8]) -> Header {
-    Header::read(private).unwrap_or_default()
+    Header::read(private)
 }
 
 /// The settings and identifier a block's `addition` says, each where it

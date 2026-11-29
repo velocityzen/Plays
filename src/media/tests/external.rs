@@ -1010,3 +1010,28 @@ fn a_ttml_file_is_a_track_in_the_language_it_says_playing_its_cues() {
     );
     assert!(opened.is_err());
 }
+
+#[test]
+fn a_webvtt_file_is_read_whole_its_blocks_ending_at_arrows_too() {
+    // No blank lines between its cues: one cue to FFmpeg, the others'
+    // lines its text.
+    let vtt = "WEBVTT\nNOTE\na note\nSTYLE\n::cue(#loud) { color: red }\n\n\
+               loud\n00:00:01.000 --> 00:00:03.000 line:0\n<v One>First\n\
+               00:00:01.000 --> 00:00:02.000\nSecond\n00:00:00.500 --> 00:00:01.000\nEarlier";
+    let folder = folder_of("webvtt-whole", &[("Movie.mkv", ""), ("Movie.vtt", vtt)]);
+    let video = Video::default();
+    let path = folder.join("Movie.vtt");
+    assert_eq!(
+        played(&path, 0, &video),
+        [
+            (0.5, "Earlier".to_owned()),
+            (1.0, "First".to_owned()),
+            (1.0, "Second".to_owned()),
+        ]
+    );
+    let cues = cues_in(&path, 0, &video);
+    let first = &cues[1].content.as_ref().unwrap().texts[0];
+    assert_eq!(first.spans[0].color, Some(0xFF_00_00));
+    assert!(first.cue_box.is_some());
+    assert_eq!((cues[1].start, cues[1].end), (1.0, Some(3.0)));
+}

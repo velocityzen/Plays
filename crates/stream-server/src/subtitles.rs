@@ -1,8 +1,9 @@
 //! Subtitles for a cast: every cue of a text track in the media, of a
-//! subtitle file (TTML's read whole, as FFmpeg can't), or of the CEA-608
-//! or CEA-708 captions a video stream's packets carry, read once through
-//! the `subtitles` crate as the player reads them, and written as WebVTT
-//! (for HLS and Chromecast) or SRT (for DLNA TVs).
+//! subtitle file (TTML's read whole, as FFmpeg can't, and WebVTT's, as
+//! it reads them only in part), or of the CEA-608 or CEA-708 captions a
+//! video stream's packets carry, read once through the `subtitles` crate
+//! as the player reads them, and written as WebVTT (for HLS and
+//! Chromecast) or SRT (for DLNA TVs).
 //! Picture subtitles (PGS, DVD) have no text: they go drawn into the
 //! video, where it is re-encoded (see `overlay`).
 
@@ -22,7 +23,7 @@ use subtitles::sami::{self, Synced};
 use subtitles::srt;
 use subtitles::text::parse_plain;
 use subtitles::ttml;
-use subtitles::webvtt::{self, CueBox, matroska};
+use subtitles::webvtt::{self, CueBox, Sheet, matroska};
 
 use crate::Error;
 use crate::media::{self, Source};
@@ -136,6 +137,12 @@ pub(crate) fn read(
         }
         (stream.parameters(), stream.time_base(), stream.id())
     };
+    if let SubtitleSource::File { path, .. } = subtitles
+        && input.format().name() == "webvtt"
+    {
+        drop(input);
+        return read_webvtt(path, encoding);
+    }
     if let Some(demuxed) = demuxed_of(&parameters) {
         // Where its file's movie says more of it than FFmpeg gives.
         let demuxed = match file {
@@ -157,14 +164,6 @@ pub(crate) fn read(
     let mut words = Words::of_track(parameters.id(), &decoder, encoding, class);
     if let SubtitleSource::File { .. } = subtitles {
         words.lengths_given = ffmpeg_safe::lengths_given(input.format().name(), parameters.id());
-    }
-    // FFmpeg drops a WebVTT file's STYLE and REGION blocks.
-    if let SubtitleSource::File { path, .. } = subtitles
-        && input.format().name() == "webvtt"
-    {
-        words.header = std::fs::File::open(path)
-            .and_then(|file| webvtt::Header::read(std::io::BufReader::new(file)))
-            .unwrap_or_default();
     }
     let mut gathered = Gathered::default();
     for (stream, packet) in input.packets() {
@@ -232,6 +231,24 @@ fn read_ttml(path: &Path) -> Result<Vec<Cue>, Error> {
     let mut gathered = Gathered::default();
     for shown in document.cues {
         gathered.take((shown.start, shown.end, shown.texts));
+    }
+    Ok(gathered.cues())
+}
+
+/// Every cue of the WebVTT file at `path`, read whole by the `subtitles`
+/// crate, as FFmpeg ends its blocks only at blank lines, so a cue with
+/// none before it is lost, and drops its STYLE and REGION blocks: timed
+/// from zero, its text in `encoding` where it isn't UTF-8 and has no byte
+/// order mark.
+fn read_webvtt(path: &Path, encoding: Option<&str>) -> Result<Vec<Cue>, Error> {
+    let bytes = std::fs::read(path)
+        .map_err(|err| Error::Source(format!("can't read {}: {err}", path.display())))?;
+    let text = SubtitleText::told(encoding).file(&bytes);
+    let file = webvtt::File::read(&text)
+        .ok_or_else(|| Error::Unsupported(format!("{} isn't WebVTT", path.display())))?;
+    let mut gathered = Gathered::default();
+    for shown in file.cues {
+        gathered.take((shown.start, Some(shown.end), vec![shown.text]));
     }
     Ok(gathered.cues())
 }
@@ -438,11 +455,9 @@ struct Words<'a> {
     lengths_given: bool,
     /// Whether it's SubRip, read as its packets have it, into `line`.
     srt: bool,
-    /// Whether it's WebVTT, read as its packets have it, looking as its
-    /// file's STYLE blocks say and placed in its REGION blocks' regions
-    /// (`header`).
+    /// Whether it's WebVTT, read as its packets have it: a stream's, as
+    /// a file is read whole (`read_webvtt`).
     webvtt: bool,
-    header: webvtt::Header,
     /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
     /// `line`: its paragraphs of `class` alone, if it's given one.
     sami: Option<sami::Reader>,
@@ -474,7 +489,6 @@ impl<'a> Words<'a> {
             lengths_given: false,
             srt: id == ffmpeg::codec::Id::SUBRIP,
             webvtt: id == ffmpeg::codec::Id::WEBVTT,
-            header: webvtt::Header::default(),
             sami: (id == ffmpeg::codec::Id::SAMI).then(sami::Reader::default),
             class,
             line: String::new(),
@@ -533,7 +547,7 @@ impl<'a> Words<'a> {
                 Rect::Ass(_) if self.webvtt => {
                     let id = ffmpeg_safe::cue_identifier(packet);
                     let source = self.text.packet(packet);
-                    webvtt::parse(&source, &self.header.sheet, id.as_deref())
+                    webvtt::parse(&source, &Sheet::default(), id.as_deref())
                 }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);
@@ -544,8 +558,8 @@ impl<'a> Words<'a> {
             };
             texts.extend(cast(text));
         }
-        if let Some(cue_box) = ffmpeg_safe::cue_settings(packet)
-            .and_then(|settings| CueBox::of_in(&settings, &self.header.regions))
+        if let Some(cue_box) =
+            ffmpeg_safe::cue_settings(packet).and_then(|settings| CueBox::of(&settings))
         {
             for text in &mut texts {
                 text.cue_box = Some(cue_box);

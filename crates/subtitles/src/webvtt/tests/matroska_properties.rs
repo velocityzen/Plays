@@ -27,7 +27,9 @@ fn any_addition_is_two_lines_at_most_none_empty(tc: TestCase) {
         assert!(text.contains(part));
     }
     if settings.is_none() && identifier.is_none() {
-        assert!(text.lines().take(2).all(str::is_empty));
+        // Its lines as an addition's are split, a CR before an LF dropped.
+        let mut lines = text.split('\n').map(|line| line.trim_end_matches('\r'));
+        assert!(lines.by_ref().take(2).all(str::is_empty));
     }
 }
 

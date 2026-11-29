@@ -325,6 +325,21 @@ fn a_webvtt_files_style_blocks_style_its_cues_words() {
 }
 
 #[test]
+fn a_webvtt_file_of_no_blank_lines_is_cast_as_the_player_reads_it() {
+    let vtt = "WEBVTT\nNOTE\na note\nSTYLE\n::cue(b) { font-style: italic }\n\
+               00:00.200 --> 00:01.000\n<b>Hi</b> there\n\
+               00:00.200 --> 00:00.900\nand\n00:01.200 --> 00:01.900\nBye";
+    let cues = cues_of(written("vtt-no-blank-lines", "unspaced.vtt", vtt));
+    assert_eq!(
+        webvtt(&cues, None, None),
+        "WEBVTT\n\n\
+         00:00:00.200 --> 00:00:01.000\n<b><i>Hi</i></b> there\n\n\
+         00:00:00.200 --> 00:00:00.900\nand\n\n\
+         00:00:01.200 --> 00:00:01.900\nBye\n\n"
+    );
+}
+
+#[test]
 fn a_webvtt_cue_in_a_region_is_cast_at_the_regions_bottom() {
     let vtt = "WEBVTT\n\n\
                REGION\nid:low width:40% lines:2 viewportanchor:10%,90%\n\n\

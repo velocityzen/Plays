@@ -4,7 +4,8 @@
 //! - each format's reading: ASS and SSA (`ass`), WebVTT (`webvtt`),
 //!   SubRip's markup (`srt`), SAMI's SYNCs and classes (`sami`), plain
 //!   text (`text`), and bitmaps' pictures (`bitmap`)
-//! - TTML files, which FFmpeg can't read, read whole (`ttml`)
+//! - TTML files, which FFmpeg can't read, read whole (`ttml`), and
+//!   WebVTT files, which it reads only in part (`webvtt`)
 //! - what FFmpeg demuxes but can't decode, read from its packets:
 //!   WebVTT in MP4 and Matroska, TTML in MP4, and MP4 timed text, whose
 //!   decoder reads only some of it (`demuxed`, `mov_text`), and what an
@@ -22,9 +23,10 @@
 //! Decoding is FFmpeg's, outside: every text format reaches here as ASS
 //! events or plain text, but SubRip's and SAMI's, which come as they're
 //! written, TTML's, which FFmpeg can't read and comes as a file or as
-//! packets, WebVTT's in MP4 and Matroska and MP4 timed text, which come
-//! as packets, and bitmaps as palette indices. Where a picture shows,
-//! turned and cropped, is the player's to say, through `render::Framing`.
+//! packets, WebVTT files', which come whole, WebVTT's in MP4 and Matroska
+//! and MP4 timed text, which come as packets, and bitmaps as palette
+//! indices. Where a picture shows, turned and cropped, is the player's to
+//! say, through `render::Framing`.
 
 pub mod ass;
 pub mod bitmap;
