@@ -86,3 +86,43 @@ fn brighter_masters_leave_more_room(tc: TestCase) {
         "{x}: {from_brighter} from {brighter}, {from_dimmer} from {dimmer}"
     );
 }
+
+#[hegel::test]
+fn a_peak_under_sdr_white_curves_as_sdr_whites_does(tc: TestCase) {
+    let headroom = headroom(&tc);
+    let under = tc.draw(gs::floats::<f32>().min_value(0.0).max_value(1.0));
+    let x = brightness(&tc);
+    assert_eq!(
+        tone_curve(x, headroom, Some(under)),
+        tone_curve(x, headroom, Some(1.0))
+    );
+}
+
+#[hegel::test]
+fn a_scenes_peak_is_from_sdr_white_to_pqs_and_as_said_over_sdr_white(tc: TestCase) {
+    let nits = tc.draw(gs::floats::<f32>());
+    let said = nits > 0.0 && nits <= PQ_PEAK_NITS;
+    assert_eq!(scene_peak(nits).is_some(), said, "{nits}");
+    if let Some(peak) = scene_peak(nits) {
+        assert!((REFERENCE_WHITE_NITS..=PQ_PEAK_NITS).contains(&peak));
+        assert!(
+            peak == nits || nits < REFERENCE_WHITE_NITS,
+            "{nits} as {peak}"
+        );
+    }
+}
+
+#[hegel::test]
+fn the_lower_of_two_peaks_is_neither_ones_and_either_way_round(tc: TestCase) {
+    let peak = |tc: &TestCase| {
+        tc.draw(gs::booleans())
+            .then(|| tc.draw(gs::floats::<f32>().min_value(0.0).max_value(PQ_PEAK_NITS)))
+    };
+    let (a, b) = (peak(&tc), peak(&tc));
+    assert_eq!(lower(a, b), lower(b, a));
+    assert_eq!(lower(a, b).is_some(), a.is_some() || b.is_some());
+    for said in [a, b].into_iter().flatten() {
+        assert!(lower(a, b).unwrap() <= said);
+    }
+    assert!([a, b].contains(&lower(a, b)));
+}

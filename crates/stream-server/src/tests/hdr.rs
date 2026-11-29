@@ -1,4 +1,4 @@
-use ::hdr::testing::{NEUTRAL, attach_hdr10, attach_rpu, profile5};
+use ::hdr::testing::{NEUTRAL, attach_hdr10, attach_hdr10_plus, attach_rpu, profile5};
 use ::hdr::{PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2};
 
 use super::*;
@@ -142,18 +142,20 @@ fn shows_hdr_reference_white_nearly_as_sdr_white() {
     assert_eq!(Tags::of_frame(&fitted(&pq_white, Pixel::NV12)), sdr_tags());
 }
 
+/// HDR10 grey at `nits`.
+fn grey_at(nits: f64) -> frame::Video {
+    grey(
+        color::TransferCharacteristic::SMPTE2084,
+        color::Space::BT2020NCL,
+        pq(nits),
+    )
+}
+
 /// Light under the knee is shown as bright as it was mastered: 100 nits is
 /// half of SDR's white. A highlight at the video's peak is white, and one
 /// that peaks higher is rolled off further.
 #[test]
 fn fits_highlights_by_the_videos_peak() {
-    let grey_at = |nits| {
-        grey(
-            color::TransferCharacteristic::SMPTE2084,
-            color::Space::BT2020NCL,
-            pq(nits),
-        )
-    };
     let half = shown(luma(&fitted(&grey_at(100.0), Pixel::P010LE)));
     assert!((half - 100.0 / 203.0).abs() < 0.02, "{half}");
 
@@ -170,6 +172,24 @@ fn fits_highlights_by_the_videos_peak() {
         shown(luma(&fitted(&brightest, Pixel::P010LE))),
     );
     assert!(more < rolled && rolled < white, "{more} {rolled} {white}");
+}
+
+/// A scene HDR10+ says peaks under its video is fitted as a video of that
+/// peak is: rolled off less.
+#[test]
+fn fits_a_scene_by_its_hdr10_plus_peak() {
+    let shown_at = |max_cll, maxscl: Option<[i32; 3]>| {
+        let mut frame = grey_at(600.0);
+        attach_hdr10(&mut frame, Some(max_cll), None);
+        if let Some(maxscl) = maxscl {
+            attach_hdr10_plus(&mut frame, maxscl);
+        }
+        shown(luma(&fitted(&frame, Pixel::P010LE)))
+    };
+    let scene = shown_at(4000, Some([10_000, 8_000, 5_000]));
+    assert_eq!(scene, shown_at(1000, None));
+    let video = shown_at(4000, None);
+    assert!(video < scene, "{video} {scene}");
 }
 
 /// HLG's half signal is a twelfth of its peak's scene light, shown on a
@@ -223,7 +243,7 @@ pub(crate) fn rpu_frame(codes: [u16; 3]) -> frame::Video {
             }
         }
     }
-    attach_rpu(&mut frame, &header, &mapping, &color);
+    attach_rpu(&mut frame, &header, &mapping, &color, None);
     frame
 }
 

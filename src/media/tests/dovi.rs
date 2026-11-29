@@ -21,7 +21,7 @@ pub(crate) fn rpu_frame(size: (u32, u32), codes: [u16; 3], source_max_pq: u16) -
             }
         }
     }
-    attach_rpu(&mut frame, &header, &mapping, &color);
+    attach_rpu(&mut frame, &header, &mapping, &color, None);
     frame
 }
 

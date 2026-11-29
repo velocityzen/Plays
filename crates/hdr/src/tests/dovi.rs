@@ -1,6 +1,7 @@
 use ffmpeg_next::util::format::Pixel;
 
 use super::*;
+use crate::REFERENCE_WHITE_NITS;
 use crate::testing::{NEUTRAL, attach_rpu, profile5, reshaping};
 
 /// A frame with `profile5`'s RPU, mastered on a display whose peak is
@@ -9,7 +10,7 @@ fn rpu_frame(source_max_pq: u16) -> frame::Video {
     let (header, mapping, mut color) = profile5();
     color.source_max_pq = source_max_pq;
     let mut frame = frame::Video::new(Pixel::P010LE, 4, 2);
-    attach_rpu(&mut frame, &header, &mapping, &color);
+    attach_rpu(&mut frame, &header, &mapping, &color, None);
     frame
 }
 
@@ -39,6 +40,9 @@ fn reads_no_rpu_past_the_end_of_its_side_data() {
                 header_offset,
                 mapping_offset,
                 color_offset,
+                ext_block_offset: 0,
+                ext_block_size: 0,
+                num_ext_blocks: 0,
             });
             std::ptr::copy_nonoverlapping(&header, data.add(header_offset).cast(), 1);
             std::ptr::copy_nonoverlapping(&color, data.add(color_offset).cast(), 1);
@@ -107,6 +111,38 @@ fn the_mastering_displays_peak_is_the_videos() {
         .unwrap();
     assert!((peak - 4000.0).abs() < 5.0, "{peak}");
     assert_eq!(Reshaping::of(&rpu_frame(0)).unwrap().peak_nits(), None);
+}
+
+#[test]
+fn a_shots_level_1_lowers_the_peak_to_its_own() {
+    // The peak of a frame mastered at `source_max_pq` in a shot whose
+    // brightest is `max_pq`.
+    let peak = |source_max_pq: u16, max_pq: u16| {
+        let (header, mapping, mut color) = profile5();
+        color.source_max_pq = source_max_pq;
+        let mut frame = frame::Video::new(Pixel::P010LE, 4, 2);
+        let level1 = sys::DmLevel1 {
+            min_pq: 0,
+            max_pq,
+            avg_pq: max_pq / 2,
+        };
+        attach_rpu(&mut frame, &header, &mapping, &color, Some(level1));
+        Reshaping::of(&frame).unwrap().peak_nits()
+    };
+    // As a master of the shot's brightest would be.
+    let mastered = |source_max_pq: u16| {
+        let (_, _, mut color) = profile5();
+        color.source_max_pq = source_max_pq;
+        mastered_peak(&color)
+    };
+    // About 1,000 nits in a video mastered at 4,000, or the other way.
+    assert_eq!(peak(3696, 3079), mastered(3079));
+    assert_eq!(peak(3079, 3696), mastered(3079));
+    // A dark shot's is SDR white's.
+    assert_eq!(peak(3696, 1000), Some(REFERENCE_WHITE_NITS));
+    // A shot of no light says nothing, nor its master unsaid.
+    assert_eq!(peak(3696, 0), mastered(3696));
+    assert_eq!(peak(0, 3079), mastered(3079));
 }
 
 #[test]

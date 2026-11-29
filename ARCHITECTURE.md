@@ -240,7 +240,8 @@ A decoded picture reaches gpui in one of three forms
 - `src/media/yuv.rs` (Linux): planes and their matrix;
   `PLAYS_GPU_CONVERSION=0` converts on the CPU instead
 - `crates/hdr`: PQ, HLG and the tone curve; reference white as SDR white,
-  the video's peak (MaxCLL, mastering display) at the headroom; PQ and HLG
+  the video's peak (MaxCLL, mastering display), or its scene's (HDR10+,
+  Dolby Vision's level 1), at the headroom; PQ and HLG
   by table; Dolby Vision's IPT reshaped by each frame's RPU; the constants
   checked against the shaders'
 - `src/media/hdr.rs`: HDR fitted to an SDR screen on the CPU

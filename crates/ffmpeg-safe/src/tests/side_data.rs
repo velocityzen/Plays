@@ -1,3 +1,4 @@
+use std::ffi::c_int;
 use std::mem::offset_of;
 use std::ptr;
 
@@ -55,6 +56,221 @@ fn mirrors_ffmpegs_layout() {
     assert_eq!(offset_of!(sys::ColorMetadata, source_max_pq), 190);
     assert_eq!(offset_of!(sys::ColorMetadata, source_diagonal), 192);
     assert_eq!(size_of::<sys::ColorMetadata>(), 196);
+    // And libavutil/hdr_dynamic_metadata.h.
+    assert_eq!(offset_of!(sys::DoviMetadata, ext_block_offset), 24);
+    assert_eq!(offset_of!(sys::DoviMetadata, ext_block_size), 32);
+    assert_eq!(offset_of!(sys::DoviMetadata, num_ext_blocks), 40);
+    assert_eq!(size_of::<sys::DoviMetadata>(), 48);
+    assert_eq!(offset_of!(sys::DmData, l1), 4);
+    assert_eq!(offset_of!(sys::DmLevel1, max_pq), 2);
+    assert_eq!(offset_of!(sys::DmLevel1, avg_pq), 4);
+    assert_eq!(offset_of!(sys::HdrPlusPercentile, percentile), 4);
+    assert_eq!(size_of::<sys::HdrPlusPercentile>(), 12);
+    assert_eq!(offset_of!(sys::HdrPlusParams, center_of_ellipse_x), 32);
+    assert_eq!(offset_of!(sys::HdrPlusParams, rotation_angle), 36);
+    assert_eq!(
+        offset_of!(sys::HdrPlusParams, semimajor_axis_internal_ellipse),
+        38
+    );
+    assert_eq!(offset_of!(sys::HdrPlusParams, overlap_process_option), 44);
+    assert_eq!(offset_of!(sys::HdrPlusParams, maxscl), 48);
+    assert_eq!(offset_of!(sys::HdrPlusParams, average_maxrgb), 72);
+    assert_eq!(
+        offset_of!(sys::HdrPlusParams, num_distribution_maxrgb_percentiles),
+        80
+    );
+    assert_eq!(offset_of!(sys::HdrPlusParams, distribution_maxrgb), 84);
+    assert_eq!(offset_of!(sys::HdrPlusParams, fraction_bright_pixels), 264);
+    assert_eq!(offset_of!(sys::HdrPlusParams, tone_mapping_flag), 272);
+    assert_eq!(offset_of!(sys::HdrPlusParams, knee_point_x), 276);
+    assert_eq!(
+        offset_of!(sys::HdrPlusParams, num_bezier_curve_anchors),
+        292
+    );
+    assert_eq!(offset_of!(sys::HdrPlusParams, bezier_curve_anchors), 296);
+    assert_eq!(
+        offset_of!(sys::HdrPlusParams, color_saturation_mapping_flag),
+        416
+    );
+    assert_eq!(offset_of!(sys::HdrPlusParams, color_saturation_weight), 420);
+    assert_eq!(size_of::<sys::HdrPlusParams>(), 428);
+    assert_eq!(offset_of!(sys::DynamicHdrPlus, num_windows), 2);
+    assert_eq!(offset_of!(sys::DynamicHdrPlus, params), 4);
+    assert_eq!(size_of::<sys::DynamicHdrPlus>(), 1288);
+}
+
+// FFmpeg's own, which the bindings don't cover.
+unsafe extern "C" {
+    fn av_dynamic_hdr_plus_create_side_data(frame: *mut ffi::AVFrame) -> *mut sys::DynamicHdrPlus;
+    fn av_dynamic_hdr_plus_from_t35(
+        hdr_plus: *mut sys::DynamicHdrPlus,
+        data: *const u8,
+        size: usize,
+    ) -> c_int;
+    fn av_dovi_metadata_alloc(size: *mut usize) -> *mut sys::DoviMetadata;
+    fn av_dovi_find_level(metadata: *const sys::DoviMetadata, level: u8) -> *mut sys::DmData;
+}
+
+/// `fields`, each a value of so many bits, packed from the top bit of the
+/// first byte down.
+fn bits(fields: &[(u32, u32)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut at = 0;
+    for &(value, width) in fields {
+        for bit in (0..width).rev() {
+            if at % 8 == 0 {
+                bytes.push(0);
+            }
+            let set = u8::from(value >> bit & 1 == 1);
+            *bytes.last_mut().unwrap() |= set << (7 - at % 8);
+            at += 1;
+        }
+    }
+    bytes
+}
+
+#[test]
+fn hdr10_plus_is_read_as_ffmpeg_parses_it() {
+    let mut video = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
+    assert!(frame::<sys::DynamicHdrPlus>(&video).is_none());
+    // HDR10+ of version 1, the whole picture its one window, made for a
+    // display of 400 nits (no peaks across it); its brightest red, green
+    // and blue 40%, 60% and 20% of 10,000 nits, 10% on average, no
+    // percentiles, no bright pixels; no mastering display's peaks across
+    // it, no curve, no saturation mapping.
+    let payload = bits(&[
+        (1, 8),
+        (1, 2),
+        (400, 27),
+        (0, 1),
+        (40_000, 17),
+        (60_000, 17),
+        (20_000, 17),
+        (10_000, 17),
+        (0, 4),
+        (0, 10),
+        (0, 1),
+        (0, 1),
+        (0, 1),
+    ]);
+    // SAFETY: FFmpeg makes the side data as big as its own struct, owned
+    // by the frame, and parses within the payload's size.
+    unsafe {
+        let hdr_plus = av_dynamic_hdr_plus_create_side_data(video.as_mut_ptr());
+        assert!(!hdr_plus.is_null());
+        let parsed = av_dynamic_hdr_plus_from_t35(hdr_plus, payload.as_ptr(), payload.len());
+        assert!(parsed >= 0, "{parsed}");
+    }
+    let read = frame::<sys::DynamicHdrPlus>(&video).expect("HDR10+");
+    assert_eq!((read.application_version, read.num_windows), (1, 1));
+    let window = &read.params[0];
+    assert_eq!(
+        window.maxscl.map(|scl| (scl.num, scl.den)),
+        [(40_000, 100_000), (60_000, 100_000), (20_000, 100_000)]
+    );
+    assert_eq!(window.average_maxrgb.num, 10_000);
+}
+
+/// FFmpeg's RPU side data, its header, mapping and colors zero, with
+/// these extension blocks, each a level and its level 1 if it's 1.
+fn rpu_with_blocks(blocks: &[(u8, sys::DmLevel1)]) -> (Vec<u8>, usize) {
+    let mut size = 0;
+    // SAFETY: FFmpeg allocates its struct `size` bytes long, room for
+    // `MAX_EXT_BLOCKS` blocks `ext_block_size` apart from
+    // `ext_block_offset`, and frees it with `av_free`; it's copied out
+    // first.
+    unsafe {
+        let metadata = av_dovi_metadata_alloc(&raw mut size);
+        assert!(!metadata.is_null());
+        assert!(blocks.len() <= sys::MAX_EXT_BLOCKS);
+        (*metadata).num_ext_blocks = blocks.len() as c_int;
+        for (index, &(level, l1)) in blocks.iter().enumerate() {
+            let offset = (*metadata).ext_block_offset + (*metadata).ext_block_size * index;
+            let block = metadata.cast::<u8>().add(offset).cast::<sys::DmData>();
+            block.write(sys::DmData::level1(l1));
+            (*block).level = level;
+        }
+        let found = av_dovi_find_level(metadata, 1);
+        let found = if found.is_null() {
+            0
+        } else {
+            found as usize - metadata as usize
+        };
+        let bytes = std::slice::from_raw_parts(metadata.cast::<u8>(), size).to_vec();
+        ffi::av_free(metadata.cast());
+        (bytes, found)
+    }
+}
+
+/// Where an RPU's extension blocks start and how far apart they are, as
+/// `bytes` say.
+fn blocks_placed(bytes: &[u8]) -> (usize, usize) {
+    // SAFETY: as big as the struct, read unaligned.
+    let metadata = unsafe { ptr::read_unaligned(bytes.as_ptr().cast::<sys::DoviMetadata>()) };
+    (metadata.ext_block_offset, metadata.ext_block_size)
+}
+
+#[test]
+fn an_rpus_level_1_is_its_first_block_of_level_1_where_ffmpeg_finds_it() {
+    let shot = sys::DmLevel1 {
+        min_pq: 10,
+        max_pq: 2081,
+        avg_pq: 900,
+    };
+    let later = sys::DmLevel1 {
+        max_pq: 4000,
+        ..shot
+    };
+    let (bytes, found) = rpu_with_blocks(&[(2, later), (1, shot), (1, later)]);
+    let frame = rpu_frame(&bytes);
+    let read = rpu(&frame).expect("an RPU");
+    assert_eq!(read.level1, Some(&shot));
+    let at = ptr::from_ref(read.level1.unwrap()) as usize - rpu_start(&frame);
+    assert_eq!(at, found + offset_of!(sys::DmData, l1));
+
+    let (none, found) = rpu_with_blocks(&[(2, shot)]);
+    assert_eq!(found, 0, "FFmpeg finds none");
+    assert_eq!(rpu(&rpu_frame(&none)).expect("an RPU").level1, None);
+}
+
+#[test]
+fn an_rpus_blocks_are_read_as_far_as_its_side_data_and_their_count_go() {
+    let shot = sys::DmLevel1 {
+        min_pq: 10,
+        max_pq: 2081,
+        avg_pq: 900,
+    };
+    let (bytes, _) = rpu_with_blocks(&[(2, shot), (1, shot)]);
+    let (offset, size) = blocks_placed(&bytes);
+    let level1 = |bytes: &[u8]| rpu(&rpu_frame(bytes)).map(|rpu| rpu.level1.copied());
+    // Cut short within its second block, and just after.
+    let second = offset + size + size_of::<sys::DmData>();
+    assert_eq!(level1(&bytes[..second - 1]), Some(None));
+    assert_eq!(level1(&bytes[..second]), Some(Some(shot)));
+    let counted = |count: c_int| {
+        let mut bytes = bytes.clone();
+        let at = offset_of!(sys::DoviMetadata, num_ext_blocks);
+        bytes[at..at + 4].copy_from_slice(&count.to_ne_bytes());
+        level1(&bytes)
+    };
+    assert_eq!(counted(1), Some(None), "only its first counted");
+    assert_eq!(counted(-1), Some(None), "none counted");
+    // Blocks past the most an RPU has aren't read, nor any so far apart
+    // they're past the most a size can say.
+    let mut past = rpu_with_blocks(&[(2, shot)]).0;
+    let block = offset + size * sys::MAX_EXT_BLOCKS;
+    past.resize(block + size, 0);
+    past[block] = 1;
+    past[block + 4..block + 6].copy_from_slice(&2081u16.to_ne_bytes());
+    let at = offset_of!(sys::DoviMetadata, num_ext_blocks);
+    past[at..at + 4].copy_from_slice(&(sys::MAX_EXT_BLOCKS as c_int + 1).to_ne_bytes());
+    assert_eq!(level1(&past), Some(None), "past the most");
+    let mut apart = bytes.clone();
+    let at = offset_of!(sys::DoviMetadata, ext_block_size);
+    apart[at..at + 8].copy_from_slice(&usize::MAX.to_ne_bytes());
+    let at = offset_of!(sys::DoviMetadata, num_ext_blocks);
+    apart[at..at + 4].copy_from_slice(&3i32.to_ne_bytes());
+    assert_eq!(level1(&apart), Some(None), "too far apart");
 }
 
 /// Codec parameters with `bytes` as their side data of `kind`.
@@ -186,6 +402,9 @@ fn rpu_bytes(offsets: [usize; 3], profile: u8, len: usize) -> Vec<u8> {
         header_offset: offsets[0],
         mapping_offset: offsets[1],
         color_offset: offsets[2],
+        ext_block_offset: 0,
+        ext_block_size: 0,
+        num_ext_blocks: 0,
     };
     bytes[..size_of::<sys::DoviMetadata>()].copy_from_slice(bytes_of(&metadata));
     let at = offsets[0].wrapping_add(offset_of!(sys::RpuDataHeader, vdr_rpu_profile));

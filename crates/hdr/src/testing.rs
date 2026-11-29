@@ -72,18 +72,22 @@ pub fn reshaping() -> Reshaping {
 /// exactly neutral.
 pub const NEUTRAL: f32 = (0.5 + 649_193.0 / 8_388_608.0) / (10_699_938.0 / 8_388_608.0);
 
-/// Give `frame` an RPU of these parts, as FFmpeg's side data has it.
+/// Give `frame` an RPU of these parts, and of its shot's `level1` if
+/// given, as FFmpeg's side data has it.
 pub fn attach_rpu(
     frame: &mut frame::Video,
     header: &sys::RpuDataHeader,
     mapping: &sys::DataMapping,
     color: &sys::ColorMetadata,
+    level1: Option<sys::DmLevel1>,
 ) {
     let after = |offset: usize, len: usize| (offset + len).next_multiple_of(8);
     let header_offset = after(0, size_of::<sys::DoviMetadata>());
     let mapping_offset = after(header_offset, size_of::<sys::RpuDataHeader>());
     let color_offset = after(mapping_offset, size_of::<sys::DataMapping>());
-    let len = color_offset + size_of::<sys::ColorMetadata>();
+    let ext_block_offset = after(color_offset, size_of::<sys::ColorMetadata>());
+    let ext_block_size = size_of::<sys::DmData>();
+    let len = ext_block_offset + ext_block_size * usize::from(level1.is_some());
     // SAFETY: FFmpeg makes side data `len` bytes long, aligned for any
     // struct, and each goes within it at a multiple of 8, copied from one
     // of its own type.
@@ -99,10 +103,41 @@ pub fn attach_rpu(
             header_offset,
             mapping_offset,
             color_offset,
+            ext_block_offset,
+            ext_block_size,
+            num_ext_blocks: level1.is_some().into(),
         });
         std::ptr::copy_nonoverlapping(header, data.add(header_offset).cast(), 1);
         std::ptr::copy_nonoverlapping(mapping, data.add(mapping_offset).cast(), 1);
         std::ptr::copy_nonoverlapping(color, data.add(color_offset).cast(), 1);
+        if let Some(level1) = level1 {
+            data.add(ext_block_offset)
+                .cast::<sys::DmData>()
+                .write(sys::DmData::level1(level1));
+        }
+    }
+}
+
+/// Give `frame` HDR10+ of one window, the whole picture, whose brightest
+/// red, green and blue are `maxscl`, each in parts of 100,000 of 10,000
+/// nits, as FFmpeg parses them.
+pub fn attach_hdr10_plus(frame: &mut frame::Video, maxscl: [i32; 3]) {
+    // SAFETY: FFmpeg makes side data as big as asked, aligned for any
+    // struct; it's zeroed, which makes one, then its fields are set.
+    unsafe {
+        let side = ffi::av_frame_new_side_data(
+            frame.as_mut_ptr(),
+            ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS,
+            size_of::<sys::DynamicHdrPlus>(),
+        );
+        assert!(!side.is_null());
+        let data = (*side).data;
+        data.write_bytes(0, size_of::<sys::DynamicHdrPlus>());
+        let hdr_plus = &mut *data.cast::<sys::DynamicHdrPlus>();
+        hdr_plus.itu_t_t35_country_code = 0xB5;
+        hdr_plus.application_version = 1;
+        hdr_plus.num_windows = 1;
+        hdr_plus.params[0].maxscl = maxscl.map(|num| rational(num, 100_000));
     }
 }
 

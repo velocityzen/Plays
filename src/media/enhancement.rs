@@ -26,7 +26,7 @@ use ffmpeg::frame;
 use ffmpeg::util::color;
 use ffmpeg::util::format::Pixel;
 use ffmpeg_next as ffmpeg;
-use ffmpeg_safe::{Rpu, sys};
+use ffmpeg_safe::sys;
 
 use super::{hdr, picture};
 
@@ -131,12 +131,10 @@ impl Composer {
     /// this can compose: one residual over the whole picture, dequantized
     /// linearly with a dead zone, onto Y'CbCr.
     pub fn of(frame: &frame::Video) -> Option<Self> {
-        let Rpu {
-            header,
-            mapping,
-            color,
-        } = ffmpeg_safe::rpu(frame)?;
-        Self::new(header, mapping, color)
+        let rpu = ffmpeg_safe::rpu(frame)?;
+        let mut composer = Self::new(rpu.header, rpu.mapping, rpu.color)?;
+        composer.peak_nits = ::hdr::rpu_peak(&rpu);
+        Some(composer)
     }
 
     fn new(

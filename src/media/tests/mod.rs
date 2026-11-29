@@ -3274,7 +3274,7 @@ fn channel(still: &super::still::Still) -> impl Fn(usize, usize, usize) -> f64 +
 #[test]
 #[ignore = "needs Dolby Vision files in the folder PLAYS_DOLBY_VISION_SAMPLES names"]
 fn dolby_vision_profile_7_shows_both_layers() {
-    use ::hdr::{peak_nits, plausible_peak, pq_to_nits};
+    use ::hdr::{peak_nits, rpu_peak};
     use ffmpeg_safe::DolbyVision;
 
     for path in &dolby_vision_samples(&[7]) {
@@ -3297,10 +3297,7 @@ fn dolby_vision_profile_7_shows_both_layers() {
         let rpu_peak = videos
             .iter()
             .map(|&(index, _)| decoded_first_frame_of(path, index))
-            .find_map(|frame| {
-                let color = ffmpeg_safe::rpu(&frame)?.color;
-                plausible_peak(pq_to_nits(f32::from(color.source_max_pq) / 4095.0))
-            });
+            .find_map(|frame| rpu_peak(&ffmpeg_safe::rpu(&frame)?));
         let software = shown_alike(
             path,
             (base_index, base.timestamp().unwrap()),

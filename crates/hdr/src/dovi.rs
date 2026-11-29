@@ -14,7 +14,8 @@ use ffmpeg_next::{ffi, frame};
 use ffmpeg_safe::Rpu;
 use ffmpeg_safe::sys::{self, MAX_PIECES};
 
-use crate::{plausible_peak, pq_to_nits};
+use crate::tone::lower;
+use crate::{plausible_peak, pq_to_nits, scene_peak};
 
 /// From BT.2020's Hunt-Pointer-Estevez LMS, without crosstalk, to BT.2020
 /// RGB. The RPU's own linear matrix comes first (libplacebo's values).
@@ -97,7 +98,8 @@ pub struct Reshaping {
     ipt_to_lms: [[f32; 4]; 3],
     /// Rows from linear LMS to linear BT.2020 RGB.
     lms_to_rgb: [[f32; 3]; 3],
-    /// The peak of the display it was mastered on, in nits, if it says.
+    /// The peak of the display it was mastered on, in nits, or its shot's,
+    /// whichever is lower, if it says.
     peak_nits: Option<f32>,
 }
 
@@ -105,12 +107,10 @@ impl Reshaping {
     /// The reshaping `frame`'s RPU gives, if it has one that can be read,
     /// however the frame is tagged.
     pub fn of(frame: &frame::Video) -> Option<Self> {
-        let Rpu {
-            header,
-            mapping,
-            color,
-        } = ffmpeg_safe::rpu(frame)?;
-        Self::new(header, mapping, color)
+        let rpu = ffmpeg_safe::rpu(frame)?;
+        let mut reshaping = Self::new(rpu.header, rpu.mapping, rpu.color)?;
+        reshaping.peak_nits = rpu_peak(&rpu);
+        Some(reshaping)
     }
 
     pub(crate) fn new(
@@ -188,7 +188,8 @@ impl Reshaping {
     }
 
     /// The brightest its video gets, in nits, if it says: the peak of the
-    /// display it was mastered on, which the reshaping leads to.
+    /// display it was mastered on, which the reshaping leads to, or its
+    /// shot's (`rpu_peak`).
     pub fn peak_nits(&self) -> Option<f32> {
         self.peak_nits
     }
@@ -254,6 +255,16 @@ impl Reshaping {
 /// as its RPU's `color` says, if a video could be mastered at it.
 pub fn mastered_peak(color: &sys::ColorMetadata) -> Option<f32> {
     plausible_peak(pq_to_nits(f32::from(color.source_max_pq) / 4095.0))
+}
+
+/// The brightest a Dolby Vision video gets in `rpu`'s shot, in nits, if
+/// it says: the peak of the display it was mastered on, or the shot's
+/// brightest (its level 1), whichever is lower.
+pub fn rpu_peak(rpu: &Rpu) -> Option<f32> {
+    let shot = rpu
+        .level1
+        .and_then(|level1| scene_peak(pq_to_nits(f32::from(level1.max_pq) / 4095.0)));
+    lower(mastered_peak(rpu.color), shot)
 }
 
 /// The reshaping and matrices for gpui's `surface_dovi_fragment`, which

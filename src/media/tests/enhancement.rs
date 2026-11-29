@@ -592,7 +592,7 @@ fn a_composed_frame_is_hdr10_at_the_masters_peak() {
     base.set_pts(Some(42));
     base.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
     attach_hdr10(&mut base, Some(1000), Some((1000, 1, true)));
-    attach_rpu(&mut base, &header, &mapping, &metadata);
+    attach_rpu(&mut base, &header, &mapping, &metadata, None);
     let layer = frame(Pixel::YUV420P10LE, (4, 2), |_, _, _| 512);
     let mut out = frame::Video::empty();
     for _ in 0..2 {
@@ -633,11 +633,21 @@ fn a_composed_frame_is_hdr10_at_the_masters_peak() {
 #[test]
 fn takes_its_rpu_from_a_frames_side_data() {
     let (header, mapping, color) = profile7();
-    let mut frame = frame(Pixel::YUV420P10LE, (2, 2), |_, _, _| 512);
-    assert!(Composer::of(&frame).is_none());
-    attach_rpu(&mut frame, &header, &mapping, &color);
-    let composer = Composer::of(&frame).unwrap();
+    let mut video = frame(Pixel::YUV420P10LE, (2, 2), |_, _, _| 512);
+    assert!(Composer::of(&video).is_none());
+    attach_rpu(&mut video, &header, &mapping, &color, None);
+    let composer = Composer::of(&video).unwrap();
     assert_eq!(composer.peak_nits, Some(3999.685));
+    // Its shot's brightest, about 1,000 nits, lowers it.
+    let mut shot = frame(Pixel::YUV420P10LE, (2, 2), |_, _, _| 512);
+    let level1 = sys::DmLevel1 {
+        min_pq: 0,
+        max_pq: 3079,
+        avg_pq: 2000,
+    };
+    attach_rpu(&mut shot, &header, &mapping, &color, Some(level1));
+    let peak = Composer::of(&shot).unwrap().peak_nits.unwrap();
+    assert!((peak - 1000.6).abs() < 0.1, "{peak}");
 }
 
 /// Bits written most significant first, as an RPU's are.

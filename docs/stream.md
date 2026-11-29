@@ -55,6 +55,7 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 - Dolby Vision profile 20: IPT tagged IPT-C2 and PQ, reshaped, decoded on
   the GPU and in software
 - Tone mapping and PQ/HLG palettes, in code
+- HDR10+'s scene peaks, in code
 
 ## Audio
 
@@ -146,7 +147,7 @@ Samples too big to commit, in `ignore/`:
   the video only as Plays' tests write them
 - MV-HEVC in a made file: no encoder here makes it (x265 is built without
   multiview), so only the Dolby Vision 20 sample has a second view
-- HDR10+
+- HDR10+ in a file
 - Theora, VC-1
 - DASH, encrypted HLS, HTTPS, RTSP, RTMP
 - Hardware decoding off macOS, NVENC and VA-API encoding

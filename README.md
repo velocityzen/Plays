@@ -42,9 +42,10 @@ GPU-accelerated UI framework.
 
 ### Picture
 
-- HDR10, HLG and Dolby Vision (profiles 5 and 20, and profile 7's
+- HDR10, HDR10+, HLG and Dolby Vision (profiles 5 and 20, and profile 7's
   enhancement layer, too): brighter than SDR white on macOS (EDR), tone
-  mapped elsewhere
+  mapped elsewhere, by each scene's peak where HDR10+ or Dolby Vision
+  gives it
 - Rotate, flip, aspect ratio and crop
 - Gamma for SDR and for HDR
 - Fit or fill
@@ -237,7 +238,7 @@ don't allow is in [docs/failures.md](docs/failures.md).
 
 - Live streams but HLS can't be seeked.
 - HDR goes brighter than SDR white only on macOS, and is tone mapped by
-  its peak alone (MaxCLL, the mastering display's), not scene by scene.
+  its scenes' peaks, not by HDR10+'s own curves or Dolby Vision's trims.
 - ASS and SSA lines don't turn, stretch one way or blur, clip only to
   rectangles, keep one size and font per line, and lines placed alike
   stack rather than dodge each other. Drawings aren't drawn.

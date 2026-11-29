@@ -56,13 +56,10 @@ fn sdr_is_scaled_straight_into_the_pictures_pixels() {
     }
 }
 
-/// HDR10 comes out tone mapped to the peak its metadata says.
-#[test]
-fn hdr10_is_tone_mapped_to_its_peak() {
+/// A frame grey all over, of `luma` as a 10-bit code, HDR10 without its
+/// metadata.
+fn grey_hdr10(luma: u16) -> frame::Video {
     ffmpeg::init().unwrap();
-    // Grey at about 300 nits all over, in a video that peaks at 1,000:
-    // where the curve fitted to it and the one not are furthest apart.
-    let luma: u16 = 610;
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 16, 16);
     frame.set_color_space(color::Space::BT2020NCL);
     frame.set_color_primaries(color::Primaries::BT2020);
@@ -78,21 +75,60 @@ fn hdr10_is_tone_mapped_to_its_peak() {
             *pair = code.to_le_bytes();
         }
     }
+    frame
+}
+
+/// Grey of `luma` as a tone mapper fitted to `peak` shows it.
+fn grey_mapped(luma: u16, peak: Option<f32>) -> [u8; 4] {
+    let mut mapper = hdr::ToneMapper::new(hdr::Transfer::Pq);
+    mapper.set_gamma(picture::gamma(true));
+    mapper.set_peak(peak);
+    let light = mapper.pq_light(f32::from(luma - 64) / 876.0);
+    mapper.output([light; 3])
+}
+
+/// How far apart two pixels' colors are, at most.
+fn apart(a: [u8; 4], b: [u8; 4]) -> u8 {
+    (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap()
+}
+
+/// HDR10 comes out tone mapped to the peak its metadata says.
+#[test]
+fn hdr10_is_tone_mapped_to_its_peak() {
+    // About 300 nits, in a video that peaks at 1,000: where the curve
+    // fitted to it and the one not are furthest apart.
+    let luma = 610;
+    let mut frame = grey_hdr10(luma);
     hdr::attach_peak(&mut frame, 1000.0).unwrap();
     let (_, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
-    let mapped = |peak| {
-        let mut mapper = hdr::ToneMapper::new(hdr::Transfer::Pq);
-        mapper.set_gamma(picture::gamma(true));
-        mapper.set_peak(peak);
-        let light = mapper.pq_light(f32::from(luma - 64) / 876.0);
-        mapper.output([light; 3])
-    };
-    let (fitted, unfitted) = (mapped(Some(1000.0)), mapped(None));
-    let apart = |a: [u8; 4], b: [u8; 4]| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
+    let (fitted, unfitted) = (grey_mapped(luma, Some(1000.0)), grey_mapped(luma, None));
     assert!(apart(fitted, unfitted) > 3, "{fitted:?} and {unfitted:?}");
     for &pixel in pixels.as_chunks::<4>().0 {
         assert!(apart(pixel, fitted) <= 1, "{pixel:?}, not {fitted:?}");
     }
+}
+
+/// HDR10+ comes out tone mapped as a video of its scene's peak would,
+/// under the whole video's.
+#[test]
+fn hdr10_plus_is_tone_mapped_to_its_scenes_peak() {
+    // About 180 nits, in a dark scene that peaks at 200, of a video that
+    // peaks at 4,000: a dark scene is left alone, not rolled off as if the
+    // video's highlights were in it.
+    let luma = 560;
+    let converted = |video: f32, scene: Option<[i32; 3]>| {
+        let mut frame = grey_hdr10(luma);
+        hdr::attach_peak(&mut frame, video).unwrap();
+        if let Some(maxscl) = scene {
+            ::hdr::testing::attach_hdr10_plus(&mut frame, maxscl);
+        }
+        convert_pixels(&mut None, None, &frame).unwrap().2
+    };
+    let scene = converted(4000.0, Some([2_000, 1_500, 1_000]));
+    assert_eq!(scene, converted(203.0, None));
+    let video = converted(4000.0, None);
+    let (scene, video) = (scene.as_chunks::<4>().0[0], video.as_chunks::<4>().0[0]);
+    assert!(apart(scene, video) > 3, "{scene:?} and {video:?}");
 }
 
 /// Dolby Vision comes out as its reshaping and a tone mapper fitted to the
@@ -115,7 +151,6 @@ fn dolby_vision_is_tone_mapped_to_its_mastering_display() {
         mapper.output(reshaping.lms_to_rgb(lms))
     };
     let (fitted, unfitted) = (mapped(reshaping.peak_nits()), mapped(None));
-    let apart = |a: [u8; 4], b: [u8; 4]| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
     assert!(apart(fitted, unfitted) > 3, "{fitted:?} and {unfitted:?}");
     for &pixel in pixels.as_chunks::<4>().0 {
         assert!(apart(pixel, fitted) <= 1, "{pixel:?}, not {fitted:?}");

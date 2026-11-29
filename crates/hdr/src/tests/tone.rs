@@ -3,7 +3,7 @@ use ffmpeg_next::util::color::TransferCharacteristic;
 use ffmpeg_next::util::format::Pixel;
 
 use super::*;
-use crate::testing::attach_hdr10;
+use crate::testing::{attach_hdr10, attach_hdr10_plus};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -143,6 +143,43 @@ fn a_pq_videos_peak_is_the_lower_of_what_its_metadata_says() {
     assert_eq!(peak_nits(&hlg), Some(HLG_PEAK_NITS));
     let sdr = frame_with(TransferCharacteristic::BT709, Some(1000), thousand);
     assert_eq!(peak_nits(&sdr), None);
+}
+
+#[test]
+fn hdr10_plus_lowers_a_pq_videos_peak_to_its_scenes() {
+    let peak = |transfer, max_cll, maxscl| {
+        let mut frame = frame_with(transfer, max_cll, None);
+        attach_hdr10_plus(&mut frame, maxscl);
+        peak_nits(&frame)
+    };
+    let pq = |max_cll, maxscl| peak(TransferCharacteristic::SMPTE2084, max_cll, maxscl);
+    let near = |peak: Option<f32>, nits| peak.is_some_and(|peak| close(peak, nits, 0.01));
+    // Its brightest of red, green and blue, under the whole video's or
+    // said alone.
+    let scene = [12_000, 15_000, 3_000];
+    assert!(near(pq(Some(4000), scene), 1500.0), "under MaxCLL");
+    assert!(near(pq(None, scene), 1500.0), "said alone");
+    assert_eq!(pq(Some(1000), [50_000, 0, 0]), Some(1000.0), "over MaxCLL");
+    // A dark scene's is SDR white's, which the curve takes alike.
+    assert_eq!(pq(Some(4000), [1_000, 500, 0]), Some(REFERENCE_WHITE_NITS));
+    // A scene of no light, or past PQ's peak, says nothing.
+    assert_eq!(pq(Some(4000), [0; 3]), Some(4000.0));
+    assert_eq!(pq(None, [0; 3]), None);
+    assert_eq!(pq(Some(4000), [150_000, 0, 0]), Some(4000.0));
+    // HLG is as on its nominal display still.
+    let hlg = peak(TransferCharacteristic::ARIB_STD_B67, None, scene);
+    assert_eq!(hlg, Some(HLG_PEAK_NITS));
+}
+
+#[test]
+fn a_scenes_peak_is_none_of_no_light_or_past_pqs_and_no_lower_than_sdr_white() {
+    for nothing in [0.0, -1.0, f32::NAN, f32::INFINITY, PQ_PEAK_NITS + 1.0] {
+        assert_eq!(scene_peak(nothing), None, "{nothing}");
+    }
+    assert_eq!(scene_peak(PQ_PEAK_NITS), Some(PQ_PEAK_NITS));
+    assert_eq!(scene_peak(500.0), Some(500.0));
+    assert_eq!(scene_peak(1e-3), Some(REFERENCE_WHITE_NITS));
+    assert_eq!(scene_peak(REFERENCE_WHITE_NITS), Some(REFERENCE_WHITE_NITS));
 }
 
 /// Side data shorter than FFmpeg's struct for its kind isn't read past its

@@ -2,8 +2,8 @@
 //!
 //! - PQ (HDR10) and HLG both ways, BT.2020's and BT.709's primaries, sRGB
 //!   (`light`), and by table (`tables`)
-//! - brightness fitted under a screen's headroom, by the video's peak
-//!   (`tone`)
+//! - brightness fitted under a screen's headroom, by the video's peak or
+//!   its scene's (`tone`)
 //! - Dolby Vision's IPT reshaped by its RPU (`dovi`)
 //!
 //! Brightness is measured against SDR white: HDR's reference white of 203
@@ -26,13 +26,13 @@ use ffmpeg_next::frame;
 use ffmpeg_next::util::color::TransferCharacteristic;
 use ffmpeg_safe::Colors;
 
-pub use dovi::{Reshaping, ShaderParams, mastered_peak};
+pub use dovi::{Reshaping, ShaderParams, mastered_peak, rpu_peak};
 pub use light::{
     bt709_to_bt2020, bt2020_to_bt709, encode, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,
     nits_to_pq, pq_to_nits, scene_to_hlg, sdr_to_hdr, srgb_decode, srgb_encode,
 };
 pub use tables::Tables;
-pub use tone::{peak_nits, plausible_peak, tone_curve, tone_map};
+pub use tone::{hdr10_plus_peak, peak_nits, plausible_peak, scene_peak, tone_curve, tone_map};
 
 /// HDR reference white (BT.2408), shown as SDR white.
 pub const REFERENCE_WHITE_NITS: f32 = 203.0;

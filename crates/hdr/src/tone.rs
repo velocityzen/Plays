@@ -1,9 +1,9 @@
 //! Brightness fitted under what a screen can show, its headroom over SDR
 //! white: everything below three quarters of it left alone, the rest
 //! rolled off smoothly toward it, so nothing clips. How far goes by the
-//! video's peak, where its metadata says what that is (`peak_nits`): up to
-//! it, the highlights spread over the room left, and a video that fits
-//! under the headroom is left alone.
+//! video's peak, where its metadata says what that is (`peak_nits`), its
+//! scene's where HDR10+ says: up to it, the highlights spread over the room
+//! left, and a video that fits under the headroom is left alone.
 
 use ffmpeg_next::frame;
 use ffmpeg_safe::sys;
@@ -49,8 +49,9 @@ pub fn tone_map(rgb: [f32; 3], headroom: f32, peak: Option<f32>) -> [f32; 3] {
 /// The brightest `frame`'s video gets, in nits, as far as anything says.
 /// HLG is always as on its nominal display. PQ's HDR10 metadata says: the
 /// brightest pixel of the whole video (MaxCLL), or the peak of the display
-/// it was mastered on, whichever is lower when it gives both. Dolby
-/// Vision's IPT says in its RPU (`Reshaping::peak_nits`).
+/// it was mastered on, whichever is lower when it gives both; HDR10+ says
+/// its scene's, when that's lower still. Dolby Vision's IPT says in its RPU
+/// (`Reshaping::peak_nits`).
 pub fn peak_nits(frame: &frame::Video) -> Option<f32> {
     match Transfer::of(frame)? {
         Transfer::Hlg => Some(HLG_PEAK_NITS),
@@ -62,13 +63,38 @@ pub fn peak_nits(frame: &frame::Video) -> Option<f32> {
             let mastered = display
                 .filter(|display| display.has_luminance != 0)
                 .map(|display| display.max_luminance.num as f32 / display.max_luminance.den as f32);
-            [brightest, mastered]
+            let video = [brightest, mastered]
                 .into_iter()
                 .flatten()
                 .filter_map(plausible_peak)
-                .reduce(f32::min)
+                .reduce(f32::min);
+            lower(video, hdr10_plus_peak(frame))
         }
     }
+}
+
+/// The brightest `frame`'s scene gets, in nits, as its HDR10+ says: the
+/// brightest of red, green and blue over the whole picture.
+pub fn hdr10_plus_peak(frame: &frame::Video) -> Option<f32> {
+    let hdr_plus = ffmpeg_safe::frame::<sys::DynamicHdrPlus>(frame)?;
+    let brightest = hdr_plus.params[0]
+        .maxscl
+        .iter()
+        .map(|scl| scl.num as f32 / scl.den as f32)
+        .reduce(f32::max)?;
+    scene_peak(brightest * PQ_PEAK_NITS)
+}
+
+/// `nits` as a scene's peak, unless it's none at all or over PQ's: then it
+/// says nothing. Under SDR white, it's taken as SDR white, which the tone
+/// curve takes alike, as no screen has less headroom.
+pub fn scene_peak(nits: f32) -> Option<f32> {
+    (nits > 0.0 && nits <= PQ_PEAK_NITS).then(|| nits.max(REFERENCE_WHITE_NITS))
+}
+
+/// The lower of two peaks, or either one, if they say.
+pub(crate) fn lower(peak: Option<f32>, other: Option<f32>) -> Option<f32> {
+    [peak, other].into_iter().flatten().reduce(f32::min)
 }
 
 /// `nits` as a video's peak, unless it's under reference white or over

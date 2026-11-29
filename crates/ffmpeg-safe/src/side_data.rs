@@ -1,15 +1,16 @@
 //! Side data read as the struct FFmpeg keeps it as, checked to be as big as
 //! one first: a stream's coded side data with [`coded`], a frame's with
-//! [`frame`], a frame's Dolby Vision RPU with [`rpu`].
+//! [`frame`] (HDR10+'s too), a frame's Dolby Vision RPU with [`rpu`].
 
 use std::ptr;
 
 use ffmpeg_next::{codec, ffi, frame};
 
-/// FFmpeg's structs in libavutil/mastering_display_metadata.h and
-/// libavutil/dovi_meta.h, the parts Plays reads, which the bindings don't
-/// cover. Later FFmpeg versions only add fields at the ends, and
-/// `AVDOVIMetadata` says where each of its structs starts.
+/// FFmpeg's structs in libavutil/mastering_display_metadata.h,
+/// libavutil/hdr_dynamic_metadata.h and libavutil/dovi_meta.h, the parts
+/// Plays reads, which the bindings don't cover. Later FFmpeg versions only
+/// add fields at the ends, and `AVDOVIMetadata` says where each of its
+/// structs starts.
 pub mod sys {
     use std::ffi::{c_int, c_uint};
 
@@ -55,13 +56,51 @@ pub mod sys {
         pub dv_md_compression: u8,
     }
 
-    /// `AVDOVIMetadata`: where in its side data each part starts.
+    /// `AVDOVIMetadata`: where in its side data each part starts, and its
+    /// extension blocks, `ext_block_size` bytes apart.
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct DoviMetadata {
         pub header_offset: usize,
         pub mapping_offset: usize,
         pub color_offset: usize,
+        pub ext_block_offset: usize,
+        pub ext_block_size: usize,
+        pub num_ext_blocks: c_int,
+    }
+
+    /// `AV_DOVI_MAX_EXT_BLOCKS`.
+    pub const MAX_EXT_BLOCKS: usize = 32;
+
+    /// `AVDOVIDmData`, as far as level 1's part of its union.
+    #[repr(C)]
+    pub struct DmData {
+        pub level: u8,
+        /// Where the union starts: after `level`, placed as the rationals
+        /// of its other levels must be.
+        union_at: [AVRational; 0],
+        pub l1: DmLevel1,
+    }
+
+    impl DmData {
+        /// An extension block of level 1.
+        pub const fn level1(l1: DmLevel1) -> Self {
+            Self {
+                level: 1,
+                union_at: [],
+                l1,
+            }
+        }
+    }
+
+    /// `AVDOVIDmLevel1`: a shot's darkest, brightest and average, as
+    /// 12-bit PQ codes of each pixel's brightest channel.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DmLevel1 {
+        pub min_pq: u16,
+        pub max_pq: u16,
+        pub avg_pq: u16,
     }
 
     /// `AVDOVIRpuDataHeader`.
@@ -149,6 +188,55 @@ pub mod sys {
         pub source_max_pq: u16,
         pub source_diagonal: u16,
     }
+
+    /// `AVDynamicHDRPlus`, HDR10+'s (SMPTE ST 2094-40) metadata of a
+    /// frame, as far as its windows' parameters.
+    #[repr(C)]
+    pub struct DynamicHdrPlus {
+        pub itu_t_t35_country_code: u8,
+        pub application_version: u8,
+        /// How many of `params` it gives, the first the whole picture.
+        pub num_windows: u8,
+        pub params: [HdrPlusParams; 3],
+    }
+
+    /// `AVHDRPlusColorTransformParams`: a window's brightness and the curve
+    /// it's tone mapped by.
+    #[repr(C)]
+    pub struct HdrPlusParams {
+        pub window_upper_left_corner_x: AVRational,
+        pub window_upper_left_corner_y: AVRational,
+        pub window_lower_right_corner_x: AVRational,
+        pub window_lower_right_corner_y: AVRational,
+        pub center_of_ellipse_x: u16,
+        pub center_of_ellipse_y: u16,
+        pub rotation_angle: u8,
+        pub semimajor_axis_internal_ellipse: u16,
+        pub semimajor_axis_external_ellipse: u16,
+        pub semiminor_axis_external_ellipse: u16,
+        pub overlap_process_option: c_int,
+        /// The brightest of red, green and blue in it, each a part of
+        /// 10,000 nits.
+        pub maxscl: [AVRational; 3],
+        pub average_maxrgb: AVRational,
+        pub num_distribution_maxrgb_percentiles: u8,
+        pub distribution_maxrgb: [HdrPlusPercentile; 15],
+        pub fraction_bright_pixels: AVRational,
+        pub tone_mapping_flag: u8,
+        pub knee_point_x: AVRational,
+        pub knee_point_y: AVRational,
+        pub num_bezier_curve_anchors: u8,
+        pub bezier_curve_anchors: [AVRational; 15],
+        pub color_saturation_mapping_flag: u8,
+        pub color_saturation_weight: AVRational,
+    }
+
+    /// `AVHDRPlusPercentile`.
+    #[repr(C)]
+    pub struct HdrPlusPercentile {
+        pub percentage: u8,
+        pub percentile: AVRational,
+    }
 }
 
 /// A struct FFmpeg keeps a stream's coded side data of `KIND` as.
@@ -197,6 +285,10 @@ unsafe impl Framed for sys::MasteringDisplay {
 unsafe impl Framed for sys::ContentLightLevel {
     const KIND: ffi::AVFrameSideDataType =
         ffi::AVFrameSideDataType::AV_FRAME_DATA_CONTENT_LIGHT_LEVEL;
+}
+// SAFETY: as above.
+unsafe impl Framed for sys::DynamicHdrPlus {
+    const KIND: ffi::AVFrameSideDataType = ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS;
 }
 
 /// `parameters`' side data of `kind`, or null.
@@ -275,10 +367,13 @@ pub struct Rpu<'a> {
     pub header: &'a sys::RpuDataHeader,
     pub mapping: &'a sys::DataMapping,
     pub color: &'a sys::ColorMetadata,
+    /// Its shot's brightness, the first extension block of level 1, if it
+    /// has one.
+    pub level1: Option<&'a sys::DmLevel1>,
 }
 
 /// `frame`'s Dolby Vision RPU, if it has one each of whose parts is within
-/// its side data.
+/// its side data; of its extension blocks, those within it.
 pub fn rpu(frame: &frame::Video) -> Option<Rpu<'_>> {
     // SAFETY: side data stays valid as long as the frame, which the
     // references borrow; each part is checked to be within it, and placed
@@ -293,10 +388,20 @@ pub fn rpu(frame: &frame::Video) -> Option<Rpu<'_>> {
         }
         let (data, size) = ((*side).data.cast_const(), (*side).size);
         let metadata = part::<sys::DoviMetadata>(data, size, 0)?;
+        let blocks = usize::try_from(metadata.num_ext_blocks).unwrap_or(0);
+        let level1 = (0..blocks.min(sys::MAX_EXT_BLOCKS)).find_map(|index| {
+            let offset = metadata
+                .ext_block_size
+                .checked_mul(index)?
+                .checked_add(metadata.ext_block_offset)?;
+            let block = part::<sys::DmData>(data, size, offset)?;
+            (block.level == 1).then_some(&block.l1)
+        });
         Some(Rpu {
             header: part(data, size, metadata.header_offset)?,
             mapping: part(data, size, metadata.mapping_offset)?,
             color: part(data, size, metadata.color_offset)?,
+            level1,
         })
     }
 }
