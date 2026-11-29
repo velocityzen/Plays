@@ -464,7 +464,8 @@ flowchart TB
   Linux (`xdg.rs`); `System` stands in for them in tests
 - `src/app/updates/`: checking daily, downloading in the background and
   swapping in on restart or quit, from the feed `resources/updates.json`
-  names (`feed.rs`); `Source` stands in for it in tests
+  names (`feed.rs`); moving Plays to Applications from where it was
+  downloaded (`moving.rs`); `Source` stands in for it in tests
 - `src/app/smoke.rs`: scripted runs of the real app (see
   [CONTRIBUTING.md](CONTRIBUTING.md#smoke-runs))
 - `src/hotkeys.rs`: every command's keys, bound in the context their

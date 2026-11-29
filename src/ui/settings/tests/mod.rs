@@ -801,7 +801,7 @@ fn about_says_where_updating_is_and_whats_new_in_an_update_ready(cx: &mut TestAp
     assert!(!shows(&mut settings, "updates-check"));
     assert!(shows(&mut settings, "check-for-updates"));
 
-    settings.update(|_, cx| updates::start_with(Ok(Arc::new(Newer)), |_| {}, cx));
+    settings.update(|_, cx| updates::start_with(Ok(Arc::new(Newer)), |_, _| {}, cx));
     settings.run_until_parked();
     assert!(!shows(&mut settings, "release-notes"));
     click(&mut settings, "updates-check");
@@ -816,6 +816,35 @@ fn about_says_where_updating_is_and_whats_new_in_an_update_ready(cx: &mut TestAp
             "{said}: {painted:?}"
         );
     }
+}
+
+#[gpui::test]
+fn about_offers_to_move_plays_where_it_was_downloaded(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-About");
+    settings.update(|_, cx| {
+        updates::start_with(Err("it runs where it was downloaded".into()), |_, _| {}, cx);
+    });
+    settings.run_until_parked();
+    assert!(!shows(&mut settings, "updates-move"), "not offered");
+    let moving = updates::Moving {
+        from: "/Downloads/Plays.app".into(),
+        into: Vec::new(),
+        trash: |_| Ok(()),
+    };
+    settings.update(|_, cx| updates::offer_move(moving, cx));
+    settings.run_until_parked();
+    assert!(shows(&mut settings, "updates-move"));
+    click(&mut settings, "updates-move");
+    settings.run_until_parked();
+    let painted = testing::painted(&mut settings);
+    let said = "It can't be moved to Applications: no Applications folder can be written to";
+    assert!(
+        painted.iter().any(|(text, _)| text.contains(said)),
+        "{painted:?}"
+    );
+    assert!(shows(&mut settings, "updates-move"), "offered again");
 }
 
 #[gpui::test]

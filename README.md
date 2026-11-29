@@ -176,7 +176,8 @@ One Plays runs at a time: `plays FILE…` hands files to the one running.
   opens never reaches the network.
 - **Updates**: Plays updates itself only where it's its own, not run from
   where it was built (`target/`) or installed by a package manager,
-  Flatpak or Snap, which update it themselves.
+  Flatpak or Snap, which update it themselves. A Mac app opened where it
+  was downloaded offers to move itself to Applications, where it does.
 - **Devices sharing a name** show their addresses, so a look-alike stands
   out.
 - **Auracast**: macOS can't broadcast it. Use a USB Auracast transmitter,
@@ -248,7 +249,6 @@ don't allow is in [docs/failures.md](docs/failures.md).
   output after the sound card, which Plays doesn't match to the display.
 - On Wayland, other displays aren't blacked out. On GNOME, windows have no
   resize handles.
-- A Mac app opened where it was downloaded doesn't update itself.
 - Casting re-encodes video only with a hardware encoder.
 - Cast text subtitles go where they're placed only to a third of the
   picture, and on DLNA TVs as the TV shows them.

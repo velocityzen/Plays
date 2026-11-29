@@ -446,7 +446,7 @@ impl Render for Workspace {
             .child(workspace)
             // With no block to say it over, an update ready is said where a
             // block's note would be.
-            .when_some(updates::notice(cx).filter(|_| empty), |this, found| {
+            .when_some(updates::notice(cx).filter(|_| empty), |this, notice| {
                 this.child(
                     div()
                         .absolute()
@@ -455,7 +455,7 @@ impl Render for Workspace {
                         .w_full()
                         .flex()
                         .justify_center()
-                        .child(update_note(&found)),
+                        .child(update_note(&notice)),
                 )
             })
             .when_some(self.open_url.as_ref(), |this, (dialog, _)| {

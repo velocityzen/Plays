@@ -1,10 +1,11 @@
 //! Checking for updates, downloading them and installing one, from a
 //! source of the test's own.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::AtomicUsize;
+use std::{fs, io};
 
 use gpui::TestAppContext;
 use parking_lot::Mutex;
@@ -84,16 +85,21 @@ fn found() -> Found {
 }
 
 thread_local! {
-    /// How many times Plays was started again, on the test's thread.
-    static RESTARTS: Cell<usize> = const { Cell::new(0) };
+    /// Where Plays was started again from each time, on the test's thread.
+    static RESTARTS: RefCell<Vec<Option<PathBuf>>> = const { RefCell::new(Vec::new()) };
 }
 
-fn restarted(_: &mut App) {
-    RESTARTS.with(|restarts| restarts.set(restarts.get() + 1));
+fn restarted(_: &mut App, from: Option<PathBuf>) {
+    RESTARTS.with(|restarts| restarts.borrow_mut().push(from));
 }
 
 fn restarts() -> usize {
-    RESTARTS.with(Cell::get)
+    RESTARTS.with(|restarts| restarts.borrow().len())
+}
+
+/// Where Plays was last started again from, if it was said.
+fn restarted_from() -> Option<PathBuf> {
+    RESTARTS.with(|restarts| restarts.borrow().last().cloned().flatten())
 }
 
 /// Updates from `fake`, with `settings`.
@@ -270,6 +276,8 @@ fn restarting_installs_the_update_and_starts_plays_again(cx: &mut TestAppContext
     cx.update(restart).unwrap();
     assert_eq!(fake.installed(), 1);
     assert_eq!(restarts(), before + 1);
+    let from = (!cfg!(target_os = "macos")).then(|| fake.installed_at());
+    assert_eq!(restarted_from(), from, "macOS's bundle opens again");
     assert_eq!(state_now(cx), State::Installed(found()));
     // And once it's installed, nothing is installed again as it quits.
     cx.quit();
@@ -415,4 +423,82 @@ fn an_update_ready_is_said_over_the_block_keys_go_to_above_its_notes(cx: &mut Te
             .expect("the shortcut's note is drawn"),
     );
     assert!(update.bottom() <= below.top(), "{update:?} above {below:?}");
+}
+
+/// Plays downloaded to a folder of the test's, offered to move to another,
+/// with updates off for it.
+fn downloaded(test: &str, cx: &mut TestAppContext) -> Moving {
+    let folder = crate::files::test_folder(test);
+    let from = folder.join("Downloads/Plays.app");
+    fs::create_dir_all(from.join("Contents")).unwrap();
+    let moving = Moving {
+        from,
+        into: vec![folder.join("Applications")],
+        trash: |path| Err(io::Error::other(format!("{} stays", path.display()))),
+    };
+    cx.update(|cx| {
+        cx.set_global(Settings::default());
+        start_with(
+            Err("It runs where it was downloaded: move it to Applications".into()),
+            restarted,
+            cx,
+        );
+        offer_move(moving.clone(), cx);
+    });
+    moving
+}
+
+#[gpui::test]
+fn plays_where_it_was_downloaded_offers_to_move_in_a_note_till_not_now(cx: &mut TestAppContext) {
+    let (_, mut window) = testing::start(cx);
+    assert!(!cx.update(|cx| offers_move(cx)));
+    downloaded("updates-move-offer", cx);
+    assert!(testing::shows(&mut window, "move-offer"));
+    assert!(!testing::shows(&mut window, "update-ready"));
+    testing::click(&mut window, "move-not-now");
+    assert!(!testing::shows(&mut window, "move-offer"), "put away");
+    assert!(cx.update(|cx| offers_move(cx)), "About still offers it");
+}
+
+#[gpui::test]
+fn plays_moved_to_applications_starts_again_from_there(cx: &mut TestAppContext) {
+    let (_, mut window) = testing::start(cx);
+    let moving = downloaded("updates-moved", cx);
+    let before = restarts();
+    testing::click(&mut window, "move-to-applications");
+    cx.run_until_parked();
+    assert!(moving.into[0].join("Plays.app/Contents").is_dir());
+    assert!(!moving.from.exists());
+    assert_eq!(restarts(), before + 1);
+    assert_eq!(restarted_from(), Some(moving.into[0].join("Plays.app")));
+    assert!(!cx.update(|cx| offers_move(cx)));
+    assert!(!testing::shows(&mut window, "move-offer"));
+}
+
+#[gpui::test]
+fn plays_that_cant_be_moved_says_why_and_offers_again(cx: &mut TestAppContext) {
+    let moving = downloaded("updates-not-moved", cx);
+    fs::create_dir_all(moving.into[0].join("Plays.app")).unwrap();
+    let before = restarts();
+    cx.update(move_to_applications);
+    assert!(!cx.update(|cx| offers_move(cx)), "not while it's moved");
+    cx.run_until_parked();
+    let why = format!(
+        "it can't be moved to Applications: {}/Plays.app stays",
+        moving.into[0].display()
+    );
+    assert_eq!(state_now(cx), State::Off(why));
+    assert_eq!(restarts(), before);
+    assert!(moving.from.exists());
+    assert!(cx.update(|cx| offers_move(cx)));
+}
+
+#[gpui::test]
+fn plays_installed_isnt_moved(cx: &mut TestAppContext) {
+    start(&Fake::finding(None), Settings::default(), cx);
+    let (before, state) = (restarts(), state_now(cx));
+    cx.update(move_to_applications);
+    cx.run_until_parked();
+    assert_eq!(restarts(), before);
+    assert_eq!(state_now(cx), state);
 }

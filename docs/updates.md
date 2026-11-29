@@ -179,6 +179,16 @@ updater sign feed.jsonl --key ~/plays-release-keys/updates.key
   - it's installed under `/usr`, `/nix` or `/gnu`
   - it's in a Flatpak or Snap, or from the Microsoft Store
   - macOS runs it from a translocated copy
+- Run from a translocated copy, a note says it can't update itself where
+  it was downloaded, with Not Now and Move to Applications, as does
+  About. Moving it:
+  - moves it from where it was downloaded to `/Applications`, or to
+    `~/Applications` where that can't be written to; across volumes it's
+    copied, and the download removed where it can be
+  - puts a Plays already there in the Trash
+  - takes macOS's download quarantine off it, or macOS would run it from a
+    copy again
+  - starts it again from there
 - Once an update is ready, a note over the block keys go to, or at the
   top of an empty window, says so until it's dismissed, with Dismiss and
   Restart Now: none while notes are hidden.

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde::Deserialize;
-use updater::{Config, Install, Keys, Staged, Updater, Url};
+use updater::{Config, Install, Keys, NotInstalled, Staged, Updater, Url};
 
 use super::{FIRST_CHECK, Found, Source};
 use crate::ui::sentence::capitalized;
@@ -61,16 +61,55 @@ struct Feed {
     staged: Mutex<Option<Staged>>,
 }
 
+/// Why Plays doesn't update itself here.
+pub(super) enum Off {
+    /// Not where Plays is its own to update.
+    Not(String),
+    /// macOS runs it from a copy of where it was downloaded, till it's
+    /// moved.
+    Downloaded(String),
+}
+
+impl Off {
+    pub(super) fn why(self) -> String {
+        match self {
+            Self::Not(why) | Self::Downloaded(why) => why,
+        }
+    }
+}
+
+impl From<String> for Off {
+    fn from(why: String) -> Self {
+        Self::Not(why)
+    }
+}
+
+impl From<&str> for Off {
+    fn from(why: &str) -> Self {
+        Self::Not(why.into())
+    }
+}
+
 /// The feed's updates, or why Plays doesn't update itself here; the
 /// leftovers of an earlier update cleaned up.
-pub(super) fn open() -> Result<Arc<dyn Source>, String> {
+pub(super) fn open() -> Result<Arc<dyn Source>, Off> {
     let settings: Settings = serde_json::from_str(SETTINGS)
         .map_err(|err| format!("resources/updates.json isn't as it should be: {err}"))?;
     let Some(feed) = settings.feed else {
         return Err("this build of Plays doesn't update itself".into());
     };
     let (feed, keys) = parsed(&feed, &settings.keys)?;
-    let install = Install::here().map_err(|err| capitalized(&err.to_string()))?;
+    let install = Install::here().map_err(|err| {
+        let why = capitalized(&err.to_string());
+        if matches!(
+            err,
+            updater::Error::NotInstalled(NotInstalled::Translocated)
+        ) {
+            Off::Downloaded(why)
+        } else {
+            Off::Not(why)
+        }
+    })?;
     let downloads = dirs::cache_dir()
         .ok_or("there's no folder to download updates to")?
         .join("plays")
@@ -108,12 +147,14 @@ fn tried(folder: &std::path::Path) -> Result<Arc<dyn Source>, String> {
 }
 
 /// In a try of updating, Plays started again as this build, as it was
-/// started, once it has quit: the try goes on. (macOS opens a build that
-/// isn't an app bundle again in Terminal, with the try left out.)
+/// started, once it has quit, wherever it's said to start from: the try
+/// goes on. (macOS opens a build that isn't an app bundle again in
+/// Terminal, with the try left out.)
 #[cfg(debug_assertions)]
-pub(super) fn run_again(cx: &mut gpui::App) {
+pub(super) fn run_again(cx: &mut gpui::App, from: Option<PathBuf>) {
     #[cfg(unix)]
     {
+        drop(from);
         use std::os::unix::process::CommandExt as _;
 
         let script = r#"while kill -0 "$0" 2>/dev/null; do sleep 0.1; done; exec "$@""#;
@@ -133,7 +174,12 @@ pub(super) fn run_again(cx: &mut gpui::App) {
         }
     }
     #[cfg(not(unix))]
-    cx.restart();
+    {
+        if let Some(from) = from {
+            cx.set_restart_path(from);
+        }
+        cx.restart();
+    }
 }
 
 /// The feed's URL and its keys, as they're written.

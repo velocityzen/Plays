@@ -528,18 +528,21 @@ impl Platform for MacPlatform {
         }
     }
 
-    fn restart(&self, _binary_path: Option<PathBuf>) {
+    fn restart(&self, binary_path: Option<PathBuf>) {
         use std::os::unix::process::CommandExt as _;
 
         let app_pid = std::process::id().to_string();
-        let app_path = self
-            .app_path()
-            .ok()
-            // When the app is not bundled, `app_path` returns the
-            // directory containing the executable. Disregard this
-            // and get the path to the executable itself.
-            .and_then(|path| (path.extension()?.to_str()? == "app").then_some(path))
-            .unwrap_or_else(|| std::env::current_exe().unwrap());
+        // Where it was asked to start again from, as an app moved: else
+        // where it runs from.
+        let app_path = binary_path.unwrap_or_else(|| {
+            self.app_path()
+                .ok()
+                // When the app is not bundled, `app_path` returns the
+                // directory containing the executable. Disregard this
+                // and get the path to the executable itself.
+                .and_then(|path| (path.extension()?.to_str()? == "app").then_some(path))
+                .unwrap_or_else(|| std::env::current_exe().unwrap())
+        });
 
         // Wait until this process has exited and then re-open this path.
         let script = r#"

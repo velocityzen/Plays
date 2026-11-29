@@ -10,7 +10,7 @@ use gpui::{AnyElement, App, Context, Div, SharedString, Window, div};
 
 use super::PlayerView;
 use super::tracks::{TrackChoice, track_row};
-use crate::app::updates::{self, Found};
+use crate::app::updates::{self, Notice};
 use crate::ui::components::{Button, ComponentSize, Panel, Sizable};
 use crate::ui::theme::motion::{OSD_DURATION, OSD_FADE, REEL_ROLL};
 use crate::ui::theme::player::{NOTE_TOP, REEL_FADED, TRACK_MENU_WIDTH};
@@ -110,48 +110,55 @@ impl PlayerView {
                 .flex_col()
                 .items_center()
                 .gap(panel::NOTES_GAP)
-                .children(update.map(|found| update_note(&found)))
+                .children(update.map(|notice| update_note(&notice)))
                 .children(osd.map(|(note, fade)| div().opacity(fade).child(note))),
         )
     }
 }
 
-/// The note that `found` is ready, with Dismiss and Restart Now, pills as
-/// round as it is: it takes the mouse, for its buttons, so a click on it
-/// doesn't reach the block.
-pub fn update_note(found: &Found) -> Div {
-    let buttons = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(
-            Button::new("update-dismiss", "Dismiss")
-                .ghost()
-                .overlay()
-                .small()
-                .rounded_full()
-                .on_click(|_, _, cx| updates::dismiss(cx)),
-        )
-        .child(
-            Button::new("update-restart", "Restart Now")
-                .primary()
-                .overlay()
-                .small()
-                .rounded_full()
-                .on_click(|_, _, cx| {
-                    // About says why, if it can't.
-                    if let Err(why) = updates::restart(cx) {
-                        log::warn!("{why}");
-                    }
-                }),
-        );
-    div().debug_selector(|| "update-ready".into()).child(
+/// The note saying what `notice` says of updating, with its buttons: an
+/// update ready's Dismiss and Restart Now, or, for Plays where it was
+/// downloaded, Not Now and Move to Applications. Pills as round as it is,
+/// it takes the mouse, for its buttons, so a click on it doesn't reach the
+/// block.
+pub fn update_note(notice: &Notice) -> Div {
+    let pill = |button: Button| button.overlay().small().rounded_full();
+    let (selector, said, buttons) = match notice {
+        Notice::Ready(found) => (
+            "update-ready",
+            format!("Plays {} is ready to install", found.version),
+            [
+                pill(Button::new("update-dismiss", "Dismiss").ghost())
+                    .on_click(|_, _, cx| updates::dismiss(cx)),
+                pill(Button::new("update-restart", "Restart Now").primary()).on_click(
+                    |_, _, cx| {
+                        // About says why, if it can't.
+                        if let Err(why) = updates::restart(cx) {
+                            log::warn!("{why}");
+                        }
+                    },
+                ),
+            ],
+        ),
+        Notice::Downloaded => (
+            "move-offer",
+            "Plays can't update itself where it was downloaded".to_owned(),
+            [
+                pill(Button::new("move-not-now", "Not Now").ghost())
+                    .on_click(|_, _, cx| updates::dismiss(cx)),
+                pill(Button::new("move-to-applications", "Move to Applications").primary())
+                    .on_click(|_, _, cx| updates::move_to_applications(cx)),
+            ],
+        ),
+    };
+    let buttons = div().flex().items_center().gap_1().children(buttons);
+    div().debug_selector(move || selector.into()).child(
         Panel::note(
             div()
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(format!("Plays {} is ready to install", found.version))
+                .child(said)
                 .child(buttons),
         )
         .occlude()

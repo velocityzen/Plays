@@ -351,10 +351,14 @@ fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1e6)
 }
 
-/// Where updating is, with the button for what can be done next.
-fn status_row(state: &State, theme: &Theme) -> AnyElement {
+/// Where updating is, with the button for what can be done next: moving
+/// Plays to Applications, if it `moves` there, where it updates itself.
+fn status_row(state: &State, moves: bool, theme: &Theme) -> AnyElement {
     let (label, hint) = said(state);
     let control = match state {
+        State::Off(_) if moves => Button::new("updates-move", "Move to Applications")
+            .on_click(|_, _, cx| updates::move_to_applications(cx))
+            .into_any_element(),
         State::Off(_) => div().into_any_element(),
         State::Ready(_) | State::Installed(_) => {
             Button::new("updates-restart", "Restart to Update")
@@ -462,7 +466,10 @@ impl Pane for AboutPane {
             group(
                 Some("Updates"),
                 theme,
-                vec![status_row(&state, theme), automatic_row(s, &state, theme)],
+                vec![
+                    status_row(&state, updates::offers_move(cx), theme),
+                    automatic_row(s, &state, theme),
+                ],
             ),
         ];
         if let Some(found) = state.found() {

@@ -8,8 +8,13 @@
 //! An update ready is said in a note over the block keys go to, or at the
 //! top of an empty window, with Dismiss and Restart Now: it stays until
 //! it's dismissed or installed, and none shows where notes are hidden.
+//!
+//! Plays opened where it was downloaded, which macOS runs from a copy of
+//! its own and Plays can't update, offers to move itself to Applications
+//! in a note of its own, and in About.
 
 mod feed;
+mod moving;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,6 +27,7 @@ use gpui::{App, BorrowAppContext, Global};
 use updater::{Release, Version};
 
 use crate::settings::Settings;
+pub use moving::Moving;
 
 /// How long after starting Plays first checks.
 pub const FIRST_CHECK: Duration = Duration::from_secs(60);
@@ -111,10 +117,23 @@ pub struct Updates {
     /// When it last checked, by the executor's clock.
     checked: Option<Instant>,
     cancel: Arc<AtomicBool>,
-    /// How Plays starts again: its own way, or a test's.
-    restart: fn(&mut App),
+    /// How Plays starts again, from where it's given: its own way, or a
+    /// test's.
+    restart: fn(&mut App, Option<PathBuf>),
     /// The version whose note saying it's ready was dismissed.
     dismissed: Option<Version>,
+    /// Plays where it was downloaded, offered to move to Applications.
+    moving: Option<Moving>,
+    /// Whether the note offering to move it was put away.
+    not_now: bool,
+}
+
+/// What a note says of updating: an update ready, or that Plays can't
+/// update itself where it was downloaded.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    Ready(Found),
+    Downloaded,
 }
 
 impl Global for Updates {}
@@ -131,14 +150,27 @@ pub fn start(cx: &mut App) {
         start_with(trying, feed::run_again, cx);
         return;
     }
-    start_with(feed::open(), App::restart, cx);
+    let source = feed::open();
+    let downloaded = matches!(source, Err(feed::Off::Downloaded(_)));
+    start_with(source.map_err(feed::Off::why), restart_from, cx);
+    if downloaded && let Some(moving) = moving::offered() {
+        offer_move(moving, cx);
+    }
+}
+
+/// Plays started again, from `from` where it's given.
+fn restart_from(cx: &mut App, from: Option<PathBuf>) {
+    if let Some(from) = from {
+        cx.set_restart_path(from);
+    }
+    cx.restart();
 }
 
 /// Updates from `source`, or off for why it isn't one; started again with
 /// `restart`.
 pub(crate) fn start_with(
     source: Result<Arc<dyn Source>, String>,
-    restart: fn(&mut App),
+    restart: fn(&mut App, Option<PathBuf>),
     cx: &mut App,
 ) {
     let (source, state) = match source {
@@ -153,6 +185,8 @@ pub(crate) fn start_with(
         cancel: Arc::default(),
         restart,
         dismissed: None,
+        moving: None,
+        not_now: false,
     });
     let Some(first_check) = first_check else {
         return;
@@ -272,27 +306,78 @@ pub fn check(cx: &mut App) {
     .detach();
 }
 
-/// The update ready to say so in a note, if it isn't dismissed: none
-/// where notes are hidden.
-pub fn notice(cx: &App) -> Option<Found> {
+/// What a note says of updating, if it isn't put away: none where notes
+/// are hidden.
+pub fn notice(cx: &App) -> Option<Notice> {
     if !cx.global::<Settings>().over_video.notes {
         return None;
     }
     let updates = cx.try_global::<Updates>()?;
     match &updates.state {
         State::Ready(found) if updates.dismissed.as_ref() != Some(&found.version) => {
-            Some(found.clone())
+            Some(Notice::Ready(found.clone()))
         }
+        _ if updates.moving.is_some() && !updates.not_now => Some(Notice::Downloaded),
         _ => None,
     }
 }
 
-/// The note saying the update is ready put away, in every window; About
-/// still says it.
+/// The note put away, in every window: the update ready's, or the offer to
+/// move Plays, till it starts again. About still says it.
 pub fn dismiss(cx: &mut App) {
     set(cx, |updates| {
         updates.dismissed = updates.state.found().map(|found| found.version.clone());
+        updates.not_now = true;
     });
+}
+
+/// Offer to move Plays from where it was downloaded, `moving`.
+pub(crate) fn offer_move(moving: Moving, cx: &mut App) {
+    set(cx, |updates| updates.moving = Some(moving));
+}
+
+/// Whether Plays offers to move itself to Applications.
+pub fn offers_move(cx: &App) -> bool {
+    cx.try_global::<Updates>()
+        .is_some_and(|updates| updates.moving.is_some())
+}
+
+/// Move Plays from where it was downloaded to Applications, off the main
+/// thread, as it may be copied, and start it again from there, where it
+/// updates itself; About says why, if it can't.
+pub fn move_to_applications(cx: &mut App) {
+    let Some(updates) = cx.try_global::<Updates>() else {
+        return;
+    };
+    let restart = updates.restart;
+    let Some(moving) = updates.moving.clone() else {
+        log::warn!("Plays isn't where it was downloaded");
+        return;
+    };
+    // Not offered again while it's moved.
+    set(cx, |updates| updates.moving = None);
+    let going = cx
+        .background_executor()
+        .spawn(async move { (moving.go(), moving) });
+    cx.spawn(async move |cx| {
+        let (gone, moving) = going.await;
+        cx.update(|cx| match gone {
+            Ok(to) => {
+                log::info!("moved Plays to {}", to.display());
+                restart(cx, Some(to));
+            }
+            Err(err) => {
+                let why = format!("it can't be moved to Applications: {err}");
+                log::warn!("{why}");
+                set(cx, |updates| {
+                    updates.state = State::Off(why);
+                    updates.moving = Some(moving);
+                });
+            }
+        })
+        .ok();
+    })
+    .detach();
 }
 
 /// Install the update that's ready, and start Plays again to run it.
@@ -306,10 +391,7 @@ pub fn restart(cx: &mut App) -> Result<(), String> {
     let restart = updates.restart;
     let installed_at = updates.source.as_ref().map(|source| source.installed_at());
     // macOS opens the app bundle again, wherever it was started from.
-    if let Some(path) = installed_at.filter(|_| !cfg!(target_os = "macos")) {
-        cx.set_restart_path(path);
-    }
-    restart(cx);
+    restart(cx, installed_at.filter(|_| !cfg!(target_os = "macos")));
     Ok(())
 }
 
