@@ -27,15 +27,16 @@ mod windows;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
     AnyWindowHandle, AppContext, Background, Bounds, Entity, EntityId, ExternalPaths,
     FileDropEvent, FullscreenStyle, Modifiers, MouseButton, Pixels, TestAppContext,
-    VisualTestContext, WindowHandle, point, px, size,
+    VisualTestContext, WindowHandle, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use super::place::Place;
-use super::{TOOLBAR_SPACE, Workspace};
+use super::{Fade, TOOLBAR_SPACE, Workspace, drop_glow_edges, faded};
 use crate::api::Run;
 use crate::api::commands::window::show_on_display;
 use crate::api::{self, Invocation};
@@ -50,9 +51,9 @@ use crate::ui::testing::{
 };
 use crate::ui::theme::controls::SLIDER_KNOB;
 use crate::ui::theme::layout::{
-    AUDIO_WINDOW_SIZE, BLOCK_GAP, LOGO_MAX, WINDOW_GAP, WINDOW_MIN_SIZE, WINDOW_SIZE,
+    AUDIO_WINDOW_SIZE, BLOCK_GAP, DROP_GLOW, LOGO_MAX, WINDOW_GAP, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
-use crate::ui::theme::motion::{BLACKOUT_POLL, FIT_POLL};
+use crate::ui::theme::motion::{BLACKOUT_POLL, DROP_GLOW_FADE, FIT_POLL};
 use crate::ui::theme::{Theme, backdrop};
 use crate::ui::{blackout, displays};
 
@@ -1352,11 +1353,43 @@ fn bitmap_subtitles_leave_the_gpu_once_they_are_off_screen(cx: &mut TestAppConte
     );
 }
 
-/// Whether the window, drawn now, lights up where what's dragged over it
-/// would drop.
+/// Whether the window, drawing as a playing one does, lights up where
+/// what's dragged over it would drop, once its glow has had time to fade
+/// in or out.
 fn lights_up(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, _| window.refresh());
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    draw(cx);
+    std::thread::sleep(DROP_GLOW_FADE);
+    draw(cx);
+    lit_up(cx)
+}
+
+/// Let the window's glow fade in or out, then the frame it asked for:
+/// whether it asked for one.
+fn frame_once_faded(cx: &mut VisualTestContext) -> bool {
+    std::thread::sleep(DROP_GLOW_FADE);
+    next_frame(cx)
+}
+
+/// The frame the window asked for, as it draws it: whether it asked.
+fn next_frame(cx: &mut VisualTestContext) -> bool {
+    let asked = cx.update(|window, cx| window.run_next_frame(cx));
     cx.run_until_parked();
+    asked
+}
+
+/// Whether the window, as it last drew itself, lit up where what's
+/// dragged over it would drop: glowed in from its edges.
+fn lit_up(cx: &mut VisualTestContext) -> bool {
+    !glow(cx).is_empty()
+}
+
+/// Whether the window, as it last drew itself, lit up as a whole, or
+/// between its blocks, as it did for files dragged over it.
+fn highlighted(cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| {
         let highlight = Background::from(Theme::get(window, cx).drop_highlight);
         window
@@ -1364,6 +1397,52 @@ fn lights_up(cx: &mut VisualTestContext) -> bool {
             .iter()
             .any(|&(_, background)| background == highlight)
     })
+}
+
+/// What the window, as it last drew itself, glowed with in from its
+/// edges, and where.
+fn glow(cx: &mut VisualTestContext) -> Vec<(Bounds<Pixels>, Background)> {
+    cx.update(|window, cx| {
+        let edges = drop_glow_edges(Theme::get(window, cx).drop_glow);
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|(_, background)| edges.contains(background))
+            .collect()
+    })
+}
+
+/// The glow all the way in from each of the window's edges, top, right,
+/// bottom and left, and where: clear inside, the color at the edge, 0°
+/// pointing up, then clockwise.
+fn full_glow(cx: &mut VisualTestContext) -> [(Bounds<Pixels>, Background); 4] {
+    let (gpui::Size { width, height }, color) =
+        cx.update(|window, cx| (window.viewport_size(), Theme::get(window, cx).drop_glow));
+    let toward = |angle| {
+        linear_gradient(
+            angle,
+            linear_color_stop(color.opacity(0.), 0.),
+            linear_color_stop(color, 1.),
+        )
+    };
+    [
+        (
+            Bounds::new(point(px(0.), px(0.)), size(width, DROP_GLOW)),
+            toward(0.),
+        ),
+        (
+            Bounds::new(point(width - DROP_GLOW, px(0.)), size(DROP_GLOW, height)),
+            toward(90.),
+        ),
+        (
+            Bounds::new(point(px(0.), height - DROP_GLOW), size(width, DROP_GLOW)),
+            toward(180.),
+        ),
+        (
+            Bounds::new(point(px(0.), px(0.)), size(DROP_GLOW, height)),
+            toward(270.),
+        ),
+    ]
 }
 
 /// A file dragged over a window lights up where it would drop there only:
@@ -1397,4 +1476,91 @@ fn a_file_dragged_over_one_window_lights_up_no_other(cx: &mut TestAppContext) {
         "and not the one playing, its mouse last over its blocks"
     );
     other.simulate_event(FileDropEvent::Exited);
+}
+
+/// Files dragged over a window glow in from its edges, over its blocks,
+/// which stay as they are, fading in and, once they're dragged out, out,
+/// as the window draws itself: the blocks moved in for a frame, which gpui
+/// only painted, and the window wasn't drawn again once they'd left it.
+#[gpui::test]
+fn files_dragged_over_blocks_glow_in_from_the_edges_till_dragged_out(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip.mp4"], false);
+    let blocks =
+        |cx: &mut VisualTestContext| [cx.debug_bounds("block-0"), cx.debug_bounds("block-1")];
+    let before = [
+        Some(find(&mut cx, "block-0")),
+        Some(find(&mut cx, "block-1")),
+    ];
+    let full = full_glow(&mut cx);
+
+    let paths = ExternalPaths::for_test([fixture("clip-ip.mkv")]);
+    let position = find(&mut cx, "block-0").center();
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    next_frame(&mut cx);
+    assert!(glow(&mut cx).is_empty(), "it fades in");
+    assert!(frame_once_faded(&mut cx), "a frame at a time");
+    assert_eq!(
+        glow(&mut cx),
+        full,
+        "in from the top, right, bottom and left"
+    );
+    assert_eq!(blocks(&mut cx), before, "the blocks as they were");
+    assert!(!highlighted(&mut cx), "nothing lit up between them");
+
+    cx.simulate_event(FileDropEvent::Exited);
+    assert_eq!(glow(&mut cx), full, "and out");
+    assert!(frame_once_faded(&mut cx));
+    assert!(!lit_up(&mut cx), "gone once they're dragged out");
+    assert_eq!(blocks(&mut cx), before);
+}
+
+/// The glow fades all the way in or out over `DROP_GLOW_FADE`, and, turned
+/// back partway, goes back at the same pace from where it got to.
+#[test]
+fn the_drop_glow_fades_in_and_out_at_one_pace() {
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    let (half, quarter) = (DROP_GLOW_FADE / 2, DROP_GLOW_FADE / 4);
+    assert!(near(faded(0., true, half), 0.5));
+    assert_eq!(faded(0., true, DROP_GLOW_FADE * 2), 1.);
+    assert!(near(faded(1., false, quarter), 0.75));
+    assert_eq!(faded(0.5, false, DROP_GLOW_FADE), 0.);
+
+    let mut fade = Fade::default();
+    let start = Instant::now();
+    assert_eq!(fade.at(start), 0., "gone till shown");
+    assert!(!fade.fading(start));
+    fade.show(true, start);
+    assert!(fade.fading(start + quarter));
+    assert!(near(fade.at(start + half), 0.5));
+    fade.show(false, start + half);
+    assert!(
+        near(fade.at(start + half + quarter), 0.25),
+        "out from halfway"
+    );
+    assert_eq!(fade.at(start + DROP_GLOW_FADE), 0.);
+    assert!(!fade.fading(start + DROP_GLOW_FADE));
+    fade.show(true, start + DROP_GLOW_FADE);
+    assert_eq!(fade.at(start + DROP_GLOW_FADE * 2), 1.);
+    assert!(!fade.fading(start + DROP_GLOW_FADE * 2));
+}
+
+/// Files dragged over an empty window glow in from its edges too, as over
+/// blocks, where it lit up as a whole: one look for a drop. The window
+/// asks for frames only as it fades, as nothing else in it moves.
+#[gpui::test]
+fn files_dragged_over_an_empty_window_glow_in_from_its_edges_too(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let full = full_glow(&mut cx);
+    let paths = ExternalPaths::for_test([fixture("clip.mp4")]);
+    let position = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    assert!(frame_once_faded(&mut cx), "a frame at a time");
+    assert_eq!(glow(&mut cx), full);
+    assert!(!next_frame(&mut cx), "till it's all the way in");
+    assert!(!highlighted(&mut cx), "not lit up as a whole");
+    cx.simulate_event(FileDropEvent::Exited);
+    assert!(frame_once_faded(&mut cx), "and out");
+    assert!(!lit_up(&mut cx));
+    assert!(!next_frame(&mut cx), "till it's gone");
 }

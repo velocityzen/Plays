@@ -116,6 +116,9 @@ pub struct Theme {
     pub track: Hsla,
     pub block: Hsla,
     pub drop_highlight: Hsla,
+    /// What glows in from a window's edges while files are dragged over
+    /// it, at the edge.
+    pub drop_glow: Hsla,
     /// The speaker behind a sound file's cover: white, black in light mode.
     pub speaker: Hsla,
 }
@@ -173,6 +176,7 @@ impl Theme {
             track: text.opacity(0.2),
             block: background.blend(text.opacity(0.04)),
             drop_highlight: accent.opacity(0.15),
+            drop_glow: accent.opacity(0.5),
             speaker: if dark { white() } else { black() }.opacity(player::SPEAKER_OPACITY),
         }
     }
@@ -357,6 +361,9 @@ pub mod motion {
     pub const OSD_FADE: Duration = Duration::from_millis(200);
     /// How long the track reel takes to roll to the track picked.
     pub const REEL_ROLL: Duration = Duration::from_millis(220);
+    /// How long the glow in from a window's edges takes to fade all the
+    /// way in as files are dragged over it, or out as they leave.
+    pub const DROP_GLOW_FADE: Duration = Duration::from_millis(150);
     /// How long the mouse can rest before a playing block's header and
     /// controls fade (and the pointer hides), as if it had left the window.
     pub const MOUSE_IDLE: Duration = Duration::from_millis(2500);
@@ -422,8 +429,9 @@ pub mod layout {
     pub const COMPACT_WIDTH: Pixels = px(760.);
     /// The gap between blocks.
     pub const BLOCK_GAP: Pixels = px(2.);
-    /// Around the grid while files are dragged over it.
-    pub const DROP_INSET: Pixels = px(6.);
+    /// How far in from a window's edges the glow goes while files are
+    /// dragged over it.
+    pub const DROP_GLOW: Pixels = px(12.);
     /// How far the mouse goes with its button down on a picture before it
     /// drags the block or the window, as gpui's own drags start.
     pub const DRAG_START: Pixels = px(2.);

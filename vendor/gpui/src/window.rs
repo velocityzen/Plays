@@ -1366,6 +1366,16 @@ impl Window {
         self.handle
     }
 
+    /// Plays: what's dragged in this window, if it's a `T`: none while
+    /// something's dragged in another. For a window laid out for a drag
+    /// over it, as an element's `drag_over` styles apply only as it paints.
+    pub fn active_drag_value<'a, T: 'static>(&self, cx: &'a App) -> Option<&'a T> {
+        cx.active_drag
+            .as_ref()
+            .filter(|drag| drag.window == self.handle.window_id())
+            .and_then(|drag| drag.value.downcast_ref::<T>())
+    }
+
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
@@ -3196,6 +3206,19 @@ impl Window {
             .collect()
     }
 
+    /// Plays: does what the window asked to do next frame, as the platform
+    /// would, for tests, as the test platform never asks for a frame:
+    /// whether it asked anything.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_next_frame(&mut self, cx: &mut App) -> bool {
+        let callbacks = self.next_frame_callbacks.take();
+        let asked = !callbacks.is_empty();
+        for callback in callbacks {
+            callback(self, cx);
+        }
+        asked
+    }
+
     /// Plays: the quads the window drew last, for tests: each one's bounds
     /// and background.
     #[cfg(any(test, feature = "test-support"))]
@@ -4183,7 +4206,11 @@ impl Window {
                     })
                 }
                 FileDropEvent::Exited => {
-                    cx.active_drag.take();
+                    // Plays: drawn again without it, as nothing else draws
+                    // a window the mouse has left.
+                    if cx.active_drag.take().is_some() {
+                        self.refresh();
+                    }
                     PlatformInput::FileDrop(FileDropEvent::Exited)
                 }
             },

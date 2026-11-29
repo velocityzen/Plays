@@ -30,9 +30,10 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, DisplayId, Entity, EntityId, ExternalPaths, FocusHandle,
-    KeyDownEvent, Pixels, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions, black, div, px,
+    AnyWindowHandle, App, Background, Bounds, Context, DisplayId, Div, Entity, EntityId,
+    ExternalPaths, FocusHandle, Hsla, KeyDownEvent, Pixels, Size, Subscription, TitlebarOptions,
+    Window, WindowBounds, WindowHandle, WindowOptions, black, div, linear_color_stop,
+    linear_gradient, px,
 };
 pub use opening::Opening;
 use serde_json::json;
@@ -43,7 +44,8 @@ use super::name_sheet::NameSheet;
 use super::open_url::{OpenUrlDialog, OpenUrlEvent, UrlForm};
 use super::palette::Palette;
 use super::player::{Graveyard, PlayerView, update_note};
-use super::theme::layout::{DROP_INSET, TOOLBAR_HEIGHT, TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
+use super::theme::layout::{DROP_GLOW, TOOLBAR_HEIGHT, TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
+use super::theme::motion::DROP_GLOW_FADE;
 use super::theme::player::NOTE_TOP;
 use super::theme::{self, Theme};
 use crate::api::Id;
@@ -106,6 +108,9 @@ pub struct Workspace {
     /// When each block was last clicked or put in front from the keyboard.
     block_history: FocusHistory<EntityId>,
     graveyard: Graveyard,
+    /// How far the glow in from its edges is, as files are dragged over
+    /// it.
+    drop_glow: Fade,
     open_url: Option<(Entity<OpenUrlDialog>, Subscription)>,
     /// The sheet asking what to call the window.
     naming: Option<(Entity<NameSheet>, Subscription)>,
@@ -281,6 +286,7 @@ impl Workspace {
             keyboard_focus: false,
             block_history: FocusHistory::default(),
             graveyard: Graveyard::default(),
+            drop_glow: Fade::default(),
             open_url: None,
             naming: None,
             palette: None,
@@ -385,7 +391,14 @@ impl Render for Workspace {
         self.finish_moving(window, cx);
         let theme = Theme::get(window, cx);
         let drop_highlight = theme.drop_highlight;
+        let dropping = window.active_drag_value::<ExternalPaths>(cx).is_some();
         let empty = self.blocks.is_empty();
+        let now = Instant::now();
+        self.drop_glow.show(dropping, now);
+        let glow = self.drop_glow.at(now);
+        if self.drop_glow.fading(now) {
+            window.request_animation_frame();
+        }
         // Something was opened another way while the empty window's form was
         // up; it goes away with the ring, and so does its focus.
         if !empty && self.url_form_open {
@@ -417,12 +430,6 @@ impl Render for Workspace {
                     .group(CONTENT_GROUP)
                     .flex_1()
                     .min_h_0()
-                    // Blocks cover the whole window, so a drag over them shows a
-                    // frame around them; an empty window lights up as a whole.
-                    .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                        let style = style.bg(drop_highlight);
-                        if empty { style } else { style.p(DROP_INSET) }
-                    })
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                         this.open_paths(paths.paths().to_vec(), cx);
                     }))
@@ -444,6 +451,9 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(|this, _: &KeyDownEvent, _, cx| this.used(cx)))
             .child(mouse::track_mouse(cx.entity().downgrade()))
             .child(workspace)
+            .when(glow > 0., |this| {
+                this.child(drop_glow(theme.drop_glow).opacity(glow))
+            })
             // With no block to say it over, an update ready is said where a
             // block's note would be.
             .when_some(updates::notice(cx).filter(|_| empty), |this, notice| {
@@ -470,5 +480,83 @@ impl Render for Workspace {
             .when_some(self.pairing.as_ref(), |this, pairing| {
                 this.child(pairing.dialog.clone())
             })
+    }
+}
+
+/// The glow in from each of a window's edges while files are dragged over
+/// it, top, right, bottom and left: `color` at the edge, gone `DROP_GLOW`
+/// in.
+fn drop_glow_edges(color: Hsla) -> [Background; 4] {
+    [0., 90., 180., 270.].map(|toward_edge| {
+        linear_gradient(
+            toward_edge,
+            linear_color_stop(color.opacity(0.), 0.),
+            linear_color_stop(color, 1.),
+        )
+    })
+}
+
+/// A glow in from the window's edges, over what's in it, leaving that as
+/// it is.
+fn drop_glow(color: Hsla) -> Div {
+    let [top, right, bottom, left] = drop_glow_edges(color);
+    let across = || div().absolute().left_0().w_full().h(DROP_GLOW);
+    let down = || div().absolute().top_0().h_full().w(DROP_GLOW);
+    div()
+        .absolute()
+        .inset_0()
+        .child(across().top_0().bg(top))
+        .child(down().right_0().bg(right))
+        .child(across().bottom_0().bg(bottom))
+        .child(down().left_0().bg(left))
+}
+
+/// How far something is in, from 0 (gone) to 1, as it fades in or out
+/// over `DROP_GLOW_FADE`.
+#[derive(Clone, Copy, Debug, Default)]
+struct Fade {
+    /// Whether it's fading in, or out.
+    shown: bool,
+    /// How far in it was as it set off that way, and when; none before it
+    /// first does.
+    from: f32,
+    since: Option<Instant>,
+}
+
+impl Fade {
+    /// How far in it is at `now`.
+    fn at(&self, now: Instant) -> f32 {
+        let since = self
+            .since
+            .map_or(Duration::MAX, |since| now.saturating_duration_since(since));
+        faded(self.from, self.shown, since)
+    }
+
+    /// Fade in, or out, from as far as it's got at `now`.
+    fn show(&mut self, shown: bool, now: Instant) {
+        if shown != self.shown {
+            *self = Self {
+                shown,
+                from: self.at(now),
+                since: Some(now),
+            };
+        }
+    }
+
+    /// Whether it's still on its way in or out at `now`.
+    fn fading(&self, now: Instant) -> bool {
+        self.at(now) != if self.shown { 1. } else { 0. }
+    }
+}
+
+/// How far in something is that set off from `from` toward in (`shown`)
+/// or out `elapsed` ago: the whole way takes `DROP_GLOW_FADE`, and part of
+/// it that part.
+fn faded(from: f32, shown: bool, elapsed: Duration) -> f32 {
+    let step = elapsed.as_secs_f32() / DROP_GLOW_FADE.as_secs_f32();
+    if shown {
+        (from + step).min(1.)
+    } else {
+        (from - step).max(0.)
     }
 }
