@@ -170,9 +170,9 @@ One Plays runs at a time: `plays FILE…` hands files to the one running.
 
 ### Nix
 
-On Linux, the flake builds Plays against nixpkgs' FFmpeg, to run or
-install: `plays` alone, without the desktop file and icons
-`script/install-linux` adds.
+On Linux, the flake builds Plays, with FFmpeg built in as
+`script/build-ffmpeg` builds it, to run or install: `plays` alone, without
+the desktop file and icons `script/install-linux` adds.
 
 ```bash
 nix run github:velocityzen/Plays -- video.mp4

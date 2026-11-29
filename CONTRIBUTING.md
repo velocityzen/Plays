@@ -75,7 +75,8 @@ cargo run --release -- path/to/video.mp4 path/to/song.mp3 https://example.com/li
 
 `nix develop` gives a shell with the packages above but Rust; then
 `script/build-ffmpeg` and `cargo run --release` as there. `nix build`
-builds the flake's package, against nixpkgs' FFmpeg, its tests off.
+builds the flake's package, its tests off, and `nix build .#ffmpeg` its
+FFmpeg alone, with `script/build-ffmpeg` from the sources it pins.
 
 ### One Plays at a time
 

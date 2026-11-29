@@ -11,14 +11,101 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      lib = nixpkgs.lib;
+
+      # What script/build-ffmpeg sets `name` to: the versions and checksums
+      # of what it builds, kept there alone.
+      script = lib.splitString "\n" (builtins.readFile ./script/build-ffmpeg);
+      pinned =
+        name:
+        let
+          set = lib.findFirst (lib.hasPrefix "${name}=") (throw "script/build-ffmpeg sets no ${name}");
+        in
+        lib.removePrefix "${name}=" (set script);
+      version = pinned "FFMPEG_VERSION";
+
+      # The FFmpeg Plays links into itself, as script/build-ffmpeg builds it
+      # everywhere else: static, under the LGPL, with dav1d, from the sources
+      # it pins, put where it looks for them so it downloads nothing.
+      ffmpegFor =
+        pkgs:
+        pkgs.stdenv.mkDerivation {
+          pname = "plays-ffmpeg";
+          inherit version;
+          src = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./script/build-ffmpeg
+              ./.cargo/config.toml
+            ];
+          };
+          sources =
+            let
+              dav1d = pinned "DAV1D_VERSION";
+              meson = pinned "MESON_VERSION";
+            in
+            [
+              (pkgs.fetchurl {
+                url = "https://ffmpeg.org/releases/ffmpeg-${version}.tar.xz";
+                sha256 = pinned "FFMPEG_SHA256";
+              })
+              (pkgs.fetchurl {
+                url = "https://downloads.videolan.org/pub/videolan/dav1d/${dav1d}/dav1d-${dav1d}.tar.xz";
+                sha256 = pinned "DAV1D_SHA256";
+              })
+              (pkgs.fetchurl {
+                url = "https://github.com/mesonbuild/meson/releases/download/${meson}/meson-${meson}.tar.gz";
+                sha256 = pinned "MESON_SHA256";
+              })
+            ];
+
+          # curl only for the script to find: its sources are here already.
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+            ninja
+            python3
+            nasm
+            curl
+          ];
+          buildInputs = with pkgs; [
+            openssl
+            zlib
+            libva
+            libvdpau
+            libx11
+          ];
+
+          dontConfigure = true;
+          buildPhase = ''
+            runHook preBuild
+            mkdir -p build/sources shims
+            for source in $sources; do
+              cp "$source" "build/sources/$(stripHash "$source")"
+            done
+            # The script runs as many jobs as getconf says, which isn't
+            # here: as many as Nix gives.
+            printf '#!${pkgs.runtimeShell}\necho %s\n' "$NIX_BUILD_CORES" > shims/getconf
+            chmod +x shims/getconf
+            PATH=$PWD/shims:$PATH bash script/build-ffmpeg
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            cp -r build/ffmpeg-${version} $out
+            runHook postInstall
+          '';
+        };
     in
     {
       packages = forAllSystems (
         system:
         let
           pkgs = import nixpkgs { inherit system; };
+          ffmpeg = ffmpegFor pkgs;
         in
         {
+          inherit ffmpeg;
+
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "plays";
             version = "0.2.0";
@@ -31,17 +118,12 @@
               makeWrapper
             ];
 
-            # ffmpeg-link exits early when FFMPEG_DIR has headers but no static
-            # libs (.a), letting ffmpeg-sys-next use pkg-config instead.
-            # nixpkgs's ffmpeg_9.dev is exactly that: headers + pkgconfig, no .a.
-            FFMPEG_DIR = "${pkgs.ffmpeg_9.dev}";
+            # ffmpeg-link links its static libraries, and what they need, as
+            # their pkg-config files say.
+            FFMPEG_DIR = "${ffmpeg}";
 
-            # Two remaining test environment issues block doCheck = true:
-            # 1. convert tests (hdr10, dolby_vision) crash with a double free on drop —
-            #    likely a swscale behavioral difference in ffmpeg_9 9.0.2 vs the 9.1
-            #    the project was written against; would need ffmpeg 9.1 from source.
-            # 2. another_users_folder_isnt_used expects PermissionDenied on /usr, which
-            #    doesn't exist in the sandbox.
+            # another_users_folder_isnt_used expects PermissionDenied on /usr,
+            # which doesn't exist in the sandbox.
             doCheck = false;
 
             nativeCheckInputs = with pkgs; [
@@ -51,8 +133,6 @@
             ];
 
             buildInputs = with pkgs; [
-              ffmpeg_9.dev
-              ffmpeg_9.lib
               libva
               libvdpau
               alsa-lib
