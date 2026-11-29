@@ -56,3 +56,44 @@ fn any_sheet_styles_any_cue_its_text_well_formed(tc: TestCase) {
         crate::cue::properties::assert_well_formed(&text);
     }
 }
+
+#[hegel::test]
+fn a_rule_applies_as_its_originating_elements_selector_matches_it(tc: TestCase) {
+    // Each part of a compound selector matching the originating element,
+    // and each not.
+    let part = |matching: bool| {
+        gs::sampled_from(if matching {
+            vec![
+                "",
+                ":not(video)",
+                ":not(.a, #b)",
+                ":not(* > *)",
+                ":not([c])",
+            ]
+        } else {
+            vec!["video", ".a", "#b", "[c]", ":hover", ":not(*)", ":not(|*)"]
+        })
+    };
+    let namespace = tc.draw(gs::sampled_from(vec!["", "*|", "|"]));
+    let matching = tc.draw(gs::booleans());
+    let first = tc.draw(part(true));
+    let second = tc.draw(part(matching));
+    let name = if second.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        ""
+    } else {
+        "*"
+    };
+    let origin = if namespace.is_empty() && name.is_empty() {
+        format!("{second}{first}")
+    } else if namespace.is_empty() {
+        format!("{first}{second}")
+    } else {
+        format!("{namespace}*{first}{second}")
+    };
+    let target = tc.draw(gs::sampled_from(vec!["::cue", "::cue(c)", "::cue(.a)"]));
+    let rgb = tc.draw(gs::integers::<u32>().max_value(0xFF_FFFF));
+    let css = format!("{origin}{target} {{ color: #{rgb:06x} }}");
+    let text = parse("<c.a>x</c>", &Sheet::parse(&css), None).unwrap();
+    let color = matching.then_some(rgb);
+    assert_eq!(text.spans[0].color, color, "{css}");
+}

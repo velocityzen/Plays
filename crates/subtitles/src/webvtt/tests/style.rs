@@ -421,3 +421,96 @@ fn fonts_are_the_first_family_named_a_generic_one_the_settings() {
         [("xy".to_owned(), 1)]
     );
 }
+
+#[test]
+fn a_selector_before_cue_matches_the_cues_originating_element_as_the_spec_has_it() {
+    // One of no name, namespace, attributes, classes or IDs, with neither
+    // a parent nor siblings, as web-platform-tests' embedded style
+    // selectors have it.
+    for (origin, target, matches) in [
+        (":not(video)", "::cue", true),
+        ("*|*", "::cue(c)", true),
+        ("|*", "::cue(c)", true),
+        ("*", "::cue(c)", true),
+        ("*", "::cue", true),
+        (":not(video, .a, #b, [lang], :hover)", "::cue", true),
+        (":not(* > *)", "::cue", true),
+        (":not(:not(|*))", "::cue", true),
+        (r#":not([title=")"])"#, "::cue", true),
+        ("video", "::cue", false),
+        (":not(|*)", "::cue", false),
+        (":not(*)", "::cue", false),
+        (":not(:not(video))", "::cue", false),
+        ("* ", "::cue(c)", false),
+        ("* > *", "::cue(c)", false),
+        ("* + *", "::cue(c)", false),
+        ("* ~ *", "::cue(c)", false),
+        ("html|*", "::cue(c)", false),
+        (".a", "::cue", false),
+        ("#b", "::cue", false),
+        ("[lang]", "::cue", false),
+        (":hover", "::cue", false),
+        (":lang(en)", "::cue", false),
+        // Not read: dropped.
+        ("a b|*", "::cue", false),
+        ("|", "::cue", false),
+        (":not(video", "::cue", false),
+        ("*|*.", "::cue", false),
+    ] {
+        let css = format!(
+            "@namespace html url(http://www.w3.org/1999/xhtml);\n{origin}{target} {{ color: red }}"
+        );
+        let red = (matches).then_some(0xFF_00_00);
+        assert_eq!(color(&css), red, "{origin}{target}");
+    }
+}
+
+#[test]
+fn an_originating_elements_selector_counts_toward_a_rules_specificity() {
+    let (red, blue) = (Some(0xFF_00_00), Some(0x00_00_FF));
+    assert_eq!(
+        color(":not(#x)::cue(c) { color: red } ::cue(c.a) { color: blue }"),
+        red
+    );
+    assert_eq!(
+        color(":not(video)::cue(c) { color: red } ::cue(c) { color: blue }"),
+        red
+    );
+    assert_eq!(
+        color("::cue(c) { color: red } *|*::cue(c) { color: blue }"),
+        blue
+    );
+    assert_eq!(
+        color(":not(.x, #y)::cue(c) { color: red } ::cue(c.a.b) { color: blue }"),
+        red
+    );
+    for not in ["[title]", ":hover", "video"] {
+        let css = format!(":not({not})::cue(c) {{ color: red }} ::cue(c) {{ color: blue }}");
+        assert_eq!(color(&css), red, "{css}");
+    }
+}
+
+#[test]
+fn a_rules_selectors_are_apart_at_its_commas_outside_parentheses_brackets_and_quotes() {
+    let apart: Vec<_> =
+        selectors(r#"::cue(c), :not(.a, .b)::cue,::cue([voice="a,b"]), ::cue(""#).collect();
+    assert_eq!(
+        apart,
+        [
+            "::cue(c)",
+            " :not(.a, .b)::cue",
+            r#"::cue([voice="a,b"])"#,
+            r#" ::cue(""#
+        ]
+    );
+    let spoken = |css: &str| styled(css, ("<v a,b>x</v>", None))[0].2;
+    assert_eq!(
+        spoken(r#"::cue(i), ::cue(v[voice="a,b"]) { color: red }"#),
+        Some(0xFF_00_00)
+    );
+    let slanted = |css: &str| styled(css, ("<i>x</i>", None))[0].2;
+    assert_eq!(
+        slanted(r#"::cue(v[voice="(("]), ::cue(i) { color: red }"#),
+        Some(0xFF_00_00)
+    );
+}

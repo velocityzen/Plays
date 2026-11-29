@@ -141,7 +141,8 @@ an LF or both.
 
 A file's STYLE blocks, which FFmpeg drops, read from the file: `::cue` and
 `::cue()` of an element's name, classes and `[voice]` or `[lang]`, or a
-cue's `#id`, by specificity, then order, over the default classes; their
+cue's `#id`, after what matches its originating element (`*`, `*|*`, `|*`,
+`:not()`), by specificity, then order, over the default classes; their
 `color`, `background` and `background-color` (with alpha), `font-weight`,
 `font-style`, `text-decoration`, `font-size` (`%`, `em`, `rem`, `vh`,
 keywords) and `font-family`'s first (under file styles).

@@ -1,7 +1,8 @@
-//! A WebVTT file's STYLE blocks: the CSS rules of `::cue` and `::cue()`
-//! that say how its cues' text looks: colour, background, weight, slant,
-//! lines, size and font. FFmpeg drops these blocks, so they're read from
-//! the file (see `Header`).
+//! A WebVTT file's STYLE blocks: the CSS rules of `::cue` and `::cue()`,
+//! where what's before it matches a cue's originating element, that say
+//! how its cues' text looks: colour, background, weight, slant, lines,
+//! size and font. FFmpeg drops these blocks, so they're read from the
+//! file (see `Header`).
 
 use std::sync::Arc;
 
@@ -22,7 +23,14 @@ pub struct Sheet {
 struct Rule {
     target: Target,
     declared: Declared,
+    /// Its selector's ids, its classes, attributes and pseudo-classes,
+    /// and its element names, as CSS counts them.
+    specificity: Specificity,
 }
+
+/// A selector's ids, its classes, attributes and pseudo-classes, and its
+/// element names, as CSS counts them.
+type Specificity = (usize, usize, usize);
 
 /// What a rule's selector matches, as far as it's read.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,13 +89,16 @@ impl Sheet {
             rest = after;
             let declared = Declared::parse(block, &mut fonts);
             rules.extend(
-                prelude
-                    .split(',')
+                selectors(prelude)
                     .filter_map(|selector| Target::parse(selector.trim()))
-                    .map(|target| Rule { target, declared }),
+                    .map(|(target, specificity)| Rule {
+                        target,
+                        declared,
+                        specificity,
+                    }),
             );
         }
-        rules.sort_by_key(|rule| rule.target.specificity());
+        rules.sort_by_key(|rule| rule.specificity);
         Self { rules, fonts }
     }
 
@@ -120,9 +131,22 @@ impl Sheet {
 
 impl Target {
     /// A selector's target, if it's `::cue` or one compound selector in
-    /// `::cue()`; none for another, or one that can't match as it's read:
-    /// of a time (`:past`, `:future`), or of elements beside or in others.
-    fn parse(selector: &str) -> Option<Self> {
+    /// `::cue()`, of an originating element it matches (`originating`),
+    /// and its specificity; none for another, or one that can't match as
+    /// it's read: of a time (`:past`, `:future`), or of elements beside
+    /// or in others.
+    fn parse(selector: &str) -> Option<(Self, Specificity)> {
+        let (origin, selector) = selector.split_at(selector.find("::cue")?);
+        let (true, origin) = originating(origin)? else {
+            return None;
+        };
+        let target = Self::parse_cue(selector)?;
+        let specificity = add(origin, target.specificity());
+        Some((target, specificity))
+    }
+
+    /// The target of a selector of `::cue` or `::cue()`.
+    fn parse_cue(selector: &str) -> Option<Self> {
         if selector == "::cue" {
             return Some(Self::Cue(None));
         }
@@ -169,7 +193,7 @@ impl Target {
 
     /// Its ids, its classes and attributes, and its element names, as
     /// CSS counts them.
-    fn specificity(&self) -> (usize, usize, usize) {
+    fn specificity(&self) -> Specificity {
         match self {
             Self::Cue(id) => (usize::from(id.is_some()), 0, 0),
             Self::Elements {
@@ -208,6 +232,99 @@ impl Target {
                     .is_some_and(|given| value.as_deref().is_none_or(|value| value == given))
             })
     }
+}
+
+/// Whether a compound selector, `selector`, matches a cue's originating
+/// element, which the spec has be one of no name, namespace, attributes,
+/// classes or IDs, with neither a parent nor siblings: `*`, `*|*`, `|*`
+/// or none, and `:not()` of selectors that don't, do; and its
+/// specificity. None if it can't be read.
+fn originating(selector: &str) -> Option<(bool, Specificity)> {
+    let (mut matches, mut specificity) = (true, (0, 0, 0));
+    let mut rest = selector;
+    // Its namespace, `ns|`, `*|` or `|`: the element's in none.
+    if let Some(bar) = rest.find('|')
+        && !rest[..bar].contains(['.', '#', '[', ':', '(', ' '])
+    {
+        match &rest[..bar] {
+            "" | "*" => {}
+            prefix => {
+                let (_, "") = ident(prefix)? else {
+                    return None;
+                };
+                matches = false;
+            }
+        }
+        rest = &rest[bar + 1..];
+        if !rest.starts_with('*') && ident(rest).is_none() {
+            return None;
+        }
+    }
+    // Its name, `*` or one: the element has none.
+    if let Some(after) = rest.strip_prefix('*') {
+        rest = after;
+    } else if let Some((_, after)) = ident(rest) {
+        rest = after;
+        matches = false;
+        specificity.2 += 1;
+    }
+    while let Some(kind) = rest.chars().next() {
+        rest = &rest[kind.len_utf8()..];
+        match kind {
+            '.' | '#' => {
+                rest = ident(rest)?.1;
+                matches = false;
+                if kind == '#' {
+                    specificity.0 += 1;
+                } else {
+                    specificity.1 += 1;
+                }
+            }
+            '[' => {
+                rest = &rest[quoted_end(rest, ']')? + 1..];
+                matches = false;
+                specificity.1 += 1;
+            }
+            ':' => {
+                let (name, after) = ident(rest)?;
+                rest = after;
+                let argument = match rest.strip_prefix('(') {
+                    Some(after) => {
+                        let end = closing(after)?;
+                        rest = &after[end + 1..];
+                        Some(&after[..end])
+                    }
+                    None => None,
+                };
+                match (&*name, argument) {
+                    ("not", Some(argument)) => {
+                        // As the most specific selector it has counts.
+                        let (mut any, mut most) = (false, (0, 0, 0));
+                        for selector in argument.split(',') {
+                            let (one, of) = originating(selector.trim())?;
+                            any |= one;
+                            most = most.max(of);
+                        }
+                        matches &= !any;
+                        specificity = add(specificity, most);
+                    }
+                    // Another pseudo-class, which the element isn't of.
+                    _ => {
+                        matches = false;
+                        specificity.1 += 1;
+                    }
+                }
+            }
+            // A combinator: the element has neither a parent nor siblings.
+            _ => return Some((false, specificity)),
+        }
+    }
+    Some((matches, specificity))
+}
+
+/// `a` and `b`'s counts together.
+fn add(a: Specificity, b: Specificity) -> Specificity {
+    (a.0 + b.0, a.1 + b.1, a.2 + b.2)
 }
 
 /// A CSS identifier at the start of `rest`, its escapes read, and what
@@ -265,6 +382,53 @@ fn attribute(rest: &str) -> Option<(Matched, &str)> {
         _ => return None,
     };
     Some(((attribute, value), &rest[end + 1..]))
+}
+
+/// The selectors of a rule's `prelude`, apart at its commas, but those in
+/// parentheses, brackets or quotes.
+fn selectors(prelude: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(prelude);
+    std::iter::from_fn(move || {
+        let selector = rest?;
+        let mut depth = 0_usize;
+        let mut at = 0;
+        while let Some(c) = selector[at..].chars().next() {
+            match c {
+                '"' | '\'' => match selector[at + 1..].find(c) {
+                    Some(end) => at += end + 1,
+                    None => break,
+                },
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    rest = Some(&selector[at + 1..]);
+                    return Some(&selector[..at]);
+                }
+                _ => {}
+            }
+            at += c.len_utf8();
+        }
+        rest = None;
+        Some(selector)
+    })
+}
+
+/// Where the `)` closing a `(` before `rest` is, outside quotes and the
+/// parentheses inside.
+fn closing(rest: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    let mut at = 0;
+    while let Some(c) = rest[at..].chars().next() {
+        match c {
+            '"' | '\'' => at += rest[at + 1..].find(c)? + 1,
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(at),
+            ')' => depth -= 1,
+            _ => {}
+        }
+        at += c.len_utf8();
+    }
+    None
 }
 
 /// Where `close` is in `rest`, outside quotes.
