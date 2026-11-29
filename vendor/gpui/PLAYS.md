@@ -244,7 +244,7 @@ what's in one as it is):
   it; then blurs and lays it as `with_blur` does. Within a blur, it's
   drawn as it is, and what cuts it out is left out. `Window::draws_shapes`
   says whether shapes and blurs are drawn so: not on Windows. Plays draws
-  ASS lines' outlines and shadows with it.
+  ASS lines' outlines and shadows, and the settings' outline, with it.
 - The scene draws a shape at two draw orders, what's in it and what cuts
   it out (`Scene::push_shape`, `cut_shape`); batches stop between them
   too (`PrimitiveBatch::BlurCut`).

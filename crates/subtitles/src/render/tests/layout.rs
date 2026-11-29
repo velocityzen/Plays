@@ -155,9 +155,8 @@ fn long_text_subtitles_wrap_inside_the_picture() {
 
 #[test]
 fn draws_the_outline_or_box_settings_give() {
-    let font = 360.0 * FONT_SIZE;
-
-    let outlined = subtitled(640, 360, "HHHH", &SubtitleStyle::default());
+    let font = 720.0 * FONT_SIZE;
+    let outlined = subtitled(1280, 720, "HHHH", &SubtitleStyle::default());
     let text = ink(&outlined).unwrap();
     let outline = shade(&outlined).expect("an outline");
     let width = (font * EDGE_WIDTH).max(1.0);
@@ -177,6 +176,7 @@ fn draws_the_outline_or_box_settings_give() {
         background_opacity: 1.0,
         ..plain()
     };
+    let font = 360.0 * FONT_SIZE;
     let shot = subtitled(640, 360, "HHHH", &boxed);
     let text = ink(&shot).unwrap();
     let back = shade(&shot).expect("a box");
@@ -278,9 +278,25 @@ fn laid_out_in(
 /// `laid_out_in`'s marks, its picture's top left at `(x, y)`.
 fn laid_out_on(
     family: &str,
+    rect: ((f32, f32), (f32, f32)),
+    texts: &[Text],
+    style: &SubtitleStyle,
+) -> Vec<TextMark> {
+    marks_on(family, rect, texts, style, false)
+}
+
+/// `laid_out`'s marks, edges drawn as shapes.
+fn shaped_out(width: f32, height: f32, texts: &[Text], style: &SubtitleStyle) -> Vec<TextMark> {
+    marks_on(FONT, ((0.0, 0.0), (width, height)), texts, style, true)
+}
+
+/// `laid_out_on`'s marks, edges drawn as shapes if `as_shapes`.
+fn marks_on(
+    family: &str,
     ((x, y), (width, height)): ((f32, f32), (f32, f32)),
     texts: &[Text],
     style: &SubtitleStyle,
+    as_shapes: bool,
 ) -> Vec<TextMark> {
     let mut cx = TestAppContext::with_native_text();
     let bounds = Bounds {
@@ -293,7 +309,7 @@ fn laid_out_on(
         visible: bounds,
         area: bounds,
         controls_top: None,
-        as_shapes: false,
+        as_shapes,
     };
     let texts: Vec<&Text> = texts.iter().collect();
     let font = SharedString::from(family.to_owned());
@@ -804,6 +820,137 @@ fn rules_go_on_their_line_in_runs_and_under_the_edge() {
             .iter()
             .all(|([left, top, ..], _)| !main.contains(&(*left, *top)))
     );
+}
+
+/// Where each of `marks` is drawn, and a box's color; a shape's marks
+/// after its `None`.
+fn drawn(marks: &[TextMark]) -> Vec<Option<([f32; 4], Option<Hsla>)>> {
+    marks
+        .iter()
+        .flat_map(|mark| match mark {
+            TextMark::Background { bounds, color, .. } => vec![Some((rect(*bounds), Some(*color)))],
+            TextMark::Line { area, .. } => vec![Some((rect(*area), None))],
+            TextMark::Shape { marks, .. } => [None].into_iter().chain(drawn(marks)).collect(),
+            _ => vec![],
+        })
+        .collect()
+}
+
+#[test]
+fn the_outline_as_shapes_is_one_shape_of_its_rows_and_rules_over_their_boxes() {
+    let text = tagged(&[("HH\nHH", true, false, None)], Align::Center);
+    let outlined = SubtitleStyle {
+        edge: SubtitleEdge::Outline,
+        background_opacity: 1.0,
+        ..plain()
+    };
+    let marks = shaped_out(640.0, 360.0, std::slice::from_ref(&text), &outlined);
+    let at = marks
+        .iter()
+        .position(|mark| matches!(mark, TextMark::Shape { .. }))
+        .expect("a shape");
+    let (
+        under,
+        [
+            TextMark::Shape {
+                marks: shape,
+                grown,
+                cut,
+            },
+            over @ ..,
+        ],
+    ) = marks.split_at(at)
+    else {
+        unreachable!()
+    };
+    let font = 360.0 * FONT_SIZE;
+    assert_eq!(*grown, [font * EDGE_WIDTH; 2]);
+    assert!(cut.is_empty());
+    // The rows' boxes under it, their text and rules over it.
+    let boxes = Hsla::from(rgb(outlined.background.0));
+    assert_eq!(drawn(under).len(), 2);
+    assert!(
+        drawn(under)
+            .iter()
+            .all(|mark| matches!(mark, Some((_, Some(color))) if *color == boxes))
+    );
+    let text_lines: Vec<_> = over
+        .iter()
+        .filter_map(|mark| match mark {
+            TextMark::Line { line, area, .. } => Some((line, rect(*area))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text_lines.len(), 2);
+    assert!(!drawn(over).contains(&None));
+    // In it, each row's edge where its text is, and its rules where they
+    // are, in the edge's color.
+    let edge = Hsla::from(rgb(0)).opacity(EDGE_OPACITY);
+    let edged: Vec<_> = drawn(over)
+        .into_iter()
+        .map(|mark| mark.map(|(at, color)| (at, color.map(|_| edge))))
+        .collect();
+    assert_eq!(drawn(shape), edged);
+    let edge_lines = shape.iter().filter_map(|mark| match mark {
+        TextMark::Line { line, .. } => Some(line),
+        _ => None,
+    });
+    for (edge, (text, _)) in edge_lines.zip(&text_lines) {
+        assert!(!Rc::ptr_eq(edge, text));
+        assert_eq!(edge.text, text.text);
+    }
+}
+
+/// How many shapes `marks` draw, those clipped too.
+fn shapes(marks: &[TextMark]) -> usize {
+    marks
+        .iter()
+        .map(|mark| match mark {
+            TextMark::Shape { .. } => 1,
+            TextMark::Clipped { marks, .. } => shapes(marks),
+            _ => 0,
+        })
+        .sum()
+}
+
+#[test]
+fn wherever_a_line_goes_its_outline_as_shapes_is_one_shape() {
+    let header = "WEBVTT\n\nREGION\nid:low lines:2 viewportanchor:10%,80%\n";
+    let regions = Header::read(header.as_bytes()).regions;
+    let texts = [
+        vtt("A", ""),
+        vtt("B", "line:0"),
+        Text {
+            cue_box: CueBox::of_in("region:low", &regions),
+            ..vtt("C", "")
+        },
+        boxed("D", [0.1, 0.5, 0.9, 0.75], None),
+    ];
+    let outlined = SubtitleStyle {
+        edge: SubtitleEdge::Outline,
+        ..plain()
+    };
+    for text in texts {
+        let texts = [text];
+        assert_eq!(shapes(&shaped_out(640.0, 360.0, &texts, &outlined)), 1);
+        assert_eq!(shapes(&laid_out(640.0, 360.0, &texts, &outlined)), 0);
+    }
+}
+
+#[test]
+fn a_shadow_or_no_edge_as_shapes_is_drawn_as_without() {
+    let text = tagged(&[("HH\nHH", true, false, None)], Align::Center);
+    for edge in [SubtitleEdge::Shadow, SubtitleEdge::None] {
+        let style = SubtitleStyle {
+            edge,
+            background_opacity: 1.0,
+            ..plain()
+        };
+        let texts = std::slice::from_ref(&text);
+        let shaped = drawn(&shaped_out(640.0, 360.0, texts, &style));
+        assert!(!shaped.contains(&None));
+        assert_eq!(shaped, drawn(&laid_out(640.0, 360.0, texts, &style)));
+    }
 }
 
 #[test]

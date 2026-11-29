@@ -7,7 +7,9 @@ A text file's line of no length shows nothing, on screen and cast; a
 Matroska block's shows till the next on screen, a while cast.
 Lines showing at once, but ASS's under file styles, stack up from the
 bottom, the first lowest, and down from the top and middle, as libass
-and the WebVTT spec stack them.
+and the WebVTT spec stack them. The settings' outline is one shape round
+a line's rows, grown as wide as it is; on screen on Windows, copies of
+them (MM-664).
 
 ## ASS and SSA
 

@@ -186,9 +186,10 @@ pub(crate) enum TextMark {
         marks: Vec<TextMark>,
     },
     /// Marks that make one shape, `grown` by an ellipse as wide across and
-    /// down: an ASS line's outline or shadow, drawn as one, each pixel in
-    /// the color of the mark that covers it most, cut out where `cut`
-    /// covers it in a color that isn't clear. Made `as_shapes` alone.
+    /// down: an ASS line's outline or shadow, or the settings' outline,
+    /// drawn as one, each pixel in the color of the mark that covers it
+    /// most, cut out where `cut` covers it in a color that isn't clear.
+    /// Made `as_shapes` alone.
     Shape {
         marks: Vec<TextMark>,
         grown: [f32; 2],
@@ -259,6 +260,7 @@ fn plain_marks(
     if blocks.is_empty() {
         return marks;
     }
+    let drawn = (style, place.as_shapes);
 
     let offset = (height * style.position).max(MIN_BOTTOM);
     let mut bottom = top + height - offset;
@@ -291,7 +293,7 @@ fn plain_marks(
             if lined {
                 taken.push(block.extent(at));
             }
-            draw(block, (0.0, at), style, &mut marks);
+            draw(block, (0.0, at), drawn, &mut marks);
             y = if up { at } else { at + block.height };
         }
     }
@@ -318,7 +320,7 @@ fn plain_marks(
         let mut y = f32::from(bounds.bottom()) - inside().map(|block| block.height).sum::<f32>();
         let mut clipped = Vec::new();
         for block in inside() {
-            draw(block, (0.0, y), style, &mut clipped);
+            draw(block, (0.0, y), drawn, &mut clipped);
             y += block.height;
         }
         marks.push(TextMark::Clipped {
@@ -335,13 +337,13 @@ fn plain_marks(
         let (wanted, step) = wanted(line, block, metrics.line_height, (top, height), between);
         let y = settle(block, wanted, step, between, &taken);
         taken.push(block.extent(y));
-        draw(block, (0.0, y), style, &mut marks);
+        draw(block, (0.0, y), drawn, &mut marks);
     }
     let area = [left, top, width, height];
     marks.extend(
         blocks
             .iter()
-            .filter_map(|block| in_text_box(block, metrics.line_height, area, between, style)),
+            .filter_map(|block| in_text_box(block, metrics.line_height, area, between, drawn)),
     );
     marks
 }
@@ -353,7 +355,7 @@ fn in_text_box(
     line_height: f32,
     [left, top, width, height]: [f32; 4],
     between: (f32, f32),
-    style: &SubtitleStyle,
+    drawn: (&SubtitleStyle, bool),
 ) -> Option<TextMark> {
     let (Some(line), Some(text_box)) = (block.line, block.text_box) else {
         return None;
@@ -368,7 +370,7 @@ fn in_text_box(
     let (y, _) = wanted(line, block, line_height, (top, height), between);
     let (dx, dy) = scrolled(block, text_box.marquee, y, corners);
     let mut clipped = Vec::new();
-    draw(block, (dx, y + dy), style, &mut clipped);
+    draw(block, (dx, y + dy), drawn, &mut clipped);
     let [l, t, r, b] = corners;
     Some(TextMark::Clipped {
         bounds: Bounds {
@@ -421,8 +423,14 @@ fn scrolled(
 
 /// `block`'s marks with its top at `y`, moved `dx` across, as `style`
 /// draws text in rows as its metrics say: each row's background, edges
-/// and rules under its text.
-fn draw(block: &Block, (dx, mut y): (f32, f32), style: &SubtitleStyle, marks: &mut Vec<TextMark>) {
+/// and rules under its text. `as_shapes`, its outline is one shape of its
+/// rows and rules grown as wide as it is, over all their backgrounds.
+fn draw(
+    block: &Block,
+    (dx, y): (f32, f32),
+    (style, as_shapes): (&SubtitleStyle, bool),
+    marks: &mut Vec<TextMark>,
+) {
     let metrics = &block.metrics;
     let edge_offsets: &[(f32, f32)] = match style.edge {
         SubtitleEdge::None => &[],
@@ -453,7 +461,9 @@ fn draw(block: &Block, (dx, mut y): (f32, f32), style: &SubtitleStyle, marks: &m
             radius: px(0.),
             color,
         };
-    for (i, line) in block.lines.iter().enumerate() {
+    let rules = |i: usize| block.rules.iter().filter(move |(of, ..)| *of == i);
+    // Under row `i` at `y`: its background and highlights.
+    let under = |i: usize, line: &Rc<WrappedLine>, y: f32, marks: &mut Vec<TextMark>| {
         if style.background_opacity > 0.0 {
             marks.extend(backgrounds(line, (x, y), block, metrics, background));
         }
@@ -464,21 +474,48 @@ fn draw(block: &Block, (dx, mut y): (f32, f32), style: &SubtitleStyle, marks: &m
                 .filter(|(of, ..)| *of == i)
                 .map(|(_, bounds, color)| rule(*bounds, (x, y), *color)),
         );
-        let rules = block.rules.iter().filter(|(of, ..)| *of == i);
-        if let Some(edge) = block.edges.get(i) {
-            for (dx, dy) in edge_offsets {
-                let at = (x + dx * edge_width, y + dy * edge_width);
-                marks.push(line_mark(edge, at));
-                marks.extend(
-                    rules
-                        .clone()
-                        .map(|(_, bounds, _)| rule(*bounds, at, edge_color)),
-                );
-            }
+    };
+    // Its edge and rules, off it by each of `offsets`.
+    let edge = |i: usize, y: f32, offsets: &[(f32, f32)], marks: &mut Vec<TextMark>| {
+        let Some(edge) = block.edges.get(i) else {
+            return;
+        };
+        for (dx, dy) in offsets {
+            let at = (x + dx * edge_width, y + dy * edge_width);
+            marks.push(line_mark(edge, at));
+            marks.extend(rules(i).map(|(_, bounds, _)| rule(*bounds, at, edge_color)));
         }
+    };
+    // Its text and rules.
+    let over = |i: usize, line: &Rc<WrappedLine>, y: f32, marks: &mut Vec<TextMark>| {
         marks.push(line_mark(line, (x, y)));
-        marks.extend(rules.map(|(_, bounds, color)| rule(*bounds, (x, y), *color)));
-        y += f32::from(line.size(line_height).height);
+        marks.extend(rules(i).map(|(_, bounds, color)| rule(*bounds, (x, y), *color)));
+    };
+    let rows = block.lines.iter().enumerate().scan(y, |y, (i, line)| {
+        let top = *y;
+        *y += f32::from(line.size(line_height).height);
+        Some((i, line, top))
+    });
+    if as_shapes && style.edge == SubtitleEdge::Outline {
+        let mut shape = Vec::new();
+        for (i, line, y) in rows.clone() {
+            under(i, line, y, marks);
+            edge(i, y, &[(0.0, 0.0)], &mut shape);
+        }
+        marks.push(TextMark::Shape {
+            marks: shape,
+            grown: [edge_width; 2],
+            cut: Vec::new(),
+        });
+        for (i, line, y) in rows {
+            over(i, line, y, marks);
+        }
+    } else {
+        for (i, line, y) in rows {
+            under(i, line, y, marks);
+            edge(i, y, edge_offsets, marks);
+            over(i, line, y, marks);
+        }
     }
 }
 

@@ -1309,9 +1309,13 @@ type Shapes = (
 );
 
 fn painted_shapes(lines: &[(i32, &str)]) -> Shapes {
+    shapes_of(events(lines))
+}
+
+/// What a window showing `cues` drew, as `painted_shapes` says.
+fn shapes_of(cues: Showing) -> Shapes {
     let mut cx = TestAppContext::with_native_text();
-    let lines = events(lines);
-    let (_, window) = cx.add_window_view(|_, _| Overlaid::new(lines));
+    let (_, window) = cx.add_window_view(|_, _| Overlaid::new(cues));
     window.update(|window, _| window.refresh());
     window.run_until_parked();
     let painted = window.update(|window, _| {
@@ -1328,6 +1332,25 @@ fn painted_shapes(lines: &[(i32, &str)]) -> Shapes {
     });
     cx.quit();
     painted
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn the_settings_outline_is_painted_as_one_shape_of_its_rows() {
+    use crate::render::theme::{EDGE_WIDTH, FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
+    let ((_, down), _, shapes, sprites) = shapes_of(cues("HH\nHH"));
+    let font = (down * 360.0 * FONT_SIZE).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+    let kinds: Vec<([f32; 2], u8, usize, usize)> = shapes
+        .iter()
+        .map(|(_, grown, blur, drawn, cut)| (grown.map(f32::from), blur.passes, *drawn, *cut))
+        .collect();
+    assert_eq!(kinds, [([(font * EDGE_WIDTH).max(1.0); 2], 0, 4, 0)]);
+    // Its letters, then the text's over it, each where its edge is.
+    assert_eq!(sprites.len(), 8, "{sprites:?}");
+    let at = |sprites: &[(Bounds<Pixels>, Option<usize>)]| -> Vec<_> {
+        sprites.iter().map(|(bounds, _)| bounds.origin).collect()
+    };
+    assert_eq!(at(&sprites[..4]), at(&sprites[4..]));
 }
 
 #[cfg(not(target_os = "windows"))]
