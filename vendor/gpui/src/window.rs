@@ -2399,8 +2399,8 @@ impl Window {
     /// Plays: invoke `f`, whose quads, glyphs, emoji, SVGs and images show
     /// only within a shape, or (`inverse`) only outside it: closed contours
     /// of straight `edges`, in window coordinates, filled as libass fills a
-    /// drawing (see `ClipShape`). Within another, it's clipped to this one
-    /// alone. Underlines, shadows, paths and surfaces aren't clipped to it.
+    /// drawing (see `ClipShape`). Within another, it's clipped to both.
+    /// Underlines, shadows, paths and surfaces aren't clipped to it.
     /// This method should only be called as part of the paint phase of
     /// element drawing.
     pub fn with_clip_shape<R>(
@@ -2414,7 +2414,10 @@ impl Window {
         let edges = edges
             .into_iter()
             .map(|edge| edge.map(|point| point.scale(scale_factor)));
-        let shape = self.next_frame.scene.push_clip_shape(edges, inverse);
+        let shape = self
+            .next_frame
+            .scene
+            .push_clip_shape(edges, inverse, self.clip_shape);
         let outer = std::mem::replace(&mut self.clip_shape, shape);
         let result = f(self);
         self.clip_shape = outer;
@@ -2961,10 +2964,12 @@ impl Window {
     }
 
     /// Plays: the clip shapes the window drew last, for tests: each one's
-    /// edges, whether it's inverse, and how many quads and sprites were
-    /// clipped to it.
+    /// edges, whether it's inverse, how many quads and sprites were clipped
+    /// to it, and which of them it's within, if it is.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_clip_shapes(&self) -> Vec<(Vec<[Point<Pixels>; 2]>, bool, usize)> {
+    pub fn painted_clip_shapes(
+        &self,
+    ) -> Vec<(Vec<[Point<Pixels>; 2]>, bool, usize, Option<usize>)> {
         let scale_factor = self.scale_factor();
         let scene = &self.rendered_frame.scene;
         let glyphs = scene.monochrome_sprites.iter().map(|sprite| sprite.clip_shape);
@@ -2988,7 +2993,8 @@ impl Window {
                     .iter()
                     .map(|edge| [unscale(edge.from), unscale(edge.to)])
                     .collect();
-                (edges, shape.inverse != 0, clipped)
+                let within = (shape.outer as usize).checked_sub(1);
+                (edges, shape.inverse != 0, clipped, within)
             })
             .collect()
     }

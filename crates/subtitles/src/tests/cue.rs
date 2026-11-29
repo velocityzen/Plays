@@ -585,3 +585,44 @@ fn text_that_scrolls_is_read_again_as_its_cue_plays() {
     assert_eq!(at(4.0), 0.875);
     assert_eq!(scrolling.at(16_000).at, 1.0, "no further than its end");
 }
+
+#[test]
+fn without_drawings_a_line_is_its_words_alone_as_they_look() {
+    let script = Script::parse("");
+    let read = |words: &str| {
+        let source = format!("0,0,Default,,0,0,0,,{words}");
+        let line = Dialogue::parse(&source);
+        ass::parse(line.text, Some((&script, &line))).unwrap()
+    };
+    let text = read(r"{\p1}m 0 0 l 8 0 8 8{\p0\i1}a\h{\p1}m 0 0 l 4 0 4 4{\p0\i0}b{\p1}m 0 0");
+    assert_eq!(text.text, "\u{a0}a\u{a0}\u{a0}b\u{a0}");
+    let bare = text.without_drawings().unwrap();
+    // The hard space stays.
+    assert_eq!(bare.text, "a\u{a0}b");
+    assert_eq!(bare.styled.as_ref().unwrap().drawings, []);
+    let italic: Vec<(usize, bool)> = bare
+        .spans
+        .iter()
+        .map(|span| (span.len, span.italic))
+        .collect();
+    assert_eq!(italic, [(3, true), (1, false)]);
+    // Those either side of one alike, one again.
+    let between = read(r"a{\p1\i1}m 0 0 l 8 0 8 8{\p0\i0}b")
+        .without_drawings()
+        .unwrap();
+    assert_eq!((between.text.as_str(), between.spans.len()), ("ab", 1));
+    // The spaces they kept at the starts and ends of rows left out too, as
+    // the line's read without its script; none of nothing but drawings.
+    let square = r"{\p1}m 0 0 l 8 0 8 8{\p0}";
+    let spaced = read(&format!(r"{square} a {square}\N {square}"));
+    assert_eq!(spaced.text, "\u{a0} a \u{a0}\n\u{a0}");
+    let bare = spaced.without_drawings().unwrap();
+    assert_eq!(bare.text, "a\n");
+    assert_eq!(bare.spans.iter().map(|span| span.len).sum::<usize>(), 2);
+    assert_eq!(read(&format!("{square} {square}")).without_drawings(), None);
+    // Without any, or without a script, it's as it was.
+    let plain = read(r"{\i1}a{\i0}b");
+    assert_eq!(plain.clone().without_drawings(), Some(plain));
+    let bare = ass::parse_ass(r"a{\p1}m 0 0 l 8 0 8 8").unwrap();
+    assert_eq!(bare.clone().without_drawings(), Some(bare));
+}

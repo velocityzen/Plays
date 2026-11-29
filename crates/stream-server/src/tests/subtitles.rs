@@ -699,3 +699,18 @@ fn delays_cues_keeping_them_from_before_the_start() {
     assert_eq!(times(-2.0), [(0.0, 1.0), (3.0, 4.0)]);
     assert_eq!(times(-3.0), [(2.0, 3.0)]);
 }
+
+#[test]
+fn an_ass_files_drawings_are_left_out_of_a_cast() {
+    let ass = format!(
+        "{HEADER}Dialogue: 0,0:00:00.00,0:00:00.50,Default,{{\\p1}}m 0 0 l 8 0 8 8{{\\p0}}Hi\n\
+         Dialogue: 0,0:00:01.00,0:00:01.50,Default,{{\\p1}}m 0 0 l 8 0 8 8\n"
+    );
+    let cues = cues_of(written("ass-drawings", "drawn.ass", &ass));
+    let texts: Vec<&str> = cues
+        .iter()
+        .flat_map(|cue| &cue.texts)
+        .map(|text| text.text.as_str())
+        .collect();
+    assert_eq!(texts, ["Hi"]);
+}

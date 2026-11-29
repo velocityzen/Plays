@@ -1946,7 +1946,7 @@ struct ClipShape {
     start: u32,
     count: u32,
     inverse: u32,
-    pad: u32,
+    outer: u32,
 }
 var<storage, read> b_clip_shapes: array<ClipShape>;
 
@@ -1962,21 +1962,25 @@ var<storage, read> b_clip_edges: array<ClipEdge>;
 // it as the shape's edges cover, or for an inverse one as much as they
 // don't. See `ClipShape`.
 fn clip_shape_alpha(position: vec2<f32>, shape: u32) -> f32 {
-    if (shape == 0u) {
-        return 1.0;
-    }
-    let clip = b_clip_shapes[shape - 1u];
     let corner = floor(position);
-    let end = clip.bounds.origin + clip.bounds.size;
-    var covered = 0.0;
-    if (all(corner + 1.0 > clip.bounds.origin) && all(corner < end)) {
-        var sum = 0.0;
-        for (var i = clip.start; i < clip.start + clip.count; i++) {
-            sum += clip_edge_right_of(b_clip_edges[i], corner.x + 1.0, corner.y);
+    var shown = 1.0;
+    // It and each it's within, out to the outermost, each numbered lower.
+    var at = shape;
+    while (at != 0u) {
+        let clip = b_clip_shapes[at - 1u];
+        let end = clip.bounds.origin + clip.bounds.size;
+        var covered = 0.0;
+        if (all(corner + 1.0 > clip.bounds.origin) && all(corner < end)) {
+            var sum = 0.0;
+            for (var i = clip.start; i < clip.start + clip.count; i++) {
+                sum += clip_edge_right_of(b_clip_edges[i], corner.x + 1.0, corner.y);
+            }
+            covered = min(abs(sum), 1.0);
         }
-        covered = min(abs(sum), 1.0);
+        shown *= select(covered, 1.0 - covered, clip.inverse != 0u);
+        at = select(0u, clip.outer, clip.outer < at);
     }
-    return select(covered, 1.0 - covered, clip.inverse != 0u);
+    return shown;
 }
 
 // Plays: how much of the row of a pixel from `y` to `y + 1` is right of

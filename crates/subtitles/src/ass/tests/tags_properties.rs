@@ -65,15 +65,26 @@ fn a_line_of_a_plain_script_reads_as_it_does_without_one(tc: TestCase) {
     let line = Dialogue::parse("0,0,Default,,0,0,0,,");
     let styled = parse(&source, Some((&script, &line)));
     let unstyled = parse(&source, None);
-    assert_eq!(styled.is_some(), unstyled.is_some());
-    let (Some(styled), Some(unstyled)) = (styled, unstyled) else {
+    if let Some(styled) = &styled {
+        assert_well_formed(styled);
+        assert!(styled.spans.iter().all(|span| span.look.is_some()));
+        let drawings = &styled.styled.as_ref().unwrap().drawings;
+        assert!(
+            drawings
+                .iter()
+                .all(|drawn| styled.text[drawn.at..].starts_with('\u{a0}'))
+        );
+    }
+    // Its drawings left out, as they're skipped without one.
+    let bare = styled.and_then(Text::without_drawings);
+    assert_eq!(bare.is_some(), unstyled.is_some());
+    let (Some(bare), Some(unstyled)) = (bare, unstyled) else {
         return;
     };
-    assert_well_formed(&styled);
-    assert_eq!(styled_chars(&styled), styled_chars(&unstyled));
-    assert_eq!(styled.placement, unstyled.placement);
-    assert!(styled.spans.iter().all(|span| span.look.is_some()));
-    assert!(styled.styled.is_some() && unstyled.styled.is_none());
+    assert_well_formed(&bare);
+    assert_eq!(styled_chars(&bare), styled_chars(&unstyled));
+    assert_eq!(bare.placement, unstyled.placement);
+    assert!(bare.styled.is_some() && unstyled.styled.is_none());
 }
 
 #[hegel::test]

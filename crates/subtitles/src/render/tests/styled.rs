@@ -2351,3 +2351,361 @@ fn colors_are_carried_from_the_scripts_ycbcr_matrix_into_the_videos() {
         );
     }
 }
+
+/// The marks of the `texts` in `place`, in `style`.
+fn marks_in(texts: Vec<Text>, style: &SubtitleStyle, place: &TextPlace) -> Vec<TextMark> {
+    let mut cx = TestAppContext::with_native_text();
+    let cue = Arc::new(CueContent {
+        texts,
+        bitmaps: Vec::new(),
+    });
+    let family = SharedString::from(FONT);
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(
+            &[cue],
+            style,
+            &family,
+            place,
+            &mut Places::default(),
+            window,
+        )
+    });
+    cx.quit();
+    marks
+}
+
+/// Each drawing filled among `marks`, wherever it is among them: around
+/// its edges, as left, top, right and bottom, and its color.
+fn drawings_among(marks: &[TextMark]) -> Vec<([f32; 4], Hsla)> {
+    marks
+        .iter()
+        .flat_map(|mark| match mark {
+            TextMark::Shaped { edges, marks, .. } => match marks.as_slice() {
+                [TextMark::Background { bounds, color, .. }] => {
+                    // Its fill as big as it is, to be clipped to it.
+                    let filled = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()];
+                    near_all(filled.map(f32::from), around(edges));
+                    vec![(around(edges), *color)]
+                }
+                marks => drawings_among(marks),
+            },
+            TextMark::Clipped { marks, .. } => drawings_among(marks),
+            TextMark::Shape { marks, cut, .. } => {
+                let mut drawings = drawings_among(marks);
+                drawings.extend(drawings_among(cut));
+                drawings
+            }
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// Around `edges`, as left, top, right and bottom.
+fn around(edges: &[Edge]) -> [f32; 4] {
+    let far = [f32::INFINITY, f32::INFINITY, -f32::INFINITY, -f32::INFINITY];
+    edges.iter().flatten().fold(far, |[l, t, r, b], [x, y]| {
+        [l.min(*x), t.min(*y), r.max(*x), b.max(*y)]
+    })
+}
+
+/// Around all of `drawings` in `color`.
+fn all_in(drawings: &[([f32; 4], Hsla)], color: Hsla) -> [f32; 4] {
+    let far = [f32::INFINITY, f32::INFINITY, -f32::INFINITY, -f32::INFINITY];
+    drawings.iter().filter(|(_, of)| *of == color).fold(
+        far,
+        |[l, t, r, b], ([left, top, right, bottom], _)| {
+            [l.min(*left), t.min(*top), r.max(*right), b.max(*bottom)]
+        },
+    )
+}
+
+fn near_all<const N: usize>(seen: [f32; N], expected: [f32; N]) {
+    for (seen, expected) in seen.into_iter().zip(expected) {
+        near(seen, expected, 0.01);
+    }
+}
+
+#[test]
+fn a_drawing_is_drawn_where_its_line_puts_it_at_its_scripts_scale() {
+    let style = SubtitleStyle::default();
+    let drawings = |text: &str, (width, height): (f32, f32)| -> Vec<[f32; 4]> {
+        let texts = texts(FONT, &[("Default", text)]);
+        let marks = marks_in(texts, &style, &place(width, height, false));
+        drawings_among(&marks)
+            .into_iter()
+            .map(|(at, _)| at)
+            .collect()
+    };
+    let rect = r"{\an7\pos(0,0)\p1}m 0 0 l 100 0 100 50 0 50";
+    let [drawn] = drawings(rect, (640.0, 360.0))[..] else {
+        panic!("one drawing");
+    };
+    near_all(drawn, [0.0, 0.0, 100.0, 50.0]);
+    // On a picture twice the script's, twice as big.
+    near_all(drawings(rect, (1280.0, 720.0))[0], [0.0, 0.0, 200.0, 100.0]);
+    // A scale halves its units for each step past 1.
+    let halved = r"{\an7\pos(0,0)\p2}m 0 0 l 200 0 200 100 0 100";
+    near_all(drawings(halved, (640.0, 360.0))[0], [0.0, 0.0, 100.0, 50.0]);
+    // Scaled with its letters.
+    let scaled = r"{\an7\pos(0,0)\fscx200\fscy200\p1}m 0 0 l 100 0 100 50 0 50";
+    near_all(
+        drawings(scaled, (640.0, 360.0))[0],
+        [0.0, 0.0, 200.0, 100.0],
+    );
+    // Its points from where its line puts it, wherever they start, and its
+    // baseline as far below its row's top as it's tall.
+    let away = r"{\an7\pos(10,20)\p1}m 20 10 l 120 10 120 60 20 60";
+    near_all(drawings(away, (640.0, 360.0))[0], [30.0, 30.0, 130.0, 80.0]);
+    // A drawing of nothing isn't drawn, nor that of a line not shown.
+    assert!(drawings(r"{\p1}m 0 0 n 5 5", (640.0, 360.0)).is_empty());
+    assert!(drawings(r"{\p1}m 0 0 l 1 1{\p0}x", (0.5, 0.5)).is_empty());
+}
+
+#[test]
+fn a_drawing_is_as_wide_in_its_row_as_it_is_and_what_follows_moves_on() {
+    let style = SubtitleStyle::default();
+    let place = place(640.0, 360.0, false);
+    let row = |text: &str| {
+        let lines = lines_in(texts(FONT, &[("Default", text)]), &style, &place);
+        let (line, ..) = &lines[0];
+        let glyphs: Vec<f32> = line
+            .unwrapped_layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .map(|glyph| f32::from(glyph.position.x))
+            .collect();
+        (f32::from(line.unwrapped_layout.width), glyphs)
+    };
+    let (plain, letters) = row(r"{\an7\pos(0,0)}HH");
+    let drawing = r"{\an7\pos(0,0)}H{\p1}m 0 0 l 100 0 100 10 0 10{\p0}H";
+    let (wide, glyphs) = row(drawing);
+    near(wide, plain + 100.0, 0.01);
+    let [first, space, last] = glyphs[..] else {
+        panic!("{glyphs:?}");
+    };
+    near(first, letters[0], 0.01);
+    near(space, letters[1], 0.01);
+    near(last, space + 100.0, 0.01);
+    // Drawn from where its space starts.
+    let marks = marks_in(texts(FONT, &[("Default", drawing)]), &style, &place);
+    let drawn = drawings_among(&marks);
+    near(drawn[0].0[0], space, 0.01);
+    // As wide as its points go across, wherever they start; one after
+    // another.
+    let (twice, glyphs) =
+        row(r"{\an7\pos(0,0)\p1}m 50 0 l 150 0 150 10{\p0}H{\p1}m 0 0 l 30 0 30 10");
+    let [space, letter, second] = glyphs[..] else {
+        panic!("{glyphs:?}");
+    };
+    near(space, 0.0, 0.01);
+    near(letter, 100.0, 0.01);
+    near(twice, second + 30.0, 0.01);
+}
+
+#[test]
+fn a_row_is_as_tall_as_its_drawings_and_letters_go_above_and_below_its_baseline() {
+    // Lines at the bottom left, 40 up from the picture's bottom: how far up
+    // from there each drawing's top and bottom are, and each row of letters'
+    // top.
+    let laid = |style: &SubtitleStyle, text: &str| -> (Vec<[f32; 2]>, Vec<f32>) {
+        let text = format!(r"{{\an1}}{text}");
+        let place = place(640.0, 360.0, false);
+        let marks = marks_in(texts(FONT, &[("Default", &text)]), style, &place);
+        let drawings = drawings_among(&marks)
+            .into_iter()
+            .map(|([_, top, _, bottom], _)| [320.0 - top, 320.0 - bottom])
+            .collect();
+        let rows = unclipped(marks)
+            .into_iter()
+            .filter_map(|mark| match mark {
+                TextMark::Line { area, .. } => Some(320.0 - f32::from(area.top())),
+                _ => None,
+            })
+            .collect();
+        (drawings, rows)
+    };
+    let style = SubtitleStyle::default();
+    let tall = |height: u32| format!(r"{{\p1}}m 0 0 l 10 0 10 {height} 0 {height}{{\p0}}");
+    let near_each = |seen: &[f32], expected: &[f32]| {
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for (seen, expected) in seen.iter().zip(expected) {
+            near(*seen, *expected, 0.01);
+        }
+    };
+    // Drawings alone as tall as they are, lowered or not.
+    for lowered in ["", r"{\pbo20}"] {
+        let (drawings, _) = laid(&style, &format!("{lowered}{}", tall(80)));
+        near_each(drawings.as_flattened(), &[80.0, 0.0]);
+    }
+    // With letters, from the higher top to the lower bottom: a short one
+    // on the baseline, as far up as the letters go below it.
+    let (drawings, rows) = laid(&style, &format!("H{}", tall(1)));
+    let descent = drawings[0][1];
+    assert!(descent > 0.0 && descent < 18.0, "{descent}");
+    near_each(drawings.as_flattened(), &[descent + 1.0, descent]);
+    near_each(&rows, &[36.0]);
+    let (drawings, rows) = laid(&style, &format!("H{}H", tall(200)));
+    near_each(drawings.as_flattened(), &[200.0 + descent, descent]);
+    near_each(&rows, &[36.0]);
+    // Lowered past the letters, the row as far below the baseline.
+    let (drawings, rows) = laid(&style, &format!(r"{{\pbo80}}H{}", tall(100)));
+    near_each(drawings.as_flattened(), &[100.0, 0.0]);
+    near_each(&rows, &[36.0 - descent + 80.0]);
+    // Each row its own.
+    let (drawings, rows) = laid(&style, &format!(r"{}\NH", tall(100)));
+    near_each(drawings.as_flattened(), &[136.0, 36.0]);
+    near_each(&rows[1..], &[36.0]);
+    // Not sized as the settings size letters.
+    let bigger = SubtitleStyle {
+        size: 2.0,
+        ..SubtitleStyle::default()
+    };
+    let (_, rows) = laid(&bigger, "H");
+    near_each(&rows, &[72.0]);
+    let (drawings, _) = laid(&bigger, &tall(80));
+    near_each(drawings.as_flattened(), &[80.0, 0.0]);
+}
+
+#[test]
+fn a_drawing_is_outlined_shadowed_and_cut_out_as_its_letters_are() {
+    let rect = r"{\an7\pos(0,0)\bord4\shad3\3c&H0000FF&\4c&H00FF00&\p1}m 0 0 l 100 0 100 50 0 50";
+    let style = SubtitleStyle::default();
+    let (white, red, green) = (color(0xffff_ffff), color(0xff00_00ff), color(0x00ff_00ff));
+    for in_pixels in [false, true] {
+        let place = TextPlace {
+            in_pixels,
+            ..place(640.0, 360.0, false)
+        };
+        let marks = marks_in(texts(FONT, &[("Default", rect)]), &style, &place);
+        let drawings = drawings_among(&marks);
+        near_all(all_in(&drawings, white), [0.0, 0.0, 100.0, 50.0]);
+        // As copies of it around it, or the one grown.
+        let (outline, shadow) = if in_pixels {
+            ([0.0, 0.0, 100.0, 50.0], [3.0, 3.0, 103.0, 53.0])
+        } else {
+            ([-4.0, -4.0, 104.0, 54.0], [-1.0, -1.0, 107.0, 57.0])
+        };
+        near_all(all_in(&drawings, red), outline);
+        near_all(all_in(&drawings, green), shadow);
+        let count = |color| drawings.iter().filter(|(_, of)| *of == color).count();
+        if in_pixels {
+            // The fill, and the one the outline's cut out under.
+            assert_eq!([white, red, green].map(count), [2, 1, 1]);
+        } else {
+            assert_eq!(count(white), 1);
+            assert!(count(red) > 1 && count(green) > 1);
+        }
+        if in_pixels {
+            let grown: Vec<[f32; 2]> = marks
+                .iter()
+                .filter_map(|mark| match mark {
+                    TextMark::Shape { grown, .. } => Some(*grown),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(grown, [[4.0; 2]; 2]);
+        }
+    }
+    // In a screenshot, its shadow where the fill doesn't cover it.
+    let shadowed = r"{\an7\pos(100,100)\shad3\4c&H00FF00&\p1}m 0 0 l 100 0 100 50 0 50";
+    let canvas = drawn(texts(FONT, &[("Default", shadowed)]), &style);
+    let green = |[r, g, b]: [u16; 3]| r < 11000 && g > 54000 && b < 11000;
+    assert_eq!(ink(&canvas), Some([100.0, 100.0, 199.0, 149.0]));
+    assert_eq!(extent(&canvas, green), Some([103.0, 103.0, 202.0, 152.0]));
+}
+
+#[test]
+fn a_drawing_is_boxed_as_wide_and_tall_as_it_is() {
+    let boxes = |text: &str| {
+        let black = color(0x0000_00ff);
+        let (backgrounds, _) = backgrounds(texts(FONT, &[("Box", text)]));
+        backgrounds
+            .into_iter()
+            .filter(|(_, color)| *color == black)
+            .map(|(bounds, _)| {
+                [
+                    f32::from(bounds.left()),
+                    f32::from(bounds.top()),
+                    f32::from(bounds.right()),
+                    f32::from(bounds.bottom()),
+                ]
+            })
+            .collect::<Vec<_>>()
+    };
+    let rect = r"{\an7\pos(0,0)\p1}m 0 0 l 100 0 100 50 0 50";
+    let [drawn] = boxes(rect)[..] else {
+        panic!("{:?}", boxes(rect));
+    };
+    near_all(drawn, [-6.0, -6.0, 106.0, 56.0]);
+    // With letters, from the higher top to the lower bottom.
+    let tall = r"{\an7\pos(0,0)\p1}m 0 0 l 10 0 10 100 0 100{\p0}H";
+    let [both] = boxes(tall)[..] else {
+        panic!("{:?}", boxes(tall));
+    };
+    let [letters] = boxes(r"{\an7\pos(0,0)}H")[..] else {
+        panic!("a box");
+    };
+    near(both[2] - both[0], letters[2] - letters[0] + 10.0, 0.01);
+    // From the drawing's top to below the letters' baseline, as far as
+    // they go below it.
+    near(both[1], -6.0, 0.01);
+    let below = both[3] - 6.0 - 100.0;
+    assert!(below > 0.0 && below < 18.0, "{both:?}");
+}
+
+#[test]
+fn a_drawing_is_sung_as_its_syllable_is() {
+    let line = [(
+        "Default",
+        r"{\an7\pos(100,100)\2c&H0000FF&\kf100\p1}m 0 0 l 200 0 200 100 0 100",
+    )];
+    let before = sung_at(&line, 0.0);
+    assert_eq!(ink(&before), None, "not yet");
+    let whole = extent(&before, red).unwrap();
+    near_all(whole, [100.0, 100.0, 299.0, 199.0]);
+    // Three eighths in, three eighths across, top to bottom.
+    let part = sung_at(&line, 0.375);
+    let [left, top, right, bottom] = ink(&part).unwrap();
+    near_all([left, top, bottom], [100.0, 100.0, 199.0]);
+    near(right, 100.0 + 200.0 * 0.375, 1.0);
+    assert_eq!(extent(&sung_at(&line, 1.0), red), None, "all sung");
+    // `\k`: what of its syllable a later row starts, sung as it ends.
+    let rows = [(
+        "Default",
+        r"{\an7\pos(100,100)\2c&H0000FF&\k100}H\N{\p1}m 0 0 l 200 0 200 100 0 100",
+    )];
+    let switched = sung_at(&rows, 0.5);
+    let [_, _, _, letters] = ink(&switched).unwrap();
+    let [_, top, _, _] = extent(&switched, red).unwrap();
+    assert!(letters < top, "{letters} {top}");
+    assert_eq!(extent(&sung_at(&rows, 1.0), red), None);
+}
+
+#[test]
+fn a_vector_clip_clips_a_lines_drawings_with_it() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| ink(&drawn(texts(FONT, &[("Default", text)]), &style));
+    let rect = r"{\an7\pos(100,100)\p1}m 0 0 l 200 0 200 100 0 100";
+    assert_eq!(draw(rect), Some([100.0, 100.0, 299.0, 199.0]));
+    let clipped =
+        r"{\an7\pos(100,100)\clip(m 0 0 l 150 0 150 360 0 360)\p1}m 0 0 l 200 0 200 100 0 100";
+    assert_eq!(draw(clipped), Some([100.0, 100.0, 149.0, 199.0]));
+    let inverse =
+        r"{\an7\pos(100,100)\iclip(m 0 0 l 150 0 150 360 0 360)\p1}m 0 0 l 200 0 200 100 0 100";
+    assert_eq!(draw(inverse), Some([150.0, 100.0, 299.0, 199.0]));
+    // On screen, a shape within the clip's.
+    let marks = marks_in(
+        texts(FONT, &[("Default", clipped)]),
+        &style,
+        &place(640.0, 360.0, false),
+    );
+    let [TextMark::Shaped { marks, .. }] = &marks[..] else {
+        panic!("one line, clipped");
+    };
+    assert!(
+        marks
+            .iter()
+            .any(|mark| matches!(mark, TextMark::Shaped { .. }))
+    );
+}

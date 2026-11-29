@@ -185,6 +185,35 @@ pub struct Text {
 }
 
 impl Text {
+    /// It without its drawings, as text that's read without its script
+    /// is: their spaces left out, and the spaces they kept at the starts
+    /// and ends of rows; none if that leaves nothing but spaces.
+    pub fn without_drawings(mut self) -> Option<Self> {
+        let Some(styled) = self.styled.as_mut() else {
+            return Some(self);
+        };
+        if styled.drawings.is_empty() {
+            return Some(self);
+        }
+        let drawings = std::mem::take(&mut styled.drawings);
+        let mut next = drawings.iter().map(|drawn| drawn.at).peekable();
+        // Built again as it was, but for them.
+        let mut builder = TextBuilder::with_capacity(self.text.len());
+        let mut at = 0;
+        for span in &self.spans {
+            for (offset, c) in self.text[at..at + span.len].char_indices() {
+                if c != DRAWN || next.next_if_eq(&(at + offset)).is_none() {
+                    builder.push(c, *span);
+                }
+            }
+            at += span.len;
+        }
+        let built = builder.finish((self.placement, self.align), None)?;
+        self.text = built.text;
+        self.spans = built.spans;
+        Some(self)
+    }
+
     /// How it scrolls through its box, where it's MP4 timed text that
     /// does.
     pub fn marquee(&self) -> Option<&Marquee> {
@@ -377,6 +406,8 @@ pub struct Styled {
     /// Its first vector `\clip` or `\iclip`, which it's clipped to as well
     /// as `clip`.
     pub shape_clip: Option<ShapeClip>,
+    /// The drawings in its text, in order.
+    pub drawings: Vec<Drawn>,
     pub wrap: Wrap,
     /// Drawn over lines on lower layers, and kept out of the way of only
     /// those on its own.
@@ -605,6 +636,22 @@ pub struct ShapeClip {
     pub drawing: Arc<Drawing>,
     pub inverse: bool,
 }
+
+/// A drawing in a line, drawn as libass draws one: as a glyph of it, as
+/// wide as the drawing, as tall as it above the baseline, lowered by
+/// `\pbo`, in its script's units; where it is, its text has a no-break
+/// space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawn {
+    /// Where its space is in its line's text, in bytes.
+    pub at: usize,
+    pub drawing: Arc<Drawing>,
+    /// How far below the baseline its bottom is.
+    pub lowered: f32,
+}
+
+/// The space a drawing has in its line's text.
+pub(crate) const DRAWN: char = '\u{a0}';
 
 /// How a line's rows line up across.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -901,6 +948,11 @@ impl TextBuilder {
         };
         self.fonts.push(font.clone());
         number
+    }
+
+    /// Where what's pushed next goes in its text, in bytes, so far.
+    pub(crate) fn end(&self) -> usize {
+        self.text.len()
     }
 
     /// `c`, styled as `style` says, its length aside.

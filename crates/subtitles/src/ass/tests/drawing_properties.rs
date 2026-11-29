@@ -4,11 +4,12 @@ use hegel::generators::{self as gs, Generator};
 use super::*;
 
 /// Drawing commands: command letters among numbers, whole or not, and
-/// some that aren't either.
+/// some that aren't either, of more than a byte too.
 #[hegel::composite]
 fn commands(tc: &TestCase) -> String {
     let piece = hegel::one_of!(
         gs::sampled_from(vec!["m", "n", "l", "b", "s", "p", "c", " ", ",", "x"]).map(str::to_owned),
+        gs::text().max_size(2),
         gs::integers::<i16>().map(|n| format!(" {n}")),
         gs::from_regex(r" [-+]?[0-9]{0,3}(\.[0-9]{0,2})?(e[-+]?[0-9])?"),
     );

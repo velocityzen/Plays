@@ -161,23 +161,26 @@ unclipped):
   (`inverse`) to outside it: a pixel shows as much as the shape covers
   it, each edge counted by its direction, what's covered twice the same
   way covered once and twice opposite ways not at all, as libass fills a
-  drawing. A shape within another takes its place for what's within it.
-  Plays clips ASS lines to their vector `\clip`s and `\iclip`s with it.
+  drawing. What's within two shapes shows as much as both show it.
+  Plays clips ASS lines to their vector `\clip`s and `\iclip`s with it,
+  and fills their drawings with it.
 - The scene keeps the shapes (`ClipShape`: bounds, where its edges start,
-  how many, inverse) and their edges (`ClipEdge`), level ones left out;
+  how many, inverse, the one it's within) and their edges (`ClipEdge`),
+  level ones left out;
   `Quad`, `MonochromeSprite` and `PolychromeSprite` carry `clip_shape`,
   where a pad was, one past the shape's index, 0 for none. Replayed views
   take their shapes with them.
 - Both renderers write a frame's shapes and edges once, before its
   batches, and bind them to the quad and sprite shaders, whose
   `clip_shape_alpha` sums each edge's signed share of the pixel
-  (`clip_edge_right_of`) within the shape's bounds. The edges' coverage
+  (`clip_edge_right_of`) within the shape's bounds, times the shape's
+  it's within, out to the outermost. The edges' coverage
   is found by how far down an edge a row is, not its slope, which an edge
   all but level overflows.
 - `Window::painted_clip_shapes` (test builds only) gives each shape drawn
-  last, and how much was clipped to it; `render_offscreen_clipped` draws
-  quads, and glyphs and images of white tiles, clipped to one off screen,
-  on Metal.
+  last, how much was clipped to it, and the one it's within;
+  `render_offscreen_clipped` draws quads, and glyphs and images of white
+  tiles, clipped to shapes each within the last, off screen, on Metal.
 
 `src/text_system/line.rs`: a line of text paints in a layer as wide as
 the width it is aligned in, not just as wide as the text. Centered text

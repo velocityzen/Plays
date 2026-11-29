@@ -77,9 +77,10 @@ fn numbers_pair_into_points_whatever_is_between_them() {
         edges_of("m 0 0 10 l 0 l 10 10", 1),
         closed(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]),
     );
-    // Commas and other letters are passed over, and spaces of any kind.
+    // Commas and other letters are passed over, those of more than a byte
+    // too, and spaces of any kind.
     assert_eq!(
-        edges_of("m\t0,0 x l\n10,0;10,10", 1),
+        edges_of("m\t0,0 x l\n10,0;10,é10", 1),
         edges_of("m 0 0 l 10 0 10 10", 1),
     );
 }
@@ -203,7 +204,8 @@ fn c_closes_a_b_spline_with_its_first_three_points() {
         Segment::Cubic([[10.0, 0.0], [20.0, 0.0], [25.0, 5.0]]),
     );
     let mut edges = Vec::new();
-    Drawing { segments }.edges(|point| point, 0.1, &mut edges);
+    let bounds = None;
+    Drawing { segments, bounds }.edges(|point| point, 0.1, &mut edges);
     assert_eq!(edges.last().map(|edge| edge[1]), Some([25.0, 5.0]));
     // Not before there are three points of it.
     assert_eq!(
@@ -269,4 +271,50 @@ fn an_edge_counts_where_it_crosses_the_row_by_its_direction() {
     assert_eq!(right_of(down, 1.0, 3.5), 0.25, "half the row");
     assert_eq!(right_of([[0.0, 1.0], [9.0, 1.0]], 1.0, 1.0), 0.0, "level");
     assert_eq!(right_of(down, 9.0, 1.0), 1.0, "all of a pixel");
+}
+
+#[test]
+fn bounds_are_around_the_points_the_pen_moves_and_lines_go_to() {
+    let bounds = |source: &str, scale: i32| Drawing::parse(source, scale).bounds();
+    assert_eq!(
+        bounds("m 5 -5 l 10 0 10 20", 1),
+        Some([5.0, -5.0, 10.0, 20.0])
+    );
+    // Moves count, those that draw nothing too.
+    assert_eq!(
+        bounds("m 0 0 l 10 0 10 10 m 30 40", 1),
+        Some([0.0, 0.0, 30.0, 40.0])
+    );
+    assert_eq!(
+        bounds("m 0 0 l 10 0 n -20 5 l 10 10", 1),
+        Some([-20.0, 0.0, 10.0, 10.0])
+    );
+    assert_eq!(bounds("m 7 8", 1), Some([7.0, 8.0, 7.0, 8.0]));
+    assert_eq!(bounds("", 1), None);
+    assert_eq!(bounds("l 10 10", 1), None);
+    // A scale divides them as it does the points.
+    assert_eq!(
+        bounds("m 0 0 l 40 0 40 -20", 3),
+        Some([0.0, -5.0, 10.0, 0.0])
+    );
+}
+
+#[test]
+fn a_curves_bounds_are_around_the_points_it_is_drawn_toward() {
+    let bounds = |source: &str| Drawing::parse(source, 1).bounds();
+    // A Bézier's, past where it goes.
+    assert_eq!(
+        bounds("m 0 0 b 0 -10 10 -10 10 0"),
+        Some([0.0, -10.0, 10.0, 0.0])
+    );
+    // A B-spline's own, not its Béziers'.
+    assert_eq!(
+        bounds("m 0 0 s 30 0 30 30 0 30"),
+        Some([0.0, 0.0, 30.0, 30.0])
+    );
+    // Not those of a curve too short to draw.
+    assert_eq!(
+        bounds("m 0 0 l 10 10 b 50 50"),
+        Some([0.0, 0.0, 10.0, 10.0])
+    );
 }

@@ -1904,22 +1904,26 @@ fragment float4 backdrop_fragment(
 float clip_shape_alpha(float2 position, uint shape,
                        constant ClipShape *clip_shapes,
                        constant ClipEdge *clip_edges) {
-  if (shape == 0) {
-    return 1.0;
-  }
-  ClipShape clip = clip_shapes[shape - 1];
   float2 corner = floor(position);
-  float2 origin = float2(clip.bounds.origin.x, clip.bounds.origin.y);
-  float2 end = origin + float2(clip.bounds.size.width, clip.bounds.size.height);
-  float covered = 0.0;
-  if (all(corner + 1.0 > origin) && all(corner < end)) {
-    float sum = 0.0;
-    for (uint i = clip.start; i < clip.start + clip.count; i++) {
-      sum += clip_edge_right_of(clip_edges[i], corner.x + 1.0, corner.y);
+  float shown = 1.0;
+  // It and each it's within, out to the outermost, each numbered lower.
+  uint at = shape;
+  while (at != 0) {
+    ClipShape clip = clip_shapes[at - 1];
+    float2 origin = float2(clip.bounds.origin.x, clip.bounds.origin.y);
+    float2 end = origin + float2(clip.bounds.size.width, clip.bounds.size.height);
+    float covered = 0.0;
+    if (all(corner + 1.0 > origin) && all(corner < end)) {
+      float sum = 0.0;
+      for (uint i = clip.start; i < clip.start + clip.count; i++) {
+        sum += clip_edge_right_of(clip_edges[i], corner.x + 1.0, corner.y);
+      }
+      covered = min(abs(sum), 1.0);
     }
-    covered = min(abs(sum), 1.0);
+    shown *= clip.inverse != 0 ? 1.0 - covered : covered;
+    at = clip.outer < at ? clip.outer : 0;
   }
-  return clip.inverse != 0 ? 1.0 - covered : covered;
+  return shown;
 }
 
 // Plays: how much of the row of a pixel from `y` to `y + 1` is right of

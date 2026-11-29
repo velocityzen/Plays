@@ -430,7 +430,7 @@ fn a_vector_clip_paints_its_line_clipped_to_its_drawing() {
     );
     let at = |x: f32, y: f32| point(px(x * across), px(y * down));
     assert_eq!(shapes.len(), 2, "{shapes:?}");
-    let (edges, inverse, clipped) = &shapes[0];
+    let (edges, inverse, clipped, within) = &shapes[0];
     assert_eq!(
         *edges,
         [
@@ -440,7 +440,8 @@ fn a_vector_clip_paints_its_line_clipped_to_its_drawing() {
     );
     assert!(!inverse);
     assert_eq!(*clipped, 2, "its letters clipped, no more");
-    let (edges, inverse, clipped) = &shapes[1];
+    assert_eq!(*within, None);
+    let (edges, inverse, clipped, within) = &shapes[1];
     assert_eq!(
         *edges,
         [
@@ -450,12 +451,16 @@ fn a_vector_clip_paints_its_line_clipped_to_its_drawing() {
     );
     assert!(*inverse);
     assert_eq!(*clipped, 5, "its letters clipped, no more");
+    assert_eq!(*within, None);
 }
 
 #[test]
 fn a_vector_clip_is_drawn_again_with_what_it_clips() {
     let mut cx = TestAppContext::with_native_text();
-    let lines = events(&[(0, r"{\clip(m 0 0 l 320 0 320 360 0 360)}Hi")]);
+    let lines = events(&[(
+        0,
+        r"{\clip(m 0 0 l 320 0 320 360 0 360)}Hi{\p1}m 0 0 l 10 0 10 10",
+    )]);
     let (around, window) =
         cx.add_window_view(|_, cx| Cached(cx.new(|_| Overlaid::new(lines)), 0, false));
     window.update(|window, _| window.refresh());
@@ -469,7 +474,8 @@ fn a_vector_clip_is_drawn_again_with_what_it_clips() {
     let (around_before, cues_before) = renders(window);
     let drawn = window.update(|window, _| window.painted_clip_shapes());
     // What's around the cues changes, a shape drawn before them; they're
-    // drawn as they were, clipped to theirs, numbered after it.
+    // drawn as they were, clipped to theirs, numbered after it, the
+    // drawing's within the clip's still.
     window.update(|_, cx| {
         around.update(cx, |around, cx| {
             around.2 = true;
@@ -482,7 +488,8 @@ fn a_vector_clip_is_drawn_again_with_what_it_clips() {
     cx.quit();
     assert_eq!(around_after, around_before + 1, "drawn again");
     assert_eq!(cues_after, cues_before, "the cues as they were");
-    assert_eq!(drawn.len(), 1);
+    assert_eq!(drawn.len(), 2);
+    assert_eq!(drawn[1].3, Some(0));
     let at = |[x, y]: [f32; 2]| point(px(x), px(y));
     let corner = (
         vec![
@@ -491,8 +498,46 @@ fn a_vector_clip_is_drawn_again_with_what_it_clips() {
         ],
         false,
         1,
+        None,
     );
-    assert_eq!(replayed, [corner, drawn[0].clone()]);
+    let (edges, inverse, clipped, _) = drawn[1].clone();
+    let within = (edges, inverse, clipped, Some(1));
+    assert_eq!(replayed, [corner, drawn[0].clone(), within]);
+}
+
+#[test]
+fn a_drawing_paints_as_a_shape_within_its_lines_vector_clip() {
+    let mut cx = TestAppContext::with_native_text();
+    let lines = events(&[
+        (0, r"{\an7\pos(0,0)\p1}m 0 0 l 100 0 100 50 0 50"),
+        (
+            1,
+            r"{\an7\pos(0,100)\clip(m 0 0 l 320 0 320 360 0 360)\p1}m 0 0 l 100 0 100 50 0 50",
+        ),
+    ]);
+    let (_, window) = cx.add_window_view(|_, _| Overlaid::new(lines));
+    window.update(|window, _| window.refresh());
+    window.run_until_parked();
+    let (viewport, shapes) =
+        window.update(|window, _| (window.viewport_size(), window.painted_clip_shapes()));
+    cx.quit();
+    let (across, down) = (
+        f32::from(viewport.width) / 640.0,
+        f32::from(viewport.height) / 360.0,
+    );
+    let at = |x: f32, y: f32| point(px(x * across), px(y * down));
+    let sides = |top: f32| {
+        vec![
+            [at(100.0, top), at(100.0, top + 50.0)],
+            [at(0.0, top + 50.0), at(0.0, top)],
+        ]
+    };
+    // Its fill clipped to it, and within the line's clip, which clips no
+    // more.
+    assert_eq!(shapes.len(), 3, "{shapes:?}");
+    assert_eq!(shapes[0], (sides(0.0), false, 1, None));
+    assert_eq!((shapes[1].2, shapes[1].3), (0, None));
+    assert_eq!(shapes[2], (sides(100.0), false, 1, Some(1)));
 }
 
 /// The edges of a contour through `points`, closed.
@@ -540,8 +585,7 @@ fn gpus_clip_shapes_cover_pixels_as_screenshots_do() {
             size(DevicePixels(16), DevicePixels(16)),
             quads,
             sprites,
-            &on_screen,
-            inverse,
+            &[(&on_screen, inverse)],
         );
         let mut partly = 0;
         for (at, [.., alpha]) in pixels.iter().enumerate() {
@@ -555,5 +599,53 @@ fn gpus_clip_shapes_cover_pixels_as_screenshots_do() {
             partly += usize::from(covered > 0.01 && covered < 0.99);
         }
         assert!(partly > 20, "{partly} partly covered");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gpus_shapes_within_shapes_cover_pixels_as_much_as_both_do() {
+    use gpui::{Background, DevicePixels, Hsla};
+
+    // A slanted triangle within a slanted square, each either way.
+    let inner = closed(&[[1.5, 0.5], [14.2, 3.7], [4.4, 15.1]]);
+    let outer = closed(&[[8.0, 0.3], [15.7, 8.0], [8.0, 15.7], [0.3, 8.0]]);
+    let on_screen = |edges: &[crate::ass::Edge]| -> Vec<_> {
+        edges
+            .iter()
+            .map(|[from, to]| [point(px(from[0]), px(from[1])), point(px(to[0]), px(to[1]))])
+            .collect()
+    };
+    let (inner_on_screen, outer_on_screen) = (on_screen(&inner), on_screen(&outer));
+    let quad = [(
+        bounds(0.0, 0.0, 16.0, 16.0),
+        Background::from(Hsla::white()),
+    )];
+    let ways = [(false, false), (true, false), (false, true), (true, true)];
+    for (inner_inverse, outer_inverse) in ways {
+        let pixels = gpui::render_offscreen_clipped(
+            size(DevicePixels(16), DevicePixels(16)),
+            &quad,
+            &[],
+            &[
+                (&outer_on_screen, outer_inverse),
+                (&inner_on_screen, inner_inverse),
+            ],
+        );
+        let shown = |edges: &[crate::ass::Edge], inverse: bool, x: f32, y: f32| {
+            let covered = crate::ass::coverage(edges, x, y);
+            if inverse { 1.0 - covered } else { covered }
+        };
+        let mut partly = 0;
+        for (at, [.., alpha]) in pixels.iter().enumerate() {
+            let (x, y) = ((at % 16) as f32, (at / 16) as f32);
+            let expected = shown(&inner, inner_inverse, x, y) * shown(&outer, outer_inverse, x, y);
+            assert!(
+                (alpha - expected).abs() < 2e-3,
+                "{x}, {y}: {alpha} not {expected}"
+            );
+            partly += usize::from(expected > 0.01 && expected < 0.99);
+        }
+        assert!(partly > 10, "{partly} partly shown");
     }
 }

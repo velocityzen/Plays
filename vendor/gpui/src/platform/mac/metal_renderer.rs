@@ -2286,9 +2286,10 @@ pub struct SurfaceBounds {
 /// (each its bounds, shader and color), then `backdrops` (each its bounds,
 /// corners and style) over them, with the renderer windows use but off
 /// screen, at a scale of 1, and reads back the `size` pixels it made, row
-/// by row, as the drawable has them: extended sRGB, unmultiplied. With a
-/// `clip`, its quads, and `sprites` of white tiles (each its bounds, and
-/// whether it's an image's rather than a glyph's), are clipped to it.
+/// by row, as the drawable has them: extended sRGB, unmultiplied. With
+/// `clips`, shapes each within the one before, its quads, and `sprites`
+/// of white tiles (each its bounds, and whether it's an image's rather
+/// than a glyph's), are clipped to them all.
 #[cfg(any(test, feature = "test-support"))]
 pub fn render_offscreen(
     size: Size<DevicePixels>,
@@ -2303,7 +2304,7 @@ pub fn render_offscreen(
         crate::Corners<crate::Pixels>,
         crate::BackdropStyle,
     )],
-    clip: Option<(&[[Point<crate::Pixels>; 2]], bool)>,
+    clips: &[(&[[Point<crate::Pixels>; 2]], bool)],
     sprites: &[(Bounds<crate::Pixels>, bool)],
 ) -> Vec<[f32; 4]> {
     let mut renderer = MetalRenderer::new(Arc::new(Mutex::new(InstanceBufferPool::default())));
@@ -2313,9 +2314,9 @@ pub fn render_offscreen(
     );
     let content_mask = ContentMask { bounds: viewport };
     let mut scene = Scene::default();
-    let clip_shape = clip.map_or(0, |(edges, inverse)| {
+    let clip_shape = clips.iter().fold(0, |outer, (edges, inverse)| {
         let edges = edges.iter().map(|edge| edge.map(|point| point.scale(1.)));
-        scene.push_clip_shape(edges, inverse)
+        scene.push_clip_shape(edges, *inverse, outer)
     });
     for (bounds, background) in quads {
         scene.insert_primitive(Quad {

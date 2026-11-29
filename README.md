@@ -245,7 +245,7 @@ don't allow is in [docs/failures.md](docs/failures.md).
   its scenes' peaks, not by HDR10+'s own curves or Dolby Vision's trims.
 - ASS and SSA lines don't turn, stretch one way or blur, keep one size
   and font per line, and lines placed alike stack rather than dodge each
-  other. Drawings aren't drawn.
+  other.
 - On Linux, frames decoded on the GPU are copied back to memory to be
   drawn. Lower Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound: ALSA names a TV's HDMI

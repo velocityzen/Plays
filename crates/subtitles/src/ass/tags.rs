@@ -11,8 +11,8 @@ use super::dialogue::Dialogue;
 use super::drawing::Drawing;
 use super::script::{CANVAS, Script, Style, from_legacy};
 use crate::cue::{
-    Align, BorderStyle, Clip, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll, ShapeClip,
-    Span, Styled, Syllable, Text, TextBuilder, Wrap, merge_spans,
+    Align, BorderStyle, Clip, DRAWN, Drawn, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll,
+    ShapeClip, Span, Styled, Syllable, Text, TextBuilder, Wrap, merge_spans,
 };
 use crate::ycbcr::YCbCr;
 
@@ -441,13 +441,16 @@ impl Fade {
 }
 
 /// A line read: its words, with `\N`, `\n` and `\h` as what they are and
-/// its drawings left out, what its tags do as it goes, the first of its
-/// `\an` or `\a`, of its `\pos` or `\move`, and of its fades, which are the
-/// whole line's, and how it wraps, as its last `\q` says.
+/// a no-break space for each of its drawings, which are left out without
+/// a script, what its tags do as it goes, the first of its `\an` or `\a`,
+/// of its `\pos` or `\move`, and of its fades, which are the whole line's,
+/// and how it wraps, as its last `\q` says.
 #[derive(Debug, PartialEq)]
 struct Tagged {
     words: String,
     ops: Vec<Op>,
+    /// Its drawings, each where its space is in `words`.
+    drawings: Vec<Drawn>,
     alignment: Option<u8>,
     position: Option<Position>,
     fade: Option<Fade>,
@@ -457,6 +460,14 @@ struct Tagged {
     fixed: bool,
     /// Its first vector `\clip` or `\iclip`.
     shape_clip: Option<ShapeClip>,
+}
+
+/// How a line's text is read so far: as drawings at a `scale` past 0, as
+/// `\p` sets it, lowered as `\pbo` says, in whole 64ths of a unit.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pen {
+    scale: i32,
+    lowered: f32,
 }
 
 /// `clip`, for a line of `base` that scrolls up or down, only where it
@@ -521,9 +532,11 @@ pub fn at(timed: &Timed, moment: Moment) -> Option<Text> {
 
 /// ASS dialogue text: override blocks (`{\i1}`) set how what follows looks
 /// and where the line goes, `\N` breaks lines, `\n` is a space unless the
-/// line wraps only there, `\h` is a hard space, and drawings are skipped. With the `script` it's a line of, and the line's
-/// style and margins, it keeps how the script draws it too: as it starts,
-/// and what it's worked out from if it moves, fades or changes as it shows.
+/// line wraps only there, `\h` is a hard space, and drawings are skipped.
+/// With the `script` it's a line of, and the line's style and margins, it
+/// keeps how the script draws it too, its drawings as well: as it starts,
+/// and what it's worked out from if it moves, fades or changes as it
+/// shows.
 pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text> {
     let style = script.map_or_else(Style::default, |(script, line)| script.style(line.style));
     parse_in(source, script, &style)
@@ -603,6 +616,7 @@ impl Tagged {
         let mut line = Self {
             words: String::with_capacity(source.len()),
             ops: Vec::new(),
+            drawings: Vec::new(),
             alignment: None,
             position: None,
             fade: None,
@@ -614,16 +628,33 @@ impl Tagged {
             fixed: false,
             shape_clip: None,
         };
-        let mut drawing = false;
+        let mut pen = Pen::default();
         let mut rest = source;
         while let Some(c) = rest.chars().next() {
             if c == '{'
                 && let Some(close) = rest.find('}')
             {
                 for (name, value) in tags(&rest[1..close]) {
-                    line.tag(script, style, &mut drawing, (name, value));
+                    line.tag(script, style, &mut pen, (name, value));
                 }
                 rest = &rest[close + 1..];
+                continue;
+            }
+            if pen.scale > 0 {
+                // A drawing, as far as the next brace: past this one, if
+                // it's a brace that isn't closed, as libass reads it.
+                let len = rest[c.len_utf8()..]
+                    .find('{')
+                    .map_or(rest.len(), |at| at + c.len_utf8());
+                if script.is_some() {
+                    line.drawings.push(Drawn {
+                        at: line.words.len(),
+                        drawing: Arc::new(Drawing::parse(&rest[..len], pen.scale)),
+                        lowered: pen.lowered * Drawing::unit(pen.scale),
+                    });
+                    line.push_word(DRAWN);
+                }
+                rest = &rest[len..];
                 continue;
             }
             let (c, len) = match rest.as_bytes() {
@@ -640,17 +671,20 @@ impl Tagged {
                 [b'\t', ..] => (' ', 1),
                 _ => (c, c.len_utf8()),
             };
-            if !drawing {
-                line.words.push(c);
-                let end = line.words.len();
-                match line.ops.last_mut() {
-                    Some(Op::Words(words)) => *words = end,
-                    _ => line.ops.push(Op::Words(end)),
-                }
-            }
+            line.push_word(c);
             rest = &rest[len..];
         }
         line
+    }
+
+    /// `c`, next in its words.
+    fn push_word(&mut self, c: char) {
+        self.words.push(c);
+        let end = self.words.len();
+        match self.ops.last_mut() {
+            Some(Op::Words(words)) => *words = end,
+            _ => self.ops.push(Op::Words(end)),
+        }
     }
 
     /// Read a tag of the line.
@@ -658,11 +692,16 @@ impl Tagged {
         &mut self,
         script: Option<&Script>,
         style: &Style,
-        drawing: &mut bool,
+        pen: &mut Pen,
         (name, args): (&str, Args),
     ) {
         match name {
-            "p" => *drawing = args.first().and_then(int).unwrap_or(0) > 0,
+            // Not `\r`'s, which leaves them as they are.
+            "p" => pen.scale = args.first().and_then(int).unwrap_or(0).max(0),
+            "pbo" => {
+                let lowered = args.first().map_or(0.0, double);
+                pen.lowered = dtoi32(64.0 * lowered) as f32 / 64.0;
+            }
             "q" => {
                 self.wrap = args
                     .first()
@@ -715,7 +754,7 @@ impl Tagged {
                         changes.push(change);
                     } else {
                         self.push_transition(times, accel, &mut changes);
-                        self.tag(script, style, drawing, (name, args));
+                        self.tag(script, style, pen, (name, args));
                     }
                 }
                 self.push_transition(times, accel, &mut changes);
@@ -759,6 +798,9 @@ impl Tagged {
         let mut last: Option<State> = None;
         let mut clip = None;
         let mut builder = TextBuilder::with_capacity(self.words.len());
+        // Its drawings, each where its space is in the text built.
+        let mut drawings = Vec::with_capacity(self.drawings.len());
+        let mut next = self.drawings.iter().peekable();
         let mut start = 0;
         for op in &self.ops {
             match op {
@@ -769,12 +811,19 @@ impl Tagged {
                         None if state.font != base.state.font => builder.font(&state.font),
                         _ => 0,
                     };
-                    for c in self.words[start..*end].chars() {
-                        if !c.is_whitespace() && first.is_none() {
+                    for (at, c) in self.words[start..*end].char_indices() {
+                        let drawn = next.next_if(|drawn| drawn.at == start + at);
+                        if (drawn.is_some() || !c.is_whitespace()) && first.is_none() {
                             first = Some(state.clone());
                         }
                         let karaoke = singer.glyph(c, std::mem::take(&mut restyled));
                         builder.push(c, char_style(&state, base, karaoke, font));
+                        if let Some(drawn) = drawn {
+                            drawings.push(Drawn {
+                                at: builder.end() - c.len_utf8(),
+                                ..drawn.clone()
+                            });
+                        }
                     }
                     last = Some(state.clone());
                     start = *end;
@@ -827,6 +876,7 @@ impl Tagged {
                 collides: !self.fixed && self.position.is_none() && base.scroll.is_none(),
                 clip: scrolled(clip.map(Clip::ordered), base),
                 shape_clip: self.shape_clip.clone(),
+                drawings,
                 scroll: base.scroll.map(|scroll| {
                     Box::new(Scroll {
                         since: moment.since,

@@ -9,8 +9,8 @@ use crate::ass::{Dialogue, Script, parse};
 use crate::style::{SubtitleArea, SubtitleWeight};
 
 /// Lines of a script whose styles are any sizes, outlines, shadows and
-/// boxes, and whose text is any words in override tags that place, size,
-/// outline, clip, move and fade it.
+/// boxes, and whose text is any words and drawings in override tags that
+/// place, size, outline, clip, move, fade and lower it.
 #[hegel::composite]
 fn lines(tc: &TestCase) -> Vec<Text> {
     let number = || gs::integers::<i32>().min_value(-50).max_value(2000);
@@ -34,11 +34,13 @@ fn lines(tc: &TestCase) -> Vec<Text> {
         hegel::one_of!(
             gs::from_regex(r"[A-Za-z ]{1,12}"),
             gs::sampled_from(vec![r"\N", " "]).map(str::to_owned),
+            gs::from_regex(r"m( [-0-9]{1,4}){2}( [lbsnmpc]( [-0-9]{1,4}){0,6}){0,4}"),
             gs::from_regex(concat!(
                 r"\{(\\an[1-9]|\\pos\([-0-9]{1,4},[-0-9]{1,4}\)|\\fs[0-9]{1,4}|\\bord[0-9]{1,3}",
                 r"|\\shad[0-9]{1,3}|\\i?clip\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\[us]1|\\b1|\\i1",
                 r"|\\i?clip\(([1-4],)?m( [-0-9]{1,4}){2}( [lbs]( [-0-9]{1,4}){2,6}){0,3}\)",
-                r"|\\move\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\fad\([0-9]{1,4},[0-9]{1,4}\))*\}"
+                r"|\\move\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\fad\([0-9]{1,4},[0-9]{1,4}\)",
+                r"|\\p-?[0-4]|\\pbo-?[0-9]{1,3}(\.[0-9])?)*\}"
             )),
         )
     };

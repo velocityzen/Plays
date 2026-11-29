@@ -1442,3 +1442,92 @@ fn an_event_is_read_by_its_script_else_from_its_tracks_defaults() {
         parse_defaulted(r"{\i0}Exit", &defaults)
     );
 }
+
+#[test]
+fn drawings_are_read_where_they_are_each_a_no_break_space() {
+    let script = script();
+    let drawn = |at: usize, source: &str, scale: i32, lowered: f32| Drawn {
+        at,
+        drawing: Arc::new(Drawing::parse(source, scale)),
+        lowered,
+    };
+    let square = "m 0 0 l 8 0 8 8";
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"a{\p1}m 0 0 l 8 0 8 8{\p0}b{\p2}m 0 0 l 8 0 8 8",
+    );
+    assert_eq!(text.text, "a\u{a0}b\u{a0}");
+    assert_eq!(
+        text.styled.unwrap().drawings,
+        [drawn(1, square, 1, 0.0), drawn(4, square, 2, 0.0)]
+    );
+    let drawings = |source: &str| {
+        let text = line(&script, "Default", [0; 3], source);
+        let drawings = text.styled.unwrap().drawings;
+        assert!(
+            drawings
+                .iter()
+                .all(|drawn| text.text[drawn.at..].starts_with('\u{a0}')),
+            "{:?} {drawings:?}",
+            text.text
+        );
+        drawings
+    };
+    // As far as the next brace, one that isn't closed too, which starts
+    // the next.
+    assert_eq!(
+        drawings(r"{\p1}m 0 0 l 8 0 8 8{ m 0 0 l 4 0 4 4"),
+        [
+            drawn(0, square, 1, 0.0),
+            drawn(2, "m 0 0 l 4 0 4 4", 1, 0.0)
+        ]
+    );
+    // A `\r` leaves it drawing; `\p` of 0 or less ends it.
+    assert_eq!(
+        drawings(r"{\p1}m 0 0 l 8 0 8 8{\r}m 0 0 l 4 0 4 4").len(),
+        2
+    );
+    assert_eq!(drawings(r"{\p1}m 0 0 l 8 0 8 8{\p-1}m 0 0").len(), 1);
+    assert_eq!(drawings(r"{\p1\p0}m 0 0 l 8 0 8 8"), []);
+    assert_eq!(drawings(r"{\p1\p}m 0 0 l 8 0 8 8"), []);
+    // Lowered by `\pbo` in its units, cut to whole 64ths of one, as libass
+    // cuts it, whichever comes first.
+    assert_eq!(
+        drawings(r"{\pbo10\p2}m 0 0 l 8 0 8 8"),
+        [drawn(0, square, 2, 5.0)]
+    );
+    let lowered = |pbo: &str| drawings(&format!(r"{{\p1\pbo{pbo}}}{square}"))[0].lowered;
+    assert_eq!(
+        [
+            lowered("2.5"),
+            lowered("0.01"),
+            lowered("-0.5"),
+            lowered("")
+        ],
+        [2.5, 0.0, -0.5, 0.0]
+    );
+    // Where its space is in the line built, after spaces dropped around a
+    // line break.
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r" a \N {\p1}m 0 0 l 8 0 8 8{\p0} b",
+    );
+    assert_eq!(text.text, "a\n\u{a0} b");
+    assert_eq!(text.styled.unwrap().drawings[0].at, 2);
+}
+
+#[test]
+fn a_drawing_first_in_a_line_is_its_first_letter() {
+    let script = script();
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"{\bord5\p1}m 0 0 l 8 0 8 8{\p0\bord1}x",
+    );
+    assert_eq!(text.styled.unwrap().outline, [5.0; 2]);
+}

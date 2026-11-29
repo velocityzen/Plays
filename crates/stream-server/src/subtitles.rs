@@ -572,10 +572,12 @@ impl<'a> Words<'a> {
 }
 
 /// A text as a cast writes it: its words, their italics and bold, and
-/// where it goes, without what a script draws it with, or works out as it
-/// shows.
+/// where it goes, without what a script draws it with, its drawings among
+/// it, or works out as it shows.
 fn cast(text: Option<Text>) -> Option<Text> {
-    let mut text = text.filter(|text| !text.text.trim().is_empty())?;
+    let mut text = text
+        .and_then(Text::without_drawings)
+        .filter(|text| !text.text.trim().is_empty())?;
     text.styled = None;
     text.timed = None;
     Some(text)

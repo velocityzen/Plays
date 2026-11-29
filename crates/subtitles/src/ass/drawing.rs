@@ -1,12 +1,15 @@
-//! ASS drawings, the shapes vector `\clip`s and `\iclip`s clip to, read
-//! as libass reads them, cut into straight edges, and filled as libass
-//! fills them.
+//! ASS drawings, the shapes after `\p` and those vector `\clip`s and
+//! `\iclip`s clip to, read as libass reads them, sized as it sizes them,
+//! cut into straight edges, and filled as libass fills them.
 
 /// A drawing, in its script's units: contours of straight lines and
 /// cubic Béziers, each closed by a straight line back to its start.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drawing {
     segments: Vec<Segment>,
+    /// Around the points it's drawn through, as left, top, right and
+    /// bottom; none without any.
+    bounds: Option<[f32; 4]>,
 }
 
 /// A straight edge, from one point to another.
@@ -46,15 +49,28 @@ impl Drawing {
     /// nothing if its first point is an `n`'s.
     pub fn parse(source: &str, scale: i32) -> Self {
         let tokens = tokens(source).unwrap_or_default();
-        let unit = 0.5_f32.powi(scale.max(1) - 1);
-        Self {
-            segments: segments(&tokens, unit),
-        }
+        let unit = Self::unit(scale);
+        let (segments, bounds) = segments(&tokens, unit);
+        Self { segments, bounds }
+    }
+
+    /// How much of the script's units each of a drawing's whole numbers
+    /// is at `scale`: 1 / 2^(`scale` − 1), at least 1.
+    pub fn unit(scale: i32) -> f32 {
+        0.5_f32.powi(scale.max(1) - 1)
     }
 
     /// Whether it draws nothing.
     pub fn is_empty(&self) -> bool {
         self.segments.is_empty()
+    }
+
+    /// Around the points it's drawn through, as libass sizes a drawing by
+    /// them: those its pen moves to, its lines go to, and its curves are
+    /// drawn toward, a B-spline's own rather than its Béziers'; as left,
+    /// top, right and bottom. None without any.
+    pub fn bounds(&self) -> Option<[f32; 4]> {
+        self.bounds
     }
 
     /// Its edges, its points put where `map` puts them, an affine map, as
@@ -170,7 +186,8 @@ fn tokens(source: &str) -> Option<Vec<Token>> {
                 // points go on with it.
                 _ => {}
             }
-            at += 1;
+            // Past the whole of a character of more than a byte.
+            at += source[at..].chars().next().map_or(1, char::len_utf8);
         }
         let (Some(kind), Some(point)) = (kind, point) else {
             continue;
@@ -204,10 +221,16 @@ fn number(source: &str) -> Option<(f64, usize)> {
 /// cubic Béziers of three points each from the one before, and B-splines
 /// of each four points in a row, drawn on from the one before, and of
 /// fewer nothing; a contour closed where an `m` moves the pen, and at the
-/// end.
-fn segments(tokens: &[Token], unit: f32) -> Vec<Segment> {
+/// end. And around the points they're drawn through, as libass sizes them.
+fn segments(tokens: &[Token], unit: f32) -> (Vec<Segment>, Option<[f32; 4]>) {
     let at = |i: usize| tokens[i].point.map(i64::from);
     let unit_of = |point: [i64; 2]| point.map(|n| n as f32 * unit);
+    let mut bounds: Option<[i64; 4]> = None;
+    let mut around = |[x, y]: [i64; 2]| {
+        bounds = Some(bounds.map_or([x, y, x, y], |[left, top, right, bottom]| {
+            [left.min(x), top.min(y), right.max(x), bottom.max(y)]
+        }));
+    };
     let three = |from: usize, kind: Kind| {
         tokens
             .get(from..from + 3)
@@ -219,12 +242,17 @@ fn segments(tokens: &[Token], unit: f32) -> Vec<Segment> {
     let mut i = 0;
     while i < tokens.len() {
         match tokens[i].kind {
-            Kind::MoveOn => pen = at(i),
+            Kind::MoveOn => {
+                pen = at(i);
+                around(pen);
+            }
             Kind::Move => {
                 pen = at(i);
+                around(pen);
                 started = false;
             }
             Kind::Line => {
+                around(at(i));
                 if !started {
                     segments.push(Segment::Start(unit_of(pen)));
                     started = true;
@@ -233,6 +261,7 @@ fn segments(tokens: &[Token], unit: f32) -> Vec<Segment> {
             }
             kind @ (Kind::Cubic | Kind::Spline) if i > 0 && three(i, kind) => {
                 let mut points = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+                points.into_iter().for_each(&mut around);
                 if kind == Kind::Spline {
                     points = from_spline(points);
                 }
@@ -253,7 +282,12 @@ fn segments(tokens: &[Token], unit: f32) -> Vec<Segment> {
         }
         i += 1;
     }
-    segments
+    let bounds = bounds.map(|[left, top, right, bottom]| {
+        let [left, top] = unit_of([left, top]);
+        let [right, bottom] = unit_of([right, bottom]);
+        [left, top, right, bottom]
+    });
+    (segments, bounds)
 }
 
 /// The cubic Bézier a uniform cubic B-spline's four `points` make, in

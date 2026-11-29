@@ -29,7 +29,9 @@ Read:
 - events in their Format line's fields, else FFmpeg's; event margins,
   Layer, ReadOrder (a repeated one once)
 - `\N`, `\n`, `\h`, `\{`, `\}`, override blocks; unknown tags passed over;
-  drawings skipped; empty lines kept
+  empty lines kept
+- `\p` drawings, at a scale, each to the next brace, an unclosed one too;
+  `\pbo`; skipped without a script
 - tags' arguments, numbers and colours as libass reads them
 - `\fn` (past an `@`) `\fs` `\fs+` `\fs-` `\fscx` `\fscy` `\fsc` `\fsp`
   `\b` and weights `\i` `\u` `\s` `\r` `\rStyle`
@@ -82,6 +84,11 @@ Drawn:
 - clips to rectangles and drawings on screen, in screenshots and Picture
   in Picture; a drawing's edge pixels as much as it covers them, filled as
   libass fills it
+- drawings as glyphs, as libass sizes them: as wide as their points go
+  across, as tall above the baseline less `\pbo`; rows as tall as their
+  drawings and letters go; at the script's scale, not the size setting's;
+  filled, outlined, shadowed, boxed, sung and clipped as their letters;
+  within a vector clip, both
 - `\kf` and `\K` swept from the left; what of a syllable a row or a change
   of style starts, sung as it ends
 - banners across, scrolls up or down shown only between their heights, a
@@ -109,7 +116,7 @@ Different on purpose:
 
 To do:
 
-- MM-589 turning, unequal scales, blur, drawings, fonts and
+- MM-589 turning, unequal scales, blur, fonts and
   sizes changed mid-line (a rasterizer of our own), and with it outlines
   and shadows as one shape on screen
 - MM-603 `@` fonts, Language, base direction

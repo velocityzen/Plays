@@ -60,13 +60,17 @@ impl Scene {
         self.clip_edges.clear();
     }
 
-    /// Plays: add a shape of `edges` to clip to, or (`inverse`) out of;
-    /// it's numbered from 1, as primitives' `clip_shape`s name it.
+    /// Plays: add a shape of `edges` to clip to, or (`inverse`) out of,
+    /// within the `outer` one, numbered from 1, which it's clipped to as
+    /// well, or 0 for none; it's numbered from 1, as primitives'
+    /// `clip_shape`s name it.
     pub fn push_clip_shape(
         &mut self,
         edges: impl IntoIterator<Item = [Point<ScaledPixels>; 2]>,
         inverse: bool,
+        outer: u32,
     ) -> u32 {
+        debug_assert!(outer as usize <= self.clip_shapes.len());
         let start = self.clip_edges.len();
         let (mut min, mut max) = (
             point(ScaledPixels(f32::MAX), ScaledPixels(f32::MAX)),
@@ -92,9 +96,36 @@ impl Scene {
             start: start as u32,
             count: count as u32,
             inverse: u32::from(inverse),
-            pad: 0,
+            outer,
         });
         self.clip_shapes.len() as u32
+    }
+
+    /// Plays: `shape` of `prev_scene`, and those it's within, added again
+    /// once each, as `shapes` numbers them now.
+    fn replay_clip_shape(&mut self, shape: u32, prev_scene: &Scene, shapes: &mut [u32]) -> u32 {
+        if shape == 0 {
+            return 0;
+        }
+        let at = shape as usize - 1;
+        if shapes[at] == 0 {
+            let ClipShape {
+                start,
+                count,
+                inverse,
+                outer,
+                ..
+            } = prev_scene.clip_shapes[at];
+            // One added before it, so this ends.
+            let outer = self.replay_clip_shape(outer, prev_scene, shapes);
+            let edges = &prev_scene.clip_edges[start as usize..][..count as usize];
+            shapes[at] = self.push_clip_shape(
+                edges.iter().map(|edge| [edge.from, edge.to]),
+                inverse != 0,
+                outer,
+            );
+        }
+        shapes[at]
     }
 
     pub fn len(&self) -> usize {
@@ -185,24 +216,8 @@ impl Scene {
             match operation {
                 PaintOperation::Primitive(primitive) => {
                     let mut primitive = primitive.clone();
-                    if let Some(shape) = primitive.clip_shape_mut()
-                        && *shape != 0
-                    {
-                        let at = *shape as usize - 1;
-                        if shapes[at] == 0 {
-                            let ClipShape {
-                                start,
-                                count,
-                                inverse,
-                                ..
-                            } = prev_scene.clip_shapes[at];
-                            let edges = &prev_scene.clip_edges[start as usize..][..count as usize];
-                            shapes[at] = self.push_clip_shape(
-                                edges.iter().map(|edge| [edge.from, edge.to]),
-                                inverse != 0,
-                            );
-                        }
-                        *shape = shapes[at];
+                    if let Some(shape) = primitive.clip_shape_mut() {
+                        *shape = self.replay_clip_shape(*shape, prev_scene, &mut shapes);
                     }
                     self.insert_primitive(primitive);
                 }
@@ -350,9 +365,10 @@ impl Primitive {
 }
 
 /// Plays: a shape quads and sprites show only within, or (`inverse`) only
-/// outside: closed contours of straight edges, `count` of
-/// `Scene::clip_edges` from `start`, in device pixels, filled as libass
-/// fills a drawing. Each pixel shows as much of it as they cover: each
+/// outside, and within the `outer` one too, numbered from 1, if it isn't
+/// 0, which is always one before it: closed contours of straight edges,
+/// `count` of `Scene::clip_edges` from `start`, in device pixels, filled
+/// as libass fills a drawing. Each pixel shows as much of it as they cover: each
 /// edge counts, with its direction, for how much of the pixel is right of
 /// it, and their sum's size is no more than all of it, so what's covered
 /// twice the same way is covered once, and twice opposite ways not at all.
@@ -364,8 +380,7 @@ pub(crate) struct ClipShape {
     pub start: u32,
     pub count: u32,
     pub inverse: u32,
-    /// Keeps the size a multiple of 8, as WGSL lays the struct out.
-    pub pad: u32,
+    pub outer: u32,
 }
 
 /// Plays: an edge of a `ClipShape`, from one point to another.
