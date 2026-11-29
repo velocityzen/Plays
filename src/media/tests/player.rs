@@ -145,6 +145,87 @@ fn a_live_stream_paused_behind_live_plays_on_from_where_it_paused() {
     assert!((live - opened).abs() < 0.1, "where it opened, not {live}");
 }
 
+/// The stream served live as MPEG-TS over HTTP, whose server keeps none
+/// of it, as fast as it plays; and a player playing it, once it has
+/// started.
+fn playing_live_ts() -> Player {
+    let addr = http::serve_live(stream_media().join("stream.ts"), 4.0);
+    let source = Source::parse_url(&format!("http://{addr}/live.ts")).unwrap();
+    let mut player = Player::open(source, None, options(true, false));
+    let started = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.has_started() && player.frame_pts().is_some()
+    });
+    assert!(started, "{:?}", player.error());
+    assert!(player.is_live() && player.seeks_back());
+    player
+}
+
+/// Tick `player` until it shows `time` or later; where it shows.
+#[track_caller]
+fn played_to(player: &mut Player, time: f64) -> f64 {
+    let played = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.frame_pts().is_some_and(|pts| pts >= time)
+    });
+    assert!(played, "{:?}, at {:?}", player.error(), player.frame_pts());
+    player.frame_pts().unwrap()
+}
+
+#[test]
+fn a_live_stream_its_server_keeps_nothing_of_seeks_back_in_its_recording() {
+    let mut player = playing_live_ts();
+    let opened = player.frame_pts().unwrap();
+    assert!(
+        opened.abs() < 0.1,
+        "its time starts where it opened, not {opened}"
+    );
+    played_to(&mut player, 1.5);
+
+    player.seek(0.5);
+    let back = landed(&mut player);
+    assert!(
+        (back - 0.5).abs() < 0.1,
+        "where it was asked to, not {back}"
+    );
+    assert!(player.behind_live().unwrap() > 0.4);
+
+    // No further back than it was recorded: where it lands, it says.
+    player.seek(-100.0);
+    let first = landed(&mut player);
+    assert!((first - opened).abs() < 0.1, "where it opened, not {first}");
+    assert!(
+        (player.position() - first).abs() < 0.3,
+        "at {}",
+        player.position()
+    );
+
+    // Past the live edge, it's live again: at the newest keyframe.
+    played_to(&mut player, 0.5);
+    player.seek(100.0);
+    assert!(player.is_buffering());
+    let live = landed(&mut player);
+    assert!(live >= 1.0, "a keyframe a second on or more, not {live}");
+    assert!(player.behind_live().unwrap() < LIVE_NEAR);
+}
+
+#[test]
+fn a_live_stream_its_server_keeps_nothing_of_pauses_where_it_is() {
+    let mut player = playing_live_ts();
+    played_to(&mut player, 1.0);
+    player.seek(0.5);
+    let back = landed(&mut player);
+    player.pause();
+    // While it's paused, the stream goes on, recorded.
+    std::thread::sleep(Duration::from_millis(1500));
+    player.play();
+    assert!(!player.is_buffering(), "it plays on as it was");
+    let on = landed(&mut player);
+    assert!(on - back < 0.2, "from {back}, not {on}");
+    assert!(player.behind_live().unwrap() > 1.5);
+    played_to(&mut player, back + 1.0);
+}
+
 /// Red, on the left of the pictures made here, and blue, on their right.
 const RED: [u8; 3] = [0xc0, 0x40, 0x40];
 const BLUE: [u8; 3] = [0x40, 0x40, 0xc0];

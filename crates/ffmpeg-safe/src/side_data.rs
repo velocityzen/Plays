@@ -1,10 +1,14 @@
 //! Side data read as the struct FFmpeg keeps it as, checked to be as big as
 //! one first: a stream's coded side data with [`coded`], a frame's with
-//! [`frame`] (HDR10+'s too), a frame's Dolby Vision RPU with [`rpu`].
+//! [`frame`] (HDR10+'s too), a frame's Dolby Vision RPU with [`rpu`]. A
+//! packet's, of any kind, as bytes: [`packet_side_data`] and
+//! [`add_packet_side_data`].
 
+use std::ffi::c_int;
 use std::ptr;
 
-use ffmpeg_next::{codec, ffi, frame};
+use ffmpeg_next::codec::packet::{Mut as _, Ref as _};
+use ffmpeg_next::{Packet, codec, ffi, frame};
 
 /// FFmpeg's structs in libavutil/mastering_display_metadata.h,
 /// libavutil/hdr_dynamic_metadata.h and libavutil/dovi_meta.h, the parts
@@ -359,6 +363,71 @@ unsafe fn part<'a, T>(data: *const u8, size: usize, offset: usize) -> Option<&'a
     at.cast::<T>()
         .is_aligned()
         .then(|| unsafe { &*at.cast::<T>() })
+}
+
+/// Each of `packet`'s side data: its kind, as FFmpeg numbers it, which the
+/// bindings may not name, and its bytes.
+pub fn packet_side_data(packet: &Packet) -> impl Iterator<Item = (u32, &[u8])> {
+    // SAFETY: the packet is valid while borrowed, and FFmpeg keeps its side
+    // data's count with it.
+    let (sides, count) = unsafe {
+        let raw = packet.as_ptr();
+        (
+            (*raw).side_data,
+            usize::try_from((*raw).side_data_elems).unwrap_or(0),
+        )
+    };
+    let count = if sides.is_null() { 0 } else { count };
+    (0..count).map(move |index| {
+        // SAFETY: within its count; the kind is read as the 32 bits a C
+        // enum is, so one the bindings don't name is read soundly, and the
+        // bytes are as many as FFmpeg says, valid while the packet is
+        // borrowed.
+        unsafe {
+            let side = sides.add(index);
+            let kind = ptr::addr_of!((*side).type_).cast::<u32>().read();
+            let data = (*side).data;
+            let bytes = if data.is_null() {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(data, (*side).size)
+            };
+            (kind, bytes)
+        }
+    })
+}
+
+/// FFmpeg's `av_packet_new_side_data`, its kind taken as the `int` a C
+/// enum is passed as, so one the bindings don't name is passed soundly.
+type NewSideData = unsafe extern "C" fn(*mut ffi::AVPacket, c_int, usize) -> *mut u8;
+
+/// Give `packet` side data of `kind`, as FFmpeg numbers it, a copy of
+/// `bytes`, in place of any it has of that kind; whether FFmpeg took it,
+/// as it doesn't with no memory, or a kind past what an `int` holds.
+pub fn add_packet_side_data(packet: &mut Packet, kind: u32, bytes: &[u8]) -> bool {
+    const _: () = assert!(size_of::<ffi::AVPacketSideDataType>() == size_of::<c_int>());
+    let Ok(kind) = c_int::try_from(kind) else {
+        return false;
+    };
+    // SAFETY: the same function, the enum passed as the `int` it is in C,
+    // as the assertion above checks its size; FFmpeg keeps any kind as a
+    // number, and makes room for `bytes.len()` bytes or gives null.
+    unsafe {
+        let new: NewSideData = std::mem::transmute(
+            ffi::av_packet_new_side_data
+                as unsafe extern "C" fn(
+                    *mut ffi::AVPacket,
+                    ffi::AVPacketSideDataType,
+                    usize,
+                ) -> *mut u8,
+        );
+        let data = new(packet.as_mut_ptr(), kind, bytes.len());
+        if data.is_null() {
+            return false;
+        }
+        ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+    }
+    true
 }
 
 /// A frame's Dolby Vision RPU as FFmpeg parsed it.

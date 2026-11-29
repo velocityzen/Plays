@@ -102,7 +102,10 @@ fn read_on(input: &mut Input, stream: (usize, f64), count: usize) -> f64 {
 fn a_live_stream_goes_on_from_its_first_keyframe_opened_again() {
     let (mut input, picture) = stream();
     let read = read_on(&mut input, picture, 200);
-    let start = read_to(&mut stream().0, picture, true).keyframe.unwrap();
+    let mut fresh = stream().0;
+    let start = read_to(|| next_packet(&mut fresh), picture, true)
+        .keyframe
+        .unwrap();
     assert!(read > start + 1.0, "read on from {start} to {read}");
     let landing = go_live(&mut input, || Ok(stream().0), Some(picture), "test");
     assert_eq!(

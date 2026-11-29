@@ -22,7 +22,8 @@ pub use layout::Layout;
 pub use nal::{extradata, nal_units};
 pub use plane::{bottom_up, plane, plane_mut};
 pub use side_data::{
-    Coded, DisplayMatrix, DolbyVision, Framed, Rpu, coded, frame, has_coded, rpu, sys,
+    Coded, DisplayMatrix, DolbyVision, Framed, Rpu, add_packet_side_data, coded, frame, has_coded,
+    packet_side_data, rpu, sys,
 };
 pub use stream::{
     Described, codec_tag, coded_aspect, coded_size, container_aspect, frame_rate, is_subtitles,

@@ -3896,9 +3896,9 @@ fn dovi_surface_to_sdr(
 // Network streams, served from a tiny HTTP server on localhost.
 
 pub(crate) mod http {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -3928,12 +3928,42 @@ pub(crate) mod http {
         (addr, asked)
     }
 
-    fn respond(
-        mut stream: TcpStream,
-        dir: &std::path::Path,
-        stall: Option<Duration>,
-        asked: &Asked,
-    ) {
+    /// Serve `file`, at any path, as a live stream's server does: with no
+    /// length, as fast as it plays over `seconds`, then nothing more till
+    /// the client goes.
+    pub fn serve_live(file: PathBuf, seconds: f64) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let file = file.clone();
+                std::thread::spawn(move || stream_live(stream, &file, seconds));
+            }
+        });
+        addr
+    }
+
+    fn stream_live(mut stream: TcpStream, file: &Path, seconds: f64) {
+        const CHUNKS: usize = 100;
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+            line.clear();
+        }
+        let body = std::fs::read(file).unwrap();
+        let header = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(header);
+        let pause = Duration::from_secs_f64(seconds / CHUNKS as f64);
+        for chunk in body.chunks(body.len().div_ceil(CHUNKS)) {
+            if stream.write_all(chunk).is_err() {
+                return;
+            }
+            std::thread::sleep(pause);
+        }
+        let _ = reader.read(&mut [0; 1]);
+    }
+
+    fn respond(mut stream: TcpStream, dir: &Path, stall: Option<Duration>, asked: &Asked) {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut request = String::new();
         if reader.read_line(&mut request).is_err() {

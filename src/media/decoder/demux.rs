@@ -39,7 +39,7 @@ const EXACT_SKIP: f64 = 1.0;
 /// Packets read after a seek to find the video's first, at most.
 const PEEK_PACKETS: usize = 512;
 /// How long a network read that has nothing yet waits to try again.
-const READ_AGAIN_WAIT: Duration = Duration::from_millis(4);
+pub(super) const READ_AGAIN_WAIT: Duration = Duration::from_millis(4);
 
 pub(super) fn packet_time(packet: &Packet, time_base: f64) -> Option<f64> {
     packet
@@ -361,20 +361,66 @@ impl Drop for StopOnDrop {
     }
 }
 
+/// What the demux thread reads packets from: the input as opened, or a
+/// live stream's recording.
+pub(super) trait Feed {
+    /// The next packet.
+    fn read(&mut self) -> Result<Packet, ffmpeg::Error>;
+    /// Go to the keyframe before `target`, in `AV_TIME_BASE` units: stream
+    /// `by`'s, or that of the stream it picks.
+    fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error>;
+    /// Go to the keyframe after `target`.
+    fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error>;
+    /// Whether stream `index` says it ends before `seconds`.
+    fn ends_before(&self, index: usize, seconds: f64) -> bool;
+    /// Go to where a live stream is now, and read to the first keyframe of
+    /// the `first` stream (index, time base): the picture's, else the
+    /// sound's.
+    fn go_live(&mut self, first: Option<(usize, f64)>, name: &str) -> Landing;
+}
+
+/// An input as opened, opened again with `reopen` to go live.
+pub(super) struct Opened<F> {
+    pub(super) input: Input,
+    pub(super) reopen: F,
+}
+
+impl<F: Fn() -> anyhow::Result<Input>> Feed for Opened<F> {
+    fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
+        next_packet(&mut self.input)
+    }
+
+    fn seek_before(&mut self, target: i64, by: Option<usize>) -> Result<(), ffmpeg::Error> {
+        seek_before(&mut self.input, target, by)
+    }
+
+    fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error> {
+        self.input.seek(target, target..)
+    }
+
+    fn ends_before(&self, index: usize, seconds: f64) -> bool {
+        ends_before(&self.input, index, seconds)
+    }
+
+    fn go_live(&mut self, first: Option<(usize, f64)>, name: &str) -> Landing {
+        go_live(&mut self.input, &self.reopen, first, name)
+    }
+}
+
+/// The next packet of `input`.
+fn next_packet(input: &mut Input) -> Result<Packet, ffmpeg::Error> {
+    let mut packet = Packet::empty();
+    packet.read(input).map(|()| packet)
+}
+
 /// A file whose name starts so has its demux thread panic once it's open,
 /// as a bug would make it: the tests' only way to have one.
 #[cfg(test)]
 pub const PANICS_IN_DEMUX: &str = "panics-in-demux";
 
-/// The demux thread: reads packets until the queues are full enough, and
-/// carries out seeks; a live stream's to where it is now, opened again
-/// with `reopen`.
-pub(super) fn demux(
-    mut input: Input,
-    reopen: impl Fn() -> anyhow::Result<Input>,
-    demuxer: &Demuxer,
-    name: &str,
-) {
+/// The demux thread: reads packets of `feed` until the queues are full
+/// enough, and carries out seeks.
+pub(super) fn demux(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
     #[cfg(test)]
     if name.starts_with(PANICS_IN_DEMUX) {
         panic!("the demux thread failing, as the test asked");
@@ -407,9 +453,9 @@ pub(super) fn demux(
                 )
             };
             let landing = if seek.mode == SeekMode::Live {
-                go_live(&mut input, &reopen, video.or(sound), name)
+                feed.go_live(video.or(sound), name)
             } else {
-                land(&mut input, seek, video, sound.map(|(index, _)| index), name)
+                land(&mut feed, seek, video, sound.map(|(index, _)| index), name)
             };
             let mut packets = demuxer.packets.lock();
             // A newer seek may have come in meanwhile; it runs next time round.
@@ -436,15 +482,14 @@ pub(super) fn demux(
             continue;
         }
 
-        let mut packet = Packet::empty();
-        let result = packet.read(&mut input);
+        let result = feed.read();
         let mut packets = demuxer.packets.lock();
         if packets.seek.is_some() {
             // Read from before the seek position.
             continue;
         }
         let waited = match result {
-            Ok(()) => packets.push(packet),
+            Ok(packet) => packets.push(packet),
             Err(ffmpeg::Error::Eof) => {
                 packets.eof = true;
                 true
@@ -471,17 +516,17 @@ pub(super) fn demux(
 
 /// What carrying out a seek read.
 #[derive(Default)]
-struct Landing {
+pub(super) struct Landing {
     /// Read to see where it landed, in the file's order.
-    packets: Vec<Packet>,
+    pub(super) packets: Vec<Packet>,
     /// The keyframe landed on, on the file's timeline, when that isn't
     /// where the seek was asked to.
-    keyframe: Option<f64>,
+    pub(super) keyframe: Option<f64>,
     /// What stopped the reading short.
-    error: Option<ffmpeg::Error>,
+    pub(super) error: Option<ffmpeg::Error>,
 }
 
-/// Seek `input` to the keyframe before the target. A skip whose target is
+/// Seek `feed` to the keyframe before the target. A skip whose target is
 /// far past it lands on that keyframe instead when going back, or on the
 /// one after the target when going forward, so it shows at once; one
 /// that can't go back as far lands where it can. Past
@@ -489,7 +534,7 @@ struct Landing {
 /// stream: Matroska seeks by the picture's cues, and the cluster of its
 /// last one can come after most of the sound.
 fn land(
-    input: &mut Input,
+    feed: &mut impl Feed,
     seek: Seek,
     video: Option<(usize, f64)>,
     sound: Option<usize>,
@@ -497,14 +542,14 @@ fn land(
 ) -> Landing {
     let target = seek.target;
     let seconds = target as f64 / AV_TIME_BASE;
-    let by = sound.filter(|_| video.is_some_and(|(index, _)| ends_before(input, index, seconds)));
-    if let Err(err) = seek_before(input, target, by) {
+    let by = sound.filter(|_| video.is_some_and(|(index, _)| feed.ends_before(index, seconds)));
+    if let Err(err) = feed.seek_before(target, by) {
         log::warn!("{name}: seek to {seconds:.2}s failed: {err}");
     }
     let (SeekMode::Skip { forward }, Some(video)) = (seek.mode, video) else {
         return Landing::default();
     };
-    let mut landing = read_to(input, video, false);
+    let mut landing = read_to(|| feed.read(), video, false);
     // As near as it goes: a live stream's server keeps only so much.
     if landing.keyframe.is_some_and(|k| k > seconds) {
         return landing;
@@ -517,8 +562,8 @@ fn land(
         landing.keyframe = Some(keyframe);
         return landing;
     }
-    if input.seek(target, target..).is_ok() {
-        let mut after = read_to(input, video, false);
+    if feed.seek_after(target).is_ok() {
+        let mut after = read_to(|| feed.read(), video, false);
         if after.keyframe.is_some_and(|k| k >= seconds) {
             return after;
         }
@@ -527,7 +572,7 @@ fn land(
         return after;
     }
     // No keyframe after it: back to the one before, to decode up to it.
-    if let Err(err) = input.seek(target, ..target) {
+    if let Err(err) = feed.seek_before(target, None) {
         log::warn!("{name}: seek to {seconds:.2}s failed: {err}");
     }
     Landing::default()
@@ -591,7 +636,9 @@ fn go_live(
             log::warn!("{name}: it plays on from where it was, as it won't open again: {err:#}")
         }
     }
-    first.map_or_else(Landing::default, |first| read_to(input, first, true))
+    first.map_or_else(Landing::default, |first| {
+        read_to(|| next_packet(input), first, true)
+    })
 }
 
 /// Whether `a` and `b` have the same streams, by kind and codec.
@@ -608,16 +655,19 @@ fn same_streams(a: &Input, b: &Input) -> bool {
     streams(a) == streams(b)
 }
 
-/// Read up to the first packet of `stream` (index, time base), or its
-/// first keyframe if `key`, keeping its time in `keyframe`: with no
+/// Read with `read` up to the first packet of `stream` (index, time base),
+/// or its first keyframe if `key`, keeping its time in `keyframe`: with no
 /// keyframe among the packets peeked, the time of its first.
-fn read_to(input: &mut Input, stream: (usize, f64), key: bool) -> Landing {
+pub(super) fn read_to(
+    mut read: impl FnMut() -> Result<Packet, ffmpeg::Error>,
+    stream: (usize, f64),
+    key: bool,
+) -> Landing {
     let mut landing = Landing::default();
     let mut first = None;
     while landing.packets.len() < PEEK_PACKETS {
-        let mut packet = Packet::empty();
-        match packet.read(input) {
-            Ok(()) => {
+        match read() {
+            Ok(packet) => {
                 let time = (packet.stream() == stream.0).then(|| packet_time(&packet, stream.1));
                 let found = time.is_some() && (!key || packet.is_key());
                 first = first.or(time);

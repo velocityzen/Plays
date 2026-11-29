@@ -3,11 +3,14 @@ use std::mem::offset_of;
 use std::ptr;
 
 use ffmpeg_next::format::Pixel;
-use ffmpeg_next::{codec, ffi};
+use ffmpeg_next::{Packet, codec, ffi};
 
 // `frame` is both the function and, as the module imports it, ffmpeg-next's
 // module.
-use super::{DisplayMatrix, DolbyVision, coded, frame, has_coded, rpu, sys};
+use super::{
+    DisplayMatrix, DolbyVision, add_packet_side_data, coded, frame, has_coded, packet_side_data,
+    rpu, sys,
+};
 
 #[test]
 fn mirrors_ffmpegs_layout() {
@@ -580,4 +583,44 @@ fn a_streams_dolby_vision_configuration_says_which_layers_it_has() {
     let none = codec::Parameters::new();
     assert_eq!(DolbyVision::of(&none), None);
     assert!(!DolbyVision::is_tagged(&none));
+}
+
+#[test]
+fn a_packets_side_data_is_read_back_as_given_of_any_kind() {
+    let mut packet = Packet::copy(b"picture");
+    assert_eq!(packet_side_data(&packet).count(), 0);
+    let extradata = ffi::AVPacketSideDataType::AV_PKT_DATA_NEW_EXTRADATA as u32;
+    let skip = ffi::AVPacketSideDataType::AV_PKT_DATA_SKIP_SAMPLES as u32;
+    assert!(add_packet_side_data(
+        &mut packet,
+        extradata,
+        b"new extradata"
+    ));
+    assert!(add_packet_side_data(
+        &mut packet,
+        skip,
+        &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ));
+    // One the bindings don't name, as a newer FFmpeg's, and none at all.
+    assert!(add_packet_side_data(&mut packet, 1000, b"newer"));
+    assert!(add_packet_side_data(&mut packet, 1001, b""));
+    let read: Vec<(u32, &[u8])> = packet_side_data(&packet).collect();
+    assert_eq!(
+        read,
+        [
+            (extradata, &b"new extradata"[..]),
+            (skip, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0][..]),
+            (1000, &b"newer"[..]),
+            (1001, &b""[..]),
+        ]
+    );
+    // Of a kind it has, in its place.
+    assert!(add_packet_side_data(&mut packet, extradata, b"newer still"));
+    assert_eq!(
+        packet_side_data(&packet).next(),
+        Some((extradata, &b"newer still"[..]))
+    );
+    assert_eq!(packet_side_data(&packet).count(), 4);
+    assert!(!add_packet_side_data(&mut packet, u32::MAX, b"past an int"));
+    assert_eq!(packet_side_data(&packet).count(), 4);
 }

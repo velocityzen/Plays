@@ -30,6 +30,7 @@ pub(super) mod fetch;
 mod hls;
 pub(super) mod layers;
 mod shared;
+mod timeshift;
 mod video;
 
 use std::any::Any;
@@ -38,6 +39,7 @@ use std::fmt::Display;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -69,8 +71,8 @@ use super::tracks::{Track, TrackKind};
 use audio::AudioDecoder;
 use captions::VideoCaptions;
 use demux::{
-    Demuxer, FILE_READ_AHEAD, Next, PacketQueue, Packets, STREAM_READ_AHEAD, StopOnDrop, demux,
-    packet_time,
+    Demuxer, FILE_READ_AHEAD, Feed, Next, Opened, PacketQueue, Packets, STREAM_READ_AHEAD,
+    StopOnDrop, demux, packet_time,
 };
 use ffmpeg_safe::DolbyVision;
 use video::VideoDecoder;
@@ -784,10 +786,8 @@ fn run(
     // The subtitle files beside it are looked for, and opened, while it
     // opens: each can take a while.
     let looking = look_for_subtitle_files(source);
-    let interrupt = shared.clone();
-    let input = open_input(source, options.max_short_side, move || {
-        interrupt.interrupted()
-    })?;
+    let recorded = Arc::new(AtomicBool::new(false));
+    let input = open_input(source, options.max_short_side, interrupt(shared, &recorded))?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
     let mut decoders = Decoders::new(&input, options, source);
@@ -816,7 +816,12 @@ fn run(
     // server keeps does: taken from its first packet.
     let live = source.is_network() && input.duration() <= 0;
     let start_offset = media_start(&decoders).filter(|_| !live);
-    shared.set_info(media_info(source, &input, &decoders, tracks, start_offset));
+    let recorder = recorder(&input, &decoders, live, &name);
+    // Read by the recording's thread alone from now on.
+    recorded.store(recorder.is_some(), Ordering::Relaxed);
+    let mut info = media_info(source, &input, &decoders, tracks, start_offset);
+    info.seeks_back |= recorder.is_some();
+    shared.set_info(info);
     if let Some(audio) = &mut decoders.audio {
         audio.due_from_the_start = start_offset.is_some();
     }
@@ -834,12 +839,12 @@ fn run(
 
     let demuxer = start_demuxer(
         input,
+        recorder,
         source,
         &decoders,
         cover.as_ref(),
         session.serial,
         shared,
-        &name,
     )?;
     // Stops the demux thread however this function returns.
     let _demuxer_guard = StopOnDrop(demuxer.clone());
@@ -1060,6 +1065,7 @@ fn media_info(
     MediaInfo {
         duration,
         live,
+        // Or in what's recorded of it, for other live streams.
         seeks_back: live && input.format().name() == "hls",
         has_video: video.is_some(),
         has_audio: audio.is_some(),
@@ -1114,17 +1120,64 @@ pub(super) fn chapters(input: &ffmpeg::format::context::Input, offset: f64) -> V
     chapters
 }
 
+/// Whether a read of the input should give up, as `shared` says; once it's
+/// `recorded`, only as it stops, a seek being in the recording.
+fn interrupt(
+    shared: &Arc<Shared>,
+    recorded: &Arc<AtomicBool>,
+) -> impl Fn() -> bool + Clone + Send + 'static {
+    let (shared, recorded) = (shared.clone(), recorded.clone());
+    move || {
+        if recorded.load(Ordering::Relaxed) {
+            shared.stopped()
+        } else {
+            shared.interrupted()
+        }
+    }
+}
+
+/// A live stream's recording, to seek back in, unless its server keeps
+/// what it plays, as HLS's does; none if it can't be made. Seeks go by the
+/// picture the decoders play, else the sound.
+fn recorder(
+    input: &ffmpeg::format::context::Input,
+    decoders: &Decoders,
+    live: bool,
+    name: &str,
+) -> Option<timeshift::Recorder> {
+    if !live || input.format().name() == "hls" {
+        return None;
+    }
+    let streams = input
+        .streams()
+        .map(|stream| timeshift::Stream {
+            time_base: f64::from(stream.time_base()),
+            picture: stream.parameters().medium() == media::Type::Video
+                && !stream.disposition().contains(Disposition::ATTACHED_PIC),
+        })
+        .collect();
+    let by = decoders
+        .selected(TrackKind::Video)
+        .or(decoders.selected(TrackKind::Audio))
+        .unwrap_or(0);
+    timeshift::record(streams, by)
+        .inspect_err(|err| log::warn!("{name}: it won't seek, as it can't be recorded: {err}"))
+        .ok()
+}
+
 /// Start the demux thread reading the tracks the decoders play, and the
-/// other subtitle tracks' packets to keep.
+/// other subtitle tracks' packets to keep: from `input`, or from its
+/// recording, while a thread of its own records it with `recorder`.
 fn start_demuxer(
     input: ffmpeg::format::context::Input,
+    recorder: Option<timeshift::Recorder>,
     source: &Source,
     decoders: &Decoders,
     cover: Option<&VideoDecoder>,
     serial: u64,
     shared: &Arc<Shared>,
-    name: &str,
 ) -> Result<Arc<Demuxer>> {
+    let name = source.name();
     let queue = |kind: TrackKind| {
         decoders
             .selected(kind)
@@ -1167,9 +1220,23 @@ fn start_demuxer(
         },
         shared: shared.clone(),
     });
-    {
-        let demuxer = demuxer.clone();
-        let name = name.to_owned();
+    if let Some(mut recorder) = recorder {
+        let reader = {
+            let shared = shared.clone();
+            recorder.reader(move || shared.interrupted())
+        };
+        let (shared, name) = (shared.clone(), name.to_owned());
+        spawn_demux(reader, &demuxer, name.clone())?;
+        thread::Builder::new()
+            .name(format!("record {name}"))
+            .spawn(move || {
+                guarded(&shared, &name, || {
+                    timeshift::keep(input, &mut recorder, || shared.stopped(), &name);
+                    Ok(())
+                });
+            })
+            .context("starting the recording thread")?;
+    } else {
         let (source, max_short_side) = (source.clone(), decoders.options.max_short_side);
         let reopen = {
             let shared = shared.clone();
@@ -1178,17 +1245,28 @@ fn start_demuxer(
                 open_input(&source, max_short_side, move || shared.stopped())
             }
         };
-        thread::Builder::new()
-            .name(format!("demux {name}"))
-            .spawn(move || {
-                guarded(&demuxer.shared, &name, || {
-                    demux(input, reopen, &demuxer, &name);
-                    Ok(())
-                });
-            })
-            .context("starting the demux thread")?;
+        spawn_demux(Opened { input, reopen }, &demuxer, name.to_owned())?;
     }
     Ok(demuxer)
+}
+
+/// Start the demux thread reading `feed` into `demuxer`'s queues.
+fn spawn_demux(
+    feed: impl Feed + Send + 'static,
+    demuxer: &Arc<Demuxer>,
+    name: String,
+) -> Result<()> {
+    let demuxer = demuxer.clone();
+    thread::Builder::new()
+        .name(format!("demux {name}"))
+        .spawn(move || {
+            guarded(&demuxer.shared, &name, || {
+                demux(feed, &demuxer, &name);
+                Ok(())
+            });
+        })
+        .context("starting the demux thread")?;
+    Ok(())
 }
 
 /// The commands sent since the decode thread last looked.

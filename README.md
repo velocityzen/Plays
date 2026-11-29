@@ -22,7 +22,8 @@ GPU-accelerated UI framework.
   one block
 - Streams: HTTP(S), HLS, DASH, RTMP, RTSP. A live one paused at its live
   edge plays on from where it is now; a live HLS one seeks back as far as
-  its server keeps, and End goes live again
+  its server keeps, any other as far as it was recorded (2 GB, in the
+  cache folder, gone as it closes), and End goes live again
 - Play/pause, seek, loop, volume and mute in each block
 - Speed from 0.25× to 4×, the sound at its own pitch
 - Frame-accurate scrubbing and frame stepping
@@ -236,7 +237,6 @@ mkdir ($nu.user-autoload-dirs | first); plays completions nushell | save -f ($nu
 What Plays could do and doesn't yet. What platforms, devices and protocols
 don't allow is in [docs/failures.md](docs/failures.md).
 
-- Live streams but HLS can't be seeked.
 - HDR goes brighter than SDR white only on macOS, and is tone mapped by
   its scenes' peaks, not by HDR10+'s own curves or Dolby Vision's trims.
 - ASS and SSA lines don't turn, stretch one way or blur, clip only to
