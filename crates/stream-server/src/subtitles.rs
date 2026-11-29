@@ -155,6 +155,9 @@ pub(crate) fn read(
 
     let time_base = f64::from(time_base);
     let mut words = Words::of_track(parameters.id(), &decoder, encoding, class);
+    if let SubtitleSource::File { .. } = subtitles {
+        words.lengths_given = ffmpeg_safe::lengths_given(input.format().name(), parameters.id());
+    }
     // FFmpeg drops a WebVTT file's STYLE and REGION blocks.
     if let SubtitleSource::File { path, .. } = subtitles
         && input.format().name() == "webvtt"
@@ -385,12 +388,13 @@ impl Gathered {
 
 /// When a decoded `subtitle` of `packet` starts and ends, on the media's
 /// timeline, which starts at `offset` in its timestamps, `time_base` apart;
-/// no end for one shown till the next.
+/// no end for one shown `till_next`, and as it starts for a line of no
+/// length where its file's lines are each given theirs (`lengths_given`).
 fn times(
     subtitle: &ffmpeg::Subtitle,
     packet: &ffmpeg::Packet,
     (time_base, offset): (f64, f64),
-    till_next: bool,
+    (till_next, lengths_given): (bool, bool),
 ) -> Option<(f64, Option<f64>)> {
     let decoded = subtitle
         .pts()
@@ -406,6 +410,8 @@ fn times(
     let start = base + f64::from(subtitle.start()) / 1000.0;
     let end = match subtitle.end() {
         u32::MAX if till_next => None,
+        // A line of no length (FFmpeg ends a text line of any).
+        0 if lengths_given => Some(start),
         0 | u32::MAX if packet.duration() > 0 => Some(base + packet.duration() as f64 * time_base),
         0 | u32::MAX => Some(start + UNKNOWN_LENGTH),
         end => Some(base + f64::from(end) / 1000.0),
@@ -427,6 +433,9 @@ struct Words<'a> {
     defaults: Defaults,
     /// Whether its cues are given as they show, each till the next.
     till_next: bool,
+    /// Whether its file gives each line its length, so one of no length
+    /// shows nothing (`ffmpeg_safe::lengths_given`).
+    lengths_given: bool,
     /// Whether it's SubRip, read as its packets have it, into `line`.
     srt: bool,
     /// Whether it's WebVTT, read as its packets have it, looking as its
@@ -462,6 +471,7 @@ impl<'a> Words<'a> {
             script,
             defaults,
             till_next: ffmpeg_safe::shown_till_next(id),
+            lengths_given: false,
             srt: id == ffmpeg::codec::Id::SUBRIP,
             webvtt: id == ffmpeg::codec::Id::WEBVTT,
             header: webvtt::Header::default(),
@@ -503,7 +513,8 @@ impl<'a> Words<'a> {
             }
         }
         let subtitle = &subtitle.0;
-        let (start, end) = times(subtitle, packet, (time_base, offset), self.till_next)?;
+        let shown = (self.till_next, self.lengths_given);
+        let (start, end) = times(subtitle, packet, (time_base, offset), shown)?;
         Some((start, end, self.texts(subtitle, packet)))
     }
 

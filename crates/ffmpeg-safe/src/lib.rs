@@ -30,6 +30,6 @@ pub use stream::{
 };
 pub use subtitle::{
     SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, fitted_to_height,
-    shown_till_next, subtitle_decoder, subtitle_position,
+    lengths_given, shown_till_next, subtitle_decoder, subtitle_position,
 };
 pub use tag::{tag, tags};

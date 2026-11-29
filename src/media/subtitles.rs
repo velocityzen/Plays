@@ -77,6 +77,9 @@ pub struct SubtitleDecoder {
     defaults: Defaults,
     /// Whether its cues are given as they show, each till the next.
     till_next: bool,
+    /// Whether its file gives each line its length, so one of no length
+    /// shows nothing (`ffmpeg_safe::lengths_given`).
+    lengths_given: bool,
     /// Whether its bitmaps' canvas is fitted to the picture's height.
     fitted: bool,
     /// What a VobSub track's index says of how its subpictures show; and
@@ -159,6 +162,7 @@ impl SubtitleDecoder {
             time_base: f64::from(time_base),
             canvas,
             till_next: ffmpeg_safe::shown_till_next(parameters.id()),
+            lengths_given: false,
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
             vobsub: vobsub_index(parameters),
             pgs: (parameters.id() == codec::Id::HDMV_PGS_SUBTITLE).then(pgs::Crops::default),
@@ -194,6 +198,7 @@ impl SubtitleDecoder {
             script: None,
             defaults: Defaults::default(),
             till_next: false,
+            lengths_given: false,
             fitted: false,
             vobsub: vobsub::Index::default(),
             pgs: None,
@@ -207,6 +212,14 @@ impl SubtitleDecoder {
             cea708: None,
             showing: None,
         }
+    }
+
+    /// As it is, each line of its file `given` its length, or not, so
+    /// one of no length shows nothing where it is.
+    #[must_use]
+    pub fn lengths_given(mut self, given: bool) -> Self {
+        self.lengths_given = given;
+        self
     }
 
     /// Decoding the DTVCC packets of a picture's pairs, CEA-708's
@@ -319,6 +332,9 @@ impl SubtitleDecoder {
         let start = base + f64::from(subtitle.start()) / 1000.0;
         let end = match subtitle.end() {
             u32::MAX if self.till_next => None,
+            // A line of no length (FFmpeg ends a text line of any), where
+            // its file gives each its length.
+            0 if self.lengths_given => return None,
             0 | u32::MAX => {
                 (packet.duration() > 0).then(|| base + packet.duration() as f64 * self.time_base)
             }

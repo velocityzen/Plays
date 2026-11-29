@@ -80,7 +80,7 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 ## Subtitles
 
 - SubRip: in Matroska and beside the video, UTF-8 and Windows-1251, its
-  markup
+  markup; a line of no length, beside the video and in Matroska
 - WebVTT: beside the video, placed by its line; in Matroska and WebM; in
   MP4 and Matroska's `S_TEXT/WEBVTT`, which FFmpeg can't decode
 - MP4 timed text: its default style, karaoke, links and blinking text

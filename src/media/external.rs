@@ -486,7 +486,11 @@ impl SubtitleFile {
             fonts,
             None,
         )?
-        .in_file(path, id);
+        .in_file(path, id)
+        .lengths_given(ffmpeg_safe::lengths_given(
+            input.format().name(),
+            parameters.id(),
+        ));
         // FFmpeg drops a WebVTT file's STYLE and REGION blocks.
         if input.format().name() == "webvtt" {
             decoder = decoder.styled(webvtt_header(path));

@@ -3,6 +3,8 @@
 Per format: what's read and drawn, and what's left, by Linear ticket.
 FFmpeg 9.1 decodes; text reaches the crate as ASS events or plain text,
 bitmaps as palette indices, but what the crate reads from its packets.
+A text file's line of no length shows nothing, on screen and cast; a
+Matroska block's shows till the next on screen, a while cast.
 
 ## ASS and SSA
 

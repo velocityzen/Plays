@@ -320,6 +320,40 @@ fn a_sup_files_segments_are_decoded_in_its_order_each_composition_timed_last() {
 }
 
 #[test]
+fn a_text_files_line_of_no_length_shows_nothing_a_matroska_blocks_till_the_next() {
+    let srt = "1\n00:00:01,000 --> 00:00:01,000\nNothing\n\n\
+               2\n00:00:02,000 --> 00:00:03,000\nHello\n";
+    let folder = folder_of("no-length", &[("Movie.srt", srt)]);
+    let video = Video::default();
+    let shown = |path: &Path| {
+        let cues = cues_in(path, 0, &video);
+        let shown = cues.iter().map(|cue| {
+            let texts = cue.content.iter().flat_map(|content| &content.texts);
+            let words: Vec<_> = texts.map(|text| text.text.as_str()).collect();
+            (cue.start, cue.end, words.join("\n"))
+        });
+        shown.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shown(&folder.join("Movie.srt")),
+        [(2.0, Some(3.0), "Hello".to_owned())]
+    );
+    let mks = crate::media::tests::made::made_from(
+        "ffmpeg",
+        "external/no-length.mks",
+        &[("s.srt", srt)],
+        &["-i", "s.srt", "-c:s", "copy", "-f", "matroska"],
+    );
+    assert_eq!(
+        shown(&mks),
+        [
+            (1.0, None, "Nothing".to_owned()),
+            (2.0, Some(3.0), "Hello".to_owned())
+        ]
+    );
+}
+
+#[test]
 fn ffmpegs_picture_samples_show_what_ffmpeg_decodes_of_them() {
     let video = Video::default();
     let shown = |name, stream| sample(name).map(|path| pictures(&cues_in(&path, stream, &video)));
@@ -450,9 +484,10 @@ const TEXT_SAMPLES: [(&str, usize, Lines); 11] = [
             ),
         ],
     ),
+    // Its two lines of no length show nothing.
     (
         "SubRip_capability_tester.srt",
-        37,
+        35,
         &[
             (20_501, "This text should be in the normal position..."),
             (31_501, "First text"),
@@ -526,6 +561,12 @@ fn ffmpegs_text_samples_keep_how_their_lines_look() {
             assert!(colours.contains(&Some(colour)), "{colours:?}");
         }
         assert_eq!(text.fonts, [Arc::from("Webdings")]);
+    }
+    // Its lines of no length, at 0 and 4.5 s.
+    for at in [0.0, 4.5] {
+        if let Some(texts) = texts("SubRip_capability_tester.srt", at) {
+            assert!(texts.is_empty(), "at {at}: {texts:?}");
+        }
     }
     if let Some(placed) = texts("SubRip_capability_tester.srt", 22.501) {
         let placed: Vec<_> = placed.iter().map(|text| text.placement).collect();

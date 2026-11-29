@@ -5,8 +5,8 @@ use ffmpeg_next::codec::subtitle::{Ass, Rect, Text};
 use ffmpeg_next::{Packet, Rational, Subtitle, codec, decoder, ffi};
 
 use super::{
-    SubtitleText, ass_line, block_addition, cue_settings, fitted_to_height, shown_till_next,
-    subtitle_decoder, subtitle_position,
+    SubtitleText, ass_line, block_addition, cue_settings, fitted_to_height, lengths_given,
+    shown_till_next, subtitle_decoder, subtitle_position,
 };
 
 /// What `text` reads of a rect holding `ass` as its ASS line and `text`
@@ -176,6 +176,24 @@ fn only_pgs_canvases_are_fitted_to_the_pictures_height() {
         codec::Id::XSUB,
     ] {
         assert!(!fitted_to_height(stretched), "{stretched:?}");
+    }
+}
+
+#[test]
+fn a_text_files_lines_are_given_their_lengths_but_matroskas_and_pictures_arent() {
+    for (format, id, given) in [
+        ("srt", codec::Id::SUBRIP, true),
+        ("webvtt", codec::Id::WEBVTT, true),
+        ("ass", codec::Id::ASS, true),
+        ("microdvd", codec::Id::MICRODVD, true),
+        ("mov,mp4,m4a,3gp,3g2,mj2", codec::Id::MOV_TEXT, true),
+        ("matroska,webm", codec::Id::SUBRIP, false),
+        ("matroska,webm", codec::Id::ASS, false),
+        ("sup", codec::Id::HDMV_PGS_SUBTITLE, false),
+        ("vobsub", codec::Id::DVD_SUBTITLE, false),
+        ("mpegts", codec::Id::DVB_SUBTITLE, false),
+    ] {
+        assert_eq!(lengths_given(format, id), given, "{format}, {id:?}");
     }
 }
 

@@ -173,6 +173,34 @@ fn cues_in((path, stream): (std::path::PathBuf, usize), class: Option<&str>) -> 
 }
 
 #[test]
+fn a_text_files_line_of_no_length_is_cast_as_nothing_a_matroska_blocks_a_while() {
+    let srt = "1\n00:00:01,000 --> 00:00:01,000\nNothing\n\n\
+               2\n00:00:02,000 --> 00:00:03,000\nHello\n";
+    let srt = written("no-length", "s.srt", srt);
+    let shown = |cues: &[Cue]| -> Vec<(f64, f64, String)> {
+        let text = |cue: &Cue| cue.texts[0].text.clone();
+        cues.iter()
+            .map(|cue| (cue.start, cue.end, text(cue)))
+            .collect()
+    };
+    assert_eq!(shown(&cues_of(srt.clone())), [(2.0, 3.0, "Hello".into())]);
+    // A Matroska block of no length shows a while.
+    let mks = srt.with_file_name("s.mks");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&srt)
+        .args(["-c:s", "copy", "-f", "matroska"])
+        .arg(&mks)
+        .status()
+        .expect("ffmpeg makes the test's Matroska");
+    assert!(made.success());
+    assert_eq!(
+        shown(&cues_of(mks)),
+        [(1.0, 5.0, "Nothing".into()), (2.0, 3.0, "Hello".into())]
+    );
+}
+
+#[test]
 fn an_srt_cue_goes_where_its_tag_puts_it() {
     let srt = "1\n00:00:00,200 --> 00:00:01,000\n{\\an8}Up\n\n\
                2\n00:00:01,200 --> 00:00:01,900\nDown\n\n";
