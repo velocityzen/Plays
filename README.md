@@ -22,8 +22,9 @@ GPU-accelerated UI framework.
   one block
 - Streams: HTTP(S), HLS, DASH, RTMP, RTSP. A live one paused at its live
   edge plays on from where it is now; a live HLS one seeks back as far as
-  its server keeps, any other as far as it was recorded (2 GB, in the
-  cache folder, gone as it closes), and End goes live again
+  its server keeps, any other as far as it was recorded (2 GB by default,
+  set in Settings → Playback, in the cache folder, gone as it closes), and
+  End goes live again
 - Play/pause, seek, loop, volume and mute in each block
 - Speed from 0.25× to 4×, the sound at its own pitch
 - Frame-accurate scrubbing and frame stepping

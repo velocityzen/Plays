@@ -1,7 +1,7 @@
 use hegel::TestCase;
 use hegel::generators as gs;
 
-use super::tests::{of, recording};
+use super::tests::{CAPACITY, of, recording};
 use super::*;
 
 /// A packet of a stream, the recording's or not, of any times, flags and

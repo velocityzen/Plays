@@ -22,9 +22,6 @@ use parking_lot::{Condvar, Mutex};
 use super::AV_TIME_BASE;
 use super::demux::{Feed, Landing, READ_AGAIN_WAIT, packet_time, read_to};
 
-/// How much of a live stream is kept, at most: about 35 minutes of 1080p
-/// at 8 Mbit/s.
-pub(super) const CAPACITY: u64 = 2 * 1024 * 1024 * 1024;
 /// How far apart the keyframes kept of a stream other than a picture are,
 /// at least, in seconds: each of a sound's packets is one.
 const KEY_SPACING: f64 = 1.0;
@@ -112,11 +109,11 @@ fn folder() -> PathBuf {
     plays.join("timeshift")
 }
 
-/// A recording of `streams` up to `CAPACITY` in a file of its own, never
-/// left behind: it's gone from its folder once open. Seeks go by stream
-/// `by`.
-pub(super) fn record(streams: Vec<Stream>, by: usize) -> io::Result<Recorder> {
-    record_in(&folder(), CAPACITY, streams, by)
+/// A recording of `streams` up to `capacity` bytes in a file of its own,
+/// never left behind: it's gone from its folder once open. Seeks go by
+/// stream `by`.
+pub(super) fn record(streams: Vec<Stream>, by: usize, capacity: u64) -> io::Result<Recorder> {
+    record_in(&folder(), capacity, streams, by)
 }
 
 fn record_in(
@@ -126,10 +123,7 @@ fn record_in(
     by: usize,
 ) -> io::Result<Recorder> {
     static MADE: AtomicU64 = AtomicU64::new(0);
-    assert!(
-        (HEADER as u64..=u64::from(u32::MAX)).contains(&capacity),
-        "a recording of {capacity} bytes"
-    );
+    assert!(capacity >= HEADER as u64, "a recording of {capacity} bytes");
     fs::create_dir_all(folder)?;
     let name = format!(
         "{}-{}",
@@ -202,7 +196,7 @@ pub(super) fn keep(
 
 impl Recorder {
     /// Keep `packet`, giving up the oldest for room; whether it was kept:
-    /// not one bigger than the whole recording.
+    /// not one bigger than the whole recording, or than a record says.
     pub(super) fn record(&mut self, packet: &Packet) -> io::Result<bool> {
         let shift = &*self.shift;
         let data = packet.data().unwrap_or_default();
@@ -211,7 +205,7 @@ impl Recorder {
             + ffmpeg_safe::packet_side_data(packet)
                 .map(|(_, bytes)| SIDE_HEADER + bytes.len())
                 .sum::<usize>();
-        if length as u64 > shift.capacity {
+        if length as u64 > shift.capacity || u32::try_from(length).is_err() {
             return Ok(false);
         }
         put_together(&mut self.record, packet, data, length);
@@ -284,8 +278,8 @@ impl Recorder {
 fn put_together(record: &mut Vec<u8>, packet: &Packet, data: &[u8], length: usize) {
     record.clear();
     let sides = ffmpeg_safe::packet_side_data(packet).count();
-    // Each fits: the record is no longer than the recording, whose
-    // length fits a `u32`.
+    // Each fits: the record's length fits a `u32`, and so does each part
+    // of it.
     for word in [length, packet.stream()] {
         record.extend_from_slice(&(word as u32).to_le_bytes());
     }

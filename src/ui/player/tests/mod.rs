@@ -23,6 +23,57 @@ fn opened(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Entity
     block(cx).unwrap()
 }
 
+#[gpui::test]
+fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppContext) {
+    use crate::media::tests::{http, stream_media};
+
+    let (window, mut cx) = testing::start(cx);
+    let addr = http::serve_live(stream_media().join("stream.ts"), 4.0);
+    let live = || Source::parse_url(&format!("http://{addr}/live.ts")).unwrap();
+    let recording = |megabytes, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Settings::update(cx, false, |s| s.live_recording_megabytes = megabytes));
+    };
+    let seeks_back = |block: &Entity<PlayerView>, cx: &mut VisualTestContext| {
+        let known = testing::wait_until(cx, |cx| {
+            block.read_with(cx, |view, _| view.player().is_known())
+        });
+        assert!(known, "it opens");
+        block.read_with(cx, |view, _| {
+            assert!(view.player().is_live());
+            view.player().seeks_back()
+        })
+    };
+    let players = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |workspace, _| workspace.players())
+            .unwrap()
+    };
+    let open = |cx: &mut VisualTestContext| {
+        let before = players(cx).len();
+        window
+            .update(cx, |workspace, _, cx| {
+                workspace.open_sources(vec![live()], cx)
+            })
+            .unwrap();
+        let opened = testing::wait_until(cx, |cx| players(cx).len() > before);
+        assert!(opened, "a block for it");
+        players(cx).pop().unwrap()
+    };
+
+    let block = open(&mut cx);
+    assert!(seeks_back(&block, &mut cx), "recorded, 2 GB by default");
+    recording(0, &mut cx);
+    let unrecorded = open(&mut cx);
+    assert!(!seeks_back(&unrecorded, &mut cx), "none recorded");
+
+    // Another stream in a block's place, as it's set now.
+    block.update(&mut cx, |view, cx| view.switch_to(live(), true, cx));
+    assert!(!seeks_back(&block, &mut cx));
+    recording(512, &mut cx);
+    unrecorded.update(&mut cx, |view, cx| view.switch_to(live(), true, cx));
+    assert!(seeks_back(&unrecorded, &mut cx));
+}
+
 /// How `block` shows its picture, and its audio and subtitle delays.
 fn set(block: &Entity<PlayerView>, cx: &VisualTestContext) -> (Adjustments, f64, f64) {
     block.read_with(cx, |view, _| {

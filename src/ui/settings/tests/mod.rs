@@ -257,6 +257,28 @@ fn volumes_past_full_in_the_file_show_at_full(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn picking_how_much_of_a_live_stream_is_recorded_sets_it(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let recorded =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().live_recording());
+    click(&mut settings, "pane-Playback");
+    testing::scroll_to(&mut settings, "live-recording-Off");
+    assert_eq!(recorded(&mut settings), 2 << 30, "the default");
+    for (choice, bytes) in [
+        ("live-recording-Off", 0),
+        ("live-recording-512 MB", 512 << 20),
+        ("live-recording-1 GB", 1 << 30),
+        ("live-recording-4 GB", 4 << 30),
+        ("live-recording-8 GB", 8 << 30),
+        ("live-recording-2 GB", 2 << 30),
+    ] {
+        click(&mut settings, choice);
+        assert_eq!(recorded(&mut settings), bytes, "{choice}");
+    }
+}
+
+#[gpui::test]
 fn picking_how_panels_show_the_video_sets_it(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);

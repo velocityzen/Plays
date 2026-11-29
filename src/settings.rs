@@ -425,6 +425,9 @@ pub struct Settings {
     /// within a while (`progress::KEEP_DAYS`).
     pub resume_files: bool,
     pub seek_step_seconds: u32,
+    /// How much of a live stream but HLS is recorded as it plays, to seek
+    /// back and pause in, in megabytes: none, it isn't.
+    pub live_recording_megabytes: u32,
     /// Mark where a file's chapters start on its seek bar.
     pub chapter_marks: bool,
     pub video_fit: VideoFit,
@@ -481,6 +484,7 @@ impl Default for Settings {
             resume_files: true,
             // How far the arrow keys seek.
             seek_step_seconds: 5,
+            live_recording_megabytes: 2048,
             chapter_marks: true,
             video_fit: VideoFit::Contain,
             max_resolution: MaxResolution::P1080,
@@ -646,6 +650,12 @@ impl Settings {
                 1.0
             }
         })
+    }
+
+    /// How much of a live stream but HLS is recorded, in bytes: none, it
+    /// isn't.
+    pub fn live_recording(&self) -> u64 {
+        u64::from(self.live_recording_megabytes) * 1024 * 1024
     }
 
     /// How long an empty window rests before its screensaver starts: a

@@ -35,6 +35,9 @@ pub struct PlayerOptions {
     pub volume: f32,
     pub max_short_side: Option<u32>,
     pub hardware_decoding: bool,
+    /// How much of a live stream but HLS is recorded to seek back in, in
+    /// bytes: none, it isn't.
+    pub live_recording: u64,
     /// The audio and subtitles to play as it opens.
     pub wanted: Wanted,
 }
@@ -215,6 +218,7 @@ impl Player {
             DecodeOptions {
                 max_short_side: options.max_short_side,
                 hardware: options.hardware_decoding,
+                live_recording: options.live_recording,
             },
             options.wanted,
             receiver,

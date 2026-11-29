@@ -204,9 +204,10 @@ sound heard. No sound, wall time. A gap in the sound plays as silence.
   a live stream going live is opened again where it is now. A seek waiting
   interrupts a read waiting on the network
 - `src/media/decoder/timeshift.rs`: a live stream but HLS, recorded by a
-  thread of its own into a file of up to 2 GB, unlinked once open, the
-  newest in place of the oldest; the demux thread reads it as the stream,
-  seeking by the keyframes kept, and going live at the newest
+  thread of its own into a file as big as Settings says (2 GB by default),
+  unlinked once open, the newest in place of the oldest; the demux thread
+  reads it as the stream, seeking by the keyframes kept, and going live at
+  the newest
 - `src/media/decoder/mod.rs`: decodes only while its queues have room
 - `src/media/decoder/video.rs`, `audio.rs`, `convert.rs`: decoders, pictures
 - `src/media/decoder/layers.rs`: Dolby Vision profile 7's enhancement layer,

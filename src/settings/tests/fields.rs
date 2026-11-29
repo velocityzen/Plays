@@ -61,6 +61,16 @@ fn takes_what_the_window_offers() {
     assert_eq!(set("theme", json!("dark")).theme, ThemeMode::Dark);
     assert_eq!(set("columns", json!(3)).columns, 3);
     assert_eq!(set("seek_step_seconds", json!(30)).seek_step_seconds, 30);
+    let recording = set("live_recording_megabytes", json!(0));
+    assert_eq!(
+        (
+            recording.live_recording_megabytes,
+            recording.live_recording()
+        ),
+        (0, 0)
+    );
+    let recording = set("live_recording_megabytes", json!(512));
+    assert_eq!(recording.live_recording(), 512 * 1024 * 1024);
     assert_eq!(
         set("several_files", json!("playlist")).several_files,
         SeveralFiles::Playlist
@@ -152,6 +162,10 @@ fn turns_the_rest_away_saying_what_it_takes() {
     assert_eq!(
         set("seek_step_seconds", json!(7)),
         "seek_step_seconds is one of 5, 10, 30, 60"
+    );
+    assert_eq!(
+        set("live_recording_megabytes", json!(100)),
+        "live_recording_megabytes is one of 0, 512, 1024, 2048, 4096, 8192"
     );
     assert_eq!(
         set("several_files", json!("shuffled")),

@@ -3,6 +3,9 @@ use std::sync::atomic::AtomicBool;
 use super::*;
 use crate::files::test_folder;
 
+/// As much as Plays records by default.
+pub(super) const CAPACITY: u64 = 2 * 1024 * 1024 * 1024;
+
 /// A picture's stream and a sound's, in milliseconds.
 pub(super) fn streams() -> Vec<Stream> {
     let stream = |picture| Stream {
@@ -88,6 +91,15 @@ fn a_packet_reads_back_as_it_was_recorded() {
     for packet in &packets {
         assert_eq!(of(&reader.read().unwrap()), of(packet));
     }
+}
+
+#[test]
+fn a_recording_bigger_than_four_gigabytes_keeps_what_it_records() {
+    let mut recorder = recording("timeshift-big", 8 << 30);
+    let mut reader = recorder.reader(never);
+    let packet = packet(0, 40, true, b"picture");
+    assert!(recorder.record(&packet).unwrap());
+    assert_eq!(of(&reader.read().unwrap()), of(&packet));
 }
 
 #[test]

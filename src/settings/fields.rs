@@ -68,6 +68,15 @@ pub const SCREENSAVER_MINUTES: [(u32, &str); 6] = [
 
 pub const SEEK_STEPS: [(u32, &str); 4] = [(5, "5 s"), (10, "10 s"), (30, "30 s"), (60, "60 s")];
 
+pub const LIVE_RECORDINGS: [(u32, &str); 6] = [
+    (0, "Off"),
+    (512, "512 MB"),
+    (1024, "1 GB"),
+    (2048, "2 GB"),
+    (4096, "4 GB"),
+    (8192, "8 GB"),
+];
+
 pub const FITS: [(VideoFit, &str); 2] = [(VideoFit::Contain, "Fit"), (VideoFit::Cover, "Fill")];
 
 pub const VISUALIZERS: [(Visualizer, &str); 2] =
@@ -229,6 +238,12 @@ const FIELDS: &[Field] = &[
         "Seek step",
         "Playback",
         Kind::Choice(|| choices(&SEEK_STEPS)),
+    ),
+    Field::new(
+        "live_recording_megabytes",
+        "Record live streams",
+        "Playback",
+        Kind::Choice(|| choices(&LIVE_RECORDINGS)),
     ),
     Field::new("master_volume", "Master volume", "Audio", PERCENT),
     Field::new("audio_output.device", "Output", "Audio", Kind::Output),

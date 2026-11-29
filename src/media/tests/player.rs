@@ -149,16 +149,45 @@ fn a_live_stream_paused_behind_live_plays_on_from_where_it_paused() {
 /// of it, as fast as it plays; and a player playing it, once it has
 /// started.
 fn playing_live_ts() -> Player {
+    let player = playing_live_ts_recording(options(true, false).live_recording);
+    assert!(player.seeks_back());
+    player
+}
+
+/// A live MPEG-TS stream playing, of whose `live_recording` bytes are
+/// recorded.
+fn playing_live_ts_recording(live_recording: u64) -> Player {
     let addr = http::serve_live(stream_media().join("stream.ts"), 4.0);
     let source = Source::parse_url(&format!("http://{addr}/live.ts")).unwrap();
-    let mut player = Player::open(source, None, options(true, false));
+    let options = PlayerOptions {
+        live_recording,
+        ..options(true, false)
+    };
+    let mut player = Player::open(source, None, options);
     let started = wait_until(Duration::from_secs(10), || {
         player.tick();
         player.has_started() && player.frame_pts().is_some()
     });
     assert!(started, "{:?}", player.error());
-    assert!(player.is_live() && player.seeks_back());
+    assert!(player.is_live());
     player
+}
+
+#[test]
+fn a_live_stream_its_server_keeps_nothing_of_seeks_back_as_far_as_is_recorded() {
+    // About a second and a half of its 4.
+    let mut player = playing_live_ts_recording(64 * 1024);
+    assert!(player.seeks_back());
+    played_to(&mut player, 3.0);
+    player.seek(-100.0);
+    let oldest = landed(&mut player);
+    assert!(oldest > 1.0, "the oldest kept, not {oldest}");
+}
+
+#[test]
+fn a_live_stream_its_server_keeps_nothing_of_isnt_seeked_back_where_none_is_recorded() {
+    let player = playing_live_ts_recording(0);
+    assert!(!player.seeks_back());
 }
 
 /// Tick `player` until it shows `time` or later; where it shows.

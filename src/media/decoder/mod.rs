@@ -197,6 +197,9 @@ pub struct DecodeOptions {
     pub max_short_side: Option<u32>,
     /// Decode video on the GPU when possible.
     pub hardware: bool,
+    /// How much of a live stream but HLS is recorded to seek back in, in
+    /// bytes: none, it isn't.
+    pub live_recording: u64,
 }
 
 pub fn spawn(
@@ -816,7 +819,7 @@ fn run(
     // server keeps does: taken from its first packet.
     let live = source.is_network() && input.duration() <= 0;
     let start_offset = media_start(&decoders).filter(|_| !live);
-    let recorder = recorder(&input, &decoders, live, &name);
+    let recorder = recorder(&input, &decoders, live, options.live_recording, &name);
     // Read by the recording's thread alone from now on.
     recorded.store(recorder.is_some(), Ordering::Relaxed);
     let mut info = media_info(source, &input, &decoders, tracks, start_offset);
@@ -1136,16 +1139,18 @@ fn interrupt(
     }
 }
 
-/// A live stream's recording, to seek back in, unless its server keeps
-/// what it plays, as HLS's does; none if it can't be made. Seeks go by the
-/// picture the decoders play, else the sound.
+/// A live stream's recording of up to `capacity` bytes, to seek back in,
+/// unless its server keeps what it plays, as HLS's does, or none is asked
+/// for; none if it can't be made. Seeks go by the picture the decoders
+/// play, else the sound.
 fn recorder(
     input: &ffmpeg::format::context::Input,
     decoders: &Decoders,
     live: bool,
+    capacity: u64,
     name: &str,
 ) -> Option<timeshift::Recorder> {
-    if !live || input.format().name() == "hls" {
+    if !live || capacity == 0 || input.format().name() == "hls" {
         return None;
     }
     let streams = input
@@ -1160,7 +1165,7 @@ fn recorder(
         .selected(TrackKind::Video)
         .or(decoders.selected(TrackKind::Audio))
         .unwrap_or(0);
-    timeshift::record(streams, by)
+    timeshift::record(streams, by, capacity)
         .inspect_err(|err| log::warn!("{name}: it won't seek, as it can't be recorded: {err}"))
         .ok()
 }

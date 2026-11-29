@@ -281,6 +281,7 @@ impl PlayerView {
                 volume: settings.default_volume(),
                 max_short_side: settings.max_resolution.short_side(),
                 hardware_decoding: settings.hardware_decoding,
+                live_recording: settings.live_recording(),
                 wanted,
             },
         );
@@ -502,6 +503,7 @@ impl PlayerView {
             volume: player.volume(),
             max_short_side: settings.max_resolution.short_side(),
             hardware_decoding: settings.hardware_decoding,
+            live_recording: settings.live_recording(),
             wanted,
         };
         let muted = player.is_muted();

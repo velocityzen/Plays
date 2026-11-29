@@ -30,6 +30,7 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         volume: 1.0,
         max_short_side: None,
         hardware_decoding: false,
+        live_recording: crate::settings::Settings::default().live_recording(),
         wanted: Wanted::default(),
     }
 }

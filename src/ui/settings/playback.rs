@@ -106,6 +106,21 @@ impl Pane for PlaybackPane {
                     Segmented::new("seek-step", &fields::SEEK_STEPS, s.seek_step_seconds)
                         .on_select(|&v, _, cx| set("seek_step_seconds", v, cx)),
                 ),
+                row(
+                    "Record live streams",
+                    Some(
+                        "As much as is kept to seek back and pause in, but HLS's: in the \
+                         cache folder, gone as the stream closes. Opened from now on"
+                            .into(),
+                    ),
+                    theme,
+                    Segmented::new(
+                        "live-recording",
+                        &fields::LIVE_RECORDINGS,
+                        s.live_recording_megabytes,
+                    )
+                    .on_select(|&v, _, cx| set("live_recording_megabytes", v, cx)),
+                ),
             ],
         )]
     }

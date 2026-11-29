@@ -57,6 +57,7 @@ fn a_video_is_wide_by_its_size_and_its_pixels_shape_or_where_unknown() {
 const OPTIONS: DecodeOptions = DecodeOptions {
     max_short_side: None,
     hardware: false,
+    live_recording: 0,
 };
 
 #[test]
