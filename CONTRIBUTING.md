@@ -282,8 +282,14 @@ Small files in `tests/fixtures`, committed so tests run without the
 `ffmpeg` tool. `script/make-fixtures` makes them again and lists what each
 is; it needs `ffmpeg` with `libx264`. Run it only to change them.
 
-FFmpeg's subtitle samples (`fate-suite.ffmpeg.org/sub`) go in
-`ignore/subtitles`, not committed; a test skips each one not there.
+Other projects' subtitle test files go in `ignore/subtitles`, not
+committed; a test or smoke run skips each one not there:
+
+- FFmpeg's samples (`fate-suite.ffmpeg.org/sub`), as they are
+- `libass/sub1.ass`: libass's `compare/test/sub1.ass`
+- `libpgs-js/test.sup`: libpgs-js's `tests/files/test.sup`
+- `wpt/line_0.vtt`: web-platform-tests'
+  `webvtt/rendering/cues-with-video/processing-model/support/line_0.vtt`
 
 ### Smoke runs
 
@@ -308,6 +314,9 @@ Scenarios:
 - `several`: two videos and a sound in one window
 - `close`: ⌘W closes the blocks, then the window, and the app quits
 - `subtitles`: the subtitles beside a video off and on again
+- `subtitles-ass`, `subtitles-webvtt-line`, `subtitles-pgs`: the same of
+  `ignore/subtitles`' libass, WebVTT and PGS test files beside a copy of
+  the video
 - `step-back`: a frame forward and two back through B-frames
 - `float-on-top`: floats while playing, Settings with it, as the system
   has it (the level on macOS, `_NET_WM_STATE_ABOVE` on X11)

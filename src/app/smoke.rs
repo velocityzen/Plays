@@ -72,6 +72,12 @@ pub enum Scenario {
     Close,
     /// Subtitles beside the video turn off and on again.
     Subtitles,
+    /// The same of libass's own ASS test file.
+    SubtitlesAss,
+    /// The same of web-platform-tests' WebVTT cue that its settings place.
+    SubtitlesWebvttLine,
+    /// The same of libpgs-js's own PGS test file.
+    SubtitlesPgs,
     /// Stepping a frame forward and back, through B-frames.
     StepBack,
     /// Floating on top while playing, as the system sees the windows.
@@ -84,11 +90,14 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
         Self::Subtitles,
+        Self::SubtitlesAss,
+        Self::SubtitlesWebvttLine,
+        Self::SubtitlesPgs,
         Self::StepBack,
         Self::FloatOnTop,
         Self::Windows,
@@ -101,11 +110,48 @@ impl Scenario {
             Self::Several => "several",
             Self::Close => "close",
             Self::Subtitles => "subtitles",
+            Self::SubtitlesAss => "subtitles-ass",
+            Self::SubtitlesWebvttLine => "subtitles-webvtt-line",
+            Self::SubtitlesPgs => "subtitles-pgs",
             Self::StepBack => "step-back",
             Self::FloatOnTop => "float-on-top",
             Self::Windows => "windows",
             Self::Cli => "cli",
         }
+    }
+
+    /// The test file of another project's it plays, if it's one that does.
+    fn sample(self) -> Option<Sample> {
+        let (file, at, shows): (_, _, &[_]) = match self {
+            // A rotating A from 0 to 4 s, in a font of its own.
+            Self::SubtitlesAss => ("libass/sub1.ass", 0.5, &["A (styled)"]),
+            Self::SubtitlesWebvttLine => {
+                ("wpt/line_0.vtt", 0.5, &["This is a test subtitle (placed)"])
+            }
+            // "Hello World!" from 1 to 2 s, on a canvas of 128×64.
+            Self::SubtitlesPgs => ("libpgs-js/test.sup", 1.5, &["a picture at 3%, 50%"]),
+            _ => return None,
+        };
+        Some(Sample { file, at, shows })
+    }
+}
+
+/// Another project's own subtitles test file, in `ignore/subtitles` as it's
+/// theirs to give out, played beside clip.mp4, and what it shows when.
+#[derive(Clone, Copy)]
+struct Sample {
+    file: &'static str,
+    /// When to look, within clip.mp4's 2 seconds.
+    at: f64,
+    /// What shows then, as `showing` has it.
+    shows: &'static [&'static str],
+}
+
+impl Sample {
+    fn path(self) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("ignore/subtitles")
+            .join(self.file)
     }
 }
 
@@ -128,19 +174,30 @@ pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
         eprintln!("usage: plays --smoke <{}>", names.join("|"));
         std::process::exit(2);
     };
+    if let Some(sample) = scenario.sample()
+        && !sample.path().is_file()
+    {
+        println!(
+            "smoke {}: skipped, no ignore/subtitles/{}",
+            scenario.name(),
+            sample.file
+        );
+        std::process::exit(0);
+    }
     if scenario == Scenario::Cli {
         // Smoke builds have no socket of their own: this one answers where
         // the command line's processes, inheriting it, ask.
-        let socket = cli_folder().join("plays.sock");
+        let socket = run_folder().join("plays.sock");
         // SAFETY: at start, before any other thread runs.
         unsafe { std::env::set_var(api::socket::VARIABLE, socket) };
     }
     (Some(scenario), args.into_iter().skip(2).collect())
 }
 
-/// The `cli` scenario's socket's folder: in this user's runtime folder,
-/// on Linux, not the temporary folder everyone shares; macOS's is theirs.
-fn cli_folder() -> PathBuf {
+/// This run's own folder, for the `cli` scenario's socket and the files a
+/// sample plays beside: in this user's runtime folder, on Linux, not the
+/// temporary folder everyone shares; macOS's is theirs.
+fn run_folder() -> PathBuf {
     dirs::runtime_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join(format!("plays-smoke-{}", std::process::id()))
@@ -228,7 +285,13 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::FirstOpen => first_open(cx).await,
             Scenario::Several => several(cx).await,
             Scenario::Close => close(cx).await,
-            Scenario::Subtitles => subtitles(cx).await,
+            Scenario::Subtitles => subtitles(cx, fixture("clip.mp4"), 0.5, &["First"]).await,
+            Scenario::SubtitlesAss | Scenario::SubtitlesWebvttLine | Scenario::SubtitlesPgs => {
+                match scenario.sample() {
+                    Some(sample) => sample_subtitles(cx, sample).await,
+                    None => Err("no test file to play".into()),
+                }
+            }
             Scenario::StepBack => step_back(cx).await,
             Scenario::FloatOnTop => float_on_top(cx).await,
             Scenario::Windows => windows(cx).await,
@@ -242,10 +305,8 @@ pub fn start(scenario: Scenario, cx: &mut App) {
 /// Report how `scenario` went, with any errors logged, and exit.
 fn finish(scenario: Scenario, started: Instant, result: Result<(), String>) -> ! {
     log::logger().flush();
-    if scenario == Scenario::Cli {
-        // Exiting here, the app doesn't remove its socket as it quits.
-        std::fs::remove_dir_all(cli_folder()).ok();
-    }
+    // Exiting here, the app doesn't remove its socket as it quits.
+    std::fs::remove_dir_all(run_folder()).ok();
     let mut failures: Vec<String> = result.err().into_iter().collect();
     failures.extend(
         ERRORS
@@ -319,9 +380,16 @@ async fn close(cx: &mut AsyncApp) -> Result<(), String> {
     Err("the app didn't quit after its last window closed".into())
 }
 
-async fn subtitles(cx: &mut AsyncApp) -> Result<(), String> {
-    // clip.srt, beside it, has "First" from 0.2 to 1.0s.
-    open(cx, &["clip.mp4"]).await?;
+/// `video`, whose one subtitles file beside it `shows` at `at` seconds,
+/// paused there, its subtitles turned off and on again. clip.srt, beside
+/// clip.mp4, has "First" from 0.2 to 1.0s.
+async fn subtitles(
+    cx: &mut AsyncApp,
+    video: PathBuf,
+    at: f64,
+    shows: &[&str],
+) -> Result<(), String> {
+    open_paths(cx, vec![video]).await?;
     settle(cx).await?;
     check_playing(cx).await?;
     let listed = with_player(cx, |view, _| {
@@ -330,7 +398,7 @@ async fn subtitles(cx: &mut AsyncApp) -> Result<(), String> {
             .is_some_and(|info| info.tracks(TrackKind::Subtitle).count() == 1)
     })?;
     if !listed {
-        return Err("clip.srt isn't listed beside clip.mp4".into());
+        return Err("the subtitles beside the video aren't listed".into());
     }
     press_for(cx, "block.playback.play_pause")?;
     wait_for(cx, "the video to pause", |cx| {
@@ -338,25 +406,51 @@ async fn subtitles(cx: &mut AsyncApp) -> Result<(), String> {
     })
     .await?;
     with_player(cx, |view, cx| {
-        view.seek(0.5);
+        view.seek(at);
         cx.notify();
     })?;
-    wait_for(cx, "\"First\" to show at 0.5s", |cx| {
-        showing(cx) == ["First"]
-    })
-    .await?;
+    let shown = |cx: &mut App| showing(cx) == shows;
+    wait_for_showing(cx, &format!("{shows:?} to show at {at}s"), shown).await?;
 
     press_for(cx, "block.subtitles.next_track")?;
-    wait_for(cx, "the subtitles to turn off", |cx| {
+    wait_for_showing(cx, "the subtitles to turn off", |cx| {
         selected_subtitles(cx).is_none() && showing(cx).is_empty()
     })
     .await?;
     press_for(cx, "block.subtitles.next_track")?;
-    wait_for(cx, "the subtitles to come back", |cx| {
-        selected_subtitles(cx).is_some() && showing(cx) == ["First"]
+    wait_for_showing(cx, "the subtitles to come back", |cx| {
+        selected_subtitles(cx).is_some() && shown(cx)
     })
     .await?;
     check_route(cx)
+}
+
+/// `sample` beside a copy of clip.mp4, named as it is, in this run's
+/// folder, as `subtitles` plays them.
+async fn sample_subtitles(cx: &mut AsyncApp, sample: Sample) -> Result<(), String> {
+    let folder = run_folder();
+    let video = folder.join("clip.mp4");
+    let from = sample.path();
+    let extension = from.extension().ok_or("the test file has no extension")?;
+    let beside = video.with_extension(extension);
+    let copied = std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::copy(fixture("clip.mp4"), &video))
+        .and_then(|_| std::fs::copy(&from, &beside));
+    copied.map_err(|err| format!("copying the clip and {}: {err}", sample.file))?;
+    subtitles(cx, video, sample.at, sample.shows).await
+}
+
+/// Wait until `done`, saying what shows if it never is.
+async fn wait_for_showing(
+    cx: &mut AsyncApp,
+    what: &str,
+    done: impl FnMut(&mut App) -> bool,
+) -> Result<(), String> {
+    let result = wait_for(cx, what, done).await;
+    result.map_err(|err| {
+        let shown = cx.update(showing).unwrap_or_default();
+        format!("{err}, showing {shown:?}")
+    })
 }
 
 async fn step_back(cx: &mut AsyncApp) -> Result<(), String> {
@@ -476,7 +570,7 @@ async fn windows(cx: &mut AsyncApp) -> Result<(), String> {
 /// listing it, turning its looping off and waiting for it to end, which
 /// takes playing for real.
 async fn cli(cx: &mut AsyncApp) -> Result<(), String> {
-    if !cli_folder().join("plays.sock").exists() {
+    if !run_folder().join("plays.sock").exists() {
         return Err("no socket with control off, for another Plays to hand files to".into());
     }
     match command_line(cx, &["ls"]).await? {
@@ -656,10 +750,13 @@ fn player_or_settings(cx: &mut App, settings: bool) -> Option<AnyWindowHandle> {
 /// Open the fixtures `files` into the window, as Finder does, and wait
 /// until they have.
 async fn open(cx: &mut AsyncApp, files: &[&str]) -> Result<(), String> {
-    let sources = files
-        .iter()
-        .map(|file| Source::from_arg(fixture(file)))
-        .collect();
+    open_paths(cx, files.iter().map(|file| fixture(file)).collect()).await
+}
+
+/// Open `files` into the window, as Finder does, and wait until they have.
+async fn open_paths(cx: &mut AsyncApp, files: Vec<PathBuf>) -> Result<(), String> {
+    let count = files.len();
+    let sources = files.into_iter().map(Source::from_arg).collect();
     cx.update(|cx| {
         workspace(cx)?
             .update(cx, |workspace, _, cx| workspace.open_sources(sources, cx))
@@ -668,7 +765,7 @@ async fn open(cx: &mut AsyncApp, files: &[&str]) -> Result<(), String> {
     .map_err(|_| "the app went away")??;
     wait_for(cx, "the files to open", |cx| {
         let players = players(cx);
-        players.len() == files.len()
+        players.len() == count
             && players.iter().all(|view| {
                 let player = view.read(cx).player();
                 player.is_known() || player.error().is_some()
@@ -813,16 +910,32 @@ fn selected_subtitles(cx: &mut App) -> Option<usize> {
     info.selected(TrackKind::Subtitle)
 }
 
-/// The text of the subtitles showing in the first block.
+/// What the subtitles showing in the first block show: each line's words,
+/// `(styled)` where an ASS script lays them out and `(placed)` where
+/// WebVTT cue settings do, and where each picture is, in percent.
 fn showing(cx: &mut App) -> Vec<String> {
-    players(cx).first().map_or(Vec::new(), |view| {
-        view.read(cx)
-            .player()
-            .subtitles()
-            .iter()
-            .flat_map(|cue| cue.texts.iter().map(|text| text.text.clone()))
-            .collect()
-    })
+    let Some(view) = players(cx).into_iter().next() else {
+        return Vec::new();
+    };
+    let showing = view.read(cx).player().subtitles();
+    let mut shown = Vec::new();
+    for cue in showing.iter() {
+        shown.extend(cue.texts.iter().map(|text| {
+            let how = if text.styled.is_some() {
+                " (styled)"
+            } else if text.cue_box.is_some() {
+                " (placed)"
+            } else {
+                ""
+            };
+            format!("{}{how}", text.text)
+        }));
+        shown.extend(cue.bitmaps.iter().map(|bitmap| {
+            let [left, top, ..] = bitmap.rect.map(|at| (at * 100.0).round());
+            format!("a picture at {left}%, {top}%")
+        }));
+    }
+    shown
 }
 
 fn player_state(cx: &mut App, state: impl Fn(&PlayerView) -> bool) -> bool {
