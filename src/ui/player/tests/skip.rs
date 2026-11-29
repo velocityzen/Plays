@@ -77,6 +77,16 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     );
     assert_eq!(Skip::Past(Part::Intro, 1.0).label(), "Skip Intro");
     assert_eq!(Skip::Past(Part::Credits, 6.0).label(), "Skip Credits");
+    // A note's button, as round as the note it's on and as far in all
+    // round.
+    let (note, button) = (
+        testing::find(&mut cx, "skip-note"),
+        testing::find(&mut cx, "skip"),
+    );
+    let inset = panel::NOTE_PADDING_Y;
+    assert_eq!(button.origin, note.origin + point(inset, inset));
+    assert_eq!(button.size.width, note.size.width - inset * 2.);
+    assert_eq!(button.size.height, note.size.height - inset * 2.);
     // A press on it doesn't drag the window by the picture under it.
     testing::drag_by(&mut cx, "skip", point(px(-40.), px(-30.)));
     assert_eq!(block.read_with(&cx, |view, _| view.window_moves), 0);

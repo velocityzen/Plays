@@ -6,8 +6,10 @@ use gpui::prelude::*;
 use gpui::{Context, Div, MouseButton, div};
 
 use super::PlayerView;
+use super::osd::note_button;
 use crate::media::chapters::{self, Part};
-use crate::ui::components::Button;
+use crate::ui::components::{Button, Panel};
+use crate::ui::theme::panel;
 use crate::ui::theme::player::CONTROLS_INSET;
 
 /// How near its end skipping goes for it to count as going to the end:
@@ -63,22 +65,25 @@ impl PlayerView {
     }
 
     /// The button that skips, low on the right above the controls, while
-    /// there's something to skip. Presses on it don't reach the picture
-    /// under it.
+    /// there's something to skip: a note's, just its label until hovered,
+    /// on a note of its own, as an update ready's Dismiss is. Presses on it
+    /// don't reach the picture under it.
     pub(super) fn render_skip(&self, cx: &mut Context<Self>) -> Option<Div> {
         let skip = self.skip_now()?;
-        let button = Button::new("skip", skip.label())
-            .overlay()
-            .rounded_full()
+        let button = note_button(Button::new("skip", skip.label()).ghost())
             .on_click(cx.listener(|this, _, _, cx| this.skip(cx)));
         Some(
             div()
-                .debug_selector(|| "skip".into())
                 .absolute()
                 .right(CONTROLS_INSET)
                 .bottom(self.subtitle_clearance() + CONTROLS_INSET)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(button),
+                .child(
+                    Panel::note(button)
+                        .id("skip-note")
+                        // As far in on its ends as above and below.
+                        .px(panel::NOTE_PADDING_Y),
+                ),
         )
     }
 }

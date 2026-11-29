@@ -122,15 +122,14 @@ impl PlayerView {
 /// it takes the mouse, for its buttons, so a click on it doesn't reach the
 /// block.
 pub fn update_note(notice: &Notice) -> Div {
-    let pill = |button: Button| button.overlay().small().rounded_full();
     let (selector, said, buttons) = match notice {
         Notice::Ready(found) => (
             "update-ready",
             format!("Plays {} is ready to install", found.version),
             [
-                pill(Button::new("update-dismiss", "Dismiss").ghost())
+                note_button(Button::new("update-dismiss", "Dismiss").ghost())
                     .on_click(|_, _, cx| updates::dismiss(cx)),
-                pill(Button::new("update-restart", "Restart Now").primary()).on_click(
+                note_button(Button::new("update-restart", "Restart Now").primary()).on_click(
                     |_, _, cx| {
                         // About says why, if it can't.
                         if let Err(why) = updates::restart(cx) {
@@ -144,9 +143,9 @@ pub fn update_note(notice: &Notice) -> Div {
             "move-offer",
             "Plays can't update itself where it was downloaded".to_owned(),
             [
-                pill(Button::new("move-not-now", "Not Now").ghost())
+                note_button(Button::new("move-not-now", "Not Now").ghost())
                     .on_click(|_, _, cx| updates::dismiss(cx)),
-                pill(Button::new("move-to-applications", "Move to Applications").primary())
+                note_button(Button::new("move-to-applications", "Move to Applications").primary())
                     .on_click(|_, _, cx| updates::move_to_applications(cx)),
             ],
         ),
@@ -165,6 +164,12 @@ pub fn update_note(notice: &Notice) -> Div {
         // Its buttons' ends as round as the pill's, and as far in.
         .pr(panel::NOTE_PADDING_Y),
     )
+}
+
+/// A button on a note over the picture, as round as the note is: frosted
+/// where it's primary, else just its label until hovered.
+pub(super) fn note_button(button: Button) -> Button {
+    button.overlay().small().rounded_full()
 }
 
 /// The reel `shown` after a track was picked: it rolls up a row, from the
