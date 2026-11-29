@@ -62,7 +62,7 @@ pub(crate) struct Media {
     pub kind: Segments,
     /// How long segments are, about, in seconds.
     pub segment: f64,
-    /// Seconds picture subtitles drawn in show after their times.
+    /// Seconds bitmap subtitles drawn in show after their times.
     pub subtitle_delay: f64,
 }
 
@@ -161,7 +161,7 @@ enum Work {
         from: f64,
         first: bool,
         last: Option<i64>,
-        /// Picture subtitles drawn in.
+        /// Bitmap subtitles drawn in.
         overlay: Option<Box<Overlay>>,
         /// What's done to the picture.
         adjustments: Option<Adjustments>,
@@ -202,7 +202,7 @@ struct Pipeline {
     lengths: Lengths,
     /// Each output stream's latest time, for packets that have none.
     times: Vec<f64>,
-    /// Seconds picture subtitles drawn in show after their times.
+    /// Seconds bitmap subtitles drawn in show after their times.
     subtitle_delay: f64,
     /// Packets read before reads fail, from `BREAKS`.
     #[cfg(test)]
@@ -703,7 +703,7 @@ fn video_work(
                         Overlay::open(input, *index, size, coding, &media.source)
                             .map(|overlay| overlay.forced_alone(true))
                     }
-                    SubtitleSource::Pictures {
+                    SubtitleSource::Bitmaps {
                         path,
                         stream,
                         forced,

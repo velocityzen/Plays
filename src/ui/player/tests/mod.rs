@@ -342,7 +342,7 @@ fn subtitles_are_told_how_the_video_is_encoded(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn forced_subtitles_alone_turn_on_and_off_in_picture_subtitles(cx: &mut TestAppContext) {
+fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |workspace, _, cx| {
@@ -415,7 +415,7 @@ fn forced_subtitles_alone_turn_on_and_off_in_picture_subtitles(cx: &mut TestAppC
         (
             json!(false),
             json!(false),
-            Some("No picture subtitles".to_owned())
+            Some("No bitmap subtitles".to_owned())
         ),
         "none show"
     );
@@ -445,6 +445,6 @@ fn text_subtitles_show_whole(cx: &mut TestAppContext) {
     });
     assert_eq!(
         turned,
-        (true, false, Some("No picture subtitles".to_owned()))
+        (true, false, Some("No bitmap subtitles".to_owned()))
     );
 }

@@ -347,7 +347,7 @@ impl PlayerView {
         let adjusts = info.as_ref().is_some_and(|info| {
             picture_adjustments(&self.adjustments, info, cx.global::<Settings>()).is_some()
         });
-        let picture_subtitles = !drawn
+        let bitmap_subtitles = !drawn
             && info.as_ref().is_some_and(|info| {
                 info.subtitle_track.is_some_and(|index| {
                     info.tracks(TrackKind::Subtitle)
@@ -358,7 +358,7 @@ impl PlayerView {
         [
             (adjusts && !adjusted)
                 .then_some("Gamma, crop, rotation, flips and aspect ratio stay on this computer"),
-            picture_subtitles.then_some("Picture subtitles stay on this computer"),
+            bitmap_subtitles.then_some("Bitmap subtitles stay on this computer"),
             (delays && !delayed).then_some("The audio delay stays on this computer"),
         ]
         .into_iter()
@@ -764,7 +764,7 @@ pub(super) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick {
 }
 
 /// The subtitles showing, to send along: text ones, the captions the
-/// video's packets carry, and picture ones, the media's or a file's, which
+/// video's packets carry, and bitmap ones, the media's or a file's, which
 /// the stream server draws into video it re-encodes.
 pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoice> {
     let index = info.subtitle_track?;
@@ -773,7 +773,7 @@ pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoi
         .enumerate()
         .find(|(_, track)| track.index == index)?;
     let source = match &track.file {
-        Some(file) if !track.is_text() => SubtitleSource::Pictures {
+        Some(file) if !track.is_text() => SubtitleSource::Bitmaps {
             path: file.path.clone(),
             stream: file.stream,
             forced: info.forced_subtitles,

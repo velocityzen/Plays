@@ -1781,7 +1781,7 @@ fn dvd_cast(server: &Server, profile: Profile, subtitles: bool) -> crate::Cast {
 }
 
 #[test]
-fn re_encodes_video_it_would_copy_to_draw_picture_subtitles_in() {
+fn re_encodes_video_it_would_copy_to_draw_bitmap_subtitles_in() {
     let server = server();
     for profile in [Profile::default(), hls(Segments::Ts)] {
         let drawn = dvd_cast(&server, profile.clone(), true);
@@ -1793,7 +1793,7 @@ fn re_encodes_video_it_would_copy_to_draw_picture_subtitles_in() {
             Some(SubtitleSource::Track(2))
         );
         assert_eq!(drawn.draws(None), None);
-        // Pictures have no text to serve beside it.
+        // Bitmap subtitles have no text to serve beside it.
         assert_eq!(drawn.webvtt_url(), None);
         assert_eq!(get(&sibling(&drawn.url(), "subs.vtt")).status, 404);
 
@@ -1810,7 +1810,7 @@ fn re_encodes_video_it_would_copy_to_draw_picture_subtitles_in() {
 }
 
 #[test]
-fn sends_the_file_without_picture_subtitles_to_a_device_that_takes_only_files() {
+fn sends_the_file_without_bitmap_subtitles_to_a_device_that_takes_only_files() {
     let server = server();
     let files = Profile {
         files: vec![Container::Matroska],
@@ -1880,11 +1880,11 @@ fn first_frames(cast: &crate::Cast) -> Vec<(f64, Vec<Vec<u8>>)> {
         .collect()
 }
 
-/// Drawn in later than their times, picture subtitles show that much
+/// Drawn in later than their times, bitmap subtitles show that much
 /// later: past the clip's end, not at all.
 #[cfg(target_os = "macos")]
 #[test]
-fn draws_picture_subtitles_later_than_their_times() {
+fn draws_bitmap_subtitles_later_than_their_times() {
     let profile = Profile {
         max_size: Some((80, 60)),
         ..hls(Segments::Ts)
@@ -1909,10 +1909,10 @@ fn draws_picture_subtitles_later_than_their_times() {
     }
 }
 
-/// A file's picture subtitles are drawn in as the media's own are.
+/// A file's bitmap subtitles are drawn in as the media's own are.
 #[cfg(target_os = "macos")]
 #[test]
-fn draws_a_files_picture_subtitles_into_video_it_re_encodes() {
+fn draws_a_files_bitmap_subtitles_into_video_it_re_encodes() {
     let profile = Profile {
         max_size: Some((80, 60)),
         ..hls(Segments::Ts)
@@ -1936,7 +1936,7 @@ fn draws_a_files_picture_subtitles_into_video_it_re_encodes() {
     );
     let path = written(b"", "mks");
     ffmpeg(&["-map", "0:2", "-c", "copy", "-f", "matroska"], &path);
-    let pictures = SubtitleSource::Pictures {
+    let bitmaps = SubtitleSource::Bitmaps {
         path: path.clone(),
         stream: 0,
         forced: false,
@@ -1947,20 +1947,20 @@ fn draws_a_files_picture_subtitles_into_video_it_re_encodes() {
         request.subtitles = subtitles.cloned();
         server.add(request, LOCALHOST).unwrap()
     };
-    let drawn = cast(Some(&pictures));
-    assert_eq!(drawn.plan().subtitles, Some(pictures.clone()));
+    let drawn = cast(Some(&bitmaps));
+    assert_eq!(drawn.plan().subtitles, Some(bitmaps.clone()));
     assert_eq!(
         drawn.plan().describe(),
         "re-encoded to H.264, subtitles drawn in"
     );
-    assert_eq!(drawn.draws(Some(&pictures)), Some(pictures.clone()));
+    assert_eq!(drawn.draws(Some(&bitmaps)), Some(bitmaps.clone()));
     assert_eq!(drawn.webvtt_url(), None);
     // The media's own, to match.
     let own = cast(Some(&SubtitleSource::Track(2)));
     let plain = cast(None);
-    assert_eq!(plain.draws(Some(&pictures)), Some(pictures));
+    assert_eq!(plain.draws(Some(&bitmaps)), Some(bitmaps));
     // Their forced events alone, of which they have none.
-    let forced = SubtitleSource::Pictures {
+    let forced = SubtitleSource::Bitmaps {
         path: path.clone(),
         stream: 0,
         forced: true,
@@ -1989,7 +1989,7 @@ fn draws_a_files_picture_subtitles_into_video_it_re_encodes() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn draws_picture_subtitles_into_video_it_re_encodes() {
+fn draws_bitmap_subtitles_into_video_it_re_encodes() {
     // Too big for the device, so it is re-encoded.
     let profile = Profile {
         max_size: Some((80, 60)),

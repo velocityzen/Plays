@@ -343,7 +343,7 @@ impl Playback {
     }
 
     /// Show the subtitles showing's forced events `alone`, or all of them,
-    /// here and on the device, which draws picture subtitles into its
+    /// here and on the device, which draws bitmap subtitles into its
     /// video.
     pub fn show_forced(&mut self, alone: bool, cx: &App) {
         if !self.player.show_forced(alone) {

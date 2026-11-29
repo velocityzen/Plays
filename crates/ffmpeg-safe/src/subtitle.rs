@@ -210,7 +210,7 @@ pub fn fitted_to_height(id: codec::Id) -> bool {
 /// Whether a subtitle file of FFmpeg's format `format` gives each line of
 /// its stream of `id` its length, so one of no length shows nothing: text
 /// in any file but Matroska, whose block of no length shows till the
-/// next. How long a picture shows is its decoder's to say.
+/// next. How long a bitmap shows is its decoder's to say.
 pub fn lengths_given(format: &str, id: codec::Id) -> bool {
     crate::Described::of(id).text && !format.split(',').any(|name| name == "matroska")
 }

@@ -87,7 +87,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.forced.toggle",
         "Forced Subtitles Only",
-        "Show only the forced events of the picture subtitles showing, such as a film's foreign lines, or all of them again.",
+        "Show only the forced events of the bitmap subtitles showing, such as a film's foreign lines, or all of them again.",
         |player, _, cx| player.turn_forced(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
@@ -98,7 +98,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.forced.on",
         "Show Forced Subtitles Only",
-        "Show only the forced events of the picture subtitles showing, unless only those show already.",
+        "Show only the forced events of the bitmap subtitles showing, unless only those show already.",
         |player, _, cx| player.turn_forced(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on"])
@@ -106,7 +106,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.forced.off",
         "Show All Subtitles",
-        "Show all the events of the picture subtitles showing, unless all show already.",
+        "Show all the events of the bitmap subtitles showing, unless all show already.",
         |player, _, cx| player.turn_forced(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.off"])
@@ -240,7 +240,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.subtitles.forced.toggle",
         "Forced Subtitles Only in Window",
-        "Show only the forced events of the picture subtitles showing in every file in the window if each shows all of them, else all of them in each.",
+        "Show only the forced events of the bitmap subtitles showing in every file in the window if each shows all of them, else all of them in each.",
         |players, cx| players.turn_forced(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
@@ -248,7 +248,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.subtitles.forced.on",
         "Show Forced Subtitles Only in Window",
-        "Show only the forced events of the picture subtitles showing in every file in the window.",
+        "Show only the forced events of the bitmap subtitles showing in every file in the window.",
         |players, cx| players.turn_forced(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on"])
@@ -256,7 +256,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.subtitles.forced.off",
         "Show All Subtitles in Window",
-        "Show all the events of the picture subtitles showing in every file in the window.",
+        "Show all the events of the bitmap subtitles showing in every file in the window.",
         |players, cx| players.turn_forced(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.off"])
@@ -344,7 +344,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::every_block(
         "app.subtitles.forced.toggle",
         "Forced Subtitles Only in Every Window",
-        "Show only the forced events of the picture subtitles showing in every file in every window if each shows all of them, else all of them in each.",
+        "Show only the forced events of the bitmap subtitles showing in every file in every window if each shows all of them, else all of them in each.",
         |players, cx| players.turn_forced(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on", "block.subtitles.forced.off"])
@@ -352,7 +352,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::every_block(
         "app.subtitles.forced.on",
         "Show Forced Subtitles Only in Every Window",
-        "Show only the forced events of the picture subtitles showing in every file in every window.",
+        "Show only the forced events of the bitmap subtitles showing in every file in every window.",
         |players, cx| players.turn_forced(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.on"])
@@ -360,7 +360,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::every_block(
         "app.subtitles.forced.off",
         "Show All Subtitles in Every Window",
-        "Show all the events of the picture subtitles showing in every file in every window.",
+        "Show all the events of the bitmap subtitles showing in every file in every window.",
         |players, cx| players.turn_forced(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.forced.off"])
@@ -409,7 +409,7 @@ pub const EVENTS: &[EventKind] = &[
     ),
     EventKind::block(
         "block.subtitles.forced.on",
-        "A block's picture subtitles show their forced events alone.",
+        "A block's bitmap subtitles show their forced events alone.",
         &[],
     ),
     EventKind::block(

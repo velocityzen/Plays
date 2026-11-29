@@ -4,7 +4,7 @@
 //! video stream's packets carry, read once through the `subtitles` crate
 //! as the player reads them, and written as WebVTT (for HLS and
 //! Chromecast) or SRT (for DLNA TVs).
-//! Picture subtitles (PGS, DVD) have no text: they go drawn into the
+//! Bitmap subtitles (PGS, DVD) have no text: they go drawn into the
 //! video, where it is re-encoded (see `overlay`).
 
 use std::path::{Path, PathBuf};
@@ -36,10 +36,10 @@ const UNKNOWN_LENGTH: f64 = 4.0;
 #[derive(Clone, PartialEq, Debug)]
 pub enum SubtitleSource {
     /// A subtitle track of the cast's own media, by stream index: text
-    /// ones are served beside the media, picture ones drawn into its video
+    /// ones are served beside the media, bitmap ones drawn into its video
     /// where that is re-encoded.
     Track(usize),
-    /// A picture subtitle track of the cast's own media, by stream index,
+    /// A bitmap subtitle track of the cast's own media, by stream index,
     /// its forced events alone: drawn into its video where that is
     /// re-encoded.
     Forced(usize),
@@ -53,11 +53,11 @@ pub enum SubtitleSource {
         encoding: Option<String>,
         class: Option<String>,
     },
-    /// A picture subtitle stream of a file (PGS's `.sup`, a VobSub index),
+    /// A bitmap subtitle stream of a file (PGS's `.sup`, a VobSub index),
     /// by its index there, its `forced` events alone or all of them: drawn
     /// into the video where that is re-encoded, timed from the media's
     /// start.
-    Pictures {
+    Bitmaps {
         path: PathBuf,
         stream: usize,
         forced: bool,
@@ -72,7 +72,7 @@ impl SubtitleSource {
     pub(crate) fn track(&self) -> Option<usize> {
         match self {
             Self::Track(index) | Self::Forced(index) => Some(*index),
-            Self::File { .. } | Self::Pictures { .. } | Self::Captions(..) => None,
+            Self::File { .. } | Self::Bitmaps { .. } | Self::Captions(..) => None,
         }
     }
 }
@@ -122,8 +122,10 @@ pub(crate) fn read(
             class.as_deref(),
         ),
         SubtitleSource::Captions(video, kind) => return captions((*video, *kind), source, stop),
-        SubtitleSource::Pictures { .. } | SubtitleSource::Forced(_) => {
-            return Err(Error::Unsupported("pictures have no text to serve".into()));
+        SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => {
+            return Err(Error::Unsupported(
+                "bitmap subtitles have no text to serve".into(),
+            ));
         }
     };
     let (parameters, time_base, id) = {

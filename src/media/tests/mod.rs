@@ -1192,7 +1192,7 @@ fn a_dvds_subpictures_are_drawn_in_the_palette_of_the_ifo_beside_its_vob() {
         }
         !pixels.is_empty()
     });
-    assert!(shown, "no picture subtitle");
+    assert!(shown, "no bitmap subtitle");
     let opaque: Vec<_> = pixels.chunks(4).filter(|pixel| pixel[3] == 255).collect();
     assert!(!opaque.is_empty());
     assert!(
@@ -1205,10 +1205,10 @@ fn a_dvds_subpictures_are_drawn_in_the_palette_of_the_ifo_beside_its_vob() {
 
 /// `tracks_media` opened wanting `wanted`, once it's known: the audio and
 /// subtitle tracks it plays.
-/// A picture subtitle is placed on the size its track gives or, where it
+/// A bitmap subtitle is placed on the size its track gives or, where it
 /// gives none, as in a VOB, on the video's: in fractions of the picture.
 #[test]
-fn picture_subtitles_are_placed_on_the_size_they_are_drawn_for() {
+fn bitmap_subtitles_are_placed_on_the_size_they_are_drawn_for() {
     let sized = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip-dvdsub.mkv");
     let remux = "-map 0:v -map 0:s -c:v mpeg2video -c:s copy -f vob";
     let args: Vec<&str> = ["-i", sized.to_str().unwrap()]
@@ -1235,7 +1235,7 @@ fn picture_subtitles_are_placed_on_the_size_they_are_drawn_for() {
                 .next();
             rect.is_some()
         });
-        assert!(shown, "{}: no picture subtitle", path.display());
+        assert!(shown, "{}: no bitmap subtitle", path.display());
         let rect = rect.unwrap();
         let at = |placed: [f32; 4]| rect.iter().zip(placed).all(|(a, b)| (a - b).abs() < 1e-3);
         assert!(
@@ -1354,7 +1354,7 @@ pub(crate) fn forced_media() -> PathBuf {
     )
 }
 
-/// Whether a picture subtitle shows at `time`, within a while.
+/// Whether a bitmap subtitle shows at `time`, within a while.
 fn pictures_at(player: &mut Player, time: f64) -> bool {
     player.seek(time);
     wait_until(Duration::from_secs(2), || {
@@ -1838,7 +1838,7 @@ fn clip_at_25(dir: &str) -> PathBuf {
     )
 }
 
-/// Seek to `time`, and say whether a picture subtitle shows there.
+/// Seek to `time`, and say whether a bitmap subtitle shows there.
 fn picture_shows_at(player: &mut Player, time: f64) -> bool {
     player.seek(time);
     wait_until(Duration::from_secs(5), || {

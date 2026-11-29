@@ -11,7 +11,7 @@ workspace = true
 
 [features]
 # Subtitles laid out, painted and drawn into pixels with gpui (`render`),
-# and bitmaps' pictures held as gpui draws them.
+# and bitmaps' images held as gpui draws them.
 gpui = ["dep:gpui", "dep:image", "dep:log"]
 # `testing`: PGS tracks made from bytes, for other crates' tests.
 testing = []
@@ -19,7 +19,7 @@ testing = []
 [dependencies]
 # Text shaped, laid out and painted, and glyphs rasterized for pixels.
 gpui = { version = "0.2.2", optional = true }
-# Bitmaps' pictures, as gpui takes them.
+# Bitmaps' images, as gpui takes them.
 image = { version = "0.25", default-features = false, optional = true }
 log = { version = "0.4", optional = true }
 # The style, as Plays' settings file has it.

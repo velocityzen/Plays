@@ -1,4 +1,4 @@
-//! Bitmap subtitles' pictures (PGS, VobSub, DVB): palette indices turned
+//! Bitmap subtitles' images (PGS, VobSub, DVB): palette indices turned
 //! into pixels.
 
 /// A bitmap's `height` rows of `width` palette indices, `stride` bytes

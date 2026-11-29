@@ -2,7 +2,7 @@
 //! `progress` keeps them with where it was left; else, opened in another's
 //! place, those in the languages picked there; else those in the first
 //! language Settings prefer that it has; else the ones it wants played;
-//! else, for subtitles, the forced events of a picture track in the
+//! else, for subtitles, the forced events of a bitmap track in the
 //! audio's language, as a Blu-ray player shows a film's foreign lines.
 
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,7 @@ pub struct Carried {
 }
 
 /// Subtitles carried to another file: hidden, or in a language, or the
-/// forced events alone of picture subtitles in a language.
+/// forced events alone of bitmap subtitles in a language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     Off,
@@ -125,7 +125,7 @@ pub struct Wanted {
     pub audio_languages: Vec<String>,
     /// The languages to show its subtitles in, first first.
     pub subtitle_languages: Vec<String>,
-    /// The language to show picture subtitles' forced events alone in,
+    /// The language to show bitmap subtitles' forced events alone in,
     /// carried from the file played before.
     pub forced_language: Option<String>,
 }
@@ -186,13 +186,13 @@ impl Wanted {
 
     /// The subtitles to show, if any, as the `audio` track plays: those
     /// picked before, if the file has them, or none if they were hidden.
-    /// Else the forced events alone of its picture subtitles in the
+    /// Else the forced events alone of its bitmap subtitles in the
     /// language they showed alone in before. Else in the first language
     /// preferred it has: a file beside the video, else its default track
     /// in that language, else its first, forced ones last. Else a subtitle
     /// file beside the video, which someone put there to be shown, else
     /// the ones the file wants shown: its default track, or else a forced
-    /// one. Else the forced events alone of its picture subtitles in the
+    /// one. Else the forced events alone of its bitmap subtitles in the
     /// audio's language.
     pub fn subtitle_track(&self, tracks: &[Track], audio: Option<usize>) -> Option<Showing> {
         let subtitles = || tracks.iter().filter(|t| t.kind == TrackKind::Subtitle);
@@ -219,11 +219,11 @@ impl Wanted {
             None => {}
         }
         // Its default track in `language`, else its first.
-        let pictures = |language: &str| {
+        let bitmaps = |language: &str| {
             let written = || subtitles().filter(|t| t.marks_forced() && in_language(t, language));
             written().find(|t| t.default).or_else(|| written().next())
         };
-        if let Some(track) = self.forced_language.as_deref().and_then(pictures) {
+        if let Some(track) = self.forced_language.as_deref().and_then(bitmaps) {
             return Some(forced(track));
         }
         let preferred = self.subtitle_languages.iter().find_map(|language| {
@@ -240,7 +240,7 @@ impl Wanted {
             let audio = tracks
                 .iter()
                 .find(|t| t.kind == TrackKind::Audio && Some(t.index) == audio)?;
-            pictures(audio.language.as_deref()?)
+            bitmaps(audio.language.as_deref()?)
         };
         preferred
             .or_else(|| files().find(|t| t.default))

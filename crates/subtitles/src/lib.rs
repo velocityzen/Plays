@@ -3,7 +3,7 @@
 //! - cues, what each shows and when, kept around the playhead (`cue`)
 //! - each format's reading: ASS and SSA (`ass`), WebVTT (`webvtt`),
 //!   SubRip's markup (`srt`), SAMI's SYNCs and classes (`sami`), plain
-//!   text (`text`), and bitmaps' pictures (`bitmap`)
+//!   text (`text`), and bitmaps' images (`bitmap`)
 //! - TTML files, which FFmpeg can't read, read whole (`ttml`), and
 //!   WebVTT files, which it reads only in part (`webvtt`)
 //! - what FFmpeg demuxes but can't decode, read from its packets:

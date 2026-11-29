@@ -792,7 +792,7 @@ fn shows_subtitles_of_each_kind() {
     }
 }
 
-/// DVB's picture subtitles, as broadcast in MPEG-TS, show where they're
+/// DVB's bitmap subtitles, as broadcast in MPEG-TS, show where they're
 /// drawn: those of `clip-dvdsub.mkv`, 80×16 at (40, 96) or (40, 8) of
 /// 160×120.
 #[test]
@@ -831,7 +831,7 @@ fn shows_dvb_subtitles() {
             .next();
         rect.is_some()
     });
-    assert!(shown, "no picture subtitle: {:?}", player.error());
+    assert!(shown, "no bitmap subtitle: {:?}", player.error());
     let rect = rect.unwrap();
     let at = |top: f32| {
         let placed = [40. / 160., top / 120., 80. / 160., 16. / 120.];

@@ -217,7 +217,7 @@ fn play_and_pause_set_a_block_or_a_window_as_asked_whatever_it_was(cx: &mut Test
 }
 
 #[gpui::test]
-fn forced_subtitles_alone_turn_where_picture_subtitles_show(cx: &mut TestAppContext) {
+fn forced_subtitles_alone_turn_where_bitmap_subtitles_show(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     // French text in the other, which shows whole.
     cx.update(|_, cx| {

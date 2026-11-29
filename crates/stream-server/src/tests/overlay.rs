@@ -6,7 +6,7 @@ const SDR: Coding = Coding {
     transfer: Transfer::Sdr,
 };
 
-fn bar(x: i32, y: i32, width: usize, height: usize) -> Picture {
+fn bar(x: i32, y: i32, width: usize, height: usize) -> Image {
     // White, outlined in black, on nothing.
     let indices = (0..height)
         .flat_map(|row| {
@@ -19,7 +19,7 @@ fn bar(x: i32, y: i32, width: usize, height: usize) -> Picture {
             })
         })
         .collect();
-    Picture {
+    Image {
         x,
         y,
         width,
@@ -219,7 +219,7 @@ fn taken(path: &std::path::Path, size: (u32, u32)) -> Overlay {
     overlay
 }
 
-/// Where the pictures showing at `time` go in a frame of `size`: their
+/// Where the images showing at `time` go in a frame of `size`: their
 /// left and width.
 fn drawn(overlay: &mut Overlay, time: f64, size: (u32, u32)) -> Vec<(usize, usize)> {
     let mut frame = frame::Video::new(Pixel::NV12, size.0, size.1);
@@ -243,18 +243,18 @@ fn draws_the_part_of_a_pgs_object_its_composition_crops() {
     let sup = subtitles::testing::pgs_cropped((720, 480), ((100, 400), (200, 20)), [10, 5, 50, 8]);
     let overlay = taken(&written("cropped.sup", &sup), (720, 480));
     assert!(overlay.pgs.is_some());
-    let pictures: Vec<_> = overlay
+    let images: Vec<_> = overlay
         .sets
         .sets
         .iter()
-        .flat_map(|set| &set.pictures)
-        .map(|picture| {
-            let opaque = picture.indices.iter().all(|&index| index == 1);
-            (picture.x, picture.y, picture.width, picture.height, opaque)
+        .flat_map(|set| &set.images)
+        .map(|image| {
+            let opaque = image.indices.iter().all(|&index| index == 1);
+            (image.x, image.y, image.width, image.height, opaque)
         })
         .collect();
-    assert_eq!(pictures, [(100, 400, 50, 8, true)]);
-    assert_eq!(overlay.sets.sets[0].pictures[0].indices.len(), 50 * 8);
+    assert_eq!(images, [(100, 400, 50, 8, true)]);
+    assert_eq!(overlay.sets.sets[0].images[0].indices.len(), 50 * 8);
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn takes_dvb_without_a_display_definition_to_be_on_720_by_576() {
         .sets
         .sets
         .iter()
-        .filter(|set| !set.pictures.is_empty())
+        .filter(|set| !set.images.is_empty())
         .map(|set| set.canvas)
         .collect();
     assert_eq!(canvases, [(720, 576), (720, 576)]);
@@ -313,17 +313,17 @@ fn boxes_sub(to: &std::path::Path) {
     assert!(made.success());
 }
 
-/// The pictures of the sets of `overlay` that show some: when, where and
+/// The images of the sets of `overlay` that show some: when, where and
 /// in what colors.
-fn pictures(overlay: &Overlay) -> Vec<(f64, (i32, i32), Vec<u32>)> {
+fn images(overlay: &Overlay) -> Vec<(f64, (i32, i32), Vec<u32>)> {
     overlay
         .sets
         .sets
         .iter()
         .flat_map(|set| {
-            set.pictures
+            set.images
                 .iter()
-                .map(|picture| (set.start, (picture.x, picture.y), picture.palette.clone()))
+                .map(|image| (set.start, (image.x, image.y), image.palette.clone()))
         })
         .collect()
 }
@@ -341,7 +341,7 @@ fn takes_a_vobsubs_forced_subpictures_alone_moved_and_in_its_indexs_colors() {
     std::fs::write(&index, header).unwrap();
     let colors = vec![0, 0xFF_FF_00_00, 0xFF_00_FF_00, 0xFF_00_00_FF];
     assert_eq!(
-        pictures(&taken(&index, (720, 480))),
+        images(&taken(&index, (720, 480))),
         [(3.0, (110, 380), colors)]
     );
     // Asked for all, its forced alone still, as its index says.
@@ -353,7 +353,7 @@ fn takes_a_vobsubs_forced_subpictures_alone_moved_and_in_its_indexs_colors() {
     for (_, packet) in input.packets() {
         all.take(&packet);
     }
-    assert_eq!(pictures(&all).len(), 1);
+    assert_eq!(images(&all).len(), 1);
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn takes_a_tracks_forced_pictures_alone_where_asked() {
         for (_, packet) in input.packets() {
             overlay.take(&packet);
         }
-        pictures(&overlay)
+        images(&overlay)
             .into_iter()
             .map(|(start, _, _)| start)
             .collect::<Vec<_>>()
@@ -391,7 +391,7 @@ fn draws_a_dvd_title_sets_subpictures_in_the_palette_of_the_ifo_beside_its_vob()
     boxes_sub(&vob);
     // Every color of its palette CCIR's red.
     written("VTS_01_0.IFO", &subtitles::testing::ifo([81, 240, 90]));
-    let shown = pictures(&taken(&vob, (720, 480)));
+    let shown = images(&taken(&vob, (720, 480)));
     assert_eq!(shown.len(), 2);
     for (_, _, palette) in shown {
         let seen: Vec<_> = palette.iter().filter(|color| *color >> 24 != 0).collect();

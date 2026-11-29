@@ -247,14 +247,14 @@ impl PlayerView {
         info.is_some_and(|info| info.forced_subtitles)
     }
 
-    /// Whether the subtitles showing are pictures whose events FFmpeg
+    /// Whether the subtitles showing are bitmaps whose events FFmpeg
     /// marks forced, which can show alone.
     pub fn shows_pictures(&self) -> bool {
         let info = self.playback.local().info();
         info.is_some_and(|info| shows_forced(&info))
     }
 
-    /// Show the forced events alone of the picture subtitles showing, or
+    /// Show the forced events alone of the bitmap subtitles showing, or
     /// all of them, as `turn` has it, given whether they do: nothing if
     /// they're as it has them, or none show that FFmpeg marks forced.
     pub fn turn_forced(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
@@ -262,7 +262,7 @@ impl PlayerView {
             return;
         };
         if !shows_forced(&info) {
-            self.note("No picture subtitles", cx);
+            self.note("No bitmap subtitles", cx);
             return;
         }
         let alone = turn(info.forced_subtitles);

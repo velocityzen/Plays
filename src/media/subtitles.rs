@@ -85,7 +85,7 @@ pub struct SubtitleDecoder {
     /// Whether its bitmaps' canvas is fitted to the picture's height.
     fitted: bool,
     /// What a VobSub track's index says of how its subpictures show; and
-    /// whether a picture track's forced events show alone.
+    /// whether a bitmap track's forced events show alone.
     vobsub: vobsub::Index,
     /// The part of each object a PGS track's latest composition shows.
     pgs: Option<pgs::Crops>,
@@ -177,7 +177,7 @@ impl SubtitleDecoder {
         })
     }
 
-    /// As it is, its pictures' forced events shown `alone`, if so, as well
+    /// As it is, its bitmaps' forced events shown `alone`, if so, as well
     /// as where its VobSub index says they are.
     #[must_use]
     pub fn forced_alone(mut self, alone: bool) -> Self {
@@ -441,7 +441,7 @@ impl SubtitleDecoder {
         }
     }
 
-    /// A subtitle's `at`th rect, its picture placed on its canvas: of a
+    /// A subtitle's `at`th rect, its image placed on its canvas: of a
     /// PGS object, the part its composition shows.
     fn bitmap(&self, bitmap: &rect::Bitmap, at: usize) -> Option<Bitmap> {
         let (canvas_width, canvas_height) = self.canvas()?;

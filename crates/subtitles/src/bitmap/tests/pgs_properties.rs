@@ -73,7 +73,7 @@ fn a_crop_shows_what_of_it_is_in_the_picture(tc: TestCase) {
             assert!(across > 0 && down > 0);
             assert_eq!((across, down), (w.min(width - x), h.min(height - y)));
             assert_eq!(shown.len(), indices.len() - (y * stride + x));
-            // Its last row is within the picture.
+            // Its last row is within the image.
             assert!((down - 1) * stride + across <= shown.len());
         }
     }

@@ -1,6 +1,6 @@
-//! A bitmap subtitle's picture: BGRA pixels, straight alpha, row by row,
+//! A bitmap subtitle's image: BGRA pixels, straight alpha, row by row,
 //! made once and shared. With gpui, they're held as the image gpui draws,
-//! so a picture isn't copied or made again as it shows.
+//! so an image isn't copied or made again as it shows.
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ struct Pixels {
     bgra: Box<[u8]>,
 }
 
-/// A picture; clones share it.
+/// An image; clones share it.
 #[derive(Clone)]
 pub struct Image(Arc<Pixels>);
 
@@ -72,7 +72,7 @@ impl Image {
         }
     }
 
-    /// The picture as gpui draws it.
+    /// The image as gpui draws it.
     #[cfg(feature = "gpui")]
     pub fn render_image(&self) -> Arc<gpui::RenderImage> {
         self.0.clone()

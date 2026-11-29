@@ -14,7 +14,7 @@ fn menu(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn picture_subtitles_showing_have_a_row_for_their_forced_events_alone(cx: &mut TestAppContext) {
+fn bitmap_subtitles_showing_have_a_row_for_their_forced_events_alone(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |workspace, _, cx| {

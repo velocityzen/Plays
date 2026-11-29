@@ -34,7 +34,7 @@
 - **Dolby Vision profiles 5, 10.0 and 20** cast to any device. They're turned into HDR10 for devices that show it and fitted to SDR for the rest.
 - **Subtitles in casts**:
   - Text subtitles keep their position (top, middle or bottom; left, centre or right).
-  - Picture subtitles (such as PGS and DVB) now reach the device too, drawn into the video.
+  - Bitmap subtitles (such as PGS and DVB) now reach the device too, drawn into the video.
 - **Your adjustments reach the cast**: audio and subtitle delays, gamma, crop, rotation and mirroring.
 
 ### Command line and Lua scripts
@@ -76,10 +76,10 @@
 - Some AirPlay TVs were listed as speakers.
 - AirPlay TVs of other makes showed only sound over a black screen, or stuck at Loading.
 - A phone's video went sideways when cast, and anamorphic video was squashed when re-encoded.
-- Picture subtitles in an HDR cast were over-saturated.
+- Bitmap subtitles in an HDR cast were over-saturated.
 - The stream server no longer:
   - plays a Dolby Vision enhancement layer on its own;
-  - mistakes some text subtitles for pictures;
+  - mistakes some text subtitles for bitmaps;
   - takes "zxx" as a language;
   - leaves HDR tagged with an unusual matrix unfitted.
 

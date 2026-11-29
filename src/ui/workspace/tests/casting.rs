@@ -731,14 +731,14 @@ fn another_track_loads_it_again_with_the_subtitles(cx: &mut TestAppContext) {
     assert_ne!(kept.webvtt_url, subtitles.webvtt_url, "served with it");
 }
 
-const PICTURES_STAY: &str = "Picture subtitles stay on this computer";
+const BITMAPS_STAY: &str = "Bitmap subtitles stay on this computer";
 
 fn stays_here(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Vec<&'static str> {
     block(window, cx).read_with(cx, |view, cx| view.cast_stays_here(cx))
 }
 
 #[gpui::test]
-fn picture_subtitles_stay_here_on_a_device_that_takes_only_files(cx: &mut TestAppContext) {
+fn bitmap_subtitles_stay_here_on_a_device_that_takes_only_files(cx: &mut TestAppContext) {
     let (window, mut cx, fake, tv) = start(cx, "clip-dvdsub.mkv", false);
     // It gets the file itself, which nothing draws them into.
     fake.screen(&tv).lock().profile = stream_server::Profile {
@@ -762,12 +762,12 @@ fn picture_subtitles_stay_here_on_a_device_that_takes_only_files(cx: &mut TestAp
         calls(&fake, &tv).last() == Some(&Call::Subtitles(None))
     });
     assert_eq!(loads(&fake, &tv).len(), 1, "the file goes as it is");
-    assert_eq!(stays_here(window, &mut cx), [PICTURES_STAY]);
+    assert_eq!(stays_here(window, &mut cx), [BITMAPS_STAY]);
 }
 
 #[cfg(target_os = "macos")]
 #[gpui::test]
-fn picture_subtitles_have_the_video_re_encoded_to_be_drawn_in(cx: &mut TestAppContext) {
+fn bitmap_subtitles_have_the_video_re_encoded_to_be_drawn_in(cx: &mut TestAppContext) {
     let (window, mut cx, fake, tv) = start(cx, "clip-dvdsub.mkv", false);
     let view = block(window, &cx);
     view.update(&mut cx, |view, cx| {
@@ -794,7 +794,7 @@ fn picture_subtitles_have_the_video_re_encoded_to_be_drawn_in(cx: &mut TestAppCo
     assert_eq!(get(&first.url).0, 404, "the first is no longer served");
     assert_eq!(get(&drawn.url).0, 200);
     wait(&mut cx, "the block to say they go", |cx| {
-        !stays_here(window, cx).contains(&PICTURES_STAY)
+        !stays_here(window, cx).contains(&BITMAPS_STAY)
     });
 
     // Their forced events alone, drawn in again.

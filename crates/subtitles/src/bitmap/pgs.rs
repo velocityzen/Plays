@@ -69,9 +69,9 @@ impl Crops {
     }
 }
 
-/// The part `crop` shows of a picture's `height` rows of `width` palette
+/// The part `crop` shows of an image's `height` rows of `width` palette
 /// indices, `stride` bytes apart in `indices`: as much of it as is in the
-/// picture, from where it starts in `indices`, and its width and height.
+/// image, from where it starts in `indices`, and its width and height.
 /// All of it without a crop; None if it shows nothing.
 pub fn cropped(
     indices: &[u8],

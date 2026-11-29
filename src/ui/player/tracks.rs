@@ -140,7 +140,7 @@ impl PlayerView {
     }
 }
 
-/// Whether the subtitles showing are pictures whose events FFmpeg marks
+/// Whether the subtitles showing are bitmaps whose events FFmpeg marks
 /// forced, which can show alone.
 pub(super) fn shows_forced(info: &MediaInfo) -> bool {
     info.subtitle_track.is_some_and(|index| {

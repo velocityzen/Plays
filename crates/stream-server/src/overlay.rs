@@ -1,11 +1,11 @@
-//! Picture subtitles (PGS, DVD and the like) drawn into video as it is
+//! Bitmap subtitles (PGS, DVD and the like) drawn into video as it is
 //! re-encoded. The track's packets are decoded as the media is read, and
-//! each frame gets what shows at its time: the pictures, their canvas
+//! each frame gets what shows at its time: the images, their canvas
 //! stretched over the frame, or PGS's fitted to its height, centred, as
 //! the player fits it, in the frame's own colors, blended in.
 //!
 //! A display set shows until the next one, or its own end where it has
-//! one; a set with no pictures clears what showed.
+//! one; a set with no images clears what showed.
 //!
 //! A file's (a `.sup`, a VobSub index) is read as the video plays, a
 //! packet ahead, timed from the media's start.
@@ -42,7 +42,7 @@ const BT709_TO_BT2020: [[f64; 3]; 3] = [
     [0.016_391, 0.088_013, 0.895_595],
 ];
 
-/// How a frame codes its colors, which pictures are converted to.
+/// How a frame codes its colors, which images are converted to.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Coding {
     /// Luma's weights of red and blue.
@@ -97,7 +97,7 @@ impl Coding {
 }
 
 impl Transfer {
-    /// A picture's color, made for SDR in BT.709, in this transfer: its
+    /// An image's color, made for SDR in BT.709, in this transfer: its
     /// white at graphics white, not the brightest there is, and in HDR in
     /// BT.2020's primaries, as HDR video has them.
     fn encode(self, rgb: [f64; 3]) -> [f32; 3] {
@@ -129,20 +129,20 @@ impl Transfer {
     }
 }
 
-/// What shows from `start`: a display set's pictures, until the next set
+/// What shows from `start`: a display set's images, until the next set
 /// or `end`.
 struct Set {
     id: u64,
     start: f64,
     end: Option<f64>,
-    pictures: Vec<Picture>,
+    images: Vec<Image>,
     /// The canvas they are placed on, which the frame stretches over.
     canvas: (u32, u32),
 }
 
-/// A picture of palette indices, placed on the canvas.
+/// An image of palette indices, placed on the canvas.
 #[derive(Clone)]
-struct Picture {
+struct Image {
     x: i32,
     y: i32,
     width: usize,
@@ -152,7 +152,7 @@ struct Picture {
     palette: Vec<u32>,
 }
 
-/// A picture as drawn into a frame: each pixel of a box of the frame,
+/// An image as drawn into a frame: each pixel of a box of the frame,
 /// premultiplied, as `Coding::color` gives them.
 #[derive(Debug)]
 struct Patch {
@@ -171,13 +171,13 @@ struct Sets {
 }
 
 impl Sets {
-    fn add(&mut self, start: f64, end: Option<f64>, pictures: Vec<Picture>, canvas: (u32, u32)) {
+    fn add(&mut self, start: f64, end: Option<f64>, images: Vec<Image>, canvas: (u32, u32)) {
         self.made += 1;
         let set = Set {
             id: self.made,
             start,
             end,
-            pictures,
+            images,
             canvas,
         };
         // In order, should a muxer have slipped one in late.
@@ -198,12 +198,12 @@ impl Sets {
         self.sets.front().filter(|set| {
             set.start <= time + EPSILON
                 && set.end.is_none_or(|end| time < end - EPSILON)
-                && !set.pictures.is_empty()
+                && !set.images.is_empty()
         })
     }
 }
 
-/// A picture subtitle track, decoded as its packets are read, drawn into
+/// A bitmap subtitle track, decoded as its packets are read, drawn into
 /// frames.
 pub(crate) struct Overlay {
     decoder: ffmpeg::decoder::Subtitle,
@@ -214,13 +214,13 @@ pub(crate) struct Overlay {
     /// Whether the canvas is fitted to the frame's height.
     fitted: bool,
     /// What a VobSub track's index says of how its subpictures show; and
-    /// whether a picture track's forced events show alone.
+    /// whether a bitmap track's forced events show alone.
     vobsub: vobsub::Index,
     /// The part of each object a PGS track's latest composition shows.
     pgs: Option<pgs::Crops>,
     coding: Coding,
     sets: Sets,
-    /// The showing set's pictures as drawn, by its id.
+    /// The showing set's images as drawn, by its id.
     patches: Option<(u64, Vec<Patch>)>,
     /// The file the subtitles are in, where they aren't the media's.
     file: Option<OwnFile>,
@@ -376,7 +376,7 @@ impl Overlay {
             Ok(true) => {}
             Ok(false) => return,
             Err(err) => {
-                log::debug!("a picture subtitle didn't decode: {err}");
+                log::debug!("a bitmap subtitle didn't decode: {err}");
                 return;
             }
         }
@@ -410,18 +410,18 @@ impl Overlay {
             (width, height) if width > 0 && height > 0 => (width as u32, height as u32),
             _ => self.canvas,
         };
-        let pictures = subtitle
+        let images = subtitle
             .rects()
             .enumerate()
             .filter_map(|(at, rect)| match rect {
                 Rect::Bitmap(bitmap) => {
                     let crop = self.pgs.and_then(|crops| crops.of(at));
-                    picture(&bitmap, &self.vobsub, crop)
+                    image(&bitmap, &self.vobsub, crop)
                 }
                 _ => None,
             })
             .collect();
-        self.sets.add(start, end, pictures, canvas);
+        self.sets.add(start, end, images, canvas);
     }
 
     /// Blend into `frame`, NV12 or P010, what shows at `time`.
@@ -439,9 +439,9 @@ impl Overlay {
         if self.patches.as_ref().is_none_or(|(id, _)| *id != set.id) {
             let across = across(set.canvas, self.fitted.then_some(self.canvas), size);
             let patches = set
-                .pictures
+                .images
                 .iter()
-                .filter_map(|picture| patch(picture, (set.canvas, across), size, &self.coding))
+                .filter_map(|image| patch(image, (set.canvas, across), size, &self.coding))
                 .collect();
             self.patches = Some((set.id, patches));
         }
@@ -480,9 +480,9 @@ fn seek_before(input: &mut Input, stream: usize, time: f64) {
     }
 }
 
-/// A decoded rect's picture, copied out of it, as a VobSub track's
+/// A decoded rect's image, copied out of it, as a VobSub track's
 /// `index` shows it, if it does: of a PGS object, its part `crop`.
-fn picture(bitmap: &Bitmap, index: &vobsub::Index, crop: Option<pgs::Crop>) -> Option<Picture> {
+fn image(bitmap: &Bitmap, index: &vobsub::Index, crop: Option<pgs::Crop>) -> Option<Image> {
     // SAFETY: the rect belongs to a subtitle being read. Its `data[0]`
     // holds `h` rows of `w` palette indices, `linesize[0]` bytes apart,
     // and `data[1]` its `nb_colors` palette entries.
@@ -510,7 +510,7 @@ fn picture(bitmap: &Bitmap, index: &vobsub::Index, crop: Option<pgs::Crop>) -> O
             indices.extend_from_slice(&row[..width]);
         }
         let (x, y) = index.place((raw.x, raw.y));
-        Some(Picture {
+        Some(Image {
             x,
             y,
             width,
@@ -533,24 +533,24 @@ fn across(canvas: (u32, u32), fitted: Option<(u32, u32)>, size: (usize, usize)) 
     fit::across(canvas.0 as f32 / canvas.1 as f32, shape).map(f64::from)
 }
 
-/// `picture` as drawn into a frame of `size`, its `canvas` stretched over
+/// `image` as drawn into a frame of `size`, its `canvas` stretched over
 /// the frame, or across the part of it `from` and `across` (in fractions
 /// of its width) say.
 fn patch(
-    picture: &Picture,
+    image: &Image,
     (canvas, [from, across]): ((u32, u32), [f64; 2]),
     size: (usize, usize),
     coding: &Coding,
 ) -> Option<Patch> {
-    if picture.indices.len() < picture.width * picture.height {
+    if image.indices.len() < image.width * image.height {
         return None;
     }
-    let colors: Vec<[f32; 4]> = picture
+    let colors: Vec<[f32; 4]> = image
         .palette
         .iter()
         .map(|&argb| coding.color(argb))
         .collect();
-    let pixels: Vec<[f32; 4]> = picture
+    let pixels: Vec<[f32; 4]> = image
         .indices
         .iter()
         .map(|&index| colors.get(usize::from(index)).copied().unwrap_or_default())
@@ -559,21 +559,21 @@ fn patch(
     let scale_x = scale(size.0 as f64 * across, canvas.0);
     // Where it starts, in canvas pixels from the frame's left.
     let (left, columns) = taps(
-        f64::from(picture.x) + size.0 as f64 * from / scale_x,
-        picture.width,
+        f64::from(image.x) + size.0 as f64 * from / scale_x,
+        image.width,
         scale_x,
         size.0,
     )?;
     let (top, rows) = taps(
-        f64::from(picture.y),
-        picture.height,
+        f64::from(image.y),
+        image.height,
         scale(size.1 as f64, canvas.1),
         size.1,
     )?;
     // Across, then down.
     let width = columns.len();
-    let mut across = vec![[0.0f32; 4]; picture.height * width];
-    for (line, out) in pixels.chunks(picture.width).zip(across.chunks_mut(width)) {
+    let mut across = vec![[0.0f32; 4]; image.height * width];
+    for (line, out) in pixels.chunks(image.width).zip(across.chunks_mut(width)) {
         for (weights, out) in columns.iter().zip(out) {
             *out = mix(weights
                 .iter()
@@ -607,15 +607,15 @@ fn mix(samples: impl Iterator<Item = ([f32; 4], f32)>) -> [f32; 4] {
     sum
 }
 
-/// For each frame pixel along an axis, the picture's pixels it takes and
+/// For each frame pixel along an axis, the image's pixels it takes and
 /// their weights.
 type Taps = Vec<Vec<(usize, f32)>>;
 
-/// Along one axis, where a picture `length` pixels long from `start` on
+/// Along one axis, where an image `length` pixels long from `start` on
 /// the canvas lands in a frame `size` pixels long, at `scale` frame pixels
 /// a canvas pixel: the first frame pixel it may touch, and for each from
-/// there the picture's pixels it takes and their weights. Enlarged, the
-/// picture is interpolated; shrunk, averaged.
+/// there the image's pixels it takes and their weights. Enlarged, the
+/// image is interpolated; shrunk, averaged.
 fn taps(start: f64, length: usize, scale: f64, size: usize) -> Option<(usize, Taps)> {
     if length == 0 || size == 0 || scale.is_nan() || scale <= 0.0 {
         return None;
@@ -629,7 +629,7 @@ fn taps(start: f64, length: usize, scale: f64, size: usize) -> Option<(usize, Ta
     let taps = (first..last)
         .map(|out| {
             if scale >= 1.0 {
-                // Its center, among the picture's pixels' centers.
+                // Its center, among the image's pixels' centers.
                 let at = (out as f64 + 0.5) / scale - start - 0.5;
                 let below = at.floor();
                 let fraction = (at - below) as f32;
@@ -641,7 +641,7 @@ fn taps(start: f64, length: usize, scale: f64, size: usize) -> Option<(usize, Ta
                     .map(|(source, weight)| (source as usize, weight))
                     .collect()
             } else {
-                // What of the picture it covers.
+                // What of the image it covers.
                 let (from, to) = (out as f64 / scale - start, (out + 1) as f64 / scale - start);
                 let mut taps = Vec::new();
                 let mut source = from.floor().max(0.0);

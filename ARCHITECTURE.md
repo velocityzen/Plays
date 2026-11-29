@@ -122,7 +122,7 @@ on its own. Clippy lints in the root `Cargo.toml` apply to all.
 | `crates/network` | What the casting crates share: connecting, connections taken, bounded HTTP and RTSP, mDNS |
 | `crates/ffmpeg-link` | Links the static FFmpeg into Plays and the stream server's tests |
 | `crates/hdr` | HDR's light for Plays and the stream server: PQ, HLG, the tone curve, Dolby Vision's reshaping |
-| `crates/subtitles` | Subtitles read and timed, for Plays and the stream server: cues, ASS and SSA scripts, WebVTT settings, bitmaps' pictures and where their canvas goes, the style; with its `gpui` feature, laid out, painted and drawn into pixels |
+| `crates/subtitles` | Subtitles read and timed, for Plays and the stream server: cues, ASS and SSA scripts, WebVTT settings, bitmaps' images and where their canvas goes, the style; with its `gpui` feature, laid out, painted and drawn into pixels |
 | `crates/ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all: colors, channel layouts, tags, frame planes, subtitle text, side data; files opened reaching only files, streams as Plays waits on them; FFmpeg's set-up |
 | `crates/completions` | Shell completion scripts for a clap command line |
 | `crates/file-types` | The formats Plays opens, and what macOS and Linux are told of them, with an icon each |
@@ -657,7 +657,7 @@ flowchart LR
 - `segments.rs`: copied video cut at its keyframes, else every six seconds
 - `mux.rs`: fragmented MP4, MPEG-TS, ADTS or FLAC, written into memory
 - `job.rs`: segments made three ahead of the device; a seek starts another
-- `overlay.rs`: picture subtitles drawn into the video, re-encoded for them;
+- `overlay.rs`: bitmap subtitles drawn into the video, re-encoded for them;
   a file's read as it plays
 - `adjust.rs`: the block's crop, aspect, turns, flips and gamma, re-encoded
 - `hdr.rs`: HDR fitted to SDR for a device not given it, as Plays shows it,

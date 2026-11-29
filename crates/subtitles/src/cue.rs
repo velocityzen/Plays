@@ -33,12 +33,12 @@ pub struct CueContent {
 }
 
 impl CueContent {
-    /// Nothing to show: no words, no pictures.
+    /// Nothing to show: no words, no images.
     pub fn is_empty(&self) -> bool {
         self.texts.is_empty() && self.bitmaps.is_empty()
     }
 
-    /// The same words or pictures in the same places, as when a cue is
+    /// The same words or images in the same places, as when a cue is
     /// decoded again.
     fn same_as(&self, other: &Self) -> bool {
         self.texts == other.texts

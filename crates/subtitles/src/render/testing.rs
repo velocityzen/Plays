@@ -6,7 +6,7 @@ use crate::render::layout::Framing;
 use crate::render::raster::Target;
 use crate::ycbcr::YCbCr;
 
-/// The picture subtitles are drawn over in tests: mid grey, so white text
+/// The picture that subtitles are drawn over in tests: mid grey, so white text
 /// is lighter and a black outline or box darker.
 pub(crate) const GREY: u16 = 32768;
 

@@ -229,7 +229,7 @@ impl Server {
             .collect()
     }
 
-    /// Serve other subtitles with a cast, or none. Picture subtitles go
+    /// Serve other subtitles with a cast, or none. Bitmap subtitles go
     /// only drawn into the video, as the cast was planned: for others drawn
     /// in, or to stop drawing them, the media is served again with them
     /// (see [`Cast::draws`]).
@@ -302,7 +302,7 @@ impl Cast {
     }
 
     /// What of `subtitles` a cast of its streams with them would have
-    /// drawn into the video: picture subtitles, of the media or a file,
+    /// drawn into the video: bitmap subtitles, of the media or a file,
     /// where the video is, or can be, re-encoded. While it differs from
     /// what the plan draws, other subtitles need the media served again.
     pub fn draws(&self, subtitles: Option<&SubtitleSource>) -> Option<SubtitleSource> {
@@ -467,16 +467,16 @@ impl CastState {
 
     fn set_subtitles(&self, source: Option<SubtitleSource>) {
         let mut slot = lock(&self.subtitles);
-        // Pictures have no text to serve; the video has them, if anything.
-        let pictures = |source: &SubtitleSource| match source {
+        // Bitmap subtitles have no text to serve; the video has them, if anything.
+        let bitmaps = |source: &SubtitleSource| match source {
             SubtitleSource::Track(index) => matches!(
                 self.media.info.stream(*index).map(|stream| &stream.kind),
                 Some(StreamKind::Subtitle { text: false })
             ),
             SubtitleSource::File { .. } | SubtitleSource::Captions(..) => false,
-            SubtitleSource::Pictures { .. } | SubtitleSource::Forced(_) => true,
+            SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => true,
         };
-        let Some(source) = source.filter(|source| !pictures(source)) else {
+        let Some(source) = source.filter(|source| !bitmaps(source)) else {
             *slot = None;
             return;
         };
@@ -491,7 +491,7 @@ impl CastState {
                 )
             }
             SubtitleSource::Captions(..) => ("Closed captions".into(), None),
-            SubtitleSource::File { path, .. } | SubtitleSource::Pictures { path, .. } => (
+            SubtitleSource::File { path, .. } | SubtitleSource::Bitmaps { path, .. } => (
                 path.file_stem().map_or_else(
                     || "Subtitles".into(),
                     |stem| stem.to_string_lossy().into_owned(),

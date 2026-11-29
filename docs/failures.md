@@ -32,9 +32,9 @@ README's [Limitations](../README.md#limitations).
 - Speed and frame steps don't apply while a block casts: the device plays
   on its own clock.
 - A device that takes only files gets them as they are: without delays,
-  picture adjustments or picture subtitles.
+  picture adjustments or bitmap subtitles.
 - A device that decodes nothing this computer encodes gets video as it is:
-  without picture adjustments or picture subtitles, and in MPEG-TS a
+  without picture adjustments or bitmap subtitles, and in MPEG-TS a
   phone's video sideways, as MPEG-TS can't say it's turned.
 
 ## Prompts

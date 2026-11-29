@@ -1261,7 +1261,7 @@ A block was unmuted.
 
 #### Forced Subtitles Only
 
-`block.subtitles.forced.toggle`: Show only the forced events of the picture subtitles showing, such as a film's foreign lines, or all of them again.
+`block.subtitles.forced.toggle`: Show only the forced events of the bitmap subtitles showing, such as a film's foreign lines, or all of them again.
 
 - Acts on a block.
 - Arguments: none.
@@ -1270,7 +1270,7 @@ A block was unmuted.
 
 #### Show Forced Subtitles Only
 
-`block.subtitles.forced.on`: Show only the forced events of the picture subtitles showing, unless only those show already.
+`block.subtitles.forced.on`: Show only the forced events of the bitmap subtitles showing, unless only those show already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1279,7 +1279,7 @@ A block was unmuted.
 
 #### Show All Subtitles
 
-`block.subtitles.forced.off`: Show all the events of the picture subtitles showing, unless all show already.
+`block.subtitles.forced.off`: Show all the events of the bitmap subtitles showing, unless all show already.
 
 - Acts on a block.
 - Arguments: none.
@@ -1406,7 +1406,7 @@ A block was unmuted.
 
 #### Forced Subtitles Only in Window
 
-`window.subtitles.forced.toggle`: Show only the forced events of the picture subtitles showing in every file in the window if each shows all of them, else all of them in each.
+`window.subtitles.forced.toggle`: Show only the forced events of the bitmap subtitles showing in every file in the window if each shows all of them, else all of them in each.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1415,7 +1415,7 @@ A block was unmuted.
 
 #### Show Forced Subtitles Only in Window
 
-`window.subtitles.forced.on`: Show only the forced events of the picture subtitles showing in every file in the window.
+`window.subtitles.forced.on`: Show only the forced events of the bitmap subtitles showing in every file in the window.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1424,7 +1424,7 @@ A block was unmuted.
 
 #### Show All Subtitles in Window
 
-`window.subtitles.forced.off`: Show all the events of the picture subtitles showing in every file in the window.
+`window.subtitles.forced.off`: Show all the events of the bitmap subtitles showing in every file in the window.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1508,7 +1508,7 @@ A block was unmuted.
 
 #### Forced Subtitles Only in Every Window
 
-`app.subtitles.forced.toggle`: Show only the forced events of the picture subtitles showing in every file in every window if each shows all of them, else all of them in each.
+`app.subtitles.forced.toggle`: Show only the forced events of the bitmap subtitles showing in every file in every window if each shows all of them, else all of them in each.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1517,7 +1517,7 @@ A block was unmuted.
 
 #### Show Forced Subtitles Only in Every Window
 
-`app.subtitles.forced.on`: Show only the forced events of the picture subtitles showing in every file in every window.
+`app.subtitles.forced.on`: Show only the forced events of the bitmap subtitles showing in every file in every window.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1526,7 +1526,7 @@ A block was unmuted.
 
 #### Show All Subtitles in Every Window
 
-`app.subtitles.forced.off`: Show all the events of the picture subtitles showing in every file in every window.
+`app.subtitles.forced.off`: Show all the events of the bitmap subtitles showing in every file in every window.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -1582,7 +1582,7 @@ A block's subtitles hid: no subtitle track is picked now.
 
 #### block.subtitles.forced.on
 
-A block's picture subtitles show their forced events alone.
+A block's bitmap subtitles show their forced events alone.
 
 - Heard by those listening to its window's events.
 - Payload:

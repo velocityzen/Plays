@@ -238,7 +238,7 @@ fn a_vobsub_index_shows_forced_subpictures_alone_moved_and_in_its_own_colors() {
 }
 
 #[test]
-fn picture_subtitles_forced_alone_show_their_forced_events_alone() {
+fn bitmap_subtitles_forced_alone_show_their_forced_events_alone() {
     let folder = test_folder("forced-alone");
     fs::create_dir_all(&folder).unwrap();
     // Two boxes, the second forced, shown at 1 and 3.

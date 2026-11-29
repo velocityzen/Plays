@@ -8,7 +8,7 @@ fn fits_the_picture_in_even_numbers() {
     assert_eq!(fit_size(161, 121, None), (162, 122));
 }
 
-/// A Matroska file of 720p `codec`, AAC stereo and picture subtitles.
+/// A Matroska file of 720p `codec`, AAC stereo and bitmap subtitles.
 fn with_pictures(codec: VideoCodec) -> MediaInfo {
     let stream = |index, kind| crate::media::StreamInfo {
         index,
@@ -51,7 +51,7 @@ fn with_pictures(codec: VideoCodec) -> MediaInfo {
 }
 
 #[test]
-fn re_encodes_video_for_picture_subtitles_where_it_can() {
+fn re_encodes_video_for_bitmap_subtitles_where_it_can() {
     let pictures = SubtitleSource::Track(2);
     let planned = |media: &MediaInfo, profile: &Profile, subtitles: Option<&SubtitleSource>| {
         let request = CastRequest {
@@ -115,7 +115,7 @@ fn re_encodes_video_for_picture_subtitles_where_it_can() {
     assert_eq!(alone.subtitles, None);
 
     // A file's are drawn in as the media's are; a file of text isn't.
-    let file = SubtitleSource::Pictures {
+    let file = SubtitleSource::Bitmaps {
         path: "film.sup".into(),
         stream: 0,
         forced: false,
@@ -128,7 +128,7 @@ fn re_encodes_video_for_picture_subtitles_where_it_can() {
         planned(&sound, &Profile::default(), Some(&file)).subtitles,
         None
     );
-    let forced = SubtitleSource::Pictures {
+    let forced = SubtitleSource::Bitmaps {
         path: "film.sup".into(),
         stream: 0,
         forced: true,

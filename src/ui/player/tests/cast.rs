@@ -111,7 +111,7 @@ fn pictures(index: usize, file: Option<FileStream>) -> Track {
 }
 
 #[gpui::test]
-fn sends_picture_subtitles_forced_events_alone_as_they_show_here(cx: &mut gpui::TestAppContext) {
+fn sends_bitmap_subtitles_forced_events_alone_as_they_show_here(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| cx.set_global(Settings::default()));
     let beside = FileStream {
         path: "film.sup".into(),
@@ -130,7 +130,7 @@ fn sends_picture_subtitles_forced_events_alone_as_they_show_here(cx: &mut gpui::
         for forced in [false, true] {
             assert_eq!(
                 sent(showing(5, forced)),
-                Some(SubtitleSource::Pictures {
+                Some(SubtitleSource::Bitmaps {
                     path: "film.sup".into(),
                     stream: 0,
                     forced,

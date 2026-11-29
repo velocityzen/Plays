@@ -83,7 +83,7 @@ pub enum Phase {
     /// "repackaged", "re-encoded to H.264, subtitles drawn in".
     On {
         serves: String,
-        /// Whether picture subtitles are drawn into its video.
+        /// Whether bitmap subtitles are drawn into its video.
         draws_subtitles: bool,
         /// Whether the picture is adjusted as it is here.
         adjusts_picture: bool,
@@ -103,7 +103,7 @@ enum Command {
         muted: bool,
     },
     Looping(bool),
-    /// Other subtitles; where the video has picture subtitles drawn in,
+    /// Other subtitles; where the video has bitmap subtitles drawn in,
     /// or is to, the media is loaded again with them, from `start`.
     Subtitles {
         subtitles: Option<SubtitleChoice>,

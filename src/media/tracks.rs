@@ -178,12 +178,12 @@ impl Track {
         label
     }
 
-    /// Subtitles that are text rather than pictures.
+    /// Subtitles that are text rather than bitmaps.
     pub fn is_text(&self) -> bool {
         ffmpeg_safe::Described::named(&self.codec).text
     }
 
-    /// Picture subtitles whose events FFmpeg marks forced, which can show
+    /// Bitmap subtitles whose events FFmpeg marks forced, which can show
     /// alone: PGS and VobSub.
     pub fn marks_forced(&self) -> bool {
         self.kind == TrackKind::Subtitle

@@ -164,9 +164,9 @@ impl Players {
         self.each(cx, |view, cx| view.turn_subtitles(|_| shown, cx));
     }
 
-    /// Show the forced events alone of the picture subtitles showing in
+    /// Show the forced events alone of the bitmap subtitles showing in
     /// them all, or all their events in all, as `turn` has it, given
-    /// whether each showing picture subtitles shows their forced alone.
+    /// whether each showing bitmap subtitles shows their forced alone.
     pub fn turn_forced(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
         let alone = turn(self.all(cx, |view| {
             !view.shows_pictures() || view.shows_forced_alone()

@@ -1,7 +1,7 @@
 //! Deciding what a device gets: the least work that fits what it plays.
 //! The file or stream as it is, if it can; else HLS or an MPEG-TS stream,
 //! with each track copied when the device decodes it and re-encoded when
-//! it doesn't. Picture subtitles picked from the media are drawn into the
+//! it doesn't. Bitmap subtitles picked from the media are drawn into the
 //! video, and adjustments done to its picture, which is re-encoded for
 //! them where it can be; where it can't, it's copied without them. Video
 //! re-encoded is turned and shaped as its file says, and so is video a
@@ -90,7 +90,7 @@ pub struct Plan {
     pub delivery: Delivery,
     pub video: Option<VideoPlan>,
     pub audio: Option<AudioPlan>,
-    /// The picture subtitles drawn into the video: a stream of the media,
+    /// The bitmap subtitles drawn into the video: a stream of the media,
     /// or of a file beside it.
     pub subtitles: Option<SubtitleSource>,
     /// Seconds the sound is sent after the picture (negative: before it).
@@ -238,11 +238,11 @@ fn audio_name(codec: AudioCodec) -> &'static str {
 
 /// The plan for playing the streams `request` picks of `media` on the
 /// device it goes to, with as much of what else it asks as the device can
-/// be given: picture subtitles and adjustments have the video re-encoded
+/// be given: bitmap subtitles and adjustments have the video re-encoded
 /// for them, and a sound delay has the media sent other than as it is.
 pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
     let draw =
-        picture(media, request.subtitles.as_ref()).is_some() || request.adjustments.is_some();
+        bitmaps(media, request.subtitles.as_ref()).is_some() || request.adjustments.is_some();
     let delay = request.audio_delay != 0.0;
     if draw
         && let Ok(plan) = planned(media, request, true, delay)
@@ -385,28 +385,28 @@ fn adjusted(video: Option<&VideoPlan>, adjustments: Option<Adjustments>) -> Opti
     adjustments.filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
 }
 
-/// The `subtitles` drawn into `video`: picture subtitles, where the video
+/// The `subtitles` drawn into `video`: bitmap subtitles, where the video
 /// is re-encoded.
 fn drawn(
     media: &MediaInfo,
     video: Option<&VideoPlan>,
     subtitles: Option<&SubtitleSource>,
 ) -> Option<SubtitleSource> {
-    picture(media, subtitles).filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
+    bitmaps(media, subtitles).filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
 }
 
-/// `subtitles`, if they're pictures: a picture subtitle stream of
+/// `subtitles`, if they're bitmaps: a bitmap subtitle stream of
 /// `media`, or of a file.
-fn picture(media: &MediaInfo, subtitles: Option<&SubtitleSource>) -> Option<SubtitleSource> {
-    let pictures = match subtitles? {
+fn bitmaps(media: &MediaInfo, subtitles: Option<&SubtitleSource>) -> Option<SubtitleSource> {
+    let bitmaps = match subtitles? {
         SubtitleSource::Track(index) => matches!(
             media.stream(*index).map(|stream| &stream.kind),
             Some(StreamKind::Subtitle { text: false })
         ),
-        SubtitleSource::Pictures { .. } | SubtitleSource::Forced(_) => true,
+        SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => true,
         SubtitleSource::File { .. } | SubtitleSource::Captions(..) => false,
     };
-    pictures.then(|| subtitles.cloned()).flatten()
+    bitmaps.then(|| subtitles.cloned()).flatten()
 }
 
 fn pick(media: &MediaInfo, pick: Pick, video: bool) -> Result<Option<usize>, Error> {
@@ -478,7 +478,7 @@ fn plan_video(
     encoded_video(info, stream, profile, segments, adjustments)
 }
 
-/// Re-encode the video `plan` copies, with the picture subtitles and
+/// Re-encode the video `plan` copies, with the bitmap subtitles and
 /// adjustments `request` asks for it can now have, turned and shaped as
 /// its file says: for video with keyframes too far apart to cut it at.
 pub(crate) fn re_encode_video(

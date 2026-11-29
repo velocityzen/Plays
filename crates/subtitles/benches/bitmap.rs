@@ -1,5 +1,5 @@
-//! A bitmap subtitle's picture made: a PGS line's palette indices into
-//! pixels, and those into the picture that's drawn.
+//! A bitmap subtitle's image made: a PGS line's palette indices into
+//! pixels, and those into the image that's drawn.
 
 use divan::{AllocProfiler, Bencher, black_box};
 use subtitles::bitmap::{Image, pixels};

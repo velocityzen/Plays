@@ -27,7 +27,7 @@ rayon = "1.12"
 network = { path = "../network" }
 # A listener over IPv4 and IPv6 both.
 socket2 = "0.6"
-# Where a picture subtitle track's canvas goes on the frame, as the player
+# Where a bitmap subtitle track's canvas goes on the frame, as the player
 # places it.
 subtitles = { path = "../subtitles" }
 
