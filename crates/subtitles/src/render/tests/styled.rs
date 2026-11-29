@@ -996,7 +996,7 @@ fn a_cluster_of_glyphs_is_set_apart_as_one() {
 fn letters_set_apart_are_not_ligatures() {
     let text = &texts(FONT, &[("Default", r"fi{\fsp1}fi{\fsp0}fi")])[0];
     let font = gpui::font(FONT);
-    let unligated: Vec<bool> = runs(text, 0..text.text.len(), (&font, None), fill_of)
+    let unligated: Vec<bool> = runs(text, 0..text.text.len(), (&|_| &font, None), fill_of)
         .iter()
         .map(|run| run.font.features == FEATURES[0][1])
         .collect();
@@ -2272,12 +2272,175 @@ fn a_line_is_as_tall_as_its_fonts_win_ascent_and_descent_or_else_its_ascent_and_
         36.0 * 2048.0 / 1365.0,
         0.01,
     );
+    // Adding up to less than half an em, a line still, one on the other.
+    let script = script_bringing("Playsae", &verdana_with_win("Playsae", [10, 10]));
+    let mut texts = line_of(&script, "Subtitles");
+    texts.extend(line_of(&script, "More"));
+    let place = place(640.0, 360.0, false);
+    let lines = lines_in(texts, &SubtitleStyle::default(), &place);
+    let [(_, low, _), (_, high, _)] = &lines[..] else {
+        panic!("two lines");
+    };
+    near(f32::from(low.top() - high.top()), 36.0, 0.01);
     // Adding up to none, or none at all.
     for (name, win) in [("Playsac", [0, 0]), ("Playsad", [1000, -1000])] {
         let (size, tall) = sized(name, win);
         near(tall, 36.0, 0.5);
         assert!(size < 32.0, "{size}");
     }
+}
+
+/// Each run of `text` drawn, in a line of `style` at the bottom left: its
+/// font size, where gpui puts its baseline, and how wide it is.
+fn runs_drawn(style: &str, text: &str) -> Vec<[f32; 3]> {
+    let text = format!(r"{{\an1}}{text}");
+    let place = place(640.0, 360.0, false);
+    let marks = marks_in(
+        texts(FONT, &[(style, &text)]),
+        &SubtitleStyle::default(),
+        &place,
+    );
+    unclipped(marks)
+        .into_iter()
+        .filter_map(|mark| match mark {
+            TextMark::Line {
+                line,
+                area,
+                line_height,
+                lowered,
+                ..
+            } => {
+                let layout = &line.unwrapped_layout;
+                let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
+                let middle = (f32::from(line_height) - ascent - descent) / 2.0;
+                Some([
+                    f32::from(layout.font_size),
+                    f32::from(area.top() + lowered) + middle + ascent,
+                    f32::from(area.size.width),
+                ])
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn each_run_is_drawn_in_its_own_font_and_size_on_its_rows_baseline() {
+    let [[size, baseline, _]] = runs_drawn("Default", "H")[..] else {
+        panic!("one run");
+    };
+    // How far below the baseline the line's letters go.
+    let below = 320.0 - baseline;
+    assert!(below > 0.0 && below < 18.0, "{below}");
+    // Twice as big as `\fs` or `\fscy` say, the row as far below the
+    // baseline as they go.
+    for text in [r"H{\fs72}H", r"H{\fscy200}H", r"{\fs72}H{\fs36}H"] {
+        let runs = runs_drawn("Default", text);
+        let [[first, one, _], [second, other, _]] = runs[..] else {
+            panic!("{text}: {runs:?}");
+        };
+        let big = if first > second { first } else { second };
+        near(first.min(second), size, 0.01);
+        near(big, 2.0 * size, 0.01);
+        near(one, other, 0.01);
+        near(320.0 - one, 2.0 * below, 0.01);
+    }
+    // No taller than the picture, a thousandth as big at least; however
+    // big, a number.
+    for (text, bigger) in [(r"H{\fs3600}H", 10.0), (r"H{\fs0.001}H", 1e-3)] {
+        let runs = runs_drawn("Default", text);
+        let [[_, one, _], [sized, other, _]] = runs[..] else {
+            panic!("{text}: {runs:?}");
+        };
+        near(sized, bigger * size, 1e-4);
+        near(one, other, 0.01);
+    }
+    let runs = runs_drawn("Default", r"{\fs+9e99\fscy200}H{\fscy300}H");
+    let [[one, ..], [other, ..]] = runs[..] else {
+        panic!("{runs:?}");
+    };
+    assert!(one.is_finite() && one == other, "{runs:?}");
+    // Each row as tall as its tallest run, wherever it is: a line on one
+    // that's 72 tall.
+    let stacked = lines_in(
+        texts(FONT, &[("Default", r"{\fs72}H{\fs36}H"), ("Default", "H")]),
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    let (_, above, _) = stacked.last().unwrap();
+    near(f32::from(above.top()), 320.0 - 72.0 - 36.0, 0.01);
+    let runs = runs_drawn("Default", r"H{\fs72}H{\fs36}\NH");
+    let baselines: Vec<f32> = runs.iter().map(|&[_, baseline, _]| baseline).collect();
+    let high = 320.0 - 36.0 - 2.0 * below;
+    near_all::<3>(baselines.try_into().unwrap(), [high, high, baseline]);
+    // In its own font, sized by its own win ascent and descent: Courier's
+    // letters are each 0.6 of its em across.
+    let runs = runs_drawn("Default", r"H{\fnCourier}iiii");
+    let [[_, one, _], [courier, other, wide]] = runs[..] else {
+        panic!("{runs:?}");
+    };
+    near(one, other, 0.01);
+    near(wide, 4.0 * 0.6 * courier, 0.1);
+    // Wrapped as wide as its runs are.
+    let rows = |text: &str| {
+        let mut baselines: Vec<f32> = runs_drawn("Default", text)
+            .iter()
+            .map(|&[_, baseline, _]| baseline)
+            .collect();
+        baselines.dedup_by(|one, other| (*one - *other).abs() < 0.01);
+        baselines.len()
+    };
+    assert_eq!(rows("Some words to wrap"), 1);
+    assert_eq!(rows(r"Some {\fs216}words{\fs36} to wrap"), 2);
+    // Drawn at their sizes: twice as tall, on the same baseline.
+    let style = SubtitleStyle::default();
+    let [_, top, _, bottom] = ink(&drawn(texts(FONT, &[("Default", "H")]), &style)).unwrap();
+    let mixed = texts(FONT, &[("Default", r"H{\fs72}H")]);
+    let [_, high, _, low] = ink(&drawn(mixed, &style)).unwrap();
+    near(low, bottom - below, 1.0);
+    near(low - high, 2.0 * (bottom - top), 1.0);
+    // Its drawings as big as they are, not as its letters.
+    let place = place(640.0, 360.0, false);
+    let square = r"H{\fs72\p1}m 0 0 l 10 0 10 10 0 10";
+    let marks = marks_in(texts(FONT, &[("Default", square)]), &style, &place);
+    let [([left, top, right, bottom], _)] = drawings_among(&marks)[..] else {
+        panic!("one drawing");
+    };
+    near_all([right - left, bottom - top], [10.0, 10.0]);
+}
+
+#[test]
+fn a_runs_rules_and_box_are_as_big_as_its_letters() {
+    let (rules, [position, thickness, x_height, baseline]) =
+        backgrounds(texts(FONT, &[("Default", r"{\u1\s1}HH{\fs72}HH")]));
+    let middle = |bounds: Bounds<Pixels>| f32::from(bounds.center().y);
+    let [(under, _), (strike, _), (big_under, _), (big_strike, _)] = rules[..] else {
+        panic!("{rules:?}");
+    };
+    for (scale, under, strike) in [(1.0, under, strike), (2.0, big_under, big_strike)] {
+        let thick = (scale * thickness).max(1.0);
+        near(f32::from(under.size.height), thick, 0.01);
+        near(f32::from(strike.size.height), thick, 0.01);
+        near(middle(under), baseline - scale * position, 0.01);
+        near(middle(strike), baseline - scale * x_height / 2.0, 0.01);
+    }
+    // On their row's baseline beside a font that goes higher.
+    let (rules, [position, _, _, baseline]) =
+        backgrounds(texts(FONT, &[("Default", r"{\u1}HH{\fnGeorgia}HH")]));
+    near(middle(rules[0].0), baseline - position, 0.01);
+    // As tall as its letters and as high as its face's win ascent goes, as
+    // far out as the style's outline of 6 above and below.
+    let [[_, plain, _]] = runs_drawn("Default", "H")[..] else {
+        panic!("one run");
+    };
+    let below = 320.0 - plain;
+    let (boxes, _) = backgrounds(texts(FONT, &[("Box", r"HH{\fs72}HH")]));
+    let [(small, _), (big, _)] = boxes[..] else {
+        panic!("{boxes:?}");
+    };
+    near(f32::from(small.size.height), 36.0 + 12.0, 0.01);
+    near(f32::from(big.size.height), 72.0 + 12.0, 0.01);
+    near(f32::from(big.bottom() - small.bottom()), below, 0.01);
 }
 
 #[test]

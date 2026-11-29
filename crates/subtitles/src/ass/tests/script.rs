@@ -49,6 +49,7 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
             turn: Turn::NONE,
             blur: 0.0,
             be: 0,
+            size: 20.0,
         }
     );
     assert!(!text.spans[0].italic && !text.spans[0].bold);

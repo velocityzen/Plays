@@ -1490,10 +1490,56 @@ fn without_a_script_a_line_is_sized_by_its_first_letter_and_in_its_tags_fonts() 
     // A script's lines are sized and in fonts as their script has them.
     let script = script();
     let scripted = line(&script, "Default", [0; 3], r"{\fs99\fnCourier}x");
-    assert_eq!((scripted.size, scripted.fonts.len()), (1.0, 0));
-    assert_eq!(scripted.spans[0].font, 0);
+    assert_eq!(
+        (scripted.size, &*scripted.fonts),
+        (1.0, &[Arc::from("Courier")][..])
+    );
+    assert_eq!(scripted.spans[0].font, 1);
     let styled = scripted.styled.unwrap();
     assert_eq!((styled.size, &*styled.font), (99.0, "Courier"));
+}
+
+#[test]
+fn under_a_script_each_letter_is_in_its_own_font_and_size() {
+    let script = script();
+    let text = line(
+        &script,
+        "Default",
+        [0; 3],
+        r"Big{\fs40}ger {\fnCourier}mono{\fscy200} tall{\fscy0}gone{\r}back",
+    );
+    assert_eq!(text.fonts, [Arc::from("Arial"), Arc::from("Courier")]);
+    let sized: Vec<_> = looks(&text)
+        .into_iter()
+        .map(|(part, span)| (part, span.font, span.look.unwrap().size))
+        .collect();
+    // As tall as its `\fs` times its `\fscy`, or its `\fs` where that's
+    // none.
+    assert_eq!(
+        sized,
+        [
+            ("Big", 1, 20.0),
+            ("ger ", 1, 40.0),
+            ("mono", 2, 40.0),
+            (" tall", 2, 80.0),
+            ("gone", 2, 40.0),
+            ("back", 1, 20.0),
+        ]
+    );
+    // The line is as its first letter is.
+    let styled = text.styled.unwrap();
+    assert_eq!((&*styled.font, styled.size), ("Arial", 20.0));
+    // Changed as it shows.
+    let size = |tags: &str| {
+        line_at(&script, tags, 500, 1000).spans[0]
+            .look
+            .unwrap()
+            .size
+    };
+    assert_eq!(size(r"{\t(0,1000,\fs40)}x"), 30.0);
+    assert_eq!(size(r"{\t(0,1000,\fscy300)}x"), 40.0);
+    let grown = line(&script, "Default", [0; 3], r"{\fs+5}x");
+    assert_eq!(grown.spans[0].look.unwrap().size, 30.0);
 }
 
 /// A header as FFmpeg writes one for a text track, its Default style in

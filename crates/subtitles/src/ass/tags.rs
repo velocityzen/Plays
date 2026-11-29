@@ -189,6 +189,7 @@ impl State {
                 slant: self.slant,
                 stretch,
             },
+            size: self.size * line_scale(self),
             ..self.look
         };
         if self.scale.contains(&0.0) {
@@ -222,6 +223,7 @@ impl State {
                 turn: Turn::NONE,
                 blur: 0.0,
                 be: 0,
+                size: style.size,
             },
             font: style.font.clone(),
             size: style.size,
@@ -845,10 +847,11 @@ impl Tagged {
             match op {
                 Op::Words(end) => {
                     let mut restyled = last.as_ref().is_some_and(|last| *last != state);
-                    // Without a script, its own font where its tags change it.
+                    // Under a script, its own font; without one, its own
+                    // where its tags change it.
                     let font = match base.margins {
-                        None if state.font != base.state.font => builder.font(&state.font),
-                        _ => 0,
+                        None if state.font == base.state.font => 0,
+                        _ => builder.font(&state.font),
                     };
                     for (at, c) in self.words[start..*end].char_indices() {
                         let drawn = next.next_if(|drawn| drawn.at == start + at);
@@ -971,10 +974,11 @@ fn placement(start: Option<(f32, f32)>, alignment: u8, height: f32) -> Placement
     }
 }
 
-/// How tall a line is to its font, as its first letter's `\fscy` makes it,
-/// or, where that's none and so what's in it isn't drawn, as its font is.
-fn line_scale(first: &State) -> f32 {
-    match first.scale[1] {
+/// How tall letters in `state` are to their font, as their `\fscy`
+/// makes them, or, where that's none and so they aren't drawn, as their
+/// font is; a line's, as its first letter's.
+fn line_scale(state: &State) -> f32 {
+    match state.scale[1] {
         down if down > 0.0 => down,
         _ => 1.0,
     }

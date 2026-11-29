@@ -5,8 +5,10 @@
 //! and shadows across and down in the units its header says. Lines
 //! placed by their alignment stack, the first nearest its edge, and go in
 //! the part of the picture that shows; those placed by `\pos` go where it
-//! says on the picture, wherever it is. A line's drawings are glyphs of
-//! it, as libass sizes them, its rows as tall as they go. Its letters are
+//! says on the picture, wherever it is. Each run of a line's letters is
+//! in its own font and size, as libass sizes them, on its row's baseline,
+//! and its drawings are glyphs of it too, its rows as tall as what's in
+//! them goes. Its letters are
 //! stretched one way about their origins, and each run of a look turned
 //! and slanted through a projection of its own, as libass turns them,
 //! about `\org` or its alignment's point. A clipped line shows only
@@ -20,6 +22,7 @@
 
 use std::borrow::Cow;
 use std::f32::consts::TAU;
+use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
@@ -53,6 +56,7 @@ const PLAIN: Look = Look {
     turn: Turn::NONE,
     blur: 0.0,
     be: 0,
+    size: 0.0,
 };
 
 /// A font's features, as libass shapes letters: kerned or not, then, for
@@ -83,12 +87,86 @@ impl Rules {
     /// As `font`'s underline is at `font_size`, a pixel thick at least, and
     /// strikethroughs halfway up its x-height.
     pub(crate) fn of(text_system: &WindowTextSystem, font: FontId, font_size: Pixels) -> Self {
+        Self::unit(text_system, font).at(f32::from(font_size))
+    }
+
+    /// As `font`'s are at a size of 1, however thin.
+    fn unit(text_system: &WindowTextSystem, font: FontId) -> Self {
+        let one = px(1.0);
         Self {
-            underline: -f32::from(text_system.underline_position(font, font_size)),
-            strikeout: f32::from(text_system.x_height(font, font_size)) / 2.0,
-            thickness: f32::from(text_system.underline_thickness(font, font_size)).max(1.0),
+            underline: -f32::from(text_system.underline_position(font, one)),
+            strikeout: f32::from(text_system.x_height(font, one)) / 2.0,
+            thickness: f32::from(text_system.underline_thickness(font, one)),
         }
     }
+
+    /// These, a font's at a size of 1, at `font_size`, a pixel thick at
+    /// least.
+    fn at(self, font_size: f32) -> Self {
+        Self {
+            underline: self.underline * font_size,
+            strikeout: self.strikeout * font_size,
+            thickness: (self.thickness * font_size).max(1.0),
+        }
+    }
+}
+
+/// A font a line's letters are in, as libass sizes it: its font, its
+/// ascent, descent, win ascent and win descent, and where its underlines
+/// and strikethroughs go, at a size of 1.
+struct Face {
+    font: Font,
+    metrics: [f32; 4],
+    rules: Rules,
+}
+
+impl Face {
+    fn of(font: Font, text_system: &WindowTextSystem) -> Self {
+        let font_id = text_system.resolve_font(&font);
+        Self {
+            metrics: metrics(text_system, font_id),
+            rules: Rules::unit(text_system, font_id),
+            font,
+        }
+    }
+
+    /// How tall its letters are at a size of 1: its win ascent and
+    /// descent, as libass sizes fonts, half a size at least.
+    fn cell(&self) -> f32 {
+        let [_, _, win_ascent, win_descent] = self.metrics;
+        (win_ascent + win_descent).max(0.5)
+    }
+
+    /// How far below where gpui puts the baseline of a row of its letters
+    /// at `font_size` libass puts it: as far from the row's middle as its
+    /// ascent and descent say, and its win ascent down.
+    fn lowered(&self, font_size: f32) -> f32 {
+        let [ascent, descent, win_ascent, win_descent] = self.metrics;
+        font_size * ((win_ascent - win_descent) - (ascent - descent)) / 2.0
+    }
+}
+
+/// How a span of a line is sized: which of the line's faces it's in, and
+/// how many times as tall as the line's its letters are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sizing {
+    face: usize,
+    scale: f32,
+}
+
+impl Sizing {
+    /// As its line is.
+    const LINE: Self = Self {
+        face: 0,
+        scale: 1.0,
+    };
+}
+
+/// The face of `faces` letters sized as `sizing` are in, and their font
+/// size, in a line whose letters are `line_height` pixels tall.
+fn sized(faces: &[Face], sizing: Sizing, line_height: f32) -> (&Face, f32) {
+    let face = faces.get(sizing.face).unwrap_or(&faces[0]);
+    (face, line_height * sizing.scale / face.cell())
 }
 
 /// A line shaped and sized for painting, and where it goes.
@@ -105,8 +183,12 @@ struct Line<'a> {
     /// Where in `text` each row starts, in bytes.
     starts: Vec<usize>,
     /// How far below each row's top its text's is, and how tall it is: as
-    /// its drawings need, else a line.
+    /// its letters' sizes and its drawings need, else a line.
     heights: Vec<(f32, f32)>,
+    /// The faces its letters are in, its own first, and how each of its
+    /// text's spans is sized.
+    faces: Vec<Face>,
+    sizings: Vec<Sizing>,
     /// Its drawings, as big as they're drawn.
     drawings: Vec<Sized<'a>>,
     /// How many pixels a unit of the script is, across and down.
@@ -133,7 +215,6 @@ struct Line<'a> {
     borders: (f32, f32),
     /// And of its blurs.
     blurs: (f32, f32),
-    rules: Rules,
     /// How far across its text goes from the left of where it wraps.
     extent: (f32, f32),
     /// The left of where it wraps, and its top.
@@ -299,17 +380,71 @@ fn on_picture(styled: &Styled, place: &TextPlace, (x, y): (f32, f32)) -> (f32, f
     )
 }
 
-/// The font `styled` names, if it's installed or its track brings it, else
+/// The font `name`d, if it's installed or its track brings it, else
 /// `family`.
-fn family_of(styled: &Styled, family: &SharedString, window: &Window) -> SharedString {
-    add_fonts(styled, window);
-    let named = SharedString::from(styled.font.to_string());
+fn family_of(name: &str, family: &SharedString, window: &Window) -> SharedString {
+    let named = SharedString::from(name.to_owned());
     let installed = !named.is_empty()
         && window
             .text_system()
             .font_id(&gpui::font(named.clone()))
             .is_ok();
     if installed { named } else { family.clone() }
+}
+
+/// The faces `text`, a line of `styled`, is in: the font it names, then
+/// each other its spans are in, each if it's installed or its track brings
+/// it, else `family`; and which of them each of its `fonts` is, from 0,
+/// the line's own.
+fn faces(
+    text: &Text,
+    styled: &Styled,
+    family: &SharedString,
+    window: &Window,
+) -> (Vec<Face>, Vec<usize>) {
+    add_fonts(styled, window);
+    let mut families = vec![family_of(&styled.font, family, window)];
+    let mut fonts = Vec::with_capacity(text.fonts.len() + 1);
+    fonts.push(0);
+    for font in &text.fonts {
+        if *font == styled.font {
+            fonts.push(0);
+            continue;
+        }
+        let named = family_of(font, family, window);
+        let at = families.iter().position(|known| *known == named);
+        fonts.push(at.unwrap_or_else(|| {
+            families.push(named);
+            families.len() - 1
+        }));
+    }
+    let text_system = window.text_system();
+    let faces = families
+        .into_iter()
+        .map(|family| Face::of(gpui::font(family), text_system))
+        .collect();
+    (faces, fonts)
+}
+
+/// How each of `text`'s spans, a line of `styled`, is sized: in the face
+/// `fonts` say its font is, as many times as tall as its line's letters as
+/// its size is to its line's, a thousandth at least and, at most, as tall
+/// as `tallest` times them.
+fn sizings(text: &Text, styled: &Styled, fonts: &[usize], tallest: f32) -> Vec<Sizing> {
+    text.spans
+        .iter()
+        .map(|span| Sizing {
+            face: fonts.get(usize::from(span.font)).copied().unwrap_or(0),
+            scale: span.look.map_or(1.0, |look| {
+                let scale = look.size / styled.size;
+                if scale.is_nan() {
+                    1.0
+                } else {
+                    scale.clamp(1e-3, tallest.max(1.0))
+                }
+            }),
+        })
+        .collect()
 }
 
 /// Hands the fonts `styled`'s track brings to the text system, if they
@@ -335,39 +470,37 @@ fn shape<'a>(
 ) -> Option<Line<'a>> {
     let styled = text.styled.as_ref()?;
     let scale @ (across, down) = script_scale(styled, place);
-    let family = family_of(styled, family, window);
-    // A script's font size is the height of a line: its font's win ascent
-    // and descent, as libass sizes it, or its ascent and descent if it has
-    // none.
-    let font = gpui::font(family);
-    let text_system = window.text_system();
-    let font_id = text_system.resolve_font(&font);
-    let [ascent, descent, win_ascent, win_descent] = metrics(text_system, font_id);
-    let cell = win_ascent + win_descent;
+    let (faces, fonts) = faces(text, styled, family, window);
     // No taller than the picture, whatever the script says.
-    let line_height = (styled.size * down * size).min(f32::from(place.visible.size.height));
+    let tallest = f32::from(place.visible.size.height);
+    let line_height = (styled.size * down * size).min(tallest);
     if line_height < 1.0 {
         return None;
     }
-    let font_size = line_height / cell.max(0.5);
-    // gpui puts a row's baseline as far from its middle as its ascent and
-    // descent say, libass its win ascent down.
-    let lowered = font_size * ((win_ascent - win_descent) - (ascent - descent)) / 2.0;
-    let stretches = stretches(text);
+    // A script's font size is the height of a line: its font's win ascent
+    // and descent, as libass sizes it, or its ascent and descent if it has
+    // none.
+    let font_size = line_height / faces[0].cell();
+    let (ascent, lowered) = (font_size * faces[0].metrics[2], faces[0].lowered(font_size));
+    // Each span in its own font and size.
+    let sizings = sizings(text, styled, &fonts, tallest / line_height);
+    let advances = advances(text, (&faces, &sizings), (line_height, font_size));
+    let stretches = stretches(text, []);
     let (drawings, widths) = drawings_of(styled, &stretches, scale);
-    let rules = Rules::of(text_system, font_id, px(font_size));
     let wrap_width = wrap_width(styled, place, across);
     let ycbcr = ycbcr_of(styled, place);
     let spacings = spacings(text, across * size);
+    // Its spans', by their indices, as `sizings` are.
+    let font_of = |span: usize| &sized(&faces, sizings[span], line_height).0.font;
     // Each part between line breaks, in a row of its own unless it's to
     // wrap, in which case each row is shaped on its own.
     let shape_range = |range: Range<usize>, color: Color, window: &mut Window| {
-        let runs = runs(text, range.clone(), (&font, ycbcr), color);
+        let runs = runs(text, range.clone(), (&font_of, ycbcr), color);
         shape_rows(
             text,
             range,
             (px(font_size), &runs),
-            (&stretches, &spacings),
+            (&advances, &spacings),
             &widths,
             window,
         )
@@ -407,8 +540,8 @@ fn shape<'a>(
     let sung = shaped_if(sweeping(text), |look, _| look.fill, window);
     let starts: Vec<usize> = rows.iter().map(|row| row.start).collect();
     let extent = extent(&fills, wrap_width, align(styled.alignment));
-    let lettered = (font_size * win_ascent, font_size * win_descent, line_height);
-    let heights = row_heights(&fills, &starts, &drawings, lettered);
+    let sized = (&faces[..], &sizings[..], line_height);
+    let heights = row_heights(text, (&fills, &starts), &drawings, sized);
     let height = heights.iter().map(|(_, tall)| tall).sum();
     Some(Line {
         text,
@@ -420,10 +553,12 @@ fn shape<'a>(
         starts,
         heights,
         drawings,
+        faces,
+        sizings,
         scale,
         font_size,
         line_height,
-        ascent: lettered.0,
+        ascent,
         lowered,
         ycbcr,
         wrap_width,
@@ -432,7 +567,6 @@ fn shape<'a>(
         shadow,
         borders,
         blurs: blur_scale(styled, place),
-        rules,
         extent,
         origin: (0.0, 0.0),
         about: styled.origin.map(|at| on_picture(styled, place, at)),
@@ -476,18 +610,22 @@ fn drawings_of<'a>(
     (drawings, widths)
 }
 
-/// How far below the top of each row of `fills`, which start in their
-/// line's text at `starts`, its letters' top is, and how tall it is, as
-/// libass makes a row as tall as its glyphs: as far above the baseline as
-/// the highest of its drawings and letters, a letter `ascent`, and below
-/// it as the lowest, a letter `descent`; for a row of letters alone, a
-/// `line_height`, its letters at its top.
+/// How far below the top of each row of `fills`, which start in `text`
+/// at `starts`, its letters' top is, and how tall it is, as libass makes a
+/// row as tall as its glyphs: as far above the baseline as the highest of
+/// its drawings and letters, and below it as the lowest, its letters sized
+/// in `faces` as `sizings` say, its line's `line_height` pixels tall; for
+/// a row of letters as big as its line's alone, a `line_height`, its
+/// letters at its top.
 fn row_heights(
-    fills: &[Rc<WrappedLine>],
-    starts: &[usize],
+    text: &Text,
+    (fills, starts): (&[Rc<WrappedLine>], &[usize]),
     drawings: &[Sized],
-    (ascent, descent, line_height): (f32, f32, f32),
+    (faces, sizings, line_height): (&[Face], &[Sizing], f32),
 ) -> Vec<(f32, f32)> {
+    let (face, font_size) = sized(faces, Sizing::LINE, line_height);
+    let [.., win_ascent, win_descent] = face.metrics;
+    let (ascent, descent) = (font_size * win_ascent, font_size * win_descent);
     fills
         .iter()
         .zip(starts)
@@ -498,16 +636,11 @@ fn row_heights(
                     .iter()
                     .filter(|sized| row.contains(&sized.drawn.at))
             };
-            let count = within().count();
-            if count == 0 {
+            let lettered = letters(text, row.clone(), drawings, (faces, sizings, line_height));
+            if within().next().is_none() && lettered.is_none_or(|went| went == (ascent, descent)) {
                 return (0.0, line_height);
             }
-            let lettered = fill.text.chars().count() > count;
-            let none = if lettered {
-                (ascent, descent)
-            } else {
-                (f32::NEG_INFINITY, f32::NEG_INFINITY)
-            };
+            let none = lettered.unwrap_or((f32::NEG_INFINITY, f32::NEG_INFINITY));
             let (above, below) = within().fold(none, |(above, below), sized| {
                 (above.max(sized.above), below.max(sized.below))
             });
@@ -516,9 +649,47 @@ fn row_heights(
         .collect()
 }
 
+/// How far above and below the baseline the letters of `text` within
+/// `row`, in bytes, go: as far as the win ascent and descent of the
+/// highest's and lowest's faces at their sizes, as `sizings` size its
+/// spans in `faces`, its line's letters `line_height` pixels tall; none if
+/// all it has is `drawings`.
+fn letters(
+    text: &Text,
+    row: Range<usize>,
+    drawings: &[Sized],
+    (faces, sizings, line_height): (&[Face], &[Sizing], f32),
+) -> Option<(f32, f32)> {
+    let mut end = 0;
+    let mut went: Option<(f32, f32)> = None;
+    let sizings = sizings.iter().copied().chain(iter::repeat(Sizing::LINE));
+    for (span, sizing) in text.spans.iter().zip(sizings) {
+        let start = end;
+        end += span.len;
+        let within = start.max(row.start)..end.min(row.end);
+        let Some(letters) = text.text.get(within.clone()).filter(|_| !within.is_empty()) else {
+            continue;
+        };
+        let drawn = drawings
+            .iter()
+            .filter(|sized| within.contains(&sized.drawn.at))
+            .count();
+        if letters.chars().count() <= drawn {
+            continue;
+        }
+        let (face, font_size) = sized(faces, sizing, line_height);
+        let [_, _, win_ascent, win_descent] = face.metrics;
+        let (above, below) = (font_size * win_ascent, font_size * win_descent);
+        went = Some(went.map_or((above, below), |(high, low)| {
+            (high.max(above), low.max(below))
+        }));
+    }
+    went
+}
+
 /// The rows of `text` within `range`, between its line breaks, shaped
 /// at `font_size` in `runs`, their letters as much wider as `stretches`
-/// say, then set apart as `spacings` say, and the spaces of its drawings as
+/// say, for how they're stretched and how big they are, then set apart as `spacings` say, and the spaces of its drawings as
 /// wide as `widths` say.
 fn shape_rows(
     text: &Text,
@@ -573,18 +744,36 @@ fn wrap_width(styled: &Styled, place: &TextPlace, across: f32) -> f32 {
 type Stretches = [(Range<usize>, f32)];
 
 /// Where `text`'s spans that are stretched are, in bytes, and how many
-/// times wider they are; none if none are.
-fn stretches(text: &Text) -> Vec<(Range<usize>, f32)> {
+/// times wider they are, and as many times again as each one's of `sizes`,
+/// if they're given; none if none are.
+fn stretches(text: &Text, sizes: impl IntoIterator<Item = f32>) -> Vec<(Range<usize>, f32)> {
     let mut end = 0;
+    let sizes = sizes.into_iter().chain(iter::repeat(1.0));
     text.spans
         .iter()
-        .filter_map(|span| {
+        .zip(sizes)
+        .filter_map(|(span, size)| {
             let start = end;
             end += span.len;
-            let stretch = span.look.map_or(1.0, |look| look.turn.stretch);
+            let stretch = span.look.map_or(1.0, |look| look.turn.stretch) * size;
             (stretch != 1.0).then_some((start..end, stretch))
         })
         .collect()
+}
+
+/// Where `text`'s spans are wider than they're shaped, in bytes, and how
+/// many times: as they're stretched, and as many times again as each, as
+/// `sizings` size it in `faces`, is bigger than its line's letters,
+/// `line_height` pixels tall at `font_size`.
+fn advances(
+    text: &Text,
+    (faces, sizings): (&[Face], &[Sizing]),
+    (line_height, font_size): (f32, f32),
+) -> Vec<(Range<usize>, f32)> {
+    let bigger = sizings
+        .iter()
+        .map(|&sizing| sized(faces, sizing, line_height).1 / font_size);
+    stretches(text, bigger)
 }
 
 /// How many times wider `stretches` make what's at `at`.
@@ -1018,26 +1207,31 @@ fn swept(singing: Singing) -> bool {
     singing.part > 0.0 && singing.part < 1.0
 }
 
-/// A run for each span of `text` within `range`, in `font` and the color
-/// of its look `color` picks, carried as `ycbcr` says, kerned as its
-/// script says and without ligatures where its letters are spaced apart.
-fn runs(
+/// The font each of a line's spans, by its index, is in.
+type FontOf<'a> = dyn Fn(usize) -> &'a Font + 'a;
+
+/// A run for each span of `text` within `range`, in the font `font_of`
+/// gives the span, by its index, and the color of its look `color` picks,
+/// carried as `ycbcr` says, kerned as its script says and without
+/// ligatures where its letters are spaced apart.
+fn runs<'a>(
     text: &Text,
     range: Range<usize>,
-    (font, ycbcr): (&Font, Option<(YCbCr, YCbCr)>),
+    (font_of, ycbcr): (&FontOf<'a>, Option<(YCbCr, YCbCr)>),
     color: Color,
 ) -> Vec<TextRun> {
     let kerned = text.styled.as_ref().is_some_and(|styled| styled.kerning);
     let mut end = 0;
     text.spans
         .iter()
-        .filter_map(|span| {
+        .enumerate()
+        .filter_map(|(at, span)| {
             let start = end;
             end += span.len;
             let len = end.min(range.end).saturating_sub(start.max(range.start));
-            (len > 0).then_some((span, len, start >= range.start))
+            (len > 0).then_some((span, font_of(at), len, start >= range.start))
         })
-        .map(|(span, len, first)| TextRun {
+        .map(|(span, font, len, first)| TextRun {
             len,
             font: Font {
                 weight: if span.bold {
@@ -1169,6 +1363,26 @@ fn still(line: &Line, place: &TextPlace) -> (f32, f32) {
 }
 
 impl Line<'_> {
+    /// Whether any of its spans is sized other than as it is.
+    fn is_sized(&self) -> bool {
+        self.sizings.iter().any(|&sizing| sizing != Sizing::LINE)
+    }
+
+    /// The face letters sized as `sizing` are in, and their font size.
+    fn sized(&self, sizing: Sizing) -> (&Face, f32) {
+        sized(&self.faces, sizing, self.line_height)
+    }
+
+    /// How a row of letters sized as `sizing` is laid out for gpui to draw
+    /// on its row's baseline: their font size, ascent and descent, and how
+    /// far below where gpui puts its baseline it's lowered.
+    fn drawn_as(&self, sizing: Sizing) -> ([Pixels; 3], f32) {
+        let (face, font_size) = self.sized(sizing);
+        let [ascent, descent, ..] = face.metrics.map(|metric| metric * font_size);
+        let lowered = self.ascent - (self.line_height - ascent - descent) / 2.0 - ascent;
+        ([px(font_size), px(ascent), px(descent)], lowered)
+    }
+
     fn area(&self) -> Area {
         let (x, y) = self.origin;
         Area {
@@ -1438,6 +1652,8 @@ struct Piece<'a> {
     /// Where it's turned about, and the left, top and baseline of its row.
     pivot: (f32, f32),
     row: [f32; 3],
+    /// How far below where gpui puts its rows' baseline they're drawn.
+    lowered: f32,
 }
 
 /// The rows of a piece of a line: in their fill colors, and in their
@@ -1472,7 +1688,7 @@ impl Piece<'_> {
             },
             line_height,
             align: self.align,
-            lowered: px(line.lowered),
+            lowered: px(self.lowered),
         }
     }
 
@@ -1615,17 +1831,20 @@ fn blur_of(line: &Line, look: &Look) -> Option<Blur> {
 }
 
 /// The pieces `line`, laid out in `parts`, is drawn in: each part, or if
-/// any of its glyphs are turned, slanted, stretched or blurred, each run of
-/// each, through its projection if it's turned.
+/// any of its glyphs are turned, slanted, stretched, blurred, or in another
+/// font or size, each run of each, through its projection if it's turned,
+/// at its own size if it's sized.
 fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
-    let apart = parts
-        .iter()
-        .flat_map(|part| &part.runs)
-        .any(|run| run.look.turn != Turn::NONE || blur_of(line, &run.look).is_some());
-    let rows = |at: usize, glyphs: Option<[usize; 2]>| {
+    let sized = line.is_sized();
+    let apart = sized
+        || parts
+            .iter()
+            .flat_map(|part| &part.runs)
+            .any(|run| run.look.turn != Turn::NONE || blur_of(line, &run.look).is_some());
+    let rows = |at: usize, glyphs: Option<([usize; 2], Option<[Pixels; 3]>)>| {
         let row = |rows: &[Rc<WrappedLine>]| {
             rows.get(at).map(|row| match glyphs {
-                Some(glyphs) => only(row, glyphs).0,
+                Some((glyphs, drawn_as)) => only(row, glyphs, drawn_as).0,
                 None => Rc::clone(row),
             })
         };
@@ -1650,6 +1869,7 @@ fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
                     turning: Turning::Flat,
                     pivot: (0.0, 0.0),
                     row: [0.0; 3],
+                    lowered: line.lowered,
                 })
             })
             .collect();
@@ -1658,14 +1878,20 @@ fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
     let mut pieces = Vec::new();
     for (at, part) in parts.iter().enumerate() {
         for run in &part.runs {
+            let (drawn_as, lowered) = if sized {
+                let (metrics, lowered) = line.drawn_as(run.sizing);
+                (Some(metrics), lowered)
+            } else {
+                (None, line.lowered)
+            };
             let (Some(rows), Some(fill), Some(&(left, _))) = (
-                rows(at, Some(run.glyphs)),
+                rows(at, Some((run.glyphs, drawn_as))),
                 line.fills.get(at),
                 part.rows.get(run.row),
             ) else {
                 continue;
             };
-            let (_, first) = only(fill, [run.glyphs[0], run.glyphs[0]]);
+            let (_, first) = only(fill, [run.glyphs[0], run.glyphs[0]], None);
             let top = part.top + run.row as f32 * line.line_height;
             let row = [left, top, top + line.ascent];
             let turning = if run.look.turn == Turn::NONE {
@@ -1681,6 +1907,7 @@ fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
                 turning,
                 pivot,
                 row,
+                lowered,
             });
         }
     }
@@ -1688,9 +1915,14 @@ fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
 }
 
 /// `row` with only its glyphs from the `first`th to before the `end`th,
-/// in order, drawn as one row, and how far across its layout the first is,
-/// or its width if it's past its glyphs.
-fn only(row: &WrappedLine, [first, end]: [usize; 2]) -> (Rc<WrappedLine>, f32) {
+/// in order, drawn as one row, at the font size and with the ascent and
+/// descent of `drawn_as` if it's given, and how far across its layout the
+/// first is, or its width if it's past its glyphs.
+fn only(
+    row: &WrappedLine,
+    [first, end]: [usize; 2],
+    drawn_as: Option<[Pixels; 3]>,
+) -> (Rc<WrappedLine>, f32) {
     let layout = &row.unwrapped_layout;
     let mut glyph = 0;
     let mut start = None;
@@ -1712,11 +1944,13 @@ fn only(row: &WrappedLine, [first, end]: [usize; 2]) -> (Rc<WrappedLine>, f32) {
         .filter(|run| !run.glyphs.is_empty())
         .collect();
     let start = start.map_or(f32::from(layout.width), |glyph| f32::from(glyph.position.x));
+    let [font_size, ascent, descent] =
+        drawn_as.unwrap_or([layout.font_size, layout.ascent, layout.descent]);
     let unwrapped = LineLayout {
-        font_size: layout.font_size,
+        font_size,
         width: layout.width,
-        ascent: layout.ascent,
-        descent: layout.descent,
+        ascent,
+        descent,
         runs,
         len: layout.len,
     };
@@ -2036,7 +2270,7 @@ fn parts(line: &Line, align: TextAlign) -> Vec<Part> {
             let row = (y, y + tall);
             y += tall;
             let rows = rows(fill, x, line.wrap_width, align);
-            let runs = glyph_runs((index, fill), (&line.text.spans, start), &rows);
+            let runs = glyph_runs((index, fill), (line, start), &rows);
             Part {
                 top: row.0 + drop,
                 row,
@@ -2216,8 +2450,8 @@ struct Part {
 /// Glyphs in a row of a part that look the same: the part and row, which
 /// of the part's glyphs they are, in order, from the first to past the
 /// last, where the first is in the part's text, in bytes, where they start
-/// and end from its left, how they look, and whether their span starts in
-/// the part.
+/// and end from its left, how they look and are sized, and whether their
+/// span starts in the part.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Run {
     part: usize,
@@ -2227,6 +2461,7 @@ struct Run {
     start: f32,
     end: f32,
     look: Look,
+    sizing: Sizing,
     first: bool,
 }
 
@@ -2241,10 +2476,11 @@ fn grow(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<Pixels> {
 /// A box behind each run of `line`'s glyphs that have outlines or shadows,
 /// as far out as its outline is wide across and down, a pixel at least, and
 /// how it looks; only those of its first and last rows but empty ones
-/// reach out above and below. As in VSFilter, each glyph's box, and how far
-/// out it reaches, is as much bigger again as its letters are scaled, and
-/// as much wider again as they're stretched, from where it starts and from
-/// the top of its row.
+/// reach out above and below. Each glyph's box is as tall as its letters
+/// are big, from its face's win ascent above the baseline, and, as in
+/// VSFilter, it and how far out it reaches are as much bigger again as its
+/// line's letters are scaled, and as much wider again as they're
+/// stretched, from where it starts and from its top.
 fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     let (across, down) = line.borders;
     let scale = line.styled.scale;
@@ -2262,7 +2498,7 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     let pieces = line.fills.iter().zip(&line.starts).zip(parts).enumerate();
     for (at, ((fill, &start), part)) in pieces {
         let begun = boxes.len();
-        for glyph in glyphs((at, fill), (&line.text.spans, start), &part.rows) {
+        for glyph in glyphs((at, fill), (line, start), &part.rows) {
             let look = glyph.look;
             if look.outline_width == [0.0; 2] && look.shadow_offset == [0.0; 2] {
                 continue;
@@ -2302,11 +2538,17 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
                         baseline + sized.below,
                     )
                 }
-                None => (
-                    x + (glyph.end - glyph.start) * scale * stretch,
-                    top,
-                    top + line.line_height * scale,
-                ),
+                // As high as its face's win ascent at its size, as tall as
+                // its size.
+                None => {
+                    let (face, font_size) = line.sized(glyph.sizing);
+                    let top = top + (line.ascent - font_size * face.metrics[2]);
+                    (
+                        x + (glyph.end - glyph.start) * scale * stretch,
+                        top,
+                        top + line.line_height * glyph.sizing.scale * scale,
+                    )
+                }
             };
             let bounds = Bounds::from_corners(
                 point(px(x - beside), px(top - above)),
@@ -2363,17 +2605,18 @@ fn back(line: &Line, parts: &[Part]) -> Option<(Bounds<Pixels>, u32)> {
     ))
 }
 
-/// The runs of glyphs in each of the `rows` of a part of a line, the
-/// `index`th, that look the same. `spans` are the line's, and where in it
-/// the part starts.
+/// The runs of glyphs in each of the `rows` of a part of `line`, the
+/// `index`th, that look and are sized the same, the part from `start` in
+/// its text.
 fn glyph_runs(
     (index, part): (usize, &WrappedLine),
-    (spans, start): (&[Span], usize),
+    (line, start): (&Line, usize),
     rows: &[(f32, f32)],
 ) -> Vec<Run> {
-    let mut runs = glyphs((index, part), (spans, start), rows);
+    let mut runs = glyphs((index, part), (line, start), rows);
     runs.dedup_by(|glyph, run| {
-        let alike = (run.row, run.look, run.first) == (glyph.row, glyph.look, glyph.first);
+        let alike = (run.row, run.look, run.sizing, run.first)
+            == (glyph.row, glyph.look, glyph.sizing, glyph.first);
         if alike {
             run.end = glyph.end;
             run.glyphs[1] = glyph.glyphs[1];
@@ -2383,13 +2626,12 @@ fn glyph_runs(
     runs
 }
 
-/// Each glyph of a part of a line, the `index`th, as a run of its own: its
-/// row, where it starts and ends in it, how its span looks, and whether
-/// that starts in the part. `spans` are the line's, and where in it the
-/// part starts.
+/// Each glyph of a part of `line`, the `index`th, from `start` in its
+/// text, as a run of its own: its row, where it starts and ends in it, how
+/// its span looks and is sized, and whether that starts in the part.
 fn glyphs(
     (index, part): (usize, &WrappedLine),
-    (spans, start): (&[Span], usize),
+    (line, start): (&Line, usize),
     rows: &[(f32, f32)],
 ) -> Vec<Run> {
     let layout = &part.unwrapped_layout;
@@ -2397,11 +2639,21 @@ fn glyphs(
     let mut glyphs: Vec<Run> = Vec::with_capacity(count);
     let mut boundaries = part.wrap_boundaries().iter().peekable();
     let (mut row, mut row_start) = (0, 0.0);
-    let mut spans = spans.iter().scan(0, |end, span| {
-        let first = *end >= start;
-        *end += span.len;
-        Some((*end, span.look.unwrap_or(PLAIN), first))
-    });
+    let sizings = line
+        .sizings
+        .iter()
+        .copied()
+        .chain(iter::repeat(Sizing::LINE));
+    let mut spans = line
+        .text
+        .spans
+        .iter()
+        .zip(sizings)
+        .scan(0, |end, (span, sizing)| {
+            let first = *end >= start;
+            *end += span.len;
+            Some((*end, span.look.unwrap_or(PLAIN), sizing, first))
+        });
     let mut span = spans.next();
     for (run_ix, run) in layout.runs.iter().enumerate() {
         for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
@@ -2412,10 +2664,13 @@ fn glyphs(
                 row += 1;
                 row_start = f32::from(glyph.position.x);
             }
-            while span.is_some_and(|(end, _, _)| end <= start + glyph.index) {
+            while span.is_some_and(|(end, ..)| end <= start + glyph.index) {
                 span = spans.next();
             }
-            let (look, first) = span.map_or((PLAIN, true), |(_, look, first)| (look, first));
+            let (look, sizing, first) = span
+                .map_or((PLAIN, Sizing::LINE, true), |(_, look, sizing, first)| {
+                    (look, sizing, first)
+                });
             let x = f32::from(glyph.position.x) - row_start;
             let order = glyphs.len();
             glyphs.push(Run {
@@ -2426,6 +2681,7 @@ fn glyphs(
                 start: x,
                 end: rows.get(row).map_or(x, |&(_, width)| width.max(x)),
                 look,
+                sizing,
                 first,
             });
         }
@@ -2442,23 +2698,30 @@ fn glyphs(
 }
 
 /// Where the underlines and strikethroughs of a part of `line` go: across
-/// the runs of its glyphs that have them, centred on its font's underline
-/// and halfway up its x-height, as thick as its underline; and how each
-/// run looks.
+/// the runs of its glyphs that have them, centred on their font's
+/// underline and halfway up its x-height at their size, as thick as its
+/// underline; and how each run looks.
 fn rule_bounds(wrapped: &WrappedLine, part: &Part, line: &Line) -> Vec<(Bounds<Pixels>, Run)> {
-    let layout = &wrapped.unwrapped_layout;
-    let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
-    let baseline = (line.line_height - ascent - descent) / 2.0 + ascent + line.lowered;
-    let Rules {
-        underline,
-        strikeout,
-        thickness,
-    } = line.rules;
+    // Where gpui puts its baseline, or, its runs each drawn on it at their
+    // own size, its line's.
+    let baseline = if line.is_sized() {
+        line.ascent
+    } else {
+        let layout = &wrapped.unwrapped_layout;
+        let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
+        (line.line_height - ascent - descent) / 2.0 + ascent + line.lowered
+    };
     let mut bounds = Vec::new();
     for run in &part.runs {
         let Some(&(left, _)) = part.rows.get(run.row) else {
             continue;
         };
+        let (face, font_size) = line.sized(run.sizing);
+        let Rules {
+            underline,
+            strikeout,
+            thickness,
+        } = face.rules.at(font_size);
         let top = part.top + run.row as f32 * line.line_height;
         let lines = [
             (run.look.underline, baseline + underline),

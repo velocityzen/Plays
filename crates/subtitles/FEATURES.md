@@ -63,8 +63,8 @@ Drawn:
 - on a layer, lines that overlap across moved up from the bottom, down
   from the top and middle, and kept in place while they show; not those
   `\pos`, `\move`, `\t` or `\org` place or change
-- shadow, outline, fill; underline and strikeout at the font's underline,
-  outlined and shadowed with the text
+- shadow, outline, fill; underline and strikeout at their font's
+  underline at their size, outlined and shadowed with the text
 - letters set apart by their spacing times `\fscx`, the last too, without
   ligatures
 - kerned only as Kerning says, not without it
@@ -74,19 +74,21 @@ Drawn:
 - in the fonts `[Fonts]` and the file's attachments bring (`Fonts`), each
   of a collection, before those installed; by family, full or PostScript
   name, in any case
-- the first letter's `\fscy`, unless it's none; letters stretched by
-  `\fscx` over `\fscy` about their origins, a thousand times at most
-  either way; a scale of none not drawn
+- each run in its own font and size, `\fs` times `\fscy` unless that's
+  none, each font as tall as its win ascent and descent, on its row's
+  baseline, the picture's height at most; letters stretched by `\fscx`
+  over `\fscy` about their origins, a thousand times at most either way;
+  a scale of none not drawn
 - turned and slanted as libass turns them, about `\org` or the
   alignment's point, each run of a look through its own projection, a
   drawing slanted from its own top; shadows off where their line shows;
   nothing of what's behind the eye; on screen through the gpui fork's
   projections, in screenshots and Picture in Picture drawn apart and
   warped
-- BorderStyle 3: a box behind each run with an outline or shadow, in its
-  own colours and widths, a pixel out at least, scaled twice as VSFilter
-  scales it; BorderStyle 4: one box behind the line, as far out as its
-  shadow
+- BorderStyle 3: a box behind each run with an outline or shadow, as
+  tall as its letters, in its own colours and widths, a pixel out at
+  least, scaled twice as VSFilter scales it; BorderStyle 4: one box
+  behind the line, as far out as its shadow
 - outlines and shadows across and down on their own, in the canvas, the
   LayoutRes or the video's pixels
 - blurred as libass blurs them: each run's outline and shadow, its fill
@@ -130,8 +132,7 @@ Different on purpose:
 
 To do:
 
-- MM-589 fonts and sizes changed mid-line (a rasterizer of our own), and
-  with it outlines and shadows as one shape on screen
+- outlines and shadows as one shape on screen
 - MM-603 `@` fonts, Language, base direction
 
 ## SubRip (SRT)

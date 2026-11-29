@@ -1,7 +1,9 @@
+use gpui::TestAppContext;
 use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
+use crate::ass::{Dialogue, Script, parse};
 
 /// Any area a few lines' worth across and down a picture, or off it.
 #[hegel::composite]
@@ -44,5 +46,99 @@ fn areas_fitted_in_in_turn_never_overlap(tc: TestCase) {
         for other in &used[at + 1..] {
             assert!(!area.overlaps(*other), "{area:?} {other:?}");
         }
+    }
+}
+
+/// A run of a few letters in one of a few fonts, one not installed, at
+/// any size and `\fscy`.
+#[hegel::composite]
+fn sized_run(tc: &TestCase) -> String {
+    let font = tc.draw(gs::sampled_from(vec![
+        "Helvetica",
+        "Courier",
+        "Georgia",
+        "No Such Font",
+    ]));
+    let size = tc.draw(gs::integers::<u16>().min_value(0).max_value(400));
+    let down = tc.draw(gs::integers::<u16>().min_value(0).max_value(300));
+    let letters = tc.draw(gs::from_regex(r"[A-Za-z]{1,6}").fullmatch(true));
+    format!(r"{{\fn{font}\fs{size}\fscy{down}}}{letters}")
+}
+
+/// Where gpui puts the baseline of each row of letters among `marks`.
+fn baselines(marks: &[TextMark], baselines: &mut Vec<f32>) {
+    for mark in marks {
+        match mark {
+            TextMark::Line {
+                line,
+                area,
+                line_height,
+                lowered,
+                ..
+            } => {
+                let layout = &line.unwrapped_layout;
+                let (ascent, descent) = (f32::from(layout.ascent), f32::from(layout.descent));
+                let middle = (f32::from(*line_height) - ascent - descent) / 2.0;
+                baselines.push(f32::from(area.top() + *lowered) + middle + ascent);
+            }
+            TextMark::Clipped { marks, .. }
+            | TextMark::Shaped { marks, .. }
+            | TextMark::Transformed { marks, .. }
+            | TextMark::Blurred { marks, .. } => self::baselines(marks, baselines),
+            TextMark::Shape { marks, cut, .. } => {
+                self::baselines(marks, baselines);
+                self::baselines(cut, baselines);
+            }
+            TextMark::Background { .. } => {}
+        }
+    }
+}
+
+#[hegel::test(test_cases = 30)]
+fn runs_in_any_fonts_and_sizes_share_their_rows_baseline(tc: TestCase) {
+    let script = Script::parse(
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, Outline, Shadow, Alignment\n\
+         Style: Default,Helvetica,36,0,0,5\n",
+    );
+    let runs = tc.draw(gs::vecs(sized_run()).min_size(1).max_size(5));
+    // On one row, unwrapped.
+    let source = format!(r"0,0,Default,,0,0,0,,{{\q2}}{}", runs.concat());
+    let line = Dialogue::parse(&source);
+    let Some(text) = parse(line.text, Some((&script, &line))) else {
+        return;
+    };
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(640.), px(360.)),
+    };
+    let place = TextPlace {
+        picture,
+        framing: None,
+        visible: picture,
+        area: picture,
+        controls_top: None,
+        in_pixels: false,
+    };
+    let mut cx = TestAppContext::with_native_text();
+    let family = SharedString::from("Helvetica");
+    let marks = cx.add_empty_window().update(|window, _| {
+        styled_marks(
+            &[&text],
+            1.0,
+            &family,
+            &place,
+            &mut Places::default(),
+            window,
+        )
+    });
+    cx.quit();
+    let mut found = Vec::new();
+    baselines(&marks, &mut found);
+    let Some(&first) = found.first() else {
+        return;
+    };
+    for baseline in found {
+        assert!((baseline - first).abs() < 1e-3, "{baseline} {first}");
     }
 }

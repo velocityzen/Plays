@@ -10,7 +10,8 @@ use crate::style::{SubtitleArea, SubtitleWeight};
 
 /// Lines of a script whose styles are any sizes, outlines, shadows and
 /// boxes, and whose text is any words and drawings in override tags that
-/// place, size, outline, clip, move, fade, lower, turn, slant and stretch it.
+/// place, size, outline, clip, move, fade, lower, turn, slant and stretch
+/// it, and set its fonts.
 #[hegel::composite]
 fn lines(tc: &TestCase) -> Vec<Text> {
     let number = || gs::integers::<i32>().min_value(-50).max_value(2000);
@@ -41,7 +42,8 @@ fn lines(tc: &TestCase) -> Vec<Text> {
                 r"|\\i?clip\(([1-4],)?m( [-0-9]{1,4}){2}( [lbs]( [-0-9]{1,4}){2,6}){0,3}\)",
                 r"|\\move\(([-0-9]{1,4},){3}[-0-9]{1,4}\)|\\fad\([0-9]{1,4},[0-9]{1,4}\)",
                 r"|\\p-?[0-4]|\\pbo-?[0-9]{1,3}(\.[0-9])?|\\fr[xyz]?-?[0-9]{1,3}(\.[0-9])?",
-                r"|\\fa[xy]-?[0-9](\.[0-9]{1,2})?|\\fsc[xy][0-9]{1,4}",
+                r"|\\fa[xy]-?[0-9](\.[0-9]{1,2})?|\\fsc[xy][0-9]{1,4}|\\fs[-+][0-9]{1,2}",
+                r"|\\fn(Courier|Georgia|No Such Font)?",
                 r"|\\org\([-0-9]{1,4},[-0-9]{1,4}\))*\}"
             )),
         )

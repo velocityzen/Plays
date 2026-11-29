@@ -253,8 +253,9 @@ pub struct Span {
     pub background: Option<u32>,
     /// Its colors and lines, as an ASS or SSA track's script has them.
     pub look: Option<Look>,
-    /// Which of its text's `fonts` it's in under file styles, from 1; 0
-    /// for the settings' font.
+    /// Which of its text's `fonts` it's in under file styles, from 1:
+    /// under a script, its own, and without one, where its tags change
+    /// it; 0 for the settings' font, or, past 255 of them, its line's.
     pub font: u8,
 }
 
@@ -291,6 +292,10 @@ pub struct Look {
     /// How many times they're blurred by VSFilter's 3×3 kernel after
     /// that (`\be`), 127 at most.
     pub be: u8,
+    /// How tall its letters are, in its script's units: its `\fs` times
+    /// its `\fscy`, as libass sizes its font, each by its own win ascent
+    /// and descent.
+    pub size: f32,
 }
 
 /// How a part of a line is turned, slanted and stretched, as libass draws
