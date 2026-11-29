@@ -97,6 +97,38 @@ fn a_shaped_target_takes_pixels_as_much_as_its_drawing_covers_them() {
     assert_eq!(target.pixels, [0.0, 1.0]);
 }
 
+/// A pixel that keeps the alpha of each blend.
+struct Alphas(Vec<f32>);
+
+impl Target for Alphas {
+    fn size(&self) -> (usize, usize) {
+        (1, 1)
+    }
+
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        srgb
+    }
+
+    fn blend(&mut self, _: usize, _: usize, _: [f32; 3], alpha: f32) {
+        self.0.push(alpha);
+    }
+}
+
+#[test]
+fn a_sliver_of_a_drawing_blends_a_pixel_with_something_or_not_at_all() {
+    // It covers less of the pixel than half of it is an f32 of.
+    let sliver = closed(&[
+        [0.0, -1.0],
+        [0.019_446_691, 6.101_58e-36],
+        [0.019_446_691, 2.207_410_7e-38],
+    ]);
+    let mut target = Alphas(Vec::new());
+    for inverse in [false, true] {
+        Shaped::new(&mut target, sliver.clone(), inverse).blend(0, 0, [1.0; 3], 0.5);
+    }
+    assert_eq!(target.0, [0.5]);
+}
+
 #[gpui::test]
 fn a_shaped_paint_is_clipped_to_its_drawing_scaled_to_the_target(cx: &mut gpui::TestAppContext) {
     let text_system = cx.update(|cx| cx.text_system().clone());

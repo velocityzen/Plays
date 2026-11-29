@@ -694,9 +694,10 @@ impl Target for Shaped<'_> {
             0.0
         };
         let shown = if self.inverse { 1.0 - covered } else { covered };
-        if shown > 0.0 {
-            self.target
-                .blend(x as usize, y as usize, signal, alpha * shown);
+        // Not where so little is shown it rounds away.
+        let alpha = alpha * shown;
+        if alpha > 0.0 {
+            self.target.blend(x as usize, y as usize, signal, alpha);
         }
     }
 }
