@@ -341,9 +341,13 @@ fn letters_are_turned_slanted_and_stretched_as_libass_turns_them() {
     // `\frz` without a value turns it back to its style's Angle.
     let text = line(&angled, "Default", [0; 3], r"{\frz5\frz}x");
     assert_eq!(turns(&text), [turn(z(15.0), [0.0; 2], 2.0)]);
-    // Toward where a transition goes as the line shows.
-    let text = line_at(&script, r"{\t(0,1000,\frz90\fry-40\fax1)}x", 500, 1000);
-    assert_eq!(turns(&text), [turn([0.0, -20.0, 45.0], [0.5, 0.0], 1.0)]);
+    // Toward where a transition goes as the line shows, each axis, slant
+    // and stretch, at its accel.
+    let changing = r"{\t(0,1000,\frx30\fry-40\frz90\fax1\fay0.5\fscx300)}x";
+    let text = line_at(&script, changing, 500, 1000);
+    assert_eq!(turns(&text), [turn([15.0, -20.0, 45.0], [0.5, 0.25], 2.0)]);
+    let text = line_at(&script, r"{\t(0,1000,2,\frx40\fay1\fscx500)}x", 500, 1000);
+    assert_eq!(turns(&text), [turn([10.0, 0.0, 0.0], [0.0, 0.25], 2.0)]);
     // A line's turned about its first `\org`, which keeps it from
     // colliding; about its alignment's point without one.
     let text = line(&script, "Default", [0; 3], r"{\org(10,20)}x{\org(30,40)}y");
