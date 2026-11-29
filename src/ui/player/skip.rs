@@ -1,6 +1,9 @@
 //! Skipping the intro or credits playing, as a file's chapters mark them:
 //! a button over the picture while they play, and a command. Past credits
-//! a file ends with, the next one plays.
+//! a file ends with, the next episode plays: the next file in its
+//! playlist, or else the one in its folder numbered one more.
+
+use std::path::Path;
 
 use gpui::prelude::*;
 use gpui::{Context, Div, MouseButton, div};
@@ -13,7 +16,7 @@ use crate::ui::theme::panel;
 use crate::ui::theme::player::CONTROLS_INSET;
 
 /// How near its end skipping goes for it to count as going to the end:
-/// past credits that run to it, the next file plays instead.
+/// past credits that run to it, the next episode plays instead.
 const AT_END: f64 = 0.5;
 
 /// What skipping does now.
@@ -21,8 +24,9 @@ const AT_END: f64 = 0.5;
 pub enum Skip {
     /// Plays on from this time, past the intro or credits.
     Past(Part, f64),
-    /// Plays the next file, past the credits this one ends with.
-    NextFile,
+    /// Plays the next episode, past the credits this one ends with
+    /// (`PlayerView::open_next_episode`).
+    NextEpisode,
 }
 
 impl Skip {
@@ -31,15 +35,15 @@ impl Skip {
         match self {
             Skip::Past(Part::Intro, _) => "Skip Intro",
             Skip::Past(Part::Credits, _) => "Skip Credits",
-            Skip::NextFile => "Next Episode",
+            Skip::NextEpisode => "Next Episode",
         }
     }
 }
 
 impl PlayerView {
     /// What skipping does now, if anything: past the intro or credits
-    /// playing or, past credits that run to its end, on to the next file
-    /// in its playlist, or else its folder, where there's one.
+    /// playing or, past credits that run to its end, on to the next
+    /// episode, where there's one (`has_next_episode`).
     pub fn skip_now(&self) -> Option<Skip> {
         let (part, to) = chapters::skip(&self.chapters(), self.position())?;
         let ends = self
@@ -47,7 +51,7 @@ impl PlayerView {
             .is_some_and(|duration| to > duration - AT_END);
         match (ends, part) {
             (false, _) => Some(Skip::Past(part, to)),
-            (true, Part::Credits) if self.has_beside(1) => Some(Skip::NextFile),
+            (true, Part::Credits) if self.has_next_episode() => Some(Skip::NextEpisode),
             (true, _) => None,
         }
     }
@@ -59,8 +63,27 @@ impl PlayerView {
                 self.seek(to);
                 cx.notify();
             }
-            Some(Skip::NextFile) => self.open_neighbor(1, cx),
+            Some(Skip::NextEpisode) => self.open_next_episode(cx),
             None => self.note("Nothing to skip", cx),
+        }
+    }
+
+    /// Whether there's a next episode: the next file in its playlist, if it
+    /// has one, else the file in its folder numbered one more, not just the
+    /// one after it by name, as one that plays to its end goes on to.
+    fn has_next_episode(&self) -> bool {
+        match self.playlist {
+            Some(_) => self.has_beside(1),
+            None => self.next_episode().is_some(),
+        }
+    }
+
+    /// Play the next episode, as `has_next_episode` finds it.
+    fn open_next_episode(&mut self, cx: &mut Context<Self>) {
+        if self.playlist.is_some() {
+            self.open_neighbor(1, cx);
+        } else if let Some(next) = self.next_episode().map(Path::to_owned) {
+            self.play_instead(next, cx);
         }
     }
 

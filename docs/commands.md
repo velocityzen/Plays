@@ -133,7 +133,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Skip Intro or Credits
 
-`block.playback.skip`: Play on past the intro or credits playing, as its chapters mark them; past credits it ends with, play the file after it in its playlist, or else its folder, instead.
+`block.playback.skip`: Play on past the intro or credits playing, as its chapters mark them; past credits it ends with, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
 
 - Acts on a block.
 - Arguments: none.
@@ -742,7 +742,7 @@ A file opened in a block, paused at its start.
   - `file`: Its path; none for a stream.
   - `url`: The stream's URL; none for a file.
   - `duration`: How long it plays, in seconds; none for a live stream.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), files dropped on a window or picked when `window.open_files` or `window.open_url` asks, or a playlist going on to its next file, once one plays to its end.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), files dropped on a window or picked when `window.open_files` or `window.open_url` asks, or a playlist going on to its next file, or a folder to its next episode, once one plays to its end.
 
 #### block.playback.open_failed
 
@@ -774,7 +774,7 @@ A file began playing: told once it moves, not as it's set to play while what it 
   - `position`: How far through the file it is, from 0 to 1; none while its duration isn't known, as a live stream's.
   - `time`: Where it is, in seconds.
   - `frame`: The number of the frame showing then, from 0; none for sound alone.
-- Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.play`](#play), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.play`](#play-in-window), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.play`](#play-in-every-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), a file opening while Autoplay is on, or a playlist going on to its next file, once one plays to its end.
+- Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.play`](#play), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.play`](#play-in-window), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.play`](#play-in-every-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), a file opening while Autoplay is on, or a playlist going on to its next file, or a folder to its next episode, once one plays to its end.
 
 #### block.playback.paused
 

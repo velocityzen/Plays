@@ -145,7 +145,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.skip",
         "Skip Intro or Credits",
         "Play on past the intro or credits playing, as its chapters mark them; past credits \
-         it ends with, play the file after it in its playlist, or else its folder, instead.",
+         it ends with, play its next episode instead: the file after it in its playlist, or \
+         else the one in its folder numbered one more.",
         |player, _, cx| player.skip(cx),
     )
     .tells(&[
@@ -821,9 +822,10 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["every", "all", "fast", "slow", "rate"]),
 ];
 
-/// What opens a file, and plays it, other than a command: a playlist
-/// going on.
-const NEXT: &str = "a playlist going on to its next file, once one plays to its end";
+/// What opens a file, and plays it, other than a command: a playlist or
+/// a folder's episodes going on.
+const NEXT: &str = "a playlist going on to its next file, or a folder to its next \
+                    episode, once one plays to its end";
 
 /// Where a file is, as the events of how it plays say.
 const PLAYHEAD: &[EventField] = &[

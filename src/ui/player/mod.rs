@@ -428,6 +428,12 @@ impl PlayerView {
         self.play_instead(path, cx);
     }
 
+    /// The file in its folder numbered one more than this one, where there's
+    /// one (`Neighbors::next_episode`).
+    fn next_episode(&self) -> Option<&Path> {
+        self.neighbors.as_ref()?.next_episode(self.file()?)
+    }
+
     /// Once this file has played to its end, play on, playing: the next
     /// file in its playlist, if it has one, else, as Settings say, its next
     /// episode in its folder (`Neighbors::next_episode`).
@@ -438,9 +444,7 @@ impl PlayerView {
         let next = match &mut self.playlist {
             Some(playlist) => playlist.step(1),
             None if cx.global::<Settings>().play_next_episode => self
-                .file()
-                .zip(self.neighbors.as_ref())
-                .and_then(|(file, neighbors)| neighbors.next_episode(file))
+                .next_episode()
                 .map(|next| Source::File(next.to_owned())),
             None => None,
         };
