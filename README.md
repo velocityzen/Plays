@@ -35,8 +35,8 @@ GPU-accelerated UI framework.
 - Previous and next file in the folder or playlist
 - The next episode in the folder once one ends, numbered one more,
   padded or not, as Settings → Playback says
-- A countdown over a video's last 15 seconds to the next file, its cross
-  to stay on this one
+- A countdown over a video's last 15 seconds to the next file, for one
+  over a minute long, its cross to stay on this one
 - Open Recent
 - Files resume where they were left, with their tracks, picture
   adjustments and delays
@@ -59,18 +59,24 @@ GPU-accelerated UI framework.
 ### Tracks and subtitles
 
 - Switch audio, subtitle and video tracks
-- Text subtitles (SRT, ASS, WebVTT, MP4 timed text, TTML), styled in Settings,
-  underlined, struck out, colored and lined up left or right as they say;
-  ASS and SSA in their own fonts and sizes run by run, the fonts they or
+- Text subtitles (SRT, ASS, WebVTT, MP4 timed text, TTML, SAMI, MicroDVD,
+  SubViewer, MPL2 and more), styled in Settings, or in the fonts, sizes,
+  colors and places their files give them; underlined, struck out and
+  lined up left or right as they say
+- ASS and SSA in their own fonts and sizes run by run, the fonts they or
   the file bring too, colors, outlines, places and karaoke, moving,
-  fading, changing, turned, slanted, stretched, blurred and clipped as
-  they say; bitmap subtitles (PGS, VobSub, DVB)
+  fading, changing, turned, slanted, stretched, blurred, drawn and clipped
+  as they say
+- WebVTT cues where their settings and regions put them, styled by their
+  STYLE blocks; MP4 timed text in its box, scrolling through it, with its
+  karaoke, highlights and blinking
+- Bitmap subtitles (PGS, VobSub, DVB)
 - Forced subtitles only, from PGS and VobSub: where nothing else shows, in
   the audio's language
 - Subtitle files beside the video, and a video's own text tracks, in
   legacy encodings too
-- Closed captions (CEA-608): a track of their own, an `.scc` file, or
-  carried in the video
+- Closed captions (CEA-608 and CEA-708): a track of their own, an `.scc`
+  file, or carried in the video
 - Preferred audio and subtitle languages, found by typing and dragged into
   order
 - Audio and subtitle delay
@@ -253,8 +259,9 @@ don't allow is in [docs/failures.md](docs/failures.md).
 - On Wayland, other displays aren't blacked out. On GNOME, windows have no
   resize handles.
 - Casting re-encodes video only with a hardware encoder.
-- Cast text subtitles go where they're placed only to a third of the
-  picture, and on DLNA TVs as the TV shows them.
+- Cast text subtitles go only to the third of the picture they're placed
+  in, but WebVTT, TTML, MP4 timed text and CEA-708 cues, which go in their
+  boxes; on DLNA TVs, they show as the TV shows them.
 - Over AirPlay, and wherever it's repackaged, Dolby Vision goes without
   its own signalling, as HDR10 or HLG.
 - AirPlay speakers with a password can't be played through, and several
