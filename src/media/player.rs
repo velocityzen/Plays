@@ -588,6 +588,13 @@ impl Player {
         self.shared.waits()
     }
 
+    /// Give the file `chapters` in place of its own, once it's known, as
+    /// none in `ignore/` over a minute long has an intro or credits.
+    #[cfg(test)]
+    pub fn set_chapters(&self, chapters: Vec<super::chapters::Chapter>) {
+        self.shared.set_chapters(chapters);
+    }
+
     /// Counts its seeks: each, a scrub's, a step's and a loop's too, is
     /// another, as a block's cues see (`api::events::cues`).
     pub fn serial(&self) -> u64 {

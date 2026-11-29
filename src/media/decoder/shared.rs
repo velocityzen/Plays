@@ -422,6 +422,12 @@ impl Shared {
     pub fn waits(&self) -> u64 {
         self.wake.waits()
     }
+
+    /// Give the file `chapters` in place of its own, once it's known.
+    #[cfg(test)]
+    pub fn set_chapters(&self, chapters: Vec<crate::media::chapters::Chapter>) {
+        self.update_info(|info| info.chapters = chapters);
+    }
 }
 
 /// Where picks of `kind` are counted in `Shared::picks`.

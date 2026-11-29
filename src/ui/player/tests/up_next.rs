@@ -6,7 +6,9 @@ use serde_json::json;
 use super::*;
 use crate::api::{self, Invocation, Target};
 use crate::media::Source;
+use crate::media::chapters::{Chapter, Part};
 use crate::ui::player::osd::Osd;
+use crate::ui::player::skip::Skip;
 use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
 
@@ -235,6 +237,50 @@ fn the_next_episode_button_plays_it_while_counting_down(cx: &mut TestAppContext)
     before_the_end(&block, 10., &mut cx);
     testing::click(&mut cx, "up-next");
     assert!(comes_to(&block, &next, &mut cx));
+}
+
+#[gpui::test]
+fn the_countdown_shows_in_place_of_skip_credits_and_skipping_follows_it(cx: &mut TestAppContext) {
+    let Some(long) = testing::long_video() else {
+        return;
+    };
+    let next = fixture("clip.mp4");
+    let (window, mut cx) = testing::start(cx);
+    let block = opened_before(window, &long, &next, &mut cx);
+    // Credits from 25 s before its end to 5 s before it, a scene after.
+    let duration = block.read_with(&cx, |view, _| view.duration().expect("its length"));
+    let chapter = |start: f64, end: f64, title: &str| Chapter {
+        start,
+        end,
+        title: Some(title.into()),
+    };
+    block.read_with(&cx, |view, _| {
+        view.player().set_chapters(vec![
+            chapter(0., duration - 25., "Story"),
+            chapter(duration - 25., duration - 5., "Credits"),
+            chapter(duration - 5., duration, "Scene"),
+        ]);
+    });
+    let skip_now = |cx: &VisualTestContext| block.read_with(cx, |view, cx| view.skip_now(cx));
+
+    // In the credits, before the countdown: Skip Credits.
+    before_the_end(&block, 20., &mut cx);
+    assert!(
+        matches!(skip_now(&cx), Some(Skip::Past(Part::Credits, to)) if to == duration - 5.),
+        "{:?}",
+        skip_now(&cx)
+    );
+    assert!(testing::shows(&mut cx, "skip"));
+    assert!(!testing::shows(&mut cx, "up-next-note"));
+
+    // Still in them, counting down: the countdown in its place, and
+    // skipping plays the next file, not the scene after them.
+    before_the_end(&block, 10., &mut cx);
+    assert!(testing::shows(&mut cx, "up-next-countdown"));
+    assert!(!testing::shows(&mut cx, "skip"));
+    assert_eq!(skip_now(&cx), Some(Skip::NextEpisode));
+    block.update(&mut cx, |view, cx| view.skip(cx));
+    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
 }
 
 #[gpui::test]
