@@ -1,5 +1,5 @@
-//! The toolbar, where there is no menu bar: the open buttons, what is open,
-//! and the window's buttons when the app draws its own decorations.
+//! The toolbar, where there is no menu bar: the open buttons, how much is
+//! open, and the window's buttons when the app draws its own decorations.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Window, div};
@@ -88,7 +88,7 @@ impl Workspace {
                     .text_xs()
                     .text_color(theme.text_muted)
                     .when(client_decorated, moves_window)
-                    .child(status),
+                    .children(status),
             )
             .child(
                 Button::icon("settings", "settings")
@@ -107,8 +107,9 @@ impl Workspace {
             })
     }
 
-    /// What is open, as the toolbar says it: how many files and streams.
-    fn status(&self, cx: &App) -> String {
+    /// What is open, as the toolbar says it: how many files and streams;
+    /// nothing where nothing is, as the empty window shows.
+    fn status(&self, cx: &App) -> Option<String> {
         let count = self.blocks.len();
         let streams = self
             .blocks
@@ -119,8 +120,8 @@ impl Workspace {
             1 => format!("1 {one}"),
             n => format!("{n} {many}"),
         };
-        match (count - streams, streams) {
-            (0, 0) => "Nothing open".to_string(),
+        Some(match (count - streams, streams) {
+            (0, 0) => return None,
             (files, 0) => plural(files, "file", "files"),
             (0, streams) => plural(streams, "stream", "streams"),
             (files, streams) => format!(
@@ -128,7 +129,7 @@ impl Workspace {
                 plural(files, "file", "files"),
                 plural(streams, "stream", "streams")
             ),
-        }
+        })
     }
 }
 

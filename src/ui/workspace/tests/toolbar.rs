@@ -1,6 +1,6 @@
 use gpui::{Decorations, TestAppContext, Tiling};
 
-use crate::ui::testing::{self, click, find, shows};
+use crate::ui::testing::{self, click, find, fixture, painted, shows};
 
 const BUTTONS: [&str; 3] = ["minimize-window", "zoom-window", "close-window"];
 
@@ -37,4 +37,31 @@ fn where_the_app_draws_the_decorations_the_toolbar_is_the_title_bar(cx: &mut Tes
         window.update(&mut cx, |_, _, _| ()).is_err(),
         "the window and its files closed"
     );
+}
+
+#[gpui::test]
+fn with_nothing_open_it_says_nothing_and_with_a_file_how_many(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let said = |cx: &mut _| {
+        let area = find(cx, "drag-area");
+        painted(cx)
+            .into_iter()
+            .filter(|(_, at)| area.contains(&at.center()))
+            .map(|(text, _)| text.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(&mut cx), Vec::<String>::new(), "nothing");
+
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let one = testing::wait_until(&mut cx, |cx| {
+        window
+            .read_with(cx, |workspace, _| workspace.players().len() == 1)
+            .unwrap()
+    });
+    assert!(one, "it opens");
+    assert_eq!(said(&mut cx), ["1 file"]);
 }
