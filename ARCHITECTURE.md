@@ -505,6 +505,8 @@ flowchart TB
 - `src/ui/displays.rs`, `blackout/`: displays, and blacking out the others
 - `src/ui/frame.rs`: a window's frame where the app draws its decorations
   (GNOME): the margin that resizes it, its rounded corners and shadow
+- `src/ui/title_bar.rs`: the title bar there, which moves the window and
+  holds its buttons; the toolbar and Settings' pane title use it
 - `src/ui/framing.rs`, `screenshot.rs`: a block's picture, and saving it
 - `src/ui/components/`, `theme.rs`: `RenderOnce` components, and the theme
 - `src/ui/gallery.rs`: debug-only Component Gallery

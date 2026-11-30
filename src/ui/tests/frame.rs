@@ -4,8 +4,8 @@ use gpui::{
 };
 
 use super::*;
-use crate::ui::about::AboutView;
-use crate::ui::testing::{self, find, open_settings, shows};
+use crate::ui::testing::{self, find, open_about, open_settings, shows};
+use crate::ui::workspace::TOOLBAR_SPACE;
 
 /// Every handle, as the window's frame puts them: the sides, then the
 /// corners over their ends.
@@ -224,14 +224,7 @@ fn settings_are_resized_by_their_frame_and_about_isnt(cx: &mut TestAppContext) {
     press(&mut settings, corner);
     assert_eq!(settings.resized_from(), [ResizeEdge::BottomRight]);
 
-    cx.update(|_, cx| AboutView::open_window(cx));
-    cx.run_until_parked();
-    let about = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<AboutView>())
-        .expect("an About window");
-    let mut about = VisualTestContext::from_window(about.into(), &cx);
+    let mut about = open_about(&mut cx);
     decorated(&mut about, Tiling::default());
     assert_eq!(find(&mut about, "framed-window").origin, point(EDGE, EDGE));
     assert_eq!(shown(&mut about), [], "About keeps its size");
@@ -253,7 +246,9 @@ fn a_handle_takes_the_press_from_the_window_under_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.resized_from(), [ResizeEdge::TopLeft]);
     assert_eq!(moves(&mut cx), 0);
-    testing::drag_from(&mut cx, point(CORNER + px(8.), CORNER + px(8.)), by);
+    // Past it, and below the toolbar where there's one, it moves.
+    let past = point(CORNER + px(8.), TOOLBAR_SPACE + CORNER + px(8.));
+    testing::drag_from(&mut cx, past, by);
     cx.run_until_parked();
     assert_eq!(moves(&mut cx), 1, "past the corner, it moves");
     assert_eq!(cx.resized_from(), [ResizeEdge::TopLeft]);

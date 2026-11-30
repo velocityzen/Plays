@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
-use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, Decorations, Pixels, TestAppContext, Tiling, VisualTestContext, point, px, size,
+};
 use parking_lot::Mutex;
 
 use crate::api::commands::output;
@@ -21,9 +23,9 @@ use crate::cast::{AppPairings, Casting, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
 use crate::media::output::DeviceInfo;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Settings, Visualizer, fields};
-use crate::ui::about::{self, AboutView, REPOSITORY};
+use crate::ui::about::{self, REPOSITORY};
 use crate::ui::displays;
-use crate::ui::testing::{self, click, open_settings, press, shows, wait_until};
+use crate::ui::testing::{self, click, open_about, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
 use crate::ui::theme::settings::SIDEBAR_WIDTH;
 use crate::ui::workspace::forget_settings_place;
@@ -34,21 +36,6 @@ mod macos;
 
 mod commands;
 mod default_player;
-
-/// Open the About window and bring it to the front.
-fn open_about(cx: &mut VisualTestContext) -> VisualTestContext {
-    cx.update(|_, cx| AboutView::open_window(cx));
-    cx.run_until_parked();
-    let handle = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<AboutView>())
-        .expect("an About window");
-    let mut about = VisualTestContext::from_window(handle.into(), cx);
-    about.update(|window, _| window.activate_window());
-    about.run_until_parked();
-    about
-}
 
 /// Move and resize the window to `bounds`, as someone dragging it would.
 fn drag_to(window: &mut VisualTestContext, bounds: Bounds<Pixels>) {
@@ -980,4 +967,35 @@ fn hotkeys_lists_every_command_that_takes_keys_and_records_any_key(cx: &mut Test
         Box::leak(format!("hotkey-remove-window.open_files-{cmd_shift_k}").into_boxed_str());
     click(&mut settings, remove);
     assert!(!keys("window.open_files", &mut settings).contains(&cmd_shift_k));
+}
+
+#[gpui::test]
+fn where_the_app_draws_the_decorations_the_pane_title_is_the_title_bar(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "settings-title");
+    assert_eq!(settings.moves(), 0, "the system's title bar moves it");
+    assert!(!shows(&mut settings, "close-window"));
+
+    settings.simulate_decorations(Decorations::Client {
+        tiling: Tiling::default(),
+    });
+    settings.run_until_parked();
+    click(&mut settings, "settings-title");
+    assert_eq!(settings.moves(), 1);
+    let title = testing::find(&mut settings, "settings-title");
+    for button in ["minimize-window", "zoom-window", "close-window"] {
+        let at = testing::find(&mut settings, button);
+        assert!(at.left() >= title.right(), "{button} after the title");
+        assert!(
+            at.top() >= title.top() && at.bottom() <= title.bottom(),
+            "{button} in its row"
+        );
+    }
+    click(&mut settings, "close-window");
+    let open = cx
+        .windows()
+        .into_iter()
+        .any(|window| window.downcast::<super::SettingsView>().is_some());
+    assert!(!open, "closed");
 }

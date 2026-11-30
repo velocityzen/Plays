@@ -41,6 +41,10 @@ pub(crate) struct TestWindowState {
     client_inset: Option<Pixels>,
     client_corner_radius: Option<Pixels>,
     resized_from: Vec<crate::ResizeEdge>,
+    // Plays: how many times the app started moving it, and whether it was
+    // minimized.
+    moves: usize,
+    minimized: bool,
 }
 
 #[derive(Clone)]
@@ -94,6 +98,8 @@ impl TestWindow {
             client_inset: None,
             client_corner_radius: None,
             resized_from: Vec::new(),
+            moves: 0,
+            minimized: false,
         })))
     }
 
@@ -107,6 +113,16 @@ impl TestWindow {
     /// `start_window_resize` asked.
     pub fn resized_from(&self) -> Vec<crate::ResizeEdge> {
         self.0.lock().resized_from.clone()
+    }
+
+    /// Plays: how many times the app started moving the window.
+    pub fn moves(&self) -> usize {
+        self.0.lock().moves
+    }
+
+    /// Plays: whether the window was minimized.
+    pub fn is_minimized(&self) -> bool {
+        self.0.lock().minimized
     }
 
     pub fn simulate_resize(&mut self, size: Size<Pixels>) {
@@ -248,8 +264,9 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
+    // Plays: minimized, as a test can tell.
     fn minimize(&self) {
-        unimplemented!()
+        self.0.lock().minimized = true;
     }
 
     // Plays: zoomed, or back, with nothing moved.
@@ -393,8 +410,10 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
-    // Plays: nowhere to move it.
-    fn start_window_move(&self) {}
+    // Plays: nowhere to move it, but a test can tell it was asked.
+    fn start_window_move(&self) {
+        self.0.lock().moves += 1;
+    }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
 

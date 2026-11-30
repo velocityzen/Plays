@@ -874,6 +874,18 @@ impl VisualTestContext {
         self.test_window(self.window).resized_from()
     }
 
+    /// Plays: how many times the window was moved, as
+    /// `Window::start_window_move` asked.
+    pub fn moves(&self) -> usize {
+        self.test_window(self.window).moves()
+    }
+
+    /// Plays: whether the window was minimized, as
+    /// `Window::minimize_window` asked.
+    pub fn is_minimized(&self) -> bool {
+        self.test_window(self.window).is_minimized()
+    }
+
     /// debug_bounds returns the bounds of the element with the given selector.
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
         self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())

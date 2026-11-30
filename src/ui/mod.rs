@@ -27,6 +27,7 @@ mod system_colors;
 pub mod testing;
 pub mod text_input;
 pub mod theme;
+pub mod title_bar;
 mod traffic_lights;
 pub mod workspace;
 

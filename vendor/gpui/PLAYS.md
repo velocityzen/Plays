@@ -521,7 +521,9 @@ Rounded windows where the app draws their decorations (`src/platform.rs`,
 The macOS and test windows: `Window::start_window_move` moves a macOS
 window with the mouse while its button is down, as its title bar does
 (`performWindowDragWithEvent` with the event being handled, once it is
-done); the test window has nowhere to move, where it panicked.
+done); the test window has nowhere to move, where it panicked, and
+counts the moves asked of it (`VisualTestContext::moves`). Minimizing it,
+which panicked, marks it minimized (`VisualTestContext::is_minimized`).
 
 `src/platform/mac/metal_renderer.rs` and `src/platform/mac/window.rs`: the
 renderer asks the layer for drawables on a thread of its own, and a frame

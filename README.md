@@ -140,7 +140,7 @@ GPU-accelerated UI framework.
 - Plays as the default player, for the formats you pick in Settings
 - Updates itself from a signed feed, downloading only what changed where it can
 - A menu bar on macOS, a toolbar on Linux; on GNOME, rounded windows
-  resized from their edges
+  resized from their edges, each with a title bar to move and close it
 
 ## Getting Plays
 

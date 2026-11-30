@@ -26,6 +26,7 @@ use super::theme::gallery::{
 };
 use super::theme::layout::TRAFFIC_LIGHTS;
 use super::theme::text::TextStyle;
+use super::title_bar::{Controls, title_bar};
 use super::workspace::float_with_players;
 
 /// Every size, in the order each row shows them.
@@ -455,20 +456,46 @@ impl Render for GalleryView {
         ];
         let gallery = div()
             .id("gallery")
-            .size_full()
+            .debug_selector(|| "gallery".into())
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_6()
             .px_6()
-            .pt_10()
+            // Below the traffic lights on macOS.
+            .map(|this| {
+                if cfg!(target_os = "macos") {
+                    this.pt_10()
+                } else {
+                    this.pt_6()
+                }
+            })
             .pb_6()
+            .child(heading_row(&theme))
+            .children(sections);
+        let bar = title_bar(
+            Some("Component Gallery".into()),
+            Controls::ALL,
+            window,
+            &theme,
+        )
+        .map(|bar| {
+            bar.border_b_1()
+                .border_color(theme.border)
+                .bg(theme.surface)
+        });
+        let root = div()
+            .size_full()
+            .flex()
+            .flex_col()
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(theme.font.clone())
-            .child(heading_row(&theme))
-            .children(sections);
-        framed(gallery, true, window, &theme)
+            .children(bar)
+            .child(gallery);
+        framed(root, true, window, &theme)
     }
 }
 

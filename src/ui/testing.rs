@@ -17,6 +17,7 @@ use gpui::{
 
 use crate::app;
 use crate::media::tests::made::{made_from, media};
+use crate::ui::about::AboutView;
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;
@@ -135,6 +136,21 @@ pub fn open_settings(cx: &mut VisualTestContext) -> VisualTestContext {
     settings.update(|window, _| window.activate_window());
     settings.run_until_parked();
     settings
+}
+
+/// Open the About window and bring it to the front.
+pub fn open_about(cx: &mut VisualTestContext) -> VisualTestContext {
+    cx.update(|_, cx| AboutView::open_window(cx));
+    cx.run_until_parked();
+    let handle = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<AboutView>())
+        .expect("an About window");
+    let mut about = VisualTestContext::from_window(handle.into(), cx);
+    about.update(|window, _| window.activate_window());
+    about.run_until_parked();
+    about
 }
 
 /// Run what's ready until `done`, giving decoding threads real time, for

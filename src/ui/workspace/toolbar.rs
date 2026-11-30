@@ -2,7 +2,7 @@
 //! and the window's buttons when the app draws its own decorations.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Context, Decorations, MouseButton, Window, div};
+use gpui::{AnyElement, App, ClickEvent, Context, Window, div};
 use serde_json::Value;
 
 use super::{Workspace, all};
@@ -10,6 +10,7 @@ use crate::api::{self, Invocation, Run};
 use crate::ui::components::Button;
 use crate::ui::theme::Theme;
 use crate::ui::theme::layout::{COMPACT_WIDTH, TOOLBAR_HEIGHT};
+use crate::ui::title_bar::{Controls, drawn_by_app, moves_window, window_buttons};
 
 impl Workspace {
     pub(super) fn render_toolbar(
@@ -18,7 +19,7 @@ impl Workspace {
         cx: &mut Context<Self>,
         theme: &Theme,
     ) -> impl IntoElement {
-        let client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
+        let client_decorated = drawn_by_app(window);
         let count = self.blocks.len();
         // What Play/Pause All pauses: a block playing in any window.
         let playing =
@@ -77,6 +78,7 @@ impl Workspace {
                 // Empty toolbar space moves the window when we draw our own decorations.
                 div()
                     .id("drag-area")
+                    .debug_selector(|| "drag-area".into())
                     .flex_1()
                     .h_full()
                     .flex()
@@ -85,11 +87,7 @@ impl Workspace {
                     .px_2()
                     .text_xs()
                     .text_color(theme.text_muted)
-                    .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                        if client_decorated {
-                            window.start_window_move();
-                        }
-                    })
+                    .when(client_decorated, moves_window)
                     .child(status),
             )
             .child(
@@ -100,23 +98,12 @@ impl Workspace {
                     }),
             )
             .when(client_decorated, |this| {
-                this.child(
-                    Button::icon("minimize-window", "window-min")
-                        .icon_color(theme.text_muted)
-                        .on_click(|_, window, _| window.minimize_window()),
-                )
-                .child(
-                    Button::icon("zoom-window", "window-max")
-                        .icon_color(theme.text_muted)
-                        .on_click(|_, window, _| window.zoom_window()),
-                )
-                .child(
-                    Button::icon("close-window", "close")
-                        .icon_color(theme.text_muted)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send("window.close", Value::Null, cx);
-                        })),
-                )
+                // Closing the window closes the files in it.
+                this.child(window_buttons(
+                    Controls::ALL,
+                    theme,
+                    cx.listener(|this, _, _, cx| this.send("window.close", Value::Null, cx)),
+                ))
             })
     }
 
@@ -162,3 +149,8 @@ fn tool(
             .into_any_element()
     }
 }
+
+// macOS has a menu bar instead.
+#[cfg(all(test, not(target_os = "macos")))]
+#[path = "tests/toolbar.rs"]
+mod tests;

@@ -46,6 +46,7 @@ use super::theme::settings::{
 };
 use super::theme::text::TextStyle;
 use super::theme::{Theme, radius};
+use super::title_bar::{Controls, drawn_by_app, moves_window, window_buttons};
 use super::workspace::{
     float_with_players, note_settings_place, save_settings_place, settings_place,
 };
@@ -309,6 +310,7 @@ impl Render for SettingsView {
         let index = self.pane;
         let pane = PANES[index];
         let pane_id = ("settings-pane", index);
+        let app_drawn = drawn_by_app(window);
         let rows = div()
             // Each pane scrolls on its own and opens at the top.
             .id(pane_id)
@@ -332,15 +334,35 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .child(
-                // In line with the traffic lights on macOS, like a title.
+                // In line with the traffic lights on macOS, like a title;
+                // the window's title bar where the app draws its
+                // decorations.
                 div()
                     .flex_none()
                     .h(TITLE_HEIGHT)
-                    .px_5()
                     .flex()
                     .items_center()
-                    .text_title()
-                    .child(pane.name()),
+                    .child(
+                        div()
+                            .id("settings-title")
+                            .debug_selector(|| "settings-title".into())
+                            .flex_1()
+                            .h_full()
+                            .px_5()
+                            .flex()
+                            .items_center()
+                            .text_title()
+                            .child(pane.name())
+                            .when(app_drawn, moves_window),
+                    )
+                    .when(app_drawn, |this| {
+                        this.child(
+                            window_buttons(Controls::ALL, &theme, |_, window, _| {
+                                window.remove_window();
+                            })
+                            .pr_2(),
+                        )
+                    }),
             )
             .when_some(pane.header(&settings, &theme), |this, header| {
                 this.child(div().flex_none().px_5().pt_2().pb_1().child(header))
