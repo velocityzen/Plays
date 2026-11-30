@@ -6,7 +6,7 @@ use gpui::{
 use super::*;
 use crate::app;
 use crate::ui::gallery::GalleryView;
-use crate::ui::testing::{self, click, find, open_about, open_settings, shows};
+use crate::ui::testing::{self, click, find, open_about, open_settings, painted, shows};
 use crate::ui::workspace::TOOLBAR_SPACE;
 
 /// Every handle, as the window's frame puts them: the sides, then the
@@ -374,7 +374,7 @@ fn open<V: Render>(view: V, cx: &mut TestAppContext) -> VisualTestContext {
 const BUTTONS: [&str; 3] = ["minimize-window", "zoom-window", "close-window"];
 
 #[gpui::test]
-fn where_the_system_draws_the_decorations_there_are_no_buttons_nor_title_bar(
+fn where_the_system_draws_the_decorations_there_are_no_buttons_title_bar_or_room_for_them(
     cx: &mut TestAppContext,
 ) {
     let mut cx = open(Titled(true), cx);
@@ -382,16 +382,27 @@ fn where_the_system_draws_the_decorations_there_are_no_buttons_nor_title_bar(
     for button in BUTTONS {
         assert!(!shows(&mut cx, button), "{button}");
     }
+    cx.update(|window, _| {
+        for resizable in [true, false] {
+            assert_eq!(buttons_room(resizable, window), px(0.), "{resizable}");
+        }
+    });
 }
 
 #[gpui::test]
-fn dragging_the_title_bar_moves_the_window_and_its_buttons_do_what_they_show(
+fn the_title_bar_shows_the_title_dragging_it_moves_the_window_and_its_buttons_do_what_they_show(
     cx: &mut TestAppContext,
 ) {
     let mut cx = open(Titled(true), cx);
     decorated(&mut cx, Tiling::default());
     let bar = find(&mut cx, "title-bar");
     assert_eq!(bar.size.height, TOOLBAR_HEIGHT);
+    assert!(
+        painted(&mut cx)
+            .iter()
+            .any(|(text, at)| text == "Title" && bar.contains(&at.center())),
+        "titled"
+    );
     // The buttons follow it, in order, a gap apart.
     let mut left = bar.right();
     for button in BUTTONS {
