@@ -295,6 +295,7 @@ impl Workspace {
                     window,
                     id,
                     displays::inside(place.bounds(), display.bounds()),
+                    cx,
                 );
                 self.place = Some(Place {
                     display: id,

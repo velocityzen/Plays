@@ -311,6 +311,14 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
             window_will_exit_fullscreen as extern "C" fn(&Object, Sel, id),
         );
         decl.add_method(
+            sel!(windowDidExitFullScreen:),
+            window_left_fullscreen as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
+            sel!(windowDidFailToExitFullScreen:),
+            window_left_fullscreen as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
             sel!(windowDidMove:),
             window_did_move as extern "C" fn(&Object, Sel, id),
         );
@@ -422,6 +430,10 @@ struct MacWindowState {
     // it covers its display.
     fullscreen_style: crate::FullscreenStyle,
     covering: Option<Covering>,
+    // Plays: leaving the Space of its own, still full screen until it's
+    // back in the one it came from: a window moved to another display
+    // meanwhile is put back in that one's, where it isn't.
+    leaving_fullscreen: bool,
     // Plays: the renderer left the last frame out, no drawable coming in
     // time: the next step presents it again.
     frame_left_out: bool,
@@ -518,8 +530,10 @@ impl MacWindowState {
     }
 
     fn is_fullscreen(&self) -> bool {
-        // Plays: covering its display is full screen too.
+        // Plays: covering its display is full screen too, and so is leaving
+        // its Space.
         self.covering.is_some()
+            || self.leaving_fullscreen
             || unsafe {
                 let style_mask = self.native_window.styleMask();
                 style_mask.contains(NSWindowStyleMask::NSFullScreenWindowMask)
@@ -738,6 +752,7 @@ impl MacWindow {
                 on_top: false,
                 fullscreen_style: Default::default(),
                 covering: None,
+                leaving_fullscreen: false,
                 frame_left_out: false,
                 move_tab_to_new_window_callback: None,
                 merge_all_windows_callback: None,
@@ -2189,12 +2204,21 @@ extern "C" fn window_will_exit_fullscreen(this: &Object, _: Sel, _: id) {
         }
     }
 
+    lock.leaving_fullscreen = true;
     // Plays: back on top, if it was, outside the lock.
     let (window, on_top) = (lock.native_window, lock.on_top);
     drop(lock);
     if on_top {
         unsafe { window.setLevel_(NSFloatingWindowLevel) };
     }
+}
+
+/// Plays: out of full screen, or staying in it, the window is where it
+/// will stay: told it moved, gpui asks where.
+extern "C" fn window_left_fullscreen(this: &Object, _: Sel, _: id) {
+    let window_state = unsafe { get_window_state(this) };
+    window_state.as_ref().lock().leaving_fullscreen = false;
+    window_did_move(this, sel!(windowDidMove:), nil);
 }
 
 pub(crate) fn is_macos_version_at_least(version: NSOperatingSystemVersion) -> bool {

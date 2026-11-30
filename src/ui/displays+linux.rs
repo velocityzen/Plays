@@ -1,7 +1,7 @@
 //! X11, where gpui moves windows itself, and Wayland, where the compositor
 //! places them.
 
-use gpui::{Bounds, Pixels, Window};
+use gpui::{App, Bounds, Pixels, Window};
 
 /// Only macOS says which display has the mouse.
 pub fn with_mouse() -> Option<u32> {
@@ -14,11 +14,11 @@ pub fn names() -> Vec<(u32, String)> {
 }
 
 /// Nothing: gpui moves a window going full screen.
-pub fn move_to(_: &Window, _: u32) {}
+pub fn move_to(_: &Window, _: u32, _: &App) {}
 
 /// `window` at `bounds`: a display's bounds and a window's are both the
 /// screen's on X11.
-pub fn put(window: &Window, _: u32, bounds: Bounds<Pixels>) {
+pub fn put(window: &Window, _: u32, bounds: Bounds<Pixels>, _: &App) {
     window.set_frame(bounds);
 }
 

@@ -111,7 +111,7 @@ pub fn of(window: &Window, cx: &App) -> Option<u32> {
 /// at its size or as much of it as fits; on X11 gpui moves it, and Wayland
 /// asks the compositor, which may keep it where it is.
 pub fn full_screen_on(window: &Window, id: u32, cx: &App) {
-    os::move_to(window, id);
+    os::move_to(window, id, cx);
     match find(id, cx) {
         Some(display) => window.fullscreen_on(display),
         None if !window.is_fullscreen() => window.toggle_fullscreen(),
@@ -121,9 +121,9 @@ pub fn full_screen_on(window: &Window, id: u32, cx: &App) {
 
 /// Put `window` at `bounds` on display `id`, as gpui opens windows there.
 /// Not on Wayland, which places windows itself, and not for a window that
-/// is full screen.
-pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>) {
-    os::put(window, id, bounds);
+/// is full screen. On macOS, once Plays is done with what it's doing.
+pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>, cx: &App) {
+    os::put(window, id, bounds, cx);
 }
 
 /// Whether the compositor places windows, rather than Plays: on Wayland,

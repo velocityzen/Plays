@@ -1,6 +1,6 @@
 use std::ffi::{CStr, c_char};
 
-use gpui::{Bounds, Pixels, Window};
+use gpui::{App, Bounds, Pixels, Window};
 use objc::runtime::{BOOL, Object, YES};
 use objc::{class, msg_send, sel, sel_impl};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -123,42 +123,61 @@ fn screen(id: u32) -> Option<*mut Object> {
     }
 }
 
-pub fn move_to(window: &Window, id: u32) {
+pub fn move_to(window: &Window, id: u32, cx: &App) {
     let (Some(ns_window), Some(screen)) = (ns_window(window), screen(id)) else {
         return;
     };
     // SAFETY: both are alive while `window` is, on the main thread.
-    unsafe {
+    let moved = unsafe {
         let area: Rect = msg_send![screen, visibleFrame];
         let frame: Rect = msg_send![ns_window, frame];
         let (width, height) = (frame.width.min(area.width), frame.height.min(area.height));
-        let moved = Rect {
+        Rect {
             x: area.x + (area.width - width) / 2.0,
             y: area.y + (area.height - height) / 2.0,
             width,
             height,
-        };
-        let _: () = msg_send![ns_window, setFrame: moved display: YES];
-    }
+        }
+    };
+    set_frame(ns_window, moved, cx);
 }
 
-pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>) {
+pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>, cx: &App) {
     let (Some(ns_window), Some(screen)) = (ns_window(window), screen(id)) else {
         return;
     };
     // SAFETY: as in `move_to`. AppKit's frames start at the bottom left
     // of the main screen; gpui's bounds at the top left of their own.
-    unsafe {
+    let frame = unsafe {
         let display: Rect = msg_send![screen, frame];
         let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
-        let frame = Rect {
+        Rect {
             x: display.x + f64::from(bounds.origin.x),
             y: display.y + display.height - f64::from(bounds.origin.y) - height,
             width,
             height,
-        };
-        let _: () = msg_send![ns_window, setFrame: frame display: YES];
-    }
+        }
+    };
+    set_frame(ns_window, frame, cx);
+}
+
+/// Give `ns_window` `frame` once Plays is done with what it's doing, as
+/// gpui toggles full screen: AppKit says the window moved as it moves it,
+/// which gpui doesn't hear while Plays runs, and would take it to be on the
+/// display it left.
+fn set_frame(ns_window: *mut Object, frame: Rect, cx: &App) {
+    // SAFETY: kept until its frame is set, on the main thread.
+    let _: *mut Object = unsafe { msg_send![ns_window, retain] };
+    cx.foreground_executor()
+        .spawn(async move {
+            // SAFETY: retained above; foreground tasks run on the main
+            // thread too.
+            unsafe {
+                let _: () = msg_send![ns_window, setFrame: frame display: YES];
+                let _: () = msg_send![ns_window, release];
+            }
+        })
+        .detach();
 }
 
 /// Never: macOS leaves windows where Plays puts them.

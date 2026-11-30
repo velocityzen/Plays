@@ -443,7 +443,11 @@ way, and `window_bounds` gives the bounds from before. One full screen
 already leaves the way it came. A window covering a display that goes
 away, which macOS moves to another, covers that one instead; going back,
 a frame on no screen any more is centered on the window's screen, as much
-of it as fits. The test window keeps the style.
+of it as fits. A window leaving its own Space is full screen until macOS
+says it has left (`windowDidExitFullScreen:`), then says it moved: macOS
+puts it back in the Space it came from at the end, and one moved to
+another display before that was in neither. The test window keeps the
+style.
 
 `src/platform.rs`, `src/window.rs`, and the X11, Wayland and test
 platforms: on X11 a display is a RandR monitor rather than an X screen,
