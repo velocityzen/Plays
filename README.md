@@ -303,7 +303,7 @@ not on that system (—):
 | DLNA TV | ✅ | ⬜ |
 | A TV's speakers, for a window sent to it | ⬜ | — |
 | A Studio Display's speakers, for a window sent or dragged to it | ✅ | — |
-| A monitor's HDMI output with no speakers, set to Never | ⬜ | — |
+| A monitor's HDMI output with no speakers, set to Never | ✅ | — |
 
 Checked with: an Apple TV 4K, HDR10 playing, not yet seen to be in HDR;
 a VisionMaster projector, a Google TV, over AirPlay, and over DLNA in
