@@ -2,6 +2,7 @@
 //! menu, and a window through the speakers of the display it was sent or
 //! dragged to, as someone at the screen would.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui::{Bounds, DisplayId, TestAppContext, VisualTestContext, WindowHandle, px, size};
@@ -15,9 +16,10 @@ use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
-use crate::settings::{AudioDevice, Settings};
+use crate::settings::{AudioDevice, DisplaySpeakers, Settings};
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::testing::{self, checked, click, find, fixture, hover, painted, shows, wait_until};
+use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;
 use crate::ui::workspace::tests::open;
 
@@ -716,7 +718,9 @@ fn a_blocks_menu_checks_the_speakers_its_window_follows(cx: &mut TestAppContext)
     assert_eq!(playing_through(&mut cx), None);
 
     // An output of its own picked instead: that's checked, not the
-    // speakers its window follows.
+    // speakers its window follows, the display back to Default as Settings
+    // → Audio puts it.
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.display_speakers.clear()));
     drag(studio, &mut cx);
     click(&mut cx, "cast");
     click(&mut cx, "sound-2");
@@ -733,6 +737,146 @@ fn a_blocks_menu_checks_the_speakers_its_window_follows(cx: &mut TestAppContext)
     cx.run_until_parked();
     let follows = window.read_with(&cx, |workspace, _| workspace.display_sound().is_some());
     assert!(follows.unwrap());
+}
+
+/// Set what a window moved to `display` does with its sound, as Settings
+/// → Audio does.
+fn set_display(display: DisplayId, choice: DisplaySpeakers, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        let display = displays::list(cx)
+            .into_iter()
+            .find(|d| d.id == u32::from(display));
+        let name = display.expect("a display").name;
+        Settings::update(cx, false, |s| {
+            s.display_speakers.insert(name, choice);
+        });
+    });
+}
+
+#[gpui::test]
+fn a_display_set_to_never_or_always_plays_as_it_says(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    let ([laptop, studio, _], speakers) = desk(&mut cx);
+    let playing_through = |cx: &mut VisualTestContext| sound(window, cx).1[0].clone();
+
+    // Never: as the app plays, dragged or sent there.
+    set_display(studio, DisplaySpeakers::Never, &mut cx);
+    drag(studio, &mut cx);
+    assert_eq!(playing_through(&mut cx), None);
+    drag(laptop, &mut cx);
+    send(window, u32::from(studio), &mut cx);
+    assert_eq!(playing_through(&mut cx), None);
+    come_back(window, &mut cx);
+    drag(laptop, &mut cx);
+
+    // Always: from anything, AirPods too, whatever the switch says.
+    app_plays_through("airpods", "AirPods", &mut cx);
+    set_display(studio, DisplaySpeakers::Default, &mut cx);
+    drag(studio, &mut cx);
+    assert_eq!(playing_through(&mut cx), None, "not from AirPods");
+    drag(laptop, &mut cx);
+    set_display(studio, DisplaySpeakers::Always, &mut cx);
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.sound_follows_display = false));
+    drag(studio, &mut cx);
+    assert_eq!(playing_through(&mut cx).as_ref(), Some(&speakers));
+    // To a display on Default while the switch is off, as the app plays.
+    drag(laptop, &mut cx);
+    assert_eq!(playing_through(&mut cx), None);
+    send(window, u32::from(studio), &mut cx);
+    assert_eq!(playing_through(&mut cx).as_ref(), Some(&speakers));
+    come_back(window, &mut cx);
+    drag(laptop, &mut cx);
+    // A laptop's screen, its speakers, sent or dragged there; the app's
+    // output, as the app plays.
+    set_display(laptop, DisplaySpeakers::Always, &mut cx);
+    drag(studio, &mut cx);
+    let laptops = Some("MacBook Pro Speakers");
+    send(window, u32::from(laptop), &mut cx);
+    assert_eq!(playing_through(&mut cx).as_deref(), laptops);
+    come_back(window, &mut cx);
+    drag(studio, &mut cx);
+    drag(laptop, &mut cx);
+    assert_eq!(playing_through(&mut cx).as_deref(), laptops);
+    app_plays_through("studio", &speakers, &mut cx);
+    drag(studio, &mut cx);
+    assert_eq!(playing_through(&mut cx), None);
+    drag(laptop, &mut cx);
+
+    // A block with an output of its own keeps it.
+    cx.dispatch_action(output::set_block_device(Some(&AudioDevice {
+        id: "airpods".into(),
+        name: "AirPods".into(),
+    })));
+    cx.run_until_parked();
+    drag(studio, &mut cx);
+    assert_eq!(playing_through(&mut cx).as_deref(), Some("AirPods"));
+}
+
+#[gpui::test]
+fn same_as_the_app_picked_as_a_window_follows_a_displays_speakers_sets_it_to_never(
+    cx: &mut TestAppContext,
+) {
+    let (first, mut cx) = testing::start(cx);
+    open(first, &mut cx, &["clip.mp4"], false);
+    let ([laptop, studio, _], speakers) = desk(&mut cx);
+    let second = cx
+        .update(|_, cx| Workspace::open_window(WINDOW_SIZE, cx))
+        .unwrap();
+    let mut second_cx = VisualTestContext::from_window(second.into(), &cx);
+    open(second, &mut second_cx, &["clip.mp4"], false);
+    let playing_through = |window, cx: &mut VisualTestContext| sound(window, cx).1[0].clone();
+    let picked = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.global::<Settings>().display_speakers.clone())
+    };
+    let studios = speakers.trim_end_matches(" Speakers").to_owned();
+    let never = BTreeMap::from([(studios, DisplaySpeakers::Never)]);
+
+    // An output named after a display, but no speakers behind it, as a
+    // monitor's over HDMI can be: Same as the App, picked from Audio →
+    // Block Output Device, plays both windows following it as the app
+    // does, and sets the display to Never.
+    drag(studio, &mut cx);
+    drag(studio, &mut second_cx);
+    assert_eq!(
+        playing_through(second, &mut second_cx).as_ref(),
+        Some(&speakers)
+    );
+    cx.dispatch_action(output::set_block_device(None));
+    cx.run_until_parked();
+    assert_eq!(playing_through(first, &mut cx), None);
+    assert_eq!(
+        playing_through(second, &mut second_cx),
+        None,
+        "the other too"
+    );
+    assert_eq!(cx.update(|_, cx| AudioEngine::other_outputs(cx)), 0);
+    assert_eq!(picked(&mut cx), never);
+    drag(laptop, &mut cx);
+    drag(studio, &mut cx);
+    assert_eq!(playing_through(first, &mut cx), None);
+    drag(laptop, &mut cx);
+
+    // A window following other speakers, the laptop's, keeps them.
+    set_display(studio, DisplaySpeakers::Always, &mut cx);
+    app_plays_through("studio", &speakers, &mut cx);
+    drag(laptop, &mut second_cx);
+    let laptops = Some("MacBook Pro Speakers");
+    assert_eq!(playing_through(second, &mut second_cx).as_deref(), laptops);
+    app_plays_through("speakers", "MacBook Pro Speakers", &mut cx);
+    drag(studio, &mut cx);
+    assert_eq!(playing_through(first, &mut cx).as_ref(), Some(&speakers));
+    cx.dispatch_action(output::set_block_device(None));
+    cx.run_until_parked();
+    assert_eq!(playing_through(first, &mut cx), None);
+    assert_eq!(playing_through(second, &mut second_cx).as_deref(), laptops);
+    assert_eq!(picked(&mut cx), never, "Always too");
+
+    // Playing as the app does, nothing to set.
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.display_speakers.clear()));
+    cx.dispatch_action(output::set_block_device(None));
+    cx.run_until_parked();
+    assert_eq!(picked(&mut cx), BTreeMap::new());
 }
 
 /// This computer's outputs, faked: its speakers, the system's default,

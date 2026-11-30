@@ -406,6 +406,20 @@ impl CastingSettings {
     }
 }
 
+/// Whether a window moved to a display plays through its speakers
+/// (`Settings::display_speakers`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplaySpeakers {
+    /// As `Settings::sound_follows_display` says.
+    #[default]
+    Default,
+    /// Never: it plays as the app does there.
+    Never,
+    /// Always, whatever it played through.
+    Always,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -418,6 +432,11 @@ pub struct Settings {
     /// to another display takes its sound from one display's speakers to
     /// the other's, unless it plays through an output picked for it.
     pub sound_follows_display: bool,
+    /// What a window moved to each display, by its name, does with its
+    /// sound; one not here as `sound_follows_display` says. An output named
+    /// after a display can have no speakers behind it, as a monitor's over
+    /// HDMI, which macOS can't tell from a TV's.
+    pub display_speakers: BTreeMap<String, DisplaySpeakers>,
     pub music_mode: MusicMode,
     pub casting: CastingSettings,
     /// Volume new players start at.
@@ -483,6 +502,7 @@ impl Default for Settings {
             master_volume: 1.0,
             audio_output: AudioOutputSettings::default(),
             sound_follows_display: true,
+            display_speakers: BTreeMap::new(),
             music_mode: MusicMode::default(),
             casting: CastingSettings::default(),
             default_volume: 0.8,
@@ -523,6 +543,13 @@ impl Default for Settings {
 impl Global for Settings {}
 
 impl Settings {
+    /// Whether a window moved to the display named `display` plays through
+    /// its speakers.
+    pub fn speakers_of_display(&self, display: &str) -> DisplaySpeakers {
+        let choice = self.display_speakers.get(display);
+        choice.copied().unwrap_or_default()
+    }
+
     /// Change the settings, re-render every window and optionally write
     /// them to disk.
     pub fn update(cx: &mut App, save: bool, change: impl FnOnce(&mut Settings)) {

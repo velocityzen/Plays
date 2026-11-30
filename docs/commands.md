@@ -3589,7 +3589,7 @@ The app's sound goes elsewhere.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{key, title, pane, kind, value, default}], in the order Settings has them: kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, keys or languages (a list, by name or code, kept by code).
+- Returns: [{key, title, pane, kind, value, default}], in the order Settings has them: kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, displays (a choice for each, by its name: default, never or always), keys or languages (a list, by name or code, kept by code).
 - Events: none.
 
 #### Get Setting

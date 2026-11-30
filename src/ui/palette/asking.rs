@@ -405,12 +405,13 @@ fn outputs(command: &str, none: &str, on: &mut On) -> Vec<Choice> {
     std::iter::once(default).chain(connected).collect()
 }
 
-/// Every setting, as Settings calls it, by its pane; with the shortcuts,
-/// which can't be typed here but can be read and put back, if `keys`.
+/// Every setting, as Settings calls it, by its pane; with the shortcuts and
+/// each display's speakers, which can't be typed here but can be read and
+/// put back, if `keys`.
 fn settings(keys: bool, cx: &mut App) -> Vec<Choice> {
     fields::all(&protocols(cx))
         .into_iter()
-        .filter(|field| keys || !matches!(field.kind, fields::Kind::Keys))
+        .filter(|field| keys || !matches!(field.kind, fields::Kind::Keys | fields::Kind::Displays))
         .map(|field| {
             Choice::new(field.title.to_string(), json!({ "key": field.key }))
                 .detail(Some(field.pane))
@@ -470,6 +471,7 @@ fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>>
         }
         fields::Kind::Number { .. }
         | fields::Kind::Folder
+        | fields::Kind::Displays
         | fields::Kind::Keys
         | fields::Kind::Languages => return None,
     };

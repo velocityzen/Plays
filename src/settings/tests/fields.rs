@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
-use crate::settings::{AudioDevice, Rgb, SeveralFiles, Visualizer};
+use crate::settings::{AudioDevice, DisplaySpeakers, Rgb, SeveralFiles, Visualizer};
 
 /// The keys of the values in `value` at `at`, going into each object
 /// that has something in it.
@@ -221,6 +221,37 @@ fn turns_the_rest_away_saying_what_it_takes() {
         json!(null),
     ] {
         assert_eq!(set("languages.audio", wrong.clone()), languages, "{wrong}");
+    }
+}
+
+#[test]
+fn takes_a_choice_for_each_display_by_its_name() {
+    let settings = Settings::default();
+    let field = find("display_speakers", &[]).unwrap();
+    let set = |value: Value| with(&settings, &field, value, &[]);
+    let displays = set(json!({
+        "DELL P2715Q": "never",
+        "LG TV": "always",
+        "Studio Display": "default",
+    }))
+    .unwrap();
+    let picked = |name: &str| displays.speakers_of_display(name);
+    assert_eq!(picked("DELL P2715Q"), DisplaySpeakers::Never);
+    assert_eq!(picked("LG TV"), DisplaySpeakers::Always);
+    assert_eq!(picked("Studio Display"), DisplaySpeakers::Default);
+    assert_eq!(picked("Projector"), DisplaySpeakers::Default, "one not set");
+    for wrong in [
+        json!(["DELL P2715Q"]),
+        json!({"DELL P2715Q": "off"}),
+        json!({"DELL P2715Q": false}),
+    ] {
+        assert_eq!(
+            set(wrong.clone()).err().as_deref(),
+            Some(
+                "display_speakers is a choice for each display, by its name: default, never or always"
+            ),
+            "{wrong}"
+        );
     }
 }
 

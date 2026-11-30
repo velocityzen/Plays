@@ -13,10 +13,10 @@ use serde_json::{Map, Value};
 use crate::media::tracks;
 
 use super::{
-    ControlsVisibility, FloatOnTop, FullScreen, GAMMA_RANGE, JPEG_QUALITY_RANGE, MaxResolution,
-    PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenshotFormat,
-    ScreenshotHdr, Settings, SeveralFiles, SubtitleArea, SubtitleEdge, SubtitleWeight, ThemeMode,
-    VideoFit, Visualizer,
+    ControlsVisibility, DisplaySpeakers, FloatOnTop, FullScreen, GAMMA_RANGE, JPEG_QUALITY_RANGE,
+    MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE,
+    ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles, SubtitleArea, SubtitleEdge,
+    SubtitleWeight, ThemeMode, VideoFit, Visualizer,
 };
 
 pub const THEMES: [(ThemeMode, &str); 3] = [
@@ -115,6 +115,16 @@ pub const FORMATS: [(ScreenshotFormat, &str); 2] = [
 pub const HDRS: [(ScreenshotHdr, &str); 2] =
     [(ScreenshotHdr::Sdr, "SDR"), (ScreenshotHdr::Keep, "HDR")];
 
+/// What a window moved to a display does with its sound there.
+pub const DISPLAY_SPEAKERS: [(DisplaySpeakers, &str); 3] = [
+    (DisplaySpeakers::Default, "Default"),
+    (DisplaySpeakers::Never, "Never"),
+    (DisplaySpeakers::Always, "Always"),
+];
+
+/// Those choices, as the file keeps them.
+const SPEAKERS: [&str; 3] = ["default", "never", "always"];
+
 /// What a setting takes.
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -131,6 +141,8 @@ pub enum Kind {
     Folder,
     /// An output, `{id, name}`, or none for the system's default.
     Output,
+    /// A choice for each display, by its name: default, never or always.
+    Displays,
     /// The shortcuts changed, by command.
     Keys,
     /// Languages, first first, each by its name or code: kept by its code.
@@ -147,6 +159,7 @@ impl Kind {
             Self::Font => "font",
             Self::Folder => "folder",
             Self::Output => "output",
+            Self::Displays => "displays",
             Self::Keys => "keys",
             Self::Languages => "languages",
         }
@@ -264,6 +277,12 @@ const FIELDS: &[Field] = &[
         "Play on the display's speakers",
         "Audio",
         Kind::Toggle,
+    ),
+    Field::new(
+        "display_speakers",
+        "Each display's speakers",
+        "Audio",
+        Kind::Displays,
     ),
     Field::new(
         "languages.audio",
@@ -577,6 +596,15 @@ pub fn with(
         Kind::Output if !(value.is_null() || value.is_object()) => {
             return takes("an output, {id, name}, or null for the system's default");
         }
+        Kind::Displays
+            if !value.as_object().is_some_and(|displays| {
+                let choice =
+                    |choice: &Value| choice.as_str().is_some_and(|c| SPEAKERS.contains(&c));
+                displays.values().all(choice)
+            }) =>
+        {
+            return takes("a choice for each display, by its name: default, never or always");
+        }
         Kind::Keys if !value.is_object() => return takes("the shortcuts changed, by command"),
         Kind::Languages => match languages(&value) {
             Some(codes) => value = Value::from(codes),
@@ -584,7 +612,7 @@ pub fn with(
                 return takes("a list of languages by name or code, like [\"English\", \"fr\"]");
             }
         },
-        Kind::Toggle | Kind::Output | Kind::Keys => {}
+        Kind::Toggle | Kind::Output | Kind::Displays | Kind::Keys => {}
     }
     let mut json = serde_json::to_value(settings).map_err(|err| err.to_string())?;
     put(&mut json, key, value);

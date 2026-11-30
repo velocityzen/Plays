@@ -298,7 +298,8 @@ flowchart LR
 - `src/ui/workspace/sound.rs`: a block's own output device, if it picks
   one; a window sent to a TV plays its other blocks through its speakers,
   and one dragged from a display's speakers to another display through
-  that one's
+  that one's, or never or always, as Settings say for each display
+  (`display_speakers`)
 - `src/ui/player/cast.rs`: a block's menu: where its picture and its sound
   play
 

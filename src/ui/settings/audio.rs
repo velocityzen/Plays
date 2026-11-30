@@ -1,22 +1,24 @@
 //! Audio: the volume of everything, the output it plays through, whether
-//! a window sent to a display plays through its speakers, and the
-//! languages to play files' audio in.
+//! a window sent to a display plays through its speakers, and each
+//! display's say, and the languages to play files' audio in.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, Corner, SharedString, Window, div, point};
+use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
 
 use super::form::{group, percent_slider, row, set};
 use super::languages::{List, languages_group};
 use super::{Pane, SettingsView};
 use crate::api::commands::output;
 use crate::app::{AudioEngine, Route};
-use crate::settings::{AudioDevice, Settings};
-use crate::ui::components::{Button, MenuRow, Panel, Popover, Switch};
+use crate::settings::{AudioDevice, DisplaySpeakers, Settings, fields};
+use crate::ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
+use crate::ui::displays;
 use crate::ui::theme::Theme;
 use crate::ui::theme::settings::{
     AUDIO_COLOR, DEVICE_BUTTON_WIDTH, DEVICE_MENU_MAX_HEIGHT, DEVICE_MENU_TOP, DEVICE_MENU_WIDTH,
     OUTPUT_MAX_WIDTH,
 };
+use crate::ui::workspace::display_speakers;
 
 pub(super) struct AudioPane;
 
@@ -97,7 +99,8 @@ impl Pane for AudioPane {
                 "A window Output Device puts full screen on another display, such as a \
                  TV, plays through its speakers until it comes back. One dragged to \
                  another display takes its sound from one display's speakers to the \
-                 other's, a laptop's own among them. Not one with an output of its own."
+                 other's, a laptop's own among them. Not one with an output of its own. \
+                 Each display below goes by this, or never, or always, from any output."
                     .into(),
             ),
             theme,
@@ -106,6 +109,11 @@ impl Pane for AudioPane {
         ));
         vec![
             group(None, theme, rows),
+            group(
+                Some("Each display's speakers"),
+                theme,
+                display_rows(s, theme, cx),
+            ),
             languages_group(view, List::Audio, s, theme, cx),
         ]
     }
@@ -113,6 +121,48 @@ impl Pane for AudioPane {
     fn leave(&self, view: &mut SettingsView) {
         view.language_menu = None;
     }
+}
+
+/// A row for each display connected, and each one set otherwise that
+/// isn't, picking what a window moved there does with its sound; Same as
+/// the App, picked as it plays through a display's speakers, picks Never.
+fn display_rows(s: &Settings, theme: &Theme, cx: &App) -> Vec<AnyElement> {
+    let mut listed: Vec<(String, String)> = Vec::new();
+    for display in displays::connected(cx) {
+        if listed.iter().any(|(name, _)| *name == display.name) {
+            continue;
+        }
+        let hint = match display_speakers(&display, cx) {
+            Some(speakers) => format!("Its speakers: {speakers}."),
+            None => "No speakers of its own.".to_owned(),
+        };
+        listed.push((display.name, hint));
+    }
+    for (name, &choice) in &s.display_speakers {
+        if choice != DisplaySpeakers::Default && !listed.iter().any(|(listed, _)| listed == name) {
+            listed.push((name.clone(), "Not connected.".to_owned()));
+        }
+    }
+    listed
+        .into_iter()
+        .enumerate()
+        .map(|(ix, (name, hint))| {
+            let picked = s.speakers_of_display(&name);
+            let choices = s.display_speakers.clone();
+            let display = name.clone();
+            let pick = Segmented::new(("display-speakers", ix), &fields::DISPLAY_SPEAKERS, picked)
+                .on_select(move |&choice, _, cx| {
+                    let mut choices = choices.clone();
+                    if choice == DisplaySpeakers::Default {
+                        choices.remove(&display);
+                    } else {
+                        choices.insert(display.clone(), choice);
+                    }
+                    set("display_speakers", choices, cx);
+                });
+            row(name, Some(hint.into()), theme, pick)
+        })
+        .collect()
 }
 
 /// The button that shows the output picked and opens the menu of them.
@@ -210,3 +260,7 @@ fn open_devices(
     view.device_menu = true;
     cx.notify();
 }
+
+#[cfg(test)]
+#[path = "tests/audio.rs"]
+mod tests;

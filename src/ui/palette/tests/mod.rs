@@ -409,9 +409,11 @@ fn a_setting_is_picked_then_its_value_as_settings_offers_them(cx: &mut TestAppCo
         read(window, &cx, Palette::asking),
         Some(("app.settings.set", "key"))
     );
+    let settings = listed(window, &cx);
     assert!(
-        !listed(window, &cx).contains(&"Shortcuts".to_owned()),
-        "shortcuts aren't typed here"
+        !settings.contains(&"Shortcuts".to_owned())
+            && !settings.contains(&"Each display's speakers".to_owned()),
+        "shortcuts and displays' choices aren't typed here"
     );
     type_in(&mut cx, "show file names");
     assert_eq!(
@@ -1007,8 +1009,10 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     let outputs = choices("output.set_device", &mut cx);
     assert_eq!(outputs[0].label.as_ref(), "System Default");
     let keys = choices("app.settings.reset", &mut cx);
+    let keys = labels(&keys);
     assert!(
-        labels(&keys).contains(&"Shortcuts".to_owned()),
+        keys.contains(&"Shortcuts".to_owned())
+            && keys.contains(&"Each display's speakers".to_owned()),
         "they can be put back"
     );
 }

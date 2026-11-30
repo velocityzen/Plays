@@ -104,7 +104,8 @@ GPU-accelerated UI framework.
 - macOS full screen in a Space of its own, or just over the display
 - An output device for the app, and for each block
 - A window sent to a TV plays through the TV's speakers, and one dragged
-  from a display with speakers to another through the other's
+  from a display with speakers to another through the other's; or never,
+  or always, as picked for each display
 - AirPlay speakers as outputs, on macOS and Linux
 - Bluetooth headphones connected when picked (macOS)
 
@@ -302,6 +303,7 @@ not on that system (—):
 | DLNA TV | ✅ | ⬜ |
 | A TV's speakers, for a window sent to it | ⬜ | — |
 | A Studio Display's speakers, for a window sent or dragged to it | ✅ | — |
+| A monitor's HDMI output with no speakers, set to Never | ⬜ | — |
 
 Checked with: an Apple TV 4K, HDR10 playing, not yet seen to be in HDR;
 a VisionMaster projector, a Google TV, over AirPlay, and over DLNA in

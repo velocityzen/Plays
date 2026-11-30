@@ -64,6 +64,7 @@ pub use over_video::follow_settings as follow_over_video_settings;
 #[cfg(test)]
 pub use place::forget_settings_place;
 pub use place::{note_settings_place, save_place_on_quit, save_settings_place, settings_place};
+pub use sound::display_speakers;
 
 /// A window's title, until it's given a label.
 const TITLE: &str = "Plays";
