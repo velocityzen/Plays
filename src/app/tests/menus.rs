@@ -765,6 +765,7 @@ fn a_device_found_by_two_protocols_shows_as_two() {
     assert_eq!(
         listed(&block_output_menu(
             &[device("hdmi", "Beamer"), device("airplay:tv", "Beamer")],
+            None,
             None
         )),
         [
@@ -826,7 +827,7 @@ fn lists_the_output_picked_while_it_is_away() {
 fn checks_the_output_the_block_in_front_plays_through() {
     let devices = [device("a", "Speakers"), device("b", "TV")];
     assert_eq!(
-        listed(&block_output_menu(&devices, None)),
+        listed(&block_output_menu(&devices, None, None)),
         [
             ("Same as the App".into(), true),
             ("Speakers".into(), false),
@@ -838,7 +839,7 @@ fn checks_the_output_the_block_in_front_plays_through() {
         name: "TV".into(),
     };
     assert_eq!(
-        listed(&block_output_menu(&devices, Some(&own))),
+        listed(&block_output_menu(&devices, Some(&own), None)),
         [
             ("Same as the App".into(), false),
             ("Speakers".into(), false),
@@ -846,13 +847,36 @@ fn checks_the_output_the_block_in_front_plays_through() {
         ]
     );
     assert_eq!(
-        listed(&block_output_menu(&devices[..1], Some(&own))),
+        listed(&block_output_menu(&devices[..1], Some(&own), None)),
         [
             ("Same as the App".into(), false),
             ("Speakers".into(), false),
             ("TV (Not Connected)".into(), true),
         ],
         "listed while it is away"
+    );
+
+    // The speakers its window follows, a display's, saying so.
+    assert_eq!(
+        listed(&block_output_menu(&devices, None, Some(&own))),
+        [
+            ("Same as the App".into(), false),
+            ("Speakers".into(), false),
+            ("TV (Follows the Display)".into(), true),
+        ]
+    );
+    let speakers = AudioDevice {
+        id: "a".into(),
+        name: "Speakers".into(),
+    };
+    assert_eq!(
+        listed(&block_output_menu(&devices, Some(&own), Some(&speakers))),
+        [
+            ("Same as the App".into(), false),
+            ("Speakers".into(), false),
+            ("TV".into(), true),
+        ],
+        "its own instead"
     );
 }
 
@@ -922,22 +946,24 @@ fn open_with_devices(cx: &mut TestAppContext, file: &str) -> VisualTestContext {
     cx
 }
 
+/// What Audio → Block Output Device checks, as the menu bar is now.
+fn block_outputs(cx: &mut VisualTestContext) -> Vec<String> {
+    TestAppContext::update(cx, |cx| {
+        let state = MenuState::now(cx);
+        cx.set_global(state);
+        let audio = menus(cx).into_iter().find(|menu| menu.name == "Audio");
+        let items = audio.expect("an Audio menu").items;
+        let outputs = items.into_iter().find_map(|item| match item {
+            MenuItem::Submenu(menu) if menu.name == "Block Output Device" => Some(menu),
+            _ => None,
+        });
+        checked(&outputs.expect("Block Output Device"))
+    })
+}
+
 #[gpui::test]
 fn audio_checks_the_output_the_block_in_front_plays_through(cx: &mut TestAppContext) {
     let mut cx = open_with_devices(cx, "clip.mp4");
-    let block_outputs = |cx: &mut VisualTestContext| {
-        TestAppContext::update(cx, |cx| {
-            let state = MenuState::now(cx);
-            cx.set_global(state);
-            let audio = menus(cx).into_iter().find(|menu| menu.name == "Audio");
-            let items = audio.expect("an Audio menu").items;
-            let outputs = items.into_iter().find_map(|item| match item {
-                MenuItem::Submenu(menu) if menu.name == "Block Output Device" => Some(menu),
-                _ => None,
-            });
-            checked(&outputs.expect("Block Output Device"))
-        })
-    };
     let devices = vec![device("desk", "Desk"), device("tv", "TV")];
     cx.update(|_, cx| AudioEngine::set_devices(devices, cx));
     assert_eq!(block_outputs(&mut cx), ["Same as the App"]);
@@ -945,6 +971,36 @@ fn audio_checks_the_output_the_block_in_front_plays_through(cx: &mut TestAppCont
     TestAppContext::update(&cx, |cx| api::run(pick, cx)).unwrap();
     cx.run_until_parked();
     assert_eq!(block_outputs(&mut cx), ["TV"]);
+}
+
+#[gpui::test]
+fn audio_checks_the_speakers_the_window_in_front_follows(cx: &mut TestAppContext) {
+    let mut cx = open_with_devices(cx, "clip.mp4");
+    // A TV whose HDMI output is named after it.
+    let tv = u32::from(cx.add_display(gpui::size(gpui::px(1920.), gpui::px(1080.))));
+    let name = cx.update(|_, cx| {
+        let display = displays::list(cx).into_iter().find(|d| d.id == tv);
+        display.expect("a display").name
+    });
+    let devices = vec![device("desk", "Desk"), device("hdmi", &name)];
+    cx.update(|_, cx| AudioEngine::set_devices(devices, cx));
+    cx.dispatch_action(crate::api::commands::window::show_on_display(tv));
+    cx.run_until_parked();
+    assert_eq!(
+        block_outputs(&mut cx),
+        [format!("{name} (Follows the Display)")]
+    );
+
+    // Its sound cast to a speaker: as the block's menu says, not those.
+    let kitchen = TestAppContext::update(&cx, MenuState::now).speakers[0].clone();
+    let window = cx.windows()[0].downcast::<Workspace>().unwrap();
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.with_active(cx, |view, cx| view.cast_to(Some(kitchen), cx))
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(block_outputs(&mut cx), ["Same as the App"]);
 }
 
 #[gpui::test]

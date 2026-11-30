@@ -53,7 +53,9 @@ fn menus(cx: &mut App) -> Vec<Menu> {
     let picked: Option<AudioDevice> = state.read("output.set_device");
     let own: Option<AudioDevice> = state.read("output.set_block_device");
     let outputs = output_menu(devices, picked.as_ref(), &state);
-    let block_outputs = block_output_menu(devices, own.as_ref());
+    // As the block's menu says: not while it casts.
+    let follows = state.follows.as_ref().filter(|_| state.casting.is_none());
+    let block_outputs = block_output_menu(devices, own.as_ref(), follows);
     vec![
         plays_menu(&state),
         file_menu(&state),
@@ -490,6 +492,8 @@ struct MenuState {
     /// Those for the block in front: none when it has no sound.
     speakers: Vec<Device>,
     casting: Option<Device>,
+    /// The speakers of the display the window in front follows, if any.
+    follows: Option<AudioDevice>,
     /// The block in front's chapters, by name.
     chapters: Vec<String>,
     /// How many player windows are open, each a number to move one to.
@@ -511,13 +515,14 @@ impl Global for MenuState {}
 impl MenuState {
     fn now(cx: &mut App) -> Self {
         let window = front_window(cx);
-        let (front, casting, has_audio, chapters, blocks) = window
+        let (front, casting, follows, has_audio, chapters, blocks) = window
             .and_then(|handle| {
                 handle
                     .update(cx, |workspace, window, cx| {
                         (
                             displays::of(window, cx),
                             workspace.active_casting(cx),
+                            workspace.display_sound().cloned(),
                             workspace.active_has_audio(cx),
                             workspace.active_chapters(cx).0,
                             workspace.block_count(),
@@ -525,7 +530,7 @@ impl MenuState {
                     })
                     .ok()
             })
-            .unwrap_or((None, None, true, Vec::new(), 0));
+            .unwrap_or((None, None, None, true, Vec::new(), 0));
         let others = player_windows(cx)
             .into_iter()
             .enumerate()
@@ -556,6 +561,7 @@ impl MenuState {
             devices,
             speakers,
             casting,
+            follows,
             chapters,
             windows: player_windows(cx).len(),
             blocks,
@@ -582,7 +588,8 @@ impl MenuState {
 }
 
 /// Set the menus again when a display or a device comes or goes, the
-/// window in front is on another display, or the block in front casts.
+/// window in front is on another display or follows other speakers, or
+/// the block in front casts.
 pub(super) fn watch_outputs(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
@@ -819,18 +826,30 @@ fn output_menu(devices: &[DeviceInfo], picked: Option<&AudioDevice>, outputs: &M
 }
 
 /// The app's output, checked unless the block in front plays through a
-/// device of its own, then every output connected, its own checked; its
-/// own is listed too while it isn't connected, as its sound waits for it.
-fn block_output_menu(devices: &[DeviceInfo], own: Option<&AudioDevice>) -> Menu {
+/// device of its own or the speakers its window `follows`, then every
+/// output connected, its own checked, or else those speakers, saying so;
+/// its own is listed too while it isn't connected, as its sound waits for
+/// it. Picking one picks it for the block, those speakers too.
+fn block_output_menu(
+    devices: &[DeviceInfo],
+    own: Option<&AudioDevice>,
+    follows: Option<&AudioDevice>,
+) -> Menu {
+    let follows = follows.filter(|_| own.is_none());
     let mut items = vec![
         MenuItem::action(output::SAME_AS_APP, output::set_block_device(None))
-            .checked(own.is_none()),
+            .checked(own.is_none() && follows.is_none()),
         MenuItem::separator(),
     ];
     let names: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
     items.extend(devices.iter().map(|device| {
-        let checked = own.is_some_and(|own| own.id == device.id);
-        let title = told_apart(&device.name, output_kind(&device.id), &names);
+        let followed = follows.is_some_and(|follows| follows.id == device.id);
+        let checked = followed || own.is_some_and(|own| own.id == device.id);
+        let title = if followed {
+            format!("{} (Follows the Display)", device.name)
+        } else {
+            told_apart(&device.name, output_kind(&device.id), &names)
+        };
         let device = AudioDevice {
             id: device.id.clone(),
             name: device.name.clone(),
