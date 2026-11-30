@@ -1,4 +1,4 @@
-use std::net::{Ipv6Addr, SocketAddr, TcpListener, ToSocketAddrs};
+use std::net::{Ipv6Addr, SocketAddr, TcpListener};
 use std::thread;
 use std::time::Instant;
 
@@ -96,6 +96,8 @@ fn a_host_is_a_name_or_an_address_and_reads_back_as_written() {
 /// it: `fe80::1%lo0`.
 #[cfg(target_os = "macos")]
 fn link_local() -> SocketAddr {
+    use std::net::ToSocketAddrs;
+
     ("fe80::1%lo0", 0)
         .to_socket_addrs()
         .unwrap()

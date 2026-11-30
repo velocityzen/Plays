@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -13,11 +13,13 @@ use ffmpeg::ffi;
 use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
 
+#[cfg(target_os = "macos")]
+use crate::Adjustments;
 use crate::encode::Colors;
 use crate::http;
 use crate::{
-    Adjustments, AudioCodec, AudioPlan, CastRequest, Container, Delivery, Error, MediaInfo, Pick,
-    Profile, Segments, Server, Source, SubtitleSource, VideoCodec, VideoPlan,
+    AudioCodec, AudioPlan, CastRequest, Container, Delivery, Error, MediaInfo, Pick, Profile,
+    Segments, Server, Source, SubtitleSource, VideoCodec, VideoPlan,
 };
 
 /// This computer, as a device: on no port in particular.
@@ -1672,6 +1674,7 @@ fn turns_and_mirrors_the_video_it_re_encodes() {
 /// Video goes as its file says to show it: turned by its display matrix,
 /// re-encoded where it's copied into MPEG-TS, which has none, and at its
 /// pixels' shape, re-encoded where a copy keeps it in neither.
+#[cfg(target_os = "macos")]
 #[test]
 fn shows_video_as_its_file_says() {
     let server = server();
@@ -1913,6 +1916,8 @@ fn draws_bitmap_subtitles_later_than_their_times() {
 #[cfg(target_os = "macos")]
 #[test]
 fn draws_a_files_bitmap_subtitles_into_video_it_re_encodes() {
+    use std::path::Path;
+
     let profile = Profile {
         max_size: Some((80, 60)),
         ..hls(Segments::Ts)

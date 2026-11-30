@@ -1,5 +1,4 @@
 use ::hdr::testing::{attach_rpu, profile5};
-use ffmpeg::ffi;
 
 use super::*;
 use crate::media::hdr::{REFERENCE_WHITE_NITS, pq_to_nits};
@@ -26,6 +25,7 @@ pub(crate) fn rpu_frame(size: (u32, u32), codes: [u16; 3], source_max_pq: u16) -
 }
 
 /// `profile5`'s RPU as an encoder writes it, an HEVC NAL unit of type 62.
+#[cfg(target_os = "macos")]
 fn profile5_rpu_unit() -> Vec<u8> {
     use crate::media::enhancement::tests::{Bits, DENOM, rpu_unit};
 
@@ -123,6 +123,7 @@ fn profile5_rpu_unit() -> Vec<u8> {
 /// codes are IPT, tagged IPT-C2, PQ and BT.2020 in full range, as such a
 /// file is, each with `profile5`'s RPU. Its left half is
 /// `renders_a_known_frame`'s skin tone, its right half its green.
+#[cfg(target_os = "macos")]
 fn profile_20_media() -> std::path::PathBuf {
     use crate::media::tests::made::{kept, made_in, media};
 
@@ -154,8 +155,10 @@ fn profile_20_media() -> std::path::PathBuf {
 
 /// `from`'s video as Dolby Vision profile 20, each frame with
 /// `profile5_rpu_unit`, into `to`.
+#[cfg(target_os = "macos")]
 fn as_profile_20(from: &std::path::Path, to: &std::path::Path) -> Result<(), ffmpeg::Error> {
     use crate::media::tests::{appended, set_dovi_configuration, video_packets};
+    use ffmpeg::ffi;
 
     let (parameters, from_base, packets) = video_packets(from)?;
     let rpu = profile5_rpu_unit();

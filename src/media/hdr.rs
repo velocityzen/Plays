@@ -11,11 +11,17 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::sys;
 
 pub use ::hdr::{
-    REFERENCE_WHITE_NITS, Tables, Transfer, encode, hlg_nits_to_scene, hlg_scene_to_nits,
-    hlg_to_scene, nits_to_pq, peak_nits, pq_to_nits, scene_to_hlg, sdr_to_hdr, srgb_decode,
+    REFERENCE_WHITE_NITS, Tables, Transfer, encode, hlg_scene_to_nits, peak_nits, sdr_to_hdr,
     srgb_encode,
 };
 use ::hdr::{bt2020_to_bt709, tone_map};
+
+/// For Picture in Picture's gamma (`ui::pip::gamma`), and the tests.
+#[cfg(any(target_os = "macos", test))]
+pub use ::hdr::pq_to_nits;
+/// For Picture in Picture's gamma, only on macOS.
+#[cfg(target_os = "macos")]
+pub use ::hdr::{hlg_nits_to_scene, hlg_to_scene, nits_to_pq, scene_to_hlg, srgb_decode};
 
 use super::picture::{apply_gamma, bgra_rows};
 

@@ -145,6 +145,7 @@ fn encodes_frames_holding_many_of_its_own() {
 
 /// A hardware encoder at 32 × 16, 10-bit HEVC or 8-bit H.264, tagged with
 /// `colors`, else BT.709, reshaping Dolby Vision's IPT if it `reshapes`.
+#[cfg(target_os = "macos")]
 fn video_encoder(ten_bit: bool, colors: Option<Colors>, reshapes: bool) -> VideoEncoder {
     crate::init();
     let codec = if ten_bit {

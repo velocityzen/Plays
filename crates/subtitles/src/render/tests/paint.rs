@@ -716,11 +716,13 @@ fn gpus_glyphs_and_images_show_through_a_projection_where_it_maps_them() {
 }
 
 /// Pixels of one channel, recording what's blended into them.
+#[cfg(target_os = "macos")]
 struct Gray {
     width: usize,
     pixels: Vec<f32>,
 }
 
+#[cfg(target_os = "macos")]
 impl crate::render::raster::Target for Gray {
     fn size(&self) -> (usize, usize) {
         (self.width, self.pixels.len() / self.width)
@@ -857,6 +859,7 @@ fn gpus_wide_blur_spreads_a_box_as_the_rasterizers_does() {
 
 /// How wide `shaped_boxes` draws, and how tall: as tall as the
 /// rasterizer's units, so a pixel is one.
+#[cfg(target_os = "macos")]
 const SHAPED: (usize, usize) = (160, crate::render::theme::TEXT_HEIGHT as usize);
 
 /// Two boxes a gap apart, the first cut out in its middle, and two half
@@ -924,6 +927,7 @@ fn shaped_boxes(grown: [f32; 2], blur: gpui::Blur) -> (Vec<f32>, Vec<f32>) {
 }
 
 /// `pixels`' at `x`, `y`, `SHAPED` wide.
+#[cfg(target_os = "macos")]
 fn shaped_at(pixels: &[f32], x: usize, y: usize) -> f32 {
     pixels[y * SHAPED.0 + x]
 }

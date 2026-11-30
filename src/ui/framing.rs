@@ -124,6 +124,7 @@ impl Framing {
     }
 
     /// The part of the turned picture kept, across and down, centered.
+    #[cfg(any(target_os = "macos", test))]
     pub fn kept(&self) -> (f32, f32) {
         self.kept
     }
