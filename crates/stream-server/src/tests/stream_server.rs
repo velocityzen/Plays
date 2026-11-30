@@ -16,6 +16,7 @@ use ffmpeg_next as ffmpeg;
 #[cfg(target_os = "macos")]
 use crate::Adjustments;
 use crate::encode::Colors;
+use crate::encode::tests::encodes_here;
 use crate::http;
 use crate::{
     AudioCodec, AudioPlan, CastRequest, Container, Delivery, Error, MediaInfo, Pick, Profile,
@@ -1061,6 +1062,9 @@ fn first_frame(cast: &crate::Cast, kind: Segments) -> ffmpeg::frame::Video {
 fn reshapes_dolby_visions_ipt_for_a_device() {
     use crate::Hdr;
     use ffmpeg_safe::Tags;
+    if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
+        return;
+    }
     let server = server();
     let apple_tv = Profile {
         video: vec![VideoCodec::H264, VideoCodec::Hevc],
@@ -1785,6 +1789,9 @@ fn dvd_cast(server: &Server, profile: Profile, subtitles: bool) -> crate::Cast {
 
 #[test]
 fn re_encodes_video_it_would_copy_to_draw_bitmap_subtitles_in() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
     let server = server();
     for profile in [Profile::default(), hls(Segments::Ts)] {
         let drawn = dvd_cast(&server, profile.clone(), true);

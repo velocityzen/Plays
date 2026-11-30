@@ -814,4 +814,4 @@ mod vaapi {
 
 #[cfg(test)]
 #[path = "tests/encode.rs"]
-mod tests;
+pub(crate) mod tests;

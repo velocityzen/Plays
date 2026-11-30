@@ -1,4 +1,5 @@
 use super::*;
+use crate::encode::tests::encodes_here;
 
 #[test]
 fn fits_the_picture_in_even_numbers() {
@@ -52,6 +53,9 @@ fn with_pictures(codec: VideoCodec) -> MediaInfo {
 
 #[test]
 fn re_encodes_video_for_bitmap_subtitles_where_it_can() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
     let pictures = SubtitleSource::Track(2);
     let planned = |media: &MediaInfo, profile: &Profile, subtitles: Option<&SubtitleSource>| {
         let request = CastRequest {
@@ -148,6 +152,9 @@ fn re_encodes_video_for_bitmap_subtitles_where_it_can() {
 
 #[test]
 fn re_encodes_video_for_adjustments_at_the_size_it_shows() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
     let h264 = with_pictures(VideoCodec::H264);
     let turned = Adjustments {
         turns: 1,
@@ -209,6 +216,9 @@ fn re_encodes_video_for_adjustments_at_the_size_it_shows() {
 
 #[test]
 fn re_encoding_video_for_its_keyframes_does_its_adjustments() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
     let h264 = with_pictures(VideoCodec::H264);
     let gamma = Adjustments {
         gamma: 1.5,
@@ -252,6 +262,9 @@ fn encoded(plan: &Plan) -> Option<(u32, u32)> {
 
 #[test]
 fn re_encodes_turned_video_a_copy_would_show_sideways() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
     let own = Adjustments {
         turns: 3,
         ..Adjustments::default()
@@ -320,6 +333,9 @@ fn re_encodes_turned_video_a_copy_would_show_sideways() {
 
 #[test]
 fn re_encodes_video_at_its_pixels_shape() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
     // A shape in its coded pictures a copy keeps, and only re-encoded is
     // it drawn at; one its container alone gives, it loses.
     let wider = Adjustments {
@@ -373,6 +389,9 @@ fn re_encodes_video_at_its_pixels_shape() {
 
 #[test]
 fn re_encoding_video_for_its_keyframes_shows_it_as_its_file_says() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
     let own = Adjustments {
         turns: 1,
         aspect: Some(2.0),
@@ -464,6 +483,9 @@ fn hdr_media(codec: VideoCodec, hdr: Hdr, base_hdr: Option<Hdr>, ipt: bool) -> M
 /// the picture is fitted to SDR.
 #[test]
 fn keeps_hdr_in_a_re_encoding_only_as_the_device_shows_it() {
+    if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
+        return;
+    }
     let media = |hdr, base_hdr| hdr_media(VideoCodec::Av1, hdr, base_hdr, false);
     let device = |hdr: &[Hdr]| Profile {
         video: vec![VideoCodec::H264, VideoCodec::Hevc],
@@ -520,6 +542,9 @@ fn keeps_hdr_in_a_re_encoding_only_as_the_device_shows_it() {
 /// the master playlist names, is the base layer's or the encoding's.
 #[test]
 fn repackages_dolby_vision_as_its_base_layer() {
+    if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
+        return;
+    }
     let apple_tv = |hdr: &[Hdr]| Profile {
         files: Vec::new(),
         hls: Some(Segments::Fmp4),

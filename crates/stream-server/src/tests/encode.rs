@@ -143,6 +143,20 @@ fn encodes_frames_holding_many_of_its_own() {
     assert!((seconds - 0.5).abs() < 0.05, "{seconds} s encoded");
 }
 
+/// Whether this computer has a hardware encoder for `codec`, 10-bit if
+/// `ten_bit`, as a plan for 720p would find it; said where it hasn't, for
+/// the tests that re-encode to go unchecked on one with none, as Linux
+/// without VA-API or NVENC.
+pub(crate) fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
+    crate::init();
+    let here = super::video_encoder(codec, 1280, 720, ten_bit).is_some();
+    if !here {
+        let depth = if ten_bit { 10 } else { 8 };
+        eprintln!("no {depth}-bit {codec:?} hardware encoder here: not checked");
+    }
+    here
+}
+
 /// A hardware encoder at 32 × 16, 10-bit HEVC or 8-bit H.264, tagged with
 /// `colors`, else BT.709, reshaping Dolby Vision's IPT if it `reshapes`.
 #[cfg(target_os = "macos")]
