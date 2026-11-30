@@ -93,7 +93,7 @@ Measured with MM-615.
 
 ## render, a frame
 
-Measured with MM-682.
+Measured with MM-682; drawn into pixels with MM-687 to MM-689.
 
 | | Allocations | Grows | Bytes | Time |
 |-|-:|-:|-:|-:|
@@ -102,10 +102,10 @@ Measured with MM-682.
 | `styled_painted`: the ASS line | 9 | 0 | 16.6 KB | 10 µs |
 | `plain_laid_out`: for a 1920 × 1080 screenshot | 35 | 15 | 28.1 KB | 2.6 µs |
 | `styled_laid_out` | 76 | 24 | 53.6 KB | 6.4 µs |
-| `plain_into_pixels`: laid out, drawn | 36 | 0 | 302 KB | 763 µs |
-| `styled_into_pixels`: its outline and shadow each one shape | 38 | 0 | 363 KB | 1.1 ms |
-| `blurred_into_pixels`: `\blur4` | 40 | 0 | 1.09 MB | 8.2 ms |
-| `turned_into_pixels`: `\frx`, `\fry` and `\frz` | 38 | 0 | 1.02 MB | 3.6 ms |
+| `plain_into_pixels`: laid out, drawn | 36 | 0 | 300 KB | 396 µs |
+| `styled_into_pixels`: its outline and shadow each one shape | 38 | 0 | 361 KB | 546 µs |
+| `blurred_into_pixels`: `\blur4` | 40 | 0 | 1.09 MB | 2.2 ms |
+| `turned_into_pixels`: `\frx`, `\fry` and `\frz` | 38 | 0 | 1.02 MB | 1.8 ms |
 
 ## The code
 
@@ -116,11 +116,12 @@ pass's, not counting panics.
 
 | Kernel | Instructions | Vector ops | Scalar float ops | Divides, roots | Bounds checks | Calls |
 |-|-:|-:|-:|-:|-:|-|
-| `convolved (a line blurred)` | 107 | 3 | 0 | 0 | 1 | none |
-| `Blurring::along` | 136 | 0 | 0 | 0 | 2 | fold 1 |
-| `Drawing::draw (glyphs, warps)` | 3200 | 412 | 515 | 39 | 5 | draw 6, memcpy 5, bzero 4, call_mut 4, extent 3, kernels 2, get 1, try_map 1, hypotf 1, shown_at 1 |
-| `Layer::blend` | 98 | 3 | 11 | 0 | 1 | none |
+| `spread (a line blurred)` | 344 | 54 | 0 | 0 | 0 | none |
+| `Blurring::along` | 341 | 0 | 0 | 0 | 0 | memcpy 5, spread 4, len_mismatch_fail 2 |
+| `Drawing::draw (glyphs, warps)` | 3120 | 386 | 584 | 41 | 3 | draw 6, call_mut 4, extent 3, memcpy 3, bzero 2, kernels 2, get 1, hypotf 1, grow 1, shown_at 1, four_at_edges 1 |
+| `Shapes::grow` | 1173 | 89 | 34 | 6 | 1 | memcpy 6, bzero 3 |
+| `Layer::blend_span` | 176 | 21 | 11 | 0 | 0 | none |
 | `Shaped::blend` | 47 | 4 | 15 | 0 | 0 | coverage 1 |
-| `Unwarped::blend` | 49 | 6 | 8 | 0 | 1 | none |
-| `Picture::blend (the bench's)` | 29 | 3 | 5 | 0 | 1 | none |
+| `Unwarped::blend_span` | 107 | 26 | 12 | 0 | 0 | none |
+| `Picture::blend_span (the bench's)` | 68 | 16 | 5 | 0 | 0 | none |
 | `bitmap::pixels` | 122 | 0 | 0 | 0 | 0 | __rust_alloc 1, __rust_dealloc 1 |

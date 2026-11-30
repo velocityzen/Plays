@@ -53,15 +53,15 @@ KERNELS = [
     ]),
     ("subtitles", ["gpui"], [
         ("render", [
-            ("convolved (a line blurred)",
-             r"^<core::iter::adapters::map::Map<core::ops::range::Range<usize>, "
-             r"subtitles::render::raster::convolved::\{closure#0\}>"),
-            ("Blurring::along", r"^<subtitles::render::raster::Blurring>::along::<"),
+            ("spread (a line blurred)", r"^subtitles::render::raster::spread$"),
+            ("Blurring::along", r"^<subtitles::render::raster::Blurring>::along$"),
             ("Drawing::draw (glyphs, warps)", r"^<subtitles::render::raster::Drawing>::draw$"),
-            ("Layer::blend", r"^<subtitles::render::raster::Layer as .*Target>::blend$"),
+            ("Shapes::grow", r"^<subtitles::render::raster::Shapes>::grow$"),
+            ("Layer::blend_span", r"^<subtitles::render::raster::Layer as .*Target>::blend_span$"),
             ("Shaped::blend", r"^<subtitles::render::raster::Shaped as .*Target>::blend$"),
-            ("Unwarped::blend", r"^<subtitles::render::raster::Unwarped as .*Target>::blend$"),
-            ("Picture::blend (the bench's)", r"^<render::Picture as .*Target>::blend$"),
+            ("Unwarped::blend_span",
+             r"^<subtitles::render::raster::Unwarped as .*Target>::blend_span$"),
+            ("Picture::blend_span (the bench's)", r"^<render::Picture as .*Target>::blend_span$"),
         ]),
         ("bitmap", [
             ("bitmap::pixels", r"^subtitles::bitmap::palette::pixels$"),

@@ -79,9 +79,17 @@ impl Target for Picture {
     }
 
     fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
-        let pixel = &mut self.pixels[y * Self::SIZE.0 + x];
-        for (channel, value) in pixel.iter_mut().zip(signal) {
-            *channel = value * alpha + *channel * (1.0 - alpha);
+        self.blend_span(x, y, signal, &[alpha]);
+    }
+
+    fn blend_span(&mut self, x: usize, y: usize, signal: [f32; 3], alphas: &[f32]) {
+        let width = Self::SIZE.0;
+        let row = self.pixels.get_mut(y * width + x..(y + 1) * width);
+        let pixels = row.unwrap_or_default();
+        for (pixel, &alpha) in pixels.iter_mut().zip(alphas) {
+            for (channel, value) in pixel.iter_mut().zip(signal) {
+                *channel = value * alpha + *channel * (1.0 - alpha);
+            }
         }
     }
 }

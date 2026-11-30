@@ -234,6 +234,62 @@ pub trait Target {
 
     /// Lay `signal` over the pixel at `x`, `y` with `alpha`.
     fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32);
+
+    /// Lay `signal` over the pixels of row `y` from `x` on, each with its
+    /// alpha in `alphas`, as `blend` does each: a span of one color, on
+    /// the target.
+    fn blend_span(&mut self, x: usize, y: usize, signal: [f32; 3], alphas: &[f32]) {
+        for (x, &alpha) in (x..).zip(alphas) {
+            self.blend(x, y, signal, alpha);
+        }
+    }
+}
+
+/// How many pixels a span is laid over a target at most.
+const SPAN: usize = 128;
+
+/// Lay `signal` over `long` pixels of row `y` of `target` from `x` on, a
+/// span at a time, the `i`th with `alpha(i)`.
+fn blend_row(
+    target: &mut (impl Target + ?Sized),
+    (x, y): (usize, usize),
+    long: usize,
+    signal: [f32; 3],
+    mut alpha: impl FnMut(usize) -> f32,
+) {
+    let mut alphas = [0.0; SPAN];
+    for from in (0..long).step_by(SPAN) {
+        let alphas = &mut alphas[..SPAN.min(long - from)];
+        for (at, slot) in (from..).zip(alphas.iter_mut()) {
+            *slot = alpha(at);
+        }
+        target.blend_span(x + from, y, signal, alphas);
+    }
+}
+
+/// Lay the runs of `alphas`, over row `y` of `target` from `x` on, whose
+/// pixels `keep` keeps, a span each.
+fn blend_kept(
+    target: &mut dyn Target,
+    (x, y): (usize, usize),
+    signal: [f32; 3],
+    alphas: &[f32],
+    keep: impl Fn(usize) -> bool,
+) {
+    let mut start = 0;
+    while start < alphas.len() {
+        while start < alphas.len() && !keep(x + start) {
+            start += 1;
+        }
+        let mut end = start;
+        while end < alphas.len() && keep(x + end) {
+            end += 1;
+        }
+        if start < end {
+            target.blend_span(x + start, y, signal, &alphas[start..end]);
+        }
+        start = end;
+    }
 }
 
 /// Draw a BGRA image (straight alpha) stretched over `rect`, in fractions
@@ -650,27 +706,25 @@ impl Shapes {
         let height = pixels.len() / width;
         self.grown.clear();
         self.grown.resize(pixels.len(), 0);
-        for (from, row) in pixels.chunks_exact(width).enumerate() {
-            if row.iter().all(|&pixel| pixel == 0) {
+        for rows in 0..=down.ceil() as usize {
+            let (half, weight) = ellipse_row(rows as f32, across, down);
+            if weight <= 0.0 {
                 continue;
             }
-            for rows in 0..=down.ceil() as usize {
-                let (half, weight) = ellipse_row(rows as f32, across, down);
-                if weight <= 0.0 {
+            let (whole, part) = (half.floor() as usize, half.fract());
+            let part = (part > 0.0).then(|| Scaled::by(part));
+            let weight = (weight < 1.0).then(|| Scaled::by(weight));
+            for (from, row) in pixels.chunks_exact(width).enumerate() {
+                if row.iter().fold(0, |any, &pixel| any | pixel) == 0 {
                     continue;
                 }
-                let (whole, part) = (half.floor() as usize, half.fract());
                 row_most(row, whole, &mut self.row, &mut self.blocks);
-                if part > 0.0 {
-                    for (x, most) in self.row.iter_mut().enumerate() {
-                        let before = x.checked_sub(whole + 1).map_or(0, |at| row[at]);
-                        let after = row.get(x + whole + 1).copied().unwrap_or(0);
-                        *most = (*most).max(scaled(before.max(after), part));
-                    }
+                if let Some(part) = &part {
+                    part.over(&mut self.row, row, whole + 1);
                 }
-                if weight < 1.0 {
+                if let Some(weight) = &weight {
                     for most in &mut self.row {
-                        *most = scaled(*most, weight);
+                        *most = weight.of(*most);
                     }
                 }
                 let above = from.checked_sub(rows);
@@ -694,14 +748,36 @@ impl Shapes {
         self.signals.extend(colors.map(|&srgb| target.signal(srgb)));
         let [left, top, ..] = self.shape.rect;
         let width = self.shape.width();
-        for (at, &pixel) in self.shape.pixels.iter().enumerate() {
-            let mut alpha = covered(pixel);
-            if cut {
-                alpha *= 1.0 - covered(self.cut.pixels[at]);
+        // A run of pixels of one color, each with its alpha, laid as one span
+        // when it ends: where one of another color or none starts.
+        let mut alphas = [0.0; SPAN];
+        for (at, row) in self.shape.pixels.chunks_exact(width).enumerate() {
+            let y = top + at;
+            let cuts = self.cut.pixels.get(at * width..(at + 1) * width);
+            let cuts = cuts.filter(|_| cut).unwrap_or_default();
+            let (mut start, mut long, mut color) = (0, 0, 0);
+            for (x, &pixel) in row.iter().enumerate() {
+                let mut alpha = covered(pixel);
+                if cut {
+                    alpha *= 1.0 - covered(cuts.get(x).copied().unwrap_or(0));
+                }
+                let shown = alpha > 0.0;
+                if long > 0 && (!shown || pixel & 0xff != color || long == SPAN) {
+                    let signal = self.signals[usize::from(color)];
+                    target.blend_span(left + start, y, signal, &alphas[..long]);
+                    long = 0;
+                }
+                if shown {
+                    if long == 0 {
+                        (start, color) = (x, pixel & 0xff);
+                    }
+                    alphas[long] = alpha;
+                    long += 1;
+                }
             }
-            if alpha > 0.0 {
-                let signal = self.signals[usize::from(pixel & 0xff)];
-                target.blend(left + at % width, top + at / width, signal, alpha);
+            if long > 0 {
+                let signal = self.signals[usize::from(color)];
+                target.blend_span(left + start, y, signal, &alphas[..long]);
             }
         }
     }
@@ -743,31 +819,29 @@ impl Warp {
     /// four pixels nearest blended, nothing past its edges; the color most
     /// of it's from if it's the most of each.
     fn sample(&self, x: f32, y: f32) -> Option<([f32; 3], f32)> {
-        let (width, height) = self.size();
         let (left, top) = (x.floor(), y.floor());
         let (fx, fy) = (x - left, y - top);
+        let weights = [
+            (1.0 - fy, 1.0 - fx),
+            (1.0 - fy, fx),
+            (fy, 1.0 - fx),
+            (fy, fx),
+        ];
         let mut sum = [0.0; 4];
         let mut most = (0.0, [0.0; 3]);
-        for (dy, down) in [(0, 1.0 - fy), (1, fy)] {
-            for (dx, across) in [(0, 1.0 - fx), (1, fx)] {
-                let (column, row) = (left as i64 + dx, top as i64 + dy);
-                let (Ok(column), Ok(row)) = (usize::try_from(column), usize::try_from(row)) else {
-                    continue;
-                };
-                if column >= width || row >= height {
-                    continue;
-                }
-                let [r, g, b, a] = self.pixels[row * width + column];
-                let weight = across * down;
-                sum = [
-                    sum[0] + r * weight,
-                    sum[1] + g * weight,
-                    sum[2] + b * weight,
-                    sum[3] + a * weight,
-                ];
-                if a * weight > most.0 {
-                    most = (a * weight, [r, g, b]);
-                }
+        // A pixel past its edges adds nothing, as a clear one doesn't.
+        for (&[r, g, b, a], (down, across)) in
+            self.four(left as i64, top as i64).iter().zip(weights)
+        {
+            let weight = across * down;
+            sum = [
+                sum[0] + r * weight,
+                sum[1] + g * weight,
+                sum[2] + b * weight,
+                sum[3] + a * weight,
+            ];
+            if a * weight > most.0 {
+                most = (a * weight, [r, g, b]);
             }
         }
         let [r, g, b, alpha] = sum;
@@ -781,6 +855,42 @@ impl Warp {
         })
     }
 
+    /// Its pixels at `column`, `row` and right of and below it, in that
+    /// order, those past its edges clear.
+    fn four(&self, column: i64, row: i64) -> [[f32; 4]; 4] {
+        let (width, height) = self.size();
+        let (Ok(x), Ok(y)) = (usize::try_from(column), usize::try_from(row)) else {
+            return self.four_at_edges(column, row);
+        };
+        if x + 1 >= width || y + 1 >= height {
+            return self.four_at_edges(column, row);
+        }
+        let at = y * width + x;
+        match (
+            self.pixels.get(at..at + 2),
+            self.pixels.get(at + width..at + width + 2),
+        ) {
+            (Some(&[a, b]), Some(&[c, d])) => [a, b, c, d],
+            _ => self.four_at_edges(column, row),
+        }
+    }
+
+    /// As `four`, some of them past its edges.
+    #[cold]
+    fn four_at_edges(&self, column: i64, row: i64) -> [[f32; 4]; 4] {
+        let (width, height) = self.size();
+        let pixel = |dx: i64, dy: i64| {
+            let (Ok(x), Ok(y)) = (usize::try_from(column + dx), usize::try_from(row + dy)) else {
+                return [0.0; 4];
+            };
+            if x >= width || y >= height {
+                return [0.0; 4];
+            }
+            self.pixels[y * width + x]
+        };
+        [pixel(0, 0), pixel(1, 0), pixel(0, 1), pixel(1, 1)]
+    }
+
     /// Lay it over `target` through `matrix`, in its pixels, from where
     /// it's drawn to where it shows, whose `inverse` maps back: each of
     /// the target's pixels it covers from where it shows from, none of what
@@ -791,8 +901,9 @@ impl Warp {
         let all = [0.0, 0.0, width as f32, height as f32];
         let [l, t, r, b] = shown_at(matrix, [left, top, right, bottom], floor).unwrap_or(all);
         let floor = f64::from(floor);
+        let rect = self.rect.map(f64::from);
         for y in span(t, b - t, height) {
-            for x in span(l, r - l, width) {
+            for x in reach(inverse, y, rect, floor, span(l, r - l, width)) {
                 let at = [x as f64 + 0.5, y as f64 + 0.5, 1.0];
                 let [across, down, w] = inverse.map(|row| dot(row, at));
                 // In front of the floor, as 1 / w is how far it is.
@@ -826,25 +937,35 @@ impl Target for Unwarped<'_> {
         self.signal.signal(srgb)
     }
 
-    fn blend(&mut self, x: usize, y: usize, [r, g, b]: [f32; 3], alpha: f32) {
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        self.blend_span(x, y, signal, &[alpha]);
+    }
+
+    fn blend_span(&mut self, x: usize, y: usize, [r, g, b]: [f32; 3], alphas: &[f32]) {
         let (width, height) = self.warp.size();
         if x >= width || y >= height {
             return;
         }
-        let alpha = alpha.clamp(0.0, 1.0);
-        let pixel = &mut self.warp.pixels[y * width + x];
+        let row = self.warp.pixels.get_mut(y * width + x..(y + 1) * width);
+        let pixels = row.unwrap_or_default().iter_mut().zip(alphas);
         if self.warp.most {
-            if alpha > pixel[3] {
-                *pixel = [r, g, b, alpha];
+            for (pixel, &alpha) in pixels {
+                let alpha = alpha.clamp(0.0, 1.0);
+                if alpha > pixel[3] {
+                    *pixel = [r, g, b, alpha];
+                }
             }
         } else {
-            let under = 1.0 - alpha;
-            *pixel = [
-                r * alpha + pixel[0] * under,
-                g * alpha + pixel[1] * under,
-                b * alpha + pixel[2] * under,
-                alpha + pixel[3] * under,
-            ];
+            for (pixel, &alpha) in pixels {
+                let alpha = alpha.clamp(0.0, 1.0);
+                let under = 1.0 - alpha;
+                *pixel = [
+                    r * alpha + pixel[0] * under,
+                    g * alpha + pixel[1] * under,
+                    b * alpha + pixel[2] * under,
+                    alpha + pixel[3] * under,
+                ];
+            }
         }
     }
 }
@@ -854,41 +975,61 @@ impl Target for Unwarped<'_> {
 #[derive(Default)]
 struct Blurring {
     warp: Warp,
-    /// A row or column as it was, and another to blur it into.
+    /// A strip of columns as it was, row after row, and room to blur a
+    /// row or strip into.
     line: Vec<[f32; 4]>,
     spare: Vec<[f32; 4]>,
 }
+
+/// How many columns are blurred down at once.
+const STRIP: usize = 8;
 
 impl Blurring {
     /// Blurred as `blur` says, `scale` pixels to each of its own, by the
     /// kernels gpui blurs it by on screen, across then down, nothing past
     /// its edges.
     fn blur(&mut self, blur: &Blur, scale: f32) {
+        let (width, height) = self.warp.size();
+        if width == 0 || height == 0 {
+            return;
+        }
+        // Room for a row or a strip, whichever's longer, made once.
+        let longest = width.max(height * STRIP);
+        for line in [&mut self.line, &mut self.spare] {
+            line.reserve(longest.saturating_sub(line.len()));
+        }
         for (across, sigma) in [(true, blur.sigma[0]), (false, blur.sigma[1])] {
-            blur.kernels(sigma * scale, |kernel| {
-                self.along(across, |line, blurred| convolved(line, blurred, kernel));
-            });
+            blur.kernels(sigma * scale, |kernel| self.along(across, kernel));
         }
     }
 
-    /// Each row (`across`) or column of it blurred by `blur`, from as it
-    /// was into the spare line.
-    fn along(&mut self, across: bool, mut blur: impl FnMut(&[[f32; 4]], &mut Vec<[f32; 4]>)) {
-        let (width, height) = self.warp.size();
-        let (lines, long, step) = if across {
-            (height, width, 1)
-        } else {
-            (width, height, width)
-        };
-        for at in 0..lines {
-            let start = if across { at * width } else { at };
-            let pixels = &mut self.warp.pixels;
+    /// Each row (`across`) or column of it blurred by `kernel`: the
+    /// columns `STRIP` at a time, their pixels row after row, so each tap
+    /// goes over all of a strip at once, as over a row.
+    fn along(&mut self, across: bool, kernel: &BlurKernel) {
+        let (width, _) = self.warp.size();
+        let pixels = &mut self.warp.pixels;
+        if across {
+            for row in pixels.chunks_exact_mut(width) {
+                convolved(row, &mut self.spare, kernel);
+                row.copy_from_slice(&self.spare);
+            }
+            return;
+        }
+        for first in (0..width).step_by(STRIP) {
+            let columns = first..width.min(first + STRIP);
+            let strip = columns.len();
             self.line.clear();
-            self.line
-                .extend((0..long).map(|along| pixels[start + along * step]));
-            blur(&self.line, &mut self.spare);
-            for (along, &pixel) in self.spare.iter().enumerate() {
-                pixels[start + along * step] = pixel;
+            for row in pixels.chunks_exact(width) {
+                self.line.extend_from_slice(&row[columns.clone()]);
+            }
+            self.spare.resize(self.line.len(), [0.0; 4]);
+            spread(&self.line, &mut self.spare, kernel, strip);
+            for (row, blurred) in pixels
+                .chunks_exact_mut(width)
+                .zip(self.spare.chunks_exact(strip))
+            {
+                row[columns.clone()].copy_from_slice(blurred);
             }
         }
     }
@@ -919,20 +1060,101 @@ impl Blurring {
 
 /// `line` blurred into `blurred` by `kernel`, nothing past its ends.
 fn convolved(line: &[[f32; 4]], blurred: &mut Vec<[f32; 4]>, kernel: &BlurKernel) {
-    let (taps, spacing) = (kernel.taps as usize, kernel.spacing as usize);
     blurred.clear();
-    blurred.extend((0..line.len()).map(|at| {
-        let mut sum = line[at].map(|channel| channel * kernel.weights[0]);
-        for (tap, weight) in kernel.weights.iter().enumerate().take(taps + 1).skip(1) {
-            let near = [at.checked_sub(tap * spacing), Some(at + tap * spacing)];
-            for pixel in near.into_iter().flatten().filter_map(|near| line.get(near)) {
-                for (sum, channel) in sum.iter_mut().zip(pixel) {
-                    *sum += channel * weight;
+    blurred.resize(line.len(), [0.0; 4]);
+    spread(line, blurred, kernel, 1);
+}
+
+/// `line` blurred into `blurred`, as long, by `kernel`, a pixel's next
+/// along it `step` pixels on (others blurred between them alike), nothing
+/// past its ends: tap by tap, each over all of it at once, so each pixel
+/// sums its taps as it would alone, what's before it then what's after.
+fn spread(line: &[[f32; 4]], blurred: &mut [[f32; 4]], kernel: &BlurKernel, step: usize) {
+    let long = line.len().min(blurred.len());
+    let (line, blurred) = (&line[..long], &mut blurred[..long]);
+    let middle = kernel.weights[0];
+    for (blurred, pixel) in blurred.iter_mut().zip(line) {
+        for (blurred, channel) in blurred.iter_mut().zip(pixel) {
+            *blurred = channel * middle;
+        }
+    }
+    let (taps, spacing) = (kernel.taps as usize, kernel.spacing as usize);
+    let weights = kernel.weights.get(1..=taps).unwrap_or_default();
+    for (tap, &weight) in (1..).zip(weights) {
+        let apart = tap * spacing * step;
+        if apart >= long {
+            break;
+        }
+        // Up to `end`, a pixel has one after it; from `apart`, one before.
+        let end = long - apart;
+        add(&mut blurred[..apart.min(end)], &line[apart..], weight);
+        if apart < end {
+            let (before, after) = (&line[..end - apart], &line[2 * apart..]);
+            let both = blurred[apart..end].iter_mut().zip(before.iter().zip(after));
+            for (blurred, (before, after)) in both {
+                for ((blurred, before), after) in blurred.iter_mut().zip(before).zip(after) {
+                    *blurred += before * weight;
+                    *blurred += after * weight;
                 }
             }
         }
-        sum
-    }));
+        let from = apart.max(end);
+        add(&mut blurred[from..], &line[from - apart..], weight);
+    }
+}
+
+/// `from` times `weight` added to `to`, as far as both go.
+fn add(to: &mut [[f32; 4]], from: &[[f32; 4]], weight: f32) {
+    for (to, from) in to.iter_mut().zip(from) {
+        for (to, channel) in to.iter_mut().zip(from) {
+            *to += channel * weight;
+        }
+    }
+}
+
+/// Of `columns` on row `y` of a target, those that may show some of a warp
+/// over `rect` (left, top, right, bottom) through a projection whose
+/// `inverse` this is, in front of `floor`: along a row, what a pixel shows
+/// from is within each edge, past it by a pixel or two, on one side of a
+/// point, as it is in front of the eye and the floor.
+fn reach(
+    inverse: [[f64; 3]; 3],
+    y: usize,
+    [left, top, right, bottom]: [f64; 4],
+    floor: f64,
+    columns: std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
+    // Each of the three as a line along the row: where a pixel's middle is
+    // at 0, and how much it grows from there to 1.
+    let y = y as f64 + 0.5;
+    let [across, down, w] = inverse.map(|[by, row, at]| (row * y + at, by));
+    let (mut from, mut to) = (columns.start as f64, columns.end as f64);
+    // Where a line's above 0.
+    let mut above = |(at, by): (f64, f64)| {
+        if by > 0.0 {
+            from = from.max(-at / by);
+        } else if by < 0.0 {
+            to = to.min(-at / by);
+        } else if at.is_nan() || at <= 0.0 {
+            to = f64::NEG_INFINITY;
+        }
+    };
+    let less = |(at, by): (f64, f64), than: (f64, f64)| (than.0 - at, than.1 - by);
+    let times = |(at, by): (f64, f64), times: f64| (at * times, by * times);
+    above(w);
+    above(less(times(w, floor), (1.0, 0.0)));
+    above(less(times(w, left - 2.0), across));
+    above(less(across, times(w, right + 2.0)));
+    above(less(times(w, top - 2.0), down));
+    above(less(down, times(w, bottom + 2.0)));
+    // A pixel more each side than its middle is.
+    let first = (from.floor() - 1.0).max(columns.start as f64);
+    let end = (to.ceil() + 1.0).min(columns.end as f64);
+    if first < end {
+        first as usize..end as usize
+    } else {
+        columns.start..columns.start
+    }
 }
 
 /// `row` times `column`.
@@ -1055,8 +1277,13 @@ fn ellipse_row(rows: f32, across: f32, down: f32) -> (f32, f32) {
     }
 }
 
+/// How far `row_most` reaches the row shifted, past which van Herk and
+/// Gil-Werman's way is faster.
+const NEAR: usize = 8;
+
 /// The most of `row` within `reach` of each of its pixels, nothing past
-/// its ends, into `most`, by van Herk and Gil-Werman's way: in `blocks`,
+/// its ends, into `most`: near, the most of it shifted each way; further,
+/// by van Herk and Gil-Werman's way: in `blocks`,
 /// the row with `reach` nothing either side, in blocks as wide as the
 /// reach both ways, and the most from the start of each block to each
 /// pixel, and from each pixel to its end.
@@ -1064,6 +1291,20 @@ fn row_most(row: &[u16], reach: usize, most: &mut Vec<u16>, blocks: &mut Vec<u16
     most.clear();
     if reach == 0 {
         most.extend_from_slice(row);
+        return;
+    }
+    if reach <= NEAR {
+        // Near enough to take the most of the row shifted each way, a
+        // whole row at a time.
+        blocks.clear();
+        blocks.resize(row.len() + 2 * reach, 0);
+        blocks[reach..reach + row.len()].copy_from_slice(row);
+        most.extend_from_slice(&blocks[..row.len()]);
+        for shift in 1..=2 * reach {
+            for (most, &pixel) in most.iter_mut().zip(&blocks[shift..]) {
+                *most = (*most).max(pixel);
+            }
+        }
         return;
     }
     let window = 2 * reach + 1;
@@ -1132,8 +1373,14 @@ impl Target for Layer {
     }
 
     fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        self.blend_span(x, y, signal, &[alpha]);
+    }
+
+    fn blend_span(&mut self, x: usize, y: usize, signal: [f32; 3], alphas: &[f32]) {
         let [left, top, right, bottom] = self.rect;
-        if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
+        // Of the span, what's within its rect.
+        let (from, end) = (x.max(left), x.saturating_add(alphas.len()).min(right));
+        if !(top..bottom).contains(&y) || from >= end {
             return;
         }
         let color = match self.colors.iter().position(|&color| color == signal) {
@@ -1144,8 +1391,12 @@ impl Target for Layer {
             }
             None => return,
         };
-        let pixel = &mut self.pixels[(y - top) * (right - left) + x - left];
-        *pixel = (*pixel).max(packed(alpha, color));
+        let row = (y - top) * (right - left);
+        let pixels = self.pixels.get_mut(row + from - left..row + end - left);
+        let alphas = alphas.get(from - x..end - x).unwrap_or_default();
+        for (pixel, &alpha) in pixels.unwrap_or_default().iter_mut().zip(alphas) {
+            *pixel = (*pixel).max(packed(alpha, color));
+        }
     }
 }
 
@@ -1160,9 +1411,49 @@ fn packed(alpha: f32, color: usize) -> u16 {
     alpha << 8 | color as u16
 }
 
-/// `pixel`, packed, `part` as covered.
-fn scaled(pixel: u16, part: f32) -> u16 {
-    packed(covered(pixel) * part, usize::from(pixel & 0xff))
+/// Packed pixels `part` as covered, each alpha's worked out once.
+struct Scaled([u16; 256]);
+
+impl Scaled {
+    fn by(part: f32) -> Self {
+        Self(std::array::from_fn(|alpha| {
+            packed(covered((alpha as u16) << 8) * part, 0)
+        }))
+    }
+
+    /// `pixel`, packed, as covered.
+    fn of(&self, pixel: u16) -> u16 {
+        self.0[usize::from(pixel >> 8)] | pixel & 0xff
+    }
+
+    /// Each of `most` the most of it and, as covered, the most of the
+    /// pixels `reach` before and after it in `row`, nothing past its ends.
+    fn over(&self, most: &mut [u16], row: &[u16], reach: usize) {
+        let long = most.len().min(row.len());
+        let most = &mut most[..long];
+        if long <= 2 * reach {
+            for (x, most) in most.iter_mut().enumerate() {
+                let before = x.checked_sub(reach).map_or(0, |at| row[at]);
+                let after = row.get(x + reach).copied().unwrap_or(0);
+                *most = (*most).max(self.of(before.max(after)));
+            }
+            return;
+        }
+        // Those with none before them, those with both, those with none
+        // after.
+        let (first, rest) = most.split_at_mut(reach);
+        let (middle, last) = rest.split_at_mut(long - 2 * reach);
+        for (most, &after) in first.iter_mut().zip(&row[reach..]) {
+            *most = (*most).max(self.of(after));
+        }
+        let both = row.iter().zip(&row[2 * reach..]);
+        for (most, (&before, &after)) in middle.iter_mut().zip(both) {
+            *most = (*most).max(self.of(before.max(after)));
+        }
+        for (most, &before) in last.iter_mut().zip(&row[long - 2 * reach..]) {
+            *most = (*most).max(self.of(before));
+        }
+    }
 }
 
 /// A target drawn into only where a pixel's center is within `rect`
@@ -1184,13 +1475,24 @@ impl Target for Clipped<'_> {
     }
 
     fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
-        let [left, top, right, bottom] = self.rect;
-        let (x_center, y_center) = (x as f32 + 0.5, y as f32 + 0.5);
-        let within = (left..right).contains(&x_center) && (top..bottom).contains(&y_center);
-        if within != self.inverse {
+        if kept(self.rect, self.inverse, x, y) {
             self.target.blend(x, y, signal, alpha);
         }
     }
+
+    fn blend_span(&mut self, x: usize, y: usize, signal: [f32; 3], alphas: &[f32]) {
+        let (rect, inverse) = (self.rect, self.inverse);
+        let keep = |x| kept(rect, inverse, x, y);
+        blend_kept(&mut *self.target, (x, y), signal, alphas, keep);
+    }
+}
+
+/// Whether a target clipped to `rect` (left, top, right and bottom), or
+/// (`inverse`) to outside it, draws into the pixel at `x`, `y`.
+fn kept([left, top, right, bottom]: [f32; 4], inverse: bool, x: usize, y: usize) -> bool {
+    let (x_center, y_center) = (x as f32 + 0.5, y as f32 + 0.5);
+    let within = (left..right).contains(&x_center) && (top..bottom).contains(&y_center);
+    within != inverse
 }
 
 /// A target drawn into as much as the shape `edges` outline (in its
@@ -1279,14 +1581,15 @@ pub fn fill_rounded(
     let (center_x, center_y) = (left + half_width, top + half_height);
     let columns = span(left, width, target_width);
     for y in span(top, height, target_height) {
-        for x in columns.clone() {
+        let qy = (y as f32 + 0.5 - center_y).abs() - (half_height - radius);
+        blend_row(target, (columns.start, y), columns.len(), signal, |at| {
             // How far the pixel's center is outside the box's edge.
+            let x = columns.start + at;
             let qx = (x as f32 + 0.5 - center_x).abs() - (half_width - radius);
-            let qy = (y as f32 + 0.5 - center_y).abs() - (half_height - radius);
             let outside = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
             let coverage = (0.5 - outside).clamp(0.0, 1.0);
-            target.blend(x, y, signal, a * coverage);
-        }
+            a * coverage
+        });
     }
 }
 
@@ -1308,26 +1611,37 @@ fn draw_glyph(
     if raster.bytes.len() < width * height * bytes_per_pixel {
         return;
     }
+    // The raster's columns on the target.
+    let at = i64::from(left);
+    let first = (-at).clamp(0, width as i64) as usize;
+    let end = (target_width as i64 - at).clamp(0, width as i64) as usize;
+    if first >= end {
+        return;
+    }
+    let x = (at + first as i64) as usize;
     for row in 0..height {
         let Some(y) = offset(top, row, target_height) else {
             continue;
         };
-        for column in 0..width {
-            let Some(x) = offset(left, column, target_width) else {
-                continue;
-            };
-            let i = (row * width + column) * bytes_per_pixel;
-            if glyph.is_emoji && !silhouette {
-                let [blue, green, red, alpha] =
-                    [0, 1, 2, 3].map(|c| f32::from(raster.bytes[i + c]) / 255.0);
+        let bytes = &raster.bytes[row * width * bytes_per_pixel..][..width * bytes_per_pixel];
+        if glyph.is_emoji && !silhouette {
+            for (x, pixel) in (x..).zip(&bytes.as_chunks::<4>().0[first..end]) {
+                let [blue, green, red, alpha] = pixel.map(|c| f32::from(c) / 255.0);
                 let signal = target.signal([red, green, blue]);
                 target.blend(x, y, signal, alpha);
-            } else {
-                // An emoji's outline is its alpha, after its blue, green
-                // and red.
-                let coverage = f32::from(raster.bytes[i + bytes_per_pixel - 1]) / 255.0;
-                target.blend(x, y, color, a * coverage);
             }
+        } else {
+            // An emoji's outline is its alpha, after its blue, green and
+            // red.
+            let coverages = &bytes[first * bytes_per_pixel..end * bytes_per_pixel];
+            let mut coverages = coverages
+                .iter()
+                .skip(bytes_per_pixel - 1)
+                .step_by(bytes_per_pixel);
+            blend_row(target, (x, y), end - first, color, |_| {
+                let coverage = coverages.next().map_or(0.0, |&c| f32::from(c) / 255.0);
+                a * coverage
+            });
         }
     }
 }
@@ -1365,21 +1679,25 @@ fn draw_stretched(
         let Some(y) = offset(top, row, target_height) else {
             continue;
         };
-        for x in columns.clone() {
+        // Each channel of the raster where the pixel at `x`'s middle is.
+        let read = |x: usize, channel| {
             let at = about + (x as f32 + 0.5 - about) / stretch - left as f32 - 0.5;
             let (column, part) = (at.floor() as i64, at - at.floor());
-            let read = |channel| {
-                texel(row, column, channel) * (1.0 - part) + texel(row, column + 1, channel) * part
-            };
-            if glyph.is_emoji && !silhouette {
-                let [blue, green, red, alpha] = [0, 1, 2, 3].map(read);
+            texel(row, column, channel) * (1.0 - part) + texel(row, column + 1, channel) * part
+        };
+        if glyph.is_emoji && !silhouette {
+            for x in columns.clone() {
+                let [blue, green, red, alpha] = [0, 1, 2, 3].map(|channel| read(x, channel));
                 let signal = target.signal([red, green, blue]);
                 target.blend(x, y, signal, alpha);
-            } else {
-                // An emoji's outline is its alpha, after its blue, green
-                // and red.
-                target.blend(x, y, color, a * read(bytes_per_pixel - 1));
             }
+        } else {
+            // An emoji's outline is its alpha, after its blue, green and
+            // red.
+            let (from, long) = (columns.start, columns.len());
+            blend_row(target, (from, y), long, color, |at| {
+                a * read(from + at, bytes_per_pixel - 1)
+            });
         }
     }
 }
