@@ -5,6 +5,7 @@ pub mod components;
 #[path = "tests/desktop_file.rs"]
 mod desktop_file;
 pub mod displays;
+pub mod frame;
 pub mod framing;
 #[cfg(debug_assertions)]
 pub mod gallery;

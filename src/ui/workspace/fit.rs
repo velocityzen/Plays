@@ -189,6 +189,7 @@ mod screen {
     use gpui::{App, Pixels, Size, Window, size};
 
     use super::SCREEN_MARGIN;
+    use crate::ui::frame;
 
     /// The most a window's content can be on its screen.
     pub fn room(window: &Window, cx: &App) -> Size<Pixels> {
@@ -206,12 +207,13 @@ mod screen {
     }
 
     /// Resize the window's content, keeping it where it was as far as the
-    /// screen allows, once the update this is called in is over.
+    /// screen allows, once the update this is called in is over: the
+    /// window with its frame's margins, where the app draws one.
     pub fn set_content_size(window: &mut Window, content: Size<Pixels>, cx: &App) {
         if super::os::set_content_size(window, content, cx) {
             return;
         }
-        window.resize(content);
+        window.resize(frame::around(content, window.window_decorations()));
     }
 }
 

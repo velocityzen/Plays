@@ -860,6 +860,20 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
+    /// Plays: who draws the window's decorations from now on, as Wayland
+    /// tells it, drawn again: the app (`Decorations::Client`) on GNOME.
+    pub fn simulate_decorations(&mut self, decorations: crate::Decorations) {
+        self.test_window(self.window)
+            .simulate_decorations(decorations);
+        self.update(|window, _| window.refresh());
+    }
+
+    /// Plays: the edges the window was resized from, in order, as
+    /// `Window::start_window_resize` asked.
+    pub fn resized_from(&self) -> Vec<crate::ResizeEdge> {
+        self.test_window(self.window).resized_from()
+    }
+
     /// debug_bounds returns the bounds of the element with the given selector.
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
         self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())

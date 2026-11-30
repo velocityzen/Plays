@@ -61,6 +61,11 @@ struct GlobalParams {
     viewport_size: vec2<f32>,
     premultiplied_alpha: u32,
     pad: u32,
+    // Plays: the window's rounded rectangle where the app draws its own
+    // decorations (origin, size), and its corners' radii (top left, top
+    // right, bottom right, bottom left), all 0 for none. See `window_shown`.
+    window_shape: vec4<f32>,
+    window_radii: vec4<f32>,
 }
 
 var<uniform> globals: GlobalParams;
@@ -428,6 +433,20 @@ fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
     return vec4<f32>(color.rgb * multiplier, alpha);
 }
 
+// Plays: how much of the pixel at `position` is within the window's rounded
+// corners, where the app draws its own decorations: all of it where it
+// rounds none. What's drawn on the window shows as much; the shadows around
+// it, under its corners too, aren't cut.
+fn window_shown(position: vec2<f32>) -> f32 {
+    let radii = globals.window_radii;
+    if (all(radii == vec4<f32>(0.0))) {
+        return 1.0;
+    }
+    let shape = Bounds(globals.window_shape.xy, globals.window_shape.zw);
+    let corners = Corners(radii.x, radii.y, radii.z, radii.w);
+    return saturate(0.5 - quad_sdf(position, shape, corners));
+}
+
 
 struct GradientColor {
     solid: vec4<f32>,
@@ -596,7 +615,8 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
 
     let quad = b_quads[input.quad_id];
     // Plays: how much of it its clip shape lets show.
-    let shown = clip_shape_alpha(input.position.xy, quad.clip_shape);
+    let shown = clip_shape_alpha(input.position.xy, quad.clip_shape) *
+        window_shown(input.position.xy);
 
     let background_color = gradient_color(quad.background, input.position.xy, quad.bounds,
         input.background_solid, input.background_color0, input.background_color1);
@@ -1130,7 +1150,7 @@ fn fs_visualizer(input: VisualizerVarying) -> @location(0) vec4<f32> {
             coverage = speaker(input.position.xy, visualizer.bounds, visualizer.params[0], visualizer.params[1]);
         }
     }
-    return blend_color(input.color, coverage);
+    return blend_color(input.color, coverage * window_shown(input.position.xy));
 }
 
 // --- path rasterization --- //
@@ -1229,7 +1249,8 @@ fn vs_path(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
 @fragment
 fn fs_path(input: PathVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, input.texture_coords);
-    return sample;
+    // Plays: premultiplied, so all of it as much as the window shows it.
+    return sample * window_shown(input.position.xy);
 }
 
 // --- underlines --- //
@@ -1279,7 +1300,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let underline = b_underlines[input.underline_id];
     if ((underline.wavy & 0xFFu) == 0u)
     {
-        return blend_color(input.color, input.color.a);
+        return blend_color(input.color, input.color.a * window_shown(input.position.xy));
     }
 
     let half_thickness = underline.thickness * 0.5;
@@ -1295,7 +1316,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let distance_from_top_border = distance_in_pixels - half_thickness;
     let distance_from_bottom_border = distance_in_pixels + half_thickness;
     let alpha = saturate(0.5 - max(-distance_from_bottom_border, distance_from_top_border));
-    return blend_color(input.color, alpha * input.color.a);
+    return blend_color(input.color, alpha * input.color.a * window_shown(input.position.xy));
 }
 
 // --- monochrome sprites --- //
@@ -1356,7 +1377,8 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
 
     // convert to srgb space as the rest of the code (output swapchain) expects that
     // Plays: as much of it as its clip shape lets show.
-    return blend_color(input.color, alpha_corrected * clip_shape_alpha(input.position.xy, input.clip_shape));
+    return blend_color(input.color, alpha_corrected * clip_shape_alpha(input.position.xy, input.clip_shape) *
+        window_shown(input.position.xy));
 }
 
 // --- polychrome sprites --- //
@@ -1442,7 +1464,7 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
         color = vec4<f32>(vec3<f32>(grayscale), sample.a);
     }
     return blend_color(color, sprite.opacity * saturate(0.5 - distance) *
-        clip_shape_alpha(input.position.xy, sprite.clip_shape));
+        clip_shape_alpha(input.position.xy, sprite.clip_shape) * window_shown(input.position.xy));
 }
 
 // --- surfaces --- //
@@ -1681,7 +1703,8 @@ fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
         let peak = yuv_params.peak_nits / YUV_REFERENCE_WHITE_NITS;
         encoded = yuv_srgb_encode(saturate(yuv_tone_map(rgb, peak)));
     }
-    return blend_color(vec4<f32>(yuv_apply_gamma(encoded, yuv_params.gamma), 1.0), 1.0);
+    return blend_color(vec4<f32>(yuv_apply_gamma(encoded, yuv_params.gamma), 1.0),
+        window_shown(input.position.xy));
 }
 
 // --- backdrops --- //
@@ -1954,7 +1977,8 @@ fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
     if (alpha <= 0.0) {
         return vec4<f32>(0.0);
     }
-    return blend_color(vec4<f32>((color * inside + vivid * outside) / alpha, alpha), 1.0);
+    return blend_color(vec4<f32>((color * inside + vivid * outside) / alpha, alpha),
+        window_shown(input.position.xy));
 }
 
 // --- Plays: projections --- //
@@ -2159,7 +2183,8 @@ fn vs_blur_lay(@builtin(vertex_index) vertex_id: u32) -> BlurVarying {
 @fragment
 fn fs_blur_lay(input: BlurVarying) -> @location(0) vec4<f32> {
     let color = textureLoad(t_blur_source, vec2<i32>(floor(input.position.xy)), 0);
-    let shown = clip_shape_alpha(input.position.xy, blur_lay.clip_shape);
+    let shown = clip_shape_alpha(input.position.xy, blur_lay.clip_shape) *
+        window_shown(input.position.xy);
     return vec4<f32>(color.rgb, min(color.a, 1.0)) * shown;
 }
 

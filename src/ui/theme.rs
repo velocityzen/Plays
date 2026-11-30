@@ -454,6 +454,24 @@ pub mod layout {
     pub const EMPTY_WIDTH: Pixels = px(320.);
 }
 
+/// The frame of a window whose decorations the app draws, as GNOME has it
+/// on Wayland: see `ui::frame`.
+pub mod frame {
+    use gpui::{Pixels, Point, point, px};
+
+    /// The margin around the window, which resizes it and has its shadow.
+    pub const EDGE: Pixels = px(12.);
+    /// How far a corner's handle reaches along each side from the margin's
+    /// corner, over the window's rounded corner.
+    pub const CORNER: Pixels = px(20.);
+    /// The window's corners, as GNOME rounds its own.
+    pub const RADIUS: Pixels = px(12.);
+    /// Its shadow: black at this opacity, blurred so far, and this far down.
+    pub const SHADOW_OPACITY: f32 = 0.3;
+    pub const SHADOW_BLUR: Pixels = px(8.);
+    pub const SHADOW_OFFSET: Point<Pixels> = point(px(0.), px(2.));
+}
+
 /// Menu rows, by size (the track menu's, the track reel's and the font
 /// menu's are medium), and where menus go.
 /// An empty window's screensaver: its buttons fade out and its logo

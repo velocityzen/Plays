@@ -5,10 +5,10 @@
 use super::blade_yuv::{YuvParams, YuvTextures};
 use super::{BladeAtlas, BladeContext};
 use crate::{
-    BACKDROP_LEVELS, Backdrop, Background, BlurLayer, Bounds, ClipEdge, ClipShape, DevicePixels,
-    GpuSpecs, MonochromeSprite, Path, Point, PolychromeSprite, PrimitiveBatch, ProjectionMatrix,
-    Quad, ScaledPixels, Scene, Shadow, Size, Underline, Visualizer, backdrop_level_region,
-    backdrop_level_size,
+    BACKDROP_LEVELS, Backdrop, Background, BlurLayer, Bounds, ClipEdge, ClipShape, Corners,
+    DevicePixels, GpuSpecs, MonochromeSprite, Path, Point, PolychromeSprite, PrimitiveBatch,
+    ProjectionMatrix, Quad, ScaledPixels, Scene, Shadow, Size, Underline, Visualizer,
+    backdrop_level_region, backdrop_level_size,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -27,6 +27,9 @@ struct GlobalParams {
     viewport_size: [f32; 2],
     premultiplied_alpha: u32,
     pad: u32,
+    /// Plays: see `BladeRenderer::set_window_shape`.
+    window_shape: [f32; 4],
+    window_radii: [f32; 4],
 }
 
 //Note: we can't use `Bounds` directly here because
@@ -824,6 +827,10 @@ pub struct BladeRenderer {
     backdrop_textures: Option<BackdropTextures>,
     /// Plays: made when a frame first has a blur, for its size.
     blur_textures: Option<BlurTextures>,
+    /// Plays: the window's rounded rectangle, and its corners' radii, what's
+    /// drawn on it is clipped to; see `set_window_shape`.
+    window_shape: [f32; 4],
+    window_radii: [f32; 4],
 }
 
 impl BladeRenderer {
@@ -915,6 +922,8 @@ impl BladeRenderer {
             rendering_parameters,
             backdrop_textures: None,
             blur_textures: None,
+            window_shape: [0.; 4],
+            window_radii: [0.; 4],
         })
     }
 
@@ -1005,6 +1014,25 @@ impl BladeRenderer {
         }
     }
 
+    /// Plays: clip what's drawn on the window to `shape` with `radii`, in
+    /// device pixels, where the app draws its own decorations with rounded
+    /// corners; zero radii clip nothing. Shadows aren't clipped, so the
+    /// window's own shows under its corners.
+    pub fn set_window_shape(&mut self, shape: Bounds<ScaledPixels>, radii: Corners<ScaledPixels>) {
+        self.window_shape = [
+            shape.origin.x.0,
+            shape.origin.y.0,
+            shape.size.width.0,
+            shape.size.height.0,
+        ];
+        self.window_radii = [
+            radii.top_left.0,
+            radii.top_right.0,
+            radii.bottom_right.0,
+            radii.bottom_left.0,
+        ];
+    }
+
     pub fn update_transparency(&mut self, transparent: bool) {
         if transparent != self.surface_config.transparent {
             self.wait_for_gpu();
@@ -1087,10 +1115,13 @@ impl BladeRenderer {
                 depth_stencil: None,
             },
         ) {
+            // Plays: paths are clipped to the window as they're drawn on it.
             let globals = GlobalParams {
                 viewport_size: [width, height],
                 premultiplied_alpha: 0,
                 pad: 0,
+                window_shape: [0.; 4],
+                window_radii: [0.; 4],
             };
             let mut encoder = pass.with(&self.pipelines.path_rasterization);
 
@@ -1410,6 +1441,8 @@ impl BladeRenderer {
                 gpu::AlphaMode::PreMultiplied => 1,
             },
             pad: 0,
+            window_shape: self.window_shape,
+            window_radii: self.window_radii,
         };
 
         let mut pass = self.command_encoder.render(

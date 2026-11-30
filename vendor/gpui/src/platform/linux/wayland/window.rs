@@ -25,10 +25,11 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 
 use crate::{
-    AnyWindowHandle, Bounds, Decorations, DisplayId, Globals, GpuSpecs, Modifiers, Output, Pixels,
-    PlatformDisplay, PlatformInput, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    ResizeEdge, Size, Tiling, WaylandClientStatePtr, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowControls, WindowDecorations, WindowParams, px, size,
+    AnyWindowHandle, Bounds, Corners, Decorations, DisplayId, Globals, GpuSpecs, Modifiers, Output,
+    Pixels, PlatformDisplay, PlatformInput, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    ResizeEdge, ScaledPixels, Size, Tiling, WaylandClientStatePtr, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowDecorations,
+    WindowParams, px, size,
 };
 use crate::{
     Capslock,
@@ -114,6 +115,8 @@ pub struct WaylandWindowState {
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
+    /// Plays: see `Window::set_client_corner_radius`.
+    client_corner_radius: Pixels,
 }
 
 #[derive(Clone)]
@@ -189,6 +192,7 @@ impl WaylandWindowState {
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
             client_inset: None,
+            client_corner_radius: px(0.0),
         })
     }
 
@@ -219,6 +223,23 @@ impl WaylandWindowState {
             WindowDecorations::Server => px(0.0),
             WindowDecorations::Client => self.client_inset.unwrap_or(px(0.0)),
         }
+    }
+
+    /// Plays: the window's rounded rectangle, within its inset, and its
+    /// corners' radii, in device pixels, where the app draws its own
+    /// decorations. See `window_shape`.
+    fn window_shape(&self) -> (Bounds<ScaledPixels>, Corners<ScaledPixels>) {
+        let radius = match self.decorations {
+            WindowDecorations::Server => px(0.0),
+            WindowDecorations::Client => self.client_corner_radius,
+        };
+        window_shape(
+            self.bounds.size,
+            self.inset(),
+            self.tiling,
+            radius,
+            self.scale,
+        )
     }
 }
 
@@ -417,13 +438,8 @@ impl WaylandWindowStatePtr {
             let mut state = self.state.borrow_mut();
             state.xdg_surface.ack_configure(serial);
 
-            let window_geometry = inset_by_tiling(
-                state.bounds.map_origin(|_| px(0.0)),
-                state.inset(),
-                state.tiling,
-            )
-            .map(|v| v.0 as i32)
-            .map_size(|v| if v <= 0 { 1 } else { v });
+            // Plays: as a resize sets it too.
+            let window_geometry = window_geometry(state.bounds.size, state.inset(), state.tiling);
 
             state.xdg_surface.set_window_geometry(
                 window_geometry.origin.x,
@@ -843,13 +859,16 @@ impl PlatformWindow for WaylandWindow {
     fn resize(&mut self, size: Size<Pixels>) {
         let state = self.borrow();
         let state_ptr = self.0.clone();
-        let dp_size = size.to_device_pixels(self.scale_factor());
+        // Plays: within the inset, in the surface's own pixels, as a
+        // configure sets it, or the compositor resizes, places and tiles
+        // the window by its shadow.
+        let geometry = window_geometry(size, state.inset(), state.tiling);
 
         state.xdg_surface.set_window_geometry(
-            state.bounds.origin.x.0 as i32,
-            state.bounds.origin.y.0 as i32,
-            dp_size.width.0,
-            dp_size.height.0,
+            geometry.origin.x,
+            geometry.origin.y,
+            geometry.size.width,
+            geometry.size.height,
         );
 
         state
@@ -1031,6 +1050,9 @@ impl PlatformWindow for WaylandWindow {
 
     fn draw(&self, scene: &Scene) {
         let mut state = self.borrow_mut();
+        // Plays: clipped to its corners as it's tiled now.
+        let (shape, radii) = state.window_shape();
+        state.renderer.set_window_shape(shape, radii);
         state.renderer.draw(scene);
     }
 
@@ -1082,15 +1104,25 @@ impl PlatformWindow for WaylandWindow {
 
     fn request_decorations(&self, decorations: WindowDecorations) {
         let mut state = self.borrow_mut();
-        state.decorations = decorations;
-        if let Some(decoration) = state.decoration.as_ref() {
-            decoration.set_mode(decorations.to_xdg());
-            update_window(state);
-        }
+        // Plays: a compositor that can't draw them, as GNOME's, leaves them
+        // to the app, whatever was asked.
+        state.decorations = match state.decoration.as_ref() {
+            Some(decoration) => {
+                decoration.set_mode(decorations.to_xdg());
+                decorations
+            }
+            None => WindowDecorations::Client,
+        };
+        update_window(state);
     }
 
     fn window_controls(&self) -> WindowControls {
         self.borrow().window_controls
+    }
+
+    // Plays.
+    fn set_client_corner_radius(&self, radius: Pixels) {
+        self.borrow_mut().client_corner_radius = radius;
     }
 
     fn set_client_inset(&self, inset: Pixels) {
@@ -1231,6 +1263,14 @@ fn floating_size(
     }
 }
 
+// Plays: the window's geometry in a surface of `size`, in the surface's own
+// pixels: within `inset` on each side that isn't tiled, and never empty.
+fn window_geometry(size: Size<Pixels>, inset: Pixels, tiling: Tiling) -> Bounds<i32> {
+    inset_by_tiling(Bounds::new(Point::default(), size), inset, tiling)
+        .map(|v| v.0 as i32)
+        .map_size(|v| if v <= 0 { 1 } else { v })
+}
+
 fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) -> Bounds<Pixels> {
     if !tiling.top {
         bounds.origin.y += inset;
@@ -1248,6 +1288,29 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+// Plays: the rectangle within `inset` of a surface of `size`, on its sides
+// that aren't tiled, and `radius` for each corner neither side by which is,
+// scaled by `scale`.
+fn window_shape(
+    size: Size<Pixels>,
+    inset: Pixels,
+    tiling: Tiling,
+    radius: Pixels,
+    scale: f32,
+) -> (Bounds<ScaledPixels>, Corners<ScaledPixels>) {
+    let shape = inset_by_tiling(Bounds::new(Point::default(), size), inset, tiling);
+    let round = |tiled: bool, beside: bool| {
+        if tiled || beside { px(0.0) } else { radius }
+    };
+    let radii = Corners {
+        top_left: round(tiling.top, tiling.left),
+        top_right: round(tiling.top, tiling.right),
+        bottom_right: round(tiling.bottom, tiling.right),
+        bottom_left: round(tiling.bottom, tiling.left),
+    };
+    (shape.scale(scale), radii.scale(scale))
 }
 
 // Plays
@@ -1331,5 +1394,84 @@ mod tests {
             floating_size(&configure, false, false, BEFORE, INSET),
             Some(size(given.width + INSET, given.height + INSET * 2.))
         );
+    }
+
+    #[test]
+    fn a_windows_geometry_is_within_its_inset_in_the_surfaces_own_pixels() {
+        assert_eq!(
+            window_geometry(outer(BEFORE), INSET, Tiling::default()),
+            Bounds::new(crate::point(10, 10), crate::size(480, 320))
+        );
+        let left_half = Tiling {
+            top: true,
+            bottom: true,
+            left: true,
+            right: false,
+        };
+        assert_eq!(
+            window_geometry(BEFORE, INSET, left_half),
+            Bounds::new(crate::point(0, 0), crate::size(470, 320))
+        );
+        assert_eq!(
+            window_geometry(size(INSET * 2., INSET * 2.), INSET, Tiling::default()).size,
+            crate::size(1, 1),
+            "never empty"
+        );
+    }
+
+    #[test]
+    fn a_floating_window_is_rounded_within_its_inset_in_device_pixels() {
+        let (shape, radii) = window_shape(BEFORE, INSET, Tiling::default(), px(12.), 2.);
+        assert_eq!(
+            shape,
+            Bounds::new(
+                crate::point(ScaledPixels(20.), ScaledPixels(20.)),
+                crate::size(ScaledPixels(920.), ScaledPixels(600.)),
+            )
+        );
+        assert_eq!(radii, Corners::all(ScaledPixels(24.)));
+    }
+
+    #[test]
+    fn corners_by_a_tiled_side_are_square() {
+        let tiling = Tiling {
+            left: true,
+            top: true,
+            ..Tiling::default()
+        };
+        let (shape, radii) = window_shape(BEFORE, INSET, tiling, px(12.), 1.);
+        assert_eq!(
+            shape,
+            Bounds::new(
+                crate::point(ScaledPixels(0.), ScaledPixels(0.)),
+                crate::size(ScaledPixels(470.), ScaledPixels(310.)),
+            )
+        );
+        let none = ScaledPixels(0.);
+        assert_eq!(
+            radii,
+            Corners {
+                top_left: none,
+                top_right: none,
+                bottom_right: ScaledPixels(12.),
+                bottom_left: none,
+            }
+        );
+        let left = Tiling {
+            left: true,
+            ..Tiling::default()
+        };
+        let (_, radii) = window_shape(BEFORE, INSET, left, px(12.), 1.);
+        assert_eq!(
+            radii,
+            Corners {
+                top_left: none,
+                bottom_left: none,
+                ..Corners::all(ScaledPixels(12.))
+            },
+            "tiled on the left alone, the right's are round"
+        );
+        let (_, radii) = window_shape(BEFORE, INSET, Tiling::tiled(), px(12.), 1.);
+        assert_eq!(radii, Corners::all(none), "maximized or full screen");
     }
 }

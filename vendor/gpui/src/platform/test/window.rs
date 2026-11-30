@@ -34,6 +34,13 @@ pub(crate) struct TestWindowState {
     on_top: bool,
     // Plays: zoomed by `zoom`, unzoomed by it again.
     zoomed: bool,
+    // Plays: who draws its decorations, server side unless a test has the
+    // app draw them; what the app set around them; the edges it was
+    // resized from, in order.
+    decorations: crate::Decorations,
+    client_inset: Option<Pixels>,
+    client_corner_radius: Option<Pixels>,
+    resized_from: Vec<crate::ResizeEdge>,
 }
 
 #[derive(Clone)]
@@ -83,7 +90,23 @@ impl TestWindow {
             fullscreen_style: Default::default(),
             on_top: false,
             zoomed: false,
+            decorations: crate::Decorations::Server,
+            client_inset: None,
+            client_corner_radius: None,
+            resized_from: Vec::new(),
         })))
+    }
+
+    /// Plays: who draws the window's decorations from now on, as Wayland
+    /// tells it: the app (`Decorations::Client`) on GNOME.
+    pub fn simulate_decorations(&self, decorations: crate::Decorations) {
+        self.0.lock().decorations = decorations;
+    }
+
+    /// Plays: the edges the window was resized from, in order, as
+    /// `start_window_resize` asked.
+    pub fn resized_from(&self) -> Vec<crate::ResizeEdge> {
+        self.0.lock().resized_from.clone()
     }
 
     pub fn simulate_resize(&mut self, size: Size<Pixels>) {
@@ -242,6 +265,26 @@ impl PlatformWindow for TestWindow {
 
     fn is_fullscreen(&self) -> bool {
         self.0.lock().is_fullscreen
+    }
+
+    // Plays.
+    fn window_decorations(&self) -> crate::Decorations {
+        self.0.lock().decorations
+    }
+
+    // Plays.
+    fn set_client_inset(&self, inset: Pixels) {
+        self.0.lock().client_inset = Some(inset);
+    }
+
+    // Plays.
+    fn set_client_corner_radius(&self, radius: Pixels) {
+        self.0.lock().client_corner_radius = Some(radius);
+    }
+
+    // Plays.
+    fn start_window_resize(&self, edge: crate::ResizeEdge) {
+        self.0.lock().resized_from.push(edge);
     }
 
     // Plays.

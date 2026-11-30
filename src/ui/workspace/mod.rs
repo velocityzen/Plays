@@ -40,6 +40,7 @@ use serde_json::json;
 
 use super::APP_ID;
 use super::displays;
+use super::frame::framed;
 use super::name_sheet::NameSheet;
 use super::open_url::{OpenUrlDialog, OpenUrlEvent, UrlForm};
 use super::palette::Palette;
@@ -369,6 +370,12 @@ impl Workspace {
     pub fn active_player(&self) -> Option<Entity<PlayerView>> {
         self.active_view()
     }
+
+    /// How many times the empty window has been moved by pressing it.
+    #[cfg(test)]
+    pub(crate) fn window_moves(&self) -> usize {
+        self.window_moves
+    }
 }
 
 /// What smoke runs check.
@@ -442,7 +449,7 @@ impl Render for Workspace {
                     }),
             );
 
-        div()
+        let root = div()
             .relative()
             .size_full()
             .bg(if empty { theme.background } else { black() })
@@ -479,7 +486,8 @@ impl Render for Workspace {
             })
             .when_some(self.pairing.as_ref(), |this, pairing| {
                 this.child(pairing.dialog.clone())
-            })
+            });
+        framed(root, true, window, &theme)
     }
 }
 

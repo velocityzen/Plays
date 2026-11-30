@@ -139,7 +139,8 @@ GPU-accelerated UI framework.
 - Settings in a JSON file you can export, import and reset
 - Plays as the default player, for the formats you pick in Settings
 - Updates itself from a signed feed, downloading only what changed where it can
-- A menu bar on macOS, a toolbar on Linux
+- A menu bar on macOS, a toolbar on Linux; on GNOME, rounded windows
+  resized from their edges
 
 ## Getting Plays
 
@@ -269,8 +270,7 @@ don't allow is in [docs/failures.md](docs/failures.md).
   drawn. Lower Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound: ALSA names a TV's HDMI
   output after the sound card, which Plays doesn't match to the display.
-- On Wayland, other displays aren't blacked out. On GNOME, windows have no
-  resize handles.
+- On Wayland, other displays aren't blacked out.
 - Casting re-encodes video only with a hardware encoder.
 - Cast text subtitles not drawn in go only to the third of the picture
   they're placed in, but WebVTT, TTML, MP4 timed text and CEA-708 cues,

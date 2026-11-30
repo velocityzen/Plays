@@ -503,6 +503,8 @@ flowchart TB
 - `src/ui/settings/`: a file per pane; controls set through `app.settings.set`
 - `src/ui/palette/`: command palette and Go to…, listing what can run there
 - `src/ui/displays.rs`, `blackout/`: displays, and blacking out the others
+- `src/ui/frame.rs`: a window's frame where the app draws its decorations
+  (GNOME): the margin that resizes it, its rounded corners and shadow
 - `src/ui/framing.rs`, `screenshot.rs`: a block's picture, and saving it
 - `src/ui/components/`, `theme.rs`: `RenderOnce` components, and the theme
 - `src/ui/gallery.rs`: debug-only Component Gallery

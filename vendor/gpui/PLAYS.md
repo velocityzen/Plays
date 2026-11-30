@@ -479,6 +479,45 @@ any configure. Leaving maximized, it already took back its size from
 before, whatever it was given. `floating_size` decides, and its tests are
 gpui's own, which cargo doesn't run, gpui being outside Plays' workspace.
 
+Rounded windows where the app draws their decorations (`src/platform.rs`,
+`src/window.rs`, `src/platform/linux/wayland/window.rs`,
+`src/platform/blade/blade_renderer.rs` and `shaders.wgsl`,
+`src/platform/test/window.rs`, `src/app/test_context.rs`):
+
+- `Window::set_client_corner_radius` rounds the corners of a window whose
+  decorations the app draws, within its inset (`set_client_inset`), where
+  neither side by a corner is tiled; `client_corner_radius` reads it back.
+  On Wayland the window gives its renderer that rectangle and each
+  corner's radius, in device pixels, before each frame (`window_shape`,
+  whose tests are gpui's own); maximized or in full screen every side is
+  tiled, so none is. Elsewhere it does nothing.
+- The blade renderer's `GlobalParams` carry them (`window_shape`,
+  `window_radii`), and every shader drawing on the window (quads,
+  visualizers, paths, underlines, glyphs, images, video frames, backdrops
+  and the blurs laid on it) shows a pixel as much as it's within them
+  (`window_shown`), so what's square in a corner is cut to its curve.
+  Shadows aren't, so the window's own shows under its corners. Zero radii,
+  as a window has unless it sets one, clip nothing. gpui's clipping is
+  rectangular, and an element rounding itself in a corner couldn't round
+  a video frame.
+- A test window can be given client decorations
+  (`VisualTestContext::simulate_decorations`), keeps the inset and radius
+  it's set, and records the edges `start_window_resize` was asked for
+  (`VisualTestContext::resized_from`). `Window::hovered_cursor_style`
+  (test builds only) is the pointer's style where the mouse is, which a
+  test window, never hovered, doesn't give the platform;
+  `Window::painted_borders` and `Window::painted_shadows`, each border
+  and shadow drawn last, where, how wide or blurred, its color and its
+  corners.
+- On Wayland, where the compositor has no xdg-decoration, as GNOME's
+  hasn't, a window's decorations are its own whatever it asked for, as
+  upstream has them now (`request_decorations`): it kept server
+  decorations no one drew. A
+  resize sets the window geometry within the inset, in the surface's own
+  pixels, as a configure does (`window_geometry`, tested with the rest),
+  as upstream does now: it set the whole surface, in device pixels, so
+  the compositor resized and placed the window by its shadow.
+
 The macOS and test windows: `Window::start_window_move` moves a macOS
 window with the mouse while its button is down, as its title bar does
 (`performWindowDragWithEvent` with the event being handled, once it is

@@ -39,6 +39,7 @@ use gpui::{
 use super::APP_ID;
 use super::components::Icon;
 use super::displays;
+use super::frame::framed;
 use super::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
 use super::theme::settings::{
     SIDEBAR_ROW_HEIGHT, SIDEBAR_TOP, SIDEBAR_TOP_MAC, SIDEBAR_WIDTH, TITLE_HEIGHT,
@@ -346,7 +347,7 @@ impl Render for SettingsView {
             })
             .child(rows);
 
-        div()
+        let root = div()
             .id("settings")
             // Keys that work anywhere leave the ones pressed to record a
             // shortcut to it.
@@ -365,6 +366,7 @@ impl Render for SettingsView {
             .text_color(theme.text)
             .font_family(theme.font.clone())
             .child(self.render_sidebar(&theme, cx))
-            .child(body)
+            .child(body);
+        framed(root, true, window, &theme)
     }
 }

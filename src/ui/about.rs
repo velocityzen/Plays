@@ -13,6 +13,7 @@ use gpui::{
 use super::APP_ID;
 use super::components::{Button, Sizable};
 use super::displays;
+use super::frame::framed;
 use super::theme::Theme;
 use super::theme::about::{ICON, ICON_BOTTOM, ICON_GLYPH, ICON_RADIUS, ICON_TOP, WINDOW_SIZE};
 use super::theme::layout::TRAFFIC_LIGHTS;
@@ -157,7 +158,7 @@ impl Render for AboutView {
             Some(icon) => img(icon.clone()).size(ICON).into_any_element(),
             None => drawn_icon().into_any_element(),
         };
-        div()
+        let about = div()
             .size_full()
             .flex()
             .flex_col()
@@ -187,7 +188,8 @@ impl Render for AboutView {
                     .text_xs()
                     .text_color(theme.text_muted)
                     .child(copyright()),
-            )
+            );
+        framed(about, false, window, &theme)
     }
 }
 

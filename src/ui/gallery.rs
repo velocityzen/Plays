@@ -18,6 +18,7 @@ use super::components::{
     Sizable, Slider, SliderEvent, Switch,
 };
 use super::displays;
+use super::frame::framed;
 use super::text_input::TextInput;
 use super::theme::Theme;
 use super::theme::gallery::{
@@ -452,7 +453,7 @@ impl Render for GalleryView {
             self.controls(&theme, cx),
             self.surfaces(&theme, cx),
         ];
-        div()
+        let gallery = div()
             .id("gallery")
             .size_full()
             .overflow_y_scroll()
@@ -466,7 +467,8 @@ impl Render for GalleryView {
             .text_color(theme.text)
             .font_family(theme.font.clone())
             .child(heading_row(&theme))
-            .children(sections)
+            .children(sections);
+        framed(gallery, true, window, &theme)
     }
 }
 
