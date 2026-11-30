@@ -39,6 +39,13 @@ socket2 = "0.6"
 # them.
 subtitles = { path = "../subtitles", features = ["gpui"] }
 
+# The pixel buffers VideoToolbox encodes from, and the Metal the subtitles'
+# layer is drawn and blended into them with, as gpui draws (`layer`).
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-video = { version = "0.4", features = ["metal"] }
+metal = "0.29"
+
 [build-dependencies]
 ffmpeg-link = { path = "../ffmpeg-link" }
 

@@ -1,7 +1,8 @@
 //! Subtitles drawn into a cast's 1080p frames, 8-bit NV12 in SDR and
 //! 10-bit P010 in HDR10: a PGS line and a text line drawn into patches of
 //! a frame, once for as long as they show, and those blended into each
-//! frame.
+//! frame; and on macOS (`gpu`), drawn into the frames' layer on the GPU,
+//! and each frame copied into a pixel buffer and the layer blended in.
 
 use std::sync::Arc;
 
@@ -130,4 +131,138 @@ fn text_into_nv12(bencher: Bencher) {
 #[divan::bench]
 fn text_into_p010(bencher: Bencher) {
     blended(bencher, &text_tiles(true).drawn(), true);
+}
+
+/// On the GPU, as macOS re-encodes: what shows drawn into the frames'
+/// layer, and each frame copied into a pixel buffer, the layer blended into
+/// another while anything shows. Each pass is waited for.
+#[cfg(target_os = "macos")]
+mod gpu {
+    use gpui::WindowTextSystem;
+    use stream_server::testing::Gpu;
+    use subtitles::Showing;
+
+    use super::*;
+
+    /// The text line's cues, and the text systems that lay them out and
+    /// rasterize their glyphs, with their app.
+    fn text_cues() -> (
+        Showing,
+        WindowTextSystem,
+        Arc<gpui::TextSystem>,
+        TestAppContext,
+    ) {
+        let text = parse_plain("Where are you going,\nso late at night?").expect("words");
+        let cues: Showing = Arc::from(vec![Arc::new(CueContent {
+            texts: vec![text],
+            bitmaps: Vec::new(),
+        })]);
+        let cx = TestAppContext::with_native_text();
+        let fonts = cx.update(|cx| cx.text_system().clone());
+        (cues, WindowTextSystem::new(Arc::clone(&fonts)), fonts, cx)
+    }
+
+    /// The PGS line drawn into a layer, P010's if `ten_bit`, over and
+    /// over.
+    fn pgs_line_drawn_into(bencher: Bencher, ten_bit: bool) {
+        let line = pgs_line();
+        let mut gpu = Gpu::new(SIZE, ten_bit);
+        // The GPU's made when first drawn with.
+        gpu.draw_bitmap(&line);
+        bencher.bench_local(|| gpu.draw_bitmap(black_box(&line)));
+    }
+
+    /// The text line drawn into a layer, P010's if `ten_bit`, over and
+    /// over.
+    fn text_drawn_into(bencher: Bencher, ten_bit: bool) {
+        let (cues, text_system, fonts, _cx) = text_cues();
+        let (style, font) = (SubtitleStyle::default(), SharedString::from(FONT));
+        let mut gpu = Gpu::new(SIZE, ten_bit);
+        // The GPU's made when first drawn with.
+        gpu.draw_text(&cues, (&style, &font), &text_system, &fonts);
+        bencher
+            .bench_local(|| gpu.draw_text(black_box(&cues), (&style, &font), &text_system, &fonts));
+    }
+
+    /// Frames sent through `gpu`, P010 if `ten_bit`, else NV12, over and
+    /// over: one blended into while the next is copied.
+    fn sent(bencher: Bencher, gpu: &mut Gpu, ten_bit: bool) {
+        let frame = testing::frame(SIZE, ten_bit);
+        bencher.bench_local(|| gpu.send(black_box(&frame)));
+    }
+
+    #[divan::bench]
+    fn pgs_line_drawn(bencher: Bencher) {
+        pgs_line_drawn_into(bencher, false);
+    }
+
+    #[divan::bench]
+    fn pgs_line_drawn_in_hdr10(bencher: Bencher) {
+        pgs_line_drawn_into(bencher, true);
+    }
+
+    #[divan::bench]
+    fn text_drawn(bencher: Bencher) {
+        text_drawn_into(bencher, false);
+    }
+
+    #[divan::bench]
+    fn text_drawn_in_hdr10(bencher: Bencher) {
+        text_drawn_into(bencher, true);
+    }
+
+    /// A frame copied into a pixel buffer with nothing showing.
+    #[divan::bench]
+    fn nothing_into_nv12(bencher: Bencher) {
+        sent(bencher, &mut Gpu::new(SIZE, false), false);
+    }
+
+    #[divan::bench]
+    fn nothing_into_p010(bencher: Bencher) {
+        sent(bencher, &mut Gpu::new(SIZE, true), true);
+    }
+
+    /// A frame copied into a pixel buffer and the PGS line blended into
+    /// another.
+    #[divan::bench]
+    fn pgs_line_into_nv12(bencher: Bencher) {
+        let mut gpu = Gpu::new(SIZE, false);
+        gpu.draw_bitmap(&pgs_line());
+        sent(bencher, &mut gpu, false);
+    }
+
+    #[divan::bench]
+    fn pgs_line_into_p010(bencher: Bencher) {
+        let mut gpu = Gpu::new(SIZE, true);
+        gpu.draw_bitmap(&pgs_line());
+        sent(bencher, &mut gpu, true);
+    }
+
+    #[divan::bench]
+    fn text_into_nv12(bencher: Bencher) {
+        let (cues, text_system, fonts, _cx) = text_cues();
+        let mut gpu = Gpu::new(SIZE, false);
+        let font = SharedString::from(FONT);
+        gpu.draw_text(
+            &cues,
+            (&SubtitleStyle::default(), &font),
+            &text_system,
+            &fonts,
+        );
+        sent(bencher, &mut gpu, false);
+    }
+
+    #[divan::bench]
+    fn text_into_p010(bencher: Bencher) {
+        let (cues, text_system, fonts, _cx) = text_cues();
+        let mut gpu = Gpu::new(SIZE, true);
+        let font = SharedString::from(FONT);
+        gpu.draw_text(
+            &cues,
+            (&SubtitleStyle::default(), &font),
+            &text_system,
+            &fonts,
+        );
+        sent(bencher, &mut gpu, true);
+    }
 }

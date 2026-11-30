@@ -1,5 +1,5 @@
 //! Subtitles drawn into pixels by Plays rather than by gpui: into a
-//! cast's video as it's re-encoded.
+//! cast's video as it's re-encoded on Linux.
 //! Text is laid out as on a block showing just the picture, `TEXT_HEIGHT` pixels tall,
 //! then drawn at the size of the pixels with the glyphs gpui draws on
 //! screen, clipped lines only within or outside their rectangles, and as

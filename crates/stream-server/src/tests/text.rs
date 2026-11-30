@@ -3,11 +3,13 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use ffmpeg::format::Pixel;
+use ffmpeg::frame;
 use ffmpeg::util::color;
 use ffmpeg_safe::Tags;
 use gpui::TestAppContext;
 
 use super::*;
+use crate::layer::Layer;
 use crate::media::Source;
 use crate::subtitles::SubtitleSource;
 
@@ -73,8 +75,15 @@ fn black() -> frame::Video {
 
 /// `overlay` drawn into a black frame at `time`.
 fn drawn_at(overlay: &mut TextOverlay, time: f64) -> frame::Video {
+    let mut layer = Layer::new(SIZE);
+    shown_at(overlay, &mut layer, time)
+}
+
+/// `overlay` drawn into `layer` at `time`, and that into a black frame.
+fn shown_at(overlay: &mut TextOverlay, layer: &mut Layer, time: f64) -> frame::Video {
     let mut frame = black();
-    overlay.draw(&mut frame, time);
+    overlay.draw(layer, time);
+    layer.blend_into(&mut frame).unwrap();
     frame
 }
 
@@ -201,21 +210,22 @@ fn draws_what_shows_again_only_when_it_changes() {
     let srt = "1\n00:00:01,000 --> 00:00:02,000\nOne\n\n2\n00:00:01,500 --> 00:00:03,000\nTwo\n";
     let text = drawn(written("changes.srt", srt), &cx);
     let mut overlay = overlay(&text, 0.0);
-    let shown = |overlay: &TextOverlay| Arc::clone(&overlay.drawn.as_ref().unwrap().0);
-    let patches = |overlay: &TextOverlay| overlay.drawn.as_ref().unwrap().1.as_ptr();
-    drawn_at(&mut overlay, 1.1);
-    let first = shown(&overlay);
-    let laid = patches(&overlay);
-    assert_eq!(first.len(), 1);
-    drawn_at(&mut overlay, 1.4);
-    assert!(Arc::ptr_eq(&first, &shown(&overlay)), "the same");
-    assert_eq!(patches(&overlay), laid, "not drawn again");
-    let both = drawn_at(&mut overlay, 1.6);
-    assert_eq!(shown(&overlay).len(), 2);
-    let alone = drawn_at(&mut overlay, 2.5);
-    assert_eq!(shown(&overlay).len(), 1);
+    let mut layer = Layer::new(SIZE);
+    let one = shown_at(&mut overlay, &mut layer, 1.1);
+    assert_eq!(layer.draws, 1);
+    let still = shown_at(&mut overlay, &mut layer, 1.4);
+    assert_eq!(layer.draws, 1, "not drawn again");
+    assert!(lit(&still, 0..SIZE.1 as usize) > 0, "still shows");
+    let both = shown_at(&mut overlay, &mut layer, 1.6);
+    assert_eq!(layer.draws, 2);
+    let alone = shown_at(&mut overlay, &mut layer, 2.5);
+    assert_eq!(layer.draws, 3);
     let height = SIZE.1 as usize;
     assert!(lit(&both, 0..height) > lit(&alone, 0..height), "two lines");
+    assert_eq!(lit(&one, 0..height), lit(&still, 0..height));
+    // Nothing, then the same again: shown as drawn.
+    assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 3.5), 0..height), 0);
+    assert_eq!(layer.draws, 3);
     cx.quit();
 }
 
@@ -225,12 +235,14 @@ fn leaves_frames_it_cant_draw_into_as_they_are() {
     let srt = written("formats.srt", "1\n00:00:00,000 --> 00:00:01,000\nHello\n");
     let text = drawn(srt, &cx);
     let mut overlay = overlay(&text, 0.0);
+    let mut layer = Layer::new(SIZE);
     let mut frame = frame::Video::new(Pixel::YUV420P, SIZE.0, SIZE.1);
     ffmpeg_safe::plane_mut(&mut frame, 0).unwrap().0.fill(16);
-    overlay.draw(&mut frame, 0.5);
+    overlay.draw(&mut layer, 0.5);
+    // Drawn, but not into this frame.
+    let _ = layer.blend_into(&mut frame);
     let (luma, _) = ffmpeg_safe::plane(&frame, 0).unwrap();
     assert!(luma.iter().all(|&sample| sample == 16));
-    assert!(overlay.drawn.is_none(), "not laid out");
     cx.quit();
 }
 
@@ -301,47 +313,3 @@ fn takes_the_sources_matrix_as_the_player_does() {
     );
 }
 
-#[test]
-fn makes_a_tile_where_its_first_drawn_into_cut_at_the_frames_edge() {
-    let coding = Coding::of(None, 70);
-    let mut tiles = Tiles::new((100, 70), coding);
-    assert_eq!(tiles.size(), (100, 70));
-    tiles.blend(1, 2, [1.0; 3], 1.0);
-    // Laid over what's there.
-    tiles.blend(99, 69, [1.0, 0.0, 0.0], 1.0);
-    tiles.blend(99, 69, [0.0, 0.0, 1.0], 0.5);
-    // Nothing, and past the frame.
-    tiles.blend(70, 2, [1.0; 3], 0.0);
-    tiles.blend(100, 2, [1.0; 3], 1.0);
-    tiles.blend(2, 70, [1.0; 3], 1.0);
-    let patches = tiles.patches();
-    let boxes: Vec<_> = patches
-        .iter()
-        .map(|patch| (patch.x, patch.y, patch.width, patch.height))
-        .collect();
-    assert_eq!(boxes, [(0, 0, 64, 64), (64, 64, 36, 6)]);
-    for patch in &patches {
-        assert_eq!(patch.pixels.len(), patch.width * patch.height);
-    }
-    let lit: Vec<_> = patches[0]
-        .pixels
-        .iter()
-        .enumerate()
-        .filter(|(_, pixel)| pixel[3] > 0.0)
-        .map(|(at, &pixel)| (at, pixel))
-        .collect();
-    assert_eq!(lit, [(2 * 64 + 1, coding.ycbcr([1.0, 1.0, 1.0, 1.0]))]);
-    let corner = *patches[1].pixels.last().unwrap();
-    assert_eq!(corner, coding.ycbcr([0.5, 0.0, 0.5, 1.0]));
-}
-
-#[test]
-fn takes_colors_to_the_frames_signal() {
-    let tiles = Tiles::new((2, 2), Coding::of(None, 2));
-    assert_eq!(tiles.signal([0.25, 0.5, 1.0]), [0.25, 0.5, 1.0]);
-    let pq = crate::encode::Colors::HDR10;
-    let tiles = Tiles::new((2, 2), Coding::of(Some(&pq), 2160));
-    let [r, g, b] = tiles.signal([1.0; 3]);
-    // Graphics white, 203 nits, well below PQ's top.
-    assert!((0.5..0.6).contains(&r) && (r - g).abs() < 1e-3 && (r - b).abs() < 1e-3);
-}

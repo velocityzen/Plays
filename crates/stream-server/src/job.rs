@@ -485,12 +485,12 @@ impl Pipeline {
                         _ => ts,
                     };
                     *last = Some(pts);
-                    let mut frame = prepared(encoder, &mut decoded, adjustments.as_ref())?;
+                    let frame = prepared(encoder, &mut decoded, adjustments.as_ref())?;
                     if let Some(overlay) = overlay {
-                        overlay.draw(&mut frame, time - subtitle_delay);
+                        overlay.draw(encoder.layer(), time - subtitle_delay);
                     }
                     if let Some(text) = text {
-                        text.draw(&mut frame, time - subtitle_delay);
+                        text.draw(encoder.layer(), time - subtitle_delay);
                     }
                     encoder.encode(frame, pts, *first || due)?;
                     *first = false;

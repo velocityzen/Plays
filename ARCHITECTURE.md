@@ -336,8 +336,9 @@ flowchart LR
 - `crates/subtitles/src/render/` (`gpui`): text laid out in the settings'
   style (`layout.rs`) or as its script has it (`styled.rs`), painted over
   a block's picture and the Settings preview, or with no window into a
-  picture's size for gpui's renderer to draw off screen into screenshots
-  and Picture in Picture (`paint.rs`), and drawn into pixels for casts,
+  picture's size for gpui's renderer to draw off screen into screenshots,
+  Picture in Picture and casts on macOS (`paint.rs`), and drawn into
+  pixels for casts on Linux,
   clipped through a target that takes only what's in, an ASS line's
   outline and shadow each drawn apart as one shape, blurred by gpui's
   kernels (`raster.rs`); the picture's framing is Plays'
@@ -654,7 +655,7 @@ sequenceDiagram
 
 `crates/stream-server` makes the URL a protocol's crate tells a device to
 play. It knows nothing of Plays; of gpui, only the text system the app
-hands it for text drawn in.
+hands it for text drawn in, and on macOS its renderer, off screen.
 
 ```mermaid
 flowchart LR
@@ -670,13 +671,19 @@ flowchart LR
 - `media.rs`: opening and reading media
 - `plan.rs`: the least work that plays, each track copied or re-encoded;
   video turned and shaped as its file says
-- `encode.rs`: hardware video encoders only (VideoToolbox, NVENC, VA-API)
+- `encode.rs`: hardware video encoders only (VideoToolbox, NVENC, VA-API);
+  on macOS frames go to VideoToolbox in IOSurface pixel buffers
 - `segments.rs`: copied video cut at its keyframes, else every six seconds
 - `mux.rs`: fragmented MP4, MPEG-TS, ADTS or FLAC, written into memory
 - `hvcc.rs`: HEVC's record given the parameter sets its samples alone carry
 - `job.rs`: segments made three ahead of the device; a seek starts another
 - `overlay.rs`: bitmap subtitles drawn into the video, re-encoded for them;
-  a file's read as it plays; its times: `crates/stream-server/BENCHMARKS.md`
+  a file's read as it plays
+- `layer.rs`: what shows drawn into a layer of the frames and blended into
+  each: on macOS on the GPU with Metal, text drawn by gpui's renderer,
+  blended in place in the pixel buffer, only where something's drawn
+  (`layer.metal`); on Linux on the CPU (`blend.rs`); their times:
+  `crates/stream-server/BENCHMARKS.md`
 - `adjust.rs`: the block's crop, aspect, turns, flips and gamma, re-encoded
 - `hdr.rs`: HDR fitted to SDR for a device not given it, as Plays shows it,
   coded for BT.1886; Dolby Vision's IPT reshaped into HDR10 or SDR
@@ -684,7 +691,7 @@ flowchart LR
   read through `crates/subtitles` as the player reads them, and written by
   it as WebVTT or SRT; or read whole, styled, for drawing in
 - `text.rs`: text subtitles drawn into video re-encoded anyway, or for them,
-  laid out by the app's text system without a window, in tiles
+  laid out by the app's text system without a window
 - `playlist.rs`: the master, media and subtitle playlists
 - `http.rs`, `server.rs`: HTTP/1.1, a thread per connection, a token per cast
 

@@ -20,11 +20,14 @@
 //! ```
 
 mod adjust;
+#[cfg(any(not(target_os = "macos"), test, feature = "testing"))]
+mod blend;
 mod encode;
 mod hdr;
 mod http;
 mod hvcc;
 mod job;
+mod layer;
 mod media;
 mod mux;
 mod overlay;

@@ -11,6 +11,7 @@ use ffmpeg_next as ffmpeg;
 
 use super::VideoSettings;
 use crate::Error;
+use crate::layer::Layer;
 use crate::profile::VideoCodec;
 
 /// The hardware encoders to try for a codec, in order.
@@ -45,14 +46,22 @@ impl Upload {
         Ok(Self(Some(frames)))
     }
 
-    /// `frame` uploaded and handed to the encoder, for VA-API; none for
-    /// NVENC, which is handed frames itself.
+    /// `frame`, with `layer` blended in where it shows, uploaded and
+    /// handed to the encoder, for VA-API; none for NVENC, which is handed
+    /// frames itself.
     pub fn send(
         &self,
         encoder: &mut ffmpeg::encoder::Video,
-        frame: &frame::Video,
+        frame: &mut frame::Video,
+        layer: &Layer,
     ) -> Option<Result<(), Error>> {
+        layer.blend(frame);
         self.0.as_ref().map(|frames| frames.send(encoder, frame))
+    }
+
+    /// Nothing's held back from the encoder.
+    pub fn flush(&mut self, _: &mut ffmpeg::encoder::Video) -> Result<(), Error> {
+        Ok(())
     }
 }
 

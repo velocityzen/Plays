@@ -18,6 +18,7 @@ use ffmpeg_safe::Layout;
 
 use crate::Error;
 use crate::hdr;
+use crate::layer::Layer;
 use crate::profile::{AudioCodec, Hdr, VideoCodec};
 use crate::sync::lock;
 
@@ -190,6 +191,8 @@ pub(crate) struct VideoEncoder {
     conversion_failed: bool,
     /// Where frames go on their way to the encoder.
     upload: os::Upload,
+    /// The subtitles drawn into its frames, blended into each.
+    layer: Layer,
 }
 
 // SAFETY: the encoder and scaler are used by one thread at a time, the job's.
@@ -272,6 +275,7 @@ impl VideoEncoder {
             converter: None,
             conversion_failed: false,
             upload,
+            layer: Layer::new((settings.width, settings.height)),
         })
     }
 
@@ -286,6 +290,11 @@ impl VideoEncoder {
     /// The size it encodes pictures at.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// What the subtitles are drawn into, blended into each frame encoded.
+    pub fn layer(&mut self) -> &mut Layer {
+        &mut self.layer
     }
 
     /// A decoded frame at the encoder's size and in its format, NV12 or
@@ -380,7 +389,7 @@ impl VideoEncoder {
             picture::Type::None
         });
 
-        if let Some(sent) = self.upload.send(&mut self.encoder, &frame) {
+        if let Some(sent) = self.upload.send(&mut self.encoder, &mut frame, &self.layer) {
             return sent;
         }
         self.encoder
@@ -389,6 +398,7 @@ impl VideoEncoder {
     }
 
     pub fn send_eof(&mut self) -> Result<(), Error> {
+        self.upload.flush(&mut self.encoder)?;
         self.encoder
             .send_eof()
             .map_err(|err| Error::Encode(format!("encoding: {err}")))

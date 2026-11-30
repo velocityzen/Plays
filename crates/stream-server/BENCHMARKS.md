@@ -8,11 +8,12 @@ script/kernel-code
 Each run's median: allocations, grows (reallocations), bytes allocated,
 time, and time per pixel of what's blended. Divan's `AllocProfiler`
 counts them. A cast's re-encoded frames are 1080p here, NV12 in SDR or
-P010 in HDR10. What shows is drawn into patches of a frame once, when it
-starts showing, and those are blended into each frame while it shows.
+P010 in HDR10. What shows is drawn once, when it starts showing, and
+blended into each frame while it shows: on Linux, into patches of a
+frame on the CPU; on macOS, into a layer on the GPU (`gpu::`).
 
 Measured with MM-695 and MM-696, on an Apple M4 Max, macOS 27.2, Rust
-1.100.
+1.100; the GPU's with MM-703.
 
 ## overlay, drawn when it shows
 
@@ -32,6 +33,34 @@ Measured with MM-695 and MM-696, on an Apple M4 Max, macOS 27.2, Rust
 | `text_into_nv12` | 0 | 46.7 µs | 0.51 ns |
 | `text_into_p010` | 0 | 46.8 µs | 0.51 ns |
 
+## On the GPU, drawn when it shows
+
+Each pass waited for. The median of three runs of 300 samples: a pass's
+time swings with the GPU's clocks.
+
+| | Allocations | Grows | Bytes | Time |
+|-|-:|-:|-:|-:|
+| `gpu::pgs_line_drawn`: its indices and palette uploaded, scaled into the layer | 5 | 0 | 37.8 KB | 235 µs |
+| `gpu::pgs_line_drawn_in_hdr10` | 5 | 0 | 37.8 KB | 208 µs |
+| `gpu::text_drawn`: drawn by gpui's renderer, into the layer | 38 | 10 | 34.9 KB | 444 µs |
+| `gpu::text_drawn_in_hdr10` | 38 | 10 | 34.9 KB | 347 µs |
+
+## On the GPU, blended into a frame
+
+Each frame copied into a pixel buffer, and the layer blended into it
+where something's drawn, while the next is copied. The copy alone is
+what FFmpeg's VideoToolbox encoders did with a frame before; before, a
+frame took it and the CPU's blend above.
+
+| | Allocations | Time | Before |
+|-|-:|-:|-:|
+| `gpu::nothing_into_nv12`: the copy alone | 0 | 78.5 µs | |
+| `gpu::nothing_into_p010` | 0 | 143 µs | |
+| `gpu::pgs_line_into_nv12` | 0 | 103 µs | 178 µs |
+| `gpu::pgs_line_into_p010` | 0 | 166 µs | 243 µs |
+| `gpu::text_into_nv12` | 0 | 96.3 µs | 125 µs |
+| `gpu::text_into_p010` | 0 | 168 µs | 190 µs |
+
 ## The code
 
 `script/kernel-code`, as in the hdr crate's. A patch keeps its chroma
@@ -40,6 +69,6 @@ the blend is also built for AVX2, picked at run time (MM-690).
 
 | Kernel | Instructions | Vector ops | Scalar float ops | Divides, roots | Bounds checks | Calls |
 |-|-:|-:|-:|-:|-:|-|
-| `overlay::blend (luma and chroma)` | 915 | 324 | 70 | 0 | 0 | extent 4, _av_frame_make_writable 2, expect_failed 2, ten_bit 1 |
-| `overlay::patch` | 1095 | 75 | 53 | 8 | 1 | taps 2, bzero 1, encode 1, memset 1, new 1 |
-| `Tiles::blend_span` | 164 | 6 | 10 | 0 | 0 | calloc 1, into_boxed_slice 1 |
+| `blend::blend (luma and chroma)` | 910 | 324 | 70 | 0 | 0 | plane_mut 2, expect_failed 2 |
+| `blend::patch` | 945 | 61 | 19 | 0 | 1 | placed 1, colors 1, from_elem 1, memset 1, new 1 |
+| `Tiles::blend_span` | 134 | 5 | 10 | 0 | 0 | from_elem 1, into_boxed_slice 1 |

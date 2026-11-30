@@ -1,17 +1,30 @@
 //! Subtitles drawn into a cast's frames as its re-encoding draws them,
-//! for the benchmarks: a bitmap or text drawn into patches of a frame, as
-//! when what shows changes, and those blended into each frame.
+//! for the benchmarks: a bitmap or text drawn into patches of a frame on
+//! the CPU, as when what shows changes, and those blended into each frame;
+//! and on macOS, drawn into the frames' layer on the GPU, and each frame
+//! copied into a pixel buffer and the layer blended into it.
+
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
 
 use ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
 use ffmpeg::ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
+#[cfg(target_os = "macos")]
+use gpui::{SharedString, TextSystem, WindowTextSystem};
 use subtitles::render::raster::Target;
+#[cfg(target_os = "macos")]
+use subtitles::{Matrix, Showing, SubtitleStyle, YCbCr, render::Places};
 
+use crate::blend::{self, Patch, Tiles};
 use crate::encode::Colors;
-use crate::overlay::{self, Coding, Image, Patch};
-use crate::text::Tiles;
+#[cfg(target_os = "macos")]
+use crate::layer::{self, Blend, Frames, Layer, Text};
+use crate::overlay::{Coding, Image};
+#[cfg(target_os = "macos")]
+use crate::text::Picture;
 
 /// What's drawn into frames: their patches.
 pub struct Drawn(Vec<Patch>);
@@ -86,7 +99,7 @@ impl Bitmap {
         let coding = coding(size.1, ten_bit);
         let size = (size.0 as usize, size.1 as usize);
         Drawn(
-            overlay::patch(&self.image, (self.canvas, [0.0, 1.0]), size, &coding)
+            blend::patch(&self.image, (self.canvas, [0.0, 1.0]), size, &coding)
                 .into_iter()
                 .collect(),
         )
@@ -127,5 +140,98 @@ impl Target for TextTiles {
 
 /// Blend `drawn` into `frame`, as into each frame while it shows.
 pub fn blend(frame: &mut frame::Video, drawn: &Drawn) {
-    overlay::blend(frame, &drawn.0);
+    blend::blend(frame, &drawn.0);
+}
+
+/// A cast's frames' layer on the GPU, and the pixel buffers its frames go
+/// to the encoder in, as macOS re-encodes them.
+#[cfg(target_os = "macos")]
+pub struct Gpu {
+    layer: Layer,
+    frames: Frames,
+    /// The last frame's blend, waited for as the next frame's sent.
+    blending: Option<Blend>,
+    coding: Coding,
+    picture: Picture,
+    places: Places,
+    /// How many sets have been drawn.
+    sets: u64,
+}
+
+#[cfg(target_os = "macos")]
+impl Gpu {
+    /// For frames of `size`: P010 in HDR10 if `ten_bit`, else NV12 in SDR.
+    pub fn new(size: (u32, u32), ten_bit: bool) -> Self {
+        let format = if ten_bit { Pixel::P010LE } else { Pixel::NV12 };
+        let ycbcr = YCbCr {
+            matrix: Matrix::Bt709,
+            full_range: false,
+        };
+        Self {
+            layer: Layer::new(size),
+            frames: Frames::new(format, size).expect("pixel buffers"),
+            blending: None,
+            coding: coding(size.1, ten_bit),
+            picture: Picture::new(size, ycbcr),
+            places: Places::default(),
+            sets: 0,
+        }
+    }
+
+    /// `bitmap` drawn into the layer, as when its display set starts
+    /// showing.
+    pub fn draw_bitmap(&mut self, bitmap: &Bitmap) {
+        self.sets += 1;
+        let images = std::slice::from_ref(&bitmap.image);
+        let placement = (bitmap.canvas, [0.0, 1.0]);
+        let drawn = layer::Drawn::Set(self.sets);
+        self.layer
+            .draw_images(drawn, images, placement, &self.coding);
+        assert!(self.layer.shows(), "drawn");
+    }
+
+    /// `cues` drawn into the layer by gpui's renderer, in `style` and
+    /// `font`, laid out by `text_system`, their glyphs rasterized by
+    /// `fonts`, as when they start showing.
+    pub fn draw_text(
+        &mut self,
+        cues: &Showing,
+        (style, font): (&SubtitleStyle, &SharedString),
+        text_system: &WindowTextSystem,
+        fonts: &Arc<TextSystem>,
+    ) {
+        let text = Text {
+            showing: Arc::clone(cues),
+            style,
+            font,
+            picture: &self.picture,
+            places: &mut self.places,
+            text_system,
+            fonts,
+        };
+        self.layer.draw_text(text, &self.coding);
+        text_system.finish_frame();
+        assert!(self.layer.shows(), "drawn");
+    }
+
+    /// `frame` copied into a pixel buffer, and what's drawn blended into
+    /// it, if anything is, as a frame goes to the encoder: the last
+    /// frame's blend waited for once this one's has started.
+    pub fn send(&mut self, frame: &frame::Video) {
+        let buffer = self.frames.copied(frame).expect("copied");
+        let blend = if self.layer.shows() {
+            let ten_bit = self.frames.ten_bit();
+            self.layer.blend(&buffer, ten_bit).expect("blended")
+        } else {
+            None
+        };
+        if let Some(last) = std::mem::replace(&mut self.blending, blend) {
+            last.done().expect("blended");
+        }
+    }
+
+    /// Nothing shows from now on.
+    pub fn clear(&mut self) {
+        self.layer.clear();
+    }
 }

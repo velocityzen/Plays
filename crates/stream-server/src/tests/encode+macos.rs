@@ -104,3 +104,55 @@ fn reshapes_dolby_visions_ipt_into_hdr10_or_sdr() {
     let scaled = scaled.scale(&white).unwrap();
     assert!(chroma(&scaled).iter().all(|c| c.abs_diff(neutral) <= 1));
 }
+
+/// Every frame reaches the encoder, in order, while subtitles show and
+/// after: a frame held while they're blended into it is sent with the
+/// next, and the last before the end.
+#[test]
+fn encodes_every_frame_while_subtitles_are_blended_in() {
+    use crate::layer::Drawn;
+    use crate::overlay::{Coding, Image};
+    let mut encoder = video_encoder(false, None, false);
+    let line = Image {
+        x: 4,
+        y: 4,
+        width: 8,
+        height: 4,
+        indices: vec![1; 32],
+        palette: vec![0, 0xFFFF_FFFF],
+    };
+    let coding = Coding::of(None, 16);
+    let mut packet = Packet::empty();
+    let mut sent = Vec::new();
+    // As a cast's loop does, each frame's packets taken before the next.
+    let mut drain = |encoder: &mut VideoEncoder| {
+        while encoder.receive(&mut packet) {
+            sent.push(packet.pts().unwrap());
+        }
+    };
+    for pts in 0..12 {
+        match pts {
+            2 | 8 => encoder.layer().draw_images(
+                Drawn::Set(pts as u64),
+                std::slice::from_ref(&line),
+                ((32, 16), [0.0, 1.0]),
+                &coding,
+            ),
+            5 => encoder.layer().clear(),
+            _ => {}
+        }
+        let mut frame = frame::Video::new(Pixel::NV12, 32, 16);
+        for (plane, value) in [(0, 60), (1, 128)] {
+            ffmpeg_safe::plane_mut(&mut frame, plane)
+                .unwrap()
+                .0
+                .fill(value);
+        }
+        encoder.encode(frame, pts, pts == 0).unwrap();
+        drain(&mut encoder);
+    }
+    encoder.send_eof().unwrap();
+    drain(&mut encoder);
+    sent.sort_unstable();
+    assert_eq!(sent, (0..12).collect::<Vec<_>>());
+}
