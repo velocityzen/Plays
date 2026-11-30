@@ -505,18 +505,18 @@ fn blends_into_nv12_in_limited_range() {
     let (width, height) = (8, 4);
     let mut luma = vec![100u8; width * height];
     let mut chroma = vec![128u8; width * height / 2];
-    let patch = Patch {
-        x: 2,
-        y: 0,
-        width: 2,
-        height: 2,
-        pixels: vec![
+    let patch = Patch::new(
+        2,
+        0,
+        2,
+        2,
+        vec![
             [1.0, 0.0, 0.0, 1.0],
             [0.5, 0.0, 0.25, 0.5],
             [0.0, 0.0, 0.0, 1.0],
             [0.0; 4],
         ],
-    };
+    );
     blend_luma(&mut luma, width, &patch, false);
     blend_chroma(&mut chroma, width, &patch, false);
     assert_eq!(&luma[..width], &[100, 100, 235, 168, 100, 100, 100, 100]);
@@ -539,13 +539,7 @@ fn blends_into_p010_in_its_top_ten_bits() {
             sample.copy_from_slice(&(512u16 << 6).to_le_bytes());
         }
     }
-    let patch = Patch {
-        x: 0,
-        y: 0,
-        width: 2,
-        height: 2,
-        pixels: vec![[1.0, 0.0, 0.0, 1.0]; 4],
-    };
+    let patch = Patch::new(0, 0, 2, 2, vec![[1.0, 0.0, 0.0, 1.0]; 4]);
     blend_luma(&mut luma, 4, &patch, true);
     blend_chroma(&mut chroma, 4, &patch, true);
     assert_eq!(u16::from_le_bytes([luma[0], luma[1]]), 940 << 6);

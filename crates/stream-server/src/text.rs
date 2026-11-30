@@ -256,13 +256,7 @@ impl Tiles {
                     .filter(|(at, _)| at % TILE < width && at / TILE < height)
                     .map(|(_, pixel)| coding.ycbcr(pixel))
                     .collect();
-                Some(Patch {
-                    x,
-                    y,
-                    width,
-                    height,
-                    pixels,
-                })
+                Some(Patch::new(x, y, width, height, pixels))
             })
             .collect()
     }
@@ -278,18 +272,43 @@ impl Target for Tiles {
     }
 
     fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        self.blend_span(x, y, signal, &[alpha]);
+    }
+
+    fn blend_span(&mut self, x: usize, y: usize, signal: [f32; 3], alphas: &[f32]) {
         let (width, height) = self.size;
-        if alpha <= 0.0 || x >= width || y >= height {
+        if x >= width || y >= height {
             return;
         }
-        let tile = self.tiles[y / TILE * width.div_ceil(TILE) + x / TILE]
-            .get_or_insert_with(|| vec![[0.0; 4]; TILE * TILE].into_boxed_slice());
-        let pixel = &mut tile[y % TILE * TILE + x % TILE];
-        let alpha = alpha.min(1.0);
-        for (value, signal) in pixel.iter_mut().zip(signal) {
-            *value = signal * alpha + *value * (1.0 - alpha);
+        let alphas = &alphas[..alphas.len().min(width - x)];
+        let row = y / TILE * width.div_ceil(TILE);
+        // A tile's row at a time, each tile made when something shows in it.
+        let (mut from, mut alphas) = (x, alphas);
+        while !alphas.is_empty() {
+            let (these, rest) = alphas.split_at((TILE - from % TILE).min(alphas.len()));
+            alphas = rest;
+            let at = from;
+            from += these.len();
+            if these.iter().all(|&alpha| alpha <= 0.0) {
+                continue;
+            }
+            let Some(tile) = self.tiles.get_mut(row + at / TILE) else {
+                return;
+            };
+            let tile = tile.get_or_insert_with(|| vec![[0.0; 4]; TILE * TILE].into_boxed_slice());
+            let start = y % TILE * TILE + at % TILE;
+            let pixels = tile.get_mut(start..start + these.len()).unwrap_or_default();
+            for (pixel, &alpha) in pixels.iter_mut().zip(these) {
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let alpha = alpha.min(1.0);
+                for (value, signal) in pixel.iter_mut().zip(signal) {
+                    *value = signal * alpha + *value * (1.0 - alpha);
+                }
+                pixel[3] = alpha + pixel[3] * (1.0 - alpha);
+            }
         }
-        pixel[3] = alpha + pixel[3] * (1.0 - alpha);
     }
 }
 

@@ -67,6 +67,13 @@ KERNELS = [
             ("bitmap::pixels", r"^subtitles::bitmap::palette::pixels$"),
         ]),
     ]),
+    ("stream-server", ["testing"], [
+        ("overlay", [
+            ("overlay::blend (luma and chroma)", r"^stream_server::overlay::blend$"),
+            ("overlay::patch", r"^stream_server::overlay::patch$"),
+            ("Tiles::blend_span", r"^<stream_server::text::Tiles as .*Target>::blend_span$"),
+        ]),
+    ]),
 ]
 
 

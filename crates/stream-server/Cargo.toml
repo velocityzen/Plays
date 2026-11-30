@@ -9,6 +9,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# `testing`: subtitles drawn into frames and blended, for the benchmarks.
+testing = []
+
 [dependencies]
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
 ffmpeg-next = { version = "9.1", default-features = false, features = [
@@ -45,5 +49,14 @@ gpui = { version = "0.2.2", features = ["test-support"] }
 hdr = { path = "../hdr", features = ["testing"] }
 # PGS tracks made from bytes.
 subtitles = { path = "../subtitles", features = ["gpui", "testing"] }
+# Benchmarks, with each run's allocations counted, as the subtitles crate's.
+divan = { version = "0.1", default-features = false }
 # The property tests.
 hegeltest = "0.54"
+
+# The benchmarks: `cargo bench -p stream-server --features testing`;
+# BENCHMARKS.md has their numbers.
+[[bench]]
+name = "overlay"
+harness = false
+required-features = ["testing"]

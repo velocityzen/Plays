@@ -35,6 +35,8 @@ mod segments;
 mod server;
 mod subtitles;
 mod sync;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 mod text;
 
 #[cfg(test)]

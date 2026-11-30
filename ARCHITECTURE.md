@@ -671,7 +671,7 @@ flowchart LR
 - `hvcc.rs`: HEVC's record given the parameter sets its samples alone carry
 - `job.rs`: segments made three ahead of the device; a seek starts another
 - `overlay.rs`: bitmap subtitles drawn into the video, re-encoded for them;
-  a file's read as it plays
+  a file's read as it plays; its times: `crates/stream-server/BENCHMARKS.md`
 - `adjust.rs`: the block's crop, aspect, turns, flips and gamma, re-encoded
 - `hdr.rs`: HDR fitted to SDR for a device not given it, as Plays shows it,
   coded for BT.1886; Dolby Vision's IPT reshaped into HDR10 or SDR
