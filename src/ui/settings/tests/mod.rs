@@ -27,7 +27,7 @@ use crate::ui::about::{self, REPOSITORY};
 use crate::ui::displays;
 use crate::ui::testing::{self, click, open_about, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
-use crate::ui::theme::settings::SIDEBAR_WIDTH;
+use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};
 use crate::ui::workspace::forget_settings_place;
 
 #[cfg(target_os = "macos")]
@@ -984,12 +984,17 @@ fn where_the_app_draws_the_decorations_the_pane_title_is_the_title_bar(cx: &mut 
     click(&mut settings, "settings-title");
     assert_eq!(settings.moves(), 1);
     let title = testing::find(&mut settings, "settings-title");
+    let [(line, _), _] = title_and_first_row(&mut settings);
     for button in ["minimize-window", "zoom-window", "close-window"] {
         let at = testing::find(&mut settings, button);
         assert!(at.left() >= title.right(), "{button} after the title");
         assert!(
             at.top() >= title.top() && at.bottom() <= title.bottom(),
             "{button} in its row"
+        );
+        assert!(
+            (at.center().y - line.center().y).abs() <= px(0.5),
+            "{button} on the title's line: {at:?}, {line:?}"
         );
     }
     click(&mut settings, "close-window");
@@ -998,4 +1003,50 @@ fn where_the_app_draws_the_decorations_the_pane_title_is_the_title_bar(cx: &mut 
         .into_iter()
         .any(|window| window.downcast::<super::SettingsView>().is_some());
     assert!(!open, "closed");
+}
+
+/// The pane's title as drawn, then the sidebar's first row: each line's
+/// bounds and baseline.
+fn title_and_first_row(settings: &mut VisualTestContext) -> [(Bounds<Pixels>, Pixels); 2] {
+    let lines: Vec<_> = settings.update(|window, _| {
+        let baselines = window.painted_text_baselines();
+        window
+            .painted_text()
+            .into_iter()
+            .zip(baselines)
+            .map(|((_, bounds), (_, baseline))| (bounds, baseline))
+            .collect()
+    });
+    // Each the topmost line on its side of the sidebar's edge.
+    let topmost = |in_sidebar: bool| {
+        lines
+            .iter()
+            .copied()
+            .filter(|(bounds, _)| (bounds.left() < SIDEBAR_WIDTH) == in_sidebar)
+            .min_by(|a, b| a.0.top().partial_cmp(&b.0.top()).expect("a number"))
+            .expect("a line")
+    };
+    [topmost(false), topmost(true)]
+}
+
+#[test]
+fn the_pane_title_is_in_line_with_the_traffic_lights_or_on_the_sidebars_first_row() {
+    let (_, mut cx) = testing::start(&mut TestAppContext::with_native_text());
+    let mut settings = open_settings(&mut cx);
+    let [(title, title_baseline), (row, row_baseline)] = title_and_first_row(&mut settings);
+    if cfg!(target_os = "macos") {
+        // Where a line lands is rounded to the screen's pixels.
+        let pixel = px(1. / settings.update(|window, _| window.scale_factor()));
+        assert!(
+            (title.center().y - TITLE_HEIGHT / 2.).abs() <= pixel / 2.,
+            "in line with the traffic lights: {title:?}"
+        );
+        assert!(row.top() >= TITLE_HEIGHT, "the sidebar under them: {row:?}");
+    } else {
+        // To the pixel's part: both lines start at the same pixel.
+        assert!(
+            (title_baseline - row_baseline).abs() <= px(0.01),
+            "the title's baseline, {title_baseline:?}, the first row's, {row_baseline:?}"
+        );
+    }
 }

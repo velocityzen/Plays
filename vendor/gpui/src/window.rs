@@ -688,6 +688,9 @@ pub(crate) struct Frame {
     /// Plays: what each line in `painted_text` was clipped to.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text_clips: Vec<Bounds<Pixels>>,
+    /// Plays: where the baseline of each line in `painted_text` is.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) painted_text_baselines: Vec<Pixels>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -739,6 +742,8 @@ impl Frame {
             painted_text: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             painted_text_clips: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_text_baselines: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -770,6 +775,7 @@ impl Frame {
             self.debug_bounds.clear();
             self.painted_text.clear();
             self.painted_text_clips.clear();
+            self.painted_text_baselines.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3308,6 +3314,19 @@ impl Window {
             .iter()
             .zip(&frame.painted_text_clips)
             .map(|((text, _), clip)| (text.clone(), *clip))
+            .collect()
+    }
+
+    /// Plays: each line of text the window drew last, as `painted_text`
+    /// has them, with where its first row's baseline is, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_text_baselines(&self) -> Vec<(SharedString, Pixels)> {
+        let frame = &self.rendered_frame;
+        frame
+            .painted_text
+            .iter()
+            .zip(&frame.painted_text_baselines)
+            .map(|((text, _), baseline)| (text.clone(), *baseline))
             .collect()
     }
 

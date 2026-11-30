@@ -31,9 +31,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, Global, KeyDownEvent, Point, ScrollHandle,
-    SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
-    div, rgb, white,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, Font, Global, KeyDownEvent, Pixels, Point,
+    ScrollHandle, SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions, div, font, rgb, white,
 };
 
 use super::APP_ID;
@@ -278,6 +278,9 @@ impl SettingsView {
                     .px_1p5()
                     .superellipse(radius::FRAME)
                     .text_sm()
+                    // As tall as the row, for the pane's title to sit on
+                    // the first's baseline.
+                    .line_height(SIDEBAR_ROW_HEIGHT)
                     .map(|this| {
                         if selected {
                             this.bg(theme.accent).text_color(white())
@@ -303,6 +306,29 @@ impl SettingsView {
     }
 }
 
+/// How much higher than the sidebar's first row's the pane's title's line
+/// is centred for their baselines to meet: the bigger letters' baseline
+/// lies further below their middle.
+fn title_lift(theme: &Theme, window: &Window) -> Pixels {
+    baseline_below_middle(TextStyle::text_title, theme, window)
+        - baseline_below_middle(Styled::text_sm, theme, window)
+}
+
+/// How far below the middle of a line of text in `style` its baseline lies.
+fn baseline_below_middle(style: fn(Div) -> Div, theme: &Theme, window: &Window) -> Pixels {
+    let text = style(div()).text_style().clone().unwrap_or_default();
+    let rem = window.rem_size();
+    let size = text.font_size.map_or(rem, |size| size.to_pixels(rem));
+    let font = Font {
+        weight: text.font_weight.unwrap_or_default(),
+        ..font(theme.font.clone())
+    };
+    let system = window.text_system();
+    let id = system.resolve_font(&font);
+    // The descent is below the baseline, so negative.
+    (system.ascent(id, size) + system.descent(id, size)) / 2.
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
@@ -311,6 +337,19 @@ impl Render for SettingsView {
         let pane = PANES[index];
         let pane_id = ("settings-pane", index);
         let app_drawn = drawn_by_app(window);
+        // Where the title's line is, and the window's buttons on it, and
+        // how tall: in line with the traffic lights on macOS; elsewhere
+        // over the sidebar's first row's, from its top, shorter by twice
+        // the lift for their baselines to meet. Both lines start at the
+        // same pixel, which a line moved by part of one wouldn't.
+        let (title_top, title_line) = if cfg!(target_os = "macos") {
+            ((TITLE_HEIGHT - SIDEBAR_ROW_HEIGHT) / 2., SIDEBAR_ROW_HEIGHT)
+        } else {
+            (
+                SIDEBAR_TOP,
+                SIDEBAR_ROW_HEIGHT - title_lift(&theme, window) * 2.,
+            )
+        };
         let rows = div()
             // Each pane scrolls on its own and opens at the top.
             .id(pane_id)
@@ -334,14 +373,12 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .child(
-                // In line with the traffic lights on macOS, like a title;
-                // the window's title bar where the app draws its
+                // The window's title bar where the app draws its
                 // decorations.
                 div()
                     .flex_none()
                     .h(TITLE_HEIGHT)
                     .flex()
-                    .items_center()
                     .child(
                         div()
                             .id("settings-title")
@@ -349,9 +386,9 @@ impl Render for SettingsView {
                             .flex_1()
                             .h_full()
                             .px_5()
-                            .flex()
-                            .items_center()
+                            .pt(title_top)
                             .text_title()
+                            .line_height(title_line)
                             .child(pane.name())
                             .when(app_drawn, moves_window),
                     )
@@ -360,6 +397,8 @@ impl Render for SettingsView {
                             window_buttons(Controls::ALL, &theme, |_, window, _| {
                                 window.remove_window();
                             })
+                            .mt(title_top)
+                            .h(title_line)
                             .pr_2(),
                         )
                     }),

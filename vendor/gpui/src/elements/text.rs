@@ -501,6 +501,13 @@ impl TextLayout {
                 ));
                 let clip = window.content_mask().bounds;
                 window.next_frame.painted_text_clips.push(clip);
+                // As `paint_line` puts it.
+                let layout = &line.layout.unwrapped_layout;
+                let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
+                window
+                    .next_frame
+                    .painted_text_baselines
+                    .push(line_origin.y + padding_top + layout.ascent);
             }
             line_origin.y += line.size(line_height).height;
         }
