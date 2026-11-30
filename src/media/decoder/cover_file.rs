@@ -1,8 +1,9 @@
 //! Cover art kept beside a sound file, as music folders often have it:
 //! `cover.jpg`, `.jpeg`, `.png`, `.tif` or `.tiff`, named in any case. It
 //! shows for a file with no picture of its own: neither cover art in its
-//! tags nor video. It is looked for, and decoded, on a thread of its own,
-//! as a picture can be large and the folder on a share far away.
+//! tags, FFmpeg's or one it passes over in an MP4's (`cover_tag`), nor
+//! video. Those are looked for, and decoded, on a thread of their own, as
+//! a picture can be large and the folder on a share far away.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use ffmpeg::{Packet, media};
 use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 
+use super::cover_tag;
 use super::video::VideoDecoder;
 use super::{Shared, Source, StreamInfo, open_input};
 use crate::media::source::is_file;
@@ -24,9 +26,10 @@ const NAME: &str = "cover";
 /// The extensions a cover file can have, the one picked first first.
 const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
 
-/// Look for the cover beside `source`, a file, and show it as `shared`'s,
-/// scaled down to `max_short_side`.
-pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option<u32>) {
+/// Look for the cover of `source`, a file, and show it as `shared`'s,
+/// scaled down to `max_short_side`: in its tags, where it's an MP4
+/// (`mp4`), else beside it.
+pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option<u32>, mp4: bool) {
     let Source::File(file) = source else {
         return;
     };
@@ -35,12 +38,29 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option
     let _ = thread::Builder::new()
         .name("cover file".into())
         .spawn(move || {
-            let Some(path) = find(&beside) else {
-                return;
-            };
-            match open(&path, max_short_side) {
-                Ok(cover) => shared.set_cover(cover),
-                Err(err) => log::warn!("{}: not showing it as the cover: {err:#}", path.display()),
+            let tagged = mp4
+                .then(|| cover_tag::open(&beside, max_short_side))
+                .flatten()
+                .and_then(|opened| {
+                    opened
+                        .inspect_err(|err| {
+                            log::warn!(
+                                "{}: not showing the cover in its tags: {err:#}",
+                                beside.display()
+                            );
+                        })
+                        .ok()
+                });
+            let cover = tagged.or_else(|| {
+                let path = find(&beside)?;
+                open(&path, max_short_side)
+                    .inspect_err(|err| {
+                        log::warn!("{}: not showing it as the cover: {err:#}", path.display())
+                    })
+                    .ok()
+            });
+            if let Some(cover) = cover {
+                shared.set_cover(cover);
             }
         })
         .inspect_err(|err| log::warn!("{}: not looking for a cover: {err}", file.display()));

@@ -103,7 +103,8 @@ Threads:
 - Per audio output: one opening its devices (`src/app/audio.rs`), and one
   mixing: cpal's callback, AirPlay's, or a silent one (`src/media/output.rs`)
 - Subtitle file readers, while a video opens (`src/media/external.rs`)
-- A cover file finder for sound files (`src/media/decoder/cover_file.rs`)
+- A cover finder for sound files: in an MP4's tags where FFmpeg passes it
+  over (`cover_tag.rs`), else beside it (`src/media/decoder/cover_file.rs`)
 - Per casting block: its link (`src/cast/link.rs`); each crate has its own
 - Stream server: one per HTTP connection, one per segment job
 

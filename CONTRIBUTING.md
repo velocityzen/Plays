@@ -232,7 +232,7 @@ mod tests;
 
 - `src/media/tests/`: the engine, tracks, subtitles, delays, colors, HDR, streams,
   playlist files, speed, probes; `player.rs`, each kind of stream
-- `src/media/decoder/tests/`: cover files, timestamps, seeks, frame conversion
+- `src/media/decoder/tests/`: cover files and tags, timestamps, seeks, frame conversion
 - `src/ui/tests/`: screenshots, framing, PQ and HLG math, the text field and IME
 - `src/ui/components/tests/`: panels' looks in pixels, `gpui::render_offscreen` (macOS)
 - `src/ui/pip/tests/`: Picture in Picture's subtitles

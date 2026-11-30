@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::mp4;
+use crate::mp4::{each_box, read_span};
 
 /// The sample entries read: WebVTT's and timed text's.
 pub const CODES: [[u8; 4]; 2] = [*b"wvtt", *b"tx3g"];
@@ -183,44 +183,6 @@ fn first_entry<F: Read + Seek>(
     let mut entry = vec![0; usize::try_from(length).ok()?];
     read_span(file, (content, content + length), &mut entry)?;
     Some((code, entry))
-}
-
-/// Into `buffer`, as much of `span` as it holds; none if it can't be read.
-fn read_span<'a, F: Read + Seek>(
-    file: &mut F,
-    (start, end): (u64, u64),
-    buffer: &'a mut [u8],
-) -> Option<&'a [u8]> {
-    let length = usize::try_from(end - start).map_or(buffer.len(), |l| l.min(buffer.len()));
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let buffer = &mut buffer[..length];
-    file.read_exact(buffer).ok()?;
-    Some(buffer)
-}
-
-/// `each` box from `span`'s start to its end, its type and the span of
-/// its content, as far as they're whole and their headers can be read.
-fn each_box<F: Read + Seek>(
-    file: &mut F,
-    (mut at, end): (u64, u64),
-    each: &mut impl FnMut(&mut F, [u8; 4], (u64, u64)),
-) {
-    while at.checked_add(8).is_some_and(|after| after <= end) {
-        let mut header = [0; 16];
-        let Some(header) = read_span(file, (at, end), &mut header) else {
-            return;
-        };
-        let Some((kind, length, size)) = mp4::header(header) else {
-            return;
-        };
-        let content = at + u64::from(length);
-        let next = size.map_or(Some(end), |size| at.checked_add(size));
-        let Some(next) = next.filter(|next| *next <= end) else {
-            return;
-        };
-        each(file, kind, (content, next));
-        at = next;
-    }
 }
 
 #[cfg(test)]

@@ -36,7 +36,7 @@ mod cue;
 pub mod demuxed;
 pub mod moov;
 pub mod mov_text;
-mod mp4;
+pub mod mp4;
 #[cfg(feature = "gpui")]
 pub mod render;
 pub mod sami;
