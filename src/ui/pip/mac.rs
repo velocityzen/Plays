@@ -648,7 +648,7 @@ impl Pip {
     pub fn show(&mut self, picture: &Picture, framing: &Framing) {
         // Converted frames have it already; surfaces get it as drawn.
         let gamma = match picture {
-            Picture::Surface(surface) => surface.gamma(),
+            Picture::Frame(surface) => surface.gamma(),
             Picture::Image(_) => 1.0,
         };
         let shown = (picture.id(), *framing, gamma.to_bits(), self.revision);
@@ -657,7 +657,7 @@ impl Pip {
         }
         self.shown = Some(shown);
         let (buffer, reshaping) = match picture {
-            Picture::Surface(surface) => (surface.buffer().clone(), surface.reshaping()),
+            Picture::Frame(surface) => (surface.buffer().clone(), surface.reshaping()),
             Picture::Image(image) => match self.copy_image(image) {
                 Ok(buffer) => (buffer, None),
                 Err(err) => {

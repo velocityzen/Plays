@@ -26,6 +26,10 @@ use crate::ui::testing::{self, OPEN_WAIT, click, find, hover, painted, press, sh
 use crate::ui::theme::motion::CAST_POLL;
 use crate::ui::workspace::Workspace;
 
+#[cfg(target_os = "macos")]
+#[path = "casting+macos.rs"]
+mod macos;
+
 /// The app with a fake protocol that has found a TV, and `file` open in
 /// its window, playing or paused.
 fn start(
@@ -468,47 +472,6 @@ fn a_device_that_takes_only_files_keeps_the_delay_and_adjustments_here(cx: &mut 
     assert_eq!(loads(&fake, &tv).len(), 1, "the file goes as it is");
 }
 
-/// Turned here, the picture is turned there: re-encoded, served again
-/// from where it was.
-#[cfg(target_os = "macos")]
-#[gpui::test]
-fn adjusting_the_picture_has_the_video_re_encoded_to_show_it(cx: &mut TestAppContext) {
-    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
-    let view = block(window, &cx);
-    let first = cast(window, &mut cx, &fake, &tv);
-    assert_eq!(first.segments, None, "the file as it is");
-
-    view.update(&mut cx, |view, cx| view.rotate(1, cx));
-    wait(&mut cx, "it to load again", |_| {
-        loads(&fake, &tv).len() == 2
-    });
-    let turned = loads(&fake, &tv).remove(1);
-    assert!(turned.segments.is_some(), "re-encoded into HLS");
-    wait(&mut cx, "the block to say it goes", |cx| {
-        stays_here(window, cx).is_empty()
-    });
-
-    // Back as the file is, it goes as it is again.
-    view.update(&mut cx, |view, cx| view.reset_picture(cx));
-    wait(&mut cx, "it to load again", |_| {
-        loads(&fake, &tv).len() == 3
-    });
-    assert_eq!(loads(&fake, &tv).remove(2).segments, None);
-
-    // Another gamma for its kind of video re-encodes it too. The window
-    // takes it as its own first, so the gamma every test's picture is
-    // drawn with stays as it is.
-    window
-        .update(&mut cx, |workspace, _, _| workspace.gamma = [1.5, 1.0])
-        .unwrap();
-    cx.update(|_, cx| cx.global_mut::<Settings>().sdr_gamma = 1.5);
-    view.update(&mut cx, |view, cx| view.picture_settings_changed(cx));
-    wait(&mut cx, "it to load again", |_| {
-        loads(&fake, &tv).len() == 4
-    });
-    assert!(loads(&fake, &tv).remove(3).segments.is_some());
-}
-
 /// What a Picture in Picture window's button asks of `view`.
 fn pip_button(cx: &mut VisualTestContext, view: &Entity<PlayerView>, event: PipEvent) {
     view.update_in(cx, |view, window, cx| view.on_pip_event(event, window, cx));
@@ -763,59 +726,6 @@ fn bitmap_subtitles_stay_here_on_a_device_that_takes_only_files(cx: &mut TestApp
     });
     assert_eq!(loads(&fake, &tv).len(), 1, "the file goes as it is");
     assert_eq!(stays_here(window, &mut cx), [BITMAPS_STAY]);
-}
-
-#[cfg(target_os = "macos")]
-#[gpui::test]
-fn bitmap_subtitles_have_the_video_re_encoded_to_be_drawn_in(cx: &mut TestAppContext) {
-    let (window, mut cx, fake, tv) = start(cx, "clip-dvdsub.mkv", false);
-    let view = block(window, &cx);
-    view.update(&mut cx, |view, cx| {
-        view.select_track(TrackKind::Subtitle, None, cx)
-    });
-    let first = cast(window, &mut cx, &fake, &tv);
-    assert!(first.start < 0.01);
-    say(&fake, &tv, State::Paused, 1.25);
-    wait(&mut cx, "the bar to follow the TV", |cx| {
-        view.read_with(cx, |view, _| (view.position() - 1.25).abs() < 1e-9)
-    });
-
-    // Picked, they go drawn in: served again, at a URL of its own.
-    view.update(&mut cx, |view, cx| {
-        view.select_track(TrackKind::Subtitle, Some(2), cx)
-    });
-    wait(&mut cx, "it to load again", |_| {
-        loads(&fake, &tv).len() == 2
-    });
-    let drawn = loads(&fake, &tv).remove(1);
-    assert_ne!(drawn.url, first.url);
-    assert_eq!(drawn.subtitles, None, "nothing for the TV to show itself");
-    assert!((drawn.start - 1.25).abs() < 0.01, "from where it was");
-    assert_eq!(get(&first.url).0, 404, "the first is no longer served");
-    assert_eq!(get(&drawn.url).0, 200);
-    wait(&mut cx, "the block to say they go", |cx| {
-        !stays_here(window, cx).contains(&BITMAPS_STAY)
-    });
-
-    // Their forced events alone, drawn in again.
-    view.update(&mut cx, |view, cx| view.turn_forced(|_| true, cx));
-    wait(&mut cx, "it to load again", |_| {
-        loads(&fake, &tv).len() == 3
-    });
-    let forced = loads(&fake, &tv).remove(2);
-    assert_ne!(forced.url, drawn.url);
-    assert_eq!(forced.subtitles, None);
-
-    // Turned off, it is served again without them.
-    view.update(&mut cx, |view, cx| {
-        view.select_track(TrackKind::Subtitle, None, cx)
-    });
-    wait(&mut cx, "it to load again", |_| {
-        loads(&fake, &tv).len() == 4
-    });
-    let plain = loads(&fake, &tv).remove(3);
-    assert_ne!(plain.url, forced.url);
-    assert_eq!(get(&forced.url).0, 404);
 }
 
 /// Open the file before (`-1`) or after (`1`) the block's in its folder,

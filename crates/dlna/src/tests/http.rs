@@ -4,6 +4,10 @@ use std::time::Instant;
 
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[path = "http+macos.rs"]
+mod macos;
+
 #[test]
 fn urls_parse_and_join() {
     let url = Url::parse("http://192.0.2.7:9197/dmr").unwrap();
@@ -90,19 +94,6 @@ fn a_host_is_a_name_or_an_address_and_reads_back_as_written() {
         assert_eq!((url.host.as_str(), url.port), (host, port), "{text}");
         assert_eq!(Url::parse(&url.to_string()).as_ref(), Some(&url), "{text}");
     }
-}
-
-/// This computer's link-local address on its loopback, which macOS gives
-/// it: `fe80::1%lo0`.
-#[cfg(target_os = "macos")]
-fn link_local() -> SocketAddr {
-    use std::net::ToSocketAddrs;
-
-    ("fe80::1%lo0", 0)
-        .to_socket_addrs()
-        .unwrap()
-        .next()
-        .unwrap()
 }
 
 /// A server at `at` that answers one request with `answer`, and hands
@@ -195,14 +186,6 @@ fn the_way_to_this_computer() {
         local_address_towards((Ipv6Addr::LOCALHOST, 1900).into()).unwrap(),
         local
     );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn the_way_to_a_link_local_address_is_in_its_zone() {
-    let mut there = link_local();
-    there.set_port(1900);
-    assert_eq!(local_address_towards(there).unwrap(), link_local());
 }
 
 #[test]

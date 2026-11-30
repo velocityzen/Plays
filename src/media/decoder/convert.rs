@@ -37,15 +37,6 @@ pub(in crate::media) struct Scaler {
     tone_mapper: Option<hdr::ToneMapper>,
 }
 
-/// Whether frames go to gpui as their planes, for the GPU to convert:
-/// unless `PLAYS_GPU_CONVERSION=0`, which converts them on the CPU, as
-/// before, to compare the two.
-#[cfg(not(target_os = "macos"))]
-pub(super) fn gpu_conversion() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("PLAYS_GPU_CONVERSION").is_none_or(|v| v != "0"))
-}
-
 /// Convert a decoded frame to a BGRA image gpui can draw.
 pub(super) fn convert(
     scaler: &mut Option<Scaler>,

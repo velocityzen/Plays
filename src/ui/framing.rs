@@ -9,6 +9,11 @@ use subtitles::YCbCr;
 
 use crate::media::Orientation;
 
+// Picture in Picture's, and the tests'.
+#[cfg(any(target_os = "macos", test))]
+#[path = "framing+macos.rs"]
+mod macos;
+
 /// A shape, width over height, as the menus name it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ratio {
@@ -121,12 +126,6 @@ impl Framing {
     /// How the decoded picture is turned: the file's way, then the viewer's.
     pub fn orientation(&self) -> Orientation {
         self.orientation
-    }
-
-    /// The part of the turned picture kept, across and down, centered.
-    #[cfg(any(target_os = "macos", test))]
-    pub fn kept(&self) -> (f32, f32) {
-        self.kept
     }
 
     /// How wide the decoded picture shows for each unit tall, before it's

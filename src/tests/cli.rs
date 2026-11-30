@@ -21,6 +21,10 @@ use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;
 
+#[cfg(target_os = "macos")]
+#[path = "cli+macos.rs"]
+mod macos;
+
 /// Plays' version, as Cargo.toml has it.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -469,31 +473,6 @@ fn every_help(command: &mut clap::Command, help: &mut String) {
     for sub in command.get_subcommands_mut() {
         every_help(sub, help);
     }
-}
-
-#[test]
-#[cfg(target_os = "macos")]
-fn the_command_reference_is_current() {
-    let kept = include_str!("../../docs/commands.md");
-    assert!(
-        reference::reference() == kept,
-        "docs/commands.md isn't as the commands are: \
-         cargo run -- actions --markdown > docs/commands.md"
-    );
-    let ran = command_line(None, Unanswered::Fails, &["actions", "--markdown"]);
-    assert_eq!(ran.out, reference::reference());
-    #[cfg(debug_assertions)]
-    assert!(
-        api::find("app.show_components").is_some() && !kept.contains("app.show_components"),
-        "but not the commands for working on Plays, which release builds don't have"
-    );
-    let play = "#### Play/Pause\n\n`block.playback.play_pause`: ";
-    assert!(kept.contains(play), "each command under its title");
-    assert!(kept.contains("- Keys: Space, P\n"));
-    assert!(
-        kept.contains("  - `time` (a number, at least 0): "),
-        "arguments"
-    );
 }
 
 #[test]

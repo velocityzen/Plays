@@ -176,6 +176,42 @@ fn nothing_installed_is_swapped_for_nothing() {
 }
 
 #[test]
+fn an_update_moved_in_moves_the_install_aside_over_what_was_left() {
+    let scratch = Scratch::new();
+    let install = Install::at(scratch.join("Plays.app"));
+    fs::create_dir_all(scratch.join("Plays.app")).unwrap();
+    fs::write(scratch.join("Plays.app/version"), "0.1.0").unwrap();
+    fs::create_dir_all(install.old()).unwrap();
+    fs::write(install.old().join("version"), "0.0.1").unwrap();
+    fs::create_dir_all(install.staging()).unwrap();
+    fs::write(install.staging().join("version"), "0.2.0").unwrap();
+    swap_aside(&install.staging(), &install.path, &install.old()).unwrap();
+    assert_eq!(
+        fs::read_to_string(scratch.join("Plays.app/version")).unwrap(),
+        "0.2.0"
+    );
+    assert_eq!(
+        fs::read_to_string(install.old().join("version")).unwrap(),
+        "0.1.0"
+    );
+    assert_eq!(scratch.names(""), [".Plays.app.old", "Plays.app"]);
+}
+
+#[test]
+fn an_update_that_cant_move_in_puts_the_install_back() {
+    let scratch = Scratch::new();
+    let install = Install::at(scratch.join("Plays.app"));
+    fs::create_dir_all(scratch.join("Plays.app")).unwrap();
+    fs::write(scratch.join("Plays.app/version"), "0.1.0").unwrap();
+    assert!(swap_aside(&install.staging(), &install.path, &install.old()).is_err());
+    assert_eq!(
+        fs::read_to_string(scratch.join("Plays.app/version")).unwrap(),
+        "0.1.0"
+    );
+    assert_eq!(scratch.names(""), ["Plays.app"]);
+}
+
+#[test]
 fn clean_takes_the_leftovers_and_leaves_the_install() {
     let scratch = Scratch::new();
     let install = Install::at(scratch.join("Plays.app"));

@@ -9,9 +9,13 @@ use gpui::{ImageId, RenderImage};
 use rayon::prelude::*;
 
 #[cfg(target_os = "macos")]
-pub use super::videotoolbox::Surface;
+#[path = "picture+macos.rs"]
+mod os;
 #[cfg(not(target_os = "macos"))]
-pub use super::yuv::YuvPicture;
+#[path = "picture+linux.rs"]
+mod os;
+
+pub use os::Frame;
 
 /// A decoded picture, ready to draw.
 #[derive(Clone)]
@@ -19,23 +23,18 @@ pub enum Picture {
     /// BGRA pixels in memory; gpui uploads them to its texture atlas when
     /// drawn, and they must be dropped from it once off screen.
     Image(Arc<RenderImage>),
-    /// A hardware-decoded frame that stays in GPU memory and is drawn as is.
-    #[cfg(target_os = "macos")]
-    Surface(Surface),
-    /// A frame's Y'CbCr planes, which gpui uploads and converts on the GPU
-    /// as it draws them, with the gamma then.
-    #[cfg(not(target_os = "macos"))]
-    Yuv(YuvPicture),
+    /// A frame in the form the system's GPU draws it: on macOS one decoded
+    /// on the GPU that stays there and is drawn as is, on Linux its Y'CbCr
+    /// planes, which gpui uploads and converts as it draws them, with the
+    /// gamma then.
+    Frame(Frame),
 }
 
 /// Identifies a picture, to tell whether it is the one that was drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PictureId {
     Image(ImageId),
-    #[cfg(target_os = "macos")]
-    Surface(u64),
-    #[cfg(not(target_os = "macos"))]
-    Yuv(u64),
+    Frame(u64),
 }
 
 impl Picture {
@@ -46,20 +45,14 @@ impl Picture {
                 let size = image.size(0);
                 (size.width.0.max(0) as u32, size.height.0.max(0) as u32)
             }
-            #[cfg(target_os = "macos")]
-            Picture::Surface(surface) => surface.size(),
-            #[cfg(not(target_os = "macos"))]
-            Picture::Yuv(yuv) => yuv.size(),
+            Picture::Frame(frame) => frame.size(),
         }
     }
 
     pub fn id(&self) -> PictureId {
         match self {
             Picture::Image(image) => PictureId::Image(image.id),
-            #[cfg(target_os = "macos")]
-            Picture::Surface(surface) => PictureId::Surface(surface.id()),
-            #[cfg(not(target_os = "macos"))]
-            Picture::Yuv(yuv) => PictureId::Yuv(yuv.frame.id()),
+            Picture::Frame(frame) => PictureId::Frame(frame.id()),
         }
     }
 }

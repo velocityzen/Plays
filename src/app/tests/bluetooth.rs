@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[path = "bluetooth+macos.rs"]
+mod macos;
+
 #[test]
 fn a_paired_device_is_listed_under_the_output_it_will_have() {
     let id = output_id("00-00-5e-00-53-af");
@@ -58,16 +62,4 @@ fn those_that_play_sound_are_headphones_and_speakers() {
     assert!(!plays_sound(0x04, 0x04), "a microphone");
     assert!(!plays_sound(0x04, 0x09), "a set-top box");
     assert!(!plays_sound(0x01, 0x06), "a computer");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn leaves_bluetooth_be_outside_the_app() {
-    use super::mac::{connect, may_use, paired};
-
-    // The test binary's Info.plist, which it hasn't, says nothing
-    // of Bluetooth: macOS would stop it.
-    assert!(!may_use());
-    assert!(paired().is_empty());
-    assert!(connect("00-00-5e-00-53-01").is_err());
 }

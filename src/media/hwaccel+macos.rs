@@ -1,0 +1,24 @@
+//! VideoToolbox.
+
+use ffmpeg::codec;
+use ffmpeg::ffi::AVHWDeviceType as Kind;
+use ffmpeg_next as ffmpeg;
+
+/// Device types to try, best first.
+pub const KINDS: &[Kind] = &[Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX];
+
+/// Whether the hardware of `kind` decodes `id`, where it says:
+/// VideoToolbox does AV1 only on Apple chips from the M3 on.
+pub fn decodes(id: codec::Id, kind: Kind) -> bool {
+    #[link(name = "VideoToolbox", kind = "framework")]
+    unsafe extern "C" {
+        fn VTIsHardwareDecodeSupported(codec_type: u32) -> u8;
+    }
+    let codec_type = match id {
+        codec::Id::AV1 => u32::from_be_bytes(*b"av01"),
+        _ => return true,
+    };
+    // SAFETY: a plain query.
+    kind != Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX
+        || unsafe { VTIsHardwareDecodeSupported(codec_type) } != 0
+}

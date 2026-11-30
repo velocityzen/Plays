@@ -13,8 +13,6 @@ use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 
 use super::base_layer::BaseLayer;
-#[cfg(not(target_os = "macos"))]
-use super::convert::gpu_conversion;
 use super::convert::{Scaler, convert, output_size, set_aspect};
 use super::demux::packet_time;
 use super::layers::{Found, Layers};
@@ -23,12 +21,13 @@ use crate::media::enhancement::Composer;
 use crate::media::hwaccel;
 use crate::media::orientation::Orientation;
 use crate::media::picture::Picture;
+
 #[cfg(target_os = "macos")]
-use crate::media::videotoolbox;
+#[path = "video+macos.rs"]
+mod os;
 #[cfg(not(target_os = "macos"))]
-use crate::media::yuv::YuvConverter;
-#[cfg(target_os = "macos")]
-use crate::media::{dovi, hdr};
+#[path = "video+linux.rs"]
+mod os;
 
 /// Decoded video kept ahead of the playhead, by memory.
 const VIDEO_QUEUE_BYTES: usize = 32 * 1024 * 1024;
@@ -108,17 +107,8 @@ struct Pictures {
 struct Show {
     max_short_side: Option<u32>,
     scaler: Option<Scaler>,
-    /// Turns hardware frames into surfaces, created on first use; `Err` once
-    /// that failed, after which frames are copied to memory instead.
-    #[cfg(target_os = "macos")]
-    surfaces: Option<Result<videotoolbox::Converter, ()>>,
-    /// Turns HDR frames in memory into surfaces too, to show as bright; as
-    /// `surfaces`, `Err` once that failed.
-    #[cfg(target_os = "macos")]
-    uploads: Option<Result<videotoolbox::Converter, ()>>,
-    /// Hands frames to gpui as their planes, for the GPU to convert.
-    #[cfg(not(target_os = "macos"))]
-    planes: YuvConverter,
+    /// Hands frames to the GPU in the form the system draws them.
+    frames: os::Frames,
 }
 
 /// The hardware a decoder decodes on.
@@ -219,12 +209,7 @@ impl VideoDecoder {
                 show: Show {
                     max_short_side,
                     scaler: None,
-                    #[cfg(target_os = "macos")]
-                    surfaces: None,
-                    #[cfg(target_os = "macos")]
-                    uploads: None,
-                    #[cfg(not(target_os = "macos"))]
-                    planes: YuvConverter::default(),
+                    frames: os::Frames::default(),
                 },
                 downloaded: frame::Video::empty(),
                 composed: frame::Video::empty(),
@@ -572,11 +557,11 @@ impl Pictures {
         on_gpu: bool,
         session: &Session,
     ) -> Option<Picture> {
-        #[cfg(target_os = "macos")]
-        if on_gpu && let Some(surface) = self.show.surface(frame, session) {
-            return Some(Picture::Surface(surface));
+        let show = &mut self.show;
+        if on_gpu && let Some(frame) = show.frames.on_gpu(frame, show.max_short_side, session) {
+            return Some(Picture::Frame(frame));
         }
-        // Elsewhere, frames decoded on the GPU are copied back to draw.
+        // Frames left on the GPU are copied back to draw.
         let frame = if on_gpu {
             if let Err(err) = hwaccel::download(frame, &mut self.downloaded) {
                 log::warn!("{err:#}");
@@ -622,94 +607,13 @@ impl Pictures {
 impl Show {
     /// Make a frame in memory drawable.
     fn in_memory(&mut self, frame: &frame::Video, session: &Session) -> Option<Picture> {
-        #[cfg(target_os = "macos")]
-        if let Some(surface) = upload(&mut self.uploads, frame, self.max_short_side, session) {
-            return Some(Picture::Surface(surface));
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = session;
-            if gpu_conversion() {
-                match self.planes.convert(frame, self.max_short_side) {
-                    Some(Ok(planes)) => return Some(Picture::Yuv(planes)),
-                    Some(Err(err)) => log::warn!("handing the frame to the GPU failed: {err:#}"),
-                    None => {}
-                }
-            }
+        if let Some(frame) = self.frames.in_memory(frame, self.max_short_side, session) {
+            return Some(Picture::Frame(frame));
         }
         convert(&mut self.scaler, self.max_short_side, frame)
             .inspect_err(|err| log::warn!("video conversion failed: {err:#}"))
             .ok()
             .map(Picture::Image)
-    }
-
-    /// Convert a hardware frame without it leaving the GPU. `None` if that
-    /// isn't possible, in which case it never is again for this video.
-    #[cfg(target_os = "macos")]
-    fn surface(
-        &mut self,
-        frame: &frame::Video,
-        session: &Session,
-    ) -> Option<videotoolbox::Surface> {
-        let (width, height) = output_size(
-            frame.width(),
-            frame.height(),
-            frame.aspect_ratio(),
-            self.max_short_side,
-        );
-        let converter = self
-            .surfaces
-            .get_or_insert_with(|| {
-                videotoolbox::Converter::new().map_err(|err| {
-                    log::warn!("{}: {err:#}; copying frames from the GPU", session.name)
-                })
-            })
-            .as_mut()
-            .ok()?;
-        match converter.convert(frame, width, height) {
-            Ok(surface) => Some(surface),
-            Err(err) => {
-                log::warn!("{}: {err:#}; copying frames from the GPU", session.name);
-                self.surfaces = Some(Err(()));
-                None
-            }
-        }
-    }
-}
-
-/// An HDR frame in memory as a surface, to show as bright as one decoded
-/// on the GPU; `None` for SDR, or if that isn't possible, in which case it
-/// never is again for this video.
-#[cfg(target_os = "macos")]
-fn upload(
-    uploads: &mut Option<Result<videotoolbox::Converter, ()>>,
-    frame: &frame::Video,
-    max_short_side: Option<u32>,
-    session: &Session,
-) -> Option<videotoolbox::Surface> {
-    if hdr::Transfer::of(frame).is_none() && dovi::reshaping(frame).is_none() {
-        return None;
-    }
-    let converter = uploads
-        .get_or_insert_with(|| {
-            videotoolbox::Converter::new()
-                .map_err(|err| log::warn!("{}: {err:#}; tone mapping HDR on the CPU", session.name))
-        })
-        .as_mut()
-        .ok()?;
-    let (width, height) = output_size(
-        frame.width(),
-        frame.height(),
-        frame.aspect_ratio(),
-        max_short_side,
-    );
-    match converter.upload(frame, width, height) {
-        Ok(surface) => Some(surface),
-        Err(err) => {
-            log::warn!("{}: {err:#}; tone mapping HDR on the CPU", session.name);
-            *uploads = Some(Err(()));
-            None
-        }
     }
 }
 

@@ -16,6 +16,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::package::remove;
 use crate::{Error, NotInstalled, Result};
 
+#[cfg(target_os = "macos")]
+#[path = "install+macos.rs"]
+mod os;
+#[cfg(all(unix, not(target_os = "macos")))]
+#[path = "install+linux.rs"]
+mod os;
+#[cfg(not(unix))]
+#[path = "install+windows.rs"]
+mod os;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Install {
     path: PathBuf,
@@ -177,35 +187,20 @@ impl Install {
         if fs::symlink_metadata(staged).is_err() {
             return Err(Error::update("nothing is staged"));
         }
-        #[cfg(target_os = "macos")]
-        match exchange(staged, &self.path) {
-            Ok(()) => {
-                // Where the update was is now the install it replaced.
-                remove(staged);
-                return Ok(());
-            }
-            Err(err) => log::info!(
-                "can't swap {} in at once ({err}), so moving it aside",
-                self.path.display()
-            ),
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        if self.path.is_file() {
-            fs::rename(staged, &self.path)?;
-            return Ok(());
-        }
-        let old = self.old();
-        remove(&old);
-        fs::rename(&self.path, &old)?;
-        if let Err(err) = fs::rename(staged, &self.path) {
-            let _ = fs::rename(&old, &self.path);
-            return Err(err.into());
-        }
-        // Windows can't remove an executable while it runs.
-        #[cfg(not(windows))]
-        remove(&old);
-        Ok(())
+        os::swap(staged, &self.path, &self.old())
     }
+}
+
+/// The update at `staged` swapped in for the install at `path`, which is
+/// moved to `old` first, and put back if the update can't take its place.
+fn swap_aside(staged: &Path, path: &Path, old: &Path) -> Result<()> {
+    remove(old);
+    fs::rename(path, old)?;
+    if let Err(err) = fs::rename(staged, path) {
+        let _ = fs::rename(old, path);
+        return Err(err.into());
+    }
+    Ok(())
 }
 
 /// The app bundle `exe` is in: `<name>.app/Contents/MacOS/<exe>`.
@@ -229,25 +224,6 @@ fn built_from_source(exe: &Path) -> bool {
                 .parent()
                 .is_some_and(|project| project.join("Cargo.toml").is_file())
     })
-}
-
-/// `a` and `b` swapped, at once.
-#[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
-fn exchange(a: &Path, b: &Path) -> io::Result<()> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let a = CString::new(a.as_os_str().as_bytes())?;
-    let b = CString::new(b.as_os_str().as_bytes())?;
-    // SAFETY: both are NUL-terminated paths, alive through the call, which
-    // only reads them.
-    let swapped = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
-    if swapped == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
 }
 
 #[cfg(test)]

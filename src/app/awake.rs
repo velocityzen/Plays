@@ -59,96 +59,14 @@ fn playing(cx: &mut App) -> Awake {
 
 /// Power assertions, which the system drops itself when the app quits.
 #[cfg(target_os = "macos")]
-mod platform {
-    use core_foundation::base::TCFType;
-    use core_foundation::string::{CFString, CFStringRef};
-
-    use super::Awake;
-
-    const ASSERTION_LEVEL_ON: u32 = 255;
-
-    #[link(name = "IOKit", kind = "framework")]
-    unsafe extern "C" {
-        fn IOPMAssertionCreateWithName(
-            kind: CFStringRef,
-            level: u32,
-            name: CFStringRef,
-            id: *mut u32,
-        ) -> i32;
-        fn IOPMAssertionRelease(id: u32) -> i32;
-    }
-
-    pub struct Hold(u32);
-
-    pub async fn hold(awake: Awake) -> Option<Hold> {
-        let (kind, name) = match awake {
-            Awake::Nothing => return None,
-            Awake::Computer => ("PreventUserIdleSystemSleep", "Playing sound"),
-            Awake::Screen => ("PreventUserIdleDisplaySleep", "Playing a video"),
-        };
-        let (kind, name) = (CFString::new(kind), CFString::new(name));
-        let mut id = 0;
-        // SAFETY: both strings live through the call, and `id` is written
-        // only on success.
-        let status = unsafe {
-            IOPMAssertionCreateWithName(
-                kind.as_concrete_TypeRef(),
-                ASSERTION_LEVEL_ON,
-                name.as_concrete_TypeRef(),
-                &mut id,
-            )
-        };
-        if status != 0 {
-            log::warn!("could not keep awake: IOKit error {status:#x}");
-            return None;
-        }
-        Some(Hold(id))
-    }
-
-    pub async fn release(hold: Hold) {
-        // SAFETY: the id came from `IOPMAssertionCreateWithName`, once.
-        unsafe { IOPMAssertionRelease(hold.0) };
-    }
-}
+#[path = "awake+macos.rs"]
+mod platform;
 
 /// The desktop portal's inhibitors, which it drops itself when the app
 /// quits.
 #[cfg(target_os = "linux")]
-mod platform {
-    use ashpd::desktop::Request;
-    use ashpd::desktop::inhibit::{InhibitFlags, InhibitProxy};
-
-    use super::Awake;
-
-    pub struct Hold(Request<()>);
-
-    pub async fn hold(awake: Awake) -> Option<Hold> {
-        let (flags, reason) = match awake {
-            Awake::Nothing => return None,
-            Awake::Computer => (InhibitFlags::Suspend, "Playing sound"),
-            Awake::Screen => (InhibitFlags::Idle, "Playing a video"),
-        };
-        let request = async {
-            InhibitProxy::new()
-                .await?
-                .inhibit(None, flags.into(), reason)
-                .await
-        };
-        match request.await {
-            Ok(request) => Some(Hold(request)),
-            Err(err) => {
-                log::warn!("could not keep awake: {err}");
-                None
-            }
-        }
-    }
-
-    pub async fn release(hold: Hold) {
-        if let Err(err) = hold.0.close().await {
-            log::debug!("could not stop keeping awake: {err}");
-        }
-    }
-}
+#[path = "awake+linux.rs"]
+mod platform;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod platform {

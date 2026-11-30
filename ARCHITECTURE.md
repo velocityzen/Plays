@@ -229,7 +229,8 @@ sound heard. No sound, wall time. A gap in the sound plays as silence.
 ## Pictures
 
 A decoded picture reaches gpui in one of three forms
-(`src/media/picture.rs`):
+(`src/media/picture.rs`): an image, or a frame in the form the system's
+GPU takes, a surface (`picture+macos.rs`) or planes (`picture+linux.rs`):
 
 | Form | Where | How it is drawn |
 | --- | --- | --- |

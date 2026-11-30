@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use file_types::{FORMATS, Format};
-#[cfg(target_os = "linux")]
-use gpui::{App, AppContext as _, Task};
 
 use super::{Made, Opener};
+
+#[cfg(target_os = "linux")]
+#[path = "xdg+linux.rs"]
+pub(super) mod linux;
 
 /// Plays' desktop file, as MIME defaults name it.
 const DESKTOP_FILE: &str = "plays.desktop";
@@ -25,37 +27,6 @@ pub struct Xdg {
 }
 
 impl Xdg {
-    /// As the environment has them: `xdg-mime` on the `PATH`, and the
-    /// data folders, by default `~/.local/share`, `/usr/local/share` and
-    /// `/usr/share`.
-    #[cfg(target_os = "linux")]
-    fn from_env() -> Result<Self, String> {
-        use std::env;
-
-        let program = env::var_os("PATH")
-            .iter()
-            .flat_map(env::split_paths)
-            .map(|folder| folder.join("xdg-mime"))
-            .find(|program| program.is_file())
-            .ok_or("xdg-mime isn't installed: it comes with xdg-utils")?;
-        let home = env::var_os("XDG_DATA_HOME")
-            .filter(|home| !home.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")));
-        let dirs = env::var_os("XDG_DATA_DIRS")
-            .filter(|dirs| !dirs.is_empty())
-            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-        let applications = home
-            .into_iter()
-            .chain(env::split_paths(&dirs))
-            .map(|folder| folder.join("applications"))
-            .collect();
-        Ok(Self {
-            program,
-            applications,
-        })
-    }
-
     /// The formats Plays offers itself for on Linux: those with a MIME
     /// type.
     fn offered() -> impl Iterator<Item = &'static Format> {
@@ -178,40 +149,4 @@ fn desktop_name(path: &Path) -> Option<String> {
         }
     }
     None
-}
-
-/// Why Plays can't be made the default player here, if it can't.
-#[cfg(target_os = "linux")]
-pub fn cant() -> Option<String> {
-    match Xdg::from_env() {
-        Ok(xdg) => xdg.cant(),
-        Err(why) => Some(why),
-    }
-}
-
-/// Each format Plays opens, and its app now: `xdg-mime` run once a MIME
-/// type, off the main thread.
-#[cfg(target_os = "linux")]
-pub fn read(cx: &mut App) -> Task<super::Openers> {
-    cx.background_spawn(async { Xdg::from_env()?.read() })
-}
-
-/// Make Plays open `formats`, off the main thread.
-#[cfg(target_os = "linux")]
-pub fn make(formats: Vec<&'static Format>, cx: &mut App) -> Task<Made> {
-    if cfg!(test) {
-        panic!("a test would change the apps this computer opens files with");
-    }
-    cx.background_spawn(async move {
-        match Xdg::from_env() {
-            Ok(xdg) => xdg.make(&formats),
-            Err(why) => Made {
-                set: Vec::new(),
-                not_set: formats
-                    .into_iter()
-                    .map(|format| (format, why.clone()))
-                    .collect(),
-            },
-        }
-    })
 }

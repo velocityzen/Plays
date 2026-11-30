@@ -24,6 +24,13 @@ use crate::ui::theme::player::{
 };
 use crate::ui::theme::{Theme, radius};
 
+#[cfg(target_os = "macos")]
+#[path = "content+macos.rs"]
+mod os;
+#[cfg(not(target_os = "macos"))]
+#[path = "content+linux.rs"]
+mod os;
+
 impl PlayerView {
     /// `framing` is how the video shows, `cover` whether it fills the block.
     pub(super) fn render_content(
@@ -223,15 +230,7 @@ fn picture(
                     let _ = window
                         .paint_image_with_content(shown, corners, 0., image, 0, false, content);
                 }
-                #[cfg(target_os = "macos")]
-                Picture::Surface(surface) => {
-                    window.paint_surface_with_content(shown, surface.for_drawing(), content);
-                }
-                #[cfg(not(target_os = "macos"))]
-                Picture::Yuv(yuv) => {
-                    let gamma = crate::media::picture::gamma(yuv.hdr);
-                    window.paint_yuv_frame(shown, yuv.frame, gamma, content);
-                }
+                Picture::Frame(frame) => os::paint(window, shown, frame, content),
             }
         },
     )

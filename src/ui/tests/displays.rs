@@ -3,6 +3,10 @@ use gpui::{Bounds, point, px, size};
 use super::beside;
 use crate::ui::theme::layout::WINDOW_GAP;
 
+#[cfg(target_os = "macos")]
+#[path = "displays+macos.rs"]
+mod macos;
+
 #[test]
 fn a_window_opens_beside_the_one_it_came_from() {
     let room = Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1080.)));
@@ -45,12 +49,4 @@ fn a_window_opens_beside_the_one_it_came_from() {
         px(0.),
         "its left edge on it, when it's wider than that"
     );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn appkit_is_asked_the_screens_names_on_the_main_thread_only() {
-    // Tests run off it, as this one does.
-    assert!(super::mac::names().is_empty());
-    assert_eq!(super::mac::with_mouse(), None);
 }

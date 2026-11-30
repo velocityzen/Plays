@@ -1,0 +1,50 @@
+//! Linux hands frames in memory to gpui as their Y'CbCr planes, for the
+//! GPU to convert; frames decoded on the GPU are copied back first.
+
+use std::sync::OnceLock;
+
+use ffmpeg::frame;
+use ffmpeg_next as ffmpeg;
+
+use super::Session;
+use crate::media::picture::Frame;
+use crate::media::yuv::YuvConverter;
+
+#[derive(Default)]
+pub(super) struct Frames {
+    planes: YuvConverter,
+}
+
+impl Frames {
+    /// None: frames decoded on the GPU are copied back to draw.
+    pub fn on_gpu(&mut self, _: &frame::Video, _: Option<u32>, _: &Session) -> Option<Frame> {
+        None
+    }
+
+    /// A frame in memory as its planes, unless the CPU converts them.
+    pub fn in_memory(
+        &mut self,
+        frame: &frame::Video,
+        max_short_side: Option<u32>,
+        _: &Session,
+    ) -> Option<Frame> {
+        if !gpu_conversion() {
+            return None;
+        }
+        match self.planes.convert(frame, max_short_side)? {
+            Ok(planes) => Some(planes),
+            Err(err) => {
+                log::warn!("handing the frame to the GPU failed: {err:#}");
+                None
+            }
+        }
+    }
+}
+
+/// Whether frames go to gpui as their planes, for the GPU to convert:
+/// unless `PLAYS_GPU_CONVERSION=0`, which converts them on the CPU, as
+/// before, to compare the two.
+fn gpu_conversion() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PLAYS_GPU_CONVERSION").is_none_or(|v| v != "0"))
+}

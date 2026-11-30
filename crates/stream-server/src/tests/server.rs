@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[path = "server+macos.rs"]
+mod macos;
+
 /// A cast of the clip to a device that takes an MPEG-TS stream.
 fn streamed(server: &Server) -> Cast {
     let clip = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4");
@@ -15,8 +19,7 @@ fn streamed(server: &Server) -> Cast {
         .unwrap()
 }
 
-/// Where a device reaches this computer: over its IP version, and for a
-/// link-local address, through its zone.
+/// Where a device reaches this computer: over its IP version.
 #[test]
 fn the_way_back_from_a_device() {
     let any_v6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
@@ -34,20 +37,6 @@ fn the_way_back_from_a_device() {
         local_address(at("[::1]:8009"), any_v4),
         Err(Error::Unsupported(_))
     ));
-    #[cfg(target_os = "macos")]
-    {
-        // macOS's link-local address on its loopback, `fe80::1%lo0`, on
-        // no port in particular.
-        let link_local = at("[fe80::1%1]:0");
-        assert_eq!(
-            local_address(link_local, any_v6).unwrap(),
-            "fe80::1".parse::<IpAddr>().unwrap()
-        );
-        assert!(
-            local_address(at("[fe80::1]:8009"), any_v6).is_err(),
-            "no way there without its zone"
-        );
-    }
 }
 
 #[test]

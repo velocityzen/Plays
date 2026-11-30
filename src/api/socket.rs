@@ -20,7 +20,6 @@ use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io;
 use std::net::Shutdown;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -28,6 +27,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use protocol::Heard;
 pub use server::{NotListening, serve};
+
+#[cfg(not(target_os = "linux"))]
+#[path = "socket+macos.rs"]
+mod os;
+#[cfg(target_os = "linux")]
+#[path = "socket+linux.rs"]
+mod os;
 
 /// The socket's name, in the folder `path` finds.
 const NAME: &str = "plays.sock";
@@ -68,8 +74,7 @@ fn path_named(named: Option<OsString>) -> Option<PathBuf> {
     if cfg!(any(test, feature = "smoke")) {
         return None;
     }
-    #[cfg(target_os = "linux")]
-    if let Some(run) = dirs::runtime_dir() {
+    if let Some(run) = os::runtime_dir() {
         return Some(run.join("plays").join(NAME));
     }
     dirs::config_dir().map(|dir| dir.join("plays").join(NAME))
@@ -86,7 +91,7 @@ impl Listener {
     /// Whether `client` is a process of the user it answers. Another's
     /// could connect only through a folder or socket opened to them.
     fn admits(&self, client: &UnixStream) -> bool {
-        peer(client).is_ok_and(|user| user == self.user)
+        os::peer(client).is_ok_and(|user| user == self.user)
     }
 }
 
@@ -190,46 +195,6 @@ impl Drop for Aside {
 fn this_user() -> libc::uid_t {
     // SAFETY: geteuid has no preconditions and can't fail.
     unsafe { libc::geteuid() }
-}
-
-/// The user whose process is at the other end of `stream`, as it
-/// connected.
-#[cfg(not(target_os = "linux"))]
-fn peer(stream: &UnixStream) -> io::Result<libc::uid_t> {
-    let (mut user, mut group) = (0, 0);
-    // SAFETY: the descriptor is the stream's, open while it's borrowed;
-    // getpeereid writes only the two numbers.
-    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut user, &mut group) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(user)
-}
-
-/// The user whose process is at the other end of `stream`, as it
-/// connected.
-#[cfg(target_os = "linux")]
-fn peer(stream: &UnixStream) -> io::Result<libc::uid_t> {
-    let mut found = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: the descriptor is the stream's, open while it's borrowed;
-    // getsockopt writes at most `length` bytes, a ucred's, into `found`.
-    let got = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut found).cast(),
-            &mut length,
-        )
-    };
-    if got != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(found.uid)
 }
 
 /// The folder the socket at `path` is in.

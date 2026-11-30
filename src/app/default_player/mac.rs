@@ -20,7 +20,10 @@ use gpui::{App, AppContext as _, Task};
 use objc::runtime::{BOOL, Class, NO, Object};
 use objc::{class, msg_send, sel, sel_impl};
 
-use super::{Made, Opener, Openers};
+use super::{Made, Opener, Openers, System};
+
+/// What macOS says and does.
+pub const OWN: System = System { cant, read, make };
 
 /// Plays' bundle identifier, as `resources/macos/Info.plist` has it.
 pub const BUNDLE_ID: &str = "com.2dubs.plays";

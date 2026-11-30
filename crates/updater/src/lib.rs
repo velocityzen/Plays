@@ -20,6 +20,9 @@ pub mod feed;
 mod fetch;
 pub mod hash;
 mod install;
+#[cfg(target_os = "macos")]
+#[path = "lib+macos.rs"]
+mod macos;
 pub mod package;
 
 use std::fs;
@@ -216,7 +219,8 @@ impl Updater {
     /// The update put together beside `install`, once its code signature
     /// holds.
     fn staged(&self, found: &Found, install: &Install) -> Result<Staged> {
-        if let Err(err) = check_code_signature(install.path(), &install.staging()) {
+        #[cfg(target_os = "macos")]
+        if let Err(err) = macos::check_code_signature(install.path(), &install.staging()) {
             install.clean();
             return Err(err);
         }
@@ -226,52 +230,6 @@ impl Updater {
             downloads: self.config.downloads.clone(),
         })
     }
-}
-
-/// macOS: that the app at `staged` passes `codesign --verify --strict`,
-/// and is signed by the team that signed the one at `running`, if a team
-/// did. Elsewhere the feed's signature is all there is.
-#[cfg(target_os = "macos")]
-fn check_code_signature(running: &Path, staged: &Path) -> Result<()> {
-    use std::process::Command;
-
-    if !staged.is_dir() {
-        return Ok(());
-    }
-    let verified = Command::new("/usr/bin/codesign")
-        .args(["--verify", "--strict", "--deep"])
-        .arg(staged)
-        .output()?;
-    if !verified.status.success() {
-        let said = String::from_utf8_lossy(&verified.stderr);
-        return Err(Error::CodeSignature(
-            said.trim().replace(&*staged.to_string_lossy(), "it"),
-        ));
-    }
-    let team = |app: &Path| -> Result<Option<String>> {
-        let shown = Command::new("/usr/bin/codesign")
-            .args(["--display", "--verbose=2"])
-            .arg(app)
-            .output()?;
-        Ok(String::from_utf8_lossy(&shown.stderr)
-            .lines()
-            .find_map(|line| line.strip_prefix("TeamIdentifier="))
-            .filter(|team| *team != "not set")
-            .map(str::to_owned))
-    };
-    if let Some(running_team) = team(running)?
-        && team(staged)?.as_ref() != Some(&running_team)
-    {
-        return Err(Error::CodeSignature(format!(
-            "it isn't signed by team {running_team}"
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn check_code_signature(_: &Path, _: &Path) -> Result<()> {
-    Ok(())
 }
 
 impl Staged {

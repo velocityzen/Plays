@@ -8,6 +8,7 @@ use gpui::{Context, Div, div};
 use super::PlayerView;
 use crate::media::decoder::MediaInfo;
 use crate::media::details::{AudioDetails, VideoDetails};
+use crate::media::picture::Frame;
 use crate::media::player::PlaybackStats;
 use crate::media::{Picture, tracks::TrackKind};
 use crate::ui::components::Panel;
@@ -133,10 +134,7 @@ struct Facts<'a> {
 fn describe(picture: &Picture) -> (&'static str, (u32, u32)) {
     let kind = match picture {
         Picture::Image(_) => "BGRA image",
-        #[cfg(target_os = "macos")]
-        Picture::Surface(_) => "GPU surface",
-        #[cfg(not(target_os = "macos"))]
-        Picture::Yuv(_) => "Y'CbCr planes",
+        Picture::Frame(_) => Frame::KIND,
     };
     (kind, picture.size())
 }

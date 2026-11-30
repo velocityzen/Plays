@@ -25,6 +25,13 @@ use super::picture::{Picture, rows};
 use super::source::Source;
 use ffmpeg_safe::Colors;
 
+#[cfg(target_os = "macos")]
+#[path = "still+macos.rs"]
+mod os;
+#[cfg(not(target_os = "macos"))]
+#[path = "still+linux.rs"]
+mod os;
+
 /// Seeking lands on a keyframe before the frame; if a file's index puts it
 /// after, try again this much earlier, in seconds.
 const SEEK_BACK: [f64; 3] = [0.0, 5.0, 30.0];
@@ -63,20 +70,10 @@ pub fn grab(
 /// is tone mapped as `grab` does, unless `keep_hdr`; a picture in memory
 /// already was.
 pub fn shown(picture: &Picture, keep_hdr: bool) -> Result<Still> {
-    let frame = match picture {
-        Picture::Image(image) => return in_memory(image),
-        #[cfg(target_os = "macos")]
-        Picture::Surface(surface) => {
-            let frame = surface.read()?;
-            if let Some(reshaping) = surface.reshaping() {
-                return reshaped(&frame, reshaping, keep_hdr);
-            }
-            frame
-        }
-        #[cfg(not(target_os = "macos"))]
-        Picture::Yuv(yuv) => yuv.read()?,
-    };
-    of_frame(&frame, keep_hdr)
+    match picture {
+        Picture::Image(image) => in_memory(image),
+        Picture::Frame(frame) => os::shown(frame, keep_hdr),
+    }
 }
 
 /// A frame of `format` samples, `size` in pixels, copied from `planes`
@@ -393,28 +390,6 @@ fn hdr(frame: &frame::Video, transfer: Transfer) -> Result<Still> {
         pixels,
         hdr: Some(transfer),
     })
-}
-
-/// Dolby Vision read back as decoded, its reshaping apart: kept, or tone
-/// mapped for an SDR screen as a player shows it.
-#[cfg(target_os = "macos")]
-fn reshaped(frame: &frame::Video, reshaping: &Reshaping, keep_hdr: bool) -> Result<Still> {
-    let kept = dolby_vision(frame, reshaping)?;
-    if keep_hdr {
-        return Ok(kept);
-    }
-    let mut mapper = ToneMapper::new(Transfer::Pq);
-    mapper.set_gamma(super::picture::gamma(true));
-    mapper.set_peak(reshaping.peak_nits());
-    let rgb48: Vec<u8> = kept
-        .pixels
-        .iter()
-        .flatten()
-        .flat_map(|c| c.to_le_bytes())
-        .collect();
-    let (width, height) = (kept.width as usize, kept.height as usize);
-    let bgra = mapper.run(&rgb48, width * 6, width, height);
-    Ok(from_bgra(kept.width, kept.height, &bgra))
 }
 
 /// Dolby Vision profile 5 or 20, reshaped into BT.2020 light and then PQ.

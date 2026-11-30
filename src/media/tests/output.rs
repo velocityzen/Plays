@@ -8,6 +8,14 @@ use super::*;
 use crate::media::audio::{AudioChunk, AudioSource};
 use crate::media::clock::Clock;
 
+#[cfg(target_os = "macos")]
+#[path = "output+macos.rs"]
+mod macos;
+
+#[cfg(target_os = "linux")]
+#[path = "output+linux.rs"]
+mod linux;
+
 /// A player in `mixer` playing two seconds of `level` from `pts`, at
 /// 48 kHz.
 fn playing_in(mixer: &Mixer, level: f32, pts: f64) -> Arc<AudioSource> {
@@ -146,18 +154,6 @@ fn a_speaker_going_away_is_heard_and_one_let_go_is_not() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-fn no_stream_latency_for_a_device_not_there() {
-    assert_eq!(core_audio::stream_latency("no-such-device"), 0);
-}
-
-#[test]
-#[cfg(target_os = "macos")]
-fn a_device_not_there_is_not_bluetooth() {
-    assert!(!core_audio::is_bluetooth("no-such-device"));
-}
-
-#[test]
 fn bluetooth_as_windows_and_alsa_describe_it() {
     let described = |interface, driver: &str| {
         let description = cpal::DeviceDescriptionBuilder::new("Radio")
@@ -182,16 +178,6 @@ fn bluetooth_as_windows_and_alsa_describe_it() {
         !described(InterfaceType::Unknown, "pipewire"),
         "whatever's behind it"
     );
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn what_alsa_says_while_listing_is_caught_not_printed() {
-    let (opened, said) = alsa_said(|| {
-        alsa::PCM::new("plays-no-such-output", alsa::Direction::Playback, true).is_ok()
-    });
-    assert!(!opened);
-    assert!(said.contains("plays-no-such-output"), "{said:?}");
 }
 
 /// Needs the machine's own audio outputs: `cargo test -- --ignored`.

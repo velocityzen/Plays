@@ -616,10 +616,11 @@ pub mod console {
     pub const LABEL_WIDTH: Pixels = px(72.);
     pub const MAX_WIDTH: Pixels = px(560.);
     /// Monospaced, so the numbers stay put as they change.
-    #[cfg(target_os = "macos")]
-    pub const FONT: &str = "Menlo";
-    #[cfg(not(target_os = "macos"))]
-    pub const FONT: &str = "DejaVu Sans Mono";
+    pub const FONT: &str = if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "DejaVu Sans Mono"
+    };
     /// How often it updates while nothing else redraws the block.
     pub const REFRESH: Duration = Duration::from_millis(250);
 }
@@ -631,9 +632,6 @@ pub mod about {
     pub const WINDOW_SIZE: Size<Pixels> = size(px(280.), px(360.));
     /// The app icon, as the system's own About windows show it.
     pub const ICON: Pixels = px(128.);
-    /// The icon's pixels, taken from the app bundle's, for Retina screens.
-    #[cfg(target_os = "macos")]
-    pub const ICON_PIXELS: f64 = 256.;
     /// Without the bundle's icon, it is drawn as Icon Composer has it: the
     /// glyph on a gradient, in a rounded square.
     pub const ICON_RADIUS: Pixels = px(29.);

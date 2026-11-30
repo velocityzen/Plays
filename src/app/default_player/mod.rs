@@ -8,6 +8,10 @@
 mod mac;
 #[cfg(any(target_os = "linux", test))]
 mod xdg;
+#[cfg(target_os = "macos")]
+use mac::OWN;
+#[cfg(target_os = "linux")]
+use xdg::linux::OWN;
 
 use file_types::Format;
 use gpui::{App, Global, Task};
@@ -95,20 +99,6 @@ impl System {
         cx.try_global::<Self>().copied().unwrap_or(OWN)
     }
 }
-
-#[cfg(target_os = "macos")]
-const OWN: System = System {
-    cant: mac::cant,
-    read: mac::read,
-    make: mac::make,
-};
-
-#[cfg(target_os = "linux")]
-const OWN: System = System {
-    cant: xdg::cant,
-    read: xdg::read,
-    make: xdg::make,
-};
 
 #[cfg(test)]
 #[path = "../tests/default_player.rs"]

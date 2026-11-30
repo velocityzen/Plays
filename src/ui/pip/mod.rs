@@ -10,16 +10,8 @@
 
 use std::sync::Arc;
 
-#[cfg(not(target_os = "macos"))]
-use futures::channel::mpsc::UnboundedSender;
-#[cfg(not(target_os = "macos"))]
-use gpui::{Bounds, Pixels, Window};
 use gpui::{ContentTransform, TextSystem};
 
-#[cfg(not(target_os = "macos"))]
-use crate::media::Picture;
-#[cfg(not(target_os = "macos"))]
-use crate::ui::framing::Framing;
 use subtitles::bitmap::Image;
 use subtitles::render::raster::Paint;
 
@@ -35,6 +27,11 @@ mod reshape;
 mod turn;
 #[cfg(target_os = "macos")]
 pub use mac::{Pip, supported};
+#[cfg(not(target_os = "macos"))]
+#[path = "mod+linux.rs"]
+mod linux;
+#[cfg(not(target_os = "macos"))]
+pub use linux::{Pip, supported};
 
 /// What the Picture in Picture window asks of its block, or says happened.
 // Only macOS's sends them, and reads the subtitles.
@@ -75,44 +72,4 @@ pub struct Subtitles {
     /// them there.
     pub bitmaps: Vec<(Image, [f32; 4], ContentTransform)>,
     pub text_system: Arc<TextSystem>,
-}
-
-/// Picture in Picture isn't there on this system.
-#[cfg(not(target_os = "macos"))]
-pub fn supported() -> bool {
-    false
-}
-
-/// Stands in for macOS's, which this system doesn't have.
-#[cfg(not(target_os = "macos"))]
-pub struct Pip;
-
-#[cfg(not(target_os = "macos"))]
-impl Pip {
-    pub fn new(
-        _window: &Window,
-        _frame: Bounds<Pixels>,
-        _live: bool,
-        _events: UnboundedSender<PipEvent>,
-    ) -> anyhow::Result<Self> {
-        anyhow::bail!("there is no Picture in Picture on this system")
-    }
-
-    pub fn show(&mut self, _picture: &Picture, _framing: &Framing) {}
-
-    pub fn update(&mut self, _playback: Playback) {}
-
-    pub fn start_when_possible(&mut self) -> bool {
-        false
-    }
-
-    pub fn set_layer_visible(&self, _visible: bool) {}
-
-    pub fn follow_window(&mut self) {}
-
-    pub fn subtitle_size(&self, picture: (u32, u32), _framing: &Framing) -> (u32, u32) {
-        picture
-    }
-
-    pub fn set_subtitles(&mut self, _subtitles: Option<Subtitles>) {}
 }

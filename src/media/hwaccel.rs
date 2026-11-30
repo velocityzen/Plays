@@ -20,15 +20,14 @@ use ffmpeg_next as ffmpeg;
 
 use ffi::AVHWDeviceType as Kind;
 
-/// Device types to try, best first.
 #[cfg(target_os = "macos")]
-const KINDS: &[Kind] = &[Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX];
+#[path = "hwaccel+macos.rs"]
+mod os;
 #[cfg(not(target_os = "macos"))]
-const KINDS: &[Kind] = &[
-    Kind::AV_HWDEVICE_TYPE_VAAPI,
-    Kind::AV_HWDEVICE_TYPE_CUDA,
-    Kind::AV_HWDEVICE_TYPE_VDPAU,
-];
+#[path = "hwaccel+linux.rs"]
+mod os;
+
+use os::{KINDS, decodes};
 
 /// A device context, created once and shared by every decoder of its type
 /// (like the ffmpeg command line tool does). Never freed.
@@ -117,30 +116,6 @@ fn decoders(id: codec::Id) -> impl Iterator<Item = Codec> {
         })
         // SAFETY: as above.
         .map(|codec| unsafe { Codec::wrap(codec) })
-}
-
-/// Whether the hardware of `kind` decodes `id`, where it says: on macOS,
-/// VideoToolbox does AV1 only on Apple chips from the M3 on.
-#[cfg(target_os = "macos")]
-fn decodes(id: codec::Id, kind: Kind) -> bool {
-    #[link(name = "VideoToolbox", kind = "framework")]
-    unsafe extern "C" {
-        fn VTIsHardwareDecodeSupported(codec_type: u32) -> u8;
-    }
-    let codec_type = match id {
-        codec::Id::AV1 => u32::from_be_bytes(*b"av01"),
-        _ => return true,
-    };
-    // SAFETY: a plain query.
-    kind != Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX
-        || unsafe { VTIsHardwareDecodeSupported(codec_type) } != 0
-}
-
-/// Elsewhere it isn't known before decoding, which falls back to software
-/// at the first error.
-#[cfg(not(target_os = "macos"))]
-fn decodes(_: codec::Id, _: Kind) -> bool {
-    true
 }
 
 /// Give an unopened decoder context a hardware device, if one supports the

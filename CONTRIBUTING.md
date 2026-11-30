@@ -216,6 +216,8 @@ mod tests;
 ```
 
 - A folder module's own tests (its `mod.rs`'s) are in `tests/mod.rs`.
+- One OS's tests are in `tests/<file>+macos.rs` or `tests/<file>+linux.rs`,
+  declared from `tests/<file>.rs` under its `cfg`.
 - A crate root's are named after the crate
   (`crates/dlna/src/tests/dlna.rs`).
 - Property tests are in `tests/<file>_properties.rs`, declared as
@@ -360,6 +362,11 @@ time); Vulkan can be software (lavapipe). It uses `Xvfb`, `openbox`,
   for what each part does.
 - `undocumented_unsafe_blocks`: every unsafe block and impl has a
   `// SAFETY:` comment just above it.
+- Code only one OS builds is in a file of its own beside the shared one:
+  `<file>+macos.rs`, `<file>+linux.rs` (`mod+macos.rs` for a `mod.rs`),
+  declared with `#[path]` under its `cfg`, as `mod os` where each OS has
+  one. The shared file keeps `cfg` on those declarations and `use` lines
+  only; `cfg!` picks values in it.
 - The crates in `crates/` know nothing of Plays or gpui (the protocol
   crates nothing of FFmpeg either), and build and test on their own;
   `crates/subtitles` draws with gpui only with its `gpui` feature
