@@ -548,6 +548,9 @@ struct Base {
     read_order: Option<i32>,
     /// How its Banner or Scroll effect moves it, from its start.
     scroll: Option<Scroll>,
+    /// Most of its style's lines are placed, so it's drawn at its
+    /// script's size, as they are.
+    mostly_placed: bool,
 }
 
 /// A line that moves, fades or changes as it shows: what it shows at each
@@ -572,7 +575,7 @@ pub fn at(timed: &Timed, moment: Moment) -> Option<Text> {
 /// shows.
 pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text> {
     let style = script.map_or_else(Style::default, |(script, line)| script.style(line.style));
-    parse_in(source, script, &style)
+    parse_in(source, script, &style, false)
 }
 
 /// The look a text track's lines start in where its header sets one out,
@@ -590,23 +593,42 @@ impl Defaults {
 /// A text track's line, as one without a script, but starting in its
 /// `defaults`' italics, bold, rules, fill and alignment.
 pub fn parse_defaulted(source: &str, defaults: &Defaults) -> Option<Text> {
-    parse_in(source, None, &defaults.0)
+    parse_in(source, None, &defaults.0, false)
 }
 
 /// The line of a text track's `event`, as FFmpeg gives one: by the
-/// `script` of an ASS or SSA track, else from another's `defaults`.
-pub fn parse_event(event: &str, script: Option<&Script>, defaults: &Defaults) -> Option<Text> {
+/// `script` of an ASS or SSA track, else from another's `defaults`. A
+/// script's line is drawn at its size, whatever size the settings ask
+/// for, if it's placed by `\pos` or `\move`, or most of its style's lines
+/// read so far are: a karaoke template's effects are placed where it
+/// measured its line's syllables, and a sign over what it translates.
+pub fn parse_event(event: &str, script: Option<&mut Script>, defaults: &Defaults) -> Option<Text> {
     match script {
         Some(script) => {
             let line = Dialogue::of(event, script);
-            parse(line.text, Some((script, &line)))
+            let at = script.found(line.style);
+            let style = script.style_at(at);
+            let mostly_placed = script.mostly_placed(at);
+            let text = parse_in(line.text, Some((script, &line)), &style, mostly_placed)?;
+            let placed = text
+                .styled
+                .as_ref()
+                .is_some_and(|styled| styled.position.is_some());
+            script.count(at, placed);
+            Some(text)
         }
         None => parse_defaulted(Dialogue::parse(event).text, defaults),
     }
 }
 
-/// A line in `style`, of `script` if it has one.
-fn parse_in(source: &str, script: Option<(&Script, &Dialogue)>, style: &Style) -> Option<Text> {
+/// A line in `style`, of `script` if it has one, most of whose lines in
+/// it are placed, if so.
+fn parse_in(
+    source: &str,
+    script: Option<(&Script, &Dialogue)>,
+    style: &Style,
+    mostly_placed: bool,
+) -> Option<Text> {
     let scroll = script.and_then(|(script, line)| line.scroll(script));
     let banner = scroll.is_some_and(|scroll| scroll.direction.is_across());
     let mut line = Tagged::read(source, script.map(|(script, _)| script), style, banner);
@@ -626,6 +648,7 @@ fn parse_in(source: &str, script: Option<(&Script, &Dialogue)>, style: &Style) -
         layer: script.map_or(0, |(_, line)| line.layer),
         read_order: script.and_then(|(_, line)| line.read_order),
         scroll,
+        mostly_placed,
     };
     let mut text = line.at(&base, Moment::START)?;
     if script.is_some() && (line.is_timed() || base.scroll.is_some()) {
@@ -917,6 +940,7 @@ impl Tagged {
                 layer: base.layer,
                 read_order: base.read_order,
                 collides: !self.fixed && self.position.is_none() && base.scroll.is_none(),
+                script_sized: self.position.is_some() || base.mostly_placed,
                 clip: scrolled(clip.map(Clip::ordered), base),
                 shape_clip: self.shape_clip.clone(),
                 drawings,

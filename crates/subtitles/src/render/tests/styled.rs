@@ -434,6 +434,47 @@ fn pos_puts_a_line_where_it_says_on_the_picture() {
 }
 
 #[test]
+fn a_script_sized_line_is_as_big_as_its_script_says_whatever_the_settings_say() {
+    // Placed, set apart, and one of a style most of whose lines are placed.
+    let sizes = |size: f32| {
+        let mut texts = texts(
+            FONT,
+            &[
+                ("Default", r"{\an5\pos(320,100)\fsp8}Placed"),
+                ("Default", r"{\fsp8}Free"),
+                ("Default", r"{\an8\fsp8}Template's"),
+            ],
+        );
+        texts[2].styled.as_mut().unwrap().script_sized = true;
+        let style = SubtitleStyle {
+            size,
+            ..SubtitleStyle::default()
+        };
+        let mut sizes: Vec<(String, f32, f32)> =
+            lines_in(texts, &style, &place(640.0, 360.0, false))
+                .into_iter()
+                .map(|(line, area, _)| {
+                    let width = line.unwrapped_layout.width;
+                    (
+                        line.text.to_string(),
+                        f32::from(width),
+                        f32::from(area.size.height),
+                    )
+                })
+                .collect();
+        sizes.sort_by(|a, b| a.0.cmp(&b.0));
+        sizes
+    };
+    let (whole, half) = (sizes(1.0), sizes(0.5));
+    let [free, placed, template] = &half[..] else {
+        panic!("{half:?}");
+    };
+    assert_eq!((placed, template), (&whole[1], &whole[2]));
+    near(free.2, 18.0, 0.01);
+    near(whole[0].2, 36.0, 0.01);
+}
+
+#[test]
 fn an_outline_is_one_shape_cut_out_under_a_see_through_fill() {
     let style = SubtitleStyle::default();
     let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);

@@ -1602,10 +1602,10 @@ fn a_tracks_defaults_start_its_lines_as_without_a_script() {
 
 #[test]
 fn an_event_is_read_by_its_script_else_from_its_tracks_defaults() {
-    let script = script();
+    let mut script = script();
     let event = r"0,0,Sign,,1,2,3,,{\i0}Exit";
     assert_eq!(
-        parse_event(event, Some(&script), &Defaults::default()),
+        parse_event(event, Some(&mut script), &Defaults::default()),
         Some(line(&script, "Sign", [1, 2, 3], r"{\i0}Exit"))
     );
     let defaults = Defaults::of(&header("&H0000FF", "-1", 7));
@@ -1702,4 +1702,71 @@ fn a_drawing_first_in_a_line_is_its_first_letter() {
         r"{\bord5\p1}m 0 0 l 8 0 8 8{\p0\bord1}x",
     );
     assert_eq!(text.styled.unwrap().outline, [5.0; 2]);
+}
+
+#[test]
+fn a_placed_line_is_drawn_at_its_scripts_size() {
+    let script = script();
+    let sized = |source: &str| {
+        let text = line(&script, "Default", [0; 3], source);
+        text.styled.unwrap().script_sized
+    };
+    assert!(sized(r"{\pos(10,20)}Sign"));
+    assert!(sized(r"{\move(10,20,30,40)}Moving"));
+    assert!(!sized("Dialogue"));
+    assert!(!sized(r"{\an8\org(10,20)\frz30\fscx50}Turned"));
+    // All the while it moves.
+    let moving = line(&script, "Default", [0; 3], r"{\move(10,20,30,40)}Moving");
+    let halfway = at(&moving.timed.unwrap(), Moment::new(0.5, Some(1.0))).unwrap();
+    assert!(halfway.styled.unwrap().script_sized);
+}
+
+/// Whether the line of `source` in `style`, the next of `script`, is
+/// drawn at its script's size.
+fn script_sized(script: &mut Script, style: &str, source: &str) -> bool {
+    let event = format!("0,0,{style},,0,0,0,,{source}");
+    let text = parse_event(&event, Some(script), &Defaults::default()).unwrap();
+    text.styled.unwrap().script_sized
+}
+
+#[test]
+fn a_line_of_a_style_most_of_whose_lines_are_placed_is_drawn_at_its_scripts_size() {
+    let mut track = script();
+    // A karaoke template's effects, then its line, which they're placed
+    // over the syllables of.
+    assert!(script_sized(&mut track, "Sign", r"{\pos(10,20)}Z"));
+    assert!(script_sized(&mut track, "Sign", r"{\move(10,20,30,40)}a"));
+    assert!(script_sized(&mut track, "Sign", r"{\k20}Za{\k30}n"));
+    // Two of four placed isn't most.
+    assert!(!script_sized(&mut track, "Sign", "ko"));
+    assert!(script_sized(&mut track, "Sign", r"{\pos(10,20)}ku"));
+    assert!(script_sized(&mut track, "Sign", r"{\pos(10,20)}na"));
+
+    // Each style's lines are counted apart, a style the script hasn't as
+    // its Default.
+    assert!(!script_sized(&mut track, "Default", "Dialogue"));
+    for _ in 0..3 {
+        assert!(script_sized(&mut track, "Missing", r"{\pos(10,20)}Sign"));
+    }
+    assert!(script_sized(&mut track, "Default", "Under the signs"));
+    assert!(script_sized(&mut track, "Sign", "Zankokuna"));
+
+    // Lines read without their track aren't counted.
+    let mut placed = script();
+    for _ in 0..3 {
+        line(&placed, "Default", [0; 3], r"{\pos(10,20)}Sign");
+    }
+    assert!(!script_sized(&mut placed, "Default", "Dialogue"));
+}
+
+#[test]
+fn a_faded_line_of_a_style_mostly_placed_is_drawn_at_its_scripts_size_as_it_fades() {
+    let mut script = script();
+    script_sized(&mut script, "Sign", r"{\pos(10,20)}Z");
+    script_sized(&mut script, "Sign", r"{\pos(10,20)}a");
+    let event = r"0,0,Sign,,0,0,0,,{\fad(100,100)}Zan";
+    let text = parse_event(event, Some(&mut script), &Defaults::default()).unwrap();
+    assert!(text.styled.unwrap().script_sized);
+    let faded = at(&text.timed.unwrap(), Moment::new(0.05, Some(1.0))).unwrap();
+    assert!(faded.styled.unwrap().script_sized);
 }

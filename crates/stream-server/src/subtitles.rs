@@ -553,7 +553,7 @@ impl<'a> Words<'a> {
                 }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);
-                    ass::parse_event(&event, self.script.as_ref(), &self.defaults)
+                    ass::parse_event(&event, self.script.as_mut(), &self.defaults)
                 }
                 Rect::Text(text) => parse_plain(&self.text.plain(&text)),
                 Rect::Bitmap(_) | Rect::None(_) => None,

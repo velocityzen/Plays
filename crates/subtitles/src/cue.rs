@@ -462,6 +462,10 @@ pub struct Styled {
     /// them, and kept where it is while it shows: not if `\pos`, `\move`,
     /// `\t` or `\org` place or change it, or it scrolls.
     pub collides: bool,
+    /// Drawn at its script's size, whatever size the settings ask for:
+    /// it's placed by `\pos` or `\move`, as a sign or a karaoke effect is,
+    /// or most of its style's lines are, as a karaoke template's are.
+    pub script_sized: bool,
     /// How its Banner or Scroll effect moves it, if it has one.
     pub scroll: Option<Box<Scroll>>,
 }

@@ -122,7 +122,9 @@ Drawn:
 
 Different on purpose:
 
-- the size setting scales ASS sizes
+- the size setting scales ASS sizes, but not lines placed by `\pos` or
+  `\move`, or of a style most of whose lines so far are (a karaoke
+  template's, a sign's)
 - a line at most the picture's height; wrapped at least a quarter of its
   width
 - bottom lines lifted above the controls

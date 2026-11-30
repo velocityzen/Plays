@@ -77,6 +77,17 @@ pub struct Script {
     pub(super) ycbcr: Option<YCbCr>,
     /// The fonts its `[Fonts]` brings, then its file's.
     pub(super) fonts: Option<Arc<Fonts>>,
+    /// How many of its lines read so far are in each of its styles, then
+    /// in libass's, and how many of those are placed by `\pos` or `\move`.
+    tally: Box<[Tally]>,
+}
+
+/// How many of a script's lines read so far are in a style, and how many
+/// of those are placed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Tally {
+    lines: u32,
+    placed: u32,
 }
 
 /// A style a script names, as its lines start out.
@@ -241,6 +252,7 @@ impl Script {
         };
         Self {
             canvas,
+            tally: vec![Tally::default(); styles.len() + 1].into(),
             styles: styles.into(),
             events,
             wrap,
@@ -264,25 +276,58 @@ impl Script {
     /// Default in any case, the last of that name, else the script's last
     /// Default, else libass's.
     pub(super) fn style(&self, name: &str) -> Style {
+        self.style_at(self.found(name))
+    }
+
+    /// Which of its styles a line naming `name` is in, as `style` finds
+    /// it; none for libass's.
+    pub(super) fn found(&self, name: &str) -> Option<usize> {
         let name = name.trim().trim_start_matches('*');
         let name = if name.eq_ignore_ascii_case("Default") {
             "Default"
         } else {
             name
         };
-        self.last(name)
-            .or_else(|| self.last("Default"))
+        self.last(name).or_else(|| self.last("Default"))
+    }
+
+    /// Its style at `at`, as `found` finds it; libass's for none.
+    pub(super) fn style_at(&self, at: Option<usize>) -> Style {
+        at.and_then(|at| self.styles.get(at))
             .cloned()
             .unwrap_or_default()
     }
 
     /// The style `\r` names: the last of that name, just as it's written.
     pub(super) fn named(&self, name: &str) -> Option<Style> {
-        self.last(name.trim()).cloned()
+        self.last(name.trim())
+            .and_then(|at| self.styles.get(at))
+            .cloned()
     }
 
-    fn last(&self, name: &str) -> Option<&Style> {
-        self.styles.iter().rev().find(|style| style.name == name)
+    fn last(&self, name: &str) -> Option<usize> {
+        self.styles.iter().rposition(|style| style.name == name)
+    }
+
+    /// Most of the lines read so far in its style at `at` (as `found` finds
+    /// it) are placed, as a karaoke template's or a sign's are, as they
+    /// would be with one more that isn't.
+    pub(super) fn mostly_placed(&self, at: Option<usize>) -> bool {
+        let Tally { lines, placed } = self.tally[self.slot(at)];
+        u64::from(placed) * 2 > u64::from(lines) + 1
+    }
+
+    /// One more line read in its style at `at`, placed or not.
+    pub(super) fn count(&mut self, at: Option<usize>, placed: bool) {
+        let slot = self.slot(at);
+        let tally = &mut self.tally[slot];
+        tally.lines = tally.lines.saturating_add(1);
+        tally.placed = tally.placed.saturating_add(placed.into());
+    }
+
+    /// Where its style at `at` is tallied: libass's last.
+    fn slot(&self, at: Option<usize>) -> usize {
+        at.unwrap_or(self.styles.len())
     }
 }
 

@@ -291,9 +291,9 @@ impl Area {
     }
 }
 
-/// Lay out `texts`, sized `size` times as their scripts say, in their
-/// own fonts or else `family`, those that collide where `places` had
-/// them if they still can be.
+/// Lay out `texts`, sized `size` times as their scripts say, those
+/// `script_sized` as they say, in their own fonts or else `family`, those
+/// that collide where `places` had them if they still can be.
 pub(crate) fn styled_marks(
     texts: &[&Text],
     size: f32,
@@ -304,7 +304,15 @@ pub(crate) fn styled_marks(
 ) -> Vec<TextMark> {
     let mut lines: Vec<Line> = texts
         .iter()
-        .filter_map(|text| shape(text, size, family, place, window))
+        .filter_map(|text| {
+            // Grown or shrunk, a placed line wouldn't fit where its script
+            // measured it to.
+            let sized = text
+                .styled
+                .as_ref()
+                .is_some_and(|styled| styled.script_sized);
+            shape(text, if sized { 1.0 } else { size }, family, place, window)
+        })
         .collect();
     place_lines(&mut lines, place, places);
     lines

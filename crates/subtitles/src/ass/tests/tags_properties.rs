@@ -232,3 +232,27 @@ fn ass_text_with_nothing_to_read_in_it_reads_as_plain(tc: TestCase) {
     let source = tc.draw(gs::from_regex(r"(?:[^{\\\s]| )*"));
     assert_eq!(parse_ass(&source), parse_plain(&source));
 }
+
+#[hegel::test]
+fn a_line_is_script_sized_if_placed_or_more_of_its_styles_lines_are_than_not(tc: TestCase) {
+    let mut script = crate::ass::testing::script();
+    // Each style's lines so far: placed, and not.
+    let mut counts = [[0_u32; 2]; 2];
+    let lines = tc.draw(gs::vecs(hegel::tuples!(gs::booleans(), gs::booleans())).max_size(24));
+    for (sign, placed) in lines {
+        let (style, source) = (
+            if sign { "Sign" } else { "Default" },
+            if placed { r"{\pos(1,2)}x" } else { "x" },
+        );
+        let event = format!("0,0,{style},,0,0,0,,{source}");
+        let text = parse_event(&event, Some(&mut script), &Defaults::default()).unwrap();
+        let [placed_so_far, not_so_far] = &mut counts[usize::from(sign)];
+        let not = *not_so_far + u32::from(!placed);
+        assert_eq!(
+            text.styled.unwrap().script_sized,
+            placed || *placed_so_far > not
+        );
+        *placed_so_far += u32::from(placed);
+        *not_so_far = not;
+    }
+}

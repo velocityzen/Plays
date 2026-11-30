@@ -319,6 +319,51 @@ fn the_last_style_of_a_name_is_the_one_a_line_or_its_r_names() {
 }
 
 #[test]
+fn each_styles_lines_are_counted_till_most_are_placed() {
+    let mut script = script();
+    let (sign, default) = (script.found("Sign"), script.found("Missing"));
+    assert_eq!((sign, default), (Some(1), Some(0)));
+    assert!(!script.mostly_placed(sign));
+    script.count(sign, true);
+    assert!(!script.mostly_placed(sign), "one of two with one more");
+    script.count(sign, true);
+    assert!(script.mostly_placed(sign), "two of three");
+    script.count(sign, false);
+    assert!(!script.mostly_placed(sign), "two of four");
+    script.count(sign, true);
+    assert!(script.mostly_placed(sign), "three of five");
+    assert!(!script.mostly_placed(default));
+
+    // libass's style is counted for a script without a Default, apart
+    // from its own, and so many lines aren't counted over.
+    let mut signs = Script::parse(&format!(
+        "[V4+ Styles]\n{FORMAT_LINE}\n\
+         Style: Sign,Georgia,30,&H0000FFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
+    ));
+    assert_eq!(signs.found("Missing"), None);
+    signs.count(None, true);
+    signs.count(None, true);
+    assert!(signs.mostly_placed(None));
+    assert!(!signs.mostly_placed(signs.found("Sign")));
+    let mut bare = Script::parse("");
+    assert_eq!(bare.found("Default"), None);
+    let most = Tally {
+        lines: u32::MAX,
+        placed: u32::MAX,
+    };
+    bare.tally[0] = most;
+    bare.count(None, true);
+    assert_eq!(bare.tally[0], most);
+    assert!(bare.mostly_placed(None));
+    let half = 1 << 31;
+    bare.tally[0] = Tally {
+        lines: half,
+        placed: half,
+    };
+    assert!(bare.mostly_placed(None));
+}
+
+#[test]
 fn a_styles_values_are_read_as_libass_reads_them() {
     // Outlines and shadows no less than 0; sizes and margins as written.
     let style = defined(&[(16, "-3"), (17, "-1"), (2, "-4"), (19, "-5"), (20, "0")]);

@@ -142,3 +142,61 @@ fn runs_in_any_fonts_and_sizes_share_their_rows_baseline(tc: TestCase) {
         assert!((baseline - first).abs() < 1e-3, "{baseline} {first}");
     }
 }
+
+#[hegel::test(test_cases = 20)]
+fn a_placed_line_is_laid_out_the_same_whatever_size_the_settings_ask_for(tc: TestCase) {
+    let script = Script::parse(
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, Outline, Shadow, Alignment\n\
+         Style: Default,Helvetica,36,0,0,2\n",
+    );
+    let x = tc.draw(gs::integers::<u16>().max_value(640));
+    let y = tc.draw(gs::integers::<u16>().max_value(360));
+    let spacing = tc.draw(gs::integers::<u8>().max_value(20));
+    let letters = tc.draw(gs::from_regex(r"[A-Za-z]{1,8}").fullmatch(true));
+    let setting = tc.draw(gs::floats::<f32>().min_value(0.1).max_value(4.0));
+    let source = format!(r"0,0,Default,,0,0,0,,{{\pos({x},{y})\fsp{spacing}}}{letters}");
+    let line = Dialogue::parse(&source);
+    let text = parse(line.text, Some((&script, &line))).unwrap();
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(640.), px(360.)),
+    };
+    let place = TextPlace {
+        picture,
+        framing: None,
+        visible: picture,
+        area: picture,
+        controls_top: None,
+        as_shapes: false,
+    };
+    let mut cx = TestAppContext::with_native_text();
+    let family = SharedString::from("Helvetica");
+    let laid_out = |setting: f32, cx: &mut TestAppContext| {
+        let marks = cx.add_empty_window().update(|window, _| {
+            styled_marks(
+                &[&text],
+                setting,
+                &family,
+                &place,
+                &mut Places::default(),
+                window,
+            )
+        });
+        let mut found = Vec::new();
+        baselines(&marks, &mut found);
+        let widths: Vec<String> = marks
+            .iter()
+            .filter_map(|mark| match mark {
+                TextMark::Line { line, area, .. } => {
+                    Some(format!("{:?} {area:?}", line.unwrapped_layout.width))
+                }
+                _ => None,
+            })
+            .collect();
+        (found, widths)
+    };
+    let (asked, written) = (laid_out(setting, &mut cx), laid_out(1.0, &mut cx));
+    cx.quit();
+    assert_eq!(asked, written);
+}

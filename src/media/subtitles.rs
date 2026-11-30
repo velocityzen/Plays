@@ -349,7 +349,7 @@ impl SubtitleDecoder {
                 }
                 Rect::Ass(rect) => {
                     let event = self.text.ass(&rect);
-                    let script = self.script.as_ref();
+                    let script = self.script.as_mut();
                     content
                         .texts
                         .extend(ass::parse_event(&event, script, &self.defaults));
