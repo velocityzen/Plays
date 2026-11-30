@@ -73,16 +73,11 @@ impl List {
         match self {
             Self::Audio => (
                 "Play audio in",
-                "The first of these a file has, else its own. Audio picked in a file plays \
-                 again as it opens again, while files resume where they were left, and its \
-                 language in the files played after it.",
+                "The first of these a file has, else its own.",
             ),
             Self::Subtitles => (
                 "Show subtitles in",
-                "The first of these a file has, else those beside it or its own. \
-                 Subtitles picked or hidden in a file are again as it opens again, while \
-                 files resume where they were left, and their language or hiding in the \
-                 files played after it.",
+                "The first of these a file has, else those beside it or its own.",
             ),
         }
     }
