@@ -401,6 +401,83 @@ fn lines_along_an_edge_stack_the_first_nearest_it() {
     assert!(areas.iter().all(|(area, _)| f32::from(area.left()) != 20.0));
 }
 
+/// How far each line of `events` (as `events` has them, then their
+/// effects) moves up when the controls show with their top at 300, in a
+/// picture 640 × 360.
+fn lifts(lines: &[(i32, &str, &str)]) -> Vec<f32> {
+    let script = script_in(FONT);
+    let texts = || -> Vec<Text> {
+        lines
+            .iter()
+            .enumerate()
+            .map(|(order, (layer, effect, text))| {
+                let source = format!("{order},{layer},Default,,0,0,0,{effect},{text}");
+                let line = Dialogue::parse(&source);
+                script::parse(line.text, Some((&script, &line))).unwrap()
+            })
+            .collect()
+    };
+    let tops = |controls: Option<f32>| -> Vec<f32> {
+        let mut place = place(640.0, 360.0, false);
+        place.controls_top = controls.map(px);
+        laid_out(texts(), &SubtitleStyle::default(), &place)
+            .into_iter()
+            .map(|(area, _)| f32::from(area.top()))
+            .collect()
+    };
+    let (still, moved) = (tops(None), tops(Some(300.0)));
+    still
+        .iter()
+        .zip(moved)
+        .map(|(still, moved)| still - moved)
+        .collect()
+}
+
+#[test]
+fn placed_lines_under_the_controls_move_up_as_far_as_the_bottom_lines_do() {
+    let lifts = lifts(&[
+        (0, "", "Bottom"),
+        // Under the controls, then into where the bottom line was, then
+        // above it.
+        (0, "", r"{\an5\pos(100,310)}Under"),
+        (0, "", r"{\an2\move(300,295,300,295)}Into"),
+        (0, "", r"{\an2\pos(500,280)}Above"),
+        (0, "", r"{\an5\pos(100,100)}Top"),
+        (0, "", r"{\an8}Up top"),
+    ]);
+    let lift = lifts[0];
+    assert!(lift > 1.0, "{lifts:?}");
+    for (at, expected) in [lift, lift, lift, 0.0, 0.0, 0.0].into_iter().enumerate() {
+        near(lifts[at], expected, 1e-3);
+    }
+
+    // As far as the one moved furthest, a bigger one on a layer of its
+    // own, kept a quarter of its font size above the controls.
+    let lifts = self::lifts(&[
+        (0, "", r"{\fs72}Big"),
+        (1, "", "Bottom"),
+        (2, "", r"{\an5\pos(100,310)}Under"),
+    ]);
+    assert!(lifts[0] > lifts[1] + 1.0, "{lifts:?}");
+    near(lifts[2], lifts[0], 1e-3);
+
+    // With a banner along the bottom, but not one scrolling up, or none.
+    let lifts = self::lifts(&[
+        (0, "Banner;10", "Bottom"),
+        (1, "", r"{\an5\pos(100,310)}Under"),
+    ]);
+    near(lifts[1], lifts[0], 1e-3);
+    for lines in [
+        &[
+            (0, "Scroll up;0;360;10", "Rising"),
+            (1, "", r"{\an5\pos(100,310)}Under"),
+        ][..],
+        &[(1, "", r"{\an5\pos(100,310)}Under")][..],
+    ] {
+        assert_eq!(self::lifts(lines).last(), Some(&0.0), "{lines:?}");
+    }
+}
+
 #[test]
 fn pos_puts_a_line_where_it_says_on_the_picture() {
     let lines = [

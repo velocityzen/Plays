@@ -200,3 +200,68 @@ fn a_placed_line_is_laid_out_the_same_whatever_size_the_settings_ask_for(tc: Tes
     cx.quit();
     assert_eq!(asked, written);
 }
+
+#[hegel::test(test_cases = 30)]
+fn placed_lines_move_up_with_the_bottom_line_or_stay(tc: TestCase) {
+    let script = Script::parse(
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, Outline, Shadow, Alignment, MarginV\n\
+         Style: Default,Helvetica,36,0,0,2,20\n",
+    );
+    let big = tc.draw(gs::integers::<u16>().min_value(8).max_value(100));
+    let y = tc.draw(gs::integers::<u16>().max_value(360));
+    let controls = tc.draw(gs::integers::<u16>().min_value(150).max_value(380));
+    let texts: Vec<Text> = [
+        format!(r"{{\fs{big}}}Bottom"),
+        format!(r"{{\an5\pos(320,{y})}}Placed"),
+    ]
+    .iter()
+    .map(|source| {
+        let source = format!("0,0,Default,,0,0,0,,{source}");
+        let line = Dialogue::parse(&source);
+        parse(line.text, Some((&script, &line))).unwrap()
+    })
+    .collect();
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(640.), px(360.)),
+    };
+    let mut cx = TestAppContext::with_native_text();
+    let family = SharedString::from("Helvetica");
+    let mut areas = |controls_top: Option<Pixels>| -> Vec<(f32, f32)> {
+        let place = TextPlace {
+            picture,
+            framing: None,
+            visible: picture,
+            area: picture,
+            controls_top,
+            as_shapes: false,
+        };
+        let texts: Vec<&Text> = texts.iter().collect();
+        let marks = cx.add_empty_window().update(|window, _| {
+            styled_marks(&texts, 1.0, &family, &place, &mut Places::default(), window)
+        });
+        marks
+            .iter()
+            .filter_map(|mark| match mark {
+                TextMark::Line { area, .. } => {
+                    Some((f32::from(area.top()), f32::from(area.bottom())))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let (still, moved) = (areas(None), areas(Some(px(f32::from(controls)))));
+    cx.quit();
+    let [(bottom_top, _), (placed_top, placed_bottom)] = still[..] else {
+        panic!("{still:?}");
+    };
+    let lifted = bottom_top - moved[0].0;
+    let followed = placed_top - moved[1].0;
+    assert!(lifted >= 0.0, "{still:?} {moved:?}");
+    if lifted > 0.0 && placed_bottom > bottom_top.min(f32::from(controls)) {
+        assert!((followed - lifted).abs() < 1e-3, "{still:?} {moved:?}");
+    } else {
+        assert_eq!(followed, 0.0, "{still:?} {moved:?}");
+    }
+}

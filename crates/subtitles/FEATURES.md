@@ -127,7 +127,8 @@ Different on purpose:
   template's, a sign's)
 - a line at most the picture's height; wrapped at least a quarter of its
   width
-- bottom lines lifted above the controls
+- bottom lines lifted above the controls, and placed lines reaching under
+  them or where those lines were, as far as those went
 - unpositioned lines in the visible part of a cropped picture
 - a missing font is the settings' font
 - with file styles off, positioned, clipped and scrolling lines are

@@ -1303,6 +1303,7 @@ fn place_lines(lines: &mut [Line], place: &TextPlace, places: &mut Places) {
     for line in lines.iter_mut() {
         line.origin = alone(line, place);
     }
+    follow_up(lines, place);
     std::mem::swap(&mut places.now, &mut places.before);
     places.now.clear();
     let mut used = Vec::with_capacity(lines.len());
@@ -1310,6 +1311,50 @@ fn place_lines(lines: &mut [Line], place: &TextPlace, places: &mut Places) {
         used.clear();
         collide(layer, &places.before, &mut used, &mut places.now);
     }
+}
+
+/// Lines placed by `\pos` or `\move` that reach down under the controls,
+/// or into where the bottom lines were before they moved up out of their
+/// way, moved up as far as those did, the most any did: a karaoke
+/// template's effects stay on its line's syllables. None move if no
+/// bottom line did.
+fn follow_up(lines: &mut [Line], place: &TextPlace) {
+    let Some(controls) = place.controls_top else {
+        return;
+    };
+    let (mut lift, mut from) = (0.0_f32, f32::from(controls));
+    for line in lines.iter() {
+        let by = lifted_by(line, place);
+        // A line scrolled up or down isn't placed by its margin.
+        let scrolled = line
+            .styled
+            .scroll
+            .as_deref()
+            .is_some_and(|scroll| !scroll.direction.is_across());
+        if by > 0.0 && !scrolled {
+            lift = lift.max(by);
+            from = from.min(line.origin.1 + by);
+        }
+    }
+    for line in lines.iter_mut() {
+        if line.styled.position.is_some() && line.area().bottom > from {
+            line.origin.1 -= lift;
+        }
+    }
+}
+
+/// How far a line at the bottom, placed by its alignment and margins, is
+/// moved up out of the way of the controls: a quarter of its font size
+/// above them, if it'd be any closer; none for any other.
+fn lifted_by(line: &Line, place: &TextPlace) -> f32 {
+    let Some(controls) = place.controls_top else {
+        return 0.0;
+    };
+    if line.styled.position.is_some() || row(line) != 0 {
+        return 0.0;
+    }
+    let bottom = f32::from(place.visible.bottom()) - line.styled.margins[2] * line.scale.1;
+    (bottom - (f32::from(controls) - line.font_size * ABOVE_CONTROLS)).max(0.0)
 }
 
 /// Which of a numeric keypad's rows a line's alignment is in: 0 at the
@@ -1387,12 +1432,7 @@ fn still(line: &Line, place: &TextPlace) -> (f32, f32) {
                 _ => y,
             }
         }
-        (None, 0) => {
-            let lifted = place.controls_top.map_or(f32::INFINITY, |controls| {
-                f32::from(controls) - line.font_size * ABOVE_CONTROLS
-            });
-            (top + height - margin_vertical * down).min(lifted) - tall
-        }
+        (None, 0) => top + height - margin_vertical * down - lifted_by(line, place) - tall,
         (None, 1) => top + (height - tall) / 2.0,
         (None, _) => top + margin_vertical * down,
     };
