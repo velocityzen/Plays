@@ -83,10 +83,28 @@ fn a_triangle_covers_its_area_across_the_pixels(tc: TestCase) {
         .flat_map(|y| (0..9).map(move |x| (x, y)))
         .map(|(x, y)| coverage(&edges, x as f32, y as f32))
         .sum();
+    let tolerance = 1e-3 + edges.iter().map(rounding).sum::<f32>();
     assert!(
-        (covered - area).abs() < 1e-3,
-        "{corners:?}: {covered} of {area}"
+        (covered - area).abs() < tolerance,
+        "{corners:?}: {covered} of {area}, past {tolerance}"
     );
+}
+
+/// How far f32's rounding can take what `edge` covers, down the rows it
+/// crosses. In each, a pixel it crosses is shaded by a difference of
+/// squares, each rounded by up to 3e-8, over how far the edge leans across
+/// the row, so the less it leans the more that grows, to 0.06 where
+/// `right_of` takes the middle instead; x rounded by up to 2e-6 makes a
+/// lean under 4e-6 as good as that. An upright edge doesn't lean and is
+/// exact, and a flat one covers nothing.
+fn rounding(&[[x0, y0], [x1, y1]]: &Edge) -> f32 {
+    let (lean, height) = ((x1 - x0).abs(), (y1 - y0).abs());
+    if lean == 0.0 || height == 0.0 {
+        return 0.0;
+    }
+    let rows = y0.max(y1).ceil() - y0.min(y1).floor();
+    // Two pixels a row, as an edge leaning less than one crosses.
+    rows * 2.0 * 2.4e-7 / (lean / height).max(4e-6)
 }
 
 #[hegel::test]
