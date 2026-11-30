@@ -35,12 +35,24 @@ fn plain() -> Showing {
 }
 
 fn styled() -> Showing {
+    script_line(common::LINE)
+}
+
+/// `line` of the script, alone.
+fn script_line(line: &str) -> Showing {
     let script = common::script();
     Arc::new([Arc::new(CueContent {
-        texts: vec![common::line(&script, common::LINE)],
+        texts: vec![common::line(&script, line)],
         bitmaps: Vec::new(),
     })])
 }
+
+/// The line blurred, its outline and shadow with it.
+const BLURRED: &str = r"0,0,Default,,0,0,0,,{\blur4}Where are you going,\Nso late at night?";
+
+/// The line turned, about each axis.
+const TURNED: &str =
+    r"0,0,Default,,0,0,0,,{\frx20\fry-15\frz8}Where are you going,\Nso late at night?";
 
 /// A screenshot's pixels, 1920 × 1080, in sRGB.
 struct Picture {
@@ -125,6 +137,16 @@ fn plain_into_pixels(bencher: Bencher) {
 #[divan::bench]
 fn styled_into_pixels(bencher: Bencher) {
     into_pixels(bencher, &styled());
+}
+
+#[divan::bench]
+fn blurred_into_pixels(bencher: Bencher) {
+    into_pixels(bencher, &script_line(BLURRED));
+}
+
+#[divan::bench]
+fn turned_into_pixels(bencher: Bencher) {
+    into_pixels(bencher, &script_line(TURNED));
 }
 
 /// A 1280 × 720 block drawn with what `element` makes it each frame.

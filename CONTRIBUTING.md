@@ -197,12 +197,17 @@ ignored too: other tests run them in the test binary started again.
 
 ```bash
 cargo bench -p subtitles --features gpui   # subtitles' allocations, bytes and time
+cargo bench -p hdr --features testing      # color conversion's, per value and pixel
+script/kernel-code                         # the code the compiler makes of the pixel loops
 ```
 
 - divan's, in `crates/*/benches/`, a file for each part of the crate;
   each run's allocations, grows and bytes beside its time.
-- `crates/subtitles/BENCHMARKS.md` keeps the numbers; run them before
-  and after a change that moves them, and write the new ones down.
+- Each crate's `BENCHMARKS.md` keeps the numbers; run them before and
+  after a change that moves them, and write the new ones down.
+- `script/kernel-code` (aarch64 macOS) counts each hot loop's vector and
+  scalar ops, divides, bounds checks and calls, as the benchmarks build
+  it; `cargo asm` (cargo-show-asm) shows one function's code.
 
 ### Where they live
 

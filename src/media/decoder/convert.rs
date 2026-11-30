@@ -139,7 +139,7 @@ pub(in crate::media) fn convert_pixels(
         ),
         None => {
             let (data, stride) = plane(0)?;
-            mapper.run(data, stride, width as usize, height as usize)
+            hdr::tone_mapped(mapper, data, stride, width as usize, height as usize)
         }
     };
     Ok((width, height, pixels))

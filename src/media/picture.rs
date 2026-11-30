@@ -77,12 +77,8 @@ pub fn gamma(hdr: bool) -> f32 {
     f32::from_bits(GAMMA[usize::from(hdr)].load(Ordering::Relaxed))
 }
 
-/// Gamma bends an encoded signal between black and SDR white, which stay
-/// put: `signal^(1/gamma)`. Above 1 lifts shadows and midtones, below 1
-/// sinks them. Signals above white (HDR highlights) bend the same way.
-pub fn apply_gamma(signal: f32, gamma: f32) -> f32 {
-    signal.signum() * signal.abs().powf(1.0 / gamma)
-}
+/// Gamma bends an encoded signal (`hdr::apply_gamma`).
+pub use ::hdr::apply_gamma;
 
 /// Gamma for 8-bit samples, as a lookup table.
 pub fn gamma_table(gamma: f32) -> [u8; 256] {

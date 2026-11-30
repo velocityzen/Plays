@@ -56,7 +56,4 @@ fn gamma_keeps_black_and_white() {
     // Above 1 lifts the middle, below 1 sinks it.
     assert!(gamma_table(1.5)[128] > 150);
     assert!(gamma_table(0.67)[128] < 100);
-    // HDR highlights bend the other way round, toward white.
-    assert!(apply_gamma(2.0, 1.5) < 2.0 && apply_gamma(2.0, 0.67) > 2.0);
-    assert_eq!(apply_gamma(-0.25, 2.0), -0.5);
 }

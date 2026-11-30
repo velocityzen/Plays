@@ -68,6 +68,28 @@ pub fn reshaping() -> Reshaping {
     Reshaping::new(&header, &mapping, &color).expect("profile 5's RPU reshapes")
 }
 
+/// A reshaping shaped as streams' are, for what it costs: luma in all eight
+/// pieces, each a quadratic, and each chroma component one piece of MMR to
+/// the third power. The curves are near straight, as a stream's.
+pub fn streamed_reshaping() -> Reshaping {
+    let (header, mut mapping, color) = profile5();
+    let one = 1i64 << header.coef_log2_denom;
+    let luma = &mut mapping.curves[0];
+    luma.num_pivots = 9;
+    luma.pivots = std::array::from_fn(|i| (i * 1023 / 8) as u16);
+    luma.poly_order = [2; 8];
+    luma.poly_coef = [[0, one, one / 64]; 8];
+    for chroma in &mut mapping.curves[1..] {
+        chroma.mapping_idc[0] = sys::MAPPING_MMR;
+        chroma.mmr_order[0] = 3;
+        chroma.mmr_constant[0] = -one / 13;
+        chroma.mmr_coef[0] = [[one / 512; 7]; 3];
+    }
+    mapping.curves[1].mmr_coef[0][0][1] = one * 5 / 4;
+    mapping.curves[2].mmr_coef[0][0][2] = one * 5 / 4;
+    Reshaping::new(&header, &mapping, &color).expect("the curves reshape")
+}
+
 /// The chroma signal (a code over 2^10) `profile5`'s curves reshape to
 /// exactly neutral.
 pub const NEUTRAL: f32 = (0.5 + 649_193.0 / 8_388_608.0) / (10_699_938.0 / 8_388_608.0);

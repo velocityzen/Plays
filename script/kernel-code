@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""What the compiler makes of the pixel loops, as the benchmarks build them
+(release, thin LTO): for each kernel, its instructions, its ops on NEON
+vectors (SIMD), its float ops on scalars, its divides and square roots,
+its bounds checks, and the calls it makes. A table, as BENCHMARKS.md keeps
+it, to run
+before and after a change. aarch64 macOS only: it reads Mach-O stubs.
+
+    script/kernel-code                      # every kernel below
+    script/kernel-code BINARY PATTERN...    # functions matching, in a binary
+
+A loop that's inlined into a benchmark is named for it (`in a loop`), and
+its instructions take in divan's timing around it.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Each crate's benchmarks: their features, then each bench and its kernels,
+# by a pattern of their demangled names.
+EACH = r"TaskShared.*common::each<[^,]+, [^,]+, {}>"
+KERNELS = [
+    ("hdr", ["testing"], [
+        ("mapper", [
+            ("ToneMapper::row", r"^<hdr::mapper::ToneMapper>::row$"),
+            ("ToneMapper::reshaped_row", r"^<hdr::mapper::ToneMapper>::reshaped_row$"),
+            ("ToneMapper::output", r"^<hdr::mapper::ToneMapper>::output$"),
+            ("Reshaping::lms_signal", r"^<hdr::dovi::Reshaping>::lms_signal$"),
+        ]),
+        ("light", [
+            ("pq_to_nits in a loop", EACH.format(r"hdr::light::pq_to_nits")),
+            ("nits_to_pq in a loop", EACH.format(r"hdr::light::nits_to_pq")),
+            ("hlg_to_scene in a loop", EACH.format(r"hdr::light::hlg_to_scene")),
+            ("srgb_encode in a loop", EACH.format(r"hdr::light::srgb_encode")),
+            ("bt2020_to_bt709 in a loop", EACH.format(r"hdr::light::bt2020_to_bt709")),
+            ("hlg_scene_to_nits in a loop", EACH.format(r"hdr::light::hlg_scene_to_nits")),
+        ]),
+        ("tables", [
+            ("Tables::pq_nits in a loop", EACH.format(r"tables::pq_nits::\{closure#0\}")),
+            ("Tables::pq_signal in a loop", EACH.format(r"tables::pq_signal::\{closure#0\}")),
+        ]),
+        ("tone", [
+            ("tone_curve in a loop", EACH.format(r"tone::tone_curve_to_a_peak::\{closure#0\}")),
+            ("tone_map in a loop", EACH.format(r"tone::tone_map::\{closure#0\}")),
+        ]),
+    ]),
+    ("subtitles", ["gpui"], [
+        ("render", [
+            ("convolved (a line blurred)",
+             r"^<core::iter::adapters::map::Map<core::ops::range::Range<usize>, "
+             r"subtitles::render::raster::convolved::\{closure#0\}>"),
+            ("Blurring::along", r"^<subtitles::render::raster::Blurring>::along::<"),
+            ("Drawing::draw (glyphs, warps)", r"^<subtitles::render::raster::Drawing>::draw$"),
+            ("Layer::blend", r"^<subtitles::render::raster::Layer as .*Target>::blend$"),
+            ("Shaped::blend", r"^<subtitles::render::raster::Shaped as .*Target>::blend$"),
+            ("Unwarped::blend", r"^<subtitles::render::raster::Unwarped as .*Target>::blend$"),
+            ("Picture::blend (the bench's)", r"^<render::Picture as .*Target>::blend$"),
+        ]),
+        ("bitmap", [
+            ("bitmap::pixels", r"^subtitles::bitmap::palette::pixels$"),
+        ]),
+    ]),
+]
+
+
+def run(args, **kwargs):
+    return subprocess.run(args, capture_output=True, text=True, check=True, **kwargs).stdout
+
+
+def benches(package, features):
+    """The bench executables `package` builds, by name."""
+    out = run(["cargo", "bench", "-p", package, "--features", ",".join(features),
+               "--no-run", "--message-format=json"], cwd=ROOT)
+    found = {}
+    for line in out.splitlines():
+        message = json.loads(line)
+        target = message.get("target", {})
+        if message.get("reason") == "compiler-artifact" and "bench" in target.get("kind", []) \
+                and message.get("executable"):
+            found[target["name"]] = message["executable"]
+    return found
+
+
+def stubs(binary):
+    """What each stub into a system library calls, by its address."""
+    names, in_stubs = {}, False
+    for line in run(["otool", "-Iv", binary]).splitlines():
+        if line.startswith("Indirect symbols for"):
+            in_stubs = "__stubs" in line
+            continue
+        m = re.match(r"^0x([0-9a-f]+)\s+\d+\s+(\S+)", line)
+        if in_stubs and m:
+            names[int(m.group(1), 16)] = m.group(2).lstrip("_")
+    return names
+
+
+def functions(binary):
+    """Each function's instructions, by its demangled name."""
+    found, name = {}, None
+    for line in run(["objdump", "-d", "-C", "--no-show-raw-insn", binary]).splitlines():
+        header = re.match(r"^[0-9a-f]+ <(.*)>:$", line)
+        if header:
+            name = header.group(1)
+            found.setdefault(name, [])
+        elif name and re.match(r"^\s*[0-9a-f]+:\s", line):
+            found[name].append(re.sub(r"^\s*[0-9a-f]+:\s*", "", line))
+    return found
+
+
+# Calls that are divan's timing or a panic's way out, not the kernel's work.
+HARNESS = re.compile(r"divan|Timespec|clock_gettime|mach_absolute|Arc<|OnceBox|Mutex|"
+                     r"raw_vec|panic_in_cleanup|init_current|unwrap_failed|udivti3|"
+                     r"Unwind_Resume|panic_const|panic_fmt|slice_index_fail|"
+                     r"^free$|^malloc$|drop")
+
+
+def is_vector(instruction):
+    """On NEON's vectors: Apple's objdump puts the arrangement on the
+    mnemonic (`fmul.4s v0, v1, v2[0]`), LLVM's elsewhere on the registers
+    (`fmul v0.4s, ...`)."""
+    op = instruction.split()[0]
+    return bool(re.search(r"\.\d+[bhsd]$", op) or re.search(r"\bv\d+(\.\d+[bhsd]|\[)", instruction))
+
+
+def summary(instructions, stub_names):
+    instructions = [i for i in instructions if i.split()]
+    ops = [re.sub(r"\..*", "", i.split()[0]) for i in instructions]
+    is_float = lambda op: op.startswith("f") or op in ("scvtf", "ucvtf", "fcvtzs", "fcvtzu")
+    vector = sum(1 for i in instructions if is_vector(i))
+    scalar = sum(1 for op, i in zip(ops, instructions) if is_float(op) and not is_vector(i))
+    bounds, calls = 0, {}
+    for i in instructions:
+        if not re.match(r"^bl\s", i):
+            continue
+        address = re.search(r"\b0x([0-9a-f]+)\b", i)
+        label = re.search(r"<(.*)>", i)
+        target = label.group(1) if label else i
+        if address and int(address.group(1), 16) in stub_names:
+            target = stub_names[int(address.group(1), 16)]
+        target = re.sub(r"\+0x[0-9a-f]+$", "", target)
+        if "panic_bounds_check" in target:
+            bounds += 1
+        elif not HARNESS.search(target):
+            short = re.sub(r"<[^<>]*>", "", re.sub(r"::\{closure#\d+\}|::<.*", "", target))
+            short = short.split("::")[-1] or target
+            calls[short] = calls.get(short, 0) + 1
+    called = ", ".join(f"{name} {n}" for name, n in sorted(calls.items(), key=lambda kv: -kv[1]))
+    divides = ops.count("fdiv") + ops.count("fsqrt")
+    return [len(instructions), vector, scalar, divides, bounds, called or "none"]
+
+
+def table(rows):
+    print("| Kernel | Instructions | Vector ops | Scalar float ops "
+          "| Divides, roots | Bounds checks | Calls |")
+    print("|-|-:|-:|-:|-:|-:|-|")
+    for label, cells in rows:
+        print("| " + " | ".join([f"`{label}`"] + [str(c) for c in cells]) + " |")
+
+
+def main():
+    if len(sys.argv) > 2:
+        binary, patterns = sys.argv[1], [re.compile(p) for p in sys.argv[2:]]
+        found, stub_names = functions(binary), stubs(binary)
+        table([(name[:120], summary(code, stub_names))
+               for name, code in found.items() if any(p.search(name) for p in patterns)])
+        return
+    if len(sys.argv) != 1:
+        sys.exit(__doc__)
+    for package, features, bench_kernels in KERNELS:
+        built = benches(package, features)
+        rows = []
+        for bench, kernels in bench_kernels:
+            found, stub_names = functions(built[bench]), stubs(built[bench])
+            for label, pattern in kernels:
+                matches = [code for name, code in found.items() if re.search(pattern, name)]
+                if not matches:
+                    print(f"{package}/{bench}: no function matches {pattern}", file=sys.stderr)
+                    continue
+                rows.append((label, summary(max(matches, key=len), stub_names)))
+        print(f"\n## {package}\n")
+        table(rows)
+
+
+if __name__ == "__main__":
+    main()

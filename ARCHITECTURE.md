@@ -131,7 +131,7 @@ on its own. Clippy lints in the root `Cargo.toml` apply to all.
 | `vendor/block` | block 0.1.6, patched for what a future Rust rejects |
 | `vendor/gpui` | gpui 0.2.2, patched |
 | `vendor/xattr` | xattr 0.2.3, patched to build on Linux |
-| `script/` | FFmpeg build, macOS bundle, Linux install, credits, file types, fixtures, smoke runs, checks, gpui upgrades, release files, the update feed, trying updates |
+| `script/` | FFmpeg build, macOS bundle, Linux install, credits, file types, fixtures, smoke runs, checks, gpui upgrades, release files, the update feed, trying updates, the pixel loops' code |
 | `.github/workflows` | Releases, from a tag or run by hand for one OS; a weekly check that the update feed holds |
 | `resources/` | Credits (`attributions.json`), the update feed (`updates.json`), macOS `Info.plist` and document types, Linux `.desktop` and app icon, file icons |
 | `assets/` | App icon and UI icons |
@@ -251,8 +251,10 @@ GPU takes, a surface (`picture+macos.rs`) or planes (`picture+linux.rs`):
   the video's peak (MaxCLL, mastering display), or its scene's (HDR10+,
   Dolby Vision's level 1), at the headroom; PQ and HLG
   by table; Dolby Vision's IPT reshaped by each frame's RPU; the constants
-  checked against the shaders'
-- `src/media/hdr.rs`: HDR fitted to an SDR screen on the CPU
+  checked against the shaders; a row fitted to an SDR screen on the CPU
+  (`ToneMapper`); its times: `crates/hdr/BENCHMARKS.md`
+- `src/media/hdr.rs`: HDR fitted to an SDR screen on the CPU, its rows
+  shared out among the cores
 - `src/media/dovi.rs`: Dolby Vision profiles 5 and 20, IPT however tagged,
   reshaped on the CPU
 - `src/media/enhancement.rs`: profile 7's two layers composed into HDR10 on

@@ -7,7 +7,7 @@ use ffmpeg_next as ffmpeg;
 
 use super::{Still, dolby_vision, from_bgra, of_frame};
 use crate::media::dovi::Reshaping;
-use crate::media::hdr::{ToneMapper, Transfer};
+use crate::media::hdr::{ToneMapper, Transfer, tone_mapped};
 use crate::media::picture::{Frame, gamma};
 
 /// The picture in `frame`'s surface, as `shown` says.
@@ -40,6 +40,6 @@ pub(super) fn reshaped(
         .flat_map(|c| c.to_le_bytes())
         .collect();
     let (width, height) = (kept.width as usize, kept.height as usize);
-    let bgra = mapper.run(&rgb48, width * 6, width, height);
+    let bgra = tone_mapped(&mapper, &rgb48, width * 6, width, height);
     Ok(from_bgra(kept.width, kept.height, &bgra))
 }

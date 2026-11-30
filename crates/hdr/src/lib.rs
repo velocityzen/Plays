@@ -5,6 +5,7 @@
 //! - brightness fitted under a screen's headroom, by the video's peak or
 //!   its scene's (`tone`)
 //! - Dolby Vision's IPT reshaped by its RPU (`dovi`)
+//! - pictures fitted to an SDR screen, a row of BGRA at a time (`mapper`)
 //!
 //! Brightness is measured against SDR white: HDR's reference white of 203
 //! nits (ITU-R BT.2408) lands there. vendor/gpui's shaders do the same on
@@ -12,6 +13,7 @@
 
 mod dovi;
 mod light;
+mod mapper;
 mod tables;
 mod tone;
 
@@ -31,6 +33,7 @@ pub use light::{
     bt709_to_bt2020, bt2020_to_bt709, encode, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,
     nits_to_pq, pq_to_nits, scene_to_hlg, sdr_to_hdr, srgb_decode, srgb_encode,
 };
+pub use mapper::{ToneMapper, apply_gamma};
 pub use tables::Tables;
 pub use tone::{hdr10_plus_peak, peak_nits, plausible_peak, scene_peak, tone_curve, tone_map};
 

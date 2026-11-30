@@ -28,5 +28,31 @@ ffmpeg-safe = { path = "../ffmpeg-safe" }
 ffmpeg-link = { path = "../ffmpeg-link" }
 
 [dev-dependencies]
+# Benchmarks, with each run's allocations counted, as the subtitles crate's.
+divan = { version = "0.1", default-features = false }
 # The property tests.
 hegeltest = "0.54"
+
+# The benchmarks, one for each part of the crate: `cargo bench -p hdr
+# --features testing`; BENCHMARKS.md has their numbers.
+[[bench]]
+name = "light"
+harness = false
+
+[[bench]]
+name = "tables"
+harness = false
+
+[[bench]]
+name = "tone"
+harness = false
+
+[[bench]]
+name = "dovi"
+harness = false
+required-features = ["testing"]
+
+[[bench]]
+name = "mapper"
+harness = false
+required-features = ["testing"]

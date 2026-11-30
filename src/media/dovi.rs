@@ -7,7 +7,8 @@
 //!
 //! gpui's Metal shader for Dolby Vision surfaces (`surface_dovi_fragment`
 //! in vendor/gpui) reshapes on the GPU, by `Reshaping::shader_params`.
-//! This is the CPU version, for software decoding and Linux.
+//! This is the CPU version, for software decoding and Linux: each row is
+//! `ToneMapper::reshaped_row`'s, shared out among the CPU's cores here.
 
 use ffmpeg::frame;
 use ffmpeg::util::color;
@@ -42,16 +43,7 @@ pub fn render(
 ) -> Vec<u8> {
     bgra_rows(width, height, |y, out| {
         let rows = planes.map(|(data, stride)| &data[y * stride..][..width * 2]);
-        let (out, _) = out.as_chunks_mut::<4>();
-        for (x, out) in out.iter_mut().enumerate() {
-            // 16-bit samples hold the base layer's codes in their top bits.
-            let samples = rows
-                .map(|row| f32::from(u16::from_le_bytes([row[2 * x], row[2 * x + 1]])) / 65536.0);
-            let lms = reshaping
-                .lms_signal(samples)
-                .map(|signal| mapper.pq_light(signal));
-            *out = mapper.output(reshaping.lms_to_rgb(lms));
-        }
+        mapper.reshaped_row(reshaping, rows, out);
     })
 }
 
