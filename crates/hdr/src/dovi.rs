@@ -14,6 +14,7 @@ use ffmpeg_next::{ffi, frame};
 use ffmpeg_safe::Rpu;
 use ffmpeg_safe::sys::{self, MAX_PIECES};
 
+use crate::tables::unit;
 use crate::tone::lower;
 use crate::{plausible_peak, pq_to_nits, scene_peak};
 
@@ -35,57 +36,199 @@ enum Piece {
         order: usize,
         constant: f32,
         /// Per power: the weights of s₀, s₁, s₂, s₀s₁, s₀s₂, s₁s₂, s₀s₁s₂.
+        /// None past its order.
         coefficients: [[f32; 7]; 3],
     },
 }
 
+impl Piece {
+    /// `s` reshaped by this piece, of a pixel whose samples are `all`.
+    #[inline(always)]
+    fn at(&self, s: f32, [a, b, c]: [f32; 3]) -> f32 {
+        match *self {
+            Self::Polynomial(coefficients) => polynomial(coefficients, s),
+            Self::Mmr {
+                constant,
+                coefficients: ref weights,
+                ..
+            } => mmr(constant, weights, a, b, c),
+        }
+    }
+
+    /// MMR to the power `order` (1 to 3, none said being the first), its
+    /// weights past it none.
+    fn mmr(order: usize, constant: f32, coefficients: [[f32; 7]; 3]) -> Self {
+        let order = order.clamp(1, 3);
+        let mut weights = [[0.0; 7]; 3];
+        weights[..order].copy_from_slice(&coefficients[..order]);
+        Self::Mmr {
+            order,
+            constant,
+            coefficients: weights,
+        }
+    }
+}
+
+#[inline(always)]
+fn polynomial([c0, c1, c2]: [f32; 3], s: f32) -> f32 {
+    (c2 * s + c1) * s + c0
+}
+
+/// MMR of a pixel's samples `a`, `b` and `c`: each term's powers weighed
+/// apart (by Horner's rule), then the terms summed in pairs, so there's no
+/// one long chain of adds.
+#[inline(always)]
+fn mmr(constant: f32, weights: &[[f32; 7]; 3], a: f32, b: f32, c: f32) -> f32 {
+    let ab = a * b;
+    let terms = [a, b, c, ab, a * c, b * c, ab * c];
+    let weighed: [f32; 7] = std::array::from_fn(|t| {
+        let term = terms[t];
+        term * (weights[0][t] + term * (weights[1][t] + term * weights[2][t]))
+    });
+    let [t0, t1, t2, t3, t4, t5, t6] = weighed;
+    constant + (((t0 + t1) + (t2 + t3)) + ((t4 + t5) + t6))
+}
+
 /// One component's reshaping: pieces between pivots, in signals over
-/// 2^bit depth.
-#[derive(Clone, Debug)]
+/// 2^bit depth, as many as its RPU has, up to `MAX_PIECES`.
+#[derive(Clone, Copy, Debug)]
 struct Curve {
-    pivots: Vec<f32>,
-    pieces: Vec<Piece>,
+    first: f32,
+    last: f32,
+    /// The pivots between pieces, then 2 (above any signal) for each piece
+    /// it hasn't.
+    inner: [f32; MAX_PIECES - 1],
+    /// Its pieces, the first `count` of these.
+    pieces: [Piece; MAX_PIECES],
+    count: usize,
 }
 
 impl Curve {
+    /// No pieces yet, between pivots above any signal.
+    const NONE: Self = Self {
+        first: 0.0,
+        last: 0.0,
+        inner: [2.0; MAX_PIECES - 1],
+        pieces: [Piece::Polynomial([0.0; 3]); MAX_PIECES],
+        count: 0,
+    };
+
+    /// `pieces` between `pivots`, one more of them than of pieces.
+    #[cfg(test)]
+    fn new(pivots: &[f32], pieces: &[Piece]) -> Self {
+        debug_assert!(pivots.len() == pieces.len() + 1 && pieces.len() <= MAX_PIECES);
+        let mut inner = [2.0; MAX_PIECES - 1];
+        let between = &pivots[1..pivots.len() - 1];
+        inner[..between.len()].copy_from_slice(between);
+        let mut all = [Piece::Polynomial([0.0; 3]); MAX_PIECES];
+        for (all, &piece) in all.iter_mut().zip(pieces) {
+            *all = match piece {
+                Piece::Mmr {
+                    order,
+                    constant,
+                    coefficients,
+                } => Piece::mmr(order, constant, coefficients),
+                polynomial => polynomial,
+            };
+        }
+        Self {
+            first: pivots[0],
+            last: pivots[pivots.len() - 1],
+            inner,
+            pieces: all,
+            count: pieces.len(),
+        }
+    }
+
     fn first(&self) -> f32 {
-        self.pivots[0]
+        self.first
     }
 
     fn last(&self) -> f32 {
-        self.pivots[self.pivots.len() - 1]
+        self.last
     }
 
-    /// The piece for `s`, which is within the pivots.
-    fn piece(&self, s: f32) -> &Piece {
-        let inner = &self.pivots[1..self.pivots.len() - 1];
-        let index = inner.iter().take_while(|&&pivot| s >= pivot).count();
-        &self.pieces[index]
+    /// The pivots between its pieces.
+    fn between(&self) -> &[f32] {
+        &self.inner[..self.count - 1]
+    }
+
+    /// The index of the piece for `s`, which is within the pivots: as many
+    /// on as the pivots between pieces it's at or past.
+    #[inline]
+    fn piece(&self, s: f32) -> usize {
+        let past = self.between().iter().filter(|&&pivot| s >= pivot).count();
+        past.min(MAX_PIECES - 1)
+    }
+
+    /// `piece`, comparing all seven pivots, the rest above any signal: no
+    /// branch, for a pixel among others the compiler works out at once.
+    #[inline(always)]
+    fn piece_among(&self, s: f32) -> usize {
+        let past: u32 = self.inner.iter().map(|&pivot| u32::from(s >= pivot)).sum();
+        (past as usize).min(MAX_PIECES - 1)
     }
 
     /// The reshaped component, from all three (clamped to their curves).
+    #[inline]
     fn apply(&self, own: f32, all: [f32; 3]) -> f32 {
-        let value = match *self.piece(own) {
-            Piece::Polynomial([c0, c1, c2]) => (c2 * own + c1) * own + c0,
-            Piece::Mmr {
-                order,
-                constant,
-                coefficients,
-            } => {
-                let [a, b, c] = all;
-                let terms = [a, b, c, a * b, a * c, b * c, a * b * c];
-                let mut power = terms;
-                let mut value = constant;
-                for (k, weights) in coefficients.iter().enumerate().take(order) {
-                    if k > 0 {
-                        power = std::array::from_fn(|i| power[i] * terms[i]);
-                    }
-                    value += weights.iter().zip(power).map(|(w, t)| w * t).sum::<f32>();
+        unit(self.pieces[self.piece(own)].at(own, all))
+    }
+
+    /// Its component of `N` pixels reshaped, from their own `samples` and
+    /// all three components' (clamped to their curves). Each piece the
+    /// pixels fall in is worked out for all of them at once, each pixel
+    /// keeping its own: neighbors mostly fall in one.
+    #[inline(always)]
+    fn reshape<const N: usize>(&self, samples: &[f32; N], all: &[[f32; N]; 3]) -> [f32; N] {
+        let (low, high) = samples
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &s| {
+                (low.min(s), high.max(s))
+            });
+        let (first, last) = (self.piece(low), self.piece(high));
+        let mut out = self.reshape_by(first, samples, all);
+        for piece in first + 1..=last {
+            let by = self.reshape_by(piece, samples, all);
+            for ((out, by), &s) in out.iter_mut().zip(by).zip(samples) {
+                if self.piece_among(s) == piece {
+                    *out = by;
                 }
-                value
             }
-        };
-        value.clamp(0.0, 1.0)
+        }
+        for out in &mut out {
+            *out = unit(*out);
+        }
+        out
+    }
+
+    /// `samples` reshaped by piece `piece`, all `N` pixels at once.
+    #[inline(always)]
+    fn reshape_by<const N: usize>(
+        &self,
+        piece: usize,
+        samples: &[f32; N],
+        [a, b, c]: &[[f32; N]; 3],
+    ) -> [f32; N] {
+        let mut out = [0.0; N];
+        // Which math, once for all of them.
+        match self.pieces[piece] {
+            Piece::Polynomial(coefficients) => {
+                for (out, &s) in out.iter_mut().zip(samples) {
+                    *out = polynomial(coefficients, s);
+                }
+            }
+            Piece::Mmr {
+                constant,
+                coefficients: ref weights,
+                ..
+            } => {
+                for (i, out) in out.iter_mut().enumerate() {
+                    *out = mmr(constant, weights, a[i], b[i], c[i]);
+                }
+            }
+        }
+        out
     }
 }
 
@@ -108,15 +251,28 @@ impl Reshaping {
     /// however the frame is tagged.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         let rpu = ffmpeg_safe::rpu(frame)?;
-        let mut reshaping = Self::new(rpu.header, rpu.mapping, rpu.color)?;
-        reshaping.peak_nits = rpu_peak(&rpu);
-        Some(reshaping)
+        Self::peaking(rpu.header, rpu.mapping, rpu.color, rpu_peak(&rpu))
     }
 
+    /// The reshaping of these parts of an RPU, peaking where its mastering
+    /// display does.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn new(
         header: &sys::RpuDataHeader,
         mapping: &sys::DataMapping,
         color: &sys::ColorMetadata,
+    ) -> Option<Self> {
+        Self::peaking(header, mapping, color, mastered_peak(color))
+    }
+
+    /// The reshaping of these parts of an RPU, whose video peaks at
+    /// `peak_nits`. Made in place: it's a few kilobytes.
+    #[inline]
+    fn peaking(
+        header: &sys::RpuDataHeader,
+        mapping: &sys::DataMapping,
+        color: &sys::ColorMetadata,
+        peak_nits: Option<f32>,
     ) -> Option<Self> {
         if !(8..=16).contains(&header.bl_bit_depth) || header.coef_log2_denom > 32 {
             return None;
@@ -124,39 +280,37 @@ impl Reshaping {
         let pivot_scale = 1.0 / f64::from(1u32 << header.bl_bit_depth);
         let coef_scale = 1.0 / (1u64 << header.coef_log2_denom) as f64;
         let coef = |c: i64| (c as f64 * coef_scale) as f32;
-        let mut curves = Vec::with_capacity(3);
-        for curve in &mapping.curves {
+        let mut curves = [Curve::NONE; 3];
+        for (out, curve) in curves.iter_mut().zip(&mapping.curves) {
             let pivots = usize::from(curve.num_pivots);
             if !(2..=MAX_PIECES + 1).contains(&pivots) {
                 return None;
             }
-            let pieces = (0..pivots - 1)
-                .map(|i| {
-                    if curve.mapping_idc[i] == sys::MAPPING_MMR {
-                        Piece::Mmr {
-                            order: usize::from(curve.mmr_order[i]).clamp(1, 3),
-                            constant: coef(curve.mmr_constant[i]),
-                            coefficients: curve.mmr_coef[i].map(|power| power.map(coef)),
+            let at = |i: usize| (f64::from(curve.pivots[i]) * pivot_scale) as f32;
+            out.first = at(0);
+            out.last = at(pivots - 1);
+            out.count = pivots - 1;
+            for (i, pivot) in out.inner[..pivots - 2].iter_mut().enumerate() {
+                *pivot = at(i + 1);
+            }
+            for (i, piece) in out.pieces[..pivots - 1].iter_mut().enumerate() {
+                *piece = if curve.mapping_idc[i] == sys::MAPPING_MMR {
+                    Piece::mmr(
+                        usize::from(curve.mmr_order[i]),
+                        coef(curve.mmr_constant[i]),
+                        curve.mmr_coef[i].map(|power| power.map(coef)),
+                    )
+                } else {
+                    let order = usize::from(curve.poly_order[i]);
+                    Piece::Polynomial(std::array::from_fn(|k| {
+                        if k <= order {
+                            coef(curve.poly_coef[i][k])
+                        } else {
+                            0.0
                         }
-                    } else {
-                        let order = usize::from(curve.poly_order[i]);
-                        Piece::Polynomial(std::array::from_fn(|k| {
-                            if k <= order {
-                                coef(curve.poly_coef[i][k])
-                            } else {
-                                0.0
-                            }
-                        }))
-                    }
-                })
-                .collect();
-            curves.push(Curve {
-                pivots: curve.pivots[..pivots]
-                    .iter()
-                    .map(|&p| (f64::from(p) * pivot_scale) as f32)
-                    .collect(),
-                pieces,
-            });
+                    }))
+                };
+            }
         }
 
         let q = |r: ffi::AVRational| {
@@ -180,10 +334,10 @@ impl Reshaping {
             std::array::from_fn(|col| (0..3).map(|k| LMS_TO_BT2020[row][k] * linear[k][col]).sum())
         });
         Some(Self {
-            curves: curves.try_into().ok()?,
+            curves,
             ipt_to_lms,
             lms_to_rgb,
-            peak_nits: mastered_peak(color),
+            peak_nits,
         })
     }
 
@@ -196,32 +350,80 @@ impl Reshaping {
 
     /// PQ-encoded LMS from a pixel's three samples, each its code over
     /// 2^bit depth.
+    #[inline]
     pub fn lms_signal(&self, samples: [f32; 3]) -> [f32; 3] {
         let clamped: [f32; 3] = std::array::from_fn(|c| {
-            samples[c].clamp(self.curves[c].first(), self.curves[c].last())
+            let curve = &self.curves[c];
+            samples[c].max(curve.first()).min(curve.last())
         });
-        let ipt: [f32; 3] = std::array::from_fn(|c| self.curves[c].apply(clamped[c], clamped));
+        let ipt = std::array::from_fn(|c| self.curves[c].apply(clamped[c], clamped));
+        self.ipt_to_lms(ipt)
+    }
+
+    /// Reshaped IPT to PQ-encoded LMS.
+    #[inline(always)]
+    fn ipt_to_lms(&self, ipt: [f32; 3]) -> [f32; 3] {
         self.ipt_to_lms.map(|row| {
-            (row[0] * ipt[0] + row[1] * ipt[1] + row[2] * ipt[2] + row[3]).clamp(0.0, 1.0)
+            let signal = row[0] * ipt[0] + row[1] * ipt[1] + row[2] * ipt[2] + row[3];
+            unit(signal)
         })
+    }
+
+    /// `lms_signal` of `N` pixels at once, each component's samples apart,
+    /// which the compiler works out for four at a time.
+    #[inline(always)]
+    pub fn lms_signals<const N: usize>(&self, samples: [[f32; N]; 3]) -> [[f32; N]; 3] {
+        let mut clamped = samples;
+        for (samples, curve) in clamped.iter_mut().zip(&self.curves) {
+            for s in samples {
+                *s = s.max(curve.first()).min(curve.last());
+            }
+        }
+        // A loop, not `array::from_fn`, whose closure needn't be inlined.
+        let mut ipt = [[0.0; N]; 3];
+        for (ipt, (curve, samples)) in ipt.iter_mut().zip(self.curves.iter().zip(&clamped)) {
+            *ipt = curve.reshape(samples, &clamped);
+        }
+        let mut lms = [[0.0; N]; 3];
+        for i in 0..N {
+            let pixel = self.ipt_to_lms([ipt[0][i], ipt[1][i], ipt[2][i]]);
+            for (lms, signal) in lms.iter_mut().zip(pixel) {
+                lms[i] = signal;
+            }
+        }
+        lms
     }
 
     /// Linear BT.2020 RGB from linear LMS (in any unit, which carries over).
     /// Colors outside BT.2020 are cut back to it.
+    #[inline]
     pub fn lms_to_rgb(&self, lms: [f32; 3]) -> [f32; 3] {
         self.lms_to_rgb
             .map(|row| (row[0] * lms[0] + row[1] * lms[1] + row[2] * lms[2]).max(0.0))
+    }
+
+    /// `lms_to_rgb` of `N` pixels at once, each component's apart.
+    #[inline(always)]
+    pub fn lms_to_rgbs<const N: usize>(&self, lms: [[f32; N]; 3]) -> [[f32; N]; 3] {
+        let mut rgb = [[0.0; N]; 3];
+        for i in 0..N {
+            let pixel = self.lms_to_rgb([lms[0][i], lms[1][i], lms[2][i]]);
+            for (rgb, c) in rgb.iter_mut().zip(pixel) {
+                rgb[i] = c;
+            }
+        }
+        rgb
     }
 
     /// The reshaping and matrices as `surface_dovi_fragment` takes them.
     pub fn shader_params(&self) -> ShaderParams {
         let curves = self.curves.each_ref().map(|curve| {
             let mut pivots = [[2.0; 4]; 2];
-            for (i, &pivot) in curve.pivots[1..curve.pivots.len() - 1].iter().enumerate() {
+            for (i, &pivot) in curve.between().iter().enumerate() {
                 pivots[i / 4][i % 4] = pivot;
             }
             let mut pieces = [ShaderPiece::default(); MAX_PIECES];
-            for (piece, out) in curve.pieces.iter().zip(&mut pieces) {
+            for (piece, out) in curve.pieces[..curve.count].iter().zip(&mut pieces) {
                 match *piece {
                     Piece::Polynomial([c0, c1, c2]) => out.poly = [c0, c1, c2, 0.0],
                     Piece::Mmr {
@@ -238,7 +440,7 @@ impl Reshaping {
                 }
             }
             ShaderCurve {
-                bounds: [curve.first(), curve.last(), curve.pieces.len() as f32, 0.0],
+                bounds: [curve.first(), curve.last(), curve.count as f32, 0.0],
                 pivots,
                 pieces,
             }

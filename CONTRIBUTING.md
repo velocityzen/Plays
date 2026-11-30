@@ -208,6 +208,11 @@ script/kernel-code                         # the code the compiler makes of the 
 - `script/kernel-code` (aarch64 macOS) counts each hot loop's vector and
   scalar ops, divides, bounds checks and calls, as the benchmarks build
   it; `cargo asm` (cargo-show-asm) shows one function's code.
+- x86-64 runs pixel loops built for SSE2, and a few built for AVX2 as
+  well, picked at run time (`is_x86_feature_detected!`). Both, built for
+  Linux's CPU, after `rustup target add x86_64-apple-darwin`:
+  `cargo rustc -p hdr --lib --release --target x86_64-apple-darwin -- -C target-cpu=x86-64 --emit asm`,
+  into `target/x86_64-apple-darwin/release/build/hdr/*/out/`.
 
 ### Where they live
 

@@ -65,6 +65,31 @@ fn reads_hlg_between_its_steps_as_its_curve_goes() {
     assert!((tables.hlg_scene(2.0) - 1.0).abs() < 1e-3);
 }
 
+/// HLG's gain from black to white, as `powf` works it out: within a
+/// ten-thousandth from a ten-thousandth of white up, and the light it
+/// gives (gain times luma) within a millionth of a nit below.
+#[test]
+fn reads_hlg_gain_as_its_power_goes() {
+    let tables = Tables::get();
+    let exact = |luma: f32| HLG_PEAK_NITS * luma.powf(HLG_GAMMA - 1.0);
+    for step in 0..=100_000 {
+        let luma = (step as f32 / 100_000.0).powi(3);
+        let (gain, want) = (tables.hlg_gain(luma), exact(luma));
+        if luma >= 1e-4 {
+            assert!((gain - want).abs() <= 1e-4 * want, "{luma}: {gain} {want}");
+        } else {
+            assert!((gain - want).abs() * luma <= 1e-6, "{luma}: {gain} {want}");
+        }
+    }
+    assert_eq!(tables.hlg_gain(0.0), 0.0);
+    assert_eq!(tables.hlg_gain(-1.0), 0.0, "no gain under black");
+    assert!((tables.hlg_gain(1.0) - HLG_PEAK_NITS).abs() < 1e-3);
+    assert!(
+        (tables.hlg_gain(2.0) - HLG_PEAK_NITS).abs() < 1e-3,
+        "none over white"
+    );
+}
+
 #[test]
 fn the_tables_are_made_once() {
     assert!(std::ptr::eq(Tables::get(), Tables::get()));

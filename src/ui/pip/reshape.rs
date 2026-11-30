@@ -5,12 +5,16 @@
 //! its chroma read between samples as the shader's sampler reads it, into
 //! linear BT.2020 light, then encoded as PQ and written back as Y'CbCr:
 //! luma by pixel, chroma by the average of the pixels each sample covers.
+//! The reshaping goes a block of pixels at a time, as `hdr`'s rows do.
 
 use rayon::prelude::*;
 
 use super::burn_in::{Sample, Ycc};
 use crate::media::dovi::Reshaping;
 use crate::media::hdr::Tables;
+
+/// Pixels reshaped at once, which the compiler works out together.
+const BLOCK: usize = 8;
 
 /// Reshape biplanar 4:2:0 Dolby Vision `width` pixels wide, a luma plane
 /// and a plane of chroma pairs at half the size each way (strides in
@@ -56,22 +60,32 @@ pub fn reshape<S: Sample + Send + Sync>(
                 continue;
             };
             let (above, below, down) = sampled(y, height, chroma_height);
-            for (x, sample) in row.iter_mut().enumerate() {
-                let (left, right, along) = across[x];
-                let [cb, cr] = lerp(
-                    lerp(chroma_at(above, left), chroma_at(above, right), along),
-                    lerp(chroma_at(below, left), chroma_at(below, right), along),
-                    down,
-                );
-                let lms = reshaping.lms_signal([sample.code() as f32 * unit, cb, cr]);
-                let light = reshaping.lms_to_rgb(lms.map(|signal| tables.pq_nits(signal)));
-                let rgb = light.map(|nits| tables.pq_signal(nits));
-                *sample = ycc.write(ycc.luma(rgb), luma_range);
-                let (sum, count) = &mut sums[x / 2];
-                for (total, value) in sum.iter_mut().zip(rgb) {
-                    *total += value;
+            for (block, pixels) in row.chunks_mut(BLOCK).enumerate() {
+                let start = block * BLOCK;
+                let mut samples = [[0.0; BLOCK]; 3];
+                for (i, (sample, &(left, right, along))) in
+                    pixels.iter().zip(&across[start..]).enumerate()
+                {
+                    let [cb, cr] = lerp(
+                        lerp(chroma_at(above, left), chroma_at(above, right), along),
+                        lerp(chroma_at(below, left), chroma_at(below, right), along),
+                        down,
+                    );
+                    samples[0][i] = sample.code() as f32 * unit;
+                    [samples[1][i], samples[2][i]] = [cb, cr];
                 }
-                *count += 1.0;
+                let lms = reshaping.lms_signals(samples);
+                for (i, sample) in pixels.iter_mut().enumerate() {
+                    let lms = [lms[0][i], lms[1][i], lms[2][i]];
+                    let light = reshaping.lms_to_rgb(lms.map(|signal| tables.pq_nits(signal)));
+                    let rgb = light.map(|nits| tables.pq_signal(nits));
+                    *sample = ycc.write(ycc.luma(rgb), luma_range);
+                    let (sum, count) = &mut sums[(start + i) / 2];
+                    for (total, value) in sum.iter_mut().zip(rgb) {
+                        *total += value;
+                    }
+                    *count += 1.0;
+                }
             }
         }
         for (samples, (sum, count)) in line.as_chunks_mut::<2>().0.iter_mut().zip(sums) {

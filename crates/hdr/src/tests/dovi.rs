@@ -158,9 +158,9 @@ fn picks_pieces_between_pivots() {
 
 #[test]
 fn evaluates_mmr() {
-    let curve = Curve {
-        pivots: vec![0.0, 1.0],
-        pieces: vec![Piece::Mmr {
+    let curve = Curve::new(
+        &[0.0, 1.0],
+        &[Piece::Mmr {
             order: 2,
             constant: 0.1,
             coefficients: [
@@ -169,7 +169,7 @@ fn evaluates_mmr() {
                 [9.0; 7],
             ],
         }],
-    };
+    );
     let [a, b, c] = [0.5f32, 0.4, 0.2];
     // 0.1 + 0.5·b + a·b·c + 2·(a·b)²; the third power is beyond the order.
     let expected = 0.1 + 0.5 * b + a * b * c + 2.0 * (a * b).powi(2);

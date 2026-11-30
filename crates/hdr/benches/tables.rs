@@ -1,4 +1,4 @@
-//! PQ's and HLG's curves read from their tables, over a row of values,
+//! PQ's and HLG's curves, and HLG's gain, read from their tables, over a row of values,
 //! beside `light`'s worked out.
 
 use divan::{AllocProfiler, Bencher};
@@ -31,4 +31,12 @@ fn pq_signal(bencher: Bencher) {
 fn hlg_scene(bencher: Bencher) {
     let tables = Tables::get();
     common::each(bencher, &common::ramp(0.0, 1.0), |s| tables.hlg_scene(s));
+}
+
+#[divan::bench]
+fn hlg_gain(bencher: Bencher) {
+    let tables = Tables::get();
+    common::each(bencher, &common::ramp(0.0, 1.0), |luma| {
+        tables.hlg_gain(luma)
+    });
 }

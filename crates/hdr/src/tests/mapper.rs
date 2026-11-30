@@ -1,3 +1,6 @@
+use hegel::TestCase;
+use hegel::generators as gs;
+
 use super::*;
 use crate::{pq_to_nits, testing};
 
@@ -202,4 +205,101 @@ fn gamma_bends_highlights_toward_white_and_keeps_the_sign() {
     assert!(apply_gamma(2.0, 1.5) < 2.0 && apply_gamma(2.0, 0.67) > 2.0);
     assert_eq!(apply_gamma(-0.25, 2.0), -0.5);
     assert_eq!(apply_gamma(0.5, 1.0), 0.5);
+}
+
+/// Light worked out exactly, tone mapped in BT.709 as blue, green, red:
+/// what a row encodes.
+fn tone_mapped(light: [f32; 3], peak: Option<f32>) -> [f32; 3] {
+    let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
+    let [r, g, b] = crate::tone_map(crate::bt2020_to_bt709(light), 1.0, peak);
+    [b, g, r]
+}
+
+/// Whether `bgra` is `light` encoded by `mapper`'s table, within a
+/// thousandth of the light (and a millionth of SDR white) and a byte.
+fn encodes(mapper: &ToneMapper, light: [f32; 3], bgra: &[u8]) -> bool {
+    let at = |c: f32| ((c.clamp(0.0, 1.0) * ENCODE_STEPS as f32 + 0.5) as usize).min(ENCODE_STEPS);
+    let near = |c: f32, got: u8| {
+        let bytes = &mapper.encode[at(c * 0.999 - 1e-6)..=at(c * 1.001 + 1e-6)];
+        let (low, high) = (bytes.iter().min().unwrap(), bytes.iter().max().unwrap());
+        (low.saturating_sub(1)..=high.saturating_add(1)).contains(&got)
+    };
+    light.iter().zip(bgra).all(|(&c, &got)| near(c, got)) && bgra[3] == 255
+}
+
+fn transfer(tc: &TestCase) -> Transfer {
+    if tc.draw(gs::booleans()) {
+        Transfer::Pq
+    } else {
+        Transfer::Hlg
+    }
+}
+
+/// A video's peak in nits, if it says, from reference white to PQ's.
+fn peak(tc: &TestCase) -> Option<f32> {
+    tc.draw(gs::booleans()).then(|| {
+        tc.draw(
+            gs::floats::<f32>()
+                .min_value(REFERENCE_WHITE_NITS)
+                .max_value(crate::PQ_PEAK_NITS),
+        )
+    })
+}
+
+#[hegel::test]
+fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
+    let (transfer, peak) = (transfer(&tc), peak(&tc));
+    let gamma = tc.draw(gs::floats::<f32>().min_value(0.5).max_value(2.0));
+    let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
+    let mut mapper = ToneMapper::new(transfer);
+    mapper.set_peak(peak);
+    mapper.set_gamma(gamma);
+    let rgb48: Vec<u8> = pixels
+        .iter()
+        .flatten()
+        .flat_map(|c| c.to_le_bytes())
+        .collect();
+    // A pixel more than there are, which stays as it was.
+    let mut bgra = vec![7; (pixels.len() + 1) * 4];
+    mapper.row(&rgb48, &mut bgra);
+    for (&rgb, out) in pixels.iter().zip(bgra.chunks(4)) {
+        let signal = rgb.map(|c| f32::from(c) / 65535.0);
+        let nits = match transfer {
+            Transfer::Pq => signal.map(pq_to_nits),
+            Transfer::Hlg => crate::hlg_scene_to_nits(signal.map(crate::hlg_to_scene)),
+        };
+        let light = tone_mapped(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak);
+        assert!(
+            encodes(&mapper, light, out),
+            "{transfer:?} {rgb:?} of {peak:?} at gamma {gamma}: {out:?}, not {light:?}"
+        );
+    }
+    assert_eq!(&bgra[pixels.len() * 4..], &[7; 4]);
+}
+
+#[hegel::test]
+fn a_reshaped_row_comes_out_as_its_curves_work_out(tc: TestCase) {
+    let reshaping = if tc.draw(gs::booleans()) {
+        testing::reshaping()
+    } else {
+        testing::streamed_reshaping()
+    };
+    let peak = peak(&tc);
+    let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    mapper.set_peak(peak);
+    let plane = |c: usize| -> Vec<u8> { pixels.iter().flat_map(|p| p[c].to_le_bytes()).collect() };
+    let planes = [plane(0), plane(1), plane(2)];
+    let mut bgra = vec![7; (pixels.len() + 1) * 4];
+    mapper.reshaped_row(&reshaping, planes.each_ref().map(Vec::as_slice), &mut bgra);
+    for (&codes, out) in pixels.iter().zip(bgra.chunks(4)) {
+        let samples = codes.map(|c| f32::from(c) / 65536.0);
+        let nits = reshaping.lms_to_rgb(reshaping.lms_signal(samples).map(pq_to_nits));
+        let light = tone_mapped(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak);
+        assert!(
+            encodes(&mapper, light, out),
+            "{codes:?} of {peak:?}: {out:?}, not {light:?}"
+        );
+    }
+    assert_eq!(&bgra[pixels.len() * 4..], &[7; 4]);
 }

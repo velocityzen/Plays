@@ -1,50 +1,66 @@
-//! PQ's curve both ways and HLG's inverse OETF by table, read between its
-//! steps: too slow to work out per pixel, and the same for every picture,
-//! so made once a process.
+//! PQ's curve both ways, HLG's inverse OETF and its OOTF's gain by table,
+//! read between their steps: too slow to work out per pixel, and the same
+//! for every picture, so made once a process.
 
 use std::sync::LazyLock;
 
-use crate::{PQ_PEAK_NITS, hlg_to_scene, nits_to_pq, pq_to_nits};
+use crate::{HLG_GAMMA, HLG_PEAK_NITS, PQ_PEAK_NITS, hlg_to_scene, nits_to_pq, pq_to_nits};
 
 /// Steps in each table.
 const STEPS: usize = 4096;
 
+/// A table: at each step, its value and how far it goes to the next, the
+/// last step's next at 1. One load reads both.
+type Table = Box<[[f32; 2]; STEPS]>;
+
 /// The tables.
 pub struct Tables {
     /// The nits at the PQ signals `0, 1 / STEPS, …, 1`.
-    pq_nits: Box<[f32]>,
+    pq_nits: Table,
     /// The PQ signals at light whose fourth root over PQ's peak is `0,
     /// 1 / STEPS, …, 1`: even steps there crowd near black, where PQ bends
     /// most.
-    pq_signals: Box<[f32]>,
+    pq_signals: Table,
     /// The scene light at the HLG signals `0, 1 / STEPS, …, 1`.
-    hlg_scene: Box<[f32]>,
+    hlg_scene: Table,
+    /// HLG's OOTF's gain, `HLG_PEAK_NITS · luma^0.2`, at the scene lumas
+    /// whose square root is `0, 1 / STEPS, …, 1`: the steps crowd near
+    /// black, where the power bends most.
+    hlg_gain: Table,
 }
 
 impl Tables {
     /// The tables, made the first time they're asked for.
     pub fn get() -> &'static Self {
         static TABLES: LazyLock<Tables> = LazyLock::new(|| {
-            let table = |at: &dyn Fn(f32) -> f32| {
-                (0..=STEPS)
+            let table = |at: &dyn Fn(f32) -> f32| -> Table {
+                let values: Vec<f32> = (0..=STEPS)
                     .map(|step| at(step as f32 / STEPS as f32))
-                    .collect()
+                    .collect();
+                let steps: Box<[[f32; 2]]> = values
+                    .windows(2)
+                    .map(|pair| [pair[0], pair[1] - pair[0]])
+                    .collect();
+                steps.try_into().expect("a value at each step")
             };
             Tables {
                 pq_nits: table(&pq_to_nits),
                 pq_signals: table(&|root| nits_to_pq(PQ_PEAK_NITS * root.powi(4))),
                 hlg_scene: table(&hlg_to_scene),
+                hlg_gain: table(&|root| HLG_PEAK_NITS * (root * root).powf(HLG_GAMMA - 1.0)),
             }
         });
         &TABLES
     }
 
     /// PQ's EOTF: a signal in 0..=1 to nits.
+    #[inline(always)]
     pub fn pq_nits(&self, signal: f32) -> f32 {
         between(&self.pq_nits, signal)
     }
 
     /// PQ's inverse EOTF: nits to a signal in 0..=1.
+    #[inline(always)]
     pub fn pq_signal(&self, nits: f32) -> f32 {
         between(
             &self.pq_signals,
@@ -53,17 +69,46 @@ impl Tables {
     }
 
     /// HLG's inverse OETF: a signal in 0..=1 to scene light in 0..=1.
+    #[inline(always)]
     pub fn hlg_scene(&self, signal: f32) -> f32 {
         between(&self.hlg_scene, signal)
+    }
+
+    /// The gain of HLG's OOTF for a scene's luma in 0..=1, its light to
+    /// nits on HLG's nominal display (`hlg_scene_to_nits`).
+    #[inline(always)]
+    pub fn hlg_gain(&self, luma: f32) -> f32 {
+        between(&self.hlg_gain, luma.max(0.0).sqrt())
     }
 }
 
 /// What `table` holds at `place` in 0..=1, between its steps.
-fn between(table: &[f32], place: f32) -> f32 {
+#[inline(always)]
+fn between(table: &[[f32; 2]; STEPS], place: f32) -> f32 {
     let place = place.clamp(0.0, 1.0) * STEPS as f32;
-    let step = (place as usize).min(STEPS - 1);
-    let (low, high) = (table[step], table[step + 1]);
-    low + (high - low) * (place - step as f32)
+    // The step below, or at a step the one before it, a whole rise up.
+    let step = nearest(place - 0.5).clamp(0, STEPS as i32 - 1);
+    let [low, rise] = table[step as usize];
+    low + rise * (place - step as f32)
+}
+
+/// `value` within 0 and 1, NaN as 0: where `clamp` keeps NaN, which
+/// `nearest` takes past the top.
+#[expect(clippy::manual_clamp, reason = "NaN as 0")]
+#[inline(always)]
+pub(crate) fn unit(value: f32) -> f32 {
+    value.max(0.0).min(1.0)
+}
+
+/// `value`, within 2²² of 0, rounded to the nearest whole number, halves
+/// to even: by its bits, as x86's vectors do it, where they turn floats
+/// into integers as Rust's `as` does (saturating) a value at a time.
+#[inline(always)]
+pub(crate) fn nearest(value: f32) -> i32 {
+    // 1.5 · 2²³: its sum with any such value is whole, its bits counting
+    // up from the magic's own.
+    const MAGIC: f32 = 12_582_912.0;
+    (value + MAGIC).to_bits() as i32 - MAGIC.to_bits() as i32
 }
 
 #[cfg(test)]

@@ -49,7 +49,8 @@ pub fn scene_to_hlg(light: f32) -> f32 {
     }
 }
 
-fn bt2020_luma(rgb: [f32; 3]) -> f32 {
+#[inline(always)]
+pub(crate) fn bt2020_luma(rgb: [f32; 3]) -> f32 {
     BT2020_LUMA[0] * rgb[0] + BT2020_LUMA[1] * rgb[1] + BT2020_LUMA[2] * rgb[2]
 }
 
@@ -71,6 +72,7 @@ pub fn hlg_nits_to_scene(rgb: [f32; 3]) -> [f32; 3] {
 }
 
 /// Linear BT.2020 RGB to linear BT.709 (sRGB) RGB.
+#[inline(always)]
 pub fn bt2020_to_bt709(rgb: [f32; 3]) -> [f32; 3] {
     BT2020_TO_BT709.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])
 }

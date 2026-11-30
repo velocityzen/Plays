@@ -29,7 +29,8 @@ KERNELS = [
         ("mapper", [
             ("ToneMapper::row", r"^<hdr::mapper::ToneMapper>::row$"),
             ("ToneMapper::reshaped_row", r"^<hdr::mapper::ToneMapper>::reshaped_row$"),
-            ("ToneMapper::output", r"^<hdr::mapper::ToneMapper>::output$"),
+        ]),
+        ("dovi", [
             ("Reshaping::lms_signal", r"^<hdr::dovi::Reshaping>::lms_signal$"),
         ]),
         ("light", [
@@ -43,6 +44,7 @@ KERNELS = [
         ("tables", [
             ("Tables::pq_nits in a loop", EACH.format(r"tables::pq_nits::\{closure#0\}")),
             ("Tables::pq_signal in a loop", EACH.format(r"tables::pq_signal::\{closure#0\}")),
+            ("Tables::hlg_gain in a loop", EACH.format(r"tables::hlg_gain::\{closure#0\}")),
         ]),
         ("tone", [
             ("tone_curve in a loop", EACH.format(r"tone::tone_curve_to_a_peak::\{closure#0\}")),
