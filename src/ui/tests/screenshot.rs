@@ -72,17 +72,125 @@ fn frames_the_picture_as_it_shows() {
 }
 
 #[test]
-fn subtitles_over_hdr_are_at_reference_white() {
-    let mut picture = canvas(1, 1, |_, _| [0; 3]);
-    picture.hdr = Some(Transfer::Pq);
-    let white = picture.signal([1.0; 3]);
-    picture.blend(0, 0, white, 1.0);
-    let reference = (0.5806 * 65535.0) as i32;
-    assert!(
-        picture.pixels[0]
+fn subtitles_are_laid_over_the_picture_as_they_cover_it() {
+    let half = 32768;
+    let mut picture = canvas(3, 1, |_, _| [half; 3]);
+    // Red covering half a pixel, premultiplied; nothing; white.
+    picture.lay_over(&[[0.5, 0.0, 0.0, 0.5], [0.0; 4], [1.0; 4]]);
+    let near = |pixel: [u16; 3], expected: [f32; 3]| {
+        pixel
             .iter()
-            .all(|&s| (i32::from(s) - reference).abs() < 100)
+            .zip(expected)
+            .all(|(&sample, expected)| (f32::from(sample) / 65535.0 - expected).abs() < 1e-3)
+    };
+    assert!(
+        near(picture.pixels[0], [0.75, 0.25, 0.25]),
+        "{:?}",
+        picture.pixels[0]
     );
+    assert_eq!(picture.pixels[1], [half; 3]);
+    assert_eq!(picture.pixels[2], [65535; 3]);
+}
+
+#[test]
+fn subtitles_over_hdr_are_at_reference_white() {
+    let mut picture = canvas(2, 1, |_, _| [0; 3]);
+    picture.hdr = Some(Transfer::Pq);
+    // White, and white covering half a pixel, premultiplied.
+    picture.lay_over(&[[1.0; 4], [0.5; 4]]);
+    let reference = 0.5806 * 65535.0;
+    for (pixel, alpha) in picture.pixels.iter().zip([1.0, 0.5]) {
+        assert!(
+            pixel
+                .iter()
+                .all(|&sample| (f32::from(sample) - reference * alpha).abs() < 100.0),
+            "{pixel:?} at {alpha}"
+        );
+    }
+}
+
+/// A grey picture `width` × `height` as it shows turned `turns` quarter
+/// turns clockwise, with a red bitmap across the middle half of its
+/// decoded picture, a tenth of the way down, and a line of text over it,
+/// as a screenshot draws them.
+fn subtitled((width, height): (u32, u32), turns: i32) -> Canvas {
+    let cx = gpui::TestAppContext::with_native_text();
+    let red = subtitles::bitmap::Image::from_bgra(2, 2, [[0, 0, 255, 255]; 4].concat()).unwrap();
+    let pgs = subtitles::CueContent {
+        texts: Vec::new(),
+        bitmaps: vec![subtitles::Bitmap {
+            image: red,
+            rect: [0.25, 0.1, 0.5, 0.1],
+            fitted: None,
+        }],
+    };
+    let words = subtitles::CueContent {
+        texts: subtitles::text::parse_plain("Words").into_iter().collect(),
+        bitmaps: Vec::new(),
+    };
+    let subtitles = Subtitles {
+        cues: [pgs, words].map(Arc::new).into(),
+        style: SubtitleStyle::default(),
+        font: "Helvetica".into(),
+        text_system: cx.update(|cx| cx.text_system().clone()),
+    };
+    let adjustments = Adjustments {
+        orientation: Orientation::new(turns, false),
+        ..Adjustments::default()
+    };
+    let framing = Framing::new((width, height), Orientation::UPRIGHT, &adjustments).unwrap();
+    let grey = 32768;
+    let picture = canvas(width as usize, height as usize, |_, _| [grey; 3]);
+    let mut picture = picture.framed(&framing);
+    let size = (picture.width, picture.height);
+    let drawn = subtitles.drawn(&framing, size).unwrap().expect("drawn");
+    assert_eq!(drawn.len(), size.0 * size.1);
+    picture.lay_over(&drawn);
+    cx.quit();
+    picture
+}
+
+/// Which of `picture`'s pixels in `rows` aren't mid grey.
+fn inked(picture: &Canvas, rows: std::ops::Range<usize>) -> usize {
+    rows.flat_map(|y| &picture.pixels[y * picture.width..(y + 1) * picture.width])
+        .filter(|pixel| **pixel != [32768; 3])
+        .count()
+}
+
+#[test]
+fn a_screenshots_subtitles_show_where_the_player_shows_them() {
+    // Upright: the bitmap high across the middle, the text at the bottom,
+    // nothing between.
+    let upright = subtitled((640, 360), 0);
+    let at = |picture: &Canvas, x: usize, y: usize| picture.pixels[y * picture.width + x];
+    assert_eq!(at(&upright, 320, 54), [65535, 0, 0]);
+    assert_eq!(at(&upright, 100, 54), [32768; 3]);
+    assert!(inked(&upright, 270..360) > 200, "text at the bottom");
+    assert_eq!(inked(&upright, 80..240), 0);
+
+    // A quarter turn clockwise: the bitmap turns with the picture, onto
+    // its right, and the text stays at the bottom of the picture as it
+    // shows.
+    let turned = subtitled((640, 360), 1);
+    assert_eq!((turned.width, turned.height), (360, 640));
+    assert_eq!(at(&turned, 306, 320), [65535, 0, 0]);
+    assert_eq!(at(&turned, 306, 100), [32768; 3]);
+    assert!(inked(&turned, 560..640) > 200, "text at the bottom");
+    assert_eq!(inked(&turned, 0..150), 0);
+}
+
+#[test]
+fn a_screenshot_with_no_subtitles_draws_none() {
+    let cx = gpui::TestAppContext::with_native_text();
+    let subtitles = Subtitles {
+        cues: Showing::default(),
+        style: SubtitleStyle::default(),
+        font: "Helvetica".into(),
+        text_system: cx.update(|cx| cx.text_system().clone()),
+    };
+    let framing = Framing::new((64, 36), Orientation::UPRIGHT, &Adjustments::default()).unwrap();
+    assert!(subtitles.drawn(&framing, (64, 36)).unwrap().is_none());
+    cx.quit();
 }
 
 #[test]

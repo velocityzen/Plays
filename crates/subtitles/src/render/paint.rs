@@ -350,13 +350,14 @@ pub fn picture_painter(
     renderer.painter(text_system, size, height as f32 / TEXT_HEIGHT)
 }
 
-/// Paint the text of `cues` over a picture filling `painter`, as `framing`
-/// shows it, if known, as the player paints it on a block showing just
-/// that picture; those of an ASS or SSA track's lines that collide where
-/// `places` had them, if they still can be and it's laid out as before.
-/// It's laid out with `text_system`: a window's, or one of its own
-/// (`WindowTextSystem::new`) where there's no window.
-pub fn paint_text(
+/// Paint `cues` over a picture filling `painter`, as `framing` shows it, if
+/// known, as the player paints them on a block showing just that picture:
+/// bitmaps where the stream places them, then text, those of an ASS or SSA
+/// track's lines that collide where `places` had them, if they still can
+/// be and it's laid out as before. Text is laid out with `text_system`: a
+/// window's, or one of its own (`WindowTextSystem::new`) where there's no
+/// window.
+pub fn paint_cues(
     cues: &[Arc<CueContent>],
     style: &SubtitleStyle,
     font: &SharedString,
@@ -369,6 +370,19 @@ pub fn paint_text(
         origin: point(px(0.), px(0.)),
         size: painter.viewport_size(),
     };
+    for bitmap in cues.iter().flat_map(|cue| &cue.bitmaps) {
+        let (rect, content) = bitmap_place(bitmap, block, framing);
+        let image = bitmap.image.render_image();
+        let _ = painter.paint_image_with_content(
+            rect,
+            Corners::default(),
+            0.,
+            image,
+            0,
+            false,
+            content,
+        );
+    }
     let marks = picture_marks(
         cues,
         style,

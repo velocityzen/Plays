@@ -4,11 +4,11 @@
 //!
 //! The frame is decoded again on its own (`media::still`), since what the
 //! block has may be scaled down or on the GPU; a live stream's can't be,
-//! so it's the picture the block shows, at the size it plays at. Bitmap subtitles go onto it
-//! where the stream places them, before the picture is turned and cropped,
-//! as on screen; text subtitles after, as the `subtitles` crate draws them. HDR video is tone mapped, or kept
-//! in a 16-bit PNG whose cICP chunk says it is BT.2020 PQ or HLG; subtitles
-//! go over it at HDR reference white.
+//! so it's the picture the block shows, at the size it plays at. Its
+//! subtitles are drawn by gpui's renderer with no window, as the player
+//! paints them on the picture as it shows, and laid over it. HDR video is
+//! tone mapped, or kept in a 16-bit PNG whose cICP chunk says it is
+//! BT.2020 PQ or HLG; subtitles go over it at HDR reference white.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write as _};
@@ -16,16 +16,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use gpui::{ContentTransform, TextSystem};
-use subtitles::bitmap::Image;
-use subtitles::render::raster::{self, Paint, Target, bilinear};
+use gpui::{OffscreenRenderer, SharedString, TextSystem, WindowTextSystem};
+use subtitles::Showing;
+use subtitles::render::{Places, paint_cues, picture_painter};
 
 use super::framing::{Adjustments, Framing};
 use crate::media::hdr::{self, Transfer};
 use crate::media::picture::rows;
 use crate::media::still::{self, Still};
 use crate::media::{Orientation, Picture, Source};
-use crate::settings::{ScreenshotFormat, ScreenshotSettings};
+use crate::settings::{ScreenshotFormat, ScreenshotSettings, SubtitleStyle};
 
 /// What to save, gathered on the UI thread.
 pub struct Request {
@@ -36,13 +36,19 @@ pub struct Request {
     /// How the file says to turn the picture, and how it was adjusted.
     pub orientation: Orientation,
     pub adjustments: Adjustments,
-    /// Bitmap subtitles: BGRA images and where they go on the picture.
-    pub bitmaps: Vec<(Image, [f32; 4])>,
-    /// Text subtitles, laid out over a picture `TEXT_HEIGHT` tall.
-    pub text: Vec<Paint>,
-    pub text_system: Arc<TextSystem>,
+    pub subtitles: Subtitles,
     pub settings: ScreenshotSettings,
     pub folder: PathBuf,
+}
+
+/// The subtitles showing, to draw over the frame.
+pub struct Subtitles {
+    pub cues: Showing,
+    /// How their text looks, and the font when the style names none.
+    pub style: SubtitleStyle,
+    pub font: SharedString,
+    /// What their text is laid out with.
+    pub text_system: Arc<TextSystem>,
 }
 
 /// The frame to save.
@@ -77,10 +83,7 @@ pub fn take(request: Request) -> Result<PathBuf> {
         )?,
         Frame::Shown(picture) => still::shown(picture, settings.keeps_hdr())?,
     };
-    let mut canvas = Canvas::from(still);
-    for (image, rect) in &request.bitmaps {
-        raster::draw_image(&mut canvas, image, *rect, ContentTransform::IDENTITY);
-    }
+    let canvas = Canvas::from(still);
     let framing = Framing::new(
         (canvas.width as u32, canvas.height as u32),
         request.orientation,
@@ -88,11 +91,52 @@ pub fn take(request: Request) -> Result<PathBuf> {
     )
     .context("the picture has no size")?;
     let mut canvas = canvas.framed(&framing);
-    raster::draw_text(&mut canvas, &request.text, &request.text_system);
+    let size = (canvas.width, canvas.height);
+    if let Some(subtitles) = request.subtitles.drawn(&framing, size)? {
+        canvas.lay_over(&subtitles);
+    }
 
     let bytes = canvas.encode(settings)?;
     let name = file_name(&request.source.name(), request.position);
     save(&request.folder, &name, settings.format.extension(), &bytes)
+}
+
+impl Subtitles {
+    /// What shows, as the player paints it on a picture `width` × `height`
+    /// shown as `framing` says, drawn by gpui's renderer: row by row, each
+    /// pixel's color in sRGB premultiplied by its alpha. None when nothing
+    /// shows. The renderer is made for it, then let go with its texture,
+    /// as big as the picture.
+    fn drawn(
+        &self,
+        framing: &Framing,
+        (width, height): (usize, usize),
+    ) -> Result<Option<Vec<[f32; 4]>>> {
+        let cues = &self.cues;
+        if cues
+            .iter()
+            .all(|cue| cue.texts.is_empty() && cue.bitmaps.is_empty())
+        {
+            return Ok(None);
+        }
+        let mut renderer = OffscreenRenderer::new().context("no GPU to draw subtitles with")?;
+        let text_system = &self.text_system;
+        let size = (width as u32, height as u32);
+        let mut painter = picture_painter(&renderer, text_system.clone(), size);
+        paint_cues(
+            cues,
+            &self.style,
+            &self.font,
+            Some(framing),
+            &mut Places::default(),
+            &WindowTextSystem::new(text_system.clone()),
+            &mut painter,
+        );
+        renderer.render(painter)?;
+        let mut pixels = Vec::new();
+        renderer.read(&mut pixels);
+        Ok(Some(pixels))
+    }
 }
 
 /// The name a screenshot is saved as, without its extension: the file's
@@ -270,11 +314,19 @@ impl Canvas {
             .flat_map(|pixel| pixel.map(|sample| ((u32::from(sample) * 255 + 32767) / 65535) as u8))
             .collect()
     }
-}
 
-impl Target for Canvas {
-    fn size(&self) -> (usize, usize) {
-        (self.width, self.height)
+    /// Lay `overlay`, as big as the canvas, over it: row by row, each
+    /// pixel's color in sRGB premultiplied by its alpha, laid over the
+    /// canvas's pixel in its signal.
+    fn lay_over(&mut self, overlay: &[[f32; 4]]) {
+        for (at, &[red, green, blue, alpha]) in overlay.iter().enumerate() {
+            if alpha <= 0.0 {
+                continue;
+            }
+            let srgb = [red, green, blue].map(|sample| (sample / alpha).clamp(0.0, 1.0));
+            let signal = self.signal(srgb);
+            self.blend(at % self.width, at / self.width, signal, alpha);
+        }
     }
 
     /// An sRGB color in this canvas's signal.
@@ -298,6 +350,28 @@ impl Target for Canvas {
             *sample = (mixed.clamp(0.0, 1.0) * 65535.0).round() as u16;
         }
     }
+}
+
+/// The pixel at `x`, `y` of a picture `width` × `height`, between its
+/// pixels' centers, as `pixel` gives them.
+fn bilinear<const N: usize>(
+    x: f32,
+    y: f32,
+    width: usize,
+    height: usize,
+    pixel: impl Fn(usize, usize) -> [f32; N],
+) -> [f32; N] {
+    let x = x.clamp(0.0, (width - 1) as f32);
+    let y = y.clamp(0.0, (height - 1) as f32);
+    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let [a, b, c, d] = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| pixel(x, y));
+    std::array::from_fn(|i| {
+        let top = a[i] + (b[i] - a[i]) * fx;
+        let bottom = c[i] + (d[i] - c[i]) * fx;
+        top + (bottom - top) * fy
+    })
 }
 
 #[cfg(test)]

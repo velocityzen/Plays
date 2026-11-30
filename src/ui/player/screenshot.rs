@@ -5,11 +5,10 @@ use std::path::Path;
 
 use gpui::{AppContext as _, Context, Window};
 use subtitles::Showing;
-use subtitles::render::{Places, raster};
 
 use super::PlayerView;
 use crate::settings::Settings;
-use crate::ui::screenshot::{self, Frame, Request};
+use crate::ui::screenshot::{self, Frame, Request, Subtitles};
 use crate::ui::theme::Theme;
 
 impl PlayerView {
@@ -48,38 +47,18 @@ impl PlayerView {
         } else {
             Showing::default()
         };
-        let framing = self.framing();
-        let bitmaps = cues
-            .iter()
-            .flat_map(|cue| &cue.bitmaps)
-            .map(|bitmap| {
-                let rect = framing.map_or(bitmap.rect, |framing| bitmap.rect_on(framing.aspect()));
-                (bitmap.image.clone(), rect)
-            })
-            .collect();
-        let style = settings.subtitles.clone();
-        let font = Theme::get(window, cx).font;
-        let text = framing.map_or_else(Vec::new, |framing| {
-            let places = &mut Places::default();
-            raster::text_overlay(
-                &cues,
-                &style,
-                &font,
-                framing.size,
-                Some(&framing),
-                places,
-                window.text_system(),
-            )
-        });
         let request = Request {
             source: self.playback.local().source().clone(),
             frame,
             position,
             orientation: info.orientation,
             adjustments: self.adjustments,
-            bitmaps,
-            text,
-            text_system: cx.text_system().clone(),
+            subtitles: Subtitles {
+                cues,
+                style: settings.subtitles.clone(),
+                font: Theme::get(window, cx).font,
+                text_system: cx.text_system().clone(),
+            },
             settings: shots,
             folder,
         };

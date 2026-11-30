@@ -28,7 +28,8 @@ pub const MIN_WRAP: f32 = 0.25;
 /// at most, in pixels, and no more rings than this.
 pub const OUTLINE_RING: f32 = 3.;
 pub const OUTLINE_RINGS: f32 = 3.;
-/// Screenshots lay subtitles out as on a block showing just the picture,
-/// this tall: tall enough that the font size isn't held to its least
-/// or most, so it is `FONT_SIZE` of the picture.
+/// Subtitles drawn over a picture alone, as screenshots, Picture in Picture
+/// and casts draw them, are laid out as on a block showing just it, this
+/// tall: tall enough that the font size isn't held to its least or most,
+/// so it is `FONT_SIZE` of the picture.
 pub const TEXT_HEIGHT: f32 = 720.;

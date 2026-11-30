@@ -438,6 +438,7 @@ impl WindowTextSystem {
     }
 
     /// Plays: what it lays text out with, shared.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn shared(&self) -> Arc<TextSystem> {
         self.text_system.clone()
     }

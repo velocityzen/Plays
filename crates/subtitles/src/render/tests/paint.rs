@@ -971,7 +971,7 @@ fn an_outlined_lines_outline_and_shadow_are_each_painted_as_one_shape() {
 }
 
 /// What a window showing `cues` as the player does paints, and what
-/// `paint_text` paints for them with no window, as big and at its scale.
+/// `paint_cues` paints for them with no window, as big and at its scale.
 fn painted_both_ways(cues: Showing) -> (String, String) {
     let mut cx = TestAppContext::with_native_text();
     let (_, window) = cx.add_window_view(|_, _| Overlaid::new(cues.clone()));
@@ -982,7 +982,7 @@ fn painted_both_ways(cues: Showing) -> (String, String) {
         let style = SubtitleStyle::default();
         let font = SharedString::from("Helvetica");
         let places = &mut Places::default();
-        paint_text(
+        paint_cues(
             &cues,
             &style,
             &font,
@@ -1014,6 +1014,21 @@ fn subtitles_painted_with_no_window_are_what_a_window_paints() {
         assert!(window.contains("MonochromeSprite"), "{lines:?}: {window}");
         assert_eq!(window, painter, "{lines:?}");
     }
+    // A PGS line low on its 16:9 canvas, under a line of text.
+    let image = crate::bitmap::Image::from_bgra(2, 2, [[255, 0, 0, 255]; 4].concat()).unwrap();
+    let pgs = CueContent {
+        texts: Vec::new(),
+        bitmaps: vec![Bitmap {
+            image,
+            rect: [0.25, 0.8, 0.5, 0.1],
+            fitted: Some(16.0 / 9.0),
+        }],
+    };
+    let mut both = events(&[(0, "Over a bitmap")]).to_vec();
+    both.push(Arc::new(pgs));
+    let (window, painter) = painted_both_ways(both.into());
+    assert!(window.contains("PolychromeSprite"), "{window}");
+    assert_eq!(window, painter);
 }
 
 /// `cues` drawn over a picture `width` × `height` by gpui's renderer with
@@ -1032,7 +1047,7 @@ fn drawn_both_ways(cues: &Showing, (width, height): (u32, u32)) -> (Vec<[f32; 4]
 
     let mut renderer = gpui::OffscreenRenderer::new().expect("a GPU");
     let mut painter = picture_painter(&renderer, text_system.clone(), (width, height));
-    paint_text(
+    paint_cues(
         cues,
         &style,
         &font,
