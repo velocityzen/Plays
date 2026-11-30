@@ -73,6 +73,7 @@ fn hands_over_what_it_wrote_without_copying_it() {
         &[OutStream {
             parameters: stream.parameters(),
             time_base,
+            dolby_vision: false,
         }],
     )
     .expect("a muxer");
@@ -111,6 +112,7 @@ fn a_packet_of_a_stream_it_hasnt_isnt_written() {
         &[OutStream {
             parameters: stream.parameters(),
             time_base: Rational::new(1, 25),
+            dolby_vision: false,
         }],
     )
     .expect("a muxer");
@@ -122,4 +124,41 @@ fn a_packet_of_a_stream_it_hasnt_isnt_written() {
     packet.set_dts(Some(0));
     let err = muxer.write(packet, 1).expect_err("no stream 1");
     assert!(err.to_string().contains("no stream 1"), "{err}");
+}
+
+/// Fragmented MP4 keeps Dolby Vision's configuration where asked, profile
+/// 20's in a `dvwC` box, its sample entry `dvh1` as its base layer shows
+/// nothing alone; else it's plain HEVC, `hvc1`, with none.
+#[test]
+fn writes_dolby_visions_configuration_only_where_its_kept() {
+    crate::init();
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip-dv-ipt.mp4");
+    let has = |bytes: &[u8], name: &[u8; 4]| bytes.windows(4).any(|at| at == name);
+    for kept in [true, false] {
+        let mut input = ffmpeg_safe::input_file(&path).expect("the fixture");
+        let stream = input.streams().best(Type::Video).expect("video");
+        let (index, time_base) = (stream.index(), stream.time_base());
+        let mut muxer = Muxer::new(
+            Format::Fmp4,
+            &[OutStream {
+                parameters: stream.parameters(),
+                time_base,
+                dolby_vision: kept,
+            }],
+        )
+        .expect("a muxer");
+        muxer.write_header().expect("the header");
+        for (stream, packet) in input.packets() {
+            if stream.index() == index {
+                muxer.write(packet, 0).expect("a packet");
+            }
+        }
+        muxer.cut().expect("the segment");
+        let init = muxer.take_init().expect("the init segment");
+        assert_eq!(has(&init, b"dvh1"), kept);
+        assert_eq!(has(&init, b"dvwC"), kept);
+        assert_eq!(has(&init, b"hvc1"), !kept);
+        assert!(!has(&init, b"dvcC") && !has(&init, b"dvvC"));
+    }
 }

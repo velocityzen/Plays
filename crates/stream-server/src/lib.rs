@@ -21,6 +21,7 @@ mod adjust;
 mod encode;
 mod hdr;
 mod http;
+mod hvcc;
 mod job;
 mod media;
 mod mux;

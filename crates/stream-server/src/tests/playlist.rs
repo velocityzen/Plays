@@ -32,6 +32,7 @@ fn writes_a_master_playlist() {
     let variant = Variant {
         bandwidth: 2_000_000,
         codecs: Some("avc1.640028,mp4a.40.2".into()),
+        supplemental: None,
         resolution: Some((1920, 1080)),
         frame_rate: Some(25.0),
         hdr: None,
@@ -58,6 +59,7 @@ fn names_the_range_of_hdr_video() {
     let variant = |hdr| Variant {
         bandwidth: 20_000_000,
         codecs: Some("hvc1.2.4.L150.B0".into()),
+        supplemental: None,
         resolution: Some((3840, 2160)),
         frame_rate: Some(24.0),
         hdr,
@@ -98,5 +100,72 @@ fn lists_a_files_segments() {
         "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n\
              #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n\
              #EXTINF:6.000,\n0.m4s\n#EXTINF:4.500,\n1.m4s\n#EXT-X-ENDLIST\n"
+    );
+}
+
+/// Parameters with a Dolby Vision configuration of `profile`, at `level`,
+/// on a base layer of `compatibility`.
+fn dolby_vision_of(profile: u8, level: u8, compatibility: u8) -> codec::Parameters {
+    let mut parameters = codec::Parameters::new();
+    // SAFETY: the parameters are ours; side data FFmpeg allocates, written
+    // within its size, at the record's offsets.
+    unsafe {
+        let raw = parameters.as_mut_ptr();
+        let made = ffmpeg::ffi::av_packet_side_data_new(
+            &raw mut (*raw).coded_side_data,
+            &raw mut (*raw).nb_coded_side_data,
+            ffmpeg::ffi::AVPacketSideDataType::AV_PKT_DATA_DOVI_CONF,
+            24,
+            0,
+        );
+        assert!(!made.is_null());
+        std::ptr::write_bytes((*made).data, 0, 24);
+        for (at, value) in [(2, profile), (3, level), (4, 1), (6, 1), (7, compatibility)] {
+            (*made).data.add(at).write(value);
+        }
+    }
+    parameters
+}
+
+/// Dolby Vision is named `dvh1.PP.LL`, alone where its base layer shows
+/// nothing without it, else beside the HDR10 (`db1p`) or HLG (`db4h`) it's
+/// on; on SDR, or anything else, it isn't named.
+#[test]
+fn names_dolby_vision_alone_or_beside_its_base_layer() {
+    assert_eq!(
+        dolby_vision(&dolby_vision_of(5, 6, 0)),
+        Some(("dvh1.05.06".into(), None))
+    );
+    assert_eq!(
+        dolby_vision(&dolby_vision_of(8, 9, 1)),
+        Some(("dvh1.08.09".into(), Some("db1p")))
+    );
+    assert_eq!(
+        dolby_vision(&dolby_vision_of(8, 13, 4)),
+        Some(("dvh1.08.13".into(), Some("db4h")))
+    );
+    assert_eq!(dolby_vision(&dolby_vision_of(8, 6, 2)), None);
+    assert_eq!(dolby_vision(&codec::Parameters::new()), None);
+}
+
+/// Dolby Vision on a base layer goes in `SUPPLEMENTAL-CODECS`, after the
+/// codecs it's beside.
+#[test]
+fn names_dolby_vision_beside_its_base_layers_codec() {
+    let variant = Variant {
+        bandwidth: 20_000_000,
+        codecs: Some("hvc1.2.4.L150.B0,ec-3".into()),
+        supplemental: Some("dvh1.08.07/db1p".into()),
+        resolution: None,
+        frame_rate: None,
+        hdr: Some(Hdr::Hdr10),
+    };
+    assert!(
+        master(&variant, None).contains(
+            "BANDWIDTH=20000000,CODECS=\"hvc1.2.4.L150.B0,ec-3\",\
+             SUPPLEMENTAL-CODECS=\"dvh1.08.07/db1p\",VIDEO-RANGE=PQ,"
+        ),
+        "{}",
+        master(&variant, None)
     );
 }

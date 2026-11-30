@@ -662,6 +662,7 @@ flowchart LR
 - `encode.rs`: hardware video encoders only (VideoToolbox, NVENC, VA-API)
 - `segments.rs`: copied video cut at its keyframes, else every six seconds
 - `mux.rs`: fragmented MP4, MPEG-TS, ADTS or FLAC, written into memory
+- `hvcc.rs`: HEVC's record given the parameter sets its samples alone carry
 - `job.rs`: segments made three ahead of the device; a seek starts another
 - `overlay.rs`: bitmap subtitles drawn into the video, re-encoded for them;
   a file's read as it plays

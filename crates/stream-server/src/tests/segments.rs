@@ -33,6 +33,7 @@ fn a_file_claiming_to_last_for_ever_has_no_more_than_the_most_segments() {
         video: Some(VideoPlan::Copy {
             stream: 0,
             codec: VideoCodec::H264,
+            dolby_vision: false,
         }),
         ..sound.clone()
     };
@@ -56,6 +57,7 @@ fn a_stream_the_file_hasnt_has_no_keyframes() {
         video: Some(VideoPlan::Copy {
             stream: 99,
             codec: VideoCodec::H264,
+            dolby_vision: false,
         }),
         audio: None,
         subtitles: None,

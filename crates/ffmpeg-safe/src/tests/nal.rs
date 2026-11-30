@@ -2,7 +2,7 @@ use std::ptr;
 
 use ffmpeg_next::{codec, ffi};
 
-use super::{extradata, nal_units};
+use super::{extradata, nal_units, set_extradata};
 
 #[test]
 fn splits_annex_b_at_its_start_codes() {
@@ -47,4 +47,22 @@ fn reads_the_extradata_its_parameters_have() {
     // SAFETY: as above.
     unsafe { (*parameters.as_mut_ptr()).extradata_size = 0 };
     assert!(extradata(&parameters).is_empty());
+}
+
+#[test]
+fn sets_extradata_in_place_of_what_was_there() {
+    let mut parameters = codec::Parameters::new();
+    assert!(set_extradata(&mut parameters, &[1, 2, 3]));
+    assert_eq!(extradata(&parameters), [1, 2, 3]);
+    assert!(set_extradata(&mut parameters, &[4]));
+    assert_eq!(extradata(&parameters), [4]);
+    // Padded with zeros past it, as FFmpeg reads.
+    // SAFETY: the buffer has the padding past its one byte.
+    let past = unsafe { *(*parameters.as_ptr()).extradata.add(1) };
+    assert_eq!(past, 0);
+    // What it was given is copied, kept by a clone.
+    let clone = parameters.clone();
+    assert!(set_extradata(&mut parameters, &[]));
+    assert!(extradata(&parameters).is_empty());
+    assert_eq!(extradata(&clone), [4]);
 }

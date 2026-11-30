@@ -59,6 +59,10 @@ impl Format {
 pub(crate) struct OutStream {
     pub parameters: codec::Parameters,
     pub time_base: Rational,
+    /// Dolby Vision's configuration written in fragmented MP4's init
+    /// segment, where its parameters have one: else it goes as its base
+    /// layer.
+    pub dolby_vision: bool,
 }
 
 pub(crate) struct Muxer {
@@ -233,12 +237,27 @@ impl Muxer {
                     "copying a stream's parameters",
                 )?;
                 let parameters = (*out).codecpar;
+                let dolby_vision = (kind == Format::Fmp4 && stream.dolby_vision)
+                    .then(|| ffmpeg_safe::DolbyVision::of(&stream.parameters))
+                    .flatten();
+                if dolby_vision.is_some() {
+                    // FFmpeg writes `dvcC` and `dvvC` only so.
+                    (*context).strict_std_compliance = ffi::FF_COMPLIANCE_UNOFFICIAL;
+                } else {
+                    ffi::av_packet_side_data_remove(
+                        (*parameters).coded_side_data,
+                        &mut (*parameters).nb_coded_side_data,
+                        ffi::AVPacketSideDataType::AV_PKT_DATA_DOVI_CONF,
+                    );
+                }
                 // The source container's tag may mean nothing here; Apple's
-                // players want HEVC in MP4 tagged `hvc1`.
+                // players want HEVC in MP4 tagged `hvc1`, or `dvh1` where
+                // it's Dolby Vision whose base layer shows nothing alone.
                 (*parameters).codec_tag = if kind == Format::Fmp4
                     && (*parameters).codec_id == ffi::AVCodecID::AV_CODEC_ID_HEVC
                 {
-                    u32::from_le_bytes(*b"hvc1")
+                    let alone = dolby_vision.is_some_and(|dv| dv.compatibility == 0);
+                    u32::from_le_bytes(if alone { *b"dvh1" } else { *b"hvc1" })
                 } else {
                     0
                 };

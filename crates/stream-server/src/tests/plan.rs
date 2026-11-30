@@ -646,3 +646,135 @@ fn repackages_dolby_vision_as_its_base_layer() {
     let hdr10 = hdr_media(VideoCodec::Hevc, Hdr::Hdr10, Some(Hdr::Hdr10), false);
     assert_eq!(planned(&hdr10, listing).delivery, Delivery::File);
 }
+
+/// An Apple TV 4K, as AirPlay says: Dolby Vision profiles 5 and 8, in
+/// fragmented MP4.
+fn apple_tv_4k() -> Profile {
+    Profile {
+        files: Vec::new(),
+        hls: Some(Segments::Fmp4),
+        video: vec![VideoCodec::H264, VideoCodec::Hevc],
+        max_bit_depth: 10,
+        hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
+        dolby_vision: Some(vec![5, 8]),
+        ..Profile::default()
+    }
+}
+
+/// HEVC Dolby Vision of `profile`, on a `base` layer, IPT or not.
+fn dolby_vision_media(profile: u8, base: Option<Hdr>, ipt: bool) -> MediaInfo {
+    let mut media = hdr_media(VideoCodec::Hevc, Hdr::DolbyVision, base, ipt);
+    if let StreamKind::Video(video) = &mut media.streams[0].kind {
+        video.dolby_vision = Some(profile);
+    }
+    media
+}
+
+/// The video `media` is copied as for `profile`, where it's copied:
+/// whether it keeps its Dolby Vision. None where it's re-encoded, or
+/// can't be here, without an encoder.
+fn copied_dolby_vision(media: &MediaInfo, profile: Profile) -> Option<bool> {
+    let request = CastRequest::new(Source::File("film.mkv".into()), profile);
+    match plan(media, &request).ok()?.video {
+        Some(VideoPlan::Copy { dolby_vision, .. }) => Some(dolby_vision),
+        _ => None,
+    }
+}
+
+/// Repackaged into fragmented MP4 for a device that shows its profile,
+/// Dolby Vision keeps its signalling where HLS names it: profile 5, IPT
+/// copied as it is, and 8 on HDR10 or HLG, the master playlist's range
+/// their base layer's.
+#[test]
+fn repackages_dolby_vision_as_it_is_where_hls_names_it() {
+    for (media, shown) in [
+        (dolby_vision_media(5, None, true), Hdr::DolbyVision),
+        (dolby_vision_media(8, Some(Hdr::Hdr10), false), Hdr::Hdr10),
+        (dolby_vision_media(8, Some(Hdr::Hlg), false), Hdr::Hlg),
+    ] {
+        let request = CastRequest::new(Source::File("film.mkv".into()), apple_tv_4k());
+        let copied = plan(&media, &request).unwrap();
+        assert!(
+            matches!(
+                copied.video,
+                Some(VideoPlan::Copy {
+                    dolby_vision: true,
+                    ..
+                })
+            ),
+            "{copied:?}"
+        );
+        assert_eq!(copied.shown_hdr(&media), Some(shown));
+    }
+}
+
+/// Elsewhere Dolby Vision goes as before: 8.2's SDR, 7, 5 on a base layer
+/// that shows (as its configuration says no 5 is) and those of no profile
+/// said as their base layer, as 8.1 does for a device without Dolby
+/// Vision; and not kept where the device doesn't show the profile, or
+/// takes MPEG-TS, nor for AV1's profile 10 or H.264 saying it's 8.
+#[test]
+fn repackages_other_dolby_vision_as_before() {
+    let no_dolby_vision = Profile {
+        hdr: vec![Hdr::Hdr10, Hdr::Hlg],
+        ..apple_tv_4k()
+    };
+    for (media, profile) in [
+        (dolby_vision_media(8, None, false), apple_tv_4k()),
+        (
+            dolby_vision_media(7, Some(Hdr::Hdr10), false),
+            apple_tv_4k(),
+        ),
+        (
+            dolby_vision_media(5, Some(Hdr::Hdr10), false),
+            apple_tv_4k(),
+        ),
+        (
+            hdr_media(VideoCodec::Hevc, Hdr::DolbyVision, Some(Hdr::Hdr10), false),
+            apple_tv_4k(),
+        ),
+        (
+            dolby_vision_media(8, Some(Hdr::Hdr10), false),
+            no_dolby_vision.clone(),
+        ),
+    ] {
+        assert_eq!(
+            copied_dolby_vision(&media, profile),
+            Some(false),
+            "{media:?}"
+        );
+    }
+    let only_8 = Profile {
+        dolby_vision: Some(vec![8]),
+        ..apple_tv_4k()
+    };
+    let ts = Profile {
+        hls: Some(Segments::Ts),
+        ..apple_tv_4k()
+    };
+    let profile_5 = dolby_vision_media(5, None, true);
+    for profile in [only_8, no_dolby_vision, ts] {
+        assert_ne!(
+            copied_dolby_vision(&profile_5, profile.clone()),
+            Some(true),
+            "{profile:?}"
+        );
+    }
+    let only_5 = Profile {
+        dolby_vision: Some(vec![5]),
+        ..apple_tv_4k()
+    };
+    let profile_8_1 = dolby_vision_media(8, Some(Hdr::Hdr10), false);
+    assert_ne!(copied_dolby_vision(&profile_8_1, only_5), Some(true));
+    for (codec, profile) in [(VideoCodec::Av1, 10), (VideoCodec::H264, 8)] {
+        let mut media = dolby_vision_media(profile, Some(Hdr::Hdr10), false);
+        if let StreamKind::Video(video) = &mut media.streams[0].kind {
+            video.codec = codec;
+        }
+        assert_ne!(
+            copied_dolby_vision(&media, apple_tv_4k()),
+            Some(true),
+            "{codec:?}"
+        );
+    }
+}

@@ -175,7 +175,7 @@ pub(crate) fn turned_away(receiver: &::airplay::Device) -> String {
 
 /// How the stream server serves a receiver, by its model: an Apple TV 4K
 /// (`AppleTV6,2` and later) HEVC up to 2160p with HDR10, HLG and Dolby
-/// Vision; an Apple TV HD (`AppleTV5,3`) HEVC up to 1080p; an older Apple
+/// Vision, profiles 5 and 8 as they are; an Apple TV HD (`AppleTV5,3`) HEVC up to 1080p; an older Apple
 /// TV H.264. Apple TVs take AC-3, E-AC-3 and ALAC too, up to 7.1, in HLS of
 /// fragmented MP4, which HEVC and HDR need. Any other TV gets what nearly
 /// every TV plays: H.264 and AAC in MPEG-TS, its HDR fitted to SDR, whatever
@@ -209,6 +209,7 @@ fn profile(model: &str) -> Profile {
             max_size: Some(UHD),
             max_bit_depth: 10,
             hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
+            dolby_vision: Some(vec![5, 8]),
             ..apple
         },
         5 => Profile {

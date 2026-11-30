@@ -49,6 +49,11 @@ pub enum VideoPlan {
     Copy {
         stream: usize,
         codec: VideoCodec,
+        /// Repackaged with Dolby Vision's own signalling, its configuration
+        /// in the init segment and each sample's RPU, for a device that
+        /// shows its profile; else as its base layer. A file sent as it is
+        /// keeps what it has.
+        dolby_vision: bool,
     },
     Encode {
         stream: usize,
@@ -136,12 +141,24 @@ impl Plan {
         })
     }
 
-    /// The HDR the video sent shows, repackaged or re-encoded: what an
-    /// encoding keeps, or a copy's base layer's, as a copy loses its Dolby
-    /// Vision signalling. None for SDR.
+    /// The HDR the video sent shows, repackaged or re-encoded, as
+    /// `VIDEO-RANGE` names it: what an encoding keeps, or a copy's base
+    /// layer's, Dolby Vision kept on an HDR10 or HLG one too, and Dolby
+    /// Vision where it has none. None for SDR.
     pub(crate) fn shown_hdr(&self, media: &MediaInfo) -> Option<Hdr> {
         match self.video.as_ref()? {
-            VideoPlan::Copy { stream, .. } => media.video(*stream)?.base_hdr,
+            VideoPlan::Copy {
+                stream,
+                dolby_vision,
+                ..
+            } => {
+                let base = media.video(*stream)?.base_hdr;
+                if *dolby_vision {
+                    base.or(Some(Hdr::DolbyVision))
+                } else {
+                    base
+                }
+            }
             VideoPlan::Encode { hdr, .. } => *hdr,
         }
     }
@@ -271,8 +288,11 @@ fn planned(
         return Err(Error::Unsupported("there is nothing to play in it".into()));
     }
 
-    let video_fits =
-        video.is_none_or(|index| media.video(index).is_some_and(|v| fits(v, profile, true)));
+    let video_fits = video.is_none_or(|index| {
+        media
+            .video(index)
+            .is_some_and(|v| fits(v, profile, true, false))
+    });
     let audio_fits = audio.is_none_or(|index| {
         media
             .audio(index)
@@ -303,6 +323,7 @@ fn planned(
                         .video(stream)
                         .map(|v| v.codec)
                         .unwrap_or(VideoCodec::Other),
+                    dolby_vision: false,
                 }),
                 audio: audio.map(|stream| AudioPlan::Copy {
                     stream,
@@ -427,10 +448,11 @@ fn pick(media: &MediaInfo, pick: Pick, video: bool) -> Result<Option<usize>, Err
 }
 
 /// Whether the device plays `video` as it is: in the file it's in
-/// (`as_is`), Dolby Vision of a profile it shows, or repackaged, where Dolby Vision loses its signalling and is
-/// only its base layer, which IPT's is no picture of.
-fn fits(video: &VideoInfo, profile: &Profile, as_is: bool) -> bool {
-    let hdr = if as_is {
+/// (`as_is`), Dolby Vision of a profile it shows; or repackaged, keeping
+/// its Dolby Vision as `dolby_vision` says, else only its base layer,
+/// which IPT's is no picture of.
+fn fits(video: &VideoInfo, profile: &Profile, as_is: bool, dolby_vision: bool) -> bool {
+    let hdr = if as_is || dolby_vision {
         video.hdr.is_none_or(|hdr| profile.hdr.contains(&hdr)) && shows_profile(video, profile)
     } else {
         !video.ipt && video.base_hdr.is_none_or(|hdr| profile.hdr.contains(&hdr))
@@ -441,6 +463,23 @@ fn fits(video: &VideoInfo, profile: &Profile, as_is: bool) -> bool {
             .max_size
             .is_none_or(|(width, height)| video.width <= width && video.height <= height)
         && hdr
+}
+
+/// Whether repackaging `video` into `segments` keeps its Dolby Vision, for
+/// a device that shows its profile: fragmented MP4 carries its
+/// configuration and RPUs, and HLS names profile 5, and 8 on an HDR10 or
+/// HLG base layer. Other profiles, and 8 on SDR, go as their base layer.
+fn keeps_dolby_vision(video: &VideoInfo, profile: &Profile, segments: Segments) -> bool {
+    let named = match video.dolby_vision {
+        Some(5) => video.ipt,
+        Some(8) => video.base_hdr.is_some(),
+        _ => false,
+    };
+    named
+        && segments == Segments::Fmp4
+        && video.codec == VideoCodec::Hevc
+        && profile.hdr.contains(&Hdr::DolbyVision)
+        && shows_profile(video, profile)
 }
 
 /// Whether a device that shows Dolby Vision shows `video`'s profile as it
@@ -464,10 +503,12 @@ fn plan_video(
     let info = media
         .video(stream)
         .ok_or_else(|| Error::Unsupported(format!("stream {stream} isn't a video")))?;
-    if fits(info, profile, false) && segments.carries_video(info.codec) {
+    let dolby_vision = keeps_dolby_vision(info, profile, segments);
+    if fits(info, profile, false, dolby_vision) && segments.carries_video(info.codec) {
         let copy = VideoPlan::Copy {
             stream,
             codec: info.codec,
+            dolby_vision,
         };
         // Re-encoded to show as its file says, where it can be.
         if copy_misshapes(info, segments) {

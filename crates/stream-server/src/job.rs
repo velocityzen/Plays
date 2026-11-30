@@ -64,6 +64,10 @@ pub(crate) struct Media {
     pub segment: f64,
     /// Seconds bitmap subtitles drawn in show after their times.
     pub subtitle_delay: f64,
+    /// The copied video's HEVC record with the parameter sets its first
+    /// keyframe carries, where its own lacks them: fragmented MP4's `hvc1`
+    /// and `dvh1` say it has them.
+    pub hvcc: Option<Vec<u8>>,
 }
 
 /// Wait for `changed` to be rung, until `deadline` at the most; past it,
@@ -665,15 +669,26 @@ fn video_work(
     let global_header = media.plan.format() == Format::Fmp4;
     let (stream_index, parameters, time_base, frame_rate) = stream_details(input, plan)?;
     let (work, out) = match plan {
-        VideoPlan::Copy { .. } => (
+        VideoPlan::Copy { dolby_vision, .. } => (
             Work::CopyVideo {
                 started: false,
                 from: from_key,
                 domain,
             },
             OutStream {
-                parameters,
+                parameters: match &media.hvcc {
+                    // Of their own: the source's are its stream's.
+                    Some(record) => {
+                        let mut own = parameters.clone();
+                        if !ffmpeg_safe::set_extradata(&mut own, record) {
+                            log::warn!("the parameter sets go in the samples alone");
+                        }
+                        own
+                    }
+                    None => parameters,
+                },
                 time_base,
+                dolby_vision: *dolby_vision,
             },
         ),
         VideoPlan::Encode {
@@ -733,6 +748,7 @@ fn video_work(
             let out = OutStream {
                 parameters: encoder.parameters(),
                 time_base: encoder.time_base(),
+                dolby_vision: false,
             };
             (
                 Work::Video {
@@ -777,6 +793,7 @@ fn audio_work(
             OutStream {
                 parameters,
                 time_base,
+                dolby_vision: false,
             },
         ),
         AudioPlan::Encode {
@@ -797,6 +814,7 @@ fn audio_work(
             let out = OutStream {
                 parameters: encoder.parameters(),
                 time_base: encoder.time_base(),
+                dolby_vision: false,
             };
             (
                 Work::Audio {

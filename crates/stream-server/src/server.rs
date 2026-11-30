@@ -22,13 +22,13 @@ use crate::encode::{Colors, VideoEncoder, VideoSettings};
 use crate::http::{self, Body, Request, Response};
 use crate::job::{self, Live, Media, Vod};
 use crate::media::{self, MediaInfo, Source, StreamKind};
-use crate::mux::OFFSET;
+use crate::mux::{Format, OFFSET};
 use crate::plan::{self, AudioPlan, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
 use crate::profile::{AudioCodec, Container, HLS_MIME, Profile, Segments};
 use crate::subtitles::{self, Cue, SubtitleSource};
 use crate::sync::{self, lock};
-use crate::{Error, segments};
+use crate::{Error, hvcc, segments};
 
 /// How long segments are, about, in seconds.
 const SEGMENT: f64 = 6.0;
@@ -167,6 +167,7 @@ impl Server {
         };
         log::info!("casting {}: {}", request.source.location(), plan.describe());
         let variant = variant(&input, &info, &plan);
+        let hvcc = completed_hvcc(&mut input, &plan);
         drop(input);
         let media = Arc::new(Media {
             source: request.source.clone(),
@@ -175,6 +176,7 @@ impl Server {
             plan,
             segment,
             subtitle_delay: request.subtitle_delay,
+            hvcc,
         });
         let output = match (media.plan.delivery, timeline) {
             (Delivery::Direct, _) => Output::Direct,
@@ -858,22 +860,113 @@ fn file_name(source: &Source) -> String {
     }
 }
 
+/// Packets read for the first keyframe's parameter sets, at the most.
+const READ_FOR_PARAMETER_SETS: usize = 1000;
+
+/// The copied HEVC video's record with the parameter sets its first
+/// keyframe carries, where its own lacks them and it goes in fragmented
+/// MP4, whose `hvc1` and `dvh1` say the record has them. Read from the
+/// start, up to that keyframe.
+fn completed_hvcc(input: &mut Input, plan: &Plan) -> Option<Vec<u8>> {
+    let Some(VideoPlan::Copy { stream, .. }) = plan.video else {
+        return None;
+    };
+    let parameters = input.stream(stream)?.parameters();
+    let record = ffmpeg_safe::extradata(&parameters).to_vec();
+    if plan.format() != Format::Fmp4
+        || parameters.id() != ffmpeg::codec::Id::HEVC
+        || !hvcc::lacks_parameter_sets(&record)
+    {
+        return None;
+    }
+    drop(parameters);
+    let _ = input.seek(0, ..);
+    let mut packet = ffmpeg::Packet::empty();
+    for _ in 0..READ_FOR_PARAMETER_SETS {
+        packet.read(input).ok()?;
+        if packet.stream() == stream && packet.is_key() {
+            return hvcc::completed(&record, packet.data()?);
+        }
+    }
+    None
+}
+
+/// A copied video's codec as the master playlist names it, and what it
+/// names beside it: Dolby Vision kept is named as its own codec, or beside
+/// its base layer's where that shows without it. None where it can't be.
+fn copied_video(
+    parameters: &ffmpeg::codec::Parameters,
+    dolby_vision: bool,
+) -> Option<(String, Option<String>)> {
+    let kept = dolby_vision
+        .then(|| playlist::dolby_vision(parameters))
+        .flatten();
+    match (playlist::video_codec(parameters), kept) {
+        (_, Some((name, None))) => Some((name, None)),
+        (Some(codec), Some((name, Some(brand)))) => Some((codec, Some(format!("{name}/{brand}")))),
+        (codec, None) => codec.map(|codec| (codec, None)),
+        (None, Some(_)) => None,
+    }
+}
+
+/// An encoded video's codec as the master playlist names it: as the
+/// encoder's parameter sets name its profile and level.
+fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
+    let VideoPlan::Encode {
+        to,
+        encoder,
+        width,
+        height,
+        ten_bit,
+        bit_rate,
+        ..
+    } = plan
+    else {
+        return None;
+    };
+    let settings = VideoSettings {
+        encoder,
+        codec: *to,
+        width: *width,
+        height: *height,
+        ten_bit: *ten_bit,
+        bit_rate: *bit_rate,
+        time_base: ffmpeg::Rational::new(1, 90_000),
+        frame_rate: frame_rate
+            .map(|rate| ffmpeg::Rational::new((rate * 1000.0).round() as i32, 1000)),
+        colors: (*ten_bit).then(Colors::default),
+        reshapes: false,
+        global_header: true,
+    };
+    VideoEncoder::open(&settings)
+        .ok()
+        .and_then(|encoder| playlist::video_codec(&encoder.parameters()))
+}
+
 /// What the master playlist says: bandwidth, codecs, size and rate.
 fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
     let mut codecs = Vec::new();
     let mut known = true;
     let mut copied = false;
     let mut encoded = 0;
+    let mut supplemental = None;
     let mut resolution = None;
     let mut frame_rate = None;
     match &plan.video {
-        Some(VideoPlan::Copy { stream, .. }) => {
+        Some(VideoPlan::Copy {
+            stream,
+            dolby_vision,
+            ..
+        }) => {
             copied = true;
             match input
                 .stream(*stream)
-                .and_then(|s| playlist::video_codec(&s.parameters()))
+                .and_then(|s| copied_video(&s.parameters(), *dolby_vision))
             {
-                Some(codec) => codecs.push(codec),
+                Some((codec, beside)) => {
+                    codecs.push(codec);
+                    supplemental = beside;
+                }
                 None => known = false,
             }
             if let Some(video) = info.video(*stream) {
@@ -881,38 +974,19 @@ fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
                 frame_rate = video.frame_rate;
             }
         }
-        Some(VideoPlan::Encode {
-            stream,
-            to,
-            encoder,
-            width,
-            height,
-            ten_bit,
-            bit_rate,
-            ..
-        }) => {
+        Some(
+            video @ VideoPlan::Encode {
+                stream,
+                width,
+                height,
+                bit_rate,
+                ..
+            },
+        ) => {
             encoded += bit_rate * 2;
             resolution = Some((*width, *height));
             frame_rate = info.video(*stream).and_then(|video| video.frame_rate);
-            // The encoder's parameter sets name its profile and level.
-            let settings = VideoSettings {
-                encoder,
-                codec: *to,
-                width: *width,
-                height: *height,
-                ten_bit: *ten_bit,
-                bit_rate: *bit_rate,
-                time_base: ffmpeg::Rational::new(1, 90_000),
-                frame_rate: frame_rate
-                    .map(|rate| ffmpeg::Rational::new((rate * 1000.0).round() as i32, 1000)),
-                colors: (*ten_bit).then(Colors::default),
-                reshapes: false,
-                global_header: true,
-            };
-            match VideoEncoder::open(&settings)
-                .ok()
-                .and_then(|encoder| playlist::video_codec(&encoder.parameters()))
-            {
+            match encoded_video(video, frame_rate) {
                 Some(codec) => codecs.push(codec),
                 None => known = false,
             }
@@ -951,6 +1025,7 @@ fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
     Variant {
         bandwidth: (copied + encoded) * 11 / 10,
         codecs: (known && !codecs.is_empty()).then(|| codecs.join(",")),
+        supplemental,
         resolution,
         frame_rate,
         hdr: plan.shown_hdr(info),

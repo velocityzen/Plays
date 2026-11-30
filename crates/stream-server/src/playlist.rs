@@ -18,6 +18,9 @@ pub(crate) struct Variant {
     /// Every stream's codec, when all of them are known: a partial list
     /// would tell a player there is less in it.
     pub codecs: Option<String>,
+    /// Dolby Vision carried on a base layer that shows without it, as
+    /// `SUPPLEMENTAL-CODECS` names it beside the base layer's codec.
+    pub supplemental: Option<String>,
     pub resolution: Option<(u32, u32)>,
     pub frame_rate: Option<f64>,
     /// The HDR its video shows, as its `VIDEO-RANGE` says; none for SDR. An
@@ -47,6 +50,9 @@ pub(crate) fn master(variant: &Variant, subtitles: Option<&SubtitlesRendition>) 
     let _ = write!(out, "#EXT-X-STREAM-INF:BANDWIDTH={}", variant.bandwidth);
     if let Some(codecs) = &variant.codecs {
         let _ = write!(out, ",CODECS=\"{codecs}\"");
+        if let Some(supplemental) = &variant.supplemental {
+            let _ = write!(out, ",SUPPLEMENTAL-CODECS=\"{supplemental}\"");
+        }
     }
     if let Some((width, height)) = variant.resolution {
         let _ = write!(out, ",RESOLUTION={width}x{height}");
@@ -64,8 +70,8 @@ pub(crate) fn master(variant: &Variant, subtitles: Option<&SubtitlesRendition>) 
     out
 }
 
-/// HDR's transfer, as `VIDEO-RANGE` names it: Dolby Vision's is PQ, as
-/// its base layer's is when that's HDR10.
+/// HDR's transfer, as `VIDEO-RANGE` names it: Dolby Vision's, with no base
+/// layer of its own to go by, is PQ.
 fn video_range(hdr: Hdr) -> &'static str {
     match hdr {
         Hdr::Hlg => "HLG",
@@ -172,6 +178,29 @@ pub(crate) fn video_codec(parameters: &codec::Parameters) -> Option<String> {
         Id::HEVC => hevc(extradata),
         _ => None,
     }
+}
+
+/// Dolby Vision's codec name, `dvh1.PP.LL`, by its configuration in
+/// `parameters`, and the brand of the base layer it's on where that shows
+/// without it: `db1p` for HDR10's, `db4h` for HLG's, as
+/// `SUPPLEMENTAL-CODECS` names it. None for other video.
+pub(crate) fn dolby_vision(
+    parameters: &codec::Parameters,
+) -> Option<(String, Option<&'static str>)> {
+    let configuration = ffmpeg_safe::DolbyVision::of(parameters)?;
+    let brand = match configuration.compatibility {
+        0 => None,
+        1 => Some("db1p"),
+        4 => Some("db4h"),
+        _ => return None,
+    };
+    Some((
+        format!(
+            "dvh1.{:02}.{:02}",
+            configuration.profile, configuration.level
+        ),
+        brand,
+    ))
 }
 
 /// An audio stream's codec name, as `CODECS` takes it.

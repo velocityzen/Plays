@@ -37,6 +37,7 @@ fn tone_in(hls: Option<Segments>) -> (Media, Timeline) {
         plan,
         segment: 0.1,
         subtitle_delay: 0.0,
+        hvcc: None,
     };
     (media, timeline)
 }
@@ -272,6 +273,7 @@ fn encodes_video_at_its_plausible_frame_rate() {
     let copied = VideoPlan::Copy {
         stream: index,
         codec: crate::VideoCodec::H264,
+        dolby_vision: false,
     };
     let mut rate = |average: (i32, i32), guessed: (i32, i32)| {
         let ratio = |(num, den)| ffi::AVRational { num, den };

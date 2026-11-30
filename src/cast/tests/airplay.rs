@@ -62,13 +62,14 @@ fn a_tv_that_turns_this_computer_away_later_says_what_lets_it_in() {
 }
 
 #[test]
-fn an_apple_tv_4k_gets_hevc_and_hdr_up_to_2160p_in_fragmented_mp4() {
+fn an_apple_tv_4k_gets_hevc_hdr_and_dolby_vision_up_to_2160p_in_fragmented_mp4() {
     for model in ["AppleTV6,2", "AppleTV11,1", "AppleTV14,1"] {
         let tv = profile(model);
         assert_eq!(tv.video, [VideoCodec::H264, VideoCodec::Hevc], "{model}");
         assert_eq!(tv.max_size, Some(UHD), "{model}");
         assert_eq!(tv.max_bit_depth, 10, "{model}");
         assert_eq!(tv.hdr, [Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision], "{model}");
+        assert_eq!(tv.dolby_vision, Some(vec![5, 8]), "{model}");
         assert_eq!(tv.hls, Some(Segments::Fmp4), "{model}");
         assert_eq!(
             tv.audio,

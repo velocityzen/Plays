@@ -113,8 +113,9 @@ GPU-accelerated UI framework.
   built in, paired with the PIN they show
 - Files go as they are, repackaged or re-encoded, as the device needs
 - HDR10, HLG and Dolby Vision to devices that show them; Dolby Vision as
-  it is in a file sent as it is, of a profile the device shows, else as
-  HDR10 or HLG
+  it is, of a profile the device shows, in a file sent as it is or in HLS
+  of fragmented MP4 (an Apple TV 4K's profiles 5 and 8), else as HDR10 or
+  HLG
 - HDR fitted to SDR, with Plays' own tone curve, for devices without it
 - DLNA TVs that name no codecs, as a Google TV's player, get the HDR their
   screen shows, up to its largest picture, as AirPlay at their address
@@ -273,8 +274,9 @@ don't allow is in [docs/failures.md](docs/failures.md).
 - Cast text subtitles go only to the third of the picture they're placed
   in, but WebVTT, TTML, MP4 timed text and CEA-708 cues, which go in their
   boxes; on DLNA TVs, they show as the TV shows them.
-- Over AirPlay, and wherever it's repackaged, Dolby Vision goes without
-  its own signalling, as HDR10 or HLG.
+- Repackaged, Dolby Vision keeps its own signalling only in HLS of
+  fragmented MP4, as HEVC profiles 5, 8.1 and 8.4; else it goes as HDR10
+  or HLG.
 - AirPlay speakers with a password can't be played through, and several
   speakers aren't played through as a group.
 - A Chromecast's certificate isn't checked against Google's.
