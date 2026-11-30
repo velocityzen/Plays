@@ -91,12 +91,18 @@ Once:
 
 Each release:
 
-1. Set `version` in `Cargo.toml`, build once so `Cargo.lock` has it
-   too, write the release's notes in `release.md`, and commit and push
-   all three.
-2. Push the tag, the version as it is, such as `0.2.1`, for every OS. Or
-   Actions → Release → Run workflow, on that commit, with the tag and the
-   OS: `all`, `macos` or `linux`. The workflow:
+1. Write the release's notes in `release.md`.
+2. On `main`, with the version as it is, such as `0.2.1`:
+
+   ```bash
+   script/release VERSION
+   ```
+
+   It sets `version` in `Cargo.toml`, `Cargo.lock` and `flake.nix`,
+   commits them with `release.md`, tags the commit, and pushes `main` and
+   the tag once you say so, for every OS. A tag of a release that failed
+   is moved. Or Actions → Release → Run workflow, on that commit, with the
+   tag and the OS: `all`, `macos` or `linux`. The workflow:
    - fails if the tag isn't `Cargo.toml`'s and `Cargo.lock`'s version,
      is released already, or `release.md` is missing or empty
    - builds each of the OS's platforms: `macos-aarch64`, `linux-x86_64`,

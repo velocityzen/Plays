@@ -132,7 +132,8 @@ script/install-linux
   again before then; the Feed workflow fails once 14 are left
 - On GitHub: a tag (the version) pushed releases its commit for every OS,
   or Actions → Release, run by hand with the tag and the OS, or all; its
-  notes are `release.md`;
+  notes are `release.md`; `script/release VERSION` sets the version,
+  commits it with the notes, tags it and pushes once you say so;
   `script/feed add VERSION` signs the feed here and pushes it to `gh-pages`
 - `script/try-updates [FILE…]`: the debug build updates a stand-in from a
   feed served here, to try About, the notes and the note that says an
