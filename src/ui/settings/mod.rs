@@ -39,14 +39,13 @@ use gpui::{
 use super::APP_ID;
 use super::components::Icon;
 use super::displays;
-use super::frame::framed;
+use super::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use super::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
 use super::theme::settings::{
     SIDEBAR_ROW_HEIGHT, SIDEBAR_TOP, SIDEBAR_TOP_MAC, SIDEBAR_WIDTH, TITLE_HEIGHT,
 };
 use super::theme::text::TextStyle;
 use super::theme::{Theme, radius};
-use super::title_bar::{Controls, drawn_by_app, moves_window, window_buttons};
 use super::workspace::{
     float_with_players, note_settings_place, save_settings_place, settings_place,
 };
@@ -337,8 +336,8 @@ impl Render for SettingsView {
         let pane = PANES[index];
         let pane_id = ("settings-pane", index);
         let app_drawn = drawn_by_app(window);
-        // Where the title's line is, and the window's buttons on it, and
-        // how tall: in line with the traffic lights on macOS; elsewhere
+        // Where the title's line is, and how tall: in line with the
+        // traffic lights on macOS; elsewhere
         // over the sidebar's first row's, from its top, shorter by twice
         // the lift for their baselines to meet. Both lines start at the
         // same pixel, which a line moved by part of one wouldn't.
@@ -374,7 +373,7 @@ impl Render for SettingsView {
             .flex_col()
             .child(
                 // The window's title bar where the app draws its
-                // decorations.
+                // decorations, the frame's buttons at its end.
                 div()
                     .flex_none()
                     .h(TITLE_HEIGHT)
@@ -392,16 +391,7 @@ impl Render for SettingsView {
                             .child(pane.name())
                             .when(app_drawn, moves_window),
                     )
-                    .when(app_drawn, |this| {
-                        this.child(
-                            window_buttons(Controls::ALL, &theme, |_, window, _| {
-                                window.remove_window();
-                            })
-                            .mt(title_top)
-                            .h(title_line)
-                            .pr_2(),
-                        )
-                    }),
+                    .pr(buttons_room(true, window)),
             )
             .when_some(pane.header(&settings, &theme), |this, header| {
                 this.child(div().flex_none().px_5().pt_2().pb_1().child(header))

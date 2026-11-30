@@ -470,6 +470,10 @@ pub mod frame {
     pub const SHADOW_OPACITY: f32 = 0.3;
     pub const SHADOW_BLUR: Pixels = px(8.);
     pub const SHADOW_OFFSET: Point<Pixels> = point(px(0.), px(2.));
+    /// The window's buttons, at its top right, centred in a toolbar-high
+    /// strip: the room between them, and after the last.
+    pub const BUTTONS_GAP: Pixels = px(8.);
+    pub const BUTTONS_END: Pixels = px(8.);
 }
 
 /// Menu rows, by size (the track menu's, the track reel's and the font

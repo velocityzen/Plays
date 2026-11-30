@@ -18,7 +18,7 @@ use super::components::{
     Sizable, Slider, SliderEvent, Switch,
 };
 use super::displays;
-use super::frame::framed;
+use super::frame::{framed, title_bar};
 use super::text_input::TextInput;
 use super::theme::Theme;
 use super::theme::gallery::{
@@ -26,7 +26,6 @@ use super::theme::gallery::{
 };
 use super::theme::layout::TRAFFIC_LIGHTS;
 use super::theme::text::TextStyle;
-use super::title_bar::{Controls, title_bar};
 use super::workspace::float_with_players;
 
 /// Every size, in the order each row shows them.
@@ -475,13 +474,7 @@ impl Render for GalleryView {
             .pb_6()
             .child(heading_row(&theme))
             .children(sections);
-        let bar = title_bar(
-            Some("Component Gallery".into()),
-            Controls::ALL,
-            window,
-            &theme,
-        )
-        .map(|bar| {
+        let bar = title_bar(Some("Component Gallery".into()), true, window).map(|bar| {
             bar.border_b_1()
                 .border_color(theme.border)
                 .bg(theme.surface)

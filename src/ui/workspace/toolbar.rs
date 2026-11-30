@@ -1,5 +1,6 @@
-//! The toolbar, where there is no menu bar: the open buttons, how much is
-//! open, and the window's buttons when the app draws its own decorations.
+//! The toolbar, where there is no menu bar: the open buttons and how much
+//! is open. Where the app draws the window's decorations, it's the window's
+//! title bar, which moves it, its buttons at its end the frame's.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Window, div};
@@ -8,9 +9,9 @@ use serde_json::Value;
 use super::{Workspace, all};
 use crate::api::{self, Invocation, Run};
 use crate::ui::components::Button;
+use crate::ui::frame::{buttons_room, drawn_by_app, moves_window};
 use crate::ui::theme::Theme;
 use crate::ui::theme::layout::{COMPACT_WIDTH, TOOLBAR_HEIGHT};
-use crate::ui::title_bar::{Controls, drawn_by_app, moves_window, window_buttons};
 
 impl Workspace {
     pub(super) fn render_toolbar(
@@ -34,6 +35,7 @@ impl Workspace {
             .gap_2()
             .h(TOOLBAR_HEIGHT)
             .px_2()
+            .when(client_decorated, |this| this.pr(buttons_room(true, window)))
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.surface)
@@ -97,14 +99,6 @@ impl Workspace {
                         window.dispatch_action(Box::new(Run::command("app.settings.open")), cx)
                     }),
             )
-            .when(client_decorated, |this| {
-                // Closing the window closes the files in it.
-                this.child(window_buttons(
-                    Controls::ALL,
-                    theme,
-                    cx.listener(|this, _, _, cx| this.send("window.close", Value::Null, cx)),
-                ))
-            })
     }
 
     /// What is open, as the toolbar says it: how many files and streams;

@@ -13,12 +13,11 @@ use gpui::{
 use super::APP_ID;
 use super::components::{Button, Sizable};
 use super::displays;
-use super::frame::framed;
+use super::frame::{framed, title_bar};
 use super::theme::Theme;
 use super::theme::about::{ICON, ICON_BOTTOM, ICON_GLYPH, ICON_RADIUS, ICON_TOP, WINDOW_SIZE};
 use super::theme::layout::TRAFFIC_LIGHTS;
 use super::theme::text::TextStyle;
-use super::title_bar::{Controls, title_bar};
 use super::workspace::float_with_players;
 
 #[cfg(target_os = "macos")]
@@ -159,8 +158,8 @@ impl Render for AboutView {
             Some(icon) => img(icon.clone()).size(ICON).into_any_element(),
             None => drawn_icon().into_any_element(),
         };
-        let bar = title_bar(None, Controls::CLOSE_ONLY, window, &theme)
-            .map(|bar| bar.absolute().top_0().left_0().right_0());
+        let bar =
+            title_bar(None, false, window).map(|bar| bar.absolute().top_0().left_0().right_0());
         let about = div()
             .relative()
             .size_full()

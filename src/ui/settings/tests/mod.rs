@@ -984,17 +984,12 @@ fn where_the_app_draws_the_decorations_the_pane_title_is_the_title_bar(cx: &mut 
     click(&mut settings, "settings-title");
     assert_eq!(settings.moves(), 1);
     let title = testing::find(&mut settings, "settings-title");
-    let [(line, _), _] = title_and_first_row(&mut settings);
     for button in ["minimize-window", "zoom-window", "close-window"] {
         let at = testing::find(&mut settings, button);
         assert!(at.left() >= title.right(), "{button} after the title");
         assert!(
             at.top() >= title.top() && at.bottom() <= title.bottom(),
             "{button} in its row"
-        );
-        assert!(
-            (at.center().y - line.center().y).abs() <= px(0.5),
-            "{button} on the title's line: {at:?}, {line:?}"
         );
     }
     click(&mut settings, "close-window");

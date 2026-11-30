@@ -1,10 +1,12 @@
 use gpui::{
-    Bounds, CursorStyle, Edges, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext,
-    point,
+    AnyWindowHandle, Bounds, Context, CursorStyle, Edges, Modifiers, MouseButton, Point, Render,
+    TestAppContext, VisualTestContext, point,
 };
 
 use super::*;
-use crate::ui::testing::{self, find, open_about, open_settings, shows};
+use crate::app;
+use crate::ui::gallery::GalleryView;
+use crate::ui::testing::{self, click, find, open_about, open_settings, shows};
 use crate::ui::workspace::TOOLBAR_SPACE;
 
 /// Every handle, as the window's frame puts them: the sides, then the
@@ -332,4 +334,163 @@ fn a_floating_window_has_a_rounded_outline_and_a_shadow(cx: &mut TestAppContext)
         ))
     );
     assert_eq!(shadows(&mut cx), []);
+}
+
+/// A framed window with nothing in it but its title bar, which resizes if
+/// it says so.
+struct Titled(bool);
+
+impl Render for Titled {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get(window, cx);
+        let bar = title_bar(Some("Title".into()), self.0, window);
+        framed(div().size_full().children(bar), self.0, window, &theme)
+    }
+}
+
+/// A framed window all of which moves it.
+struct Moving;
+
+impl Render for Moving {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get(window, cx);
+        let all = div()
+            .id("moving")
+            .debug_selector(|| "moving".into())
+            .size_full();
+        framed(moves_window(all), true, window, &theme)
+    }
+}
+
+/// `view` in a window of its own, drawn.
+fn open<V: Render>(view: V, cx: &mut TestAppContext) -> VisualTestContext {
+    cx.update(app::set_up_for_tests);
+    let window = cx.add_window(|_, _| view);
+    let cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    cx
+}
+
+const BUTTONS: [&str; 3] = ["minimize-window", "zoom-window", "close-window"];
+
+#[gpui::test]
+fn where_the_system_draws_the_decorations_there_are_no_buttons_nor_title_bar(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = open(Titled(true), cx);
+    assert!(!shows(&mut cx, "title-bar"));
+    for button in BUTTONS {
+        assert!(!shows(&mut cx, button), "{button}");
+    }
+}
+
+#[gpui::test]
+fn dragging_the_title_bar_moves_the_window_and_its_buttons_do_what_they_show(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = open(Titled(true), cx);
+    decorated(&mut cx, Tiling::default());
+    let bar = find(&mut cx, "title-bar");
+    assert_eq!(bar.size.height, TOOLBAR_HEIGHT);
+    // The buttons follow it, in order, a gap apart.
+    let mut left = bar.right();
+    for button in BUTTONS {
+        let at = find(&mut cx, button);
+        assert_eq!(at.left(), left + BUTTONS_GAP, "{button}");
+        left = at.right();
+    }
+
+    click(&mut cx, "title-bar");
+    assert_eq!(cx.moves(), 1);
+    click(&mut cx, "minimize-window");
+    assert!(cx.is_minimized());
+    click(&mut cx, "zoom-window");
+    assert!(cx.update(|window, _| window.is_maximized()));
+    click(&mut cx, "zoom-window");
+    assert!(!cx.update(|window, _| window.is_maximized()));
+    assert_eq!(cx.moves(), 1, "the buttons don't move it");
+
+    click(&mut cx, "close-window");
+    assert!(cx.windows().is_empty(), "closed");
+}
+
+#[gpui::test]
+fn a_window_that_doesnt_resize_has_close_alone(cx: &mut TestAppContext) {
+    let mut cx = open(Titled(false), cx);
+    decorated(&mut cx, Tiling::default());
+    assert!(!shows(&mut cx, "minimize-window"));
+    assert!(!shows(&mut cx, "zoom-window"));
+    let bar = find(&mut cx, "title-bar");
+    assert_eq!(
+        find(&mut cx, "close-window").left(),
+        bar.right() + BUTTONS_GAP
+    );
+    click(&mut cx, "close-window");
+    assert!(cx.windows().is_empty(), "closed");
+}
+
+#[gpui::test]
+fn its_buttons_keep_presses_from_what_is_under_them(cx: &mut TestAppContext) {
+    let mut cx = open(Moving, cx);
+    decorated(&mut cx, Tiling::default());
+    click(&mut cx, "moving");
+    assert_eq!(cx.moves(), 1);
+    click(&mut cx, "zoom-window");
+    assert!(cx.update(|window, _| window.is_maximized()));
+    assert_eq!(cx.moves(), 1, "what's under it doesn't move the window");
+}
+
+/// The player window, Settings, About and the gallery, the app drawing
+/// each one's decorations: each with what runs along its top up to the
+/// buttons, and its first button.
+fn every_window(cx: &mut TestAppContext) -> Vec<(VisualTestContext, &'static str, &'static str)> {
+    let (_, mut player) = testing::start(cx);
+    let settings = open_settings(&mut player);
+    let about = open_about(&mut player);
+    TestAppContext::update(cx, GalleryView::open_window);
+    cx.run_until_parked();
+    let gallery: AnyWindowHandle = TestAppContext::update(cx, |cx| {
+        cx.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<GalleryView>())
+            .expect("a gallery")
+            .into()
+    });
+    let gallery = VisualTestContext::from_window(gallery, cx);
+    // The toolbar ends in Settings' button; macOS has a menu bar instead.
+    let toolbar = cfg!(not(target_os = "macos")).then_some((player, "settings", "minimize-window"));
+    let mut windows: Vec<_> = toolbar
+        .into_iter()
+        .chain([
+            (settings, "settings-title", "minimize-window"),
+            (about, "title-bar", "close-window"),
+            (gallery, "title-bar", "minimize-window"),
+        ])
+        .collect();
+    for (window, _, _) in &mut windows {
+        decorated(window, Tiling::default());
+    }
+    windows
+}
+
+#[gpui::test]
+fn every_window_has_its_buttons_in_the_same_place(cx: &mut TestAppContext) {
+    for (mut window, top, _) in every_window(cx) {
+        let inside = find(&mut window, "framed-window");
+        let close = find(&mut window, "close-window");
+        assert_eq!(inside.right() - close.right(), BUTTONS_END, "{top}");
+        assert_eq!(
+            close.center().y - inside.top(),
+            TOOLBAR_HEIGHT / 2.,
+            "{top}"
+        );
+    }
+}
+
+#[gpui::test]
+fn what_runs_along_each_windows_top_leaves_its_buttons_room(cx: &mut TestAppContext) {
+    for (mut window, top, first) in every_window(cx) {
+        let ends = find(&mut window, top).right();
+        assert_eq!(ends + BUTTONS_GAP, find(&mut window, first).left(), "{top}");
+    }
 }

@@ -1,21 +1,32 @@
 //! The frame of a window whose decorations the app draws, as GNOME has them
 //! on Wayland: a margin around it with handles that resize it, its corners
 //! rounded, an outline and a shadow, none of them by a side that's tiled
-//! (maximized or in full screen, every side is). Where the system draws
-//! them, as macOS, X11 and most other Wayland desktops do, a window is just
-//! what's in it.
+//! (maximized or in full screen, every side is), and the window's buttons
+//! at its top right, in the same place in every window. What runs along a
+//! window's top moves it, as a title bar does, and leaves the buttons room:
+//! the player window's toolbar, Settings' pane title, and the title bar
+//! About and the gallery have. Where the system draws the decorations, as
+//! macOS, X11 and most other Wayland desktops do, a window is just what's
+//! in it.
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, BoxShadow, Corners, CursorStyle, Decorations, Div, Edges, Hsla, MouseButton,
-    Pixels, ResizeEdge, Size, Stateful, Tiling, Window, black, div, px, size,
+    Pixels, ResizeEdge, SharedString, Size, Stateful, Tiling, Window, black, div, px, size,
 };
 
+use crate::ui::components::Button;
 use crate::ui::theme::Theme;
-use crate::ui::theme::frame::{CORNER, EDGE, RADIUS, SHADOW_BLUR, SHADOW_OFFSET, SHADOW_OPACITY};
+use crate::ui::theme::controls::HEIGHT;
+use crate::ui::theme::frame::{
+    BUTTONS_END, BUTTONS_GAP, CORNER, EDGE, RADIUS, SHADOW_BLUR, SHADOW_OFFSET, SHADOW_OPACITY,
+};
+use crate::ui::theme::layout::TOOLBAR_HEIGHT;
+use crate::ui::theme::text::TextStyle;
 
 /// `content` in its window's frame, which resizes the window if
-/// `resizable`.
+/// `resizable`, with the window's buttons: minimize and maximize, then
+/// close, or close alone if it doesn't resize.
 pub fn framed(
     content: impl IntoElement,
     resizable: bool,
@@ -41,7 +52,8 @@ pub fn framed(
         .rounded_bl(radii.bottom_left)
         .when(floating, |this| this.shadow(vec![shadow()]))
         .child(content)
-        .child(outline(tiling, radii, theme.border));
+        .child(outline(tiling, radii, theme.border))
+        .child(buttons(resizable, theme));
     div()
         .id("window-frame")
         .size_full()
@@ -52,6 +64,54 @@ pub fn framed(
         .child(inside)
         .when(resizable, |this| this.children(handles(tiling)))
         .into_any_element()
+}
+
+/// Whether the app draws `window`'s decorations.
+pub fn drawn_by_app(window: &Window) -> bool {
+    matches!(window.window_decorations(), Decorations::Client { .. })
+}
+
+/// `element`, pressing which moves its window, as a title bar does.
+pub fn moves_window<E: InteractiveElement>(element: E) -> E {
+    element.on_mouse_down(MouseButton::Left, |_, window, _| {
+        window.start_window_move();
+    })
+}
+
+/// How much of the end of a window's top row its buttons take, with the
+/// gap before them, where the app draws its decorations: the room that row
+/// leaves them. None where the system draws them.
+pub fn buttons_room(resizable: bool, window: &Window) -> Pixels {
+    if !drawn_by_app(window) {
+        return px(0.);
+    }
+    let count = if resizable { 3. } else { 1. };
+    // Each a medium icon button, a square.
+    (HEIGHT[1] + BUTTONS_GAP) * count + BUTTONS_END
+}
+
+/// A strip across the top of a window with no other title bar, where the
+/// app draws its decorations: `title`, if any, where dragging moves the
+/// window, then room for its buttons.
+pub fn title_bar(title: Option<SharedString>, resizable: bool, window: &Window) -> Option<Div> {
+    drawn_by_app(window).then(|| {
+        let title = div()
+            .id("title-bar")
+            .debug_selector(|| "title-bar".into())
+            .flex_1()
+            .h_full()
+            .flex()
+            .items_center()
+            .px_4()
+            .text_title()
+            .children(title);
+        div()
+            .flex()
+            .flex_none()
+            .h(TOOLBAR_HEIGHT)
+            .pr(buttons_room(resizable, window))
+            .child(moves_window(title))
+    })
 }
 
 /// The size a window takes for `content`: with its frame's margins.
@@ -163,6 +223,33 @@ fn cursor(edge: ResizeEdge) -> CursorStyle {
         ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
         ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
     }
+}
+
+/// The window's buttons, at its top right, over what's in it, which they
+/// keep presses from: minimize and maximize if it resizes, then close.
+fn buttons(resizable: bool, theme: &Theme) -> Div {
+    let button =
+        |id: &'static str, icon: &'static str| Button::icon(id, icon).icon_color(theme.text_muted);
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .h(TOOLBAR_HEIGHT)
+        .pr(BUTTONS_END)
+        .flex()
+        .items_center()
+        .gap(BUTTONS_GAP)
+        .occlude()
+        .when(resizable, |this| {
+            this.child(
+                button("minimize-window", "window-min")
+                    .on_click(|_, window, _| window.minimize_window()),
+            )
+            .child(
+                button("zoom-window", "window-max").on_click(|_, window, _| window.zoom_window()),
+            )
+        })
+        .child(button("close-window", "close").on_click(|_, window, _| window.remove_window()))
 }
 
 /// The window's outline, over what's in it, on each side that isn't tiled.
