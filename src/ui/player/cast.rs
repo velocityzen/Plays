@@ -17,7 +17,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Corner, Div, ElementId, MouseDownEvent, Task, Window, div,
 };
-use stream_server::{Pick, SubtitleSource};
+use stream_server::{Pick, SubtitleSource, TextDrawing};
 
 use super::PlayerView;
 use crate::api::commands::{cast, output, window as windows};
@@ -34,10 +34,10 @@ use crate::settings::{AudioDevice, Settings};
 use crate::ui::components::{Button, Icon, MenuRow, Panel, Popover};
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::framing::Adjustments;
-use crate::ui::theme::Theme;
 use crate::ui::theme::motion::{CAST_POLL, NEXT_CAST_POLL};
 use crate::ui::theme::player::{CAST_MENU_WIDTH, ERROR_MAX_WIDTH, PIP_ICON, TRACK_MENU_OFFSET};
 use crate::ui::theme::text::TextStyle;
+use crate::ui::theme::{Theme, UiFont};
 
 /// What a Bluetooth output says it is.
 const BLUETOOTH: &str = "Bluetooth";
@@ -765,7 +765,8 @@ pub(super) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick {
 
 /// The subtitles showing, to send along: text ones, the captions the
 /// video's packets carry, and bitmap ones, the media's or a file's, which
-/// the stream server draws into video it re-encodes.
+/// the stream server draws into video it re-encodes, as it draws text
+/// ones there too, as they show here.
 pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoice> {
     let index = info.subtitle_track?;
     let (number, track) = info
@@ -790,11 +791,19 @@ pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoi
             None => SubtitleSource::Track(index),
         },
     };
+    let settings = cx.global::<Settings>();
     Some(SubtitleChoice {
         source,
         language: track.language.clone(),
         name: track.label(number + 1),
-        style: cx.global::<Settings>().subtitles.clone(),
+        style: settings.subtitles.clone(),
+        // Drawn as screenshots draw them.
+        text: cx.try_global::<UiFont>().map(|font| TextDrawing {
+            text_system: cx.text_system().clone(),
+            style: settings.subtitles.clone(),
+            font: font.0.clone(),
+            always: settings.casting.draw_text_subtitles,
+        }),
     })
 }
 

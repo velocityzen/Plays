@@ -24,7 +24,7 @@ use ffmpeg_safe::SubtitleText;
 use subtitles::{Cue, CueContent, Fonts, ttml, webvtt};
 
 use super::source::{is_file, is_folder};
-use super::subtitles::{SubtitleDecoder, attached_fonts};
+use super::subtitles::SubtitleDecoder;
 use super::tracks::{FileStream, Track, language_code, language_name};
 
 /// The subtitle files FFmpeg reads, and TTML's, which the `subtitles`
@@ -482,7 +482,7 @@ impl SubtitleFile {
             let file = Self::webvtt(path, encoding)?;
             return Ok((SubtitleDecoder::given(index), file));
         }
-        let fonts = Fonts::new(attached_fonts(&input), video.fonts.clone());
+        let fonts = Fonts::new(ffmpeg_safe::attached_fonts(&input), video.fonts.clone());
         let decoder = SubtitleDecoder::new(
             index,
             &parameters,

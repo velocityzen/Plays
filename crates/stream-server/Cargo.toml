@@ -18,6 +18,9 @@ ffmpeg-next = { version = "9.1", default-features = false, features = [
     "software-scaling",
 ] }
 ffmpeg-safe = { path = "../ffmpeg-safe" }
+# The text system text subtitles are laid out and drawn into video with:
+# the app's, so they're as it shows them.
+gpui = "0.2.2"
 # HDR's light, fitted to SDR, and Dolby Vision's reshaping, as Plays has them.
 hdr = { path = "../hdr" }
 log = "0.4"
@@ -28,16 +31,19 @@ network = { path = "../network" }
 # A listener over IPv4 and IPv6 both.
 socket2 = "0.6"
 # Where a bitmap subtitle track's canvas goes on the frame, as the player
-# places it.
-subtitles = { path = "../subtitles" }
+# places it, and text subtitles laid out and drawn into pixels as it draws
+# them.
+subtitles = { path = "../subtitles", features = ["gpui"] }
 
 [build-dependencies]
 ffmpeg-link = { path = "../ffmpeg-link" }
 
 [dev-dependencies]
+# A text system of the platform's own, with its fonts, for text drawn in.
+gpui = { version = "0.2.2", features = ["test-support"] }
 # Profile 5's RPU and HDR10's metadata on frames.
 hdr = { path = "../hdr", features = ["testing"] }
 # PGS tracks made from bytes.
-subtitles = { path = "../subtitles", features = ["testing"] }
+subtitles = { path = "../subtitles", features = ["gpui", "testing"] }
 # The property tests.
 hegeltest = "0.54"

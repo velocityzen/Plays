@@ -61,3 +61,25 @@ fn devices_found_say_what_they_show() {
     assert_eq!(shows(Shows::Video), "Video");
     assert_eq!(shows(Shows::Sound), "Sound only");
 }
+
+#[gpui::test]
+fn drawing_text_subtitles_into_cast_video_is_switched_here(cx: &mut gpui::TestAppContext) {
+    use crate::ui::testing::{self, click};
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = testing::open_settings(&mut cx);
+    // Tall enough for the pane's last group.
+    settings.simulate_resize(gpui::size(gpui::px(720.), gpui::px(2000.)));
+    let drawn = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            cx.global::<crate::settings::Settings>()
+                .casting
+                .draw_text_subtitles
+        })
+    };
+    click(&mut settings, "pane-Casting");
+    assert!(!drawn(&mut settings), "only where it's re-encoded anyway");
+    click(&mut settings, "draw-text-subtitles");
+    assert!(drawn(&mut settings));
+    click(&mut settings, "draw-text-subtitles");
+    assert!(!drawn(&mut settings));
+}

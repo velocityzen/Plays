@@ -89,10 +89,22 @@ impl Coding {
         let [r, g, b] = self
             .transfer
             .encode([16, 8, 0].map(|shift| f64::from((argb >> shift) & 0xFF) / 255.0));
+        let [y, cb, cr, _] = self.ycbcr([r, g, b, 1.0]);
+        [y * alpha, cb * alpha, cr * alpha, alpha]
+    }
+
+    /// An sRGB color as these frames' transfer has it (`Transfer::encode`).
+    pub fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        self.transfer.encode(srgb.map(f64::from))
+    }
+
+    /// R'G'B' and opacity as luma, blue and red differences and opacity:
+    /// premultiplied, if they are.
+    pub fn ycbcr(&self, [r, g, b, alpha]: [f32; 4]) -> [f32; 4] {
         let y = self.kr * r + (1.0 - self.kr - self.kb) * g + self.kb * b;
         let cb = (b - y) / (2.0 * (1.0 - self.kb));
         let cr = (r - y) / (2.0 * (1.0 - self.kr));
-        [y * alpha, cb * alpha, cr * alpha, alpha]
+        [y, cb, cr, alpha]
     }
 }
 
@@ -152,15 +164,15 @@ struct Image {
     palette: Vec<u32>,
 }
 
-/// An image as drawn into a frame: each pixel of a box of the frame,
-/// premultiplied, as `Coding::color` gives them.
-#[derive(Debug)]
-struct Patch {
-    x: usize,
-    y: usize,
-    width: usize,
-    height: usize,
-    pixels: Vec<[f32; 4]>,
+/// What's drawn into a frame: each pixel of a box of the frame,
+/// premultiplied, as `Coding::ycbcr` gives them.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Patch {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<[f32; 4]>,
 }
 
 /// Display sets in the order they show, from the one showing.
@@ -427,11 +439,9 @@ impl Overlay {
     /// Blend into `frame`, NV12 or P010, what shows at `time`.
     pub fn draw(&mut self, frame: &mut frame::Video, time: f64) {
         self.read_to(time);
-        let ten_bit = match frame.format() {
-            Pixel::NV12 => false,
-            Pixel::P010LE => true,
-            _ => return,
-        };
+        if ten_bit(frame).is_none() {
+            return;
+        }
         let Some(set) = self.sets.at(time) else {
             return;
         };
@@ -445,19 +455,36 @@ impl Overlay {
                 .collect();
             self.patches = Some((set.id, patches));
         }
-        let Some((_, patches)) = &self.patches else {
-            return;
-        };
-        let (luma, stride) =
-            ffmpeg_safe::plane_mut(frame, 0).expect("a frame made here, stored top down");
-        for patch in patches {
-            blend_luma(luma, stride, patch, ten_bit);
+        if let Some((_, patches)) = &self.patches {
+            blend(frame, patches);
         }
-        let (chroma, stride) =
-            ffmpeg_safe::plane_mut(frame, 1).expect("a frame made here, stored top down");
-        for patch in patches {
-            blend_chroma(chroma, stride, patch, ten_bit);
-        }
+    }
+}
+
+/// Whether `frame` is P010 rather than NV12; neither, it's drawn into not
+/// at all.
+pub(crate) fn ten_bit(frame: &frame::Video) -> Option<bool> {
+    match frame.format() {
+        Pixel::NV12 => Some(false),
+        Pixel::P010LE => Some(true),
+        _ => None,
+    }
+}
+
+/// Blend `patches` into `frame`, NV12 or P010.
+pub(crate) fn blend(frame: &mut frame::Video, patches: &[Patch]) {
+    let Some(ten_bit) = ten_bit(frame) else {
+        return;
+    };
+    let (luma, stride) =
+        ffmpeg_safe::plane_mut(frame, 0).expect("a frame made here, stored top down");
+    for patch in patches {
+        blend_luma(luma, stride, patch, ten_bit);
+    }
+    let (chroma, stride) =
+        ffmpeg_safe::plane_mut(frame, 1).expect("a frame made here, stored top down");
+    for patch in patches {
+        blend_chroma(chroma, stride, patch, ten_bit);
     }
 }
 

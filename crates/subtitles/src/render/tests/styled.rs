@@ -107,7 +107,7 @@ fn lines_in(
             &family,
             place,
             &mut Places::default(),
-            window,
+            window.text_system(),
         )
     });
     cx.quit();
@@ -133,9 +133,9 @@ fn placed(texts: Vec<Text>, place: &TextPlace, places: &mut Places) -> Vec<(Stri
     });
     let family = SharedString::from(FONT);
     let style = SubtitleStyle::default();
-    let marks = cx
-        .add_empty_window()
-        .update(|window, _| text_marks(&[cue], &style, &family, place, places, window));
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(&[cue], &style, &family, place, places, window.text_system())
+    });
     cx.quit();
     unclipped(marks)
         .into_iter()
@@ -196,7 +196,7 @@ fn clips_in(texts: Vec<Text>, place: &TextPlace) -> Vec<(Bounds<Pixels>, bool)> 
             &family,
             place,
             &mut Places::default(),
-            window,
+            window.text_system(),
         )
     });
     cx.quit();
@@ -229,7 +229,7 @@ fn shapes_in(texts: Vec<Text>, place: &TextPlace) -> Vec<(Vec<Edge>, bool, bool)
             &family,
             place,
             &mut Places::default(),
-            window,
+            window.text_system(),
         )
     });
     cx.quit();
@@ -285,7 +285,7 @@ fn drawn(texts: Vec<Text>, style: &SubtitleStyle) -> Canvas {
             (640.0, 360.0),
             Some(&framing),
             places,
-            window,
+            window.text_system(),
         )
     });
     let mut picture = canvas(640, 360, |_, _| [GREY; 3]);
@@ -822,7 +822,14 @@ fn backgrounds(texts: Vec<Text>) -> (Vec<(Bounds<Pixels>, Hsla)>, [f32; 4]) {
     let style = SubtitleStyle::default();
     let found = cx.add_empty_window().update(|window, _| {
         let places = &mut Places::default();
-        let marks = unclipped(text_marks(&[cue], &style, &family, &place, places, window));
+        let marks = unclipped(text_marks(
+            &[cue],
+            &style,
+            &family,
+            &place,
+            places,
+            window.text_system(),
+        ));
         let shaped = marks.iter().find_map(|mark| match mark {
             TextMark::Line {
                 line,
@@ -1798,7 +1805,7 @@ fn an_empty_row_has_no_box() {
             &family,
             &place,
             &mut Places::default(),
-            window,
+            window.text_system(),
         )
     });
     cx.quit();
@@ -2219,7 +2226,7 @@ fn widths(lines: &[(&Script, &str)]) -> Vec<f32> {
                     &family,
                     &place,
                     &mut Places::default(),
-                    window,
+                    window.text_system(),
                 );
                 unclipped(marks)
                     .into_iter()
@@ -2594,7 +2601,7 @@ fn painted_in(matrix: &str, video: Option<YCbCr>, text: &str) -> (Vec<Hsla>, Vec
             (640.0, 360.0),
             Some(&Upright(None, video)),
             &mut Places::default(),
-            window,
+            window.text_system(),
         )
     });
     cx.quit();
@@ -2659,7 +2666,7 @@ fn marks_in(texts: Vec<Text>, style: &SubtitleStyle, place: &TextPlace) -> Vec<T
             &family,
             place,
             &mut Places::default(),
-            window,
+            window.text_system(),
         )
     });
     cx.quit();

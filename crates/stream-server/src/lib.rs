@@ -3,7 +3,9 @@
 //! the device plays it, else HLS (or, for DLNA TVs, an MPEG-TS stream) with
 //! each track copied when the device decodes it and re-encoded when it
 //! doesn't. Video is re-encoded on the computer's hardware encoder only.
-//! Subtitles are served beside it, as WebVTT and SRT.
+//! Subtitles are served beside it, as WebVTT and SRT, or drawn into video
+//! that's re-encoded: bitmap ones, and text ones drawn as the app draws
+//! them.
 //!
 //! ```no_run
 //! use stream_server::{CastRequest, Profile, Server, Source};
@@ -33,6 +35,7 @@ mod segments;
 mod server;
 mod subtitles;
 mod sync;
+mod text;
 
 #[cfg(test)]
 #[path = "tests/stream_server.rs"]
@@ -46,6 +49,7 @@ pub use plan::{AudioPlan, Delivery, Pick, Plan, VideoPlan};
 pub use profile::{AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 pub use server::{Cast, CastRequest, Server};
 pub use subtitles::SubtitleSource;
+pub use text::TextDrawing;
 
 #[derive(Debug)]
 pub enum Error {

@@ -169,7 +169,7 @@ fn cues_in((path, stream): (std::path::PathBuf, usize), class: Option<&str>) -> 
         class: class.map(str::to_owned),
     };
     let media = Source::File(std::path::PathBuf::from("unused.mp4"));
-    read(&subtitles, &media, Arc::new(AtomicBool::new(false))).unwrap()
+    read(&subtitles, &media, Arc::new(AtomicBool::new(false)), false).unwrap()
 }
 
 #[test]
@@ -198,6 +198,88 @@ fn a_text_files_line_of_no_length_is_cast_as_nothing_a_matroska_blocks_a_while()
         shown(&cues_of(mks)),
         [(1.0, 5.0, "Nothing".into()), (2.0, 3.0, "Hello".into())]
     );
+}
+
+/// Read on a thread of their own, the cues are had as soon as they're
+/// read, not once a wait for them is over: here, from a pipe written a
+/// while after they're asked for.
+#[test]
+fn has_the_cues_it_reads_as_soon_as_theyre_read() {
+    let pipe = written("late", "late", "").with_file_name("late.ttml");
+    let _ = std::fs::remove_file(&pipe);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo makes the test's pipe");
+    assert!(made.success());
+    let subtitles = SubtitleSource::File {
+        path: pipe.clone(),
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    let media = Source::File(fixture("clip.mp4"));
+    let reading = Reading::start(subtitles, media, Arc::new(AtomicBool::new(false)), false);
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        let ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>\
+                    <p begin=\"00:00:01.000\" end=\"00:00:02.000\">Late</p>\
+                    </div></body></tt>";
+        std::fs::write(&pipe, ttml).unwrap();
+    });
+    let asked = Instant::now();
+    let cues = reading.cues().unwrap();
+    assert!(
+        asked.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_eq!(cues.len(), 1);
+    writer.join().unwrap();
+}
+
+#[test]
+fn keeps_a_scripts_lines_as_it_draws_them_with_its_files_fonts_where_theyre_drawn() {
+    let script = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+                  Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                  Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(10,20)\\p1}m 0 0 l 4 0 4 4{\\p0}Hi\n";
+    let ass = written("drawn", "drawn.ass", script);
+    let font = written("drawn", "own.ttf", "own");
+    let mks = ass.with_file_name("drawn.mks");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&ass)
+        .arg("-attach")
+        .arg(&font)
+        .args([
+            "-metadata:s:t",
+            "mimetype=font/ttf",
+            "-c",
+            "copy",
+            "-f",
+            "matroska",
+        ])
+        .arg(&mks)
+        .status()
+        .expect("ffmpeg makes the test's Matroska");
+    assert!(made.success());
+    let subtitles = SubtitleSource::File {
+        path: mks,
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    let media = Source::File(std::path::PathBuf::from("unused.mp4"));
+    let read = |drawn| read(&subtitles, &media, Arc::new(AtomicBool::new(false)), drawn).unwrap();
+    let drawn = read(true);
+    let styled = drawn[0].texts[0].styled.as_ref().unwrap();
+    assert_eq!(styled.position, Some((10.0, 20.0)));
+    assert_eq!(styled.drawings.len(), 1);
+    assert_eq!(styled.fonts.as_ref().unwrap().take(), [b"own".to_vec()]);
+    // Written, as it reads without its script.
+    let cast = read(false);
+    assert!(cast[0].texts[0].styled.is_none());
+    assert_eq!(cast[0].texts[0].text, "Hi");
 }
 
 #[test]
@@ -376,7 +458,7 @@ fn a_ttml_file_is_read_whole_its_regions_cast_where_they_are() {
         encoding: None,
         class: None,
     };
-    assert!(read(&file, &media, Arc::new(AtomicBool::new(false))).is_err());
+    assert!(read(&file, &media, Arc::new(AtomicBool::new(false)), false).is_err());
 }
 
 #[test]
@@ -436,11 +518,17 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
     );
     // A video's own, timed on it from where it starts.
     let stop = Arc::new(AtomicBool::new(false));
-    let own = read(&SubtitleSource::Track(0), &Source::File(mkv), stop.clone()).unwrap();
+    let own = read(
+        &SubtitleSource::Track(0),
+        &Source::File(mkv),
+        stop.clone(),
+        false,
+    )
+    .unwrap();
     let times: Vec<_> = own.iter().map(|cue| (cue.start, cue.end)).collect();
     assert_eq!(times, [(0.0, 0.5), (0.5, 4.5)]);
     // An MP4's styled by its movie's header too.
-    let own = read(&SubtitleSource::Track(0), &Source::File(mp4), stop).unwrap();
+    let own = read(&SubtitleSource::Track(0), &Source::File(mp4), stop, false).unwrap();
     assert_eq!(webvtt(&own, None, None), cast("<i>Hi</i>", 2));
     // TTML's, its second track's alone.
     let srt = |name, text| {
@@ -620,6 +708,7 @@ fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
             &subtitles,
             &Source::File(media),
             Arc::new(AtomicBool::new(false)),
+            false,
         )
     };
     // In milliseconds.

@@ -435,6 +435,232 @@ fn draws_a_files_bitmap_subtitles_into_video_it_re_encodes() {
     let _ = fs::remove_file(&media);
 }
 
+/// Text subtitles drawn as the app draws them, in its default style; in
+/// video copied otherwise too, if `always`.
+fn text_drawing(cx: &gpui::TestAppContext, always: bool) -> crate::TextDrawing {
+    crate::TextDrawing {
+        text_system: cx.update(|cx| cx.text_system().clone()),
+        style: subtitles::SubtitleStyle::default(),
+        font: "Helvetica".into(),
+        always,
+    }
+}
+
+/// `file` cast to a device that takes it as `profile` says, with
+/// `subtitles` drawn in as the app draws them, `delay` late.
+fn text_cast(
+    server: &Server,
+    drawing: crate::TextDrawing,
+    file: std::path::PathBuf,
+    profile: &Profile,
+    (subtitles, delay): (Option<&SubtitleSource>, f64),
+) -> crate::Cast {
+    let mut request = CastRequest::new(Source::File(file), profile.clone());
+    request.subtitles = subtitles.cloned();
+    request.text = Some(drawing);
+    request.subtitle_delay = delay;
+    server.add(request, LOCALHOST).unwrap()
+}
+
+/// Too big for it, so the clip is re-encoded, to 80x60.
+fn too_small() -> Profile {
+    Profile {
+        max_size: Some((80, 60)),
+        ..hls(Segments::Ts)
+    }
+}
+
+/// The clip's subtitles beside it, as its own track 2 has them.
+fn clip_srt() -> SubtitleSource {
+    SubtitleSource::File {
+        path: fixture("clip.srt"),
+        stream: 0,
+        encoding: None,
+        class: None,
+    }
+}
+
+/// How far apart two 80-wide pictures' luma are in `rows`, on average.
+fn luma_apart(with: &[u8], without: &[u8], rows: std::ops::Range<usize>) -> f64 {
+    let (with, without) = (
+        &with[rows.start * 80..rows.end * 80],
+        &without[rows.start * 80..rows.end * 80],
+    );
+    with.iter()
+        .zip(without)
+        .map(|(a, b)| f64::from(a.abs_diff(*b)))
+        .sum::<f64>()
+        / with.len() as f64
+}
+
+/// `frames`' pictures, whenever they're shown.
+fn pictures(frames: &[(f64, Vec<Vec<u8>>)]) -> Vec<&Vec<Vec<u8>>> {
+    frames.iter().map(|(_, planes)| planes).collect()
+}
+
+#[test]
+fn draws_text_subtitles_into_video_it_re_encodes_as_the_app_draws_them() {
+    let cx = gpui::TestAppContext::with_native_text();
+    let server = server();
+    let cast = |subtitles: Option<&SubtitleSource>| {
+        let clip = fixture("clip-subs.mkv");
+        text_cast(
+            &server,
+            text_drawing(&cx, false),
+            clip,
+            &too_small(),
+            (subtitles, 0.0),
+        )
+    };
+    let track = SubtitleSource::Track(2);
+    let drawn = cast(Some(&track));
+    assert_eq!(drawn.plan().subtitles, Some(track.clone()));
+    assert_eq!(
+        drawn.plan().describe(),
+        "re-encoded to H.264, subtitles drawn in"
+    );
+    assert_eq!(drawn.webvtt_url(), None, "not beside it too");
+    assert_eq!(drawn.draws(Some(&track)), Some(track.clone()));
+    assert_eq!(drawn.draws(None), None);
+    let (from_file, plain) = (cast(Some(&clip_srt())), cast(None));
+
+    let (drawn, from_file, plain) = (
+        first_frames(&drawn),
+        first_frames(&from_file),
+        first_frames(&plain),
+    );
+    assert_eq!(drawn.len(), 50);
+    assert!(drawn == from_file, "a file's drawn as the media's own are");
+    // The cues, "First" and "Second", small and low in the picture as the
+    // app has them: luma there apart from the plain video's while one
+    // shows, and above them as it is.
+    let mut shown = 0;
+    for ((time, with), (_, without)) in drawn.iter().zip(&plain) {
+        let at = time - 10.0;
+        if at < 0.19 {
+            assert!(with == without, "at {at:.2}, before either cue");
+        }
+        if (0.21..0.99).contains(&at) || (1.21..1.89).contains(&at) {
+            let low = luma_apart(&with[0], &without[0], 40..60);
+            let high = luma_apart(&with[0], &without[0], 0..30);
+            assert!(
+                low > 0.25 && high < 0.05,
+                "at {at:.2}: {low} low, {high} high"
+            );
+            shown += 1;
+        }
+    }
+    assert!(shown >= 30, "{shown}");
+    cx.quit();
+}
+
+/// Into video it copies, text subtitles are drawn in only if they're
+/// always to be, re-encoding it for them; else they go beside it.
+#[test]
+fn draws_text_subtitles_into_video_it_would_copy_if_always() {
+    let cx = gpui::TestAppContext::with_native_text();
+    let server = server();
+    let track = SubtitleSource::Track(2);
+    let cast = |always| {
+        let clip = fixture("clip-subs.mkv");
+        let drawing = text_drawing(&cx, always);
+        text_cast(
+            &server,
+            drawing,
+            clip,
+            &hls(Segments::Ts),
+            (Some(&track), 0.0),
+        )
+    };
+    let beside = cast(false);
+    assert!(matches!(beside.plan().video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(beside.plan().subtitles, None);
+    assert!(beside.webvtt_url().is_some());
+    let always = cast(true);
+    assert!(matches!(
+        always.plan().video,
+        Some(VideoPlan::Encode { .. })
+    ));
+    assert_eq!(always.plan().subtitles, Some(track.clone()));
+    assert_eq!(always.webvtt_url(), None);
+    cx.quit();
+}
+
+/// Drawn in, text subtitles show as late as they're delayed, from the
+/// media's start however late it starts, and where a script places them;
+/// bitmaps are drawn as bitmaps.
+#[test]
+fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
+    let cx = gpui::TestAppContext::with_native_text();
+    let server = server();
+    let cast = |file, subtitles: Option<&SubtitleSource>, delay| {
+        text_cast(
+            &server,
+            text_drawing(&cx, false),
+            file,
+            &too_small(),
+            (subtitles, delay),
+        )
+    };
+    let (clip, track) = (fixture("clip-subs.mkv"), SubtitleSource::Track(2));
+    let drawn = first_frames(&cast(clip.clone(), Some(&track), 0.0));
+    let plain = first_frames(&cast(clip.clone(), None, 0.0));
+    // Later than their times: past the clip's end, not at all.
+    let late = cast(clip.clone(), Some(&track), 5.0);
+    assert!(first_frames(&late) == plain, "past the end");
+    let bitmaps = cast(fixture("clip-dvdsub.mkv"), Some(&track), 0.0);
+    assert!(
+        first_frames(&bitmaps) == first_frames(&dvd_cast(&server, too_small(), true)),
+        "as bitmaps"
+    );
+
+    let folder = std::env::temp_dir().join(format!("stream-server-drawn-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    // The clip starting two seconds in, a file's cues timed from there.
+    let later = folder.join("later.mkv");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&clip)
+        .args(["-map", "0", "-c", "copy", "-output_ts_offset", "2"])
+        .arg(&later)
+        .status()
+        .expect("ffmpeg makes the test's Matroska");
+    assert!(made.success());
+    let later = first_frames(&cast(later, Some(&clip_srt()), 0.0));
+    assert!(pictures(&later) == pictures(&drawn), "from its start");
+
+    // A script's line where it places it, at the top.
+    let script = folder.join("top.ass");
+    std::fs::write(
+        &script,
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 160\nPlayResY: 120\n\n\
+         [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, Alignment\n\
+         Style: Default,Helvetica,24,&H00FFFFFF,8\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Text\n\
+         Dialogue: 0,0:00:00.00,0:00:02.00,Default,Top\n",
+    )
+    .unwrap();
+    let script = SubtitleSource::File {
+        path: script,
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    // The line's rows far apart from the plain video's; the rest of the
+    // picture only by what the encoder makes of them.
+    let top = first_frames(&cast(clip, Some(&script), 0.0));
+    for ((time, with), (_, without)) in top.iter().zip(&plain) {
+        let at = time - 10.0;
+        let low = luma_apart(&with[0], &without[0], 40..60);
+        let high = luma_apart(&with[0], &without[0], 0..20);
+        assert!(
+            high > 2.0 && low < 0.2,
+            "at {at:.2}: {low} low, {high} high"
+        );
+    }
+    cx.quit();
+}
+
 #[test]
 fn draws_bitmap_subtitles_into_video_it_re_encodes() {
     // Too big for the device, so it is re-encoded.

@@ -9,9 +9,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, U
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
@@ -26,14 +26,13 @@ use crate::mux::{Format, OFFSET};
 use crate::plan::{self, AudioPlan, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
 use crate::profile::{AudioCodec, Container, HLS_MIME, Profile, Segments};
-use crate::subtitles::{self, Cue, SubtitleSource};
-use crate::sync::{self, lock};
+use crate::subtitles::{self, Reading, SubtitleSource};
+use crate::sync::lock;
+use crate::text::{DrawnText, TextDrawing};
 use crate::{Error, hvcc, segments};
 
 /// How long segments are, about, in seconds.
 const SEGMENT: f64 = 6.0;
-/// How long a request waits for subtitles to be read.
-const SUBTITLES_WAIT: Duration = Duration::from_secs(60);
 /// The most MPEG-TS streams of a cast made at once. Each is encoded apart,
 /// and a TV may ask over a few connections at once: past this, the oldest
 /// still made is stopped, so they don't take every hardware encoder.
@@ -58,6 +57,10 @@ pub struct CastRequest {
     /// What's done to the picture, where the video can be re-encoded for
     /// it.
     pub adjustments: Option<Adjustments>,
+    /// How text subtitles are drawn into the video, where they are: where
+    /// it's re-encoded, or always, if it says so. Without it, they're
+    /// served beside it.
+    pub text: Option<TextDrawing>,
 }
 
 impl CastRequest {
@@ -73,6 +76,7 @@ impl CastRequest {
             audio_delay: 0.0,
             subtitle_delay: 0.0,
             adjustments: None,
+            text: None,
         }
     }
 }
@@ -169,6 +173,7 @@ impl Server {
         let variant = variant(&input, &info, &plan);
         let hvcc = completed_hvcc(&mut input, &plan);
         drop(input);
+        let text = drawn_text(&info, &plan, &request, &stop);
         let media = Arc::new(Media {
             source: request.source.clone(),
             kind: plan.segments(),
@@ -177,6 +182,7 @@ impl Server {
             segment,
             subtitle_delay: request.subtitle_delay,
             hvcc,
+            text,
         });
         let output = match (media.plan.delivery, timeline) {
             (Delivery::Direct, _) => Output::Direct,
@@ -232,9 +238,9 @@ impl Server {
     }
 
     /// Serve other subtitles with a cast, or none. Bitmap subtitles go
-    /// only drawn into the video, as the cast was planned: for others drawn
-    /// in, or to stop drawing them, the media is served again with them
-    /// (see [`Cast::draws`]).
+    /// only drawn into the video, as the cast was planned, and so do text
+    /// ones it draws: for others drawn in, or to stop drawing them, the
+    /// media is served again with them (see [`Cast::draws`]).
     pub fn set_subtitles(&self, cast: &Cast, subtitles: Option<SubtitleSource>) {
         cast.state.set_subtitles(subtitles);
     }
@@ -305,8 +311,9 @@ impl Cast {
 
     /// What of `subtitles` a cast of its streams with them would have
     /// drawn into the video: bitmap subtitles, of the media or a file,
-    /// where the video is, or can be, re-encoded. While it differs from
-    /// what the plan draws, other subtitles need the media served again.
+    /// where the video is, or can be, re-encoded, and text ones where it's
+    /// asked to draw them (`CastRequest::text`). While it differs from what
+    /// the plan draws, other subtitles need the media served again.
     pub fn draws(&self, subtitles: Option<&SubtitleSource>) -> Option<SubtitleSource> {
         let request = CastRequest {
             subtitles: subtitles.cloned(),
@@ -401,30 +408,11 @@ struct CastState {
     subtitles: Mutex<Option<Arc<Subtitles>>>,
 }
 
-/// A cast's subtitles, read on a thread of their own.
+/// A cast's subtitles, served beside its media.
 struct Subtitles {
-    source: SubtitleSource,
     name: String,
     language: Option<String>,
-    cues: Mutex<Option<Result<Arc<Vec<Cue>>, String>>>,
-    ready: Condvar,
-}
-
-impl Subtitles {
-    fn cues(&self) -> Result<Arc<Vec<Cue>>, String> {
-        let deadline = Instant::now() + SUBTITLES_WAIT;
-        let mut cues = lock(&self.cues);
-        loop {
-            if let Some(result) = &*cues {
-                return result.clone();
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err("reading the subtitles took too long".into());
-            }
-            cues = sync::wait_timeout(&self.ready, cues, left);
-        }
-    }
+    reading: Arc<Reading>,
 }
 
 impl CastState {
@@ -469,7 +457,8 @@ impl CastState {
 
     fn set_subtitles(&self, source: Option<SubtitleSource>) {
         let mut slot = lock(&self.subtitles);
-        // Bitmap subtitles have no text to serve; the video has them, if anything.
+        // Bitmap subtitles have no text to serve; the video has them, if
+        // anything, and has text the plan draws into it.
         let bitmaps = |source: &SubtitleSource| match source {
             SubtitleSource::Track(index) => matches!(
                 self.media.info.stream(*index).map(|stream| &stream.kind),
@@ -478,7 +467,8 @@ impl CastState {
             SubtitleSource::File { .. } | SubtitleSource::Captions(..) => false,
             SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => true,
         };
-        let Some(source) = source.filter(|source| !bitmaps(source)) else {
+        let drawn = |source: &SubtitleSource| self.media.plan.subtitles.as_ref() == Some(source);
+        let Some(source) = source.filter(|source| !bitmaps(source) && !drawn(source)) else {
             *slot = None;
             return;
         };
@@ -501,34 +491,17 @@ impl CastState {
                 None,
             ),
         };
-        let subtitles = Arc::new(Subtitles {
+        let reading = Reading::start(
             source,
+            self.media.source.clone(),
+            Arc::clone(&self.stop),
+            false,
+        );
+        *slot = Some(Arc::new(Subtitles {
             name,
             language,
-            cues: Mutex::default(),
-            ready: Condvar::new(),
-        });
-        *slot = Some(Arc::clone(&subtitles));
-        let media = self.media.source.clone();
-        let stop = Arc::clone(&self.stop);
-        let spawned = thread::Builder::new()
-            .name("stream-server subtitles".into())
-            .spawn({
-                let subtitles = Arc::clone(&subtitles);
-                move || {
-                    let read = subtitles::read(&subtitles.source, &media, stop)
-                        .map(Arc::new)
-                        .map_err(|err| err.to_string());
-                    if let Err(err) = &read {
-                        log::warn!("can't read the subtitles: {err}");
-                    }
-                    *lock(&subtitles.cues) = Some(read);
-                    subtitles.ready.notify_all();
-                }
-            });
-        if let Err(err) = spawned {
-            *lock(&subtitles.cues) = Some(Err(err.to_string()));
-        }
+            reading,
+        }));
     }
 
     fn respond(&self, name: &str, request: &Request) -> Response {
@@ -700,7 +673,7 @@ impl CastState {
                 None => Response::status(404),
             });
         }
-        let cues = match subtitles.cues() {
+        let cues = match subtitles.reading.cues() {
             Ok(cues) if self.media.subtitle_delay != 0.0 => {
                 Arc::new(subtitles::delayed(&cues, self.media.subtitle_delay))
             }
@@ -862,6 +835,26 @@ fn file_name(source: &Source) -> String {
 
 /// Packets read for the first keyframe's parameter sets, at the most.
 const READ_FOR_PARAMETER_SETS: usize = 1000;
+
+/// The text subtitles `plan` draws into the video, read from now, as
+/// `request` has them drawn, till `stop`.
+fn drawn_text(
+    info: &MediaInfo,
+    plan: &Plan,
+    request: &CastRequest,
+    stop: &Arc<AtomicBool>,
+) -> Option<DrawnText> {
+    let (source, drawing) = plan.subtitles.as_ref().zip(request.text.as_ref())?;
+    plan::is_text(info, source).then(|| DrawnText {
+        reading: Reading::start(
+            source.clone(),
+            request.source.clone(),
+            Arc::clone(stop),
+            true,
+        ),
+        drawing: drawing.clone(),
+    })
+}
 
 /// The copied HEVC video's record with the parameter sets its first
 /// keyframe carries, where its own lacks them and it goes in fragmented

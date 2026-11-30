@@ -150,6 +150,116 @@ fn re_encodes_video_for_bitmap_subtitles_where_it_can() {
     assert_eq!(beside.subtitles, None);
 }
 
+/// Text subtitles drawn as the app draws them, always, if so.
+fn text_drawing(always: bool) -> crate::TextDrawing {
+    let cx = gpui::TestAppContext::with_native_text();
+    crate::TextDrawing {
+        text_system: cx.update(|cx| cx.text_system().clone()),
+        style: subtitles::SubtitleStyle::default(),
+        font: "Helvetica".into(),
+        always,
+    }
+}
+
+#[test]
+fn draws_text_subtitles_into_video_re_encoded_anyway_or_always() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let words = SubtitleSource::Track(2);
+    let planned = |media: &MediaInfo,
+                   profile: &Profile,
+                   subtitles: &SubtitleSource,
+                   text: Option<crate::TextDrawing>| {
+        let request = CastRequest {
+            subtitles: Some(subtitles.clone()),
+            text,
+            ..CastRequest::new(Source::File("film.mkv".into()), profile.clone())
+        };
+        plan(media, &request).unwrap()
+    };
+    let with_words = |codec| {
+        let mut media = with_pictures(codec);
+        media.streams[2].kind = StreamKind::Subtitle { text: true };
+        media
+    };
+    let (h264, hevc) = (with_words(VideoCodec::H264), with_words(VideoCodec::Hevc));
+    let (anyway, always) = (Some(text_drawing(false)), Some(text_drawing(true)));
+    let h264_only = Profile {
+        video: vec![VideoCodec::H264],
+        ..Profile::default()
+    };
+
+    // Re-encoded anyway: drawn in, where they're drawn at all.
+    let drawn = planned(&hevc, &h264_only, &words, anyway.clone());
+    assert!(matches!(drawn.video, Some(VideoPlan::Encode { .. })));
+    assert_eq!(drawn.subtitles, Some(words.clone()));
+    assert_eq!(drawn.describe(), "re-encoded to H.264, subtitles drawn in");
+    assert_eq!(planned(&hevc, &h264_only, &words, None).subtitles, None);
+    // Copied: beside it, unless they're always drawn in.
+    let beside = planned(&h264, &Profile::default(), &words, anyway.clone());
+    assert!(matches!(beside.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(beside.subtitles, None);
+    let drawn = planned(&h264, &Profile::default(), &words, always.clone());
+    assert!(matches!(drawn.video, Some(VideoPlan::Encode { .. })));
+    assert_eq!(drawn.subtitles, Some(words.clone()));
+    // A file's and captions, as the media's own are.
+    let file = SubtitleSource::File {
+        path: "film.ass".into(),
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    let captions = SubtitleSource::Captions(0, subtitles::captions::Kind::Cea608);
+    for text in [file, captions] {
+        let drawn = planned(&h264, &Profile::default(), &text, always.clone());
+        assert_eq!(drawn.subtitles, Some(text.clone()));
+        let beside = planned(&h264, &Profile::default(), &text, anyway.clone());
+        assert_eq!(beside.subtitles, None);
+    }
+    // Nor re-encoded for what's neither: a track of video.
+    let video = planned(
+        &h264,
+        &Profile::default(),
+        &SubtitleSource::Track(0),
+        always.clone(),
+    );
+    assert!(matches!(video.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(video.subtitles, None);
+    // Bitmaps are drawn in however text is.
+    let pictures = with_pictures(VideoCodec::H264);
+    let drawn = planned(&pictures, &Profile::default(), &words, anyway.clone());
+    assert_eq!(drawn.subtitles, Some(words.clone()));
+    // Nothing this computer encodes plays there, or there's no video.
+    let vp9 = Profile {
+        hls: Some(Segments::Fmp4),
+        video: vec![VideoCodec::Vp9],
+        ..Profile::default()
+    };
+    let copied = planned(&with_words(VideoCodec::Vp9), &vp9, &words, always.clone());
+    assert!(matches!(copied.video, Some(VideoPlan::Copy { .. })));
+    assert_eq!(copied.subtitles, None);
+    let mut sound = with_words(VideoCodec::H264);
+    sound.container = Container::Mp4;
+    sound.streams.remove(0);
+    let sound_words = SubtitleSource::Track(1);
+    assert_eq!(
+        planned(&sound, &Profile::default(), &sound_words, always.clone()).subtitles,
+        None
+    );
+
+    // Re-encoded for keyframes too far apart, drawn in.
+    let request = CastRequest {
+        subtitles: Some(words.clone()),
+        text: anyway,
+        ..CastRequest::new(Source::File("film.mkv".into()), Profile::default())
+    };
+    let mut plan = plan(&h264, &request).unwrap();
+    assert_eq!(plan.subtitles, None);
+    re_encode_video(&mut plan, &h264, &request).unwrap();
+    assert_eq!(plan.subtitles, Some(words));
+}
+
 #[test]
 fn re_encodes_video_for_adjustments_at_the_size_it_shows() {
     if !encodes_here(VideoCodec::H264, false) {

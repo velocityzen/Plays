@@ -387,13 +387,17 @@ impl Default for AudioOutputSettings {
     }
 }
 
-/// Which protocols look for devices to cast to.
+/// Which protocols look for devices to cast to, and how subtitles go.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CastingSettings {
     /// Each protocol turned on or off, by its name ("Chromecast", "DLNA").
     /// One left out is on.
     pub look_with: BTreeMap<String, bool>,
+    /// Text subtitles are drawn into the video, placed and styled as here,
+    /// even where it would go as it is: it's re-encoded for them. They're
+    /// drawn in anyway where it's re-encoded.
+    pub draw_text_subtitles: bool,
 }
 
 impl CastingSettings {

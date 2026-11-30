@@ -2,20 +2,22 @@
 //! subtitle file (TTML's read whole, as FFmpeg can't, and WebVTT's, as
 //! it reads them only in part), or of the CEA-608 or CEA-708 captions a
 //! video stream's packets carry, read once through the `subtitles` crate
-//! as the player reads them, and written as WebVTT (for HLS and
-//! Chromecast) or SRT (for DLNA TVs).
-//! Bitmap subtitles (PGS, DVD) have no text: they go drawn into the
-//! video, where it is re-encoded (see `overlay`).
+//! as the player reads them, on a thread of their own (`Reading`), and
+//! written as WebVTT (for HLS and Chromecast) or SRT (for DLNA TVs), or
+//! kept as a script draws them, with its file's fonts, to be drawn into
+//! the video (see `text`). Bitmap subtitles (PGS, DVD) have no text: they
+//! go drawn into the video, where it is re-encoded (see `overlay`).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use ffmpeg::codec::subtitle::Rect;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{CaptionPacket, SubtitleText};
-use subtitles::Text;
 use subtitles::ass::{self, Defaults, Script};
 use subtitles::captions::{Captions, Cea708, Kind, Ordered, Video};
 use subtitles::demuxed::Demuxed;
@@ -24,13 +26,17 @@ use subtitles::srt;
 use subtitles::text::parse_plain;
 use subtitles::ttml;
 use subtitles::webvtt::{self, CueBox, Sheet, matroska};
+use subtitles::{Fonts, Text};
 
 use crate::Error;
 use crate::media::{self, Source};
 use crate::segments::set_discard;
+use crate::sync::{self, lock};
 
 /// A cue's end when its track doesn't say, in seconds after its start.
 const UNKNOWN_LENGTH: f64 = 4.0;
+/// How long what needs a cast's subtitles waits for them to be read.
+const WAIT: Duration = Duration::from_secs(60);
 
 /// Where a cast's subtitles come from.
 #[derive(Clone, PartialEq, Debug)]
@@ -86,11 +92,71 @@ pub(crate) struct Cue {
     pub texts: Vec<Text>,
 }
 
-/// Read every cue of `subtitles`, for media from `source`.
+/// Every cue of a cast's subtitles, read on a thread of their own.
+pub(crate) struct Reading {
+    cues: Mutex<Option<Result<Arc<Vec<Cue>>, String>>>,
+    ready: Condvar,
+}
+
+impl Reading {
+    /// Read every cue of `subtitles`, for media from `source`, till
+    /// `stop`; as a script draws them, if they're `drawn`.
+    pub fn start(
+        subtitles: SubtitleSource,
+        source: Source,
+        stop: Arc<AtomicBool>,
+        drawn: bool,
+    ) -> Arc<Self> {
+        let reading = Arc::new(Self {
+            cues: Mutex::default(),
+            ready: Condvar::new(),
+        });
+        let spawned = thread::Builder::new()
+            .name("stream-server subtitles".into())
+            .spawn({
+                let reading = Arc::clone(&reading);
+                move || {
+                    let read = read(&subtitles, &source, stop, drawn)
+                        .map(Arc::new)
+                        .map_err(|err| err.to_string());
+                    if let Err(err) = &read {
+                        log::warn!("can't read the subtitles: {err}");
+                    }
+                    *lock(&reading.cues) = Some(read);
+                    reading.ready.notify_all();
+                }
+            });
+        if let Err(err) = spawned {
+            *lock(&reading.cues) = Some(Err(err.to_string()));
+        }
+        reading
+    }
+
+    /// The cues, once they're read, waited for a while at the most.
+    pub fn cues(&self) -> Result<Arc<Vec<Cue>>, String> {
+        let deadline = Instant::now() + WAIT;
+        let mut cues = lock(&self.cues);
+        loop {
+            if let Some(result) = &*cues {
+                return result.clone();
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("reading the subtitles took too long".into());
+            }
+            cues = sync::wait_timeout(&self.ready, cues, left);
+        }
+    }
+}
+
+/// Read every cue of `subtitles`, for media from `source`: as a script
+/// draws them, with the fonts its file brings, if they're `drawn`, else
+/// as a cast writes them (`cast`).
 pub(crate) fn read(
     subtitles: &SubtitleSource,
     source: &Source,
     stop: Arc<AtomicBool>,
+    drawn: bool,
 ) -> Result<Vec<Cue>, Error> {
     if let SubtitleSource::File { path, .. } = subtitles
         && ttml::is_named(path)
@@ -166,6 +232,11 @@ pub(crate) fn read(
     let mut words = Words::of_track(parameters.id(), &decoder, encoding, class);
     if let SubtitleSource::File { .. } = subtitles {
         words.lengths_given = ffmpeg_safe::lengths_given(input.format().name(), parameters.id());
+    }
+    if drawn {
+        words.drawn = true;
+        let fonts = Fonts::new(ffmpeg_safe::attached_fonts(&input), None);
+        words.script = words.script.map(|script| script.with_fonts(fonts));
     }
     let mut gathered = Gathered::default();
     for (stream, packet) in input.packets() {
@@ -465,6 +536,9 @@ struct Words<'a> {
     sami: Option<sami::Reader>,
     class: Option<&'a str>,
     line: String,
+    /// Whether its texts are kept as its script draws them, rather than
+    /// as a cast writes them (`cast`).
+    drawn: bool,
 }
 
 impl<'a> Words<'a> {
@@ -494,7 +568,14 @@ impl<'a> Words<'a> {
             sami: (id == ffmpeg::codec::Id::SAMI).then(sami::Reader::default),
             class,
             line: String::new(),
+            drawn: false,
         }
+    }
+
+    /// `text` as it's kept: as its script draws it, or as a cast writes
+    /// it.
+    fn kept(&self, text: Option<Text>) -> Option<Text> {
+        if self.drawn { text } else { cast(text) }
     }
 
     /// The cue `packet` gives, timed on the media's timeline, which starts
@@ -515,7 +596,10 @@ impl<'a> Words<'a> {
             let texts = match reader.to_ass(&source, self.class, &mut self.line) {
                 Synced::Passes => return None,
                 Synced::Clears => Vec::new(),
-                Synced::Shows => cast(ass::parse(&self.line, None)).into_iter().collect(),
+                Synced::Shows => self
+                    .kept(ass::parse(&self.line, None))
+                    .into_iter()
+                    .collect(),
             };
             return Some((start, None, texts));
         }
@@ -558,7 +642,7 @@ impl<'a> Words<'a> {
                 Rect::Text(text) => parse_plain(&self.text.plain(&text)),
                 Rect::Bitmap(_) | Rect::None(_) => None,
             };
-            texts.extend(cast(text));
+            texts.extend(self.kept(text));
         }
         if let Some(cue_box) =
             ffmpeg_safe::cue_settings(packet).and_then(|settings| CueBox::of(&settings))

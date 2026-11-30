@@ -129,7 +129,7 @@ fn runs_in_any_fonts_and_sizes_share_their_rows_baseline(tc: TestCase) {
             &family,
             &place,
             &mut Places::default(),
-            window,
+            window.text_system(),
         )
     });
     cx.quit();
@@ -180,7 +180,7 @@ fn a_placed_line_is_laid_out_the_same_whatever_size_the_settings_ask_for(tc: Tes
                 &family,
                 &place,
                 &mut Places::default(),
-                window,
+                window.text_system(),
             )
         });
         let mut found = Vec::new();
@@ -239,7 +239,14 @@ fn placed_lines_move_up_with_the_bottom_line_or_stay(tc: TestCase) {
         };
         let texts: Vec<&Text> = texts.iter().collect();
         let marks = cx.add_empty_window().update(|window, _| {
-            styled_marks(&texts, 1.0, &family, &place, &mut Places::default(), window)
+            styled_marks(
+                &texts,
+                1.0,
+                &family,
+                &place,
+                &mut Places::default(),
+                window.text_system(),
+            )
         });
         marks
             .iter()

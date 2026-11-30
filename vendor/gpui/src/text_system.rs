@@ -427,7 +427,10 @@ pub struct WindowTextSystem {
 }
 
 impl WindowTextSystem {
-    pub(crate) fn new(text_system: Arc<TextSystem>) -> Self {
+    /// Text laid out with `text_system`, its lines kept from one frame to
+    /// the next (`finish_frame`): a window's, or one of its own for text
+    /// laid out without one.
+    pub fn new(text_system: Arc<TextSystem>) -> Self {
         Self {
             line_layout_cache: LineLayoutCache::new(text_system.platform_text_system.clone()),
             text_system,
@@ -614,7 +617,9 @@ impl WindowTextSystem {
         Ok(lines)
     }
 
-    pub(crate) fn finish_frame(&self) {
+    /// Forget the lines laid out the frame before last, keeping last
+    /// frame's for the next.
+    pub fn finish_frame(&self) {
         self.line_layout_cache.finish_frame()
     }
 

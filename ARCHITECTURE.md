@@ -124,7 +124,7 @@ on its own. Clippy lints in the root `Cargo.toml` apply to all.
 | `crates/ffmpeg-link` | Links the static FFmpeg into Plays and the stream server's tests |
 | `crates/hdr` | HDR's light for Plays and the stream server: PQ, HLG, the tone curve, Dolby Vision's reshaping |
 | `crates/subtitles` | Subtitles read and timed, for Plays and the stream server: cues, ASS and SSA scripts, WebVTT settings, bitmaps' images and where their canvas goes, the style; with its `gpui` feature, laid out, painted and drawn into pixels |
-| `crates/ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all: colors, channel layouts, tags, frame planes, subtitle text, side data; files opened reaching only files, streams as Plays waits on them; FFmpeg's set-up |
+| `crates/ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all: colors, channel layouts, tags, frame planes, subtitle text, attached fonts, side data; files opened reaching only files, streams as Plays waits on them; FFmpeg's set-up |
 | `crates/completions` | Shell completion scripts for a clap command line |
 | `crates/file-types` | The formats Plays opens, and what macOS and Linux are told of them, with an icon each |
 | `crates/updater` | An app updating itself: a signed feed, whole and delta update files, swapping one in; and `updater`, which makes a release |
@@ -643,7 +643,8 @@ sequenceDiagram
 ## The stream server
 
 `crates/stream-server` makes the URL a protocol's crate tells a device to
-play. It knows nothing of Plays or gpui.
+play. It knows nothing of Plays; of gpui, only the text system the app
+hands it for text drawn in.
 
 ```mermaid
 flowchart LR
@@ -671,7 +672,9 @@ flowchart LR
   coded for BT.1886; Dolby Vision's IPT reshaped into HDR10 or SDR
 - `subtitles.rs`: text subtitles, and the captions a video's packets carry,
   read through `crates/subtitles` as the player reads them, and written by
-  it as WebVTT or SRT
+  it as WebVTT or SRT; or read whole, styled, for drawing in
+- `text.rs`: text subtitles drawn into video re-encoded anyway, or for them,
+  laid out by the app's text system without a window, in tiles
 - `playlist.rs`: the master, media and subtitle playlists
 - `http.rs`, `server.rs`: HTTP/1.1, a thread per connection, a token per cast
 

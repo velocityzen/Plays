@@ -74,6 +74,8 @@ fn converts_palette_colors_premultiplied() {
     assert!(close(SDR.color(0x0012_3456), [0.0; 4]));
     let red = SDR.color(0xFFFF_0000);
     assert!((red[0] - 0.2126).abs() < 1e-3 && (red[2] - 0.5).abs() < 1e-3);
+    let blue = SDR.color(0xFF00_00FF);
+    assert!((blue[0] - 0.0722).abs() < 1e-3 && (blue[1] - 0.5).abs() < 1e-3);
     // HDR's white is graphics white, not the brightest.
     let pq = Coding {
         transfer: Transfer::Pq,

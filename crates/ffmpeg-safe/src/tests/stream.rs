@@ -1,3 +1,4 @@
+use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
 use ffmpeg_next::codec::Id;
@@ -5,10 +6,10 @@ use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{Dictionary, Rational, ffi, media};
 
 use super::{
-    Described, codec_tag, coded_aspect, coded_size, container_aspect, frame_rate, is_subtitles,
-    language,
+    Described, attached_fonts, codec_tag, coded_aspect, coded_size, container_aspect, frame_rate,
+    is_subtitles, language,
 };
-use crate::input_file;
+use crate::{input_file, set_extradata};
 
 /// A fixture of the workspace's.
 fn fixture(name: &str) -> PathBuf {
@@ -189,4 +190,44 @@ fn subtitles_are_ffmpegs_and_webvtt_in_mp4_it_reads_as_data() {
     assert!(is(ffi::AVMediaType::AVMEDIA_TYPE_DATA, b"wvtt"));
     assert!(!is(ffi::AVMediaType::AVMEDIA_TYPE_DATA, b"tmcd"));
     assert!(!is(ffi::AVMediaType::AVMEDIA_TYPE_VIDEO, b"wvtt"));
+}
+
+/// The fixture with `files` attached, each a name, a media type and its
+/// bytes, as a demuxer gives attachments.
+fn attaching(files: &[(&str, &str, &[u8])]) -> Input {
+    let mut input = input_file(&fixture("clip.mp4")).unwrap();
+    for &(name, kind, bytes) in files {
+        // SAFETY: the context is ours and open, and so is the stream it
+        // adds; its tags are set as a demuxer sets an attachment's.
+        unsafe {
+            let stream = ffi::avformat_new_stream(input.as_mut_ptr(), std::ptr::null());
+            assert!(!stream.is_null());
+            (*(*stream).codecpar).codec_type = ffi::AVMediaType::AVMEDIA_TYPE_ATTACHMENT;
+            for (key, value) in [(c"filename", name), (c"mimetype", kind)] {
+                let value = CString::new(value).unwrap();
+                ffi::av_dict_set(&raw mut (*stream).metadata, key.as_ptr(), value.as_ptr(), 0);
+            }
+        }
+        let index = input.nb_streams() as usize - 1;
+        // The stream's own parameters, not a copy.
+        let mut parameters = input.stream(index).unwrap().parameters();
+        assert!(set_extradata(&mut parameters, bytes));
+    }
+    input
+}
+
+#[test]
+fn a_files_fonts_are_its_attachments_of_a_fonts_type_or_name() {
+    let input = attaching(&[
+        ("a.ttf", "application/x-truetype-font", b"font a"),
+        ("b.TTC", "application/octet-stream", b"font b"),
+        ("c", "font/otf", b"font c"),
+        ("d.txt", "text/plain", b"not a font"),
+        (".ttf", "text/plain", b"not one either"),
+        ("e.otf", "font/otf", b""),
+    ]);
+    assert_eq!(
+        attached_fonts(&input),
+        [b"font a".to_vec(), b"font b".to_vec(), b"font c".to_vec()]
+    );
 }

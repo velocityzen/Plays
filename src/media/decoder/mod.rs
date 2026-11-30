@@ -68,7 +68,7 @@ use super::external::{self, Reading, SubtitleFile};
 use super::orientation::Orientation;
 use super::picking::{Showing, Wanted};
 use super::source::Source;
-use super::subtitles::{SubtitleDecoder, attached_fonts};
+use super::subtitles::SubtitleDecoder;
 use super::tracks::{Track, TrackKind};
 use audio::AudioDecoder;
 use captions::VideoCaptions;
@@ -472,7 +472,7 @@ impl Decoders {
             canvas: None,
             frame_rate: None,
             files: Vec::new(),
-            fonts: Fonts::new(attached_fonts(input), None),
+            fonts: Fonts::new(ffmpeg_safe::attached_fonts(input), None),
             palette: file.as_deref().and_then(vobsub::ifo_beside),
             file,
             video: None,

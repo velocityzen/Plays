@@ -68,7 +68,7 @@ impl PlayerView {
                 framing.size,
                 Some(&framing),
                 places,
-                window,
+                window.text_system(),
             )
         });
         let request = Request {

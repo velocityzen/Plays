@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use stream_server::{
-    Adjustments, Cast, CastRequest, Delivery, Pick, Server, Source, SubtitleSource,
+    Adjustments, Cast, CastRequest, Delivery, Pick, Server, Source, SubtitleSource, TextDrawing,
 };
 
 use super::target::{Device, Error, FOLLOW_POLL, Load, Session, State, Status, Subtitles, Target};
@@ -73,6 +73,8 @@ pub struct SubtitleChoice {
     pub language: Option<String>,
     pub name: String,
     pub style: SubtitleStyle,
+    /// How text subtitles are drawn into the video, where they are.
+    pub text: Option<TextDrawing>,
 }
 
 /// How a cast is going.
@@ -83,7 +85,7 @@ pub enum Phase {
     /// "repackaged", "re-encoded to H.264, subtitles drawn in".
     On {
         serves: String,
-        /// Whether bitmap subtitles are drawn into its video.
+        /// Whether the subtitles are drawn into its video.
         draws_subtitles: bool,
         /// Whether the picture is adjusted as it is here.
         adjusts_picture: bool,
@@ -103,10 +105,10 @@ enum Command {
         muted: bool,
     },
     Looping(bool),
-    /// Other subtitles; where the video has bitmap subtitles drawn in,
-    /// or is to, the media is loaded again with them, from `start`.
+    /// Other subtitles; where the video has subtitles drawn in, or is to,
+    /// the media is loaded again with them, from `start`.
     Subtitles {
-        subtitles: Option<SubtitleChoice>,
+        subtitles: Option<Box<SubtitleChoice>>,
         start: f64,
         autoplay: bool,
     },
@@ -343,7 +345,7 @@ impl Link {
         let (position, playing) = self.shown();
         self.send(
             Command::Subtitles {
-                subtitles,
+                subtitles: subtitles.map(Box::new),
                 start: position,
                 autoplay: playing,
             },
@@ -427,6 +429,7 @@ impl Worker {
         let subtitles = request.subtitles.map(with_encoding);
         let cast_request = request.changes.asked_in(CastRequest {
             subtitles: subtitles.as_ref().map(|choice| choice.source.clone()),
+            text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
             video: request.video,
             audio: request.audio,
             ..CastRequest::new(request.source, session.profile())
@@ -572,19 +575,21 @@ impl Worker {
                 start,
                 autoplay,
             } => {
-                let subtitles = subtitles.map(with_encoding);
-                let source = subtitles.as_ref().map(|choice| choice.source.clone());
-                if self.cast.draws(source.as_ref()) != self.cast.plan().subtitles {
+                let subtitles = subtitles.map(|choice| with_encoding(*choice));
+                let request = CastRequest {
+                    subtitles: subtitles.as_ref().map(|choice| choice.source.clone()),
+                    text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
+                    ..self.request.clone()
+                };
+                let drawn = self.cast.planned(&request).and_then(|plan| plan.subtitles);
+                let redrawn = drawn.is_some() && request.text != self.request.text;
+                if drawn != self.cast.plan().subtitles || redrawn {
                     // In the picture: served again, at URLs of its own, so
                     // nothing made with the old ones is fetched.
-                    let request = CastRequest {
-                        subtitles: source,
-                        ..self.request.clone()
-                    };
                     return self.serve_again(request, subtitles, start, autoplay);
                 }
                 self.subtitles = subtitles;
-                self.request.subtitles = source;
+                self.request = request;
                 self.server
                     .set_subtitles(&self.cast, self.request.subtitles.clone());
                 self.load.subtitles = self.served_subtitles();

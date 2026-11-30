@@ -469,6 +469,12 @@ const FIELDS: &[Field] = &[
         Kind::Choice(|| choices(&SCREENSAVER_MINUTES)),
     ),
     Field::new(
+        "casting.draw_text_subtitles",
+        "Draw text subtitles into the video",
+        "Casting",
+        Kind::Toggle,
+    ),
+    Field::new(
         "command_line_control",
         "Allow control from the command line",
         "Command Line",

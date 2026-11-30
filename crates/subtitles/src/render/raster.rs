@@ -1,5 +1,6 @@
 //! Subtitles drawn into pixels by Plays rather than by gpui: into
-//! screenshots, and into the frames Picture in Picture shows. Text is laid
+//! screenshots, the frames Picture in Picture shows and a cast's video as
+//! it's re-encoded. Text is laid
 //! out as on a block showing just the picture, `TEXT_HEIGHT` pixels tall,
 //! then drawn at the size of the pixels with the glyphs gpui draws on
 //! screen, clipped lines only within or outside their rectangles, and as
@@ -12,7 +13,7 @@ use std::sync::Arc;
 
 use gpui::{
     Blur, BlurKernel, Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph,
-    Pixels, Projection, Rgba, SharedString, TextSystem, Window, point, px, size,
+    Pixels, Projection, Rgba, SharedString, TextSystem, WindowTextSystem, point, px, size,
 };
 
 use crate::ass::{Edge, coverage};
@@ -75,7 +76,8 @@ pub enum Paint {
 /// `framing` shows it, if known), as on a block showing just that
 /// picture, `TEXT_HEIGHT` pixels tall; those of an ASS or SSA track's
 /// lines that collide where `places` had them, if they still can be and
-/// it's laid out as before.
+/// it's laid out as before. It's laid out with `text_system`: a window's,
+/// or one of its own (`WindowTextSystem::new`) where there's no window.
 pub fn text_overlay(
     cues: &[Arc<CueContent>],
     style: &SubtitleStyle,
@@ -83,7 +85,7 @@ pub fn text_overlay(
     picture: (f32, f32),
     framing: Option<&dyn Framing>,
     places: &mut Places,
-    window: &mut Window,
+    text_system: &WindowTextSystem,
 ) -> Vec<Paint> {
     let (width, height) = picture;
     if width <= 0.0 || height <= 0.0 || cues.iter().all(|cue| cue.texts.is_empty()) {
@@ -104,7 +106,7 @@ pub fn text_overlay(
     };
     let family = layout::family(&style, font);
     let mut paints = Vec::new();
-    for mark in layout::text_marks(cues, &style, &family, &place, places, window) {
+    for mark in layout::text_marks(cues, &style, &family, &place, places, text_system) {
         add_paints(mark, &mut paints);
     }
     paints

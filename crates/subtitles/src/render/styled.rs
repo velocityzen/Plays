@@ -29,7 +29,7 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{
     Blur, Bounds, Font, FontFeatures, FontId, FontStyle, FontWeight, LineLayout, Pixels,
-    Projection, ShapedGlyph, ShapedRun, SharedString, TextAlign, TextRun, Window, WindowTextSystem,
+    Projection, ShapedGlyph, ShapedRun, SharedString, TextAlign, TextRun, WindowTextSystem,
     WrappedLine, WrappedLineLayout, point, px, rgba, size,
 };
 
@@ -300,7 +300,7 @@ pub(crate) fn styled_marks(
     family: &SharedString,
     place: &TextPlace,
     places: &mut Places,
-    window: &mut Window,
+    text_system: &WindowTextSystem,
 ) -> Vec<TextMark> {
     let mut lines: Vec<Line> = texts
         .iter()
@@ -311,7 +311,13 @@ pub(crate) fn styled_marks(
                 .styled
                 .as_ref()
                 .is_some_and(|styled| styled.script_sized);
-            shape(text, if sized { 1.0 } else { size }, family, place, window)
+            shape(
+                text,
+                if sized { 1.0 } else { size },
+                family,
+                place,
+                text_system,
+            )
         })
         .collect();
     place_lines(&mut lines, place, places);
@@ -393,13 +399,9 @@ fn on_picture(styled: &Styled, place: &TextPlace, (x, y): (f32, f32)) -> (f32, f
 
 /// The font `name`d, if it's installed or its track brings it, else
 /// `family`.
-fn family_of(name: &str, family: &SharedString, window: &Window) -> SharedString {
+fn family_of(name: &str, family: &SharedString, text_system: &WindowTextSystem) -> SharedString {
     let named = SharedString::from(name.to_owned());
-    let installed = !named.is_empty()
-        && window
-            .text_system()
-            .font_id(&gpui::font(named.clone()))
-            .is_ok();
+    let installed = !named.is_empty() && text_system.font_id(&gpui::font(named.clone())).is_ok();
     if installed { named } else { family.clone() }
 }
 
@@ -411,10 +413,10 @@ fn faces(
     text: &Text,
     styled: &Styled,
     family: &SharedString,
-    window: &Window,
+    text_system: &WindowTextSystem,
 ) -> (Vec<Face>, Vec<usize>) {
-    add_fonts(styled, window);
-    let mut families = vec![family_of(&styled.font, family, window)];
+    add_fonts(styled, text_system);
+    let mut families = vec![family_of(&styled.font, family, text_system)];
     let mut fonts = Vec::with_capacity(text.fonts.len() + 1);
     fonts.push(0);
     for font in &text.fonts {
@@ -422,14 +424,13 @@ fn faces(
             fonts.push(0);
             continue;
         }
-        let named = family_of(font, family, window);
+        let named = family_of(font, family, text_system);
         let at = families.iter().position(|known| *known == named);
         fonts.push(at.unwrap_or_else(|| {
             families.push(named);
             families.len() - 1
         }));
     }
-    let text_system = window.text_system();
     let faces = families
         .into_iter()
         .map(|family| Face::of(gpui::font(family), text_system))
@@ -461,12 +462,12 @@ fn sizings(text: &Text, styled: &Styled, fonts: &[usize], tallest: f32) -> Vec<S
 /// Hands the fonts `styled`'s track brings to the text system, if they
 /// aren't yet, one at a time so one that won't load keeps none of the
 /// others out.
-fn add_fonts(styled: &Styled, window: &Window) {
+fn add_fonts(styled: &Styled, text_system: &WindowTextSystem) {
     let Some(fonts) = &styled.fonts else {
         return;
     };
     for font in fonts.take() {
-        if let Err(err) = window.text_system().add_fonts(vec![Cow::Owned(font)]) {
+        if let Err(err) = text_system.add_fonts(vec![Cow::Owned(font)]) {
             log::warn!("a subtitle track's font won't load: {err:#}");
         }
     }
@@ -477,11 +478,11 @@ fn shape<'a>(
     size: f32,
     family: &SharedString,
     place: &TextPlace,
-    window: &mut Window,
+    text_system: &WindowTextSystem,
 ) -> Option<Line<'a>> {
     let styled = text.styled.as_ref()?;
     let scale @ (across, down) = script_scale(styled, place);
-    let (faces, fonts) = faces(text, styled, family, window);
+    let (faces, fonts) = faces(text, styled, family, text_system);
     // No taller than the picture, whatever the script says.
     let tallest = f32::from(place.visible.size.height);
     let line_height = (styled.size * down * size).min(tallest);
@@ -505,7 +506,7 @@ fn shape<'a>(
     let font_of = |span: usize| &sized(&faces, sizings[span], line_height).0.font;
     // Each part between line breaks, in a row of its own unless it's to
     // wrap, in which case each row is shaped on its own.
-    let shape_range = |range: Range<usize>, color: Color, window: &mut Window| {
+    let shape_range = |range: Range<usize>, color: Color, text_system: &WindowTextSystem| {
         let runs = runs(text, range.clone(), (&font_of, ycbcr), color);
         shape_rows(
             text,
@@ -513,19 +514,19 @@ fn shape<'a>(
             (px(font_size), &runs),
             (&advances, &spacings),
             &widths,
-            window,
+            text_system,
         )
     };
-    let parts = shape_range(0..text.text.len(), fill_of, window);
+    let parts = shape_range(0..text.text.len(), fill_of, text_system);
     let rows = rows_of(&text.text, &parts, wrap_width, styled.wrap);
     let wrapped = rows.len() > parts.len();
-    let shaped = |color: Color, window: &mut Window| {
+    let shaped = |color: Color, text_system: &WindowTextSystem| {
         if wrapped {
             rows.iter()
-                .flat_map(|row| shape_range(row.clone(), color, window))
+                .flat_map(|row| shape_range(row.clone(), color, text_system))
                 .collect()
         } else {
-            shape_range(0..text.text.len(), color, window)
+            shape_range(0..text.text.len(), color, text_system)
         }
     };
     let borders @ (x, y) = border_scale(styled, place);
@@ -533,22 +534,22 @@ fn shape<'a>(
     let shadow = [styled.shadow[0] * x, styled.shadow[1] * y];
     let border_style = styled.border_style;
     let fills = if wrapped {
-        shaped(fill_of, window)
+        shaped(fill_of, text_system)
     } else {
         parts
     };
-    let shaped_if = |shown: bool, color: Color, window: &mut Window| {
+    let shaped_if = |shown: bool, color: Color, text_system: &WindowTextSystem| {
         if shown {
-            shaped(color, window)
+            shaped(color, text_system)
         } else {
             Vec::new()
         }
     };
     let outlined = outline.iter().any(|&width| width > 0.0) && border_style != BorderStyle::Box;
-    let outlines = shaped_if(outlined, outline_of, window);
+    let outlines = shaped_if(outlined, outline_of, text_system);
     let shadowed = shadow != [0.0; 2] && border_style == BorderStyle::Outline;
-    let shadows = shaped_if(shadowed, |look, _| look.shadow, window);
-    let sung = shaped_if(sweeping(text), |look, _| look.fill, window);
+    let shadows = shaped_if(shadowed, |look, _| look.shadow, text_system);
+    let sung = shaped_if(sweeping(text), |look, _| look.fill, text_system);
     let cutting = outlined && place.as_shapes && cuts_out(text);
     let starts: Vec<usize> = rows.iter().map(|row| row.start).collect();
     let extent = extent(&fills, wrap_width, align(styled.alignment));
@@ -562,7 +563,7 @@ fn shape<'a>(
         outlines,
         shadows,
         sung,
-        cuts: shaped_if(cutting, cut_of, window),
+        cuts: shaped_if(cutting, cut_of, text_system),
         starts,
         heights,
         drawings,
@@ -710,10 +711,10 @@ fn shape_rows(
     (font_size, runs): (Pixels, &[TextRun]),
     (stretches, spacings): (&Stretches, &[(usize, f32)]),
     widths: &[(usize, f32)],
-    window: &mut Window,
+    text_system: &WindowTextSystem,
 ) -> Vec<Rc<WrappedLine>> {
     let mut from = range.start;
-    let shaped = window.text_system().shape_text(
+    let shaped = text_system.shape_text(
         text.text[range].to_owned().into(),
         font_size,
         runs,

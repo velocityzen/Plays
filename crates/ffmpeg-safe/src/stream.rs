@@ -1,13 +1,29 @@
 //! What a stream is, as FFmpeg has it: its codec as FFmpeg's table
-//! describes it, whether it's subtitles, how often its frames come, its
-//! language, and its pixels' shape.
+//! describes it, whether it's subtitles or a font attached, how often its
+//! frames come, its language, and its pixels' shape.
 
 use std::ffi::{CStr, CString};
 
+use ffmpeg_next::format::context::Input;
 use ffmpeg_next::format::stream::Stream;
 use ffmpeg_next::{DictionaryRef, Rational, codec, ffi, media};
 
-use crate::tag;
+use crate::{extradata, tag};
+
+/// The media types of attachments taken as fonts, as mpv takes them.
+const FONT_TYPES: [&str; 9] = [
+    "application/x-truetype-font",
+    "application/vnd.ms-opentype",
+    "application/x-font-ttf",
+    "application/x-font",
+    "application/font-sfnt",
+    "font/collection",
+    "font/otf",
+    "font/sfnt",
+    "font/ttf",
+];
+/// How the names of attachments taken as fonts whatever their type end.
+const FONT_ENDINGS: [&str; 4] = [".ttf", ".ttc", ".otf", ".otc"];
 
 /// What FFmpeg's table of codecs says of one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,6 +129,30 @@ pub fn is_subtitles(parameters: &codec::Parameters) -> bool {
         media::Type::Data => codec_tag(parameters) == u32::from_le_bytes(*b"wvtt"),
         _ => false,
     }
+}
+
+/// The fonts `input`'s attachments hold, as mpv takes them: those of a
+/// font's media type, or named as fonts are.
+pub fn attached_fonts(input: &Input) -> Vec<Vec<u8>> {
+    input
+        .streams()
+        .filter(|stream| {
+            let metadata = stream.metadata();
+            let tag = |key| tag(&metadata, key);
+            stream.parameters().medium() == media::Type::Attachment
+                && (tag(c"mimetype").is_some_and(|kind| FONT_TYPES.contains(&kind.as_str()))
+                    || tag(c"filename").is_some_and(|name| {
+                        FONT_ENDINGS.iter().any(|ending| {
+                            name.len() > ending.len()
+                                && name
+                                    .get(name.len() - ending.len()..)
+                                    .is_some_and(|end| end.eq_ignore_ascii_case(ending))
+                        })
+                    }))
+        })
+        .map(|stream| extradata(&stream.parameters()).to_vec())
+        .filter(|font| !font.is_empty())
+        .collect()
 }
 
 /// `ratio`, where it's a shape: above nothing either way.

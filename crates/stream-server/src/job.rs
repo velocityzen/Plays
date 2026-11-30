@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::Tags;
+use subtitles::YCbCr;
 
 use crate::Error;
 use crate::adjust::{self, Adjustments};
@@ -34,6 +36,7 @@ use crate::profile::Segments;
 use crate::segments::{Domain, Timeline, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
 use crate::sync::{self, lock};
+use crate::text::{self, DrawnText, TextOverlay};
 
 /// How close a timestamp may fall short of a segment's start and still be
 /// taken as at it, in seconds.
@@ -62,12 +65,14 @@ pub(crate) struct Media {
     pub kind: Segments,
     /// How long segments are, about, in seconds.
     pub segment: f64,
-    /// Seconds bitmap subtitles drawn in show after their times.
+    /// Seconds subtitles drawn in show after their times.
     pub subtitle_delay: f64,
     /// The copied video's HEVC record with the parameter sets its first
     /// keyframe carries, where its own lacks them: fragmented MP4's `hvc1`
     /// and `dvh1` say it has them.
     pub hvcc: Option<Vec<u8>>,
+    /// The text subtitles drawn in, where the plan's are text.
+    pub text: Option<DrawnText>,
 }
 
 /// Wait for `changed` to be rung, until `deadline` at the most; past it,
@@ -167,6 +172,8 @@ enum Work {
         last: Option<i64>,
         /// Bitmap subtitles drawn in.
         overlay: Option<Box<Overlay>>,
+        /// Text subtitles drawn in.
+        text: Option<Box<TextOverlay>>,
         /// What's done to the picture.
         adjustments: Option<Adjustments>,
     },
@@ -458,6 +465,7 @@ impl Pipeline {
                 first,
                 last,
                 overlay,
+                text,
                 adjustments,
             } => {
                 let end = packet.is_none();
@@ -480,6 +488,9 @@ impl Pipeline {
                     let mut frame = prepared(encoder, &mut decoded, adjustments.as_ref())?;
                     if let Some(overlay) = overlay {
                         overlay.draw(&mut frame, time - subtitle_delay);
+                    }
+                    if let Some(text) = text {
+                        text.draw(&mut frame, time - subtitle_delay);
                     }
                     encoder.encode(frame, pts, *first || due)?;
                     *first = false;
@@ -707,31 +718,10 @@ fn video_work(
             let reshapes = info.is_some_and(|video| video.ipt);
             let colors = kept_colors(Colors::of(&parameters), *ten_bit, *hdr, reshapes);
             let size = info.map_or((*width, *height), |video| (video.width, video.height));
-            let overlay = media.plan.subtitles.as_ref().and_then(|subtitles| {
-                // Coded as what's sent is, at its height.
-                let coding = Coding::of(colors.as_ref(), *height);
-                let opened = match subtitles {
-                    SubtitleSource::Track(index) => {
-                        Overlay::open(input, *index, size, coding, &media.source)
-                    }
-                    SubtitleSource::Forced(index) => {
-                        Overlay::open(input, *index, size, coding, &media.source)
-                            .map(|overlay| overlay.forced_alone(true))
-                    }
-                    SubtitleSource::Bitmaps {
-                        path,
-                        stream,
-                        forced,
-                    } => {
-                        Overlay::file((path, *stream), (media.info.start, from_time), size, coding)
-                            .map(|overlay| overlay.forced_alone(*forced))
-                    }
-                    SubtitleSource::File { .. } | SubtitleSource::Captions(..) => return None,
-                };
-                opened
-                    .inspect_err(|err| log::warn!("the subtitles can't be drawn in: {err}"))
-                    .ok()
-            });
+            // Coded as what's sent is, at its height.
+            let coding = Coding::of(colors.as_ref(), *height);
+            let ycbcr = text::source_ycbcr(&Tags::of_parameters(&parameters), size.1);
+            let (overlay, text) = drawn_in(media, input, (size, ycbcr), coding, from_time);
             let encoder = VideoEncoder::open(&VideoSettings {
                 encoder,
                 codec: *to,
@@ -759,6 +749,7 @@ fn video_work(
                     first: true,
                     last: None,
                     overlay: overlay.map(Box::new),
+                    text: text.map(Box::new),
                     adjustments: media.plan.adjustments,
                 },
                 out,
@@ -766,6 +757,43 @@ fn video_work(
         }
     };
     Ok((stream_index, time_base, work, out))
+}
+
+/// The subtitles drawn into video re-encoded from `from_time`, of the
+/// source's pixels, encoded as `ycbcr` says, coded as `coding` says: text
+/// ones as the app draws them, else bitmaps.
+fn drawn_in(
+    media: &Media,
+    input: &Input,
+    (size, ycbcr): ((u32, u32), YCbCr),
+    coding: Coding,
+    from_time: f64,
+) -> (Option<Overlay>, Option<TextOverlay>) {
+    let unread = |err: String| log::warn!("the subtitles can't be drawn in: {err}");
+    if let Some(text) = &media.text {
+        let text = TextOverlay::new(text, media.info.start, (size, ycbcr), coding);
+        return (None, text.inspect_err(|err| unread(err.clone())).ok());
+    }
+    let overlay = media.plan.subtitles.as_ref().and_then(|subtitles| {
+        let opened = match subtitles {
+            SubtitleSource::Track(index) => {
+                Overlay::open(input, *index, size, coding, &media.source)
+            }
+            SubtitleSource::Forced(index) => {
+                Overlay::open(input, *index, size, coding, &media.source)
+                    .map(|overlay| overlay.forced_alone(true))
+            }
+            SubtitleSource::Bitmaps {
+                path,
+                stream,
+                forced,
+            } => Overlay::file((path, *stream), (media.info.start, from_time), size, coding)
+                .map(|overlay| overlay.forced_alone(*forced)),
+            SubtitleSource::File { .. } | SubtitleSource::Captions(..) => return None,
+        };
+        opened.inspect_err(|err| unread(err.to_string())).ok()
+    });
+    (overlay, None)
 }
 
 /// The sound track's work and output stream, and its stream's index and

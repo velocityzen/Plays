@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use gpui::{
     Blur, Bounds, ContentTransform, Font, FontStyle, FontWeight, Hsla, Pixels, Projection,
-    SharedString, TextAlign, TextRun, Window, WrappedLine, point, px, rgb, rgba, size,
+    SharedString, TextAlign, TextRun, WindowTextSystem, WrappedLine, point, px, rgb, rgba, size,
 };
 
 use crate::ass::Edge;
@@ -217,15 +217,20 @@ pub(crate) fn text_marks(
     family: &SharedString,
     place: &TextPlace,
     places: &mut Places,
-    window: &mut Window,
+    text_system: &WindowTextSystem,
 ) -> Vec<TextMark> {
     let (styled, plain): (Vec<&Text>, Vec<&Text>) = cues
         .iter()
         .flat_map(|cue| &cue.texts)
         .partition(|text| style.file_styles && text.styled.is_some());
-    let mut marks = plain_marks(&plain, style, family, place, window);
+    let mut marks = plain_marks(&plain, style, family, place, text_system);
     marks.extend(styled::styled_marks(
-        &styled, style.size, family, place, places, window,
+        &styled,
+        style.size,
+        family,
+        place,
+        places,
+        text_system,
     ));
     marks
 }
@@ -239,7 +244,7 @@ fn plain_marks(
     style: &SubtitleStyle,
     family: &SharedString,
     place: &TextPlace,
-    window: &mut Window,
+    text_system: &WindowTextSystem,
 ) -> Vec<TextMark> {
     let area = place.area;
     let (left, top) = (f32::from(area.left()), f32::from(area.top()));
@@ -254,7 +259,7 @@ fn plain_marks(
     };
     let blocks: Vec<Block> = texts
         .iter()
-        .map(|text| block(text, &metrics, (left, width), family, style, window))
+        .map(|text| block(text, &metrics, (left, width), family, style, text_system))
         .collect();
     let mut marks = Vec::new();
     if blocks.is_empty() {
@@ -529,7 +534,7 @@ fn block(
     (left, width): (f32, f32),
     family: &SharedString,
     style: &SubtitleStyle,
-    window: &mut Window,
+    text_system: &WindowTextSystem,
 ) -> Block {
     let size = if style.file_styles { text.size } else { 1.0 };
     let metrics = &Metrics {
@@ -572,13 +577,14 @@ fn block(
         Some(color) if style.file_styles => rgb(color).into(),
         _ => settings_color,
     };
-    let families = families(text, family, style, window);
-    let lines = shape(text, &color, &metrics, &families, style, window);
+    let families = families(text, family, style, text_system);
+    let lines = shape(text, &color, &metrics, &families, style, text_system);
     let edges = match style.edge {
         SubtitleEdge::None => Vec::new(),
         SubtitleEdge::Outline | SubtitleEdge::Shadow => {
             let edge_color = Hsla::from(rgb(style.edge_color.0)).opacity(EDGE_OPACITY);
-            shape(text, &|_| edge_color, &metrics, &families, style, window)
+            let edged = |_: &Span| edge_color;
+            shape(text, &edged, &metrics, &families, style, text_system)
         }
     };
     let height = lines
@@ -596,8 +602,8 @@ fn block(
         .any(|span| span.underline || span.strikeout);
     let rules = if ruled {
         let font = gpui::font(family.clone());
-        let font_id = window.text_system().resolve_font(&font);
-        let ruled = Rules::of(window.text_system(), font_id, px(metrics.font_size));
+        let font_id = text_system.resolve_font(&font);
+        let ruled = Rules::of(text_system, font_id, px(metrics.font_size));
         rules(
             text,
             &lines,
@@ -638,7 +644,7 @@ fn families(
     text: &Text,
     family: &SharedString,
     style: &SubtitleStyle,
-    window: &Window,
+    text_system: &WindowTextSystem,
 ) -> Vec<SharedString> {
     let mut families = Vec::with_capacity(text.fonts.len() + 1);
     families.push(family.clone());
@@ -647,10 +653,7 @@ fn families(
             return family.clone();
         }
         let named = SharedString::from(font.clone());
-        let installed = window
-            .text_system()
-            .font_id(&gpui::font(named.clone()))
-            .is_ok();
+        let installed = text_system.font_id(&gpui::font(named.clone())).is_ok();
         if installed { named } else { family.clone() }
     }));
     families
@@ -923,7 +926,7 @@ fn shape(
     metrics: &Metrics,
     families: &[SharedString],
     style: &SubtitleStyle,
-    window: &mut Window,
+    text_system: &WindowTextSystem,
 ) -> Vec<Rc<WrappedLine>> {
     let weight = style.weight.value();
     let runs: Vec<TextRun> = text
@@ -954,8 +957,7 @@ fn shape(
             strikethrough: None,
         })
         .collect();
-    window
-        .text_system()
+    text_system
         .shape_text(
             text.text.clone().into(),
             px(metrics.font_size),

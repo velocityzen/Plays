@@ -120,7 +120,8 @@ GPU-accelerated UI framework.
 - DLNA TVs that name no codecs, as a Google TV's player, get the HDR their
   screen shows, up to its largest picture, as AirPlay at their address
   lists
-- Subtitles go along
+- Subtitles go along; text ones drawn into the video as here where it's
+  re-encoded, or always, re-encoding it for them
 - Delays, gamma and picture adjustments go along
 - Phone video upright and anamorphic video at its shape
 - A video's sound to a speaker while its picture plays here
@@ -271,9 +272,9 @@ don't allow is in [docs/failures.md](docs/failures.md).
 - On Wayland, other displays aren't blacked out. On GNOME, windows have no
   resize handles.
 - Casting re-encodes video only with a hardware encoder.
-- Cast text subtitles go only to the third of the picture they're placed
-  in, but WebVTT, TTML, MP4 timed text and CEA-708 cues, which go in their
-  boxes; on DLNA TVs, they show as the TV shows them.
+- Cast text subtitles not drawn in go only to the third of the picture
+  they're placed in, but WebVTT, TTML, MP4 timed text and CEA-708 cues,
+  which go in their boxes; on DLNA TVs, they show as the TV shows them.
 - Repackaged, Dolby Vision keeps its own signalling only in HLS of
   fragmented MP4, as HEVC profiles 5, 8.1 and 8.4; else it goes as HDR10
   or HLG.

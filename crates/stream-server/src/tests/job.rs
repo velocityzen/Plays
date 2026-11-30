@@ -38,6 +38,7 @@ fn tone_in(hls: Option<Segments>) -> (Media, Timeline) {
         segment: 0.1,
         subtitle_delay: 0.0,
         hvcc: None,
+        text: None,
     };
     (media, timeline)
 }

@@ -26,8 +26,8 @@ pub use side_data::{
     packet_side_data, rpu, sys,
 };
 pub use stream::{
-    Described, codec_tag, coded_aspect, coded_size, container_aspect, frame_rate, is_subtitles,
-    language,
+    Described, attached_fonts, codec_tag, coded_aspect, coded_size, container_aspect, frame_rate,
+    is_subtitles, language,
 };
 pub use subtitle::{
     SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, fitted_to_height,

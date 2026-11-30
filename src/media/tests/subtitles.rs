@@ -10,7 +10,7 @@ use subtitles::testing::{
 use subtitles::webvtt::{CueBox, Region};
 use subtitles::{Align, Cue, Fonts, Marquee, Placement, ScrollDirection, Span, Text};
 
-use super::{SubtitleDecoder, attached_fonts};
+use super::SubtitleDecoder;
 use crate::files::test_folder;
 use crate::media::external::{Due, SubtitleFile, Video};
 use crate::media::tests::made;
@@ -821,29 +821,6 @@ fn an_embedded_tracks_text_in_an_old_encoding_is_read_as_it_looks() {
         .map(|text| text.text)
         .collect();
     assert_eq!(texts, ["Привет, как дела?"]);
-}
-
-#[test]
-fn a_files_fonts_are_its_attachments_of_a_fonts_type_or_name() {
-    let folder = test_folder("attached fonts");
-    fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("fonts.mkv");
-    matroska(
-        &path,
-        None,
-        &[
-            ("a.ttf", "application/x-truetype-font", b"font a"),
-            ("b.TTC", "application/octet-stream", b"font b"),
-            ("c", "font/otf", b"font c"),
-            ("d.txt", "text/plain", b"not a font"),
-            (".ttf", "text/plain", b"not one either"),
-        ],
-    );
-    let input = ffmpeg_safe::input_file(&path).unwrap();
-    assert_eq!(
-        attached_fonts(&input),
-        [b"font a".to_vec(), b"font b".to_vec(), b"font c".to_vec()]
-    );
 }
 
 #[test]

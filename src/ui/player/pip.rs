@@ -271,7 +271,7 @@ impl PlayerView {
             (width as f32, height as f32),
             Some(&layout.framing),
             places,
-            window,
+            window.text_system(),
         );
         let bitmaps: Vec<_> = self
             .cues

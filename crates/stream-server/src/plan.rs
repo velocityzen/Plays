@@ -3,7 +3,9 @@
 //! with each track copied when the device decodes it and re-encoded when
 //! it doesn't. Bitmap subtitles picked from the media are drawn into the
 //! video, and adjustments done to its picture, which is re-encoded for
-//! them where it can be; where it can't, it's copied without them. Video
+//! them where it can be; where it can't, it's copied without them. Text
+//! subtitles are drawn in too where the video is re-encoded anyway, or
+//! where the request asks for them always to be, as bitmaps are. Video
 //! re-encoded is turned and shaped as its file says, and so is video a
 //! copy would show otherwise, where it can be. A sound delay has the media
 //! sent other than as it is, where it can be.
@@ -95,8 +97,8 @@ pub struct Plan {
     pub delivery: Delivery,
     pub video: Option<VideoPlan>,
     pub audio: Option<AudioPlan>,
-    /// The bitmap subtitles drawn into the video: a stream of the media,
-    /// or of a file beside it.
+    /// The subtitles drawn into the video: bitmap ones, a stream of the
+    /// media or of a file beside it, or text ones the request has drawn.
     pub subtitles: Option<SubtitleSource>,
     /// Seconds the sound is sent after the picture (negative: before it).
     pub audio_delay: f64,
@@ -255,11 +257,18 @@ fn audio_name(codec: AudioCodec) -> &'static str {
 
 /// The plan for playing the streams `request` picks of `media` on the
 /// device it goes to, with as much of what else it asks as the device can
-/// be given: bitmap subtitles and adjustments have the video re-encoded
-/// for them, and a sound delay has the media sent other than as it is.
+/// be given: bitmap subtitles, text ones it has always drawn in and
+/// adjustments have the video re-encoded for them, and a sound delay has
+/// the media sent other than as it is.
 pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
-    let draw =
-        bitmaps(media, request.subtitles.as_ref()).is_some() || request.adjustments.is_some();
+    let always_text = request.text.as_ref().is_some_and(|text| text.always);
+    let draw = bitmaps(media, request.subtitles.as_ref()).is_some()
+        || (always_text
+            && request
+                .subtitles
+                .as_ref()
+                .is_some_and(|s| is_text(media, s)))
+        || request.adjustments.is_some();
     let delay = request.audio_delay != 0.0;
     if draw
         && let Ok(plan) = planned(media, request, true, delay)
@@ -370,7 +379,7 @@ fn planned(
         .transpose()?;
     Ok(Plan {
         delivery,
-        subtitles: drawn(media, video.as_ref(), request.subtitles.as_ref()),
+        subtitles: drawn(media, video.as_ref(), request),
         audio: audio
             .map(|stream| plan_audio(media, stream, profile, format(delivery)))
             .transpose()?,
@@ -406,14 +415,31 @@ fn adjusted(video: Option<&VideoPlan>, adjustments: Option<Adjustments>) -> Opti
     adjustments.filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
 }
 
-/// The `subtitles` drawn into `video`: bitmap subtitles, where the video
-/// is re-encoded.
+/// The subtitles `request` picks drawn into `video`, where it's
+/// re-encoded: bitmap subtitles, or text ones it has drawn.
 fn drawn(
     media: &MediaInfo,
     video: Option<&VideoPlan>,
-    subtitles: Option<&SubtitleSource>,
+    request: &CastRequest,
 ) -> Option<SubtitleSource> {
-    bitmaps(media, subtitles).filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
+    let subtitles = request.subtitles.as_ref();
+    let text = subtitles.filter(|subtitles| request.text.is_some() && is_text(media, subtitles));
+    bitmaps(media, subtitles)
+        .or_else(|| text.cloned())
+        .filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
+}
+
+/// Whether `subtitles` are text: a text subtitle stream of `media`, a
+/// file's, or the captions a video stream's packets carry.
+pub(crate) fn is_text(media: &MediaInfo, subtitles: &SubtitleSource) -> bool {
+    match subtitles {
+        SubtitleSource::Track(index) => matches!(
+            media.stream(*index).map(|stream| &stream.kind),
+            Some(StreamKind::Subtitle { text: true })
+        ),
+        SubtitleSource::File { .. } | SubtitleSource::Captions(..) => true,
+        SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => false,
+    }
 }
 
 /// `subtitles`, if they're bitmaps: a bitmap subtitle stream of
@@ -519,9 +545,9 @@ fn plan_video(
     encoded_video(info, stream, profile, segments, adjustments)
 }
 
-/// Re-encode the video `plan` copies, with the bitmap subtitles and
-/// adjustments `request` asks for it can now have, turned and shaped as
-/// its file says: for video with keyframes too far apart to cut it at.
+/// Re-encode the video `plan` copies, with the subtitles and adjustments
+/// `request` asks for it can now have, turned and shaped as its file
+/// says: for video with keyframes too far apart to cut it at.
 pub(crate) fn re_encode_video(
     plan: &mut Plan,
     media: &MediaInfo,
@@ -542,7 +568,7 @@ pub(crate) fn re_encode_video(
         segments,
         adjustments.as_ref(),
     )?);
-    plan.subtitles = drawn(media, plan.video.as_ref(), request.subtitles.as_ref());
+    plan.subtitles = drawn(media, plan.video.as_ref(), request);
     plan.adjustments = adjusted(plan.video.as_ref(), adjustments);
     Ok(())
 }

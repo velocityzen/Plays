@@ -6432,6 +6432,7 @@ dependencies = [
  "ffmpeg-link",
  "ffmpeg-next",
  "ffmpeg-safe",
+ "gpui",
  "hdr",
  "hegeltest",
  "log",

@@ -1,6 +1,6 @@
 //! Casting: the protocols that look for TVs and speakers to cast to, the
-//! devices they have found, with what each shows, and the AirPlay TVs
-//! paired with.
+//! devices they have found, with what each shows, the AirPlay TVs paired
+//! with, and how subtitles go.
 
 use std::sync::Arc;
 
@@ -110,6 +110,19 @@ impl Pane for CastingPane {
             found.push(row(label, Some(hint.into()), theme, div()));
         }
 
+        let subtitles = row(
+            "Draw text subtitles into the video",
+            Some(
+                "Places and styles them as here, re-encoding the video for them. They're drawn \
+                 in anyway where it's re-encoded."
+                    .into(),
+            ),
+            theme,
+            div().debug_selector(|| "draw-text-subtitles".into()).child(
+                Switch::new("draw-text-subtitles", s.casting.draw_text_subtitles)
+                    .on_toggle(|&on, _, cx| set("casting.draw_text_subtitles", on, cx)),
+            ),
+        );
         let mut groups = vec![
             group(Some("Look for devices with"), theme, switches),
             group(Some("Found"), theme, found),
@@ -118,6 +131,7 @@ impl Pane for CastingPane {
         if !paired.is_empty() {
             groups.push(group(Some("Paired"), theme, paired));
         }
+        groups.push(group(Some("Subtitles"), theme, vec![subtitles]));
         groups
     }
 }

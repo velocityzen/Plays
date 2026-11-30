@@ -152,7 +152,14 @@ impl Laid {
     ) -> Self {
         let style = layout.style.clamped();
         let family = family(&style, &layout.font);
-        let marks = text_marks(cues, &style, &family, place, &mut places, window);
+        let marks = text_marks(
+            cues,
+            &style,
+            &family,
+            place,
+            &mut places,
+            window.text_system(),
+        );
         Self {
             cues: cues.clone(),
             style: layout.style.clone(),

@@ -22,8 +22,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use ffmpeg::codec::subtitle::{self as rect, Rect};
-use ffmpeg::format::context::Input;
-use ffmpeg::{Packet, Rational, codec, media};
+use ffmpeg::{Packet, Rational, codec};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::SubtitleText;
 use subtitles::ass::{self, Defaults, Script};
@@ -37,21 +36,6 @@ use subtitles::webvtt::{self, CueBox, Sheet, matroska};
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
 
 const AV_TIME_BASE: f64 = 1_000_000.0;
-/// The media types of attachments taken as fonts, as mpv takes them.
-const FONT_TYPES: [&str; 9] = [
-    "application/x-truetype-font",
-    "application/vnd.ms-opentype",
-    "application/x-font-ttf",
-    "application/x-font",
-    "application/font-sfnt",
-    "font/collection",
-    "font/otf",
-    "font/sfnt",
-    "font/ttf",
-];
-/// How the names of attachments taken as fonts whatever their type end.
-const FONT_ENDINGS: [&str; 4] = [".ttf", ".ttc", ".otf", ".otc"];
-
 /// A decoded `AVSubtitle`, freed when dropped.
 struct Decoded(ffmpeg::Subtitle);
 
@@ -498,30 +482,6 @@ impl SubtitleDecoder {
             None => bitmap,
         })
     }
-}
-
-/// The fonts `input`'s attachments hold, as mpv takes them: those of a
-/// font's media type, or named as fonts are.
-pub fn attached_fonts(input: &Input) -> Vec<Vec<u8>> {
-    input
-        .streams()
-        .filter(|stream| {
-            let metadata = stream.metadata();
-            let tag = |key| ffmpeg_safe::tag(&metadata, key);
-            stream.parameters().medium() == media::Type::Attachment
-                && (tag(c"mimetype").is_some_and(|kind| FONT_TYPES.contains(&kind.as_str()))
-                    || tag(c"filename").is_some_and(|name| {
-                        FONT_ENDINGS.iter().any(|ending| {
-                            name.len() > ending.len()
-                                && name
-                                    .get(name.len() - ending.len()..)
-                                    .is_some_and(|end| end.eq_ignore_ascii_case(ending))
-                        })
-                    }))
-        })
-        .map(|stream| ffmpeg_safe::extradata(&stream.parameters()).to_vec())
-        .filter(|font| !font.is_empty())
-        .collect()
 }
 
 /// What a VobSub track's index, its header, says of how it shows; nothing

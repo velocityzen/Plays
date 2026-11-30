@@ -182,7 +182,7 @@ fn any_lines_in_any_style_lay_out_where_they_can_be_drawn(tc: TestCase) {
             &family,
             &place,
             &mut Places::default(),
-            window,
+            window.text_system(),
         )
     });
     cx.quit();

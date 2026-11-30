@@ -86,7 +86,7 @@ fn lay_out(cues: &[Arc<CueContent>], window: &mut Window) -> Vec<Paint> {
         picture,
         None,
         &mut Places::default(),
-        window,
+        window.text_system(),
     )
 }
 
