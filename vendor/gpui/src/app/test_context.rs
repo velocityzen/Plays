@@ -874,6 +874,16 @@ impl VisualTestContext {
         self.test_window(self.window).resized_from()
     }
 
+    /// Plays: the window dragged onto display `id`, as someone at the
+    /// screen would, out of full screen; told it moved.
+    pub fn simulate_move_to(&self, id: DisplayId) {
+        let display = Platform::displays(&*self.test_platform)
+            .into_iter()
+            .find(|display| display.id() == id)
+            .expect("a display connected");
+        self.test_window(self.window).simulate_move_to(display);
+    }
+
     /// Plays: how many times the window was moved, as
     /// `Window::start_window_move` asked.
     pub fn moves(&self) -> usize {

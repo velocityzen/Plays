@@ -158,6 +158,9 @@ pub struct Workspace {
     place: Option<place::Place>,
     /// Where it was before Output Device put it full screen elsewhere.
     home: Option<place::Home>,
+    /// The display it was on as it last moved, but while Output Device had
+    /// it away, its sound following it from there (`note_display`).
+    on_display: Option<u32>,
     /// The speakers of the display Output Device sent it to, which its
     /// blocks without an output of their own play through instead of the
     /// app's, and that output's mixer.
@@ -250,6 +253,7 @@ impl Workspace {
         let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
             this.note_place(window, cx);
             this.note_size(window, cx);
+            this.note_display(window, cx);
         });
         cx.on_release(|this, cx| {
             this.closed(cx);
@@ -311,6 +315,7 @@ impl Workspace {
             moving_to: None,
             place: place::Place::of(window, cx),
             home: None,
+            on_display: displays::of(window, cx),
             display_sound: None,
             gamma: cx.global::<Settings>().gamma(),
             _settings_subscription: settings_subscription,

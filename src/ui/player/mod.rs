@@ -165,6 +165,9 @@ pub struct PlayerView {
     /// its window's: the app's, or a display's speakers. It takes it along
     /// to another window.
     sound: Option<AudioDevice>,
+    /// The speakers of the display its window follows, which it plays
+    /// through unless it has an output of its own.
+    display_sound: Option<AudioDevice>,
     /// Where the picture was pressed, while that may yet move the window.
     window_press: Option<Point<Pixels>>,
     /// Drawing it panicked, while the file it had opened then (counted by
@@ -328,6 +331,7 @@ impl PlayerView {
             controls_width: Rc::default(),
             cast_open: false,
             sound: None,
+            display_sound: None,
             window_press: None,
             drawing_failed: None,
             stays: false,
@@ -686,9 +690,16 @@ impl PlayerView {
     }
 
     /// Play into `mixer` from now on: that of `device`, its own output, or
-    /// with `None` its window's.
-    pub fn play_into(&mut self, mixer: Option<Arc<Mixer>>, device: Option<AudioDevice>) {
+    /// with `None` its window's; `display`, the speakers its window
+    /// follows, if any.
+    pub fn play_into(
+        &mut self,
+        mixer: Option<Arc<Mixer>>,
+        device: Option<AudioDevice>,
+        display: Option<AudioDevice>,
+    ) {
         self.playback.set_mixer(mixer);
+        self.display_sound = display;
         self.sound = device;
     }
 

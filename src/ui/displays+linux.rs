@@ -13,6 +13,11 @@ pub fn names() -> Vec<(u32, String)> {
     Vec::new()
 }
 
+/// No: only macOS says which display is the computer's own.
+pub fn is_built_in(_: u32) -> bool {
+    false
+}
+
 /// Nothing: gpui moves a window going full screen.
 pub fn move_to(_: &Window, _: u32, _: &App) {}
 

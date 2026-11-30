@@ -41,6 +41,8 @@ use crate::ui::theme::{Theme, UiFont};
 
 /// What a Bluetooth output says it is.
 const BLUETOOTH: &str = "Bluetooth";
+/// What the speakers of the display a block's window follows say.
+const FOLLOWS_DISPLAY: &str = "Follows the display";
 
 /// A block's cast.
 pub(super) struct Cast {
@@ -596,7 +598,8 @@ impl PlayerView {
     }
 
     /// The app's output, saying which it is, then `outputs`, its own
-    /// checked, and listed too while it isn't connected; then the devices
+    /// checked, and listed too while it isn't connected, or else the
+    /// display's speakers its window follows; then the devices
     /// that play its sound alone (`devices`). The one it's cast to is
     /// checked instead, its picture with it or not, and listed while it
     /// isn't an output. Picking an output plays the block here, through it
@@ -609,9 +612,10 @@ impl PlayerView {
     ) -> Vec<AnyElement> {
         let casting = self.casting().cloned();
         let own = self.sound.clone().filter(|_| casting.is_none());
+        let display = (self.display_sound.clone()).filter(|_| casting.is_none() && own.is_none());
         let app = cx.global::<Settings>().audio_output.device.as_ref();
         let app = app.map_or_else(|| "System Default".to_owned(), |app| app.name.clone());
-        let same = casting.is_none() && own.is_none();
+        let same = casting.is_none() && own.is_none() && display.is_none();
         let mut rows = vec![sound_row(
             MenuRow::new("sound-app", output::SAME_AS_APP).detail(
                 div()
@@ -632,14 +636,26 @@ impl PlayerView {
                 .as_ref()
                 .is_some_and(|cast| is_cast_to(&output.id, cast));
             cast_listed |= cast_here;
-            let checked = cast_here || own.as_ref().is_some_and(|own| own.id == output.id);
+            let follows = display
+                .as_ref()
+                .is_some_and(|display| display.id == output.id);
+            let checked =
+                cast_here || follows || own.as_ref().is_some_and(|own| own.id == output.id);
             let mut row = MenuRow::new(
                 ElementId::Name(format!("sound-{i}").into()),
                 output.name.clone(),
             );
             // As the devices say theirs: a speaker also cast to, with DLNA
-            // say, is told apart.
-            if let Some(kind) = says(&output) {
+            // say, is told apart. The display's speakers its window follows
+            // say so instead.
+            if follows {
+                row = row.detail(
+                    div()
+                        .debug_selector(move || format!("sound-{i}-follows"))
+                        .text_xs()
+                        .child(FOLLOWS_DISPLAY),
+                );
+            } else if let Some(kind) = says(&output) {
                 row = row.detail(
                     div()
                         .debug_selector(move || format!("sound-{i}-kind"))

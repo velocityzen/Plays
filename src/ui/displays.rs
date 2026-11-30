@@ -26,6 +26,8 @@ pub struct DisplayInfo {
     pub name: String,
     /// Where it is, as gpui has displays' bounds.
     pub bounds: Bounds<Pixels>,
+    /// It's the computer's own, a laptop's: as macOS says; never elsewhere.
+    pub built_in: bool,
 }
 
 /// The displays connected, in the system's order.
@@ -46,6 +48,7 @@ pub fn list(cx: &App) -> Vec<DisplayInfo> {
                 id,
                 name,
                 bounds: display.bounds(),
+                built_in: os::is_built_in(id),
             }
         })
         .collect()

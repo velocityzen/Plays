@@ -95,8 +95,9 @@ impl Pane for AudioPane {
             "Play on the display's speakers",
             Some(
                 "A window Output Device puts full screen on another display, such as a \
-                 TV, plays through its speakers until it comes back, unless it has an \
-                 output of its own."
+                 TV, plays through its speakers until it comes back. One dragged to \
+                 another display takes its sound from one display's speakers to the \
+                 other's, a laptop's own among them. Not one with an output of its own."
                     .into(),
             ),
             theme,

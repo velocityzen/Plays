@@ -558,6 +558,7 @@ fn outputs_devices_and_casts_are_told_as_found_and_started(cx: &mut TestAppConte
                 id: "speakers".into(),
                 name: "Speakers".into(),
                 bluetooth: false,
+                built_in_speakers: false,
             }],
             cx,
         );

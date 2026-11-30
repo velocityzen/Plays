@@ -414,8 +414,9 @@ pub struct Settings {
     pub master_volume: f32,
     pub audio_output: AudioOutputSettings,
     /// A window Output Device puts full screen on another display plays
-    /// through that display's speakers while it is there, unless it plays
-    /// through an output picked for it.
+    /// through that display's speakers while it is there, and one dragged
+    /// to another display takes its sound from one display's speakers to
+    /// the other's, unless it plays through an output picked for it.
     pub sound_follows_display: bool,
     pub music_mode: MusicMode,
     pub casting: CastingSettings,

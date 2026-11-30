@@ -52,6 +52,7 @@ pub fn not_connected(paired: &[Paired], outputs: &[DeviceInfo]) -> Vec<DeviceInf
             id: output_id(&device.address),
             name: device.name.clone(),
             bluetooth: true,
+            built_in_speakers: false,
         })
         .filter(|device| !outputs.iter().any(|output| output.id == device.id))
         .collect()

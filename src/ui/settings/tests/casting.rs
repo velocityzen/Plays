@@ -15,6 +15,7 @@ fn output(id: &str, name: &str) -> DeviceInfo {
         id: id.into(),
         name: name.into(),
         bluetooth: false,
+        built_in_speakers: false,
     }
 }
 

@@ -55,11 +55,13 @@ fn connected() -> Vec<DeviceInfo> {
         id: "coreaudio:Speakers".into(),
         name: HERE.into(),
         bluetooth: false,
+        built_in_speakers: false,
     }];
     all.extend(CONNECTED.lock().unwrap().iter().map(|id| DeviceInfo {
         id: id.clone(),
         name: name_of(id).into(),
         bluetooth: true,
+        built_in_speakers: false,
     }));
     all
 }

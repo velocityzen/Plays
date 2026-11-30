@@ -258,6 +258,16 @@ fn buffered(window: WindowHandle<Workspace>, cx: &mut TestAppContext) -> bool {
     })
 }
 
+/// One of this computer's outputs, by id and name.
+fn device(id: &str, name: &str) -> DeviceInfo {
+    DeviceInfo {
+        id: id.into(),
+        name: name.into(),
+        bluetooth: false,
+        built_in_speakers: false,
+    }
+}
+
 #[gpui::test]
 fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
     let TwoFiles {
@@ -347,14 +357,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
     );
 
     // Its own output, once picked.
-    cx.update(|_, cx| {
-        let desk = DeviceInfo {
-            id: "desk".into(),
-            name: "Desk".into(),
-            bluetooth: false,
-        };
-        AudioEngine::set_devices(vec![desk], cx);
-    });
+    cx.update(|_, cx| AudioEngine::set_devices(vec![device("desk", "Desk")], cx));
     on_block(
         &mut cx,
         "output.set_block_device",
@@ -416,16 +419,12 @@ fn output_display_and_cast_ls_list_whats_there(cx: &mut TestAppContext) {
         id,
         name: name.into(),
         bounds: Bounds::new(point(px(x), px(0.)), size(px(1920.), px(1080.))),
+        built_in: false,
     };
     let fake = FakeTarget::default();
     let tv = fake.add("Living Room", Shows::Video);
     fake.add("Kitchen", Shows::Sound);
     cx.update(|_, cx| {
-        let device = |id: &str, name: &str| DeviceInfo {
-            id: id.into(),
-            name: name.into(),
-            bluetooth: false,
-        };
         let outputs = vec![
             device("desk", "Desk"),
             device("airplay:00-00-5e-00-53-01", "Den"),

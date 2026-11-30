@@ -5,6 +5,7 @@ fn display(id: u32, name: &str) -> DisplayInfo {
         id,
         name: name.to_owned(),
         bounds: Bounds::default(),
+        built_in: false,
     }
 }
 

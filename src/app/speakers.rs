@@ -176,6 +176,7 @@ impl Speakers {
                 id: format!("{PREFIX}{}", receiver.id),
                 name: receiver.name,
                 bluetooth: false,
+                built_in_speakers: false,
             })
             .collect()
     }

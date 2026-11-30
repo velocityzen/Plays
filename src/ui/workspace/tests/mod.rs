@@ -1046,6 +1046,7 @@ fn black_out_covers_the_displays_as_last_looked_at(cx: &mut TestAppContext) {
         id: 7,
         name: "Projector".into(),
         bounds: Bounds::new(point(px(3000.), px(0.)), size(px(1280.), px(720.))),
+        built_in: false,
     };
     cx.update(|window, cx| {
         let mut seen = displays::list(cx);

@@ -43,6 +43,11 @@ pub fn is_bluetooth(_: &str) -> bool {
     false
 }
 
+/// No: only macOS says which are the computer's own speakers.
+pub fn is_built_in_speakers(_: &str) -> bool {
+    false
+}
+
 /// 0: only macOS says.
 pub fn device_latency(_: &cpal::Device) -> u32 {
     0

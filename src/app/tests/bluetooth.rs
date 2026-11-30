@@ -37,11 +37,13 @@ fn lists_those_not_connected() {
             id: "coreaudio:BuiltInSpeakerDevice".into(),
             name: "MacBook Pro Speakers".into(),
             bluetooth: false,
+            built_in_speakers: false,
         },
         DeviceInfo {
             id: "coreaudio:00-00-5E-00-53-02:output".into(),
             name: "Pods".into(),
             bluetooth: true,
+            built_in_speakers: false,
         },
     ];
     assert_eq!(
@@ -50,6 +52,7 @@ fn lists_those_not_connected() {
             id: "coreaudio:00-00-5E-00-53-01:output".into(),
             name: "Radio".into(),
             bluetooth: true,
+            built_in_speakers: false,
         }]
     );
 }

@@ -687,6 +687,7 @@ fn check(namespace: &str, cx: &mut TestAppContext) {
                 id: "speakers".into(),
                 name: "Speakers".into(),
                 bluetooth: false,
+                built_in_speakers: false,
             }],
             cx,
         );

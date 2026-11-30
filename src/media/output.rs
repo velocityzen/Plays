@@ -44,6 +44,9 @@ pub struct DeviceInfo {
     pub name: String,
     /// It's connected by Bluetooth.
     pub bluetooth: bool,
+    /// It's the computer's own speakers, a laptop's, rather than headphones
+    /// plugged into it: as macOS says; never elsewhere.
+    pub built_in_speakers: bool,
 }
 
 /// A mixer for an output, at `master_volume`, made before the output so
@@ -71,6 +74,7 @@ fn listed() -> Vec<DeviceInfo> {
                         .as_ref()
                         .map_or_else(|| device.to_string(), |d| d.name().to_owned()),
                     bluetooth: is_bluetooth(&id, description.as_ref()),
+                    built_in_speakers: os::is_built_in_speakers(id.id()),
                     id: id.to_string(),
                 })
             })

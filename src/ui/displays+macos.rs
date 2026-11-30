@@ -70,6 +70,23 @@ pub fn names() -> Vec<(u32, String)> {
     }
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGDisplayIsBuiltin(display: u32) -> u32;
+}
+
+/// Whether display `id` is the Mac's own, asked on the main thread only,
+/// as `names` is: tests' displays aren't the screens, though their ids
+/// may be a screen's.
+pub fn is_built_in(id: u32) -> bool {
+    // SAFETY: NSThread says which thread this is from any, and Core
+    // Graphics answers for any id, one of no display with 0.
+    unsafe {
+        let main: BOOL = msg_send![class!(NSThread), isMainThread];
+        main == YES && CGDisplayIsBuiltin(id) != 0
+    }
+}
+
 /// The screen's `CGDirectDisplayID`.
 unsafe fn number(screen: *mut Object) -> Option<u32> {
     // SAFETY: as in `names`.

@@ -150,11 +150,13 @@ fn a_tv_cast_to_is_checked_for_the_sound_as_the_output_it_is_too(cx: &mut TestAp
             id: "desk".into(),
             name: "Desk".into(),
             bluetooth: false,
+            built_in_speakers: false,
         },
         DeviceInfo {
             id: format!("airplay:{}", found.id),
             name: found.name,
             bluetooth: false,
+            built_in_speakers: false,
         },
     ];
     cx.update(|_, cx| AudioEngine::set_devices(outputs, cx));

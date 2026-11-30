@@ -397,7 +397,8 @@ before. The test platform counts `activate` calls, and
 app was brought forward. `TestAppContext::add_display` connects
 another display, after the main one, and `remove_display` disconnects it;
 `displays()` lists them all, and a window opens on the one its options ask
-for (`src/platform/test/display.rs` too).
+for (`src/platform/test/display.rs` too). `VisualTestContext::simulate_move_to`
+drags the window onto another display and says it moved.
 `src/interactive.rs`: `ExternalPaths::for_test` (test builds only) makes
 the files the system drags in, whose paths are gpui's own to set, so a
 test can drop them on a window with `FileDropEvent`, as the system does.

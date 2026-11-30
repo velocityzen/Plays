@@ -125,6 +125,19 @@ impl TestWindow {
         self.0.lock().minimized
     }
 
+    /// Plays: dragged onto `display`, and told it moved, as a system tells
+    /// it.
+    pub fn simulate_move_to(&self, display: Rc<dyn PlatformDisplay>) {
+        let mut lock = self.0.lock();
+        lock.display = display;
+        let Some(mut callback) = lock.moved_callback.take() else {
+            return;
+        };
+        drop(lock);
+        callback();
+        self.0.lock().moved_callback = Some(callback);
+    }
+
     pub fn simulate_resize(&mut self, size: Size<Pixels>) {
         let scale_factor = self.scale_factor();
         let mut lock = self.0.lock();

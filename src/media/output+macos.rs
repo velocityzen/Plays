@@ -28,6 +28,13 @@ const TRANSPORT_TYPE: u32 = u32::from_be_bytes(*b"tran");
 /// `kAudioDeviceTransportTypeBluetooth` and
 /// `kAudioDeviceTransportTypeBluetoothLE`, 'blue' and 'blea'.
 const BLUETOOTH: [u32; 2] = [u32::from_be_bytes(*b"blue"), u32::from_be_bytes(*b"blea")];
+/// `kAudioDeviceTransportTypeBuiltIn`, 'bltn'.
+const BUILT_IN: u32 = u32::from_be_bytes(*b"bltn");
+/// `kAudioDevicePropertyDataSource`, 'ssrc'.
+const DATA_SOURCE: u32 = u32::from_be_bytes(*b"ssrc");
+/// The data source of a Mac's own speakers, 'ispk', rather than of
+/// headphones plugged into it, 'hdpn'.
+const INTERNAL_SPEAKER: u32 = u32::from_be_bytes(*b"ispk");
 
 #[repr(C)]
 struct PropertyAddress {
@@ -92,20 +99,16 @@ fn device(uid: &str) -> Option<u32> {
     (status == 0 && device != 0).then_some(device)
 }
 
-/// Whether the device whose UID is `uid` is connected by Bluetooth,
-/// Classic or LE; not if it can't be read.
-pub fn is_bluetooth(uid: &str) -> bool {
-    let Some(device) = device(uid) else {
-        return false;
-    };
+/// The UInt32 `device` has for `selector` in `scope`, if it can be read.
+fn number(device: u32, selector: u32, scope: u32) -> Option<u32> {
     let address = PropertyAddress {
-        selector: TRANSPORT_TYPE,
-        scope: SCOPE_GLOBAL,
+        selector,
+        scope,
         element: ELEMENT_MAIN,
     };
-    let mut transport = 0u32;
+    let mut number = 0u32;
     let mut size = size_of::<u32>() as u32;
-    // SAFETY: the answer is a UInt32, which `transport` holds.
+    // SAFETY: the answer is a UInt32, which `number` holds.
     let status = unsafe {
         AudioObjectGetPropertyData(
             device,
@@ -113,10 +116,28 @@ pub fn is_bluetooth(uid: &str) -> bool {
             0,
             std::ptr::null(),
             &mut size,
-            (&raw mut transport).cast(),
+            (&raw mut number).cast(),
         )
     };
-    status == 0 && BLUETOOTH.contains(&transport)
+    (status == 0).then_some(number)
+}
+
+/// Whether the device whose UID is `uid` is connected by Bluetooth,
+/// Classic or LE; not if it can't be read.
+pub fn is_bluetooth(uid: &str) -> bool {
+    device(uid)
+        .and_then(|device| number(device, TRANSPORT_TYPE, SCOPE_GLOBAL))
+        .is_some_and(|transport| BLUETOOTH.contains(&transport))
+}
+
+/// Whether the device whose UID is `uid` is the Mac's own speakers: built
+/// in, and playing through its speakers rather than headphones (an Intel
+/// Mac's one output plays through either); not if it can't be read.
+pub fn is_built_in_speakers(uid: &str) -> bool {
+    device(uid).is_some_and(|device| {
+        number(device, TRANSPORT_TYPE, SCOPE_GLOBAL) == Some(BUILT_IN)
+            && number(device, DATA_SOURCE, SCOPE_OUTPUT) == Some(INTERNAL_SPEAKER)
+    })
 }
 
 /// The most latency, in frames, of the output streams of the device
