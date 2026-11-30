@@ -337,7 +337,7 @@ flowchart LR
   style (`layout.rs`) or as its script has it (`styled.rs`), painted over
   a block's picture and the Settings preview, or with no window into a
   picture's size for gpui's renderer to draw off screen into screenshots
-  (`paint.rs`), and drawn into pixels for Picture in Picture and casts,
+  and Picture in Picture (`paint.rs`), and drawn into pixels for casts,
   clipped through a target that takes only what's in, an ASS line's
   outline and shadow each drawn apart as one shape, blurred by gpui's
   kernels (`raster.rs`); the picture's framing is Plays'
@@ -505,8 +505,8 @@ flowchart TB
   shader
 - `src/ui/pip/` (macOS): frames to an `AVSampleBufferDisplayLayer` that
   `AVPictureInPictureController` shows, pumped on a timer of its own,
-  framed as the block frames them, Dolby Vision reshaped to HDR10, gamma
-  and subtitles drawn in
+  framed as the block frames them, then Dolby Vision reshaped to HDR10,
+  gamma bent and subtitles laid over in one Metal pass (`compose.rs`)
 - `src/ui/settings/`: a file per pane; controls set through `app.settings.set`
 - `src/ui/palette/`: command palette and Go to…, listing what can run there
 - `src/ui/displays.rs`, `blackout/`: displays, and blacking out the others

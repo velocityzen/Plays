@@ -12,7 +12,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use futures::future::{self, Either};
 use gpui::{Bounds, Context, Point, Task, Window};
-use subtitles::render::{Places, raster};
+use subtitles::render::Places;
 use subtitles::{CueContent, Showing};
 
 use super::{PlayerEvent, PlayerView};
@@ -241,54 +241,26 @@ impl PlayerView {
             framing: *framing,
             size,
         };
-        let subtitles = self.subtitles_for(&layout, &mut places, window, cx);
-        if let Some(session) = &mut self.pip {
-            session.pip.set_subtitles(subtitles);
-            session.laid_out = Some(layout);
-            session.places = places;
-        }
-    }
-
-    /// The cues showing, laid out as `layout` says, their lines that
-    /// collide where `places` had them if they still can be; `None` if
-    /// nothing shows.
-    fn subtitles_for(
-        &self,
-        layout: &Layout,
-        places: &mut Places,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Subtitles> {
-        if self.cues.is_empty() {
-            return None;
-        }
-        let (width, height) = layout.size;
         let font = Theme::get(window, cx).font;
-        let text = raster::text_overlay(
-            &self.cues,
-            &layout.style,
-            &font,
-            (width as f32, height as f32),
-            Some(&layout.framing),
-            places,
-            window.text_system(),
-        );
-        let bitmaps: Vec<_> = self
-            .cues
-            .iter()
-            .flat_map(|cue| &cue.bitmaps)
-            .map(|bitmap| {
-                let rect = bitmap.rect_on(layout.framing.aspect());
-                let (rect, sampling) = layout.framing.place(rect);
-                (bitmap.image.clone(), rect, sampling)
-            })
-            .collect();
-        (!text.is_empty() || !bitmaps.is_empty()).then(|| Subtitles {
-            size: layout.size,
-            text,
-            bitmaps,
-            text_system: cx.text_system().clone(),
-        })
+        let fonts = cx.text_system().clone();
+        let Some(session) = &mut self.pip else {
+            return;
+        };
+        // Its lines that collide go where `places` had them if they still
+        // can be.
+        let subtitles = (!layout.cues.is_empty()).then(|| Subtitles {
+            size,
+            cues: &layout.cues,
+            style: &layout.style,
+            font: &font,
+            framing: &layout.framing,
+            places: &mut places,
+            text_system: window.text_system(),
+            fonts,
+        });
+        session.pip.set_subtitles(subtitles);
+        session.laid_out = Some(layout);
+        session.places = places;
     }
 
     pub(crate) fn on_pip_event(

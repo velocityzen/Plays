@@ -249,7 +249,7 @@ mod tests;
 - `src/media/decoder/tests/`: cover files and tags, timestamps, seeks, frame conversion
 - `src/ui/tests/`: screenshots, framing, PQ and HLG math, the text field and IME
 - `src/ui/components/tests/`: panels' looks in pixels, `gpui::render_offscreen` (macOS)
-- `src/ui/pip/tests/`: Picture in Picture's subtitles
+- `src/ui/pip/tests/`: Picture in Picture's frames, made on the GPU
 - `src/ui/player/tests/`: a block's controls, console, notes, playlist, delays, speed,
   skipping
 - `src/ui/blackout/tests/`: blacking out the other displays

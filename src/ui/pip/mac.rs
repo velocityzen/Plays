@@ -12,22 +12,22 @@
 //! player says they are due. The layer's timebase only follows playback for
 //! the window's progress bar. VideoToolbox surfaces go tagged with their
 //! colors (HDR included); converted frames are copied into BGRA buffers.
-//! Turned or mirrored videos are turned on the GPU first, from macOS 13;
-//! before, on the CPU once they are scaled down (`turn`). Frames are
-//! cropped and shaped as the block shows them, on the GPU, and once the
-//! window is open scaled to its size in pixels, subtitles or not; a
-//! surface's gamma is bent into them (`gamma`), and the subtitles showing
-//! drawn in (`burn_in`); Dolby Vision is reshaped into plain HDR10 first
-//! (`reshape`). Each time their size changes, AVKit lays the video out
-//! anew, zoomed, until `follow_window` puts it back.
+//! Turned or mirrored videos are turned by VideoToolbox first, from macOS
+//! 13. Frames are cropped and shaped as the block shows them, on the GPU,
+//! and once the window is open scaled to its size in pixels, subtitles or
+//! not; then, in one pass on the GPU (`compose`), Dolby Vision is reshaped
+//! into plain HDR10, a surface's gamma bent into them, the subtitles
+//! showing laid over, and, before macOS 13, they're turned. Each time
+//! their size changes, AVKit lays the video out anew, zoomed, until
+//! `follow_window` puts it back.
 
 // objc's message macros test a `cargo-clippy` feature this crate doesn't have.
 #![allow(unexpected_cfgs)]
 
 use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ptr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use std::{ptr, slice};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use core_foundation::array::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef};
@@ -50,26 +50,23 @@ use core_video::image_buffer::{
     kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVImageBufferYCbCrMatrix_ITU_R_2020,
 };
 use core_video::pixel_buffer::{
-    CVPixelBuffer, CVPixelBufferKeys, CVPixelBufferRef, kCVPixelBufferLock_ReadOnly,
-    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+    CVPixelBuffer, CVPixelBufferKeys, CVPixelBufferRef, kCVPixelFormatType_32BGRA,
+    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
     kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
     kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
     kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
 };
 use core_video::pixel_buffer_pool::CVPixelBufferPool;
 use futures::channel::mpsc::UnboundedSender;
-use gpui::{Bounds, Pixels, RenderImage, Window};
+use gpui::{Bounds, OffscreenRenderer, Pixels, RenderImage, Window};
 use objc::declare::ClassDecl;
 use objc::runtime::{BOOL, Class, NO, Object, Protocol, Sel, YES};
 use objc::{Encode, Encoding, class, msg_send, sel, sel_impl};
 use parking_lot::Mutex;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use subtitles::render::raster;
+use subtitles::render::{paint_cues, picture_painter};
 
-use super::burn_in::{Overlay, Sample, Ycc};
-use super::gamma::Curve;
-use super::reshape;
-use super::turn::turn;
+use super::compose::{Composer, Layout, Work, Ycc};
 use super::{PipEvent, Playback, Subtitles};
 use crate::media::dovi::Reshaping;
 use crate::media::hdr::Transfer;
@@ -865,9 +862,9 @@ impl Pip {
         Ok(buffer)
     }
 
-    /// `buffer` turned to `orientation` on the GPU, and how it is still to
-    /// be turned: upright, or all of it where the GPU can't, which
-    /// `Fitting` does once it is scaled down.
+    /// `buffer` turned to `orientation` by VideoToolbox, and how it is
+    /// still to be turned: upright, or all of it where VideoToolbox can't,
+    /// which `Fitting` does once it is scaled down.
     fn turn(
         &mut self,
         buffer: CVPixelBuffer,
@@ -880,8 +877,8 @@ impl Pip {
             self.turning = match Turner::new() {
                 Ok(turner) => Turning::Gpu(turner),
                 Err(err) => {
-                    log::info!("Picture in Picture turns videos on the CPU: {err:#}");
-                    Turning::Cpu
+                    log::info!("Picture in Picture turns videos as it makes frames: {err:#}");
+                    Turning::AsMade
                 }
             };
         }
@@ -891,7 +888,7 @@ impl Pip {
         match turner.turn(&buffer, orientation) {
             Ok(turned) => (turned, Orientation::UPRIGHT),
             Err(err) => {
-                log::warn!("Picture in Picture turns a frame on the CPU: {err:#}");
+                log::warn!("Picture in Picture turns a frame as it makes it: {err:#}");
                 (buffer, orientation)
             }
         }
@@ -1114,17 +1111,8 @@ fn transfer_of(buffer: &CVPixelBuffer) -> Option<Transfer> {
     }
 }
 
-/// How a frame's samples lie, to draw subtitles into them.
-#[derive(Clone, Copy)]
-enum Layout {
-    Bgra,
-    /// 4:2:0 in two planes, a byte a sample.
-    Planes8(Ycc),
-    /// 4:2:0 in two planes, ten bits high in two bytes a sample.
-    Planes16(Ycc),
-}
-
 impl Layout {
+    /// How `buffer`'s samples lie, if the GPU can make frames of it.
     fn of(buffer: &CVPixelBuffer) -> Option<Self> {
         let matrix = tag(buffer, CVImageBufferKeys::YCbCrMatrix);
         // SAFETY: reading CoreVideo's constants.
@@ -1168,182 +1156,14 @@ impl Layout {
             _ => None,
         }
     }
-
-    /// Do `pass` to `buffer`'s samples.
-    ///
-    /// # Safety
-    /// `buffer` must be in this layout, and nothing else using it.
-    unsafe fn apply(self, pass: Pass, buffer: &CVPixelBuffer) -> Result<()> {
-        let status = buffer.lock_base_address(0);
-        ensure!(status == 0, "couldn't lock a pixel buffer (error {status})");
-        // SAFETY: locked, the planes are this memory, apart from each other.
-        let done = unsafe {
-            match self {
-                Self::Bgra => {
-                    let base = buffer.get_base_address().cast::<u8>();
-                    let stride = buffer.get_bytes_per_row();
-                    (!base.is_null()).then(|| {
-                        let pixels = slice::from_raw_parts_mut(base, stride * buffer.get_height());
-                        match pass {
-                            Pass::Overlay(overlay) => overlay.over_bgra(pixels, stride),
-                            Pass::Gamma(curve) => {
-                                curve.bend_bgra(pixels, stride, buffer.get_width());
-                            }
-                            // Dolby Vision never is BGRA, as `Fitting::fit`
-                            // makes sure.
-                            Pass::Reshape(..) => {}
-                        }
-                    })
-                }
-                Self::Planes8(ycc) => apply_planes::<u8>(pass, buffer, ycc),
-                Self::Planes16(ycc) => apply_planes::<u16>(pass, buffer, ycc),
-            }
-        };
-        buffer.unlock_base_address(0);
-        done.context("a pixel buffer has no memory")
-    }
 }
 
-/// What is done to a frame's samples once it is scaled.
-#[derive(Clone, Copy)]
-enum Pass<'a> {
-    /// Subtitles laid over them.
-    Overlay(&'a Overlay),
-    /// Gamma bent into them.
-    Gamma(&'a Curve),
-    /// Dolby Vision reshaped into PQ Y'CbCr.
-    Reshape(&'a Reshaping),
-}
-
-/// Do `pass` to a locked biplanar buffer's samples; `None` if it has no
-/// memory.
-///
-/// # Safety
-/// `buffer` must be locked, and have two planes of `S` samples.
-unsafe fn apply_planes<S: Sample + Send + Sync>(
-    pass: Pass,
-    buffer: &CVPixelBuffer,
-    ycc: Ycc,
-) -> Option<()> {
-    // SAFETY: as the caller says.
-    let plane = |index: usize| unsafe {
-        let base = buffer.get_base_address_of_plane(index).cast::<S>();
-        let stride = buffer.get_bytes_per_row_of_plane(index) / size_of::<S>();
-        let rows = buffer.get_height_of_plane(index);
-        (!base.is_null()).then(|| (slice::from_raw_parts_mut(base, stride * rows), stride))
-    };
-    let (luma, luma_stride) = plane(0)?;
-    let (chroma, chroma_stride) = plane(1)?;
-    match pass {
-        Pass::Overlay(overlay) => overlay.over_ycbcr(luma, luma_stride, chroma, chroma_stride, ycc),
-        Pass::Gamma(curve) => curve.bend_ycbcr(
-            (luma, luma_stride),
-            (chroma, chroma_stride),
-            buffer.get_width(),
-            ycc,
-        ),
-        Pass::Reshape(reshaping) => reshape::reshape(
-            reshaping,
-            (luma, luma_stride),
-            (chroma, chroma_stride),
-            buffer.get_width(),
-            ycc,
-        ),
-    }
-    Some(())
-}
-
-impl Layout {
-    /// Lay `buffer`'s samples into `turned` as `orientation` turns them.
-    ///
-    /// # Safety
-    /// Both must be in this layout, `turned` as big as `buffer` turned,
-    /// and nothing else writing either.
-    unsafe fn turn(
-        self,
-        buffer: &CVPixelBuffer,
-        turned: &CVPixelBuffer,
-        orientation: Orientation,
-    ) -> Result<()> {
-        let status = buffer.lock_base_address(kCVPixelBufferLock_ReadOnly);
-        ensure!(status == 0, "couldn't lock a pixel buffer (error {status})");
-        let status = turned.lock_base_address(0);
-        if status != 0 {
-            buffer.unlock_base_address(kCVPixelBufferLock_ReadOnly);
-            bail!("couldn't lock a pixel buffer (error {status})");
-        }
-        // SAFETY: both locked, in this layout; their planes are apart.
-        let done = unsafe {
-            match self {
-                Self::Bgra => turn_plane::<[u8; 4]>(buffer, turned, None, orientation),
-                Self::Planes8(_) => turn_plane::<u8>(buffer, turned, Some(0), orientation)
-                    .and(turn_plane::<[u8; 2]>(buffer, turned, Some(1), orientation)),
-                Self::Planes16(_) => turn_plane::<u16>(buffer, turned, Some(0), orientation)
-                    .and(turn_plane::<[u16; 2]>(buffer, turned, Some(1), orientation)),
-            }
-        };
-        turned.unlock_base_address(0);
-        buffer.unlock_base_address(kCVPixelBufferLock_ReadOnly);
-        done.context("a pixel buffer has no memory")
-    }
-}
-
-/// Lay a plane of `buffer` (or its one plane, if `None`) into the same
-/// plane of `turned`, samples of `T`, as `orientation` turns it; `None` if
-/// either has no memory.
-///
-/// # Safety
-/// Both must be locked, `turned` writably, with the plane in `T` samples.
-unsafe fn turn_plane<T: Copy + Send + Sync>(
-    buffer: &CVPixelBuffer,
-    turned: &CVPixelBuffer,
-    plane: Option<usize>,
-    orientation: Orientation,
-) -> Option<()> {
-    // SAFETY: the buffers are locked, as the caller says.
-    let of = |buffer: &CVPixelBuffer| unsafe {
-        match plane {
-            Some(index) => (
-                buffer.get_base_address_of_plane(index),
-                buffer.get_bytes_per_row_of_plane(index) / size_of::<T>(),
-                buffer.get_width_of_plane(index),
-                buffer.get_height_of_plane(index),
-            ),
-            None => (
-                buffer.get_base_address(),
-                buffer.get_bytes_per_row() / size_of::<T>(),
-                buffer.get_width(),
-                buffer.get_height(),
-            ),
-        }
-    };
-    let (from, stride, width, height) = of(buffer);
-    let (to, turned_stride, _, rows) = of(turned);
-    if from.is_null() || to.is_null() {
-        return None;
-    }
-    // SAFETY: as the caller says; each plane is its rows of samples.
-    let (samples, into) = unsafe {
-        (
-            slice::from_raw_parts(from.cast::<T>(), stride * height),
-            slice::from_raw_parts_mut(to.cast::<T>(), turned_stride * rows),
-        )
-    };
-    turn(
-        (samples, stride),
-        (width, height),
-        (into, turned_stride),
-        orientation,
-    );
-    Some(())
-}
-
-/// Turning frames on the GPU, once it's known whether it can.
+/// Turning frames with VideoToolbox, once it's known whether it can.
 enum Turning {
     Unknown,
     Gpu(Turner),
-    /// It can't (before macOS 13): frames turn on the CPU.
-    Cpu,
+    /// It can't (before macOS 13): frames turn as they're made (`compose`).
+    AsMade,
 }
 
 /// `pair` as it is, or the other way round if `orientation` is sideways.
@@ -1358,22 +1178,30 @@ fn across<T>(orientation: Orientation, (a, b): (T, T)) -> (T, T) {
 /// Frames made to show in the Picture in Picture window as the block shows
 /// them: cropped and at its shape, scaled to the window's size in pixels
 /// once it is open, Dolby Vision reshaped, with gamma bent and the
-/// subtitles showing drawn in.
+/// subtitles showing laid over.
 #[derive(Default)]
 struct Fitting {
     /// The window's content width and height in points, and its scale.
     window: Option<(f64, f64, f64)>,
-    /// The subtitles showing.
-    subtitles: Option<Subtitles>,
-    /// The subtitles drawn for frames of this HDR signal (or SDR).
-    burned: Option<(Option<Transfer>, Overlay)>,
-    /// The last gamma bent in (as bits), for frames of this HDR signal.
-    curve: Option<(u32, Option<Transfer>, Curve)>,
-    /// Frames made to fit, to hand over and draw into.
+    /// The size the subtitles showing are drawn at, if any are.
+    subtitles: Option<(u32, u32)>,
+    /// Where frames are made, once one is.
+    gpu: Option<Gpu>,
+    /// Frames scaled to fit.
     scaled: Buffers,
-    /// Frames scaled, then turned on the CPU.
-    turned: Buffers,
+    /// Frames made from them, to hand over.
+    made: Buffers,
     scaler: Option<Scaler>,
+}
+
+/// The GPU frames are made on: gpui's renderer, drawing the subtitles off
+/// screen, and a composer laying them over frames with the rest.
+struct Gpu {
+    renderer: OffscreenRenderer,
+    composer: Composer,
+    /// The bitmaps of the subtitles last drawn, which the renderer keeps
+    /// until they're let go of.
+    images: Vec<Arc<RenderImage>>,
 }
 
 impl Fitting {
@@ -1395,17 +1223,60 @@ impl Fitting {
         (side(width), side(height))
     }
 
-    /// Draw these subtitles, laid out at the size frames go at, into them
-    /// from now on, or none.
+    /// Lay these subtitles, drawn at the size frames go at, over them from
+    /// now on, or none.
     fn set_subtitles(&mut self, subtitles: Option<Subtitles>) {
-        self.subtitles = subtitles;
-        self.burned = None;
+        self.subtitles = None;
+        let Some(subtitles) = subtitles else {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.keep_images(Vec::new());
+            }
+            return;
+        };
+        match self.draw(subtitles) {
+            Ok(size) => self.subtitles = Some(size),
+            Err(err) => log::warn!("Picture in Picture shows no subtitles: {err:#}"),
+        }
+    }
+
+    /// Draw `subtitles` with gpui's renderer, as the player paints them;
+    /// the size they're drawn at.
+    fn draw(&mut self, subtitles: Subtitles) -> Result<(u32, u32)> {
+        let gpu = self.gpu()?;
+        let mut painter = picture_painter(&gpu.renderer, subtitles.fonts, subtitles.size);
+        paint_cues(
+            subtitles.cues,
+            subtitles.style,
+            subtitles.font,
+            Some(subtitles.framing),
+            subtitles.places,
+            subtitles.text_system,
+            &mut painter,
+        );
+        gpu.renderer.render(painter)?;
+        let images = subtitles.cues.iter().flat_map(|cue| &cue.bitmaps);
+        gpu.keep_images(images.map(|bitmap| bitmap.image.render_image()).collect());
+        Ok(subtitles.size)
+    }
+
+    /// The GPU, made the first time a frame or the subtitles need it.
+    fn gpu(&mut self) -> Result<&mut Gpu> {
+        if self.gpu.is_none() {
+            let renderer = OffscreenRenderer::new().context("there's no GPU to make frames on")?;
+            let composer = Composer::new(renderer.metal_device())?;
+            self.gpu = Some(Gpu {
+                renderer,
+                composer,
+                images: Vec::new(),
+            });
+        }
+        Ok(self.gpu.as_mut().expect("made above"))
     }
 
     /// `buffer`, still to be turned by `left`, framed as `framing` has it,
     /// at the size frames go at, reshaped by `reshaping` if it is Dolby
-    /// Vision, with `gamma` bent into it and the subtitles showing drawn
-    /// in; `None` if it goes as it is. They keep
+    /// Vision, with `gamma` bent into it and the subtitles showing laid
+    /// over; `None` if it goes as it is. They keep
     /// that size as subtitles come and go: each time it changes, AVKit lays
     /// the video out anew, bigger than the window, which shows part of the
     /// picture, zoomed, until `Pip::follow_window` puts it back a frame or
@@ -1420,80 +1291,44 @@ impl Fitting {
     ) -> Result<Option<CVPixelBuffer>> {
         let decoded = (buffer.get_width() as u32, buffer.get_height() as u32);
         let own = across(left, decoded);
-        let size = match &self.subtitles {
-            Some(subtitles) => subtitles.size,
+        let size = match self.subtitles {
+            Some(size) => size,
             None => self.size(own, framing),
         };
-        let bent = gamma != 1.0;
         let whole = framing.kept() == (1.0, 1.0);
         let upright = left == Orientation::UPRIGHT;
-        let plain = !bent && reshaping.is_none() && self.subtitles.is_none();
+        let plain = gamma == 1.0 && reshaping.is_none() && self.subtitles.is_none();
         if size == own && whole && upright && plain {
             return Ok(None);
         }
         let scaled = self.scale(buffer, size, framing.kept(), left)?;
-        if plain {
+        if plain && upright {
             return Ok(Some(scaled));
         }
         let format = buffer.get_pixel_format();
         let layout = Layout::of(buffer).with_context(|| format!("frames in format {format:#x}"))?;
-        if let Some(reshaping) = reshaping {
-            ensure!(
-                !matches!(layout, Layout::Bgra),
-                "Dolby Vision frames in format {format:#x}"
-            );
-            // SAFETY: the buffer was just made, and is this layout.
-            unsafe { layout.apply(Pass::Reshape(reshaping), &scaled)? };
+        let made = self.made.get(format, size.0 as usize, size.1 as usize)?;
+        // SAFETY: both buffers are valid.
+        unsafe {
+            CVBufferPropagateAttachments(scaled.as_concrete_TypeRef(), made.as_concrete_TypeRef());
         }
-        // Dolby Vision is tagged PQ, as it is once reshaped.
-        let transfer = transfer_of(buffer);
-        if bent {
-            let curve = self.curve(gamma, transfer);
-            // SAFETY: the buffer was just made, and is this layout.
-            unsafe { layout.apply(Pass::Gamma(curve), &scaled)? };
-        }
-        if let Some(drawn) = self.burned(size, transfer) {
-            // SAFETY: as above.
-            unsafe { layout.apply(Pass::Overlay(drawn), &scaled)? };
-        }
-        Ok(Some(scaled))
-    }
-
-    /// The curve `gamma` bends frames of `transfer`'s signal by.
-    fn curve(&mut self, gamma: f32, transfer: Option<Transfer>) -> &Curve {
-        let key = (gamma.to_bits(), transfer);
-        if self
-            .curve
-            .as_ref()
-            .is_none_or(|(bits, signal, _)| (*bits, *signal) != key)
-        {
-            self.curve = Some((key.0, transfer, Curve::new(gamma, transfer)));
-        }
-        &self.curve.as_ref().expect("made above").2
-    }
-
-    /// The subtitles showing, drawn at `size` in `transfer`'s signal, if
-    /// there are any.
-    fn burned(&mut self, size: (u32, u32), transfer: Option<Transfer>) -> Option<&Overlay> {
-        let subtitles = self.subtitles.as_ref()?;
-        if self
-            .burned
-            .as_ref()
-            .is_none_or(|(drawn, _)| *drawn != transfer)
-        {
-            let mut drawn = Overlay::new(size.0 as usize, size.1 as usize, transfer);
-            for (image, rect, sampling) in &subtitles.bitmaps {
-                raster::draw_image(&mut drawn, image, *rect, *sampling);
-            }
-            raster::draw_text(&mut drawn, &subtitles.text, &subtitles.text_system);
-            self.burned = Some((transfer, drawn));
-        }
-        self.burned.as_ref().map(|(_, drawn)| drawn)
+        let drawn = self.subtitles.is_some();
+        let gpu = self.gpu()?;
+        let work = Work {
+            reshaping,
+            gamma,
+            // Dolby Vision is tagged PQ, as it is once reshaped.
+            transfer: transfer_of(buffer),
+            subtitles: drawn.then(|| gpu.renderer.metal_texture()).flatten(),
+            orientation: left,
+        };
+        gpu.composer.compose(&scaled, &made, layout, &work)?;
+        Ok(Some(made))
     }
 
     /// The part `kept` of `buffer` as it shows (across and down, centered)
-    /// scaled to `size` on the GPU, in a buffer of its own; turned by
-    /// `left` after, on the CPU, into another.
+    /// scaled on the GPU to `size` once it's turned by `left`, in a buffer
+    /// of its own.
     fn scale(
         &mut self,
         buffer: &CVPixelBuffer,
@@ -1509,22 +1344,19 @@ impl Fitting {
             None => self.scaler.insert(Scaler::new()?),
         };
         scaler.scale(buffer, across(left, kept), &scaled)?;
-        if left == Orientation::UPRIGHT {
-            return Ok(scaled);
+        Ok(scaled)
+    }
+}
+
+impl Gpu {
+    /// Keep `images` in the renderer, and let go of the others it has.
+    fn keep_images(&mut self, images: Vec<Arc<RenderImage>>) {
+        for gone in &self.images {
+            if !images.iter().any(|kept| Arc::ptr_eq(kept, gone)) {
+                self.renderer.drop_image(gone);
+            }
         }
-        let layout =
-            Layout::of(&scaled).with_context(|| format!("frames in format {format:#x}"))?;
-        let turned = self.turned.get(format, size.0 as usize, size.1 as usize)?;
-        // SAFETY: both were just made, in this layout, and turned is as big
-        // as scaled turned.
-        unsafe {
-            layout.turn(&scaled, &turned, left)?;
-            CVBufferPropagateAttachments(
-                scaled.as_concrete_TypeRef(),
-                turned.as_concrete_TypeRef(),
-            );
-        }
-        Ok(turned)
+        self.images = images;
     }
 }
 
@@ -1741,12 +1573,17 @@ fn make_timebase() -> CMTimebaseRef {
 /// IOSurface-backed pixel buffers of one format and size, made again when
 /// either changes.
 #[derive(Default)]
-struct Buffers {
+pub(super) struct Buffers {
     pool: Option<(CVPixelBufferPool, (u32, usize, usize))>,
 }
 
 impl Buffers {
-    fn get(&mut self, format: u32, width: usize, height: usize) -> Result<CVPixelBuffer> {
+    pub(super) fn get(
+        &mut self,
+        format: u32,
+        width: usize,
+        height: usize,
+    ) -> Result<CVPixelBuffer> {
         let key = (format, width, height);
         if self.pool.as_ref().is_none_or(|(_, k)| *k != key) {
             let number = |n: i64| CFNumber::from(n).as_CFType();
@@ -1767,6 +1604,11 @@ impl Buffers {
                 (
                     CFString::from(CVPixelBufferKeys::IOSurfaceProperties),
                     no_properties.as_CFType(),
+                ),
+                // Metal reads and writes them (`compose`).
+                (
+                    CFString::from(CVPixelBufferKeys::MetalCompatibility),
+                    CFBoolean::true_value().as_CFType(),
                 ),
             ]);
             let pool = CVPixelBufferPool::new(None, Some(&attributes))

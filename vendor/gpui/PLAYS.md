@@ -315,7 +315,8 @@ Scenes drawn off screen, for subtitles laid over video frames
 - `OffscreenRenderer` draws a `ScenePainter`'s scene with the renderer
   windows draw with into a texture, and reads it back: half floats,
   extended sRGB premultiplied by alpha. It's `Send`, and keeps its
-  pipelines and atlas from one render to the next.
+  pipelines and atlas from one render to the next. On macOS it gives out
+  its Metal device and that texture, for passes of one's own over it.
 - Off screen, Metal's pipelines blend alpha over what's drawn
   (`AlphaBlend::Over`) where a window's add it, and blade draws into
   `Rgba16Float`, premultiplied. `MetalRenderer` has no layer then, and

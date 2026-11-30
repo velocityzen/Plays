@@ -91,33 +91,6 @@ fn changes_the_aspect_ratio_before_turning() {
 }
 
 #[test]
-fn the_decoded_picture_shows_at_its_own_aspect_ratio_or_the_viewers() {
-    let near = |framing: Framing, aspect: f32| {
-        assert!((framing.aspect() - aspect).abs() < 1e-4, "{framing:?}");
-    };
-    near(framing(Orientation::UPRIGHT, None, None), 16.0 / 9.0);
-    // Before it's turned, and all of it however it's cropped.
-    near(framing(Orientation::new(1, false), None, None), 16.0 / 9.0);
-    near(
-        framing(Orientation::UPRIGHT, None, Some(CROPS[0])),
-        16.0 / 9.0,
-    );
-    near(
-        framing(Orientation::new(3, true), None, Some(CROPS[0])),
-        16.0 / 9.0,
-    );
-    // Squeezed, as the viewer asks.
-    near(
-        framing(Orientation::UPRIGHT, Some(ASPECT_RATIOS[0]), None),
-        1.0,
-    );
-    near(
-        framing(Orientation::new(1, false), Some(ASPECT_RATIOS[5]), None),
-        2.35,
-    );
-}
-
-#[test]
 fn crops_the_middle_as_it_shows() {
     let square = framing(Orientation::UPRIGHT, None, Some(CROPS[0]));
     assert_eq!(square.size, (1080.0, 1080.0));

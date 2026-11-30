@@ -84,9 +84,8 @@ Drawn:
 - turned and slanted as libass turns them, about `\org` or the
   alignment's point, each run of a look through its own projection, a
   drawing slanted from its own top; shadows off where their line shows;
-  nothing of what's behind the eye; on screen and in screenshots through
-  the gpui fork's projections, in Picture in Picture drawn apart and
-  warped
+  nothing of what's behind the eye; on screen, in screenshots and in
+  Picture in Picture through the gpui fork's projections
 - BorderStyle 3: a box behind each run with an outline or shadow, as
   tall as its letters, in its own colours and widths, a pixel out at
   least, scaled twice as VSFilter scales it; BorderStyle 4: one box
@@ -97,8 +96,8 @@ Drawn:
   too without an outline or under BorderStyle 3, drawn apart, a Gaussian
   of `\blur` cut at three deviations, then `\be`'s passes of [1 2 1], in
   the LayoutRes or the video's pixels, within what clips them; on screen
-  and in screenshots through the gpui fork's blurs, in Picture in Picture
-  by the same kernels
+  and in screenshots and Picture in Picture through the gpui fork's
+  blurs
 - clips to rectangles and drawings on screen, in screenshots and Picture
   in Picture; a drawing's edge pixels as much as it covers them, filled as
   libass fills it
@@ -116,8 +115,8 @@ Drawn:
   once
 - an outline and a shadow each one shape: an outline grown by an
   ellipse, cut out under a see-through or fading fill; a shadow of the
-  outlined text; an emoji's outline in the outline's colour in Picture in
-  Picture, in its own on screen and in screenshots; on screen on
+  outlined text; an emoji's outline in its own colours on screen, in
+  screenshots and in Picture in Picture; on screen on
   Windows, copies of the text
 
 Different on purpose:

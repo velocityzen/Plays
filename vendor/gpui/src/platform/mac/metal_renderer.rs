@@ -2910,6 +2910,15 @@ impl MetalOffscreen {
         self.renderer.sprite_atlas.clone()
     }
 
+    pub(crate) fn device(&self) -> &metal::DeviceRef {
+        &self.renderer.device
+    }
+
+    /// What it last drew into, if it has.
+    pub(crate) fn target(&self) -> Option<&metal::TextureRef> {
+        self.target.as_deref()
+    }
+
     /// Draw `scene` into a texture `size` big, cleared first.
     pub(crate) fn render(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<()> {
         let (width, height) = (size.width.0, size.height.0);

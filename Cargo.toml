@@ -86,7 +86,10 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # hardware-decoded frames to draw (`gpui::surface`).
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
-core-video = "0.4"
+core-video = { version = "0.4", features = ["metal"] }
+# The Metal gpui draws with, for Picture in Picture's frames
+# (`ui::pip::compose`).
+metal = "0.29"
 # To fade the traffic lights, which gpui has no way to hide.
 objc = "0.2"
 # What macOS calls once the user has said whether Plays opens a format.

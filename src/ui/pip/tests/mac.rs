@@ -1,7 +1,13 @@
+use std::slice;
+
+use subtitles::render::Places;
+
 use super::*;
 use crate::media::hdr;
 use crate::media::picture::gamma_table;
+use crate::settings::SubtitleStyle;
 use crate::ui::framing::{Adjustments, CROPS, Ratio};
+use crate::ui::pip::compose::tests::{Sample, bend, chroma, luma, write};
 
 /// How the block frames a picture of `size`, upright, adjusted so.
 fn framing(size: (u32, u32), aspect: Option<Ratio>, crop: Option<Ratio>) -> Framing {
@@ -72,17 +78,28 @@ fn frames_go_at_the_windows_size_as_subtitles_come_and_go(cx: &mut gpui::TestApp
     // The window: 480 by 270 points, at 2x.
     fitting.window = Some((480.0, 270.0, 2.0));
     assert_eq!(size(fit(&mut fitting, &frame)), (960, 540));
-    // A bitmap subtitle of opaque white over all of it.
-    let white = subtitles::bitmap::Image::from_bgra(1, 1, vec![255; 4]).unwrap();
+    // A bitmap subtitle of opaque white over all of it, a texel a pixel:
+    // gpui samples a bitmap stretched between its texels.
+    let white = subtitles::bitmap::Image::from_bgra(960, 540, vec![255; 960 * 540 * 4]).unwrap();
+    let cues = [Arc::new(subtitles::CueContent {
+        texts: Vec::new(),
+        bitmaps: vec![subtitles::Bitmap {
+            image: white,
+            rect: [0.0, 0.0, 1.0, 1.0],
+            fitted: None,
+        }],
+    })];
+    let fonts = cx.update(|cx| cx.text_system().clone());
+    let text_system = gpui::WindowTextSystem::new(fonts.clone());
     let subtitles = Subtitles {
         size: fitting.size((1920, 1080), &as_it_is),
-        text: Vec::new(),
-        bitmaps: vec![(
-            white,
-            [0.0, 0.0, 1.0, 1.0],
-            gpui::ContentTransform::IDENTITY,
-        )],
-        text_system: cx.text_system().clone(),
+        cues: &cues,
+        style: &SubtitleStyle::default(),
+        font: &"Helvetica".into(),
+        framing: &as_it_is,
+        places: &mut Places::default(),
+        text_system: &text_system,
+        fonts,
     };
     fitting.set_subtitles(Some(subtitles));
     let burned = fit(&mut fitting, &frame);
@@ -327,7 +344,7 @@ fn rows(buffer: &CVPixelBuffer) -> Vec<Vec<[u8; 4]>> {
 }
 
 #[test]
-fn frames_turn_on_the_cpu_as_on_the_gpu_where_it_cant() {
+fn frames_turn_as_theyre_made_as_videotoolbox_turns_them_where_it_can() {
     // 4 × 2, each pixel its own.
     let mut decoded = Buffers::default();
     let frame = decoded.get(kCVPixelFormatType_32BGRA, 4, 2).unwrap();
@@ -370,7 +387,7 @@ fn frames_turn_on_the_cpu_as_on_the_gpu_where_it_cant() {
                     assert_eq!(turned[line][column], *pixel, "{orientation:?} at {x}, {y}");
                 }
             }
-            // And as the GPU turns it, where it can.
+            // And as VideoToolbox turns it, where it can.
             if let Some(gpu) = &mut gpu {
                 let on_gpu = gpu.turn(&frame, orientation).unwrap();
                 assert_eq!(rows(&on_gpu), turned, "{orientation:?}");
@@ -380,7 +397,7 @@ fn frames_turn_on_the_cpu_as_on_the_gpu_where_it_cant() {
 }
 
 #[test]
-fn frames_turned_on_the_cpu_are_cropped_as_they_show() {
+fn frames_turned_as_theyre_made_are_cropped_as_they_show() {
     // 1920 × 1080, green in the middle square and red around it.
     let mut decoded = Buffers::default();
     let frame = decoded.get(kCVPixelFormatType_32BGRA, 1920, 1080).unwrap();
@@ -422,7 +439,7 @@ fn frames_turned_on_the_cpu_are_cropped_as_they_show() {
 }
 
 /// A 4 × 4 frame in `format`, tagged PQ, its luma samples and chroma
-/// pairs each their own, turned a quarter to the left on the CPU.
+/// pairs each their own, turned a quarter to the left as it's made.
 fn turn_both_planes<S: Sample>(format: u32) {
     // Ten bits are kept high in sixteen.
     let shift = if size_of::<S>() == 2 { 6 } else { 0 };
@@ -549,7 +566,7 @@ fn dolby_vision_is_reshaped_into_hdr10_before_gamma_bends_it() {
     let upright = framing((4, 4), None, None);
     let mut fitting = Fitting::default();
     for gamma in [1.0, 1.7] {
-        let rgb = reshaped.map(|signal| Curve::new(gamma, Some(Transfer::Pq)).at(signal));
+        let rgb = reshaped.map(|signal| bend(signal, gamma, Some(Transfer::Pq)));
         let fitted = fitting
             .fit(
                 &frame,
@@ -560,9 +577,8 @@ fn dolby_vision_is_reshaped_into_hdr10_before_gamma_bends_it() {
             )
             .unwrap()
             .expect("reshaped, though it fits as it is");
-        let luma: u16 = ycc.write(ycc.luma(rgb), ycc.luma_range());
-        let (cb, cr) = ycc.chroma(rgb);
-        let chroma: [u16; 2] = [cb, cr].map(|value| ycc.write(value, ycc.chroma_range()));
+        let luma = write(&ycc, luma(&ycc, rgb), ycc.luma_range()) as u16;
+        let chroma = chroma(&ycc, rgb).map(|value| write(&ycc, value, ycc.chroma_range()) as u16);
         let mut at = 0;
         each_sample(&fitted, |plane, sample: &mut u16| {
             let want = if plane == 0 { luma } else { chroma[at % 2] };

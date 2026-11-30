@@ -83,6 +83,22 @@ impl OffscreenRenderer {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl OffscreenRenderer {
+    /// The Metal device it draws with, for passes of one's own over what
+    /// it draws.
+    pub fn metal_device(&self) -> &metal::DeviceRef {
+        self.platform.device()
+    }
+
+    /// What it last drew, on its device: each pixel's color in extended
+    /// sRGB, premultiplied by its alpha, in half floats; `None` before it
+    /// has drawn. It's drawn into again by the next render.
+    pub fn metal_texture(&self) -> Option<&metal::TextureRef> {
+        self.platform.target()
+    }
+}
+
 /// It's made and used off the main thread.
 const _: fn() = sendable::<OffscreenRenderer>;
 fn sendable<T: Send>() {}

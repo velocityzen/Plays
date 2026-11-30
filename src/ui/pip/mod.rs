@@ -3,28 +3,23 @@
 //! pause and skip buttons. Plays decodes the video itself, so the frames the
 //! block would show go to an `AVSampleBufferDisplayLayer`, one by one as they
 //! are due, which AVKit shows in that window (`mac`), as the block shows
-//! them: cropped, at its aspect ratio, Dolby Vision reshaped (`reshape`),
-//! with its gamma (`gamma`) and the subtitles showing burned in
-//! (`burn_in`). Elsewhere there is no Picture
-//! in Picture, and `Pip::new` says so.
+//! them: cropped, at its aspect ratio, Dolby Vision reshaped, with its
+//! gamma and the subtitles showing burned in, on the GPU (`compose`).
+//! Elsewhere there is no Picture in Picture, and `Pip::new` says so.
 
 use std::sync::Arc;
 
-use gpui::{ContentTransform, TextSystem};
+use gpui::{SharedString, TextSystem, WindowTextSystem};
+use subtitles::CueContent;
+use subtitles::render::Places;
 
-use subtitles::bitmap::Image;
-use subtitles::render::raster::Paint;
+use crate::settings::SubtitleStyle;
+use crate::ui::framing::Framing;
 
 #[cfg(target_os = "macos")]
-mod burn_in;
-#[cfg(target_os = "macos")]
-mod gamma;
+mod compose;
 #[cfg(target_os = "macos")]
 mod mac;
-#[cfg(target_os = "macos")]
-mod reshape;
-#[cfg(target_os = "macos")]
-mod turn;
 #[cfg(target_os = "macos")]
 pub use mac::{Pip, supported};
 #[cfg(not(target_os = "macos"))]
@@ -62,14 +57,20 @@ pub struct Playback {
     pub duration: Option<f64>,
 }
 
-/// The subtitles showing, for frames of `size` pixels as they show (turned).
+/// The subtitles showing, to draw over frames of `size` pixels as they
+/// show (turned), framed so, as the player paints them.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub struct Subtitles {
+pub struct Subtitles<'a> {
     pub size: (u32, u32),
-    /// Text, laid out over a picture `TEXT_HEIGHT` tall.
-    pub text: Vec<Paint>,
-    /// Bitmaps, where they go on the picture as it shows and how to sample
-    /// them there.
-    pub bitmaps: Vec<(Image, [f32; 4], ContentTransform)>,
-    pub text_system: Arc<TextSystem>,
+    pub cues: &'a [Arc<CueContent>],
+    pub style: &'a SubtitleStyle,
+    pub font: &'a SharedString,
+    pub framing: &'a Framing,
+    /// Where an ASS or SSA track's lines that collide went, kept while
+    /// they're laid out as before.
+    pub places: &'a mut Places,
+    /// The window's, which lays the text out.
+    pub text_system: &'a WindowTextSystem,
+    /// What rasterizes its glyphs.
+    pub fonts: Arc<TextSystem>,
 }
