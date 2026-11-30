@@ -14,5 +14,5 @@ pub mod theme;
 mod testing;
 
 pub use layout::Framing;
-pub use paint::{Layout, overlay};
+pub use paint::{Layout, overlay, paint_text, picture_painter};
 pub use styled::Places;

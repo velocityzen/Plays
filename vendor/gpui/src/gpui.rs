@@ -27,6 +27,9 @@ mod inspector;
 mod interactive;
 mod key_dispatch;
 mod keymap;
+#[cfg(not(target_os = "windows"))]
+mod offscreen;
+mod painter;
 mod path_builder;
 mod platform;
 pub mod prelude;
@@ -87,6 +90,9 @@ pub use inspector::*;
 pub use interactive::*;
 use key_dispatch::*;
 pub use keymap::*;
+#[cfg(not(target_os = "windows"))]
+pub use offscreen::*;
+pub use painter::*;
 pub use path_builder::*;
 pub use platform::*;
 pub use refineable::*;

@@ -1,9 +1,9 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
     AtlasTextureId, BACKDROP_LEVELS, Backdrop, Background, BlurLayer, Bounds, ContentMask,
-    ContentTransform, DevicePixels, MonochromeSprite, PaintSurface, Path, Point, PolychromeSprite,
-    PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Surface, Underline, Visualizer,
-    backdrop_level_region, backdrop_level_size, point, size,
+    ContentTransform, DevicePixels, MonochromeSprite, PaintSurface, Path, PlatformAtlas, Point,
+    PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Surface, Underline,
+    Visualizer, backdrop_level_region, backdrop_level_size, point, size,
 };
 use anyhow::Result;
 use block::ConcreteBlock;
@@ -143,7 +143,8 @@ impl InstanceBufferPool {
 
 pub(crate) struct MetalRenderer {
     device: metal::Device,
-    layer: metal::MetalLayer,
+    /// Plays: none for one drawing into textures (`MetalOffscreen`).
+    layer: Option<metal::MetalLayer>,
     presents_with_transaction: bool,
     command_queue: CommandQueue,
     paths_rasterization_pipeline_state: metal::RenderPipelineState,
@@ -190,8 +191,9 @@ pub(crate) struct MetalRenderer {
     path_intermediate_texture: Option<metal::Texture>,
     path_intermediate_msaa_texture: Option<metal::Texture>,
     path_sample_count: u32,
-    /// Plays: asks for drawables off the main thread.
-    drawables: DrawableAsker,
+    /// Plays: asks for drawables off the main thread; none for one
+    /// drawing into textures.
+    drawables: Option<DrawableAsker>,
 }
 
 /// Plays: asks the layer for drawables on a thread of its own. With every
@@ -281,39 +283,25 @@ pub struct PathRasterizationVertex {
 
 impl MetalRenderer {
     pub fn new(instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>) -> Self {
-        // Prefer low‐power integrated GPUs on Intel Mac. On Apple
-        // Silicon, there is only ever one GPU, so this is equivalent to
-        // `metal::Device::system_default()`.
-        let mut devices = metal::Device::all();
-        devices.sort_by_key(|device| (device.is_removable(), device.is_low_power()));
-        let Some(device) = devices.pop() else {
+        let Some(device) = default_device() else {
             log::error!("unable to access a compatible graphics device");
             std::process::exit(1);
         };
+        let layer = window_layer(&device);
+        Self::with_device(instance_buffer_pool, device, Some(layer))
+    }
 
-        let layer = metal::MetalLayer::new();
-        layer.set_device(&device);
-        layer.set_pixel_format(DRAWABLE_FORMAT);
-        if let Some(extended_srgb) =
-            CGColorSpace::create_with_name(unsafe { kCGColorSpaceExtendedSRGB })
-        {
-            unsafe {
-                let _: () = msg_send![&*layer, setColorspace: extended_srgb.as_ptr()];
-            }
-        }
-        layer.set_opaque(false);
-        layer.set_maximum_drawable_count(3);
-        // Plays: backdrops read what was drawn so far.
-        layer.set_framebuffer_only(false);
-        unsafe {
-            let _: () = msg_send![&*layer, setAllowsNextDrawableTimeout: NO];
-            let _: () = msg_send![&*layer, setNeedsDisplayOnBoundsChange: YES];
-            let _: () = msg_send![
-                &*layer,
-                setAutoresizingMask: AutoresizingMask::WIDTH_SIZABLE
-                    | AutoresizingMask::HEIGHT_SIZABLE
-            ];
-        }
+    /// Plays: one drawing into `layer`, or, with none, into textures, its
+    /// alpha laid over what's there (see `AlphaBlend`).
+    fn with_device(
+        instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
+        device: metal::Device,
+        layer: Option<metal::MetalLayer>,
+    ) -> Self {
+        let alpha = match layer {
+            Some(_) => AlphaBlend::Added,
+            None => AlphaBlend::Over,
+        };
         #[cfg(feature = "runtime_shaders")]
         let library = device
             .new_library_with_source(&SHADERS_SOURCE_FILE, &metal::CompileOptions::new())
@@ -360,6 +348,7 @@ impl MetalRenderer {
             "path_sprite_vertex",
             "path_sprite_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         let shadows_pipeline_state = build_pipeline_state(
             &device,
@@ -368,6 +357,7 @@ impl MetalRenderer {
             "shadow_vertex",
             "shadow_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         let quads_pipeline_state = build_pipeline_state(
             &device,
@@ -376,6 +366,7 @@ impl MetalRenderer {
             "quad_vertex",
             "quad_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         // Plays: see `Visualizer`.
         let visualizers_pipeline_state = build_pipeline_state(
@@ -385,6 +376,7 @@ impl MetalRenderer {
             "visualizer_vertex",
             "visualizer_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         let underlines_pipeline_state = build_pipeline_state(
             &device,
@@ -393,6 +385,7 @@ impl MetalRenderer {
             "underline_vertex",
             "underline_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         let monochrome_sprites_pipeline_state = build_pipeline_state(
             &device,
@@ -401,6 +394,7 @@ impl MetalRenderer {
             "monochrome_sprite_vertex",
             "monochrome_sprite_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         let polychrome_sprites_pipeline_state = build_pipeline_state(
             &device,
@@ -409,6 +403,7 @@ impl MetalRenderer {
             "polychrome_sprite_vertex",
             "polychrome_sprite_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         let surfaces_pipeline_state = build_pipeline_state(
             &device,
@@ -417,6 +412,7 @@ impl MetalRenderer {
             "surface_vertex",
             "surface_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         let hdr_surfaces_pipeline_state = build_pipeline_state(
             &device,
@@ -425,6 +421,7 @@ impl MetalRenderer {
             "surface_vertex",
             "surface_hdr_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
         let dovi_surfaces_pipeline_state = build_pipeline_state(
             &device,
@@ -433,6 +430,7 @@ impl MetalRenderer {
             "surface_vertex",
             "surface_dovi_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
 
         let backdrop_pass_pipeline_state = build_backdrop_pass_pipeline_state(&device, &library);
@@ -443,6 +441,7 @@ impl MetalRenderer {
             "backdrop_vertex",
             "backdrop_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
 
         let blur_pass_pipeline_state = build_blur_pass_pipeline_state(&device, &library);
@@ -453,6 +452,7 @@ impl MetalRenderer {
             "blur_lay_vertex",
             "blur_lay_fragment",
             DRAWABLE_FORMAT,
+            alpha,
         );
 
         let shape_pipeline_states = ShapePipelineStates::new(&device, &library);
@@ -464,7 +464,7 @@ impl MetalRenderer {
 
         Self {
             device,
-            drawables: DrawableAsker::for_layer(layer.clone()),
+            drawables: layer.clone().map(DrawableAsker::for_layer),
             layer,
             presents_with_transaction: false,
             command_queue,
@@ -500,11 +500,18 @@ impl MetalRenderer {
     }
 
     pub fn layer(&self) -> &metal::MetalLayerRef {
-        &self.layer
+        self.window_layer()
     }
 
     pub fn layer_ptr(&self) -> *mut CAMetalLayer {
-        self.layer.as_ptr()
+        self.window_layer().as_ptr()
+    }
+
+    /// Plays: the window's layer this draws into.
+    fn window_layer(&self) -> &metal::MetalLayer {
+        self.layer
+            .as_ref()
+            .expect("only a window's renderer is asked for its layer")
     }
 
     pub fn sprite_atlas(&self) -> &Arc<MetalAtlas> {
@@ -513,7 +520,7 @@ impl MetalRenderer {
 
     pub fn set_presents_with_transaction(&mut self, presents_with_transaction: bool) {
         self.presents_with_transaction = presents_with_transaction;
-        self.layer
+        self.window_layer()
             .set_presents_with_transaction(presents_with_transaction);
     }
 
@@ -578,13 +585,17 @@ impl MetalRenderer {
         self.edr_headroom = self.read_edr_headroom();
         let has_hdr = scene.surfaces.iter().any(|s| is_hdr(&s.image_buffer));
         self.update_edr(has_hdr);
-        let layer = self.layer.clone();
+        let layer = self.window_layer().clone();
         let viewport_size = layer.drawable_size();
         let viewport_size: Size<DevicePixels> = size(
             (viewport_size.width.ceil() as i32).into(),
             (viewport_size.height.ceil() as i32).into(),
         );
-        let drawable = match self.drawables.next() {
+        let drawables = self
+            .drawables
+            .as_mut()
+            .expect("a window's renderer asks for drawables");
+        let drawable = match drawables.next() {
             Ok(Some(drawable)) => drawable,
             Ok(None) => {
                 log::error!(
@@ -694,8 +705,9 @@ impl MetalRenderer {
                 false
             }
         };
-        if self.layer.wants_extended_dynamic_range_content() != wants {
-            self.layer.set_wants_extended_dynamic_range_content(wants);
+        let layer = self.window_layer();
+        if layer.wants_extended_dynamic_range_content() != wants {
+            layer.set_wants_extended_dynamic_range_content(wants);
         }
     }
 
@@ -708,7 +720,8 @@ impl MetalRenderer {
     ) -> Result<metal::CommandBuffer> {
         let command_queue = self.command_queue.clone();
         let command_buffer = command_queue.new_command_buffer();
-        let alpha = if self.layer.is_opaque() { 1. } else { 0. };
+        let opaque = self.layer.as_ref().is_some_and(|layer| layer.is_opaque());
+        let alpha = if opaque { 1. } else { 0. };
         let mut instance_offset = 0;
 
         let mut command_encoder =
@@ -2186,6 +2199,63 @@ fn new_command_encoder<'a>(
     command_encoder
 }
 
+/// Plays: the GPU to draw with: a low-power integrated one on an Intel
+/// Mac. On Apple Silicon, there is only ever one GPU, so this is
+/// `metal::Device::system_default()`.
+fn default_device() -> Option<metal::Device> {
+    let mut devices = metal::Device::all();
+    devices.sort_by_key(|device| (device.is_removable(), device.is_low_power()));
+    devices.pop()
+}
+
+/// Plays: a layer for a window to show what's drawn with `device`.
+fn window_layer(device: &metal::DeviceRef) -> metal::MetalLayer {
+    let layer = metal::MetalLayer::new();
+    layer.set_device(device);
+    layer.set_pixel_format(DRAWABLE_FORMAT);
+    if let Some(extended_srgb) =
+        CGColorSpace::create_with_name(unsafe { kCGColorSpaceExtendedSRGB })
+    {
+        unsafe {
+            let _: () = msg_send![&*layer, setColorspace: extended_srgb.as_ptr()];
+        }
+    }
+    layer.set_opaque(false);
+    layer.set_maximum_drawable_count(3);
+    // Plays: backdrops read what was drawn so far.
+    layer.set_framebuffer_only(false);
+    unsafe {
+        let _: () = msg_send![&*layer, setAllowsNextDrawableTimeout: NO];
+        let _: () = msg_send![&*layer, setNeedsDisplayOnBoundsChange: YES];
+        let _: () = msg_send![
+            &*layer,
+            setAutoresizingMask: AutoresizingMask::WIDTH_SIZABLE
+                | AutoresizingMask::HEIGHT_SIZABLE
+        ];
+    }
+    layer
+}
+
+/// Plays: how quads, sprites and blurs blend their alpha into what's
+/// there.
+#[derive(Clone, Copy)]
+enum AlphaBlend {
+    /// Added to it, as a window's layer has it.
+    Added,
+    /// Laid over it, as what's drawn alone into a texture has it, to lay
+    /// over something else (`MetalOffscreen`).
+    Over,
+}
+
+impl AlphaBlend {
+    fn destination(self) -> metal::MTLBlendFactor {
+        match self {
+            Self::Added => metal::MTLBlendFactor::One,
+            Self::Over => metal::MTLBlendFactor::OneMinusSourceAlpha,
+        }
+    }
+}
+
 fn build_pipeline_state(
     device: &metal::DeviceRef,
     library: &metal::LibraryRef,
@@ -2193,6 +2263,7 @@ fn build_pipeline_state(
     vertex_fn_name: &str,
     fragment_fn_name: &str,
     pixel_format: metal::MTLPixelFormat,
+    alpha: AlphaBlend,
 ) -> metal::RenderPipelineState {
     let vertex_fn = library
         .get_function(vertex_fn_name, None)
@@ -2213,7 +2284,7 @@ fn build_pipeline_state(
     color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::SourceAlpha);
     color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::One);
     color_attachment.set_destination_rgb_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
-    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::One);
+    color_attachment.set_destination_alpha_blend_factor(alpha.destination());
 
     device
         .new_render_pipeline_state(&descriptor)
@@ -2227,6 +2298,7 @@ fn build_path_sprite_pipeline_state(
     vertex_fn_name: &str,
     fragment_fn_name: &str,
     pixel_format: metal::MTLPixelFormat,
+    alpha: AlphaBlend,
 ) -> metal::RenderPipelineState {
     let vertex_fn = library
         .get_function(vertex_fn_name, None)
@@ -2247,7 +2319,7 @@ fn build_path_sprite_pipeline_state(
     color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::One);
     color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::One);
     color_attachment.set_destination_rgb_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
-    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::One);
+    color_attachment.set_destination_alpha_blend_factor(alpha.destination());
 
     device
         .new_render_pipeline_state(&descriptor)
@@ -2810,6 +2882,103 @@ pub struct SurfaceBounds {
     pub content: ContentTransform,
 }
 
+/// Plays: draws scenes into a texture, with no window: what an
+/// `OffscreenRenderer` draws with on macOS.
+pub(crate) struct MetalOffscreen {
+    renderer: MetalRenderer,
+    /// What it draws into, made again for each size.
+    target: Option<metal::Texture>,
+}
+
+// SAFETY: the renderer's Metal objects are Send; its CoreVideo texture
+// cache, the one part that isn't, is a CoreFoundation object, which may be
+// released on any thread, and which it uses only to draw surfaces, which a
+// `ScenePainter` doesn't paint.
+unsafe impl Send for MetalOffscreen {}
+
+impl MetalOffscreen {
+    pub(crate) fn new() -> Result<Self> {
+        let device = default_device().ok_or_else(|| anyhow::anyhow!("no graphics device"))?;
+        let pool = Arc::new(Mutex::new(InstanceBufferPool::default()));
+        Ok(Self {
+            renderer: MetalRenderer::with_device(pool, device, None),
+            target: None,
+        })
+    }
+
+    pub(crate) fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        self.renderer.sprite_atlas.clone()
+    }
+
+    /// Draw `scene` into a texture `size` big, cleared first.
+    pub(crate) fn render(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<()> {
+        let (width, height) = (size.width.0, size.height.0);
+        anyhow::ensure!(width > 0 && height > 0, "nothing to draw into");
+        let target = match &self.target {
+            Some(target) if (target.width(), target.height()) == (width as u64, height as u64) => {
+                target.clone()
+            }
+            _ => {
+                let descriptor = metal::TextureDescriptor::new();
+                descriptor.set_width(width as u64);
+                descriptor.set_height(height as u64);
+                descriptor.set_pixel_format(DRAWABLE_FORMAT);
+                descriptor.set_storage_mode(metal::MTLStorageMode::Managed);
+                descriptor.set_usage(
+                    metal::MTLTextureUsage::RenderTarget | metal::MTLTextureUsage::ShaderRead,
+                );
+                let target = self.renderer.device.new_texture(&descriptor);
+                self.renderer.update_path_intermediate_textures(size);
+                self.target = Some(target.clone());
+                target
+            }
+        };
+        let pool = self.renderer.instance_buffer_pool.clone();
+        loop {
+            let mut instance_buffer = pool.lock().acquire(&self.renderer.device);
+            match self
+                .renderer
+                .draw_primitives(scene, &mut instance_buffer, &target, size)
+            {
+                Ok(command_buffer) => {
+                    let blit = command_buffer.new_blit_command_encoder();
+                    blit.synchronize_resource(&target);
+                    blit.end_encoding();
+                    command_buffer.commit();
+                    command_buffer.wait_until_completed();
+                    pool.lock().release(instance_buffer);
+                    return Ok(());
+                }
+                Err(err) => {
+                    let mut pool = pool.lock();
+                    let buffer_size = pool.buffer_size;
+                    anyhow::ensure!(
+                        buffer_size < 256 * 1024 * 1024,
+                        "instance buffer size grew too large: {buffer_size} ({err})"
+                    );
+                    pool.reset(buffer_size * 2);
+                }
+            }
+        }
+    }
+
+    /// What it last drew, row by row, each pixel's channels as half floats.
+    pub(crate) fn read(&self, halves: &mut Vec<u16>) {
+        halves.clear();
+        let Some(target) = &self.target else {
+            return;
+        };
+        let (width, height) = (target.width() as usize, target.height() as usize);
+        halves.resize(width * height * 4, 0);
+        target.get_bytes(
+            halves.as_mut_ptr() as *mut c_void,
+            (width * 8) as u64,
+            metal::MTLRegion::new_2d(0, 0, width as u64, height as u64),
+            0,
+        );
+    }
+}
+
 /// Plays: draws `quads` (each its bounds and color), then `visualizers`
 /// (each its bounds, shader and color), then `backdrops` (each its bounds,
 /// corners and style) over them, with the renderer windows use but off
@@ -2979,7 +3148,8 @@ pub fn render_offscreen(
     halves
         .chunks_exact(4)
         .map(|pixel| {
-            let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]].map(half_to_f32);
+            let [r, g, b, a] =
+                [pixel[0], pixel[1], pixel[2], pixel[3]].map(crate::offscreen::half_to_f32);
             // Quads blend as unmultiplied colors; so do backdrops.
             [r, g, b, a]
         })
@@ -3032,19 +3202,6 @@ fn white_tile(
         .ok()
         .flatten()
         .expect("room for a tile")
-}
-
-/// Plays: an IEEE half float as an f32.
-#[cfg(any(test, feature = "test-support"))]
-fn half_to_f32(bits: u16) -> f32 {
-    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
-    let exponent = ((bits >> 10) & 0x1f) as i32;
-    let mantissa = (bits & 0x3ff) as f32;
-    sign * match exponent {
-        0 => mantissa * 2f32.powi(-24),
-        31 => f32::INFINITY,
-        _ => (1.0 + mantissa / 1024.0) * 2f32.powi(exponent - 15),
-    }
 }
 
 #[cfg(test)]

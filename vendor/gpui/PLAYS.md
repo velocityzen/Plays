@@ -303,6 +303,29 @@ them; `TextSystem::rasterize_line_glyph` (`src/text_system.rs`) rasterizes
 one at a scale factor as `Window::paint_glyph` or `paint_emoji` would, into
 a `GlyphRaster` of coverage (or BGRA for emoji) and where it goes.
 
+Scenes drawn off screen, for subtitles laid over video frames
+(`src/painter.rs`, `src/offscreen.rs`, `src/window.rs`,
+`src/text_system/line.rs`, `src/platform.rs`, both renderers):
+
+- `Painter` paints quads, underlines, glyphs and images, in content masks,
+  clip shapes, projections and blurs. `Window` and `ScenePainter` both
+  make their primitives with one `Brush`, so a `ScenePainter` paints with
+  no window the scene a window would. `WrappedLine::paint_into` paints a
+  line through one.
+- `OffscreenRenderer` draws a `ScenePainter`'s scene with the renderer
+  windows draw with into a texture, and reads it back: half floats,
+  extended sRGB premultiplied by alpha. It's `Send`, and keeps its
+  pipelines and atlas from one render to the next.
+- Off screen, Metal's pipelines blend alpha over what's drawn
+  (`AlphaBlend::Over`) where a window's add it, and blade draws into
+  `Rgba16Float`, premultiplied. `MetalRenderer` has no layer then, and
+  `BladeRenderer` no surface: its `draw` is `start_frame`, `encode` into a
+  texture and `finish_frame`, with a window's frame acquired and presented
+  between.
+- `Window::scene_painter`, `Window::painted_scene` and
+  `ScenePainter::painted` (test builds only) paint a window's scene with
+  no window and print each, so a test can tell they match.
+
 `TextSystem::font_id` (`src/text_system.rs`) is public, so Plays can tell
 whether a font a subtitle file names is installed: it fails for one that
 isn't, where `resolve_font` falls back to another.

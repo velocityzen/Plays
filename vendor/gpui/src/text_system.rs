@@ -437,6 +437,11 @@ impl WindowTextSystem {
         }
     }
 
+    /// Plays: what it lays text out with, shared.
+    pub(crate) fn shared(&self) -> Arc<TextSystem> {
+        self.text_system.clone()
+    }
+
     pub(crate) fn layout_index(&self) -> LineLayoutIndex {
         self.line_layout_cache.layout_index()
     }

@@ -1,7 +1,7 @@
 use crate::{
-    App, Bounds, FontId, GlyphId, Half, Hsla, LineLayout, Pixels, Point, Result, SharedString,
-    StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary, WrappedLineLayout, black,
-    fill, point, px, size,
+    App, Bounds, FontId, GlyphId, Half, Hsla, LineLayout, Painter, Pixels, Point, Result,
+    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
+    WrappedLineLayout, black, fill, point, px, size,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
@@ -65,7 +65,7 @@ impl ShapedLine {
         origin: Point<Pixels>,
         line_height: Pixels,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> Result<()> {
         paint_line(
             origin,
@@ -76,7 +76,6 @@ impl ShapedLine {
             &self.decoration_runs,
             &[],
             window,
-            cx,
         )?;
 
         Ok(())
@@ -149,7 +148,19 @@ impl WrappedLine {
         align: TextAlign,
         bounds: Option<Bounds<Pixels>>,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
+    ) -> Result<()> {
+        self.paint_into(origin, line_height, align, bounds, window)
+    }
+
+    /// Plays: `paint`, into a window or a `ScenePainter` (see `Painter`).
+    pub fn paint_into(
+        &self,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+        align: TextAlign,
+        bounds: Option<Bounds<Pixels>>,
+        painter: &mut impl Painter,
     ) -> Result<()> {
         let align_width = match bounds {
             Some(bounds) => Some(bounds.size.width),
@@ -164,8 +175,7 @@ impl WrappedLine {
             align_width,
             &self.decoration_runs,
             &self.wrap_boundaries,
-            window,
-            cx,
+            painter,
         )?;
 
         Ok(())
@@ -284,8 +294,7 @@ fn paint_line(
     align_width: Option<Pixels>,
     decoration_runs: &[DecorationRun],
     wrap_boundaries: &[WrapBoundary],
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut impl Painter,
 ) -> Result<()> {
     // Plays: aligned text is drawn anywhere across `align_width`, so the
     // layer has to cover all of it. Otherwise whatever is drawn later over
@@ -306,7 +315,6 @@ fn paint_line(
         let mut color = black();
         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle)> = None;
         let mut current_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
-        let text_system = cx.text_system().clone();
         let mut glyph_origin = point(
             aligned_origin_x(
                 origin,
@@ -322,7 +330,10 @@ fn paint_line(
         let mut max_glyph_size = size(px(0.), px(0.));
         let mut first_glyph_x = origin.x;
         for (run_ix, run) in layout.runs.iter().enumerate() {
-            max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
+            max_glyph_size = window
+                .text_system()
+                .bounding_box(run.font_id, layout.font_size)
+                .size;
 
             for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
                 glyph_origin.x += glyph.position.x - prev_glyph_position.x;

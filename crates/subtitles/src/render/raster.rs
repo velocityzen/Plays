@@ -20,7 +20,8 @@ use crate::ass::{Edge, coverage};
 use crate::bitmap::Image;
 use crate::cue::CueContent;
 use crate::render::Places;
-use crate::render::layout::{self, Framing, TextMark, TextPlace};
+use crate::render::layout::{Framing, TextMark};
+use crate::render::paint::picture_marks;
 use crate::render::theme::TEXT_HEIGHT;
 use crate::style::SubtitleStyle;
 
@@ -88,25 +89,16 @@ pub fn text_overlay(
     text_system: &WindowTextSystem,
 ) -> Vec<Paint> {
     let (width, height) = picture;
-    if width <= 0.0 || height <= 0.0 || cues.iter().all(|cue| cue.texts.is_empty()) {
+    if width <= 0.0 || height <= 0.0 {
         return Vec::new();
     }
-    let bounds = Bounds {
+    let block = Bounds {
         origin: point(px(0.), px(0.)),
         size: size(px(TEXT_HEIGHT * width / height), px(TEXT_HEIGHT)),
     };
-    let style = style.clamped();
-    let place = TextPlace {
-        picture: bounds,
-        framing,
-        visible: bounds,
-        area: bounds,
-        controls_top: None,
-        as_shapes: true,
-    };
-    let family = layout::family(&style, font);
+    let marks = picture_marks(cues, style, font, block, framing, places, true, text_system);
     let mut paints = Vec::new();
-    for mark in layout::text_marks(cues, &style, &family, &place, places, text_system) {
+    for mark in marks {
         add_paints(mark, &mut paints);
     }
     paints

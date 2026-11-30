@@ -334,11 +334,12 @@ flowchart LR
   encoding by `chardetng`, converted by FFmpeg's iconv
 - `crates/subtitles/src/render/` (`gpui`): text laid out in the settings'
   style (`layout.rs`) or as its script has it (`styled.rs`), painted over
-  a block's picture and the Settings preview (`paint.rs`), and drawn into
-  pixels for screenshots and Picture in Picture, clipped through a target
-  that takes only what's in, an ASS line's outline and shadow each drawn
-  apart as one shape, blurred by gpui's kernels (`raster.rs`); the
-  picture's framing is Plays' (`src/ui/framing.rs`)
+  a block's picture and the Settings preview, or with no window into a
+  picture's size for gpui's renderer to draw off screen (`paint.rs`), and
+  drawn into pixels for screenshots and Picture in Picture, clipped
+  through a target that takes only what's in, an ASS line's outline and
+  shadow each drawn apart as one shape, blurred by gpui's kernels
+  (`raster.rs`); the picture's framing is Plays' (`src/ui/framing.rs`)
 
 ## The rest of the media engine
 

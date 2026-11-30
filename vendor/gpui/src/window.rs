@@ -10,15 +10,13 @@ use crate::{
     Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
     MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PolychromeSprite, Projection, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
-    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
-    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+    Projection, PromptButton, PromptLevel, Render, RenderImage, RenderImageParams, RenderSvgParams,
+    Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubscriberSet, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle, TextStyleRefinement,
-    TransformationMatrix, Underline, UnderlineStyle, Visualizer, VisualizerShader,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
-    WindowOptions, WindowParams, WindowTextSystem, point, prelude::*, px, rems, size,
-    transparent_black,
+    TransformationMatrix, UnderlineStyle, Visualizer, VisualizerShader, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations, WindowOptions,
+    WindowParams, WindowTextSystem, point, prelude::*, px, rems, size, transparent_black,
 };
 use anyhow::{Context as _, Result, anyhow};
 use collections::{FxHashMap, FxHashSet};
@@ -848,7 +846,7 @@ pub struct Window {
     pub(crate) removed: bool,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     display_id: Option<DisplayId>,
-    sprite_atlas: Arc<dyn PlatformAtlas>,
+    pub(crate) sprite_atlas: Arc<dyn PlatformAtlas>,
     text_system: Arc<WindowTextSystem>,
     rem_size: Pixels,
     /// The stack of override values for the window's rem size.
@@ -2453,13 +2451,13 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint();
         let scale_factor = self.scale_factor();
-        let edges = edges
-            .into_iter()
-            .map(|edge| edge.map(|point| point.scale(scale_factor)));
-        let shape = self
-            .next_frame
-            .scene
-            .push_clip_shape(edges, inverse, self.clip_shape);
+        let shape = crate::painter::push_clip_shape(
+            &mut self.next_frame.scene,
+            edges,
+            inverse,
+            self.clip_shape,
+            scale_factor,
+        );
         let outer = std::mem::replace(&mut self.clip_shape, shape);
         let result = f(self);
         self.clip_shape = outer;
@@ -2477,11 +2475,14 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint();
-        let (_, outer) = self.projection;
-        let projection = outer.after(&projection);
-        let scaled = projection.scaled(self.scale_factor());
-        let at = self.next_frame.scene.push_projection(&scaled);
-        let outer = std::mem::replace(&mut self.projection, (at, projection));
+        let scale_factor = self.scale_factor();
+        let within = crate::painter::push_projection(
+            &mut self.next_frame.scene,
+            self.projection,
+            projection,
+            scale_factor,
+        );
+        let outer = std::mem::replace(&mut self.projection, within);
         let result = f(self);
         self.projection = outer;
         result
@@ -2537,20 +2538,15 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint();
-        let scale_factor = self.scale_factor();
-        let content_mask = self.content_mask().scale(scale_factor);
-        let blur = Blur {
-            sigma: blur.sigma.map(|sigma| sigma * scale_factor),
-            ..blur
-        };
-        let scene = &mut self.next_frame.scene;
-        match grown {
-            Some(grown) => {
-                let grown = grown.map(|by| f32::from(by) * scale_factor);
-                scene.push_shape(grown, blur, content_mask, self.clip_shape);
-            }
-            None => scene.push_blur(blur, content_mask, self.clip_shape),
-        }
+        let (content_mask, scale_factor) = (self.content_mask(), self.scale_factor());
+        crate::painter::push_effect(
+            &mut self.next_frame.scene,
+            blur,
+            grown,
+            &content_mask,
+            self.clip_shape,
+            scale_factor,
+        );
         let all = ContentMask {
             bounds: Bounds::new(Point::default(), self.viewport_size),
         };
@@ -2567,29 +2563,6 @@ impl Window {
     /// `Projection`, and may show other than where they're painted.
     pub fn projected(&self) -> bool {
         self.projection.0 != 0
-    }
-
-    /// Plays: `bounds` of a glyph whose origin is `origin`, as much wider
-    /// about it as glyphs painted now are stretched, and the projection
-    /// they're drawn through.
-    fn stretched(
-        &self,
-        bounds: Bounds<ScaledPixels>,
-        origin: Point<ScaledPixels>,
-    ) -> (Bounds<ScaledPixels>, u32) {
-        let (projection, Projection { stretch, .. }) = self.projection;
-        if stretch == 1. {
-            return (bounds, projection);
-        }
-        let left = origin.x.0 + (bounds.origin.x.0 - origin.x.0) * stretch;
-        let stretched = Bounds {
-            origin: point(ScaledPixels(left), bounds.origin.y),
-            size: size(
-                ScaledPixels(bounds.size.width.0 * stretch),
-                bounds.size.height,
-            ),
-        };
-        (stretched, projection)
     }
 
     /// Updates the global element offset relative to the current offset. This is used to implement
@@ -2976,16 +2949,16 @@ impl Window {
     pub fn paint_layer<R>(&mut self, bounds: Bounds<Pixels>, f: impl FnOnce(&mut Self) -> R) -> R {
         self.invalidator.debug_assert_paint();
 
-        let scale_factor = self.scale_factor();
         let content_mask = self.content_mask();
-        let clipped_bounds = match self.projection.0 {
-            0 => bounds.intersect(&content_mask.bounds).scale(scale_factor),
-            // Plays: where it shows, if what's in it is drawn through a
-            // projection.
-            at => self.next_frame.scene.projections[at as usize - 1]
-                .bounds(&bounds.scale(scale_factor))
-                .intersect(&content_mask.bounds.scale(scale_factor)),
-        };
+        // Plays: where it shows through a projection, if what's in it is
+        // drawn through one.
+        let clipped_bounds = crate::painter::layer_bounds(
+            &self.next_frame.scene,
+            self.projection.0,
+            bounds,
+            &content_mask,
+            self.scale_factor(),
+        );
         if !clipped_bounds.is_empty() {
             self.next_frame.scene.push_layer(clipped_bounds);
         }
@@ -3037,22 +3010,7 @@ impl Window {
     /// Use `Corners::clamp_radii_for_quad_size` if the radii should fit within the bounds.
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let content_mask = self.content_mask();
-        let opacity = self.element_opacity();
-        self.next_frame.scene.insert_primitive(Quad {
-            order: 0,
-            bounds: quad.bounds.scale(scale_factor),
-            content_mask: content_mask.scale(scale_factor),
-            background: quad.background.opacity(opacity),
-            border_color: quad.border_color.opacity(opacity),
-            corner_radii: quad.corner_radii.scale(scale_factor),
-            border_widths: quad.border_widths.scale(scale_factor),
-            border_style: quad.border_style,
-            corner_smoothing: quad.corner_smoothing,
-            clip_shape: self.clip_shape,
-        });
+        self.brush().quad(quad);
     }
 
     /// Plays: paint a backdrop for an element of `bounds` and `corner_radii`
@@ -3548,29 +3506,7 @@ impl Window {
         style: &UnderlineStyle,
     ) {
         self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let height = if style.wavy {
-            style.thickness * 3.
-        } else {
-            style.thickness
-        };
-        let bounds = Bounds {
-            origin,
-            size: size(width, height),
-        };
-        let content_mask = self.content_mask();
-        let element_opacity = self.element_opacity();
-
-        self.next_frame.scene.insert_primitive(Underline {
-            order: 0,
-            pad: 0,
-            bounds: bounds.scale(scale_factor),
-            content_mask: content_mask.scale(scale_factor),
-            color: style.color.unwrap_or_default().opacity(element_opacity),
-            thickness: style.thickness.scale(scale_factor),
-            wavy: if style.wavy { 1 } else { 0 },
-        });
+        self.brush().underline(origin, width, style);
     }
 
     /// Paint a strikethrough into the scene for the next frame at the current z-index.
@@ -3583,25 +3519,7 @@ impl Window {
         style: &StrikethroughStyle,
     ) {
         self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let height = style.thickness;
-        let bounds = Bounds {
-            origin,
-            size: size(width, height),
-        };
-        let content_mask = self.content_mask();
-        let opacity = self.element_opacity();
-
-        self.next_frame.scene.insert_primitive(Underline {
-            order: 0,
-            pad: 0,
-            bounds: bounds.scale(scale_factor),
-            content_mask: content_mask.scale(scale_factor),
-            thickness: style.thickness.scale(scale_factor),
-            color: style.color.unwrap_or_default().opacity(opacity),
-            wavy: 0,
-        });
+        self.brush().strikethrough(origin, width, style);
     }
 
     /// Paints a monochrome (non-emoji) glyph into the scene for the next frame at the current z-index.
@@ -3621,52 +3539,8 @@ impl Window {
         color: Hsla,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
-
-        let element_opacity = self.element_opacity();
-        let scale_factor = self.scale_factor();
-        let glyph_origin = origin.scale(scale_factor);
-
-        let subpixel_variant = Point {
-            x: (glyph_origin.x.0.fract() * SUBPIXEL_VARIANTS_X as f32).floor() as u8,
-            y: (glyph_origin.y.0.fract() * SUBPIXEL_VARIANTS_Y as f32).floor() as u8,
-        };
-        let params = RenderGlyphParams {
-            font_id,
-            glyph_id,
-            font_size,
-            subpixel_variant,
-            scale_factor,
-            is_emoji: false,
-        };
-
-        let raster_bounds = self.text_system().raster_bounds(&params)?;
-        if !raster_bounds.is_zero() {
-            let tile = self
-                .sprite_atlas
-                .get_or_insert_with(&params.clone().into(), &mut || {
-                    let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
-                    Ok(Some((size, Cow::Owned(bytes))))
-                })?
-                .expect("Callback above only errors or returns Some");
-            let bounds = Bounds {
-                origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),
-                size: tile.bounds.size.map(Into::into),
-            };
-            let (bounds, projection) = self.stretched(bounds, glyph_origin);
-            let content_mask = self.content_mask().scale(scale_factor);
-            self.next_frame.scene.insert_primitive(MonochromeSprite {
-                order: 0,
-                clip_shape: self.clip_shape,
-                bounds,
-                content_mask,
-                color: color.opacity(element_opacity),
-                tile,
-                transformation: TransformationMatrix::unit(),
-                projection,
-                projection_pad: 0,
-            });
-        }
-        Ok(())
+        self.brush()
+            .glyph(origin, font_id, glyph_id, font_size, color)
     }
 
     /// Paints an emoji glyph into the scene for the next frame at the current z-index.
@@ -3685,54 +3559,7 @@ impl Window {
         font_size: Pixels,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let glyph_origin = origin.scale(scale_factor);
-        let params = RenderGlyphParams {
-            font_id,
-            glyph_id,
-            font_size,
-            // We don't render emojis with subpixel variants.
-            subpixel_variant: Default::default(),
-            scale_factor,
-            is_emoji: true,
-        };
-
-        let raster_bounds = self.text_system().raster_bounds(&params)?;
-        if !raster_bounds.is_zero() {
-            let tile = self
-                .sprite_atlas
-                .get_or_insert_with(&params.clone().into(), &mut || {
-                    let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
-                    Ok(Some((size, Cow::Owned(bytes))))
-                })?
-                .expect("Callback above only errors or returns Some");
-
-            let bounds = Bounds {
-                origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),
-                size: tile.bounds.size.map(Into::into),
-            };
-            let (bounds, projection) = self.stretched(bounds, glyph_origin);
-            let content_mask = self.content_mask().scale(scale_factor);
-            let opacity = self.element_opacity();
-
-            self.next_frame.scene.insert_primitive(PolychromeSprite {
-                order: 0,
-                clip_shape: self.clip_shape,
-                grayscale: false,
-                bounds,
-                corner_radii: Default::default(),
-                content_mask,
-                tile,
-                opacity,
-                corner_smoothing: 0.,
-                smoothing_pad: 0,
-                content: ContentTransform::IDENTITY,
-                projection,
-                projection_pad: 0,
-            });
-        }
-        Ok(())
+        self.brush().emoji(origin, font_id, glyph_id, font_size)
     }
 
     /// Paint a monochrome SVG into the scene for the next frame at the current stacking context.
@@ -3853,48 +3680,33 @@ impl Window {
         content: ContentTransform,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
-
-        let scale_factor = self.scale_factor();
-        let bounds = bounds.scale(scale_factor);
-        let params = RenderImageParams {
-            image_id: data.id,
-            frame_index,
-        };
-
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(&params.into(), &mut || {
-                Ok(Some((
-                    data.size(frame_index),
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
-                            .expect("It's the caller's job to pass a valid frame index"),
-                    ),
-                )))
-            })?
-            .expect("Callback above only returns Some");
-        let content_mask = self.content_mask().scale(scale_factor);
-        let corner_radii = corner_radii.scale(scale_factor);
-        let opacity = self.element_opacity();
-
-        self.next_frame.scene.insert_primitive(PolychromeSprite {
-            order: 0,
-            clip_shape: self.clip_shape,
-            grayscale,
-            bounds: bounds
-                .map_origin(|origin| origin.floor())
-                .map_size(|size| size.ceil()),
-            content_mask,
+        self.brush().image(
+            bounds,
             corner_radii,
-            tile,
-            opacity,
-            corner_smoothing: corner_smoothing.clamp(0., 1.),
-            smoothing_pad: 0,
+            corner_smoothing,
+            data,
+            frame_index,
+            grayscale,
             content,
-            projection: self.projection.0,
-            projection_pad: 0,
-        });
-        Ok(())
+        )
+    }
+
+    /// Plays: what puts primitives into the scene as painted now, as a
+    /// `ScenePainter` puts them into its own (see `Painter`).
+    fn brush(&mut self) -> crate::painter::Brush<'_> {
+        let content_mask = self.content_mask();
+        let opacity = self.element_opacity();
+        let scale_factor = self.scale_factor();
+        crate::painter::Brush {
+            scene: &mut self.next_frame.scene,
+            atlas: &*self.sprite_atlas,
+            text_system: &self.text_system,
+            scale_factor,
+            content_mask,
+            opacity,
+            clip_shape: self.clip_shape,
+            projection: self.projection,
+        }
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.

@@ -16,13 +16,15 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Blur, Bounds, ContentMask, ContentTransform, Corners, ElementId, Pixels, Point,
-    Projection, SharedString, Window, canvas, fill, point, px, size,
+    Blur, Bounds, ContentMask, ContentTransform, Corners, DevicePixels, ElementId,
+    OffscreenRenderer, Painter, Pixels, Point, Projection, ScenePainter, SharedString, TextSystem,
+    Window, WindowTextSystem, canvas, fill, point, px, size,
 };
 
-use crate::cue::{Bitmap, Showing};
+use crate::cue::{Bitmap, CueContent, Showing};
 use crate::render::layout::{Framing, TextMark, TextPlace, family, text_marks};
 use crate::render::styled::Places;
+use crate::render::theme::TEXT_HEIGHT;
 use crate::style::{SubtitleArea, SubtitleStyle};
 
 /// How the block around the subtitles is laid out, and how they look.
@@ -45,7 +47,7 @@ pub struct Layout {
 pub fn overlay(cues: Showing, layout: Layout) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, (), window, cx| paint(&cues, &layout, bounds, window, cx),
+        move |bounds, (), window, _| paint(&cues, &layout, bounds, window),
     )
     .absolute()
     .top_0()
@@ -53,13 +55,7 @@ pub fn overlay(cues: Showing, layout: Layout) -> impl IntoElement {
     .size_full()
 }
 
-fn paint(
-    cues: &Showing,
-    layout: &Layout,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn paint(cues: &Showing, layout: &Layout, bounds: Bounds<Pixels>, window: &mut Window) {
     let framing = layout.framing.as_deref();
     let picture = framing.map_or(bounds, |framing| framing.fit(bounds, layout.cover));
     let shown = bitmap_bounds(picture, bounds, framing);
@@ -104,7 +100,7 @@ fn paint(
         window.with_element_state(id, |laid: Option<Laid>, window| {
             let laid = Laid::kept(laid, cues, layout, &place, window);
             for mark in &laid.marks {
-                paint_mark(mark, window_bounds, None, window, cx);
+                paint_mark(mark, window_bounds, None, window);
             }
             ((), laid)
         });
@@ -227,16 +223,15 @@ impl Laid {
 /// `window_bounds`. Through a projection, gpui draws glyphs where they show,
 /// and boxes, rectangles and drawings are mapped through it: a box as a
 /// quad around where it shows, clipped to that.
-fn paint_mark(
+fn paint_mark<P: Painter>(
     mark: &TextMark,
     window_bounds: Bounds<Pixels>,
     through: Option<&Projection>,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut P,
 ) {
-    let paint_all = |marks: &[TextMark], through, window: &mut Window, cx: &mut App| {
+    let paint_all = |marks: &[TextMark], through, window: &mut P| {
         for mark in marks {
-            paint_mark(mark, window_bounds, through, window, cx);
+            paint_mark(mark, window_bounds, through, window);
         }
     };
     match mark {
@@ -266,7 +261,7 @@ fn paint_mark(
             lowered,
         } => {
             let origin = area.origin + point(px(0.), *lowered);
-            let _ = line.paint(origin, *line_height, *align, Some(*area), window, cx);
+            let _ = line.paint_into(origin, *line_height, *align, Some(*area), window);
         }
         TextMark::Clipped {
             bounds,
@@ -276,14 +271,14 @@ fn paint_mark(
             None => {
                 for mask in masks(*bounds, *inverse, window_bounds) {
                     window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                        paint_all(marks, through, window, cx);
+                        paint_all(marks, through, window);
                     });
                 }
             }
             Some(projection) => {
                 let corners = corners(*bounds).map(|corner| projected(projection, corner));
                 window.with_clip_shape(edges(corners), *inverse, |window| {
-                    paint_all(marks, through, window, cx);
+                    paint_all(marks, through, window);
                 });
             }
         },
@@ -298,7 +293,7 @@ fn paint_mark(
             };
             let edges = edges.iter().map(|&[from, to]| [at(from), at(to)]);
             window.with_clip_shape(edges, *inverse, |window| {
-                paint_all(marks, through, window, cx);
+                paint_all(marks, through, window);
             });
         }
         TextMark::Shape { marks, grown, cut } => {
@@ -307,39 +302,120 @@ fn paint_mark(
                 Blur::default(),
                 window,
                 |marks, window| {
-                    paint_all(marks, through, window, cx);
+                    paint_all(marks, through, window);
                 },
             );
         }
         TextMark::Transformed { projection, marks } => {
             let within = through.map_or(*projection, |outer| outer.after(projection));
             window.with_projection(*projection, |window| {
-                paint_all(marks, Some(&within), window, cx);
+                paint_all(marks, Some(&within), window);
             });
         }
         // A shape blurred is grown, cut out and blurred at once.
         TextMark::Blurred { blur, marks } => match marks.as_slice() {
             [TextMark::Shape { marks, grown, cut }] => {
                 paint_shape((marks, *grown, cut), *blur, window, |marks, window| {
-                    paint_all(marks, through, window, cx);
+                    paint_all(marks, through, window);
                 });
             }
-            _ => window.with_blur(*blur, |window| paint_all(marks, through, window, cx)),
+            _ => window.with_blur(*blur, |window| paint_all(marks, through, window)),
         },
     }
 }
 
 /// Paint `marks` as one shape, `grown` by an ellipse as wide across and
 /// down, cut out by `cut`, blurred as `blur` says, each with `paint_all`.
-fn paint_shape(
+fn paint_shape<P: Painter>(
     (marks, [across, down], cut): (&[TextMark], [f32; 2], &[TextMark]),
     blur: Blur,
-    window: &mut Window,
-    mut paint_all: impl FnMut(&[TextMark], &mut Window),
+    window: &mut P,
+    mut paint_all: impl FnMut(&[TextMark], &mut P),
 ) {
     window.with_shape([px(across), px(down)], blur, |window, cutting| {
         paint_all(if cutting { cut } else { marks }, window);
     });
+}
+
+/// A painter for subtitles drawn over a picture `pixels` big with no
+/// window, by `renderer`: a block `TEXT_HEIGHT` pixels tall, as wide as
+/// the picture is for that, at the scale of its pixels; its glyphs laid out
+/// by `text_system`.
+pub fn picture_painter(
+    renderer: &OffscreenRenderer,
+    text_system: Arc<TextSystem>,
+    (width, height): (u32, u32),
+) -> ScenePainter {
+    let size = size(DevicePixels(width as i32), DevicePixels(height as i32));
+    renderer.painter(text_system, size, height as f32 / TEXT_HEIGHT)
+}
+
+/// Paint the text of `cues` over a picture filling `painter`, as `framing`
+/// shows it, if known, as the player paints it on a block showing just
+/// that picture; those of an ASS or SSA track's lines that collide where
+/// `places` had them, if they still can be and it's laid out as before.
+/// It's laid out with `text_system`: a window's, or one of its own
+/// (`WindowTextSystem::new`) where there's no window.
+pub fn paint_text(
+    cues: &[Arc<CueContent>],
+    style: &SubtitleStyle,
+    font: &SharedString,
+    framing: Option<&dyn Framing>,
+    places: &mut Places,
+    text_system: &WindowTextSystem,
+    painter: &mut impl Painter,
+) {
+    let block = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: painter.viewport_size(),
+    };
+    let marks = picture_marks(
+        cues,
+        style,
+        font,
+        block,
+        framing,
+        places,
+        painter.draws_shapes(),
+        text_system,
+    );
+    for mark in &marks {
+        paint_mark(mark, block, None, painter);
+    }
+}
+
+/// The text of `cues` laid out on `block`, which shows just their picture,
+/// as `framing` shows it, if known, as shapes if `as_shapes`; those of an
+/// ASS or SSA track's lines that collide where `places` had them, if they
+/// still can be and it's laid out as before.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn picture_marks(
+    cues: &[Arc<CueContent>],
+    style: &SubtitleStyle,
+    font: &SharedString,
+    block: Bounds<Pixels>,
+    framing: Option<&dyn Framing>,
+    places: &mut Places,
+    as_shapes: bool,
+    text_system: &WindowTextSystem,
+) -> Vec<TextMark> {
+    if block.size.width <= px(0.)
+        || block.size.height <= px(0.)
+        || cues.iter().all(|cue| cue.texts.is_empty())
+    {
+        return Vec::new();
+    }
+    let style = style.clamped();
+    let place = TextPlace {
+        picture: block,
+        framing,
+        visible: block,
+        area: block,
+        controls_top: None,
+        as_shapes,
+    };
+    let family = family(&style, font);
+    text_marks(cues, &style, &family, &place, places, text_system)
 }
 
 /// The corners of `bounds`, around it in turn.

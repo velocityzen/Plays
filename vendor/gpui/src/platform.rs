@@ -81,6 +81,15 @@ pub use semantic_version::SemanticVersion;
 pub(crate) use test::*;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::*;
+/// Plays: what an `OffscreenRenderer` draws with.
+#[cfg(all(target_os = "macos", not(feature = "macos-blade")))]
+pub(crate) use mac::metal_renderer::MetalOffscreen as PlatformOffscreen;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    all(target_os = "macos", feature = "macos-blade")
+))]
+pub(crate) use blade::BladeOffscreen as PlatformOffscreen;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};

@@ -10,6 +10,15 @@ pub struct BladeContext {
 
 impl BladeContext {
     pub fn new() -> anyhow::Result<Self> {
+        Self::init(true)
+    }
+
+    /// Plays: one that draws into textures alone, presenting nothing.
+    pub(crate) fn offscreen() -> anyhow::Result<Self> {
+        Self::init(false)
+    }
+
+    fn init(presentation: bool) -> anyhow::Result<Self> {
         let device_id_forced = match std::env::var("ZED_DEVICE_ID") {
             Ok(val) => parse_pci_id(&val)
                 .context("Failed to parse device ID from `ZED_DEVICE_ID` environment variable")
@@ -24,7 +33,7 @@ impl BladeContext {
         let gpu = Arc::new(
             unsafe {
                 gpu::Context::init(gpu::ContextDesc {
-                    presentation: true,
+                    presentation,
                     validation: false,
                     device_id: device_id_forced.unwrap_or(0),
                     ..Default::default()
