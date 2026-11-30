@@ -184,6 +184,16 @@ fn bluetooth_as_windows_and_alsa_describe_it() {
     );
 }
 
+#[test]
+#[cfg(target_os = "linux")]
+fn what_alsa_says_while_listing_is_caught_not_printed() {
+    let (opened, said) = alsa_said(|| {
+        alsa::PCM::new("plays-no-such-output", alsa::Direction::Playback, true).is_ok()
+    });
+    assert!(!opened);
+    assert!(said.contains("plays-no-such-output"), "{said:?}");
+}
+
 /// Needs the machine's own audio outputs: `cargo test -- --ignored`.
 #[test]
 #[ignore = "plays through this machine's audio outputs"]

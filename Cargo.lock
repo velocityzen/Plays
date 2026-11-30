@@ -4919,6 +4919,7 @@ name = "plays"
 version = "0.2.0"
 dependencies = [
  "airplay",
+ "alsa",
  "anyhow",
  "ashpd 0.11.1",
  "block",

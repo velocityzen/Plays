@@ -100,6 +100,9 @@ ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 # The mouse, and black windows over the other monitors, for Black out other
 # displays; the version gpui uses.
 x11rb = "0.13"
+# What alsa-lib says while the audio outputs are listed, caught rather than
+# printed; the version cpal uses.
+alsa = "0.11"
 
 [features]
 # Scripted runs of the real app, for what headless tests can't reach:
