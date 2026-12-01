@@ -80,11 +80,11 @@ local function play_turn(id, block)
   plays.block.playback.pause{block_id = id}
 end
 
--- The turns, in order, round and round: a block still opening, or with
--- no video, passes its turn, and one closed, or that can't play, is out.
+-- The block whose turn it is, in order, round and round, and what it
+-- is: a block still opening, or with no video, passes its turn, and one
+-- closed, or that can't play, is out. Nil if none is ready.
 local turn = 0 -- the place in blocks of the one whose turn it was
-
-local function take_turn()
+local function next_turn()
   for _ = 1, #blocks do
     turn = turn % #blocks + 1
     local id = blocks[turn]
@@ -93,20 +93,19 @@ local function take_turn()
       if block then plays.log(block.title .. ": " .. block.error) end
       table.remove(blocks, turn)
       turn = turn - 1
-      if #blocks == 0 then break end
+      if #blocks == 0 then return end
     elseif block.opened and #block.tracks.video > 0 then
-      play_turn(id, block)
-      return plays.after(0, take_turn)
+      return id, block
     end
   end
-  if #blocks == 0 then
-    plays.log("slideshow: no videos left")
-    return plays.stop()
-  end
-  plays.after(1, take_turn) -- none ready: again in a second
 end
 
 -- The first video first: once it's open, or can't be, or in 30 seconds.
+-- Then the turns, till it stops or no video's left.
 plays.wait({"block.playback.opened", "block.playback.open_failed"}, {block_id = blocks[1]}, 30, mark)
 plays.log(("slideshow: %d videos from %s, %gs each"):format(#blocks, folder, seconds))
-plays.after(0, take_turn)
+while #blocks > 0 do
+  local id, block = next_turn()
+  if id then play_turn(id, block) else plays.sleep(1) end -- none ready: again in a second
+end
+plays.log("slideshow: no videos left")

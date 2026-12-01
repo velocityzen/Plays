@@ -40,7 +40,7 @@ use self::listening::Listener;
 pub use self::listening::Listening;
 use self::stopping::OnStop;
 use self::timers::Timers;
-use super::{Done, Session, Stop, show};
+use super::{Done, Session, Stop, after, show};
 use crate::api::socket::Heard;
 use crate::api::socket::client::Failure;
 use crate::api::{self, Error, Scope, Target};
@@ -102,6 +102,7 @@ impl Script {
 /// else the window in front and the block keys go to in it: print what it
 /// returns, then run on as `listening` says, if it has handlers or timers.
 pub fn run(session: &mut Session, script: Script, args: Value, listening: Listening) -> Done {
+    let ends = listening.at_most.map(after);
     let here = whereabouts(session)?;
     let lua = Lua::new();
     let failed = |err: mlua::Error| Stop::Script(message(&err));
@@ -114,6 +115,7 @@ pub fn run(session: &mut Session, script: Script, args: Value, listening: Listen
         .filter(|_| session.options.window.is_some());
     let heard = window.clone().map_or(Heard::All, Heard::Window);
     let inbox = RefCell::new(Inbox::new(session.socket.clone(), heard));
+    inbox.borrow_mut().end_at(ends);
     let handlers = Handlers::default();
     let timers = Timers::default();
     let programs = Programs::default();
@@ -141,7 +143,7 @@ pub fn run(session: &mut Session, script: Script, args: Value, listening: Listen
         let stops =
             scope.create_function(|lua, status: Option<i64>| stop(lua, status, &stopped))?;
         plays.set("stop", stops)?;
-        waiting::add(&lua, &plays, scope, &inbox)?;
+        waiting::add(&plays, scope, &inbox)?;
         exec::add(&lua, &plays, scope, &programs, &inbox)?;
         json::add(&lua, &plays)?;
         folders::add(&lua, &plays)?;
@@ -193,6 +195,12 @@ pub fn run(session: &mut Session, script: Script, args: Value, listening: Listen
         Ok((ran, on_stop_ran, interrupted))
     });
     let (ran, on_stop_ran, interrupted) = ran.map_err(failed)?;
+    // Ended by `--for`, wherever it was, as listening ends by it.
+    let ran = if inbox.borrow().over() {
+        Ok(Ok(()))
+    } else {
+        ran
+    };
     let err = &mut *session.borrow_mut().err;
     ended(ran, on_stop_ran, interrupted, stopped.get(), err)
 }
@@ -217,6 +225,7 @@ impl Stopping<'_> {
             return Ok(());
         }
         stopping::calm(self.lua);
+        self.inbox.borrow_mut().calm();
         self.here.replace(script);
         self.programs.part(|| function.call::<()>(()))
     }
@@ -347,8 +356,8 @@ impl IntoLuaMulti for Answer {
 
 /// Run the command `id` with `args`, a table or nil: what it hands back,
 /// else nil and why not. A wait after it hears what it does, and nothing
-/// from before. Once Ctrl-C is caught, none is made, and one made
-/// meanwhile fails.
+/// from before. Once Ctrl-C is caught, or `--for` is up, none is made,
+/// and one made meanwhile as Ctrl-C comes fails.
 fn call(
     lua: &Lua,
     session: &RefCell<&mut Session>,
@@ -358,6 +367,7 @@ fn call(
     here: &Target,
 ) -> mlua::Result<Answer> {
     stopping::unless_caught()?;
+    inbox.borrow_mut().unless_over(lua)?;
     let mut args: Value = lua.from_value(args)?;
     let target = target(id, &mut args, here);
     inbox.borrow_mut().hear_from_now();

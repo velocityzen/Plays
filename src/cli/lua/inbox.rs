@@ -12,6 +12,9 @@
 //! event; or from a mark it's given. Each event once, in order, those a
 //! wait passes over gone, for handlers too. A script with no handlers
 //! passes over those that come as it runs on.
+//!
+//! It keeps when the script ends too, as `--for` says: a wait waits till
+//! then at most, and once it's up the script ends where it is.
 
 use std::collections::VecDeque;
 use std::io;
@@ -19,6 +22,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
+use mlua::{HookTriggers, Lua};
 use serde_json::Value;
 
 use super::exec::Ran;
@@ -42,6 +46,9 @@ pub enum Next {
     Event(String, Value),
     Ran(Ran),
 }
+
+/// What a script `--for` ended fails with, step after step.
+const OVER: &str = "--for is up";
 
 /// The answer to a request: its id, and what it comes to.
 struct Answered {
@@ -73,6 +80,10 @@ pub struct Inbox {
     events: VecDeque<(String, Value)>,
     /// What programs did, not taken yet.
     ran: VecDeque<Ran>,
+    /// When the script ends, as `--for` says, if it does.
+    ends: Option<Instant>,
+    /// Whether `--for` ended it.
+    over: bool,
 }
 
 impl Inbox {
@@ -93,7 +104,48 @@ impl Inbox {
             receiver,
             events: VecDeque::new(),
             ran: VecDeque::new(),
+            ends: None,
+            over: false,
         }
+    }
+
+    /// The script ends at `ends`, if given, as `--for` says.
+    pub fn end_at(&mut self, ends: Option<Instant>) {
+        self.ends = ends;
+    }
+
+    /// When the script ends, as `--for` says, if it does.
+    pub fn ends(&self) -> Option<Instant> {
+        self.ends
+    }
+
+    /// Fine, unless `--for` is up: then the script ends where it is, an
+    /// error raised again at each step on, so no `pcall` holds it.
+    pub fn unless_over(&mut self, lua: &Lua) -> mlua::Result<()> {
+        if self.ends.is_none_or(|ends| Instant::now() < ends) {
+            return Ok(());
+        }
+        self.over = true;
+        lua.set_hook(HookTriggers::new().every_nth_instruction(1), |_, _| {
+            Err(mlua::Error::runtime(OVER))
+        })?;
+        Err(mlua::Error::runtime(OVER))
+    }
+
+    /// Whether `--for` ended the script.
+    pub fn over(&self) -> bool {
+        self.over
+    }
+
+    /// As the function run on stopping begins: it waits as it says,
+    /// though `--for` is up.
+    pub fn calm(&mut self) {
+        self.ends = None;
+    }
+
+    /// `by`, or the script's end, if sooner.
+    fn by(&self, by: Option<Instant>) -> Option<Instant> {
+        [by, self.ends].into_iter().flatten().min()
     }
 
     /// What a program's threads tell what it does with.
@@ -185,7 +237,8 @@ impl Inbox {
     }
 
     /// The next event heard, for a wait, by its type, with its payload,
-    /// waiting for it until `by`, if given: none by then.
+    /// waiting for it until `by`, if given, or the script's end: none by
+    /// then.
     pub fn next(&mut self, by: Option<Instant>) -> Result<Option<(String, Value)>, Failure> {
         self.connect()?;
         loop {
@@ -196,7 +249,7 @@ impl Inbox {
             if self.closed {
                 return Err(Failure::Closed);
             }
-            let Some(came) = self.receive(by) else {
+            let Some(came) = self.receive(self.by(by)) else {
                 return Ok(None);
             };
             if let Some(answered) = self.keep(came)? {
@@ -219,14 +272,14 @@ impl Inbox {
         }
     }
 
-    /// The next thing a program did, waiting for it until `by`, if given:
-    /// none by then. Events come meanwhile are kept.
+    /// The next thing a program did, waiting for it until `by`, if given,
+    /// or the script's end: none by then. Events come meanwhile are kept.
     pub fn next_ran(&mut self, by: Option<Instant>) -> Option<Ran> {
         loop {
             if let Some(ran) = self.ran.pop_front() {
                 return Some(ran);
             }
-            let came = self.receive(by)?;
+            let came = self.receive(self.by(by))?;
             match self.keep(came) {
                 Ok(Some(answered)) => log::debug!("an answer to no request: {}", answered.id),
                 Ok(None) => {}

@@ -360,3 +360,21 @@ fn require_looks_in_the_scripts_folder_and_not_where_its_run() {
     assert!(alone.starts_with("./?.lua;./?/init.lua;"), "{alone}");
     assert_eq!(here(&alone), 2, "{alone}");
 }
+
+#[gpui::test]
+fn a_call_ends_the_script_as_for_is_up(cx: &mut TestAppContext) {
+    let (path, _, mut cx) = serving("lua-call-for", cx);
+    let code = r#"
+        local calls = 0
+        plays.on_stop(function() print(calls > 0) end)
+        while true do
+          plays.window.inspect()
+          calls = calls + 1
+        end
+    "#;
+    let ran = plays(&mut cx, &path, &["do", "--for", "0.3", "-e", code]);
+    assert_eq!(
+        (ran.status, ran.out.as_str(), ran.err.as_str()),
+        (0, "true\n", "")
+    );
+}

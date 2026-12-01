@@ -337,8 +337,9 @@ impl Programs {
                     }
                 }
                 None => {
-                    // Ctrl-C, or the program let go.
+                    // Ctrl-C, `--for` up, or the program let go.
                     super::stopping::unless_caught()?;
+                    inbox.borrow_mut().unless_over(lua)?;
                     program.let_streams_go();
                 }
             }

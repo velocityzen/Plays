@@ -208,3 +208,17 @@ fn a_scripts_end_stops_its_programs_detached_too(cx: &mut TestAppContext) {
         .unwrap();
     assert!(!there.success(), "{pid} is gone");
 }
+
+#[gpui::test]
+fn a_program_waited_for_ends_the_script_as_for_is_up(cx: &mut TestAppContext) {
+    let (path, _, mut cx) = serving("lua-exec-for", cx);
+    let code = r#"
+        print("first")
+        plays.exec{"sleep", "60"}
+        print("after")
+    "#;
+    let began = Instant::now();
+    let ran = plays(&mut cx, &path, &["do", "--for", "0.3", "-e", code]);
+    assert_eq!((ran.status, ran.out.as_str()), (0, "first\n"), "{ran:?}");
+    assert!(began.elapsed() < Duration::from_secs(10), "killed");
+}

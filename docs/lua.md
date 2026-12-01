@@ -25,7 +25,7 @@ plays -w Kitchen do louder.lua   # the window labeled Kitchen
 plays do louder.lua                         # a file: ends in .lua, or has a slash
 plays do -e 'return plays.window.ls()'      # code
 echo 'print(plays.window_id)' | plays do -  # stdin
-plays do solo.lua --for 10m --fail-fast     # run on 10m, end at a failure
+plays do solo.lua --for 10m --fail-fast     # 10m at most, end at a failure
 ```
 
 - `plays.window_id`, `plays.block_id`: those `-w` and `-b` name, else the
@@ -34,7 +34,11 @@ plays do solo.lua --for 10m --fail-fast     # run on 10m, end at a failure
   folder it's run in, but a script's own there.
 - Lua's standard library, without `debug`, `io.popen`, `os.execute` and C
   modules; [Programs](#programs) run programs.
-- `--for` and `--fail-fast`: see [lua-events.md](lua-events.md#running-on).
+- `--for` (`90`, `90s`, `10m`, `1.5h`): from the script's start. Once
+  it's up, the script ends at its next call, wait, sleep or program it
+  waits for, wherever it is, with no `pcall` holding it: its
+  `plays.on_stop` function runs, exit status 0.
+- `--fail-fast`: see [lua-events.md](lua-events.md#failures).
 
 ## Arguments
 

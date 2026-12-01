@@ -153,6 +153,28 @@ fn a_script_listens_as_long_as_for_says(cx: &mut TestAppContext) {
         (0, "1\n", ""),
         "no handlers"
     );
+
+    // From its start: a first run as long ends it, never listening.
+    let code = r#"plays.on("window.closed", print); plays.sleep(60)"#;
+    let ran = plays(&mut cx, &path, &["do", "--for", "0.3s", "-e", code]);
+    assert_eq!(
+        (ran.status, ran.out.as_str(), ran.err.as_str()),
+        (0, "", ""),
+        "the first run"
+    );
+    // And a handler waiting then, not failing.
+    let code = r#"
+        plays.on("window.label_changed", function() plays.sleep(60); print("slept") end)
+        plays.window.rename{label = "Hall"}
+    "#;
+    let began = Instant::now();
+    let ran = plays(&mut cx, &path, &["do", "--for", "0.3s", "-e", code]);
+    assert_eq!(
+        (ran.status, ran.out.as_str(), ran.err.as_str()),
+        (0, "", listening("1 handler").as_str()),
+        "a handler"
+    );
+    assert!(began.elapsed() < Duration::from_secs(10));
 }
 
 #[gpui::test]

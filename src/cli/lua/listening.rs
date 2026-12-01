@@ -2,8 +2,9 @@
 //! (`handlers`) or timers (`timers`): runs each as its event comes or its
 //! time is up, and hands its detached programs' output to their functions
 //! (`exec`), one at a time, each a part of the script of its own, as its
-//! inbox (`inbox`) has them; until it stops, `--for` is up, no handler or
-//! timer is left, Plays quits, or the window it hears, with `-w`, closes.
+//! inbox (`inbox`) has them; until it stops, `--for` is up, counted from
+//! its start, no handler or timer is left, Plays quits, or the window it
+//! hears, with `-w`, closes.
 //! Handlers for cues are left until theirs are reached.
 //! Ctrl-C stops it too (`stopping`).
 
@@ -23,10 +24,10 @@ use super::timers::Timers;
 use super::waiting::POSITION;
 use crate::api::Target;
 use crate::api::events::cues::is_cue;
-use crate::cli::{Done, Stop, after, show};
+use crate::cli::{Done, Stop, show};
 
-/// How long a script with handlers or timers runs on, and whether one
-/// failing ends it.
+/// How long a script runs at most, from its start, as `--for` says, and
+/// whether a handler or a timer failing ends it.
 #[derive(Clone, Copy, Debug)]
 pub struct Listening {
     pub at_most: Option<Duration>,
@@ -69,7 +70,7 @@ pub fn listen(listener: &Listener) -> Done {
         listener.handlers.cued(&cue, block);
     }
     (listener.say)(&format!("{}; Ctrl-C to stop", going(handlers, timers)))?;
-    let by = listener.listening.at_most.map(after);
+    let by = listener.inbox.borrow().ends();
     loop {
         if stopping::caught() {
             return Err(Stop::Exit(stopping::INTERRUPTED_STATUS));
@@ -166,6 +167,10 @@ impl Listener<'_> {
         }
         if stopping::caught() {
             return Err(Stop::Exit(stopping::INTERRUPTED_STATUS));
+        }
+        // Ended by `--for`, as listening ends at once.
+        if self.inbox.borrow().over() {
+            return Ok(());
         }
         let Err(err) = ran else {
             return Ok(());

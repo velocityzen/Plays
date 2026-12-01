@@ -22,19 +22,22 @@ pub const POSITION: &str = "block.playback.position";
 /// `plays.sleep`, `plays.wait` and `plays.mark`, added to `plays`, as
 /// long as `scope` is.
 pub fn add<'s, 'env>(
-    lua: &Lua,
     plays: &Table,
     scope: &'s Scope<'s, 'env>,
     inbox: &'env RefCell<Inbox>,
 ) -> mlua::Result<()> {
-    // Each cut short by Ctrl-C fails, not as if it waited.
-    plays.set(
-        "sleep",
-        lua.create_function(|_, seconds: f64| sleep(seconds))?,
-    )?;
+    // Each cut short by Ctrl-C, or `--for`, fails, not as if it waited.
+    let sleeps = scope.create_function(|lua, seconds: f64| {
+        let ends = inbox.borrow().ends();
+        sleep(seconds, ends)?;
+        inbox.borrow_mut().unless_over(lua)
+    })?;
+    plays.set("sleep", sleeps)?;
     let waits = scope.create_function(|lua, args| {
         let waited = wait(lua, inbox, args);
-        unless_caught().and(waited)
+        unless_caught()?;
+        inbox.borrow_mut().unless_over(lua)?;
+        waited
     })?;
     plays.set("wait", waits)?;
     let marks = scope.create_function(|_, ()| {
@@ -44,9 +47,13 @@ pub fn add<'s, 'env>(
     plays.set("mark", marks)
 }
 
-/// `plays.sleep`: wait `seconds`.
-fn sleep(seconds: f64) -> mlua::Result<()> {
-    stopping::sleep(duration("plays.sleep can't sleep", seconds)?);
+/// `plays.sleep`: wait `seconds`, or till the script `ends`, if sooner.
+fn sleep(seconds: f64, ends: Option<Instant>) -> mlua::Result<()> {
+    let mut asked = duration("plays.sleep can't sleep", seconds)?;
+    if let Some(ends) = ends {
+        asked = asked.min(ends.saturating_duration_since(Instant::now()));
+    }
+    stopping::sleep(asked);
     unless_caught()
 }
 

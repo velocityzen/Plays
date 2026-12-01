@@ -382,3 +382,36 @@ fn a_script_sleeps_as_long_as_it_says(cx: &mut TestAppContext) {
         assert_eq!(ran.failed(), (1, why), "{code}");
     }
 }
+
+#[gpui::test]
+fn a_wait_or_a_sleep_ends_the_script_as_for_is_up(cx: &mut TestAppContext) {
+    let (path, _, mut cx) = serving("lua-wait-for", cx);
+    for wait in [
+        "plays.sleep(60)",
+        "plays.wait('window.closed', nil, 60)",
+        "plays.wait('window.closed')",
+        // Nor held: it ends at the next step.
+        "print(pcall(plays.sleep, 60)); print('held')",
+    ] {
+        let code = format!(
+            r#"
+            plays.on_stop(function() plays.sleep(0.01); print("stopped") end)
+            print("first")
+            {wait}
+            print("after")
+            "#
+        );
+        let began = Instant::now();
+        let ran = plays(&mut cx, &path, &["do", "--for", "0.3", "-e", &code]);
+        assert_eq!(
+            (ran.status, ran.out.as_str(), ran.err.as_str()),
+            (0, "first\nstopped\n", ""),
+            "{wait}"
+        );
+        let took = began.elapsed();
+        assert!(
+            (Duration::from_millis(300)..Duration::from_secs(10)).contains(&took),
+            "{wait}: {took:?}"
+        );
+    }
+}
