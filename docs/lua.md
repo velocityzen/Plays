@@ -40,6 +40,20 @@ plays do solo.lua --for 10m --fail-fast     # 10m at most, end at a failure
   `plays.on_stop` function runs, exit status 0.
 - `--fail-fast`: see [lua-events.md](lua-events.md#failures).
 
+## In an editor
+
+```bash
+plays completions lua > plays.lua   # beside the scripts
+```
+
+- lua-language-server, and the editors that use it, complete and
+  describe `plays` from it: commands, their arguments and what they hand
+  back, handles, events and their payloads. And flag a command that
+  isn't there, an argument left out or of the wrong type, a field that
+  isn't.
+- Beside the scripts, or in a folder `.luarc.json`'s `workspace.library`
+  lists. [`lua/`](../lua) has it, and a `.luarc.json`.
+
 ## Arguments
 
 ```lua

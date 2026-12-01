@@ -414,12 +414,14 @@ fn completions_are_written_for_each_shell_without_plays() {
     assert!(ran.out.contains("export extern plays ["), "{}", ran.out);
     let ran = command_line(None, Unanswered::Fails, &["completions", "nu"]);
     assert!(ran.out.starts_with("module completions {"), "{}", ran.out);
+    let ran = command_line(None, Unanswered::Fails, &["completions", "lua"]);
+    assert!(ran.out.starts_with("---@meta plays\n"), "{}", ran.out);
 
     let ran = command_line(None, Unanswered::Fails, &["completions", "tcsh"]);
     assert_eq!(ran.status, 2);
     assert!(
         ran.err
-            .contains("[possible values: bash, zsh, fish, nushell]"),
+            .contains("[possible values: bash, zsh, fish, nushell, lua]"),
         "{}",
         ran.err
     );

@@ -13,6 +13,7 @@
 //! it came as one or has items from 1, else an object; integers stay
 //! integers and other numbers floats, both ways.
 
+mod definitions;
 mod exec;
 mod folders;
 mod handlers;
@@ -35,6 +36,7 @@ use mlua::{
 };
 use serde_json::Value;
 
+pub use self::definitions::definitions;
 use self::exec::Programs;
 use self::handlers::Handlers;
 use self::handles::Kind;

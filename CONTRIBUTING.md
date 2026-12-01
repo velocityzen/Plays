@@ -427,8 +427,9 @@ time); Vulkan can be software (lavapipe). It uses `Xvfb`, `openbox`,
 - Example Lua scripts are kept in `lua/`, each starting with a comment
   naming it and saying what it does.
 - After changing a command or an event, write the reference again with
-  `cargo run -- actions --markdown > docs/commands.md`. Developer commands,
-  in debug builds only, aren't in it.
+  `cargo run -- actions --markdown > docs/commands.md`, and the Lua
+  definitions with `cargo run -- completions lua > lua/plays.lua`.
+  Developer commands, in debug builds only, aren't in them.
 - Each command namespace is a file of its own in `src/api/commands/`; a
   group's at each scope share one, as `playback.rs` has `block.playback`,
   `window.playback` and `app.playback`.

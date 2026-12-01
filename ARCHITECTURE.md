@@ -137,7 +137,7 @@ on its own. Clippy lints in the root `Cargo.toml` apply to all.
 | `resources/` | Credits (`attributions.json`), the update feed (`updates.json`), macOS `Info.plist` and document types, Linux `.desktop` and app icon, file icons |
 | `assets/` | App icon and UI icons |
 | `tests/fixtures` | Small media files for tests |
-| `lua/` | Example Lua scripts |
+| `lua/` | Example Lua scripts, and the definitions editors complete them with |
 
 Inside `src/`:
 
@@ -472,7 +472,8 @@ flowchart TB
   `reference.rs` writes `docs/commands.md`, by function; `info.rs` prints
   `src/media/probe.rs`'s probe of a file, without Plays; `lua.rs` runs
   `plays do`'s Lua scripts ([docs/lua.md](docs/lua.md),
-  [docs/lua-events.md](docs/lua-events.md))
+  [docs/lua-events.md](docs/lua-events.md)); `lua/definitions.rs` writes
+  their LuaLS definitions, `lua/plays.lua`
 - `src/app/mod.rs`, `keymap.rs`, `menus.rs`: startup, keys and menu bar
 - `src/app/windows.rs`, `history.rs`: window numbers and `FocusHistory`
 - `src/app/awake.rs`: keeps the screen awake while video plays

@@ -14,13 +14,15 @@ use crate::api::{self, Spec};
 /// acts on.
 const TARGETS: [&str; 2] = ["window_id", "block_id"];
 
-/// The scripts in `lua/`, by name: each's name and code.
+/// The scripts in `lua/`, by name, but the definitions, `plays.lua`: each's
+/// name and code.
 fn scripts() -> Vec<(String, String)> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("lua");
     let mut scripts: Vec<(String, String)> = fs::read_dir(&folder)
         .expect("lua/")
         .map(|entry| entry.expect("an entry").path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "lua"))
+        .filter(|path| !path.ends_with("plays.lua"))
         .map(|path| {
             let name = path.file_name().expect("a name").to_string_lossy();
             (

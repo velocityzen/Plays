@@ -265,17 +265,20 @@ plays actions flip                              # those with flip in id or title
 - [docs/commands.md](docs/commands.md) has every command and event;
   [docs/lua.md](docs/lua.md) and [docs/lua-events.md](docs/lua-events.md),
   Lua scripts and their handlers; [lua/](lua), example scripts, as
-  [slideshow.lua](lua/slideshow.lua).
+  [slideshow.lua](lua/slideshow.lua), and the definitions editors complete
+  them with, `plays completions lua`.
 - Exit codes: 0 done, 1 failed, 2 bad command line, 3 nothing by that
   name, 4 no Plays to ask, 5 command line control off, 6 no answer in
   time.
 
-Completions for bash, zsh, fish and Nushell:
+Completions for bash, zsh, fish and Nushell, and for Lua scripts in an
+editor ([docs/lua.md](docs/lua.md#in-an-editor)):
 
 ```bash
 plays completions bash > ~/.local/share/bash-completion/completions/plays
 plays completions zsh > ~/.zfunc/_plays  # with fpath=(~/.zfunc $fpath) before compinit
 plays completions fish > ~/.config/fish/completions/plays.fish
+plays completions lua > plays.lua        # beside the scripts
 ```
 
 ```nu

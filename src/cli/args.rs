@@ -154,7 +154,8 @@ pub enum Command {
     /// Print this program's version, and that of the Plays running.
     Version,
     /// Print the script that completes plays's subcommands, options,
-    /// command ids and setting keys in a shell.
+    /// command ids and setting keys in a shell; or, for lua, the definitions
+    /// lua-language-server completes and checks a script's plays with.
     #[command(after_help = "Keep it where the shell finds it:\n  \
                             bash: plays completions bash > \
                             ~/.local/share/bash-completion/completions/plays\n  \
@@ -164,7 +165,10 @@ pub enum Command {
                             ~/.config/fish/completions/plays.fish\n  \
                             nushell: mkdir ($nu.user-autoload-dirs | first); \
                             plays completions nushell | save -f \
-                            ($nu.user-autoload-dirs | first | path join plays.nu)")]
+                            ($nu.user-autoload-dirs | first | path join plays.nu)\n  \
+                            lua:  plays completions lua > plays.lua, beside the \
+                            scripts, or in a folder .luarc.json's workspace.library \
+                            lists")]
     Completions { shell: Shell },
 }
 
@@ -176,6 +180,8 @@ pub enum Shell {
     Fish,
     #[value(alias = "nu")]
     Nushell,
+    // Not a shell: lua-language-server's definitions of a script's plays.
+    Lua,
 }
 
 #[derive(Debug, Subcommand)]

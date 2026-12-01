@@ -47,9 +47,17 @@ impl Kind {
         }
     }
 
+    /// Where its handle has the command `id`: under its id, `block.` or
+    /// `window.` left off.
+    pub fn path(self, id: &'static str) -> &'static str {
+        id.strip_prefix(self.namespace())
+            .and_then(|rest| rest.strip_prefix('.'))
+            .unwrap_or(id)
+    }
+
     /// Whether a command acting on `scope` acts on one: a window's acts
     /// on its blocks too.
-    fn holds(self, scope: Scope) -> bool {
+    pub(super) fn holds(self, scope: Scope) -> bool {
         match self {
             Self::Block => scope == Scope::Block,
             Self::Window => matches!(scope, Scope::AnyWindow | Scope::Window | Scope::Blocks),

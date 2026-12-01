@@ -266,7 +266,7 @@ fn fish_completes_commands_ids_setting_keys_and_shells_and_still_files() {
 
     let mut shells = offers("plays completions ").unwrap();
     shells.sort();
-    assert_eq!(shells, ["bash", "fish", "nushell", "zsh"]);
+    assert_eq!(shells, ["bash", "fish", "lua", "nushell", "zsh"]);
     assert_eq!(offers("plays open fi"), Some(vec!["film.mkv".to_owned()]));
 
     // Lua scripts, and folders to find them in; then nor them nor ids.
@@ -323,7 +323,7 @@ fn nushell_offers_the_commands_ids_and_setting_keys_each_with_what_it_is() {
         assert!(keys.contains(&size), "{keys}");
     }
     let shells = offers("plays completions shell");
-    for shell in ["bash", "zsh", "fish", "nushell"] {
+    for shell in ["bash", "zsh", "fish", "nushell", "lua"] {
         assert!(shells.contains(&format!("\"{shell}\"")), "{shells}");
     }
     assert!(text.contains("export extern \"plays open\" ["));
@@ -457,7 +457,14 @@ fn zsh_reads_its_script_and_it_offers_the_commands_ids_and_files() {
         "do's word offers both"
     );
     assert!(text.contains(r#"'files:file:_files -g "*.lua"'"#));
-    assert!(text.contains("':shell:(bash zsh fish nushell)'"));
+    assert!(text.contains("':shell:(bash zsh fish nushell lua)'"));
     assert!(text.contains("'*::paths:_files'"));
     assert!(!text.contains("complete -c plays"), "fish's lines");
+}
+
+#[test]
+fn for_lua_it_prints_the_definitions_of_a_scripts_plays() {
+    let mut printed = Vec::new();
+    completions(&mut printed, Shell::Lua).unwrap();
+    assert_eq!(String::from_utf8(printed).unwrap(), lua::definitions());
 }
