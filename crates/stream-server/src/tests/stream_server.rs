@@ -14,8 +14,8 @@ use ffmpeg::media::Type;
 use ffmpeg_next as ffmpeg;
 
 use crate::encode::Colors;
-use crate::encode::tests::encodes_here;
 use crate::http;
+use crate::testing::encodes_here;
 use crate::{
     AudioCodec, AudioPlan, CastRequest, Container, Delivery, Error, MediaInfo, Pick, Profile,
     Segments, Server, Source, SubtitleSource, VideoCodec, VideoPlan,

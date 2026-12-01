@@ -25,9 +25,8 @@
       version = pinned "FFMPEG_VERSION";
 
       # The FFmpeg Plays links into itself, as script/build-ffmpeg builds it
-      # everywhere else: static, under the LGPL, with dav1d and OpenH264,
-      # from the sources it pins, put where it looks for them so it
-      # downloads nothing.
+      # everywhere else: static, under the LGPL, with dav1d, from the sources
+      # it pins, put where it looks for them so it downloads nothing.
       ffmpegFor =
         pkgs:
         pkgs.stdenv.mkDerivation {
@@ -43,7 +42,6 @@
           sources =
             let
               dav1d = pinned "DAV1D_VERSION";
-              openh264 = pinned "OPENH264_VERSION";
               meson = pinned "MESON_VERSION";
             in
             [
@@ -54,11 +52,6 @@
               (pkgs.fetchurl {
                 url = "https://downloads.videolan.org/pub/videolan/dav1d/${dav1d}/dav1d-${dav1d}.tar.xz";
                 sha256 = pinned "DAV1D_SHA256";
-              })
-              (pkgs.fetchurl {
-                url = "https://github.com/cisco/openh264/archive/refs/tags/v${openh264}.tar.gz";
-                name = "openh264-${openh264}.tar.gz";
-                sha256 = pinned "OPENH264_SHA256";
               })
               (pkgs.fetchurl {
                 url = "https://github.com/mesonbuild/meson/releases/download/${meson}/meson-${meson}.tar.gz";

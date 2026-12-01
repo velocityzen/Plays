@@ -1,8 +1,8 @@
 //! About: the app's version, repository, copyright and license; where
 //! updating is, with what can be done about it, and once an update's found,
-//! what's new in it; and what the app is built with: FFmpeg, dav1d,
-//! OpenH264, GPUI and Lua, from `resources/attributions.json` (which
-//! `script/attributions` writes), each opening to its license.
+//! what's new in it; and what the app is built with: FFmpeg, dav1d, GPUI and
+//! Lua, from `resources/attributions.json` (which `script/attributions`
+//! writes), each opening to its license.
 
 use std::ffi::CStr;
 use std::sync::LazyLock;
@@ -30,7 +30,7 @@ pub const NAME: &str = "About";
 /// What `script/attributions` writes.
 #[derive(Deserialize)]
 struct Attributions {
-    /// FFmpeg, dav1d, OpenH264, GPUI and Lua.
+    /// FFmpeg, dav1d, GPUI and Lua.
     libraries: Vec<Credit>,
     /// The license texts, which credits refer to by index.
     texts: Vec<String>,
@@ -281,9 +281,6 @@ fn credit(library: &'static Credit, texts: &'static [String]) -> Entry {
             ..entry.hint("Opens and decodes files and streams.")
         },
         "dav1d" => entry.hint("Decodes AV1 video, in FFmpeg."),
-        "OpenH264" => {
-            entry.hint("Encodes H.264 video to cast where the hardware can't, in FFmpeg.")
-        }
         "GPUI" => entry.hint("Draws the windows. Made by the Zed team at Zed Industries."),
         "Lua" => entry.hint("Runs the scripts plays do runs."),
         _ => entry,

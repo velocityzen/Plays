@@ -2,8 +2,7 @@
 //! device to play a URL; this crate makes that URL: the file as it is when
 //! the device plays it, else HLS (or, for DLNA TVs, an MPEG-TS stream) with
 //! each track copied when the device decodes it and re-encoded when it
-//! doesn't. Video is re-encoded on the computer's hardware encoder, or
-//! where there's none, to H.264 on OpenH264.
+//! doesn't. Video is re-encoded on the computer's hardware encoder only.
 //! Subtitles are served beside it, as WebVTT and SRT, or drawn into video
 //! that's re-encoded: bitmap ones, and text ones drawn as the app draws
 //! them.
@@ -65,8 +64,8 @@ pub enum Error {
     Source(String),
     /// The device can't play it, however it is served.
     Unsupported(String),
-    /// The device needs video re-encoded, and this computer has no encoder
-    /// for a codec it decodes.
+    /// The device needs video re-encoded, and this computer has no hardware
+    /// encoder for a codec it decodes.
     NoEncoder,
     Encode(String),
     Mux(String),
@@ -81,8 +80,8 @@ impl fmt::Display for Error {
             }
             Self::Unsupported(why) => write!(f, "the device can't play this: {why}"),
             Self::NoEncoder => f.write_str(
-                "the device needs the video re-encoded, and this computer has no encoder \
-                 for a codec it plays",
+                "the device needs the video re-encoded, and this computer has no hardware \
+                 encoder for a codec it plays",
             ),
             Self::Io(err) => err.fmt(f),
         }

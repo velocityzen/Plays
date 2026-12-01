@@ -464,6 +464,9 @@ fn a_subtitle_files_second_stream_is_cast_as_itself(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_bitmap_subtitle_file_is_drawn_into_the_video_it_casts(cx: &mut TestAppContext) {
+    if !stream_server::testing::encodes_here(stream_server::VideoCodec::H264, false) {
+        return;
+    }
     let dir = crate::files::test_folder("chromecast-sup");
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("clip.mp4");

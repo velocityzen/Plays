@@ -5,6 +5,8 @@
 //!   and on macOS, drawn into the frames' layer on the GPU, and each frame
 //!   copied into a pixel buffer and the layer blended into it
 //! - HDR converted for a device: a frame's rows (`HdrRows`)
+//!
+//! And for tests that re-encode, whether they can here (`encodes_here`).
 
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
@@ -20,14 +22,29 @@ use subtitles::render::raster::Target;
 #[cfg(target_os = "macos")]
 use subtitles::{Matrix, Showing, SubtitleStyle, YCbCr, render::Places};
 
+use crate::VideoCodec;
 use crate::blend::{self, Patch, Tiles};
-use crate::encode::Colors;
+use crate::encode::{self, Colors};
 use crate::hdr::{Conversion, Converter};
 #[cfg(target_os = "macos")]
 use crate::layer::{self, Blend, Frames, Layer, Text};
 use crate::overlay::{Coding, Image};
 #[cfg(target_os = "macos")]
 use crate::text::Picture;
+
+/// Whether this computer has a hardware encoder for `codec`, 10-bit if
+/// `ten_bit`, as a plan for 720p would find it; said where it hasn't, for
+/// the tests that re-encode to go unchecked on one with none, as Linux
+/// without VA-API or NVENC.
+pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
+    crate::init();
+    let here = encode::video_encoder(codec, 1280, 720, ten_bit).is_some();
+    if !here {
+        let depth = if ten_bit { 10 } else { 8 };
+        eprintln!("no {depth}-bit {codec:?} hardware encoder here: not checked");
+    }
+    here
+}
 
 /// What's drawn into frames: their patches.
 pub struct Drawn(Vec<Patch>);

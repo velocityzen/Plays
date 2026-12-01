@@ -1,5 +1,5 @@
 use super::*;
-use crate::encode::tests::encodes_here;
+use crate::testing::encodes_here;
 
 #[test]
 fn fits_the_picture_in_even_numbers() {
@@ -441,17 +441,6 @@ fn re_encodes_turned_video_a_copy_would_show_sideways() {
     assert_eq!(copied.adjustments, None);
 }
 
-/// `size` as `plan`'s encoder takes it: the software one, no bigger than
-/// 720p.
-fn taken(plan: &Plan, (width, height): (u32, u32)) -> (u32, u32) {
-    match plan.video {
-        Some(VideoPlan::Encode { encoder, .. }) => {
-            crate::encode::encoded_size(encoder, width, height)
-        }
-        _ => (width, height),
-    }
-}
-
 #[test]
 fn re_encodes_video_at_its_pixels_shape() {
     if !encodes_here(VideoCodec::H264, false) {
@@ -477,7 +466,7 @@ fn re_encodes_video_at_its_pixels_shape() {
         None
     );
     let contained = plan(&shown_as(wider, true), &asking(fmp4, None)).unwrap();
-    assert_eq!(encoded(&contained), Some(taken(&contained, (1440, 720))));
+    assert_eq!(encoded(&contained), Some((1440, 720)));
     assert_eq!(contained.adjustments, Some(wider));
 
     // Adjustments asked for are turned after its own already, and keep its
@@ -491,7 +480,7 @@ fn re_encodes_video_at_its_pixels_shape() {
         &asking(Profile::default(), Some(gamma)),
     )
     .unwrap();
-    assert_eq!(encoded(&bent), Some(taken(&bent, (1440, 720))));
+    assert_eq!(encoded(&bent), Some((1440, 720)));
     assert_eq!(
         bent.adjustments,
         Some(Adjustments {

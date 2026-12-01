@@ -292,8 +292,7 @@ don't allow is in [docs/failures.md](docs/failures.md).
   drawn. Lower Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound: ALSA names a TV's HDMI
   output after the sound card, which Plays doesn't match to the display.
-- Without a hardware encoder, casting re-encodes video to H.264 alone, on
-  the CPU, at 720p at most.
+- Casting re-encodes video only with a hardware encoder.
 - Cast text subtitles not drawn in go only to the third of the picture
   they're placed in, but WebVTT, TTML, MP4 timed text and CEA-708 cues,
   which go in their boxes; on DLNA TVs, they show as the TV shows them.

@@ -3,31 +3,27 @@
 # installed: static libraries under the LGPL (no --enable-gpl), with dav1d
 # for AV1. Decoding, plus what the stream server (crates/stream-server)
 # needs to repackage and re-encode for TVs and speakers: the MP4, MPEG-TS,
-# ADTS and FLAC muxers, the AAC, AC-3, E-AC-3 and FLAC encoders, the
-# hardware video encoders, and OpenH264 (BSD) for H.264 where none opens.
-# Of its protocols, only those Plays opens: files, and the streams
-# src/media/source.rs takes, with what they need (TLS, RTMP's tunnels).
-# They go in a folder named for FFmpeg's version, such as build/ffmpeg-9.1,
-# where .cargo/config.toml points the Rust build, and are built again only
-# when this script changes (or with --force). Sources are checked against
-# the checksums below.
+# ADTS and FLAC muxers, the AAC, AC-3, E-AC-3 and FLAC encoders, and the
+# hardware video encoders (no software one). Of its protocols, only those
+# Plays opens: files, and the streams src/media/source.rs takes, with what
+# they need (TLS, RTMP's tunnels). They go in a folder named for
+# FFmpeg's version, such as build/ffmpeg-9.1, where .cargo/config.toml
+# points the Rust build, and are built again only when this script changes
+# (or with --force). Sources are checked against the checksums below.
 #
 # On macOS FFmpeg uses VideoToolbox and AudioToolbox, and macOS's TLS
 # (Secure Transport), so the app needs nothing beyond macOS. On Linux it
 # uses the system's OpenSSL for TLS, and VA-API, NVDEC and VDPAU when their
 # development packages are installed (see CONTRIBUTING.md).
 #
-# Needs C and C++ compilers, make, pkg-config, ninja and python3 (for meson,
-# which builds dav1d and OpenH264 and is downloaded here), and nasm on
-# x86_64.
+# Needs a C compiler, make, pkg-config, ninja and python3 (for meson, which
+# builds dav1d and is downloaded here), and nasm on x86_64.
 set -euo pipefail
 
 FFMPEG_VERSION=9.1
 FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 DAV1D_VERSION=1.5.5
 DAV1D_SHA256=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
-OPENH264_VERSION=2.7.0
-OPENH264_SHA256=5178775c8b440073e70920e97d195efff721c0e56d0a78cc82c919e95d54924d
 MESON_VERSION=1.12.1
 MESON_SHA256=ab0a6ca09f8ef70c564c8241fb5a23957886a0b53fb58412b5e07eaf07dba743
 
@@ -66,7 +62,7 @@ if [ "${1:-}" != --force ] && [ "$(cat "$prefix/.stamp" 2>/dev/null)" = "$stamp"
 fi
 
 missing=()
-for tool in cc c++ make pkg-config ninja python3 curl tar; do
+for tool in cc make pkg-config ninja python3 curl tar; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
 case $(uname -m) in
@@ -82,10 +78,10 @@ if [ ${#missing[@]} -gt 0 ]; then
     exit 1
 fi
 
-# Download into build/sources, once, as `name` if given, and unpack.
+# Download into build/sources, once.
 fetch() {
-    local url=$1 sum=$2 name=${3:-${1##*/}}
-    local file=$sources/$name
+    local url=$1 sum=$2
+    local file=$sources/${url##*/}
     if [ ! -f "$file" ] || [ "$(sha256 "$file")" != "$sum" ]; then
         mkdir -p "$sources"
         curl -fL --retry 3 -o "$file.part" "$url"
@@ -103,8 +99,6 @@ remove "$work" "$prefix"
 mkdir -p "$work"
 fetch "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" $FFMPEG_SHA256
 fetch "https://downloads.videolan.org/pub/videolan/dav1d/$DAV1D_VERSION/dav1d-$DAV1D_VERSION.tar.xz" $DAV1D_SHA256
-fetch "https://github.com/cisco/openh264/archive/refs/tags/v$OPENH264_VERSION.tar.gz" $OPENH264_SHA256 \
-    "openh264-$OPENH264_VERSION.tar.gz"
 fetch "https://github.com/mesonbuild/meson/releases/download/$MESON_VERSION/meson-$MESON_VERSION.tar.gz" $MESON_SHA256
 
 case $(uname -s) in
@@ -140,36 +134,17 @@ Darwin)
     ;;
 esac
 
-# Build the meson project in `source` as a static library, into $prefix,
-# with the options after it. Naming the compilers keeps meson from wrapping
-# them in ccache or sccache, as FFmpeg's own build doesn't either.
-meson_install() {
-    local source=$1
-    shift
-    CC=${CC:-cc} CXX=${CXX:-c++} python3 "$work/meson-$MESON_VERSION/meson.py" setup "$source-build" "$source" \
-        --prefix="$prefix" \
-        --libdir=lib \
-        --buildtype=release \
-        --default-library=static \
-        "$@"
-    ninja -C "$source-build" install
-}
-
-meson_install "$work/dav1d-$DAV1D_VERSION" -Denable_tools=false -Denable_examples=false -Denable_tests=false
-meson_install "$work/openh264-$OPENH264_VERSION" -Dtests=disabled
-# OpenH264 is C++, which its pkg-config file doesn't say: it's to name the
-# C++ runtime after it, for FFmpeg's to, which ffmpeg-link reads.
-case $(uname -s) in
-Darwin) cxx_runtime=-lc++ ;;
-*) cxx_runtime=-lstdc++ ;;
-esac
-openh264_pc=$prefix/lib/pkgconfig/openh264.pc
-sed -e "s/^Libs:.*/& $cxx_runtime/" "$openh264_pc" >"$work/openh264.pc"
-if ! grep -q -- "^Libs:.* $cxx_runtime\$" "$work/openh264.pc"; then
-    echo "$openh264_pc has no Libs to add $cxx_runtime to" >&2
-    exit 1
-fi
-mv "$work/openh264.pc" "$openh264_pc"
+# Naming the compiler keeps meson from wrapping it in ccache or sccache,
+# as FFmpeg's own build doesn't either.
+CC=${CC:-cc} python3 "$work/meson-$MESON_VERSION/meson.py" setup "$work/dav1d-build" "$work/dav1d-$DAV1D_VERSION" \
+    --prefix="$prefix" \
+    --libdir=lib \
+    --buildtype=release \
+    --default-library=static \
+    -Denable_tools=false \
+    -Denable_examples=false \
+    -Denable_tests=false
+ninja -C "$work/dav1d-build" install
 
 cd "$work/ffmpeg-$FFMPEG_VERSION"
 # Every library FFmpeg would find on its own is named here instead, so the
@@ -196,20 +171,16 @@ PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" ./c
     --disable-protocols \
     --enable-protocol=file,crypto,data,http,https,httpproxy,tcp,tls,udp,rtp,srtp,rtmp,rtmps,rtmpe,rtmpt,rtmpte,rtmpts,mmsh,mmst,ftp \
     --enable-libdav1d \
-    --enable-libopenh264 \
-    --enable-encoder=libopenh264 \
     --pkg-config-flags=--static \
     "${platform[@]}"
 make -j "$(getconf _NPROCESSORS_ONLN)"
 make install
 
 # For the About pane (script/attributions).
-mkdir -p "$prefix/share/licenses/ffmpeg" "$prefix/share/licenses/dav1d" "$prefix/share/licenses/openh264"
+mkdir -p "$prefix/share/licenses/ffmpeg" "$prefix/share/licenses/dav1d"
 cp LICENSE.md COPYING.LGPLv2.1 "$prefix/share/licenses/ffmpeg/"
 cp "$work/dav1d-$DAV1D_VERSION/COPYING" "$prefix/share/licenses/dav1d/"
-cp "$work/openh264-$OPENH264_VERSION/LICENSE" "$prefix/share/licenses/openh264/"
-printf 'FFMPEG_VERSION=%s\nDAV1D_VERSION=%s\nOPENH264_VERSION=%s\n' \
-    "$FFMPEG_VERSION" "$DAV1D_VERSION" "$OPENH264_VERSION" >"$prefix/versions"
+printf 'FFMPEG_VERSION=%s\nDAV1D_VERSION=%s\n' "$FFMPEG_VERSION" "$DAV1D_VERSION" >"$prefix/versions"
 
 cd "$root"
 remove "$work"

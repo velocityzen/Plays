@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use super::*;
-use stream_server::Profile;
+use stream_server::{Profile, VideoCodec};
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
@@ -226,6 +226,9 @@ fn subtitles_drawn(cx: &gpui::TestAppContext, font: &str, always: bool) -> Comma
 /// always to be drawn in.
 #[test]
 fn serves_the_media_again_to_draw_text_subtitles_into_it() {
+    if !stream_server::testing::encodes_here(VideoCodec::H264, false) {
+        return;
+    }
     let cx = gpui::TestAppContext::with_native_text();
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);

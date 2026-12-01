@@ -21,12 +21,12 @@ what Plays does, [ARCHITECTURE.md](ARCHITECTURE.md) how it works.
 ## Building
 
 - Rust 1.85+ (edition 2024) and `clang` (bindgen makes FFmpeg's bindings)
-- `script/build-ffmpeg` builds FFmpeg 9.1 with dav1d and OpenH264 once,
-  from source, as static LGPL libraries in `build/ffmpeg-9.1`, the folder
+- `script/build-ffmpeg` builds FFmpeg 9.1 with dav1d once, from source,
+  as static LGPL libraries in `build/ffmpeg-9.1`, the folder
   `.cargo/config.toml` names. A new version is named in both; the script
   stops if they don't match. It builds again only when the script changes,
-  or with `--force`, and needs a C++ compiler, `pkg-config`, `ninja`,
-  `python3`, and `nasm` on x86_64.
+  or with `--force`, and needs `pkg-config`, `ninja`, `python3`, and
+  `nasm` on x86_64.
 - A Cargo workspace: Plays, and its crates in `crates/`. Cargo commands at
   the top act on Plays alone; `--workspace` takes in the crates too.
 
@@ -152,12 +152,12 @@ script/install-linux
 
 ### Licenses
 
-- Plays is MIT (`LICENSE`), built with FFmpeg (LGPL 2.1 or later), dav1d
-  and OpenH264 (BSD 2-Clause), from unchanged source, GPUI (Apache 2.0),
-  Lua (MIT), and the crates in `Cargo.lock`.
-- Settings → About credits FFmpeg, dav1d, OpenH264, GPUI and Lua, with
-  their license texts, from `resources/attributions.json`, which
-  `script/attributions` writes (`script/bundle-macos` runs it).
+- Plays is MIT (`LICENSE`), built with FFmpeg (LGPL 2.1 or later) and
+  dav1d (BSD 2-Clause), from unchanged source, GPUI (Apache 2.0), Lua
+  (MIT), and the crates in `Cargo.lock`.
+- Settings → About credits FFmpeg, dav1d, GPUI and Lua, with their license
+  texts, from `resources/attributions.json`, which `script/attributions`
+  writes (`script/bundle-macos` runs it).
 - Both About views show the copyright, from `LICENSE`, and link to
   `repository` in `Cargo.toml`.
 
@@ -181,7 +181,9 @@ script/check                        # all a change passes before a commit
   libx264, libx265, libsvtav1, libvpx, libopus and libmp3lame
   (`brew install ffmpeg`, `sudo apt install ffmpeg`). Without it they
   fail, saying so. [docs/stream.md](docs/stream.md) lists what they play.
-- Hardware decoding tests need VideoToolbox on macOS.
+- Hardware decoding tests need VideoToolbox on macOS. Tests that re-encode
+  video, casting's included, are skipped where no hardware encoder opens
+  (VideoToolbox, NVENC, VA-API), saying so.
 - The stream server's Vulkan tests import DMA-BUF images, which some GPUs
   can't (Venus): run them on lavapipe there, `VK_DRIVER_FILES` naming its
   `lvp_icd.*.json` (`cargo test -p stream-server vulkan`). lavapipe imports
@@ -416,7 +418,7 @@ time); Vulkan can be software (lavapipe). It uses `Xvfb`, `openbox`,
   `cargo check -p gpui --target aarch64-unknown-linux-gnu --tests` (needs
   a C compiler for that target). Its shaders for Linux are validated as
   Blade takes them by `src/ui/tests/linux_shaders.rs`.
-- When FFmpeg, dav1d, OpenH264, gpui or Lua (crate `lua-src`) changes, run
+- When FFmpeg, dav1d, gpui or Lua (crate `lua-src`) changes, run
   `script/attributions`.
 - The test fixtures are committed; change them with `script/make-fixtures`.
 - The formats Plays opens are listed in `crates/file-types`. After changing

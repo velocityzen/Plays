@@ -138,6 +138,8 @@ hegeltest = "0.54"
 hdr = { path = "crates/hdr", features = ["testing"] }
 # PGS tracks made from bytes.
 subtitles = { path = "crates/subtitles", features = ["gpui", "testing"] }
+# Whether video can be re-encoded here, for the casting tests that do.
+stream-server = { path = "crates/stream-server", features = ["testing"] }
 # Reads gpui's shaders for Linux, which nothing building on macOS does.
 naga = { version = "25.0", features = ["wgsl-in"] }
 

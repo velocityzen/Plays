@@ -675,9 +675,8 @@ flowchart LR
 - `media.rs`: opening and reading media
 - `plan.rs`: the least work that plays, each track copied or re-encoded;
   video turned and shaped as its file says
-- `encode.rs`: hardware video encoders (VideoToolbox, NVENC, VA-API), else
-  OpenH264 for H.264, at 720p at most; on macOS frames go to VideoToolbox
-  in IOSurface pixel buffers
+- `encode.rs`: hardware video encoders only (VideoToolbox, NVENC, VA-API);
+  on macOS frames go to VideoToolbox in IOSurface pixel buffers
 - `segments.rs`: copied video cut at its keyframes, else every six seconds
 - `mux.rs`: fragmented MP4, MPEG-TS, ADTS or FLAC, written into memory
 - `hvcc.rs`: HEVC's record given the parameter sets its samples alone carry
