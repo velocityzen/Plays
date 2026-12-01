@@ -2,7 +2,7 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
-use crate::{pq_to_nits, testing};
+use crate::{nits_to_pq, pq_to_nits, testing};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -302,4 +302,155 @@ fn a_reshaped_row_comes_out_as_its_curves_work_out(tc: TestCase) {
         );
     }
     assert_eq!(&bgra[pixels.len() * 4..], &[7; 4]);
+}
+
+/// A TV's SDR is coded for BT.1886: black and white at the ends, and
+/// light between at its power of 1 / 2.4.
+#[test]
+fn codes_light_for_a_tv_by_bt1886() {
+    let mapper = TvMapper::new();
+    assert_eq!((mapper.encode[0], mapper.encode[ENCODE_STEPS]), (0, 65535));
+    let grey = mapper.encode[(0.18 * ENCODE_STEPS as f32).round() as usize];
+    let exact = 0.18f32.powf(1.0 / 2.4) * 65535.0;
+    assert!(
+        (f32::from(grey) - exact).abs() <= 2.0,
+        "{grey}, not {exact}"
+    );
+}
+
+/// Light worked out exactly, tone mapped in BT.709: what a TV's row
+/// encodes.
+fn tv_tone_mapped(light: [f32; 3], peak: Option<f32>) -> [f32; 3] {
+    let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
+    crate::tone_map(crate::bt2020_to_bt709(light), 1.0, peak)
+}
+
+/// Whether `rgb48` is `light` encoded by `mapper`'s table, within a
+/// thousandth of the light, `slack` of SDR white, and a code.
+fn tv_encodes(mapper: &TvMapper, light: [f32; 3], rgb48: &[u8], slack: f32) -> bool {
+    let at = |c: f32| ((c.clamp(0.0, 1.0) * ENCODE_STEPS as f32 + 0.5) as usize).min(ENCODE_STEPS);
+    let near = |c: f32, got: u16| {
+        let samples = &mapper.encode[at(c * 0.999 - slack)..=at(c * 1.001 + slack)];
+        let (low, high) = (samples.iter().min().unwrap(), samples.iter().max().unwrap());
+        (low.saturating_sub(1)..=high.saturating_add(1)).contains(&got)
+    };
+    let samples = rgb48
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&sample| u16::from_le_bytes(sample));
+    light.iter().zip(samples).all(|(&c, got)| near(c, got))
+}
+
+/// `pixels` as RGB48LE.
+fn rgb48(pixels: &[[u16; 3]]) -> Vec<u8> {
+    pixels
+        .iter()
+        .flatten()
+        .flat_map(|c| c.to_le_bytes())
+        .collect()
+}
+
+#[hegel::test]
+fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
+    let (transfer, peak) = (transfer(&tc), peak(&tc));
+    let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
+    let mut mapper = TvMapper::new();
+    mapper.set_peak(peak);
+    let mut row = rgb48(&pixels);
+    // Half a pixel over, which stays as it was.
+    row.extend([7; 3]);
+    mapper.row(transfer, &mut row);
+    for (&rgb, out) in pixels.iter().zip(row.chunks(6)) {
+        let signal = rgb.map(|c| f32::from(c) / 65535.0);
+        let nits = match transfer {
+            Transfer::Pq => signal.map(pq_to_nits),
+            Transfer::Hlg => crate::hlg_scene_to_nits(signal.map(crate::hlg_to_scene)),
+        };
+        let light = tv_tone_mapped(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak);
+        assert!(
+            tv_encodes(&mapper, light, out, 1e-6),
+            "{transfer:?} {rgb:?} of {peak:?}: {out:?}, not {light:?}"
+        );
+    }
+    assert_eq!(&row[pixels.len() * 6..], &[7; 3]);
+}
+
+/// Dolby Vision's reshaping, either kind, and `pixels`' codes as its three
+/// planes.
+fn reshaped_planes(tc: &TestCase, pixels: &[[u16; 3]]) -> (Reshaping, [Vec<u8>; 3]) {
+    let reshaping = if tc.draw(gs::booleans()) {
+        testing::reshaping()
+    } else {
+        testing::streamed_reshaping()
+    };
+    let plane = |c: usize| -> Vec<u8> { pixels.iter().flat_map(|p| p[c].to_le_bytes()).collect() };
+    (reshaping, [plane(0), plane(1), plane(2)])
+}
+
+/// The nits Dolby Vision's `codes` reshape into, worked out exactly.
+fn reshaped_nits(reshaping: &Reshaping, codes: [u16; 3]) -> [f32; 3] {
+    let samples = codes.map(|c| f32::from(c) / 65536.0);
+    reshaping.lms_to_rgb(reshaping.lms_signal(samples).map(pq_to_nits))
+}
+
+/// Within three ten-thousandths of SDR white, as a screen's row is within
+/// a byte: IPT's red, green and blue are its channels taken from each
+/// other, which near black leaves more of the tables' error, and BT.1886's
+/// steps are steep there.
+#[hegel::test]
+fn a_reshaped_tv_row_comes_out_as_its_curves_work_out(tc: TestCase) {
+    let peak = peak(&tc);
+    let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
+    let (reshaping, planes) = reshaped_planes(&tc, &pixels);
+    let mut mapper = TvMapper::new();
+    mapper.set_peak(peak);
+    // A pixel more than there are, which stays as it was.
+    let mut row = vec![7; (pixels.len() + 1) * 6];
+    mapper.reshaped_row(&reshaping, planes.each_ref().map(Vec::as_slice), &mut row);
+    for (&codes, out) in pixels.iter().zip(row.chunks(6)) {
+        let nits = reshaped_nits(&reshaping, codes);
+        let light = tv_tone_mapped(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak);
+        assert!(
+            tv_encodes(&mapper, light, out, 3e-4),
+            "{codes:?} of {peak:?}: {out:?}, not {light:?}"
+        );
+    }
+    assert_eq!(&row[pixels.len() * 6..], &[7; 6]);
+}
+
+/// Reshaped into HDR10, Dolby Vision's light is coded in PQ as it was
+/// mastered: within a tenth of a 10-bit code of its curves worked out
+/// exactly, or a thousandth of the light of its brightest IPT channel,
+/// which its red, green and blue are taken from each other of, the
+/// tables' error and all.
+#[hegel::test]
+fn a_reshaped_hdr10_row_comes_out_in_pq_as_its_curves_work_out(tc: TestCase) {
+    let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
+    let (reshaping, planes) = reshaped_planes(&tc, &pixels);
+    let mapper = TvMapper::new();
+    let mut row = vec![7; (pixels.len() + 1) * 6];
+    mapper.reshaped_hdr10_row(&reshaping, planes.each_ref().map(Vec::as_slice), &mut row);
+    for (&codes, out) in pixels.iter().zip(row.chunks(6)) {
+        let samples = codes.map(|c| f32::from(c) / 65536.0);
+        let lms = reshaping.lms_signal(samples).map(pq_to_nits);
+        let brightest = lms.into_iter().fold(0.0, f32::max);
+        let nits = reshaping
+            .lms_to_rgb(lms)
+            .map(|nits| nits.clamp(0.0, crate::PQ_PEAK_NITS));
+        let got = out
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&code| f32::from(u16::from_le_bytes(code)) / 65535.0);
+        for (got, nits) in got.zip(nits) {
+            assert!(
+                (got - nits_to_pq(nits)).abs() < 0.1 / 1023.0
+                    || (pq_to_nits(got) - nits).abs() <= brightest / 1000.0,
+                "{codes:?}: {got}, not {} ({nits} nits of {brightest})",
+                nits_to_pq(nits)
+            );
+        }
+    }
+    assert_eq!(&row[pixels.len() * 6..], &[7; 6]);
 }

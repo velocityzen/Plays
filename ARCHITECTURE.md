@@ -252,7 +252,8 @@ GPU takes, a surface (`picture+macos.rs`) or planes (`picture+linux.rs`):
   Dolby Vision's level 1), at the headroom; PQ and HLG
   by table; Dolby Vision's IPT reshaped by each frame's RPU; the constants
   checked against the shaders; a row fitted to an SDR screen on the CPU
-  (`ToneMapper`); its times: `crates/hdr/BENCHMARKS.md`
+  (`ToneMapper`), or to an SDR TV, or reshaped into HDR10 (`TvMapper`),
+  eight pixels at a time; its times: `crates/hdr/BENCHMARKS.md`
 - `src/media/hdr.rs`: HDR fitted to an SDR screen on the CPU, its rows
   shared out among the cores
 - `src/media/dovi.rs`: Dolby Vision profiles 5 and 20, IPT however tagged,
@@ -686,7 +687,8 @@ flowchart LR
   `crates/stream-server/BENCHMARKS.md`
 - `adjust.rs`: the block's crop, aspect, turns, flips and gamma, re-encoded
 - `hdr.rs`: HDR fitted to SDR for a device not given it, as Plays shows it,
-  coded for BT.1886; Dolby Vision's IPT reshaped into HDR10 or SDR
+  coded for BT.1886; Dolby Vision's IPT reshaped into HDR10 or SDR; its
+  rows by `crates/hdr`'s `TvMapper`, shared out among the cores
 - `subtitles.rs`: text subtitles, and the captions a video's packets carry,
   read through `crates/subtitles` as the player reads them, and written by
   it as WebVTT or SRT; or read whole, styled, for drawing in

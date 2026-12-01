@@ -5,7 +5,9 @@
 //! - brightness fitted under a screen's headroom, by the video's peak or
 //!   its scene's (`tone`)
 //! - Dolby Vision's IPT reshaped by its RPU (`dovi`)
-//! - pictures fitted to an SDR screen, a row of BGRA at a time (`mapper`)
+//! - pictures fitted to an SDR screen, a row of BGRA at a time, or to an
+//!   SDR TV, or Dolby Vision's reshaped into HDR10, a row of RGB48 at a time
+//!   (`mapper`)
 //!
 //! Brightness is measured against SDR white: HDR's reference white of 203
 //! nits (ITU-R BT.2408) lands there. vendor/gpui's shaders do the same on
@@ -33,7 +35,7 @@ pub use light::{
     bt709_to_bt2020, bt2020_to_bt709, encode, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,
     nits_to_pq, pq_to_nits, scene_to_hlg, sdr_to_hdr, srgb_decode, srgb_encode,
 };
-pub use mapper::{ToneMapper, apply_gamma};
+pub use mapper::{ToneMapper, TvMapper, apply_gamma};
 pub use tables::Tables;
 pub use tone::{hdr10_plus_peak, peak_nits, plausible_peak, scene_peak, tone_curve, tone_map};
 
@@ -43,6 +45,8 @@ pub const REFERENCE_WHITE_NITS: f32 = 203.0;
 /// sets its system gamma of 1.2.
 pub const HLG_PEAK_NITS: f32 = 1000.0;
 pub const HLG_GAMMA: f32 = 1.2;
+/// The power a TV decodes SDR with (BT.1886).
+pub const TV_GAMMA: f32 = 2.4;
 /// Brightness below this share of the headroom is left alone.
 pub const KNEE: f32 = 0.75;
 /// PQ's peak, which no video is mastered over.

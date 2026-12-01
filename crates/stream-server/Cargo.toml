@@ -67,3 +67,8 @@ hegeltest = "0.54"
 name = "overlay"
 harness = false
 required-features = ["testing"]
+
+[[bench]]
+name = "hdr"
+harness = false
+required-features = ["testing"]

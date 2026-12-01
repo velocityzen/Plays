@@ -6,15 +6,15 @@
 //! fitted to SDR as HDR10 is for one that doesn't.
 //!
 //! Fitted to SDR, its BT.2020 colors become BT.709's, and the light is
-//! coded for a TV's BT.1886 (a power of 2.4).
+//! coded for a TV's BT.1886 (a power of 2.4), the `hdr` crate's rows
+//! (`TvMapper`) doing the work, a block of pixels at a time.
 
 use std::ffi::c_uint;
 use std::ptr::NonNull;
 
-use ::hdr::{
-    REFERENCE_WHITE_NITS, Reshaping, Tables, Transfer, bt2020_to_bt709, hlg_scene_to_nits,
-    peak_nits, tone_map,
-};
+#[cfg(test)]
+pub(crate) use ::hdr::TV_GAMMA;
+use ::hdr::{Reshaping, Transfer, TvMapper, peak_nits};
 use ffmpeg::format::Pixel;
 use ffmpeg::util::color;
 use ffmpeg::{ffi, frame};
@@ -23,11 +23,6 @@ use ffmpeg_safe::Tags;
 use rayon::prelude::*;
 
 use crate::Error;
-
-/// The power a TV decodes SDR with (BT.1886).
-pub(crate) const TV_GAMMA: f32 = 2.4;
-/// Steps in the encoding table, enough that dark tones don't band.
-const ENCODE_STEPS: usize = 16384;
 
 /// `frame`'s transfer, where it's HDR in YCbCr, whatever its matrix, as
 /// the player takes it: not IPT, as Dolby Vision's profile 20 is, which
@@ -52,7 +47,7 @@ pub(crate) enum Conversion<'a> {
 
 /// How a frame is coded, as its tags say to swscale.
 #[derive(Clone, Copy)]
-struct Coding {
+pub(crate) struct Coding {
     primaries: color::Primaries,
     transfer: color::TransferCharacteristic,
     space: color::Space,
@@ -92,13 +87,13 @@ impl Coding {
 
 /// Converts HDR frames for a device: scaled to the size asked for, into
 /// nonlinear BT.2020 RGB48 (or, Dolby Vision's IPT, 16-bit 4:4:4 samples
-/// as they are), each pixel converted there into RGB48, then that into the
+/// as they are), each row converted there into RGB48, then that into the
 /// format asked for.
 pub(crate) struct Converter {
     to_work: Option<Scaler>,
     from_rgb: Option<Scaler>,
-    /// Linear light in 0..=1 to a 16-bit BT.1886 sample.
-    bt1886: Vec<u16>,
+    /// Converts the rows.
+    mapper: TvMapper,
     /// Dolby Vision's samples, reshaped into `rgb`.
     planes: frame::Video,
     rgb: frame::Video,
@@ -112,12 +107,7 @@ impl Default for Converter {
         Self {
             to_work: None,
             from_rgb: None,
-            bt1886: (0..=ENCODE_STEPS)
-                .map(|i| {
-                    let light = i as f32 / ENCODE_STEPS as f32;
-                    (light.powf(1.0 / TV_GAMMA) * 65535.0).round() as u16
-                })
-                .collect(),
+            mapper: TvMapper::new(),
             planes: frame::Video::empty(),
             rgb: frame::Video::empty(),
         }
@@ -143,11 +133,7 @@ impl Converter {
         if (self.rgb.width(), self.rgb.height()) != (width, height) {
             self.rgb = frame::Video::new(Pixel::RGB48LE, width, height);
         }
-        let stride = ffmpeg_safe::plane(&self.rgb, 0)
-            .expect("a frame made here, stored top down")
-            .1;
-        let (tables, bt1886) = (Tables::get(), &self.bt1886[..]);
-        let out = match conversion {
+        let peak = match conversion {
             Conversion::ToSdr(transfer) => {
                 // From its matrix, in the range the frame says, to RGB in
                 // the same light, in BT.2020's primaries.
@@ -162,25 +148,9 @@ impl Converter {
                 };
                 coding.rgb().tag(&mut self.rgb);
                 scaler(&mut self.to_work)?.run(&retagged(from, coding)?, &mut self.rgb)?;
-                let peak = peak_nits(from).map(|nits| nits / REFERENCE_WHITE_NITS);
-                rows(&mut self.rgb, stride, width, height, |_, pixels| {
-                    for pixel in pixels {
-                        let signal = read(pixel).map(|sample| f32::from(sample) / 65535.0);
-                        let nits = match transfer {
-                            Transfer::Pq => signal.map(|signal| tables.pq_nits(signal)),
-                            Transfer::Hlg => {
-                                hlg_scene_to_nits(signal.map(|signal| tables.hlg_scene(signal)))
-                            }
-                        };
-                        write(
-                            pixel,
-                            fit(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak, bt1886),
-                        );
-                    }
-                });
-                Coding::SDR
+                peak_nits(from)
             }
-            Conversion::Reshaped { reshaping, hdr10 } => {
+            Conversion::Reshaped { reshaping, .. } => {
                 // Its samples aren't YCbCr: they're only scaled, never
                 // converted, tagged alike on either side.
                 let coding = Coding {
@@ -192,81 +162,117 @@ impl Converter {
                 }
                 coding.tag(&mut self.planes);
                 scaler(&mut self.to_work)?.run(&retagged(from, coding)?, &mut self.planes)?;
-                let planes: [(&[u8], usize); 3] = std::array::from_fn(|i| {
-                    ffmpeg_safe::plane(&self.planes, i).expect("a frame made here, stored top down")
-                });
-                let peak = reshaping
-                    .peak_nits()
-                    .map(|nits| nits / REFERENCE_WHITE_NITS);
-                rows(&mut self.rgb, stride, width, height, |y, pixels| {
-                    let lines =
-                        planes.map(|(data, stride)| &data[y * stride..][..pixels.len() * 2]);
-                    for (x, pixel) in pixels.iter_mut().enumerate() {
-                        // 16-bit samples hold the base layer's codes in their
-                        // top bits.
-                        let samples = lines.map(|line| {
-                            f32::from(u16::from_le_bytes([line[2 * x], line[2 * x + 1]])) / 65536.0
-                        });
-                        let lms = reshaping
-                            .lms_signal(samples)
-                            .map(|signal| tables.pq_nits(signal));
-                        let nits = reshaping.lms_to_rgb(lms);
-                        write(
-                            pixel,
-                            if hdr10 {
-                                nits.map(|nits| (tables.pq_signal(nits) * 65535.0 + 0.5) as u16)
-                            } else {
-                                fit(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak, bt1886)
-                            },
-                        );
-                    }
-                });
-                if hdr10 { Coding::HDR10 } else { Coding::SDR }
+                reshaping.peak_nits()
             }
         };
+        let out = self.convert(conversion, peak);
 
         // Into the matrix it's tagged with, in limited range.
         out.rgb().tag(&mut self.rgb);
         out.tag(to);
         scaler(&mut self.from_rgb)?.run(&self.rgb, to)
     }
+
+    /// The frame as it was scaled, in `rgb`, or Dolby Vision's in `planes`,
+    /// converted as `conversion` says into `rgb`, fitted to SDR by the
+    /// video's `peak`, in nits, if it's known; how it's coded then.
+    pub(crate) fn convert(&mut self, conversion: Conversion, peak: Option<f32>) -> Coding {
+        self.mapper.set_peak(peak);
+        let mapper = &self.mapper;
+        match conversion {
+            Conversion::ToSdr(transfer) => {
+                rows(&mut self.rgb, |_, row| mapper.row(transfer, row));
+                Coding::SDR
+            }
+            Conversion::Reshaped { reshaping, hdr10 } => {
+                let planes: [(&[u8], usize); 3] = std::array::from_fn(|i| {
+                    ffmpeg_safe::plane(&self.planes, i).expect("a frame made here, stored top down")
+                });
+                rows(&mut self.rgb, |y, row| {
+                    // Two bytes a sample, where RGB48 has six a pixel.
+                    let lines = planes.map(|(data, stride)| &data[y * stride..][..row.len() / 3]);
+                    if hdr10 {
+                        mapper.reshaped_hdr10_row(reshaping, lines, row);
+                    } else {
+                        mapper.reshaped_row(reshaping, lines, row);
+                    }
+                });
+                if hdr10 { Coding::HDR10 } else { Coding::SDR }
+            }
+        }
+    }
 }
 
-/// Linear BT.2020 light, relative to SDR white, fitted to SDR: BT.709's
-/// 16-bit BT.1886 samples, by `bt1886`, rolled off toward the video's
-/// `peak` (relative too).
-fn fit(relative: [f32; 3], peak: Option<f32>, bt1886: &[u16]) -> [u16; 3] {
-    tone_map(bt2020_to_bt709(relative), 1.0, peak)
-        .map(|c| bt1886[(c.clamp(0.0, 1.0) * ENCODE_STEPS as f32 + 0.5) as usize])
-}
+#[cfg(any(test, feature = "testing"))]
+impl Converter {
+    /// Ready to `convert` `width × height` frames as they were scaled,
+    /// their samples ramping along each row, each row's from a pixel
+    /// further on than the one above, each channel's from a third of the
+    /// way further on than the one before: RGB48 in `rgb`, and Dolby
+    /// Vision's planes in `planes`, luma ramping and chroma around neutral,
+    /// their codes in the top 10 bits.
+    pub(crate) fn with_ramps(width: u32, height: u32) -> Self {
+        let mut converter = Self {
+            rgb: frame::Video::new(Pixel::RGB48LE, width, height),
+            planes: frame::Video::new(Pixel::YUV444P16LE, width, height),
+            ..Self::default()
+        };
+        let (width, height) = (width as usize, height as usize);
+        let code = |x: usize, y: usize, c: usize| {
+            ((x + y + c * width / 3) % width * 65535 / (width - 1).max(1)) as u16
+        };
+        let (data, stride) =
+            ffmpeg_safe::plane_mut(&mut converter.rgb, 0).expect("a frame made here");
+        for (y, row) in data.chunks_mut(stride).take(height).enumerate() {
+            for (x, pixel) in row[..width * 6]
+                .as_chunks_mut::<6>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                for (c, sample) in pixel.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    *sample = code(x, y, c).to_le_bytes();
+                }
+            }
+        }
+        for c in 0..3 {
+            let (data, stride) =
+                ffmpeg_safe::plane_mut(&mut converter.planes, c).expect("a frame made here");
+            for (y, row) in data.chunks_mut(stride).take(height).enumerate() {
+                for (x, sample) in row[..width * 2]
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
+                    let code = if c == 0 {
+                        code(x, y, 0)
+                    } else {
+                        26_000 + code(x, y, c) / 5
+                    };
+                    *sample = (code & !0x3f).to_le_bytes();
+                }
+            }
+        }
+        converter
+    }
 
-/// An RGB48 pixel's samples.
-fn read(pixel: &[u8; 6]) -> [u16; 3] {
-    std::array::from_fn(|i| u16::from_le_bytes([pixel[2 * i], pixel[2 * i + 1]]))
-}
-
-fn write(pixel: &mut [u8; 6], samples: [u16; 3]) {
-    for (i, sample) in samples.into_iter().enumerate() {
-        pixel[2 * i..2 * i + 2].copy_from_slice(&sample.to_le_bytes());
+    /// How many pixels its frames have.
+    pub(crate) fn pixels(&self) -> usize {
+        self.rgb.width() as usize * self.rgb.height() as usize
     }
 }
 
 /// `convert` run on each of an RGB48 frame's rows, in parallel, with its
-/// number and its pixels.
-fn rows(
-    rgb: &mut frame::Video,
-    stride: usize,
-    width: u32,
-    height: u32,
-    convert: impl Fn(usize, &mut [[u8; 6]]) + Sync,
-) {
-    ffmpeg_safe::plane_mut(rgb, 0)
-        .expect("a frame made here, stored top down")
-        .0
-        .par_chunks_mut(stride)
-        .take(height as usize)
+/// number and its pixels' bytes.
+fn rows(rgb: &mut frame::Video, convert: impl Fn(usize, &mut [u8]) + Sync) {
+    let (width, height) = (rgb.width() as usize, rgb.height() as usize);
+    let (data, stride) =
+        ffmpeg_safe::plane_mut(rgb, 0).expect("a frame made here, stored top down");
+    data.par_chunks_mut(stride)
+        .take(height)
         .enumerate()
-        .for_each(|(y, row)| convert(y, row[..width as usize * 6].as_chunks_mut::<6>().0));
+        .for_each(|(y, row)| convert(y, &mut row[..width * 6]));
 }
 
 /// The scaler in `slot`, made if it isn't yet.

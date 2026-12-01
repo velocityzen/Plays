@@ -315,6 +315,66 @@ fn reshapes_ipt_into_hdr10_as_it_was_mastered_or_fits_it_to_sdr() {
     }
 }
 
+/// Each of `frame`'s rows in `plane`, its first `bytes`.
+fn rows_of(frame: &frame::Video, plane: usize, bytes: usize) -> Vec<Vec<u8>> {
+    let (data, stride) = ffmpeg_safe::plane(frame, plane).unwrap();
+    data.chunks(stride)
+        .take(frame.height() as usize)
+        .map(|row| row[..bytes].to_vec())
+        .collect()
+}
+
+/// Each row of a frame is converted from its own rows, to its last pixel,
+/// as the hdr crate's rows convert one alone: fitted to SDR, or Dolby
+/// Vision's reshaped into SDR or HDR10. Its rows differ, and a row's
+/// pixels are a block and a short one, its stride longer still.
+#[test]
+fn converts_each_row_from_its_own_to_its_last_pixel() {
+    let (width, height) = (13, 5);
+    let reshaping = ::hdr::testing::reshaping();
+    let mut mapper = TvMapper::new();
+    mapper.set_peak(Some(1000.0));
+    for conversion in [
+        Conversion::ToSdr(Transfer::Pq),
+        Conversion::ToSdr(Transfer::Hlg),
+        Conversion::Reshaped {
+            reshaping: &reshaping,
+            hdr10: false,
+        },
+        Conversion::Reshaped {
+            reshaping: &reshaping,
+            hdr10: true,
+        },
+    ] {
+        let mut converter = Converter::with_ramps(width, height);
+        let width = width as usize;
+        let rgb = rows_of(&converter.rgb, 0, width * 6);
+        let planes = [0, 1, 2].map(|plane| rows_of(&converter.planes, plane, width * 2));
+        assert_ne!(rgb[0], rgb[1]);
+        assert_ne!(planes[0][0], planes[0][1]);
+
+        converter.convert(conversion, Some(1000.0));
+        for (y, (got, mut want)) in rows_of(&converter.rgb, 0, width * 6)
+            .into_iter()
+            .zip(rgb)
+            .enumerate()
+        {
+            match conversion {
+                Conversion::ToSdr(transfer) => mapper.row(transfer, &mut want),
+                Conversion::Reshaped { reshaping, hdr10 } => {
+                    let rows = planes.each_ref().map(|plane| &plane[y][..]);
+                    if hdr10 {
+                        mapper.reshaped_hdr10_row(reshaping, rows, &mut want);
+                    } else {
+                        mapper.reshaped_row(reshaping, rows, &mut want);
+                    }
+                }
+            }
+            assert_eq!(got, want, "row {y}");
+        }
+    }
+}
+
 /// HDR10's colors are read by BT.2020's matrix, not BT.601's that swscale
 /// takes untagged YCbCr in, and coded by BT.709's: its code for BT.709's
 /// (30, 60, 15) nits is SDR's for the same color, below where the curve

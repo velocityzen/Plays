@@ -6,14 +6,35 @@ script/kernel-code
 ```
 
 Each run's median: allocations, grows (reallocations), bytes allocated,
-time, and time per pixel of what's blended. Divan's `AllocProfiler`
-counts them. A cast's re-encoded frames are 1080p here, NV12 in SDR or
+time, and time per pixel of what's blended or converted. Divan's
+`AllocProfiler` counts them. A cast's re-encoded frames are 1080p here, NV12 in SDR or
 P010 in HDR10. What shows is drawn once, when it starts showing, and
 blended into each frame while it shows: on Linux, into patches of a
 frame on the CPU; on macOS, into a layer on the GPU (`gpu::`).
 
 Measured with MM-695 and MM-696, on an Apple M4 Max, macOS 27.2, Rust
-1.100; the GPU's with MM-703.
+1.100; the GPU's with MM-703; HDR's with MM-697.
+
+## hdr, a frame's rows converted for a device
+
+A frame as swscale scales it, into RGB48 or Dolby Vision's 16-bit planes,
+converted in place on one thread, as each core does its share of the
+rows: fitted to SDR and coded for a TV's BT.1886, or reshaped into HDR10.
+HDR10 mastered at 1,000 nits; Dolby Vision, profile 5's first frame's
+curves. Before, a pixel at a time; now, the hdr crate's rows (`TvMapper`),
+eight at a time.
+
+| | Allocations | Time | Per pixel | Before |
+|-|-:|-:|-:|-:|
+| `pq_to_sdr`, 1080p | 0 | 9.89 ms | 4.77 ns | 30.7 ns |
+| `pq_to_sdr`, 4K | 0 | 36.2 ms | 4.37 ns | 30.7 ns |
+| `hlg_to_sdr`, 1080p | 0 | 14.7 ms | 7.08 ns | 48.9 ns |
+| `hlg_to_sdr`, 4K | 0 | 55.1 ms | 6.65 ns | 48.9 ns |
+| `dolby_vision_to_sdr`, 1080p | 0 | 16.9 ms | 8.15 ns | 18.8 ns |
+| `dolby_vision_to_sdr`, 4K | 0 | 66.7 ms | 8.04 ns | 18.7 ns |
+| `dolby_vision_to_hdr10`, 1080p | 0 | 14.6 ms | 7.06 ns | 16.5 ns |
+| `dolby_vision_to_hdr10`, 4K | 0 | 58.5 ms | 7.05 ns | 16.4 ns |
+| `pq_to_sdr_on_every_core`: 4K, on 16 | 0 | 3.14 ms | 0.38 ns | 2.57 ns |
 
 ## overlay, drawn when it shows
 

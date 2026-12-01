@@ -1,6 +1,9 @@
-//! HDR pictures fitted to an SDR screen on the CPU, a row at a time: PQ
-//! and HLG in BT.2020, as RGB48 from swscale, or Dolby Vision's IPT
-//! reshaped, into 8-bit BGRA. Plays shares the rows out among its threads.
+//! HDR pictures fitted to SDR on the CPU, a row at a time: PQ and HLG in
+//! BT.2020, as RGB48 from swscale, or Dolby Vision's IPT reshaped. Into
+//! 8-bit BGRA for an SDR screen (`ToneMapper`); or into 16-bit RGB48 for
+//! an SDR TV, or Dolby Vision's into HDR10's, as a cast sends them
+//! (`TvMapper`). Plays and the stream server share the rows out among
+//! their threads.
 //!
 //! A row goes a block of pixels at a time, each channel's apart, so the
 //! compiler works out the matrix, the tone curve and the encoding's index
@@ -11,10 +14,10 @@
 use crate::light::bt2020_luma;
 use crate::tables::{nearest, unit};
 use crate::{
-    KNEE, REFERENCE_WHITE_NITS, Reshaping, Tables, Transfer, bt2020_to_bt709, srgb_encode,
+    KNEE, REFERENCE_WHITE_NITS, Reshaping, TV_GAMMA, Tables, Transfer, bt2020_to_bt709, srgb_encode,
 };
 
-/// Steps in the encoding table, enough that dark tones don't band.
+/// Steps in the encoding tables, enough that dark tones don't band.
 const ENCODE_STEPS: usize = 16384;
 
 /// Pixels worked out at once.
@@ -51,21 +54,16 @@ impl ToneMapper {
 
     #[inline]
     fn encode_table(gamma: f32) -> Box<[u8; ENCODE_STEPS + 1]> {
-        let mut table: Box<[u8; ENCODE_STEPS + 1]> = vec![0; ENCODE_STEPS + 1]
-            .into_boxed_slice()
-            .try_into()
-            .expect("a byte at each step");
-        for (i, byte) in table.iter_mut().enumerate() {
-            let signal = srgb_encode(i as f32 / ENCODE_STEPS as f32);
+        encode_table(|light| {
+            let signal = srgb_encode(light);
             // A gamma of 1 leaves it be, as `apply_gamma` would.
             let signal = if gamma == 1.0 {
                 signal
             } else {
                 apply_gamma(signal, gamma)
             };
-            *byte = (signal * 255.0).round() as u8;
-        }
-        table
+            (signal * 255.0).round() as u8
+        })
     }
 
     /// Fit pictures from now on to their video's peak, in nits
@@ -95,7 +93,7 @@ impl ToneMapper {
     /// Linear light relative to SDR white, for a PQ signal in 0..=1.
     #[inline(always)]
     pub fn pq_light(&self, signal: f32) -> f32 {
-        self.tables.pq_nits(signal) * (1.0 / REFERENCE_WHITE_NITS)
+        pq_light(self.tables, signal)
     }
 
     /// Linear BT.2020 light, relative to SDR white, to a BGRA pixel, as in
@@ -106,41 +104,149 @@ impl ToneMapper {
             channel[0] = light;
         }
         let mut bgra = [[0; 4]; BLOCK];
-        self.encode_block(&block, &mut bgra);
+        Srgb(self).encode(&block, &mut bgra);
         bgra[0]
     }
 
     /// A row of RGB48LE pixels, 6 bytes each, into BGRA, as far as both go.
     pub fn row(&self, rgb48: &[u8], bgra: &mut [u8]) {
-        #[cfg(target_arch = "x86_64")]
-        if avx2() {
-            // SAFETY: the CPU has AVX2 and FMA, which it's built for.
-            return unsafe { self.row_avx2(rgb48, bgra) };
-        }
-        self.row_as_built(rgb48, bgra);
-    }
-
-    /// `row`, built for AVX2 and FMA.
-    #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "avx2,fma")]
-    fn row_avx2(&self, rgb48: &[u8], bgra: &mut [u8]) {
-        self.row_as_built(rgb48, bgra);
-    }
-
-    #[inline(always)]
-    fn row_as_built(&self, rgb48: &[u8], bgra: &mut [u8]) {
         let (pixels, _) = rgb48.as_chunks::<6>();
         let (out, _) = bgra.as_chunks_mut::<4>();
-        by_blocks([pixels], out, &Signals(self));
+        let signals = Signals {
+            transfer: self.transfer,
+            tables: self.tables,
+        };
+        run_blocks([pixels], out, &signals, &Srgb(self));
     }
 
+    /// A row of Dolby Vision's IPT, from its three 16-bit planes' rows
+    /// (swscale's 4:4:4), reshaped by `reshaping` into BGRA, as far as all
+    /// go. This is a PQ tone mapper.
+    pub fn reshaped_row(&self, reshaping: &Reshaping, rows: [&[u8]; 3], bgra: &mut [u8]) {
+        let planes = rows.map(|row| row.as_chunks::<2>().0);
+        let (out, _) = bgra.as_chunks_mut::<4>();
+        let reshaped = Reshaped {
+            tables: self.tables,
+            reshaping,
+        };
+        run_blocks(planes, out, &reshaped, &Srgb(self));
+    }
+}
+
+/// Turns HDR pictures into what a cast sends a device: fitted to SDR, as
+/// `ToneMapper` fits them for an SDR screen, into 16-bit RGB48 in BT.709's
+/// primaries coded for a TV's BT.1886 (`TV_GAMMA`); or Dolby Vision's IPT
+/// reshaped into HDR10's PQ.
+pub struct TvMapper {
+    tables: &'static Tables,
+    /// Linear light in 0..=1 to a 16-bit BT.1886 sample.
+    encode: Box<[u16; ENCODE_STEPS + 1]>,
+    /// The brightest pictures get, relative to SDR white, if it's known.
+    peak: Option<f32>,
+}
+
+impl Default for TvMapper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TvMapper {
+    pub fn new() -> Self {
+        Self {
+            tables: Tables::get(),
+            encode: encode_table(|light| (light.powf(1.0 / TV_GAMMA) * 65535.0).round() as u16),
+            peak: None,
+        }
+    }
+
+    /// Fit pictures from now on to their video's peak, in nits
+    /// (`peak_nits`), if it's known.
+    pub fn set_peak(&mut self, nits: Option<f32>) {
+        self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
+    }
+
+    /// A row of RGB48LE pixels in PQ or HLG (`transfer`), nonlinear BT.2020
+    /// as swscale makes them, fitted to SDR in place, as far as it goes in
+    /// whole pixels.
+    pub fn row(&self, transfer: Transfer, rgb48: &mut [u8]) {
+        let (pixels, _) = rgb48.as_chunks_mut::<6>();
+        let signals = Signals {
+            transfer,
+            tables: self.tables,
+        };
+        run_in_place(pixels, &signals, &Bt1886(self));
+    }
+
+    /// A row of Dolby Vision's IPT, from its three 16-bit planes' rows
+    /// (swscale's 4:4:4), reshaped by `reshaping` and fitted to SDR into
+    /// RGB48, as far as all go.
+    pub fn reshaped_row(&self, reshaping: &Reshaping, rows: [&[u8]; 3], rgb48: &mut [u8]) {
+        let planes = rows.map(|row| row.as_chunks::<2>().0);
+        let (out, _) = rgb48.as_chunks_mut::<6>();
+        let reshaped = Reshaped {
+            tables: self.tables,
+            reshaping,
+        };
+        run_blocks(planes, out, &reshaped, &Bt1886(self));
+    }
+
+    /// As `reshaped_row`, but into HDR10: RGB48 in BT.2020's primaries,
+    /// coded in PQ, as it was mastered.
+    pub fn reshaped_hdr10_row(&self, reshaping: &Reshaping, rows: [&[u8]; 3], rgb48: &mut [u8]) {
+        let planes = rows.map(|row| row.as_chunks::<2>().0);
+        let (out, _) = rgb48.as_chunks_mut::<6>();
+        let reshaped = Reshaped {
+            tables: self.tables,
+            reshaping,
+        };
+        run_blocks(planes, out, &reshaped, &Pq(self.tables));
+    }
+}
+
+/// A table of what linear light in 0..=1 is encoded as, at each step.
+fn encode_table<T: std::fmt::Debug>(encoded: impl Fn(f32) -> T) -> Box<[T; ENCODE_STEPS + 1]> {
+    let table: Box<[T]> = (0..=ENCODE_STEPS)
+        .map(|step| encoded(step as f32 / ENCODE_STEPS as f32))
+        .collect();
+    table.try_into().expect("a value at each step")
+}
+
+/// Linear light relative to SDR white, for a PQ signal in 0..=1.
+#[inline(always)]
+fn pq_light(tables: &Tables, signal: f32) -> f32 {
+    tables.pq_nits(signal) * (1.0 / REFERENCE_WHITE_NITS)
+}
+
+/// Whether the CPU has AVX2 and FMA, x86-64-v3's vectors, which the rows
+/// are built for as well as SSE2.
+#[cfg(target_arch = "x86_64")]
+fn avx2() -> bool {
+    std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+}
+
+/// A row's light, a block of pixels at a time, from `K` inputs: linear
+/// BT.2020 light, relative to SDR white. A method inlined whole, where a
+/// closure needn't be, so a row built for wider vectors has its blocks
+/// built for them too.
+trait Light<I, const K: usize> {
+    fn light(&self, inputs: [&[I; BLOCK]; K]) -> Block;
+}
+
+/// RGB48LE pixels' signals, as `transfer` codes light.
+struct Signals<'a> {
+    transfer: Transfer,
+    tables: &'a Tables,
+}
+
+impl Signals<'_> {
     /// PQ signals to light relative to SDR white.
     #[inline(always)]
-    fn pq_block(&self, signal: &Block) -> Block {
+    fn pq(&self, signal: &Block) -> Block {
         let mut light = [[0.0; BLOCK]; 3];
         for (light, signal) in light.iter_mut().zip(signal) {
             for (light, &signal) in light.iter_mut().zip(signal) {
-                *light = self.pq_light(signal);
+                *light = pq_light(self.tables, signal);
             }
         }
         light
@@ -149,7 +255,7 @@ impl ToneMapper {
     /// HLG signals to light relative to SDR white, on HLG's nominal
     /// display (`hlg_scene_to_nits`).
     #[inline(always)]
-    fn hlg_block(&self, signal: &Block) -> Block {
+    fn hlg(&self, signal: &Block) -> Block {
         let mut scene = [[0.0; BLOCK]; 3];
         for (scene, signal) in scene.iter_mut().zip(signal) {
             for (scene, &signal) in scene.iter_mut().zip(signal) {
@@ -166,96 +272,11 @@ impl ToneMapper {
         }
         light
     }
-
-    /// Linear BT.2020 light, relative to SDR white, to BGRA: in BT.709,
-    /// under SDR white by the tone curve (`tone_map`), encoded as sRGB.
-    #[inline(always)]
-    fn encode_block(&self, light: &Block, out: &mut [[u8; 4]; BLOCK]) {
-        match self.peak {
-            Some(peak) => {
-                // How many rooms past the knee the peak is: one if it fits.
-                let white = ((peak - KNEE) / ROOM).max(1.0);
-                let over = 1.0 / (white * white);
-                self.encode_eased(light, out, |past| {
-                    (past * (1.0 + past * over) / (1.0 + past)).min(1.0)
-                });
-            }
-            None => self.encode_eased(light, out, |past| 1.0 - exp_neg(past)),
-        }
-    }
-
-    /// As `encode_block`, the tone curve eased past the knee by `eased`,
-    /// of how many rooms past it a pixel is (see `tone_curve`).
-    #[inline(always)]
-    fn encode_eased(&self, light: &Block, out: &mut [[u8; 4]; BLOCK], eased: impl Fn(f32) -> f32) {
-        let mut index = [[0i32; BLOCK]; 3];
-        for i in 0..BLOCK {
-            let rgb = bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]);
-            let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
-            let past = (brightest - KNEE) * (1.0 / ROOM);
-            let scale = if brightest > KNEE {
-                (KNEE + ROOM * eased(past)) / brightest
-            } else {
-                1.0
-            };
-            for (index, c) in index.iter_mut().zip(rgb) {
-                index[i] = nearest(unit(c * scale) * ENCODE_STEPS as f32);
-            }
-        }
-        for (i, out) in out.iter_mut().enumerate() {
-            let byte = |c: usize| self.encode[index[c][i].clamp(0, ENCODE_STEPS as i32) as usize];
-            *out = [byte(2), byte(1), byte(0), 255];
-        }
-    }
-
-    /// A row of Dolby Vision's IPT, from its three 16-bit planes' rows
-    /// (swscale's 4:4:4), reshaped by `reshaping` into BGRA, as far as all
-    /// go. This is a PQ tone mapper.
-    pub fn reshaped_row(&self, reshaping: &Reshaping, rows: [&[u8]; 3], bgra: &mut [u8]) {
-        #[cfg(target_arch = "x86_64")]
-        if avx2() {
-            // SAFETY: the CPU has AVX2 and FMA, which it's built for.
-            return unsafe { self.reshaped_row_avx2(reshaping, rows, bgra) };
-        }
-        self.reshaped_row_as_built(reshaping, rows, bgra);
-    }
-
-    /// `reshaped_row`, built for AVX2 and FMA.
-    #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "avx2,fma")]
-    fn reshaped_row_avx2(&self, reshaping: &Reshaping, rows: [&[u8]; 3], bgra: &mut [u8]) {
-        self.reshaped_row_as_built(reshaping, rows, bgra);
-    }
-
-    #[inline(always)]
-    fn reshaped_row_as_built(&self, reshaping: &Reshaping, rows: [&[u8]; 3], bgra: &mut [u8]) {
-        let planes = rows.map(|row| row.as_chunks::<2>().0);
-        let (out, _) = bgra.as_chunks_mut::<4>();
-        by_blocks(planes, out, &Reshaped(self, reshaping));
-    }
 }
 
-/// Whether the CPU has AVX2 and FMA, x86-64-v3's vectors, which the rows
-/// are built for as well as SSE2.
-#[cfg(target_arch = "x86_64")]
-fn avx2() -> bool {
-    std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
-}
-
-/// A row's work on a block of pixels, from `K` inputs into BGRA: a method
-/// inlined whole, where a closure needn't be, so a row built for wider
-/// vectors has its blocks built for them too.
-trait Kernel<I, const K: usize> {
-    fn block(&self, inputs: [&[I; BLOCK]; K], out: &mut [[u8; 4]; BLOCK]);
-}
-
-/// RGB48LE pixels' signals, as the mapper's transfer has them.
-struct Signals<'a>(&'a ToneMapper);
-
-impl Kernel<[u8; 6], 1> for Signals<'_> {
+impl Light<[u8; 6], 1> for Signals<'_> {
     #[inline(always)]
-    fn block(&self, [pixels]: [&[[u8; 6]; BLOCK]; 1], out: &mut [[u8; 4]; BLOCK]) {
-        let mapper = self.0;
+    fn light(&self, [pixels]: [&[[u8; 6]; BLOCK]; 1]) -> Block {
         let mut signal = [[0.0; BLOCK]; 3];
         for (i, pixel) in pixels.iter().enumerate() {
             for (c, channel) in signal.iter_mut().enumerate() {
@@ -263,21 +284,22 @@ impl Kernel<[u8; 6], 1> for Signals<'_> {
                 channel[i] = f32::from(code) * (1.0 / 65535.0);
             }
         }
-        let light = match mapper.transfer {
-            Transfer::Pq => mapper.pq_block(&signal),
-            Transfer::Hlg => mapper.hlg_block(&signal),
-        };
-        mapper.encode_block(&light, out);
+        match self.transfer {
+            Transfer::Pq => self.pq(&signal),
+            Transfer::Hlg => self.hlg(&signal),
+        }
     }
 }
 
 /// Dolby Vision's IPT, three planes of 16-bit samples, reshaped.
-struct Reshaped<'a>(&'a ToneMapper, &'a Reshaping);
+struct Reshaped<'a> {
+    tables: &'a Tables,
+    reshaping: &'a Reshaping,
+}
 
-impl Kernel<[u8; 2], 3> for Reshaped<'_> {
+impl Light<[u8; 2], 3> for Reshaped<'_> {
     #[inline(always)]
-    fn block(&self, planes: [&[[u8; 2]; BLOCK]; 3], out: &mut [[u8; 4]; BLOCK]) {
-        let Self(mapper, reshaping) = *self;
+    fn light(&self, planes: [&[[u8; 2]; BLOCK]; 3]) -> Block {
         let mut samples = [[0.0; BLOCK]; 3];
         for (samples, plane) in samples.iter_mut().zip(planes) {
             for (s, &code) in samples.iter_mut().zip(plane) {
@@ -286,24 +308,191 @@ impl Kernel<[u8; 2], 3> for Reshaped<'_> {
                 *s = f32::from(u16::from_le_bytes(code)) * (1.0 / 65536.0);
             }
         }
-        let mut lms = reshaping.lms_signals(samples);
+        let mut lms = self.reshaping.lms_signals(samples);
         for lms in &mut lms {
             for lms in lms {
-                *lms = mapper.pq_light(*lms);
+                *lms = pq_light(self.tables, *lms);
             }
         }
-        mapper.encode_block(&reshaping.lms_to_rgbs(lms), out);
+        self.reshaping.lms_to_rgbs(lms)
     }
 }
 
-/// `kernel` over `inputs` and `out` a block of pixels at a time, as far as
-/// all of them go: a short last block through copies, by the same call,
-/// so the kernel's inlined once.
+/// How a row's light is written out, a block of pixels at a time.
+trait Encoding {
+    /// A pixel, written.
+    type Pixel: Copy + Default;
+
+    fn encode(&self, light: &Block, out: &mut [Self::Pixel; BLOCK]);
+}
+
+/// For an SDR screen: fitted to SDR, as BGRA by the mapper's sRGB table.
+struct Srgb<'a>(&'a ToneMapper);
+
+impl Encoding for Srgb<'_> {
+    type Pixel = [u8; 4];
+
+    #[inline(always)]
+    fn encode(&self, light: &Block, out: &mut [[u8; 4]; BLOCK]) {
+        let steps = fitted(light, self.0.peak);
+        for (i, out) in out.iter_mut().enumerate() {
+            let byte = |c: usize| self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize];
+            *out = [byte(2), byte(1), byte(0), 255];
+        }
+    }
+}
+
+/// For an SDR TV: fitted to SDR, as RGB48LE by the mapper's BT.1886
+/// table.
+struct Bt1886<'a>(&'a TvMapper);
+
+impl Encoding for Bt1886<'_> {
+    type Pixel = [u8; 6];
+
+    #[inline(always)]
+    fn encode(&self, light: &Block, out: &mut [[u8; 6]; BLOCK]) {
+        let steps = fitted(light, self.0.peak);
+        for (i, out) in out.iter_mut().enumerate() {
+            let sample = |c: usize| {
+                self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize].to_le_bytes()
+            };
+            let ([r0, r1], [g0, g1], [b0, b1]) = (sample(0), sample(1), sample(2));
+            *out = [r0, r1, g0, g1, b0, b1];
+        }
+    }
+}
+
+/// For an HDR10 TV: as it is, RGB48LE in BT.2020's primaries, coded in PQ.
+struct Pq<'a>(&'a Tables);
+
+impl Encoding for Pq<'_> {
+    type Pixel = [u8; 6];
+
+    #[inline(always)]
+    fn encode(&self, light: &Block, out: &mut [[u8; 6]; BLOCK]) {
+        let mut codes = [[0u16; BLOCK]; 3];
+        for (codes, light) in codes.iter_mut().zip(light) {
+            for (code, &light) in codes.iter_mut().zip(light) {
+                let signal = self.0.pq_signal(light * REFERENCE_WHITE_NITS);
+                *code = nearest(signal * 65535.0).clamp(0, 65535) as u16;
+            }
+        }
+        for (i, out) in out.iter_mut().enumerate() {
+            let ([r0, r1], [g0, g1], [b0, b1]) = (
+                codes[0][i].to_le_bytes(),
+                codes[1][i].to_le_bytes(),
+                codes[2][i].to_le_bytes(),
+            );
+            *out = [r0, r1, g0, g1, b0, b1];
+        }
+    }
+}
+
+/// Linear BT.2020 light, relative to SDR white, fitted to SDR: in BT.709,
+/// under SDR white by the tone curve (`tone_map`) to the video's `peak`,
+/// as each channel's step in an encoding table.
 #[inline(always)]
-fn by_blocks<I: Copy + Default, const K: usize>(
+fn fitted(light: &Block, peak: Option<f32>) -> [[i32; BLOCK]; 3] {
+    match peak {
+        Some(peak) => {
+            // How many rooms past the knee the peak is: one if it fits.
+            let white = ((peak - KNEE) / ROOM).max(1.0);
+            let over = 1.0 / (white * white);
+            eased(light, |past| {
+                (past * (1.0 + past * over) / (1.0 + past)).min(1.0)
+            })
+        }
+        None => eased(light, |past| 1.0 - exp_neg(past)),
+    }
+}
+
+/// As `fitted`, the tone curve eased past the knee by `eased`, of how many
+/// rooms past it a pixel is (see `tone_curve`).
+#[inline(always)]
+fn eased(light: &Block, eased: impl Fn(f32) -> f32) -> [[i32; BLOCK]; 3] {
+    let mut steps = [[0i32; BLOCK]; 3];
+    for i in 0..BLOCK {
+        let rgb = bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]);
+        let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
+        let past = (brightest - KNEE) * (1.0 / ROOM);
+        let scale = if brightest > KNEE {
+            (KNEE + ROOM * eased(past)) / brightest
+        } else {
+            1.0
+        };
+        for (steps, c) in steps.iter_mut().zip(rgb) {
+            steps[i] = nearest(unit(c * scale) * ENCODE_STEPS as f32);
+        }
+    }
+    steps
+}
+
+/// `light` of `inputs` encoded into `out`, as far as all of them go (see
+/// `by_blocks`): on x86_64 built for AVX2 and FMA too, and run so where
+/// the CPU has them.
+#[inline(always)]
+fn run_blocks<I: Copy + Default, const K: usize, E: Encoding>(
     inputs: [&[I]; K],
-    out: &mut [[u8; 4]],
-    kernel: &impl Kernel<I, K>,
+    out: &mut [E::Pixel],
+    light: &impl Light<I, K>,
+    encoding: &E,
+) {
+    #[cfg(target_arch = "x86_64")]
+    if avx2() {
+        // SAFETY: the CPU has AVX2 and FMA, which it's built for.
+        return unsafe { by_blocks_avx2(inputs, out, light, encoding) };
+    }
+    by_blocks(inputs, out, light, encoding);
+}
+
+/// `by_blocks`, built for AVX2 and FMA.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn by_blocks_avx2<I: Copy + Default, const K: usize, E: Encoding>(
+    inputs: [&[I]; K],
+    out: &mut [E::Pixel],
+    light: &impl Light<I, K>,
+    encoding: &E,
+) {
+    by_blocks(inputs, out, light, encoding);
+}
+
+/// `light` of `pixels` encoded over them (see `in_place`): on x86_64
+/// built for AVX2 and FMA too, and run so where the CPU has them.
+#[inline(always)]
+fn run_in_place<P: Copy + Default, E: Encoding<Pixel = P>>(
+    pixels: &mut [P],
+    light: &impl Light<P, 1>,
+    encoding: &E,
+) {
+    #[cfg(target_arch = "x86_64")]
+    if avx2() {
+        // SAFETY: the CPU has AVX2 and FMA, which it's built for.
+        return unsafe { in_place_avx2(pixels, light, encoding) };
+    }
+    in_place(pixels, light, encoding);
+}
+
+/// `in_place`, built for AVX2 and FMA.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn in_place_avx2<P: Copy + Default, E: Encoding<Pixel = P>>(
+    pixels: &mut [P],
+    light: &impl Light<P, 1>,
+    encoding: &E,
+) {
+    in_place(pixels, light, encoding);
+}
+
+/// `light` of `inputs` encoded into `out` a block of pixels at a time, as
+/// far as all of them go: a short last block through copies, by the same
+/// calls, so they're inlined once.
+#[inline(always)]
+fn by_blocks<I: Copy + Default, const K: usize, E: Encoding>(
+    inputs: [&[I]; K],
+    out: &mut [E::Pixel],
+    light: &impl Light<I, K>,
+    encoding: &E,
 ) {
     let len = inputs
         .iter()
@@ -319,16 +508,36 @@ fn by_blocks<I: Copy + Default, const K: usize>(
         last[..rest.len()].copy_from_slice(rest);
         last
     });
-    let mut last_out = [[0; 4]; BLOCK];
+    let mut last_out = [E::Pixel::default(); BLOCK];
     for n in 0..whole + usize::from(!out_rest.is_empty()) {
         let (inputs, out) = if n < whole {
             (inputs.map(|(blocks, _)| &blocks[n]), &mut outs[n])
         } else {
             (last.each_ref(), &mut last_out)
         };
-        kernel.block(inputs, out);
+        encoding.encode(&light.light(inputs), out);
     }
     out_rest.copy_from_slice(&last_out[..out_rest.len()]);
+}
+
+/// `light` of `pixels` encoded over them a block at a time, each block's
+/// light worked out before it's written over: a short last block through
+/// a copy, by the same calls, so they're inlined once.
+#[inline(always)]
+fn in_place<P: Copy + Default, E: Encoding<Pixel = P>>(
+    pixels: &mut [P],
+    light: &impl Light<P, 1>,
+    encoding: &E,
+) {
+    let (blocks, rest) = pixels.as_chunks_mut::<BLOCK>();
+    let mut last = [P::default(); BLOCK];
+    last[..rest.len()].copy_from_slice(rest);
+    let short = (!rest.is_empty()).then_some(&mut last);
+    for block in blocks.iter_mut().chain(short) {
+        let light = light.light([block]);
+        encoding.encode(&light, block);
+    }
+    rest.copy_from_slice(&last[..rest.len()]);
 }
 
 /// e^-x for x of 0 and up, within about 2·10⁻⁷: plain arithmetic, which

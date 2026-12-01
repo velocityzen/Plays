@@ -198,7 +198,7 @@ ignored too: other tests run them in the test binary started again.
 ```bash
 cargo bench -p subtitles --features gpui   # subtitles' allocations, bytes and time
 cargo bench -p hdr --features testing      # color conversion's, per value and pixel
-cargo bench -p stream-server --features testing  # subtitles blended into a cast's frames
+cargo bench -p stream-server --features testing  # subtitles blended into a cast's frames, HDR converted
 script/kernel-code                         # the code the compiler makes of the pixel loops
 ```
 

@@ -29,6 +29,9 @@ KERNELS = [
         ("mapper", [
             ("ToneMapper::row", r"^<hdr::mapper::ToneMapper>::row$"),
             ("ToneMapper::reshaped_row", r"^<hdr::mapper::ToneMapper>::reshaped_row$"),
+            ("TvMapper::row", r"^<hdr::mapper::TvMapper>::row$"),
+            ("TvMapper::reshaped_row", r"^<hdr::mapper::TvMapper>::reshaped_row$"),
+            ("TvMapper::reshaped_hdr10_row", r"^<hdr::mapper::TvMapper>::reshaped_hdr10_row$"),
         ]),
         ("dovi", [
             ("Reshaping::lms_signal", r"^<hdr::dovi::Reshaping>::lms_signal$"),

@@ -13,9 +13,10 @@ share of a picture: Plays shares a picture's rows out among up to 8.
 
 Measured with MM-682, on an Apple M4 Max, macOS 27.2, Rust 1.100.
 
-## mapper, a 4K row fitted to an SDR screen
+## mapper, a 4K row fitted to an SDR screen or TV
 
-Measured with MM-683 to MM-686.
+Measured with MM-683 to MM-686; a TV's rows with MM-697, which shares
+the rows' blocks with a screen's, which run no slower for it.
 
 | | Allocations | Bytes | Time | Per pixel |
 |-|-:|-:|-:|-:|
@@ -24,6 +25,10 @@ Measured with MM-683 to MM-686.
 | `hlg_row` | 0 | 0 B | 17.2 µs | 4.47 ns |
 | `reshaped_row_of_polynomials`: Dolby Vision, profile 5's first frame's curves | 0 | 0 B | 22.4 µs | 5.83 ns |
 | `reshaped_row_streamed`: eight pieces of luma, MMR chroma | 0 | 0 B | 27.9 µs | 7.26 ns |
+| `tv_pq_row`: in place, RGB48 coded for a TV (`TvMapper`) | 0 | 0 B | 16.2 µs | 4.21 ns |
+| `tv_hlg_row` | 0 | 0 B | 23.9 µs | 6.22 ns |
+| `tv_reshaped_row_of_polynomials` | 0 | 0 B | 30.7 µs | 8.01 ns |
+| `hdr10_reshaped_row_of_polynomials`: into HDR10's PQ | 0 | 0 B | 28.0 µs | 7.30 ns |
 | `made`: its encoding table | 1 | 16.4 KB | 52.6 µs | |
 | `gamma_set`: its table made again | 1 | 16.4 KB | 82 µs | |
 
@@ -82,12 +87,16 @@ build it (release, thin LTO). Vector ops are NEON's, a pixel's channels
 in one vector or four pixels at once (`ld3.4s`, `fdiv.4s`); calls are
 each pass's, not counting panics. Instructions in a loop take in divan's
 timing around it. On x86-64 the rows are also built for AVX2 and FMA,
-picked at run time (MM-690).
+picked at run time (MM-690). A row's calls copy a short last block, before
+its loop and after.
 
 | Kernel | Instructions | Vector ops | Scalar float ops | Divides, roots | Bounds checks | Calls |
 |-|-:|-:|-:|-:|-:|-|
-| `ToneMapper::row` | 1191 | 636 | 43 | 8 | 0 | memcpy 2 |
-| `ToneMapper::reshaped_row` | 1514 | 892 | 54 | 6 | 0 | try_map 1, memcpy 1 |
+| `ToneMapper::row` | 1199 | 636 | 43 | 8 | 0 | memcpy 2 |
+| `ToneMapper::reshaped_row` | 1530 | 892 | 54 | 6 | 0 | try_map 1, memcpy 1 |
+| `TvMapper::row` | 1093 | 610 | 66 | 8 | 0 | memcpy 2 |
+| `TvMapper::reshaped_row` | 1564 | 893 | 54 | 6 | 0 | try_map 1, memcpy 1 |
+| `TvMapper::reshaped_hdr10_row` | 1365 | 862 | 46 | 18 | 0 | try_map 1, memcpy 1 |
 | `Reshaping::lms_signal` | 352 | 127 | 54 | 0 | 0 | none |
 | `pq_to_nits in a loop` | 351 | 45 | 17 | 2 | 0 | powf 10 |
 | `nits_to_pq in a loop` | 350 | 45 | 17 | 4 | 0 | powf 10 |

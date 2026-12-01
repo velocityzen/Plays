@@ -1,8 +1,10 @@
-//! Subtitles drawn into a cast's frames as its re-encoding draws them,
-//! for the benchmarks: a bitmap or text drawn into patches of a frame on
-//! the CPU, as when what shows changes, and those blended into each frame;
-//! and on macOS, drawn into the frames' layer on the GPU, and each frame
-//! copied into a pixel buffer and the layer blended into it.
+//! What a cast's re-encoding does to its frames, for the benchmarks:
+//!
+//! - subtitles drawn: a bitmap or text drawn into patches of a frame on the
+//!   CPU, as when what shows changes, and those blended into each frame;
+//!   and on macOS, drawn into the frames' layer on the GPU, and each frame
+//!   copied into a pixel buffer and the layer blended into it
+//! - HDR converted for a device: a frame's rows (`HdrRows`)
 
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
@@ -20,6 +22,7 @@ use subtitles::{Matrix, Showing, SubtitleStyle, YCbCr, render::Places};
 
 use crate::blend::{self, Patch, Tiles};
 use crate::encode::Colors;
+use crate::hdr::{Conversion, Converter};
 #[cfg(target_os = "macos")]
 use crate::layer::{self, Blend, Frames, Layer, Text};
 use crate::overlay::{Coding, Image};
@@ -233,5 +236,67 @@ impl Gpu {
     /// Nothing shows from now on.
     pub fn clear(&mut self) {
         self.layer.clear();
+    }
+}
+
+/// A frame's rows converted for a cast, as its re-encoding converts each
+/// HDR frame once it's scaled into RGB48, or Dolby Vision's into 16-bit
+/// planes, and before that's scaled into what's encoded: fitted to SDR,
+/// or Dolby Vision's reshaped into SDR or HDR10. Its samples ramp along
+/// each row.
+pub struct HdrRows {
+    converter: Converter,
+    converting: Converting,
+    peak: Option<f32>,
+}
+
+enum Converting {
+    Fitted(::hdr::Transfer),
+    Reshaped {
+        reshaping: Box<::hdr::Reshaping>,
+        hdr10: bool,
+    },
+}
+
+impl HdrRows {
+    /// A frame of `size` in PQ or HLG, fitted to SDR by its video's `peak`
+    /// in nits, if it's known.
+    pub fn fitted(size: (u32, u32), transfer: ::hdr::Transfer, peak: Option<f32>) -> Self {
+        Self {
+            converter: Converter::with_ramps(size.0, size.1),
+            converting: Converting::Fitted(transfer),
+            peak,
+        }
+    }
+
+    /// A frame of `size` in Dolby Vision's IPT, reshaped by `reshaping`
+    /// into HDR10 (`hdr10`), or fitted to SDR by its peak.
+    pub fn reshaped(size: (u32, u32), reshaping: ::hdr::Reshaping, hdr10: bool) -> Self {
+        Self {
+            converter: Converter::with_ramps(size.0, size.1),
+            peak: reshaping.peak_nits(),
+            converting: Converting::Reshaped {
+                reshaping: Box::new(reshaping),
+                hdr10,
+            },
+        }
+    }
+
+    /// How many pixels it has.
+    pub fn pixels(&self) -> usize {
+        self.converter.pixels()
+    }
+
+    /// Converted, its rows shared out among the threads of the pool it's
+    /// in, as a cast's are among the cores.
+    pub fn convert(&mut self) {
+        let conversion = match &self.converting {
+            Converting::Fitted(transfer) => Conversion::ToSdr(*transfer),
+            Converting::Reshaped { reshaping, hdr10 } => Conversion::Reshaped {
+                reshaping,
+                hdr10: *hdr10,
+            },
+        };
+        self.converter.convert(conversion, self.peak);
     }
 }
