@@ -58,7 +58,8 @@ pub struct CastRequest {
     /// it.
     pub adjustments: Option<Adjustments>,
     /// How text subtitles are drawn into the video, where they are: where
-    /// it's re-encoded, or always, if it says so. Without it, they're
+    /// it's re-encoded, and re-encoding it for them where the device can't
+    /// show them as here, or always, if it says so. Without it, they're
     /// served beside it.
     pub text: Option<TextDrawing>,
 }
@@ -462,7 +463,7 @@ impl CastState {
         let bitmaps = |source: &SubtitleSource| match source {
             SubtitleSource::Track(index) => matches!(
                 self.media.info.stream(*index).map(|stream| &stream.kind),
-                Some(StreamKind::Subtitle { text: false })
+                Some(StreamKind::Subtitle { text: false, .. })
             ),
             SubtitleSource::File { .. } | SubtitleSource::Captions(..) => false,
             SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => true,

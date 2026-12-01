@@ -84,6 +84,9 @@ pub enum StreamKind {
     Subtitle {
         /// Text, rather than pictures (PGS, DVD).
         text: bool,
+        /// ASS or SSA, placed, colored and moved as only drawing them
+        /// shows: a device given them as text loses all that.
+        styled: bool,
     },
     Other,
 }
@@ -145,6 +148,7 @@ impl MediaInfo {
                     _ if ffmpeg_safe::is_subtitles(&parameters) => StreamKind::Subtitle {
                         text: ffmpeg_safe::Described::of(parameters.id()).text
                             || demuxed_of(&parameters).is_some(),
+                        styled: is_styled(parameters.id()),
                     },
                     _ => StreamKind::Other,
                 };
@@ -391,6 +395,21 @@ pub(crate) fn audio_codec(id: Id) -> AudioCodec {
         | Id::PCM_U8 => AudioCodec::Pcm,
         _ => AudioCodec::Other,
     }
+}
+
+/// Whether subtitles of `id` are styled: ASS or SSA.
+pub(crate) fn is_styled(id: Id) -> bool {
+    matches!(id, Id::ASS | Id::SSA)
+}
+
+/// Whether the subtitle stream `stream` of the file at `path` is styled;
+/// not, where it can't be read.
+pub(crate) fn is_styled_file(path: &Path, stream: usize) -> bool {
+    ffmpeg_safe::input_file(path).is_ok_and(|input| {
+        input
+            .stream(stream)
+            .is_some_and(|stream| is_styled(stream.parameters().id()))
+    })
 }
 
 /// Subtitles whose cues are text, as FFmpeg's table says.

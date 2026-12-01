@@ -111,10 +111,11 @@ impl Pane for CastingPane {
         }
 
         let subtitles = row(
-            "Draw text subtitles into the video",
+            "Always draw text subtitles into the video",
             Some(
-                "Places and styles them as here, re-encoding the video for them. They're drawn \
-                 in anyway where it's re-encoded."
+                "Places and styles them as here, re-encoding the video for them. Styled ones \
+                 (ASS, SSA), and any to a DLNA TV, are drawn in anyway, as they are where it's \
+                 re-encoded."
                     .into(),
             ),
             theme,

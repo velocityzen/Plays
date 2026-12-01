@@ -489,7 +489,7 @@ const FIELDS: &[Field] = &[
     ),
     Field::new(
         "casting.draw_text_subtitles",
-        "Draw text subtitles into the video",
+        "Always draw text subtitles into the video",
         "Casting",
         Kind::Toggle,
     ),

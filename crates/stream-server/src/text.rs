@@ -29,7 +29,8 @@ pub struct TextDrawing {
     /// The font the style's text is in.
     pub font: SharedString,
     /// Drawn in even where the video would be sent as it is, re-encoded for
-    /// them; else only where it's re-encoded anyway.
+    /// them; else only where it's re-encoded anyway, or the device can't
+    /// show them as here.
     pub always: bool,
 }
 

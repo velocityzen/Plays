@@ -323,10 +323,66 @@ fn reads_subtitles_ffmpeg_cant_decode_as_text() {
         let info = MediaInfo::read(&input, name);
         let kind = info.stream(0).map(|stream| &stream.kind);
         assert!(
-            matches!(kind, Some(StreamKind::Subtitle { text: true })),
+            matches!(kind, Some(StreamKind::Subtitle { text: true, .. })),
             "{name}: {kind:?}"
         );
     }
+}
+
+/// ASS and SSA are styled, as a stream and as a file; SRT isn't, nor is
+/// a file that can't be read, or a stream it hasn't.
+#[test]
+fn reads_ass_and_ssa_as_styled() {
+    crate::init();
+    let folder = std::env::temp_dir()
+        .join("plays-stream-server-tests")
+        .join("styled");
+    fs::create_dir_all(&folder).unwrap();
+    let event = "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hi\n";
+    let files = [
+        (
+            "styled.ass",
+            format!(
+                "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontsize\n\
+                 Style: Default,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, \
+                 MarginL, MarginR, MarginV, Effect, Text\n{event}"
+            ),
+            true,
+        ),
+        (
+            "styled.ssa",
+            format!(
+                "[Script Info]\nScriptType: v4.00\n\n[V4 Styles]\nFormat: Name, Fontsize\n\
+                 Style: Default,20\n\n[Events]\nFormat: Marked, Start, End, Style, Name, \
+                 MarginL, MarginR, MarginV, Effect, Text\n{}",
+                event.replace("Dialogue: 0", "Dialogue: Marked=0")
+            ),
+            true,
+        ),
+        (
+            "plain.srt",
+            "1\n00:00:00,000 --> 00:00:01,000\nHi\n".to_owned(),
+            false,
+        ),
+    ];
+    for (name, text, styled) in files {
+        let path = folder.join(name);
+        fs::write(&path, text).unwrap();
+        let input = open(&Source::File(path.clone()), Arc::default()).unwrap();
+        let kind = MediaInfo::read(&input, name)
+            .stream(0)
+            .map(|stream| stream.kind.clone());
+        assert!(
+            matches!(kind, Some(StreamKind::Subtitle { text: true, styled: s }) if s == styled),
+            "{name}: {kind:?}"
+        );
+        assert_eq!(is_styled_file(&path, 0), styled, "{name}");
+        assert!(!is_styled_file(&path, 1), "{name}: a stream it hasn't");
+    }
+    assert!(!is_styled_file(&folder.join("none.ass"), 0));
+    // FFmpeg's demuxers give SSA as ASS, but its own codec is styled too.
+    assert!(is_styled(Id::SSA));
+    assert!(!is_styled(Id::SUBRIP));
 }
 
 /// A stream tagged as in no language, or one unknown, has none.

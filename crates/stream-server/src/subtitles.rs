@@ -551,7 +551,7 @@ impl<'a> Words<'a> {
         encoding: Option<&str>,
         class: Option<&'a str>,
     ) -> Self {
-        let ass = matches!(id, ffmpeg::codec::Id::ASS | ffmpeg::codec::Id::SSA);
+        let ass = crate::media::is_styled(id);
         let (script, defaults) = match header(decoder) {
             Some(header) if ass => (Some(Script::parse(&header)), Defaults::default()),
             Some(header) => (None, Defaults::of(&header)),

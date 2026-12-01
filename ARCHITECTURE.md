@@ -700,8 +700,9 @@ flowchart LR
 - `subtitles.rs`: text subtitles, and the captions a video's packets carry,
   read through `crates/subtitles` as the player reads them, and written by
   it as WebVTT or SRT; or read whole, styled, for drawing in
-- `text.rs`: text subtitles drawn into video re-encoded anyway, or for them,
-  laid out by the app's text system without a window
+- `text.rs`: text subtitles drawn into video re-encoded anyway, or for them
+  where the device can't show them as the app does, laid out by the app's
+  text system without a window
 - `playlist.rs`: the master, media and subtitle playlists
 - `http.rs`, `server.rs`: HTTP/1.1, a thread per connection, a token per cast
 

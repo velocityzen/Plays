@@ -46,7 +46,13 @@ fn with_pictures(codec: VideoCodec) -> MediaInfo {
         streams: vec![
             stream(0, StreamKind::Video(video)),
             stream(1, StreamKind::Audio(audio)),
-            stream(2, StreamKind::Subtitle { text: false }),
+            stream(
+                2,
+                StreamKind::Subtitle {
+                    text: false,
+                    styled: false,
+                },
+            ),
         ],
     }
 }
@@ -180,7 +186,10 @@ fn draws_text_subtitles_into_video_re_encoded_anyway_or_always() {
     };
     let with_words = |codec| {
         let mut media = with_pictures(codec);
-        media.streams[2].kind = StreamKind::Subtitle { text: true };
+        media.streams[2].kind = StreamKind::Subtitle {
+            text: true,
+            styled: false,
+        };
         media
     };
     let (h264, hevc) = (with_words(VideoCodec::H264), with_words(VideoCodec::Hevc));
@@ -205,7 +214,7 @@ fn draws_text_subtitles_into_video_re_encoded_anyway_or_always() {
     assert_eq!(drawn.subtitles, Some(words.clone()));
     // A file's and captions, as the media's own are.
     let file = SubtitleSource::File {
-        path: "film.ass".into(),
+        path: "film.srt".into(),
         stream: 0,
         encoding: None,
         class: None,
@@ -258,6 +267,103 @@ fn draws_text_subtitles_into_video_re_encoded_anyway_or_always() {
     assert_eq!(plan.subtitles, None);
     re_encode_video(&mut plan, &h264, &request).unwrap();
     assert_eq!(plan.subtitles, Some(words));
+}
+
+#[test]
+fn draws_in_text_subtitles_a_device_cant_show_as_here() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let words = SubtitleSource::Track(2);
+    let planned = |media: &MediaInfo,
+                   profile: &Profile,
+                   subtitles: &SubtitleSource,
+                   text: Option<crate::TextDrawing>| {
+        let request = CastRequest {
+            subtitles: Some(subtitles.clone()),
+            text,
+            ..CastRequest::new(Source::File("film.mkv".into()), profile.clone())
+        };
+        plan(media, &request).unwrap()
+    };
+    let with_words = |codec, styled| {
+        let mut media = with_pictures(codec);
+        media.streams[2].kind = StreamKind::Subtitle { text: true, styled };
+        media
+    };
+    let (plain, styled) = (
+        with_words(VideoCodec::H264, false),
+        with_words(VideoCodec::H264, true),
+    );
+    let anyway = Some(text_drawing(false));
+    let dlna = Profile {
+        text_subtitles: false,
+        ..Profile::default()
+    };
+    let drawn_in = |plan: &Plan, subtitles: &SubtitleSource| {
+        matches!(plan.video, Some(VideoPlan::Encode { .. }))
+            && plan.subtitles.as_ref() == Some(subtitles)
+    };
+    let beside = |plan: &Plan| {
+        matches!(plan.video, Some(VideoPlan::Copy { .. })) && plan.subtitles.is_none()
+    };
+
+    // Styled ones, re-encoding the video for them.
+    let plan = planned(&styled, &Profile::default(), &words, anyway.clone());
+    assert!(drawn_in(&plan, &words), "{plan:?}");
+    assert_eq!(plan.describe(), "re-encoded to H.264, subtitles drawn in");
+    // Any to a device that shows none it's given.
+    let plan = planned(&plain, &dlna, &words, anyway.clone());
+    assert!(drawn_in(&plan, &words), "{plan:?}");
+    // Plain ones to one that shows them go beside it, as they do where
+    // they can't be drawn.
+    let plan = planned(&plain, &Profile::default(), &words, anyway.clone());
+    assert!(beside(&plan), "{plan:?}");
+    let plan = planned(&styled, &dlna, &words, None);
+    assert!(beside(&plan), "{plan:?}");
+    let vp9 = Profile {
+        hls: Some(Segments::Fmp4),
+        video: vec![VideoCodec::Vp9],
+        text_subtitles: false,
+        ..Profile::default()
+    };
+    let plan = planned(
+        &with_words(VideoCodec::Vp9, true),
+        &vp9,
+        &words,
+        anyway.clone(),
+    );
+    assert!(beside(&plan), "{plan:?}");
+
+    // A file's, by what it holds.
+    let folder = std::env::temp_dir()
+        .join("plays-stream-server-tests")
+        .join("plan-styled");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str, text: &str| {
+        let path = folder.join(name);
+        std::fs::write(&path, text).unwrap();
+        SubtitleSource::File {
+            path,
+            stream: 0,
+            encoding: None,
+            class: None,
+        }
+    };
+    let ass = file(
+        "film.ass",
+        "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontsize\n\
+         Style: Default,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, \
+         MarginR, MarginV, Effect, Text\n\
+         Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\c&H00FFFF&}Hi\n",
+    );
+    let srt = file("film.srt", "1\n00:00:00,000 --> 00:00:01,000\nHi\n");
+    let plan = planned(&plain, &Profile::default(), &ass, anyway.clone());
+    assert!(drawn_in(&plan, &ass), "{plan:?}");
+    let plan = planned(&plain, &Profile::default(), &srt, anyway.clone());
+    assert!(beside(&plan), "{plan:?}");
+    let plan = planned(&plain, &dlna, &srt, anyway);
+    assert!(drawn_in(&plan, &srt), "{plan:?}");
 }
 
 #[test]

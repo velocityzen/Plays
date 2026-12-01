@@ -58,6 +58,23 @@ fn last_arg(renderer: &FakeRenderer, action: &str, arg: &str) -> Option<String> 
         .map(str::to_owned)
 }
 
+/// Whether a TV given text subtitles has them drawn into its video, a
+/// stream re-encoded for them, as few show the SRT they're given: where a
+/// hardware encoder opens. Else they go beside it as SRT.
+fn draws_text_in() -> bool {
+    stream_server::testing::encodes_here(stream_server::VideoCodec::H264, false)
+}
+
+/// Whether `tv` was last given subtitles, as [`draws_text_in`] says.
+fn given_subtitles(tv: &FakeRenderer) -> bool {
+    let state = tv.state();
+    if draws_text_in() {
+        state.uri.ends_with("stream.ts") && !state.metadata.contains("CaptionInfo")
+    } else {
+        state.metadata.contains("sec:CaptionInfoEx")
+    }
+}
+
 /// The block's cast to the renderer, from its menu, and wait for it to be
 /// given the media.
 fn cast(cx: &mut VisualTestContext, renderer: &FakeRenderer) {
@@ -108,8 +125,28 @@ fn picking_a_tv_casts_the_front_block_there_from_where_it_is_with_subtitles(
 
     let (status, body) = get(&uri);
     assert_eq!(status, 200);
+    assert!(given_subtitles(&tv), "{uri}: {metadata}");
+    if draws_text_in() {
+        assert!(
+            body.chunks(188).take(10).all(|packet| packet[0] == 0x47),
+            "MPEG-TS packets"
+        );
+    } else {
+        sent_as_it_is_with_srt(&uri, &body, &metadata);
+    }
+
+    wait(&mut cx, "the block to say where it plays", |cx| {
+        shows(cx, "play-here")
+    });
+}
+
+/// `clip-subs.mkv` as it is, at `uri`, its subtitles as SRT beside it.
+fn sent_as_it_is_with_srt(uri: &str, body: &[u8], metadata: &str) {
     let file = std::fs::read(testing::fixture("clip-subs.mkv")).unwrap();
-    assert_eq!(body, file, "a Matroska file the TV lists goes as it is");
+    assert_eq!(
+        body, file,
+        "a Matroska file the TV lists goes as it is: {uri}"
+    );
     assert!(
         metadata.contains("protocolInfo=\"http-get:*:video/x-matroska:DLNA.ORG_OP=01"),
         "{metadata}"
@@ -134,10 +171,6 @@ fn picking_a_tv_casts_the_front_block_there_from_where_it_is_with_subtitles(
         cues.starts_with("1\n00:00:00,200 --> 00:00:01,000\nFirst\n"),
         "the file's cues, as SRT: {cues}"
     );
-
-    wait(&mut cx, "the block to say where it plays", |cx| {
-        shows(cx, "play-here")
-    });
 }
 
 #[gpui::test]
@@ -451,7 +484,7 @@ fn subtitles_picked_on_the_block_load_it_again_from_where_it_is(cx: &mut TestApp
     wait(&mut cx, "the TV to be given it again, and play on", |_| {
         asked(&tv, "SetAVTransportURI") == 2 && asked(&tv, "Play") > plays
     });
-    assert!(tv.state().metadata.contains("sec:CaptionInfoEx"));
+    assert!(given_subtitles(&tv), "{}", tv.state().metadata);
     assert_eq!(last_arg(&tv, "Seek", "Target").as_deref(), Some("0:00:01"));
 
     view.update(&mut cx, |view, cx| {
@@ -460,6 +493,7 @@ fn subtitles_picked_on_the_block_load_it_again_from_where_it_is(cx: &mut TestApp
     wait(&mut cx, "the TV to be given it without them", |_| {
         asked(&tv, "SetAVTransportURI") == 3
     });
+    assert!(!given_subtitles(&tv));
     assert!(!tv.state().metadata.contains("CaptionInfo"));
 }
 

@@ -71,6 +71,10 @@ pub struct Profile {
     /// Takes subtitles from the HLS playlist. One given them beside the
     /// media, as a Chromecast is, finds none there, so as not to show two.
     pub hls_subtitles: bool,
+    /// Shows text subtitles it's given as text, in the playlist or beside
+    /// the media. Where it doesn't, as a DLNA TV seldom shows the SRT it's
+    /// given, they're drawn into the video.
+    pub text_subtitles: bool,
     /// A progressive MPEG-TS stream, as DLNA TVs take.
     pub stream: bool,
     /// Containers it takes a progressive stream of the sound alone in, as
@@ -109,6 +113,7 @@ impl Default for Profile {
             files: vec![Container::Mp4],
             hls: Some(Segments::Ts),
             hls_subtitles: true,
+            text_subtitles: true,
             stream: false,
             sound_stream: Vec::new(),
             fetches_urls: true,

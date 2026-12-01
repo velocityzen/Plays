@@ -459,11 +459,13 @@ fn on_screen(
 
 /// H.264 and AAC in a stream of MPEG-TS, which a TV that says nothing of
 /// what it plays most likely plays. It fetches only what this computer
-/// serves it, as many can't fetch HTTPS.
+/// serves it, as many can't fetch HTTPS, and few show the subtitles it's
+/// given.
 fn stream_of_h264() -> Profile {
     Profile {
         files: Vec::new(),
         hls: None,
+        text_subtitles: false,
         stream: true,
         fetches_urls: false,
         video: vec![VideoCodec::H264],

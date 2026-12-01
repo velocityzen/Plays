@@ -4,8 +4,10 @@
 //! it doesn't. Bitmap subtitles picked from the media are drawn into the
 //! video, and adjustments done to its picture, which is re-encoded for
 //! them where it can be; where it can't, it's copied without them. Text
-//! subtitles are drawn in too where the video is re-encoded anyway, or
-//! where the request asks for them always to be, as bitmaps are. Video
+//! subtitles are drawn in too where the video is re-encoded anyway, and
+//! are re-encoded for as bitmaps are where the device can't show them as
+//! here: styled ones (ASS, SSA), any to a device that shows none it's
+//! given, and any at all where the request asks for them always to be. Video
 //! re-encoded is turned and shaped as its file says, and so is video a
 //! copy would show otherwise, where it can be. A sound delay has the media
 //! sent other than as it is, where it can be.
@@ -257,17 +259,12 @@ fn audio_name(codec: AudioCodec) -> &'static str {
 
 /// The plan for playing the streams `request` picks of `media` on the
 /// device it goes to, with as much of what else it asks as the device can
-/// be given: bitmap subtitles, text ones it has always drawn in and
-/// adjustments have the video re-encoded for them, and a sound delay has
-/// the media sent other than as it is.
+/// be given: bitmap subtitles, text ones the device can't show as here
+/// and adjustments have the video re-encoded for them, and a sound delay
+/// has the media sent other than as it is.
 pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
-    let always_text = request.text.as_ref().is_some_and(|text| text.always);
     let draw = bitmaps(media, request.subtitles.as_ref()).is_some()
-        || (always_text
-            && request
-                .subtitles
-                .as_ref()
-                .is_some_and(|s| is_text(media, s)))
+        || draws_text(media, request)
         || request.adjustments.is_some();
     let delay = request.audio_delay != 0.0;
     if draw
@@ -429,13 +426,44 @@ fn drawn(
         .filter(|_| matches!(video, Some(VideoPlan::Encode { .. })))
 }
 
+/// Whether `request` has the video re-encoded for its text subtitles to be
+/// drawn in, where it draws them at all: where they're asked always to
+/// be, or the device can't show them as here, styled ones or any.
+fn draws_text(media: &MediaInfo, request: &CastRequest) -> bool {
+    let Some(text) = &request.text else {
+        return false;
+    };
+    request
+        .subtitles
+        .as_ref()
+        .filter(|subtitles| is_text(media, subtitles))
+        .is_some_and(|subtitles| {
+            text.always || !request.profile.text_subtitles || is_styled(media, subtitles)
+        })
+}
+
+/// Whether `subtitles` are styled, ASS or SSA: a stream of `media`, or a
+/// file's.
+fn is_styled(media: &MediaInfo, subtitles: &SubtitleSource) -> bool {
+    match subtitles {
+        SubtitleSource::Track(index) => matches!(
+            media.stream(*index).map(|stream| &stream.kind),
+            Some(StreamKind::Subtitle { styled: true, .. })
+        ),
+        SubtitleSource::File { path, stream, .. } => crate::media::is_styled_file(path, *stream),
+        SubtitleSource::Bitmaps { .. }
+        | SubtitleSource::Forced(_)
+        | SubtitleSource::Captions(..) => false,
+    }
+}
+
 /// Whether `subtitles` are text: a text subtitle stream of `media`, a
 /// file's, or the captions a video stream's packets carry.
 pub(crate) fn is_text(media: &MediaInfo, subtitles: &SubtitleSource) -> bool {
     match subtitles {
         SubtitleSource::Track(index) => matches!(
             media.stream(*index).map(|stream| &stream.kind),
-            Some(StreamKind::Subtitle { text: true })
+            Some(StreamKind::Subtitle { text: true, .. })
         ),
         SubtitleSource::File { .. } | SubtitleSource::Captions(..) => true,
         SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => false,
@@ -448,7 +476,7 @@ fn bitmaps(media: &MediaInfo, subtitles: Option<&SubtitleSource>) -> Option<Subt
     let bitmaps = match subtitles? {
         SubtitleSource::Track(index) => matches!(
             media.stream(*index).map(|stream| &stream.kind),
-            Some(StreamKind::Subtitle { text: false })
+            Some(StreamKind::Subtitle { text: false, .. })
         ),
         SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => true,
         SubtitleSource::File { .. } | SubtitleSource::Captions(..) => false,

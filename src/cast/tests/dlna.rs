@@ -238,6 +238,15 @@ fn one_that_doesnt_say_gets_h264_and_aac_in_mpeg_ts() {
     }
 }
 
+/// Few show the SRT they're given, so text subtitles are drawn in.
+#[test]
+fn no_tv_is_taken_to_show_the_subtitles_its_given() {
+    let anything = Capability::parse_list("http-get:*:*:*");
+    for list in [listed("samsung"), listed("lg"), None, Some(anything)] {
+        assert!(!profile(list.as_deref(), None).text_subtitles, "{list:?}");
+    }
+}
+
 #[test]
 fn a_4k_tv_gets_4k() {
     let tv = Capability::parse_list(
