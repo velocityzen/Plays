@@ -188,6 +188,21 @@ fn shown_from(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
+/// `path` in full, as `shown` shortens it the other way: `~` the home
+/// folder, and a relative one from the folder this runs in.
+pub fn full(path: &Path) -> PathBuf {
+    full_from(path, dirs::home_dir().as_deref())
+}
+
+fn full_from(path: &Path, home: Option<&Path>) -> PathBuf {
+    let path = match (path.strip_prefix("~"), home) {
+        (Ok(rest), Some(home)) if rest == Path::new("") => home.to_owned(),
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => path.to_owned(),
+    };
+    std::path::absolute(&path).unwrap_or(path)
+}
+
 /// A folder of a test's own: `name` and the process's id in `plays-tests`
 /// in the temp folder, with nothing in it yet. Nothing is left there
 /// either: it goes, with all the test put in it, as the test ends.

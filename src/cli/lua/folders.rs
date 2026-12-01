@@ -7,6 +7,7 @@ use mlua::{Lua, Table};
 use serde_json::{Value, json};
 
 use super::{Answer, to_lua};
+use crate::files;
 
 /// `plays.ls`, under `plays`.
 pub fn add(lua: &Lua, plays: &Table) -> mlua::Result<()> {
@@ -24,10 +25,11 @@ fn ls(lua: &Lua, folder: String) -> mlua::Result<Answer> {
 
 /// Everything in `folder`, hidden too, by name: each `{name, path, type}`,
 /// its full path, and its type "file", "folder" or "other", a link's what
-/// it points at. A relative `folder` is from where the script runs.
+/// it points at. A relative `folder` is from where the script runs, and
+/// `~` the home folder.
 fn listing(folder: &Path) -> Result<Value, String> {
     let unreadable = |err: std::io::Error| format!("{}: {err}", folder.display());
-    let folder = std::path::absolute(folder).map_err(unreadable)?;
+    let folder = files::full(folder);
     let mut entries: Vec<_> = fs::read_dir(&folder)
         .map_err(unreadable)?
         .flatten()

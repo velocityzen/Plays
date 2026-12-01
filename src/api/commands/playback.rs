@@ -995,7 +995,7 @@ const CHAPTER: &[Arg] = &[Arg::required(
 )];
 
 /// A file to play instead.
-const FILE: &[Arg] = &[Arg::required("path", Kind::Text, "The file's full path.")];
+const FILE: &[Arg] = &[Arg::required("path", Kind::Text, "The file's path.").path()];
 
 #[derive(Deserialize)]
 struct Speed {

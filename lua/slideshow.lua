@@ -14,11 +14,7 @@ local seconds = plays.args.seconds or 10
 assert(type(folder) == "string", "give the folder: folder=/path/to/videos")
 assert(type(seconds) == "number" and seconds > 0, "seconds: a number above 0")
 
--- The folder's full path, as app.open takes them.
-if folder:sub(1, 1) == "~" then folder = os.getenv("HOME") .. folder:sub(2) end
-local pwd, why = plays.exec({"pwd", "-P"}, {cwd = folder})
-if not pwd then error(folder .. ": " .. why, 0) end
-folder = pwd.stdout:match("[^\n]+")
+assert(plays.ls(folder)) -- there, and a folder
 
 -- A window of its own, and nothing over the video in it: blocks opened
 -- in it start out so.

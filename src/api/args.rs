@@ -13,6 +13,9 @@ pub struct Arg {
     pub kind: Kind,
     pub required: bool,
     pub description: &'static str,
+    /// Whether it's a path, or paths: the command line and scripts give
+    /// them from where they run, or from `~`, and Plays has them in full.
+    pub path: bool,
 }
 
 /// What an argument's value is.
@@ -42,6 +45,7 @@ impl Arg {
             kind,
             required: true,
             description,
+            path: false,
         }
     }
 
@@ -51,7 +55,14 @@ impl Arg {
             kind,
             required: false,
             description,
+            path: false,
         }
+    }
+
+    /// One that's a path, or paths: see `path`.
+    pub const fn path(mut self) -> Self {
+        self.path = true;
+        self
     }
 
     /// As `describe` says it.

@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use super::protocol::{Ask, Heard, Incoming, Refusal, Request};
 use crate::api::{self, Target};
+use crate::files;
 
 /// How long an answer may take: a command runs as a key's does, at once,
 /// but the app may be busy.
@@ -160,7 +161,7 @@ impl Client {
     pub fn call(&mut self, command: &str, args: Value, target: Target) -> Result<Value, Failure> {
         self.request(Ask::Call {
             command: command.to_owned(),
-            args,
+            args: full_paths(command, args),
             target,
         })
     }
@@ -381,17 +382,35 @@ pub fn hand_over(path: &Path, args: &[OsString]) -> Result<(), Failure> {
 }
 
 /// What opens `arg` in a Plays that may have started elsewhere: a URL as
-/// given, which it opens or says why it can't, or a file by its full path.
+/// given, which it opens or says why it can't, or a file by its full path,
+/// from here or from `~`.
 pub fn address(arg: &OsStr) -> String {
     let text = arg.to_string_lossy();
     if text.contains("://") {
         return text.into_owned();
     }
-    let path = Path::new(arg);
-    std::path::absolute(path)
-        .unwrap_or_else(|_| path.to_owned())
-        .display()
-        .to_string()
+    files::full(Path::new(arg)).display().to_string()
+}
+
+/// `args` for the command `command`, each of its paths as `address` has
+/// it: Plays runs elsewhere, and takes them in full.
+fn full_paths(command: &str, mut args: Value) -> Value {
+    let (Some(spec), Some(given)) = (api::find(command), args.as_object_mut()) else {
+        return args;
+    };
+    for arg in spec.args.iter().filter(|arg| arg.path) {
+        let texts = match given.get_mut(arg.name) {
+            Some(Value::Array(items)) => items.iter_mut().collect(),
+            Some(text) => vec![text],
+            None => Vec::new(),
+        };
+        for text in texts {
+            if let Value::String(path) = text {
+                *path = address(OsStr::new(path.as_str()));
+            }
+        }
+    }
+    args
 }
 
 /// Connect to the Plays answering at `path`; with none answering, start
@@ -484,3 +503,7 @@ pub fn opening(program: &Path, socket: Option<&OsStr>) -> Option<Command> {
     }
     Some(open)
 }
+
+#[cfg(test)]
+#[path = "tests/client.rs"]
+mod tests;

@@ -60,8 +60,9 @@ pub const COMMANDS: &[Spec] = &[
             Arg::required(
                 "urls",
                 Kind::Texts,
-                "Each a file's or folder's full path, a file:// URL, or a stream's URL.",
-            ),
+                "Each a file's or folder's path, a file:// URL, or a stream's URL.",
+            )
+            .path(),
             Arg::optional(
                 "autoplay",
                 Kind::Toggle,

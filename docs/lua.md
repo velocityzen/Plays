@@ -89,6 +89,8 @@ print(block.title, block.position, block.duration)
 - On the script's window, or its block, as the command acts on one.
   `window_id` and `block_id` among its arguments name another, by id,
   label or number.
+- Paths among them, as `app.open`'s `urls`: from where the script runs,
+  or from `~`.
 - What the command hands back, alone; `true` from one that hands back
   nothing, as Lua's own `os.remove` does. `plays.null`: null, to send one.
 - Each feature turned on and off, as looping or full screen, has three:
@@ -226,7 +228,8 @@ return found
 
 - `plays.ls(folder)`: everything in it, hidden too, by name: `name`,
   `path`, its full path, and `type`, `"file"`, `"folder"` or `"other"`, a
-  link's what it points at. nil and why if it can't be read.
+  link's what it points at. nil and why if it can't be read. The folder
+  from where the script runs, or from `~`.
 - `plays.app.formats()`: the formats Plays opens, each with its `kind`,
   `"video"` or `"audio"`, and its `extensions`.
 

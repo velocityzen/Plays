@@ -47,6 +47,26 @@ fn a_path_shows_the_home_folder_as_a_tilde() {
 }
 
 #[test]
+fn a_path_is_made_full_from_the_home_folder_or_where_this_runs() {
+    let home = Some(Path::new("/home/me"));
+    let here = std::env::current_dir().unwrap();
+    for (given, full) in [
+        ("~/Movies/a.mkv", PathBuf::from("/home/me/Movies/a.mkv")),
+        ("~", PathBuf::from("/home/me")),
+        ("/media/a.mkv", PathBuf::from("/media/a.mkv")),
+        ("Movies/a.mkv", here.join("Movies/a.mkv")),
+        // Another's home, as shells write it, isn't looked up.
+        ("~meg/a.mkv", here.join("~meg/a.mkv")),
+    ] {
+        assert_eq!(full_from(Path::new(given), home), full, "{given}");
+    }
+    let given = Path::new("~/a.mkv");
+    assert_eq!(full_from(given, None), here.join(given), "no home");
+    let shown = shown_from(&full_from(Path::new("~/Movies"), home), home);
+    assert_eq!(shown, "~/Movies", "shown as given");
+}
+
+#[test]
 fn a_file_is_replaced_whole_and_never_written_over() {
     let folder = test_folder("files");
     let path = folder.join("settings.json");

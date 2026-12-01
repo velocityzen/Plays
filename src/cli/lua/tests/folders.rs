@@ -75,3 +75,15 @@ fn an_empty_folder_is_an_empty_list() {
         .unwrap();
     assert_eq!(lua.from_value::<Value>(listed).unwrap(), json!([]));
 }
+
+#[test]
+fn a_tilde_is_the_home_folder() {
+    let home = dirs::home_dir().unwrap();
+    let lua = lua();
+    let listed: LuaValue = lua.load("return assert(plays.ls('~'))").eval().unwrap();
+    let listed: Value = lua.from_value(listed).unwrap();
+    for entry in listed.as_array().unwrap() {
+        let name = entry["name"].as_str().unwrap();
+        assert_eq!(entry["path"], json!(home.join(name).display().to_string()));
+    }
+}

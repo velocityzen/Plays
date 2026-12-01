@@ -278,8 +278,8 @@ pub fn reference() -> String {
          changes those. The keys here are macOS's: elsewhere Ctrl stands for ⌘, and Alt for \
          ⌥. A command for a window, or for every window, does to each block in it what the \
          block's does, its title ending in Window, or in Every Window. Each lists its \
-         arguments, given as `KEY=VALUE`; what it returns, as `plays api call` prints it; and \
-         the events it causes.\n\n\
+         arguments, given as `KEY=VALUE`, a path among them from where it runs or from `~`; \
+         what it returns, as `plays api call` prints it; and the events it causes.\n\n\
          ## Events\n\n\
          What changes in Plays, its windows and their blocks: `plays events` prints each as \
          it comes, and `plays wait` waits for one. Each is a JSON object, `{type, payload}`. \

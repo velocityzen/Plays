@@ -21,7 +21,7 @@ Every command Plays has and every event it tells, by what they're about, as `pla
 
 ## Commands
 
-A terminal runs one with `plays do ID [KEY=VALUE…]`, naming the window or block it acts on with `-w` and `-b`; keys run those that have them, and Settings → Hotkeys changes those. The keys here are macOS's: elsewhere Ctrl stands for ⌘, and Alt for ⌥. A command for a window, or for every window, does to each block in it what the block's does, its title ending in Window, or in Every Window. Each lists its arguments, given as `KEY=VALUE`; what it returns, as `plays api call` prints it; and the events it causes.
+A terminal runs one with `plays do ID [KEY=VALUE…]`, naming the window or block it acts on with `-w` and `-b`; keys run those that have them, and Settings → Hotkeys changes those. The keys here are macOS's: elsewhere Ctrl stands for ⌘, and Alt for ⌥. A command for a window, or for every window, does to each block in it what the block's does, its title ending in Window, or in Every Window. Each lists its arguments, given as `KEY=VALUE`, a path among them from where it runs or from `~`; what it returns, as `plays api call` prints it; and the events it causes.
 
 ## Events
 
@@ -205,7 +205,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 - Acts on a block.
 - Arguments:
-  - `path` (text): The file's full path.
+  - `path` (text): The file's path.
 - Returns: nothing.
 - Events: [`block.playback.opened`](#blockplaybackopened), [`block.playback.playing`](#blockplaybackplaying).
 
@@ -432,7 +432,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 - Acts on every block in a window.
 - Arguments:
-  - `path` (text): The file's full path.
+  - `path` (text): The file's path.
 - Returns: nothing.
 - Events: [`block.playback.opened`](#blockplaybackopened), [`block.playback.playing`](#blockplaybackplaying).
 
@@ -652,7 +652,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 - Acts on every block in every window.
 - Arguments:
-  - `path` (text): The file's full path.
+  - `path` (text): The file's path.
 - Returns: nothing.
 - Events: [`block.playback.opened`](#blockplaybackopened), [`block.playback.playing`](#blockplaybackplaying).
 
@@ -3698,7 +3698,7 @@ The keys that run commands changed.
 
 - Acts on a player window.
 - Arguments:
-  - `urls` (a list of text): Each a file's or folder's full path, a file:// URL, or a stream's URL.
+  - `urls` (a list of text): Each a file's or folder's path, a file:// URL, or a stream's URL.
   - `autoplay` (true or false, optional): Whether each plays as it opens, or opens paused: as Settings say if not given.
   - `several_files` (one of together, playlist, optional): Several, or a folder's, each in a block of its own (together), or in one playing them one after another (playlist): as Settings say if not given.
   - `kind` (one of video, audio, optional): Only the video files in folders, or only the sound files: all their media files if not given.
