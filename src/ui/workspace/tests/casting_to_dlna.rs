@@ -470,7 +470,9 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
     tv.state().refuse.push(("Seek".into(), 711));
     let (window, mut cx) = start(cx, &tv, "clip.mp4", true);
     let view = block(window, &cx);
-    view.update(&mut cx, |view, _| view.seek(1.0));
+    // Between seconds, as a block that plays is: the TV goes to the whole
+    // second, as its seek says.
+    view.update(&mut cx, |view, _| view.seek(1.4));
 
     cast(&mut cx, &tv);
     wait(&mut cx, "the TV to play", |_| asked(&tv, "Play") > 0);
@@ -480,9 +482,10 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
         asked(&tv, "GetPositionInfo") > polls
     });
     std::thread::sleep(std::time::Duration::from_millis(600));
-    assert!(
-        view.read_with(&cx, |view, _| view.position()) >= 1.0,
-        "the bar stays where the block was"
+    assert_eq!(
+        view.read_with(&cx, |view, _| view.position()),
+        1.0,
+        "the bar where the TV's to go"
     );
     assert_eq!(tv.state().position, 0.0, "it refused");
 
@@ -490,14 +493,12 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
     wait(&mut cx, "the TV to go there", |_| {
         tv.state().position == 1.0
     });
-    // Held there, as it stays, through a status or two: moved on between
-    // them at most as long as they're apart, 50ms, which a busy machine
-    // stretches.
+    // Held there, as it stays, through a status or two.
     let held = std::time::Instant::now() + std::time::Duration::from_millis(1500);
     while std::time::Instant::now() < held {
         let at = view.read_with(&cx, |view, _| view.position());
         assert!(
-            (1.0..1.25).contains(&at),
+            (1.0..1.05).contains(&at),
             "the bar at {at}, not where the TV is"
         );
         std::thread::sleep(std::time::Duration::from_millis(10));

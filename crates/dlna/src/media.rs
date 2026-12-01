@@ -215,9 +215,15 @@ impl Media {
     }
 }
 
-/// `H:MM:SS`, as Seek takes a time.
+/// Where a seek to `seconds` goes: Seek's target is in whole seconds, as
+/// many renderers take no more, so that's where it's heard after.
+pub fn sought(seconds: f64) -> f64 {
+    seconds.max(0.0).trunc()
+}
+
+/// `H:MM:SS`, as Seek takes a time: `sought`'s.
 pub(crate) fn clock(seconds: f64) -> String {
-    let whole = seconds.max(0.0) as u64;
+    let whole = sought(seconds) as u64;
     format!("{}:{:02}:{:02}", whole / 3600, whole / 60 % 60, whole % 60)
 }
 

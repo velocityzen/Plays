@@ -158,6 +158,16 @@ fn times_as_renderers_say_them() {
     assert_eq!(seconds("1:2:3:4"), None);
 }
 
+/// A seek goes to the whole second its target says, as it's heard after.
+#[test]
+fn a_seek_goes_to_its_whole_second() {
+    for (to, there) in [(1.0032, 1.0), (3723.9, 3723.0), (20.0, 20.0), (-5.0, 0.0)] {
+        assert_eq!(sought(to), there, "{to}");
+        assert_eq!(seconds(&clock(to)), Some(there), "{to} as Seek says it");
+    }
+    assert_eq!(sought(f64::NAN), 0.0);
+}
+
 #[test]
 fn transport_states() {
     assert_eq!(

@@ -771,6 +771,8 @@ impl Session for DlnaSession {
             let play = self.playing && !self.finished;
             return self.give(media, play, time);
         }
+        // Where it's heard after, not between seconds.
+        let time = ::dlna::sought(time);
         self.hear();
         let waiting = !self.played
             || self.finished

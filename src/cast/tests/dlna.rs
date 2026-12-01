@@ -590,14 +590,16 @@ fn a_tv_that_plays_from_elsewhere_is_heard_playing_only_there() {
 }
 
 /// A TV that won't seek till it plays is sent there once it does: till
-/// it's heard since, it's where it was sent, not where it was.
+/// it's heard since, it's where it was sent, not where it was. Sent
+/// between seconds, it's at the whole second its seek goes to, as it's
+/// heard after.
 #[test]
 fn a_tv_sent_somewhere_once_it_plays_is_there_till_heard_since() {
     use dlna::fake::{FakeRenderer, Kind as Renderer};
     let tv = FakeRenderer::start(Renderer::Tv);
     tv.state().refuse.push(("Seek".into(), 711));
     let mut session = session_with(&tv);
-    session.load(&clip(1.0, true)).unwrap();
+    session.load(&clip(1.4, true)).unwrap();
     assert!(tv.wait_for(|state| state.transport == "PLAYING"));
     let cleared = Instant::now();
     tv.state().refuse.clear();
@@ -630,7 +632,8 @@ fn a_tv_sent_somewhere_as_its_asked_where_it_is_is_where_it_was_sent() {
         assert!(tv.wait_for(|state| state.received("GetPositionInfo").len() > asked));
         let sent = Instant::now();
         let there = if sought {
-            session.seek(20.0).unwrap();
+            // Between seconds: where its seek goes.
+            session.seek(20.6).unwrap();
             20.0
         } else {
             session.load(&clip(0.0, true)).unwrap();

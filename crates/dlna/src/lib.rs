@@ -23,6 +23,8 @@ mod xml;
 pub use browser::{Browser, Found};
 pub use device::{Device, Icon, Service};
 pub use error::{Error, Result};
-pub use media::{Capability, Kind, Media, Position, Status, Subtitles, TransportState, Volume};
+pub use media::{
+    Capability, Kind, Media, Position, Status, Subtitles, TransportState, Volume, sought,
+};
 pub use session::{Ended, Event, Session};
 pub use soap::Fault;
