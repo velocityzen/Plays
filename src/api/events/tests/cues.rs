@@ -33,11 +33,30 @@ fn a_cue_names_its_block_and_a_time_or_a_frame() {
         Ok(("v1.2@home", At::Frame(0))),
         "a label may hold dots and @"
     );
+    assert_eq!(
+        parse("block.2.position@+10s"),
+        Ok(("2", At::MoreTime(10.0)))
+    );
+    assert_eq!(
+        parse("block.2.position@+0.5s"),
+        Ok(("2", At::MoreTime(0.5)))
+    );
+    assert_eq!(
+        parse("block.2.position@+300f"),
+        Ok(("2", At::MoreFrames(300)))
+    );
     for name in [
         "block.2.position@",
         "block.2.position@12",
         "block.2.position@-1s",
-        "block.2.position@+1s",
+        "block.2.position@+0s",
+        "block.2.position@+0.0s",
+        "block.2.position@+0f",
+        "block.2.position@++1s",
+        "block.2.position@+-1s",
+        "block.2.position@+s",
+        "block.2.position@+ 1s",
+        "block.2.position@+1.5f",
         "block.2.position@1e3s",
         "block.2.position@infs",
         "block.2.position@.5s",
@@ -110,6 +129,51 @@ fn a_frame_isnt_reached_in_sound_alone_and_a_time_is_landed_on_within_a_25th() {
     assert_eq!(reached(At::Frame(0), &ticks), [false; 3]);
     let ticks = [sound(0.5, 0), sound(1.03, 1), sound(0.5, 2), sound(1.05, 3)];
     assert_eq!(reached(At::Time(1.0), &ticks), [false, true, false, false]);
+}
+
+#[test]
+fn so_much_more_counts_what_the_block_plays_on_and_not_what_it_jumps() {
+    // Played half a second, sought ahead, played a tenth, looped, played
+    // the rest; then on.
+    let ticks = [
+        at(0.5, 0),
+        at(1.0, 0),
+        at(1.9, 1),
+        at(2.0, 1),
+        at(0.0, 2),
+        at(0.3, 2),
+        at(0.4, 2),
+        at(0.5, 2),
+    ];
+    assert_eq!(
+        reached(At::MoreTime(1.0), &ticks),
+        [false, false, false, false, false, false, true, false]
+    );
+    // 10 frames, 5 after a seek, 10 after a loop.
+    let ticks = [
+        at(0.0, 0),
+        at(0.4, 0),
+        at(1.0, 1),
+        at(1.2, 1),
+        at(0.0, 2),
+        at(0.36, 2),
+        at(0.4, 2),
+    ];
+    assert_eq!(
+        reached(At::MoreFrames(25), &ticks),
+        [false, false, false, false, false, false, true]
+    );
+}
+
+#[test]
+fn so_many_more_frames_arent_played_in_sound_alone_and_so_much_more_time_is() {
+    let sound = |time| Moment {
+        frame_rate: None,
+        ..at(time, 0)
+    };
+    let ticks = [sound(0.0), sound(0.5), sound(1.5)];
+    assert_eq!(reached(At::MoreFrames(1), &ticks), [false; 3]);
+    assert_eq!(reached(At::MoreTime(1.0), &ticks), [false, false, true]);
 }
 
 #[gpui::test]

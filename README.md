@@ -250,6 +250,7 @@ plays -b 2 do block.audio.set_volume volume=40  # on the second block
 plays do window.full_screen.on                  # each feature: .on, .off, .toggle
 plays wait block.playback.ended -b 1            # until the first block ends
 plays wait block.1.position@90s                 # until it plays to 1:30
+plays wait block.1.position@+10s                # until it plays 10s more
 plays events --json                             # every change, a JSON line each
 plays settings set autoplay false
 plays actions                                   # every command

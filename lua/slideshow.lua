@@ -12,7 +12,7 @@
 local folder = plays.args.folder
 local seconds = plays.args.seconds or 10
 assert(type(folder) == "string", "give the folder: folder=/path/to/videos")
-assert(type(seconds) == "number" and seconds > 0, "seconds: a number above 0")
+assert(type(seconds) == "number" and seconds >= 0.001, "seconds: 0.001 or more")
 
 assert(plays.ls(folder)) -- there, and a folder
 
@@ -53,36 +53,19 @@ if plays.args.full_screen then
   assert(plays.window.full_screen.on{window_id = window})
 end
 
--- A cue's name: block `id` reaching `time` seconds into its file.
-local function cue(id, time)
-  return ("block.%s.position@%.3fs"):format(id, time)
-end
-
--- The block's turn: from where it is, `seconds` of its file, then paused.
--- Cues say when: the block reaching the time the turn ends, or, if the
--- file ends first, its start, where looping lands it, each time round. It
--- ends early if the block closes, or is 10 seconds late to a cue: paused
--- by hand, or stalled.
-local function play_turn(id, block)
-  local at, left = block.position, seconds
-  local length = block.duration or 0 -- 0: a stream, which doesn't end
-  local frame = 1 / (block.frame_rate or 25)
-  local _, gone = plays.block.playback.play{block_id = id}
-  if not gone then
-    while left >= frame do
-      -- Round to the start first, if the turn ends past the last frame.
-      local to, span = 0, length - at
-      if length == 0 or at + left <= length - frame then to, span = at + left, left end
-      if not plays.wait(cue(id, to), nil, span + 10) then break end
-      at, left = to, left - span
-    end
+-- The block's turn: `seconds` more of it played, then paused, a cue
+-- saying when, looping round its end or not. It ends early if the block
+-- closes, or is 10 seconds late: paused by hand, or stalled.
+local function play_turn(id)
+  if plays.block.playback.play{block_id = id} then
+    plays.wait(("block.%s.position@+%.3fs"):format(id, seconds), nil, seconds + 10)
   end
   plays.block.playback.pause{block_id = id}
 end
 
--- The block whose turn it is, in order, round and round, and what it
--- is: a block still opening, or with no video, passes its turn, and one
--- closed, or that can't play, is out. Nil if none is ready.
+-- The block whose turn it is, in order, round and round: a block still
+-- opening, or with no video, passes its turn, and one closed, or that
+-- can't play, is out. Nil if none is ready.
 local turn = 0 -- the place in blocks of the one whose turn it was
 local function next_turn()
   for _ = 1, #blocks do
@@ -95,7 +78,7 @@ local function next_turn()
       turn = turn - 1
       if #blocks == 0 then return end
     elseif block.opened and #block.tracks.video > 0 then
-      return id, block
+      return id
     end
   end
 end
@@ -105,7 +88,7 @@ end
 plays.wait({"block.playback.opened", "block.playback.open_failed"}, {block_id = blocks[1]}, 30, mark)
 plays.log(("slideshow: %d videos from %s, %gs each"):format(#blocks, folder, seconds))
 while #blocks > 0 do
-  local id, block = next_turn()
-  if id then play_turn(id, block) else plays.sleep(1) end -- none ready: again in a second
+  local id = next_turn()
+  if id then play_turn(id) else plays.sleep(1) end -- none ready: again in a second
 end
 plays.log("slideshow: no videos left")

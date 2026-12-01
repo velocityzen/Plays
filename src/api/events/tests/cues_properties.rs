@@ -44,6 +44,7 @@ fn at_or_past(cue: At, time: f64, frame_rate: Option<f64>) -> bool {
         At::Frame(at) => playhead(time, None, frame_rate)["frame"]
             .as_u64()
             .is_some_and(|frame| frame >= at),
+        At::MoreTime(_) | At::MoreFrames(_) => unreachable!("a cue at a time or a frame"),
     }
 }
 
@@ -96,6 +97,7 @@ fn a_seek_past_a_cue_doesnt_reach_it_as_the_block_plays_on(tc: TestCase) {
     let past = |time: f64| match cue {
         At::Time(at) => time >= at + frame,
         At::Frame(at) => fps.is_some_and(|fps| frame_at(time, fps) > at),
+        At::MoreTime(_) | At::MoreFrames(_) => unreachable!("a cue at a time or a frame"),
     };
     let landed: Vec<f64> = times.into_iter().filter(|&time| past(time)).collect();
     let mut ticks = vec![Moment {
@@ -120,6 +122,7 @@ fn a_seek_landing_on_a_cue_reaches_it(tc: TestCase) {
     let start = match cue {
         At::Time(at) => at,
         At::Frame(at) => at as f64 * frame,
+        At::MoreTime(_) | At::MoreFrames(_) => unreachable!("a cue at a time or a frame"),
     };
     let landing = start + tc.draw(gs::floats::<f64>().min_value(0.0).max_value(0.9)) * frame;
     tc.assume(cue.against(landing, fps) == Some(Against::On));
@@ -136,4 +139,63 @@ fn a_seek_landing_on_a_cue_reaches_it(tc: TestCase) {
         },
     ];
     assert_eq!(reached(cue, &ticks), [false, true], "{cue:?} from {from}");
+}
+
+#[hegel::test]
+fn so_much_more_is_reached_once_at_the_first_tick_its_played_seeks_aside(tc: TestCase) {
+    let fps = frame_rate(&tc);
+    // Whole milliseconds, so adding up a run's times can't stray past it.
+    let ms = |ms: u64| ms as f64 / 1000.0;
+    let more_time = gs::integers::<u64>()
+        .min_value(1)
+        .max_value(5000)
+        .map(move |span| At::MoreTime(ms(span)));
+    let cue = if fps.is_some() {
+        tc.draw(hegel::one_of!(
+            more_time,
+            gs::integers::<u64>()
+                .min_value(1)
+                .max_value(150)
+                .map(At::MoreFrames)
+        ))
+    } else {
+        tc.draw(more_time)
+    };
+    // Runs of playing on, each after a seek, a step or a loop.
+    let runs = tc.draw(
+        gs::vecs(
+            gs::vecs(gs::integers::<u64>().max_value(6000))
+                .min_size(1)
+                .max_size(10),
+        )
+        .min_size(1)
+        .max_size(5),
+    );
+    // In milliseconds or frames.
+    let played = |from: u64, to: u64| match (cue, fps) {
+        (At::MoreFrames(_), Some(fps)) => frame_at(ms(to), fps) - frame_at(ms(from), fps),
+        _ => to - from,
+    };
+    let span = match cue {
+        At::MoreTime(span) => (span * 1000.0).round() as u64,
+        At::MoreFrames(frames) => frames,
+        At::Time(_) | At::Frame(_) => unreachable!("so much more"),
+    };
+    let (mut ticks, mut first, mut before) = (Vec::new(), None, 0);
+    for (moves, mut run) in runs.into_iter().enumerate() {
+        run.sort_unstable();
+        let (start, end) = (run[0], run[run.len() - 1]);
+        for time in run {
+            if first.is_none() && before + played(start, time) >= span {
+                first = Some(ticks.len());
+            }
+            ticks.push(Moment {
+                frame_rate: fps,
+                ..at(ms(time), moves as u64)
+            });
+        }
+        before += played(start, end);
+    }
+    let expected: Vec<bool> = (0..ticks.len()).map(|tick| Some(tick) == first).collect();
+    assert_eq!(reached(cue, &ticks), expected, "{cue:?}, {ticks:?}");
 }

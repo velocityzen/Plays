@@ -137,8 +137,9 @@ end
   are in [commands.md](commands.md#events).
 - A list of types: whichever comes first, its payload, then its type.
 - A cue's, `block.<block>.position@120.5s` or `…@345f`: the block
-  reaching that time or frame ([lua-events.md](lua-events.md#cues)); nil
-  and why if the block closes first, and there's nothing else to wait for.
+  reaching that time or frame; `…@+10s` or `…@+300f`, playing so much
+  more ([lua-events.md](lua-events.md#cues)). nil and why if the block
+  closes first, and there's nothing else to wait for.
 - nil and "timeout" once `timeout` seconds are up; nil and why if Plays
   goes. No timeout waits on.
 - What it hears: what happens from the start of the last call before it,

@@ -125,7 +125,8 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         count: Option<usize>,
         /// A block reaching a time or a frame, once, as it does:
-        /// block.<block>.position@120.5s, or …@345f. Again for more.
+        /// block.<block>.position@120.5s, or …@345f; or playing so much more,
+        /// …@+10s or …@+300f. Again for more.
         #[arg(long = "cue", value_name = "CUE")]
         cues: Vec<String>,
     },
@@ -136,7 +137,7 @@ pub enum Command {
         /// The event's type, as plays events prints it: block.playback.ended,
         /// block.playback.paused, block.closed…; or a cue, the block named in it
         /// reaching a time or a frame: block.<block>.position@120.5s, or
-        /// …@345f.
+        /// …@345f; or playing so much more, …@+10s or …@+300f.
         event: String,
         /// Give up after this many seconds, with exit status 1.
         // So -1 is read as a time, and refused as one, not as an option.

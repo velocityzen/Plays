@@ -64,6 +64,9 @@ plays -b 2 do stop-at.lua frame=345
 - Heard once, in whatever window, as the block plays on to it or past it,
   or lands on it, within a frame: a seek, a step, the next loop. Not a
   seek past it. Set past it, once the block is back before it, playing on.
+- `…@+10s`, or `…@+300f`: the block playing so much more, from where it
+  is as it's set. What it plays on counts; what a seek, a step or a loop
+  jumps over doesn't.
 - Its payload: `block.playback.position`'s, told as the block ticks there, not
   once a second.
 - A handler for one runs once, then is gone; as its block closes, it's

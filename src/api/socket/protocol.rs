@@ -15,7 +15,8 @@
 //!   second. `{"method": "unsubscribe"}` hears none.
 //! - `{"method": "cue", "name": "block.3fa9c2d1.position@120.5s"}`, once
 //!   subscribed, hears that block reach that time, or with `…@345f` that
-//!   frame, once, as it does (`events::cues`): an event whose type is the
+//!   frame, or with `…@+10s` or `…@+300f` play so much more, once, as it
+//!   does (`events::cues`): an event whose type is the
 //!   cue's name. Its answer is the block's id and its window's: `{"block":
 //!   "3fa9c2d1", "window": "2"}`. The cues set go once it's heard, or as it
 //!   unsubscribes; subscribing again keeps them.

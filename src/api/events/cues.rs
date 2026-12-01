@@ -7,9 +7,13 @@
 //! frame by frame (`Watch`), or as it lands on it, within one frame: a
 //! seek, a step, a scrub, the next loop or another file starting there.
 //! One landing past it doesn't. A block past it when it's set reaches it
-//! once it's back before it, looping or sought there, and plays on. Each
-//! block watches its own as it ticks (`see`); a cue is gone once told,
-//! once its listener stops, or once its block closes.
+//! once it's back before it, looping or sought there, and plays on.
+//!
+//! Or a block playing so much more from where it is as the cue is set,
+//! `…@+10s` or `…@+300f`: what it plays on counts, what it jumps over, by
+//! a seek, a step or a loop, doesn't. Each block watches its own as it
+//! ticks (`see`); a cue is gone once told, once its listener stops, or
+//! once its block closes.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -29,6 +33,10 @@ const POSITION_AT: &str = ".position@";
 /// it: a frame's time at 25 frames a second.
 const SOUND_LANDING: f64 = 0.04;
 
+/// How much short of so many seconds played a block may be and have
+/// played them: a frame's times added up stray by less.
+const PLAYED_SLACK: f64 = 1e-6;
+
 /// Whether an event's type `kind` is a cue's: `block.<name>.position@…`.
 pub fn is_cue(kind: &str) -> bool {
     kind.strip_prefix("block.")
@@ -42,6 +50,10 @@ pub enum At {
     Time(f64),
     /// A frame, from 0, as `playhead` counts them.
     Frame(u64),
+    /// So many seconds more played, from where the block is as it's set.
+    MoreTime(f64),
+    /// So many frames more played.
+    MoreFrames(u64),
 }
 
 /// Where a block is, against a cue.
@@ -56,7 +68,7 @@ enum Against {
 impl At {
     /// Where a block at `time` is against it, in a file of `frame_rate`:
     /// frames counted as `playhead` counts them. None for a frame, in one
-    /// without frames.
+    /// without frames, and for so much more played, which is no place.
     fn against(self, time: f64, frame_rate: Option<f64>) -> Option<Against> {
         let fps = frame_rate.filter(|&fps| fps > 0.0);
         let frame = fps.map_or(SOUND_LANDING, |fps| 1.0 / fps);
@@ -69,8 +81,14 @@ impl At {
             Self::Time(at) if time < at => Against::Before,
             Self::Time(at) if time < at + frame => Against::On,
             Self::Time(_) => Against::Past,
+            Self::MoreTime(_) | Self::MoreFrames(_) => return None,
         };
         Some(against)
+    }
+
+    /// Whether it's a frame, or frames, which sound alone hasn't.
+    fn in_frames(self) -> bool {
+        matches!(self, Self::Frame(_) | Self::MoreFrames(_))
     }
 }
 
@@ -78,29 +96,42 @@ impl At {
 /// that's no cue's name.
 pub fn parse(name: &str) -> Result<(&str, At), String> {
     let wrong = |why: &str| format!("{name}: {why}");
-    let rest = name
-        .strip_prefix("block.")
-        .ok_or_else(|| wrong("a cue is block.<block>.position@<time>s or …@<frame>f"))?;
-    let (block, at) = rest
-        .rsplit_once(POSITION_AT)
-        .ok_or_else(|| wrong("a cue is block.<block>.position@<time>s or …@<frame>f"))?;
+    let shape = "a cue is block.<block>.position@<time>s or …@<frame>f, or …@+<more>s or f";
+    let rest = name.strip_prefix("block.").ok_or_else(|| wrong(shape))?;
+    let (block, at) = rest.rsplit_once(POSITION_AT).ok_or_else(|| wrong(shape))?;
     if block.is_empty() {
         return Err(wrong("name the block, by its id or label"));
     }
+    let (more, at) = match at.strip_prefix('+') {
+        Some(span) => (true, span),
+        None => (false, at),
+    };
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     let at = if let Some(time) = at.strip_suffix('s') {
         let (whole, part) = time.split_once('.').unwrap_or((time, "0"));
         if !digits(whole) || !digits(part) {
             return Err(wrong("a time is seconds, such as 120 or 120.5, then s"));
         }
-        At::Time(time.parse().map_err(|_| wrong("a time too far"))?)
+        let time = time.parse().map_err(|_| wrong("a time too far"))?;
+        if !more {
+            At::Time(time)
+        } else if time > 0.0 {
+            At::MoreTime(time)
+        } else {
+            return Err(wrong("so much more played is more than 0"));
+        }
     } else if let Some(frame) = at.strip_suffix('f') {
         if !digits(frame) {
             return Err(wrong("a frame is its number, from 0, then f"));
         }
-        At::Frame(frame.parse().map_err(|_| wrong("a frame too far"))?)
+        let frame = frame.parse().map_err(|_| wrong("a frame too far"))?;
+        match (more, frame) {
+            (false, frame) => At::Frame(frame),
+            (true, 0) => return Err(wrong("so much more played is more than 0")),
+            (true, frames) => At::MoreFrames(frames),
+        }
     } else {
-        return Err(wrong("end it with s, for seconds, or f, for a frame"));
+        return Err(wrong("end it with s, for seconds, or f, for frames"));
     };
     Ok((block, at))
 }
@@ -125,6 +156,8 @@ pub struct Moment {
 pub struct Watch {
     at: At,
     last: Option<Last>,
+    /// For so much more played: how much it has, seconds or frames.
+    played: f64,
 }
 
 /// A block as last seen.
@@ -138,14 +171,22 @@ struct Last {
 
 impl Watch {
     pub fn new(at: At) -> Self {
-        Self { at, last: None }
+        Self {
+            at,
+            last: None,
+            played: 0.0,
+        }
     }
 
     /// Whether the block, `now`, has reached the cue since it was last
     /// seen: by playing on from before it to it or past it, or by landing
-    /// on it, within a frame. Seen first, it hasn't; a frame isn't, in a
-    /// file without frames.
+    /// on it, within a frame; or, for so much more played, by playing on
+    /// till it has. Seen first, it hasn't; a frame isn't, in a file
+    /// without frames.
     pub fn reached(&mut self, now: &Moment) -> bool {
+        if let At::MoreTime(_) | At::MoreFrames(_) = self.at {
+            return self.played_on(now);
+        }
         let Some(against) = self.at.against(now.time, now.frame_rate) else {
             return false;
         };
@@ -163,6 +204,39 @@ impl Watch {
             before: against == Against::Before,
         });
         reached
+    }
+
+    /// Whether the block, `now`, has played so much more since the cue
+    /// was set, and hadn't when last seen: counting only what it played
+    /// on from where it was last seen, frames as `playhead` counts them,
+    /// for frames, and none at all, for frames, in a file without them.
+    fn played_on(&mut self, now: &Moment) -> bool {
+        let fps = now.frame_rate.filter(|&fps| fps > 0.0);
+        let had = self.has_played();
+        if let Some(last) = self.last.filter(|last| last.moves == now.moves) {
+            self.played += match (self.at, fps) {
+                (At::MoreFrames(_), Some(fps)) => {
+                    frame_at(now.time, fps).saturating_sub(frame_at(last.time, fps)) as f64
+                }
+                (At::MoreFrames(_), None) => 0.0,
+                _ => (now.time - last.time).max(0.0),
+            };
+        }
+        self.last = Some(Last {
+            moves: now.moves,
+            time: now.time,
+            before: false,
+        });
+        !had && self.has_played()
+    }
+
+    /// Whether the block has played so much more.
+    fn has_played(&self) -> bool {
+        match self.at {
+            At::MoreTime(span) => self.played >= span - PLAYED_SLACK,
+            At::MoreFrames(frames) => self.played >= frames as f64,
+            At::Time(_) | At::Frame(_) => false,
+        }
     }
 }
 
@@ -195,7 +269,7 @@ pub fn cue(name: &str, to: &UnboundedSender<Event>, cx: &mut App) -> Result<Valu
     let (window, view) = target::block(&named, cx)?;
     let view = view.read(cx);
     let (block, now) = (view.id(), view.moment());
-    if matches!(at, At::Frame(_)) && now.is_some_and(|now| now.frame_rate.is_none()) {
+    if at.in_frames() && now.is_some_and(|now| now.frame_rate.is_none()) {
         let why = format!("{name}: block {block} plays sound alone, with no frames");
         return Err(Error::bad_args("cue", why));
     }
