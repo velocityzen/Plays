@@ -58,7 +58,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.flip_horizontally",
         "Flip Horizontally",
         "Mirror the picture left to right.",
-        |player, _, cx| player.flip(true, cx),
+        |player, _, cx| player.flip_horizontally(cx),
     )
     .keywords(&["mirror"])
     .setting("flip_horizontally")
@@ -67,7 +67,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.video.flip_vertically",
         "Flip Vertically",
         "Turn the picture upside down, mirrored.",
-        |player, _, cx| player.flip(false, cx),
+        |player, _, cx| player.flip_vertically(cx),
     )
     .keywords(&["mirror", "upside down"])
     .setting("flip_vertically")
@@ -175,14 +175,14 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.flip_horizontally",
         "Flip Horizontally in Window",
         "Mirror the picture of every file in the window left to right.",
-        |players, cx| players.each(cx, |player, cx| player.flip(true, cx)),
+        |players, cx| players.each(cx, |player, cx| player.flip_horizontally(cx)),
     )
     .keywords(&["every", "all", "mirror"]),
     Spec::blocks(
         "window.video.flip_vertically",
         "Flip Vertically in Window",
         "Turn the picture of every file in the window upside down, mirrored.",
-        |players, cx| players.each(cx, |player, cx| player.flip(false, cx)),
+        |players, cx| players.each(cx, |player, cx| player.flip_vertically(cx)),
     )
     .keywords(&["every", "all", "mirror", "upside down"]),
     Spec::blocks(
@@ -264,14 +264,14 @@ pub const COMMANDS: &[Spec] = &[
         "app.video.flip_horizontally",
         "Flip Horizontally in Every Window",
         "Mirror the picture of every file in every window left to right.",
-        |players, cx| players.each(cx, |player, cx| player.flip(true, cx)),
+        |players, cx| players.each(cx, |player, cx| player.flip_horizontally(cx)),
     )
     .keywords(&["every", "all", "mirror"]),
     Spec::every_block(
         "app.video.flip_vertically",
         "Flip Vertically in Every Window",
         "Turn the picture of every file in every window upside down, mirrored.",
-        |players, cx| players.each(cx, |player, cx| player.flip(false, cx)),
+        |players, cx| players.each(cx, |player, cx| player.flip_vertically(cx)),
     )
     .keywords(&["every", "all", "mirror", "upside down"]),
     Spec::every_block(

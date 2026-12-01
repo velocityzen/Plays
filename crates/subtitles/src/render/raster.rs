@@ -989,24 +989,25 @@ impl Blurring {
         for line in [&mut self.line, &mut self.spare] {
             line.reserve(longest.saturating_sub(line.len()));
         }
-        for (across, sigma) in [(true, blur.sigma[0]), (false, blur.sigma[1])] {
-            blur.kernels(sigma * scale, |kernel| self.along(across, kernel));
+        blur.kernels(blur.sigma[0] * scale, |kernel| self.blur_rows(kernel));
+        blur.kernels(blur.sigma[1] * scale, |kernel| self.blur_columns(kernel));
+    }
+
+    /// Each row of it blurred by `kernel`.
+    fn blur_rows(&mut self, kernel: &BlurKernel) {
+        let (width, _) = self.warp.size();
+        for row in self.warp.pixels.chunks_exact_mut(width) {
+            convolved(row, &mut self.spare, kernel);
+            row.copy_from_slice(&self.spare);
         }
     }
 
-    /// Each row (`across`) or column of it blurred by `kernel`: the
-    /// columns `STRIP` at a time, their pixels row after row, so each tap
-    /// goes over all of a strip at once, as over a row.
-    fn along(&mut self, across: bool, kernel: &BlurKernel) {
+    /// Each column of it blurred by `kernel`, `STRIP` at a time, their
+    /// pixels row after row, so each tap goes over all of a strip at once,
+    /// as over a row.
+    fn blur_columns(&mut self, kernel: &BlurKernel) {
         let (width, _) = self.warp.size();
         let pixels = &mut self.warp.pixels;
-        if across {
-            for row in pixels.chunks_exact_mut(width) {
-                convolved(row, &mut self.spare, kernel);
-                row.copy_from_slice(&self.spare);
-            }
-            return;
-        }
         for first in (0..width).step_by(STRIP) {
             let columns = first..width.min(first + STRIP);
             let strip = columns.len();

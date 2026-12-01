@@ -143,17 +143,26 @@ impl Addresses {
         true
     }
 
-    /// A description from `location` read, or not: one failing too often
-    /// in a row lets its address be for a while.
-    fn told(&mut self, location: &str, read: bool) {
-        let Some(at) = address_of(location).and_then(|address| self.0.get_mut(&address)) else {
-            return;
-        };
-        if read {
+    /// What's remembered of the address `location` is at, if anything.
+    fn at(&mut self, location: &str) -> Option<&mut Address> {
+        address_of(location).and_then(|address| self.0.get_mut(&address))
+    }
+
+    /// A description read from `location`: its address's failures are
+    /// forgotten.
+    fn read_from(&mut self, location: &str) {
+        if let Some(at) = self.at(location) {
             at.failed = 0;
             at.resting = None;
-            return;
         }
+    }
+
+    /// A description from `location` not read: one failing too often in a
+    /// row lets its address be for a while.
+    fn failed_at(&mut self, location: &str) {
+        let Some(at) = self.at(location) else {
+            return;
+        };
         at.failed += 1;
         if at.failed >= FAILS {
             log::debug!("dlna: {location} failed {FAILS} times; let be");
@@ -224,7 +233,11 @@ impl Directory {
 
     /// The description from `location` read, or not.
     fn described(&mut self, udn: &str, location: &str, device: Result<Device>) -> Option<Found> {
-        self.addresses.told(location, device.is_ok());
+        if device.is_ok() {
+            self.addresses.read_from(location);
+        } else {
+            self.addresses.failed_at(location);
+        }
         let entry = self.entries.get_mut(udn)?;
         if entry.location != location {
             return None;

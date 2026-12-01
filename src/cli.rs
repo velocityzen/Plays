@@ -255,9 +255,11 @@ impl Session<'_> {
                 };
                 self.run_do(command, args, eval, json_args.as_deref(), listening, check)
             }
-            Command::Actions { search, markdown } => {
-                reference::actions(self.out, self.options.json, markdown, search.as_deref())
-            }
+            Command::Actions { markdown: true, .. } => reference::markdown(self.out),
+            Command::Actions {
+                search,
+                markdown: false,
+            } => reference::actions(self.out, self.options.json, search.as_deref()),
             Command::Api(api) => self.api(api),
             Command::Ls => windows::ls(self),
             Command::Window(window) => windows::window(self, window),

@@ -330,16 +330,16 @@ fn the_enhancement_layer_doubles_by_annex_bs_filters() {
     let flat = plane(&[&[700u16; 6] as &[u16]; 4]);
     for chroma in [false, true] {
         for y in 0..8 {
-            assert_eq!(enhancement_row(&flat, chroma, y, 12, true), [700; 12]);
+            assert_eq!(enhancement_row_upscaled(&flat, chroma, y, 12), [700; 12]);
         }
     }
     // As big as the base layer, it is as it is.
     let rows = plane(&[&[0, 1, 2, 3], &[4, 5, 6, 7], &[8, 9, 10, 11]]);
-    assert_eq!(enhancement_row(&rows, false, 1, 4, false), [4, 5, 6, 7]);
-    assert_eq!(enhancement_row(&rows, false, 9, 4, false), [8, 9, 10, 11]);
+    assert_eq!(enhancement_row_as_is(&rows, 1, 4), [4, 5, 6, 7]);
+    assert_eq!(enhancement_row_as_is(&rows, 9, 4), [8, 9, 10, 11]);
     // Down: luma by four rows, chroma by two.
     let down = plane(&[&[100; 2], &[200; 2], &[300; 2], &[400; 2]]);
-    let at = |chroma, y| enhancement_row(&down, chroma, y, 4, true)[0];
+    let at = |chroma, y| enhancement_row_upscaled(&down, chroma, y, 4)[0];
     // (-3·100 + 29·100 + 111·200 - 9·300 + 64) / 128, the row above the
     // first being the first.
     assert_eq!(at(false, 2), 173);
@@ -355,7 +355,7 @@ fn the_enhancement_layer_doubles_by_annex_bs_filters() {
     assert_eq!(at(true, 3), 225);
     // Across: each sample, then eight taps for the one after it.
     let step = plane(&[&[0, 0, 0, 1000, 1000, 1000, 1000, 1000]]);
-    let row = enhancement_row(&step, false, 0, 16, true);
+    let row = enhancement_row_upscaled(&step, false, 0, 16);
     for m in 0..8 {
         assert_eq!(row[2 * m], step.codes[m], "sample {m}");
     }
@@ -365,7 +365,7 @@ fn the_enhancement_layer_doubles_by_annex_bs_filters() {
     assert_eq!(row[3], 0);
     assert_eq!(row[7], 1100);
     // A row cut short of the last sample.
-    assert_eq!(enhancement_row(&step, false, 0, 15, true).len(), 15);
+    assert_eq!(enhancement_row_upscaled(&step, false, 0, 15).len(), 15);
 }
 
 #[test]

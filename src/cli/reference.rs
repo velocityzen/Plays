@@ -16,17 +16,14 @@ use crate::api::events::{EventKind, Heard, kinds};
 use crate::api::{self, Error, Scope, Spec};
 use crate::hotkeys;
 
+/// Print the command reference, as `docs/commands.md` has it.
+pub(super) fn markdown(out: &mut dyn Write) -> Done {
+    Ok(write!(out, "{}", reference())?)
+}
+
 /// Print every command, or those whose id or title has `search`, by id:
-/// as a table, JSON, or the command reference.
-pub(super) fn actions(
-    out: &mut dyn Write,
-    json: bool,
-    markdown: bool,
-    search: Option<&str>,
-) -> Done {
-    if markdown {
-        return Ok(write!(out, "{}", reference())?);
-    }
+/// as a table, or JSON.
+pub(super) fn actions(out: &mut dyn Write, json: bool, search: Option<&str>) -> Done {
     let found = found(search);
     if let Some(search) = search.filter(|_| found.is_empty()) {
         return Err(Error::not_found("command", search).into());

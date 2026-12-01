@@ -241,7 +241,11 @@ impl Composer {
             let (plane, stride) =
                 ffmpeg_safe::plane_mut(out, c).context("the frame made for it has no plane")?;
             picture::in_rows(plane, stride, |y, row| {
-                let el_row = enhancement_row(&layer, c > 0, y, width, upscale);
+                let el_row = if upscale {
+                    enhancement_row_upscaled(&layer, c > 0, y, width)
+                } else {
+                    enhancement_row_as_is(&layer, y, width)
+                };
                 let mapped = self.mapped_row(&bl, c, y);
                 let (row, _) = row[..width * 2].as_chunks_mut::<2>();
                 for ((out, &v), &e) in row.iter_mut().zip(&mapped).zip(&el_row) {
@@ -479,15 +483,18 @@ const CHROMA_DOWN_BITS: u32 = 8;
 const ACROSS: [i32; 8] = [22, 94, -524, 2456, 2456, -524, 94, 22];
 const ACROSS_BITS: u32 = 12;
 
-/// Row `y` of an enhancement layer component at the base layer's size,
-/// `width` codes: as it is, or doubled each way by annex B's filters,
-/// down first, then across. Samples past an edge are the edge's.
-fn enhancement_row(plane: &Codes, chroma: bool, y: usize, width: usize, upscale: bool) -> Vec<u16> {
-    if !upscale {
-        let mut row = plane.row(y.min(plane.height - 1)).to_vec();
-        row.resize(width, 0);
-        return row;
-    }
+/// Row `y` of an enhancement layer component as big as the base layer, as
+/// it is, `width` codes; past its last row, its last.
+fn enhancement_row_as_is(plane: &Codes, y: usize, width: usize) -> Vec<u16> {
+    let mut row = plane.row(y.min(plane.height - 1)).to_vec();
+    row.resize(width, 0);
+    row
+}
+
+/// Row `y` of an enhancement layer component half the base layer's size,
+/// doubled each way by annex B's filters, down first, then across, `width`
+/// codes. Samples past an edge are the edge's.
+fn enhancement_row_upscaled(plane: &Codes, chroma: bool, y: usize, width: usize) -> Vec<u16> {
     let source = |offset: isize| {
         let row = (y / 2) as isize + offset;
         plane.row(row.clamp(0, plane.height as isize - 1) as usize)

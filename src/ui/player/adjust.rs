@@ -20,17 +20,18 @@ impl PlayerView {
         });
     }
 
-    /// Mirror the picture as it shows, left to right or upside down.
-    pub fn flip(&mut self, horizontally: bool, cx: &mut Context<Self>) {
-        if horizontally {
-            self.adjust("Flipped horizontally", cx, |a| {
-                a.orientation = a.orientation.flipped_horizontally();
-            });
-        } else {
-            self.adjust("Flipped vertically", cx, |a| {
-                a.orientation = a.orientation.flipped_vertically();
-            });
-        }
+    /// Mirror the picture as it shows, left to right.
+    pub fn flip_horizontally(&mut self, cx: &mut Context<Self>) {
+        self.adjust("Flipped horizontally", cx, |a| {
+            a.orientation = a.orientation.flipped_horizontally();
+        });
+    }
+
+    /// Mirror the picture as it shows, upside down.
+    pub fn flip_vertically(&mut self, cx: &mut Context<Self>) {
+        self.adjust("Flipped vertically", cx, |a| {
+            a.orientation = a.orientation.flipped_vertically();
+        });
     }
 
     pub fn set_aspect_ratio(&mut self, aspect: Option<Ratio>, cx: &mut Context<Self>) {

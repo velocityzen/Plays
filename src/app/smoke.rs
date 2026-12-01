@@ -552,25 +552,25 @@ async fn float_on_top(cx: &mut AsyncApp) -> Result<(), String> {
     open(cx, &["clip.mp4"]).await?;
     settle(cx).await?;
     check_playing(cx).await?;
-    if on_top(cx, false)? {
+    if on_top(cx, player_window)? {
         return Err("the window floats before it is asked to".into());
     }
     set_float_on_top(cx, FloatOnTop::WhilePlaying)?;
     wait_for(cx, "the window to float while it plays", |cx| {
-        is_on_top(cx, false)
+        is_on_top(cx, player_window)
     })
     .await?;
-    if !in_mission_control(cx, false)? {
+    if !in_mission_control(cx, player_window)? {
         return Err("the window floating is missing from Mission Control".into());
     }
     press_for(cx, "block.playback.play_pause")?;
     wait_for(cx, "the window to come down when paused", |cx| {
-        !is_on_top(cx, false)
+        !is_on_top(cx, player_window)
     })
     .await?;
     press_for(cx, "block.playback.play_pause")?;
     wait_for(cx, "the window to float again when playing", |cx| {
-        is_on_top(cx, false)
+        is_on_top(cx, player_window)
     })
     .await?;
 
@@ -578,15 +578,15 @@ async fn float_on_top(cx: &mut AsyncApp) -> Result<(), String> {
     cx.update(SettingsView::open_window)
         .map_err(|_| "the app went away")?;
     wait_for(cx, "Settings to float with the window", |cx| {
-        is_on_top(cx, true)
+        is_on_top(cx, settings_window)
     })
     .await?;
-    if !in_mission_control(cx, true)? {
+    if !in_mission_control(cx, settings_window)? {
         return Err("Settings floating is missing from Mission Control".into());
     }
     set_float_on_top(cx, FloatOnTop::Off)?;
     wait_for(cx, "both windows to come down", |cx| {
-        !is_on_top(cx, false) && !is_on_top(cx, true)
+        !is_on_top(cx, player_window) && !is_on_top(cx, settings_window)
     })
     .await?;
     check_route(cx)
@@ -776,18 +776,21 @@ fn set_float_on_top(cx: &mut AsyncApp, mode: FloatOnTop) -> Result<(), String> {
         .map_err(|_| "the app went away".into())
 }
 
-/// Whether the player window, or with `settings` the Settings window,
-/// floats above other apps' windows, as the system has it.
-fn on_top(cx: &mut AsyncApp, settings: bool) -> Result<bool, String> {
-    cx.update(|cx| is_on_top(cx, settings))
+/// Finds a window: `player_window` or `settings_window`.
+type Find = fn(&App) -> Option<AnyWindowHandle>;
+
+/// Whether the window `find` finds floats above other apps' windows, as
+/// the system has it.
+fn on_top(cx: &mut AsyncApp, find: Find) -> Result<bool, String> {
+    cx.update(|cx| is_on_top(cx, find))
         .map_err(|_| "the app went away".into())
 }
 
-/// Whether Mission Control shows the player window, or with `settings` the
-/// Settings window, and ⌘` goes to it, as the system has it.
-fn in_mission_control(cx: &mut AsyncApp, settings: bool) -> Result<bool, String> {
+/// Whether Mission Control shows the window `find` finds, and ⌘` goes to
+/// it, as the system has it.
+fn in_mission_control(cx: &mut AsyncApp, find: Find) -> Result<bool, String> {
     cx.update(|cx| {
-        player_or_settings(cx, settings).is_some_and(|window| {
+        find(cx).is_some_and(|window| {
             window
                 .update(cx, |_, window, _| window.is_in_mission_control())
                 .unwrap_or(false)
@@ -796,23 +799,24 @@ fn in_mission_control(cx: &mut AsyncApp, settings: bool) -> Result<bool, String>
     .map_err(|_| "the app went away".into())
 }
 
-fn is_on_top(cx: &mut App, settings: bool) -> bool {
-    player_or_settings(cx, settings).is_some_and(|window| {
+fn is_on_top(cx: &mut App, find: Find) -> bool {
+    find(cx).is_some_and(|window| {
         window
             .update(cx, |_, window, _| window.is_on_top())
             .unwrap_or(false)
     })
 }
 
-/// The player window, or with `settings` the Settings window.
-fn player_or_settings(cx: &mut App, settings: bool) -> Option<AnyWindowHandle> {
-    if settings {
-        cx.windows()
-            .into_iter()
-            .find(|window| window.downcast::<SettingsView>().is_some())
-    } else {
-        workspace(cx).ok().map(AnyWindowHandle::from)
-    }
+/// The player window.
+fn player_window(cx: &App) -> Option<AnyWindowHandle> {
+    workspace(cx).ok().map(AnyWindowHandle::from)
+}
+
+/// The Settings window.
+fn settings_window(cx: &App) -> Option<AnyWindowHandle> {
+    cx.windows()
+        .into_iter()
+        .find(|window| window.downcast::<SettingsView>().is_some())
 }
 
 /// Open the fixtures `files` into the window, as Finder does, and wait

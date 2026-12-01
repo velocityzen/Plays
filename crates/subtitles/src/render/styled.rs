@@ -1133,9 +1133,9 @@ fn words(part: &str, layout: &gpui::LineLayout) -> Vec<Word> {
 /// as many to a row as fit, or as few rows as that takes, evened.
 fn wrapped(words: &[Word], width: f32, wrap: Wrap) -> Vec<Range<usize>> {
     match wrap {
-        Wrap::Full | Wrap::Never => filled(words, width, false),
-        Wrap::Even => evened(words, filled(words, width, false), false),
-        Wrap::EvenBelow => evened(words, filled(words, width, true), true),
+        Wrap::Full | Wrap::Never => filled_from_top(words, width),
+        Wrap::Even => evened(words, filled_from_top(words, width), false),
+        Wrap::EvenBelow => evened(words, filled_from_bottom(words, width), true),
     }
 }
 
@@ -1168,30 +1168,33 @@ fn evened(words: &[Word], mut rows: Vec<Range<usize>>, below: bool) -> Vec<Range
 }
 
 /// Which of `words` each row has, as many to a row as fit across `width`
-/// from the top, or (`up`) from the bottom; a word wider than that is a
-/// row of its own.
-fn filled(words: &[Word], width: f32, up: bool) -> Vec<Range<usize>> {
+/// from the top; a word wider than that is a row of its own.
+fn filled_from_top(words: &[Word], width: f32) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
-    if up {
-        let mut end = words.len();
-        for at in (0..end.saturating_sub(1)).rev() {
-            if words[end - 1].right - words[at].left > width {
-                rows.push(at + 1..end);
-                end = at + 1;
-            }
+    let mut start = 0;
+    for at in 1..words.len() {
+        if words[at].right - words[start].left > width {
+            rows.push(start..at);
+            start = at;
         }
-        rows.push(0..end);
-        rows.reverse();
-    } else {
-        let mut start = 0;
-        for at in 1..words.len() {
-            if words[at].right - words[start].left > width {
-                rows.push(start..at);
-                start = at;
-            }
-        }
-        rows.push(start..words.len());
     }
+    rows.push(start..words.len());
+    rows
+}
+
+/// Which of `words` each row has, as many to a row as fit across `width`
+/// from the bottom; a word wider than that is a row of its own.
+fn filled_from_bottom(words: &[Word], width: f32) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let mut end = words.len();
+    for at in (0..end.saturating_sub(1)).rev() {
+        if words[end - 1].right - words[at].left > width {
+            rows.push(at + 1..end);
+            end = at + 1;
+        }
+    }
+    rows.push(0..end);
+    rows.reverse();
     rows
 }
 

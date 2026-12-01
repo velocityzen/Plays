@@ -60,7 +60,7 @@ fn a_flat_enhancement_layer_stays_flat(tc: TestCase) {
     let chroma = tc.draw(gs::booleans());
     for y in 0..2 * height {
         assert_eq!(
-            enhancement_row(&plane, chroma, y, 2 * width, true),
+            enhancement_row_upscaled(&plane, chroma, y, 2 * width),
             vec![code; 2 * width]
         );
     }

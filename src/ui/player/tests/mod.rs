@@ -100,7 +100,7 @@ fn a_file_opened_again_shows_and_syncs_as_it_was_set_to(cx: &mut TestAppContext)
     let block = open(&mut cx);
     block.update(&mut cx, |view, cx| {
         view.rotate(1, cx);
-        view.flip(true, cx);
+        view.flip_horizontally(cx);
         view.set_aspect_ratio(Some(ASPECT_RATIOS[0]), cx);
         view.set_crop(Some(CROPS[2]), cx);
         view.set_audio_delay(0.25, cx);
