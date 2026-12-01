@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write resources/attributions.json, the credits in Settings > About:
-FFmpeg and dav1d, as script/build-ffmpeg builds them, GPUI, Zed's UI
+FFmpeg, dav1d and OpenH264, as script/build-ffmpeg builds them, GPUI, Zed's UI
 framework, from the crate Cargo.lock has, and Lua, which runs `plays do`'s
 scripts, as the crate lua-src Cargo.lock has builds it; each with the
 license texts it comes with. Plays credits these, not every crate it is
@@ -63,7 +63,7 @@ def ffmpeg_folder():
 
 
 def native(texts):
-    """FFmpeg and dav1d, as script/build-ffmpeg builds them."""
+    """FFmpeg, dav1d and OpenH264, as script/build-ffmpeg builds them."""
     folder = ffmpeg_folder()
     versions_path = os.path.join(folder, "versions")
     if not os.path.isfile(versions_path):
@@ -72,6 +72,7 @@ def native(texts):
         versions = dict(line.strip().split("=", 1) for line in file if "=" in line)
     licenses = os.path.join(folder, "share", "licenses")
     ffmpeg, dav1d = versions["FFMPEG_VERSION"], versions["DAV1D_VERSION"]
+    openh264 = versions["OPENH264_VERSION"]
     return [
         {
             "name": "FFmpeg",
@@ -88,6 +89,14 @@ def native(texts):
             "url": "https://code.videolan.org/videolan/dav1d",
             "source": f"https://downloads.videolan.org/pub/videolan/dav1d/{dav1d}/dav1d-{dav1d}.tar.xz",
             "texts": [texts.add(p) for p in license_files(os.path.join(licenses, "dav1d"))],
+        },
+        {
+            "name": "OpenH264",
+            "version": openh264,
+            "license": "BSD-2-Clause",
+            "url": "https://www.openh264.org",
+            "source": f"https://github.com/cisco/openh264/archive/refs/tags/v{openh264}.tar.gz",
+            "texts": [texts.add(p) for p in license_files(os.path.join(licenses, "openh264"))],
         },
     ]
 

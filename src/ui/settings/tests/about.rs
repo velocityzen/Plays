@@ -1,12 +1,12 @@
 use super::*;
 
 #[test]
-fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_and_lua_each_with_its_license() {
+fn it_credits_ffmpeg_dav1d_openh264_gpui_by_the_zed_team_and_lua_each_with_its_license() {
     let credits = built_with();
     let names: Vec<&str> = credits.iter().map(|entry| entry.name.as_ref()).collect();
     assert_eq!(
         names,
-        ["FFmpeg", "dav1d", "GPUI", "Lua"],
+        ["FFmpeg", "dav1d", "OpenH264", "GPUI", "Lua"],
         "and no crate besides"
     );
     for entry in &credits {
@@ -15,7 +15,7 @@ fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_and_lua_each_with_its_license() 
         assert_eq!(links, ["Website", "Source code"], "{}", entry.name);
     }
 
-    let [ffmpeg, dav1d, gpui, lua] = credits.as_slice() else {
+    let [ffmpeg, dav1d, openh264, gpui, lua] = credits.as_slice() else {
         unreachable!()
     };
     assert_eq!(ffmpeg.version, ffmpeg_version(), "the one it runs with");
@@ -32,6 +32,22 @@ fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_and_lua_each_with_its_license() 
     );
     assert_eq!(dav1d.hint, Some("Decodes AV1 video, in FFmpeg.".into()));
     assert!(dav1d.note.is_none() && gpui.note.is_none());
+    assert_eq!(
+        (
+            openh264.license.as_ref(),
+            openh264.hint.as_ref().map(AsRef::as_ref)
+        ),
+        (
+            "BSD-2-Clause",
+            Some("Encodes H.264 video to cast where the hardware can't, in FFmpeg.")
+        )
+    );
+    assert!(
+        openh264
+            .texts
+            .iter()
+            .any(|text| text.contains("Cisco Systems"))
+    );
     assert!(
         gpui.hint
             .as_ref()

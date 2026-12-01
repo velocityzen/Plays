@@ -53,6 +53,192 @@ fn tries_an_encoder_again_after_it_fails_to_open() {
     );
 }
 
+/// Where no hardware encoder opens, the software one is had for 8-bit
+/// H.264, the hardware not tried again at that size for a while; it has
+/// none for 10-bit or HEVC.
+#[test]
+fn falls_back_to_the_software_encoder_while_no_hardware_one_opens() {
+    let mut probed = Probed::default();
+    let start = Instant::now();
+    let hd = (1920, 1080);
+    let software_only = |name: &'static str| name == SOFTWARE;
+    let never = |_: &'static str| -> bool { panic!("tried again") };
+
+    assert_eq!(
+        probed.encoder(VideoCodec::H264, hd, false, start, software_only),
+        Some(SOFTWARE)
+    );
+    let soon = start + Duration::from_secs(30);
+    assert_eq!(
+        probed.encoder(VideoCodec::H264, hd, false, soon, never),
+        Some(SOFTWARE)
+    );
+    assert_eq!(
+        probed.encoder(VideoCodec::H264, hd, true, start, software_only),
+        None
+    );
+    assert_eq!(
+        probed.encoder(VideoCodec::Hevc, hd, false, start, software_only),
+        None
+    );
+
+    // A minute on, the hardware's tried again, and had from then on.
+    let first = os::video_encoders(VideoCodec::H264)[0];
+    let minute = start + RETRY_AFTER;
+    assert_eq!(
+        probed.encoder(VideoCodec::H264, hd, false, minute, |_| true),
+        Some(first)
+    );
+    assert_eq!(
+        probed.encoder(VideoCodec::H264, (640, 360), false, minute, never),
+        Some(first)
+    );
+}
+
+/// The software encoder is given pictures no bigger than 720p, on their
+/// side too, each side even; a hardware one, pictures as they are.
+#[test]
+fn the_software_encoder_is_given_pictures_no_bigger_than_720p() {
+    for (size, encoded) in [
+        ((1920, 1080), (1280, 720)),
+        ((1080, 1920), (720, 1280)),
+        ((3840, 1600), (1280, 534)),
+        ((1280, 720), (1280, 720)),
+        ((640, 360), (640, 360)),
+    ] {
+        assert_eq!(encoded_size(SOFTWARE, size.0, size.1), encoded, "{size:?}");
+    }
+    let hardware = os::video_encoders(VideoCodec::H264)[0];
+    assert_eq!(encoded_size(hardware, 1920, 1080), (1920, 1080));
+}
+
+/// 8-bit H.264 is encoded on any computer, by OpenH264 where nothing
+/// else opens, as script/build-ffmpeg builds FFmpeg with it.
+#[test]
+fn eight_bit_h264_is_encoded_anywhere() {
+    crate::init();
+    assert!(
+        ffmpeg::encoder::find_by_name(SOFTWARE).is_some(),
+        "FFmpeg built with OpenH264"
+    );
+    assert!(video_encoder(VideoCodec::H264, 1920, 1080, false).is_some());
+}
+
+/// The H.264 slices of a picture coded whole, an IDR's, in `packet`'s
+/// NAL units.
+fn idr_slices(packet: &Packet) -> usize {
+    let data = packet.data().unwrap_or_default();
+    data.windows(4)
+        .filter(|bytes| bytes[..3] == [0, 0, 1] && bytes[3] & 0x1F == 5)
+        .count()
+}
+
+/// The software encoder, as a cast's loop drives it: H.264 with its
+/// parameter sets in its header, a keyframe where one's asked for and
+/// nowhere else, each picture in a slice a thread, every frame encoded and
+/// nothing once it's ended, and subtitles blended into the frames they
+/// show over.
+#[test]
+fn the_software_encoder_encodes_h264_with_keyframes_where_asked_and_subtitles() {
+    use crate::layer::Drawn;
+    use crate::overlay::{Coding, Image};
+    crate::init();
+    // Big enough for OpenH264 to slice.
+    let (width, height) = (640, 360);
+    let mut encoder = VideoEncoder::open(&VideoSettings {
+        encoder: SOFTWARE,
+        codec: VideoCodec::H264,
+        width,
+        height,
+        ten_bit: false,
+        bit_rate: 1_000_000,
+        time_base: Rational::new(1, 25),
+        frame_rate: Some(Rational::new(25, 1)),
+        colors: None,
+        reshapes: false,
+        global_header: true,
+    })
+    .expect("OpenH264, as script/build-ffmpeg builds FFmpeg with it");
+    // A white box over the middle, from the fourth frame on.
+    let box_ = Image {
+        x: 160,
+        y: 90,
+        width: 320,
+        height: 180,
+        indices: vec![1; 320 * 180],
+        palette: vec![0, 0xFFFF_FFFF],
+    };
+    let mut packets = Vec::new();
+    let mut packet = Packet::empty();
+    for pts in 0..10 {
+        if pts == 3 {
+            encoder.layer().draw_images(
+                Drawn::Set(1),
+                std::slice::from_ref(&box_),
+                ((width, height), [0.0, 1.0]),
+                &Coding::of(None, height),
+            );
+        }
+        let mut frame = frame::Video::new(Pixel::NV12, width, height);
+        for (plane, value) in [(0, 60), (1, 128)] {
+            ffmpeg_safe::plane_mut(&mut frame, plane)
+                .unwrap()
+                .0
+                .fill(value);
+        }
+        encoder.encode(frame, pts, pts == 0 || pts == 6).unwrap();
+        while encoder.receive(&mut packet) {
+            packets.push(packet.clone());
+        }
+    }
+    encoder.send_eof().unwrap();
+    while encoder.receive(&mut packet) {
+        packets.push(packet.clone());
+    }
+    let late = frame::Video::new(Pixel::NV12, width, height);
+    assert!(encoder.encode(late, 10, false).is_err(), "ended");
+
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    assert_eq!(idr_slices(&packets[0]), threads.min(SOFTWARE_THREADS));
+    let keys: Vec<i64> = packets
+        .iter()
+        .filter(|packet| packet.is_key())
+        .filter_map(Packet::pts)
+        .collect();
+    assert_eq!(keys, [0, 6]);
+    let parameters = encoder.parameters();
+    assert_eq!(parameters.id(), codec::Id::H264);
+    let mut decoder = codec::context::Context::from_parameters(parameters)
+        .unwrap()
+        .decoder()
+        .video()
+        .unwrap();
+    let mut lumas = Vec::new();
+    let mut decoded = frame::Video::empty();
+    for packet in &packets {
+        decoder.send_packet(packet).unwrap();
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            assert_eq!((decoded.width(), decoded.height()), (width, height));
+            let (luma, stride) = ffmpeg_safe::plane(&decoded, 0).unwrap();
+            lumas.push((luma[180 * stride + 320], luma[8 * stride + 8]));
+        }
+    }
+    decoder.send_eof().unwrap();
+    while decoder.receive_frame(&mut decoded).is_ok() {
+        let (luma, stride) = ffmpeg_safe::plane(&decoded, 0).unwrap();
+        lumas.push((luma[180 * stride + 320], luma[8 * stride + 8]));
+    }
+    assert_eq!(lumas.len(), 10, "every frame");
+    for (at, &(middle, corner)) in lumas.iter().enumerate() {
+        assert!(corner.abs_diff(60) <= 4, "frame {at}: {corner}");
+        if at < 3 {
+            assert!(middle.abs_diff(60) <= 4, "frame {at}: {middle}");
+        } else {
+            assert!(middle > 200, "frame {at}: a box drawn, not {middle}");
+        }
+    }
+}
+
 /// A stereo AAC encoder at 48 kHz.
 fn aac() -> AudioEncoder {
     crate::init();
@@ -147,16 +333,16 @@ fn encodes_frames_holding_many_of_its_own() {
     assert!((seconds - 0.5).abs() < 0.05, "{seconds} s encoded");
 }
 
-/// Whether this computer has a hardware encoder for `codec`, 10-bit if
-/// `ten_bit`, as a plan for 720p would find it; said where it hasn't, for
-/// the tests that re-encode to go unchecked on one with none, as Linux
+/// Whether this computer has an encoder for `codec`, 10-bit if `ten_bit`,
+/// as a plan for 720p would find it; said where it hasn't, for the tests
+/// that re-encode to go unchecked on one with none, as for HEVC on Linux
 /// without VA-API or NVENC.
 pub(crate) fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
     crate::init();
     let here = super::video_encoder(codec, 1280, 720, ten_bit).is_some();
     if !here {
         let depth = if ten_bit { 10 } else { 8 };
-        eprintln!("no {depth}-bit {codec:?} hardware encoder here: not checked");
+        eprintln!("no {depth}-bit {codec:?} encoder here: not checked");
     }
     here
 }

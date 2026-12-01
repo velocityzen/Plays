@@ -108,8 +108,8 @@ impl Layer {
         }
     }
 
-    /// As `blend`, as macOS's blends through pixel buffers.
-    #[cfg(test)]
+    /// Blend what shows into `frame`, NV12 or P010, in memory of its own,
+    /// as a software encoder takes it: as `blend` does, here.
     pub fn blend_into(&self, frame: &mut frame::Video) -> Result<(), crate::Error> {
         self.blend(frame);
         Ok(())

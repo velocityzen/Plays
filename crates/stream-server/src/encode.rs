@@ -1,7 +1,8 @@
 //! Re-encoding, for tracks a device doesn't decode as they are. Video goes
-//! through the computer's hardware encoder only: VideoToolbox on macOS,
-//! NVENC or VA-API on Linux. Sound goes through FFmpeg's own AAC, AC-3 and
-//! E-AC-3 encoders.
+//! through the computer's hardware encoder: VideoToolbox on macOS, NVENC or
+//! VA-API on Linux; where none opens, H.264 goes through OpenH264, at a size
+//! it keeps up with. Sound goes through FFmpeg's own AAC, AC-3 and E-AC-3
+//! encoders.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
@@ -29,9 +30,18 @@ mod os;
 #[path = "encode+linux.rs"]
 mod os;
 
-/// The hardware encoder that opens here for `codec`, if any: one that has
-/// opened is had from then on; one that didn't isn't tried again at that
-/// size for a while.
+/// The software encoder, for 8-bit H.264 where no hardware one opens.
+const SOFTWARE: &str = "libopenh264";
+
+/// The largest picture the software encoder is given, its long side and
+/// its short: one it encodes faster than it plays, on a computer of a few
+/// cores.
+const SOFTWARE_MAX_SIZE: (u32, u32) = (1280, 720);
+
+/// The encoder that opens here for `codec`, if any, hardware first: a
+/// hardware one that has opened is had from then on; where none did,
+/// they're not tried again at that size for a while, and the software
+/// encoder, where it opens, is had meanwhile.
 pub(crate) fn video_encoder(
     codec: VideoCodec,
     width: u32,
@@ -42,6 +52,7 @@ pub(crate) fn video_encoder(
     let probed = PROBED.get_or_init(Default::default);
     let mut probed = lock(probed);
     probed.encoder(codec, (width, height), ten_bit, Instant::now(), |name| {
+        let (width, height) = encoded_size(name, width, height);
         let settings = VideoSettings {
             encoder: name,
             codec,
@@ -65,21 +76,53 @@ pub(crate) fn video_encoder(
     })
 }
 
-/// How long an encoder that didn't open at a size isn't tried there again:
-/// the hardware's sessions can be in use for a while.
+/// The size `encoder` encodes a picture `width` × `height` at: the software
+/// encoder's no bigger than it keeps up with.
+pub(crate) fn encoded_size(encoder: &str, width: u32, height: u32) -> (u32, u32) {
+    if encoder != SOFTWARE {
+        return (width, height);
+    }
+    let (long, short) = SOFTWARE_MAX_SIZE;
+    let max = if width >= height {
+        (long, short)
+    } else {
+        (short, long)
+    };
+    crate::plan::fit_size(width, height, Some(max))
+}
+
+/// The software encoder for `codec`, if there's one: 8-bit H.264's.
+fn software_encoder(codec: VideoCodec, ten_bit: bool) -> Option<&'static str> {
+    (codec == VideoCodec::H264 && !ten_bit).then_some(SOFTWARE)
+}
+
+/// The most threads the software encoder takes, each a slice of a picture:
+/// at 720p, more make it no faster.
+const SOFTWARE_THREADS: usize = 4;
+
+/// How long hardware encoders that didn't open at a size aren't tried there
+/// again: the hardware's sessions can be in use for a while.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
-/// What opening the hardware encoders has shown.
+/// What opening the encoders has shown.
 #[derive(Default)]
 struct Probed {
-    /// Each codec and depth's encoder, once one has opened.
+    /// Each codec and depth's hardware encoder, once one has opened.
     found: HashMap<(VideoCodec, bool), &'static str>,
-    /// When none opened, by codec, depth and size.
-    failed: HashMap<(VideoCodec, bool, (u32, u32)), Instant>,
+    /// Where no hardware encoder opened, by codec, depth and size.
+    failed: HashMap<(VideoCodec, bool, (u32, u32)), Failed>,
+}
+
+/// No hardware encoder opening.
+struct Failed {
+    at: Instant,
+    /// The software encoder, if it opened.
+    software: Option<&'static str>,
 }
 
 impl Probed {
-    /// The first of `codec`'s encoders that `opens` at `size`, or none.
+    /// The first of `codec`'s hardware encoders that `opens` at `size`, or
+    /// else its software encoder if that does, or none.
     fn encoder(
         &mut self,
         codec: VideoCodec,
@@ -92,23 +135,22 @@ impl Probed {
             return Some(name);
         }
         self.failed
-            .retain(|_, at| now.saturating_duration_since(*at) < RETRY_AFTER);
-        if self.failed.contains_key(&(codec, ten_bit, size)) {
-            return None;
+            .retain(|_, failed| now.saturating_duration_since(failed.at) < RETRY_AFTER);
+        if let Some(failed) = self.failed.get(&(codec, ten_bit, size)) {
+            return failed.software;
         }
-        let found = os::video_encoders(codec)
+        let hardware = os::video_encoders(codec)
             .iter()
             .copied()
             .find(|name| opens(name));
-        match found {
-            Some(name) => {
-                self.found.insert((codec, ten_bit), name);
-            }
-            None => {
-                self.failed.insert((codec, ten_bit, size), now);
-            }
+        if let Some(name) = hardware {
+            self.found.insert((codec, ten_bit), name);
+            return Some(name);
         }
-        found
+        let software = software_encoder(codec, ten_bit).filter(|name| opens(name));
+        self.failed
+            .insert((codec, ten_bit, size), Failed { at: now, software });
+        software
     }
 }
 
@@ -174,7 +216,7 @@ pub(crate) struct VideoSettings<'a> {
 /// to.
 type Scaler = (scaling::Context, (Pixel, u32, u32), (u32, u32));
 
-/// A hardware video encoder, scaling frames to its size and format first.
+/// A video encoder, scaling frames to its size and format first.
 pub(crate) struct VideoEncoder {
     encoder: ffmpeg::encoder::Video,
     format: Pixel,
@@ -190,9 +232,18 @@ pub(crate) struct VideoEncoder {
     /// Whether that conversion failed, after which frames are only scaled.
     conversion_failed: bool,
     /// Where frames go on their way to the encoder.
-    upload: os::Upload,
+    upload: Upload,
     /// The subtitles drawn into its frames, blended into each.
     layer: Layer,
+}
+
+/// Where frames go on their way to an encoder.
+enum Upload {
+    /// A hardware encoder's, as its system has it.
+    Hardware(os::Upload),
+    /// The software encoder's: in planes of their own, 8-bit 4:2:0 in
+    /// three, which is all it takes, the subtitles blended in first.
+    Software(scaling::Context),
 }
 
 // SAFETY: the encoder and scaler are used by one thread at a time, the job's.
@@ -252,14 +303,45 @@ impl VideoEncoder {
         };
         options.set("profile", profile);
         if settings.encoder.ends_with("_videotoolbox") {
-            // Hardware only: a software fallback is too slow to keep up.
+            // Hardware only: VideoToolbox's software encoder is too slow
+            // to keep up at a picture's size.
             options.set("allow_sw", "0");
         } else if settings.encoder.ends_with("_nvenc") {
             options.set("preset", "p4");
             options.set("forced-idr", "1");
+        } else if settings.encoder == SOFTWARE {
+            // To a bit rate, as for the other encoders, not a quality.
+            options.set("rc_mode", "bitrate");
+            // Its threads each take a slice of a picture.
+            let threads = std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(SOFTWARE_THREADS)
+                .to_string();
+            options.set("threads", &threads);
+            options.set("slices", &threads);
         }
 
-        let upload = os::Upload::new(settings, format, &mut context)?;
+        let upload = if settings.encoder == SOFTWARE {
+            if settings.ten_bit {
+                return Err(Error::Encode(format!(
+                    "{SOFTWARE} encodes 8-bit video only"
+                )));
+            }
+            context.set_format(Pixel::YUV420P);
+            let planes = scaling::Context::get(
+                format,
+                settings.width,
+                settings.height,
+                Pixel::YUV420P,
+                settings.width,
+                settings.height,
+                scaling::Flags::POINT,
+            )
+            .map_err(|err| Error::Encode(format!("converting to planes: {err}")))?;
+            Upload::Software(planes)
+        } else {
+            Upload::Hardware(os::Upload::new(settings, format, &mut context)?)
+        };
 
         let encoder = context
             .open_as_with(codec, options)
@@ -389,16 +471,34 @@ impl VideoEncoder {
             picture::Type::None
         });
 
-        if let Some(sent) = self.upload.send(&mut self.encoder, &mut frame, &self.layer) {
-            return sent;
-        }
+        let planes = match &mut self.upload {
+            Upload::Hardware(upload) => {
+                if let Some(sent) = upload.send(&mut self.encoder, &mut frame, &self.layer) {
+                    return sent;
+                }
+                frame
+            }
+            Upload::Software(planes) => {
+                self.layer.blend_into(&mut frame)?;
+                let mut converted =
+                    frame::Video::new(Pixel::YUV420P, frame.width(), frame.height());
+                planes
+                    .run(&frame, &mut converted)
+                    .map_err(|err| Error::Encode(format!("converting to planes: {err}")))?;
+                converted.set_pts(frame.pts());
+                converted.set_kind(frame.kind());
+                converted
+            }
+        };
         self.encoder
-            .send_frame(&frame)
+            .send_frame(&planes)
             .map_err(|err| Error::Encode(format!("encoding: {err}")))
     }
 
     pub fn send_eof(&mut self) -> Result<(), Error> {
-        self.upload.flush(&mut self.encoder)?;
+        if let Upload::Hardware(upload) = &mut self.upload {
+            upload.flush(&mut self.encoder)?;
+        }
         self.encoder
             .send_eof()
             .map_err(|err| Error::Encode(format!("encoding: {err}")))

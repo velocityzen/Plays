@@ -162,6 +162,9 @@ pub(crate) struct Layer {
     drawn: Option<Drawn>,
     /// Whether what's drawn shows over the next frame.
     shows: bool,
+    /// The pixel buffers `blend_into` blends in, with their format and
+    /// size, kept while frames come in those.
+    buffers: Option<(Frames, Pixel, (u32, u32))>,
     /// How many times it's been drawn into.
     #[cfg(test)]
     pub draws: usize,
@@ -176,6 +179,7 @@ impl Layer {
             no_gpu: false,
             drawn: None,
             shows: false,
+            buffers: None,
             #[cfg(test)]
             draws: 0,
         }
@@ -261,17 +265,26 @@ impl Layer {
         gpu.blend(frame, ten_bit, self.size)
     }
 
-    /// Blend what shows into `frame`, NV12 or P010, as it's blended into
-    /// a frame on its way to the encoder: in a pixel buffer, read back.
-    #[cfg(test)]
-    pub fn blend_into(&self, frame: &mut frame::Video) -> Result<(), Error> {
+    /// Blend what shows into `frame`, NV12 or P010, in memory of its own,
+    /// as a software encoder takes it: in a pixel buffer, as on the way to
+    /// VideoToolbox, and read back.
+    pub fn blend_into(&mut self, frame: &mut frame::Video) -> Result<(), Error> {
         if !self.shows {
             return Ok(());
         }
-        let frames = Frames::new(frame.format(), (frame.width(), frame.height()))?;
+        let (format, size) = (frame.format(), (frame.width(), frame.height()));
+        let buffers = match self.buffers.take() {
+            Some(buffers) if buffers.1 == format && buffers.2 == size => buffers,
+            _ => (Frames::new(format, size)?, format, size),
+        };
+        let frames = &self.buffers.insert(buffers).0;
         let buffer = frames.copied(frame)?;
-        if let Some(blend) = self
-            .blend(&buffer, frames.ten_bit())
+        let gpu = self
+            .gpu
+            .as_ref()
+            .ok_or(Error::Encode("nothing's drawn".into()))?;
+        if let Some(blend) = gpu
+            .blend(&buffer, frames.ten_bit(), self.size)
             .map_err(Error::Encode)?
         {
             blend.done().map_err(Error::Encode)?;

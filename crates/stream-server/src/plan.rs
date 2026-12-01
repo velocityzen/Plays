@@ -617,6 +617,7 @@ fn encoded_video(
             .or(info.ipt.then_some(Hdr::Hdr10))
             .filter(|hdr| ten_bit && profile.hdr.contains(hdr));
         if let Some(encoder) = encode::video_encoder(to, width, height, ten_bit) {
+            let (width, height) = encode::encoded_size(encoder, width, height);
             return Ok(VideoPlan::Encode {
                 stream,
                 from: info.codec,
