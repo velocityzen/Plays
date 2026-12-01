@@ -111,6 +111,31 @@ window = assert(plays.window.inspect{window_id = "Kitchen"})
 assert(plays.window.rename{label = "Den"})  -- true, or ends it, saying why
 ```
 
+## Holding a block or a window
+
+```lua
+local b = assert(plays.block(2))       -- the second block, held by its id
+b.playback.loop.on()                   -- = plays.block.playback.loop.on{block_id = b.id}
+b.audio.set_volume{volume = 40}
+b.wait("position@+10s")                -- it plays 10 seconds more
+local w = assert(plays.window())       -- the script's window
+w.full_screen.on()
+for _, block in ipairs(w.block.ls()) do print(block.title) end
+```
+
+- `plays.block(name)`, `plays.window(name)`: by id, label or number, as
+  `-b` and `-w` name them; with none, the script's. nil and why if
+  there's none. Held by its id then, so it stays that one as blocks are
+  numbered anew: `h.id`.
+- A block's: the commands that act on a block, under their ids,
+  `block.` left off. A window's: those that act on a window or its
+  blocks, `window.` left off: `w.playback.pause()`, `w.block.ls()`,
+  `w.app.open{urls = {…}}`.
+- `h.wait(event, filter, timeout, mark)`: as `plays.wait`, for its events
+  alone, named as its commands are, `b.wait("playback.ended")`, or in
+  full, `w.wait("block.created")`; a block's cues too,
+  `b.wait("position@+300f")`.
+
 ## Sleeping and waiting
 
 ```lua

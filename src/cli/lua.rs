@@ -1,6 +1,7 @@
 //! The Lua scripts `plays do` runs: a file, `-e` code or stdin, run here,
 //! a client of the Plays running as the command line is. `plays` holds
-//! what a script is given, calls Plays' commands, waits (`waiting`),
+//! what a script is given, calls Plays' commands, on a block or a window
+//! it holds too (`handles`), waits (`waiting`),
 //! registers handlers (`handlers`), starts timers (`timers`), runs
 //! programs (`exec`), lists folders (`folders`) and reads and writes JSON
 //! (`json`); what the script returns is printed as JSON, and then, if it
@@ -15,6 +16,7 @@
 mod exec;
 mod folders;
 mod handlers;
+mod handles;
 mod inbox;
 mod json;
 mod listening;
@@ -35,6 +37,7 @@ use serde_json::Value;
 
 use self::exec::Programs;
 use self::handlers::Handlers;
+use self::handles::Kind;
 use self::inbox::Inbox;
 use self::listening::Listener;
 pub use self::listening::Listening;
@@ -129,21 +132,20 @@ pub fn run(session: &mut Session, script: Script, args: Value, listening: Listen
         plays.set("block_id", here.borrow().block.clone())?;
         plays.set("null", lua.null())?;
         let by_id = scope.create_function(|lua, (id, args): (String, LuaValue)| {
-            call(lua, &session, &inbox, &id, args, &here.borrow())
+            call(lua, &session, &inbox, &id, args, None, &here.borrow())
         })?;
         plays.set("call", by_id)?;
         let command = scope.create_function(|lua, (node, args): (Table, LuaValue)| {
-            let id: String = node
-                .metatable()
-                .ok_or_else(|| mlua::Error::runtime("not a command"))?
-                .raw_get("id")?;
-            call(lua, &session, &inbox, &id, args, &here.borrow())
+            let (id, bound) = runs(&node)?;
+            let bound = bound.as_ref().map(|(key, on)| (key.as_str(), on.as_str()));
+            call(lua, &session, &inbox, &id, args, bound, &here.borrow())
         })?;
-        add_commands(&lua, &plays, &command)?;
+        add_commands(&lua, &plays, &command, api::all(), "", None)?;
         let stops =
             scope.create_function(|lua, status: Option<i64>| stop(lua, status, &stopped))?;
         plays.set("stop", stops)?;
         waiting::add(&plays, scope, &inbox)?;
+        add_handles(&lua, &plays, scope, &command, (&session, &inbox, &here))?;
         exec::add(&lua, &plays, scope, &programs, &inbox)?;
         json::add(&lua, &plays)?;
         folders::add(&lua, &plays)?;
@@ -318,12 +320,22 @@ fn set_up(lua: &Lua, folder: Option<&Path>) -> mlua::Result<()> {
     Ok(())
 }
 
-/// Each command, under `plays` by its id, as `plays.block.playback.seek`: a
-/// table, as a namespace may be within it, that runs it when called.
-fn add_commands(lua: &Lua, plays: &Table, command: &Function) -> mlua::Result<()> {
-    for spec in api::all() {
-        let mut node = plays.clone();
-        for part in spec.id.split('.') {
+/// Each of `specs`, under `root` by its id, `prefix` left off, as
+/// `plays.block.playback.seek`: a table, as a namespace may be within it,
+/// that runs it when called, through `command`; on what `bound` names, by
+/// its argument and its id, if anything.
+fn add_commands<'a>(
+    lua: &Lua,
+    root: &Table,
+    command: &Function,
+    specs: impl Iterator<Item = &'a api::Spec>,
+    prefix: &str,
+    bound: Option<(&str, &str)>,
+) -> mlua::Result<()> {
+    for spec in specs {
+        let mut node = root.clone();
+        let path = spec.id.strip_prefix(prefix).unwrap_or(spec.id);
+        for part in path.split('.') {
             node = match node.raw_get::<Option<Table>>(part)? {
                 Some(within) => within,
                 None => {
@@ -336,9 +348,75 @@ fn add_commands(lua: &Lua, plays: &Table, command: &Function) -> mlua::Result<()
         let runs = lua.create_table()?;
         runs.raw_set("__call", command)?;
         runs.raw_set("id", spec.id)?;
+        if let Some((key, on)) = bound {
+            runs.raw_set("bound", key)?;
+            runs.raw_set("on", on)?;
+        }
         node.set_metatable(Some(runs))?;
     }
     Ok(())
+}
+
+/// The command `node` runs, as `add_commands` made it: its id, and the
+/// argument naming what it's bound to, with its id, if anything.
+fn runs(node: &Table) -> mlua::Result<(String, Option<(String, String)>)> {
+    let runs = node
+        .metatable()
+        .ok_or_else(|| mlua::Error::runtime("not a command"))?;
+    let bound = match runs.raw_get::<Option<String>>("bound")? {
+        Some(key) => Some((key, runs.raw_get("on")?)),
+        None => None,
+    };
+    Ok((runs.raw_get("id")?, bound))
+}
+
+/// `plays.block(name)` and `plays.window(name)`, each handing back a
+/// handle (`hold`), its commands run through `command` and its waits
+/// through `plays.wait`, which comes first.
+fn add_handles<'s, 'env>(
+    lua: &Lua,
+    plays: &Table,
+    scope: &'s mlua::Scope<'s, 'env>,
+    command: &Function,
+    (session, inbox, here): (
+        &'env RefCell<&mut Session>,
+        &'env RefCell<Inbox>,
+        &'env RefCell<Target>,
+    ),
+) -> mlua::Result<()> {
+    let wait: Function = plays.raw_get("wait")?;
+    for kind in Kind::ALL {
+        let (command, wait) = (command.clone(), wait.clone());
+        let named = scope.create_function(move |lua, (_, name): (Table, LuaValue)| {
+            let at = (session, inbox, &*here.borrow());
+            hold(lua, at, kind, name, (&command, &wait))
+        })?;
+        handles::callable(lua, plays, kind, named)?;
+    }
+    Ok(())
+}
+
+/// `plays.block(name)` or `plays.window(name)`, as `kind` says: the
+/// handle of the one `name` names, else the script's, by its id now; or
+/// nil and why not. Asked for, as `block.inspect` or `window.inspect`.
+fn hold(
+    lua: &Lua,
+    (session, inbox, here): (&RefCell<&mut Session>, &RefCell<Inbox>, &Target),
+    kind: Kind,
+    name: LuaValue,
+    (command, wait): (&Function, &Function),
+) -> mlua::Result<Answer> {
+    let args = match name {
+        LuaValue::Nil => Value::Null,
+        name => serde_json::json!({kind.key(): lua.from_value::<Value>(name)?}),
+    };
+    let held = match called(lua, session, inbox, kind.inspect(), args, here)? {
+        Ok(held) => held,
+        Err(why) => return Ok(Answer(Err(why))),
+    };
+    let id = show::text(&held["id"]);
+    let handle = handles::handle(lua, kind, &id, command, wait)?;
+    Ok(Answer(Ok(LuaValue::Table(handle))))
 }
 
 /// What a call, a wait, a program or JSON hands a script: the value alone,
@@ -354,29 +432,52 @@ impl IntoLuaMulti for Answer {
     }
 }
 
-/// Run the command `id` with `args`, a table or nil: what it hands back,
-/// else nil and why not. A wait after it hears what it does, and nothing
-/// from before. Once Ctrl-C is caught, or `--for` is up, none is made,
-/// and one made meanwhile as Ctrl-C comes fails.
+/// Run the command `id` with `args`, a table or nil, on what `bound`
+/// names, by its argument and its id, if anything: what it hands back,
+/// else nil and why not.
 fn call(
     lua: &Lua,
     session: &RefCell<&mut Session>,
     inbox: &RefCell<Inbox>,
     id: &str,
     args: LuaValue,
+    bound: Option<(&str, &str)>,
     here: &Target,
 ) -> mlua::Result<Answer> {
+    let mut args: Value = lua.from_value(args)?;
+    if let Some((key, on)) = bound {
+        if args.is_null() {
+            args = Value::Object(serde_json::Map::new());
+        }
+        if let Some(args) = args.as_object_mut() {
+            args.insert(key.to_owned(), Value::from(on));
+        }
+    }
+    Ok(Answer(match called(lua, session, inbox, id, args, here)? {
+        Ok(value) => Ok(handed_back(lua, id, &value)?),
+        Err(why) => Err(why),
+    }))
+}
+
+/// Run the command `id` with `args`: what it hands back, else why not. A
+/// wait after it hears what it does, and nothing from before. Once Ctrl-C
+/// is caught, or `--for` is up, none is made, and one made meanwhile as
+/// Ctrl-C comes fails.
+fn called(
+    lua: &Lua,
+    session: &RefCell<&mut Session>,
+    inbox: &RefCell<Inbox>,
+    id: &str,
+    mut args: Value,
+    here: &Target,
+) -> mlua::Result<Result<Value, String>> {
     stopping::unless_caught()?;
     inbox.borrow_mut().unless_over(lua)?;
-    let mut args: Value = lua.from_value(args)?;
     let target = target(id, &mut args, here);
     inbox.borrow_mut().hear_from_now();
     let called = session.borrow_mut().call_on(id, args, target);
     stopping::unless_caught()?;
-    match called {
-        Ok(value) => Ok(Answer(Ok(handed_back(lua, id, &value)?))),
-        Err(failure) => Ok(Answer(Err(failure.to_string()))),
-    }
+    Ok(called.map_err(|failure| failure.to_string()))
 }
 
 /// What the command `id`, having worked, hands a script: what it returns,

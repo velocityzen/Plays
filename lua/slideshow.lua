@@ -16,16 +16,16 @@ assert(type(seconds) == "number" and seconds >= 0.001, "seconds: 0.001 or more")
 
 assert(plays.ls(folder)) -- there, and a folder
 
--- A window of its own, and nothing over the video in it: blocks opened
--- in it start out so.
-local window = assert(plays.window.new()).window
-assert(plays.window.set_ui{window_id = window, visible = {}})
+-- A window of its own, held, and nothing over the video in it: blocks
+-- opened in it start out so.
+local window = assert(plays.window(assert(plays.window.new()).window))
+assert(window.set_ui{visible = {}})
 
 -- However it stops: Ctrl-C, --for up, an error, no videos left. The
 -- window may be gone, so neither call needs to work.
 plays.on_stop(function()
-  plays.window.playback.pause{window_id = window}
-  plays.window.full_screen.off{window_id = window}
+  window.playback.pause()
+  window.full_screen.off()
   plays.log("slideshow: stopped")
 end)
 
@@ -34,28 +34,29 @@ end)
 -- its start, not where it was left last time. app.open answers once the
 -- blocks are made. The mark: to hear the first one open later.
 local mark = assert(plays.mark())
-local blocks = assert(plays.app.open{
-  window_id = window, urls = {folder},
+local opened = assert(plays.app.open{
+  window_id = window.id, urls = {folder},
   kind = "video", several_files = "together", autoplay = false,
 }).blocks
-if #blocks == 0 then error(folder .. ": no videos in it", 0) end
-for _, id in ipairs(blocks) do
-  assert(plays.block.playback.loop.on{block_id = id})
-  assert(plays.block.playback.seek{block_id = id, time = 0})
+if #opened == 0 then error(folder .. ": no videos in it", 0) end
+local blocks = {}
+for _, id in ipairs(opened) do
+  local block = assert(plays.block(id))
+  assert(block.playback.loop.on())
+  assert(block.playback.seek{time = 0})
+  blocks[#blocks + 1] = block
 end
 
-if plays.args.full_screen then
-  assert(plays.window.full_screen.on{window_id = window})
-end
+if plays.args.full_screen then assert(window.full_screen.on()) end
 
 -- The block's turn: `seconds` more of it played, then paused, a cue
 -- saying when, looping round its end or not. It ends early if the block
 -- closes, or is 10 seconds late: paused by hand, or stalled.
-local function play_turn(id)
-  if plays.block.playback.play{block_id = id} then
-    plays.wait(("block.%s.position@+%.3fs"):format(id, seconds), nil, seconds + 10)
+local function play_turn(block)
+  if block.playback.play() then
+    block.wait(("position@+%.3fs"):format(seconds), nil, seconds + 10)
   end
-  plays.block.playback.pause{block_id = id}
+  block.playback.pause()
 end
 
 -- The block whose turn it is, in order, round and round: a block still
@@ -65,25 +66,25 @@ local turn = 0 -- the place in blocks of the one whose turn it was
 local function next_turn()
   for _ = 1, #blocks do
     turn = turn % #blocks + 1
-    local id = blocks[turn]
-    local block = plays.block.inspect{block_id = id}
-    if not block or block.error then
-      if block then plays.log(block.title .. ": " .. block.error) end
+    local block = blocks[turn]
+    local now = block.inspect()
+    if not now or now.error then
+      if now then plays.log(now.title .. ": " .. now.error) end
       table.remove(blocks, turn)
       turn = turn - 1
       if #blocks == 0 then return end
-    elseif block.opened and #block.tracks.video > 0 then
-      return id
+    elseif now.opened and #now.tracks.video > 0 then
+      return block
     end
   end
 end
 
 -- The first video first: once it's open, or can't be, or in 30 seconds.
 -- Then the turns, till it stops or no video's left.
-plays.wait({"block.playback.opened", "block.playback.open_failed"}, {block_id = blocks[1]}, 30, mark)
+blocks[1].wait({"playback.opened", "playback.open_failed"}, nil, 30, mark)
 plays.log(("slideshow: %d videos from %s, %gs each"):format(#blocks, folder, seconds))
 while #blocks > 0 do
-  local id = next_turn()
-  if id then play_turn(id) else plays.sleep(1) end -- none ready: again in a second
+  local block = next_turn()
+  if block then play_turn(block) else plays.sleep(1) end -- none ready: again in a second
 end
 plays.log("slideshow: no videos left")
