@@ -144,3 +144,44 @@ fn a_client_of_another_users_is_shut_out() {
     );
     stop();
 }
+
+#[gpui::test]
+fn app_open_answers_once_its_blocks_are_made_after_their_events(cx: &mut gpui::TestAppContext) {
+    use crate::api::socket::client;
+    use crate::api::socket::tests::{serving, talk};
+
+    let (path, window, mut cx) = serving("opened", cx);
+    let clip = crate::ui::testing::fixture("clip.mp4");
+    let clip = clip.display().to_string();
+    let empty = crate::files::test_folder("open-nothing");
+    std::fs::create_dir_all(&empty).unwrap();
+    let empty = empty.display().to_string();
+    let (opened, heard, none) = talk(&mut cx, move || {
+        let mut client = client::Client::connect(&path).unwrap();
+        client.subscribe(Heard::All, false).unwrap();
+        let both = json!({"urls": [clip, clip]});
+        let opened = client.call("app.open", both, Target::default()).unwrap();
+        let heard: Vec<(String, Value)> = (0..client.events_waiting())
+            .map(|_| client.next_event().unwrap())
+            .collect();
+        let nothing = json!({"urls": [empty]});
+        let none = client.call("app.open", nothing, Target::default());
+        (opened, heard, none.unwrap())
+    });
+    let (id, blocks) = window
+        .read_with(&cx, |workspace, cx| {
+            let blocks = workspace.players().into_iter();
+            let blocks: Vec<String> = blocks.map(|view| view.read(cx).id().to_string()).collect();
+            (workspace.id().to_string(), blocks)
+        })
+        .unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(opened, json!({"window": id, "blocks": blocks}));
+    let created: Vec<&Value> = heard
+        .iter()
+        .filter(|(kind, _)| kind == "block.created")
+        .map(|(_, payload)| &payload["block_id"])
+        .collect();
+    assert_eq!(json!(created), json!(blocks), "each told before the answer");
+    assert_eq!(none, json!({"window": id, "blocks": []}), "nothing found");
+}

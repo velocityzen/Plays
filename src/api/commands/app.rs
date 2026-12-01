@@ -7,11 +7,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Switch, output, panels, settings, window};
-use crate::api::Error;
 use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
+use crate::api::{self, Error};
 use crate::app::{AudioEngine, updates};
 use crate::media::Source;
 use crate::recents;
@@ -92,7 +92,10 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.opened",
     ])
     .keywords(&["file", "folder", "stream", "url", "play", "add"])
-    .returns("{window}: the id of the window they open in."),
+    .returns(
+        "{window, blocks}: the ids of the window they open in and of the blocks made there, \
+         in order, none if nothing was found to open; once they're made.",
+    ),
     Spec::app(
         "app.clear_recent_files",
         "Clear Recent Files",
@@ -682,7 +685,8 @@ impl From<MediaKind> for file_types::Kind {
 
 /// Open what `args` list in the window `target` names, or the one in
 /// front, bringing it to the front, or in a new window with none open.
-/// Hands back the window's id.
+/// Hands back the window's id; over the socket, once they're made, the
+/// blocks' too.
 fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let Open {
         urls,
@@ -700,7 +704,7 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
             .map_err(|err| Error::failed(format!("can't open a window: {err:#}")))?,
         Err(err) => return Err(err),
     };
-    window
+    let made = window
         .update(cx, |workspace, window, cx| {
             window.activate_window();
             let opening = Opening {
@@ -708,10 +712,20 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
                 several_files,
                 kind: kind.map(Into::into),
             };
-            workspace.open_as(sources, opening, cx);
+            workspace.open_as(sources, opening, cx)
         })
         .map_err(|_| Error::failed("the window has closed"))?;
-    Ok(json!({"window": target::read(window, cx)?.id().to_string()}))
+    let id = target::read(window, cx)?.id().to_string();
+    let opened = json!({"window": id});
+    let answer = cx.spawn(async move |_| {
+        let blocks = made
+            .await
+            .map_err(|_| Error::failed("the window closed before what it opened was"))?;
+        let blocks: Vec<String> = blocks.iter().map(ToString::to_string).collect();
+        Ok(json!({"window": id, "blocks": blocks}))
+    });
+    api::answer_later(answer, cx);
+    Ok(opened)
 }
 
 /// What `url` opens: a file or folder by its full path or file:// URL, or

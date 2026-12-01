@@ -484,6 +484,47 @@ fn open_with_no_window_open_opens_one(cx: &mut TestAppContext) {
     assert!(open, "the file opens in it");
 }
 
+/// What `invocation` answers over the socket, run, then `meanwhile`, once
+/// it does.
+fn answered(
+    cx: &mut VisualTestContext,
+    invocation: Invocation,
+    meanwhile: impl FnOnce(&mut VisualTestContext),
+) -> Option<Result<Value, Error>> {
+    let answer = TestAppContext::update(cx, |cx| api::run_answered(invocation, cx));
+    let api::Answer::Later(answer) = answer else {
+        panic!("an answer later")
+    };
+    meanwhile(cx);
+    let (send, mut done) = futures::channel::oneshot::channel();
+    TestAppContext::update(cx, |cx| {
+        cx.spawn(async move |_| send.send(answer.await)).detach();
+    });
+    cx.run_until_parked();
+    done.try_recv().ok().flatten()
+}
+
+#[gpui::test]
+fn open_answers_later_with_the_blocks_it_made_or_why_not_as_its_window_closes_first(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    let clip = fixture("clip.mp4").display().to_string();
+    let open = Invocation::new("app.open").with_args(json!({"urls": [clip]}));
+    let opened = answered(&mut cx, open.clone(), |_| {});
+    let block = blocks(window, &cx)[0].read_with(&cx, |view, _| view.id().to_string());
+    let id = name(window, &cx);
+    assert_eq!(opened, Some(Ok(json!({"window": id, "blocks": [block]}))));
+
+    let closed = answered(&mut cx, open, |cx| {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+    });
+    let why = "the window closed before what it opened was";
+    assert_eq!(closed, Some(Err(Error::failed(why))));
+}
+
 #[gpui::test]
 fn open_plays_each_as_it_opens_or_opens_it_paused_whatever_settings_say(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);

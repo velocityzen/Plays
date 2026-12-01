@@ -3702,7 +3702,7 @@ The keys that run commands changed.
   - `autoplay` (true or false, optional): Whether each plays as it opens, or opens paused: as Settings say if not given.
   - `several_files` (one of together, playlist, optional): Several, or a folder's, each in a block of its own (together), or in one playing them one after another (playlist): as Settings say if not given.
   - `kind` (one of video, audio, optional): Only the video files in folders, or only the sound files: all their media files if not given.
-- Returns: {window}: the id of the window they open in.
+- Returns: {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
 - Events: [`window.created`](#windowcreated), [`window.active_changed`](#windowactive_changed), [`block.created`](#blockcreated), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`block.playback.opened`](#blockplaybackopened).
 
 #### Clear Recent Files

@@ -457,7 +457,9 @@ flowchart TB
 - `src/api/registry.rs`, `args.rs`, `target.rs`: find the command, check
   its arguments, find the window and block named, else the one in front
 - `api::run` runs an `Invocation`, answering JSON or an `Error`; keys and
-  menu items send one gpui action, `api::Run`; `api::can_run` enables them
+  menu items send one gpui action, `api::Run`; `api::can_run` enables them;
+  over the socket, `api::run_answered`, later if the command set an
+  `api::answer_later`, as `app.open` does till its blocks are made
 - `src/api/events.rs`, `events/`: change events, found by `events::look`
   diffing a `Seen` after each command; `kinds.rs` registers each kind;
   `cues.rs`: a block reaching a time or a frame, watched as it ticks

@@ -31,23 +31,18 @@ end)
 
 -- The folder's videos, by name, each in a block of its own, whatever
 -- Settings say of several files and Autoplay: paused, looping, and from
--- its start, not where it was left last time. All are in the window by
--- the first one's block.created. The mark: to hear the first open later.
+-- its start, not where it was left last time. app.open answers once the
+-- blocks are made. The mark: to hear the first one open later.
 local mark = assert(plays.mark())
-assert(plays.app.open{
+local blocks = assert(plays.app.open{
   window_id = window, urls = {folder},
   kind = "video", several_files = "together", autoplay = false,
-})
-if not plays.wait("block.created", {window_id = window}, 10) then
-  error(folder .. ": no videos in it", 0)
+}).blocks
+if #blocks == 0 then error(folder .. ": no videos in it", 0) end
+for _, id in ipairs(blocks) do
+  assert(plays.block.playback.loop.on{block_id = id})
+  assert(plays.block.playback.seek{block_id = id, time = 0})
 end
-local blocks = {}
-for _, block in ipairs(assert(plays.block.ls{window_id = window})) do
-  assert(plays.block.playback.loop.on{block_id = block.id})
-  assert(plays.block.playback.seek{block_id = block.id, time = 0})
-  blocks[#blocks + 1] = block.id
-end
-assert(#blocks > 0, "no video opened")
 
 if plays.args.full_screen then
   assert(plays.window.full_screen.on{window_id = window})

@@ -8,7 +8,9 @@
 //! its keys, the arguments it takes (`args`) and what it acts on: the app,
 //! a window, every block in a window, or a block, by default the window in
 //! front and the block in it that keys go to, or as an invocation names
-//! them (`target`). It hands back a JSON value, or an `Error`.
+//! them (`target`). It hands back a JSON value, or an `Error`; over the
+//! socket, one may answer later, once what it started is done
+//! (`answer_later`).
 //!
 //! What a command, or anything else, changes is told to whoever listens
 //! (`events`), with each command run.
@@ -25,7 +27,7 @@ mod registry;
 pub mod socket;
 mod target;
 
-use gpui::{App, Context, Global, Window};
+use gpui::{App, Context, Global, Task, Window};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -152,6 +154,49 @@ pub fn ran_before(cx: &App) -> Option<&'static str> {
 /// listener, where gpui holds the window the event came to, which the
 /// command may need. `dispatch` runs it once the event is handled.
 pub fn run(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
+    let done = run_now(invocation, cx);
+    // With no one to send it to, an answer later goes.
+    later(cx);
+    done
+}
+
+/// What a command comes back with: now, or once what it started is done.
+pub enum Answer {
+    Now(Result<Value, Error>),
+    Later(Task<Result<Value, Error>>),
+}
+
+/// A command's answer once what it started is done, set as it runs.
+#[derive(Default)]
+struct Later(Option<Task<Result<Value, Error>>>);
+
+impl Global for Later {}
+
+/// From a command as it runs: what `answer` comes to is its answer over
+/// the socket, in place of what it hands back, which keys, the palette
+/// and menus go on with.
+pub fn answer_later(answer: Task<Result<Value, Error>>, cx: &mut App) {
+    cx.default_global::<Later>().0 = Some(answer);
+}
+
+/// Run `invocation` as `run` does, its answer later if the command says
+/// so (`answer_later`) and runs.
+pub fn run_answered(invocation: Invocation, cx: &mut App) -> Answer {
+    let done = run_now(invocation, cx);
+    match (done, later(cx)) {
+        (Ok(_), Some(later)) => Answer::Later(later),
+        (done, _) => Answer::Now(done),
+    }
+}
+
+/// The answer later the command run last set, if it did.
+fn later(cx: &mut App) -> Option<Task<Result<Value, Error>>> {
+    cx.has_global::<Later>()
+        .then(|| cx.global_mut::<Later>().0.take())
+        .flatten()
+}
+
+fn run_now(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     #[cfg(test)]
     if cx.has_global::<Recorder>() {
         let recorder = cx.global_mut::<Recorder>();

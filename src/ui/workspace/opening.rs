@@ -5,11 +5,13 @@
 
 use std::path::PathBuf;
 
+use futures::channel::oneshot;
 use gpui::prelude::*;
 use gpui::{Context, PathPromptOptions, Window};
 use serde_json::json;
 
 use super::Workspace;
+use crate::api::Id;
 use crate::media::Source;
 use crate::media::playlist_file;
 use crate::media::source::{kind_of, media_in};
@@ -42,35 +44,51 @@ impl Workspace {
     /// found in the background (it may be on a network drive), then the
     /// blocks open in the order given.
     pub fn open_sources(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
-        self.open_as(sources, Opening::default(), cx);
+        drop(self.open_as(sources, Opening::default(), cx));
     }
 
-    /// Open `sources` as `open_sources` does, but as `opening` says.
-    pub fn open_as(&mut self, sources: Vec<Source>, opening: Opening, cx: &mut Context<Self>) {
+    /// Open `sources` as `open_sources` does, but as `opening` says:
+    /// what's handed back comes to the blocks made, in order, once they
+    /// are, none if nothing was found to open; or is cancelled, if the
+    /// window closes first.
+    pub fn open_as(
+        &mut self,
+        sources: Vec<Source>,
+        opening: Opening,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Vec<Id>> {
+        let (made, blocks) = oneshot::channel();
         let listing = cx.background_spawn(async move { expand(sources, opening.kind) });
         cx.spawn(async move |this, cx| {
             let listed = listing.await;
-            this.update(cx, |this, cx| this.add_players(listed, opening, cx))
-                .ok();
+            if let Ok(opened) = this.update(cx, |this, cx| this.add_players(listed, opening, cx)) {
+                made.send(opened).ok();
+            }
         })
         .detach();
+        blocks
     }
 
     /// A block for each of `listed`, or one playing them all one after
     /// another, as Settings → Playback say, unless `opening` says else; a
-    /// playlist file's in one block either way.
-    fn add_players(&mut self, listed: Vec<Listed>, opening: Opening, cx: &mut Context<Self>) {
+    /// playlist file's in one block either way. Hands back their ids.
+    fn add_players(
+        &mut self,
+        listed: Vec<Listed>,
+        opening: Opening,
+        cx: &mut Context<Self>,
+    ) -> Vec<Id> {
         let settings = cx.global::<Settings>();
         let in_turn =
             opening.several_files.unwrap_or(settings.several_files) == SeveralFiles::Playlist;
         let autoplay = opening.autoplay.unwrap_or(settings.autoplay);
         let blocks = blocks(listed, in_turn);
         if blocks.is_empty() {
-            return;
+            return Vec::new();
         }
         let mixer = self.mixer(cx);
         let shown = self.over_video;
-        let mut opened = Vec::new();
+        let (mut opened, mut ids) = (Vec::new(), Vec::new());
         for Block {
             source,
             playlist,
@@ -95,12 +113,14 @@ impl Workspace {
                 view
             });
             opened.push(view.entity_id());
+            ids.push(view.read(cx).id());
             self.add_block(view, cx);
         }
         // What's opened shows, with the blocks there already.
         self.maximized = None;
         self.blocks_changed(cx);
         self.fit_when_known(opened, cx);
+        ids
     }
 
     pub fn prompt_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {

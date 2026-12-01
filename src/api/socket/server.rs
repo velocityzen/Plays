@@ -1,8 +1,10 @@
 //! Answering on the socket. A thread takes each client that connects, a
 //! process of this user's, and two more each read what it asks and write
 //! what it's told; the app answers on the UI thread, as a key's command
-//! runs, in the order asked. Events a client hears go out as they're
-//! told, those told as a request runs before its answer. A client that stops reading, with `OUTBOX`
+//! runs, in the order asked, but for a command answering once what it
+//! started is done, as `app.open` does once its blocks are made: as that
+//! comes. Events a client hears go out as they're told, those told before
+//! an answer before it. A client that stops reading, with `OUTBOX`
 //! lines waiting for it, is cut off rather than kept in memory. As the
 //! app quits, each client is sent what it was told, the windows closing
 //! and `app.quit` among it, before its connection closes (`end_on_quit`).
@@ -38,7 +40,7 @@ use serde_json::{Value, json};
 use super::protocol::{self, Ask, Heard, Request};
 use super::{Claimed, Listener};
 use crate::api::events::{self, Event, Scope, cues};
-use crate::api::{self, Error, Invocation, Source, Spec, Target, target};
+use crate::api::{self, Answer, Error, Invocation, Source, Spec, Target, target};
 use crate::settings::Settings;
 
 /// How many lines may wait for a client before it's cut off.
@@ -149,6 +151,8 @@ enum Message {
     Line(ClientId, String),
     /// A client went, or was cut off.
     Left(ClientId),
+    /// A command's answer to a client, come once what it started is done.
+    Answer(ClientId, Value),
 }
 
 /// What goes out to a client: a line, or the end, once what's before it
@@ -205,6 +209,14 @@ impl Client {
         self.out.end();
         self.writing
     }
+
+    /// Send `answer`, after the events told before it.
+    fn answer(&self, answer: &Value) {
+        if let Some(hearing) = &self.hearing {
+            hearing.send_waiting(&self.out);
+        }
+        self.out.send(answer.to_string());
+    }
 }
 
 /// The events a client hears, and the task sending each as it's told.
@@ -250,13 +262,14 @@ pub fn serve(path: PathBuf, listener: Option<Listener>, cx: &mut App) {
         None => socket.claim(),
     };
     cx.set_global(NotListening(why));
+    let answers = socket.messages.clone();
     let socket = Rc::new(RefCell::new(socket));
     let clients = Clients::default();
     follow_control(&socket, &clients, cx);
     end_on_quit(socket, &clients, cx);
     cx.spawn(async move |cx| {
         while let Some(message) = received.next().await {
-            let handled = cx.update(|cx| handle(message, &mut clients.borrow_mut(), cx));
+            let handled = cx.update(|cx| handle(message, &mut clients.borrow_mut(), &answers, cx));
             if handled.is_err() {
                 break;
             }
@@ -459,8 +472,14 @@ fn write(stream: &UnixStream, outgoing: &Receiver<Outgoing>) {
     stream.shutdown(Shutdown::Both).ok();
 }
 
-/// Do what a thread tells.
-fn handle(message: Message, clients: &mut HashMap<ClientId, Client>, cx: &mut App) {
+/// Do what a thread tells; an answer that comes later is told to
+/// `answers`, as a thread tells.
+fn handle(
+    message: Message,
+    clients: &mut HashMap<ClientId, Client>,
+    answers: &UnboundedSender<Message>,
+    cx: &mut App,
+) {
     match message {
         Message::Connected(client, out, writing) => {
             let connected = Client {
@@ -476,15 +495,28 @@ fn handle(message: Message, clients: &mut HashMap<ClientId, Client>, cx: &mut Ap
                 return;
             };
             let answer = match protocol::read(&line) {
-                Ok(Request { id: asked, ask }) => {
-                    protocol::answer(&asked, answer(id, ask, client, cx))
-                }
+                Ok(Request { id: asked, ask }) => match answer(id, ask, client, cx) {
+                    Answer::Now(done) => protocol::answer(&asked, done),
+                    Answer::Later(done) => {
+                        let answers = answers.clone();
+                        cx.spawn(async move |_| {
+                            let answer = protocol::answer(&asked, done.await);
+                            answers.unbounded_send(Message::Answer(id, answer)).ok();
+                        })
+                        .detach();
+                        return;
+                    }
+                },
                 Err((asked, why)) => protocol::bad_request(&asked, &why),
             };
-            if let Some(hearing) = &client.hearing {
-                hearing.send_waiting(&client.out);
+            client.answer(&answer);
+        }
+        Message::Answer(id, answer) => {
+            // What the command did, told first.
+            events::look(cx);
+            if let Some(client) = clients.get(&id) {
+                client.answer(&answer);
             }
-            client.out.send(answer.to_string());
         }
         Message::Left(client) => {
             if clients.remove(&client).is_some() {
@@ -494,12 +526,13 @@ fn handle(message: Message, clients: &mut HashMap<ClientId, Client>, cx: &mut Ap
     }
 }
 
-/// What `ask` comes back with, for `client`, numbered `id`.
-fn answer(id: ClientId, ask: Ask, client: &mut Client, cx: &mut App) -> Result<Value, Error> {
+/// What `ask` comes back with, for `client`, numbered `id`: now, or once
+/// the command it calls has done what it started.
+fn answer(id: ClientId, ask: Ask, client: &mut Client, cx: &mut App) -> Answer {
     if !matches!(ask, Ask::HandOver { .. }) && !allowed(cx) {
-        return Err(Error::command_line_off());
+        return Answer::Now(Err(Error::command_line_off()));
     }
-    match ask {
+    let done = match ask {
         Ask::Hello => Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "pid": std::process::id(),
@@ -517,11 +550,11 @@ fn answer(id: ClientId, ask: Ask, client: &mut Client, cx: &mut App) -> Result<V
                 target,
                 source: Source::Cli,
             };
-            let done = api::run(invocation, cx);
+            let answered = api::run_answered(invocation, cx);
             if !query {
                 crate::app::refresh_menus(cx);
             }
-            done
+            return answered;
         }
         Ask::Commands => Ok(api::by_id().into_iter().map(Spec::describe).collect()),
         Ask::Describe { command } => api::find(&command)
@@ -534,7 +567,8 @@ fn answer(id: ClientId, ask: Ask, client: &mut Client, cx: &mut App) -> Result<V
         }
         Ask::Cue { name } => cue(&name, client, cx),
         Ask::HandOver { urls } => hand_over(urls, cx),
-    }
+    };
+    Answer::Now(done)
 }
 
 /// Send `client` the events `heard` names from now on, in place of those
