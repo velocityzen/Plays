@@ -20,7 +20,7 @@ fn a_bad_value_costs_only_itself() {
             "master_volume": 0.5,
             "theme": "purple",
             "subtitles": { "color": "red", "size": 1.5 },
-            "hotkeys": { "play_pause": 7, "loop": ["cmd-l"] }
+            "hotkeys": { "play_pause": 7, "loop": ["alt-l"] }
         }"#;
     let path = file("bad-value", text);
     let settings = Settings::load_from(&path);
@@ -35,7 +35,7 @@ fn a_bad_value_costs_only_itself() {
     );
     assert_eq!(
         settings.hotkeys.keys("block.playback.loop.toggle"),
-        ["cmd-l"]
+        ["alt-l"]
     );
     assert_eq!(kept_aside(&path).as_deref(), Some(text), "the file kept");
     let Ok(Value::Object(fields)) = serde_json::from_str(text) else {

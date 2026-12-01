@@ -204,6 +204,30 @@ fn a_message_sent_a_byte_at_a_time_takes_no_longer_than_its_deadline() {
     assert!(took < Duration::from_secs(2), "it took {took:?}");
 }
 
+/// A write to a stream that stops reading ends by the deadline, though
+/// each may send a little before it times out.
+#[test]
+fn a_write_to_a_stream_that_stops_reading_ends_by_the_deadline() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    // Takes the connection, and reads none of it.
+    thread::spawn(move || {
+        let _taken = listener.accept().unwrap();
+        thread::sleep(Duration::from_secs(5));
+    });
+    let within = Duration::from_millis(300);
+    let mut stream = Deadline::new(TcpStream::connect(address).unwrap(), within);
+    let started = Instant::now();
+    // More than the connection's buffers take.
+    let err = stream.write_all(&vec![b'x'; 64 << 20]).unwrap_err().kind();
+    let took = started.elapsed();
+    assert!(
+        matches!(err, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
+        "{err:?}"
+    );
+    assert!(took < within * 2, "it took {took:?}");
+}
+
 #[test]
 fn a_deadline_started_again_counts_from_then() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

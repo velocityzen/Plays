@@ -186,8 +186,12 @@ script/check                        # all a change passes before a commit
   can't (Venus): run them on lavapipe there, `VK_DRIVER_FILES` naming its
   `lvp_icd.*.json` (`cargo test -p stream-server vulkan`). lavapipe imports
   them only where there's a `/dev/udmabuf`, which Apple's `container`
-  hasn't.
-- What fish and Nushell complete is checked only where they're installed.
+  hasn't; where nothing does, they're skipped, saying so.
+- What zsh, fish and Nushell complete is checked only where they're
+  installed.
+- Tests drawing subtitles in macOS's fonts, and in color emoji, are
+  skipped where those aren't, saying so; so are tests of what a file's
+  permissions keep out, as root, whom they don't.
 - Property and fuzz tests try 100 cases each; `HEGEL_TEST_CASES` sets more.
   `HEGEL_DEFAULT_PROFILE=fuzz cargo test --workspace fuzz` tries a million
   (`hegel.toml`).

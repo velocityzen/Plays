@@ -7,9 +7,9 @@ use crate::webvtt::{Anchor, CueBox, Header};
 use super::*;
 use crate::cue::Span;
 use crate::render::raster;
-use crate::render::testing::{Canvas, GREY, canvas, extent};
+use crate::render::testing::{Canvas, GREY, canvas, extent, installed};
 
-/// A font every test machine has.
+/// A font every Mac has, and one in its place elsewhere.
 const FONT: &str = "Helvetica";
 
 /// Text subtitles laid out and drawn as a screenshot draws them, with
@@ -1037,6 +1037,9 @@ fn a_tags_color_is_drawn_under_file_styles() {
 
 #[test]
 fn under_file_styles_a_text_is_drawn_at_its_size_and_its_spans_in_their_fonts() {
+    if !(installed("Times") && installed("Courier")) {
+        return;
+    }
     let span = |len, font| Span {
         len,
         font,

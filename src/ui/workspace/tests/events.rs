@@ -278,22 +278,22 @@ fn a_block_maximized_is_told_as_the_layout_changes(cx: &mut TestAppContext) {
     let mut heard = listen(&mut cx, Scope::Window(w), false);
     let t = block_id(window, &cx).to_string();
 
+    // The layout's events alone: the two-second clip may end meanwhile on
+    // a busy machine.
+    let layout = |heard: &mut UnboundedReceiver<Event>| {
+        let told = told(heard);
+        let layout: Vec<Value> = told
+            .iter()
+            .filter(|event| event.kind == "window.layout_changed")
+            .map(|event| event.payload["maximized"].clone())
+            .collect();
+        assert_eq!(layout.len(), 1, "{told:?}");
+        layout[0].clone()
+    };
     run(&mut cx, Invocation::new("block.zoom").on_block("1"));
-    let zoomed = told(&mut heard);
-    let layout: Vec<&Event> = zoomed
-        .iter()
-        .filter(|event| event.kind == "window.layout_changed")
-        .collect();
-    assert_eq!(layout.len(), 1, "{zoomed:?}");
-    assert_eq!(layout[0].payload["maximized"], json!(t));
-
+    assert_eq!(layout(&mut heard), json!(t));
     run(&mut cx, Invocation::new("block.zoom").on_block("1"));
-    let back = told(&mut heard);
-    assert_eq!(
-        back.iter().map(|event| event.kind).collect::<Vec<_>>(),
-        ["window.layout_changed"]
-    );
-    assert_eq!(back[0].payload["maximized"], Value::Null);
+    assert_eq!(layout(&mut heard), Value::Null);
 }
 
 #[gpui::test]

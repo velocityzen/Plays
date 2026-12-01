@@ -415,12 +415,19 @@ fn nushell_completes_commands_ids_setting_keys_shells_and_files() {
 fn zsh_reads_its_script_and_it_offers_the_commands_ids_and_files() {
     let scratch = with_script("zsh", Shell::Zsh);
     let script = &scratch.script;
-    let output = Process::new("zsh")
+    match Process::new("zsh")
         .args(["--no-rcs", "-n"])
         .arg(script)
         .output()
-        .unwrap();
-    printed(&output);
+    {
+        Ok(output) => {
+            printed(&output);
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            eprintln!("no zsh to read it: whether it can goes unchecked");
+        }
+        Err(err) => panic!("{err}"),
+    }
     let text = fs::read_to_string(script).unwrap();
     assert!(text.starts_with("#compdef plays"));
     // What each such word offers, from its name to the end of its names.

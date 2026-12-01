@@ -47,11 +47,15 @@ pub fn network_options() -> Dictionary<'static> {
 }
 
 /// Open the stream at `url` with `network_options`, giving up once
-/// `interrupt` says to.
+/// `interrupt` says to: not connecting at all where it says so already,
+/// as FFmpeg connects before it first asks.
 pub fn input_stream<P: AsRef<Path> + ?Sized>(
     url: &P,
-    interrupt: impl FnMut() -> bool + Send + 'static,
+    mut interrupt: impl FnMut() -> bool + Send + 'static,
 ) -> Result<Input, Error> {
+    if interrupt() {
+        return Err(Error::Exit);
+    }
     format::input_with_interrupt_and_dictionary(url, interrupt, network_options())
 }
 

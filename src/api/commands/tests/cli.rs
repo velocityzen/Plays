@@ -3,6 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use gpui::TestAppContext;
 
 use super::*;
+use crate::files::permissions_hold_here;
 use crate::settings::Settings;
 use crate::ui::testing;
 
@@ -207,6 +208,9 @@ fn an_alert_copies_the_command_that_installs_it_where_plays_cant(cx: &mut TestAp
 
 #[test]
 fn a_folder_it_cant_write_to_says_what_to_type_instead() {
+    if !permissions_hold_here() {
+        return;
+    }
     let folder = folder("shut");
     fs::set_permissions(&*folder, fs::Permissions::from_mode(0o500)).unwrap();
     let program = Path::new("/Applications/Plays.app/Contents/MacOS/plays");

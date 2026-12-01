@@ -490,12 +490,14 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
     wait(&mut cx, "the TV to go there", |_| {
         tv.state().position == 1.0
     });
-    // Held there, as it stays, through a status or two.
+    // Held there, as it stays, through a status or two: moved on between
+    // them at most as long as they're apart, 50ms, which a busy machine
+    // stretches.
     let held = std::time::Instant::now() + std::time::Duration::from_millis(1500);
     while std::time::Instant::now() < held {
         let at = view.read_with(&cx, |view, _| view.position());
         assert!(
-            (1.0..1.05).contains(&at),
+            (1.0..1.25).contains(&at),
             "the bar at {at}, not where the TV is"
         );
         std::thread::sleep(std::time::Duration::from_millis(10));

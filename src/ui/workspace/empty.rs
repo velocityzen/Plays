@@ -75,21 +75,23 @@ impl Workspace {
         // A press on what's under it is its own, not the window's. Faded
         // out, it takes none.
         let under = div()
-            .w(EMPTY_WIDTH)
             .opacity(frame.buttons)
             .when(frame.buttons <= 0., Styled::invisible)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let under = if self.url_form_open {
-            under.child(self.url_form.clone())
+            under.w(EMPTY_WIDTH).child(self.url_form.clone())
         } else {
+            // Two columns alike, each as wide as the wider button, as one
+            // whose shortcut is spelled out, Ctrl+Shift+O, needs.
             under
-                .flex()
+                .min_w(EMPTY_WIDTH)
+                .grid()
+                .grid_cols(2)
                 .gap_2()
                 .child(
                     Button::new("open-empty", "Open")
                         .wide()
                         .shortcut(open_shortcut)
-                        .flex_1()
                         .justify_center()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send("window.open_files", Value::Null, cx);
@@ -99,7 +101,6 @@ impl Workspace {
                     Button::new("open-url-empty", "Open URL")
                         .wide()
                         .shortcut(url_shortcut)
-                        .flex_1()
                         .justify_center()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send("window.open_url", Value::Null, cx);

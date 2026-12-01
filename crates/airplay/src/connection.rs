@@ -22,9 +22,10 @@ pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 const USER_AGENT: &str = "AirPlay/550.10";
 
-/// A connection, plain or encrypted. Reads from its TCP stream end by the
-/// deadline last started, which is under the encryption: a frame is read
-/// as one, and each byte of it isn't to have all the time left afresh.
+/// A connection, plain or encrypted. Reads from and writes to its TCP
+/// stream end by the deadline last started, which is under the
+/// encryption: a frame is read as one, and each byte of it isn't to have
+/// all the time left afresh.
 pub(crate) enum Link {
     Plain(Deadline<TcpStream>),
     Sealed(Sealed<Deadline<TcpStream>>),
@@ -172,9 +173,6 @@ impl Connection {
     pub fn open(addresses: &[SocketAddr]) -> Result<Self> {
         let (stream, remote) = network::connect_first(addresses, CONNECT_TIMEOUT)?;
         stream.set_nodelay(true)?;
-        // A receiver that stops reading holds a request no longer than one
-        // that doesn't answer.
-        stream.set_write_timeout(Some(REPLY_TIMEOUT))?;
         Ok(Self {
             local: stream.local_addr()?.ip(),
             link: Some(Link::plain(stream)),
@@ -327,9 +325,10 @@ fn turned_away(err: Error) -> Error {
     }
 }
 
-/// Write a request, and read what comes back, which is to come whole
-/// within `REPLY_TIMEOUT`.
+/// Write a request, which is to go whole within `REPLY_TIMEOUT`, and read
+/// what comes back, which is to come whole within it after.
 fn round_trip(link: &mut Link, reader: &mut Reader, request: &[u8]) -> Result<Response> {
+    link.deadline(REPLY_TIMEOUT);
     link.write_all(request)?;
     link.deadline(REPLY_TIMEOUT);
     let response = reader

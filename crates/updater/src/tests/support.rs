@@ -14,6 +14,20 @@ use url::Url;
 
 use crate::package::remove;
 
+/// Whether a file's permissions keep this process out: not when it's root,
+/// which goes anywhere. A test that needs them says so where they don't.
+#[cfg(unix)]
+pub(crate) fn permissions_hold_here() -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    // A folder made now is this process's user's.
+    let hold = fs::metadata(&Scratch::new().0).unwrap().uid() != 0;
+    if !hold {
+        eprintln!("root goes past permissions: not checked");
+    }
+    hold
+}
+
 /// A folder of a test's own, gone once it's dropped.
 pub(crate) struct Scratch(pub PathBuf);
 

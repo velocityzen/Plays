@@ -131,6 +131,22 @@ impl Framing for Turned {
     }
 }
 
+/// Whether the font `family` is installed here, as a test drawing with it
+/// needs: said where it isn't.
+pub(crate) fn installed(family: &str) -> bool {
+    let cx = gpui::TestAppContext::with_native_text();
+    let here = cx.update(|cx| {
+        cx.text_system()
+            .font_id(&gpui::font(family.to_owned()))
+            .is_ok()
+    });
+    cx.quit();
+    if !here {
+        eprintln!("no {family} font here: not checked");
+    }
+    here
+}
+
 #[track_caller]
 pub(crate) fn near(seen: f32, expected: f32, slack: f32) {
     assert!(

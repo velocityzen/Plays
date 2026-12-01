@@ -7,6 +7,7 @@ use super::*;
 use crate::media::details::{AudioDetails, ContainerDetails, VideoDetails};
 use crate::settings::{PanelLook, Settings};
 use crate::ui::testing::{self, find, fixture};
+use crate::ui::workspace::TOOLBAR_SPACE;
 
 #[test]
 fn numbers_read_as_people_write_them() {
@@ -286,8 +287,9 @@ fn a_console_too_short_for_its_lines_scrolls_to_them(cx: &mut TestAppContext) {
 fn the_console_stays_within_its_block_above_the_controls(cx: &mut TestAppContext) {
     let (mut cx, block) = console_on(cx);
     let clearance = block.read_with(&cx, |view, _| view.subtitle_clearance());
+    // Blocks so big, under the toolbar where there's one.
     for (width, height) in [(900., 700.), (300., 220.), (200., 160.)] {
-        cx.simulate_resize(size(px(width), px(height)));
+        cx.simulate_resize(size(px(width), px(height) + TOOLBAR_SPACE));
         let room = find(&mut cx, "block-0");
         let console = find(&mut cx, "console");
         assert!(

@@ -394,6 +394,11 @@ fn an_update_downloaded_again_is_taken_from_the_downloads() {
 fn an_install_in_a_folder_that_cant_be_written_to_isnt_updated() {
     use std::os::unix::fs::PermissionsExt;
 
+    use crate::support::permissions_hold_here;
+
+    if !permissions_hold_here() {
+        return;
+    }
     let setup = Setup::new();
     let bin = setup.scratch.join("bin");
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o555)).unwrap();

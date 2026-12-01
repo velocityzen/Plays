@@ -8,11 +8,11 @@ use crate::ass::{self as script, Dialogue, Edge, Script};
 use crate::cue::{CueContent, Fonts};
 use crate::render::layout::{Framing, text_marks};
 use crate::render::raster;
-use crate::render::testing::{Canvas, GREY, Turned, Upright, canvas, extent, near};
+use crate::render::testing::{Canvas, GREY, Turned, Upright, canvas, extent, installed, near};
 use crate::style::SubtitleStyle;
 use crate::ycbcr::{Matrix, YCbCr};
 
-/// A font every test machine has.
+/// A font every Mac has, which the tests that need it check for.
 const FONT: &str = "Helvetica";
 
 /// `lines` (each a style's name and text) of a script 640 × 360 whose
@@ -573,6 +573,9 @@ fn an_outline_is_one_shape_cut_out_under_a_see_through_fill() {
 
 #[test]
 fn an_underline_is_outlined_shadowed_and_cut_out_with_its_letters() {
+    if !installed(FONT) {
+        return;
+    }
     let style = SubtitleStyle::default();
     let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
     // Between two letters, where only the underline goes, at its middle.
@@ -623,9 +626,14 @@ fn a_wide_outline_goes_all_around_a_small_letter() {
 fn an_emojis_outline_is_its_outline_in_the_outlines_color() {
     let style = SubtitleStyle::default();
     let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
+    let face = |canvas: &Canvas| extent(canvas, |[r, g, b]| r > 50000 && g > 35000 && b < 30000);
+    if face(&draw("\u{1F600}")).is_none() {
+        eprintln!("no font here draws emoji in color: not checked");
+        return;
+    }
     let outlined = draw("{\\bord6\\3c&H0000FF&}\u{1F600}");
     let red = extent(&outlined, |[r, g, b]| r > 54000 && g < 11000 && b < 11000);
-    let yellow = extent(&outlined, |[r, g, b]| r > 50000 && g > 35000 && b < 30000);
+    let yellow = face(&outlined);
     let [left, top, right, bottom] = red.expect("a red outline");
     let [face_left, face_top, face_right, face_bottom] = yellow.expect("its face");
     // All around its face, not copies of it.
@@ -1119,6 +1127,9 @@ fn a_cluster_of_glyphs_is_set_apart_as_one() {
 
 #[test]
 fn letters_set_apart_are_not_ligatures() {
+    if !installed(FONT) {
+        return;
+    }
     let text = &texts(FONT, &[("Default", r"fi{\fsp1}fi{\fsp0}fi")])[0];
     let font = gpui::font(FONT);
     let unligated: Vec<bool> = runs(text, 0..text.text.len(), (&|_| &font, None), fill_of)
@@ -1132,6 +1143,9 @@ fn letters_set_apart_are_not_ligatures() {
 
 #[test]
 fn letters_are_kerned_only_as_the_script_says() {
+    if !installed(FONT) {
+        return;
+    }
     let spaced = |info: &str, text: &str| {
         let script = script_with(FONT, info);
         let line = format!("0,0,Default,,0,0,0,,{text}");
@@ -1339,6 +1353,9 @@ fn borderstyle_4_is_one_box_behind_the_whole_line_and_no_shadow() {
 
 #[test]
 fn underlines_and_strikethroughs_rule_across_the_letters() {
+    if !installed(FONT) {
+        return;
+    }
     let style = SubtitleStyle::default();
     let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
     let plain = draw("HH HH");
@@ -1612,6 +1629,9 @@ fn outlines_ring_their_letters_more_densely_the_wider_they_are() {
 
 #[test]
 fn a_font_not_installed_is_the_one_the_settings_give() {
+    if !(installed(FONT) && installed("Georgia")) {
+        return;
+    }
     // Not the one gpui falls back to, so it shows which was taken.
     let style = SubtitleStyle {
         font: "Georgia".to_owned(),
@@ -2011,6 +2031,9 @@ fn scrolled_at(effect: &str, text: &str, since: f64) -> Option<[f32; 4]> {
 
 #[test]
 fn a_banner_goes_across_a_unit_each_delay() {
+    if !installed(FONT) {
+        return;
+    }
     let still = ink(&drawn(
         texts(FONT, &[("Default", "HHHH")]),
         &SubtitleStyle::default(),
@@ -2159,6 +2182,16 @@ fn a_scroll_goes_up_or_down_between_its_heights_only() {
 /// Where macOS keeps the fonts these tests rename.
 const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental";
 
+/// Whether macOS's fonts, which these tests rename and draw with, are
+/// here: said where they aren't.
+fn macs_fonts_here() -> bool {
+    let here = std::path::Path::new(SUPPLEMENTAL).is_dir();
+    if !here {
+        eprintln!("no {SUPPLEMENTAL} here: not checked");
+    }
+    here
+}
+
 /// The font file at `path` with `from` in its names `to` instead, as long
 /// as it: a font no machine has.
 fn renamed(path: &str, from: &str, to: &str) -> Vec<u8> {
@@ -2244,6 +2277,9 @@ fn widths(lines: &[(&Script, &str)]) -> Vec<f32> {
 
 #[test]
 fn fonts_a_script_brings_are_drawn_with_by_their_family_in_any_case() {
+    if !macs_fonts_here() {
+        return;
+    }
     let font = renamed(&format!("{SUPPLEMENTAL}/Verdana.ttf"), "Verdana", "Playsan");
     let (verdana, brings) = (script_in("Verdana"), script_bringing("Playsan", &font));
     let lower = script_bringing("playsan", &font);
@@ -2257,6 +2293,9 @@ fn fonts_a_script_brings_are_drawn_with_by_their_family_in_any_case() {
 
 #[test]
 fn fonts_are_found_by_their_full_and_postscript_names_too() {
+    if !macs_fonts_here() {
+        return;
+    }
     let font = renamed(&format!("{SUPPLEMENTAL}/Arial Bold.ttf"), "Arial", "Plays");
     let text = "Subtitles here";
     let brought = ["Plays Bold", "plays bold", "Plays-BoldMT", "Plays"]
@@ -2278,6 +2317,9 @@ fn fonts_are_found_by_their_full_and_postscript_names_too() {
 
 #[test]
 fn a_files_fonts_and_each_of_a_collection_are_drawn_with_those_that_load() {
+    if !macs_fonts_here() {
+        return;
+    }
     let font = renamed("/System/Library/Fonts/Times.ttc", "Times", "Plays");
     let fonts = Fonts::new(vec![b"not a font".to_vec(), font], None);
     let (brings, times) = (script_in("Plays").with_fonts(fonts), script_in("Times"));
@@ -2301,6 +2343,9 @@ fn a_files_fonts_and_each_of_a_collection_are_drawn_with_those_that_load() {
 
 #[test]
 fn a_font_brought_is_drawn_with_in_place_of_one_installed_of_its_name() {
+    if !macs_fonts_here() {
+        return;
+    }
     let font = renamed(&format!("{SUPPLEMENTAL}/Verdana.ttf"), "Verdana", "Georgia");
     let (georgia, brings) = (script_in("Georgia"), script_bringing("Georgia", &font));
     let text = "Subtitles here";
@@ -2315,6 +2360,9 @@ fn a_font_brought_is_drawn_with_in_place_of_one_installed_of_its_name() {
 
 #[test]
 fn fonts_found_for_a_brought_fonts_names_before_are_found_again() {
+    if !macs_fonts_here() {
+        return;
+    }
     let font = renamed(
         &format!("{SUPPLEMENTAL}/Georgia Bold.ttf"),
         "Georgia",
@@ -2365,6 +2413,9 @@ fn verdana_with_win(name: &str, win: [i16; 2]) -> Vec<u8> {
 
 #[test]
 fn a_line_is_as_tall_as_its_fonts_win_ascent_and_descent_or_else_its_ascent_and_descent() {
+    if !macs_fonts_here() {
+        return;
+    }
     // How big a line 36 tall is drawn, and its ascent and descent, the
     // same for the next line in it.
     let sized = |name: &str, win: [i16; 2]| {
@@ -2451,6 +2502,9 @@ fn runs_drawn(style: &str, text: &str) -> Vec<[f32; 3]> {
 
 #[test]
 fn each_run_is_drawn_in_its_own_font_and_size_on_its_rows_baseline() {
+    if !(installed(FONT) && installed("Courier")) {
+        return;
+    }
     let [[size, baseline, _]] = runs_drawn("Default", "H")[..] else {
         panic!("one run");
     };
@@ -2570,6 +2624,9 @@ fn a_runs_rules_and_box_are_as_big_as_its_letters() {
 
 #[test]
 fn a_lines_baseline_is_its_fonts_win_ascent_down() {
+    if !macs_fonts_here() {
+        return;
+    }
     // The top of its letters, drawn.
     let top = |name: &str, win: [i16; 2]| {
         let script = script_bringing(name, &verdana_with_win(name, win));

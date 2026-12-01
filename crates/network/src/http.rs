@@ -308,18 +308,38 @@ impl<T: ReadTimeout + ?Sized> ReadTimeout for &mut T {
     }
 }
 
-/// Reads from a stream until a deadline, each read waiting only as long
-/// as is left: a device sending a byte at a time takes no longer than a
-/// whole message may. Writes go straight through.
+/// What can be told how long a write may wait: a TCP stream, or a borrow
+/// of one.
+pub trait WriteTimeout {
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+}
+
+impl WriteTimeout for TcpStream {
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_write_timeout(self, timeout)
+    }
+}
+
+impl<T: WriteTimeout + ?Sized> WriteTimeout for &T {
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        (**self).set_write_timeout(timeout)
+    }
+}
+
+/// Reads from and writes to a stream until a deadline, each waiting only
+/// as long as is left: a device sending a byte at a time takes no longer
+/// than a whole message may, nor one reading a few at a time, as a write
+/// timing out on Linux hands back what it sent and goes on.
 pub struct Deadline<S> {
     stream: S,
-    /// None while there's none: reads then wait as long as the stream's
-    /// own timeout says.
+    /// None while there's none: reads and writes then wait as long as the
+    /// stream's own timeouts say.
     until: Option<Instant>,
 }
 
 impl<S> Deadline<S> {
-    /// Reads from `stream` that are to be done `within` from now.
+    /// Reads from and writes to `stream` that are to be done `within` from
+    /// now.
     pub fn new(stream: S, within: Duration) -> Self {
         Self {
             stream,
@@ -335,8 +355,8 @@ impl<S> Deadline<S> {
         }
     }
 
-    /// Reads from now on are to be done `within` from now: for the next
-    /// message on a connection that carries many.
+    /// Reads and writes from now on are to be done `within` from now: for
+    /// the next message on a connection that carries many.
     pub fn start(&mut self, within: Duration) {
         self.until = Instant::now().checked_add(within);
     }
@@ -346,24 +366,38 @@ impl<S> Deadline<S> {
     }
 }
 
+impl<S> Deadline<S> {
+    /// How long is left till the deadline, if there is one: an error once
+    /// it's past.
+    fn left(&self) -> io::Result<Option<Duration>> {
+        let Some(until) = self.until else {
+            return Ok(None);
+        };
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "no whole message in time",
+            ));
+        }
+        Ok(Some(left))
+    }
+}
+
 impl<S: Read + ReadTimeout> Read for Deadline<S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if let Some(until) = self.until {
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "no whole message in time",
-                ));
-            }
+        if let Some(left) = self.left()? {
             self.stream.set_read_timeout(Some(left))?;
         }
         self.stream.read(buf)
     }
 }
 
-impl<S: Write> Write for Deadline<S> {
+impl<S: Write + WriteTimeout> Write for Deadline<S> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(left) = self.left()? {
+            self.stream.set_write_timeout(Some(left))?;
+        }
         self.stream.write(buf)
     }
 

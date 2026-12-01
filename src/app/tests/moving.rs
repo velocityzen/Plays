@@ -1,7 +1,7 @@
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 
 use super::*;
-use crate::files::test_folder;
+use crate::files::{permissions_hold_here, test_folder};
 
 /// An app bundle at `path`: a program, its resources in a folder only its
 /// owner and group read, and a link among them.
@@ -97,6 +97,9 @@ fn plays_moves_to_applications_from_where_it_was_downloaded() {
 
 #[test]
 fn plays_moves_to_the_home_folders_applications_where_the_other_cant_be_written_to() {
+    if !permissions_hold_here() {
+        return;
+    }
     let folder = test_folder("moving-home");
     let moving = downloaded(&folder);
     read_only(&folder.join("Applications"));
@@ -107,6 +110,9 @@ fn plays_moves_to_the_home_folders_applications_where_the_other_cant_be_written_
 
 #[test]
 fn plays_moves_nowhere_where_no_applications_can_be_written_to() {
+    if !permissions_hold_here() {
+        return;
+    }
     let folder = test_folder("moving-nowhere");
     let moving = downloaded(&folder);
     for into in &moving.into {
@@ -159,6 +165,9 @@ fn an_app_on_another_disk_is_copied_and_removed() {
 
 #[test]
 fn an_app_on_a_disk_that_cant_be_written_to_is_copied_and_left() {
+    if !permissions_hold_here() {
+        return;
+    }
     let folder = test_folder("moving-carried-left");
     app(&folder.join("From.app"));
     writable_folders(&folder.join("From.app"), false);
@@ -175,6 +184,9 @@ fn an_app_on_a_disk_that_cant_be_written_to_is_copied_and_left() {
 
 #[test]
 fn an_app_that_cant_be_copied_whole_leaves_no_part_of_it() {
+    if !permissions_hold_here() {
+        return;
+    }
     let folder = test_folder("moving-carried-not");
     app(&folder.join("From.app"));
     let icon = folder.join("From.app/Contents/Resources/icon");

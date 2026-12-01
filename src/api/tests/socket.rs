@@ -27,7 +27,7 @@ use super::protocol::{Ask, Heard};
 use super::server::LONGEST;
 use super::*;
 use crate::api::{self, Error, Invocation, Target};
-use crate::files;
+use crate::files::{self, permissions_hold_here};
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -396,8 +396,7 @@ fn a_folder_of_this_users_others_can_only_read_is_used_as_it_is() {
 
 #[test]
 fn another_users_folder_isnt_used() {
-    // SAFETY: geteuid has no preconditions and can't fail.
-    if unsafe { libc::geteuid() } == 0 {
+    if !permissions_hold_here() {
         return;
     }
     let path = Path::new("/usr/plays-test.sock");
@@ -1503,6 +1502,9 @@ fn a_command_with_the_socket_of_a_plays_gone_starts_another() {
 
 #[test]
 fn a_plays_that_cant_be_reached_for_another_reason_isnt_started() {
+    if !permissions_hold_here() {
+        return;
+    }
     let path = socket("denied");
     let folder = path.parent().unwrap();
     fs::create_dir_all(folder).unwrap();

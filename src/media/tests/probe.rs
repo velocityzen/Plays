@@ -121,6 +121,9 @@ fn turned() -> PathBuf {
             "testsrc=size=320x240:rate=25:duration=1",
             "-vf",
             "setparams=range=pc",
+            // The encoder's too: ffmpeg 6 doesn't take it from the frames.
+            "-color_range",
+            "pc",
             "-c:v",
             "libx264",
         ],

@@ -230,12 +230,12 @@ fn reads_and_writes_the_settings_file() {
     // Missing commands keep their defaults; unknown ones and bad keys go;
     // a command may be named by its id.
     let read: Hotkeys = serde_json::from_str(
-        r#"{"play_pause": ["k", "bad key"], "dance": ["d"], "loop": ["cmd-l"],
+        r#"{"play_pause": ["k", "bad key"], "dance": ["d"], "loop": ["alt-l"],
             "block.playback.restart": ["shift-k"]}"#,
     )
     .unwrap();
     assert_eq!(read.keys("block.playback.play_pause"), ["k"]);
-    assert_eq!(read.keys("block.playback.loop.toggle"), ["cmd-l"]);
+    assert_eq!(read.keys("block.playback.loop.toggle"), ["alt-l"]);
     assert_eq!(read.keys("block.playback.restart"), ["shift-k"]);
     assert_eq!(
         read.keys("block.audio.mute.toggle"),
@@ -311,7 +311,11 @@ fn every_name_saved_before_commands_had_ids_still_names_one() {
         "volume_down_all",
         "mute_all",
     ];
-    for name in earlier {
+    // Picture in picture is macOS's alone.
+    let here = earlier
+        .into_iter()
+        .filter(|&name| cfg!(target_os = "macos") || name != "picture_in_picture");
+    for name in here {
         let read: Hotkeys = serde_json::from_value(json!({ name: ["f13"] })).unwrap();
         let named = read
             .0

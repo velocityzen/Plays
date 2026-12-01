@@ -791,10 +791,14 @@ fn rows_fill_the_list_as_wide_as_the_field_and_end_in_their_keys(cx: &mut TestAp
         keys.left() > row.center().x,
         "its keys at its end: {keys:?} in {row:?}"
     );
-    assert_near(
+    // Within a pixel: the keys' box is whole pixels wide, their text not.
+    let (end, start) = (
         row.right() - keys.right(),
         name.left() - row.left() - CHECK_WIDTH - px(8.),
-        "as far from its end as its name, the check aside, from its start",
+    );
+    assert!(
+        (end - start).abs() < px(1.),
+        "as far from its end as its name, the check aside, from its start: {end:?}, not {start:?}"
     );
 }
 

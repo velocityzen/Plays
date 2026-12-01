@@ -449,8 +449,8 @@ pub mod layout {
     pub const LOGO_DROP_OPACITY: f32 = 0.8;
     /// Between the logo and the open buttons, or the URL form, under it.
     pub const EMPTY_GAP: Pixels = px(24.);
-    /// How wide the open buttons are together, each half, and the URL
-    /// form.
+    /// How wide the URL form is, and the open buttons together at least,
+    /// each half.
     pub const EMPTY_WIDTH: Pixels = px(320.);
 }
 

@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::os::fd::AsFd as _;
+use std::sync::OnceLock;
 
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
@@ -21,15 +22,21 @@ thread_local! {
     static GPUS: RefCell<HashMap<(u32, u32), Gpu>> = RefCell::default();
 }
 
+/// Whether there's a GPU here that imports DMA-BUFs' images, as these
+/// tests need: lavapipe, `VK_DRIVER_FILES` naming it, where there's a
+/// `/dev/udmabuf`.
+fn imports_here() -> bool {
+    static HERE: OnceLock<bool> = OnceLock::new();
+    let here = *HERE.get_or_init(|| Gpu::new((16, 10)).is_ok_and(|gpu| gpu.imports_planes()));
+    if !here {
+        eprintln!("no GPU here that imports DMA-BUFs' images: not checked");
+    }
+    here
+}
+
 /// The GPU, for frames `size` big, which imports frames' planes.
 fn new_gpu(size: (u32, u32)) -> Gpu {
-    let gpu = Gpu::new(size).expect("a GPU");
-    assert!(
-        gpu.imports_planes(),
-        "the GPU can't import DMA-BUFs' images: run these on lavapipe, VK_DRIVER_FILES naming it, \
-         where there's a /dev/udmabuf"
-    );
-    gpu
+    Gpu::new(size).expect("a GPU, as there was one to check it imports")
 }
 
 /// With the GPU for frames `size` big.
@@ -233,6 +240,9 @@ fn blended_both_ways(
 /// in.
 #[test]
 fn a_frame_is_exported_and_taken_back_as_it_was() {
+    if !imports_here() {
+        return;
+    }
     for ten_bit in [false, true] {
         let mut next = 0u16;
         let frame = filled((17, 11), ten_bit, || {
@@ -249,6 +259,9 @@ fn a_frame_is_exported_and_taken_back_as_it_was() {
 /// the CPU.
 #[hegel::test]
 fn any_image_is_blended_within_a_code_of_the_cpus_blend(tc: TestCase) {
+    if !imports_here() {
+        return;
+    }
     let Case {
         frame,
         image,
@@ -267,6 +280,9 @@ fn any_image_is_blended_within_a_code_of_the_cpus_blend(tc: TestCase) {
 /// each other, where the CPU averaged each image's apart.
 #[test]
 fn a_sets_images_are_each_blended_within_a_code_of_the_cpus_blend() {
+    if !imports_here() {
+        return;
+    }
     let placement = ((48, 26), [0.0, 1.0]);
     let luma = |frame: &frame::Video| samples(frame)[..48 * 26].to_vec();
     for ten_bit in [false, true] {
@@ -291,6 +307,9 @@ fn a_sets_images_are_each_blended_within_a_code_of_the_cpus_blend() {
 /// whose chroma samples cover a pixel or two.
 #[test]
 fn odd_frames_are_blended_into_to_their_edges() {
+    if !imports_here() {
+        return;
+    }
     let whole = odd_whole();
     for ten_bit in [false, true] {
         let frame = filled((17, 11), ten_bit, || if ten_bit { 400 } else { 100 });
@@ -314,6 +333,9 @@ fn odd_frames_are_blended_into_to_their_edges() {
 /// into frames: an image's, but for its clear border.
 #[test]
 fn the_gpu_finds_the_bounds_of_whats_drawn() {
+    if !imports_here() {
+        return;
+    }
     let coding = Coding::of(None, 10);
     let placement = ((16, 10), [0.0, 1.0]);
     with_gpu((16, 10), |gpu| {
@@ -342,6 +364,9 @@ fn the_gpu_finds_the_bounds_of_whats_drawn() {
 /// nor once an image all of whose pixels are clear is.
 #[test]
 fn nothing_drawn_blends_nothing() {
+    if !imports_here() {
+        return;
+    }
     let mut gpu = new_gpu((16, 10));
     let frame = filled((16, 10), false, || 77);
     let exported = Exported::new(gpu.context(), &frame);
@@ -358,6 +383,9 @@ fn nothing_drawn_blends_nothing() {
 /// that aren't in their DMA-BUF.
 #[test]
 fn planes_that_dont_fit_are_an_error() {
+    if !imports_here() {
+        return;
+    }
     let coding = Coding::of(None, 10);
     with_gpu((16, 10), |gpu| {
         gpu.images(&[bordered()], ((16, 10), [0.0, 1.0]), &coding)
@@ -377,6 +405,9 @@ fn planes_that_dont_fit_are_an_error() {
 /// code or two of the CPU's raster (`text_cases`).
 #[test]
 fn text_is_blended_within_a_code_of_the_cpus() {
+    if !imports_here() {
+        return;
+    }
     let cx = TestAppContext::with_native_text();
     let fonts = cx.update(|cx| cx.text_system().clone());
     let text_system = WindowTextSystem::new(Arc::clone(&fonts));

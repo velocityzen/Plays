@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::api::events::cues;
 use crate::api::socket::tests::{serving, socket, talk};
+use crate::files::permissions_hold_here;
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;
@@ -277,6 +278,9 @@ fn a_wait_longer_than_anything_lasts_as_long_as_it_takes() {
 
 #[test]
 fn with_control_off_a_plays_that_cant_be_reached_for_another_reason_says_why() {
+    if !permissions_hold_here() {
+        return;
+    }
     let path = socket("cli-off-denied");
     let folder = path.parent().unwrap().to_owned();
     fs::create_dir_all(&folder).unwrap();
@@ -1459,7 +1463,7 @@ fn settings_are_listed_read_and_changed(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_keymap_lists_the_keys_commands_have_now(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("cli-keymap", cx);
-    let keys = r#"{"block.playback.play_pause": ["cmd-p"]}"#;
+    let keys = r#"{"block.playback.play_pause": ["alt-p"]}"#;
     let path_now = path.clone();
     let ran = talk(&mut cx, move || {
         command_line(
@@ -1479,13 +1483,18 @@ fn the_keymap_lists_the_keys_commands_have_now(cx: &mut TestAppContext) {
         .iter()
         .find(|line| line.contains(" block.playback.play_pause "))
         .unwrap();
+    let shown = if cfg!(target_os = "macos") {
+        "⌥P "
+    } else {
+        "Alt+P "
+    };
     assert!(
-        play.starts_with("⌘P ") && play.ends_with("Play/Pause"),
+        play.starts_with(shown) && play.ends_with("Play/Pause"),
         "{play}"
     );
     let keymap = plays(&mut cx, &path, &["--json", "keymap"]).json();
     let play = listed(&keymap).find(|command| command["command"] == "block.playback.play_pause");
-    assert_eq!(play.unwrap()["keys"], json!(["cmd-p"]));
+    assert_eq!(play.unwrap()["keys"], json!(["alt-p"]));
 }
 
 #[gpui::test]

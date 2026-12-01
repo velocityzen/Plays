@@ -214,6 +214,18 @@ pub fn test_folder(name: &str) -> PathBuf {
     gone_as_test_ends(folder)
 }
 
+/// Whether a file's permissions keep this process out: not when it's root,
+/// which goes anywhere. A test that needs them says so where they don't.
+#[cfg(test)]
+pub fn permissions_hold_here() -> bool {
+    // SAFETY: geteuid has no preconditions and can't fail.
+    let hold = unsafe { libc::geteuid() } != 0;
+    if !hold {
+        eprintln!("root goes past permissions: not checked");
+    }
+    hold
+}
+
 #[cfg(test)]
 pub use test_folders::gone_as_test_ends;
 

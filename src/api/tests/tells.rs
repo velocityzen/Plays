@@ -694,7 +694,9 @@ fn check(namespace: &str, cx: &mut TestAppContext) {
     });
     let settings = cx.update(|cx| cx.global::<Settings>().clone());
     let mut wrong = Vec::new();
-    let specs = all().filter(|spec| spec.namespace() == namespace && !spec.query);
+    // Those this system hasn't, as Picture in Picture off macOS, aren't run.
+    let specs =
+        all().filter(|spec| spec.namespace() == namespace && !spec.query && (spec.available)());
     for spec in specs {
         if NOT_RUN.iter().any(|&(id, _)| id == spec.id) {
             assert!(spec.tells.is_empty(), "{} isn't run to hear it", spec.id);

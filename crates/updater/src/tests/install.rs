@@ -238,6 +238,11 @@ fn a_folder_that_can_be_written_to_is_left_as_it_was() {
 fn a_folder_that_cant_be_written_to_says_so() {
     use std::os::unix::fs::PermissionsExt;
 
+    use crate::support::permissions_hold_here;
+
+    if !permissions_hold_here() {
+        return;
+    }
     let scratch = Scratch::new();
     fs::create_dir(scratch.join("bin")).unwrap();
     fs::set_permissions(scratch.join("bin"), fs::Permissions::from_mode(0o555)).unwrap();
