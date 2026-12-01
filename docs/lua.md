@@ -89,7 +89,8 @@ print(block.title, block.position, block.duration)
 - On the script's window, or its block, as the command acts on one.
   `window_id` and `block_id` among its arguments name another, by id,
   label or number.
-- What the command hands back, alone. `plays.null`: null, to send one.
+- What the command hands back, alone; `true` from one that hands back
+  nothing, as Lua's own `os.remove` does. `plays.null`: null, to send one.
 - Each feature turned on and off, as looping or full screen, has three:
   `<feature>.toggle`, `.on` and `.off`. `.on` and `.off` leave it as it
   is if it is already.
@@ -101,6 +102,7 @@ print(block.title, block.position, block.duration)
 local window, why = plays.window.inspect{window_id = "Kitchen"}
 if not window then plays.log(why) end  -- no window Kitchen
 window = assert(plays.window.inspect{window_id = "Kitchen"})
+assert(plays.window.rename{label = "Den"})  -- true, or ends it, saying why
 ```
 
 ## Sleeping and waiting

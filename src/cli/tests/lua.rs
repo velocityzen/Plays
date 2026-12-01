@@ -177,16 +177,21 @@ fn a_script_calls_commands_on_its_window_and_block(cx: &mut TestAppContext) {
     let code = "local found, why = plays.call('playback.nope'); return {found == nil, why}";
     let ran = plays(&mut cx, &path, &["do", "-e", code]);
     assert_eq!(ran.json(), json!([true, "no command playback.nope"]));
-    // The value alone, as Lua's own functions hand it back; nil and why
-    // only as it fails.
+    // The value alone, as Lua's own functions hand it back, and true from
+    // one that returns nothing, so assert passes it; nil and why only as
+    // it fails.
     let code = "return {select('#', plays.window.ls()), select('#', plays.call('playback.nope'))}";
     let ran = plays(&mut cx, &path, &["do", "-e", code]);
     assert_eq!(ran.json(), json!([1, 2]), "{ran:?}");
-    let code = "local _, why = plays.block.playback.play_pause(); return why";
+    let code = "local renamed = assert(plays.window.rename{label = 'Stage'}); \
+                return {renamed, select('#', plays.call('window.rename', {label = 'Stage'}))}";
+    let ran = plays(&mut cx, &path, &["do", "-e", code]);
+    assert_eq!(ran.json(), json!([true, 1]), "{ran:?}");
+    let code = "local paused, why = plays.block.playback.play_pause(); return {paused == nil, why}";
     let ran = plays(&mut cx, &path, &["do", "-e", code]);
     assert_eq!(
         ran.json(),
-        json!(format!("no block in window {id}")),
+        json!([true, format!("no block in window {id}")]),
         "{ran:?}"
     );
     let code = "local _, why = plays.window.inspect{window_id = 'Kitchen'}; return why";

@@ -14,13 +14,6 @@ local seconds = plays.args.seconds or 10
 assert(type(folder) == "string", "give the folder: folder=/path/to/videos")
 assert(type(seconds) == "number" and seconds > 0, "seconds: a number above 0")
 
--- A call that fails hands back nil and why; one with nothing to hand
--- back, nil alone. `must` ends the script at a failure, saying why.
-local function must(value, why)
-  if why ~= nil then error(why, 0) end
-  return value
-end
-
 -- The folder's full path, as app.open takes them.
 if folder:sub(1, 1) == "~" then folder = os.getenv("HOME") .. folder:sub(2) end
 local pwd, why = plays.exec({"pwd", "-P"}, {cwd = folder})
@@ -29,8 +22,8 @@ folder = pwd.stdout:match("[^\n]+")
 
 -- A window of its own, and nothing over the video in it: blocks opened
 -- in it start out so.
-local window = must(plays.window.new()).window
-must(plays.window.set_ui{window_id = window, visible = {}})
+local window = assert(plays.window.new()).window
+assert(plays.window.set_ui{window_id = window, visible = {}})
 
 -- However it stops: Ctrl-C, --for up, an error, no videos left. The
 -- window may be gone, so neither call needs to work.
@@ -44,8 +37,8 @@ end)
 -- Settings say of several files and Autoplay: paused, looping, and from
 -- its start, not where it was left last time. All are in the window by
 -- the first one's block.created. The mark: to hear the first open later.
-local mark = must(plays.mark())
-must(plays.app.open{
+local mark = assert(plays.mark())
+assert(plays.app.open{
   window_id = window, urls = {folder},
   kind = "video", several_files = "together", autoplay = false,
 })
@@ -53,17 +46,15 @@ if not plays.wait("block.created", {window_id = window}, 10) then
   error(folder .. ": no videos in it", 0)
 end
 local blocks = {}
-for _, listed in ipairs(must(plays.block.ls{window_id = window})) do
-  local id = listed.id
-  local block = must(plays.block.inspect{block_id = id})
-  must(plays.block.playback.loop.on{block_id = id})
-  must(plays.block.playback.seek{block_id = id, time = 0})
-  blocks[#blocks + 1] = id
+for _, block in ipairs(assert(plays.block.ls{window_id = window})) do
+  assert(plays.block.playback.loop.on{block_id = block.id})
+  assert(plays.block.playback.seek{block_id = block.id, time = 0})
+  blocks[#blocks + 1] = block.id
 end
 assert(#blocks > 0, "no video opened")
 
 if plays.args.full_screen then
-  must(plays.window.full_screen.on{window_id = window})
+  assert(plays.window.full_screen.on{window_id = window})
 end
 
 -- A cue's name: block `id` reaching `time` seconds into its file.

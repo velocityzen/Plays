@@ -364,9 +364,20 @@ fn call(
     let called = session.borrow_mut().call_on(id, args, target);
     stopping::unless_caught()?;
     match called {
-        Ok(value) => Ok(Answer(Ok(to_lua(lua, &value)?))),
+        Ok(value) => Ok(Answer(Ok(handed_back(lua, id, &value)?))),
         Err(failure) => Ok(Answer(Err(failure.to_string()))),
     }
+}
+
+/// What the command `id`, having worked, hands a script: what it returns,
+/// null as nil; true where it returns nothing, as Lua's own functions do,
+/// so nil is one that failed, or a value that's null.
+fn handed_back(lua: &Lua, id: &str, value: &Value) -> mlua::Result<LuaValue> {
+    let returns_nothing = api::find(id).is_some_and(|spec| spec.returns.is_none());
+    if returns_nothing && value.is_null() {
+        return Ok(LuaValue::Boolean(true));
+    }
+    to_lua(lua, value)
 }
 
 /// What the command `id` acts on: the window and block `window_id` and
