@@ -45,7 +45,9 @@ impl Xdg {
     /// installed, so there's nothing for the MIME types to name.
     pub fn cant(&self) -> Option<String> {
         self.desktop_file(DESKTOP_FILE).is_none().then(|| {
-            "Plays' desktop file isn't installed: script/install-linux installs it".to_owned()
+            "Plays' desktop file isn't installed: the download's install, or \
+             script/install-linux, installs it"
+                .to_owned()
         })
     }
 

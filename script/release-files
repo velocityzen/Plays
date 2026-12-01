@@ -9,8 +9,10 @@
 # - Plays-FROM-to-VERSION-PLATFORM.update: a delta to it from each of the
 #   latest earlier releases on GitHub with a whole update for PLATFORM,
 #   DELTAS of them (3 if unset)
-# - Plays-VERSION-PLATFORM.zip (an app) or .tar.gz (a binary): the install,
-#   as it's downloaded the first time
+# - Plays-VERSION-PLATFORM.zip (an app) or .tar.gz (Linux's binary): the
+#   install, as it's downloaded the first time; the binary in a folder of
+#   its name, with the installer, the desktop file and the icons
+#   (resources/linux), for ./install to put them in place
 #
 # The release workflow (.github/workflows/release.yml) runs it for each
 # platform. Needs gh, to download earlier releases' whole updates.
@@ -66,9 +68,16 @@ for from in $earlier; do
     made=$((made + 1))
 done
 
+download=Plays-$version-$platform
 if [ -d "$install" ]; then
-    ditto -c -k --keepParent "$install" "$out/Plays-$version-$platform.zip"
+    ditto -c -k --keepParent "$install" "$out/$download.zip"
 else
-    tar -czf "$out/Plays-$version-$platform.tar.gz" -C "$(dirname "$install")" "$(basename "$install")"
+    folder=$work/$download
+    mkdir "$folder"
+    install -m 755 "$install" "$folder/plays"
+    install -m 755 resources/linux/install "$folder/install"
+    install -m 644 resources/linux/plays.desktop "$folder/plays.desktop"
+    cp -R resources/linux/icons "$folder/icons"
+    tar -czf "$out/$download.tar.gz" -C "$work" "$download"
 fi
 ls -l "$out"

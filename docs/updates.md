@@ -107,8 +107,8 @@ Each release:
      is released already, or `release.md` is missing or empty
    - builds each of the OS's platforms: `macos-aarch64`, `linux-x86_64`,
      `linux-aarch64`
-   - makes their update files with `script/release-files`, with deltas
-     from each platform's last 3 releases
+   - makes their update files and downloads with `script/release-files`,
+     with deltas from each platform's last 3 releases
    - publishes the release with `release.md` as its notes, tagging the
      commit if it's run by hand
 3. Once the release is published:

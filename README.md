@@ -146,21 +146,34 @@ GPU-accelerated UI framework.
 
 ## Getting Plays
 
-Plays is built from source: see [CONTRIBUTING.md](CONTRIBUTING.md#building).
+Download the latest release from
+[Releases](https://github.com/velocityzen/Plays/releases/latest), with
+FFmpeg built in. Plays updates itself from then on.
 
 ### macOS
 
-`script/bundle-macos` makes `target/release/Plays.app`, with FFmpeg built
-in. Finder then offers it under **Open With**, and its Dock icon takes
+`Plays-VERSION-macos-aarch64.zip`, for Apple silicon: unzip it and open
+Plays.app, which offers to move itself to Applications. It isn't
+notarized yet: the first time, macOS asks you to allow it in System
+Settings → Privacy & Security → **Open Anyway**.
+
+Finder then offers it under **Open With**, and its Dock icon takes
 dropped files. Settings → Default Player makes it the default for the
 formats picked; macOS asks you to confirm each.
 
 ### Linux
 
-`script/install-linux` builds Plays, with FFmpeg built in, and installs it
-for you: `plays` in `~/.local/bin`, with its desktop file and icons, for
-launchers and **Open With**, and for Settings → Default Player to make
-it the default (`xdg-mime`). `--uninstall` takes it out again.
+`Plays-VERSION-linux-x86_64.tar.gz`, or `linux-aarch64`, built on Ubuntu
+24.04 for it and newer distributions:
+
+```bash
+tar -xzf Plays-*-linux-x86_64.tar.gz
+Plays-*-linux-x86_64/install
+```
+
+`install` puts `plays` in `~/.local/bin`, with its desktop file and
+icons, for launchers and **Open With**, and for Settings → Default Player
+to make it the default (`xdg-mime`). `--uninstall` takes them out again.
 
 - A working Vulkan driver, OpenSSL, libva and libvdpau
 - For hardware decoding, your GPU's VA-API driver (`intel-media-va-driver`
@@ -172,6 +185,12 @@ plays video.mp4 song.mp3 https://example.com/live.m3u8
 ```
 
 One Plays runs at a time: `plays FILE…` hands files to the one running.
+
+### From source
+
+See [CONTRIBUTING.md](CONTRIBUTING.md#building). `script/bundle-macos`
+makes `target/release/Plays.app`; on Linux, `script/install-linux` builds
+Plays and installs it as a release's `install` does.
 
 ### Nix
 
