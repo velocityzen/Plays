@@ -184,6 +184,9 @@
         };
       });
 
+      # A NixOS machine to work on Plays from a Mac over SSH (nix/dev-machine.nix).
+      nixosModules.dev-machine = import ./nix/dev-machine.nix;
+
       # Development shell using the project's own static FFmpeg build.
       # Run script/build-ffmpeg once, then cargo run --release.
       devShells = forAllSystems (
@@ -219,6 +222,16 @@
               zlib
               zstd
             ];
+            # What gpui opens at run time, as the package's wrapper finds it.
+            LD_LIBRARY_PATH = lib.makeLibraryPath (
+              with pkgs;
+              [
+                wayland
+                libxkbcommon
+                vulkan-loader
+                libGL
+              ]
+            );
           };
         }
       );

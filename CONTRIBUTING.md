@@ -78,6 +78,13 @@ cargo run --release -- path/to/video.mp4 path/to/song.mp3 https://example.com/li
 builds the flake's package, its tests off, and `nix build .#ffmpeg` its
 FFmpeg alone, with `script/build-ffmpeg` from the sources it pins.
 
+`nix/dev-machine.nix` (the flake's `nixosModules.dev-machine`) makes a
+NixOS machine, or a UTM VM on a Mac, one to build and test Plays on over
+SSH: key logins, sudo without a password, Mesa's Vulkan and VA-API,
+rustup, and what the tests run, at `HOSTNAME.local`. Its header says how a
+machine's configuration takes it in. A repo there with
+`receive.denyCurrentBranch updateInstead` checks out what's pushed to it.
+
 ### One Plays at a time
 
 - With a Plays running, installed or another build, `cargo run -- FILE`
