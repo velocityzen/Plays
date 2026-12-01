@@ -61,10 +61,13 @@ impl Covers {
             Some(Mouse {
                 spot: Spot { display, at: None },
                 at: (at.x, at.y),
-                pressed: buttons != 0,
+                busy: buttons != 0,
             })
         }
     }
+
+    /// Nothing is full screen: macOS says where the mouse is when asked.
+    pub fn forget(&mut self) {}
 
     /// Cover `covers`, and nothing else.
     pub fn show(&mut self, covers: &[Screen], _: f32) {

@@ -61,13 +61,13 @@ fn covers_every_screen_but_those_full_screen_and_the_one_the_mouse_shows() {
 fn the_mouse_shows_a_screen_from_moving_or_clicking_until_it_rests() {
     let mut peek = Peek::default();
     let start = Instant::now();
-    let mouse = |x: f64, pressed: bool| Mouse {
+    let mouse = |x: f64, busy: bool| Mouse {
         spot: Spot {
             display: 2,
             at: None,
         },
         at: (x, 0.),
-        pressed,
+        busy,
     };
     let later = |seconds: f64| start + Duration::from_secs_f64(seconds);
 

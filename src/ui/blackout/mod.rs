@@ -8,10 +8,14 @@
 //! gpui's, as nothing is drawn in them and they must never take the focus:
 //! on macOS above the menu bar and Dock, on every Space; on X11 one per
 //! monitor, which gpui counts as a display, that the window manager leaves
-//! alone. Wayland lets no app place windows, so there it does nothing.
+//! alone; on Wayland, which lets no app place windows, a layer over each
+//! output, where the compositor has layer-shell (Sway, KDE, Hyprland; not
+//! GNOME).
 
 #[cfg(all(target_os = "macos", not(test)))]
 mod mac;
+#[cfg(target_os = "linux")]
+mod wayland;
 #[cfg(all(target_os = "linux", not(test)))]
 mod x11;
 
@@ -79,8 +83,10 @@ pub struct Mouse {
     /// Where it is on the whole desktop, in the system's own terms, to tell
     /// it moved.
     pub at: (f64, f64),
-    /// A button is down.
-    pub pressed: bool,
+    /// It's in use though it may not move: a button is down; or, on
+    /// Wayland, where a cover sees it only while it's over it, input that
+    /// hasn't rested once the cover went.
+    pub busy: bool,
 }
 
 /// Which screen the mouse shows: the one it is on, from when it moves or
@@ -94,7 +100,7 @@ struct Peek {
 impl Peek {
     fn showing(&mut self, mouse: Option<Mouse>, now: Instant) -> Option<Spot> {
         let mouse = mouse?;
-        if mouse.pressed || self.last.is_some_and(|last| last != mouse.at) {
+        if mouse.busy || self.last.is_some_and(|last| last != mouse.at) {
             self.stirred = Some(now);
         }
         self.last = Some(mouse.at);
@@ -170,6 +176,7 @@ pub fn update(cx: &mut App) {
     let blackout = cx.default_global::<Blackout>();
     let wanted = if full_screen.is_empty() {
         blackout.peek = Peek::default();
+        blackout.native.forget();
         Vec::new()
     } else {
         let shown = blackout
@@ -233,8 +240,38 @@ fn displays(cx: &App) -> Vec<Screen> {
 
 #[cfg(all(target_os = "macos", not(test)))]
 use mac::Covers as Native;
+
+/// On Linux, X11's covers or Wayland's, as gpui runs on either.
 #[cfg(all(target_os = "linux", not(test)))]
-use x11::Covers as Native;
+#[derive(Default)]
+struct Native {
+    x11: x11::Covers,
+    wayland: wayland::Covers,
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+impl Native {
+    fn mouse(&mut self, screens: &[Screen], scale: f32) -> Option<Mouse> {
+        if displays::placed_by_compositor() {
+            self.wayland.mouse()
+        } else {
+            self.x11.mouse(screens, scale)
+        }
+    }
+
+    fn show(&mut self, covers: &[Screen], scale: f32) {
+        if displays::placed_by_compositor() {
+            self.wayland.show(covers);
+        } else {
+            self.x11.show(covers, scale);
+        }
+    }
+
+    /// Nothing is full screen: X11 says where the mouse is when asked.
+    fn forget(&mut self) {
+        self.wayland.forget();
+    }
+}
 
 /// Tests, and systems without covers, put none up.
 #[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
@@ -248,6 +285,8 @@ impl Native {
     }
 
     fn show(&mut self, _: &[Screen], _: f32) {}
+
+    fn forget(&mut self) {}
 }
 
 #[cfg(test)]

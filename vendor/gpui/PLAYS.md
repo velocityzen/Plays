@@ -501,7 +501,9 @@ where it was when asked to go full screen, and `window_bounds` gives that
 as `WindowBounds::Fullscreen` until it is out again, as window managers
 say a window is full screen only after they have moved it. The Wayland
 client forgets an output once the compositor removes its global, and
-releases it, so a display unplugged leaves `displays()` too.
+releases it, so a display unplugged leaves `displays()` too. An output's
+size is its mode in use, not the last of those it lists, and it keeps up
+with changes after its first `done`: a mode, a scale, a place.
 
 `src/platform/linux/wayland/window.rs`: a window leaving full screen takes
 back the size it had before when the compositor gives it no size: Weston

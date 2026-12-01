@@ -1,8 +1,8 @@
 //! The covers on X11: a black window over each monitor, which the window
 //! manager leaves alone (override-redirect), so it is never framed or
 //! focused. On a connection of its own, made the first time there is
-//! something to cover; none on Wayland, where gpui runs then and windows
-//! can't be placed.
+//! something to cover; none on Wayland, where gpui runs then and
+//! `wayland.rs` covers.
 
 use gpui::{point, px};
 use x11rb::connection::Connection;
@@ -57,7 +57,7 @@ impl Covers {
                 at: Some(at),
             },
             at: (left.into(), top.into()),
-            pressed: u16::from(pointer.mask) & BUTTONS != 0,
+            busy: u16::from(pointer.mask) & BUTTONS != 0,
         })
     }
 

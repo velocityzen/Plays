@@ -1073,14 +1073,27 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
             wl_output::Event::Geometry { x, y, .. } => {
                 in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)))
             }
-            wl_output::Event::Mode { width, height, .. } => {
-                in_progress_output.size = Some(size(DevicePixels(width), DevicePixels(height)))
+            // Plays: the mode in use, not any the output can take.
+            wl_output::Event::Mode {
+                flags,
+                width,
+                height,
+                ..
+            } => {
+                let current = match flags {
+                    WEnum::Value(flags) => flags.contains(wl_output::Mode::Current),
+                    WEnum::Unknown(flags) => flags & wl_output::Mode::Current.bits() != 0,
+                };
+                if current {
+                    in_progress_output.size = Some(size(DevicePixels(width), DevicePixels(height)))
+                }
             }
+            // Plays: kept after `done`, so the changes that follow, a
+            // mode, a scale or a place, update the output.
             wl_output::Event::Done => {
                 if let Some(complete) = in_progress_output.complete() {
                     state.outputs.insert(output.id(), complete);
                 }
-                state.in_progress_outputs.remove(&output.id());
             }
             _ => {}
         }

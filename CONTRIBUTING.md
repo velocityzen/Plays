@@ -187,6 +187,11 @@ script/check                        # all a change passes before a commit
   `lvp_icd.*.json` (`cargo test -p stream-server vulkan`). lavapipe imports
   them only where there's a `/dev/udmabuf`, which Apple's `container`
   hasn't; where nothing does, they're skipped, saying so.
+- Wayland's blackout covers are checked on the compositor
+  `WAYLAND_DISPLAY` names, where it has layer-shell and two outputs or
+  more: headless Sway, `WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2`;
+  an output unplugged, where `swaymsg` reaches it (`SWAYSOCK`), and what
+  shows, where `grim` screenshots it too.
 - What zsh, fish and Nushell complete is checked only where they're
   installed.
 - Tests drawing subtitles in macOS's fonts, and in color emoji, are

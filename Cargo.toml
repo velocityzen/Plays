@@ -103,6 +103,12 @@ ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 # The mouse, and black windows over the other monitors, for Black out other
 # displays; the version gpui uses.
 x11rb = "0.13"
+# The same on Wayland: a black layer over each other output (wlr
+# layer-shell), scaled from a pixel (viewporter), and whether input has
+# rested (ext-idle-notify); the wayland-client gpui uses.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # What alsa-lib says while the audio outputs are listed, caught rather than
 # printed; the version cpal uses.
 alsa = "0.11"

@@ -292,7 +292,6 @@ don't allow is in [docs/failures.md](docs/failures.md).
   drawn. Lower Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound: ALSA names a TV's HDMI
   output after the sound card, which Plays doesn't match to the display.
-- On Wayland, other displays aren't blacked out.
 - Without a hardware encoder, casting re-encodes video to H.264 alone, on
   the CPU, at 720p at most.
 - Cast text subtitles not drawn in go only to the third of the picture

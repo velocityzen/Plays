@@ -1,0 +1,687 @@
+//! The covers on Wayland: a black layer over each other output, above
+//! everything else (wlr layer-shell's overlay), that never takes the
+//! keyboard. On a connection of its own, made the first time there is
+//! something to cover; none where the compositor has no layer-shell, as
+//! GNOME hasn't. gpui counts each output as a display, at its place and
+//! size, which is how a screen's output is found.
+//!
+//! A cover sees the mouse only while it's over it, and no app is told
+//! where it is otherwise. Moved or clicked on a cover, the mouse takes it
+//! away; while it's away, input that hasn't rested keeps it away, where
+//! the compositor says when input rests (ext-idle-notify, version 2), as
+//! the mouse moving over it can't.
+
+#![cfg_attr(test, allow(dead_code))]
+
+use std::fs::File;
+use std::io;
+use std::os::fd::{AsFd, FromRawFd};
+
+use gpui::{Bounds, DevicePixels, Pixels, point, size};
+use wayland_client::backend::WaylandError;
+use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_buffer::WlBuffer;
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_output::{self, WlOutput};
+use wayland_client::protocol::wl_pointer::{self, WlPointer};
+use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_seat::{self, WlSeat};
+use wayland_client::protocol::wl_shm::{self, WlShm};
+use wayland_client::protocol::wl_shm_pool::WlShmPool;
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{
+    self, ExtIdleNotificationV1,
+};
+use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
+    Layer, ZwlrLayerShellV1,
+};
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
+    self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
+};
+
+use super::{Mouse, Screen, Spot};
+use crate::ui::theme::motion::BLACKOUT_POLL;
+
+#[derive(Default)]
+pub struct Covers {
+    wayland: Option<Wayland>,
+    tried: bool,
+}
+
+impl Covers {
+    /// The connection, with what the compositor has said since it was
+    /// last looked at; none where it can't be made, or is lost.
+    fn wayland(&mut self) -> Option<&mut Wayland> {
+        if !self.tried {
+            self.tried = true;
+            self.wayland = Wayland::connect();
+        }
+        if !self.wayland.as_mut()?.dispatch() {
+            log::warn!("Black out other displays: the Wayland connection was lost");
+            self.wayland = None;
+        }
+        self.wayland.as_mut()
+    }
+
+    /// The display the mouse was last seen on, over a cover. Asked only
+    /// while a window is full screen.
+    pub fn mouse(&mut self) -> Option<Mouse> {
+        let state = &mut self.wayland()?.state;
+        state.hear_rest();
+        state.sight.mouse(|display| {
+            state
+                .covers
+                .iter()
+                .any(|cover| cover.screen.display == display)
+        })
+    }
+
+    /// Cover `covers`, and nothing else.
+    pub fn show(&mut self, covers: &[Screen]) {
+        if let Some(wayland) = self.wayland() {
+            wayland.state.show(covers);
+            wayland.queue.flush().ok();
+        }
+    }
+
+    /// Nothing is full screen: forget the mouse, and stop hearing when
+    /// input rests, which would pile up unread. Connects to nothing.
+    pub fn forget(&mut self) {
+        if self.wayland.is_some()
+            && let Some(wayland) = self.wayland()
+        {
+            wayland.state.sight = Sight::default();
+            if let Some(rest) = wayland.state.rest.take() {
+                rest.destroy();
+                wayland.queue.flush().ok();
+            }
+        }
+    }
+
+    /// The outputs, each a display, as gpui has them.
+    #[cfg(test)]
+    pub fn outputs(&mut self) -> Option<Vec<Bounds<Pixels>>> {
+        let state = &self.wayland()?.state;
+        Some(
+            state
+                .outputs
+                .iter()
+                .filter_map(|output| output.bounds)
+                .collect(),
+        )
+    }
+
+    /// Each cover's display and the size the compositor gave it, once
+    /// it has answered everything asked.
+    #[cfg(test)]
+    pub fn covered(&mut self) -> Option<Vec<(u32, Option<Size>)>> {
+        let wayland = self.wayland()?;
+        wayland.queue.roundtrip(&mut wayland.state).ok()?;
+        let covers = &wayland.state.covers;
+        Some(
+            covers
+                .iter()
+                .map(|cover| (cover.screen.display, cover.size))
+                .collect(),
+        )
+    }
+}
+
+struct Wayland {
+    queue: EventQueue<State>,
+    state: State,
+}
+
+impl Wayland {
+    fn connect() -> Option<Wayland> {
+        let connection = Connection::connect_to_env().ok()?;
+        let (globals, mut queue) = registry_queue_init::<State>(&connection).ok()?;
+        let qh = queue.handle();
+        let kit = Kit::bind(&globals, &qh)?;
+        let mut state = State {
+            kit,
+            qh: qh.clone(),
+            outputs: Vec::new(),
+            covers: Vec::new(),
+            seat: None,
+            pointer: None,
+            sight: Sight::default(),
+            rest: None,
+        };
+        let registry = globals.registry();
+        globals.contents().with_list(|list| {
+            for global in list {
+                state.added(registry, global.name, &global.interface, global.version);
+            }
+        });
+        // What each output and the seat are.
+        queue.roundtrip(&mut state).ok()?;
+        Some(Wayland { queue, state })
+    }
+
+    /// Read and handle what the compositor has sent, without waiting for
+    /// more: false once the connection is lost.
+    fn dispatch(&mut self) -> bool {
+        let fatal = |error: &WaylandError| !matches!(error, WaylandError::Io(error) if error.kind() == io::ErrorKind::WouldBlock);
+        if let Err(error) = self.queue.flush()
+            && fatal(&error)
+        {
+            return false;
+        }
+        if let Some(guard) = self.queue.prepare_read()
+            && let Err(error) = guard.read()
+            && fatal(&error)
+        {
+            return false;
+        }
+        self.queue.dispatch_pending(&mut self.state).is_ok()
+    }
+}
+
+/// What every cover is made with.
+struct Kit {
+    compositor: WlCompositor,
+    layers: ZwlrLayerShellV1,
+    viewporter: WpViewporter,
+    /// Says when input rests, where the compositor can (version 2).
+    idle: Option<ExtIdleNotifierV1>,
+    /// One black pixel, scaled over a whole output.
+    black: WlBuffer,
+}
+
+impl Kit {
+    fn bind(globals: &GlobalList, qh: &QueueHandle<State>) -> Option<Kit> {
+        let Ok(layers) = globals.bind::<ZwlrLayerShellV1, _, _>(qh, 1..=4, ()) else {
+            log::info!(
+                "Black out other displays: the compositor has no layer-shell, so nothing covers them"
+            );
+            return None;
+        };
+        let compositor = globals.bind::<WlCompositor, _, _>(qh, 1..=4, ()).ok()?;
+        let viewporter = globals.bind::<WpViewporter, _, _>(qh, 1..=1, ()).ok()?;
+        let shm = globals.bind::<WlShm, _, _>(qh, 1..=1, ()).ok()?;
+        let idle = globals.bind::<ExtIdleNotifierV1, _, _>(qh, 2..=2, ()).ok();
+        Some(Kit {
+            compositor,
+            layers,
+            viewporter,
+            idle,
+            black: black(&shm, qh)?,
+        })
+    }
+}
+
+/// One black pixel, in memory the compositor reads.
+fn black(shm: &WlShm, qh: &QueueHandle<State>) -> Option<WlBuffer> {
+    // SAFETY: the name is a C string; memfd_create makes a file that's
+    // ours alone.
+    let fd = unsafe { libc::memfd_create(c"plays-blackout".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: a file descriptor just made, owned by nothing else.
+    let file = unsafe { File::from_raw_fd(fd) };
+    // Four bytes of zeros: a pixel of XRGB8888, black.
+    file.set_len(4).ok()?;
+    let pool = shm.create_pool(file.as_fd(), 4, qh, ());
+    let buffer = pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Xrgb8888, qh, ());
+    pool.destroy();
+    Some(buffer)
+}
+
+struct State {
+    kit: Kit,
+    qh: QueueHandle<State>,
+    outputs: Vec<Output>,
+    covers: Vec<Cover>,
+    seat: Option<WlSeat>,
+    pointer: Option<WlPointer>,
+    sight: Sight,
+    /// Says when input rests, while a window is full screen.
+    rest: Option<ExtIdleNotificationV1>,
+}
+
+struct Output {
+    /// Its global's name, which it's removed by.
+    global: u32,
+    output: WlOutput,
+    position: Option<(i32, i32)>,
+    size: Option<(i32, i32)>,
+    scale: i32,
+    /// Where gpui has it, once the compositor has said.
+    bounds: Option<Bounds<Pixels>>,
+}
+
+struct Cover {
+    screen: Screen,
+    /// Its output's global name.
+    output: u32,
+    surface: WlSurface,
+    layer: ZwlrLayerSurfaceV1,
+    viewport: WpViewport,
+    /// The size the compositor gave it, once it has.
+    size: Option<Size>,
+}
+
+/// A width and height, as the compositor gives a cover.
+type Size = (u32, u32);
+
+impl Cover {
+    fn destroy(&self) {
+        self.viewport.destroy();
+        self.layer.destroy();
+        self.surface.destroy();
+    }
+}
+
+impl State {
+    fn added(&mut self, registry: &WlRegistry, name: u32, interface: &str, version: u32) {
+        let qh = &self.qh;
+        if interface == WlOutput::interface().name {
+            self.outputs.push(Output {
+                global: name,
+                output: registry.bind(name, version.min(4), qh, name),
+                position: None,
+                size: None,
+                scale: 1,
+                bounds: None,
+            });
+        } else if interface == WlSeat::interface().name && self.seat.is_none() {
+            self.seat = Some(registry.bind(name, version.min(5), qh, ()));
+        }
+    }
+
+    fn removed(&mut self, name: u32) {
+        let Some(index) = self.outputs.iter().position(|output| output.global == name) else {
+            return;
+        };
+        let output = self.outputs.remove(index);
+        self.covers.retain(|cover| {
+            let gone = cover.output == name;
+            if gone {
+                cover.destroy();
+            }
+            !gone
+        });
+        if output.output.version() >= 3 {
+            output.output.release();
+        }
+    }
+
+    fn show(&mut self, covers: &[Screen]) {
+        let outputs: Vec<_> = self
+            .outputs
+            .iter()
+            .filter_map(|output| Some((output.global, output.bounds?)))
+            .collect();
+        let wanted = outputs_of(covers, &outputs);
+        self.covers.retain(|cover| {
+            let keep = wanted.contains(&(cover.output, cover.screen.clone()));
+            if !keep {
+                cover.destroy();
+            }
+            keep
+        });
+        for (output, screen) in wanted {
+            let up = self
+                .covers
+                .iter()
+                .any(|cover| cover.output == output && cover.screen == screen);
+            if !up {
+                self.cover(output, screen);
+            }
+        }
+    }
+
+    /// Put a black layer over `output`, which shows once the compositor
+    /// says how big it is.
+    fn cover(&mut self, output: u32, screen: Screen) {
+        let Some(on) = self.outputs.iter().find(|on| on.global == output) else {
+            return;
+        };
+        let qh = &self.qh;
+        let surface = self.kit.compositor.create_surface(qh, ());
+        let layer = self.kit.layers.get_layer_surface(
+            &surface,
+            Some(&on.output),
+            Layer::Overlay,
+            "plays-blackout".into(),
+            qh,
+            (),
+        );
+        layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+        layer.set_size(0, 0);
+        // Over panels too, not beside them.
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        let viewport = self.kit.viewporter.get_viewport(&surface, qh, ());
+        surface.commit();
+        self.covers.push(Cover {
+            screen,
+            output,
+            surface,
+            layer,
+            viewport,
+            size: None,
+        });
+    }
+
+    /// Hear when input rests, where the compositor says, until `forget`.
+    /// Till it says so, it hasn't: it tells of input only once it has.
+    fn hear_rest(&mut self) {
+        if self.rest.is_none()
+            && let (Some(idle), Some(seat)) = (&self.kit.idle, &self.seat)
+        {
+            let timeout = BLACKOUT_POLL.as_millis() as u32;
+            self.rest = Some(idle.get_input_idle_notification(timeout, seat, &self.qh, ()));
+            self.sight.rested(false);
+        }
+    }
+}
+
+/// Which output each screen to cover is: the one at its bounds, as gpui
+/// has an output's. Outputs at the same bounds, as mirrors are, are
+/// covered only when as many screens there are to be: else one of them
+/// shows a window full screen.
+pub fn outputs_of(covers: &[Screen], outputs: &[(u32, Bounds<Pixels>)]) -> Vec<(u32, Screen)> {
+    let mut found = Vec::new();
+    for (nth, (output, bounds)) in outputs.iter().enumerate() {
+        let screens: Vec<_> = covers
+            .iter()
+            .filter(|screen| screen.bounds == *bounds)
+            .collect();
+        let alike = outputs.iter().filter(|(_, other)| other == bounds).count();
+        if screens.len() < alike {
+            continue;
+        }
+        // Of the outputs at these bounds, which this is.
+        let before = outputs[..nth]
+            .iter()
+            .filter(|(_, other)| other == bounds)
+            .count();
+        found.push((*output, screens[before].clone()));
+    }
+    found
+}
+
+/// Where gpui has an output, from where and how big the compositor says
+/// it is, once it has said both.
+pub fn bounds(
+    position: Option<(i32, i32)>,
+    pixels: Option<(i32, i32)>,
+    scale: i32,
+) -> Option<Bounds<Pixels>> {
+    let ((x, y), (width, height)) = position.zip(pixels)?;
+    let bounds = Bounds::new(
+        point(DevicePixels(x), DevicePixels(y)),
+        size(DevicePixels(width), DevicePixels(height)),
+    );
+    Some(bounds.to_pixels(scale as f32))
+}
+
+/// What the covers have seen of the mouse: where it was last over one,
+/// a button down on one, and whether input has rested since.
+#[derive(Default)]
+pub struct Sight {
+    /// The screen of the cover it was last over, and where it last moved
+    /// on one.
+    seen: Option<(Screen, (f64, f64))>,
+    buttons: u32,
+    stirring: bool,
+}
+
+impl Sight {
+    /// Over `screen`'s cover, `at` on it. A cover put up under it isn't
+    /// the mouse moving, so where it was stays.
+    pub fn entered(&mut self, screen: Screen, at: (f64, f64)) {
+        let at = self
+            .seen
+            .take()
+            .map_or_else(|| on(&screen, at), |(_, was)| was);
+        self.seen = Some((screen, at));
+    }
+
+    pub fn moved(&mut self, at: (f64, f64)) {
+        if let Some((screen, was)) = &mut self.seen {
+            *was = on(screen, at);
+        }
+    }
+
+    pub fn left(&mut self) {
+        self.buttons = 0;
+    }
+
+    pub fn pressed(&mut self, down: bool) {
+        self.buttons = if down {
+            self.buttons + 1
+        } else {
+            self.buttons.saturating_sub(1)
+        };
+    }
+
+    /// Whether input has rested, as the compositor says.
+    pub fn rested(&mut self, rested: bool) {
+        self.stirring = !rested;
+    }
+
+    /// The display it was last seen on. It's in use with a button down;
+    /// or, once its display's cover is gone, while input hasn't rested.
+    pub fn mouse(&self, covered: impl Fn(u32) -> bool) -> Option<Mouse> {
+        let (screen, at) = self.seen.as_ref()?;
+        Some(Mouse {
+            // Each output is a display of its own.
+            spot: Spot {
+                display: screen.display,
+                at: None,
+            },
+            at: *at,
+            busy: self.buttons > 0 || (self.stirring && !covered(screen.display)),
+        })
+    }
+}
+
+/// `at` on `screen`'s cover, on the whole desktop.
+fn on(screen: &Screen, (x, y): (f64, f64)) -> (f64, f64) {
+    let origin = screen.bounds.origin;
+    (
+        f64::from(f32::from(origin.x)) + x,
+        f64::from(f32::from(origin.y)) + y,
+    )
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for State {
+    fn event(
+        state: &mut Self,
+        registry: &WlRegistry,
+        event: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } => state.added(registry, name, &interface, version),
+            wl_registry::Event::GlobalRemove { name } => state.removed(name),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlOutput, u32> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlOutput,
+        event: wl_output::Event,
+        global: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(output) = state
+            .outputs
+            .iter_mut()
+            .find(|output| output.global == *global)
+        else {
+            return;
+        };
+        match event {
+            wl_output::Event::Geometry { x, y, .. } => output.position = Some((x, y)),
+            wl_output::Event::Mode {
+                flags: WEnum::Value(flags),
+                width,
+                height,
+                ..
+            } if flags.contains(wl_output::Mode::Current) => {
+                output.size = Some((width, height));
+            }
+            wl_output::Event::Scale { factor } => output.scale = factor,
+            wl_output::Event::Done => {
+                output.bounds = bounds(output.position, output.size, output.scale);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlSeat, ()> for State {
+    fn event(
+        state: &mut Self,
+        seat: &WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(capabilities),
+        } = event
+        else {
+            return;
+        };
+        let has = capabilities.contains(wl_seat::Capability::Pointer);
+        match (&state.pointer, has) {
+            (None, true) => state.pointer = Some(seat.get_pointer(qh, ())),
+            (Some(pointer), false) => {
+                if pointer.version() >= 3 {
+                    pointer.release();
+                }
+                state.pointer = None;
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        pointer: &WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter {
+                serial,
+                surface,
+                surface_x,
+                surface_y,
+            } => {
+                let Some(cover) = state.covers.iter().find(|cover| cover.surface == surface) else {
+                    return;
+                };
+                // No arrow on black.
+                pointer.set_cursor(serial, None, 0, 0);
+                state
+                    .sight
+                    .entered(cover.screen.clone(), (surface_x, surface_y));
+            }
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => state.sight.moved((surface_x, surface_y)),
+            wl_pointer::Event::Leave { .. } => state.sight.left(),
+            wl_pointer::Event::Button {
+                state: WEnum::Value(button),
+                ..
+            } => state
+                .sight
+                .pressed(button == wl_pointer::ButtonState::Pressed),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwlrLayerSurfaceV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        layer: &ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(index) = state.covers.iter().position(|cover| cover.layer == *layer) else {
+            return;
+        };
+        match event {
+            zwlr_layer_surface_v1::Event::Configure {
+                serial,
+                width,
+                height,
+            } => {
+                let cover = &mut state.covers[index];
+                layer.ack_configure(serial);
+                if width == 0 || height == 0 {
+                    return;
+                }
+                cover.viewport.set_destination(width as i32, height as i32);
+                cover.surface.attach(Some(&state.kit.black), 0, 0);
+                cover.surface.damage(0, 0, i32::MAX, i32::MAX);
+                cover.surface.commit();
+                cover.size = Some((width, height));
+            }
+            zwlr_layer_surface_v1::Event::Closed => state.covers.remove(index).destroy(),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtIdleNotificationV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => state.sight.rested(true),
+            ext_idle_notification_v1::Event::Resumed => state.sight.rested(false),
+            _ => {}
+        }
+    }
+}
+
+delegate_noop!(State: ignore WlSurface);
+delegate_noop!(State: ignore WlShm);
+delegate_noop!(State: ignore WlBuffer);
+delegate_noop!(State: WlCompositor);
+delegate_noop!(State: WlShmPool);
+delegate_noop!(State: WpViewporter);
+delegate_noop!(State: WpViewport);
+delegate_noop!(State: ZwlrLayerShellV1);
+delegate_noop!(State: ExtIdleNotifierV1);
+
+#[cfg(test)]
+#[path = "tests/wayland.rs"]
+mod tests;
