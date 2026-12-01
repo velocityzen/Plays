@@ -46,6 +46,13 @@ core-foundation = "0.10"
 core-video = { version = "0.4", features = ["metal"] }
 metal = "0.29"
 
+# The Vulkan the subtitles' layer is drawn and blended into a frame's
+# planes with, as gpui draws, the planes imported as DMA-BUFs (`vulkan`).
+[target.'cfg(target_os = "linux")'.dependencies]
+blade-graphics = "0.7"
+blade-macros = "0.3"
+bytemuck = { version = "1", features = ["derive"] }
+
 [build-dependencies]
 ffmpeg-link = { path = "../ffmpeg-link" }
 

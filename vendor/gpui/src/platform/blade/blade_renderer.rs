@@ -2020,8 +2020,14 @@ impl BladeOffscreen {
             format: Self::FORMAT,
             alpha: gpu::AlphaMode::PreMultiplied,
         };
+        let mut renderer = BladeRenderer::with_target(&context, None, surface_config, target_info);
+        // Plays: glyphs as they're rasterized, not corrected for gamma and
+        // contrast as a window's text is for the screen: what's drawn off
+        // screen is laid over video, as the CPU's raster lays text.
+        renderer.rendering_parameters.gamma_ratios = RenderingParameters::get_gamma_ratios(1.0);
+        renderer.rendering_parameters.grayscale_enhanced_contrast = 0.0;
         Ok(Self {
-            renderer: BladeRenderer::with_target(&context, None, surface_config, target_info),
+            renderer,
             target: None,
         })
     }
@@ -2095,6 +2101,16 @@ impl BladeOffscreen {
         halves.extend_from_slice(drawn);
     }
 
+    /// Plays: the context it draws with.
+    pub(crate) fn context(&self) -> &Arc<gpu::Context> {
+        &self.renderer.gpu
+    }
+
+    /// Plays: what it last drew, if it has.
+    pub(crate) fn target(&self) -> Option<gpu::TextureView> {
+        self.target.as_ref().map(|target| target.view)
+    }
+
     fn create_target(&self, size: gpu::Extent) -> OffscreenTarget {
         let gpu = &self.renderer.gpu;
         let texture = gpu.create_texture(gpu::TextureDesc {
@@ -2105,7 +2121,10 @@ impl BladeOffscreen {
             mip_level_count: 1,
             sample_count: 1,
             dimension: gpu::TextureDimension::D2,
-            usage: gpu::TextureUsage::TARGET | gpu::TextureUsage::COPY,
+            // Plays: read by passes of one's own too (`target`).
+            usage: gpu::TextureUsage::TARGET
+                | gpu::TextureUsage::COPY
+                | gpu::TextureUsage::RESOURCE,
             external: None,
         });
         let view = gpu.create_texture_view(

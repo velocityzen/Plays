@@ -153,10 +153,11 @@ lto = "thin"
 [profile.smoke]
 inherits = "release"
 
-# gpui with HDR video on macOS, the xattr it reaches building on Linux with
-# today's libc, and block without what a future Rust rejects; see PLAYS.md
-# in each for what changed.
+# gpui with HDR video on macOS, Blade importing video's DMA-BUFs on Linux,
+# the xattr gpui reaches building on Linux with today's libc, and block
+# without what a future Rust rejects; see PLAYS.md in each for what changed.
 [patch.crates-io]
+blade-graphics = { path = "vendor/blade-graphics" }
 block = { path = "vendor/block" }
 gpui = { path = "vendor/gpui" }
 xattr = { path = "vendor/xattr" }

@@ -22,7 +22,7 @@ source and linked statically. [README.md](README.md) says what it does,
 - [The DLNA crate](#the-dlna-crate)
 - [The AirPlay crate](#the-airplay-crate)
 - [Linking FFmpeg](#linking-ffmpeg)
-- [Vendored gpui, xattr and block](#vendored-gpui-xattr-and-block)
+- [Vendored gpui, Blade, xattr and block](#vendored-gpui-blade-xattr-and-block)
 
 ## Overview
 
@@ -128,6 +128,7 @@ on its own. Clippy lints in the root `Cargo.toml` apply to all.
 | `crates/completions` | Shell completion scripts for a clap command line |
 | `crates/file-types` | The formats Plays opens, and what macOS and Linux are told of them, with an icon each |
 | `crates/updater` | An app updating itself: a signed feed, whole and delta update files, swapping one in; and `updater`, which makes a release |
+| `vendor/blade-graphics` | blade-graphics 0.7.1, patched to import DMA-BUFs |
 | `vendor/block` | block 0.1.6, patched for what a future Rust rejects |
 | `vendor/gpui` | gpui 0.2.2, patched |
 | `vendor/xattr` | xattr 0.2.3, patched to build on Linux |
@@ -685,6 +686,9 @@ flowchart LR
   blended in place in the pixel buffer, only where something's drawn
   (`layer.metal`); on Linux on the CPU (`blend.rs`); their times:
   `crates/stream-server/BENCHMARKS.md`
+- `vulkan.rs`: the layer on Linux's GPU, with Vulkan, as on macOS, blended
+  into a frame's planes imported as DMA-BUFs (`layer.wgsl`); the cast
+  doesn't use it yet
 - `adjust.rs`: the block's crop, aspect, turns, flips and gamma, re-encoded
 - `hdr.rs`: HDR fitted to SDR for a device not given it, as Plays shows it,
   coded for BT.1886; Dolby Vision's IPT reshaped into HDR10 or SDR; its
@@ -769,7 +773,7 @@ Apple's protocol is unpublished, so an update can break it.
 - Linking is a crate of its own: a build script's link arguments reach only
   its own package, and the stream server links FFmpeg too
 
-## Vendored gpui, xattr and block
+## Vendored gpui, Blade, xattr and block
 
 - `vendor/gpui`: gpui 0.2.2, through `[patch.crates-io]` in `Cargo.toml`,
   for HDR, GPU video conversion on Linux, pictures turned and cropped,
@@ -778,6 +782,9 @@ Apple's protocol is unpublished, so an update can break it.
 - Every change is marked "Plays" and listed in `vendor/gpui/PLAYS.md`
 - `script/gpui-fork diff` shows every change from crates.io's 0.2.2;
   `script/gpui-fork upgrade <version>` merges a release in
+- `vendor/blade-graphics`: blade-graphics 0.7.1, importing video's
+  DMA-BUFs as images on Linux; `vendor/blade-graphics/PLAYS.md` lists what
+  changed
 - `vendor/xattr`: xattr 0.2.3, building on Linux; `vendor/xattr/PLAYS.md`
   says when to drop it
 - `vendor/block`: block 0.1.6, without what a future Rust rejects;

@@ -182,6 +182,11 @@ script/check                        # all a change passes before a commit
   (`brew install ffmpeg`, `sudo apt install ffmpeg`). Without it they
   fail, saying so. [docs/stream.md](docs/stream.md) lists what they play.
 - Hardware decoding tests need VideoToolbox on macOS.
+- The stream server's Vulkan tests import DMA-BUF images, which some GPUs
+  can't (Venus): run them on lavapipe there, `VK_DRIVER_FILES` naming its
+  `lvp_icd.*.json` (`cargo test -p stream-server vulkan`). lavapipe imports
+  them only where there's a `/dev/udmabuf`, which Apple's `container`
+  hasn't.
 - What fish and Nushell complete is checked only where they're installed.
 - Property and fuzz tests try 100 cases each; `HEGEL_TEST_CASES` sets more.
   `HEGEL_DEFAULT_PROFILE=fuzz cargo test --workspace fuzz` tries a million
@@ -395,7 +400,8 @@ time); Vulkan can be software (lavapipe). It uses `Xvfb`, `openbox`,
   (`cargo test -p subtitles --features gpui`).
 - Everything Plays changes in `vendor/gpui` is marked "Plays" in the code
   and described in `vendor/gpui/PLAYS.md`, which says how to update gpui
-  too; `vendor/xattr/PLAYS.md` does the same for xattr.
+  too; `vendor/blade-graphics/PLAYS.md` and `vendor/xattr/PLAYS.md` do the
+  same for Blade and xattr.
 - gpui isn't in the workspace, so its own tests don't run; check its code
   builds for Linux with
   `cargo check -p gpui --target aarch64-unknown-linux-gnu --tests` (needs

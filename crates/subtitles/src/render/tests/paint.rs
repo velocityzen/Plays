@@ -1142,19 +1142,11 @@ fn subtitles_drawn_with_no_window_are_what_the_rasterizer_draws() {
         let (cpu_ink, cpu_extent) = ink(&cpu, 640);
         assert!(cpu_ink > 100.0, "{lines:?}: {cpu_ink} drawn");
         // A turned line's letters are warped into place rather than sampled
-        // through the projection, and on Linux every letter's coverage is
-        // corrected for gamma and contrast, as its windows draw them (up to
-        // 12% more ink here; none with `ZED_FONTS_GAMMA=1` and
-        // `ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST=0`): their edges differ;
-        // where they show, and about how much of them, don't.
-        let most = if cfg!(target_os = "macos") {
-            0.03
-        } else {
-            0.15
-        };
-        if turned || cfg!(not(target_os = "macos")) {
+        // through the projection: their edges differ; where they show, and
+        // about how much of them, don't.
+        if turned {
             assert!(
-                (gpu_ink / cpu_ink - 1.0).abs() < most,
+                (gpu_ink / cpu_ink - 1.0).abs() < 0.03,
                 "{lines:?}: {gpu_ink}, {cpu_ink}"
             );
             for (gpu, cpu) in gpu_extent.iter().zip(cpu_extent) {

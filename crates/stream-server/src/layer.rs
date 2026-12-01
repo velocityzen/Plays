@@ -23,6 +23,12 @@ mod os;
 mod os;
 
 pub(crate) use os::Layer;
+
+/// Frames, and what the CPU blends into them, to test a layer blended on
+/// the GPU against.
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[path = "tests/layer.rs"]
+pub(crate) mod tests;
 #[cfg(target_os = "macos")]
 pub(crate) use os::{Blend, Frames};
 

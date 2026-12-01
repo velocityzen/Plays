@@ -99,6 +99,22 @@ impl OffscreenRenderer {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+impl OffscreenRenderer {
+    /// The Blade context it draws with, for passes of one's own over what
+    /// it draws.
+    pub fn blade_context(&self) -> &Arc<blade_graphics::Context> {
+        self.platform.context()
+    }
+
+    /// What it last drew, on its context, to be read: each pixel's color in
+    /// extended sRGB, premultiplied by its alpha, in half floats; `None`
+    /// before it has drawn. It's drawn into again by the next render.
+    pub fn blade_texture(&self) -> Option<blade_graphics::TextureView> {
+        self.platform.target()
+    }
+}
+
 /// It's made and used off the main thread.
 const _: fn() = sendable::<OffscreenRenderer>;
 fn sendable<T: Send>() {}

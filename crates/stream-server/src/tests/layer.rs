@@ -1,0 +1,332 @@
+//! What a layer blended on the GPU (`layer+macos.rs`, `vulkan.rs`) is
+//! tested against: frames coded as a cast's are, any of their samples, and
+//! what the CPU blends into them.
+
+use std::sync::Arc;
+
+use ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
+use ffmpeg::ffi::AVColorTransferCharacteristic::{AVCOL_TRC_ARIB_STD_B67, AVCOL_TRC_SMPTE2084};
+use ffmpeg::format::Pixel;
+use ffmpeg::frame;
+use ffmpeg_next as ffmpeg;
+use gpui::{SharedString, WindowTextSystem};
+use hegel::TestCase;
+use hegel::generators as gs;
+use subtitles::render::{Places, raster};
+use subtitles::text::parse_plain;
+use subtitles::{CueContent, Matrix, Rgb, Showing, SubtitleEdge, SubtitleStyle, YCbCr};
+
+use crate::blend::{self, Tiles};
+use crate::encode::Colors;
+use crate::overlay::{Coding, Image};
+use crate::text::Picture;
+
+/// The frames drawn into, odd sizes too, whose last chroma samples cover
+/// fewer pixels.
+pub const SIZES: [(u32, u32); 4] = [(16, 10), (48, 26), (30, 64), (17, 11)];
+
+/// How frames are coded: SDR in BT.709 and BT.601, and HDR10 and HLG.
+pub fn codings() -> Vec<Coding> {
+    let bt2020 = |transfer| Colors {
+        primaries: None,
+        transfer: Some(transfer),
+        space: Some(AVCOL_SPC_BT2020_NCL),
+    };
+    vec![
+        Coding::of(None, 1080),
+        Coding::of(Some(&Colors::default()), 480),
+        Coding::of(Some(&bt2020(AVCOL_TRC_SMPTE2084)), 2160),
+        Coding::of(Some(&bt2020(AVCOL_TRC_ARIB_STD_B67)), 2160),
+    ]
+}
+
+/// A frame of `size`, P010 if `ten_bit`, else NV12, each of its samples
+/// from `code`, as many as there are codes.
+pub fn filled(size: (u32, u32), ten_bit: bool, mut code: impl FnMut() -> u16) -> frame::Video {
+    let format = if ten_bit { Pixel::P010LE } else { Pixel::NV12 };
+    let mut frame = frame::Video::new(format, size.0, size.1);
+    for plane in 0..2 {
+        let rows = if plane == 0 {
+            size.1
+        } else {
+            size.1.div_ceil(2)
+        } as usize;
+        let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, plane).unwrap();
+        for row in data.chunks_mut(stride).take(rows) {
+            if ten_bit {
+                for sample in row.as_chunks_mut::<2>().0 {
+                    *sample = (code() << 6).to_le_bytes();
+                }
+            } else {
+                row.fill_with(|| code() as u8);
+            }
+        }
+    }
+    frame
+}
+
+/// Each sample of `frame`'s planes, as many as hold its pixels: luma's,
+/// then chroma's.
+pub fn samples(frame: &frame::Video) -> Vec<u16> {
+    let ten_bit = frame.format() == Pixel::P010LE;
+    let (width, height) = (frame.width() as usize, frame.height() as usize);
+    let mut samples = Vec::new();
+    for (plane, (across, rows)) in [(width, height), (width.div_ceil(2) * 2, height.div_ceil(2))]
+        .into_iter()
+        .enumerate()
+    {
+        let (data, stride) = ffmpeg_safe::plane(frame, plane).unwrap();
+        for row in data.chunks(stride).take(rows) {
+            if ten_bit {
+                let row = row.as_chunks::<2>().0;
+                samples.extend(row[..across].iter().map(|&s| u16::from_le_bytes(s) >> 6));
+            } else {
+                samples.extend(row[..across].iter().map(|&s| u16::from(s)));
+            }
+        }
+    }
+    samples
+}
+
+/// Whether each of `made`'s samples is within `codes` of `expected`'s.
+pub fn within(made: &frame::Video, expected: &frame::Video, codes: u16) -> Result<(), String> {
+    let (made, expected) = (samples(made), samples(expected));
+    match made
+        .iter()
+        .zip(&expected)
+        .position(|(a, b)| a.abs_diff(*b) > codes)
+    {
+        None => Ok(()),
+        Some(at) => Err(format!(
+            "sample {at} is {}, not {}, of {}",
+            made[at],
+            expected[at],
+            made.len()
+        )),
+    }
+}
+
+/// `images`, whose canvas goes as `placement` has it, blended into `frame`
+/// as the CPU blends them.
+pub fn blended_on_cpu(
+    frame: &frame::Video,
+    images: &[Image],
+    placement: ((u32, u32), [f64; 2]),
+    coding: &Coding,
+) -> frame::Video {
+    let size = (frame.width() as usize, frame.height() as usize);
+    let mut cpu = frame.clone();
+    let patches: Vec<_> = images
+        .iter()
+        .filter_map(|image| blend::patch(image, placement, size, coding))
+        .collect();
+    blend::blend(&mut cpu, &patches);
+    cpu
+}
+
+/// A display set's image to blend into a frame.
+pub struct Case {
+    pub frame: frame::Video,
+    pub image: Image,
+    /// Where the set's canvas goes.
+    pub placement: ((u32, u32), [f64; 2]),
+    pub coding: Coding,
+}
+
+/// Any frame of `SIZES`, and any image, its palette and where its canvas
+/// goes.
+pub fn any_case(tc: &TestCase) -> Case {
+    let size = tc.draw(gs::sampled_from(SIZES.to_vec()));
+    let ten_bit = tc.draw(gs::booleans());
+    let coding = tc.draw(gs::sampled_from(codings()));
+    let most = if ten_bit { 1023 } else { 255 };
+    let frame = filled(size, ten_bit, || {
+        tc.draw(gs::integers::<u16>().max_value(most))
+    });
+    let canvas = (
+        tc.draw(gs::integers::<u32>().min_value(4).max_value(80)),
+        tc.draw(gs::integers::<u32>().min_value(4).max_value(80)),
+    );
+    let across = tc.draw(gs::sampled_from(vec![
+        [0.0, 1.0],
+        [0.125, 0.75],
+        [-0.25, 1.5],
+    ]));
+    let (width, height) = (
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(24)),
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(24)),
+    );
+    let colors = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
+    // Some past the palette, which are clear.
+    let index = || gs::integers::<u8>().max_value(colors as u8 + 1);
+    let image = Image {
+        x: tc.draw(
+            gs::integers::<i32>()
+                .min_value(-6)
+                .max_value(canvas.0 as i32),
+        ),
+        y: tc.draw(
+            gs::integers::<i32>()
+                .min_value(-6)
+                .max_value(canvas.1 as i32),
+        ),
+        width,
+        height,
+        indices: (0..width * height).map(|_| tc.draw(index())).collect(),
+        palette: (0..colors)
+            .map(|_| tc.draw(gs::integers::<u32>()))
+            .collect(),
+    };
+    Case {
+        frame,
+        image,
+        placement: (canvas, across),
+        coding,
+    }
+}
+
+/// A DVD subpicture's line at `x`, `y`, of white and half-clear black.
+pub fn line(x: i32, y: i32) -> Image {
+    Image {
+        x,
+        y,
+        width: 40,
+        height: 6,
+        indices: (0..240).map(|at| (at % 5 % 3) as u8).collect(),
+        palette: vec![0, 0xFFFF_FFFF, 0x8000_0000],
+    }
+}
+
+/// An image all of a 17 by 11 frame, of three colors.
+pub fn odd_whole() -> Image {
+    Image {
+        x: 0,
+        y: 0,
+        width: 17,
+        height: 11,
+        indices: (0..187).map(|at| (at % 3) as u8).collect(),
+        palette: vec![0xFFFF_FFFF, 0xC0E0_4010, 0x6010_80F0],
+    }
+}
+
+/// A 6 by 5 image at 4, 2, its first column and last row clear: drawn,
+/// it's bounded by 5, 2 to 10, 6.
+pub fn bordered() -> Image {
+    Image {
+        x: 4,
+        y: 2,
+        width: 6,
+        height: 5,
+        indices: (0..30)
+            .map(|at| u8::from(at % 6 != 0 && at / 6 != 4))
+            .collect(),
+        palette: vec![0, 0x80FF_FFFF],
+    }
+}
+
+/// An image all of whose pixels are clear.
+pub fn clear() -> Image {
+    Image {
+        x: 2,
+        y: 2,
+        width: 4,
+        height: 4,
+        indices: vec![0; 16],
+        palette: vec![0x00FF_FFFF],
+    }
+}
+
+/// Text to draw, and how, on a picture coded in BT.709.
+pub struct Words {
+    pub showing: Showing,
+    pub picture: Picture,
+    pub font: SharedString,
+}
+
+impl Words {
+    /// "Hello there" in `font`, on a picture of `size`.
+    pub fn new(size: (u32, u32), font: &str) -> Self {
+        Self {
+            showing: Arc::from(vec![Arc::new(CueContent {
+                texts: vec![parse_plain("Hello there").unwrap()],
+                bitmaps: Vec::new(),
+            })]),
+            picture: Picture::new(
+                size,
+                YCbCr {
+                    matrix: Matrix::Bt709,
+                    full_range: false,
+                },
+            ),
+            font: SharedString::from(font.to_owned()),
+        }
+    }
+
+    /// The words drawn in `style` by the CPU's raster, and blended into
+    /// `frame`.
+    pub fn blended_on_cpu(
+        &self,
+        frame: &frame::Video,
+        style: &SubtitleStyle,
+        text_system: &WindowTextSystem,
+        coding: Coding,
+    ) -> frame::Video {
+        let size = (frame.width(), frame.height());
+        let mut cpu = frame.clone();
+        let paints = raster::text_overlay(
+            &self.showing,
+            style,
+            &self.font,
+            (size.0 as f32, size.1 as f32),
+            Some(&self.picture),
+            &mut Places::default(),
+            text_system,
+        );
+        let mut tiles = Tiles::new((size.0 as usize, size.1 as usize), coding);
+        raster::draw_text(&mut tiles, &paints, text_system);
+        blend::blend(&mut cpu, &tiles.patches());
+        cpu
+    }
+}
+
+/// How text is drawn, and in which frames' colors, and within how many
+/// codes the GPU blends it of the CPU: in SDR, and in HDR where nothing's
+/// drawn under a glyph's fill but its color, but for an outline's edge,
+/// which they sample apart by two codes of HLG's white. Where a fill meets
+/// an outline of another color, gpui blends them in sRGB before they're
+/// taken to PQ or HLG, as the player and screenshots do, where the CPU
+/// blended them after.
+pub fn text_cases() -> Vec<(Coding, SubtitleStyle, u16)> {
+    let outlined = SubtitleStyle::default();
+    let plain = SubtitleStyle {
+        edge: SubtitleEdge::None,
+        ..outlined.clone()
+    };
+    let one_color = SubtitleStyle {
+        edge_color: outlined.color,
+        ..outlined.clone()
+    };
+    // Each of red, green and blue apart from luma.
+    let colored = SubtitleStyle {
+        color: Rgb(0x00FF_C020),
+        edge_color: Rgb(0x0020_50C0),
+        ..outlined.clone()
+    };
+    let colored_plain = SubtitleStyle {
+        edge: SubtitleEdge::None,
+        ..colored.clone()
+    };
+    let [sdr, _, pq, hlg] = codings()[..] else {
+        unreachable!()
+    };
+    vec![
+        (sdr, outlined, 1),
+        (sdr, colored, 1),
+        (pq, plain.clone(), 1),
+        (pq, colored_plain.clone(), 1),
+        (hlg, colored_plain, 1),
+        (hlg, plain, 1),
+        (pq, one_color.clone(), 1),
+        (hlg, one_color, 2),
+    ]
+}

@@ -41,6 +41,8 @@ mod sync;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod text;
+#[cfg(target_os = "linux")]
+mod vulkan;
 
 #[cfg(test)]
 #[path = "tests/stream_server.rs"]
