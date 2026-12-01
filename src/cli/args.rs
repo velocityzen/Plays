@@ -75,6 +75,10 @@ pub enum Command {
         /// A script with handlers or timers ends as one fails, exit status 1.
         #[arg(long)]
         fail_fast: bool,
+        /// Check the script, running nothing and needing no Plays: each mistake
+        /// a line, FILE:LINE:COLUMN: WHAT, exit status 1 if any.
+        #[arg(long)]
+        check: bool,
     },
     /// List the commands, or those whose id or title has SEARCH: their ids,
     /// titles and keys.

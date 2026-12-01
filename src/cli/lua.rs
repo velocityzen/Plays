@@ -13,6 +13,7 @@
 //! it came as one or has items from 1, else an object; integers stay
 //! integers and other numbers floats, both ways.
 
+mod check;
 mod definitions;
 mod exec;
 mod folders;
@@ -100,6 +101,22 @@ impl Script {
             name: format!("@{name}"),
             folder: path.parent().map(Path::to_owned),
         })
+    }
+}
+
+/// `plays do --check`: the mistakes in `script`, found without running it
+/// or asking Plays, each a line on `out`, `FILE:LINE:COLUMN: WHAT`; exit
+/// status 1 if there are any.
+pub fn check(out: &mut dyn Write, script: &Script) -> Done {
+    let name = script.name.strip_prefix(['@', '=']).unwrap_or(&script.name);
+    let problems = check::check(&String::from_utf8_lossy(&script.code));
+    for problem in &problems {
+        writeln!(out, "{name}:{problem}").map_err(Stop::Output)?;
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(Stop::Exit(1))
     }
 }
 

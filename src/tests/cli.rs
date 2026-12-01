@@ -213,11 +213,15 @@ fn help_and_the_version_print_and_a_bad_command_line_says_why() {
         ),
         (
             &["do", "--for", "1", "window.ls"],
-            "--for and --fail-fast are for scripts",
+            "--for, --fail-fast and --check are for scripts",
         ),
         (
             &["do", "--fail-fast", "window.ls"],
-            "--for and --fail-fast are for scripts",
+            "--for, --fail-fast and --check are for scripts",
+        ),
+        (
+            &["do", "--check", "window.ls"],
+            "--for, --fail-fast and --check are for scripts",
         ),
     ] {
         let ran = command_line(None, Unanswered::Fails, args);

@@ -246,6 +246,7 @@ plays info ~/Movies/film.mkv                    # its streams, colours, HDR, cha
 plays -w Kitchen block ls                       # the window labeled Kitchen
 plays do block.playback.seek time=90            # any command, by its id
 plays do seek.lua time=90                       # a Lua script; -e CODE, - for stdin
+plays do --check seek.lua                       # its mistakes, running nothing
 plays -b 2 do block.audio.set_volume volume=40  # on the second block
 plays do window.full_screen.on                  # each feature: .on, .off, .toggle
 plays wait block.playback.ended -b 1            # until the first block ends

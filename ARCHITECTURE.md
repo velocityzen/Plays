@@ -473,7 +473,8 @@ flowchart TB
   `src/media/probe.rs`'s probe of a file, without Plays; `lua.rs` runs
   `plays do`'s Lua scripts ([docs/lua.md](docs/lua.md),
   [docs/lua-events.md](docs/lua-events.md)); `lua/definitions.rs` writes
-  their LuaLS definitions, `lua/plays.lua`
+  their LuaLS definitions, `lua/plays.lua`; `lua/check.rs`, `plays do
+  --check`, reads them with full_moon and checks what they ask of Plays
 - `src/app/mod.rs`, `keymap.rs`, `menus.rs`: startup, keys and menu bar
 - `src/app/windows.rs`, `history.rs`: window numbers and `FocusHistory`
 - `src/app/awake.rs`: keeps the screen awake while video plays

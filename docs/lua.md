@@ -26,6 +26,7 @@ plays do louder.lua                         # a file: ends in .lua, or has a sla
 plays do -e 'return plays.window.ls()'      # code
 echo 'print(plays.window_id)' | plays do -  # stdin
 plays do solo.lua --for 10m --fail-fast     # 10m at most, end at a failure
+plays do --check solo.lua                   # its mistakes, running nothing
 ```
 
 - `plays.window_id`, `plays.block_id`: those `-w` and `-b` name, else the
@@ -39,6 +40,11 @@ plays do solo.lua --for 10m --fail-fast     # 10m at most, end at a failure
   waits for, wherever it is, with no `pcall` holding it: its
   `plays.on_stop` function runs, exit status 0.
 - `--fail-fast`: see [lua-events.md](lua-events.md#failures).
+- `--check`: runs nothing, needing no Plays. Each mistake it sees, a line
+  `file:line:column: what`, exit status 1 if any: Lua that doesn't
+  parse; a command Plays hasn't; an argument it doesn't take, needs or
+  can't be; an event type or a cue that isn't one; on handles too. A
+  table built elsewhere, or a name it can't follow, passes.
 
 ## In an editor
 

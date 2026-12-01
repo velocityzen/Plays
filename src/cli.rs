@@ -247,12 +247,13 @@ impl Session<'_> {
                 json_args,
                 listen_for,
                 fail_fast,
+                check,
             } => {
                 let listening = lua::Listening {
                     at_most: listen_for,
                     fail_fast,
                 };
-                self.run_do(command, args, eval, json_args.as_deref(), listening)
+                self.run_do(command, args, eval, json_args.as_deref(), listening, check)
             }
             Command::Actions { search, markdown } => {
                 reference::actions(self.out, self.options.json, markdown, search.as_deref())
@@ -280,7 +281,7 @@ impl Session<'_> {
 
     /// `plays do`: run the command `given` names, or the script, with the
     /// arguments `pairs` or `json` give, a script listening as `listening`
-    /// says.
+    /// says; or, with `check`, check the script instead.
     fn run_do(
         &mut self,
         given: Option<String>,
@@ -288,6 +289,7 @@ impl Session<'_> {
         eval: Option<String>,
         json: Option<&str>,
         listening: lua::Listening,
+        check: bool,
     ) -> Done {
         let script = match (eval, given) {
             (Some(code), first) => {
@@ -296,8 +298,10 @@ impl Session<'_> {
                 lua::Script::inline(code)
             }
             (None, Some(name)) if lua::is_script(&name) => lua::Script::read(&name, self.input)?,
-            (None, Some(_)) if listening.at_most.is_some() || listening.fail_fast => {
-                return Err(Stop::Usage("--for and --fail-fast are for scripts".into()));
+            (None, Some(_)) if listening.at_most.is_some() || listening.fail_fast || check => {
+                return Err(Stop::Usage(
+                    "--for, --fail-fast and --check are for scripts".into(),
+                ));
             }
             (None, Some(command)) => {
                 let args = given_arguments(&command, &pairs, json)?;
@@ -306,6 +310,9 @@ impl Session<'_> {
             }
             (None, None) => return Err(Stop::Usage("name a command or a script".into())),
         };
+        if check {
+            return lua::check(self.out, &script);
+        }
         let args = match given_arguments("", &pairs, json)? {
             Value::Null => json!({}),
             args => args,
