@@ -118,6 +118,7 @@ local b = assert(plays.block(2))       -- the second block, held by its id
 b.playback.loop.on()                   -- = plays.block.playback.loop.on{block_id = b.id}
 b.audio.set_volume{volume = 40}
 b.wait("position@+10s")                -- it plays 10 seconds more
+b.wait("position@end")                 -- it plays to its last frame
 local w = assert(plays.window())       -- the script's window
 w.full_screen.on()
 for _, block in ipairs(w.block.ls()) do print(block.title) end
@@ -162,9 +163,10 @@ end
   are in [commands.md](commands.md#events).
 - A list of types: whichever comes first, its payload, then its type.
 - A cue's, `block.<block>.position@120.5s` or `…@345f`: the block
-  reaching that time or frame; `…@+10s` or `…@+300f`, playing so much
-  more ([lua-events.md](lua-events.md#cues)). nil and why if the block
-  closes first, and there's nothing else to wait for.
+  reaching that time or frame; `…@end`, `…@-5s` or `…@-120f`, counted
+  back from its end; `…@+10s` or `…@+300f`, playing so much more
+  ([lua-events.md](lua-events.md#cues)). nil and why if the block closes
+  first, and there's nothing else to wait for.
 - nil and "timeout" once `timeout` seconds are up; nil and why if Plays
   goes. No timeout waits on.
 - What it hears: what happens from the start of the last call before it,

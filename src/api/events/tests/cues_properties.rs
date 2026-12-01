@@ -44,7 +44,7 @@ fn at_or_past(cue: At, time: f64, frame_rate: Option<f64>) -> bool {
         At::Frame(at) => playhead(time, None, frame_rate)["frame"]
             .as_u64()
             .is_some_and(|frame| frame >= at),
-        At::MoreTime(_) | At::MoreFrames(_) => unreachable!("a cue at a time or a frame"),
+        _ => unreachable!("a cue at a time or a frame"),
     }
 }
 
@@ -97,7 +97,7 @@ fn a_seek_past_a_cue_doesnt_reach_it_as_the_block_plays_on(tc: TestCase) {
     let past = |time: f64| match cue {
         At::Time(at) => time >= at + frame,
         At::Frame(at) => fps.is_some_and(|fps| frame_at(time, fps) > at),
-        At::MoreTime(_) | At::MoreFrames(_) => unreachable!("a cue at a time or a frame"),
+        _ => unreachable!("a cue at a time or a frame"),
     };
     let landed: Vec<f64> = times.into_iter().filter(|&time| past(time)).collect();
     let mut ticks = vec![Moment {
@@ -122,7 +122,7 @@ fn a_seek_landing_on_a_cue_reaches_it(tc: TestCase) {
     let start = match cue {
         At::Time(at) => at,
         At::Frame(at) => at as f64 * frame,
-        At::MoreTime(_) | At::MoreFrames(_) => unreachable!("a cue at a time or a frame"),
+        _ => unreachable!("a cue at a time or a frame"),
     };
     let landing = start + tc.draw(gs::floats::<f64>().min_value(0.0).max_value(0.9)) * frame;
     tc.assume(cue.against(landing, fps) == Some(Against::On));
@@ -179,7 +179,7 @@ fn so_much_more_is_reached_once_at_the_first_tick_its_played_seeks_aside(tc: Tes
     let span = match cue {
         At::MoreTime(span) => (span * 1000.0).round() as u64,
         At::MoreFrames(frames) => frames,
-        At::Time(_) | At::Frame(_) => unreachable!("so much more"),
+        _ => unreachable!("so much more"),
     };
     let (mut ticks, mut first, mut before) = (Vec::new(), None, 0);
     for (moves, mut run) in runs.into_iter().enumerate() {
@@ -198,4 +198,33 @@ fn so_much_more_is_reached_once_at_the_first_tick_its_played_seeks_aside(tc: Tes
     }
     let expected: Vec<bool> = (0..ticks.len()).map(|tick| Some(tick) == first).collect();
     assert_eq!(reached(cue, &ticks), expected, "{cue:?}, {ticks:?}");
+}
+
+#[hegel::test]
+fn the_end_is_the_files_last_frame_or_its_last_25th_of_a_second(tc: TestCase) {
+    let fps = frame_rate(&tc);
+    let duration = tc.draw(gs::floats::<f64>().min_value(0.001).max_value(36_000.0));
+    let now = Moment {
+        duration: Some(duration),
+        frame_rate: fps,
+        ..at(0.0, 0)
+    };
+    match (At::End.placed(&now), fps) {
+        (Some(At::Frame(last)), Some(fps)) => {
+            let starts = |frame: u64| frame as f64 / fps;
+            assert!(
+                starts(last) < duration,
+                "frame {last} starts past {duration}"
+            );
+            assert!(
+                starts(last + 1) >= duration - END_SLACK,
+                "frame {} starts before {duration}",
+                last + 1
+            );
+        }
+        (Some(At::Time(time)), None) => {
+            assert!((duration - SOUND_LANDING).max(0.0) == time && time < duration);
+        }
+        placed => panic!("{placed:?} for {duration} at {fps:?}"),
+    }
 }

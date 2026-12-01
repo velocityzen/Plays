@@ -9,11 +9,13 @@
 //! One landing past it doesn't. A block past it when it's set reaches it
 //! once it's back before it, looping or sought there, and plays on.
 //!
-//! Or a block playing so much more from where it is as the cue is set,
-//! `…@+10s` or `…@+300f`: what it plays on counts, what it jumps over, by
-//! a seek, a step or a loop, doesn't. Each block watches its own as it
-//! ticks (`see`); a cue is gone once told, once its listener stops, or
-//! once its block closes.
+//! Or the time or the frame counted back from its file's end: `…@end`, its
+//! last frame, `…@-5s` or `…@-120f`, `-1f` the last; reached each time
+//! round a loop, as a time or a frame is. Or a block playing so much more
+//! from where it is as the cue is set, `…@+10s` or `…@+300f`: what it
+//! plays on counts, what it jumps over, by a seek, a step or a loop,
+//! doesn't. Each block watches its own as it ticks (`see`); a cue is gone
+//! once told, once its listener stops, or once its block closes.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -37,6 +39,10 @@ const SOUND_LANDING: f64 = 0.04;
 /// played them: a frame's times added up stray by less.
 const PLAYED_SLACK: f64 = 1e-6;
 
+/// How much past a whole number of frames a file may end and not have
+/// another: as `frame_at` counts them.
+const END_SLACK: f64 = 1e-6;
+
 /// Whether an event's type `kind` is a cue's: `block.<name>.position@…`.
 pub fn is_cue(kind: &str) -> bool {
     kind.strip_prefix("block.")
@@ -54,6 +60,13 @@ pub enum At {
     MoreTime(f64),
     /// So many frames more played.
     MoreFrames(u64),
+    /// Its last frame; in sound alone, as long as a frame lands within
+    /// before its end.
+    End,
+    /// So many seconds before its end.
+    TimeBeforeEnd(f64),
+    /// So many frames before its end: 1, its last.
+    FramesBeforeEnd(u64),
 }
 
 /// Where a block is, against a cue.
@@ -68,7 +81,8 @@ enum Against {
 impl At {
     /// Where a block at `time` is against it, in a file of `frame_rate`:
     /// frames counted as `playhead` counts them. None for a frame, in one
-    /// without frames, and for so much more played, which is no place.
+    /// without frames, and for so much more played, which is no place, or
+    /// a place from the end, till it's `placed`.
     fn against(self, time: f64, frame_rate: Option<f64>) -> Option<Against> {
         let fps = frame_rate.filter(|&fps| fps > 0.0);
         let frame = fps.map_or(SOUND_LANDING, |fps| 1.0 / fps);
@@ -81,30 +95,81 @@ impl At {
             Self::Time(at) if time < at => Against::Before,
             Self::Time(at) if time < at + frame => Against::On,
             Self::Time(_) => Against::Past,
-            Self::MoreTime(_) | Self::MoreFrames(_) => return None,
+            Self::MoreTime(_)
+            | Self::MoreFrames(_)
+            | Self::End
+            | Self::TimeBeforeEnd(_)
+            | Self::FramesBeforeEnd(_) => return None,
         };
         Some(against)
     }
 
+    /// Where it is in the file the block has `now`: a place from its end
+    /// as the time or the frame it is, none in one with no end, a live
+    /// stream, or for frames, in one without them.
+    fn placed(self, now: &Moment) -> Option<Self> {
+        let fps = now.frame_rate.filter(|&fps| fps > 0.0);
+        let end = || now.duration.filter(|&end| end.is_finite() && end > 0.0);
+        let frames = |end: f64, fps: f64| (end * fps - END_SLACK).ceil().max(0.0) as u64;
+        Some(match self {
+            Self::End => match fps {
+                Some(fps) => Self::Frame(frames(end()?, fps).saturating_sub(1)),
+                None => Self::Time((end()? - SOUND_LANDING).max(0.0)),
+            },
+            Self::TimeBeforeEnd(span) => Self::Time((end()? - span).max(0.0)),
+            Self::FramesBeforeEnd(count) => Self::Frame(frames(end()?, fps?).saturating_sub(count)),
+            at => at,
+        })
+    }
+
     /// Whether it's a frame, or frames, which sound alone hasn't.
     fn in_frames(self) -> bool {
-        matches!(self, Self::Frame(_) | Self::MoreFrames(_))
+        matches!(
+            self,
+            Self::Frame(_) | Self::MoreFrames(_) | Self::FramesBeforeEnd(_)
+        )
     }
+
+    /// Whether it's counted from the end, which a live stream hasn't.
+    fn back_from_end(self) -> bool {
+        matches!(
+            self,
+            Self::End | Self::TimeBeforeEnd(_) | Self::FramesBeforeEnd(_)
+        )
+    }
+}
+
+/// What a cue's name says of a span of 0, before the end or more played.
+const SPAN_ABOVE_0: &str = "count more than 0 from where it is, or back from its end";
+
+/// What a cue's time or frame counts from: `@`, `@+` or `@-`.
+#[derive(Clone, Copy)]
+enum From {
+    Start,
+    Here,
+    End,
 }
 
 /// The block a cue named `name` is for, by name, and where it is; or why
 /// that's no cue's name.
 pub fn parse(name: &str) -> Result<(&str, At), String> {
     let wrong = |why: &str| format!("{name}: {why}");
-    let shape = "a cue is block.<block>.position@<time>s or …@<frame>f, or …@+<more>s or f";
+    let shape = "a cue is block.<block>.position@<time>s or …@<frame>f, …@end, \
+                 …@-<before its end>s or f, or …@+<more>s or f";
     let rest = name.strip_prefix("block.").ok_or_else(|| wrong(shape))?;
     let (block, at) = rest.rsplit_once(POSITION_AT).ok_or_else(|| wrong(shape))?;
     if block.is_empty() {
         return Err(wrong("name the block, by its id or label"));
     }
-    let (more, at) = match at.strip_prefix('+') {
-        Some(span) => (true, span),
-        None => (false, at),
+    if at == "end" {
+        return Ok((block, At::End));
+    }
+    let (from, at) = if let Some(span) = at.strip_prefix('+') {
+        (From::Here, span)
+    } else if let Some(span) = at.strip_prefix('-') {
+        (From::End, span)
+    } else {
+        (From::Start, at)
     };
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     let at = if let Some(time) = at.strip_suffix('s') {
@@ -112,23 +177,23 @@ pub fn parse(name: &str) -> Result<(&str, At), String> {
         if !digits(whole) || !digits(part) {
             return Err(wrong("a time is seconds, such as 120 or 120.5, then s"));
         }
-        let time = time.parse().map_err(|_| wrong("a time too far"))?;
-        if !more {
-            At::Time(time)
-        } else if time > 0.0 {
-            At::MoreTime(time)
-        } else {
-            return Err(wrong("so much more played is more than 0"));
+        let time: f64 = time.parse().map_err(|_| wrong("a time too far"))?;
+        match from {
+            From::Start => At::Time(time),
+            _ if time <= 0.0 => return Err(wrong(SPAN_ABOVE_0)),
+            From::Here => At::MoreTime(time),
+            From::End => At::TimeBeforeEnd(time),
         }
     } else if let Some(frame) = at.strip_suffix('f') {
         if !digits(frame) {
             return Err(wrong("a frame is its number, from 0, then f"));
         }
         let frame = frame.parse().map_err(|_| wrong("a frame too far"))?;
-        match (more, frame) {
-            (false, frame) => At::Frame(frame),
-            (true, 0) => return Err(wrong("so much more played is more than 0")),
-            (true, frames) => At::MoreFrames(frames),
+        match (from, frame) {
+            (From::Start, frame) => At::Frame(frame),
+            (_, 0) => return Err(wrong(SPAN_ABOVE_0)),
+            (From::Here, frames) => At::MoreFrames(frames),
+            (From::End, frames) => At::FramesBeforeEnd(frames),
         }
     } else {
         return Err(wrong("end it with s, for seconds, or f, for frames"));
@@ -182,12 +247,13 @@ impl Watch {
     /// seen: by playing on from before it to it or past it, or by landing
     /// on it, within a frame; or, for so much more played, by playing on
     /// till it has. Seen first, it hasn't; a frame isn't, in a file
-    /// without frames.
+    /// without frames, nor a place from the end, in one without an end.
     pub fn reached(&mut self, now: &Moment) -> bool {
         if let At::MoreTime(_) | At::MoreFrames(_) = self.at {
             return self.played_on(now);
         }
-        let Some(against) = self.at.against(now.time, now.frame_rate) else {
+        let placed = self.at.placed(now);
+        let Some(against) = placed.and_then(|at| at.against(now.time, now.frame_rate)) else {
             return false;
         };
         let reached = self.last.is_some_and(|last| {
@@ -235,7 +301,7 @@ impl Watch {
         match self.at {
             At::MoreTime(span) => self.played >= span - PLAYED_SLACK,
             At::MoreFrames(frames) => self.played >= frames as f64,
-            At::Time(_) | At::Frame(_) => false,
+            _ => false,
         }
     }
 }
@@ -259,7 +325,8 @@ impl Global for Cues {}
 /// Tell `to` once the block the cue `name` names reaches it, in place of a
 /// cue by that name it set before: from where the block is now. Hands back
 /// the block's id and its window's; refuses a name that's no cue's, a
-/// block not open, and a frame in a file opened without frames.
+/// block not open, a frame in a file opened without frames, and a place
+/// from the end in a live stream.
 pub fn cue(name: &str, to: &UnboundedSender<Event>, cx: &mut App) -> Result<Value, Error> {
     let (block, at) = parse(name).map_err(|why| Error::bad_args("cue", why))?;
     let named = Target {
@@ -271,6 +338,10 @@ pub fn cue(name: &str, to: &UnboundedSender<Event>, cx: &mut App) -> Result<Valu
     let (block, now) = (view.id(), view.moment());
     if at.in_frames() && now.is_some_and(|now| now.frame_rate.is_none()) {
         let why = format!("{name}: block {block} plays sound alone, with no frames");
+        return Err(Error::bad_args("cue", why));
+    }
+    if at.back_from_end() && now.is_some_and(|now| now.duration.is_none()) {
+        let why = format!("{name}: block {block} plays a live stream, with no end");
         return Err(Error::bad_args("cue", why));
     }
     let window = target::read(window, cx)?.id();

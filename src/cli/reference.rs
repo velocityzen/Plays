@@ -290,10 +290,11 @@ pub fn reference() -> String {
          has a payload, not arguments or a return value. Each lists who hears it, its \
          payload, and what causes it.\n\n\
          A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or \
-         `…@345f`, the block by id, label or number; or playing so much more from where it \
-         is, `…@+10s` or `…@+300f`, what it jumps over not counted. `plays wait` waits for \
-         one and `plays events --cue` hears them: each once, the cue its type, with \
-         `block.playback.position`'s payload.\n",
+         `…@345f`, the block by id, label or number; or counted back from its file's end, \
+         `…@end`, its last frame, `…@-5s` or `…@-120f`, each time round; or playing so much \
+         more from where it is, `…@+10s` or `…@+300f`, what it jumps over not counted. \
+         `plays wait` waits for one and `plays events --cue` hears them: each once, the cue \
+         its type, with `block.playback.position`'s payload.\n",
     );
     for function in &functions {
         writeln!(text, "\n## {}", function.title).ok();

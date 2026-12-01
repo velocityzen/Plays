@@ -64,6 +64,9 @@ plays -b 2 do stop-at.lua frame=345
 - Heard once, in whatever window, as the block plays on to it or past it,
   or lands on it, within a frame: a seek, a step, the next loop. Not a
   seek past it. Set past it, once the block is back before it, playing on.
+- `…@end`, `…@-5s` or `…@-120f`: a time or a frame counted back from the
+  end of the block's file, `…@end` and `…@-1f` its last frame. Reached
+  each time round a loop, as a time or a frame is.
 - `…@+10s`, or `…@+300f`: the block playing so much more, from where it
   is as it's set. What it plays on counts; what a seek, a step or a loop
   jumps over doesn't.
@@ -71,7 +74,8 @@ plays -b 2 do stop-at.lua frame=345
   once a second.
 - A handler for one runs once, then is gone; as its block closes, it's
   gone unrun, said on stderr. A wait for one fails as its block closes.
-- Refused: a block that isn't there, and a frame in sound alone.
+- Refused: a block that isn't there, a frame in sound alone, and a place
+  from the end in a live stream.
 
 ## Running on
 

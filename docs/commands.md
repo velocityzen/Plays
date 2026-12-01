@@ -27,7 +27,7 @@ A terminal runs one with `plays do ID [KEY=VALUE…]`, naming the window or bloc
 
 What changes in Plays, its windows and their blocks: `plays events` prints each as it comes, and `plays wait` waits for one. Each is a JSON object, `{type, payload}`. The payload of one about a window starts with `window_id` and `window_title`, as its title bar shows it; of one about a block, with `block_id` and `block_title` too, as its header shows it. A listener hears the app's, one window's, or all of them. Readers ignore events and fields they don't know. An event is heard, not run: it has a payload, not arguments or a return value. Each lists who hears it, its payload, and what causes it.
 
-A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or `…@345f`, the block by id, label or number; or playing so much more from where it is, `…@+10s` or `…@+300f`, what it jumps over not counted. `plays wait` waits for one and `plays events --cue` hears them: each once, the cue its type, with `block.playback.position`'s payload.
+A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or `…@345f`, the block by id, label or number; or counted back from its file's end, `…@end`, its last frame, `…@-5s` or `…@-120f`, each time round; or playing so much more from where it is, `…@+10s` or `…@+300f`, what it jumps over not counted. `plays wait` waits for one and `plays events --cue` hears them: each once, the cue its type, with `block.playback.position`'s payload.
 
 ## Playback
 

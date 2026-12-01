@@ -251,6 +251,7 @@ plays do window.full_screen.on                  # each feature: .on, .off, .togg
 plays wait block.playback.ended -b 1            # until the first block ends
 plays wait block.1.position@90s                 # until it plays to 1:30
 plays wait block.1.position@+10s                # until it plays 10s more
+plays wait block.1.position@end                 # until its last frame, each time round
 plays events --json                             # every change, a JSON line each
 plays settings set autoplay false
 plays actions                                   # every command

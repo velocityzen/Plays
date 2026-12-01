@@ -37,6 +37,15 @@ fn a_cue_names_its_block_and_a_time_or_a_frame() {
         parse("block.2.position@+10s"),
         Ok(("2", At::MoreTime(10.0)))
     );
+    assert_eq!(parse("block.2.position@end"), Ok(("2", At::End)));
+    assert_eq!(
+        parse("block.2.position@-5s"),
+        Ok(("2", At::TimeBeforeEnd(5.0)))
+    );
+    assert_eq!(
+        parse("block.2.position@-120f"),
+        Ok(("2", At::FramesBeforeEnd(120)))
+    );
     assert_eq!(
         parse("block.2.position@+0.5s"),
         Ok(("2", At::MoreTime(0.5)))
@@ -48,8 +57,14 @@ fn a_cue_names_its_block_and_a_time_or_a_frame() {
     for name in [
         "block.2.position@",
         "block.2.position@12",
-        "block.2.position@-1s",
         "block.2.position@+0s",
+        "block.2.position@-0s",
+        "block.2.position@-0f",
+        "block.2.position@--1s",
+        "block.2.position@-+1s",
+        "block.2.position@-end",
+        "block.2.position@ends",
+        "block.2.position@End",
         "block.2.position@+0.0s",
         "block.2.position@+0f",
         "block.2.position@++1s",
@@ -129,6 +144,61 @@ fn a_frame_isnt_reached_in_sound_alone_and_a_time_is_landed_on_within_a_25th() {
     assert_eq!(reached(At::Frame(0), &ticks), [false; 3]);
     let ticks = [sound(0.5, 0), sound(1.03, 1), sound(0.5, 2), sound(1.05, 3)];
     assert_eq!(reached(At::Time(1.0), &ticks), [false, true, false, false]);
+}
+
+#[test]
+fn a_place_from_the_end_is_reached_as_the_time_or_the_frame_it_is_each_time_round() {
+    // 2 seconds at 25 frames a second: the last frame, 49, from 1.96.
+    let ticks = [
+        at(1.9, 0),
+        at(1.95, 0),
+        at(1.97, 0),
+        at(0.0, 1),
+        at(1.9, 1),
+        at(2.0, 1),
+    ];
+    let once_round = [false, false, true, false, false, true];
+    assert_eq!(reached(At::End, &ticks), once_round);
+    assert_eq!(reached(At::FramesBeforeEnd(1), &ticks), once_round);
+    assert_eq!(reached(At::Frame(49), &ticks), once_round, "as frame 49");
+    let ticks = [at(0.9, 0), at(1.0, 0), at(1.04, 0)];
+    assert_eq!(
+        reached(At::FramesBeforeEnd(25), &ticks),
+        [false, true, false]
+    );
+    assert_eq!(
+        reached(At::TimeBeforeEnd(1.0), &ticks),
+        [false, true, false]
+    );
+    // Past a whole number of frames, one more: 50, from 2.0.
+    let ticks = [at(1.99, 0), at(2.004, 0)].map(|now| Moment {
+        duration: Some(2.01),
+        ..now
+    });
+    assert_eq!(reached(At::End, &ticks), [false, true]);
+    // Longer than the file: its start.
+    let ticks = [at(1.5, 0), at(0.0, 1)];
+    assert_eq!(reached(At::TimeBeforeEnd(5.0), &ticks), [false, true]);
+}
+
+#[test]
+fn a_place_from_the_end_isnt_in_a_live_stream_nor_frames_in_sound_alone() {
+    let live = |time| Moment {
+        duration: None,
+        ..at(time, 0)
+    };
+    let ticks = [live(0.0), live(100.0), live(1e6)];
+    for cue in [At::End, At::TimeBeforeEnd(1.0), At::FramesBeforeEnd(1)] {
+        assert_eq!(reached(cue, &ticks), [false; 3], "{cue:?}");
+    }
+    let sound = |time| Moment {
+        frame_rate: None,
+        ..at(time, 0)
+    };
+    let ticks = [sound(1.9), sound(1.97), sound(2.0)];
+    assert_eq!(reached(At::FramesBeforeEnd(1), &ticks), [false; 3]);
+    assert_eq!(reached(At::End, &ticks), [false, true, false], "from 1.96");
+    assert_eq!(reached(At::TimeBeforeEnd(0.5), &ticks), [false; 3]);
 }
 
 #[test]
