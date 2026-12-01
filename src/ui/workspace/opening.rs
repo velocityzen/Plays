@@ -79,10 +79,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<Id> {
         let settings = cx.global::<Settings>();
-        let in_turn =
+        let as_playlist =
             opening.several_files.unwrap_or(settings.several_files) == SeveralFiles::Playlist;
         let autoplay = opening.autoplay.unwrap_or(settings.autoplay);
-        let blocks = blocks(listed, in_turn);
+        let blocks = if as_playlist {
+            to_blocks_as_playlist(listed).into_iter().collect()
+        } else {
+            to_blocks(listed)
+        };
         if blocks.is_empty() {
             return Vec::new();
         }
@@ -226,32 +230,33 @@ struct Block {
     from: Option<PathBuf>,
 }
 
-/// The blocks `listed` opens in: all in one, playing them in turn, if
-/// `in_turn`, else a block each, but for each playlist file's, in one.
-fn blocks(listed: Vec<Listed>, in_turn: bool) -> Vec<Block> {
-    if in_turn {
-        let from = match listed.as_slice() {
-            [Listed::List { from, .. }] => from.clone(),
-            _ => None,
-        };
-        let playlist: Vec<Source> = listed
-            .into_iter()
-            .flat_map(|listed| match listed {
-                Listed::One(source) => vec![source],
-                Listed::List { sources, .. } => sources,
-            })
-            .collect();
-        return playlist
-            .first()
-            .cloned()
-            .map(|source| Block {
-                source,
-                playlist,
-                from,
-            })
-            .into_iter()
-            .collect();
-    }
+/// The one block `listed` opens in, playing them all in turn, what a
+/// playlist file lists among the rest; none if there's nothing to play.
+/// A playlist file alone is noted as the one opened.
+fn to_blocks_as_playlist(listed: Vec<Listed>) -> Option<Block> {
+    let from = match listed.as_slice() {
+        [Listed::List { from, .. }] => from.clone(),
+        _ => None,
+    };
+
+    let playlist: Vec<Source> = listed
+        .into_iter()
+        .flat_map(|listed| match listed {
+            Listed::One(source) => vec![source],
+            Listed::List { sources, .. } => sources,
+        })
+        .collect();
+
+    Some(Block {
+        source: playlist.first()?.clone(),
+        playlist,
+        from,
+    })
+}
+
+/// The blocks `listed` opens in, a block each, but a playlist file's in
+/// one, playing what it lists in turn.
+fn to_blocks(listed: Vec<Listed>) -> Vec<Block> {
     listed
         .into_iter()
         .filter_map(|listed| match listed {

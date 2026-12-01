@@ -39,7 +39,7 @@ fn a_playlist_file_opens_in_a_block_of_its_own_beside_the_rest() {
         one("d.mp4"),
     ];
     assert_eq!(
-        blocks(listed, false),
+        to_blocks(listed),
         [
             block("a.mp4", &[], None),
             block("b.mp3", &["b.mp3", "c.mp3"], Some("l.m3u")),
@@ -52,15 +52,15 @@ fn a_playlist_file_opens_in_a_block_of_its_own_beside_the_rest() {
 fn in_turn_a_playlist_file_s_files_play_among_the_rest() {
     let listed = vec![one("a.mp4"), list("l.m3u", &["b.mp3", "c.mp3"])];
     assert_eq!(
-        blocks(listed, true),
-        [block("a.mp4", &["a.mp4", "b.mp3", "c.mp3"], None)]
+        to_blocks_as_playlist(listed),
+        Some(block("a.mp4", &["a.mp4", "b.mp3", "c.mp3"], None))
     );
     // Alone, it's the playlist file that's noted as opened.
     assert_eq!(
-        blocks(vec![list("l.m3u", &["b.mp3", "c.mp3"])], true),
-        [block("b.mp3", &["b.mp3", "c.mp3"], Some("l.m3u"))]
+        to_blocks_as_playlist(vec![list("l.m3u", &["b.mp3", "c.mp3"])]),
+        Some(block("b.mp3", &["b.mp3", "c.mp3"], Some("l.m3u")))
     );
-    assert_eq!(blocks(Vec::new(), true), []);
+    assert_eq!(to_blocks_as_playlist(Vec::new()), None);
 }
 
 #[test]
