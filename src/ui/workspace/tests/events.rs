@@ -271,7 +271,9 @@ fn a_block_moved_to_a_window_of_its_own_and_the_window_closed_are_told_in_order(
 #[gpui::test]
 fn a_block_maximized_is_told_as_the_layout_changes(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    open(window, &mut cx, &["clip.mp4", "clip-chapters.mkv"], false);
+    // Started before it's listened to, so no zoom's draw starts them, told
+    // with the zoom after it.
+    open(window, &mut cx, &["clip.mp4", "clip-chapters.mkv"], true);
     let w = window_id(window, &cx);
     let mut heard = listen(&mut cx, Scope::Window(w), false);
     let t = block_id(window, &cx).to_string();
