@@ -1,7 +1,9 @@
 //! What ffmpeg-next reads unsoundly from FFmpeg, or not at all, read
-//! soundly, files opened as themselves, and FFmpeg set up once.
+//! soundly, files opened as themselves, FFmpeg's bitstream filters, and
+//! FFmpeg set up once.
 //! clippy.toml bans the ffmpeg-next calls these stand in for.
 
+mod bitstream;
 mod captions;
 mod colors;
 mod init;
@@ -14,6 +16,7 @@ mod stream;
 mod subtitle;
 mod tag;
 
+pub use bitstream::BitstreamFilter;
 pub use captions::{CaptionPacket, caption_parameters};
 pub use colors::{Colors, Tags, is_rgb};
 pub use init::init;

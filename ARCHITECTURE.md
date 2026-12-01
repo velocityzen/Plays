@@ -124,7 +124,7 @@ on its own. Clippy lints in the root `Cargo.toml` apply to all.
 | `crates/ffmpeg-link` | Links the static FFmpeg into Plays and the stream server's tests |
 | `crates/hdr` | HDR's light for Plays and the stream server: PQ, HLG, the tone curve, Dolby Vision's reshaping |
 | `crates/subtitles` | Subtitles read and timed, for Plays and the stream server: cues, ASS and SSA scripts, WebVTT settings, bitmaps' images and where their canvas goes, the style; with its `gpui` feature, laid out, painted and drawn into pixels |
-| `crates/ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all: colors, channel layouts, tags, frame planes, subtitle text, attached fonts, side data; files opened reaching only files, streams as Plays waits on them; FFmpeg's set-up |
+| `crates/ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all: colors, channel layouts, tags, frame planes, subtitle text, attached fonts, side data; files opened reaching only files, streams as Plays waits on them; bitstream filters; FFmpeg's set-up |
 | `crates/completions` | Shell completion scripts for a clap command line |
 | `crates/file-types` | The formats Plays opens, and what macOS and Linux are told of them, with an icon each |
 | `crates/updater` | An app updating itself: a signed feed, whole and delta update files, swapping one in; and `updater`, which makes a release |
@@ -374,8 +374,9 @@ flowchart LR
   pixels' shape, NAL units, extradata, a codec's tag, subtitles (WebVTT
   in MP4 too, which FFmpeg reads as data), a Matroska block's addition,
   a subtitle decoder falling back
-  from its encoding, giving text as it is where it's told none;
-  `clippy.toml` bans the calls that don't
+  from its encoding, giving text as it is where it's told none; a
+  bitstream filter rewriting packets, one it can't left as it was
+  (`BitstreamFilter`); `clippy.toml` bans the calls that don't
 - `src/media/tracks.rs`: tracks, their menu names, and languages
 - `src/media/picking.rs`: which tracks play (`Wanted`): those picked
   before (`Picked`), else preferred languages, else FFmpeg's best
@@ -678,7 +679,8 @@ flowchart LR
 - `plan.rs`: the least work that plays, each track copied or re-encoded;
   video turned and shaped as its file says
 - `encode.rs`: hardware video encoders only (VideoToolbox, NVENC, VA-API);
-  on macOS frames go to VideoToolbox in IOSurface pixel buffers
+  on macOS frames go to VideoToolbox in IOSurface pixel buffers; H.264's
+  headers rewritten by `h264_metadata` to say its pixels are square
 - `segments.rs`: copied video cut at its keyframes, else every six seconds
 - `mux.rs`: fragmented MP4, MPEG-TS, ADTS or FLAC, written into memory
 - `hvcc.rs`: HEVC's record given the parameter sets its samples alone carry

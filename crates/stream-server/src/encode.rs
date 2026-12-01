@@ -193,6 +193,11 @@ pub(crate) struct VideoEncoder {
     upload: os::Upload,
     /// The subtitles drawn into its frames, blended into each.
     layer: Layer,
+    /// H.264's headers rewritten to say its pixels are square, as
+    /// VideoToolbox's never do, any shape at all: a receiver told none
+    /// stretches it to fill its screen, as MPEG-TS has nowhere else to say
+    /// it. None for HEVC, which says it, or where it can't be made.
+    square: Option<ffmpeg_safe::BitstreamFilter>,
 }
 
 // SAFETY: the encoder and scaler are used by one thread at a time, the job's.
@@ -236,6 +241,8 @@ impl VideoEncoder {
             context.set_colorspace(ffmpeg::color::Space::BT709);
         }
         context.set_color_range(ffmpeg::color::Range::MPEG);
+        // Its pixels are square: anamorphic video is scaled to its shape.
+        context.set_aspect_ratio(Rational::new(1, 1));
         if settings.global_header {
             context.set_flags(Flags::GLOBAL_HEADER);
         }
@@ -264,6 +271,9 @@ impl VideoEncoder {
         let encoder = context
             .open_as_with(codec, options)
             .map_err(|err| Error::Encode(format!("{}: {err}", settings.encoder)))?;
+        let square = (settings.codec == VideoCodec::H264)
+            .then(|| square(&encoder))
+            .flatten();
         Ok(Self {
             encoder,
             format,
@@ -276,11 +286,17 @@ impl VideoEncoder {
             conversion_failed: false,
             upload,
             layer: Layer::new((settings.width, settings.height)),
+            square,
         })
     }
 
+    /// Its stream's parameters: with a global header, its parameter sets,
+    /// rewritten as its packets are.
     pub fn parameters(&self) -> codec::Parameters {
-        codec::Parameters::from(&self.encoder)
+        self.square
+            .as_ref()
+            .and_then(|square| square.parameters().ok())
+            .unwrap_or_else(|| codec::Parameters::from(&self.encoder))
     }
 
     pub fn time_base(&self) -> Rational {
@@ -406,8 +422,31 @@ impl VideoEncoder {
 
     /// The next encoded packet, if one is ready.
     pub fn receive(&mut self, packet: &mut Packet) -> bool {
-        self.encoder.receive_packet(packet).is_ok()
+        if self.encoder.receive_packet(packet).is_err() {
+            return false;
+        }
+        if let Some(square) = &mut self.square
+            && let Err(err) = square.rewrite(packet)
+        {
+            // Sent as it is, as from here on.
+            log::warn!("H.264 can't be told its pixels are square: {err}");
+            self.square = None;
+        }
+        true
     }
+}
+
+/// A filter rewriting `encoder`'s H.264 to say its pixels are square,
+/// where FFmpeg's `h264_metadata` can be made for it.
+fn square(encoder: &ffmpeg::encoder::Video) -> Option<ffmpeg_safe::BitstreamFilter> {
+    ffmpeg_safe::BitstreamFilter::new(
+        c"h264_metadata",
+        &[(c"sample_aspect_ratio", c"1/1")],
+        &codec::Parameters::from(encoder),
+        encoder.time_base(),
+    )
+    .inspect_err(|err| log::warn!("H.264 can't be told its pixels are square: {err}"))
+    .ok()
 }
 
 /// The source's `colors` an encoding keeps: a 10-bit one's, unless they're
