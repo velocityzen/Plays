@@ -300,16 +300,16 @@ fn a_file_set_to_play_is_told_playing_once_it_moves_where_it_is_then(cx: &mut Te
     open(window, &mut cx, &["clip.mp4"], false);
     let w = window_id(window, &cx);
     let mut heard = listen(&mut cx, Scope::Window(w), false);
-    // Sought, and set to play: nothing to play from yet, as it isn't
-    // ticked till asked.
-    run(
-        &mut cx,
-        Invocation::new("block.playback.seek").with_args(json!({"time": 1.0})),
-    );
-    run(&mut cx, Invocation::new("block.playback.play"));
-    look(&mut cx);
+    // Sought, and set to play, at once: looked at as the commands finish,
+    // before the window draws again and takes what it plays from, however
+    // soon that's decoded.
+    let inspected = TestAppContext::update(&cx, |cx| {
+        let seek = Invocation::new("block.playback.seek").with_args(json!({"time": 1.0}));
+        api::run(seek, cx).unwrap();
+        api::run(Invocation::new("block.playback.play"), cx).unwrap();
+        api::run(Invocation::new("block.inspect"), cx).unwrap()
+    });
     assert_eq!(kinds(&mut heard), ["block.playback.seeked"]);
-    let inspected = run(&mut cx, Invocation::new("block.inspect"));
     assert_eq!(
         (&inspected["playing"], &inspected["buffering"]),
         (&json!(true), &json!(true)),
