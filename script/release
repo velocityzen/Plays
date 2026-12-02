@@ -14,8 +14,9 @@
 # Before tagging, script/check runs on the commit as it is, not on the
 # tree, which may hold changes the commit doesn't: in a worktree of it,
 # with this tree's FFmpeg and test files, built afresh in the worktree's
-# own target, which goes with it. Where it fails, nothing is tagged; fix
-# it and run this again.
+# own target, which goes with it, and with nothing to read, so nothing it
+# runs can leave the terminal raw under the prompt after it. Where it
+# fails, nothing is tagged; fix it and run this again.
 #
 # REMOTE: the remote main and the tag go to (origin if unset).
 # Needs gh and cargo.
@@ -87,7 +88,7 @@ check_commit() {
     return "$status"
 }
 echo "script/check on $(git log -1 --format='%h' "$commit"), which may take a while"
-check_commit || fail "script/check failed on ${commit:0:7}, so $version isn't tagged"
+check_commit </dev/null || fail "script/check failed on ${commit:0:7}, so $version isn't tagged"
 
 if was=$(git rev-parse -q --verify "refs/tags/$version^{commit}"); then
     if [ "$was" != "$commit" ]; then

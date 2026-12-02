@@ -190,6 +190,8 @@ script/check                        # all a change passes before a commit
   libx264, libx265, libsvtav1, libvpx, libopus and libmp3lame
   (`brew install ffmpeg`, `sudo apt install ffmpeg`). Without it they
   fail, saying so. [docs/stream.md](docs/stream.md) lists what they play.
+  Tests start it with `testing::ffmpeg()` (`-nostdin`), as several given
+  the terminal at once leave it raw.
 - Hardware decoding tests need VideoToolbox on macOS. Tests that re-encode
   video, casting's included, are skipped where no hardware encoder opens
   (VideoToolbox, NVENC, VA-API), saying so.

@@ -864,7 +864,7 @@ fn fragmented_hls() -> PathBuf {
     ];
     made::made_in(&dir, "hls-fmp4", &format!("{hls:?}"), |into| {
         fs::create_dir(into).map_err(|err| err.to_string())?;
-        let status = std::process::Command::new("ffmpeg")
+        let status = crate::testing::ffmpeg()
             .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(&ts)
             .args(hls)

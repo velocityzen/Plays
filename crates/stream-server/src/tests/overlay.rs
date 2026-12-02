@@ -214,7 +214,7 @@ fn takes_dvb_without_a_display_definition_to_be_on_720_by_576() {
         (&dvd, &sizeless, ["-c:s", "copy", "-f", "vob"]),
         (&sizeless, &dvb, ["-c:s", "dvbsub", "-f", "mpegts"]),
     ] {
-        let made = std::process::Command::new("ffmpeg")
+        let made = crate::testing::ffmpeg()
             .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(from)
             .args(["-map", "0:s"])
@@ -248,7 +248,7 @@ fn boxes_sub(to: &std::path::Path) {
     ];
     let name = to.with_extension("sup");
     let sup = written(name.file_name().unwrap().to_str().unwrap(), &boxes.concat());
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(sup)
         .args(["-c:s", "dvdsub", "-f", "vob"])

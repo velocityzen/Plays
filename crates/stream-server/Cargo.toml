@@ -61,6 +61,8 @@ ffmpeg-link = { path = "../ffmpeg-link" }
 
 [dev-dependencies]
 skipped = { path = "../skipped" }
+# A terminal of the tests' own, which `testing::ffmpeg` leaves as it was.
+libc = "0.2"
 # A text system of the platform's own, with its fonts, for text drawn in.
 gpui = { version = "0.2.2", features = ["test-support"] }
 # Profile 5's RPU and HDR10's metadata on frames.

@@ -467,7 +467,7 @@ fn draws_a_files_bitmap_subtitles_into_video_it_re_encodes() {
         ..hls(Segments::Ts)
     };
     let ffmpeg = |args: &[&str], to: &Path| {
-        let made = std::process::Command::new("ffmpeg")
+        let made = crate::testing::ffmpeg()
             .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(fixture("clip-dvdsub.mkv"))
             .args(args)
@@ -719,7 +719,7 @@ fn draws_text_subtitles_in_when_and_where_theyre_to_show() {
     std::fs::create_dir_all(&folder).unwrap();
     // The clip starting two seconds in, a file's cues timed from there.
     let later = folder.join("later.mkv");
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&clip)
         .args(["-map", "0", "-c", "copy", "-output_ts_offset", "2"])

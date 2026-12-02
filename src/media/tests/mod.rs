@@ -3,7 +3,6 @@
 //! pass having checked nothing.
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -3177,7 +3176,7 @@ pub(crate) fn stream_media() -> PathBuf {
     let dir = ts.parent().unwrap().to_path_buf();
     made_in(&dir, "hls", &format!("{STREAM:?} {HLS:?}"), |hls| {
         std::fs::create_dir(hls).map_err(|err| err.to_string())?;
-        let status = Command::new("ffmpeg")
+        let status = crate::testing::ffmpeg()
             .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
             .arg(&ts)
             .args(HLS)

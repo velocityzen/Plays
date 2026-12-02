@@ -6506,6 +6506,7 @@ dependencies = [
  "gpui",
  "hdr",
  "hegeltest",
+ "libc",
  "log",
  "metal",
  "network",

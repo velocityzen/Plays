@@ -4,10 +4,12 @@
 //! press keys, and wait for files to open. gpui's test platform draws
 //! nothing, so tests check what happens and where things are, not pixels.
 //! Files decode on threads of their own, outside gpui's test executor, so
-//! waiting for them takes real time.
+//! waiting for them takes real time. Media is made with the `ffmpeg` tool
+//! (`ffmpeg`), as the stream server's tests make theirs.
 
 mod values;
 
+pub use stream_server::testing::ffmpeg;
 pub use values::{json, key, keys_in};
 
 use std::cell::RefCell;

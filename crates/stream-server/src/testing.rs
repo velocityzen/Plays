@@ -6,8 +6,10 @@
 //!   copied into a pixel buffer and the layer blended into it
 //! - HDR converted for a device: a frame's rows (`HdrRows`)
 //!
-//! And for tests that re-encode, whether they can here (`encodes_here`).
+//! And for tests that re-encode, whether they can here (`encodes_here`);
+//! and for tests that make media, the `ffmpeg` tool (`ffmpeg`).
 
+use std::process::Command;
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
 
@@ -47,6 +49,17 @@ pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
         );
     }
     here
+}
+
+/// The `ffmpeg` tool, reading no keys: given the terminal, as `status()`
+/// and `spawn()` give it, it puts it in raw mode to read them, and several
+/// at once, as tests run, leave it so, echoing nothing and taking Return
+/// for no end of a line, which a prompt after them, as script/release's,
+/// waits on for good.
+pub fn ffmpeg() -> Command {
+    let mut ffmpeg = Command::new("ffmpeg");
+    ffmpeg.arg("-nostdin");
+    ffmpeg
 }
 
 /// What's drawn into frames: their patches.
@@ -320,3 +333,7 @@ impl HdrRows {
         self.converter.convert(conversion, self.peak);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/testing.rs"]
+mod tests;

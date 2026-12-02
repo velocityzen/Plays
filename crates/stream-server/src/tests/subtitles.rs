@@ -186,7 +186,7 @@ fn a_text_files_line_of_no_length_is_cast_as_nothing_a_matroska_blocks_a_while()
     assert_eq!(shown(&cues_of(srt.clone())), [(2.0, 3.0, "Hello".into())]);
     // A Matroska block of no length shows a while.
     let mks = srt.with_file_name("s.mks");
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&srt)
         .args(["-c:s", "copy", "-f", "matroska"])
@@ -246,7 +246,7 @@ fn keeps_a_scripts_lines_as_it_draws_them_with_its_files_fonts_where_theyre_draw
     let ass = written("drawn", "drawn.ass", script);
     let font = written("drawn", "own.ttf", "own");
     let mks = ass.with_file_name("drawn.mks");
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&ass)
         .arg("-attach")
@@ -467,7 +467,7 @@ fn a_files_stream_is_read_by_its_index() {
     let english = written("streams", "en.srt", srt("Hello"));
     let french = written("streams", "fr.srt", srt("Bonjour"));
     let both = english.with_file_name("both.mks");
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&english)
         .arg("-i")
@@ -537,7 +537,7 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
     };
     let (first, second) = (srt("first.srt", "Hi"), srt("second.srt", "Bye"));
     let ttml = first.with_file_name("ttml.mp4");
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&first)
         .arg("-i")
@@ -571,7 +571,7 @@ fn a_mov_text_tracks_default_style_places_and_styles_its_cues() {
         "1\n00:00:00,200 --> 00:00:01,000\nUp\n",
     );
     let mp4 = srt.with_file_name("justified.mp4");
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(&srt)
         .args(["-c:s", "mov_text"])
@@ -731,7 +731,7 @@ fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
     );
     // Timed from where the media starts.
     let later = written("captions", "later.mkv", b"");
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(fixture("clip-eia608.mp4"))
         .args(["-c", "copy", "-output_ts_offset", "2"])

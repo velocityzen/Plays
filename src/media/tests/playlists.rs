@@ -3,7 +3,6 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::http::{self, Asked};
@@ -52,7 +51,7 @@ fn variants() -> PathBuf {
 /// Four seconds of video `size`, with sound, as HLS in `folder`.
 fn make_variant(folder: &Path, size: &str) -> Result<(), String> {
     std::fs::create_dir(folder).map_err(|err| err.to_string())?;
-    let status = Command::new("ffmpeg")
+    let status = crate::testing::ffmpeg()
         .args([
             "-hide_banner",
             "-loglevel",

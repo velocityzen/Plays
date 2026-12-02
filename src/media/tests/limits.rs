@@ -67,7 +67,7 @@ fn a_film_whose_sound_has_too_few_samples_a_second_plays_its_picture() {
     let sound = folder.join("slow.wav");
     std::fs::write(&sound, one_sample_a_second()).unwrap();
     let film = folder.join("film.mkv");
-    let made = std::process::Command::new("ffmpeg")
+    let made = crate::testing::ffmpeg()
         .args(["-v", "error", "-f", "lavfi", "-i"])
         .arg("testsrc=size=160x120:rate=25:duration=1")
         .arg("-i")
