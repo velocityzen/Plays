@@ -21,13 +21,13 @@ use crate::app::{AudioEngine, FocusHistory, note_front, refresh_menus};
 use crate::block::Block;
 use crate::cast::{self, Casting};
 use crate::media::{Mixer, picture};
+use crate::palette::PaletteView;
 use crate::progress;
 use crate::settings::{AudioDevice, OverVideo, Settings};
 use crate::ui::APP_ID;
 use crate::ui::displays;
 use crate::ui::name_sheet::NameSheet;
 use crate::ui::open_url::OpenUrlDialog;
-use crate::ui::palette::Palette;
 use crate::ui::theme;
 use crate::ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
 
@@ -72,7 +72,7 @@ pub struct PlayerWindow {
     /// The sheet asking what to call the window.
     pub(super) naming: Option<(Entity<NameSheet>, Subscription)>,
     /// The command palette.
-    pub(super) palette: Option<(Entity<Palette>, Subscription)>,
+    pub(super) palette: Option<(Entity<PaletteView>, Subscription)>,
     /// The sheet asking for the PIN a TV a block was cast to shows.
     pub(super) pairing: Option<Pairing>,
     /// A sheet closed: the window takes the keys back when next drawn.

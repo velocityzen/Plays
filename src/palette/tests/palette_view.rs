@@ -4,49 +4,56 @@
 use gpui::{Bounds, Entity, Modifiers, Pixels, Rems, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Map, json};
 
-use super::asking::{self, Ask};
-use super::{COMMAND, Palette, State, recents};
+use super::PaletteView;
 use crate::api::{self, Invocation, Source, Target};
 use crate::app::player_windows;
 use crate::files::Folder;
+use crate::palette::COMMAND;
+use crate::palette::asking::{self, Ask};
+use crate::palette::commands::{self, State};
+use crate::palette::palette::Palette;
 use crate::player_window::PlayerWindowHandle;
+use crate::recents;
 use crate::settings::Settings;
 use crate::ui::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::palette::{CHECK_WIDTH, FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
 
 /// Open the palette over the window in front with its keys.
-pub(super) fn open_palette(cx: &mut VisualTestContext) {
+pub(in crate::palette) fn open_palette(cx: &mut VisualTestContext) {
     press(cx, "secondary-shift-p");
     cx.run_until_parked();
 }
 
-pub(super) fn palette(
+pub(in crate::palette) fn palette(
     window: PlayerWindowHandle,
     cx: &VisualTestContext,
-) -> Option<Entity<Palette>> {
+) -> Option<Entity<PaletteView>> {
     window
         .read_with(cx, |player_window, _| player_window.palette())
         .unwrap()
 }
 
 /// What `f` reads of the palette over `window`, which is up.
-pub(super) fn read<R>(
+pub(in crate::palette) fn read<R>(
     window: PlayerWindowHandle,
     cx: &VisualTestContext,
     f: impl FnOnce(&Palette) -> R,
 ) -> R {
     let palette = palette(window, cx).expect("the palette is up");
-    palette.read_with(cx, |palette, _| f(palette))
+    palette.read_with(cx, |view, _| f(view.palette()))
 }
 
-pub(super) fn listed(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<String> {
+pub(in crate::palette) fn listed(
+    window: PlayerWindowHandle,
+    cx: &VisualTestContext,
+) -> Vec<String> {
     read(window, cx, Palette::listed)
 }
 
 /// Each heading the palette over `window` shows, and what it lists under
 /// it: with no headings, all of it under "".
-pub(super) fn sections(
+pub(in crate::palette) fn sections(
     window: PlayerWindowHandle,
     cx: &VisualTestContext,
 ) -> Vec<(String, Vec<String>)> {
@@ -54,12 +61,12 @@ pub(super) fn sections(
 }
 
 /// Whether `text` is drawn.
-pub(super) fn painted(cx: &mut VisualTestContext, text: &str) -> bool {
+pub(in crate::palette) fn painted(cx: &mut VisualTestContext, text: &str) -> bool {
     times_painted(cx, text) > 0
 }
 
 /// How many times `text` is drawn.
-pub(super) fn times_painted(cx: &mut VisualTestContext, text: &str) -> usize {
+pub(in crate::palette) fn times_painted(cx: &mut VisualTestContext, text: &str) -> usize {
     testing::painted(cx)
         .iter()
         .filter(|(drawn, _)| drawn == text)
@@ -72,26 +79,26 @@ fn shows_made(cx: &mut VisualTestContext, selector: String) -> bool {
 }
 
 /// Type `text` into the palette's field, after what's there.
-pub(super) fn type_in(cx: &mut VisualTestContext, text: &str) {
+pub(in crate::palette) fn type_in(cx: &mut VisualTestContext, text: &str) {
     cx.simulate_input(text);
     cx.run_until_parked();
 }
 
 /// Take away what's typed in the palette's field.
-pub(super) fn clear(cx: &mut VisualTestContext) {
+pub(in crate::palette) fn clear(cx: &mut VisualTestContext) {
     press(cx, "secondary-a backspace");
     cx.run_until_parked();
 }
 
 /// Press `keys` and let what they start finish.
-pub(super) fn press_and_wait(cx: &mut VisualTestContext, keys: &str) {
+pub(in crate::palette) fn press_and_wait(cx: &mut VisualTestContext, keys: &str) {
     press(cx, keys);
     cx.run_until_parked();
 }
 
 /// The commands the palette ran since asked last: not the one that opened
 /// it, or the queries it read to ask with.
-pub(super) fn ran(cx: &mut VisualTestContext) -> Vec<Invocation> {
+pub(in crate::palette) fn ran(cx: &mut VisualTestContext) -> Vec<Invocation> {
     cx.update(|_, cx| api::recorded(cx))
         .into_iter()
         .filter(|invocation| invocation.source == Source::Palette)
@@ -100,7 +107,7 @@ pub(super) fn ran(cx: &mut VisualTestContext) -> Vec<Invocation> {
 }
 
 /// The API's name for `window`, as a target.
-pub(super) fn aimed_at(window: PlayerWindowHandle, cx: &VisualTestContext) -> Target {
+pub(in crate::palette) fn aimed_at(window: PlayerWindowHandle, cx: &VisualTestContext) -> Target {
     Target {
         window: Some(
             window
@@ -112,7 +119,11 @@ pub(super) fn aimed_at(window: PlayerWindowHandle, cx: &VisualTestContext) -> Ta
 }
 
 /// Open the fixtures `files` into `window`, and wait until they have.
-pub(super) fn open(window: PlayerWindowHandle, cx: &mut VisualTestContext, files: &[&str]) {
+pub(in crate::palette) fn open(
+    window: PlayerWindowHandle,
+    cx: &mut VisualTestContext,
+    files: &[&str],
+) {
     let paths = files.iter().map(|file| fixture(file)).collect();
     window
         .update(cx, |player_window, _, cx| {
@@ -526,7 +537,7 @@ fn with_nothing_typed_each_group_is_under_its_heading(cx: &mut TestAppContext) {
     open_palette(&mut cx);
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     for id in &listed(window, &cx) {
-        let group = super::group(api::find(id).unwrap());
+        let group = commands::group(api::find(id).unwrap());
         match groups.last_mut() {
             Some((heading, ids)) if heading == group => ids.push(id.clone()),
             _ => groups.push((group.to_owned(), vec![id.clone()])),
@@ -968,7 +979,7 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     let files = choices("block.playback.play_file", &mut cx);
     let opus = files
         .iter()
-        .find(|choice| choice.label.as_ref() == "clip-opus.mkv")
+        .find(|choice| choice.label == "clip-opus.mkv")
         .expect("the files in its folder");
     assert_eq!(opus.args["path"], json!(fixture("clip-opus.mkv")));
     let playing: Vec<String> = labels(&files)
@@ -980,7 +991,7 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     assert_eq!(playing, ["clip-subs.mkv"], "the one it plays");
 
     let ratios = choices("block.video.set_aspect_ratio", &mut cx);
-    assert_eq!(ratios[0].label.as_ref(), "Original");
+    assert_eq!(ratios[0].label, "Original");
     assert!(ratios[0].current, "none set");
     assert!(labels(&ratios).contains(&"16:9".to_owned()));
 
@@ -1006,53 +1017,13 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     assert!(places[0].current);
 
     let outputs = choices("output.set_device", &mut cx);
-    assert_eq!(outputs[0].label.as_ref(), "System Default");
+    assert_eq!(outputs[0].label, "System Default");
     let keys = choices("app.settings.reset", &mut cx);
     let keys = labels(&keys);
     assert!(
         keys.contains(&"Shortcuts".to_owned())
             && keys.contains(&"Each display's speakers".to_owned()),
         "they can be put back"
-    );
-}
-
-fn choice(label: &str, detail: Option<&str>) -> asking::Choice {
-    asking::Choice {
-        label: label.to_owned().into(),
-        detail: detail.map(|detail| detail.to_owned().into()),
-        args: Map::new(),
-        current: false,
-    }
-}
-
-#[test]
-fn choices_are_found_by_name_or_detail_best_first() {
-    let choices = [
-        choice("Track Two", Some("0:00")),
-        choice("Two", Some("1:30")),
-        choice("Three", None),
-    ];
-    let indices = |query: &str| -> Vec<usize> {
-        super::order_choices(query, &choices)
-            .into_iter()
-            .map(|row| row.index)
-            .collect()
-    };
-    assert_eq!(
-        indices(""),
-        [0, 1, 2],
-        "all, as they are, with nothing typed"
-    );
-    assert_eq!(indices("two"), [1, 0], "side by side first");
-    assert_eq!(indices("1:30"), [1], "by its detail");
-    assert_eq!(
-        super::order_choices("two", &choices)[0].at,
-        [0, 1, 2],
-        "the letters of its name found"
-    );
-    assert!(
-        super::order_choices("1:30", &choices)[0].at.is_empty(),
-        "none in its name"
     );
 }
 

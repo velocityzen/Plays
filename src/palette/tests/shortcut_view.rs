@@ -3,16 +3,17 @@
 
 use gpui::{KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
 
-use super::HEADING;
 use crate::api::{self, Invocation};
 use crate::hotkeys::{self, normalize};
-use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
-use crate::ui::palette::tests::{
+use crate::palette::COMMAND;
+use crate::palette::palette::KEYS_HEADING as HEADING;
+use crate::palette::palette::Palette;
+use crate::palette::palette_view::tests::{
     aimed_at, listed, open, open_palette, painted, palette, press_and_wait, read, sections,
     times_painted, type_in,
 };
-use crate::ui::palette::{COMMAND, Palette};
+use crate::player_window::PlayerWindowHandle;
+use crate::settings::Settings;
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, press, shows};
 

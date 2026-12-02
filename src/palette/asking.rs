@@ -5,32 +5,32 @@
 //! command line reads too; anything else is typed, such as a time to seek
 //! to, as 1:23:45.
 
+use std::cmp::Reverse;
 use std::rc::Rc;
 
-use gpui::{App, SharedString};
 use serde_json::{Map, Value, json};
 
-use super::aimed;
-use super::places::{self, text, window_name};
+use super::commands::aimed;
+use super::lookup::Lookup;
+use super::palette::Row;
+use super::places::{text, window_name};
+use super::search::{self, Found};
 use crate::api::args::{Arg, Kind};
 use crate::api::commands::output;
-use crate::api::commands::settings::protocols;
-use crate::api::{self, Invocation, Source, Spec, Target};
+use crate::api::{self, Spec, Target};
 use crate::block::format_time;
 use crate::block::speed::{SPEEDS, speed_text};
 use crate::files;
 use crate::media::tracks;
-use crate::settings::Settings;
 use crate::settings::fields::{self, Field};
 use crate::ui::sentence::capitalized;
-use crate::ui::settings::installed_fonts;
 
 /// One of the things to pick for an argument.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
-    pub label: SharedString,
+    pub label: String,
     /// Dimmer, after it: a chapter's start, a device's protocol.
-    pub detail: Option<SharedString>,
+    pub detail: Option<String>,
     /// The arguments it gives: `{number: 2}`, or `{device, kind}`; none
     /// for what the command does with none given.
     pub args: Map<String, Value>,
@@ -39,7 +39,7 @@ pub struct Choice {
 }
 
 impl Choice {
-    fn new(label: impl Into<SharedString>, args: Value) -> Self {
+    fn new(label: impl Into<String>, args: Value) -> Self {
         Self {
             label: label.into(),
             detail: None,
@@ -51,7 +51,7 @@ impl Choice {
         }
     }
 
-    fn detail(mut self, detail: Option<impl Into<SharedString>>) -> Self {
+    fn detail(mut self, detail: Option<impl Into<String>>) -> Self {
         self.detail = detail.map(Into::into);
         self
     }
@@ -80,7 +80,7 @@ pub struct Question {
     /// The argument asked for.
     pub arg: &'static str,
     /// What the field says while nothing's typed.
-    pub prompt: SharedString,
+    pub prompt: String,
     pub ask: Ask,
 }
 
@@ -93,19 +93,27 @@ pub fn next(
     asked: &[&'static str],
     args: &Map<String, Value>,
     window: &Target,
-    cx: &mut App,
+    lookup: &mut dyn Lookup,
 ) -> Option<Question> {
-    let mut on = On { window, cx };
+    let mut on = On { window, lookup };
     spec.args
         .iter()
         .filter(|arg| !asked.contains(&arg.name) && !args.contains_key(arg.name))
         .find_map(|arg| question(spec, arg, args, &mut on))
 }
 
-/// The window asked about, and the app.
+/// Whether `spec` has each argument it takes, or has asked for it:
+/// `args` given, those in `asked` asked for, given or not.
+pub fn all_asked(spec: &Spec, args: &Map<String, Value>, asked: &[&'static str]) -> bool {
+    spec.args
+        .iter()
+        .all(|arg| asked.contains(&arg.name) || args.contains_key(arg.name))
+}
+
+/// The window asked about, and what's read of the app.
 struct On<'a, 'b> {
     window: &'a Target,
-    cx: &'b mut App,
+    lookup: &'b mut dyn Lookup,
 }
 
 impl On<'_, '_> {
@@ -113,9 +121,7 @@ impl On<'_, '_> {
     fn query(&mut self, command: &str) -> Value {
         let target =
             api::find(command).map_or_else(Target::default, |spec| aimed(spec, self.window));
-        let mut invocation = Invocation::new(command).from(Source::Palette);
-        invocation.target = target;
-        api::run(invocation, self.cx).unwrap_or_default()
+        self.lookup.query(command, &target)
     }
 
     /// What `command` changes, as it is now, on the window or what's in
@@ -123,7 +129,7 @@ impl On<'_, '_> {
     fn state(&mut self, command: &str) -> Value {
         let target =
             api::find(command).map_or_else(Target::default, |spec| aimed(spec, self.window));
-        api::state(command, &target, self.cx).unwrap_or_default()
+        self.lookup.state(command, &target)
     }
 
     /// The API's name for the window.
@@ -143,7 +149,7 @@ fn question(
     let asking = |prompt: &str, ask| {
         Some(Question {
             arg: arg.name,
-            prompt: prompt.to_owned().into(),
+            prompt: prompt.to_owned(),
             ask,
         })
     };
@@ -153,7 +159,7 @@ fn question(
     if !arg.required {
         return None;
     }
-    if let Some((prompt, read)) = typed(spec, arg, args, on.cx) {
+    if let Some((prompt, read)) = typed(spec, arg, args, on.lookup) {
         return asking(&prompt, Ask::Type(read));
     }
     let read: Read = Rc::new(move |typed| read_typed(arg, typed));
@@ -202,8 +208,10 @@ fn choices(
         ("cast.to" | "cast.pair", "device") => ("Device", devices(on)),
         ("output.set_device", "id") => ("Output", outputs(spec.id, "System Default", on)),
         ("output.set_block_device", "id") => ("Output", outputs(spec.id, output::SAME_AS_APP, on)),
-        ("app.settings.get" | "app.settings.reset", "key") => ("Setting", settings(true, on.cx)),
-        ("app.settings.set", "key") => ("Setting", settings(false, on.cx)),
+        ("app.settings.get" | "app.settings.reset", "key") => {
+            ("Setting", settings(true, on.lookup))
+        }
+        ("app.settings.set", "key") => ("Setting", settings(false, on.lookup)),
         ("app.settings.set", "value") => ("Value", setting_values(args, on)?),
         // Opened as Settings say: the palette asks only what to open.
         ("app.open", _) => return None,
@@ -244,7 +252,7 @@ fn tracks(kind: &str, none: Option<&'static str>, on: &mut On) -> Vec<Choice> {
 
 /// The media files in the front block's folder, the one it plays picked.
 fn folder_files(on: &mut On) -> Vec<Choice> {
-    let (files, playing) = places::folder_files(on.window, on.cx);
+    let (files, playing) = on.lookup.folder_files(on.window);
     files
         .into_iter()
         .map(|file| {
@@ -408,8 +416,8 @@ fn outputs(command: &str, none: &str, on: &mut On) -> Vec<Choice> {
 /// Every setting, as Settings calls it, by its pane; with the shortcuts and
 /// each display's speakers, which can't be typed here but can be read and
 /// put back, if `keys`.
-fn settings(keys: bool, cx: &mut App) -> Vec<Choice> {
-    fields::all(&protocols(cx))
+fn settings(keys: bool, lookup: &dyn Lookup) -> Vec<Choice> {
+    fields::all(&lookup.protocols())
         .into_iter()
         .filter(|field| keys || !matches!(field.kind, fields::Kind::Keys | fields::Kind::Displays))
         .map(|field| {
@@ -420,15 +428,15 @@ fn settings(keys: bool, cx: &mut App) -> Vec<Choice> {
 }
 
 /// The setting `args` names.
-fn field(args: &Map<String, Value>, cx: &App) -> Option<Field> {
-    fields::find(args.get("key")?.as_str()?, &protocols(cx))
+fn field(args: &Map<String, Value>, lookup: &dyn Lookup) -> Option<Field> {
+    fields::find(args.get("key")?.as_str()?, &lookup.protocols())
 }
 
 /// The values the setting `args` names can be picked from, as Settings
 /// offers them, the one it has now picked; `None` for one typed.
 fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>> {
-    let field = field(args, on.cx)?;
-    let now = fields::get(on.cx.global::<Settings>(), &field.key);
+    let field = field(args, on.lookup)?;
+    let now = on.lookup.setting(&field.key);
     let value = |label: &str, value: Value| {
         let current = value == now;
         Choice::new(label.to_owned(), json!({ "value": value })).current(current)
@@ -441,9 +449,10 @@ fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>>
             .collect(),
         fields::Kind::Font => std::iter::once(value("System", json!("")))
             .chain(
-                installed_fonts(on.cx)
+                on.lookup
+                    .fonts()
                     .iter()
-                    .map(|font| value(font, json!(font.as_ref()))),
+                    .map(|font| value(font, json!(font))),
             )
             .collect(),
         fields::Kind::Output => {
@@ -553,7 +562,7 @@ fn typed(
     spec: &Spec,
     arg: &'static Arg,
     args: &Map<String, Value>,
-    cx: &App,
+    lookup: &dyn Lookup,
 ) -> Option<(String, Read)> {
     match (asked_as(spec.id), arg.name) {
         ("block.playback.seek", "time") => Some((
@@ -575,7 +584,7 @@ fn typed(
             }),
         )),
         ("app.settings.set", "value") => {
-            let field = field(args, cx)?;
+            let field = field(args, lookup)?;
             match field.kind {
                 fields::Kind::Number { min, max } => Some((
                     format!("A number from {min} to {max}"),
@@ -653,6 +662,42 @@ fn read_typed(arg: &Arg, typed: &str) -> Result<Value, String> {
     };
     arg.check(&value).map_err(|why| capitalized(&why))?;
     Ok(value)
+}
+
+/// The choices `query` finds by their names or details, best first; with
+/// nothing typed, all of them, in their order.
+pub fn order_choices(query: &str, choices: &[Choice]) -> Vec<Row> {
+    let mut found: Vec<(i32, Row)> = choices
+        .iter()
+        .enumerate()
+        .filter_map(|(index, choice)| {
+            let in_label = search::find(query, &choice.label);
+            let in_detail = choice
+                .detail
+                .as_ref()
+                .and_then(|detail| search::find(query, detail));
+            let in_label = match (in_label, in_detail) {
+                (Some(found), None) => found,
+                (Some(found), Some(detail)) if found.score >= detail.score => found,
+                (_, Some(detail)) => Found {
+                    score: detail.score,
+                    at: Vec::new(),
+                },
+                (None, None) => return None,
+            };
+            Some((
+                in_label.score,
+                Row {
+                    index,
+                    at: in_label.at,
+                },
+            ))
+        })
+        .collect();
+    if !query.trim().is_empty() {
+        found.sort_by_key(|(score, row)| (Reverse(*score), row.index));
+    }
+    found.into_iter().map(|(_, row)| row).collect()
 }
 
 /// The seconds in a time typed as 1:23:45, 23:45 or 90, a fraction of a

@@ -527,12 +527,14 @@ flowchart TB
   what pressing them does
 - `src/block/visualizer.rs`: what's drawn behind a sound file, a gpui
   shader
+- `src/palette/`: command palette and Go to…; what it lists, finds and
+  asks for is plain (`Palette`, `commands`, `places`, `asking`), reading
+  the app through `Lookup`; `PaletteView` draws it and sends what's picked
 - `src/ui/pip/` (macOS): frames to an `AVSampleBufferDisplayLayer` that
   `AVPictureInPictureController` shows, pumped on a timer of its own,
   framed as the block frames them, then Dolby Vision reshaped to HDR10,
   gamma bent and subtitles laid over in one Metal pass (`compose.rs`)
 - `src/ui/settings/`: a file per pane; controls set through `app.settings.set`
-- `src/ui/palette/`: command palette and Go to…, listing what can run there
 - `src/ui/displays.rs`, `blackout/`: displays, and blacking out the others
 - `src/ui/frame.rs`: a window's frame where the app draws its decorations
   (GNOME): the margin that resizes it, its rounded corners and shadow, its

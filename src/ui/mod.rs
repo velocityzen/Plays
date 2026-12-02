@@ -15,7 +15,6 @@ pub mod markdown;
 pub mod name_sheet;
 pub mod open_url;
 pub mod pairing;
-pub mod palette;
 pub mod pip;
 pub mod sentence;
 pub mod settings;

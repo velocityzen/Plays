@@ -9,6 +9,7 @@ mod cli;
 mod files;
 mod hotkeys;
 mod media;
+mod palette;
 mod player_window;
 mod progress;
 mod recents;

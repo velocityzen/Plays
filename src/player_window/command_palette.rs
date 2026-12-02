@@ -5,7 +5,7 @@ use gpui::{AppContext as _, Context, Window};
 
 use super::PlayerWindow;
 use crate::api::{self, Target};
-use crate::ui::palette::{Listing, Palette, PaletteEvent};
+use crate::palette::{Listing, PaletteEvent, PaletteView};
 
 impl PlayerWindow {
     /// Show the palette listing `listing`, what it runs aimed at this
@@ -23,7 +23,7 @@ impl PlayerWindow {
             window: Some(self.id().to_string()),
             block: None,
         };
-        let palette = cx.new(|cx| Palette::new(here, listing, window, cx));
+        let palette = cx.new(|cx| PaletteView::new(here, listing, window, cx));
         let subscription = cx.subscribe_in(&palette, window, |this, _, event, window, cx| {
             this.palette = None;
             window.focus(&this.focus_handle);
@@ -39,7 +39,7 @@ impl PlayerWindow {
 
     /// The palette, while it's up.
     #[cfg(test)]
-    pub fn palette(&self) -> Option<gpui::Entity<Palette>> {
+    pub fn palette(&self) -> Option<gpui::Entity<PaletteView>> {
         self.palette.as_ref().map(|(palette, _)| palette.clone())
     }
 }

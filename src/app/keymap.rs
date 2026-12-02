@@ -7,8 +7,9 @@ use gpui::{App, Global, KeyBinding};
 use super::menus;
 use crate::api::commands::window;
 use crate::hotkeys::Hotkeys;
+use crate::palette;
 use crate::settings::Settings;
-use crate::ui::{name_sheet, open_url, pairing, palette, settings, text_input};
+use crate::ui::{name_sheet, open_url, pairing, settings, text_input};
 
 /// The shortcuts in the keymap, to tell when Settings change them.
 struct BoundHotkeys(Hotkeys);

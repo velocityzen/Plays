@@ -1,18 +1,22 @@
 //! Go to… (⌘P): what it lists, finding a place, and where Return goes.
 
+use std::path::{Path, PathBuf};
+
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::Kind;
 use crate::api::{self, Invocation, Source, Target};
 use crate::files;
+use crate::palette::lookup::tests::{Told, window};
+use crate::palette::palette::Palette;
+use crate::palette::palette_view::tests::{
+    aimed_at, clear, open, open_palette, painted, palette, press_and_wait, ran, read, type_in,
+};
+use crate::palette::{GO_TO, search};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
-use crate::ui::palette::tests::{
-    aimed_at, clear, open, open_palette, painted, palette, press_and_wait, ran, read, type_in,
-};
-use crate::ui::palette::{GO_TO, Palette, search};
 use crate::ui::testing::{self, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -415,5 +419,77 @@ fn files_opened_or_played_in_place_are_noted_once_the_latest_first(cx: &mut Test
     assert_eq!(
         noted(&mut cx),
         [path("tone.m4a"), path("clip-subs.mkv"), path("clip.mp4")]
+    );
+}
+
+#[test]
+fn places_are_the_windows_their_blocks_the_files_in_the_folder_and_those_played() {
+    let windows = json!([
+        {"id": "w1", "number": 1, "label": "", "blocks": 2},
+        {"id": "w2", "number": 2, "label": "Movies", "blocks": 0},
+    ]);
+    let blocks = json!([
+        {"id": "b1", "label": "", "title": "Clip", "front": true},
+        {"id": "b2", "label": "Mine", "title": "Other", "front": false},
+    ]);
+    let mut told =
+        Told::default()
+            .query("window.ls", None, windows)
+            .query("block.ls", Some("w1"), blocks);
+    told.folder = (
+        vec![PathBuf::from("/m/a.mkv"), PathBuf::from("/m/b.mkv")],
+        Some(PathBuf::from("/m/b.mkv")),
+    );
+    told.recent = vec!["/r/c.mkv".to_owned()];
+    let here = window("w1");
+    let places = super::places(&here, &mut told);
+    let listed: Vec<(Kind, &str, Option<&str>, bool)> = places
+        .iter()
+        .map(|place| {
+            let detail = place.detail.as_deref();
+            (place.kind, place.label.as_str(), detail, place.current)
+        })
+        .collect();
+    let folder = files::shown(Path::new("/r"));
+    assert_eq!(
+        listed,
+        [
+            (Kind::Window, "Window 1", Some("2 files"), true),
+            (Kind::Window, "Movies", Some("Empty"), false),
+            (Kind::Block, "Clip", Some("Window 1"), true),
+            (Kind::Block, "Mine", Some("Window 1"), false),
+            (Kind::InFolder, "a.mkv", None, false),
+            (Kind::InFolder, "b.mkv", None, true),
+            (Kind::Recent, "c.mkv", Some(folder.as_str()), false),
+        ]
+    );
+    let from_palette = |invocation: Invocation| invocation.from(Source::Palette);
+    assert_eq!(
+        places[1].run,
+        from_palette(Invocation::new("window.focus").in_window("w2"))
+    );
+    assert_eq!(
+        places[3].run,
+        from_palette(
+            Invocation::new("block.focus")
+                .in_window("w1")
+                .on_block("b2")
+        )
+    );
+    assert_eq!(
+        places[5].run,
+        from_palette(
+            Invocation::new("block.playback.play_file")
+                .with_args(json!({"path": "/m/b.mkv"}))
+                .in_window("w1")
+        )
+    );
+    assert_eq!(
+        places[6].run,
+        from_palette(
+            Invocation::new("app.open")
+                .with_args(json!({"urls": ["/r/c.mkv"]}))
+                .in_window("w1")
+        )
     );
 }

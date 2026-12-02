@@ -3,16 +3,16 @@
 //! played lately. Each runs a command: Go to Window or Go to Block, Play
 //! File Instead in the front block, or Open Paths or URLs in the window.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use gpui::{App, SharedString};
 use serde_json::{Value, json};
 
-use super::Row;
+use super::invocation;
+use super::lookup::Lookup;
+use super::palette::Row;
 use super::search::{self, Haystack};
-use crate::api::{self, Invocation, Source, Target};
+use crate::api::{Invocation, Target};
 use crate::files;
-use crate::recents;
 
 /// What a place is, which its row says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,9 +50,9 @@ impl Kind {
 #[derive(Clone, Debug)]
 pub struct Place {
     pub kind: Kind,
-    pub label: SharedString,
+    pub label: String,
     /// Where it is: a block's window, a recent file's folder.
-    pub detail: Option<SharedString>,
+    pub detail: Option<String>,
     pub run: Invocation,
     /// Where it is already: this window, its block in front, the file it
     /// plays.
@@ -60,7 +60,7 @@ pub struct Place {
 }
 
 impl Place {
-    fn new(kind: Kind, label: impl Into<SharedString>, run: Invocation) -> Self {
+    fn new(kind: Kind, label: impl Into<String>, run: Invocation) -> Self {
         Self {
             kind,
             label: label.into(),
@@ -71,7 +71,7 @@ impl Place {
     }
 
     fn detail(mut self, detail: Option<String>) -> Self {
-        self.detail = detail.map(Into::into);
+        self.detail = detail;
         self
     }
 
@@ -81,21 +81,12 @@ impl Place {
     }
 }
 
-/// `command` from the palette, with `target`.
-fn invocation(command: &str, args: Value, target: Target) -> Invocation {
-    let mut invocation = Invocation::new(command)
-        .with_args(args)
-        .from(Source::Palette);
-    invocation.target = target;
-    invocation
-}
-
 /// Everywhere to go from `window` (a target naming one): the windows, in
 /// their order, the blocks in each, the media files in its front block's
 /// folder, once it has been looked through, and the files played lately,
 /// the latest first.
-pub fn places(window: &Target, cx: &mut App) -> Vec<Place> {
-    let windows = query("window.ls", Target::default(), cx);
+pub fn places(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
+    let windows = lookup.query("window.ls", &Target::default());
     let windows = windows.as_array().map_or(&[][..], Vec::as_slice);
     let mut places = Vec::new();
     for listed in windows {
@@ -126,7 +117,7 @@ pub fn places(window: &Target, cx: &mut App) -> Vec<Place> {
         let here = window.window.as_deref() == Some(id);
         // Which window a block is in, if there's more than one.
         let within = (windows.len() > 1).then(|| window_name(listed));
-        let blocks = query("block.ls", named(id, None), cx);
+        let blocks = lookup.query("block.ls", &named(id, None));
         for block in blocks.as_array().into_iter().flatten() {
             let Some(block_id) = block["id"].as_str() else {
                 continue;
@@ -145,27 +136,15 @@ pub fn places(window: &Target, cx: &mut App) -> Vec<Place> {
             );
         }
     }
-    places.extend(in_folder(window, cx));
-    places.extend(recent(window, cx));
+    places.extend(in_folder(window, lookup));
+    places.extend(recent(window, lookup));
     places
-}
-
-/// The media files in `window`'s front block's folder, by name, and the
-/// one it plays; none until it has been looked through, or for a stream.
-pub fn folder_files(window: &Target, cx: &App) -> (Vec<PathBuf>, Option<PathBuf>) {
-    api::read_block(window, cx, |player, _| {
-        (
-            player.folder_files().map(<[_]>::to_vec).unwrap_or_default(),
-            player.file().map(Path::to_owned),
-        )
-    })
-    .unwrap_or_default()
 }
 
 /// The media files in `window`'s front block's folder, the one it plays
 /// picked.
-fn in_folder(window: &Target, cx: &App) -> Vec<Place> {
-    let (files, playing) = folder_files(window, cx);
+fn in_folder(window: &Target, lookup: &dyn Lookup) -> Vec<Place> {
+    let (files, playing) = lookup.folder_files(window);
     files
         .into_iter()
         .map(|file| {
@@ -186,9 +165,9 @@ fn in_folder(window: &Target, cx: &App) -> Vec<Place> {
 
 /// The files played lately, the latest first, each with its folder, to
 /// open in `window`.
-fn recent(window: &Target, cx: &mut App) -> Vec<Place> {
-    recents::FILES
-        .list(cx)
+fn recent(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
+    lookup
+        .recent_files()
         .into_iter()
         .map(|file| {
             let path = Path::new(&file);
@@ -210,7 +189,7 @@ pub fn order(query: &str, places: &[Place]) -> Vec<Row> {
         .iter()
         .enumerate()
         .filter_map(|(index, place)| {
-            let detail = place.detail.as_ref().map(SharedString::as_ref);
+            let detail = place.detail.as_deref();
             let keywords: Vec<&str> = detail.into_iter().collect();
             let haystack = Haystack {
                 title: &place.label,
@@ -231,11 +210,6 @@ pub fn order(query: &str, places: &[Place]) -> Vec<Row> {
         found.sort_by_key(|(score, row)| (std::cmp::Reverse(*score), row.index));
     }
     found.into_iter().map(|(_, row)| row).collect()
-}
-
-/// What `command` hands back from the palette for `target`, or null.
-fn query(command: &str, target: Target, cx: &mut App) -> Value {
-    api::run(invocation(command, Value::Null, target), cx).unwrap_or_default()
 }
 
 /// The target naming the window `window`, and its block `block`.

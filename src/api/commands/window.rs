@@ -13,10 +13,10 @@ use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Invocation, Run, Source};
 use crate::app::{back_window, move_window, player_windows, recent_window, step_window};
+use crate::palette::{self, Listing};
 use crate::player_window::PlayerWindow;
 use crate::recents;
 use crate::settings::{FloatOnTop, OverVideo, Panel, Settings};
-use crate::ui::palette::{self, Listing};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 pub const COMMANDS: &[Spec] = &[

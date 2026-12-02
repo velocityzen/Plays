@@ -290,7 +290,8 @@ mod tests;
 - `src/ui/blackout/tests/`: blacking out the other displays
 - `src/player_window/tests/`: whole windows, a file per feature
 - `src/ui/settings/tests/`: Settings' panes, settings as commands, About
-- `src/ui/palette/tests/`: the command palette, Go to…, Change Shortcut
+- `src/palette/tests/`: the command palette, Go to…, Change Shortcut;
+  what it lists and asks, without a window
 - `src/app/tests/`: menus, the keymap, windows, audio devices, speakers, Bluetooth, updates
 - `src/settings/tests/`: each setting's key and the values it takes
 - `src/tests/`: the settings, progress, recents and hotkeys files; the command line
