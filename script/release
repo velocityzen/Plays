@@ -13,8 +13,9 @@
 #
 # Before tagging, script/check runs on the commit as it is, not on the
 # tree, which may hold changes the commit doesn't: in a worktree of it,
-# with this tree's FFmpeg, test files and target. Where it fails, nothing
-# is tagged; fix it and run this again.
+# with this tree's FFmpeg and test files, built afresh in the worktree's
+# own target, which goes with it. Where it fails, nothing is tagged; fix
+# it and run this again.
 #
 # REMOTE: the remote main and the tag go to (origin if unset).
 # Needs gh and cargo.
@@ -78,8 +79,9 @@ check_commit() {
     if [ -d ignore ]; then
         ln -s "$root/ignore" "$tree/ignore"
     fi
-    (cd "$tree" && FFMPEG_DIR="$root/$ffmpeg" CARGO_TARGET_DIR="$root/target" script/check) ||
-        status=$?
+    # Not this tree's target: Cargo takes what it built there for this
+    # tree's too, the worktree's paths built into it, which is removed.
+    (cd "$tree" && FFMPEG_DIR="$root/$ffmpeg" script/check) || status=$?
     git worktree remove --force "$tree"
     trap - EXIT
     return "$status"
