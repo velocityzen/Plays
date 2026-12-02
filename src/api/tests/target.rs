@@ -97,15 +97,16 @@ fn positions_count_only_those_given() {
     assert_eq!(pick("block", "1", &among, &[1, 2]), Ok(1));
     assert_eq!(pick("block", "2", &among, &[1, 2]), Ok(2));
     assert_eq!(pick("block", "00000010", &among, &[1, 2]), Ok(0), "by id");
-    // Not a 31st there: the end of an id instead.
-    assert_eq!(pick("block", "31", &among, &[1, 2]), Ok(2));
-    assert_eq!(
-        pick("block", "0", &among, &[1, 2]),
-        Err(Error::Ambiguous {
-            what: "block".into(),
-            name: "0".into(),
-            matches: vec!["00000010".into(), "00000020".into()],
-        }),
-        "not a position, and two ids end so"
-    );
+    // Not a 31st there, nor the one whose id ends so: a number is a
+    // position alone, as `plays -w 5` with three windows closes none.
+    for number in ["31", "0", "3"] {
+        assert_eq!(
+            pick("block", number, &among, &[1, 2]),
+            Err(Error::not_found("block", number)),
+            "{number}"
+        );
+    }
+    // The end of an id that isn't a number alone still names it.
+    let among = named(&[0x10, 0x20, 0x3a], &[None, None, None]);
+    assert_eq!(pick("block", "3a", &among, &[1, 2]), Ok(2));
 }

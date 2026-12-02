@@ -103,7 +103,7 @@ pub struct Client {
 impl Client {
     /// Connect to the Plays answering at `path`.
     pub fn connect(path: &Path) -> io::Result<Self> {
-        let writer = UnixStream::connect(path)?;
+        let writer = connected(path, super::this_user())?;
         Ok(Self {
             reader: BufReader::new(writer.try_clone()?),
             writer,
@@ -279,7 +279,7 @@ impl Reading {
         path: &Path,
         mut heard: impl FnMut(Result<Said, Failure>) -> bool + Send + 'static,
     ) -> io::Result<Self> {
-        let writer = UnixStream::connect(path)?;
+        let writer = connected(path, super::this_user())?;
         let mut reader = BufReader::new(writer.try_clone()?);
         thread::spawn(move || {
             loop {
@@ -370,6 +370,20 @@ fn timed_out(err: &io::Error) -> bool {
         err.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
     )
+}
+
+/// Connected to the Plays answering at `path`, if it runs as `user`: one
+/// of another user's, answering through a folder they could change, isn't
+/// told what this one asks, as Plays shuts out another's clients.
+pub(super) fn connected(path: &Path, user: libc::uid_t) -> io::Result<UnixStream> {
+    let stream = UnixStream::connect(path)?;
+    if super::os::peer(&stream)? != user {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("another user's Plays answers at {}", path.display()),
+        ));
+    }
+    Ok(stream)
 }
 
 /// Hand `args`, the files, folders and URLs a Plays was started with, to

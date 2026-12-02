@@ -53,7 +53,18 @@ impl Install {
     /// Where the running app is installed.
     pub fn here() -> Result<Self> {
         let exe = std::env::current_exe().map_err(|_| NotInstalled::NoExecutable)?;
-        Ok(Self::find(Os::HERE, &exe, &|name| std::env::var_os(name))?)
+        Ok(Self::of(Os::HERE, &exe, &|name| std::env::var_os(name))?)
+    }
+
+    /// `find` for the executable at `exe` by its own path, not a link it
+    /// was run by, as `/usr/local/bin/plays`, which is in no app.
+    fn of(
+        os: Os,
+        exe: &Path,
+        env: &dyn Fn(&str) -> Option<OsString>,
+    ) -> std::result::Result<Self, NotInstalled> {
+        let exe = fs::canonicalize(exe).map_err(|_| NotInstalled::NoExecutable)?;
+        Self::find(os, &exe, env)
     }
 
     /// Where the app whose executable is `exe` is installed, on `os`, its
@@ -139,9 +150,23 @@ impl Install {
 
     /// Leftovers of an update gone: one put together and never swapped
     /// in, and the install it replaced, which Windows keeps while it runs.
+    /// An install moved aside for an update that never took its place, as
+    /// the swap was cut short, is put back first.
     pub fn clean(&self) {
-        remove(&self.staging());
-        remove(&self.old());
+        let (old, staging) = (self.old(), self.staging());
+        let missing = |path: &Path| fs::symlink_metadata(path).is_err();
+        if missing(&self.path) && !missing(&old) {
+            match fs::rename(&old, &self.path) {
+                Ok(()) => log::warn!("put {} back, an update cut short", self.path.display()),
+                Err(err) => {
+                    // It's all there is of it, so it's left be.
+                    log::warn!("can't put {} back: {err}", self.path.display());
+                    return;
+                }
+            }
+        }
+        remove(&staging);
+        remove(&old);
     }
 
     /// That an update can be put together beside the install: its folder

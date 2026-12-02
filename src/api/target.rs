@@ -78,7 +78,8 @@ pub struct Named<'a> {
 /// that label, else at that position (from 1) in `positions` (places in
 /// `among`, in their order), else the one whose id ends so. `#` and a
 /// number name by position alone, as ⌘1 to ⌘9 do: none is labeled so
-/// or has an id ending so.
+/// or has an id ending so. Nor is a number past the last the end of an
+/// id: `5` with three is none, not the one whose id ends in 5.
 pub fn pick(what: &str, name: &str, among: &[Named], positions: &[usize]) -> Result<usize, Error> {
     let name = name.trim();
     if name.is_empty() {
@@ -99,6 +100,9 @@ pub fn pick(what: &str, name: &str, among: &[Named], positions: &[usize]) -> Res
     let place = name.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
     if let Some(&at) = place.and_then(|place| positions.get(place)) {
         return Ok(at);
+    }
+    if name.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(Error::not_found(what, name));
     }
     let end = name.to_ascii_lowercase();
     one_of(what, name, among, |named| {

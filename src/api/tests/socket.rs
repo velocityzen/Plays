@@ -423,6 +423,44 @@ fn a_lock_that_is_a_link_isnt_followed() {
     assert!(!path.exists());
 }
 
+#[test]
+fn a_folder_that_is_a_link_isnt_followed() {
+    let path = socket("linked-folder");
+    let real = path.parent().unwrap();
+    fs::create_dir_all(real).unwrap();
+    fs::set_permissions(real, fs::Permissions::from_mode(0o700)).unwrap();
+    // This user's own folder, but where the link goes its maker could
+    // change.
+    let link = real.join("link");
+    std::os::unix::fs::symlink(real, &link).unwrap();
+    let err = claim(&link.join(NAME)).err().expect("refused");
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        err.to_string(),
+        format!("{} isn't this user's alone", link.display())
+    );
+    assert!(!path.exists(), "nothing taken where it goes");
+    assert!(!path.with_file_name(LOCK).exists(), "nor its lock");
+}
+
+#[test]
+fn a_client_tells_another_users_plays_nothing() {
+    let path = socket("theirs");
+    let Ok(Claimed::Ours(_listener)) = claim(&path) else {
+        panic!("taking the socket")
+    };
+    let user = this_user();
+    // As though another user's Plays answered there, through a folder
+    // they could change.
+    let err = client::connected(&path, user.wrapping_add(1)).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        err.to_string(),
+        format!("another user's Plays answers at {}", path.display())
+    );
+    assert!(client::connected(&path, user).is_ok(), "this user's is");
+}
+
 /// A Plays of the test's own at `path`, answering one client with
 /// `lines`, as they come, once it asks; then it goes.
 fn answering(path: &Path, lines: &'static [&'static str]) -> thread::JoinHandle<()> {

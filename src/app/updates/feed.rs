@@ -202,6 +202,8 @@ fn made(
         feed,
         keys,
         platform: updater::platform(),
+        // Beside the downloads, which go once installed.
+        newest: downloads.with_file_name("feed-published"),
         downloads,
     };
     let leftovers = install.clone();

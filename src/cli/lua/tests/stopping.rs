@@ -46,6 +46,7 @@ fn the_function_runs_once_as_the_script_ends_however_it_ends(cx: &mut TestAppCon
     for (options, code, status, said) in [
         (&[][..], "", 0, ""),
         (&[], "plays.stop(3)", 3, ""),
+        (&[], "os.exit(4)", 4, ""),
         (&[], "plays.after(0.1, function() end)", 0, timer),
         (
             &["--for", "0.3"],

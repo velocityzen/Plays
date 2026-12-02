@@ -160,9 +160,7 @@ pub fn run(session: &mut Session, script: Script, args: Value, listening: Listen
             call(lua, &session, &inbox, &id, args, bound, &here.borrow())
         })?;
         add_commands(&lua, &plays, &command, api::all(), "", None)?;
-        let stops =
-            scope.create_function(|lua, status: Option<i64>| stop(lua, status, &stopped))?;
-        plays.set("stop", stops)?;
+        add_stop(&lua, &plays, scope, &stopped)?;
         waiting::add(&plays, scope, &inbox)?;
         add_handles(&lua, &plays, scope, &command, (&session, &inbox, &here))?;
         exec::add(&lua, &plays, scope, &programs, &inbox)?;
@@ -563,8 +561,45 @@ fn stop(lua: &Lua, status: Option<i64>, stopped: &Cell<Option<u8>>) -> mlua::Res
     Err(mlua::Error::runtime(STOPPED))
 }
 
-/// `print` and `plays.log`: a line on the session's stdout, or stderr,
-/// added for as long as `scope` is.
+/// `plays.stop`, and `os.exit` as it, added for as long as `scope` is:
+/// Lua's own ends the process, its programs left running and its
+/// `plays.on_stop` function not run.
+fn add_stop<'s, 'env>(
+    lua: &Lua,
+    plays: &Table,
+    scope: &'s mlua::Scope<'s, 'env>,
+    stopped: &'env Cell<Option<u8>>,
+) -> mlua::Result<()> {
+    let stops =
+        scope.create_function(move |lua, status: Option<i64>| stop(lua, status, stopped))?;
+    plays.set("stop", stops)?;
+    let exits =
+        scope.create_function(move |lua, code: LuaValue| stop(lua, exit_status(code)?, stopped))?;
+    lua.globals().get::<Table>("os")?.set("exit", exits)
+}
+
+/// `os.exit`'s `code` as `plays.stop` takes it: true or none 0, false 1,
+/// else a number from 0 to 255.
+fn exit_status(code: LuaValue) -> mlua::Result<Option<i64>> {
+    let status = match code {
+        LuaValue::Nil | LuaValue::Boolean(true) => 0,
+        LuaValue::Boolean(false) => 1,
+        LuaValue::Integer(status) => status,
+        LuaValue::Number(status) if status.fract() == 0.0 => status as i64,
+        _ => -1,
+    };
+    if !(0..=255).contains(&status) {
+        return Err(mlua::Error::runtime(
+            "os.exit takes true, false or an exit status from 0 to 255",
+        ));
+    }
+    Ok(Some(status))
+}
+
+/// `print`, `io.write` and `plays.log`: on the session's stdout, or
+/// stderr, added for as long as `scope` is. `io.write` writes what it's
+/// given as it is, as Lua's does, but in order with `print`: Lua's own
+/// goes through C's buffer, out when it likes.
 fn add_output<'s, 'env>(
     lua: &Lua,
     plays: &Table,
@@ -581,7 +616,37 @@ fn add_output<'s, 'env>(
         let line = line(tostring, values)?;
         write_all(&mut *session.borrow_mut().out, &line)
     })?;
-    lua.globals().set("print", print)
+    lua.globals().set("print", print)?;
+    // What it returns writes there too, as Lua's returns its file.
+    let out = lua.create_table()?;
+    let write = move |values: MultiValue| -> mlua::Result<()> {
+        let mut written = Vec::new();
+        for (at, value) in values.into_iter().enumerate() {
+            if !matches!(
+                value,
+                LuaValue::String(_) | LuaValue::Integer(_) | LuaValue::Number(_)
+            ) {
+                return Err(mlua::Error::runtime(format!(
+                    "bad argument #{} to 'write' (string expected, got {})",
+                    at + 1,
+                    value.type_name()
+                )));
+            }
+            let text: mlua::LuaString = tostring.call(value)?;
+            written.extend_from_slice(&text.as_bytes());
+        }
+        write_all(&mut *session.borrow_mut().out, &written)
+    };
+    let more = scope.create_function(move |_, (out, values): (Table, MultiValue)| {
+        write(values)?;
+        Ok(out)
+    })?;
+    out.set("write", more)?;
+    let writes = scope.create_function(move |_, values: MultiValue| {
+        write(values)?;
+        Ok(out.clone())
+    })?;
+    lua.globals().get::<Table>("io")?.set("write", writes)
 }
 
 /// `values` on a line of their own, as Lua's `print` writes them: each as

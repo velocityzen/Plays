@@ -194,7 +194,14 @@ pub fn read(
     running: &Version,
     now: u64,
 ) -> Result<Option<Feed>> {
-    let first = line(&mut lines, HEADER_LIMIT)?.ok_or_else(|| Error::Feed("it's empty".into()))?;
+    let header = read_header(&mut lines, keys, app, now)?;
+    read_releases(lines, header, keys, app, running)
+}
+
+/// The feed's header, its first line from `lines`, if it's `app`'s, signed
+/// by one of `keys`, and hasn't expired at `now`.
+pub fn read_header(lines: &mut impl BufRead, keys: &Keys, app: &str, now: u64) -> Result<Header> {
+    let first = line(lines, HEADER_LIMIT)?.ok_or_else(|| Error::Feed("it's empty".into()))?;
     let header: Header = signed(&first, HEADER, keys, app, "the header")?;
     if header.app != app {
         return Err(Error::Feed(format!("it's {}'s", header.app)));
@@ -202,6 +209,17 @@ pub fn read(
     if now > header.expires {
         return Err(Error::Expired);
     }
+    Ok(header)
+}
+
+/// The rest of the feed `header` heads, from `lines`, as `read` says.
+pub fn read_releases(
+    mut lines: impl BufRead,
+    header: Header,
+    keys: &Keys,
+    app: &str,
+    running: &Version,
+) -> Result<Option<Feed>> {
     if header.latest <= *running {
         return Ok(None);
     }

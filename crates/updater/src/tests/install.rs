@@ -239,6 +239,46 @@ fn an_update_that_cant_move_in_puts_the_install_back() {
 }
 
 #[test]
+fn an_install_moved_aside_by_a_swap_cut_short_is_put_back() {
+    let scratch = Scratch::new();
+    let install = Install::at(scratch.join("Plays.app"));
+    // Moved aside, and the update never moved in.
+    fs::create_dir_all(install.old()).unwrap();
+    fs::write(install.old().join("version"), "0.1.0").unwrap();
+    fs::create_dir_all(install.staging()).unwrap();
+    fs::write(install.staging().join("version"), "0.2.0").unwrap();
+    install.clean();
+    assert_eq!(
+        fs::read_to_string(scratch.join("Plays.app/version")).unwrap(),
+        "0.1.0"
+    );
+    assert_eq!(scratch.names(""), ["Plays.app"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_app_run_by_a_link_is_found_where_the_link_goes() {
+    let scratch = Scratch::new();
+    let exe = scratch.join("Plays.app/Contents/MacOS/plays");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, "").unwrap();
+    let link = scratch.join("plays");
+    std::os::unix::fs::symlink(&exe, &link).unwrap();
+    let none = |_: &str| None;
+    assert_eq!(
+        Install::find(Os::Mac, &link, &none),
+        Err(NotInstalled::NotAnApp),
+        "the link's in no app"
+    );
+    let app = fs::canonicalize(scratch.join("Plays.app")).unwrap();
+    assert_eq!(Install::of(Os::Mac, &link, &none), Ok(Install::at(app)));
+    assert_eq!(
+        Install::of(Os::Mac, &scratch.join("gone"), &none),
+        Err(NotInstalled::NoExecutable)
+    );
+}
+
+#[test]
 fn clean_takes_the_leftovers_and_leaves_the_install() {
     let scratch = Scratch::new();
     let install = Install::at(scratch.join("Plays.app"));

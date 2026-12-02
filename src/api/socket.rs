@@ -207,14 +207,15 @@ fn folder(path: &Path) -> &Path {
 /// Make `folder`, if it isn't there, open to this user only. One there
 /// already must be theirs, and no one else may write in it: else another
 /// could put what they like where the socket goes. Others may look in it,
-/// as in the app's folder, which holds the socket on macOS.
+/// as in the app's folder, which holds the socket on macOS. A link isn't
+/// followed: where it goes, whoever made it could change.
 fn made_private(folder: &Path) -> io::Result<()> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(folder)?;
-    let found = fs::metadata(folder)?;
-    let theirs = found.uid() == this_user();
+    let found = fs::symlink_metadata(folder)?;
+    let theirs = found.is_dir() && found.uid() == this_user();
     if !theirs || found.permissions().mode() & 0o022 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,

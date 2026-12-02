@@ -184,29 +184,37 @@ fn a_detached_programs_output_goes_to_its_functions_as_the_script_runs_on(cx: &m
 fn a_scripts_end_stops_its_programs_detached_too(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-exec-end", cx);
     let file = std::env::temp_dir().join(format!("plays-exec-end-{}", std::process::id()));
-    std::fs::remove_file(&file).ok();
     let named = file.display();
-    let code = format!(
-        r#"
-        plays.exec.start({{"sh", "-c", 'echo $$ > "$1"; exec sleep 30', "sh", "{named}"}}, {{detach = true}})
-        local pid
-        repeat
-          plays.sleep(0.01)
-          local file = io.open("{named}")
-          if file then pid = file:read("n"); file:close() end
-        until pid
-        "#
-    );
-    let ran = plays(&mut cx, &path, &["do", "-e", &code]);
-    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
-    let pid = std::fs::read_to_string(&file).unwrap();
-    std::fs::remove_file(&file).ok();
-    let there = Command::new("kill")
-        .args(["-0", pid.trim()])
-        .stderr(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(!there.success(), "{pid} is gone");
+    // Ending as it does, or by Lua's own os.exit.
+    for (end, status) in [("", 0), ("os.exit(3)", 3)] {
+        std::fs::remove_file(&file).ok();
+        let code = format!(
+            r#"
+            plays.exec.start({{"sh", "-c", 'echo $$ > "$1"; exec sleep 30', "sh", "{named}"}}, {{detach = true}})
+            local pid
+            repeat
+              plays.sleep(0.01)
+              local file = io.open("{named}")
+              if file then pid = file:read("n"); file:close() end
+            until pid
+            {end}
+            "#
+        );
+        let ran = plays(&mut cx, &path, &["do", "-e", &code]);
+        assert_eq!(
+            (ran.status, ran.err.as_str()),
+            (status, ""),
+            "{end}: {ran:?}"
+        );
+        let pid = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).ok();
+        let there = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!there.success(), "{end}: {pid} is gone");
+    }
 }
 
 #[gpui::test]

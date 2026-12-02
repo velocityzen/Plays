@@ -59,6 +59,21 @@ fn a_download_sent_on_elsewhere_comes_from_there() {
 }
 
 #[test]
+fn what_comes_over_https_never_comes_over_http_nor_is_sent_on_to_it() {
+    // The agent for HTTPS takes nothing else, at any hop: a redirect to
+    // HTTP is refused as HTTP itself is, here, where no certificate's
+    // trusted to be sent on from.
+    let server = Server::new();
+    server.set("a.update", Answer::Ok(binary(3, 10)));
+    let refused = client().https.get(server.url("a.update").as_str()).call();
+    assert!(
+        matches!(refused, Err(ureq::Error::RequireHttpsOnly(_))),
+        "{refused:?}"
+    );
+    assert!(server.asked().is_empty(), "never asked");
+}
+
+#[test]
 fn a_download_there_already_isnt_downloaded_again() {
     let (server, scratch) = (Server::new(), Scratch::new());
     let bytes = binary(2, 1_000);

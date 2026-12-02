@@ -147,6 +147,7 @@ impl Setup {
             keys: keys(&self.key),
             platform: PLATFORM.into(),
             downloads: self.scratch.join("downloads"),
+            newest: self.scratch.join("newest"),
         }
     }
 
@@ -274,6 +275,41 @@ fn with_no_delta_from_the_running_version_the_whole_update_comes() {
     assert_eq!(
         setup.server.asked(),
         ["feed.jsonl", "feed.jsonl", "whole.update"]
+    );
+}
+
+/// A feed published before one read already, as one held back to keep
+/// the app from a newer release, isn't taken, though it's signed and in
+/// time; one as new or newer is.
+#[test]
+fn a_feed_older_than_one_read_before_isnt_taken() {
+    let setup = Setup::new();
+    let updater = setup.updater("0.1.0");
+    assert!(updater.check().unwrap().is_some());
+    let newest = fs::read_to_string(&updater.config().newest).unwrap();
+    assert!(updater.check().unwrap().is_some(), "the same again");
+    fs::write(
+        &updater.config().newest,
+        (newest.parse::<u64>().unwrap() + 1).to_string(),
+    )
+    .unwrap();
+    assert!(matches!(updater.check(), Err(Error::Older)));
+    fs::write(
+        &updater.config().newest,
+        (newest.parse::<u64>().unwrap() - 1).to_string(),
+    )
+    .unwrap();
+    assert!(updater.check().unwrap().is_some());
+    assert_eq!(
+        fs::read_to_string(&updater.config().newest).unwrap(),
+        newest
+    );
+    // Up to date, it's still kept.
+    fs::remove_file(&updater.config().newest).unwrap();
+    assert_eq!(setup.updater("0.3.0").check().unwrap(), None);
+    assert_eq!(
+        fs::read_to_string(&updater.config().newest).unwrap(),
+        newest
     );
 }
 

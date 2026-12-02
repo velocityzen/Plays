@@ -21,6 +21,8 @@ pub enum Error {
     Feed(String),
     /// The feed's time is up, and no newer one is served.
     Expired,
+    /// The feed was published before one taken already: one held back.
+    Older,
     /// A download, or a file it makes, isn't what the feed or the update
     /// says it is.
     Mismatch(String),
@@ -82,6 +84,7 @@ impl fmt::Display for Error {
             Self::Signature(why) => write!(f, "a signature in the feed doesn't hold: {why}"),
             Self::Feed(why) => write!(f, "the feed isn't one: {why}"),
             Self::Expired => write!(f, "the feed is out of date"),
+            Self::Older => write!(f, "the feed is older than one read before"),
             Self::Mismatch(what) => write!(f, "{what} isn't what the feed says"),
             Self::Update(why) => write!(f, "the update doesn't apply: {why}"),
             Self::NotInstalled(why) => write!(f, "{why}"),

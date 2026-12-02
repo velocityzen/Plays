@@ -53,6 +53,9 @@ pub struct Config {
     pub platform: String,
     /// Where downloads are kept until they're installed.
     pub downloads: PathBuf,
+    /// Where when the newest feed read was published is kept: one
+    /// published before it, as one held back would be, isn't taken.
+    pub newest: PathBuf,
 }
 
 pub struct Updater {
@@ -113,8 +116,12 @@ impl Updater {
     /// newer version it has, if any.
     pub fn check(&self) -> Result<Option<Found>> {
         let config = &self.config;
-        let lines = self.client.open(&config.feed)?;
-        let read = feed::read(lines, &config.keys, &config.app, &config.version, now());
+        let mut lines = self.client.open(&config.feed)?;
+        let read =
+            feed::read_header(&mut lines, &config.keys, &config.app, now()).and_then(|header| {
+                self.newest(header.published)?;
+                feed::read_releases(lines, header, &config.keys, &config.app, &config.version)
+            });
         let feed = match read {
             Ok(Some(feed)) => feed,
             Ok(None) => return Ok(None),
@@ -259,6 +266,32 @@ impl Staged {
 fn forget(folder: &Path) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         package::remove(&entry.path());
+    }
+}
+
+impl Updater {
+    /// That a feed `published` then is no older than the newest read
+    /// before, which it is now if it's newer. Where that's kept can't be
+    /// read or written, it's taken as it comes.
+    fn newest(&self, published: u64) -> Result<()> {
+        let path = &self.config.newest;
+        let newest = fs::read_to_string(path)
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok());
+        match newest {
+            Some(newest) if published < newest => Err(Error::Older),
+            Some(newest) if published == newest => Ok(()),
+            _ => {
+                let written = path
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| fs::write(path, published.to_string()));
+                if let Err(err) = written {
+                    log::debug!("updater: {}: {err}", path.display());
+                }
+                Ok(())
+            }
+        }
     }
 }
 

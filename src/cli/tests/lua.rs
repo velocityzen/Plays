@@ -260,12 +260,27 @@ fn a_script_prints_logs_stops_and_fails(cx: &mut TestAppContext) {
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (0, "a\t1\tnil\n\n3\n", "note\t2\n")
     );
+    // io.write as it's given, in order with print, and on again from
+    // what it returns.
+    let code = "io.write('a', 1, ' '); print('b'); io.write('c'):write(2.5, '\\n')";
+    let ran = plays(&mut cx, &path, &["do", "-e", code]);
+    assert_eq!(
+        (ran.status, ran.out.as_str(), ran.err.as_str()),
+        (0, "a1 b\nc2.5\n", "")
+    );
     for (code, status) in [
         ("plays.stop()", 0),
         ("plays.stop(3); return 1", 3),
         ("print(pcall(plays.stop, 4)); return 1", 4),
         ("while true do pcall(plays.stop, 5) end", 5),
         ("pcall(function() plays.stop(6) end); return 1", 6),
+        // Lua's own, as plays.stop. Ending the tests' process, as Lua's
+        // own would, it first fails them, which ending it with 0 wouldn't.
+        ("os.exit(7.0)", 7),
+        ("os.exit(false)", 1),
+        ("print(pcall(os.exit, 8)); return 1", 8),
+        ("os.exit()", 0),
+        ("os.exit(true); return 1", 0),
     ] {
         let ran = plays(&mut cx, &path, &["do", "-e", code]);
         assert_eq!(
@@ -282,6 +297,18 @@ fn a_script_prints_logs_stops_and_fails(cx: &mut TestAppContext) {
         (
             "plays.stop(-1)",
             "plays.stop takes an exit status from 0 to 255",
+        ),
+        (
+            "os.exit(256)",
+            "os.exit takes true, false or an exit status from 0 to 255",
+        ),
+        (
+            "os.exit('no')",
+            "os.exit takes true, false or an exit status from 0 to 255",
+        ),
+        (
+            "io.write({})",
+            "bad argument #1 to 'write' (string expected, got table)",
         ),
         ("error('boom')", "(command line):1: boom"),
         ("return +", "(command line):1: unexpected symbol near '+'"),

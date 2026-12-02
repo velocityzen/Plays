@@ -174,6 +174,8 @@ updater sign feed.jsonl --key ~/plays-release-keys/updates.key
   - each line is signed with one of `keys`, for `plays`
   - it names `plays`
   - it hasn't expired
+  - it was published no earlier than the newest it read before, so one
+    held back is refused
   - it came over HTTPS (HTTP only from this machine)
 - It downloads the delta from the running version if there is one, and
   the whole update otherwise. Each file is checked against its SHA-256,

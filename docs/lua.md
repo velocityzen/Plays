@@ -34,7 +34,8 @@ plays do --check solo.lua                   # its mistakes, running nothing
 - `require`: modules beside the script first, then Lua's own; never the
   folder it's run in, but a script's own there.
 - Lua's standard library, without `debug`, `io.popen`, `os.execute` and C
-  modules; [Programs](#programs) run programs.
+  modules; [Programs](#programs) run programs. `os.exit` is `plays.stop`;
+  `io.write` writes to stdout in order with `print`.
 - `--for` (`90`, `90s`, `10m`, `1.5h`): from the script's start. Once
   it's up, the script ends at its next call, wait, sleep or program it
   waits for, wherever it is, with no `pcall` holding it: its
