@@ -1,7 +1,8 @@
-//! The languages Audio and Subtitles prefer, first first: a file opens
-//! with its sound, or its subtitles, in the first of them it has. Each is
-//! dragged to another's place, or moves up or down, or goes, and Add
-//! Language puts another last, from a menu what's typed narrows.
+//! The languages Audio and Subtitles prefer, first first, drawn: a file
+//! opens with its sound, or its subtitles, in the first of them it has.
+//! Each is dragged to another's place, or moves up or down, or goes, and
+//! Add Language puts another last, from a menu what's typed narrows
+//! (`languages`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,7 +15,8 @@ use gpui::{
 
 use super::SettingsView;
 use super::form::{group, row, set};
-use crate::media::tracks::{language_name, languages, same_language};
+use super::languages::{List, added, down, moved, offered, removed, up};
+use crate::media::tracks::language_name;
 use crate::settings::Settings;
 use crate::ui::components::{Button, ComponentSize, Icon, MenuRow, Panel, Popover, Sizable as _};
 use crate::ui::text_input::{Edited, TextInput};
@@ -34,53 +36,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", AddFirst, Some(CONTEXT)),
         KeyBinding::new("escape", Shut, Some(CONTEXT)),
     ]);
-}
-
-/// Which list of languages: one pane's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum List {
-    Audio,
-    Subtitles,
-}
-
-impl List {
-    /// The setting it is.
-    fn key(self) -> &'static str {
-        match self {
-            Self::Audio => "languages.audio",
-            Self::Subtitles => "languages.subtitles",
-        }
-    }
-
-    /// What its buttons and menu are tagged with.
-    fn id(self) -> &'static str {
-        match self {
-            Self::Audio => "audio-languages",
-            Self::Subtitles => "subtitle-languages",
-        }
-    }
-
-    /// The languages it has, first first.
-    fn of(self, settings: &Settings) -> &[String] {
-        match self {
-            Self::Audio => &settings.languages.audio,
-            Self::Subtitles => &settings.languages.subtitles,
-        }
-    }
-
-    /// What the first row says, and its hint.
-    fn says(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Audio => (
-                "Play audio in",
-                "The first of these a file has, else its own.",
-            ),
-            Self::Subtitles => (
-                "Show subtitles in",
-                "The first of these a file has, else those beside it or its own.",
-            ),
-        }
-    }
 }
 
 /// The menu of languages to add to a list, while it's open: what's typed
@@ -127,19 +82,10 @@ pub(super) fn languages_group(
     let mut rows = vec![row(
         label,
         Some(hint.into()),
-        theme,
         add_language(view, list, chosen, theme, cx),
     )];
     rows.extend((0..chosen.len()).map(|at| language_row(list, chosen, at, theme, cx)));
-    group(Some("Languages"), theme, rows)
-}
-
-/// `chosen` with the language at `at` moved to `to`.
-fn moved(chosen: &[String], at: usize, to: usize) -> Vec<String> {
-    let mut languages = chosen.to_vec();
-    let language = languages.remove(at);
-    languages.insert(to, language);
-    languages
+    group(Some("Languages"), rows)
 }
 
 /// A language being dragged to another's place in its list: which list,
@@ -268,16 +214,7 @@ fn moves(list: List, chosen: &[String], at: usize) -> impl IntoElement {
     let key = list.key();
     let id = |what: &str| (SharedString::from(format!("{}-{what}", list.id())), at);
     let last = chosen.len() - 1;
-    let (up, down, off) = (
-        moved(chosen, at, at.saturating_sub(1)),
-        moved(chosen, at, (at + 1).min(last)),
-        chosen
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| i != at)
-            .map(|(_, code)| code.clone())
-            .collect::<Vec<_>>(),
-    );
+    let (up, down, off) = (up(chosen, at), down(chosen, at), removed(chosen, at));
     div()
         .flex()
         .flex_none()
@@ -332,30 +269,6 @@ fn add_language(
     .into_any_element()
 }
 
-/// The languages not in `chosen` that `query` finds, A to Z, as their
-/// codes and names: first those whose name starts with it or that it's a
-/// code of, then those with it elsewhere in their name or starting their
-/// code. Every one, for nothing typed.
-fn offered(chosen: &[String], query: &str) -> Vec<(&'static str, &'static str)> {
-    let query = query.trim().to_lowercase();
-    let mut found: Vec<_> = languages()
-        .into_iter()
-        .filter(|(code, _)| !chosen.iter().any(|c| c == code))
-        .filter_map(|(code, name)| {
-            if query.is_empty() {
-                return Some((true, (code, name)));
-            }
-            let lower = name.to_lowercase();
-            let first = lower.starts_with(&query) || same_language(code, &query);
-            (first || lower.contains(&query) || code.starts_with(&query))
-                .then_some((first, (code, name)))
-        })
-        .collect();
-    // Stable, so each part stays A to Z.
-    found.sort_by_key(|&(first, _)| !first);
-    found.into_iter().map(|(_, language)| language).collect()
-}
-
 /// The search, then the languages not in `chosen` it finds, each adding
 /// itself last; Return adds the first.
 fn language_menu(
@@ -366,18 +279,13 @@ fn language_menu(
 ) -> impl IntoElement {
     let list = menu.list;
     let offered = offered(chosen, menu.search.read(cx).text());
-    let adding = |code: &str| {
-        let mut added = chosen.to_vec();
-        added.push(code.to_owned());
-        added
-    };
-    let first = offered.first().map(|&(code, _)| adding(code));
+    let first = offered.first().map(|&(code, _)| added(chosen, code));
     // Names in line with what's typed in the search, inside its frame.
     let inset = ComponentSize::default().pick(controls::PADDING) + controls::BORDER;
     let rows = offered
         .iter()
         .map(|&(code, name)| {
-            let added = adding(code);
+            let added = added(chosen, code);
             MenuRow::new(SharedString::from(format!("{}-{code}", list.id())), name)
                 .uncheckable()
                 .detail(div().text_color(theme.text_muted).child(code))
@@ -427,5 +335,5 @@ fn language_menu(
 }
 
 #[cfg(test)]
-#[path = "tests/languages.rs"]
+#[path = "tests/languages_view.rs"]
 mod tests;

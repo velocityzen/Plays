@@ -353,7 +353,7 @@ fn megabytes(bytes: u64) -> String {
 
 /// Where updating is, with the button for what can be done next: moving
 /// Plays to Applications, if it `moves` there, where it updates itself.
-fn status_row(state: &State, moves: bool, theme: &Theme) -> AnyElement {
+fn status_row(state: &State, moves: bool) -> AnyElement {
     let (label, hint) = said(state);
     let control = match state {
         State::Off(_) if moves => Button::new("updates-move", "Move to Applications")
@@ -374,11 +374,11 @@ fn status_row(state: &State, moves: bool, theme: &Theme) -> AnyElement {
             .on_click(|_, _, cx| updates::check(cx))
             .into_any_element(),
     };
-    row(label, hint.map(SharedString::from), theme, control)
+    row(label, hint.map(SharedString::from), control)
 }
 
 /// Whether Plays checks by itself.
-fn automatic_row(s: &Settings, state: &State, theme: &Theme) -> AnyElement {
+fn automatic_row(s: &Settings, state: &State) -> AnyElement {
     row(
         "Check for updates automatically",
         Some(
@@ -386,7 +386,6 @@ fn automatic_row(s: &Settings, state: &State, theme: &Theme) -> AnyElement {
              itself."
                 .into(),
         ),
-        theme,
         Switch::new("check-for-updates", s.check_for_updates)
             .disabled(matches!(state, State::Off(_)))
             .on_toggle(|&on, _, cx| set("check_for_updates", on, cx)),
@@ -462,24 +461,19 @@ impl Pane for AboutPane {
         let license = credit_row(&license());
         let built_with = built_with().iter().map(&mut credit_row).collect();
         let mut groups = vec![
-            group(None, theme, vec![app(theme), license]),
+            group(None, vec![app(theme), license]),
             group(
                 Some("Updates"),
-                theme,
                 vec![
-                    status_row(&state, updates::offers_move(cx), theme),
-                    automatic_row(s, &state, theme),
+                    status_row(&state, updates::offers_move(cx)),
+                    automatic_row(s, &state),
                 ],
             ),
         ];
         if let Some(found) = state.found() {
-            groups.push(group(
-                Some("What's new"),
-                theme,
-                vec![whats_new(found, theme)],
-            ));
+            groups.push(group(Some("What's new"), vec![whats_new(found, theme)]));
         }
-        groups.push(group(Some("Built with"), theme, built_with));
+        groups.push(group(Some("Built with"), built_with));
         groups
     }
 
@@ -489,5 +483,5 @@ impl Pane for AboutPane {
 }
 
 #[cfg(test)]
-#[path = "tests/about.rs"]
+#[path = "tests/about_view.rs"]
 mod tests;

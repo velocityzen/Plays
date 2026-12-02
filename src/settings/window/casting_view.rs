@@ -55,7 +55,6 @@ impl Pane for CastingPane {
                 row(
                     kind,
                     Some(hint.into()),
-                    theme,
                     div()
                         .debug_selector(move || format!("look-with-{kind}"))
                         .child(
@@ -85,7 +84,6 @@ impl Pane for CastingPane {
                 .child(row(
                     name,
                     Some(kind.into()),
-                    theme,
                     div()
                         .flex_none()
                         .text_sm()
@@ -107,7 +105,7 @@ impl Pane for CastingPane {
                     "Turn a protocol on to find TVs and speakers.",
                 )
             };
-            found.push(row(label, Some(hint.into()), theme, div()));
+            found.push(row(label, Some(hint.into()), div()));
         }
 
         let subtitles = row(
@@ -118,28 +116,27 @@ impl Pane for CastingPane {
                  re-encoded."
                     .into(),
             ),
-            theme,
             div().debug_selector(|| "draw-text-subtitles".into()).child(
                 Switch::new("draw-text-subtitles", s.casting.draw_text_subtitles)
                     .on_toggle(|&on, _, cx| set("casting.draw_text_subtitles", on, cx)),
             ),
         );
         let mut groups = vec![
-            group(Some("Look for devices with"), theme, switches),
-            group(Some("Found"), theme, found),
+            group(Some("Look for devices with"), switches),
+            group(Some("Found"), found),
         ];
-        let paired = paired(theme, cx);
+        let paired = paired(cx);
         if !paired.is_empty() {
-            groups.push(group(Some("Paired"), theme, paired));
+            groups.push(group(Some("Paired"), paired));
         }
-        groups.push(group(Some("Subtitles"), theme, vec![subtitles]));
+        groups.push(group(Some("Subtitles"), vec![subtitles]));
         groups
     }
 }
 
 /// The AirPlay TVs paired with, each of which can be forgotten, to ask for
 /// its PIN again and be played through no longer (`forget_receiver`).
-fn paired(theme: &Theme, cx: &mut Context<SettingsView>) -> Vec<AnyElement> {
+fn paired(cx: &mut Context<SettingsView>) -> Vec<AnyElement> {
     let Some(pairings) = cx
         .try_global::<AppPairings>()
         .map(|kept| Arc::clone(&kept.0))
@@ -154,7 +151,6 @@ fn paired(theme: &Theme, cx: &mut Context<SettingsView>) -> Vec<AnyElement> {
             row(
                 name,
                 Some("AirPlay: asks for its PIN again once forgotten".into()),
-                theme,
                 div().debug_selector(move || selector).child(
                     Button::new(SharedString::from(format!("forget-{id}")), "Forget").on_click(
                         cx.listener(move |_, _, _, cx| {
@@ -220,5 +216,5 @@ fn shows(shows: Shows) -> &'static str {
 }
 
 #[cfg(test)]
-#[path = "tests/casting.rs"]
+#[path = "tests/casting_view.rs"]
 mod tests;

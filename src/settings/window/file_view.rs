@@ -1,8 +1,7 @@
-//! The settings file, at the foot of the sidebar, and its menu: show it in
-//! its folder, save a copy of it somewhere else, take the settings from
-//! such a copy, or put every setting back as Plays came.
+//! The settings file, at the foot of the sidebar, and its menu (`file`):
+//! show it in its folder, save a copy of it somewhere else, take the
+//! settings from such a copy, or put every setting back as Plays came.
 
-use std::fs;
 use std::path::Path;
 
 use gpui::prelude::*;
@@ -12,6 +11,7 @@ use gpui::{
 };
 
 use super::SettingsView;
+use super::file::{EXPORT_NAME, Item, export_folder, items, read_copy, write_copy};
 use super::form::update_settings;
 use crate::settings::Settings;
 use crate::ui::components::{Icon, MenuRow, Panel, Popover};
@@ -19,9 +19,6 @@ use crate::ui::theme::settings::{
     FILE_CHEVRON, FILE_COLOR, FILE_MENU_GAP, FILE_MENU_WIDTH, SIDEBAR_ROW_HEIGHT,
 };
 use crate::ui::theme::{Theme, radius};
-
-/// What a copy is called unless it is named otherwise.
-const EXPORT_NAME: &str = "Plays Settings.json";
 
 /// The sidebar's row for the settings file, which opens its menu.
 pub(super) fn file_menu(
@@ -71,49 +68,35 @@ pub(super) fn file_menu(
 
 /// What can be done with the file.
 fn menu(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
-    Panel::new().occlude().w(FILE_MENU_WIDTH).child(
+    let path = Settings::path(cx);
+    let rows = items(path.is_some()).into_iter().map(|item| {
+        let path = path.clone();
+        let row = MenuRow::new(item.id(), item.label())
+            .mx_1()
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.file_menu = false;
+                match item {
+                    Item::Show => {
+                        if let Some(path) = &path {
+                            show(path, cx);
+                        }
+                    }
+                    Item::Export => export(window, cx),
+                    Item::Import => import(window, cx),
+                    Item::Reset => reset(window, cx),
+                }
+                cx.notify();
+            }));
         div()
-            .py_1()
-            .when_some(Settings::path(cx), |this, path| {
-                this.child(
-                    MenuRow::new("settings-file-show", "Open Folder")
-                        .mx_1()
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.file_menu = false;
-                            show(&path, cx);
-                            cx.notify();
-                        })),
-                )
+            .when(item.apart(), |this| {
+                this.child(div().mx_2().my_1().border_t_1().border_color(theme.border))
             })
-            .child(
-                MenuRow::new("settings-file-export", "Export…")
-                    .mx_1()
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.file_menu = false;
-                        export(window, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                MenuRow::new("settings-file-import", "Import…")
-                    .mx_1()
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.file_menu = false;
-                        import(window, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(div().mx_2().my_1().border_t_1().border_color(theme.border))
-            .child(
-                MenuRow::new("settings-file-reset", "Reset to Defaults…")
-                    .mx_1()
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.file_menu = false;
-                        reset(window, cx);
-                        cx.notify();
-                    })),
-            ),
-    )
+            .child(row)
+    });
+    Panel::new()
+        .occlude()
+        .w(FILE_MENU_WIDTH)
+        .child(div().py_1().children(rows))
 }
 
 /// Show the file in its folder, writing it first if nothing has been
@@ -127,10 +110,7 @@ fn show(path: &Path, cx: &mut App) {
 
 /// Save a copy of the settings where the system's dialog says.
 fn export(window: &mut Window, cx: &mut Context<SettingsView>) {
-    let folder = dirs::document_dir()
-        .or_else(dirs::home_dir)
-        .unwrap_or_default();
-    let picked = cx.prompt_for_new_path(&folder, Some(EXPORT_NAME));
+    let picked = cx.prompt_for_new_path(&export_folder(), Some(EXPORT_NAME));
     let json = cx.global::<Settings>().to_json();
     cx.spawn_in(window, async move |_, cx| {
         let path = match picked.await {
@@ -142,7 +122,7 @@ fn export(window: &mut Window, cx: &mut Context<SettingsView>) {
             _ => return,
         };
         let written = cx
-            .background_spawn(async move { fs::write(&path, json) })
+            .background_spawn(async move { write_copy(&path, &json) })
             .await;
         if let Err(err) = written {
             cx.update(|window, cx| {
@@ -174,12 +154,7 @@ fn import(window: &mut Window, cx: &mut Context<SettingsView>) {
         let Some(path) = path else {
             return;
         };
-        let read = cx
-            .background_spawn(async move {
-                let text = fs::read_to_string(&path)?;
-                Settings::import(&text)
-            })
-            .await;
+        let read = cx.background_spawn(async move { read_copy(&path) }).await;
         cx.update(|window, cx| match read {
             Ok(settings) => update_settings(cx, true, |s| *s = settings),
             Err(err) => warn(

@@ -55,14 +55,12 @@ impl Pane for HotkeysPane {
     ) -> Vec<AnyElement> {
         let intro = group(
             None,
-            theme,
             vec![row(
                 "Default shortcuts",
                 Some(
                     "Shortcuts go to the block last clicked. Click + and press keys to add one."
                         .into(),
                 ),
-                theme,
                 Button::new("restore-hotkeys", "Restore").on_click(|_, _, cx| reset("hotkeys", cx)),
             )],
         );
@@ -80,13 +78,12 @@ impl Pane for HotkeysPane {
                     row(
                         spec.title,
                         note,
-                        theme,
                         key_chips(view, spec.id, s.hotkeys.keys(spec.id), theme, cx),
                     )
                 })
                 .collect();
             if !rows.is_empty() {
-                groups.push(group(Some(title), theme, rows));
+                groups.push(group(Some(title), rows));
             }
         }
         groups

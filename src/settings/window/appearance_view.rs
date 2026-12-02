@@ -29,37 +29,32 @@ impl Pane for AppearancePane {
         &self,
         _: &mut SettingsView,
         s: &Settings,
-        theme: &Theme,
+        _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
         vec![
             group(
                 None,
-                theme,
                 vec![row(
                     "Theme",
                     None,
-                    theme,
                     Segmented::new("theme", &fields::THEMES, s.theme)
                         .on_select(|&v, _, cx| set("theme", v, cx)),
                 )],
             ),
             group(
                 Some("Windows"),
-                theme,
                 vec![
                     row(
                         "Columns",
                         None,
-                        theme,
                         Segmented::new("columns", &fields::COLUMNS, s.columns)
                             .on_select(|&v, _, cx| set("columns", v, cx)),
                     ),
                     row(
                         "Player controls",
                         None,
-                        theme,
                         Segmented::new("controls", &fields::CONTROLS, s.controls)
                             .on_select(|&v, _, cx| set("controls", v, cx)),
                     ),
@@ -69,39 +64,36 @@ impl Pane for AppearancePane {
                             "How the controls, notes and menus on a video show it through them"
                                 .into(),
                         ),
-                        theme,
                         Segmented::new("panels", &fields::PANELS, s.panels)
                             .on_select(|&v, _, cx| set("panels", v, cx)),
                     ),
                     row(
                         "Show file names",
                         None,
-                        theme,
                         Switch::new("titles", s.show_titles)
                             .on_toggle(|&on, _, cx| set("show_titles", on, cx)),
                     ),
                     row(
                         "Float on top",
                         None,
-                        theme,
                         Segmented::new("float-on-top", &fields::FLOATING, s.float_on_top)
                             .on_select(|&v, _, cx| set("float_on_top", v, cx)),
                     ),
                 ]
                 .into_iter()
-                .chain(cfg!(target_os = "macos").then(|| full_screen_row(s, theme)))
-                .chain([black_out_row(s, theme)])
+                .chain(cfg!(target_os = "macos").then(|| full_screen_row(s)))
+                .chain([black_out_row(s)])
                 .collect(),
             ),
-            group(Some("Over the video"), theme, over_video_rows(s, theme)),
-            group(Some("Empty window"), theme, screensaver_rows(s, theme)),
+            group(Some("Over the video"), over_video_rows(s)),
+            group(Some("Empty window"), screensaver_rows(s)),
         ]
     }
 }
 
 /// Each panel over the video on or off: its name, what it is, and its
 /// setting, which is its switch's id.
-fn over_video_rows(s: &Settings, theme: &Theme) -> Vec<AnyElement> {
+fn over_video_rows(s: &Settings) -> Vec<AnyElement> {
     let shown = s.over_video;
     [
         (
@@ -134,7 +126,6 @@ fn over_video_rows(s: &Settings, theme: &Theme) -> Vec<AnyElement> {
         row(
             name,
             Some(hint.into()),
-            theme,
             Switch::new(key, on).on_toggle(move |&on, _, cx| set(key, on, cx)),
         )
     })
@@ -142,7 +133,7 @@ fn over_video_rows(s: &Settings, theme: &Theme) -> Vec<AnyElement> {
 }
 
 /// The screensaver on or off and, on, how long the window rests first.
-fn screensaver_rows(s: &Settings, theme: &Theme) -> Vec<AnyElement> {
+fn screensaver_rows(s: &Settings) -> Vec<AnyElement> {
     let switch = row(
         "Screensaver",
         Some(
@@ -150,7 +141,6 @@ fn screensaver_rows(s: &Settings, theme: &Theme) -> Vec<AnyElement> {
              logo off its edges."
                 .into(),
         ),
-        theme,
         Switch::new("screensaver", s.screensaver)
             .on_toggle(|&on, _, cx| set("screensaver", on, cx)),
     );
@@ -158,7 +148,6 @@ fn screensaver_rows(s: &Settings, theme: &Theme) -> Vec<AnyElement> {
         row(
             "Start after",
             None,
-            theme,
             Segmented::new(
                 "screensaver-minutes",
                 &fields::SCREENSAVER_MINUTES,
@@ -171,7 +160,7 @@ fn screensaver_rows(s: &Settings, theme: &Theme) -> Vec<AnyElement> {
 }
 
 /// The other displays in black while a window is full screen.
-fn black_out_row(s: &Settings, theme: &Theme) -> AnyElement {
+fn black_out_row(s: &Settings) -> AnyElement {
     row(
         "Black out other displays",
         Some(
@@ -179,7 +168,6 @@ fn black_out_row(s: &Settings, theme: &Theme) -> AnyElement {
              clicking it, shows it until the mouse rests there."
                 .into(),
         ),
-        theme,
         Switch::new("black-out", s.black_out_displays)
             .on_toggle(|&on, _, cx| set("black_out_displays", on, cx)),
     )
@@ -187,7 +175,7 @@ fn black_out_row(s: &Settings, theme: &Theme) -> AnyElement {
 
 /// Full screen in a Space of its own, as macOS has it, or over the display
 /// the window is on.
-fn full_screen_row(s: &Settings, theme: &Theme) -> AnyElement {
+fn full_screen_row(s: &Settings) -> AnyElement {
     row(
         "Full screen",
         Some(
@@ -195,7 +183,6 @@ fn full_screen_row(s: &Settings, theme: &Theme) -> AnyElement {
              and out at once."
                 .into(),
         ),
-        theme,
         Segmented::new("full-screen", &fields::FULL_SCREENS, s.full_screen)
             .on_select(|&v, _, cx| set("full_screen", v, cx)),
     )

@@ -26,8 +26,8 @@ use crate::media::Source;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
+use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, Settings};
-use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 
 /// How long a whole scenario may take.

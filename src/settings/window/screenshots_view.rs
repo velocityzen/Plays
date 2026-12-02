@@ -32,23 +32,17 @@ impl Pane for ScreenshotsPane {
         &self,
         view: &mut SettingsView,
         s: &Settings,
-        theme: &Theme,
+        _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
         let shots = &s.screenshots;
         let jpeg = shots.format == ScreenshotFormat::Jpeg;
         let mut saving = vec![
-            row(
-                "Folder",
-                Some(folder_text(shots)),
-                theme,
-                folder_buttons(shots),
-            ),
+            row("Folder", Some(folder_text(shots)), folder_buttons(shots)),
             row(
                 "Format",
                 None,
-                theme,
                 Segmented::new("screenshot-format", &fields::FORMATS, shots.format)
                     .on_select(|&v, _, cx| set("screenshots.format", v, cx)),
             ),
@@ -57,20 +51,17 @@ impl Pane for ScreenshotsPane {
             saving.push(row(
                 "JPEG quality",
                 Some("Higher keeps more detail in bigger files.".into()),
-                theme,
-                quality_slider(view, shots.jpeg_quality(), theme),
+                quality_slider(view, shots.jpeg_quality()),
             ));
         }
         vec![
-            group(Some("Saving"), theme, saving),
+            group(Some("Saving"), saving),
             group(
                 Some("Picture"),
-                theme,
                 vec![
                     row(
                         "Subtitles",
                         Some("Draw in the subtitles showing.".into()),
-                        theme,
                         Switch::new("screenshot-subtitles", shots.subtitles)
                             .on_toggle(|&on, _, cx| set("screenshots.subtitles", on, cx)),
                     ),
@@ -87,7 +78,6 @@ impl Pane for ScreenshotsPane {
                             }
                             .into(),
                         ),
-                        theme,
                         Segmented::new(
                             "screenshot-hdr",
                             &fields::HDRS,
@@ -158,7 +148,7 @@ fn choose_folder(cx: &mut App) {
 }
 
 /// JPEG quality, in steps of 1.
-fn quality_slider(view: &mut SettingsView, value: u8, theme: &Theme) -> AnyElement {
+fn quality_slider(view: &mut SettingsView, value: u8) -> AnyElement {
     let id = "jpeg-quality";
     let (low, high) = (
         f32::from(*JPEG_QUALITY_RANGE.start()),
@@ -171,6 +161,5 @@ fn quality_slider(view: &mut SettingsView, value: u8, theme: &Theme) -> AnyEleme
             slide("screenshots.jpeg_quality", quality, event.slide, cx);
         }),
         value.to_string(),
-        theme,
     )
 }

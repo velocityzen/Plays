@@ -6,7 +6,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
 
 use super::form::{group, percent_slider, row, set};
-use super::languages::{List, languages_group};
+use super::languages::List;
+use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::api::commands::output;
 use crate::app::{AudioEngine, Route};
@@ -48,16 +49,9 @@ impl Pane for AudioPane {
             row(
                 "Master volume",
                 None,
-                theme,
-                percent_slider(
-                    view,
-                    "master-volume",
-                    "master_volume",
-                    s.master_volume(),
-                    theme,
-                ),
+                percent_slider(view, "master-volume", "master_volume", s.master_volume()),
             ),
-            row("Output", None, theme, device_picker(view, s, theme, cx)),
+            row("Output", None, device_picker(view, s, theme, cx)),
         ];
         if let Some(device) = &output.device {
             rows.push(row(
@@ -70,7 +64,6 @@ impl Pane for AudioPane {
                     )
                     .into(),
                 ),
-                theme,
                 Switch::new("wait-for-device", output.wait_for_device)
                     .on_toggle(|&on, _, cx| set("audio_output.wait_for_device", on, cx)),
             ));
@@ -85,7 +78,6 @@ impl Pane for AudioPane {
         rows.push(row(
             "Playing through",
             standing_in,
-            theme,
             div()
                 .text_sm()
                 .text_color(theme.text_muted)
@@ -103,17 +95,12 @@ impl Pane for AudioPane {
                  Each display below goes by this, or never, or always, from any output."
                     .into(),
             ),
-            theme,
             Switch::new("sound-follows-display", s.sound_follows_display)
                 .on_toggle(|&on, _, cx| set("sound_follows_display", on, cx)),
         ));
         vec![
-            group(None, theme, rows),
-            group(
-                Some("Each display's speakers"),
-                theme,
-                display_rows(s, theme, cx),
-            ),
+            group(None, rows),
+            group(Some("Each display's speakers"), display_rows(s, cx)),
             languages_group(view, List::Audio, s, theme, cx),
         ]
     }
@@ -126,7 +113,7 @@ impl Pane for AudioPane {
 /// A row for each display connected, and each one set otherwise that
 /// isn't, picking what a window moved there does with its sound; Same as
 /// the App, picked as it plays through a display's speakers, picks Never.
-fn display_rows(s: &Settings, theme: &Theme, cx: &App) -> Vec<AnyElement> {
+fn display_rows(s: &Settings, cx: &App) -> Vec<AnyElement> {
     let mut listed: Vec<(String, String)> = Vec::new();
     for display in displays::connected(cx) {
         if listed.iter().any(|(name, _)| *name == display.name) {
@@ -160,7 +147,7 @@ fn display_rows(s: &Settings, theme: &Theme, cx: &App) -> Vec<AnyElement> {
                     }
                     set("display_speakers", choices, cx);
                 });
-            row(name, Some(hint.into()), theme, pick)
+            row(name, Some(hint.into()), pick)
         })
         .collect()
 }
@@ -262,5 +249,5 @@ fn open_devices(
 }
 
 #[cfg(test)]
-#[path = "tests/audio.rs"]
+#[path = "tests/audio_view.rs"]
 mod tests;

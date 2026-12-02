@@ -30,18 +30,16 @@ impl Pane for PlaybackPane {
         &self,
         view: &mut SettingsView,
         s: &Settings,
-        theme: &Theme,
+        _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
         vec![group(
             None,
-            theme,
             vec![
                 row(
                     "Play files when opened",
                     None,
-                    theme,
                     Switch::new("autoplay", s.autoplay)
                         .on_toggle(|&on, _, cx| set("autoplay", on, cx)),
                 ),
@@ -52,7 +50,6 @@ impl Pane for PlaybackPane {
                          playing, or one block playing them in turn"
                             .into(),
                     ),
-                    theme,
                     Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)
                         .on_select(|&v, _, cx| set("several_files", v, cx)),
                 ),
@@ -63,14 +60,12 @@ impl Pane for PlaybackPane {
                          Show 9, then Show 10"
                             .into(),
                     ),
-                    theme,
                     Switch::new("next-episode", s.play_next_episode)
                         .on_toggle(|&on, _, cx| set("play_next_episode", on, cx)),
                 ),
                 row(
                     "Loop new files",
                     None,
-                    theme,
                     Switch::new("loop", s.loop_by_default)
                         .on_toggle(|&on, _, cx| set("loop_by_default", on, cx)),
                 ),
@@ -82,7 +77,6 @@ impl Pane for PlaybackPane {
                         )
                         .into(),
                     ),
-                    theme,
                     Switch::new("resume", s.resume_files).on_toggle(|&on, _, cx| {
                         set("resume_files", on, cx);
                         // Stopping keeps no places behind.
@@ -94,26 +88,22 @@ impl Pane for PlaybackPane {
                 row(
                     "Show chapters on the seek bar",
                     Some("Where each chapter starts, and its name under the mouse".into()),
-                    theme,
                     Switch::new("chapter-marks", s.chapter_marks)
                         .on_toggle(|&on, _, cx| set("chapter_marks", on, cx)),
                 ),
                 row(
                     "Volume for new files",
                     None,
-                    theme,
                     percent_slider(
                         view,
                         "default-volume",
                         "default_volume",
                         s.default_volume(),
-                        theme,
                     ),
                 ),
                 row(
                     "Seek step",
                     Some("How far the seek shortcuts move, ← and → at first".into()),
-                    theme,
                     Segmented::new("seek-step", &fields::SEEK_STEPS, s.seek_step_seconds)
                         .on_select(|&v, _, cx| set("seek_step_seconds", v, cx)),
                 ),
@@ -124,7 +114,6 @@ impl Pane for PlaybackPane {
                          cache folder, gone as the stream closes. Opened from now on"
                             .into(),
                     ),
-                    theme,
                     Segmented::new(
                         "live-recording",
                         &fields::LIVE_RECORDINGS,
@@ -138,5 +127,5 @@ impl Pane for PlaybackPane {
 }
 
 #[cfg(test)]
-#[path = "tests/playback.rs"]
+#[path = "tests/playback_view.rs"]
 mod tests;

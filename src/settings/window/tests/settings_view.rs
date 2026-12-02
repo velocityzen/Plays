@@ -31,11 +31,10 @@ use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
 use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};
 
 #[cfg(target_os = "macos")]
-#[path = "mod+macos.rs"]
+#[path = "settings_view+macos.rs"]
 mod macos;
 
 mod commands;
-mod default_player;
 
 /// Move and resize the window to `bounds`, as someone dragging it would.
 fn drag_to(window: &mut VisualTestContext, bounds: Bounds<Pixels>) {

@@ -27,8 +27,8 @@ use crate::hotkeys;
 use crate::recents;
 use crate::settings::Settings;
 use crate::settings::fields;
+use crate::settings::window::installed_fonts;
 use crate::ui::components::{Icon, Panel};
-use crate::ui::settings::installed_fonts;
 use crate::ui::text_input::{Edited, TextInput};
 use crate::ui::theme::palette::{
     CHECK_WIDTH, DETAIL_SELECTED, FIELD_HEIGHT, FIELD_RADIUS, INSET, KEYCAP_RADIUS, LIST_PADDING,

@@ -15,7 +15,8 @@ use subtitles::ass::parse_ass;
 use subtitles::{CueContent, Showing};
 
 use super::form::{group, percent_slider, range_slider, row, set};
-use super::languages::{List, languages_group};
+use super::languages::List;
+use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::block::framing::{self, Adjustments, Framing};
 use crate::media::Orientation;
@@ -69,7 +70,7 @@ impl Pane for SubtitlesPane {
         vec![
             text_group(view, &style, theme, cx),
             edges_group(view, &style, theme),
-            position_group(view, &style, theme),
+            position_group(view, &style),
             languages_group(view, List::Subtitles, s, theme, cx),
         ]
     }
@@ -94,7 +95,6 @@ fn text_group(
 ) -> AnyElement {
     group(
         Some("Text"),
-        theme,
         vec![
             row(
                 "File's own styles",
@@ -103,27 +103,19 @@ fn text_group(
                      them, scaled by the size below"
                         .into(),
                 ),
-                theme,
                 Switch::new("subtitle-file-styles", style.file_styles)
                     .on_toggle(|&on, _, cx| set("subtitles.file_styles", on, cx)),
             ),
-            row(
-                "Font",
-                None,
-                theme,
-                font_picker(view, &style.font, theme, cx),
-            ),
+            row("Font", None, font_picker(view, &style.font, theme, cx)),
             row(
                 "Weight",
                 None,
-                theme,
                 Segmented::new("subtitle-weight", &fields::WEIGHTS, style.weight)
                     .on_select(|&v, _, cx| set("subtitles.weight", v, cx)),
             ),
             row(
                 "Size",
                 Some("Grows with the picture".into()),
-                theme,
                 range_slider(
                     view,
                     "subtitle-size",
@@ -131,13 +123,11 @@ fn text_group(
                     style.size,
                     SUBTITLE_SIZE_RANGE,
                     20.0,
-                    theme,
                 ),
             ),
             row(
                 "Color",
                 None,
-                theme,
                 swatches("subtitle-color", "subtitles.color", style.color, theme),
             ),
         ],
@@ -148,19 +138,16 @@ fn text_group(
 fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) -> AnyElement {
     group(
         Some("Edges and background"),
-        theme,
         vec![
             row(
                 "Edge",
                 None,
-                theme,
                 Segmented::new("subtitle-edge", &fields::EDGES, style.edge)
                     .on_select(|&v, _, cx| set("subtitles.edge", v, cx)),
             ),
             row(
                 "Edge color",
                 None,
-                theme,
                 swatches(
                     "subtitle-edge-color",
                     "subtitles.edge_color",
@@ -171,19 +158,16 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) ->
             row(
                 "Background",
                 Some("A box behind each line".into()),
-                theme,
                 percent_slider(
                     view,
                     "subtitle-background",
                     "subtitles.background_opacity",
                     style.background_opacity,
-                    theme,
                 ),
             ),
             row(
                 "Background color",
                 None,
-                theme,
                 swatches(
                     "subtitle-background-color",
                     "subtitles.background",
@@ -196,10 +180,9 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) ->
 }
 
 /// Where the subtitles go on the block.
-fn position_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) -> AnyElement {
+fn position_group(view: &mut SettingsView, style: &SubtitleStyle) -> AnyElement {
     group(
         Some("Position"),
-        theme,
         vec![
             row(
                 "Place on",
@@ -208,14 +191,12 @@ fn position_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme)
                      picture"
                         .into(),
                 ),
-                theme,
                 Segmented::new("subtitle-area", &fields::AREAS, style.area)
                     .on_select(|&v, _, cx| set("subtitles.area", v, cx)),
             ),
             row(
                 "Height",
                 Some("Above the bottom. Subtitles move up while the controls show.".into()),
-                theme,
                 range_slider(
                     view,
                     "subtitle-position",
@@ -223,7 +204,6 @@ fn position_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme)
                     style.position,
                     SUBTITLE_POSITION_RANGE,
                     100.0,
-                    theme,
                 ),
             ),
         ],

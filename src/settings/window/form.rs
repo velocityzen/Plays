@@ -1,10 +1,11 @@
 //! What the panes are made of: cards of rows, each a label (and a hint)
-//! with a control, and the sliders they share.
+//! with a control (`ui::components::form`), and the sliders over a
+//! setting they share; and setting a setting, as every control does.
 
 use std::ops::RangeInclusive;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, SharedString, div};
+use gpui::{AnyElement, App, SharedString};
 
 use serde::Serialize;
 use serde_json::json;
@@ -12,10 +13,7 @@ use serde_json::json;
 use super::SettingsView;
 use crate::api::{self, Invocation};
 use crate::settings::{Settings, fields};
-use crate::ui::components::{Card, Slide, Slider};
-use crate::ui::theme::Theme;
-use crate::ui::theme::settings::{SLIDER_VALUE_WIDTH, SLIDER_WIDTH};
-use crate::ui::theme::text::TextStyle;
+use crate::ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
 
 pub(super) fn update_settings(cx: &mut App, save: bool, change: impl FnOnce(&mut Settings)) {
     Settings::update(cx, save, change);
@@ -56,62 +54,21 @@ pub(super) fn slide(key: &'static str, value: impl Serialize, slide: Slide, cx: 
 }
 
 /// Rows on one card, under an optional heading.
-pub(super) fn group(
-    title: Option<&'static str>,
-    theme: &Theme,
-    rows: Vec<AnyElement>,
-) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .when_some(title, |this, title| this.child(heading(title)))
-        .child(
-            Card::new()
-                .flex()
-                .flex_col()
-                .children(rows.into_iter().enumerate().map(|(index, row)| {
-                    div()
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(theme.border)
-                        })
-                        .child(row)
-                })),
-        )
-        .into_any_element()
+pub(super) fn group(title: Option<&'static str>, rows: Vec<AnyElement>) -> AnyElement {
+    let group = FormGroup::new().children(rows);
+    match title {
+        Some(title) => group.title(title).into_any_element(),
+        None => group.into_any_element(),
+    }
 }
 
-/// A group's title, above its card.
-fn heading(title: &'static str) -> AnyElement {
-    div().px_1().text_heading().child(title).into_any_element()
-}
-
+/// A row: its label, and `hint` under it, and its control.
 pub(super) fn row(
     label: impl Into<SharedString>,
     hint: Option<SharedString>,
-    theme: &Theme,
     control: impl IntoElement,
 ) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .px_3()
-        .py_2p5()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .min_w_0()
-                .child(div().text_sm().child(label.into()))
-                .when_some(hint, |this, hint| {
-                    this.child(div().text_xs().text_color(theme.text_muted).child(hint))
-                }),
-        )
-        .child(control)
-        .into_any_element()
+    FormRow::new(label, control).hint(hint).into_any_element()
 }
 
 /// A slider over the setting `key`, from none to all, shown as a
@@ -121,9 +78,8 @@ pub(super) fn percent_slider(
     id: &'static str,
     key: &'static str,
     value: f32,
-    theme: &Theme,
 ) -> AnyElement {
-    range_slider(view, id, key, value, 0.0..=1.0, 100.0, theme)
+    range_slider(view, id, key, value, 0.0..=1.0, 100.0)
 }
 
 /// A slider over the setting `key`, across `range`, shown as a
@@ -136,7 +92,6 @@ pub(super) fn range_slider(
     value: f32,
     range: RangeInclusive<f32>,
     steps: f32,
-    theme: &Theme,
 ) -> AnyElement {
     let (low, high) = (*range.start(), *range.end());
     let position = (value - low) / (high - low);
@@ -146,27 +101,10 @@ pub(super) fn range_slider(
             slide(key, value, event.slide, cx);
         }),
         format!("{}%", (value * 100.0).round()),
-        theme,
     )
 }
 
 /// A slider with its value shown next to it.
-pub(super) fn labeled_slider(slider: Slider, value: String, theme: &Theme) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .w(SLIDER_WIDTH)
-        .child(slider)
-        .child(
-            div()
-                .w(SLIDER_VALUE_WIDTH)
-                .flex_none()
-                .text_right()
-                .text_sm()
-                .text_color(theme.text_muted)
-                .child(value),
-        )
-        .into_any_element()
+pub(super) fn labeled_slider(slider: Slider, value: String) -> AnyElement {
+    LabeledSlider::new(slider, value).into_any_element()
 }

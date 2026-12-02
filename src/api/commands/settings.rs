@@ -14,7 +14,7 @@ use crate::files::Folder;
 use crate::hotkeys;
 use crate::settings::Settings;
 use crate::settings::fields::{self, Field};
-use crate::ui::settings::{SettingsView, installed_fonts};
+use crate::settings::window::{SettingsView, installed_fonts};
 
 const KEY: Arg = Arg::required(
     "key",

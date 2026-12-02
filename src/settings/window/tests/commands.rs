@@ -14,9 +14,9 @@ use crate::app::AudioEngine;
 use crate::cast::Casting;
 use crate::cast::fake::FakeTarget;
 use crate::files::Folder;
+use crate::settings::window::ffmpeg_version;
 use crate::settings::{Settings, ThemeMode};
 use crate::ui::about;
-use crate::ui::settings::ffmpeg_version;
 use crate::ui::testing::{self, click, find};
 
 fn run(cx: &mut VisualTestContext, command: &str, args: Value) -> Result<Value, Error> {

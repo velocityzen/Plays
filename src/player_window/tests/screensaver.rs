@@ -13,7 +13,7 @@ use super::*;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::tests::open;
 use crate::settings::Settings;
-use crate::ui::settings::SettingsView;
+use crate::settings::window::SettingsView;
 use crate::ui::testing::{self, click, find, hover, press, shows};
 use crate::ui::theme::screensaver::{RETURN, SPEED};
 

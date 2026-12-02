@@ -17,7 +17,6 @@ pub mod open_url;
 pub mod pairing;
 pub mod pip;
 pub mod sentence;
-pub mod settings;
 mod system_colors;
 #[cfg(test)]
 pub mod testing;

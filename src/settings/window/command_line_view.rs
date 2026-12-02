@@ -34,7 +34,7 @@ impl Pane for CommandLinePane {
         &self,
         _: &mut SettingsView,
         s: &Settings,
-        theme: &Theme,
+        _: &Theme,
         _: &mut Window,
         cx: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
@@ -47,7 +47,6 @@ impl Pane for CommandLinePane {
                  from it. plays FILE opens files either way."
                     .into(),
             ),
-            theme,
             Switch::new("command-line-control", s.command_line_control)
                 .on_toggle(|&on, _, cx| set("command_line_control", on, cx)),
         )];
@@ -62,7 +61,6 @@ impl Pane for CommandLinePane {
                     .child(row(
                         "Plays doesn't answer the command line",
                         Some(hint.into()),
-                        theme,
                         div(),
                     ))
                     .into_any_element(),
@@ -73,11 +71,10 @@ impl Pane for CommandLinePane {
             rows.push(row(
                 "Command line tool",
                 Some("Links plays into /usr/local/bin, where a terminal finds it.".into()),
-                theme,
                 Button::new("install-cli", "Install")
                     .on_click(|_, _, cx| api::dispatch(Invocation::new("cli.install"), cx)),
             ));
         }
-        vec![group(None, theme, rows)]
+        vec![group(None, rows)]
     }
 }

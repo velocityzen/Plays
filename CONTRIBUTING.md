@@ -289,7 +289,8 @@ mod tests;
   skipping, framing, screenshots and their PQ and HLG math
 - `src/ui/blackout/tests/`: blacking out the other displays
 - `src/player_window/tests/`: whole windows, a file per feature
-- `src/ui/settings/tests/`: Settings' panes, settings as commands, About
+- `src/settings/window/tests/`: Settings' panes, settings as commands, About;
+  what the panes decide, without a window
 - `src/palette/tests/`: the command palette, Go to…, Change Shortcut;
   what it lists and asks, without a window
 - `src/app/tests/`: menus, the keymap, windows, audio devices, speakers, Bluetooth, updates

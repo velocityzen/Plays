@@ -31,7 +31,7 @@ flowchart TB
     subgraph uithread ["UI thread, on gpui"]
         app["App<br/>src/app: menus, keymap"]
         api["API<br/>src/api: every command, by name"]
-        settings["Settings window<br/>src/ui/settings"]
+        settings["Settings window<br/>src/settings/window"]
         subgraph windows ["Windows"]
             player_window["PlayerWindow<br/>src/player_window: toolbar,<br/>grid, fitting, placing, sound"]
             blocks["Blocks (src/block)<br/>picture, subtitles, controls, console"]
@@ -494,6 +494,9 @@ flowchart TB
   `Reach` gives; none in `Recording`
 - `src/settings.rs`, `src/settings/fields.rs`: settings as JSON, each value
   read on its own; `settings::fields` lists every setting by key
+- `src/settings/window/`: the Settings window, `SettingsView`, and a
+  `_view.rs` per pane, controls set through `app.settings.set`; what a
+  pane decides apart (`languages`, `default_player`, `file`)
 - `src/files.rs`: the config folder; files written beside, then renamed over;
   `write_soon` writes each file's latest off the UI thread, and what's
   still waiting as the app quits
@@ -534,12 +537,12 @@ flowchart TB
   `AVPictureInPictureController` shows, pumped on a timer of its own,
   framed as the block frames them, then Dolby Vision reshaped to HDR10,
   gamma bent and subtitles laid over in one Metal pass (`compose.rs`)
-- `src/ui/settings/`: a file per pane; controls set through `app.settings.set`
 - `src/ui/displays.rs`, `blackout/`: displays, and blacking out the others
 - `src/ui/frame.rs`: a window's frame where the app draws its decorations
   (GNOME): the margin that resizes it, its rounded corners and shadow, its
   buttons, the same in every window, and the title bar that moves it
-- `src/ui/components/`, `theme.rs`: `RenderOnce` components, and the theme
+- `src/ui/components/`, `theme.rs`: `RenderOnce` components, a form's
+  cards and rows among them, and the theme
 - `src/ui/gallery.rs`: debug-only Component Gallery
 - `src/ui/markdown.rs`: Markdown drawn, for release notes
 

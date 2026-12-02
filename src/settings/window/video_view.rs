@@ -28,7 +28,7 @@ impl Pane for VideoPane {
         &self,
         view: &mut SettingsView,
         s: &Settings,
-        theme: &Theme,
+        _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
@@ -36,12 +36,10 @@ impl Pane for VideoPane {
         vec![
             group(
                 Some("Picture"),
-                theme,
                 vec![
                     row(
                         "Scaling",
                         None,
-                        theme,
                         Segmented::new("fit", &fields::FITS, s.video_fit)
                             .on_select(|&v, _, cx| set("video_fit", v, cx)),
                     ),
@@ -52,20 +50,17 @@ impl Pane for VideoPane {
                              every open video."
                                 .into(),
                         ),
-                        theme,
-                        gamma_slider(view, "sdr-gamma", "sdr_gamma", sdr_gamma, theme),
+                        gamma_slider(view, "sdr-gamma", "sdr_gamma", sdr_gamma),
                     ),
                     row(
                         "HDR gamma",
                         Some("The same for HDR10, HLG and Dolby Vision video.".into()),
-                        theme,
-                        gamma_slider(view, "hdr-gamma", "hdr_gamma", hdr_gamma, theme),
+                        gamma_slider(view, "hdr-gamma", "hdr_gamma", hdr_gamma),
                     ),
                 ],
             ),
             group(
                 Some("Decoding"),
-                theme,
                 vec![
                     row(
                         "Resolution limit",
@@ -74,7 +69,6 @@ impl Pane for VideoPane {
                              with many videos."
                                 .into(),
                         ),
-                        theme,
                         Segmented::new("max-resolution", &fields::RESOLUTIONS, s.max_resolution)
                             .on_select(|&v, _, cx| set("max_resolution", v, cx)),
                     ),
@@ -90,7 +84,6 @@ impl Pane for VideoPane {
                             }
                             .into(),
                         ),
-                        theme,
                         Switch::new("hardware", s.hardware_decoding)
                             .on_toggle(|&on, _, cx| set("hardware_decoding", on, cx)),
                     ),
@@ -107,7 +100,6 @@ fn gamma_slider(
     id: &'static str,
     key: &'static str,
     value: f32,
-    theme: &Theme,
 ) -> AnyElement {
     let (low, high) = (GAMMA_RANGE.start().log2(), GAMMA_RANGE.end().log2());
     let position = (value.log2() - low) / (high - low);
@@ -118,6 +110,5 @@ fn gamma_slider(
             slide(key, gamma, event.slide, cx);
         }),
         format!("{value:.2}"),
-        theme,
     )
 }

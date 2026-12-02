@@ -1,29 +1,6 @@
-//! The Settings window: a sidebar of panes, and the pane picked. Each pane
-//! is in its own file, with the name and icon the sidebar shows for it.
-
-mod about;
-mod appearance;
-mod audio;
-mod casting;
-mod command_line;
-mod default_player;
-mod file;
-mod form;
-mod hotkeys;
-mod languages;
-mod music;
-mod playback;
-mod screenshots;
-mod subtitles;
-#[cfg(test)]
-#[path = "tests/mod.rs"]
-mod tests;
-mod video;
-
-pub use about::{NAME as ABOUT, ffmpeg_version};
-pub use default_player::NAME as DEFAULT_PLAYER;
-pub use languages::bind_keys;
-pub use subtitles::installed_fonts;
+//! `SettingsView`, the Settings window's root: the sidebar of panes, the
+//! pane picked under its title, and what the panes keep open between
+//! frames.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -31,102 +8,48 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, Font, Global, KeyDownEvent, Pixels, Point,
-    ScrollHandle, SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions, div, font, rgb, white,
+    App, Bounds, Context, Div, FocusHandle, Font, Global, Pixels, Point, ScrollHandle,
+    SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
+    div, font, rgb, white,
 };
 
-use super::APP_ID;
-use super::components::Icon;
-use super::displays;
-use super::frame::{buttons_room, drawn_by_app, framed, moves_window};
-use super::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
-use super::theme::settings::{
-    SIDEBAR_ROW_HEIGHT, SIDEBAR_TOP, SIDEBAR_TOP_MAC, SIDEBAR_WIDTH, TITLE_HEIGHT,
-};
-use super::theme::text::TextStyle;
-use super::theme::{Theme, radius};
+use super::{PANES, default_player, file_view, hotkeys_view, languages_view, subtitles_view};
 use crate::api::socket::NotListening;
 use crate::cast::Casting;
 use crate::player_window::{
     float_with_players, note_settings_place, save_settings_place, settings_place,
 };
 use crate::settings::Settings;
-
-/// A pane of the Settings window, and its entry in the sidebar.
-trait Pane {
-    /// Its name, in the sidebar and as the pane's title.
-    fn name(&self) -> &'static str;
-
-    /// Its icon, in its color in the sidebar.
-    fn icon(&self) -> &'static str;
-
-    /// The icon's color, from `theme::settings`.
-    fn color(&self) -> u32;
-
-    /// Its groups of rows, which scroll.
-    fn content(
-        &self,
-        view: &mut SettingsView,
-        settings: &Settings,
-        theme: &Theme,
-        window: &mut Window,
-        cx: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement>;
-
-    /// What stays in view above the rows while they scroll.
-    fn header(&self, _settings: &Settings, _theme: &Theme) -> Option<AnyElement> {
-        None
-    }
-
-    /// A key pressed while the pane shows.
-    fn key_down(
-        &self,
-        _view: &mut SettingsView,
-        _event: &KeyDownEvent,
-        _cx: &mut Context<SettingsView>,
-    ) {
-    }
-
-    /// Another pane is picked: close what was left open in this one.
-    fn leave(&self, _view: &mut SettingsView) {}
-}
-
-/// The panes, in the sidebar's order.
-const PANES: [&dyn Pane; 12] = [
-    &appearance::AppearancePane,
-    &playback::PlaybackPane,
-    &subtitles::SubtitlesPane,
-    &video::VideoPane,
-    &audio::AudioPane,
-    &music::MusicPane,
-    &casting::CastingPane,
-    &screenshots::ScreenshotsPane,
-    &hotkeys::HotkeysPane,
-    &default_player::DefaultPlayerPane,
-    &command_line::CommandLinePane,
-    &about::AboutPane,
-];
+use crate::ui::APP_ID;
+use crate::ui::components::Icon;
+use crate::ui::displays;
+use crate::ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
+use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
+use crate::ui::theme::settings::{
+    SIDEBAR_ROW_HEIGHT, SIDEBAR_TOP, SIDEBAR_TOP_MAC, SIDEBAR_WIDTH, TITLE_HEIGHT,
+};
+use crate::ui::theme::text::TextStyle;
+use crate::ui::theme::{Theme, radius};
 
 pub struct SettingsView {
-    focus_handle: FocusHandle,
+    pub(super) focus_handle: FocusHandle,
     /// The pane showing, in `PANES`.
     pane: usize,
     /// Whether each slider is being dragged, by its id.
     drags: HashMap<&'static str, Rc<Cell<bool>>>,
-    font_menu: subtitles::FontMenu,
+    pub(super) font_menu: subtitles_view::FontMenu,
     /// Whether the menu of audio outputs is open.
-    device_menu: bool,
+    pub(super) device_menu: bool,
     /// The menu of languages to add to a list, while it's open.
-    language_menu: Option<languages::Menu>,
+    pub(super) language_menu: Option<languages_view::Menu>,
     /// Whether the settings file's menu is open.
-    file_menu: bool,
-    default_player: default_player::State,
-    recording: hotkeys::Recording,
+    pub(super) file_menu: bool,
+    pub(super) default_player: default_player::State,
+    pub(super) recording: hotkeys_view::Recording,
     /// Where the pane showing is scrolled to.
     scroll: ScrollHandle,
     /// The credit in About whose license shows.
-    license: Option<SharedString>,
+    pub(super) license: Option<SharedString>,
     /// Shows the protocols and devices in Casting as they change, and
     /// why Plays doesn't answer the command line.
     _globals: [Subscription; 2],
@@ -212,12 +135,12 @@ impl SettingsView {
             focus_handle,
             pane: 0,
             drags: HashMap::new(),
-            font_menu: subtitles::FontMenu::default(),
+            font_menu: subtitles_view::FontMenu::default(),
             device_menu: false,
             language_menu: None,
             file_menu: false,
             default_player: default_player::State::default(),
-            recording: hotkeys::Recording::default(),
+            recording: hotkeys_view::Recording::default(),
             scroll: ScrollHandle::new(),
             license: None,
             _globals: [
@@ -240,7 +163,7 @@ impl SettingsView {
 
     /// Whether the slider `id` is being dragged, which it keeps between
     /// frames.
-    fn drag(&mut self, id: &'static str) -> Rc<Cell<bool>> {
+    pub(super) fn drag(&mut self, id: &'static str) -> Rc<Cell<bool>> {
         self.drags.entry(id).or_default().clone()
     }
 
@@ -301,7 +224,7 @@ impl SettingsView {
                     .child(pane.name())
             }))
             .child(div().flex_1())
-            .child(file::file_menu(self, theme, cx))
+            .child(file_view::file_menu(self, theme, cx))
     }
 }
 
@@ -421,3 +344,7 @@ impl Render for SettingsView {
         framed(root, true, window, &theme)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/settings_view.rs"]
+mod tests;

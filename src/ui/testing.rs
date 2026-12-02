@@ -20,8 +20,8 @@ use crate::block::{Block, BlockView};
 use crate::media::tests::made::{made_from, media};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
+use crate::settings::window::SettingsView;
 use crate::ui::about::AboutView;
-use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// How long a file in `tests/fixtures` may take to open, or to start

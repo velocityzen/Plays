@@ -1,6 +1,7 @@
-//! Reusable components, one per file. Each is a [`RenderOnce`](gpui::RenderOnce)
-//! component set up with builder methods, which picks its colors from the
-//! theme when drawn. Every one comes in three sizes ([`Sizable`]): small,
+//! Reusable components, one per file but for a form's parts (`form`).
+//! Each is a [`RenderOnce`](gpui::RenderOnce) component set up with
+//! builder methods, which picks its colors from the theme when drawn.
+//! Every one but a form's parts comes in three sizes ([`Sizable`]): small,
 //! medium (the default) and large, with its numbers for each in `theme`.
 
 #![allow(
@@ -11,6 +12,7 @@
 mod badge;
 mod button;
 mod card;
+mod form;
 mod icon;
 mod menu_row;
 mod meter;
@@ -24,6 +26,7 @@ pub use badge::Badge;
 #[allow(unused_imports, reason = "for picking a variant or side at run time")]
 pub use button::{Button, ButtonVariant, IconSide};
 pub use card::Card;
+pub use form::{FormGroup, FormRow, LabeledSlider};
 pub use icon::Icon;
 pub use menu_row::MenuRow;
 pub use meter::Meter;

@@ -29,19 +29,17 @@ impl Pane for MusicPane {
         &self,
         _: &mut SettingsView,
         s: &Settings,
-        theme: &Theme,
+        _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
         let mode = s.music_mode;
         vec![group(
             None,
-            theme,
             vec![
                 row(
                     "Visualizer",
                     Some("What plays behind an audio file's cover".into()),
-                    theme,
                     Segmented::new("visualizer", &fields::VISUALIZERS, mode.visualizer)
                         .on_select(|&v, _, cx| set("music_mode.visualizer", v, cx)),
                 ),
@@ -51,7 +49,6 @@ impl Pane for MusicPane {
                         "Its codec, bits, sample rate, channels and bit rate, under its tags"
                             .into(),
                     ),
-                    theme,
                     Switch::new("show-quality", mode.show_quality)
                         .on_toggle(|&on, _, cx| set("music_mode.show_quality", on, cx)),
                 ),
