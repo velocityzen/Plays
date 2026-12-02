@@ -190,11 +190,10 @@ pub fn inside(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::new(point(x, y), size)
 }
 
-// objc's message macros test a `cargo-clippy` feature this crate doesn't have.
+// What it asks of AppKit, the blackout asks too.
 #[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
 #[path = "displays+macos.rs"]
-mod os;
+pub(super) mod os;
 #[cfg(not(target_os = "macos"))]
 #[path = "displays+linux.rs"]
 mod os;

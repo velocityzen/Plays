@@ -10,8 +10,7 @@ use std::ptr;
 use core_foundation::base::{Boolean, TCFType};
 use core_foundation::error::CFErrorRef;
 use core_foundation::url::{CFURL, CFURLRef};
-use objc::runtime::{BOOL, NO, Object};
-use objc::{class, msg_send, sel, sel_impl};
+use objc2_foundation::{NSFileManager, NSURL};
 
 use super::Moving;
 
@@ -99,25 +98,14 @@ pub fn original(bundle: &Path) -> Option<PathBuf> {
 }
 
 /// `path` put in the Trash, as Finder does.
-// objc's `msg_send!` asks for a cfg Plays hasn't.
-#[allow(unexpected_cfgs)]
 pub fn trash(path: &Path) -> io::Result<()> {
-    let url = CFURL::from_path(path, path.is_dir())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it can't be named"))?;
-    let mut error: *mut Object = ptr::null_mut();
-    // SAFETY: a CFURL is an NSURL, toll-free bridged, that lives
-    // through the call; the error, if any, is autoreleased.
-    let trashed: BOOL = unsafe {
-        let manager: *mut Object = msg_send![class!(NSFileManager), defaultManager];
-        msg_send![manager, trashItemAtURL: url.as_concrete_TypeRef()
-            resultingItemURL: ptr::null_mut::<*mut Object>()
-            error: &mut error]
-    };
-    if trashed == NO {
-        return Err(io::Error::other(format!(
-            "{} can't be put in the Trash",
-            path.display()
-        )));
+    let url = if path.is_dir() {
+        NSURL::from_directory_path(path)
+    } else {
+        NSURL::from_file_path(path)
     }
-    Ok(())
+    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it can't be named"))?;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|_| io::Error::other(format!("{} can't be put in the Trash", path.display())))
 }

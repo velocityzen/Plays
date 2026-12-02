@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use block::ConcreteBlock;
+use block2::RcBlock;
 use core_foundation::base::TCFType;
 use core_foundation::bundle::CFBundle;
 use core_foundation::string::{CFString, CFStringRef};
@@ -17,8 +17,11 @@ use core_foundation::url::{CFURL, CFURLRef};
 use file_types::{FORMATS, Format};
 use futures::channel::oneshot;
 use gpui::{App, AppContext as _, Task};
-use objc::runtime::{BOOL, Class, NO, Object};
-use objc::{class, msg_send, sel, sel_impl};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{msg_send, sel};
+use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
+use objc2_foundation::{NSBundle, NSError, NSObjectProtocol, NSString};
 
 use super::{Made, Opener, Openers, System};
 
@@ -219,65 +222,58 @@ pub fn make(formats: Vec<&'static Format>, cx: &mut App) -> Task<Made> {
 /// it returns hears once macOS has done, from 26.4 once the user answered,
 /// whether it did (Use, not Keep); nothing when it's done already, as it is
 /// before macOS 12.
-#[allow(unexpected_cfgs)]
 fn ask(id: &str) -> Option<oneshot::Receiver<bool>> {
-    let id = CFString::new(id);
-    let set = sel!(setDefaultApplicationAtURL:toOpenContentType:completionHandler:);
-    // SAFETY: AppKit calls on the main thread, where `make` runs, each
-    // object checked before use; `id` outlives the calls, and the block is
-    // copied by NSWorkspace, which keeps it until it calls it.
-    unsafe {
-        let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
-        let new_api: BOOL = msg_send![workspace, respondsToSelector: set];
-        let types = Class::get("UTType");
-        let Some(types) = types.filter(|_| new_api != NO) else {
-            let plays = CFString::from_static_string(BUNDLE_ID);
+    let workspace = NSWorkspace::sharedWorkspace();
+    let new_api = workspace
+        .respondsToSelector(sel!(setDefaultApplicationAtURL:toOpenContentType:completionHandler:));
+    // Found as it's asked for, as UTType is macOS 11's and Plays runs on 10.15.
+    let Some(types) = AnyClass::get(c"UTType").filter(|_| new_api) else {
+        let id = CFString::new(id);
+        let plays = CFString::from_static_string(BUNDLE_ID);
+        // SAFETY: both strings outlive the call.
+        unsafe {
             LSSetDefaultRoleHandlerForContentType(
                 id.as_concrete_TypeRef(),
                 ALL_ROLES,
                 plays.as_concrete_TypeRef(),
-            );
-            return None;
+            )
         };
-        let content_type: *mut Object =
-            msg_send![types, typeWithIdentifier: id.as_concrete_TypeRef()];
-        let bundle: *mut Object = msg_send![class!(NSBundle), mainBundle];
-        let app: *mut Object = msg_send![bundle, bundleURL];
-        if content_type.is_null() || app.is_null() {
-            return None;
+        return None;
+    };
+    let content_type = content_type(types, id)?;
+    let app = NSBundle::mainBundle().bundleURL();
+    let (done, answered) = oneshot::channel();
+    let done = Mutex::new(Some(done));
+    let callback = RcBlock::new(move |error: *mut NSError| {
+        if let Some(done) = done.lock().ok().and_then(|mut done| done.take()) {
+            done.send(error.is_null()).ok();
         }
-        let (done, answered) = oneshot::channel();
-        let done = Mutex::new(Some(done));
-        let callback = ConcreteBlock::new(move |error: *mut Object| {
-            if let Some(done) = done.lock().ok().and_then(|mut done| done.take()) {
-                done.send(error.is_null()).ok();
-            }
-        })
-        .copy();
-        let () = msg_send![workspace, setDefaultApplicationAtURL: app
-            toOpenContentType: content_type
-            completionHandler: &*callback];
-        bring_prompt_forward();
-        Some(answered)
-    }
+    });
+    // SAFETY: NSWorkspace's, which it answers, as asked above, on the main
+    // thread, where `make` runs; it copies the block and keeps it until it
+    // calls it.
+    let () = unsafe {
+        msg_send![&workspace, setDefaultApplicationAtURL: &*app,
+            toOpenContentType: &*content_type,
+            completionHandler: &*callback]
+    };
+    bring_prompt_forward();
+    Some(answered)
+}
+
+/// The type `id` names, of `types`, UTType's class.
+pub(super) fn content_type(types: &AnyClass, id: &str) -> Option<Retained<AnyObject>> {
+    // SAFETY: UTType's class method, which takes a string and gives a type
+    // or nil.
+    unsafe { msg_send![types, typeWithIdentifier: &*NSString::from_str(id)] }
 }
 
 /// Bring macOS's prompt to the front, which it may put behind Plays'
 /// windows, Settings floating over others with a player kept on top.
-#[allow(unexpected_cfgs)]
 fn bring_prompt_forward() {
-    /// `NSApplicationActivateAllWindows`.
-    const ALL_WINDOWS: u64 = 1;
-    let prompts = CFString::from_static_string(PROMPTS);
-    // SAFETY: AppKit calls on the main thread, the app checked before use.
-    unsafe {
-        let apps: *mut Object = msg_send![
-            class!(NSRunningApplication),
-            runningApplicationsWithBundleIdentifier: prompts.as_concrete_TypeRef()
-        ];
-        let app: *mut Object = msg_send![apps, firstObject];
-        if !app.is_null() {
-            let _: BOOL = msg_send![app, activateWithOptions: ALL_WINDOWS];
-        }
+    let apps =
+        NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(PROMPTS));
+    if let Some(app) = apps.firstObject() {
+        app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
     }
 }

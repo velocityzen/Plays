@@ -1,3 +1,8 @@
+use objc2::msg_send;
+use objc2::rc::Retained;
+use objc2::runtime::AnyClass;
+use objc2_foundation::NSString;
+
 use super::super::mac::{self, BUNDLE_ID};
 use super::format;
 
@@ -26,4 +31,14 @@ fn the_bundle_identifier_is_info_plists() {
     let plist = include_str!("../../../resources/macos/Info.plist");
     let id = format!("<key>CFBundleIdentifier</key>\n\t<string>{BUNDLE_ID}</string>");
     assert!(plist.contains(&id), "Info.plist names another");
+}
+
+#[test]
+fn a_type_is_found_by_its_identifier() {
+    // macOS 11's, which every Mac that runs the tests has.
+    let types = AnyClass::get(c"UTType").expect("UTType");
+    let mp4 = mac::content_type(types, "public.mpeg-4").expect("MPEG-4's type");
+    // SAFETY: a UTType's own, a string.
+    let id: Retained<NSString> = unsafe { msg_send![&mp4, identifier] };
+    assert_eq!(id.to_string(), "public.mpeg-4");
 }

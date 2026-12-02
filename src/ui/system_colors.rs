@@ -3,9 +3,7 @@
 
 pub use os::palette;
 
-// objc's message macros test a `cargo-clippy` feature this crate doesn't have.
 #[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
 #[path = "system_colors+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]

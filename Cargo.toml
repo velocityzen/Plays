@@ -92,10 +92,104 @@ core-video = { version = "0.4", features = ["metal"] }
 # The Metal gpui draws with, for Picture in Picture's frames
 # (`ui::pip::compose`).
 metal = "0.29"
-# To fade the traffic lights, which gpui has no way to hide.
-objc = "0.2"
-# What macOS calls once the user has said whether Plays opens a format.
-block = "0.1"
+# AppKit and the rest of macOS's Objective-C, through bindings whose types
+# are checked: Picture in Picture, the traffic lights, which gpui has no way
+# to hide, the screens, the blackout's windows, Bluetooth, and what macOS
+# calls once the user has said whether Plays opens a format.
+objc2 = "0.6"
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+    "NSAnimation",
+    "NSAppearance",
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSColor",
+    "NSColorSpace",
+    "NSControl",
+    "NSEvent",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-media",
+    "objc2-quartz-core",
+    "AVAnimation",
+    "AVQueuedSampleBufferRendering",
+    "AVSampleBufferDisplayLayer",
+] }
+objc2-av-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-av-foundation",
+    "objc2-core-media",
+    "AVPictureInPictureController",
+    "AVPictureInPictureController_AVSampleBufferDisplayLayerSupport",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGColor",
+    "CGImage",
+] }
+objc2-core-media = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2",
+    "CMFormatDescription",
+    "CMSampleBuffer",
+    "CMSync",
+    "CMTime",
+    "CMTimeRange",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSBundle",
+    "NSData",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSError",
+    "NSFileManager",
+    "NSGeometry",
+    "NSObject",
+    "NSString",
+    "NSURL",
+    "NSValue",
+] }
+objc2-io-bluetooth = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2",
+    "objc2-foundation",
+    "Bluetooth",
+    "IOBluetoothDevice",
+    "IOBluetoothObject",
+    "IOBluetoothUserLib",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "CALayer",
+    "CATransaction",
+    "CATransform3D",
+] }
 raw-window-handle = "0.6"
 
 # The desktop portal's Inhibit, to keep the screen awake while a video

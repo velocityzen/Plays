@@ -2,68 +2,40 @@
 //! frame, above the menu bar and Dock, on every Space, which never become
 //! key. AppKit on the main thread, where gpui runs the app.
 
-// objc's message macros test a `cargo-clippy` feature this crate doesn't have.
-#![allow(unexpected_cfgs)]
-
-use objc::runtime::{BOOL, NO, Object, YES};
-use objc::{class, msg_send, sel, sel_impl};
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2_app_kit::{
+    NSBackingStoreType, NSColor, NSEvent, NSScreen, NSWindow, NSWindowCollectionBehavior,
+    NSWindowLevel, NSWindowStyleMask,
+};
+use objc2_foundation::NSRect;
 
 use super::{Mouse, Screen, Spot};
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Rect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Point {
-    x: f64,
-    y: f64,
-}
+use crate::ui::displays::os::{contains, number};
 
 /// Above the menu bar (24) and the Dock (20): `NSStatusWindowLevel`.
-const LEVEL: isize = 25;
-/// On every Space, staying put when they change, left out of ⌘` and
-/// allowed beside a window full screen in its own Space.
-const BEHAVIOR: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
-const BORDERLESS: usize = 0;
-const BUFFERED: usize = 2;
+const LEVEL: NSWindowLevel = 25;
 
 #[derive(Default)]
 pub struct Covers {
-    windows: Vec<*mut Object>,
+    windows: Vec<Retained<NSWindow>>,
 }
 
 impl Covers {
-    /// The displays, as they are.
     /// The display with the mouse, where on the desktop it is, and whether
     /// a button is down.
     pub fn mouse(&mut self, _: &[Screen], _: f32) -> Option<Mouse> {
-        // SAFETY: AppKit on the main thread; NSEvent's class methods give
-        // plain values.
-        unsafe {
-            let main: BOOL = msg_send![class!(NSThread), isMainThread];
-            if main != YES {
-                return None;
-            }
-            let at: Point = msg_send![class!(NSEvent), mouseLocation];
-            let buttons: usize = msg_send![class!(NSEvent), pressedMouseButtons];
-            let display = screens().into_iter().find_map(|(id, frame)| {
-                let inside = (frame.x..frame.x + frame.width).contains(&at.x)
-                    && (frame.y..frame.y + frame.height).contains(&at.y);
-                inside.then_some(id)
-            })?;
-            Some(Mouse {
-                spot: Spot { display, at: None },
-                at: (at.x, at.y),
-                busy: buttons != 0,
-            })
-        }
+        let mtm = MainThreadMarker::new()?;
+        let at = NSEvent::mouseLocation();
+        let buttons = NSEvent::pressedMouseButtons();
+        let display = screens(mtm)
+            .into_iter()
+            .find_map(|(id, frame)| contains(frame, at).then_some(id))?;
+        Some(Mouse {
+            spot: Spot { display, at: None },
+            at: (at.x, at.y),
+            busy: buttons != 0,
+        })
     }
 
     /// Nothing is full screen: macOS says where the mouse is when asked.
@@ -71,67 +43,53 @@ impl Covers {
 
     /// Cover `covers`, and nothing else.
     pub fn show(&mut self, covers: &[Screen], _: f32) {
-        // SAFETY: as in `mouse`; each window is made here, released here,
-        // and not released by AppKit as it closes.
-        unsafe {
-            let main: BOOL = msg_send![class!(NSThread), isMainThread];
-            if main != YES {
-                return;
-            }
-            for window in self.windows.drain(..) {
-                let _: () = msg_send![window, orderOut: std::ptr::null_mut::<Object>()];
-                let _: () = msg_send![window, close];
-                let _: () = msg_send![window, release];
-            }
-            let screens = screens();
-            for cover in covers {
-                let Some(&(_, frame)) = screens.iter().find(|(id, _)| *id == cover.display) else {
-                    continue;
-                };
-                let window: *mut Object = msg_send![class!(NSWindow), alloc];
-                let window: *mut Object = msg_send![window,
-                    initWithContentRect: frame
-                    styleMask: BORDERLESS
-                    backing: BUFFERED
-                    defer: NO];
-                if window.is_null() {
-                    continue;
-                }
-                let black: *mut Object = msg_send![class!(NSColor), blackColor];
-                let _: () = msg_send![window, setReleasedWhenClosed: NO];
-                let _: () = msg_send![window, setBackgroundColor: black];
-                let _: () = msg_send![window, setOpaque: YES];
-                let _: () = msg_send![window, setHasShadow: NO];
-                let _: () = msg_send![window, setLevel: LEVEL];
-                let _: () = msg_send![window, setCollectionBehavior: BEHAVIOR];
-                let _: () = msg_send![window, setFrame: frame display: YES];
-                let _: () = msg_send![window, orderFrontRegardless];
-                self.windows.push(window);
-            }
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        for window in self.windows.drain(..) {
+            window.orderOut(None);
+            window.close();
+        }
+        // On every Space, staying put when they change, left out of ⌘` and
+        // allowed beside a window full screen in its own Space.
+        let behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle
+            | NSWindowCollectionBehavior::FullScreenAuxiliary;
+        let screens = screens(mtm);
+        for cover in covers {
+            let Some(&(_, frame)) = screens.iter().find(|(id, _)| *id == cover.display) else {
+                continue;
+            };
+            // SAFETY: made on the main thread, and kept by `Covers` rather
+            // than released by AppKit as it closes.
+            let window = unsafe {
+                let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                    mtm.alloc(),
+                    frame,
+                    NSWindowStyleMask::Borderless,
+                    NSBackingStoreType::Buffered,
+                    false,
+                );
+                window.setReleasedWhenClosed(false);
+                window
+            };
+            window.setBackgroundColor(Some(&NSColor::blackColor()));
+            window.setOpaque(true);
+            window.setHasShadow(false);
+            window.setLevel(LEVEL);
+            window.setCollectionBehavior(behavior);
+            window.setFrame_display(frame, true);
+            window.orderFrontRegardless();
+            self.windows.push(window);
         }
     }
 }
 
 /// Each screen's `CGDirectDisplayID` and frame, in AppKit's global terms.
-unsafe fn screens() -> Vec<(u32, Rect)> {
-    // SAFETY: as in `Covers::mouse`.
-    unsafe {
-        let key: *mut Object =
-            msg_send![class!(NSString), stringWithUTF8String: c"NSScreenNumber".as_ptr()];
-        let screens: *mut Object = msg_send![class!(NSScreen), screens];
-        let count: usize = msg_send![screens, count];
-        (0..count)
-            .filter_map(|index| {
-                let screen: *mut Object = msg_send![screens, objectAtIndex: index];
-                let description: *mut Object = msg_send![screen, deviceDescription];
-                let number: *mut Object = msg_send![description, objectForKey: key];
-                if number.is_null() {
-                    return None;
-                }
-                let id: u32 = msg_send![number, unsignedIntValue];
-                let frame: Rect = msg_send![screen, frame];
-                Some((id, frame))
-            })
-            .collect()
-    }
+fn screens(mtm: MainThreadMarker) -> Vec<(u32, NSRect)> {
+    NSScreen::screens(mtm)
+        .iter()
+        .filter_map(|screen| Some((number(&screen)?, screen.frame())))
+        .collect()
 }

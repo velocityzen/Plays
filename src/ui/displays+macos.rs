@@ -1,48 +1,27 @@
-use std::ffi::{CStr, c_char};
-
 use gpui::{App, Bounds, Pixels, Window};
-use objc::runtime::{BOOL, Object, YES};
-use objc::{class, msg_send, sel, sel_impl};
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2_app_kit::{NSEvent, NSScreen, NSView, NSWindow};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, ns_string};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Rect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Point {
-    x: f64,
-    y: f64,
-}
 
 /// The `CGDirectDisplayID` of the screen with the mouse, asked on the
 /// main thread only, as `names` is.
 pub fn with_mouse() -> Option<u32> {
-    // SAFETY: as in `names`; the point and frames are plain structs,
-    // both in AppKit's global coordinates.
-    unsafe {
-        let main: BOOL = msg_send![class!(NSThread), isMainThread];
-        if main != YES {
-            return None;
-        }
-        let mouse: Point = msg_send![class!(NSEvent), mouseLocation];
-        let screens: *mut Object = msg_send![class!(NSScreen), screens];
-        let count: usize = msg_send![screens, count];
-        (0..count)
-            .map(|index| -> *mut Object { msg_send![screens, objectAtIndex: index] })
-            .find(|&screen| {
-                let frame: Rect = msg_send![screen, frame];
-                (frame.x..frame.x + frame.width).contains(&mouse.x)
-                    && (frame.y..frame.y + frame.height).contains(&mouse.y)
-            })
-            .and_then(|screen| number(screen))
-    }
+    let mtm = MainThreadMarker::new()?;
+    // Both in AppKit's global coordinates.
+    let mouse = NSEvent::mouseLocation();
+    NSScreen::screens(mtm)
+        .iter()
+        .find(|screen| contains(screen.frame(), mouse))
+        .and_then(|screen| number(&screen))
+}
+
+/// Whether `frame` holds `point`, its left and bottom edges but not its
+/// right and top.
+pub(crate) fn contains(frame: NSRect, point: NSPoint) -> bool {
+    (frame.origin.x..frame.origin.x + frame.size.width).contains(&point.x)
+        && (frame.origin.y..frame.origin.y + frame.size.height).contains(&point.y)
 }
 
 /// Each screen's `CGDirectDisplayID` and its name, asked on the main
@@ -50,24 +29,13 @@ pub fn with_mouse() -> Option<u32> {
 /// own, many at once, and AppKit asked from them at once breaks its
 /// heap; their displays aren't the screens anyway.
 pub fn names() -> Vec<(u32, String)> {
-    // SAFETY: NSThread says which thread this is from any; the rest is
-    // AppKit on the main thread, and the screens and strings are
-    // autoreleased objects read right away.
-    unsafe {
-        let main: BOOL = msg_send![class!(NSThread), isMainThread];
-        if main != YES {
-            return Vec::new();
-        }
-        let screens: *mut Object = msg_send![class!(NSScreen), screens];
-        let count: usize = msg_send![screens, count];
-        (0..count)
-            .filter_map(|index| {
-                let screen: *mut Object = msg_send![screens, objectAtIndex: index];
-                let name: *mut Object = msg_send![screen, localizedName];
-                Some((number(screen)?, string(name)?))
-            })
-            .collect()
-    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return Vec::new();
+    };
+    NSScreen::screens(mtm)
+        .iter()
+        .filter_map(|screen| Some((number(&screen)?, screen.localizedName().to_string())))
+        .collect()
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -79,121 +47,79 @@ unsafe extern "C" {
 /// as `names` is: tests' displays aren't the screens, though their ids
 /// may be a screen's.
 pub fn is_built_in(id: u32) -> bool {
-    // SAFETY: NSThread says which thread this is from any, and Core
-    // Graphics answers for any id, one of no display with 0.
-    unsafe {
-        let main: BOOL = msg_send![class!(NSThread), isMainThread];
-        main == YES && CGDisplayIsBuiltin(id) != 0
-    }
+    // SAFETY: Core Graphics answers for any id, one of no display with 0.
+    MainThreadMarker::new().is_some() && unsafe { CGDisplayIsBuiltin(id) } != 0
 }
 
 /// The screen's `CGDirectDisplayID`.
-unsafe fn number(screen: *mut Object) -> Option<u32> {
-    // SAFETY: as in `names`.
-    unsafe {
-        let key: *mut Object =
-            msg_send![class!(NSString), stringWithUTF8String: c"NSScreenNumber".as_ptr()];
-        let description: *mut Object = msg_send![screen, deviceDescription];
-        let number: *mut Object = msg_send![description, objectForKey: key];
-        if number.is_null() {
-            return None;
-        }
-        let id: u32 = msg_send![number, unsignedIntValue];
-        Some(id)
-    }
-}
-
-unsafe fn string(string: *mut Object) -> Option<String> {
-    if string.is_null() {
-        return None;
-    }
-    // SAFETY: an NSString's UTF-8 lives as long as it does.
-    unsafe {
-        let utf8: *const c_char = msg_send![string, UTF8String];
-        (!utf8.is_null()).then(|| CStr::from_ptr(utf8).to_string_lossy().into_owned())
-    }
+pub(crate) fn number(screen: &NSScreen) -> Option<u32> {
+    let number = screen
+        .deviceDescription()
+        .objectForKey(ns_string!("NSScreenNumber"))?;
+    Some(number.downcast::<NSNumber>().ok()?.unsignedIntValue())
 }
 
 /// The NSWindow of `window`.
-fn ns_window(window: &Window) -> Option<*mut Object> {
+fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
     // gpui's own `Window::window_handle` returns something else.
     let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         return None;
     };
-    let view = handle.ns_view.as_ptr().cast::<Object>();
-    // SAFETY: `view` is the window's NSView, alive as long as `window`,
-    // on the main thread.
-    let ns_window: *mut Object = unsafe { msg_send![view, window] };
-    (!ns_window.is_null()).then_some(ns_window)
+    // SAFETY: AppKit's handle is to the window's NSView, alive as long as
+    // `window`, on the main thread.
+    unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }?.window()
 }
 
 /// The NSScreen of display `id`.
-fn screen(id: u32) -> Option<*mut Object> {
-    // SAFETY: as in `names`.
-    unsafe {
-        let screens: *mut Object = msg_send![class!(NSScreen), screens];
-        let count: usize = msg_send![screens, count];
-        (0..count)
-            .map(|index| -> *mut Object { msg_send![screens, objectAtIndex: index] })
-            .find(|&screen| number(screen) == Some(id))
-    }
+fn screen(id: u32) -> Option<Retained<NSScreen>> {
+    let mtm = MainThreadMarker::new()?;
+    NSScreen::screens(mtm)
+        .iter()
+        .find(|screen| number(screen) == Some(id))
 }
 
 pub fn move_to(window: &Window, id: u32, cx: &App) {
     let (Some(ns_window), Some(screen)) = (ns_window(window), screen(id)) else {
         return;
     };
-    // SAFETY: both are alive while `window` is, on the main thread.
-    let moved = unsafe {
-        let area: Rect = msg_send![screen, visibleFrame];
-        let frame: Rect = msg_send![ns_window, frame];
-        let (width, height) = (frame.width.min(area.width), frame.height.min(area.height));
-        Rect {
-            x: area.x + (area.width - width) / 2.0,
-            y: area.y + (area.height - height) / 2.0,
-            width,
-            height,
-        }
-    };
-    set_frame(ns_window, moved, cx);
+    let area = screen.visibleFrame();
+    let frame = ns_window.frame();
+    let size = NSSize::new(
+        frame.size.width.min(area.size.width),
+        frame.size.height.min(area.size.height),
+    );
+    let at = NSPoint::new(
+        area.origin.x + (area.size.width - size.width) / 2.0,
+        area.origin.y + (area.size.height - size.height) / 2.0,
+    );
+    set_frame(ns_window, NSRect::new(at, size), cx);
 }
 
 pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>, cx: &App) {
     let (Some(ns_window), Some(screen)) = (ns_window(window), screen(id)) else {
         return;
     };
-    // SAFETY: as in `move_to`. AppKit's frames start at the bottom left
-    // of the main screen; gpui's bounds at the top left of their own.
-    let frame = unsafe {
-        let display: Rect = msg_send![screen, frame];
-        let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
-        Rect {
-            x: display.x + f64::from(bounds.origin.x),
-            y: display.y + display.height - f64::from(bounds.origin.y) - height,
-            width,
-            height,
-        }
-    };
-    set_frame(ns_window, frame, cx);
+    // AppKit's frames start at the bottom left of the main screen; gpui's
+    // bounds at the top left of their own.
+    let display = screen.frame();
+    let size = NSSize::new(f64::from(bounds.size.width), f64::from(bounds.size.height));
+    let at = NSPoint::new(
+        display.origin.x + f64::from(bounds.origin.x),
+        display.origin.y + display.size.height - f64::from(bounds.origin.y) - size.height,
+    );
+    set_frame(ns_window, NSRect::new(at, size), cx);
 }
 
 /// Give `ns_window` `frame` once Plays is done with what it's doing, as
 /// gpui toggles full screen: AppKit says the window moved as it moves it,
 /// which gpui doesn't hear while Plays runs, and would take it to be on the
 /// display it left.
-fn set_frame(ns_window: *mut Object, frame: Rect, cx: &App) {
-    // SAFETY: kept until its frame is set, on the main thread.
-    let _: *mut Object = unsafe { msg_send![ns_window, retain] };
+fn set_frame(ns_window: Retained<NSWindow>, frame: NSRect, cx: &App) {
+    // Kept until its frame is set, on the main thread, where foreground
+    // tasks run.
     cx.foreground_executor()
-        .spawn(async move {
-            // SAFETY: retained above; foreground tasks run on the main
-            // thread too.
-            unsafe {
-                let _: () = msg_send![ns_window, setFrame: frame display: YES];
-                let _: () = msg_send![ns_window, release];
-            }
-        })
+        .spawn(async move { ns_window.setFrame_display(frame, true) })
         .detach();
 }
 

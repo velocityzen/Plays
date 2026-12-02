@@ -81,9 +81,7 @@ pub fn connect(address: &str) -> Result<(), String> {
     os::connect(address)
 }
 
-// objc's message macros test a `cargo-clippy` feature this crate doesn't have.
 #[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
 #[path = "bluetooth+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]

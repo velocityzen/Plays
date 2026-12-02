@@ -9,9 +9,7 @@ pub fn set_visible(window: &Window, visible: bool) {
     os::set_visible(window, visible);
 }
 
-// objc's message macros test a `cargo-clippy` feature this crate doesn't have.
 #[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
 #[path = "traffic_lights+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]

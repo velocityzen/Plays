@@ -15,9 +15,7 @@ use crate::ui::player::PlayerView;
 use crate::ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WINDOW_MIN_SIZE};
 use crate::ui::theme::motion::{FIT_POLL, FIT_WAIT};
 
-// objc's message macros test a `cargo-clippy` feature this crate doesn't have.
 #[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
 #[path = "fit+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]

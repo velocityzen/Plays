@@ -21,15 +21,13 @@
 //! their size changes, AVKit lays the video out anew, zoomed, until
 //! `follow_window` puts it back.
 
-// objc's message macros test a `cargo-clippy` feature this crate doesn't have.
-#![allow(unexpected_cfgs)]
-
-use std::ffi::{CStr, c_char, c_int, c_void};
-use std::ptr;
+use std::ffi::{CStr, c_char, c_void};
+use std::ptr::{self, NonNull};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use block2::DynBlock;
 use core_foundation::array::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef};
 use core_foundation::base::{
     CFAllocatorRef, CFRelease, CFType, CFTypeRef, OSStatus, TCFType, kCFAllocatorDefault,
@@ -59,9 +57,26 @@ use core_video::pixel_buffer::{
 use core_video::pixel_buffer_pool::CVPixelBufferPool;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{Bounds, OffscreenRenderer, Pixels, RenderImage, Window};
-use objc::declare::ClassDecl;
-use objc::runtime::{BOOL, Class, NO, Object, Protocol, Sel, YES};
-use objc::{Encode, Encoding, class, msg_send, sel, sel_impl};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{AllocAnyThread, DefinedClass, Message, define_class, msg_send};
+use objc2_app_kit::{NSView, NSWindow};
+use objc2_av_foundation::{
+    AVLayerVideoGravityResizeAspect, AVQueuedSampleBufferRenderingStatus,
+    AVSampleBufferDisplayLayer,
+};
+use objc2_av_kit::{
+    AVPictureInPictureController, AVPictureInPictureControllerContentSource,
+    AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate,
+};
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_media::{
+    CMFormatDescription, CMSampleBuffer, CMSampleTimingInfo, CMTime, CMTimeRange, CMTimebase,
+    CMVideoDimensions, kCMTimeInvalid, kCMTimeNegativeInfinity, kCMTimePositiveInfinity,
+    kCMTimeZero,
+};
+use objc2_foundation::NSError;
+use objc2_quartz_core::{CALayer, CATransaction, CATransform3DIdentity};
 use parking_lot::Mutex;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use subtitles::render::{paint_cues, picture_painter};
@@ -74,98 +89,18 @@ use crate::media::picture::PictureId;
 use crate::media::{Orientation, Picture};
 use crate::ui::framing::Framing;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-struct CMTime {
-    value: i64,
-    timescale: i32,
-    flags: u32,
-    epoch: i64,
+/// The same, give or take rounding.
+fn close(a: CGRect, b: CGRect) -> bool {
+    [
+        (a.origin.x, b.origin.x),
+        (a.origin.y, b.origin.y),
+        (a.size.width, b.size.width),
+        (a.size.height, b.size.height),
+    ]
+    .iter()
+    .all(|(a, b)| (a - b).abs() < 0.5)
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-struct CMTimeRange {
-    start: CMTime,
-    duration: CMTime,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-struct CMVideoDimensions {
-    width: i32,
-    height: i32,
-}
-
-#[repr(C)]
-struct CMSampleTimingInfo {
-    duration: CMTime,
-    presentation: CMTime,
-    decode: CMTime,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-struct CGRect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct CATransform3D([f64; 16]);
-
-impl CATransform3D {
-    const IDENTITY: Self = Self([
-        1.0, 0.0, 0.0, 0.0, //
-        0.0, 1.0, 0.0, 0.0, //
-        0.0, 0.0, 1.0, 0.0, //
-        0.0, 0.0, 0.0, 1.0,
-    ]);
-}
-
-impl CGRect {
-    /// The same, give or take rounding.
-    fn close_to(&self, other: &Self) -> bool {
-        [
-            (self.x, other.x),
-            (self.y, other.y),
-            (self.width, other.width),
-            (self.height, other.height),
-        ]
-        .iter()
-        .all(|(a, b)| (a - b).abs() < 0.5)
-    }
-}
-
-// SAFETY: these are the Objective-C type encodings of the C structs above,
-// which only describe the methods to the runtime.
-unsafe impl Encode for CMTime {
-    fn encode() -> Encoding {
-        // SAFETY: CMTime's fields: int64, int32, uint32, int64.
-        unsafe { Encoding::from_str("{?=qiIq}") }
-    }
-}
-// SAFETY: as for `CMTime`.
-unsafe impl Encode for CMTimeRange {
-    fn encode() -> Encoding {
-        // SAFETY: CMTimeRange's fields: two CMTimes.
-        unsafe { Encoding::from_str("{?={?=qiIq}{?=qiIq}}") }
-    }
-}
-// SAFETY: as for `CMTime`.
-unsafe impl Encode for CMVideoDimensions {
-    fn encode() -> Encoding {
-        // SAFETY: CMVideoDimensions' fields: two int32s.
-        unsafe { Encoding::from_str("{?=ii}") }
-    }
-}
-
-type CMFormatDescriptionRef = *const c_void;
-type CMSampleBufferRef = *const c_void;
-type CMTimebaseRef = *const c_void;
 type CMClockRef = *const c_void;
 
 #[link(name = "CoreMedia", kind = "framework")]
@@ -173,49 +108,31 @@ unsafe extern "C" {
     fn CMVideoFormatDescriptionCreateForImageBuffer(
         allocator: CFAllocatorRef,
         image: CVPixelBufferRef,
-        description: *mut CMFormatDescriptionRef,
+        description: *mut *const CMFormatDescription,
     ) -> OSStatus;
     fn CMVideoFormatDescriptionMatchesImageBuffer(
-        description: CMFormatDescriptionRef,
+        description: &CMFormatDescription,
         image: CVPixelBufferRef,
     ) -> u8;
     fn CMSampleBufferCreateReadyWithImageBuffer(
         allocator: CFAllocatorRef,
         image: CVPixelBufferRef,
-        description: CMFormatDescriptionRef,
+        description: &CMFormatDescription,
         timing: *const CMSampleTimingInfo,
-        sample: *mut CMSampleBufferRef,
+        sample: *mut *const CMSampleBuffer,
     ) -> OSStatus;
     fn CMSampleBufferGetSampleAttachmentsArray(
-        sample: CMSampleBufferRef,
+        sample: &CMSampleBuffer,
         create_if_necessary: u8,
     ) -> CFArrayRef;
     fn CMClockGetHostTimeClock() -> CMClockRef;
-    fn CMTimebaseGetTime(timebase: CMTimebaseRef) -> CMTime;
-    fn CMTimebaseSetTime(timebase: CMTimebaseRef, time: CMTime) -> OSStatus;
-    fn CMTimebaseSetRate(timebase: CMTimebaseRef, rate: f64) -> OSStatus;
+    fn CMTimebaseGetTime(timebase: &CMTimebase) -> CMTime;
+    fn CMTimebaseSetTime(timebase: &CMTimebase, time: CMTime) -> OSStatus;
+    fn CMTimebaseSetRate(timebase: &CMTimebase, rate: f64) -> OSStatus;
     fn CMTimeMakeWithSeconds(seconds: f64, timescale: i32) -> CMTime;
     fn CMTimeGetSeconds(time: CMTime) -> f64;
 
     static kCMSampleAttachmentKey_DisplayImmediately: CFStringRef;
-    static kCMTimeInvalid: CMTime;
-    static kCMTimeZero: CMTime;
-    static kCMTimePositiveInfinity: CMTime;
-    static kCMTimeNegativeInfinity: CMTime;
-}
-
-// Referenced so the frameworks are linked, and their classes there to find.
-#[link(name = "AVFoundation", kind = "framework")]
-unsafe extern "C" {
-    #[link_name = "OBJC_CLASS_$_AVSampleBufferDisplayLayer"]
-    static SAMPLE_BUFFER_DISPLAY_LAYER: u8;
-    static AVLayerVideoGravityResizeAspect: *mut Object;
-}
-
-#[link(name = "AVKit", kind = "framework")]
-unsafe extern "C" {
-    #[link_name = "OBJC_CLASS_$_AVPictureInPictureController"]
-    static PICTURE_IN_PICTURE_CONTROLLER: u8;
 }
 
 #[link(name = "VideoToolbox", kind = "framework")]
@@ -252,17 +169,14 @@ fn symbol(name: &CStr) -> Option<*mut c_void> {
     (!found.is_null()).then_some(found)
 }
 
-/// `AVQueuedSampleBufferRenderingStatusFailed`.
-const RENDERING_FAILED: isize = 2;
-
-fn layer_class() -> &'static Class {
-    // SAFETY: the symbol is the class object.
-    unsafe { &*ptr::addr_of!(SAMPLE_BUFFER_DISPLAY_LAYER).cast::<Class>() }
-}
-
-fn controller_class() -> &'static Class {
-    // SAFETY: the symbol is the class object.
-    unsafe { &*ptr::addr_of!(PICTURE_IN_PICTURE_CONTROLLER).cast::<Class>() }
+/// A Core Foundation object made for the caller, as a function named
+/// "Create" makes one, if one was.
+///
+/// # Safety
+/// `made` must be such an object, or null.
+unsafe fn owned<T: objc2_core_foundation::Type>(made: *const T) -> Option<CFRetained<T>> {
+    // SAFETY: as the caller promises, it is the caller's to release.
+    NonNull::new(made.cast_mut()).map(|made| unsafe { CFRetained::from_raw(made) })
 }
 
 /// Whether this Mac can show Picture in Picture of sample buffers: macOS 12
@@ -270,12 +184,9 @@ fn controller_class() -> &'static Class {
 pub fn supported() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(|| {
-        if Class::get("AVPictureInPictureControllerContentSource").is_none() {
-            return false;
-        }
-        // SAFETY: a class method without arguments.
-        let supported: BOOL = unsafe { msg_send![controller_class(), isPictureInPictureSupported] };
-        supported == YES
+        AnyClass::get(c"AVPictureInPictureControllerContentSource").is_some()
+            // SAFETY: a class method without arguments.
+            && unsafe { AVPictureInPictureController::isPictureInPictureSupported() }
     })
 }
 
@@ -291,9 +202,6 @@ impl Shared {
     }
 }
 
-/// The delegate's instance variable pointing at its `Shared`, null once the
-/// block is done with it.
-const SHARED: &str = "playsShared";
 /// How often the layers over the video are looked through for one AVKit
 /// put there, while where the video goes stays the same.
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
@@ -320,55 +228,6 @@ impl Lookout {
     }
 }
 
-/// Its `Shared`, while the block has it.
-fn shared(this: &Object) -> Option<&Shared> {
-    // SAFETY: the variable is declared on the class, and points at a live
-    // `Shared` until `Pip::drop` sets it to null.
-    unsafe {
-        let shared: *const c_void = *this.get_ivar(SHARED);
-        shared.cast::<Shared>().as_ref()
-    }
-}
-
-/// The start of an Objective-C block, enough to call it.
-#[repr(C)]
-struct Block {
-    isa: *const c_void,
-    flags: c_int,
-    reserved: c_int,
-    invoke: *const c_void,
-}
-
-/// Call a `void (^)(void)` block.
-///
-/// # Safety
-/// `block` must be such a block, or null.
-unsafe fn call_block(block: *mut Block) {
-    // SAFETY: `block` is a block or null, as the caller promises.
-    if let Some(literal) = unsafe { block.as_ref() } {
-        // SAFETY: a block's function takes the block, then its arguments.
-        let invoke: unsafe extern "C" fn(*mut Block) =
-            unsafe { std::mem::transmute(literal.invoke) };
-        // SAFETY: the block's own function, given the block.
-        unsafe { invoke(block) };
-    }
-}
-
-/// Call a `void (^)(BOOL)` block.
-///
-/// # Safety
-/// `block` must be such a block, or null.
-unsafe fn call_block_with(block: *mut Block, value: BOOL) {
-    // SAFETY: as in `call_block`.
-    if let Some(literal) = unsafe { block.as_ref() } {
-        // SAFETY: as in `call_block`.
-        let invoke: unsafe extern "C" fn(*mut Block, BOOL) =
-            unsafe { std::mem::transmute(literal.invoke) };
-        // SAFETY: as in `call_block`.
-        unsafe { invoke(block, value) };
-    }
-}
-
 fn seconds(time: CMTime) -> f64 {
     // SAFETY: a pure function of its argument.
     unsafe { CMTimeGetSeconds(time) }
@@ -379,175 +238,159 @@ fn time(seconds: f64) -> CMTime {
     unsafe { CMTimeMakeWithSeconds(seconds, 600) }
 }
 
-// The delegate's methods, which AVKit calls on the main thread.
-
-extern "C" fn set_playing(this: &Object, _: Sel, _: *mut Object, playing: BOOL) {
-    if let Some(shared) = shared(this) {
-        let playing = playing == YES;
-        shared.playback.lock().playing = playing;
-        shared.send(PipEvent::SetPlaying(playing));
-    }
+/// The delegate's `Shared`, until the block is done with it.
+struct Ivars {
+    shared: Mutex<Option<Arc<Shared>>>,
 }
 
-extern "C" fn time_range(this: &Object, _: Sel, _: *mut Object) -> CMTimeRange {
-    match shared(this).and_then(|shared| shared.playback.lock().duration) {
-        Some(duration) => CMTimeRange {
-            // SAFETY: reading CoreMedia's constant.
-            start: unsafe { kCMTimeZero },
-            duration: time(duration),
-        },
-        // Live: no end, and nothing to skip through.
-        // SAFETY: reading CoreMedia's constants.
-        None => unsafe {
-            CMTimeRange {
-                start: kCMTimeNegativeInfinity,
-                duration: kCMTimePositiveInfinity,
+define_class!(
+    /// AVKit's delegate for the window's buttons and what happens to it,
+    /// whose methods AVKit calls on the main thread; their types are
+    /// checked against AVKit's protocols as the class is made, in debug
+    /// builds.
+    // SAFETY: NSObject has nothing a subclass must do, and the delegate
+    // has no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[name = "PlaysPictureInPictureDelegate"]
+    #[ivars = Ivars]
+    struct Delegate;
+
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    // SAFETY: each method is the protocol's, as its bindings declare it.
+    unsafe impl AVPictureInPictureSampleBufferPlaybackDelegate for Delegate {
+        #[unsafe(method(pictureInPictureController:setPlaying:))]
+        fn set_playing(&self, _: &AVPictureInPictureController, playing: bool) {
+            if let Some(shared) = self.shared() {
+                shared.playback.lock().playing = playing;
+                shared.send(PipEvent::SetPlaying(playing));
             }
-        },
-    }
-}
+        }
 
-extern "C" fn is_paused(this: &Object, _: Sel, _: *mut Object) -> BOOL {
-    if shared(this).is_some_and(|shared| shared.playback.lock().playing) {
-        NO
-    } else {
-        YES
-    }
-}
+        #[unsafe(method(pictureInPictureControllerTimeRangeForPlayback:))]
+        fn time_range(&self, _: &AVPictureInPictureController) -> CMTimeRange {
+            match self
+                .shared()
+                .and_then(|shared| shared.playback.lock().duration)
+            {
+                Some(duration) => CMTimeRange {
+                    // SAFETY: reading CoreMedia's constant.
+                    start: unsafe { kCMTimeZero },
+                    duration: time(duration),
+                },
+                // Live: no end, and nothing to skip through.
+                // SAFETY: reading CoreMedia's constants.
+                None => unsafe {
+                    CMTimeRange {
+                        start: kCMTimeNegativeInfinity,
+                        duration: kCMTimePositiveInfinity,
+                    }
+                },
+            }
+        }
 
-/// The window's size in pixels, which `Pip::follow_window` reads itself.
-extern "C" fn render_size(_: &Object, _: Sel, _: *mut Object, _: CMVideoDimensions) {}
+        #[unsafe(method(pictureInPictureControllerIsPlaybackPaused:))]
+        fn is_paused(&self, _: &AVPictureInPictureController) -> bool {
+            !self
+                .shared()
+                .is_some_and(|shared| shared.playback.lock().playing)
+        }
 
-extern "C" fn skip(this: &Object, _: Sel, _: *mut Object, interval: CMTime, done: *mut c_void) {
-    if let Some(shared) = shared(this) {
-        shared.send(PipEvent::Skip(seconds(interval)));
-    }
-    // SAFETY: AVKit passes a `void (^)(void)`.
-    unsafe { call_block(done.cast()) };
-}
+        /// The window's size in pixels, which `Pip::follow_window` reads
+        /// itself.
+        #[unsafe(method(pictureInPictureController:didTransitionToRenderSize:))]
+        fn render_size(&self, _: &AVPictureInPictureController, _: CMVideoDimensions) {}
 
-extern "C" fn did_start(this: &Object, _: Sel, _: *mut Object) {
-    if let Some(shared) = shared(this) {
-        shared.send(PipEvent::Started);
+        #[unsafe(method(pictureInPictureController:skipByInterval:completionHandler:))]
+        fn skip(
+            &self,
+            _: &AVPictureInPictureController,
+            interval: CMTime,
+            done: &DynBlock<dyn Fn()>,
+        ) {
+            if let Some(shared) = self.shared() {
+                shared.send(PipEvent::Skip(seconds(interval)));
+            }
+            done.call(());
+        }
     }
-}
 
-extern "C" fn did_stop(this: &Object, _: Sel, _: *mut Object) {
-    if let Some(shared) = shared(this) {
-        shared.send(PipEvent::Stopped);
-    }
-}
+    // SAFETY: as for the other protocol.
+    unsafe impl AVPictureInPictureControllerDelegate for Delegate {
+        #[unsafe(method(pictureInPictureControllerDidStartPictureInPicture:))]
+        fn did_start(&self, _: &AVPictureInPictureController) {
+            if let Some(shared) = self.shared() {
+                shared.send(PipEvent::Started);
+            }
+        }
 
-extern "C" fn failed(this: &Object, _: Sel, _: *mut Object, error: *mut Object) {
-    if let Some(shared) = shared(this) {
-        shared.send(PipEvent::Failed(describe(error)));
-    }
-}
+        #[unsafe(method(pictureInPictureControllerDidStopPictureInPicture:))]
+        fn did_stop(&self, _: &AVPictureInPictureController) {
+            if let Some(shared) = self.shared() {
+                shared.send(PipEvent::Stopped);
+            }
+        }
 
-extern "C" fn restore(this: &Object, _: Sel, _: *mut Object, done: *mut c_void) {
-    if let Some(shared) = shared(this) {
-        shared.send(PipEvent::Restore);
+        #[unsafe(method(pictureInPictureController:failedToStartPictureInPictureWithError:))]
+        fn failed(&self, _: &AVPictureInPictureController, error: &NSError) {
+            if let Some(shared) = self.shared() {
+                shared.send(PipEvent::Failed(describe(Some(error))));
+            }
+        }
+
+        #[unsafe(method(pictureInPictureController:restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:))]
+        fn restore(&self, _: &AVPictureInPictureController, done: &DynBlock<dyn Fn(Bool)>) {
+            if let Some(shared) = self.shared() {
+                shared.send(PipEvent::Restore);
+            }
+            done.call((Bool::YES,));
+        }
     }
-    // SAFETY: AVKit passes a `void (^)(BOOL)`.
-    unsafe { call_block_with(done.cast(), YES) };
+);
+
+impl Delegate {
+    fn new(shared: Arc<Shared>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(Ivars {
+            shared: Mutex::new(Some(shared)),
+        });
+        // SAFETY: NSObject's own initializer.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    /// Its `Shared`, while the block has it.
+    fn shared(&self) -> Option<Arc<Shared>> {
+        self.ivars().shared.lock().clone()
+    }
+
+    /// Let go of the block's `Shared`: AVKit may keep the delegate, and
+    /// call it, after the block is gone.
+    fn forget(&self) {
+        self.ivars().shared.lock().take();
+    }
 }
 
 /// An `NSError`'s description.
-fn describe(error: *mut Object) -> String {
-    if error.is_null() {
-        return "no reason given".into();
-    }
-    // SAFETY: `error` is an NSError; its description is an NSString, whose
-    // UTF-8 lives as long as it.
-    unsafe {
-        let description: *mut Object = msg_send![error, localizedDescription];
-        if description.is_null() {
-            return "no reason given".into();
-        }
-        let utf8: *const c_char = msg_send![description, UTF8String];
-        if utf8.is_null() {
-            return "no reason given".into();
-        }
-        CStr::from_ptr(utf8).to_string_lossy().into_owned()
-    }
-}
-
-/// The delegate class, made the first time.
-fn delegate_class() -> &'static Class {
-    static CLASS: OnceLock<usize> = OnceLock::new();
-    let class = *CLASS.get_or_init(|| {
-        let mut decl = ClassDecl::new("PlaysPictureInPictureDelegate", class!(NSObject))
-            .expect("the delegate class is only made once");
-        decl.add_ivar::<*const c_void>(SHARED);
-        // SAFETY: each function takes the receiver, the selector and the
-        // arguments the selector says, as AVKit's protocols declare them.
-        unsafe {
-            decl.add_method(
-                sel!(pictureInPictureController:setPlaying:),
-                set_playing as extern "C" fn(&Object, Sel, *mut Object, BOOL),
-            );
-            decl.add_method(
-                sel!(pictureInPictureControllerTimeRangeForPlayback:),
-                time_range as extern "C" fn(&Object, Sel, *mut Object) -> CMTimeRange,
-            );
-            decl.add_method(
-                sel!(pictureInPictureControllerIsPlaybackPaused:),
-                is_paused as extern "C" fn(&Object, Sel, *mut Object) -> BOOL,
-            );
-            decl.add_method(
-                sel!(pictureInPictureController:didTransitionToRenderSize:),
-                render_size as extern "C" fn(&Object, Sel, *mut Object, CMVideoDimensions),
-            );
-            decl.add_method(
-                sel!(pictureInPictureController:skipByInterval:completionHandler:),
-                skip as extern "C" fn(&Object, Sel, *mut Object, CMTime, *mut c_void),
-            );
-            decl.add_method(
-                sel!(pictureInPictureControllerDidStartPictureInPicture:),
-                did_start as extern "C" fn(&Object, Sel, *mut Object),
-            );
-            decl.add_method(
-                sel!(pictureInPictureControllerDidStopPictureInPicture:),
-                did_stop as extern "C" fn(&Object, Sel, *mut Object),
-            );
-            decl.add_method(
-                sel!(pictureInPictureController:failedToStartPictureInPictureWithError:),
-                failed as extern "C" fn(&Object, Sel, *mut Object, *mut Object),
-            );
-            decl.add_method(
-                sel!(pictureInPictureController:restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:),
-                restore as extern "C" fn(&Object, Sel, *mut Object, *mut c_void),
-            );
-        }
-        for protocol in [
-            "AVPictureInPictureSampleBufferPlaybackDelegate",
-            "AVPictureInPictureControllerDelegate",
-        ] {
-            if let Some(protocol) = Protocol::get(protocol) {
-                decl.add_protocol(protocol);
-            }
-        }
-        decl.register() as *const Class as usize
-    });
-    // SAFETY: a registered class lives as long as the process.
-    unsafe { &*(class as *const Class) }
+fn describe(error: Option<&NSError>) -> String {
+    error.map_or_else(
+        || "no reason given".into(),
+        |error| error.localizedDescription().to_string(),
+    )
 }
 
 /// A block in Picture in Picture: the layer its frames go to, and AVKit's
 /// controller showing it. Closes the window when dropped.
 pub struct Pip {
-    layer: *mut Object,
-    controller: *mut Object,
-    delegate: *mut Object,
-    /// From `Arc::into_raw`, released when dropped.
-    shared: *const Shared,
-    /// Follows playback, for the window's progress bar; null if it couldn't
-    /// be made.
-    timebase: CMTimebaseRef,
+    layer: Retained<AVSampleBufferDisplayLayer>,
+    controller: Retained<AVPictureInPictureController>,
+    delegate: Retained<Delegate>,
+    shared: Arc<Shared>,
+    /// Follows playback, for the window's progress bar, if it could be
+    /// made.
+    timebase: Option<CFRetained<CMTimebase>>,
     /// Whether the timebase was last set to run, if it has been.
     running: Option<bool>,
     /// The last frame's format, for the next of the same.
-    format: CMFormatDescriptionRef,
+    format: Option<CFRetained<CMFormatDescription>>,
     /// The last frame handed over, how it was framed, the gamma bent into
     /// it (as bits), and with which subtitles (`revision`).
     shown: Option<(PictureId, Framing, u32, u64)>,
@@ -556,9 +399,9 @@ pub struct Pip {
     turning: Turning,
     /// `startPictureInPicture` was called.
     asked: bool,
-    /// The layer's own layer showing the video, retained once AVKit is
-    /// asked to start: it moves to the window, and back.
-    video: *mut Object,
+    /// The layer's own layer showing the video, kept once AVKit is asked
+    /// to start: it moves to the window, and back.
+    video: Option<Retained<CALayer>>,
     lookout: Lookout,
     /// Frames made to fit the window, with the subtitles showing.
     fitting: Fitting,
@@ -579,65 +422,58 @@ impl Pip {
     ) -> Result<Self> {
         ensure!(supported(), "Picture in Picture needs macOS 12 or later");
         let view = ns_view(window).context("the window has no view")?;
-        let source_class = Class::get("AVPictureInPictureControllerContentSource")
-            .context("AVKit has no content source for sample buffers")?;
-        // SAFETY: Objective-C objects made and configured on the main
-        // thread; each `new` and `alloc` here is owned by `Pip` and released
-        // when it is dropped.
-        unsafe {
-            let superlayer: *mut Object = msg_send![view, layer];
-            ensure!(!superlayer.is_null(), "the window's view has no layer");
-            let layer: *mut Object = msg_send![layer_class(), new];
-            ensure!(!layer.is_null(), "couldn't make a sample buffer layer");
-            let _: () = msg_send![layer, setVideoGravity: AVLayerVideoGravityResizeAspect];
-            let timebase = make_timebase();
-            if !timebase.is_null() {
-                let _: () = msg_send![layer, setControlTimebase: timebase];
+        let superlayer = view.layer().context("the window's view has no layer")?;
+        // SAFETY: made on the main thread, as AVFoundation's layers are.
+        let layer = unsafe { AVSampleBufferDisplayLayer::new() };
+        let timebase = make_timebase();
+        let shared = Arc::new(Shared {
+            playback: Mutex::new(Playback::default()),
+            events,
+        });
+        let delegate = Delegate::new(Arc::clone(&shared));
+        // SAFETY: AVFoundation's and AVKit's objects, made and set up on the
+        // main thread; the controller keeps the source, and `Pip` the rest.
+        let controller = unsafe {
+            if let Some(gravity) = AVLayerVideoGravityResizeAspect {
+                layer.setVideoGravity(gravity);
             }
-
-            let shared = Arc::into_raw(Arc::new(Shared {
-                playback: Mutex::new(Playback::default()),
-                events,
-            }));
-            let delegate: *mut Object = msg_send![delegate_class(), new];
-            (*delegate).set_ivar(SHARED, shared.cast::<c_void>());
-
-            let source: *mut Object = msg_send![source_class, alloc];
-            let source: *mut Object = msg_send![source,
-                initWithSampleBufferDisplayLayer: layer
-                playbackDelegate: delegate];
-            let controller: *mut Object = msg_send![controller_class(), alloc];
-            let controller: *mut Object = msg_send![controller, initWithContentSource: source];
-            let _: () = msg_send![source, release];
-            let pip = Self {
-                layer,
-                controller,
-                delegate,
-                shared,
-                timebase,
-                running: None,
-                format: ptr::null(),
-                shown: None,
-                images: Buffers::default(),
-                turning: Turning::Unknown,
-                asked: false,
-                video: ptr::null_mut(),
-                lookout: Lookout::default(),
-                fitting: Fitting::default(),
-                revision: 0,
-            };
-            ensure!(
-                !controller.is_null(),
-                "couldn't make a Picture in Picture controller"
-            );
-            let _: () = msg_send![controller, setDelegate: delegate];
+            layer.setControlTimebase(timebase.as_deref());
+            let source =
+                AVPictureInPictureControllerContentSource::initWithSampleBufferDisplayLayer_playbackDelegate(
+                    AVPictureInPictureControllerContentSource::alloc(),
+                    &layer,
+                    ProtocolObject::from_ref(&*delegate),
+                );
+            let controller: Option<Retained<AVPictureInPictureController>> = msg_send![
+                AVPictureInPictureController::alloc(),
+                initWithContentSource: &*source
+            ];
+            let controller = controller.context("couldn't make a Picture in Picture controller")?;
+            controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             if live {
-                let _: () = msg_send![controller, setRequiresLinearPlayback: YES];
+                controller.setRequiresLinearPlayback(true);
             }
-            place(layer, superlayer, frame);
-            let _: () = msg_send![superlayer, addSublayer: layer];
-            Ok(pip)
-        }
+            controller
+        };
+        place(&layer, &superlayer, frame);
+        superlayer.addSublayer(&layer);
+        Ok(Self {
+            layer,
+            controller,
+            delegate,
+            shared,
+            timebase,
+            running: None,
+            format: None,
+            shown: None,
+            images: Buffers::default(),
+            turning: Turning::Unknown,
+            asked: false,
+            video: None,
+            lookout: Lookout::default(),
+            fitting: Fitting::default(),
+            revision: 0,
+        })
     }
 
     /// Hand over `picture` as the block shows it, `framing` it so, unless
@@ -684,39 +520,28 @@ impl Pip {
 
     /// Keep the window's buttons and progress with playback.
     pub fn update(&mut self, playback: Playback) {
-        // SAFETY: `shared` lives until `drop`.
-        let told = &unsafe { &*self.shared }.playback;
-        let changed = keep_up(self.timebase, &mut self.running, told, playback);
+        let told = &self.shared.playback;
+        let changed = keep_up(self.timebase.as_deref(), &mut self.running, told, playback);
         if changed {
-            // SAFETY: the controller lives until `drop`.
-            unsafe {
-                let _: () = msg_send![self.controller, invalidatePlaybackState];
-            }
+            // SAFETY: on the main thread, as AVKit's controller is used.
+            unsafe { self.controller.invalidatePlaybackState() };
         }
     }
 
     /// Open the window once AVKit can (it needs a frame in the layer first).
     /// Whether it was asked to.
     pub fn start_when_possible(&mut self) -> bool {
-        if !self.asked {
-            // SAFETY: the controller lives until `drop`.
-            unsafe {
-                let possible: BOOL = msg_send![self.controller, isPictureInPicturePossible];
-                if possible == YES {
-                    let sublayers: *mut Object = msg_send![self.layer, sublayers];
-                    let count: usize = if sublayers.is_null() {
-                        0
-                    } else {
-                        msg_send![sublayers, count]
-                    };
-                    if count > 0 && self.video.is_null() {
-                        self.video = msg_send![sublayers, objectAtIndex: 0usize];
-                        let _: *mut Object = msg_send![self.video, retain];
-                    }
-                    let _: () = msg_send![self.controller, startPictureInPicture];
-                    self.asked = true;
-                }
+        // SAFETY: on the main thread, as AVKit's controller is used; the
+        // layer's sublayers are layers.
+        if !self.asked && unsafe { self.controller.isPictureInPicturePossible() } {
+            if self.video.is_none() {
+                // SAFETY: a layer's sublayers are layers.
+                let layers = unsafe { self.layer.sublayers() };
+                self.video = layers.and_then(|layers| layers.firstObject());
             }
+            // SAFETY: as above.
+            unsafe { self.controller.startPictureInPicture() };
+            self.asked = true;
         }
         self.asked
     }
@@ -726,76 +551,67 @@ impl Pip {
     /// window, which then shows only part of the picture, and puts an opaque
     /// view over part of it.
     pub fn follow_window(&mut self) {
-        if self.video.is_null() {
+        let Some(video) = &self.video else {
             return;
-        }
-        // SAFETY: the video layer is retained; the layers and views are
-        // AppKit's, read and laid out on the main thread.
-        unsafe {
-            let holder: *mut Object = msg_send![self.video, superlayer];
-            if holder.is_null() || holder == self.layer {
-                return;
-            }
-            let Some((window, content)) = hosting_window(holder) else {
-                return;
-            };
-            let bounds: CGRect = msg_send![content, bounds];
-            let scale: f64 = msg_send![window, backingScaleFactor];
-            let size = (bounds.width, bounds.height, scale.max(1.0));
-            if self.fitting.window != Some(size) {
-                log::debug!(
-                    "Picture in Picture window: {} x {} at {}x",
-                    size.0,
-                    size.1,
-                    size.2
-                );
-                self.fitting.window = Some(size);
-            }
-            let fill: CGRect = msg_send![holder, convertRect: bounds fromLayer: content];
-            let frame: CGRect = msg_send![self.video, frame];
-            let transform: CATransform3D = msg_send![self.video, sublayerTransform];
-            let placed = frame.close_to(&fill) && transform == CATransform3D::IDENTITY;
-            let place = [
-                fill.x,
-                fill.y,
-                fill.width,
-                fill.height,
+        };
+        let layer: &CALayer = &self.layer;
+        let Some(holder) = video
+            .superlayer()
+            .filter(|holder| !ptr::eq(&**holder, layer))
+        else {
+            return;
+        };
+        let Some((window, content)) = hosting_window(&holder) else {
+            return;
+        };
+        let bounds = content.bounds();
+        let scale = window.backingScaleFactor();
+        let size = (bounds.size.width, bounds.size.height, scale.max(1.0));
+        if self.fitting.window != Some(size) {
+            log::debug!(
+                "Picture in Picture window: {} x {} at {}x",
                 size.0,
                 size.1,
-                size.2,
-            ];
-            if !self.lookout.due(place, Instant::now()) && placed {
-                return;
-            }
-            let covers = covering(holder, self.video);
-            if placed && covers.is_empty() {
-                return;
-            }
-            let _: () = msg_send![class!(CATransaction), begin];
-            let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
-            let _: () = msg_send![self.video, setFrame: fill];
-            // AVKit scales the video within for its own size.
-            let _: () = msg_send![self.video, setSublayerTransform: CATransform3D::IDENTITY];
-            let inside = CGRect {
-                width: fill.width,
-                height: fill.height,
-                ..CGRect::default()
-            };
-            let sublayers: *mut Object = msg_send![self.video, sublayers];
-            let count: usize = if sublayers.is_null() {
-                0
-            } else {
-                msg_send![sublayers, count]
-            };
-            for i in 0..count {
-                let sublayer: *mut Object = msg_send![sublayers, objectAtIndex: i];
-                let _: () = msg_send![sublayer, setFrame: inside];
-            }
-            for cover in covers {
-                let _: () = msg_send![cover, setHidden: YES];
-            }
-            let _: () = msg_send![class!(CATransaction), commit];
+                size.2
+            );
+            self.fitting.window = Some(size);
         }
+        let fill = holder.convertRect_fromLayer(bounds, Some(&content));
+        let placed = close(video.frame(), fill) && video.sublayerTransform().is_identity();
+        let place = [
+            fill.origin.x,
+            fill.origin.y,
+            fill.size.width,
+            fill.size.height,
+            size.0,
+            size.1,
+            size.2,
+        ];
+        if !self.lookout.due(place, Instant::now()) && placed {
+            return;
+        }
+        let covers = covering(&holder, video);
+        if placed && covers.is_empty() {
+            return;
+        }
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        video.setFrame(fill);
+        // AVKit scales the video within for its own size.
+        // SAFETY: reading Core Animation's constant.
+        video.setSublayerTransform(unsafe { CATransform3DIdentity });
+        let inside = CGRect::new(CGPoint::ZERO, fill.size);
+        // SAFETY: a layer's sublayers are layers.
+        for sublayer in unsafe { video.sublayers() }
+            .iter()
+            .flat_map(|layers| layers.iter())
+        {
+            sublayer.setFrame(inside);
+        }
+        for cover in covers {
+            cover.hide();
+        }
+        CATransaction::commit();
     }
 
     /// The size frames of `picture` size (as they show, turned) go at,
@@ -813,13 +629,10 @@ impl Pip {
     /// Show or hide the layer over the block; hidden while the video is in
     /// its own window.
     pub fn set_layer_visible(&self, visible: bool) {
-        // SAFETY: the layer lives until `drop`.
-        unsafe {
-            let _: () = msg_send![class!(CATransaction), begin];
-            let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
-            let _: () = msg_send![self.layer, setHidden: if visible { NO } else { YES }];
-            let _: () = msg_send![class!(CATransaction), commit];
-        }
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.layer.setHidden(!visible);
+        CATransaction::commit();
     }
 
     /// A BGRA buffer with `image`'s pixels, tagged as sRGB, as gpui shows it.
@@ -895,18 +708,17 @@ impl Pip {
     }
 
     /// Put `buffer` in the layer, to show at once.
+    #[allow(deprecated, reason = "the layer's own, which macOS 12 has")]
     fn enqueue(&mut self, buffer: &CVPixelBuffer) -> Result<()> {
         let image = buffer.as_concrete_TypeRef();
-        // SAFETY: CoreMedia objects made here are released here or in
-        // `drop`; the layer lives until then.
+        // SAFETY: CoreMedia's objects, made here and released as they go;
+        // the layer used on the main thread, as AVFoundation's are.
         unsafe {
-            if self.format.is_null()
-                || CMVideoFormatDescriptionMatchesImageBuffer(self.format, image) == 0
-            {
-                if !self.format.is_null() {
-                    CFRelease(self.format);
-                    self.format = ptr::null();
-                }
+            let matches = self.format.as_deref().is_some_and(|format| {
+                CMVideoFormatDescriptionMatchesImageBuffer(format, image) != 0
+            });
+            if !matches {
+                self.format = None;
                 let mut format = ptr::null();
                 let status = CMVideoFormatDescriptionCreateForImageBuffer(
                     kCFAllocatorDefault,
@@ -914,23 +726,23 @@ impl Pip {
                     &mut format,
                 );
                 ensure!(status == 0, "couldn't describe a frame (error {status})");
-                self.format = format;
+                self.format = owned(format);
             }
-            let presentation = if self.timebase.is_null() {
-                kCMTimeZero
-            } else {
-                CMTimebaseGetTime(self.timebase)
-            };
+            let format = self.format.as_deref().context("no frame description")?;
+            let presentation = self
+                .timebase
+                .as_deref()
+                .map_or(kCMTimeZero, |timebase| CMTimebaseGetTime(timebase));
             let timing = CMSampleTimingInfo {
                 duration: kCMTimeInvalid,
-                presentation,
-                decode: kCMTimeInvalid,
+                presentationTimeStamp: presentation,
+                decodeTimeStamp: kCMTimeInvalid,
             };
             let mut sample = ptr::null();
             let status = CMSampleBufferCreateReadyWithImageBuffer(
                 kCFAllocatorDefault,
                 image,
-                self.format,
+                format,
                 &timing,
                 &mut sample,
             );
@@ -938,7 +750,8 @@ impl Pip {
                 status == 0,
                 "couldn't make a sample buffer (error {status})"
             );
-            let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, 1);
+            let sample = owned(sample).context("no sample buffer")?;
+            let attachments = CMSampleBufferGetSampleAttachmentsArray(&sample, 1);
             if !attachments.is_null() && CFArrayGetCount(attachments) > 0 {
                 let attachments = CFArrayGetValueAtIndex(attachments, 0) as CFMutableDictionaryRef;
                 CFDictionarySetValue(
@@ -947,98 +760,103 @@ impl Pip {
                     CFBoolean::true_value().as_CFTypeRef(),
                 );
             }
-            let status: isize = msg_send![self.layer, status];
-            if status == RENDERING_FAILED {
-                let error: *mut Object = msg_send![self.layer, error];
-                log::warn!("Picture in Picture's layer failed: {}", describe(error));
-                let _: () = msg_send![self.layer, flush];
+            if self.layer.status() == AVQueuedSampleBufferRenderingStatus::Failed {
+                let error = self.layer.error();
+                log::warn!(
+                    "Picture in Picture's layer failed: {}",
+                    describe(error.as_deref())
+                );
+                self.layer.flush();
             }
-            let _: () = msg_send![self.layer, enqueueSampleBuffer: sample];
-            CFRelease(sample);
+            self.layer.enqueueSampleBuffer(&sample);
         }
         Ok(())
     }
 }
 
 impl Drop for Pip {
+    #[allow(deprecated, reason = "the layer's own, which macOS 12 has")]
     fn drop(&mut self) {
-        // SAFETY: everything here was made in `new` and is released once;
-        // the delegate stops reaching `shared` before it goes.
+        // SAFETY: on the main thread, as AVKit's and AVFoundation's objects
+        // are used.
         unsafe {
-            let active: BOOL = msg_send![self.controller, isPictureInPictureActive];
-            if active == YES {
-                let _: () = msg_send![self.controller, stopPictureInPicture];
+            if self.controller.isPictureInPictureActive() {
+                self.controller.stopPictureInPicture();
             }
-            let _: () = msg_send![self.controller, setDelegate: ptr::null_mut::<Object>()];
-            (*self.delegate).set_ivar(SHARED, ptr::null::<c_void>());
-            drop(Arc::from_raw(self.shared));
-            let _: () = msg_send![self.layer, flushAndRemoveImage];
-            let _: () = msg_send![self.layer, removeFromSuperlayer];
-            let _: () = msg_send![self.controller, release];
-            let _: () = msg_send![self.delegate, release];
-            let _: () = msg_send![self.layer, release];
-            if !self.video.is_null() {
-                let _: () = msg_send![self.video, release];
-            }
-            if !self.timebase.is_null() {
-                CFRelease(self.timebase);
-            }
-            if !self.format.is_null() {
-                CFRelease(self.format);
-            }
+            self.controller.setDelegate(None);
+            self.layer.flushAndRemoveImage();
         }
+        self.delegate.forget();
+        self.layer.removeFromSuperlayer();
     }
 }
 
 /// The window's content view.
-fn ns_view(window: &Window) -> Option<*mut Object> {
+fn ns_view(window: &Window) -> Option<Retained<NSView>> {
     // gpui's own `Window::window_handle` returns something else.
     let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         return None;
     };
-    Some(handle.ns_view.as_ptr().cast())
+    // SAFETY: AppKit's handle is to the window's view, an NSView.
+    unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }
+}
+
+/// The view `layer` is the layer of, if it's a view's.
+fn view_of(layer: &CALayer) -> Option<Retained<NSView>> {
+    let delegate = layer.delegate()?;
+    let delegate: &AnyObject = (*delegate).as_ref();
+    delegate.downcast_ref::<NSView>().map(NSView::retain)
+}
+
+/// What AVKit puts over the video that hides part of it: a view, or a
+/// layer.
+enum Cover {
+    View(Retained<NSView>),
+    Layer(Retained<CALayer>),
+}
+
+impl Cover {
+    fn hidden(&self) -> bool {
+        match self {
+            Self::View(view) => view.isHidden(),
+            Self::Layer(layer) => layer.isHidden(),
+        }
+    }
+
+    fn hide(&self) {
+        match self {
+            Self::View(view) => view.setHidden(true),
+            Self::Layer(layer) => layer.setHidden(true),
+        }
+    }
 }
 
 /// What AVKit puts over `video` in `holder` that hides part of it: views
 /// (or layers) drawn after it, filled, and not hidden yet.
-///
-/// # Safety
-/// Both must be layers, `video` in `holder`, on the main thread.
-unsafe fn covering(holder: *mut Object, video: *mut Object) -> Vec<*mut Object> {
+fn covering(holder: &CALayer, video: &CALayer) -> Vec<Cover> {
+    // SAFETY: a layer's sublayers are layers.
+    let Some(layers) = (unsafe { holder.sublayers() }) else {
+        return Vec::new();
+    };
+    let mut over = false;
     let mut covers = Vec::new();
-    // SAFETY: as the caller says.
-    unsafe {
-        let sublayers: *mut Object = msg_send![holder, sublayers];
-        let count: usize = if sublayers.is_null() {
-            0
-        } else {
-            msg_send![sublayers, count]
+    for layer in layers.iter() {
+        if ptr::eq(&*layer, video) {
+            over = true;
+            continue;
+        }
+        if !over || layer.backgroundColor().is_none() {
+            continue;
+        }
+        // A view's layer is hidden through the view, or AppKit shows it
+        // again.
+        let cover = match view_of(&layer) {
+            Some(view) => Cover::View(view),
+            None => Cover::Layer(layer),
         };
-        let mut over = false;
-        for i in 0..count {
-            let layer: *mut Object = msg_send![sublayers, objectAtIndex: i];
-            if layer == video {
-                over = true;
-                continue;
-            }
-            let fill: *const c_void = msg_send![layer, backgroundColor];
-            if !over || fill.is_null() {
-                continue;
-            }
-            // A view's layer is hidden through the view, or AppKit shows it
-            // again.
-            let delegate: *mut Object = msg_send![layer, delegate];
-            let view: BOOL = if delegate.is_null() {
-                NO
-            } else {
-                msg_send![delegate, isKindOfClass: class!(NSView)]
-            };
-            let cover = if view == YES { delegate } else { layer };
-            let hidden: BOOL = msg_send![cover, isHidden];
-            if hidden != YES {
-                covers.push(cover);
-            }
+        if !cover.hidden() {
+            covers.push(cover);
         }
     }
     covers
@@ -1046,35 +864,16 @@ unsafe fn covering(holder: *mut Object, video: *mut Object) -> Vec<*mut Object> 
 
 /// The window `layer` is in, and its content view's layer: from the first
 /// layer up that a view draws.
-///
-/// # Safety
-/// `layer` must be a layer, on the main thread.
-unsafe fn hosting_window(layer: *mut Object) -> Option<(*mut Object, *mut Object)> {
-    let mut layer = layer;
-    // SAFETY: as the caller says; views answer `window`.
-    unsafe {
-        while !layer.is_null() {
-            let delegate: *mut Object = msg_send![layer, delegate];
-            if !delegate.is_null() {
-                let view: BOOL = msg_send![delegate, isKindOfClass: class!(NSView)];
-                if view == YES {
-                    let window: *mut Object = msg_send![delegate, window];
-                    if window.is_null() {
-                        return None;
-                    }
-                    let content: *mut Object = msg_send![window, contentView];
-                    let content: *mut Object = if content.is_null() {
-                        ptr::null_mut()
-                    } else {
-                        msg_send![content, layer]
-                    };
-                    return (!content.is_null()).then_some((window, content));
-                }
-            }
-            layer = msg_send![layer, superlayer];
+fn hosting_window(layer: &CALayer) -> Option<(Retained<NSWindow>, Retained<CALayer>)> {
+    let mut layer = layer.retain();
+    loop {
+        if let Some(view) = view_of(&layer) {
+            let window = view.window()?;
+            let content = window.contentView()?.layer()?;
+            return Some((window, content));
         }
+        layer = layer.superlayer()?;
     }
-    None
 }
 
 /// A buffer's color tag under `key`, if it has one.
@@ -1478,32 +1277,25 @@ impl Drop for Scaler {
 
 /// Put `layer` over `frame` (in the window's points, from its top left) in
 /// `superlayer`, at once.
-///
-/// # Safety
-/// Both must be layers, on the main thread.
-unsafe fn place(layer: *mut Object, superlayer: *mut Object, frame: Bounds<Pixels>) {
-    // SAFETY: both are layers, on the main thread, as the caller promises.
-    unsafe {
-        let bounds: CGRect = msg_send![superlayer, bounds];
-        let flipped: BOOL = msg_send![superlayer, isGeometryFlipped];
-        let (x, top) = (
-            f64::from(f32::from(frame.origin.x)),
-            f64::from(f32::from(frame.origin.y)),
-        );
-        let (width, height) = (
-            f64::from(f32::from(frame.size.width)),
-            f64::from(f32::from(frame.size.height)),
-        );
-        let y = if flipped == YES {
-            top
-        } else {
-            bounds.height - top - height
-        };
-        let _: () = msg_send![class!(CATransaction), begin];
-        let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
-        let _: () = msg_send![layer, setFrame: CGRect { x, y, width, height }];
-        let _: () = msg_send![class!(CATransaction), commit];
-    }
+fn place(layer: &CALayer, superlayer: &CALayer, frame: Bounds<Pixels>) {
+    let bounds = superlayer.bounds();
+    let (x, top) = (
+        f64::from(f32::from(frame.origin.x)),
+        f64::from(f32::from(frame.origin.y)),
+    );
+    let size = CGSize::new(
+        f64::from(f32::from(frame.size.width)),
+        f64::from(f32::from(frame.size.height)),
+    );
+    let y = if superlayer.isGeometryFlipped() {
+        top
+    } else {
+        bounds.size.height - top - size.height
+    };
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    layer.setFrame(CGRect::new(CGPoint::new(x, y), size));
+    CATransaction::commit();
 }
 
 /// Keep `timebase`, the window's progress, with `playback`: `told` is
@@ -1511,7 +1303,7 @@ unsafe fn place(layer: *mut Object, superlayer: *mut Object, frame: Bounds<Pixel
 /// `running` whether the timebase was last set to run. Whether the window
 /// must be told playback changed.
 fn keep_up(
-    timebase: CMTimebaseRef,
+    timebase: Option<&CMTimebase>,
     running: &mut Option<bool>,
     told: &Mutex<Playback>,
     playback: Playback,
@@ -1523,7 +1315,7 @@ fn keep_up(
             .duration
             .zip(playback.duration)
             .is_some_and(|(a, b)| (a - b).abs() > 0.5);
-    if !timebase.is_null() {
+    if let Some(timebase) = timebase {
         // SAFETY: the caller's timebase, alive while it's used.
         unsafe {
             // By what it was last set to, not what the window was told:
@@ -1543,16 +1335,15 @@ fn keep_up(
     changed
 }
 
-/// A timebase on the host clock, stopped at zero; null if there is none.
-fn make_timebase() -> CMTimebaseRef {
-    type Create = unsafe extern "C" fn(CFAllocatorRef, CMClockRef, *mut CMTimebaseRef) -> OSStatus;
+/// A timebase on the host clock, stopped at zero, if one can be made.
+fn make_timebase() -> Option<CFRetained<CMTimebase>> {
+    type Create =
+        unsafe extern "C" fn(CFAllocatorRef, CMClockRef, *mut *const CMTimebase) -> OSStatus;
     // The second is the first's older name, deprecated since macOS 12.
-    let Some(create) = symbol(c"CMTimebaseCreateWithSourceClock")
-        .or_else(|| symbol(c"CMTimebaseCreateWithMasterClock"))
-    else {
-        return ptr::null();
-    };
-    // SAFETY: both functions take these arguments; the timebase is ours.
+    let create = symbol(c"CMTimebaseCreateWithSourceClock")
+        .or_else(|| symbol(c"CMTimebaseCreateWithMasterClock"))?;
+    // SAFETY: both functions take these arguments, and make a timebase
+    // that's ours.
     unsafe {
         let create: Create = std::mem::transmute(create);
         let mut timebase = ptr::null();
@@ -1562,11 +1353,12 @@ fn make_timebase() -> CMTimebaseRef {
             &mut timebase,
         ) != 0
         {
-            return ptr::null();
+            return None;
         }
-        CMTimebaseSetTime(timebase, kCMTimeZero);
-        CMTimebaseSetRate(timebase, 0.0);
-        timebase
+        let timebase = owned(timebase)?;
+        CMTimebaseSetTime(&timebase, kCMTimeZero);
+        CMTimebaseSetRate(&timebase, 0.0);
+        Some(timebase)
     }
 }
 
