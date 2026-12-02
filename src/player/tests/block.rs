@@ -223,12 +223,17 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
 }
 
 /// Play `block` from just before its end, ticking it as its window does,
-/// until `done`: whether it was, in time.
+/// until `done`: whether it was, in time. A file it has just gone on to
+/// may not have said how long it is yet.
 fn play_out_until(
     block: &Entity<Block>,
     cx: &mut VisualTestContext,
     mut done: impl FnMut(&Block) -> bool,
 ) -> bool {
+    let known = testing::wait_until(cx, |cx| {
+        block.read_with(cx, |view, _| view.duration().is_some())
+    });
+    assert!(known, "its length is known");
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
         view.seek_to(duration - 0.2, cx);
