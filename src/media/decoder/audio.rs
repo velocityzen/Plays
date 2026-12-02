@@ -30,6 +30,10 @@ const MOST_SILENCE: f64 = 10.0;
 /// 8000; fewer than this is a broken or hostile file, a frame of which,
 /// resampled, would take gigabytes.
 const LEAST_RATE: u32 = 1000;
+/// The longest a frame of sound lasts, in seconds. A longer one is from a
+/// broken or hostile file, and resampled whole, as it is, would take
+/// gigabytes; a block of a second or so is as long as files give.
+const LONGEST_FRAME: f64 = 10.0;
 
 pub(super) struct AudioDecoder {
     pub(super) index: usize,
@@ -145,6 +149,9 @@ impl AudioDecoder {
         if in_samples == 0 {
             return Ok(());
         }
+        if in_samples as f64 / f64::from(in_rate) > LONGEST_FRAME {
+            bail!("a frame of {in_samples} samples at {in_rate} a second, too long to play");
+        }
 
         let input = (
             self.decoded.format(),
@@ -228,3 +235,7 @@ impl AudioDecoder {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/audio.rs"]
+mod tests;
