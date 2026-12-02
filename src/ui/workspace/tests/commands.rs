@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::open;
 use crate::api::{self, Error, Invocation};
 use crate::media::tracks::TrackKind;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::recents;
 use crate::settings::Settings;
 use crate::ui::testing::{self, find, fixture, hover, wait_until};
@@ -29,7 +29,7 @@ fn run(cx: &mut VisualTestContext, invocation: Invocation) -> Result<Value, Erro
 /// Run `command`, given `args`, on `block`.
 fn run_on(
     cx: &mut VisualTestContext,
-    block: &Entity<PlayerView>,
+    block: &Entity<Block>,
     command: &str,
     args: Value,
 ) -> Result<Value, Error> {
@@ -38,7 +38,7 @@ fn run_on(
 }
 
 /// `window`'s blocks.
-fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<Entity<PlayerView>> {
+fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
         .read_with(cx, |workspace, _| workspace.players())
         .unwrap()
@@ -375,12 +375,12 @@ fn a_block_moves_to_another_window_or_one_of_its_own_and_plays_on(cx: &mut TestA
     let mut second_cx = VisualTestContext::from_window(second.into(), &cx);
     open(second, &mut second_cx, &["clip-ip.mkv"], false);
     let c = blocks(second, &cx)[0].clone();
-    let playing = |block: &Entity<PlayerView>, cx: &VisualTestContext| {
+    let playing = |block: &Entity<Block>, cx: &VisualTestContext| {
         block.read_with(cx, |view, _| view.player().is_playing())
     };
     let in_front = |cx: &VisualTestContext| {
         second
-            .read_with(cx, |workspace, _| workspace.active_view())
+            .read_with(cx, |workspace, _| workspace.active_block())
             .unwrap()
     };
 

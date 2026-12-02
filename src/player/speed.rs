@@ -3,14 +3,14 @@
 
 use gpui::Context;
 
-use super::PlayerView;
+use super::block::Block;
 use crate::app::refresh_menus;
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
 
 /// The speeds Faster and Slower go through, and the Speed menu lists.
 pub const SPEEDS: [f64; 10] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
 
-impl PlayerView {
+impl Block {
     /// How fast it plays: 1 at its own speed.
     pub fn speed(&self) -> f64 {
         self.playback.local().speed()

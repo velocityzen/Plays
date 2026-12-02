@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::api::{self, Invocation};
 use crate::media::tests::forced_media;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::ui::testing::{self, checked, click, hover, shows};
 
 /// The menu of tracks, opened over `block`.
@@ -21,7 +21,7 @@ fn bitmap_subtitles_showing_have_a_row_for_their_forced_events_alone(cx: &mut Te
             workspace.open_paths(vec![forced_media()], cx)
         })
         .unwrap();
-    let block = |cx: &mut VisualTestContext| -> Option<Entity<PlayerView>> {
+    let block = |cx: &mut VisualTestContext| -> Option<Entity<Block>> {
         window
             .read_with(cx, |workspace, _| workspace.players().first().cloned())
             .unwrap()

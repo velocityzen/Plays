@@ -25,7 +25,7 @@ use super::{AudioEngine, Route};
 use crate::api;
 use crate::media::Source;
 use crate::media::tracks::TrackKind;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::{FloatOnTop, Settings};
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
@@ -1010,7 +1010,7 @@ fn showing(cx: &mut App) -> Vec<String> {
     shown
 }
 
-fn player_state(cx: &mut App, state: impl Fn(&PlayerView, &App) -> bool) -> bool {
+fn player_state(cx: &mut App, state: impl Fn(&Block, &App) -> bool) -> bool {
     players(cx)
         .first()
         .is_some_and(|view| state(view.read(cx), cx))
@@ -1019,7 +1019,7 @@ fn player_state(cx: &mut App, state: impl Fn(&PlayerView, &App) -> bool) -> bool
 /// Change the first block's player.
 fn with_player<R>(
     cx: &mut AsyncApp,
-    change: impl FnOnce(&mut PlayerView, &mut gpui::Context<PlayerView>) -> R,
+    change: impl FnOnce(&mut Block, &mut gpui::Context<Block>) -> R,
 ) -> Result<R, String> {
     cx.update(|cx| {
         let view = players(cx).into_iter().next().ok_or("no block")?;
@@ -1033,7 +1033,7 @@ fn workspace(cx: &App) -> Result<WindowHandle<Workspace>, String> {
 }
 
 /// The window's blocks' players, in order.
-fn players(cx: &App) -> Vec<Entity<PlayerView>> {
+fn players(cx: &App) -> Vec<Entity<Block>> {
     workspace(cx)
         .ok()
         .and_then(|window| window.read(cx).ok())

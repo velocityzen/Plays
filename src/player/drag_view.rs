@@ -9,7 +9,8 @@ use gpui::{
     Point, SharedString, Stateful, Window, div,
 };
 
-use super::PlayerView;
+use super::block::Block;
+use super::block_view::BlockView;
 use crate::ui::components::Panel;
 use crate::ui::theme::layout::{DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET};
 use crate::ui::theme::overlay;
@@ -61,18 +62,20 @@ impl Render for DraggedTitle {
     }
 }
 
-impl PlayerView {
+impl BlockView {
     /// Let the picture, `surface`, drag the block onto another's place, or
     /// the window with no other block showing.
     pub(super) fn drag_by_picture(
         &self,
         surface: Stateful<Div>,
+        block: &Block,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Stateful<Div> {
         if !self.layout.alone && !self.layout.maximized {
-            let title = self.title.clone();
-            return surface.on_drag(DraggedBlock(cx.entity_id()), move |_, pressed, _, cx| {
+            let title = block.title.clone();
+            let dragged = DraggedBlock(self.block.entity_id());
+            return surface.on_drag(dragged, move |_, pressed, _, cx| {
                 cx.new(|_| DraggedTitle {
                     title: title.clone(),
                     pressed,

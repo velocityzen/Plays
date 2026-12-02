@@ -4,9 +4,9 @@
 
 use gpui::Context;
 
-use super::PlayerView;
+use super::block::Block;
 
-impl PlayerView {
+impl Block {
     /// Hear the sound `step` seconds later (negative: earlier).
     pub fn shift_audio(&mut self, step: f64, cx: &mut Context<Self>) {
         self.set_audio_delay(self.playback.local().audio_delay() + step, cx);

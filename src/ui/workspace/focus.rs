@@ -29,7 +29,7 @@ impl Workspace {
         let Some((_, to)) = self.step(toward, cx) else {
             return;
         };
-        let id = self.blocks[to].view.entity_id();
+        let id = self.blocks[to].id();
         self.bring_block(id, cx);
     }
 
@@ -37,7 +37,7 @@ impl Workspace {
     /// the one in front, in front: twice over, the one in front first.
     pub fn recent_block(&mut self, cx: &mut Context<Self>) {
         let blocks = self.block_ids();
-        let front = self.active_view().map(|view| view.entity_id());
+        let front = self.active_block().map(|block| block.entity_id());
         if let Some(id) = self.block_history.recent(front, |id| blocks.contains(&id)) {
             self.bring_block(id, cx);
         }
@@ -48,7 +48,7 @@ impl Workspace {
     /// passing those it has been to.
     pub fn back_block(&mut self, cx: &mut Context<Self>) {
         let blocks = self.block_ids();
-        let front = self.active_view().map(|view| view.entity_id());
+        let front = self.active_block().map(|block| block.entity_id());
         let walking = api::ran_before(cx) == Some("block.back");
         if let Some(id) = self
             .block_history
@@ -80,10 +80,7 @@ impl Workspace {
     }
 
     fn block_ids(&self) -> Vec<EntityId> {
-        self.blocks
-            .iter()
-            .map(|block| block.view.entity_id())
-            .collect()
+        self.blocks.iter().map(|block| block.id()).collect()
     }
 
     /// Swap the block in front with the one `toward` it, staying in front.
@@ -95,7 +92,7 @@ impl Workspace {
         let Some((from, to)) = self.step(toward, cx) else {
             return;
         };
-        let id = self.blocks[from].view.entity_id();
+        let id = self.blocks[from].id();
         self.blocks.swap(from, to);
         self.active = Some(id);
         self.keyboard_focus = true;
@@ -106,11 +103,8 @@ impl Workspace {
     /// Where the block in front is, and the block `toward` it, if there's one
     /// there.
     fn step(&self, toward: Toward, cx: &App) -> Option<(usize, usize)> {
-        let front = self.active_view()?.entity_id();
-        let from = self
-            .blocks
-            .iter()
-            .position(|t| t.view.entity_id() == front)?;
+        let front = self.active_block()?.entity_id();
+        let from = self.blocks.iter().position(|t| t.id() == front)?;
         let count = self.blocks.len();
         let to = neighbor(from, count, columns(count, cx), toward)?;
         Some((from, to))

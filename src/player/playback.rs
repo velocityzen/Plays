@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 use gpui::App;
 use stream_server::Pick;
 
-use super::PlayerView;
+use super::block::Block;
 use super::cast::{Cast, NextCast, pick, subtitle_choice};
 use crate::cast::{Changes, Device};
 use crate::media::player::Tick;
@@ -57,7 +57,7 @@ impl Playback {
 
     /// Open `source` here in place of what played, into the same mixer.
     /// A device it cast to lets go; the block goes on casting the new file
-    /// once it's known (`PlayerView::cast_once_known`).
+    /// once it's known (`Block::cast_once_known`).
     pub fn reopen(&mut self, source: Source, options: PlayerOptions) {
         self.cast = None;
         self.next_cast = None;
@@ -516,7 +516,7 @@ impl Playback {
 
 /// The block's playback, as the workspace, the menus and the shortcuts
 /// reach it: each goes through `Playback`.
-impl PlayerView {
+impl Block {
     /// The player here, to read.
     pub fn player(&self) -> &Player {
         self.playback.local()

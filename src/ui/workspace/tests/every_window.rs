@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{open, times, wait_for_frames};
 use crate::api::{self, Error, Invocation};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::testing::{self, click, press, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -42,9 +42,9 @@ fn two_windows(
 }
 
 /// The player in `window`'s one block.
-fn view(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<PlayerView> {
+fn view(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |workspace, _| workspace.blocks[0].view.clone())
+        .read_with(cx, |workspace, _| workspace.blocks[0].block.clone())
         .unwrap()
 }
 
@@ -238,7 +238,7 @@ fn forced_subtitles_alone_turn_where_bitmap_subtitles_show(cx: &mut TestAppConte
                 workspace
                     .blocks
                     .iter()
-                    .map(|block| block.view.clone())
+                    .map(|block| block.block.clone())
                     .collect::<Vec<_>>()
             })
             .unwrap()

@@ -12,7 +12,7 @@ use crate::api::registry::{Args, Outcome, Spec, on_mac};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::media::tracks::TrackKind;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::ui::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::ui::workspace::all::Players;
 
@@ -189,7 +189,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.next_aspect_ratio",
         "Next Aspect Ratio in Window",
         "Show the picture of every file in the window at its next aspect ratio, then as the file is.",
-        |players, cx| players.each(cx, PlayerView::next_aspect_ratio),
+        |players, cx| players.each(cx, Block::next_aspect_ratio),
     )
     .keywords(&["every", "all", "shape", "stretch"]),
     Spec::blocks_with(
@@ -204,7 +204,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.next_crop",
         "Next Crop in Window",
         "Crop the picture of every file in the window to its next shape, then not at all.",
-        |players, cx| players.each(cx, PlayerView::next_crop),
+        |players, cx| players.each(cx, Block::next_crop),
     )
     .keywords(&["every", "all", "cut", "black bars", "zoom"]),
     Spec::blocks_with(
@@ -219,14 +219,14 @@ pub const COMMANDS: &[Spec] = &[
         "window.video.reset_picture",
         "Reset Picture in Window",
         "Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped.",
-        |players, cx| players.each(cx, PlayerView::reset_picture),
+        |players, cx| players.each(cx, Block::reset_picture),
     )
     .keywords(&["every", "all", "undo", "original"]),
     Spec::blocks(
         "window.video.take_screenshot",
         "Take Screenshot in Window",
         "Save the frame showing in every file in the window as a file, and say where each went.",
-        |players, cx| players.each_in_window(cx, PlayerView::take_screenshot),
+        |players, cx| players.each_in_window(cx, Block::take_screenshot),
     )
     .keywords(&["every", "all", "capture", "image", "frame", "snapshot"]),
     Spec::every_block(
@@ -278,7 +278,7 @@ pub const COMMANDS: &[Spec] = &[
         "app.video.next_aspect_ratio",
         "Next Aspect Ratio in Every Window",
         "Show the picture of every file in every window at its next aspect ratio, then as the file is.",
-        |players, cx| players.each(cx, PlayerView::next_aspect_ratio),
+        |players, cx| players.each(cx, Block::next_aspect_ratio),
     )
     .keywords(&["every", "all", "shape", "stretch"]),
     Spec::every_block_with(
@@ -293,7 +293,7 @@ pub const COMMANDS: &[Spec] = &[
         "app.video.next_crop",
         "Next Crop in Every Window",
         "Crop the picture of every file in every window to its next shape, then not at all.",
-        |players, cx| players.each(cx, PlayerView::next_crop),
+        |players, cx| players.each(cx, Block::next_crop),
     )
     .keywords(&["every", "all", "cut", "black bars", "zoom"]),
     Spec::every_block_with(
@@ -308,14 +308,14 @@ pub const COMMANDS: &[Spec] = &[
         "app.video.reset_picture",
         "Reset Picture in Every Window",
         "Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped.",
-        |players, cx| players.each(cx, PlayerView::reset_picture),
+        |players, cx| players.each(cx, Block::reset_picture),
     )
     .keywords(&["every", "all", "undo", "original"]),
     Spec::every_block(
         "app.video.take_screenshot",
         "Take Screenshot in Every Window",
         "Save the frame showing in every file in every window as a file, and say where each went.",
-        |players, cx| players.each_in_window(cx, PlayerView::take_screenshot),
+        |players, cx| players.each_in_window(cx, Block::take_screenshot),
     )
     .keywords(&["every", "all", "capture", "image", "frame", "snapshot"]),
 ];

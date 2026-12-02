@@ -26,10 +26,9 @@ impl Workspace {
     /// its blocks, whatever each showed.
     pub fn show_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
         self.over_video = shown;
-        for block in &self.blocks {
-            block
-                .view
-                .update(cx, |view, cx| view.set_over_video(shown, cx));
+        for slot in &self.blocks {
+            slot.block
+                .update(cx, |block, cx| block.set_over_video(shown, cx));
         }
         cx.notify();
     }
@@ -38,10 +37,10 @@ impl Workspace {
     /// them, in it and each of its blocks.
     fn follow_over_video(&mut self, old: OverVideo, new: OverVideo, cx: &mut Context<Self>) {
         self.over_video = self.over_video.follow(old, new);
-        for block in &self.blocks {
-            block.view.update(cx, |view, cx| {
-                let shown = view.over_video().follow(old, new);
-                view.set_over_video(shown, cx);
+        for slot in &self.blocks {
+            slot.block.update(cx, |block, cx| {
+                let shown = block.over_video().follow(old, new);
+                block.set_over_video(shown, cx);
             });
         }
         cx.notify();

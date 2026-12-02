@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::registry::{self, Scope};
 use super::*;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -274,7 +274,7 @@ fn an_invocation_reads_and_writes_as_json() {
 }
 
 /// The players in `window`, in grid order.
-fn players(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Vec<Entity<PlayerView>> {
+fn players(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Vec<Entity<Block>> {
     TestAppContext::update(cx, |cx| window.read(cx).unwrap().players())
 }
 
@@ -284,7 +284,7 @@ fn open(
     window: WindowHandle<Workspace>,
     files: &[&str],
     cx: &mut VisualTestContext,
-) -> Vec<Entity<PlayerView>> {
+) -> Vec<Entity<Block>> {
     let paths = files.iter().map(|file| fixture(file)).collect();
     window
         .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
@@ -302,7 +302,7 @@ fn open(
     players(window, cx)
 }
 
-fn id(player: &Entity<PlayerView>, cx: &mut VisualTestContext) -> String {
+fn id(player: &Entity<Block>, cx: &mut VisualTestContext) -> String {
     TestAppContext::update(cx, |cx| player.read(cx).id().to_string())
 }
 
@@ -316,11 +316,11 @@ fn past_the_last(id: &str) -> String {
         .expect("an id ends with one digit")
 }
 
-fn looping(player: &Entity<PlayerView>, cx: &mut VisualTestContext) -> bool {
+fn looping(player: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     TestAppContext::update(cx, |cx| player.read(cx).player().is_looping())
 }
 
-fn muted(player: &Entity<PlayerView>, cx: &mut VisualTestContext) -> bool {
+fn muted(player: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     TestAppContext::update(cx, |cx| player.read(cx).player().is_muted())
 }
 
@@ -448,7 +448,7 @@ fn a_command_aimed_at_a_block_acts_on_it_not_on_the_one_in_front(cx: &mut TestAp
     assert!(muted(&other, &mut cx));
     // Every block in every window, named none.
     run_now(Invocation::new("app.playback.play"), &mut cx).unwrap();
-    let playing = |player: &Entity<PlayerView>, cx: &mut VisualTestContext| {
+    let playing = |player: &Entity<Block>, cx: &mut VisualTestContext| {
         TestAppContext::update(cx, |cx| player.read(cx).is_playing())
     };
     for player in [&first, &second, &other] {

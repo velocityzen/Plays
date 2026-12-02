@@ -226,7 +226,7 @@ fn a_tv_a_block_plays_through_wants_its_pin_too(cx: &mut TestAppContext) {
 fn block_sound(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     window
         .read_with(cx, |workspace, cx| {
-            let view = workspace.blocks[0].view.read(cx);
+            let view = workspace.blocks[0].block.read(cx);
             view.sound_device().map(|device| device.name.clone())
         })
         .unwrap()

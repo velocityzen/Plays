@@ -8,9 +8,11 @@
 //! it ends. The block's button (`button`), `block.playback.skip` and
 //! `block.inspect` all go by what it says.
 
-use crate::media::chapters::{self, Chapter, Part};
+use gpui::{App, Context};
 
-mod button;
+use super::block::Block;
+use crate::media::chapters::{self, Chapter, Part};
+use crate::settings::Settings;
 
 /// How long before its end a video counts down to the next file.
 pub const COUNTDOWN: f64 = 15.;
@@ -122,7 +124,7 @@ impl State {
     }
 
     /// Whether it goes on to a next file once it ends, as Stay on This
-    /// File calls off (`PlayerView::stay`); with nothing to go on to,
+    /// File calls off (`Block::stay`); with nothing to go on to,
     /// there's nothing to call off.
     pub fn goes_on(&self) -> bool {
         self.after == After::GoesOn
@@ -162,6 +164,80 @@ pub fn seconds(left: f64) -> u32 {
 /// start of the countdown, none at its end.
 pub fn ring(left: f64) -> f32 {
     (left / COUNTDOWN).clamp(0., 1.) as f32
+}
+
+impl Block {
+    /// What comes after its file: the next in its playlist, if it has one,
+    /// else its next episode in its folder (`next_episode`).
+    fn after(&self, cx: &App) -> After {
+        match &self.playlist {
+            Some(playlist) => After::in_playlist(playlist.beside(1).is_some()),
+            None => After::in_folder(
+                self.next_episode().is_some(),
+                cx.global::<Settings>().play_next_episode,
+            ),
+        }
+    }
+
+    /// Where it is and what comes after it: all Skip decides from.
+    pub fn skip_state(&self, cx: &App) -> State {
+        State {
+            chapters: self.chapters(),
+            position: self.position(),
+            duration: self.duration(),
+            video: self
+                .playback
+                .local()
+                .info()
+                .is_some_and(|info| info.has_video),
+            after: self.after(cx),
+            stays: self.stays,
+        }
+    }
+
+    /// What Skip shows now, and pressing it does, if anything, as
+    /// `State::skip` says.
+    pub fn skip_now(&self, cx: &App) -> Option<Skip> {
+        self.skip_state(cx).skip()
+    }
+
+    /// Skip as `skip_now` says, or say there's nothing to.
+    pub fn skip(&mut self, cx: &mut Context<Self>) {
+        match self.skip_now(cx) {
+            Some(Skip::Past(_, to)) => {
+                self.seek(to);
+                cx.notify();
+            }
+            Some(Skip::Next { .. }) => self.open_next_episode(cx),
+            None => self.note("Nothing to skip", cx),
+        }
+    }
+
+    /// Play the next episode, as `after` finds it.
+    pub(super) fn open_next_episode(&mut self, cx: &mut Context<Self>) {
+        if self.playlist.is_some() {
+            self.open_neighbor(1, cx);
+        } else if let Some(next) = self.next_episode().map(ToOwned::to_owned) {
+            self.play_instead(next, cx);
+        }
+    }
+
+    /// Whether going on to the next file at its end is called off, for this
+    /// file.
+    pub fn stays(&self) -> bool {
+        self.stays
+    }
+
+    /// Stop at the end of this file rather than go on to the next, or say
+    /// nothing goes on.
+    pub fn stay(&mut self, cx: &mut Context<Self>) {
+        if self.skip_state(cx).goes_on() {
+            self.stays = true;
+            cx.notify();
+        } else {
+            self.note("Nothing plays next", cx);
+        }
+    }
 }
 
 #[cfg(test)]

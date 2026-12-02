@@ -11,7 +11,7 @@ use crate::api::events::EventKind;
 use crate::api::registry::{Spec, on_mac};
 use crate::api::target;
 use crate::media::tracks::TrackKind;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::{SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle};
 
 /// How far the delay commands move the subtitles.
@@ -421,8 +421,8 @@ pub const EVENTS: &[EventKind] = &[
 
 /// Change how every file's subtitles look, and say so on `player`.
 fn change_style(
-    player: &mut PlayerView,
-    cx: &mut Context<PlayerView>,
+    player: &mut Block,
+    cx: &mut Context<Block>,
     change: impl FnOnce(&mut SubtitleStyle) -> String,
 ) {
     let mut note = String::new();
@@ -434,7 +434,7 @@ fn change_style(
     player.note_change(note, cx);
 }
 
-fn change_size(player: &mut PlayerView, delta: f32, cx: &mut Context<PlayerView>) {
+fn change_size(player: &mut Block, delta: f32, cx: &mut Context<Block>) {
     change_style(player, cx, |style| {
         let size = ((style.size + delta) * 20.0).round() / 20.0;
         style.size = size.clamp(*SUBTITLE_SIZE_RANGE.start(), *SUBTITLE_SIZE_RANGE.end());
@@ -442,7 +442,7 @@ fn change_size(player: &mut PlayerView, delta: f32, cx: &mut Context<PlayerView>
     });
 }
 
-fn change_height(player: &mut PlayerView, delta: f32, cx: &mut Context<PlayerView>) {
+fn change_height(player: &mut Block, delta: f32, cx: &mut Context<Block>) {
     change_style(player, cx, |style| {
         let position = ((style.position + delta) * 100.0).round() / 100.0;
         style.position = position.clamp(

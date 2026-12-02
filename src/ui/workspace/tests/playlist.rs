@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::open;
 use crate::api::{self, Invocation};
 use crate::media::source::media_in;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::{Settings, SeveralFiles};
 use crate::ui::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
 use crate::ui::workspace::Workspace;
@@ -58,7 +58,7 @@ pub(in crate::ui::workspace) fn open_in_turn(
     window: WindowHandle<Workspace>,
     cx: &mut VisualTestContext,
     paths: Vec<PathBuf>,
-) -> Entity<PlayerView> {
+) -> Entity<Block> {
     window
         .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
         .unwrap();
@@ -78,7 +78,7 @@ pub(in crate::ui::workspace) fn open_in_turn(
 }
 
 /// Wait until `block` has opened what it plays now, and plays it.
-pub(in crate::ui::workspace) fn plays(block: &Entity<PlayerView>, cx: &mut VisualTestContext) {
+pub(in crate::ui::workspace) fn plays(block: &Entity<Block>, cx: &mut VisualTestContext) {
     let playing = wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             let player = view.player();
@@ -91,7 +91,7 @@ pub(in crate::ui::workspace) fn plays(block: &Entity<PlayerView>, cx: &mut Visua
 /// The name of the file `block` plays, and where that is in its
 /// playlist, as its header says.
 pub(in crate::ui::workspace) fn at(
-    block: &Entity<PlayerView>,
+    block: &Entity<Block>,
     cx: &VisualTestContext,
 ) -> (String, Option<String>) {
     block.read_with(cx, |view, _| {
@@ -114,7 +114,7 @@ pub(in crate::ui::workspace) fn playing(
 /// Play the file before (`-1`) or after (`1`) in `block` instead, as
 /// Previous File and Next File do; what it notes, if that's nowhere.
 pub(in crate::ui::workspace) fn step(
-    block: &Entity<PlayerView>,
+    block: &Entity<Block>,
     cx: &mut VisualTestContext,
     direction: i32,
 ) -> Option<String> {
@@ -125,7 +125,7 @@ pub(in crate::ui::workspace) fn step(
 
 /// Wait until `block` has looked through its file's folder, so a
 /// previous or next file there would be known.
-fn knows_its_folder(block: &Entity<PlayerView>, cx: &mut VisualTestContext) {
+fn knows_its_folder(block: &Entity<Block>, cx: &mut VisualTestContext) {
     let known = wait_until(cx, |cx| {
         block.read_with(cx, |view, _| view.knows_neighbors())
     });
@@ -133,7 +133,7 @@ fn knows_its_folder(block: &Entity<PlayerView>, cx: &mut VisualTestContext) {
 }
 
 /// Seek `block` to just before its file's end.
-fn near_the_end(block: &Entity<PlayerView>, cx: &mut VisualTestContext) {
+fn near_the_end(block: &Entity<Block>, cx: &mut VisualTestContext) {
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
         view.seek_to(duration - 0.2, cx);
@@ -142,7 +142,7 @@ fn near_the_end(block: &Entity<PlayerView>, cx: &mut VisualTestContext) {
 }
 
 /// `block` played its file to the end, and stopped there.
-fn ended(block: &Entity<PlayerView>, cx: &VisualTestContext) -> bool {
+fn ended(block: &Entity<Block>, cx: &VisualTestContext) -> bool {
     block.read_with(cx, |view, _| {
         !view.is_playing()
             && view

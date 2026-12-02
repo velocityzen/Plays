@@ -10,6 +10,7 @@ use gpui::{
 use super::{drawn_in, open};
 use crate::files::test_folder;
 use crate::settings::{Settings, ThemeMode, Visualizer};
+use crate::ui::testing::view_of;
 use crate::ui::testing::{self, find, fixture, shows, wait_until};
 use crate::ui::theme::Theme;
 use crate::ui::theme::player::{
@@ -140,7 +141,7 @@ fn a_sounds_cover_is_as_large_as_fits_its_block(cx: &mut TestAppContext) {
                 workspace
                     .blocks
                     .first()
-                    .is_some_and(|block| block.view.read(cx).player().cover().is_some())
+                    .is_some_and(|block| block.block.read(cx).player().cover().is_some())
             })
             .unwrap()
     });
@@ -191,15 +192,16 @@ fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["tone.m4a"], true);
     let block = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].view.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
         .unwrap();
-    block.update(&mut cx, |view, cx| {
+    let view = view_of(window, &block, &cx);
+    view.update(&mut cx, |view, cx| {
         view.set_level(0.8);
         cx.notify();
     });
     let bounds = find(&mut cx, "block-0");
     let (level, color) =
-        cx.update(|window, cx| (block.read(cx).level(), Theme::get(window, cx).speaker));
+        cx.update(|window, cx| (view.read(cx).level(), Theme::get(window, cx).speaker));
     assert!(level > 0.1, "{level}");
     let painted = cx.update(|window, _| window.painted_visualizers());
     assert_eq!(
@@ -215,7 +217,8 @@ fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
     let opened = wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |workspace, cx| {
-                workspace.blocks.len() == 2 && workspace.blocks[1].view.read(cx).player().is_known()
+                workspace.blocks.len() == 2
+                    && workspace.blocks[1].block.read(cx).player().is_known()
             })
             .unwrap()
     });

@@ -31,11 +31,11 @@ fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<Entity
 fn in_front(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> usize {
     window
         .read_with(cx, |workspace, _| {
-            let front = workspace.active_view().map(|view| view.entity_id());
+            let front = workspace.active_block().map(|view| view.entity_id());
             workspace
                 .blocks
                 .iter()
-                .position(|block| Some(block.view.entity_id()) == front)
+                .position(|block| Some(block.id()) == front)
         })
         .unwrap()
         .expect("a block in front")
@@ -212,7 +212,7 @@ fn with_a_block_maximized_the_keys_show_another_and_move_none(cx: &mut TestAppCo
         panic!("three blocks");
     };
     let first = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].view.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
         .unwrap();
     zoom(&first, &mut cx);
     cx.run_until_parked();

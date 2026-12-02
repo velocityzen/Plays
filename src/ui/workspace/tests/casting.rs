@@ -19,9 +19,10 @@ use crate::cast::fake::{Call, FakeTarget, KIND};
 use crate::cast::target::{Load, State};
 use crate::cast::{Casting, Device, Shows};
 use crate::media::tracks::TrackKind;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::pip::{self, PipEvent};
+use crate::ui::testing::view_of;
 use crate::ui::testing::{self, OPEN_WAIT, click, find, hover, painted, press, shows};
 use crate::ui::theme::motion::CAST_POLL;
 use crate::ui::workspace::Workspace;
@@ -56,9 +57,9 @@ fn start(
     (window, cx, fake, tv)
 }
 
-pub(super) fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<PlayerView> {
+pub(super) fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |workspace, _| workspace.blocks[0].view.clone())
+        .read_with(cx, |workspace, _| workspace.blocks[0].block.clone())
         .unwrap()
 }
 
@@ -473,7 +474,13 @@ fn a_device_that_takes_only_files_keeps_the_delay_and_adjustments_here(cx: &mut 
 }
 
 /// What a Picture in Picture window's button asks of `view`.
-fn pip_button(cx: &mut VisualTestContext, view: &Entity<PlayerView>, event: PipEvent) {
+fn pip_button(
+    cx: &mut VisualTestContext,
+    window: WindowHandle<Workspace>,
+    block: &Entity<Block>,
+    event: PipEvent,
+) {
+    let view = view_of(window, block, cx);
     view.update_in(cx, |view, window, cx| view.on_pip_event(event, window, cx));
 }
 
@@ -494,17 +501,17 @@ fn picture_in_pictures_buttons_drive_the_device_and_it_isnt_offered(cx: &mut Tes
         assert!(!shows(&mut cx, "pip"), "no picture here to show");
     }
 
-    pip_button(&mut cx, &view, PipEvent::SetPlaying(true));
+    pip_button(&mut cx, window, &view, PipEvent::SetPlaying(true));
     wait(&mut cx, "the device to play", |_| {
         calls(&fake, &tv).contains(&Call::Play)
     });
-    pip_button(&mut cx, &view, PipEvent::Skip(1.0));
+    pip_button(&mut cx, window, &view, PipEvent::Skip(1.0));
     wait(&mut cx, "the device to seek", |_| {
         calls(&fake, &tv)
             .iter()
             .any(|call| matches!(call, Call::Seek(_)))
     });
-    pip_button(&mut cx, &view, PipEvent::SetPlaying(false));
+    pip_button(&mut cx, window, &view, PipEvent::SetPlaying(false));
     wait(&mut cx, "the device to pause", |_| {
         calls(&fake, &tv).contains(&Call::Pause)
     });
@@ -521,12 +528,12 @@ fn picture_in_pictures_buttons_drive_a_speaker_the_sound_is_cast_to(cx: &mut Tes
     let view = block(window, &cx);
     cast(window, &mut cx, &fake, &speaker);
 
-    pip_button(&mut cx, &view, PipEvent::SetPlaying(true));
+    pip_button(&mut cx, window, &view, PipEvent::SetPlaying(true));
     wait(&mut cx, "the speaker to play", |_| {
         calls(&fake, &speaker).contains(&Call::Play)
     });
     say(&fake, &speaker, State::Playing, 0.5);
-    pip_button(&mut cx, &view, PipEvent::SetPlaying(false));
+    pip_button(&mut cx, window, &view, PipEvent::SetPlaying(false));
     wait(&mut cx, "the speaker to pause", |_| {
         calls(&fake, &speaker).contains(&Call::Pause)
     });
@@ -730,7 +737,7 @@ fn bitmap_subtitles_stay_here_on_a_device_that_takes_only_files(cx: &mut TestApp
 
 /// Open the file before (`-1`) or after (`1`) the block's in its folder,
 /// once it knows which they are.
-fn open_neighbor(view: &Entity<PlayerView>, cx: &mut VisualTestContext, direction: i32) {
+fn open_neighbor(view: &Entity<Block>, cx: &mut VisualTestContext, direction: i32) {
     wait(cx, "the block to look through its folder", |cx| {
         view.read_with(cx, |view, _| view.knows_neighbors())
     });

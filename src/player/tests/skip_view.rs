@@ -11,7 +11,8 @@ use crate::media::chapters::{Chapter, Part};
 use crate::media::tests::made::{kept, made_in};
 use crate::player::osd::Osd;
 use crate::player::playlist::Playlist;
-use crate::player::skip::COUNTDOWN;
+use crate::player::skip::{After, COUNTDOWN};
+use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
 
@@ -40,7 +41,7 @@ fn numbered() -> (PathBuf, PathBuf, PathBuf) {
 }
 
 /// Whether `block` comes to play `path`.
-fn comes_to(block: &Entity<PlayerView>, path: &Path, cx: &mut VisualTestContext) -> bool {
+fn comes_to(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> bool {
     testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| view.file() == Some(path))
     })
@@ -52,7 +53,7 @@ fn opened(
     window: WindowHandle<Workspace>,
     path: &Path,
     cx: &mut VisualTestContext,
-) -> Entity<PlayerView> {
+) -> Entity<Block> {
     let paths = vec![path.to_owned()];
     window
         .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
@@ -80,7 +81,7 @@ fn opened(
 }
 
 /// What skipping `block` does once it's at `time`.
-fn skip_at(block: &Entity<PlayerView>, time: f64, cx: &mut VisualTestContext) -> Option<Skip> {
+fn skip_at(block: &Entity<Block>, time: f64, cx: &mut VisualTestContext) -> Option<Skip> {
     block.update(cx, |view, cx| {
         view.seek(time);
         cx.notify();
@@ -97,14 +98,14 @@ fn skip_at(block: &Entity<PlayerView>, time: f64, cx: &mut VisualTestContext) ->
 }
 
 /// What `block.inspect` says of `block`, as a script or `plays` reads it.
-fn inspected(block: &Entity<PlayerView>, cx: &VisualTestContext) -> Value {
+fn inspected(block: &Entity<Block>, cx: &VisualTestContext) -> Value {
     let id = block.read_with(cx, |view, _| view.id().to_string());
     let inspect = Invocation::new("block.inspect").on_block(&id);
     TestAppContext::update(cx, |cx| api::run(inspect, cx)).unwrap()
 }
 
 /// The note `block` shows, if any.
-fn noted(block: &Entity<PlayerView>, cx: &VisualTestContext) -> Option<String> {
+fn noted(block: &Entity<Block>, cx: &VisualTestContext) -> Option<String> {
     block.read_with(cx, |view, _| match &view.osd {
         Some((Osd::Text(text), _)) => Some(text.to_string()),
         _ => None,
@@ -138,7 +139,8 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     assert_eq!(button.size.height, note.size.height - inset * 2.);
     // A press on it doesn't drag the window by the picture under it.
     testing::drag_by(&mut cx, "skip", point(px(-40.), px(-30.)));
-    assert_eq!(block.read_with(&cx, |view, _| view.window_moves), 0);
+    let view = testing::view_of(window, &block, &cx);
+    assert_eq!(view.read_with(&cx, |view, _| view.window_moves), 0);
     skip_at(&block, 0.0, &mut cx);
     testing::click(&mut cx, "skip");
     let past = testing::wait_until(&mut cx, |cx| {
@@ -269,7 +271,7 @@ fn opened_before(
     first: &Path,
     then: &Path,
     cx: &mut VisualTestContext,
-) -> Entity<PlayerView> {
+) -> Entity<Block> {
     let paths = vec![first.to_owned()];
     window
         .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
@@ -294,7 +296,7 @@ fn opened_before(
 }
 
 /// Wait till `block`'s file has opened, and how long it is is known.
-fn known(block: &Entity<PlayerView>, cx: &mut VisualTestContext) {
+fn known(block: &Entity<Block>, cx: &mut VisualTestContext) {
     let known = testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             view.player().is_known() && view.duration().is_some()
@@ -304,7 +306,7 @@ fn known(block: &Entity<PlayerView>, cx: &mut VisualTestContext) {
 }
 
 /// `block`, paused, `left` seconds before its end, as it shows there.
-fn before_the_end(block: &Entity<PlayerView>, left: f64, cx: &mut VisualTestContext) {
+fn before_the_end(block: &Entity<Block>, left: f64, cx: &mut VisualTestContext) {
     known(block, cx);
     let time = block.update(cx, |view, cx| {
         let time = view.duration().expect("its length") - left;
@@ -321,7 +323,7 @@ fn before_the_end(block: &Entity<PlayerView>, left: f64, cx: &mut VisualTestCont
 
 /// Play `block` from just before its end, ticking it as its window does,
 /// till it has played out, and on a while: whether it played out.
-fn play_out(block: &Entity<PlayerView>, cx: &mut VisualTestContext) -> bool {
+fn play_out(block: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
         view.seek_to(duration - 0.2, cx);
@@ -338,7 +340,7 @@ fn play_out(block: &Entity<PlayerView>, cx: &mut VisualTestContext) -> bool {
     ended
 }
 
-fn file(block: &Entity<PlayerView>, cx: &VisualTestContext) -> PathBuf {
+fn file(block: &Entity<Block>, cx: &VisualTestContext) -> PathBuf {
     block.read_with(cx, |view, _| view.file().expect("a file").to_owned())
 }
 

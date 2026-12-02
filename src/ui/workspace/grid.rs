@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, EntityId, Hsla, div};
 use serde_json::json;
 
-use super::{Block, Workspace};
+use super::{Slot, Workspace};
 use crate::player::DraggedBlock;
 use crate::settings::Settings;
 use crate::ui::theme::layout::BLOCK_GAP;
@@ -18,8 +18,8 @@ impl Workspace {
     ) -> impl IntoElement {
         let maximized = self
             .maximized
-            .and_then(|id| self.blocks.iter().find(|t| t.view.entity_id() == id));
-        let visible: Vec<&Block> = match maximized {
+            .and_then(|id| self.blocks.iter().find(|t| t.id() == id));
+        let visible: Vec<&Slot> = match maximized {
             Some(block) => vec![block],
             None => self.blocks.iter().collect(),
         };
@@ -40,8 +40,8 @@ impl Workspace {
                     .children(row.iter().map(|block| {
                         // Tests find a block by where it is in the window's
                         // list: "block-0" first.
-                        let id = block.view.entity_id();
-                        let index = self.blocks.iter().position(|t| t.view.entity_id() == id);
+                        let id = block.id();
+                        let index = self.blocks.iter().position(|t| t.id() == id);
                         div()
                             .debug_selector(move || format!("block-{}", index.unwrap_or_default()))
                             .relative()
@@ -81,7 +81,7 @@ impl Workspace {
 impl Workspace {
     /// Move the block `id`, dropped on the block `onto`, to its place.
     fn drop_block(&self, id: EntityId, onto: EntityId, cx: &mut App) {
-        let place = self.blocks.iter().position(|t| t.view.entity_id() == onto);
+        let place = self.blocks.iter().position(|t| t.id() == onto);
         if let Some(place) = place
             && id != onto
         {

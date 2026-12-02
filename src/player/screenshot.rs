@@ -6,12 +6,12 @@ use std::path::Path;
 use gpui::{AppContext as _, Context, Window};
 use subtitles::Showing;
 
-use super::PlayerView;
+use super::block::Block;
 use crate::settings::Settings;
 use crate::ui::screenshot::{self, Frame, Request, Subtitles};
 use crate::ui::theme::Theme;
 
-impl PlayerView {
+impl Block {
     /// Save the frame showing as a file, in the background, and say where
     /// it went once it's there.
     pub fn take_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -43,7 +43,7 @@ impl PlayerView {
             return;
         };
         let cues = if shots.subtitles {
-            self.cues.clone()
+            self.playback.local().subtitles()
         } else {
             Showing::default()
         };

@@ -15,11 +15,12 @@ use gpui::{Bounds, Context, Point, Task, Window};
 use subtitles::render::Places;
 use subtitles::{CueContent, Showing};
 
-use super::{PlayerEvent, PlayerView};
+use super::block::PictureInPicture;
+use super::block_view::{BlockView, BlockViewEvent};
 use crate::media::Picture;
 use crate::settings::{Settings, SubtitleStyle};
 use crate::ui::framing::Framing;
-use crate::ui::pip::{self, Pip, PipEvent, Playback, Subtitles};
+use crate::ui::pip::{Pip, PipEvent, Playback, Subtitles};
 use crate::ui::theme::Theme;
 
 /// The least the pump waits for the next frame, due or not.
@@ -58,57 +59,30 @@ struct Layout {
     size: (u32, u32),
 }
 
-impl PlayerView {
+impl BlockView {
     /// Whether the video is in the Picture in Picture window.
     pub fn in_picture_in_picture(&self) -> bool {
         self.pip.as_ref().is_some_and(|session| session.started)
     }
 
-    /// Open Picture in Picture for this block, or close it, as `turn` has
-    /// it, given whether it's open, or opening.
-    pub fn turn_picture_in_picture(
-        &mut self,
-        turn: impl FnOnce(bool) -> bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let open = self.pip.is_some();
-        if turn(open) == open {
+    /// Open Picture in Picture for its block, as the block asked
+    /// (`BlockEvent::PictureInPicture`), unless it's open or opening.
+    /// Where it can't, the block says so.
+    pub(super) fn open_picture_in_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pip.is_some() {
             return;
         }
-        if self.pip.take().is_some() {
-            cx.notify();
-            return;
-        }
-        if !pip::supported() {
-            self.note(
-                if cfg!(target_os = "macos") {
-                    "Picture in Picture needs macOS 12 or later"
-                } else {
-                    "No Picture in Picture on this system"
-                },
-                cx,
-            );
-            return;
-        }
-        if self.casts_picture() {
-            self.note("The picture plays on the device it casts to", cx);
-            return;
-        }
-        if self.playback.local().frame().is_none() {
-            self.note("No picture for Picture in Picture", cx);
-            return;
-        }
+        let live = self.block.read(cx).player().is_live();
         let bounds = self
             .picture_bounds
             .get()
             .unwrap_or_else(|| Bounds::new(Point::default(), window.viewport_size()));
         let (events, mut received) = unbounded();
-        let pip = match Pip::new(window, bounds, self.playback.local().is_live(), events) {
+        let pip = match Pip::new(window, bounds, live, events) {
             Ok(pip) => pip,
             Err(err) => {
                 log::warn!("Picture in Picture: {err:#}");
-                self.note("Picture in Picture couldn't open", cx);
+                self.failed_to_open(cx);
                 return;
             }
         };
@@ -143,12 +117,17 @@ impl PlayerView {
             places: Places::default(),
             _pump: pump,
         });
+        self.tell_picture_in_picture(cx);
         self.pump_pip(window, cx);
     }
 
-    /// Close Picture in Picture, if it is open.
-    pub(super) fn close_picture_in_picture(&mut self) {
-        self.pip = None;
+    /// Picture in Picture couldn't open, as its block says.
+    fn failed_to_open(&mut self, cx: &mut Context<Self>) {
+        self.close_picture_in_picture(cx);
+        self.block.update(cx, |block, cx| {
+            block.set_picture_in_picture(PictureInPicture::Closed, cx);
+            block.note("Picture in Picture couldn't open", cx);
+        });
     }
 
     /// Move the player along, hand over the frame due now, and keep the
@@ -157,17 +136,19 @@ impl PlayerView {
     fn pump_pip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Duration> {
         self.pip.as_ref()?;
         self.background_tick(cx);
-        let cues = self.playback.local().subtitles();
-        self.show_cues(cues);
-        let frame = self.playback.local().frame();
-        let framing = self.framing();
+        let block = self.block.read(cx);
+        let player = block.player();
+        let (frame, cues, framing) = (player.frame(), player.subtitles(), block.framing());
+        let live = player.is_live();
         // Where it plays, here or on the device its sound is cast to.
-        let playing = self.is_playing();
+        let playing = block.is_playing();
         let playback = Playback {
             playing,
-            position: self.position(),
-            duration: self.duration().filter(|_| !self.playback.local().is_live()),
+            position: block.position(),
+            duration: block.duration().filter(|_| !live),
         };
+        let wait = pump_wait(playing, player.has_video(), player.until_next_frame());
+        self.show_cues(cues);
         let session = self.pip.as_mut()?;
         if session.started {
             session.pip.follow_window();
@@ -184,15 +165,10 @@ impl PlayerView {
         session.pip.update(playback);
         if !session.pip.start_when_possible() && session.asked_at.elapsed() > START_WITHIN {
             log::warn!("Picture in Picture never became possible");
-            self.pip = None;
-            self.note("Picture in Picture couldn't open", cx);
+            self.failed_to_open(cx);
             return None;
         }
-        Some(pump_wait(
-            playing,
-            self.playback.local().has_video(),
-            self.playback.local().until_next_frame(),
-        ))
+        Some(wait)
     }
 
     /// Hand the subtitles showing over, laid out for frames like `frame`
@@ -272,17 +248,27 @@ impl PlayerView {
         log::debug!("Picture in Picture: {event:?}");
         match event {
             // Its buttons drive the block as its own do, and a cast with it.
-            PipEvent::SetPlaying(true) => self.play(),
-            PipEvent::SetPlaying(false) => self.pause(),
-            PipEvent::Skip(seconds) => self.seek_by(seconds, cx),
+            PipEvent::SetPlaying(true) => self.block.update(cx, |block, cx| {
+                block.play();
+                cx.notify();
+            }),
+            PipEvent::SetPlaying(false) => self.block.update(cx, |block, cx| {
+                block.pause();
+                cx.notify();
+            }),
+            PipEvent::Skip(seconds) => self
+                .block
+                .update(cx, |block, cx| block.seek_by(seconds, cx)),
             PipEvent::Started => {
                 if let Some(session) = &mut self.pip {
                     session.started = true;
                     session.pip.set_layer_visible(false);
                 }
+                self.tell_picture_in_picture(cx);
             }
             PipEvent::Stopped => {
-                let shown = self.pip.take().is_some_and(|session| session.started);
+                let shown = self.pip.as_ref().is_some_and(|session| session.started);
+                self.close_picture_in_picture(cx);
                 // Closed from its own window while this one is full screen:
                 // the video plays on here, in a Space of its own, out of
                 // sight, so go back to it.
@@ -292,8 +278,7 @@ impl PlayerView {
             }
             PipEvent::Failed(why) => {
                 log::warn!("Picture in Picture couldn't start: {why}");
-                self.pip = None;
-                self.note("Picture in Picture couldn't open", cx);
+                self.failed_to_open(cx);
             }
             PipEvent::Restore => bring_back(window, cx),
         }
@@ -316,10 +301,10 @@ fn pump_wait(playing: bool, moving_picture: bool, next_frame: Option<Duration>) 
 /// screen in one. Plays is often not the app in front then, as Picture in
 /// Picture floats over every app and Space, and a window of an app behind
 /// can't come forward alone: the app comes first.
-fn bring_back(window: &mut Window, cx: &mut Context<PlayerView>) {
+fn bring_back(window: &mut Window, cx: &mut Context<BlockView>) {
     cx.activate(true);
     window.activate_window();
-    cx.emit(PlayerEvent::Activate);
+    cx.emit(BlockViewEvent::Activate);
 }
 
 /// Whether `laid` are the cues `showing`, each the very one.

@@ -12,7 +12,7 @@ use crate::api::Run;
 use crate::api::commands::cast;
 use crate::app::AudioEngine;
 use crate::cast::{Casting, Device};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::AudioDevice;
 use crate::ui::pairing::{PairingDialog, PairingEvent, StartPairing};
 
@@ -36,7 +36,7 @@ impl Workspace {
     /// Pair with `device`, which the block `view` was cast to; it's cast
     /// there again (`cast.to`), from where it is then, once paired. Another
     /// TV asked for meanwhile takes the sheet's place.
-    pub fn pair(&mut self, view: &Entity<PlayerView>, device: Device, cx: &mut Context<Self>) {
+    pub fn pair(&mut self, view: &Entity<Block>, device: Device, cx: &mut Context<Self>) {
         let target = match Casting::target(cx, &device) {
             Ok(target) => target,
             Err(why) => {

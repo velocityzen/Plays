@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, Scope};
 use crate::app::{last_front, player_windows};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::ui::workspace::Workspace;
 use crate::ui::workspace::all::Players;
 
@@ -185,10 +185,7 @@ pub fn window(target: &Target, cx: &App) -> Result<WindowHandle<Workspace>, Erro
 /// with none named, in any by id, label or the end of its id, and in the
 /// window in front by position. With no block named, the one keys go to
 /// in the window named or in front.
-pub fn block(
-    target: &Target,
-    cx: &App,
-) -> Result<(WindowHandle<Workspace>, Entity<PlayerView>), Error> {
+pub fn block(target: &Target, cx: &App) -> Result<(WindowHandle<Workspace>, Entity<Block>), Error> {
     let Some(name) = &target.block else {
         let window = window(target, cx)?;
         let active = read(window, cx)?.active_player();
@@ -261,7 +258,7 @@ pub fn players(target: &Target, scope: Scope, cx: &App) -> Result<Players, Error
 pub fn on_block<R>(
     target: &Target,
     cx: &mut App,
-    f: impl FnOnce(&mut PlayerView, &mut Window, &mut Context<PlayerView>) -> Result<R, Error>,
+    f: impl FnOnce(&mut Block, &mut Window, &mut Context<Block>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let (window, block) = block(target, cx)?;
     window
@@ -275,7 +272,7 @@ pub fn on_block<R>(
 pub fn read_block<R>(
     target: &Target,
     cx: &App,
-    read: impl FnOnce(&PlayerView, &App) -> R,
+    read: impl FnOnce(&Block, &App) -> R,
 ) -> Result<R, Error> {
     let (_, block) = block(target, cx)?;
     Ok(read(block.read(cx), cx))

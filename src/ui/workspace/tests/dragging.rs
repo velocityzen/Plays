@@ -17,7 +17,7 @@ fn window_moves(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<
             workspace
                 .blocks
                 .iter()
-                .map(|block| block.view.read(cx).window_moves)
+                .map(|slot| slot.view.read(cx).window_moves)
                 .collect()
         })
         .unwrap()
@@ -46,7 +46,7 @@ fn a_block_dragged_onto_another_takes_its_place(cx: &mut TestAppContext) {
     assert_eq!(blocks(&cx), [b, c, a], "the ones between move over");
     let (active, maximized) = window
         .read_with(&cx, |workspace, _| {
-            let active = workspace.active_view().map(|view| view.entity_id());
+            let active = workspace.active_block().map(|view| view.entity_id());
             (active, workspace.maximized)
         })
         .unwrap();
@@ -96,7 +96,8 @@ fn with_no_other_block_showing_the_picture_drags_the_window(cx: &mut TestAppCont
     let opened = wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |workspace, cx| {
-                workspace.blocks.len() == 2 && workspace.blocks[1].view.read(cx).player().is_known()
+                workspace.blocks.len() == 2
+                    && workspace.blocks[1].block.read(cx).player().is_known()
             })
             .unwrap()
     });

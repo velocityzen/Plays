@@ -10,18 +10,19 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{drawn_in, open};
 use crate::files::test_folder;
-use crate::player::PlayerView;
+use crate::player::Block;
+use crate::ui::testing::view_of;
 use crate::ui::testing::{self, errors_logged, find, fixture, keep_errors, painted, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;
 
-fn blocks(window: WindowHandle<Workspace>, cx: &impl AppContext) -> Vec<Entity<PlayerView>> {
+fn blocks(window: WindowHandle<Workspace>, cx: &impl AppContext) -> Vec<Entity<Block>> {
     window
         .read_with(cx, |workspace, _| {
             workspace
                 .blocks
                 .iter()
-                .map(|block| block.view.clone())
+                .map(|block| block.block.clone())
                 .collect()
         })
         .unwrap()
@@ -286,7 +287,8 @@ fn a_block_that_fails_to_draw_says_why_and_stops_while_the_others_play_on(cx: &m
         |cx: &mut VisualTestContext, text: &str| painted(cx).iter().any(|(line, _)| line == text);
     assert!(shows(&mut cx, "clip.mp4"), "in its header");
     keep_errors();
-    broken.update(&mut cx, |view, _| {
+    let drawn = view_of(window, &broken, &cx);
+    drawn.update(&mut cx, |view, _| {
         view.panic_while_drawing = Some("the test broke it");
     });
     assert!(shows(&mut cx, "Can't play this file"));
@@ -309,7 +311,7 @@ fn a_block_that_fails_to_draw_says_why_and_stops_while_the_others_play_on(cx: &m
 
     // It shows why, and only that, from then on, not what made it fail
     // once.
-    broken.update(&mut cx, |view, _| view.panic_while_drawing = None);
+    drawn.update(&mut cx, |view, _| view.panic_while_drawing = None);
     assert!(shows(&mut cx, "Can't play this file"));
     assert!(!shows(&mut cx, "clip.mp4"));
 

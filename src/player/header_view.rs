@@ -6,30 +6,45 @@ use gpui::prelude::*;
 use gpui::{Context, Div, Window, div, linear_color_stop, linear_gradient};
 use serde_json::Value;
 
-use super::{PlayerView, Reveal};
+use super::block::Block;
+use super::block_view::{BlockLayout, BlockView, Reveal};
 use crate::media::decoder::MediaInfo;
 use crate::ui::components::Button;
 use crate::ui::pip;
 use crate::ui::theme::layout::TRAFFIC_LIGHTS_WIDTH;
 use crate::ui::theme::overlay;
 
-impl PlayerView {
-    pub(super) fn render_header(
+/// The header's own part of drawing a block.
+#[derive(Default)]
+pub struct BlockHeaderView {
+    /// The mouse is over it, which keeps it showing while the mouse rests
+    /// there.
+    pub(super) hovered: bool,
+}
+
+impl BlockHeaderView {
+    /// The header of `block`, laid out in its window as `layout` says,
+    /// its Picture in Picture button lit while that's `pip`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render(
         &self,
+        block: &Block,
+        layout: BlockLayout,
+        pip: bool,
         reveal: &Reveal,
         info: Option<&MediaInfo>,
         show_titles: bool,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &Context<BlockView>,
     ) -> Div {
-        let expanded = if self.layout.alone {
+        let expanded = if layout.alone {
             window.is_fullscreen()
         } else {
-            self.layout.maximized
+            layout.maximized
         };
         // Full screen hides the traffic lights.
         let under_traffic_lights =
-            cfg!(target_os = "macos") && self.layout.top_left && !window.is_fullscreen();
+            cfg!(target_os = "macos") && layout.top_left && !window.is_fullscreen();
 
         reveal
             .apply(
@@ -54,23 +69,18 @@ impl PlayerView {
                         linear_color_stop(overlay::scrim_clear(), 1.),
                     )),
             )
-            .child(self.render_names(info, show_titles))
+            .child(render_names(block, info, show_titles))
             .when(
-                pip::supported()
-                    && self.playback.local().frame().is_some()
-                    && !self.casts_picture(),
+                pip::supported() && block.player().frame().is_some() && !block.casts_picture(),
                 |this| {
-                    this.child(
-                        Button::icon("pip", "pip")
-                            .overlay()
-                            .selected(self.pip.is_some())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send("block.picture_in_picture.toggle", Value::Null, cx);
-                            })),
-                    )
+                    this.child(Button::icon("pip", "pip").overlay().selected(pip).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.send("block.picture_in_picture.toggle", Value::Null, cx);
+                        }),
+                    ))
                 },
             )
-            .when(!self.layout.alone, |this| {
+            .when(!layout.alone, |this| {
                 this.child(
                     Button::icon("pop-out", "pop-out")
                         .overlay()
@@ -94,43 +104,43 @@ impl PlayerView {
                     })),
             )
     }
+}
 
-    /// What the header says it plays: its title (or label, which shows
-    /// though titles don't, as it was given), where that is in its
-    /// playlist, and what it is.
-    fn render_names(&self, info: Option<&MediaInfo>, show_titles: bool) -> Div {
-        let aside = |text: String| {
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(overlay::text_muted())
-                .child(text)
-        };
+/// What the header says `block` plays: its title (or label, which shows
+/// though titles don't, as it was given), where that is in its playlist,
+/// and what it is.
+fn render_names(block: &Block, info: Option<&MediaInfo>, show_titles: bool) -> Div {
+    let aside = |text: String| {
         div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_baseline()
-            .gap_2()
-            .when(show_titles || self.label.is_some(), |this| {
-                this.child(
-                    div()
-                        .debug_selector(|| "block-title".into())
-                        .min_w_0()
-                        .truncate()
-                        .text_sm()
-                        .text_color(overlay::text())
-                        .child(self.header_title()),
-                )
-            })
-            .when_some(self.playlist_counter(), |this, counter| {
-                this.child(aside(counter).debug_selector(|| "block-playlist".into()))
-            })
-            .when_some(
-                info.map(details).filter(|details| !details.is_empty()),
-                |this, details| this.child(aside(details)),
+            .flex_none()
+            .text_xs()
+            .text_color(overlay::text_muted())
+            .child(text)
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .when(show_titles || block.label().is_some(), |this| {
+            this.child(
+                div()
+                    .debug_selector(|| "block-title".into())
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(overlay::text())
+                    .child(block.header_title()),
             )
-    }
+        })
+        .when_some(block.playlist_counter(), |this, counter| {
+            this.child(aside(counter).debug_selector(|| "block-playlist".into()))
+        })
+        .when_some(
+            info.map(details).filter(|details| !details.is_empty()),
+            |this, details| this.child(aside(details)),
+        )
 }
 
 /// What the file is: the picture's size, its frame rate, and the codecs.

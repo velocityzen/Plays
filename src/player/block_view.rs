@@ -1,0 +1,661 @@
+//! What draws a block: the picture (or cover art) and subtitles, and over
+//! them a header with the file's name (`BlockHeaderView`), the controls
+//! (`BlockControlsView`), and notes on what shortcuts did. Each part is in
+//! its own file; `render` puts them together. It holds only what drawing
+//! needs; what the block plays, and how, is its `Block`'s.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EventEmitter,
+    Hsla, MouseButton, MouseMoveEvent, Pixels, Point, SharedString, Stateful, Subscription, Window,
+    black, div,
+};
+use subtitles::{CueContent, Showing};
+
+use super::block::{Block, BlockEvent, PictureInPicture};
+use super::controls_view::{self, BlockControlsView};
+use super::graveyard::Graveyard;
+use super::header_view::BlockHeaderView;
+use super::pip::PipSession;
+use crate::api::Run;
+use crate::media::Picture;
+use crate::media::decoder::MediaInfo;
+use crate::media::picture::PictureId;
+use crate::settings::{ControlsVisibility, Settings, SubtitleStyle, VideoFit};
+use crate::ui::components::Panel;
+use crate::ui::framing::Framing;
+use crate::ui::theme::Theme;
+use crate::ui::theme::motion::{LEVEL_FALLOFF, OSD_DURATION};
+
+/// What a block's view tells its window. What its controls do, they run
+/// as commands (`send`).
+pub enum BlockViewEvent {
+    /// The mouse came over it, or it was clicked: shortcuts go to this
+    /// block now.
+    Activate,
+    /// It was clicked: it's the block Go Back One Block comes back to.
+    Pressed,
+}
+
+/// Where a block is in its window, and where the mouse is, as the window
+/// last said (`BlockView::set_layout`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockLayout {
+    /// Shortcuts go to this block: the one the mouse was last over, or
+    /// clicked, or the keys went to.
+    pub active: bool,
+    /// It was put in front from the keyboard, among other blocks, and the
+    /// mouse hasn't moved since: a ring shows which it is.
+    pub focus_ring: bool,
+    /// It fills the grid, the other blocks hidden.
+    pub maximized: bool,
+    /// The only block in its window: there is nowhere to expand it to, and
+    /// popping it out would leave the window empty.
+    pub alone: bool,
+    /// In its window's top-left corner, where the macOS traffic lights are.
+    pub top_left: bool,
+    /// The controls show only while the mouse is over the block, which needs
+    /// the mouse in the window, and not resting (`mouse_idle`) unless it is
+    /// on the header or controls.
+    pub mouse_in_window: bool,
+    pub mouse_idle: bool,
+    /// The window is being resized: the controls show wherever the mouse
+    /// is, so they're seen fitting it, until it rests.
+    pub resizing: bool,
+}
+
+pub struct BlockView {
+    /// What it draws.
+    pub(super) block: Entity<Block>,
+    /// The window it's in, where Picture in Picture opens from.
+    window: AnyWindowHandle,
+    pub(super) graveyard: Graveyard,
+    /// The sound's level, from 0 to 1, falling from where it was as the
+    /// speaker shows it.
+    pub(super) level: f32,
+    /// The frame handed to gpui in the last render (and so maybe in use on the GPU).
+    drawn: Option<PictureId>,
+    /// The subtitles handed to gpui in the last render.
+    pub(super) cues: Showing,
+    /// Where the picture was last drawn in the window, for Picture in
+    /// Picture to open from.
+    pub(super) picture_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Picture in Picture, while it is open or opening.
+    pub(super) pip: Option<PipSession>,
+    /// Where it is in its window, as the window last said.
+    pub(super) layout: BlockLayout,
+    pub(super) header: BlockHeaderView,
+    pub(super) controls: BlockControlsView,
+    /// Where the picture was pressed, while that may yet move the window.
+    pub(super) window_press: Option<Point<Pixels>>,
+    /// Drawing it panicked, while the file it had opened then (counted by
+    /// `Playback::openings`) is open: it shows why, and only that.
+    pub(super) drawing_failed: Option<u64>,
+    /// How many times the picture has moved the window.
+    #[cfg(test)]
+    pub window_moves: usize,
+    /// What drawing it next panics with, for tests.
+    #[cfg(test)]
+    pub panic_while_drawing: Option<&'static str>,
+    _block: [Subscription; 2],
+}
+
+impl EventEmitter<BlockViewEvent> for BlockView {}
+
+impl BlockView {
+    /// What draws `block` in `window`, whose frames are released through
+    /// `graveyard`.
+    pub fn new(
+        block: Entity<Block>,
+        graveyard: Graveyard,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let observed = cx.observe(&block, |this, block, cx| {
+            // The picture plays on the device it casts to now, not here.
+            if this.pip.is_some() && block.read(cx).casts_picture() {
+                this.close_picture_in_picture(cx);
+            }
+            cx.notify();
+        });
+        let heard = cx.subscribe(&block, |this, _, event, cx| this.on_block_event(event, cx));
+        Self {
+            block,
+            window,
+            graveyard,
+            level: 0.0,
+            drawn: None,
+            cues: Showing::default(),
+            picture_bounds: Rc::default(),
+            pip: None,
+            layout: BlockLayout {
+                active: false,
+                focus_ring: false,
+                maximized: false,
+                alone: true,
+                top_left: false,
+                mouse_in_window: true,
+                mouse_idle: false,
+                resizing: false,
+            },
+            header: BlockHeaderView::default(),
+            controls: BlockControlsView::default(),
+            window_press: None,
+            drawing_failed: None,
+            #[cfg(test)]
+            window_moves: 0,
+            #[cfg(test)]
+            panic_while_drawing: None,
+            _block: [observed, heard],
+        }
+    }
+
+    /// Run `command` on its block, given `args` (null for none), once the
+    /// event is handled: what its controls do.
+    pub(super) fn send(&self, command: &str, args: serde_json::Value, cx: &mut App) {
+        let id = self.block.read(cx).id();
+        super::block::send(id, command, args, cx);
+    }
+
+    /// Run on its block what `run` runs on the block in front, as a menu
+    /// item does.
+    pub(super) fn send_run(&self, Run(invocation): Run, cx: &mut App) {
+        self.send(&invocation.command, invocation.args, cx);
+    }
+
+    fn on_block_event(&mut self, event: &BlockEvent, cx: &mut Context<Self>) {
+        match event {
+            BlockEvent::Reopened(pictures) => {
+                // What it drew of the file it played goes, and with it what
+                // was open over it.
+                self.close_picture_in_picture(cx);
+                for picture in pictures {
+                    self.graveyard.bury(picture.clone());
+                }
+                for cue in std::mem::take(&mut self.cues).iter() {
+                    self.bury_cue(cue);
+                }
+                self.drawn = None;
+                self.level = 0.0;
+                self.controls.tracks_open = false;
+                cx.notify();
+            }
+            BlockEvent::PictureInPicture(false) => self.close_picture_in_picture(cx),
+            BlockEvent::CastTo => {
+                self.controls.cast_open = false;
+                cx.notify();
+            }
+            // It opens from the window the block is in, once the event is
+            // handled.
+            BlockEvent::PictureInPicture(true) => {
+                let (window, view) = (self.window, cx.weak_entity());
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            view.update(cx, |view, cx| view.open_picture_in_picture(window, cx))
+                        })
+                        .ok();
+                });
+            }
+        }
+    }
+
+    /// Take where the block is in its window, and where the mouse is, as
+    /// the window says; it redraws if that changed.
+    pub fn set_layout(&mut self, layout: BlockLayout, cx: &mut Context<Self>) {
+        if self.layout != layout {
+            self.layout = layout;
+            cx.notify();
+        }
+    }
+
+    /// Where the block is in its window, as the window last said.
+    #[cfg(test)]
+    pub fn layout(&self) -> BlockLayout {
+        self.layout
+    }
+
+    /// The sound's level, from 0 to 1, as its speaker shows it.
+    #[cfg(test)]
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+
+    /// Its speaker shows `level`, falling from there, as if it had just
+    /// played that loud: tests have no speaker to measure it at.
+    #[cfg(test)]
+    pub fn set_level(&mut self, level: f32) {
+        self.level = level;
+    }
+
+    /// Release a frame that is no longer current. Only frames that were rendered
+    /// can be in use on the GPU; the rest are simply dropped.
+    fn retire(&mut self, picture: Picture) {
+        if self.drawn == Some(picture.id()) {
+            self.drawn = None;
+            self.graveyard.bury(picture);
+        }
+    }
+
+    /// Show `cues` from now on. Bitmap subtitles that go off screen are
+    /// released like frames.
+    pub(super) fn show_cues(&mut self, cues: Showing) {
+        if Arc::ptr_eq(&self.cues, &cues) {
+            return;
+        }
+        for old in std::mem::replace(&mut self.cues, cues).iter() {
+            if !self.cues.iter().any(|cue| Arc::ptr_eq(cue, old)) {
+                self.bury_cue(old);
+            }
+        }
+    }
+
+    fn bury_cue(&self, cue: &CueContent) {
+        for bitmap in &cue.bitmaps {
+            self.graveyard
+                .bury(Picture::Image(bitmap.image.render_image()));
+        }
+    }
+
+    /// Keeps its block playing (frame queues, end of file, looping) while
+    /// the window isn't drawing, for example when it is minimized, and
+    /// playing on once it has played to its end (`Block::background_tick`),
+    /// releasing the frames it retires.
+    pub fn background_tick(&mut self, cx: &mut Context<Self>) {
+        if let Some(picture) = self.block.update(cx, |block, cx| block.background_tick(cx)) {
+            self.retire(picture);
+        }
+    }
+
+    /// Move this block to another window, `window`, whose frames are
+    /// released through `graveyard`.
+    pub fn move_to_window(
+        &mut self,
+        graveyard: Graveyard,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        // Picture in Picture's layer is in the old window.
+        self.close_picture_in_picture(cx);
+        // Pictures drawn so far are in the old window's texture atlas, so the
+        // old window releases them; the new one uploads its own copies.
+        let player = self.block.read(cx).player();
+        let cover = player.cover().map(Picture::Image);
+        for picture in player.frame().into_iter().chain(cover) {
+            self.graveyard.bury(picture);
+        }
+        for cue in std::mem::take(&mut self.cues).iter() {
+            self.bury_cue(cue);
+        }
+        self.graveyard = graveyard;
+        self.window = window;
+    }
+
+    /// Hand every frame its block drew to the graveyard; call before
+    /// letting go of the block.
+    pub fn release_pictures(&mut self, cx: &mut Context<Self>) {
+        self.close_picture_in_picture(cx);
+        let pictures = self
+            .block
+            .update(cx, |block, _| block.playback.take_pictures());
+        for picture in pictures {
+            self.graveyard.bury(picture);
+        }
+        for cue in std::mem::take(&mut self.cues).iter() {
+            self.bury_cue(cue);
+        }
+    }
+
+    /// Close Picture in Picture, if it's open or opening.
+    pub(super) fn close_picture_in_picture(&mut self, cx: &mut Context<Self>) {
+        if self.pip.take().is_some() {
+            self.tell_picture_in_picture(cx);
+        }
+    }
+
+    /// Tell its block where Picture in Picture is now.
+    pub(super) fn tell_picture_in_picture(&mut self, cx: &mut Context<Self>) {
+        let now = match &self.pip {
+            None => PictureInPicture::Closed,
+            Some(session) if session.started => PictureInPicture::Open,
+            Some(_) => PictureInPicture::Opening,
+        };
+        self.block
+            .update(cx, |block, cx| block.set_picture_in_picture(now, cx));
+    }
+
+    fn on_surface_click(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // A single click only makes the block the one shortcuts go to (on
+        // mouse down); a double click expands it.
+        if event.click_count() == 2 {
+            self.send("block.zoom", serde_json::Value::Null, cx);
+        }
+    }
+
+    /// Whether the mouse is on the header or the controls, which keeps them
+    /// showing while it rests there.
+    pub fn over_bars(&self) -> bool {
+        self.header.hovered || self.controls.hovered
+    }
+
+    /// How far up the block its subtitles keep clear of, for the controls
+    /// while they show: none while it has them hidden.
+    #[cfg(test)]
+    pub fn subtitle_clearance(&self, cx: &App) -> Pixels {
+        clearance(self.block.read(cx))
+    }
+}
+
+/// How far up `block` its subtitles keep clear of, for the controls while
+/// they show: none while it has them hidden.
+pub(super) fn clearance(block: &Block) -> Pixels {
+    let live = block.player().info().is_some_and(|info| info.live);
+    controls_view::clearance(block.over_video().controls, live)
+}
+
+/// Whether the header and controls show: always while pinned, otherwise
+/// while the mouse is over the block.
+pub(super) struct Reveal {
+    pub(super) pinned: bool,
+    pub(super) mouse_in_window: bool,
+    /// The block's hover group.
+    pub(super) group: SharedString,
+}
+
+impl Reveal {
+    pub(super) fn apply(&self, el: Div) -> Div {
+        if self.pinned {
+            el
+        } else if !self.mouse_in_window {
+            el.opacity(0.)
+        } else {
+            el.opacity(0.)
+                .group_hover(self.group.clone(), |style| style.opacity(1.))
+        }
+    }
+}
+
+impl Render for BlockView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_unless_failing(window, cx)
+    }
+}
+
+impl BlockView {
+    /// The block as it's drawn: what it plays, and the bars and panels
+    /// over it.
+    pub(super) fn render_block(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        #[cfg(test)]
+        if let Some(why) = self.panic_while_drawing {
+            panic!("{why}");
+        }
+        self.take_tick(window, cx);
+        // Bars hidden aren't drawn, so the mouse isn't over them, and no
+        // menu is open from them.
+        let shown = self.block.read(cx).over_video();
+        if !shown.top_bar {
+            self.header.hovered = false;
+        }
+        if !shown.controls {
+            self.controls.close();
+        }
+
+        let entity = self.block.clone();
+        let block = entity.read(cx);
+        let theme = Theme::get(window, cx);
+        let settings = cx.global::<Settings>();
+        let cover = settings.video_fit == VideoFit::Cover;
+        let subtitle_style = settings.subtitles.clone();
+        let player = block.player();
+        let info = player.info();
+        let framing = block.framing_for(info.as_deref());
+        let has_video = player.frame().is_some();
+        let casting = block.casts_picture();
+        let pinned = self.bars_pinned(block, settings.controls == ControlsVisibility::Always)
+            || self.layout.resizing;
+        // A resting mouse counts as gone, unless it rests on the bars; and
+        // the pointer hides over the picture until it moves.
+        let layout = self.layout;
+        let mouse_in_window = layout.mouse_in_window && (!layout.mouse_idle || self.over_bars());
+        let hide_pointer =
+            layout.mouse_in_window && layout.mouse_idle && !self.over_bars() && !pinned;
+        // A stream that has started and then stalls; opening has its own message.
+        let stalled = !casting
+            && player.is_buffering()
+            && player.is_network()
+            && (has_video || info.as_ref().is_some_and(|i| !i.has_video));
+        let reveal = Reveal {
+            pinned,
+            mouse_in_window,
+            group: format!("block-{}", cx.entity_id()).into(),
+        };
+
+        let bars = self.render_bars(block, &reveal, info.as_deref(), &theme, window, cx);
+        let osd = self.render_osd(block, window, cx);
+        let console = self.render_console(block);
+        let skip = block
+            .skip_now(cx)
+            .map(|skip| self.render_skip(block, skip, cx));
+
+        let surface = self.render_surface(block, window, cx);
+
+        div()
+            .id("player")
+            .group(reveal.group.clone())
+            .when(hide_pointer, |this| this.cursor(CursorStyle::None))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if !this.layout.active {
+                    cx.emit(BlockViewEvent::Activate);
+                }
+                cx.emit(BlockViewEvent::Pressed);
+            }))
+            // Shortcuts go to the block the mouse is over, as its controls
+            // show there; not while it drags something of another block's.
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if !this.layout.active && event.pressed_button.is_none() {
+                    cx.emit(BlockViewEvent::Activate);
+                }
+            }))
+            .bg(
+                if !casting && (has_video || info.as_ref().is_some_and(|i| i.has_video)) {
+                    black()
+                } else {
+                    theme.block
+                },
+            )
+            .child(surface.child(match self.render_cast(block, &theme, cx) {
+                Some(cast) => cast,
+                None => self.render_content(block, &theme, framing, cover, cx),
+            }))
+            // In Picture in Picture, the subtitles are in its window.
+            .when(
+                !self.cues.is_empty() && !self.in_picture_in_picture() && !casting,
+                |this| {
+                    this.child(self.render_subtitles(
+                        &reveal,
+                        framing,
+                        cover,
+                        clearance(block),
+                        &theme,
+                        subtitle_style,
+                    ))
+                },
+            )
+            .when(stalled, |this| this.child(render_buffering()))
+            .children(skip)
+            .children(console)
+            .children(osd)
+            .children(bars)
+            .when(layout.focus_ring, |this| {
+                this.child(render_focus_ring(theme.accent))
+            })
+    }
+
+    /// The header and the controls, those Settings has shown over the
+    /// video: one hidden isn't drawn.
+    fn render_bars(
+        &self,
+        block: &Block,
+        reveal: &Reveal,
+        info: Option<&MediaInfo>,
+        theme: &Theme,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let (shown, show_titles) = (block.over_video(), cx.global::<Settings>().show_titles);
+        let header = shown.top_bar.then(|| {
+            self.header.render(
+                block,
+                self.layout,
+                self.pip.is_some(),
+                reveal,
+                info,
+                show_titles,
+                window,
+                cx,
+            )
+        });
+        let controls = shown
+            .controls
+            .then(|| self.controls.render(block, reveal, info, theme, window, cx));
+        // Presses on the bars mustn't reach the surface underneath (which
+        // expands the block and drags it), but they can't `occlude()`
+        // either: an occluding child stops its parent counting as hovered,
+        // which would hide the bars as soon as the pointer moved onto them.
+        let header = header.map(|header| {
+            header
+                .id("header")
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.header.hovered = *hovered;
+                    cx.notify();
+                }))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        });
+        let controls = controls.map(|controls| {
+            controls
+                .id("controls")
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.controls.hovered = *hovered;
+                    cx.notify();
+                }))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        });
+        header.into_iter().chain(controls).collect()
+    }
+
+    /// Take what playback has for this frame: retire the picture it drew
+    /// over, show the cues now, follow the sound's level, let a note that's
+    /// been shown long enough go, and ask for the next frame while anything
+    /// moves.
+    fn take_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (tick, drawn, cues, level) = self.block.update(cx, |block, cx| {
+            let tick = block.tick(cx);
+            if block
+                .osd
+                .as_ref()
+                .is_some_and(|(_, shown)| shown.elapsed() > OSD_DURATION)
+            {
+                block.osd = None;
+            }
+            let player = block.player();
+            let drawn = player.frame().map(|frame| frame.id());
+            (tick, drawn, player.subtitles(), player.level())
+        });
+        if let Some(picture) = tick.retired {
+            self.retire(picture);
+        }
+        self.drawn = drawn;
+        self.show_cues(cues);
+        self.level = if level > self.level {
+            level
+        } else {
+            self.level * LEVEL_FALLOFF + level * (1. - LEVEL_FALLOFF)
+        };
+        if tick.animate || self.level > 0.005 {
+            window.request_animation_frame();
+        }
+    }
+
+    /// Whether the header and controls show wherever the mouse is: `always`,
+    /// as Settings says, or while something on them is in use, or while it
+    /// isn't playing.
+    fn bars_pinned(&self, block: &Block, always: bool) -> bool {
+        always || self.controls.in_use() || !block.is_playing() || block.player().error().is_some()
+    }
+
+    /// What the picture shows on, filling the block: a double click on it
+    /// expands the block, and dragging it drags the block.
+    fn render_surface(&self, block: &Block, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
+        let surface = div()
+            .id("surface")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(Self::on_surface_click));
+        self.drag_by_picture(surface, block, window, cx)
+    }
+
+    /// The cues showing, placed on the picture and kept above the controls
+    /// while they show, `controls_height` up the block.
+    fn render_subtitles(
+        &self,
+        reveal: &Reveal,
+        framing: Option<Framing>,
+        cover: bool,
+        controls_height: Pixels,
+        theme: &Theme,
+        style: SubtitleStyle,
+    ) -> impl IntoElement {
+        subtitles::render::overlay(
+            self.cues.clone(),
+            subtitles::render::Layout {
+                framing: framing
+                    .map(|framing| Box::new(framing) as Box<dyn subtitles::render::Framing>),
+                cover,
+                controls_height,
+                controls_pinned: reveal.pinned,
+                mouse_in_window: reveal.mouse_in_window,
+                font: theme.font.clone(),
+                style,
+            },
+        )
+    }
+}
+
+/// A ring round the block the keys went to, over everything in it.
+fn render_focus_ring(color: Hsla) -> Div {
+    div()
+        .debug_selector(|| "focus-ring".into())
+        .absolute()
+        .inset_0()
+        .border_2()
+        .border_color(color)
+}
+
+/// Says a stream is buffering, in the middle of the block.
+fn render_buffering() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(Panel::note("Buffering…").text_xs())
+}

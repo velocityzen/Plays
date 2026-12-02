@@ -10,106 +10,36 @@ use std::f32::consts::TAU;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Div, MouseButton, Path, PathBuilder, Pixels, Stateful, canvas, div,
-    point, px,
+    Bounds, Context, Div, MouseButton, Path, PathBuilder, Pixels, Stateful, canvas, div, point, px,
 };
 
-use super::{After, Skip, State, ring, seconds};
-use crate::player::PlayerView;
-use crate::player::osd::note_button;
-use crate::settings::Settings;
+use super::block::Block;
+use super::block_view::{BlockView, clearance};
+use super::osd_view::note_button;
+use super::skip::{Skip, ring, seconds};
 use crate::ui::components::{Button, ComponentSize, Icon, Panel};
 use crate::ui::theme::player::{CONTROLS_INSET, COUNTDOWN_RING_WIDTH, COUNTDOWN_SECONDS};
 use crate::ui::theme::{controls, overlay, panel};
 
-impl PlayerView {
-    /// What comes after its file: the next in its playlist, if it has one,
-    /// else its next episode in its folder (`next_episode`).
-    fn after(&self, cx: &App) -> After {
-        match &self.playlist {
-            Some(playlist) => After::in_playlist(playlist.beside(1).is_some()),
-            None => After::in_folder(
-                self.next_episode().is_some(),
-                cx.global::<Settings>().play_next_episode,
-            ),
-        }
-    }
-
-    /// Where it is and what comes after it: all Skip decides from.
-    pub fn skip_state(&self, cx: &App) -> State {
-        State {
-            chapters: self.chapters(),
-            position: self.position(),
-            duration: self.duration(),
-            video: self
-                .playback
-                .local()
-                .info()
-                .is_some_and(|info| info.has_video),
-            after: self.after(cx),
-            stays: self.stays,
-        }
-    }
-
-    /// What Skip shows now, and pressing it does, if anything, as
-    /// `State::skip` says.
-    pub fn skip_now(&self, cx: &App) -> Option<Skip> {
-        self.skip_state(cx).skip()
-    }
-
-    /// Skip as `skip_now` says, or say there's nothing to.
-    pub fn skip(&mut self, cx: &mut Context<Self>) {
-        match self.skip_now(cx) {
-            Some(Skip::Past(_, to)) => {
-                self.seek(to);
-                cx.notify();
-            }
-            Some(Skip::Next { .. }) => self.open_next_episode(cx),
-            None => self.note("Nothing to skip", cx),
-        }
-    }
-
-    /// Play the next episode, as `after` finds it.
-    pub(in crate::player) fn open_next_episode(&mut self, cx: &mut Context<Self>) {
-        if self.playlist.is_some() {
-            self.open_neighbor(1, cx);
-        } else if let Some(next) = self.next_episode().map(ToOwned::to_owned) {
-            self.play_instead(next, cx);
-        }
-    }
-
-    /// Whether going on to the next file at its end is called off, for this
-    /// file.
-    pub fn stays(&self) -> bool {
-        self.stays
-    }
-
-    /// Stop at the end of this file rather than go on to the next, or say
-    /// nothing goes on.
-    pub fn stay(&mut self, cx: &mut Context<Self>) {
-        if self.skip_state(cx).goes_on() {
-            self.stays = true;
-            cx.notify();
-        } else {
-            self.note("Nothing plays next", cx);
-        }
-    }
-
+impl BlockView {
     /// Skip's button, as `skip` is, with the countdown before it while it
     /// counts down. Presses on it don't reach the picture under it.
-    pub(in crate::player) fn render_skip(&self, skip: Skip, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_skip(&self, block: &Block, skip: Skip, cx: &Context<Self>) -> Div {
         let countdown = match skip {
             Skip::Next {
                 countdown: Some(left),
             } => Some(render_countdown(left, cx)),
             _ => None,
         };
-        let button = note_button(Button::new("skip", skip.label()).ghost())
-            .on_click(cx.listener(|this, _, _, cx| this.skip(cx)));
+        let button = note_button(Button::new("skip", skip.label()).ghost()).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.block.update(cx, |block, cx| block.skip(cx));
+            },
+        ));
         div()
             .absolute()
             .right(CONTROLS_INSET)
-            .bottom(self.subtitle_clearance() + CONTROLS_INSET)
+            .bottom(clearance(block) + CONTROLS_INSET)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Panel::note(
@@ -131,7 +61,7 @@ impl PlayerView {
 
 /// The ring counting down with `left`, the seconds in it; hovered, a cross
 /// that calls going on off.
-fn render_countdown(left: f64, cx: &mut Context<PlayerView>) -> Stateful<Div> {
+fn render_countdown(left: f64, cx: &Context<BlockView>) -> Stateful<Div> {
     const GROUP: &str = "skip-countdown";
     let part = ring(left);
     let size = ComponentSize::Small.pick(controls::HEIGHT);
@@ -161,7 +91,9 @@ fn render_countdown(left: f64, cx: &mut Context<PlayerView>) -> Stateful<Div> {
         .rounded_full()
         .cursor_pointer()
         .hover(|style| style.bg(overlay::hover()))
-        .on_click(cx.listener(|this, _, _, cx| this.stay(cx)))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.block.update(cx, |block, cx| block.stay(cx));
+        }))
         .child(
             canvas(
                 |_, _, _| {},
@@ -221,5 +153,5 @@ pub fn arc(bounds: Bounds<Pixels>, part: f32) -> Option<Path<Pixels>> {
 }
 
 #[cfg(test)]
-#[path = "tests/button.rs"]
+#[path = "tests/skip_view.rs"]
 mod tests;

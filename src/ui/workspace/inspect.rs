@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::Workspace;
 use crate::api::events::WindowSeen;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::ui::displays;
 
 impl Workspace {
@@ -59,13 +59,13 @@ impl Workspace {
     /// What `block.ls` says of each block, in the grid's order: its summary,
     /// its number there (from 1), and whether keys go to it.
     pub fn blocks_listed(&self, cx: &App) -> Vec<Value> {
-        let front = self.active_view().map(|view| view.entity_id());
+        let front = self.active_block().map(|block| block.entity_id());
         self.blocks
             .iter()
             .enumerate()
             .map(|(at, block)| {
-                let view = block.view.read(cx);
-                let front = Some(block.view.entity_id()) == front;
+                let view = block.block.read(cx);
+                let front = Some(block.id()) == front;
                 Value::Object(placed(view.summary(), at, front))
             })
             .collect()
@@ -74,15 +74,11 @@ impl Workspace {
     /// What events see of it: its label, full screen, its blocks, the one
     /// filling it and the one keys go to.
     pub fn seen(&self, window: &Window, cx: &App) -> WindowSeen {
-        let id = |view: Entity<PlayerView>| view.read(cx).id();
+        let id = |view: Entity<Block>| view.read(cx).id();
         let maximized = self
             .maximized
-            .and_then(|maximized| {
-                self.blocks
-                    .iter()
-                    .find(|block| block.view.entity_id() == maximized)
-            })
-            .map(|block| id(block.view.clone()));
+            .and_then(|maximized| self.blocks.iter().find(|block| block.id() == maximized))
+            .map(|slot| id(slot.block.clone()));
         WindowSeen {
             id: self.id(),
             label: self.label.clone(),
@@ -92,18 +88,18 @@ impl Workspace {
             blocks: self
                 .blocks
                 .iter()
-                .map(|block| block.view.read(cx).seen())
+                .map(|block| block.block.read(cx).seen())
                 .collect(),
             maximized,
-            active: self.active_view().map(id),
+            active: self.active_block().map(id),
         }
     }
 
     /// All `block.inspect` says of `block`, as `block.ls` does and more, with
     /// its window's id and title; none if it isn't here.
-    pub fn inspect_block(&self, block: &Entity<PlayerView>, cx: &App) -> Option<Value> {
-        let at = self.blocks.iter().position(|t| t.view == *block)?;
-        let front = self.active_view().as_ref() == Some(block);
+    pub fn inspect_block(&self, block: &Entity<Block>, cx: &App) -> Option<Value> {
+        let at = self.blocks.iter().position(|slot| slot.block == *block)?;
+        let front = self.active_block().as_ref() == Some(block);
         let mut inspected = placed(block.read(cx).inspect(cx), at, front);
         inspected.insert("window".into(), json!(self.id().to_string()));
         inspected.insert("window_title".into(), json!(self.title()));

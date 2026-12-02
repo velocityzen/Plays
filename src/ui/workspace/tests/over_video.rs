@@ -13,8 +13,9 @@ use super::open;
 use crate::api::{self, Error, Invocation, Target};
 use crate::files::{self, Folder};
 use crate::media::tracks::TrackKind;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::{OverVideo, Settings};
+use crate::ui::testing::view_of;
 use crate::ui::testing::{self, OPEN_WAIT, click, hover, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::theme::motion::MOUSE_IDLE;
@@ -36,14 +37,14 @@ fn shown(cx: &mut VisualTestContext) -> OverVideo {
 }
 
 /// `window`'s first block.
-fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<PlayerView> {
+fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<Block> {
     window
         .read_with(cx, |workspace, _| workspace.players()[0].clone())
         .unwrap()
 }
 
 /// What `block` shows over its video.
-fn in_block(block: &Entity<PlayerView>, cx: &VisualTestContext) -> OverVideo {
+fn in_block(block: &Entity<Block>, cx: &VisualTestContext) -> OverVideo {
     block.read_with(cx, |view, _| view.over_video())
 }
 
@@ -56,7 +57,7 @@ fn in_window(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> OverVid
 }
 
 /// Run `command` on `block`, by its name.
-fn on_block(block: &Entity<PlayerView>, command: &str, cx: &mut VisualTestContext) {
+fn on_block(block: &Entity<Block>, command: &str, cx: &mut VisualTestContext) {
     let name = block.read_with(cx, |view, _| view.id().to_string());
     let done = TestAppContext::update(cx, |cx| {
         api::run(Invocation::new(command).on_block(name), cx)
@@ -158,7 +159,7 @@ fn a_block_shows_or_hides_its_own_panels(cx: &mut TestAppContext) {
     assert_eq!(in_block(beside, &cx), all, "the one beside keeps its own");
     assert_eq!(in_window(window, &cx), all, "and its window");
     assert_eq!(shown(&mut cx), all, "and Settings");
-    let state = |block: &Entity<PlayerView>, cx: &mut VisualTestContext| {
+    let state = |block: &Entity<Block>, cx: &mut VisualTestContext| {
         let name = block.read_with(cx, |view, _| view.id().to_string());
         TestAppContext::update(cx, |cx| {
             let target = Target {
@@ -358,9 +359,10 @@ fn hidden_bars_are_not_drawn_and_the_mouse_is_not_over_them(cx: &mut TestAppCont
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-subs.mkv"], false);
     let block = block(window, &cx);
-    let over_bars = |cx: &mut VisualTestContext| block.read_with(cx, |view, _| view.over_bars());
+    let view = view_of(window, &block, &cx);
+    let over_bars = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.over_bars());
     let clearance =
-        |cx: &mut VisualTestContext| block.read_with(cx, |view, _| view.subtitle_clearance());
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.subtitle_clearance(cx));
     assert!(
         clearance(&mut cx) > px(0.),
         "subtitles keep clear of the controls"
@@ -427,18 +429,18 @@ fn hidden_notes_and_switcher_leave_changes_unsaid_but_not_whats_wrong(cx: &mut T
     let blocks = window
         .read_with(&cx, |workspace, _| workspace.players())
         .unwrap();
-    let noted = |block: &Entity<PlayerView>, cx: &mut VisualTestContext| {
+    let noted = |block: &Entity<Block>, cx: &mut VisualTestContext| {
         block.read_with(cx, |view, _| view.noted())
     };
-    let reels = |block: &Entity<PlayerView>, cx: &mut VisualTestContext| {
+    let reels = |block: &Entity<Block>, cx: &mut VisualTestContext| {
         block.read_with(cx, |view, _| view.reels())
     };
-    let subtitles = |view: &PlayerView| {
+    let subtitles = |view: &Block| {
         view.player()
             .info()
             .and_then(|info| info.selected(TrackKind::Subtitle))
     };
-    let on = |block: &Entity<PlayerView>, command: &str, cx: &mut VisualTestContext| {
+    let on = |block: &Entity<Block>, command: &str, cx: &mut VisualTestContext| {
         let name = block.read_with(cx, |view, _| view.id().to_string());
         TestAppContext::update(cx, |cx| {
             api::run(Invocation::new(command).on_block(name), cx)

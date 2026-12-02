@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{open, players};
 use crate::api::{self, Error, Invocation, Target};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::testing::{self, click, fixture, hover, press, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -22,7 +22,7 @@ fn run(cx: &mut VisualTestContext, invocation: Invocation) -> Result<Value, Erro
 }
 
 /// The API's name for `block`.
-fn name(block: &Entity<PlayerView>, cx: &VisualTestContext) -> String {
+fn name(block: &Entity<Block>, cx: &VisualTestContext) -> String {
     block.read_with(cx, |view, _| view.id().to_string())
 }
 
@@ -31,7 +31,7 @@ fn run_on(
     cx: &mut VisualTestContext,
     command: &str,
     args: Value,
-    block: &Entity<PlayerView>,
+    block: &Entity<Block>,
 ) -> Result<Value, Error> {
     let invocation = Invocation::new(command)
         .with_args(args)
@@ -48,13 +48,13 @@ fn in_window(command: &str, window: WindowHandle<Workspace>, cx: &VisualTestCont
 }
 
 /// The blocks' players, in order.
-fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<Entity<PlayerView>> {
+fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
         .read_with(cx, |workspace, _| workspace.players())
         .unwrap()
 }
 
-fn ids(blocks: &[Entity<PlayerView>]) -> Vec<EntityId> {
+fn ids(blocks: &[Entity<Block>]) -> Vec<EntityId> {
     blocks.iter().map(Entity::entity_id).collect()
 }
 
@@ -67,7 +67,7 @@ fn in_front(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Option<E
         .unwrap()
 }
 
-fn label(block: &Entity<PlayerView>, cx: &VisualTestContext) -> Option<String> {
+fn label(block: &Entity<Block>, cx: &VisualTestContext) -> Option<String> {
     block.read_with(cx, |view, _| view.label().map(str::to_owned))
 }
 
@@ -199,7 +199,7 @@ fn rename_labels_a_block_its_header_shows_and_names_it_by(cx: &mut TestAppContex
         panic!("two blocks");
     };
     let elsewhere = &blocks(other, &cx)[0];
-    let title = |block: &Entity<PlayerView>, cx: &VisualTestContext| {
+    let title = |block: &Entity<Block>, cx: &VisualTestContext| {
         block.read_with(cx, |view, _| view.header_title().to_string())
     };
     assert_eq!(title(a, &cx), "clip.mp4", "the file's name");
@@ -383,7 +383,7 @@ fn a_block_that_cant_play_keeps_nothing_awake(cx: &mut TestAppContext) {
                     workspace
                         .blocks
                         .first()
-                        .is_some_and(|block| block.view.read(cx).player().error().is_some())
+                        .is_some_and(|block| block.block.read(cx).player().error().is_some())
                 })
                 .unwrap()
         });

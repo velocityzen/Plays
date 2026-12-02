@@ -303,8 +303,8 @@ flowchart LR
   and one dragged from a display's speakers to another display through
   that one's, or never or always, as Settings say for each display
   (`display_speakers`)
-- `src/player/cast.rs`: a block's menu: where its picture and its sound
-  play
+- `src/player/cast.rs`, `cast_view.rs`: casting a block, and its menu:
+  where its picture and its sound play
 
 ## Subtitles
 
@@ -403,7 +403,7 @@ flowchart TB
         subgraph workspace ["Workspace × N, a window: src/ui/workspace"]
             direction TB
             wstate["blocks, active, maximized,<br/>sheets, place, display_sound"]
-            subgraph block ["Block × N, a PlayerView per file: src/player"]
+            subgraph block ["Block × N, one per file, a BlockView drawing it: src/player"]
                 direction TB
                 bstate["layout, sound, picked tracks,<br/>playlist, label"]
                 playback["Playback"] --> player["Player<br/>src/media/player.rs"]
@@ -421,7 +421,7 @@ flowchart TB
 ```mermaid
 flowchart TB
     subgraph ui ["UI thread"]
-        block["Block<br/>PlayerView"] --> playback["Playback<br/>here, or on a device"]
+        block["Block"] --> playback["Playback<br/>here, or on a device"]
         playback --> player["Player<br/>playing, buffering, ended, volume"]
         playback --> cast["Cast<br/>while casting"]
     end
@@ -503,13 +503,18 @@ flowchart TB
   focus, fitting, placing, full screen, sound, the empty window
 - `src/player/`: a block, a file per part; `playback.rs` holds its
   `Player` and the device it casts to, and every command goes through it
-- `src/player/mod.rs`: `BlockLayout`, where the window says each block is
+- `src/player/block.rs`: `Block`, what a block plays and how, drawing
+  nothing: the API, the menus and the palette reach a block through it
+- `src/player/block_view.rs`: `BlockView`, which draws a `Block` in its
+  window, and `BlockLayout`, where the window says it is; each part it
+  draws is in a `_view.rs` of its own: header, controls, tracks menu,
+  notes, console, cast menu, Skip's button, content, dragging
 - `src/player/failed.rs`: a block whose drawing panics says why and stops
 - `src/player/sound.rs`: a sound file's title, artist, album and quality
 - `src/player/skip.rs`: Skip, decided from plain values: Skip Intro,
   Skip Credits or Next Episode, counting down to the next file over a
   video's last seconds, and whether a file plays on once it ends
-- `src/player/skip/button.rs`: Skip's button, its countdown ring, and
+- `src/player/skip_view.rs`: Skip's button, its countdown ring, and
   what pressing them does
 - `src/player/visualizer.rs`: what's drawn behind a sound file, a gpui
   shader

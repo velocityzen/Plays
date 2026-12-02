@@ -2,23 +2,20 @@
 //! them, and how playback is going, kept up to date while it shows. `~`
 //! shows and hides it on the block in front.
 
-use gpui::prelude::*;
-use gpui::{Context, Div, div};
+use gpui::Context;
 
-use super::PlayerView;
+use super::block::Block;
 use crate::media::decoder::MediaInfo;
 use crate::media::details::{AudioDetails, VideoDetails};
 use crate::media::picture::Frame;
 use crate::media::player::PlaybackStats;
 use crate::media::{Picture, tracks::TrackKind};
-use crate::ui::components::Panel;
-use crate::ui::theme::console::{FONT, INSET, LABEL_WIDTH, MAX_WIDTH, REFRESH, TOP};
-use crate::ui::theme::overlay;
+use crate::ui::theme::console::REFRESH;
 
 /// A line of the console: what it is about, and what is known.
 type Row = (&'static str, String);
 
-impl PlayerView {
+impl Block {
     pub fn shows_console(&self) -> bool {
         self.console.is_some()
     }
@@ -45,93 +42,26 @@ impl PlayerView {
         };
         cx.notify();
     }
-
-    pub(super) fn render_console(&self) -> Option<Div> {
-        self.console.as_ref()?;
-        let player = self.playback.local();
-        let info = player.info();
-        let facts = Facts {
-            source: player.source().to_string(),
-            info: info.as_deref(),
-            stats: player.stats(),
-            position: player.position(),
-            duration: player.duration().filter(|_| !player.is_live()),
-            picture: player.frame().map(|frame| describe(&frame)),
-            output_rate: player.mixer().map(|mixer| mixer.sample_rate()),
-            audio_delay: player.audio_delay(),
-            subtitle_delay: player.subtitle_delay(),
-            buffering: player.is_buffering(),
-            network: player.is_network(),
-        };
-        // Apart by margins, not a flex gap: the panel is a block, which
-        // taffy sizes at the width its lines wrap to (a flex column in
-        // the row it's in is as tall as they'd be unwrapped).
-        let sections = sections(&facts).into_iter().enumerate().map(|(at, rows)| {
-            div()
-                .when(at > 0, |this| this.mt_2())
-                .flex()
-                .flex_col()
-                .children(rows.into_iter().map(|(label, value)| {
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(LABEL_WIDTH)
-                                .text_color(overlay::text_muted())
-                                .child(label),
-                        )
-                        .child(div().min_w_0().child(value))
-                }))
-        });
-        // Within the block, above its controls: its lines wrap where it's
-        // narrow, and it scrolls where it's short.
-        Some(
-            div()
-                .debug_selector(|| "console-room".into())
-                .absolute()
-                .top(TOP)
-                .left(INSET)
-                .right(INSET)
-                .bottom(self.subtitle_clearance() + INSET)
-                .flex()
-                .items_start()
-                .child(
-                    Panel::new()
-                        .overlay()
-                        .id("console")
-                        .scrollable()
-                        .min_w_0()
-                        .max_w(MAX_WIDTH)
-                        .max_h_full()
-                        .font_family(FONT)
-                        .text_xs()
-                        .text_color(overlay::text())
-                        .children(sections),
-                ),
-        )
-    }
 }
 
 /// Everything the console shows, gathered from the player.
-struct Facts<'a> {
-    source: String,
-    info: Option<&'a MediaInfo>,
-    stats: PlaybackStats,
-    position: f64,
-    duration: Option<f64>,
+pub(super) struct Facts<'a> {
+    pub(super) source: String,
+    pub(super) info: Option<&'a MediaInfo>,
+    pub(super) stats: PlaybackStats,
+    pub(super) position: f64,
+    pub(super) duration: Option<f64>,
     /// What the frame showing is in memory, and its size.
-    picture: Option<(&'static str, (u32, u32))>,
-    output_rate: Option<u32>,
-    audio_delay: f64,
-    subtitle_delay: f64,
-    buffering: bool,
-    network: bool,
+    pub(super) picture: Option<(&'static str, (u32, u32))>,
+    pub(super) output_rate: Option<u32>,
+    pub(super) audio_delay: f64,
+    pub(super) subtitle_delay: f64,
+    pub(super) buffering: bool,
+    pub(super) network: bool,
 }
 
 /// What a decoded frame is, as it goes to the GPU, and its size.
-fn describe(picture: &Picture) -> (&'static str, (u32, u32)) {
+pub(super) fn describe(picture: &Picture) -> (&'static str, (u32, u32)) {
     let kind = match picture {
         Picture::Image(_) => "BGRA image",
         Picture::Frame(_) => Frame::KIND,
@@ -141,7 +71,7 @@ fn describe(picture: &Picture) -> (&'static str, (u32, u32)) {
 
 /// The console's lines, in groups: the file, its video, its sound, its
 /// subtitles.
-fn sections(facts: &Facts) -> Vec<Vec<Row>> {
+pub(super) fn sections(facts: &Facts) -> Vec<Vec<Row>> {
     let mut file = vec![("File", facts.source.clone())];
     let Some(info) = facts.info else {
         file.push(("State", "Opening…".to_owned()));

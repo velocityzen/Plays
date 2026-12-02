@@ -112,7 +112,11 @@ impl Workspace {
         // The screensaver hides them too.
         let show = !self.screensaver.bouncing()
             && ((self.mouse_inside
-                && (!self.mouse_idle || self.blocks.iter().any(|t| t.view.read(cx).over_bars())))
+                && (!self.mouse_idle
+                    || self
+                        .blocks
+                        .iter()
+                        .any(|slot| slot.view.read(cx).over_bars())))
                 || cx.global::<Settings>().controls == ControlsVisibility::Always
                 || !self.any_playing(cx));
         if show != self.traffic_lights_shown {

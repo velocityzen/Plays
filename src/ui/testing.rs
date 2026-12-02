@@ -11,12 +11,14 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollWheelEvent, SharedString, TestAppContext, VisualTestContext, WindowHandle, point, px,
+    Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollWheelEvent, SharedString, TestAppContext, VisualTestContext, WindowHandle,
+    point, px,
 };
 
 use crate::app;
 use crate::media::tests::made::{made_from, media};
+use crate::player::{Block, BlockView};
 use crate::ui::about::AboutView;
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -187,13 +189,27 @@ fn draw(cx: &mut VisualTestContext) {
 pub fn all_started(window: WindowHandle<Workspace>, count: usize, cx: &mut TestAppContext) -> bool {
     window
         .update(cx, |workspace, _, cx| {
-            let players = workspace.players();
-            for view in &players {
+            for view in workspace.views() {
                 view.update(cx, |view, cx| view.background_tick(cx));
             }
-            players.len() == count && players.iter().all(|view| view.read(cx).has_started())
+            let players = workspace.players();
+            players.len() == count && players.iter().all(|block| block.read(cx).has_started())
         })
         .unwrap()
+}
+
+/// What draws `block` in `window`.
+pub fn view_of(
+    window: WindowHandle<Workspace>,
+    block: &Entity<Block>,
+    cx: &VisualTestContext,
+) -> Entity<BlockView> {
+    window
+        .read_with(cx, |workspace, _| {
+            workspace.view_of(block.entity_id()).cloned()
+        })
+        .unwrap()
+        .expect("the block is in the window")
 }
 
 /// Where the element tagged `selector` is drawn.

@@ -23,8 +23,8 @@ fn list(from: &str, names: &[&str]) -> Listed {
     }
 }
 
-fn block(first: &str, playlist: &[&str], from: Option<&str>) -> Block {
-    Block {
+fn block(first: &str, playlist: &[&str], from: Option<&str>) -> ToOpen {
+    ToOpen {
         source: file(first),
         playlist: playlist.iter().map(|name| file(name)).collect(),
         from: from.map(PathBuf::from),

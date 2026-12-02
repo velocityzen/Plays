@@ -2,8 +2,8 @@
 
 use gpui::{App, ClipboardItem, Context};
 
-use super::PlayerView;
-use super::controls::format_time;
+use super::block::Block;
+use super::block::format_time;
 use super::osd::TrackReel;
 use super::tracks::{shows_forced, track_choices};
 use crate::app::refresh_menus;
@@ -11,7 +11,7 @@ use crate::media::chapters::{self, Chapter};
 use crate::media::tracks::TrackKind;
 use crate::ui::theme::motion::CHAPTER_RESTART;
 
-impl PlayerView {
+impl Block {
     pub fn play_pause(&mut self, cx: &mut Context<Self>) {
         if self.is_playing() {
             self.pause();
@@ -31,6 +31,26 @@ impl PlayerView {
     pub fn seek_to(&mut self, time: f64, cx: &mut Context<Self>) {
         self.scrub = None;
         self.playback.seek(time);
+        cx.notify();
+    }
+
+    /// Show the seek bar at `time` as it's dragged there, the picture
+    /// following it here (or, while it casts, waiting for it): from where
+    /// the drag `starts`, it plays on once it's let go if it played.
+    pub fn scrub(&mut self, time: f64, starts: bool, cx: &mut Context<Self>) {
+        self.scrub = Some(time);
+        if starts {
+            self.playback.begin_scrub(time);
+        } else {
+            self.playback.scrub(time);
+        }
+        cx.notify();
+    }
+
+    /// The seek bar was let go at `time`: it shows there until it plays
+    /// from there, as `seek_to` has it.
+    pub fn let_go_of_bar(&mut self, time: f64, cx: &mut Context<Self>) {
+        self.scrub = Some(time);
         cx.notify();
     }
 

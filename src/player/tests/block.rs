@@ -10,7 +10,7 @@ use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
 
 /// The block `window` has, once it has one and its file has opened.
-fn opened(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Entity<PlayerView> {
+fn opened(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Entity<Block> {
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |workspace, _| workspace.players().first().cloned())
@@ -33,7 +33,7 @@ fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppCon
     let recording = |megabytes, cx: &mut VisualTestContext| {
         cx.update(|_, cx| Settings::update(cx, false, |s| s.live_recording_megabytes = megabytes));
     };
-    let seeks_back = |block: &Entity<PlayerView>, cx: &mut VisualTestContext| {
+    let seeks_back = |block: &Entity<Block>, cx: &mut VisualTestContext| {
         let known = testing::wait_until(cx, |cx| {
             block.read_with(cx, |view, _| view.player().is_known())
         });
@@ -75,7 +75,7 @@ fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppCon
 }
 
 /// How `block` shows its picture, and its audio and subtitle delays.
-fn set(block: &Entity<PlayerView>, cx: &VisualTestContext) -> (Adjustments, f64, f64) {
+fn set(block: &Entity<Block>, cx: &VisualTestContext) -> (Adjustments, f64, f64) {
     block.read_with(cx, |view, _| {
         let player = view.player();
         (
@@ -146,7 +146,7 @@ fn episodes_in_languages() -> [PathBuf; 2] {
 /// What `block` plays once its file has opened and its folder is looked
 /// through: its audio and subtitle tracks, and their delays.
 fn plays(
-    block: &Entity<PlayerView>,
+    block: &Entity<Block>,
     cx: &mut VisualTestContext,
 ) -> (Option<usize>, Option<usize>, f64, f64) {
     let ready = testing::wait_until(cx, |cx| {
@@ -225,9 +225,9 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
 /// Play `block` from just before its end, ticking it as its window does,
 /// until `done`: whether it was, in time.
 fn play_out_until(
-    block: &Entity<PlayerView>,
+    block: &Entity<Block>,
     cx: &mut VisualTestContext,
-    mut done: impl FnMut(&PlayerView) -> bool,
+    mut done: impl FnMut(&Block) -> bool,
 ) -> bool {
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
@@ -241,7 +241,7 @@ fn play_out_until(
 }
 
 /// The name of the file `block` plays, and whether it plays it.
-fn playing_file(block: &Entity<PlayerView>, cx: &VisualTestContext) -> (String, bool) {
+fn playing_file(block: &Entity<Block>, cx: &VisualTestContext) -> (String, bool) {
     block.read_with(cx, |view, _| {
         let name = view.file().and_then(Path::file_name).expect("a file");
         (name.to_string_lossy().into_owned(), view.is_playing())
@@ -483,10 +483,7 @@ fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppCon
 
 /// The block `window` has, once it has one and its file has opened or
 /// failed to.
-fn opened_or_failed(
-    window: WindowHandle<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Entity<PlayerView> {
+fn opened_or_failed(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Entity<Block> {
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |workspace, _| workspace.players().first().cloned())
@@ -501,4 +498,13 @@ fn opened_or_failed(
     });
     assert!(done, "it opens or fails");
     block(cx).unwrap()
+}
+
+#[test]
+fn formats_times() {
+    assert_eq!(format_time(0.0), "0:00");
+    assert_eq!(format_time(59.9), "0:59");
+    assert_eq!(format_time(61.0), "1:01");
+    assert_eq!(format_time(3725.0), "1:02:05");
+    assert_eq!(format_time(-3.0), "0:00");
 }

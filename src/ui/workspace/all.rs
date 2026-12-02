@@ -7,14 +7,14 @@ use gpui::{App, Context, Entity, Window, WindowHandle, WindowId};
 use super::Workspace;
 use crate::app::player_windows;
 use crate::media::tracks::TrackKind;
-use crate::player::PlayerView;
+use crate::player::Block;
 
 impl Workspace {
     /// Whether a block in this window plays.
     pub(super) fn any_playing(&self, cx: &App) -> bool {
         self.blocks
             .iter()
-            .any(|block| block.view.read(cx).is_playing())
+            .any(|block| block.block.read(cx).is_playing())
     }
 
     /// Whether it ticks often: something in it plays, or it's on its way
@@ -26,21 +26,21 @@ impl Workspace {
 
 /// The blocks in every player window but `except`, window by window as
 /// ⌘1 to ⌘9 count them.
-fn views_but(except: Option<WindowId>, cx: &App) -> Vec<Entity<PlayerView>> {
+fn views_but(except: Option<WindowId>, cx: &App) -> Vec<Entity<Block>> {
     let mut views = Vec::new();
     for window in player_windows(cx) {
         if Some(window.window_id()) == except {
             continue;
         }
         if let Some(Ok(workspace)) = window.downcast::<Workspace>().map(|window| window.read(cx)) {
-            views.extend(workspace.blocks.iter().map(|block| block.view.clone()));
+            views.extend(workspace.blocks.iter().map(|slot| slot.block.clone()));
         }
     }
     views
 }
 
 /// The blocks in every player window.
-pub fn views(cx: &App) -> Vec<Entity<PlayerView>> {
+pub fn views(cx: &App) -> Vec<Entity<Block>> {
     views_but(None, cx)
 }
 
@@ -54,7 +54,7 @@ pub fn playing_elsewhere(window: WindowId, cx: &App) -> bool {
 
 /// The players of some blocks, each with its window, to do the same to
 /// them all: those in a window, or in every player window.
-pub struct Players(Vec<(WindowHandle<Workspace>, Entity<PlayerView>)>);
+pub struct Players(Vec<(WindowHandle<Workspace>, Entity<Block>)>);
 
 impl Players {
     /// Those in every player window, window by window as ⌘1 to ⌘9 count
@@ -76,7 +76,7 @@ impl Players {
     }
 
     /// Do `f` to each.
-    pub fn each(&self, cx: &mut App, mut f: impl FnMut(&mut PlayerView, &mut Context<PlayerView>)) {
+    pub fn each(&self, cx: &mut App, mut f: impl FnMut(&mut Block, &mut Context<Block>)) {
         for (_, view) in &self.0 {
             view.update(cx, |view, cx| f(view, cx));
         }
@@ -87,7 +87,7 @@ impl Players {
     pub fn each_in_window(
         &self,
         cx: &mut App,
-        mut f: impl FnMut(&mut PlayerView, &mut Window, &mut Context<PlayerView>),
+        mut f: impl FnMut(&mut Block, &mut Window, &mut Context<Block>),
     ) {
         for (handle, view) in &self.0 {
             let done = handle.update(cx, |_, window, cx| {
@@ -100,7 +100,7 @@ impl Players {
     }
 
     /// Whether `f` holds for each: for none, it does.
-    fn all(&self, cx: &App, f: impl Fn(&PlayerView) -> bool) -> bool {
+    fn all(&self, cx: &App, f: impl Fn(&Block) -> bool) -> bool {
         self.0.iter().all(|(_, view)| f(view.read(cx)))
     }
 
@@ -153,7 +153,7 @@ impl Players {
     /// Loop them all, or stop them all looping, as `turn` has it, given
     /// whether all loop.
     pub fn turn_loop(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
-        let looping = turn(self.all(cx, PlayerView::is_looping));
+        let looping = turn(self.all(cx, Block::is_looping));
         self.each(cx, |view, cx| view.turn_loop(|_| looping, cx));
     }
 
@@ -181,14 +181,14 @@ impl Players {
     /// Mute them all, or unmute them all, as `turn` has it, given whether
     /// all are muted.
     pub fn turn_mute(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
-        let muted = turn(self.all(cx, PlayerView::is_muted));
+        let muted = turn(self.all(cx, Block::is_muted));
         self.each(cx, |view, cx| view.turn_mute(|_| muted, cx));
     }
 }
 
 /// Every block to where `to` is, playing or paused as it is. It seeks
 /// there too, so they all go on from the same time.
-pub fn sync_to(to: &Entity<PlayerView>, cx: &mut App) {
+pub fn sync_to(to: &Entity<Block>, cx: &mut App) {
     let (time, playing) = {
         let to = to.read(cx);
         (to.position(), to.is_playing())

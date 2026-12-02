@@ -3,11 +3,11 @@
 
 use gpui::Context;
 
-use super::PlayerView;
+use super::block::Block;
 use crate::app::refresh_menus;
 use crate::ui::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, next_ratio};
 
-impl PlayerView {
+impl Block {
     /// A quarter turn clockwise (`1`) or the other way (`-1`).
     pub fn rotate(&mut self, quarter_turns: i32, cx: &mut Context<Self>) {
         let note = if quarter_turns > 0 {

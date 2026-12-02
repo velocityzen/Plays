@@ -79,7 +79,7 @@ fn seek(cx: &mut VisualTestContext, time: f64) {
 fn block_id(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, cx| {
-            workspace.blocks[0].view.read(cx).id().to_string()
+            workspace.blocks[0].block.read(cx).id().to_string()
         })
         .unwrap()
 }

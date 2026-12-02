@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, EntityId, Pixels, Size, Window, px, size};
 
 use super::{TOOLBAR_SPACE, Workspace};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WINDOW_MIN_SIZE};
 use crate::ui::theme::motion::{FIT_POLL, FIT_WAIT};
@@ -103,9 +103,9 @@ impl Workspace {
             || self
                 .blocks
                 .iter()
-                .filter(|block| fitting.opened.contains(&block.view.entity_id()))
+                .filter(|block| fitting.opened.contains(&block.id()))
                 .all(|block| {
-                    let player = block.view.read(cx).player();
+                    let player = block.block.read(cx).player();
                     player.is_known() || player.error().is_some()
                 })
     }
@@ -129,7 +129,7 @@ impl Workspace {
         let cells: Vec<_> = self
             .blocks
             .iter()
-            .filter_map(|block| shown_size(block.view.read(cx)))
+            .filter_map(|block| shown_size(block.block.read(cx)))
             .collect();
         let room = screen::room(window, cx);
         let room = size(room.width, room.height - TOOLBAR_SPACE);
@@ -147,7 +147,7 @@ impl Workspace {
 
 /// How big a block's video shows, turned and adjusted, at a point a pixel;
 /// an audio file's block takes the size its own window would have.
-fn shown_size(view: &PlayerView) -> Option<Size<Pixels>> {
+fn shown_size(view: &Block) -> Option<Size<Pixels>> {
     if let Some(framing) = view.framing() {
         let (width, height) = framing.size;
         return Some(size(px(width), px(height)));

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::open;
 use crate::api::{self, Invocation};
 use crate::media::picking::Picked;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
@@ -21,14 +21,14 @@ const ENGLISH_SUBTITLES: usize = 3;
 const FRENCH_SUBTITLES: usize = 4;
 
 /// `window`'s first block.
-fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<PlayerView> {
+fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<Block> {
     window
         .read_with(cx, |workspace, _| workspace.players()[0].clone())
         .unwrap()
 }
 
 /// The audio and subtitle tracks `block` plays.
-fn playing(block: &Entity<PlayerView>, cx: &VisualTestContext) -> (Option<usize>, Option<usize>) {
+fn playing(block: &Entity<Block>, cx: &VisualTestContext) -> (Option<usize>, Option<usize>) {
     block.read_with(cx, |view, _| {
         let info = view.player().info().expect("known");
         (info.audio_track, info.subtitle_track)
@@ -64,7 +64,7 @@ fn prefer(audio: &[&str], subtitles: &[&str], cx: &mut VisualTestContext) {
 }
 
 /// Run `command` with `args` on `block`, as its menus do.
-fn on(block: &Entity<PlayerView>, command: &str, args: Value, cx: &mut VisualTestContext) {
+fn on(block: &Entity<Block>, command: &str, args: Value, cx: &mut VisualTestContext) {
     let name = block.read_with(cx, |view, _| view.id().to_string());
     TestAppContext::update(cx, |cx| {
         api::run(Invocation::new(command).with_args(args).on_block(name), cx)

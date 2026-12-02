@@ -15,7 +15,7 @@ use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::workspace::all::{self, Players};
 
@@ -437,7 +437,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.next_chapter",
         "Next Chapter in Window",
         "Play every file in the window from the start of its next chapter.",
-        |players, cx| players.each(cx, PlayerView::next_chapter),
+        |players, cx| players.each(cx, Block::next_chapter),
     )
     .tells(&[
         "block.playback.seeked",
@@ -448,7 +448,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.previous_chapter",
         "Previous Chapter in Window",
         "Play every file in the window from the start of its chapter, or of the one before near its start.",
-        |players, cx| players.each(cx, PlayerView::previous_chapter),
+        |players, cx| players.each(cx, Block::previous_chapter),
     )
     .tells(&[
         "block.playback.seeked",
@@ -471,7 +471,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.restart",
         "Restart in Window",
         "Play every file in the window from the start.",
-        |players, cx| players.each(cx, PlayerView::restart),
+        |players, cx| players.each(cx, Block::restart),
     )
     .tells(&[
         "block.playback.seeked",
@@ -482,7 +482,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.go_live",
         "Go Live in Window",
         "Play every live stream in the window from where it is now.",
-        |players, cx| players.each(cx, PlayerView::go_live),
+        |players, cx| players.each(cx, Block::go_live),
     )
     .keywords(&["every", "all", "live", "edge", "now", "stream"]),
     Spec::blocks(
@@ -686,7 +686,7 @@ pub const COMMANDS: &[Spec] = &[
         "app.playback.next_chapter",
         "Next Chapter in Every Window",
         "Play every file in every window from the start of its next chapter.",
-        |players, cx| players.each(cx, PlayerView::next_chapter),
+        |players, cx| players.each(cx, Block::next_chapter),
     )
     .tells(&[
         "block.playback.seeked",
@@ -697,7 +697,7 @@ pub const COMMANDS: &[Spec] = &[
         "app.playback.previous_chapter",
         "Previous Chapter in Every Window",
         "Play every file in every window from the start of its chapter, or of the one before near its start.",
-        |players, cx| players.each(cx, PlayerView::previous_chapter),
+        |players, cx| players.each(cx, Block::previous_chapter),
     )
     .tells(&[
         "block.playback.seeked",
@@ -720,7 +720,7 @@ pub const COMMANDS: &[Spec] = &[
         "app.playback.restart",
         "Restart in Every Window",
         "Play every file in every window from the start.",
-        |players, cx| players.each(cx, PlayerView::restart),
+        |players, cx| players.each(cx, Block::restart),
     )
     .tells(&[
         "block.playback.seeked",
@@ -733,7 +733,7 @@ pub const COMMANDS: &[Spec] = &[
         "app.playback.go_live",
         "Go Live in Every Window",
         "Play every live stream in every window from where it is now.",
-        |players, cx| players.each(cx, PlayerView::go_live),
+        |players, cx| players.each(cx, Block::go_live),
     )
     .keywords(&["every", "all", "live", "edge", "now", "stream"])
     .setting("go_live_all")

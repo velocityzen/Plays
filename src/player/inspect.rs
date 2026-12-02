@@ -4,7 +4,7 @@
 use gpui::App;
 use serde_json::{Map, Value, json};
 
-use super::PlayerView;
+use super::block::Block;
 use super::skip::Skip;
 use crate::api::events::{BlockSeen, TRACKS};
 use crate::cast::Device;
@@ -18,7 +18,7 @@ const KINDS: [(TrackKind, &str); 3] = [
     (TrackKind::Subtitle, "subtitles"),
 ];
 
-impl PlayerView {
+impl Block {
     /// Its id and label, its file's name, the file's path or the stream's
     /// URL, whether it plays, whether the file has opened, and why it
     /// couldn't, or couldn't play on.

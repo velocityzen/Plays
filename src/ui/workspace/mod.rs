@@ -53,7 +53,7 @@ use crate::app::updates;
 use crate::app::{AudioEngine, FocusHistory, note_front, refresh_menus};
 use crate::cast::{self, Casting};
 use crate::media::{Mixer, picture};
-use crate::player::{Graveyard, PlayerView, update_note};
+use crate::player::{Block, BlockView, Graveyard, update_note};
 use crate::progress;
 use crate::settings::{AudioDevice, OverVideo, Settings};
 
@@ -91,9 +91,18 @@ pub fn toolbar_space(window: &Window) -> Pixels {
 /// The area under the toolbar, which files are dropped on.
 const CONTENT_GROUP: &str = "content";
 
-struct Block {
-    view: Entity<PlayerView>,
+/// A block in the window: what it plays, and what draws it here.
+struct Slot {
+    block: Entity<Block>,
+    view: Entity<BlockView>,
     _subscription: Subscription,
+}
+
+impl Slot {
+    /// What the window knows the block by: its `Block`'s entity.
+    fn id(&self) -> EntityId {
+        self.block.entity_id()
+    }
 }
 
 /// A window: a toolbar and a grid with one block per open file. Every window
@@ -108,7 +117,7 @@ pub struct Workspace {
     window: AnyWindowHandle,
     /// Files just opened, whose sizes the window waits for.
     fitting: Option<fit::Fitting>,
-    blocks: Vec<Block>,
+    blocks: Vec<Slot>,
     /// Gamma for SDR and HDR video, as last applied to the blocks.
     gamma: [f32; 2],
     maximized: Option<EntityId>,
@@ -244,10 +253,9 @@ impl Workspace {
         if gamma != self.gamma {
             self.gamma = gamma;
             picture::set_gamma(gamma[0], gamma[1]);
-            for block in &self.blocks {
-                block
-                    .view
-                    .update(cx, |view, cx| view.picture_settings_changed(cx));
+            for slot in &self.blocks {
+                slot.block
+                    .update(cx, |block, cx| block.picture_settings_changed(cx));
             }
         }
         cx.notify();
@@ -361,8 +369,8 @@ fn keep_ticking(window: &mut Window, cx: &mut Context<Workspace>) {
         loop {
             cx.background_executor().timer(wait).await;
             let busy = this.update_in(cx, |this, window, cx| {
-                for block in &this.blocks {
-                    block.view.update(cx, |view, cx| view.background_tick(cx));
+                for slot in &this.blocks {
+                    slot.view.update(cx, |view, cx| view.background_tick(cx));
                 }
                 this.update_on_top(window, cx);
                 this.finish_moving(window, cx);
@@ -387,14 +395,20 @@ impl Workspace {
         self.label.as_deref()
     }
 
-    /// The blocks' players, in the order the grid shows them.
-    pub fn players(&self) -> Vec<Entity<PlayerView>> {
-        self.blocks.iter().map(|block| block.view.clone()).collect()
+    /// The blocks, in the order the grid shows them.
+    pub fn players(&self) -> Vec<Entity<Block>> {
+        self.blocks.iter().map(|slot| slot.block.clone()).collect()
     }
 
-    /// The player of the block keys go to.
-    pub fn active_player(&self) -> Option<Entity<PlayerView>> {
-        self.active_view()
+    /// The block keys go to.
+    pub fn active_player(&self) -> Option<Entity<Block>> {
+        self.active_block()
+    }
+
+    /// What draws the blocks, in the order the grid shows them.
+    #[cfg(test)]
+    pub(crate) fn views(&self) -> Vec<Entity<BlockView>> {
+        self.blocks.iter().map(|slot| slot.view.clone()).collect()
     }
 
     /// How many times the empty window has been moved by pressing it.

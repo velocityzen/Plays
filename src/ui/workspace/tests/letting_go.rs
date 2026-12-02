@@ -1,25 +1,40 @@
 //! A block closed, its window closed, or moved to a window that then
-//! closes, lets its player go: nothing holds its view, and its sound has
-//! left the mixer.
+//! closes, lets its player go: nothing holds it or what drew it, and its
+//! sound has left the mixer.
 
-use gpui::{TestAppContext, VisualTestContext, WeakEntity, WindowHandle};
+use gpui::{Entity, TestAppContext, VisualTestContext, WeakEntity, WindowHandle};
 
 use super::open;
 use crate::api::{self, Invocation};
 use crate::app::AudioEngine;
-use crate::player::PlayerView;
+use crate::player::{Block, BlockView};
 use crate::ui::testing;
 use crate::ui::workspace::Workspace;
 
-/// The block `at` in `window`, held weakly, as no one else should hold it.
-fn block(
-    window: WindowHandle<Workspace>,
-    at: usize,
-    cx: &VisualTestContext,
-) -> WeakEntity<PlayerView> {
+/// The block `at` in `window` and what draws it, held weakly, as no one
+/// else should hold them.
+fn block(window: WindowHandle<Workspace>, at: usize, cx: &VisualTestContext) -> Held {
     window
-        .read_with(cx, |workspace, _| workspace.blocks[at].view.downgrade())
+        .read_with(cx, |workspace, _| {
+            let slot = &workspace.blocks[at];
+            Held {
+                block: slot.block.downgrade(),
+                view: slot.view.downgrade(),
+            }
+        })
         .unwrap()
+}
+
+/// A block and its view, held weakly.
+struct Held {
+    block: WeakEntity<Block>,
+    view: WeakEntity<BlockView>,
+}
+
+impl Held {
+    fn upgrade(&self) -> Option<Entity<Block>> {
+        self.block.upgrade()
+    }
 }
 
 /// Run `command` on the block `at` in `window`, as its header's buttons
@@ -27,7 +42,7 @@ fn block(
 fn run_on(command: &str, window: WindowHandle<Workspace>, at: usize, cx: &mut VisualTestContext) {
     let name = window
         .read_with(cx, |workspace, cx| {
-            workspace.blocks[at].view.read(cx).id().to_string()
+            workspace.blocks[at].block.read(cx).id().to_string()
         })
         .unwrap();
     let invocation = Invocation::new(command).on_block(name);
@@ -41,12 +56,13 @@ fn mixed(cx: &VisualTestContext) -> usize {
     mixer.source_count()
 }
 
-/// Nothing holds `block` once what's ready has run. Run with
-/// `LEAK_BACKTRACE=1` to see where a handle still held was made.
+/// Nothing holds `block`, nor what drew it, once what's ready has run.
+/// Run with `LEAK_BACKTRACE=1` to see where a handle still held was made.
 #[track_caller]
-fn let_go(block: &WeakEntity<PlayerView>, cx: &mut VisualTestContext) {
+fn let_go(block: &Held, cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    block.assert_released();
+    block.block.assert_released();
+    block.view.assert_released();
 }
 
 #[gpui::test]

@@ -12,7 +12,7 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::{OverVideo, Panel};
 use crate::ui::workspace::{Toward, block_label_taken};
 
@@ -329,8 +329,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.picture_in_picture.toggle",
         "Picture in Picture",
         "Play the block in a small window floating above every app's, or in its block again.",
-        |player, window, cx| {
-            player.turn_picture_in_picture(|on| Switch::Toggle.turn(on), window, cx);
+        |player, _, cx| {
+            player.turn_picture_in_picture(|on| Switch::Toggle.turn(on), cx);
         },
     )
     .tells(&[
@@ -346,7 +346,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.picture_in_picture.on",
         "Enter Picture in Picture",
         "Play the block in a small window floating above every app's, unless it does already.",
-        |player, window, cx| player.turn_picture_in_picture(|on| Switch::On.turn(on), window, cx),
+        |player, _, cx| player.turn_picture_in_picture(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.picture_in_picture.on"])
     .keywords(&["pip", "float", "mini player"])
@@ -355,8 +355,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.picture_in_picture.off",
         "Exit Picture in Picture",
         "Play the block in its block again, unless it does already.",
-        |player, window, cx| {
-            player.turn_picture_in_picture(|on| Switch::Off.turn(on), window, cx);
+        |player, _, cx| {
+            player.turn_picture_in_picture(|on| Switch::Off.turn(on), cx);
         },
     )
     .tells(&["block.picture_in_picture.off"])
@@ -870,12 +870,7 @@ pub const TELLS_ALL_OFF: &[&str] = &[
 
 /// Show the panel `panel` picks over `player`'s video, or hide it, as
 /// `switch` says; with none, every panel.
-fn switch_panel(
-    switch: Switch,
-    panel: Option<Panel>,
-    player: &mut PlayerView,
-    cx: &mut Context<PlayerView>,
-) {
+fn switch_panel(switch: Switch, panel: Option<Panel>, player: &mut Block, cx: &mut Context<Block>) {
     let shown = player.over_video().switched(panel, |on| switch.turn(on));
     player.set_over_video(shown, cx);
 }

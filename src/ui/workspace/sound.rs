@@ -22,7 +22,7 @@ use super::Workspace;
 use crate::app::{AudioEngine, Route, refresh_menus};
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::settings::{AudioDevice, DisplaySpeakers, Settings};
 use crate::ui::displays::{self, DisplayInfo};
 
@@ -51,8 +51,8 @@ impl Workspace {
         let Some(view) = self
             .blocks
             .iter()
-            .find(|block| block.view.entity_id() == id)
-            .map(|block| block.view.clone())
+            .find(|block| block.id() == id)
+            .map(|slot| slot.block.clone())
         else {
             return;
         };
@@ -223,7 +223,7 @@ impl Workspace {
             Some((device, mixer))
         });
         for block in &self.blocks {
-            self.play_here(&block.view, cx);
+            self.play_here(&block.block, cx);
         }
         // Once its blocks have left it.
         if let Some((device, _)) = old {
@@ -234,7 +234,7 @@ impl Workspace {
 
     /// Have the block of `view` play into the window's mixer, unless it
     /// plays through a device of its own.
-    pub(super) fn play_here(&self, view: &Entity<PlayerView>, cx: &mut App) {
+    pub(super) fn play_here(&self, view: &Entity<Block>, cx: &mut App) {
         if view.read(cx).sound_device().is_none() {
             let mixer = self.mixer(cx);
             let display = self.display_sound().cloned();
@@ -250,10 +250,10 @@ impl Workspace {
             .blocks
             .iter()
             .filter(|block| {
-                let own = block.view.read(cx).sound_device();
+                let own = block.block.read(cx).sound_device();
                 own.is_some_and(|own| own.id == id)
             })
-            .map(|block| block.view.entity_id())
+            .map(|block| block.id())
             .collect();
         for block in picked {
             self.set_block_sound(block, None, cx);
@@ -265,7 +265,7 @@ impl Workspace {
 
     /// Let go of the output the block of `view` plays through of its own,
     /// as it closes.
-    pub(super) fn let_go_of_block_sound(view: &Entity<PlayerView>, cx: &mut App) {
+    pub(super) fn let_go_of_block_sound(view: &Entity<Block>, cx: &mut App) {
         if let Some(device) = view.read(cx).sound_device().cloned() {
             AudioEngine::let_go(&device, cx);
         }
@@ -274,7 +274,7 @@ impl Workspace {
     /// Let go of the outputs it and its blocks play through as it closes.
     pub(super) fn let_go_of_sound(&mut self, cx: &mut App) {
         for block in &self.blocks {
-            Self::let_go_of_block_sound(&block.view, cx);
+            Self::let_go_of_block_sound(&block.block, cx);
         }
         if let Some((device, _)) = self.display_sound.take() {
             AudioEngine::let_go(&device, cx);

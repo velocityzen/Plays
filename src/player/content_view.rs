@@ -11,9 +11,11 @@ use gpui::{
     div, img, relative,
 };
 
+use super::block::Block;
+use super::block_view::BlockView;
+use super::controls_view;
 use super::sound::SoundLines;
 use super::visualizer::speaker;
-use super::{PlayerView, controls};
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::settings::{MusicMode, Settings, Visualizer};
@@ -25,22 +27,25 @@ use crate::ui::theme::player::{
 use crate::ui::theme::{Theme, radius};
 
 #[cfg(target_os = "macos")]
-#[path = "content+macos.rs"]
+#[path = "content_view+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]
-#[path = "content+linux.rs"]
+#[path = "content_view+linux.rs"]
 mod os;
 
-impl PlayerView {
-    /// `framing` is how the video shows, `cover` whether it fills the block.
+impl BlockView {
+    /// What fills `block`: `framing` is how the video shows, `cover`
+    /// whether it fills the block.
     pub(super) fn render_content(
         &self,
+        block: &Block,
         theme: &Theme,
         framing: Option<Framing>,
         cover: bool,
         cx: &App,
     ) -> AnyElement {
-        if let Some(error) = self.playback.local().error() {
+        let player = block.player();
+        if let Some(error) = player.error() {
             return div()
                 .flex()
                 .flex_col()
@@ -49,13 +54,16 @@ impl PlayerView {
                 .max_w(ERROR_MAX_WIDTH)
                 .px_4()
                 .text_center()
-                .child(div().text_sm().text_color(theme.danger).child(
-                    if self.playback.local().is_network() {
-                        "Can't play this stream"
-                    } else {
-                        "Can't play this file"
-                    },
-                ))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.danger)
+                        .child(if player.is_network() {
+                            "Can't play this stream"
+                        } else {
+                            "Can't play this file"
+                        }),
+                )
                 .child(div().text_xs().text_color(theme.text_muted).child(error))
                 .into_any_element();
         }
@@ -68,17 +76,17 @@ impl PlayerView {
                 .child(Icon::new("pip").size(PIP_ICON).color(theme.text_muted))
                 .into_any_element();
         }
-        if let Some(frame) = self.playback.local().frame() {
+        if let Some(frame) = player.frame() {
             return picture(frame, framing, cover, self.picture_bounds.clone());
         }
-        match self.playback.local().info() {
+        match player.info() {
             Some(info) if !info.has_video => {
-                self.render_audio(theme, &info, cx.global::<Settings>().music_mode)
+                self.render_audio(block, theme, &info, cx.global::<Settings>().music_mode)
             }
             _ => div()
                 .text_sm()
                 .text_color(theme.text_muted)
-                .child(if self.playback.local().is_network() {
+                .child(if player.is_network() {
                     "Connecting…"
                 } else {
                     "Opening…"
@@ -91,13 +99,19 @@ impl PlayerView {
     /// it), their tags and their quality if `mode` says, over the
     /// visualizer it picks: a speaker whose cone moves with the level, or
     /// none.
-    fn render_audio(&self, theme: &Theme, info: &MediaInfo, mode: MusicMode) -> AnyElement {
+    fn render_audio(
+        &self,
+        block: &Block,
+        theme: &Theme,
+        info: &MediaInfo,
+        mode: MusicMode,
+    ) -> AnyElement {
         let SoundLines {
             title,
             artist,
             album,
             quality,
-        } = SoundLines::of(info, &self.title);
+        } = SoundLines::of(info, &block.title);
         let line = |selector: &'static str, text: String| {
             div()
                 .debug_selector(move || selector.into())
@@ -116,12 +130,12 @@ impl PlayerView {
             .gap_3()
             .px_4()
             .pt(NOTE_TOP)
-            .pb(controls::height(info.live))
+            .pb(controls_view::height(info.live))
             .children(match mode.visualizer {
                 Visualizer::Speaker => Some(speaker(self.level, theme.speaker)),
                 Visualizer::None => None,
             })
-            .child(self.render_cover(theme))
+            .child(render_cover(block, theme))
             .child(
                 div()
                     .flex()
@@ -150,56 +164,56 @@ impl PlayerView {
             )
             .into_any_element()
     }
+}
 
-    /// The cover art, or a circle standing in for it, square, and as large
-    /// as fits with the rest under it, between where the header and the
-    /// controls go.
-    fn render_cover(&self, theme: &Theme) -> impl IntoElement {
-        let artwork = match self.playback.local().cover() {
-            Some(cover) => img(cover)
-                .debug_selector(|| "sound-cover-art".into())
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .superellipse(ComponentSize::Medium.pick(radius::MENU))
-                .into_any_element(),
-            None => div()
-                .debug_selector(|| "sound-no-cover".into())
+/// `block`'s cover art, or a circle standing in for it, square, and as
+/// large as fits with the rest under it, between where the header and
+/// the controls go.
+fn render_cover(block: &Block, theme: &Theme) -> impl IntoElement {
+    let artwork = match block.player().cover() {
+        Some(cover) => img(cover)
+            .debug_selector(|| "sound-cover-art".into())
+            .size_full()
+            .object_fit(ObjectFit::Contain)
+            .superellipse(ComponentSize::Medium.pick(radius::MENU))
+            .into_any_element(),
+        None => div()
+            .debug_selector(|| "sound-no-cover".into())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(relative(NO_COVER_SCALE))
+            .rounded_full()
+            .bg(theme.surface_hover)
+            .child(
+                Icon::new("music")
+                    .size(relative(NO_COVER_ICON_SCALE))
+                    .color(theme.accent)
+                    .debug_selector("sound-no-cover-icon"),
+            )
+            .into_any_element(),
+    };
+    // It grows into the room the rest leaves, no wider than the block.
+    // Square: its least and most widths make its least and most heights,
+    // and something as wide as it is tall in it makes it as wide.
+    div()
+        .debug_selector(|| "sound-cover".into())
+        .relative()
+        .flex()
+        .flex_1()
+        .min_h(COVER_MIN_SIZE)
+        .max_w_full()
+        .map(square)
+        .child(div().h_full().map(square))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(relative(NO_COVER_SCALE))
-                .rounded_full()
-                .bg(theme.surface_hover)
-                .child(
-                    Icon::new("music")
-                        .size(relative(NO_COVER_ICON_SCALE))
-                        .color(theme.accent)
-                        .debug_selector("sound-no-cover-icon"),
-                )
-                .into_any_element(),
-        };
-        // It grows into the room the rest leaves, no wider than the block.
-        // Square: its least and most widths make its least and most heights,
-        // and something as wide as it is tall in it makes it as wide.
-        div()
-            .debug_selector(|| "sound-cover".into())
-            .relative()
-            .flex()
-            .flex_1()
-            .min_h(COVER_MIN_SIZE)
-            .max_w_full()
-            .map(square)
-            .child(div().h_full().map(square))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(artwork),
-            )
-    }
+                .child(artwork),
+        )
 }
 
 /// `element` as wide as it is tall.

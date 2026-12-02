@@ -1,0 +1,635 @@
+//! A block: what it plays and how. Its file or stream, here or on the
+//! device it casts to (`Playback`), its playlist and folder, the tracks
+//! picked, its picture's adjustments, its delays, Skip, its notes and what
+//! the API reads of it. Nothing here draws: a `BlockView` draws a block,
+//! and what its controls do, they run as commands on it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{App, AppContext, Context, EventEmitter, SharedString, Task};
+
+use super::osd::Osd;
+use super::playback::Playback;
+use super::playlist::Playlist;
+use crate::api::events::cues;
+use crate::api::{self, Id, Invocation, Run};
+use crate::media::decoder::MediaInfo;
+use crate::media::picking::{Carried, Picked, Wanted};
+use crate::media::player::Tick;
+use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
+use crate::progress::{self, Kept, Note};
+use crate::recents;
+use crate::settings::{AudioDevice, OverVideo, Settings};
+use crate::ui::framing::{Adjustments, Framing};
+
+/// What a block tells whoever draws it.
+pub enum BlockEvent {
+    /// It opened another file in place of the one it played, whose
+    /// pictures, which may have been drawn, are these: to release as
+    /// drawn ones are.
+    Reopened(Vec<Picture>),
+    /// Open Picture in Picture (`true`), or close it.
+    PictureInPicture(bool),
+    /// It was told where to play (`cast_to`): its cast menu has done.
+    CastTo,
+}
+
+/// Where Picture in Picture is, as the view drawing the block says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureInPicture {
+    #[default]
+    Closed,
+    /// Asked for, not yet showing.
+    Opening,
+    Open,
+}
+
+pub struct Block {
+    /// What the API knows it by, from window to window.
+    id: Id,
+    /// What it's called, besides its id, if it's been named.
+    label: Option<String>,
+    /// The player here, and the device it plays on instead while it casts.
+    pub(super) playback: Playback,
+    pub(super) title: SharedString,
+    /// The files before and after this one in its folder, for the previous
+    /// and next buttons; `None` while the folder is being listed.
+    neighbors: Option<Neighbors>,
+    /// Lists the folder (`find_neighbors`).
+    finding_neighbors: Task<()>,
+    /// The files opened with this one, to play one after another, as
+    /// Settings → Playback can have them; for the previous and next
+    /// buttons in place of its folder's.
+    pub(super) playlist: Option<Playlist>,
+    /// Going on to the next file at the end of this one is called off, as
+    /// its countdown's cross does (`stay`).
+    pub(super) stays: bool,
+    /// Where the seek bar is dragged to, until it plays from there.
+    pub(super) scrub: Option<f64>,
+    /// The panels it shows over its video.
+    over_video: OverVideo,
+    /// A note on what a shortcut did, and when it was shown.
+    pub(super) osd: Option<(Osd, Instant)>,
+    /// The subtitles hidden with a shortcut, to show again.
+    pub(super) hidden_subtitles: Option<usize>,
+    /// The tracks picked in its file, since it opened or before, as
+    /// `progress` keeps them for it.
+    pub(super) picked: Picked,
+    /// The languages picked in the files it played before this one, for
+    /// those it plays in their place.
+    carried: Carried,
+    /// How the picture is turned, reshaped and cropped.
+    pub(super) adjustments: Adjustments,
+    /// The console, while it shows: what keeps it up to date.
+    pub(super) console: Option<Task<()>>,
+    /// Picture in Picture, as the view drawing it says.
+    pub(super) picture_in_picture: PictureInPicture,
+    /// The output it plays through of its own, picked for it, instead of
+    /// its window's: the app's, or a display's speakers. It takes it along
+    /// to another window.
+    pub(super) sound: Option<AudioDevice>,
+    /// The speakers of the display its window follows, which it plays
+    /// through unless it has an output of its own.
+    pub(super) display_sound: Option<AudioDevice>,
+}
+
+impl EventEmitter<BlockEvent> for Block {}
+
+/// What the API knows a block by.
+impl Block {
+    pub fn id(&self) -> Id {
+        self.id
+    }
+
+    /// Run `command` on this block, given `args` (null for none), once the
+    /// event is handled: what its controls do.
+    pub(super) fn send(&self, command: &str, args: serde_json::Value, cx: &mut App) {
+        send(self.id, command, args, cx);
+    }
+
+    /// Run on this block what `run` runs on the block in front, as a menu
+    /// item does.
+    pub(super) fn send_run(&self, Run(invocation): Run, cx: &mut App) {
+        self.send(&invocation.command, invocation.args, cx);
+    }
+
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    /// Label the block, or take its label away: its header shows the label
+    /// in place of the file's name.
+    pub fn set_label(&mut self, label: Option<String>, cx: &mut Context<Self>) {
+        self.label = label;
+        cx.notify();
+    }
+
+    /// What its header calls it: its label, else its file's name.
+    pub fn header_title(&self) -> SharedString {
+        self.label
+            .clone()
+            .map_or_else(|| self.title.clone(), SharedString::from)
+    }
+
+    /// Where it is, as the cues set on it watch it: none until its file
+    /// has opened.
+    pub fn moment(&self) -> Option<cues::Moment> {
+        let player = self.playback.local();
+        if !player.is_known() {
+            return None;
+        }
+        let (seeks, _) = self.playback.seeks();
+        Some(cues::Moment {
+            time: self.position(),
+            moves: [self.playback.openings(), seeks, player.serial()],
+            duration: self.duration(),
+            frame_rate: player.info().and_then(|info| info.frame_rate),
+        })
+    }
+
+    /// Tell the cues set on it those it has reached, as it ticked.
+    fn watch_cues(&self, cx: &mut App) {
+        if cues::watched(self.id, cx)
+            && let Some(now) = self.moment()
+        {
+            cues::see(self.id, now, cx);
+        }
+    }
+}
+
+/// Run `command` on the block `id`, given `args` (null for none), once the
+/// event is handled.
+pub(super) fn send(id: Id, command: &str, args: serde_json::Value, cx: &mut App) {
+    let invocation = Invocation::new(command)
+        .with_args(args)
+        .on_block(id.to_string());
+    api::dispatch(invocation, cx);
+}
+
+/// The tracks to play as `source` opens: those picked in it before, if
+/// Settings say to resume files, else in the languages Settings prefer.
+fn wanted(source: &Source, cx: &App) -> Wanted {
+    let picked = match source {
+        Source::File(path) => progress::kept(path, cx).picked,
+        Source::Url(_) => Picked::default(),
+    };
+    let languages = &cx.global::<Settings>().languages;
+    Wanted {
+        picked,
+        audio_languages: languages.audio.clone(),
+        subtitle_languages: languages.subtitles.clone(),
+        forced_language: None,
+    }
+}
+
+impl Block {
+    /// A block for `source`, playing from the moment it opens if
+    /// `autoplay`.
+    pub fn new(source: Source, autoplay: bool, mixer: Option<Arc<Mixer>>, cx: &App) -> Self {
+        let title = source.name().into();
+        let settings = cx.global::<Settings>();
+        let wanted = wanted(&source, cx);
+        let picked = wanted.picked;
+        let playback = Playback::open(
+            source,
+            mixer,
+            PlayerOptions {
+                autoplay,
+                looping: settings.loop_by_default,
+                volume: settings.default_volume(),
+                max_short_side: settings.max_resolution.short_side(),
+                hardware_decoding: settings.hardware_decoding,
+                live_recording: settings.live_recording(),
+                wanted,
+            },
+        );
+        Self {
+            id: Id::next(),
+            label: None,
+            playback,
+            title,
+            neighbors: None,
+            finding_neighbors: Task::ready(()),
+            playlist: None,
+            stays: false,
+            scrub: None,
+            over_video: settings.over_video,
+            osd: None,
+            hidden_subtitles: None,
+            picked,
+            carried: Carried::default(),
+            adjustments: Adjustments::default(),
+            console: None,
+            picture_in_picture: PictureInPicture::Closed,
+            sound: None,
+            display_sound: None,
+        }
+    }
+
+    /// Find the files before and after this one in its folder, in the
+    /// background: the folder may be on a network drive.
+    pub fn find_neighbors(&mut self, cx: &mut Context<Self>) {
+        self.neighbors = None;
+        let source = self.playback.local().source().clone();
+        let listing = cx.background_spawn(async move { source.neighbors() });
+        self.finding_neighbors = cx.spawn(async move |this, cx| {
+            let neighbors = listing.await;
+            this.update(cx, |this, cx| {
+                this.neighbors = Some(neighbors);
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    /// Its folder has been looked through, for the files before and after.
+    #[cfg(test)]
+    pub fn knows_neighbors(&self) -> bool {
+        self.neighbors.is_some()
+    }
+
+    /// Play `sources`, the first of which it plays, one after another;
+    /// none for fewer than two.
+    pub fn set_playlist(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
+        self.playlist = Playlist::new(sources);
+        cx.notify();
+    }
+
+    /// Where what it plays is in its playlist, as its header says: "2 of
+    /// 5"; none without one.
+    pub fn playlist_counter(&self) -> Option<String> {
+        self.playlist.as_ref().map(Playlist::counter)
+    }
+
+    /// There's a file before (`-1`) or after (`1`) this one: in its
+    /// playlist, if it has one, else in its folder, once looked through.
+    pub fn has_beside(&self, direction: i32) -> bool {
+        if let Some(playlist) = &self.playlist {
+            return playlist.beside(direction).is_some();
+        }
+        self.neighbors.as_ref().is_some_and(|neighbors| {
+            if direction < 0 {
+                neighbors.previous.is_some()
+            } else {
+                neighbors.next.is_some()
+            }
+        })
+    }
+
+    /// Play the media file before (`-1`) or after (`1`) this one instead:
+    /// in its playlist, if it has one, else in its folder (`play_instead`).
+    /// Without one, say so, as only a shortcut gets here then.
+    pub fn open_neighbor(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let side = if direction < 0 { "previous" } else { "next" };
+        if let Some(playlist) = &mut self.playlist {
+            match playlist.step(direction) {
+                Some(source) => {
+                    let playing = self.is_playing();
+                    self.switch_to(source, playing, cx);
+                }
+                None => self.note(format!("No {side} file in its playlist"), cx),
+            }
+            return;
+        }
+        let Some(neighbors) = &self.neighbors else {
+            self.note("Still looking through its folder", cx);
+            return;
+        };
+        let neighbor = if direction < 0 {
+            neighbors.previous.clone()
+        } else {
+            neighbors.next.clone()
+        };
+        let Some(path) = neighbor else {
+            self.note(format!("No {side} file in its folder"), cx);
+            return;
+        };
+        self.play_instead(path, cx);
+    }
+
+    /// The file in its folder numbered one more than this one, where there's
+    /// one (`Neighbors::next_episode`).
+    pub(super) fn next_episode(&self) -> Option<&Path> {
+        self.neighbors.as_ref()?.next_episode(self.file()?)
+    }
+
+    /// Once this file has played to its end, play on, playing, as
+    /// `State::plays_on` says (`skip`): the next file in its playlist, if it has
+    /// one, else its next episode in its folder (`Neighbors::next_episode`).
+    /// A file in a playlist that can't play while it's set to gives way to
+    /// the next, saying so.
+    fn play_on(&mut self, cx: &mut Context<Self>) {
+        let failed = self.playlist.is_some()
+            && self.casting().is_none()
+            && self.playback.local().failed_playing();
+        if !(self.playback.played_out() || failed) || !self.skip_state(cx).plays_on() {
+            return;
+        }
+        let failed = failed.then(|| self.title.clone());
+        let next = match &mut self.playlist {
+            Some(playlist) => playlist.step(1),
+            None => self
+                .next_episode()
+                .map(|next| Source::File(next.to_owned())),
+        };
+        if let Some(next) = next {
+            self.switch_to(next, true, cx);
+            if let Some(title) = failed {
+                self.note(format!("Couldn't play {title}"), cx);
+            }
+        }
+    }
+
+    /// The media files in its file's folder, by name, once it has been
+    /// looked through; none for a stream.
+    pub fn folder_files(&self) -> Option<&[PathBuf]> {
+        self.neighbors
+            .as_ref()
+            .map(|neighbors| neighbors.all.as_slice())
+    }
+
+    /// Its file's path; none for a stream.
+    pub fn file(&self) -> Option<&Path> {
+        match self.playback.local().source() {
+            Source::File(path) => Some(path),
+            Source::Url(_) => None,
+        }
+    }
+
+    /// Play `path` instead, at the same volume, muted and looping as this
+    /// file is, and playing if it is (or files start playing). In its
+    /// playlist, it plays on from there; not, it ends the playlist.
+    pub fn play_instead(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let source = Source::File(path);
+        if self
+            .playlist
+            .as_mut()
+            .is_some_and(|playlist| !playlist.go_to(&source))
+        {
+            self.playlist = None;
+        }
+        let playing = self.is_playing();
+        self.switch_to(source, playing, cx);
+    }
+
+    /// Play `source` instead, at the same volume, muted and looping as this
+    /// file is, and playing if `playing` (or files start playing): in the
+    /// languages picked in this one, its subtitles hidden if they are, and
+    /// with its delays, where it has none of its own. The pictures of the
+    /// one it played go to whoever drew them (`BlockEvent::Reopened`).
+    pub(super) fn switch_to(&mut self, source: Source, playing: bool, cx: &mut Context<Self>) {
+        if let Source::File(path) = &source {
+            recents::note_file(path, cx);
+        }
+        log::info!("opening {source}");
+        // The file it played is left where it was, to resume.
+        progress::note(self.progress(), true, cx);
+        // A cast goes on with the new file, which waits here meanwhile.
+        let casting = self.casting().cloned();
+        let settings = cx.global::<Settings>();
+        let autoplay = playing || settings.autoplay;
+        let player = self.playback.local();
+        let info = player.info();
+        let tracks = info
+            .as_deref()
+            .map_or(&[][..], |info| info.tracks.as_slice());
+        self.carried = std::mem::take(&mut self.carried).on(self.picked, tracks);
+        let delays = (player.audio_delay(), player.subtitle_delay());
+        let wanted = wanted(&source, cx);
+        // Those picked in it, not those carried, are kept for it.
+        self.picked = wanted.picked;
+        let wanted = wanted.carrying(&self.carried);
+        let options = PlayerOptions {
+            autoplay: autoplay && casting.is_none(),
+            looping: player.is_looping(),
+            volume: player.volume(),
+            max_short_side: settings.max_resolution.short_side(),
+            hardware_decoding: settings.hardware_decoding,
+            live_recording: settings.live_recording(),
+            wanted,
+        };
+        let muted = player.is_muted();
+        let pictures = self.playback.take_pictures();
+        self.title = source.name().into();
+        self.playback.reopen(source, options);
+        self.adjustments = Adjustments::default();
+        self.resume(cx);
+        self.carry_delays(delays);
+        self.find_neighbors(cx);
+        self.playback.set_muted(muted);
+        self.scrub = None;
+        self.hidden_subtitles = None;
+        self.osd = None;
+        self.stays = false;
+        if let Some(device) = casting {
+            self.cast_once_known(device, autoplay, cx);
+        }
+        cx.emit(BlockEvent::Reopened(pictures));
+        cx.notify();
+    }
+
+    /// Hear and show its file `delays` (audio's, subtitles') late, as the
+    /// one it played before was, where this one has none of its own.
+    fn carry_delays(&mut self, (audio, subtitles): (f64, f64)) {
+        let player = self.playback.local();
+        let own = (player.audio_delay(), player.subtitle_delay());
+        if own.0 == 0.0 {
+            self.playback.set_audio_delay(audio);
+        }
+        if own.1 == 0.0 {
+            self.playback.set_subtitle_delay(subtitles);
+        }
+    }
+
+    /// How the video shows, once its size is known: turned as the file
+    /// says, then as adjusted here.
+    pub fn framing(&self) -> Option<Framing> {
+        self.framing_for(self.playback.local().info().as_deref())
+    }
+
+    pub(super) fn framing_for(&self, info: Option<&MediaInfo>) -> Option<Framing> {
+        let info = info?;
+        let size = info
+            .video_size
+            .or_else(|| self.playback.local().frame().map(|frame| frame.size()))?;
+        let ycbcr = info.video_details.as_ref().and_then(|video| video.ycbcr);
+        Framing::new(size, info.orientation, &self.adjustments)
+            .map(|framing| framing.with_ycbcr(ycbcr))
+    }
+
+    /// How pictures look changed (gamma). Surfaces take it as they are
+    /// drawn and new frames as they are converted, so only a paused video
+    /// showing a converted image needs its frame decoded again.
+    pub fn picture_settings_changed(&mut self, cx: &App) {
+        self.playback.refresh_picture();
+        self.send_cast_changes(cx);
+    }
+
+    /// Move playback along, as its window draws a frame: frame queues, end
+    /// of file, looping; and tell the cues set on it where it is. What it
+    /// hands back, the view drawing it takes: the picture it retired, and
+    /// whether anything moves.
+    pub(super) fn tick(&mut self, cx: &mut App) -> Tick {
+        let tick = self.playback.tick();
+        self.watch_cues(cx);
+        tick
+    }
+
+    /// Keeps playback moving (frame queues, end of file, looping) while the
+    /// window isn't drawing, for example when it is minimized; and plays
+    /// on once it has played to its end (`play_on`). The picture it
+    /// retired, for the view drawing it to release (`BlockView::retire`).
+    pub fn background_tick(&mut self, cx: &mut Context<Self>) -> Option<Picture> {
+        let was_playing = self.playback.local().is_playing();
+        let tick = self.tick(cx);
+        if tick.retired.is_some() || was_playing != self.playback.local().is_playing() {
+            cx.notify();
+        }
+        self.play_on(cx);
+        tick.retired
+    }
+
+    /// Where its file is, of how long, once it has opened, and how it's
+    /// set to play (the tracks picked in it, its picture's adjustments and
+    /// its delays): to resume it there, as it was. Only files, not streams.
+    pub fn progress(&self) -> Option<Note> {
+        let player = self.playback.local();
+        let Source::File(path) = player.source() else {
+            return None;
+        };
+        Some(Note {
+            file: path.clone(),
+            position: self.position(),
+            duration: self.duration()?,
+            kept: Kept {
+                picked: self.picked,
+                picture: self.adjustments,
+                audio_delay: player.audio_delay(),
+                subtitle_delay: player.subtitle_delay(),
+            },
+        })
+    }
+
+    /// Start its file where it was left, as it was set to play, if Settings
+    /// say to and it played lately (`progress::KEEP_DAYS`). Its tracks are
+    /// picked as it opens (`wanted`).
+    pub fn resume(&mut self, cx: &mut Context<Self>) {
+        let Source::File(path) = self.playback.local().source() else {
+            return;
+        };
+        let (kept, position) = (progress::kept(path, cx), progress::recall(path, cx));
+        self.adjustments = kept.picture;
+        self.playback.set_audio_delay(kept.audio_delay);
+        self.playback.set_subtitle_delay(kept.subtitle_delay);
+        let Some(position) = position else {
+            return;
+        };
+        self.playback.seek(position);
+        self.note_change(format!("Resumed at {}", format_time(position)), cx);
+    }
+
+    /// Play into `mixer` from now on: that of `device`, its own output, or
+    /// with `None` its window's; `display`, the speakers its window
+    /// follows, if any.
+    pub fn play_into(
+        &mut self,
+        mixer: Option<Arc<Mixer>>,
+        device: Option<AudioDevice>,
+        display: Option<AudioDevice>,
+    ) {
+        self.playback.set_mixer(mixer);
+        self.display_sound = display;
+        self.sound = device;
+    }
+
+    /// The output it plays through of its own, if any.
+    pub fn sound_device(&self) -> Option<&AudioDevice> {
+        self.sound.as_ref()
+    }
+
+    /// The panels it shows over its video.
+    pub fn over_video(&self) -> OverVideo {
+        self.over_video
+    }
+
+    /// Show the panels `shown` has over its video, and hide the others.
+    pub fn set_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
+        self.over_video = shown;
+        cx.notify();
+    }
+
+    /// Whether Picture in Picture shows it.
+    pub fn in_picture_in_picture(&self) -> bool {
+        self.picture_in_picture == PictureInPicture::Open
+    }
+
+    /// Where Picture in Picture is, as the view drawing it says.
+    pub(super) fn set_picture_in_picture(&mut self, now: PictureInPicture, cx: &mut Context<Self>) {
+        if self.picture_in_picture != now {
+            self.picture_in_picture = now;
+            cx.notify();
+        }
+    }
+
+    /// Show it in Picture in Picture, or in its block again, as `turn` has
+    /// it, given whether it does or is about to: the view drawing it opens
+    /// it (`BlockEvent::PictureInPicture`). Where it can't, it says why.
+    pub fn turn_picture_in_picture(
+        &mut self,
+        turn: impl FnOnce(bool) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.picture_in_picture != PictureInPicture::Closed;
+        if turn(open) == open {
+            return;
+        }
+        if open {
+            cx.emit(BlockEvent::PictureInPicture(false));
+            return;
+        }
+        if !crate::ui::pip::supported() {
+            self.note(
+                if cfg!(target_os = "macos") {
+                    "Picture in Picture needs macOS 12 or later"
+                } else {
+                    "No Picture in Picture on this system"
+                },
+                cx,
+            );
+            return;
+        }
+        if self.casts_picture() {
+            self.note("The picture plays on the device it casts to", cx);
+            return;
+        }
+        if self.playback.local().frame().is_none() {
+            self.note("No picture for Picture in Picture", cx);
+            return;
+        }
+        self.picture_in_picture = PictureInPicture::Opening;
+        cx.emit(BlockEvent::PictureInPicture(true));
+    }
+
+    /// Drawing it panicked: it's failed, as a file that can't be decoded
+    /// has, saying `why`.
+    pub(super) fn fail(&mut self, why: String) {
+        self.playback.fail(why);
+    }
+}
+
+/// `seconds` as a block says a time: `1:02:05`, or `0:59` under an hour.
+pub fn format_time(seconds: f64) -> String {
+    let total = seconds.max(0.0).floor() as u64;
+    let (h, m, s) = (total / 3600, (total / 60) % 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/block.rs"]
+mod tests;

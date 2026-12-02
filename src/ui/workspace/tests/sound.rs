@@ -36,7 +36,7 @@ fn sound(
                 .blocks
                 .iter()
                 .filter_map(|block| {
-                    let view = block.view.read(cx);
+                    let view = block.block.read(cx);
                     let own = view.sound_device().map(|device| device.name.clone());
                     Some((view.player().mixer()?, own.or_else(|| display.clone())))
                 })
@@ -111,7 +111,7 @@ fn a_blocks_menu_says_where_its_picture_and_its_sound_play(cx: &mut TestAppConte
 
     // Cast with its sound: that's where both play.
     let view = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].view.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.cast_to(Some(tv.clone()), cx));
     cx.run_until_parked();
@@ -184,7 +184,7 @@ fn a_blocks_picture_cast_checks_no_display(cx: &mut TestAppContext) {
     click(&mut cx, "cast");
 
     let view = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].view.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.cast_to(Some(tv.clone()), cx));
     cx.run_until_parked();
@@ -287,7 +287,7 @@ fn a_block_plays_through_an_output_of_its_own(cx: &mut TestAppContext) {
     let name = |window: WindowHandle<Workspace>, at: usize, cx: &VisualTestContext| {
         window
             .read_with(cx, |workspace, cx| {
-                workspace.blocks[at].view.read(cx).id().to_string()
+                workspace.blocks[at].block.read(cx).id().to_string()
             })
             .unwrap()
     };
@@ -346,7 +346,7 @@ fn a_block_closed_lets_go_of_its_output(cx: &mut TestAppContext) {
     let outputs = |cx: &mut VisualTestContext| cx.update(|_, cx| AudioEngine::other_outputs(cx));
     let names: Vec<String> = window
         .read_with(&cx, |workspace, cx| {
-            let views = workspace.blocks.iter().map(|block| block.view.read(cx));
+            let views = workspace.blocks.iter().map(|block| block.block.read(cx));
             views.map(|view| view.id().to_string()).collect()
         })
         .unwrap();
@@ -689,7 +689,7 @@ fn a_blocks_menu_checks_the_speakers_its_window_follows(cx: &mut TestAppContext)
     let phantom = fake.add("Phantom", Shows::Sound);
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
     let view = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].view.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.cast_to(Some(phantom.clone()), cx));
     cx.run_until_parked();

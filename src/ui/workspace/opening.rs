@@ -15,7 +15,7 @@ use crate::api::Id;
 use crate::media::Source;
 use crate::media::playlist_file;
 use crate::media::source::{kind_of, media_in};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::recents;
 use crate::settings::{Settings, SeveralFiles};
 use crate::ui::open_url::{OpenUrlDialog, OpenUrlEvent};
@@ -93,7 +93,7 @@ impl Workspace {
         let mixer = self.mixer(cx);
         let shown = self.over_video;
         let (mut opened, mut ids) = (Vec::new(), Vec::new());
-        for Block {
+        for ToOpen {
             source,
             playlist,
             from,
@@ -106,19 +106,18 @@ impl Workspace {
             }) {
                 recents::note_file(path, cx);
             }
-            let graveyard = self.graveyard.clone();
             let mixer = mixer.clone();
-            let view = cx.new(|cx| {
-                let mut view = PlayerView::new(source, autoplay, mixer, graveyard, cx);
-                view.set_over_video(shown, cx);
-                view.set_playlist(playlist, cx);
-                view.resume(cx);
-                view.find_neighbors(cx);
-                view
+            let block = cx.new(|cx| {
+                let mut block = Block::new(source, autoplay, mixer, cx);
+                block.set_over_video(shown, cx);
+                block.set_playlist(playlist, cx);
+                block.resume(cx);
+                block.find_neighbors(cx);
+                block
             });
-            opened.push(view.entity_id());
-            ids.push(view.read(cx).id());
-            self.add_block(view, cx);
+            opened.push(block.entity_id());
+            ids.push(block.read(cx).id());
+            self.add_block(block, cx);
         }
         // What's opened shows, with the blocks there already.
         self.maximized = None;
@@ -224,7 +223,7 @@ fn expand(sources: Vec<Source>, kind: Option<file_types::Kind>) -> Vec<Listed> {
 /// A block to open: what it plays first, the playlist it plays in turn (if
 /// more than that), and the playlist file that listed them.
 #[derive(Debug, PartialEq, Eq)]
-struct Block {
+struct ToOpen {
     source: Source,
     playlist: Vec<Source>,
     from: Option<PathBuf>,
@@ -233,7 +232,7 @@ struct Block {
 /// The one block `listed` opens in, playing them all in turn, what a
 /// playlist file lists among the rest; none if there's nothing to play.
 /// A playlist file alone is noted as the one opened.
-fn to_blocks_as_playlist(listed: Vec<Listed>) -> Option<Block> {
+fn to_blocks_as_playlist(listed: Vec<Listed>) -> Option<ToOpen> {
     let from = match listed.as_slice() {
         [Listed::List { from, .. }] => from.clone(),
         _ => None,
@@ -247,7 +246,7 @@ fn to_blocks_as_playlist(listed: Vec<Listed>) -> Option<Block> {
         })
         .collect();
 
-    Some(Block {
+    Some(ToOpen {
         source: playlist.first()?.clone(),
         playlist,
         from,
@@ -256,16 +255,16 @@ fn to_blocks_as_playlist(listed: Vec<Listed>) -> Option<Block> {
 
 /// The blocks `listed` opens in, a block each, but a playlist file's in
 /// one, playing what it lists in turn.
-fn to_blocks(listed: Vec<Listed>) -> Vec<Block> {
+fn to_blocks(listed: Vec<Listed>) -> Vec<ToOpen> {
     listed
         .into_iter()
         .filter_map(|listed| match listed {
-            Listed::One(source) => Some(Block {
+            Listed::One(source) => Some(ToOpen {
                 source,
                 playlist: Vec::new(),
                 from: None,
             }),
-            Listed::List { from, sources } => sources.first().cloned().map(|source| Block {
+            Listed::List { from, sources } => sources.first().cloned().map(|source| ToOpen {
                 source,
                 playlist: sources,
                 from,

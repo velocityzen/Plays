@@ -61,14 +61,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(block) = self
-            .blocks
-            .iter()
-            .find(|block| block.view.entity_id() == id)
-        else {
+        let Some(block) = self.blocks.iter().find(|block| block.id() == id) else {
             return;
         };
-        let label = block.view.read(cx).label().map(str::to_owned);
+        let label = block.block.read(cx).label().map(str::to_owned);
         self.ask(
             "rename-block",
             "Rename Block",
@@ -135,7 +131,7 @@ impl Workspace {
     fn block_label_taken(&self, label: &str, id: EntityId, cx: &App) -> bool {
         self.blocks
             .iter()
-            .any(|block| block.view.entity_id() != id && block.view.read(cx).label() == Some(label))
+            .any(|block| block.id() != id && block.block.read(cx).label() == Some(label))
             || block_label_taken(label, id, cx)
     }
 }

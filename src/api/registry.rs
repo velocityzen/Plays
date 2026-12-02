@@ -9,7 +9,7 @@ use super::args::{self, Arg};
 use super::commands;
 use super::target::Target;
 use super::{Error, Source};
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::ui::workspace::Workspace;
 use crate::ui::workspace::all::Players;
 
@@ -82,8 +82,8 @@ impl Args<'_> {
 
 type WindowFn = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
 type WindowWithFn = fn(Args, &mut Workspace, &mut Window, &mut Context<Workspace>) -> Outcome;
-type BlockFn = fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>);
-type BlockWithFn = fn(Args, &mut PlayerView, &mut Window, &mut Context<PlayerView>) -> Outcome;
+type BlockFn = fn(&mut Block, &mut Window, &mut Context<Block>);
+type BlockWithFn = fn(Args, &mut Block, &mut Window, &mut Context<Block>) -> Outcome;
 type PlayersFn = fn(&Players, &mut App);
 type PlayersWithFn = fn(Args, &Players, &mut App) -> Outcome;
 type CustomFn = fn(Args, &Target, &mut App) -> Outcome;

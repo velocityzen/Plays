@@ -21,7 +21,7 @@ use super::Error;
 use super::events::EventKind;
 use super::registry::{Args, Outcome, Spec};
 use crate::media::tracks::TrackKind;
-use crate::player::PlayerView;
+use crate::player::Block;
 use crate::ui::workspace::all::Players;
 
 /// Every namespace's commands.
@@ -157,8 +157,8 @@ fn no_track(number: Option<usize>) -> Error {
 fn select_track(
     args: Args,
     kind: TrackKind,
-    player: &mut PlayerView,
-    cx: &mut Context<PlayerView>,
+    player: &mut Block,
+    cx: &mut Context<Block>,
 ) -> Outcome {
     let Track { number } = args.read()?;
     if player.select_track_number(kind, number, cx) {

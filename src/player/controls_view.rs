@@ -11,8 +11,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Corner, Div, Pixels, SharedString, Window, canvas, div, px};
 use serde_json::{Value, json};
 
-use super::tracks::{close_tracks, has_track_choice};
-use super::{PlayerView, Reveal};
+use super::block::{Block, format_time};
+use super::block_view::{BlockView, Reveal};
+use super::tracks::has_track_choice;
 use crate::media::chapters::{self, Chapter};
 use crate::media::decoder::MediaInfo;
 use crate::media::player::LIVE_NEAR;
@@ -172,21 +173,57 @@ fn measure(width: Rc<Cell<Option<Pixels>>>) -> impl IntoElement {
     .size_full()
 }
 
-impl PlayerView {
-    pub(super) fn render_controls(
+/// The controls' own part of drawing a block: what's in use on them, and
+/// how much room they had.
+#[derive(Default)]
+pub struct BlockControlsView {
+    /// The seek bar is being dragged.
+    seek_drag: Rc<Cell<bool>>,
+    /// The volume slider is being dragged.
+    volume_drag: Rc<Cell<bool>>,
+    /// How wide the row under the seek bar was as it was last drawn, for
+    /// the controls it has room for.
+    width: Rc<Cell<Option<Pixels>>>,
+    /// The audio and subtitle track menu is open.
+    pub(super) tracks_open: bool,
+    /// The menu of devices to cast to is open.
+    pub(super) cast_open: bool,
+    /// The mouse is over them, which keeps them showing while it rests
+    /// there.
+    pub(super) hovered: bool,
+}
+
+impl BlockControlsView {
+    /// Whether something on them is in use: a slider dragged, or a menu
+    /// open; they show wherever the mouse is meanwhile.
+    pub(super) fn in_use(&self) -> bool {
+        self.seek_drag.get() || self.volume_drag.get() || self.tracks_open || self.cast_open
+    }
+
+    /// They're hidden: the mouse isn't over them, and no menu is open from
+    /// them.
+    pub(super) fn close(&mut self) {
+        self.hovered = false;
+        self.tracks_open = false;
+        self.cast_open = false;
+    }
+
+    /// The controls of `block`.
+    pub(super) fn render(
         &self,
+        block: &Block,
         reveal: &Reveal,
         info: Option<&MediaInfo>,
         theme: &Theme,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &Context<BlockView>,
     ) -> Div {
         let live = info.is_some_and(|i| i.live);
         // A live stream skips only within what its server keeps.
         let fixed = live && !info.is_some_and(|i| i.seeks_back);
-        let behind = self.behind_live().filter(|&behind| behind > LIVE_NEAR);
-        let duration = self.duration();
-        let position = self.bar_position();
+        let behind = block.behind_live().filter(|&behind| behind > LIVE_NEAR);
+        let duration = block.duration();
+        let position = block.bar_position();
         let progress = duration
             .filter(|d| *d > 0.0)
             .map_or(0.0, |d| (position / d) as f32);
@@ -199,15 +236,15 @@ impl PlayerView {
             Some(d) if cx.global::<Settings>().chapter_marks => chapters::marks(chapters, d),
             _ => Vec::new(),
         };
-        let tip = self.chapter_tip(duration, cx);
-        let play_icon = if self.is_playing() {
+        let tip = chapter_tip(block, duration, cx);
+        let play_icon = if block.is_playing() {
             "pause"
-        } else if self.has_ended() {
+        } else if block.has_ended() {
             "replay"
         } else {
             "play"
         };
-        let cast = self.render_cast_button(info, theme, window, cx);
+        let cast = self.render_cast_button(block, info, theme, window, cx);
         let shown = self.fitting_controls(live, info, cast.is_some());
         let shows = |control| shown.contains(&control);
 
@@ -238,7 +275,7 @@ impl PlayerView {
                             .flex()
                             .items_center()
                             .gap(CONTROLS_BUTTON_GAP)
-                            .child(measure(self.controls_width.clone()))
+                            .child(measure(self.width.clone()))
                             // The time and the buttons on the right take equal
                             // room, so the transport is in the middle.
                             .child(if shows(Control::Time) {
@@ -246,8 +283,8 @@ impl PlayerView {
                             } else {
                                 div().flex_1().min_w_0()
                             })
-                            .child(self.render_transport(fixed, play_icon, &shown, cx))
-                            .child(self.render_buttons(info, cast, &shown, theme, cx)),
+                            .child(render_transport(block, fixed, play_icon, &shown, cx))
+                            .child(self.render_buttons(block, info, cast, &shown, theme, cx)),
                     ),
             )
     }
@@ -260,7 +297,7 @@ impl PlayerView {
         notches: Vec<f32>,
         tip: Option<impl Fn(f32) -> Option<SharedString> + 'static>,
         theme: &Theme,
-        cx: &mut Context<Self>,
+        cx: &Context<BlockView>,
     ) -> Div {
         div().px_1().debug_selector(|| "seek".into()).child(
             Slider::new("seek", progress, self.seek_drag.clone())
@@ -268,22 +305,8 @@ impl PlayerView {
                 .fill(theme.accent)
                 .notches(notches)
                 .when_some(tip, Slider::tip)
-                .on_change(cx.listener(Self::on_seek)),
+                .on_change(cx.listener(BlockView::on_seek)),
         )
-    }
-
-    /// The name of the chapter at each point along the seek bar, from 0 to
-    /// 1, while Settings mark them on it.
-    fn chapter_tip(
-        &self,
-        duration: Option<f64>,
-        cx: &App,
-    ) -> Option<impl Fn(f32) -> Option<SharedString> + 'static> {
-        let marked = cx.global::<Settings>().chapter_marks;
-        let duration = duration.filter(|_| marked)?;
-        // The tip keeps what the file holds, so it's had again.
-        let info = self.playback.local().info()?;
-        Some(move |at: f32| chapter_name(&info.chapters, f64::from(at) * duration).map(Into::into))
     }
 
     /// The controls it has, as many as its row had room for as it was last
@@ -299,7 +322,7 @@ impl PlayerView {
                 _ => true,
             })
             .collect();
-        match self.controls_width.get() {
+        match self.width.get() {
             Some(width) => fitting(&present, width),
             None => present,
         }
@@ -309,14 +332,15 @@ impl PlayerView {
     /// and the volume.
     fn render_buttons(
         &self,
+        block: &Block,
         info: Option<&MediaInfo>,
         cast: Option<AnyElement>,
         shown: &[Control],
         theme: &Theme,
-        cx: &mut Context<Self>,
+        cx: &Context<BlockView>,
     ) -> Div {
         let shows = |control| shown.contains(&control);
-        let player = self.playback.local();
+        let player = block.player();
         let volume_icon = if player.is_muted() || player.volume() == 0.0 {
             "mute"
         } else {
@@ -372,7 +396,7 @@ impl PlayerView {
                                 self.volume_drag.clone(),
                             )
                             .overlay()
-                            .on_change(cx.listener(Self::on_volume)),
+                            .on_change(cx.listener(BlockView::on_volume)),
                         ),
                 )
             })
@@ -384,14 +408,14 @@ impl PlayerView {
         &self,
         info: &MediaInfo,
         theme: &Theme,
-        cx: &mut Context<Self>,
+        cx: &Context<BlockView>,
     ) -> Popover {
         let subtitles_on = info.subtitle_track.is_some();
         let button = Button::icon("tracks", "subtitles")
             .overlay()
             .selected(subtitles_on)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.tracks_open = !this.tracks_open;
+                this.controls.tracks_open = !this.controls.tracks_open;
                 cx.notify();
             }));
         Popover::new("tracks-backdrop", button)
@@ -399,89 +423,111 @@ impl PlayerView {
             .when(self.tracks_open, |this| {
                 this.menu(self.render_tracks_menu(info, theme, cx))
             })
-            .on_dismiss(cx.listener(close_tracks))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                // Clicks outside the menu close it, and do nothing else.
+                this.controls.tracks_open = false;
+                cx.notify();
+            }))
     }
+}
 
-    /// Of those `shown`, the file before this one in its playlist or folder,
-    /// skip back, play, skip forward, and the file after. Skips go by the
-    /// seek step in Settings, as the arrow keys do; a live stream that's
-    /// `fixed` can't skip.
-    fn render_transport(
-        &self,
-        fixed: bool,
-        play_icon: &'static str,
-        shown: &[Control],
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let shows = |control| shown.contains(&control);
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(CONTROLS_BUTTON_GAP)
-            .when(shows(Control::Previous), |this| {
-                this.child(
-                    Button::icon("previous", "previous")
-                        .overlay()
-                        .disabled(!self.has_beside(-1))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send("block.playback.previous_file", Value::Null, cx);
-                        })),
-                )
-            })
-            .when(shows(Control::SkipBack), |this| {
-                this.child(
-                    Button::icon("skip-back", "skip-back")
-                        .overlay()
-                        .disabled(fixed)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send("block.playback.seek_backward", Value::Null, cx);
-                        })),
-                )
-            })
-            .child(
-                Button::icon("play", play_icon)
+/// The name of the chapter at each point along the seek bar, from 0 to
+/// 1, while Settings mark them on it.
+fn chapter_tip(
+    block: &Block,
+    duration: Option<f64>,
+    cx: &App,
+) -> Option<impl Fn(f32) -> Option<SharedString> + 'static> {
+    let marked = cx.global::<Settings>().chapter_marks;
+    let duration = duration.filter(|_| marked)?;
+    // The tip keeps what the file holds, so it's had again.
+    let info = block.player().info()?;
+    Some(move |at: f32| chapter_name(&info.chapters, f64::from(at) * duration).map(Into::into))
+}
+
+/// Of those `shown`, the file before `block`'s in its playlist or
+/// folder, skip back, play, skip forward, and the file after. Skips go
+/// by the seek step in Settings, as the arrow keys do; a live stream
+/// that's `fixed` can't skip.
+fn render_transport(
+    block: &Block,
+    fixed: bool,
+    play_icon: &'static str,
+    shown: &[Control],
+    cx: &Context<BlockView>,
+) -> Div {
+    let shows = |control| shown.contains(&control);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(CONTROLS_BUTTON_GAP)
+        .when(shows(Control::Previous), |this| {
+            this.child(
+                Button::icon("previous", "previous")
                     .overlay()
+                    .disabled(!block.has_beside(-1))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.play_pause", Value::Null, cx);
+                        this.send("block.playback.previous_file", Value::Null, cx);
                     })),
             )
-            .when(shows(Control::SkipForward), |this| {
-                this.child(
-                    Button::icon("skip-forward", "skip-forward")
-                        .overlay()
-                        .disabled(fixed)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send("block.playback.seek_forward", Value::Null, cx);
-                        })),
-                )
-            })
-            .when(shows(Control::Next), |this| {
-                this.child(
-                    Button::icon("next", "next")
-                        .overlay()
-                        .disabled(!self.has_beside(1))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send("block.playback.next_file", Value::Null, cx);
-                        })),
-                )
-            })
-    }
+        })
+        .when(shows(Control::SkipBack), |this| {
+            this.child(
+                Button::icon("skip-back", "skip-back")
+                    .overlay()
+                    .disabled(fixed)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send("block.playback.seek_backward", Value::Null, cx);
+                    })),
+            )
+        })
+        .child(
+            Button::icon("play", play_icon)
+                .overlay()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send("block.playback.play_pause", Value::Null, cx);
+                })),
+        )
+        .when(shows(Control::SkipForward), |this| {
+            this.child(
+                Button::icon("skip-forward", "skip-forward")
+                    .overlay()
+                    .disabled(fixed)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send("block.playback.seek_forward", Value::Null, cx);
+                    })),
+            )
+        })
+        .when(shows(Control::Next), |this| {
+            this.child(
+                Button::icon("next", "next")
+                    .overlay()
+                    .disabled(!block.has_beside(1))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send("block.playback.next_file", Value::Null, cx);
+                    })),
+            )
+        })
+}
 
+impl BlockView {
     fn on_seek(&mut self, event: &SliderEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(duration) = self.duration() else {
+        let Some(duration) = self.block.read(cx).duration() else {
             return;
         };
         let time = f64::from(event.value) * duration;
         // The bar shows where the slider is until it plays from there,
         // wherever it plays: dragged, it follows here; let go, it seeks.
-        self.scrub = Some(time);
-        match event.slide {
-            Slide::Start => self.playback.begin_scrub(time),
-            Slide::Move => self.playback.scrub(time),
-            Slide::End => self.send("block.playback.seek", json!({"time": time}), cx),
+        let slide = event.slide;
+        self.block.update(cx, |block, cx| match slide {
+            Slide::Start => block.scrub(time, true, cx),
+            Slide::Move => block.scrub(time, false, cx),
+            Slide::End => block.let_go_of_bar(time, cx),
+        });
+        if slide == Slide::End {
+            self.send("block.playback.seek", json!({"time": time}), cx);
         }
-        cx.notify();
     }
 
     /// Dragged, the volume follows; let go, it's set.
@@ -491,12 +537,14 @@ impl PlayerView {
                 let volume = f64::from(event.value) * 100.0;
                 self.send("block.audio.set_volume", json!({"volume": volume}), cx);
             }
-            _ => self.set_volume_to(event.value, cx),
+            _ => self
+                .block
+                .update(cx, |block, cx| block.set_volume_to(event.value, cx)),
         }
     }
 }
 
-impl PlayerView {
+impl BlockControlsView {
     /// The time on the left, after a LIVE badge for a live stream: dim
     /// while it plays `behind` its live edge, and clicked, it goes live.
     fn render_time(
@@ -505,7 +553,7 @@ impl PlayerView {
         behind: bool,
         time_label: String,
         theme: &Theme,
-        cx: &mut Context<Self>,
+        cx: &Context<BlockView>,
     ) -> Div {
         let color = if behind {
             theme.text_muted
@@ -570,16 +618,6 @@ fn chapter_name(chapters: &[Chapter], time: f64) -> Option<String> {
     Some(chapters[index].name(index))
 }
 
-pub fn format_time(seconds: f64) -> String {
-    let total = seconds.max(0.0).floor() as u64;
-    let (h, m, s) = (total / 3600, (total / 60) % 60, total % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
 #[cfg(test)]
-#[path = "tests/controls.rs"]
+#[path = "tests/controls_view.rs"]
 mod tests;

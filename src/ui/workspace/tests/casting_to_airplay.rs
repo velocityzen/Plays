@@ -610,7 +610,7 @@ fn cast_block(
 ) {
     let name = window
         .read_with(cx, |workspace, cx| {
-            workspace.blocks[at].view.read(cx).id().to_string()
+            workspace.blocks[at].block.read(cx).id().to_string()
         })
         .unwrap();
     let args = json!({"device": device.id, "kind": KIND});
@@ -642,7 +642,7 @@ fn a_tv_forgotten_is_cast_to_no_longer(cx: &mut TestAppContext) {
     let casting = |at: usize, cx: &mut VisualTestContext| {
         window
             .read_with(cx, |workspace, cx| {
-                let view = workspace.blocks[at].view.read(cx);
+                let view = workspace.blocks[at].block.read(cx);
                 view.casting().map(|device| device.id.clone())
             })
             .unwrap()

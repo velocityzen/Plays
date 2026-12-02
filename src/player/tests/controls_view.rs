@@ -1,8 +1,8 @@
 use gpui::{TestAppContext, VisualTestContext, px, size};
 
 use super::{
-    Chapter, Control, PRIORITY, behind_label, by_priority, clearance, fitting, format_time, height,
-    row_width, time_label,
+    Chapter, Control, PRIORITY, behind_label, by_priority, clearance, fitting, height, row_width,
+    time_label,
 };
 use crate::ui::components::ComponentSize;
 use crate::ui::testing::{self, fixture, shows};
@@ -36,15 +36,6 @@ fn the_time_says_which_chapter_it_is_in() {
         "not for a file of one part"
     );
     assert_eq!(time_label(5.0, None, &[]), "0:05");
-}
-
-#[test]
-fn formats_times() {
-    assert_eq!(format_time(0.0), "0:00");
-    assert_eq!(format_time(59.9), "0:59");
-    assert_eq!(format_time(61.0), "1:01");
-    assert_eq!(format_time(3725.0), "1:02:05");
-    assert_eq!(format_time(-3.0), "0:00");
 }
 
 #[test]

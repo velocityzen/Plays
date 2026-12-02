@@ -134,7 +134,7 @@ impl Workspace {
         let streams = self
             .blocks
             .iter()
-            .filter(|t| t.view.read(cx).player().is_network())
+            .filter(|t| t.block.read(cx).player().is_network())
             .count();
         let plural = |n: usize, one: &str, many: &str| match n {
             1 => format!("1 {one}"),
