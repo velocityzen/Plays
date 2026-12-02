@@ -685,7 +685,9 @@ flowchart LR
 - `encode.rs`: hardware video encoders only (VideoToolbox, NVENC, VA-API);
   on macOS frames go to VideoToolbox in IOSurface pixel buffers; H.264's
   headers rewritten by `h264_metadata` to say its pixels are square
-- `segments.rs`: copied video cut at its keyframes, else every six seconds
+- `segments.rs`: copied video cut at its keyframes, else every six seconds;
+  where the index lists too few, they're found by reading the file as it's
+  served, its playlist an event playlist that grows
 - `mux.rs`: fragmented MP4, MPEG-TS, ADTS or FLAC, written into memory
 - `hvcc.rs`: HEVC's record given the parameter sets its samples alone carry
 - `job.rs`: segments made three ahead of the device; a seek starts another

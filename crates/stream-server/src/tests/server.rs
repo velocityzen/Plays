@@ -142,6 +142,93 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
     assert!(server.casts().is_empty());
 }
 
+/// The cast `state` is, its segments found as far as `cuts` says.
+fn found_as(state: &CastState, cuts: Arc<segments::Cuts>) -> CastState {
+    CastState {
+        token: state.token.clone(),
+        device: state.device,
+        base: state.base.clone(),
+        file_name: state.file_name.clone(),
+        media: Arc::clone(&state.media),
+        output: Output::Vod(Vod::new(Arc::clone(&state.media), cuts)),
+        variant: Variant {
+            bandwidth: 1,
+            codecs: None,
+            supplemental: None,
+            resolution: None,
+            frame_rate: None,
+            hdr: None,
+        },
+        hls_subtitles: true,
+        request: state.request.clone(),
+        stop: Arc::default(),
+        streams: Mutex::default(),
+        subtitles: Mutex::default(),
+    }
+}
+
+/// A response's text and whether it's to be asked for again each time.
+fn listed(response: &Response) -> (String, bool) {
+    let Body::Bytes(bytes) = &response.body else {
+        panic!("a playlist");
+    };
+    let again = response
+        .headers
+        .iter()
+        .any(|(name, value)| name == "Cache-Control" && value == "no-cache");
+    (String::from_utf8(bytes.to_vec()).unwrap(), again)
+}
+
+/// While its keyframes are found, a cast serves the segments found, and
+/// their subtitles, in playlists asked for again each time, and serves all
+/// of them once all are found.
+#[test]
+fn serves_the_segments_found_as_they_are() {
+    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    let cast = streamed(&server);
+    let found = |end: f64| segments::Timeline {
+        starts: vec![0.0, 1.0],
+        end,
+        keyframes: None,
+    };
+    let cuts = segments::Cuts::scanned_as(found(1.0), 1.0);
+    let state = found_as(&cast.state, Arc::clone(&cuts));
+    let Output::Vod(vod) = &state.output else {
+        unreachable!();
+    };
+    state.set_subtitles(Some(SubtitleSource::File {
+        path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.srt"),
+        stream: 0,
+        encoding: None,
+        class: None,
+    }));
+    let status = |name: &str| match state.respond_subtitles(name) {
+        Some(response) => response.status,
+        None => state.respond_vod(vod, name).status,
+    };
+
+    let (playlist, again) = listed(&state.respond_vod(vod, "video.m3u8"));
+    assert!(again && playlist.contains("#EXT-X-PLAYLIST-TYPE:EVENT"));
+    assert!(playlist.ends_with("\n0.ts\n"), "{playlist}");
+    let (subtitles, again) = listed(&state.respond_subtitles("subs.m3u8").unwrap());
+    assert!(again && subtitles.ends_with("\ns0.vtt\n"), "{subtitles}");
+    assert_eq!(status("s0.vtt"), 200);
+    assert_eq!((status("1.ts"), status("s1.vtt")), (404, 404), "not yet");
+
+    cuts.found_as(found(2.0), true);
+    let (playlist, again) = listed(&state.respond_vod(vod, "video.m3u8"));
+    assert!(!again && playlist.ends_with("\n1.ts\n#EXT-X-ENDLIST\n"));
+    let (subtitles, again) = listed(&state.respond_subtitles("subs.m3u8").unwrap());
+    assert!(!again && subtitles.ends_with("\ns1.vtt\n#EXT-X-ENDLIST\n"));
+    assert_eq!(status("s1.vtt"), 200);
+    assert_eq!(
+        (status("2.ts"), status("s2.vtt")),
+        (404, 404),
+        "past the last"
+    );
+    state.close();
+}
+
 #[test]
 fn reads_time_seeks() {
     assert_eq!(npt_start("npt=12.5-"), Some(12.5));

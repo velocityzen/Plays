@@ -33,7 +33,7 @@ use crate::overlay::{Coding, Overlay};
 use crate::plan::{AudioPlan, Plan, VideoPlan};
 use crate::playlist;
 use crate::profile::Segments;
-use crate::segments::{Domain, Timeline, set_discard_all_but};
+use crate::segments::{Cuts, Domain, Timeline, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
 use crate::sync::{self, lock};
 use crate::text::{self, DrawnText, TextOverlay};
@@ -966,14 +966,20 @@ pub(crate) enum Product {
 }
 
 /// Make a file's segments from `from` on, handing each to `deliver`
-/// until it says to stop.
+/// until it says to stop. Each is cut once where it ends is known, waiting
+/// for a scan to find it.
 fn make_segments(
     media: &Media,
-    timeline: &Timeline,
+    cuts: &Cuts,
     from: usize,
     stop: &Arc<AtomicBool>,
     deliver: &mut dyn FnMut(Product) -> bool,
 ) -> Result<(), Error> {
+    let mut known = cuts.known();
+    if !known.reach(from, stop) {
+        return Ok(());
+    }
+    let timeline = &known.timeline;
     let domain = timeline
         .keyframes
         .as_ref()
@@ -990,9 +996,11 @@ fn make_segments(
     let mut pipeline = Pipeline::open(media, start, keys, domain, Arc::clone(stop))?;
     let mut segment = from;
     let mut held: Vec<Out> = Vec::new();
+    // Where `segment` ends is known: `from`'s above, each after it as
+    // it's cut.
     let read = read_through(&mut pipeline, stop, Broken::Fails, &mut |pipeline, out| {
         let leader = out.output == 0;
-        if leader && out.key && past(timeline, segment, &out, true) {
+        if leader && out.key && past(&known.timeline, segment, &out, true) {
             let bytes = pipeline.muxer.cut()?;
             let cut = Product::Segment(segment, bytes);
             if !hand_over(&mut pipeline.muxer, cut, Product::Init, deliver) {
@@ -1000,7 +1008,13 @@ fn make_segments(
             }
             segment += 1;
             // A gap in the media leaves segments with nothing in them.
-            while past(timeline, segment, &out, true) {
+            loop {
+                if !known.reach(segment, stop) {
+                    return Ok(false);
+                }
+                if !past(&known.timeline, segment, &out, true) {
+                    break;
+                }
                 if !deliver(Product::Segment(segment, Vec::new())) {
                     return Ok(false);
                 }
@@ -1009,7 +1023,7 @@ fn make_segments(
             for follower in held.drain(..) {
                 pipeline.write(follower)?;
             }
-        } else if !leader && past(timeline, segment, &out, false) {
+        } else if !leader && past(&known.timeline, segment, &out, false) {
             // It starts after this segment; it waits for the leading
             // stream's keyframe to cut it.
             held.push(out);
@@ -1025,11 +1039,11 @@ fn make_segments(
         pipeline.write(follower)?;
     }
     let last = Product::Segment(segment, pipeline.muxer.finish()?);
-    if !hand_over(&mut pipeline.muxer, last, Product::Init, deliver) {
+    if !hand_over(&mut pipeline.muxer, last, Product::Init, deliver) || !known.all(stop) {
         return Ok(());
     }
     // The media ended before the segments the timeline has after this.
-    for rest in segment + 1..timeline.len() {
+    for rest in segment + 1..known.timeline.len() {
         if !deliver(Product::Segment(rest, Vec::new())) {
             break;
         }
@@ -1066,7 +1080,7 @@ fn read_through(
 /// What makes a file's segments from one on: `make_segments`.
 type MakeSegments = fn(
     &Media,
-    &Timeline,
+    &Cuts,
     usize,
     &Arc<AtomicBool>,
     &mut dyn FnMut(Product) -> bool,
@@ -1075,9 +1089,10 @@ type MakeSegments = fn(
 /// A file's HLS segments, made as they are asked for.
 pub(crate) struct Vod {
     media: Arc<Media>,
-    timeline: Timeline,
+    cuts: Arc<Cuts>,
     make: MakeSegments,
-    /// The media playlist and the subtitles', made when first asked for.
+    /// The media playlist and the subtitles', made once they list every
+    /// segment.
     playlist: OnceLock<Arc<Vec<u8>>>,
     subtitles: OnceLock<Arc<Vec<u8>>>,
     state: Mutex<VodState>,
@@ -1108,14 +1123,14 @@ struct Running {
 }
 
 impl Vod {
-    pub fn new(media: Arc<Media>, timeline: Timeline) -> Arc<Self> {
-        Self::made_by(media, timeline, make_segments)
+    pub fn new(media: Arc<Media>, cuts: Arc<Cuts>) -> Arc<Self> {
+        Self::made_by(media, cuts, make_segments)
     }
 
-    fn made_by(media: Arc<Media>, timeline: Timeline, make: MakeSegments) -> Arc<Self> {
+    fn made_by(media: Arc<Media>, cuts: Arc<Cuts>, make: MakeSegments) -> Arc<Self> {
         Arc::new(Self {
             media,
-            timeline,
+            cuts,
             make,
             playlist: OnceLock::new(),
             subtitles: OnceLock::new(),
@@ -1124,24 +1139,42 @@ impl Vod {
         })
     }
 
-    pub fn timeline(&self) -> &Timeline {
-        &self.timeline
+    pub fn cuts(&self) -> &Cuts {
+        &self.cuts
     }
 
-    /// The media playlist, every segment in it, made once.
-    pub fn playlist(&self) -> Arc<Vec<u8>> {
-        let made = self
-            .playlist
-            .get_or_init(|| Arc::new(playlist::vod(&self.timeline, self.media.kind).into_bytes()));
-        Arc::clone(made)
+    /// The media playlist, and whether it's its last, listing every
+    /// segment: that one's made once.
+    pub fn playlist(&self) -> (Arc<Vec<u8>>, bool) {
+        let kind = self.media.kind;
+        self.listing(&self.playlist, |timeline, extent| {
+            playlist::vod(timeline, extent, kind)
+        })
     }
 
-    /// The subtitles' playlist, a WebVTT file for each segment, made once.
-    pub fn subtitles_playlist(&self) -> Arc<Vec<u8>> {
-        let made = self
-            .subtitles
-            .get_or_init(|| Arc::new(playlist::subtitles(&self.timeline).into_bytes()));
-        Arc::clone(made)
+    /// The subtitles' playlist, a WebVTT file for each segment, as the
+    /// media playlist is.
+    pub fn subtitles_playlist(&self) -> (Arc<Vec<u8>>, bool) {
+        self.listing(&self.subtitles, playlist::subtitles)
+    }
+
+    /// A playlist `list` makes, kept in `last` once it lists every segment.
+    fn listing(
+        &self,
+        last: &OnceLock<Arc<Vec<u8>>>,
+        list: impl FnOnce(&Timeline, playlist::Extent) -> String,
+    ) -> (Arc<Vec<u8>>, bool) {
+        if let Some(made) = last.get() {
+            return (Arc::clone(made), true);
+        }
+        self.cuts.read(|timeline, extent| {
+            let made = Arc::new(list(timeline, extent).into_bytes());
+            if extent.last() {
+                (Arc::clone(last.get_or_init(|| made)), true)
+            } else {
+                (made, false)
+            }
+        })
     }
 
     /// The init segment, for MP4 segments.
@@ -1214,6 +1247,7 @@ impl Vod {
 
     /// Stop making segments, for good.
     pub fn close(&self) {
+        self.cuts.close();
         let mut state = lock(&self.state);
         state.closed = true;
         if let Some(job) = state.job.take() {
@@ -1265,7 +1299,7 @@ impl Vod {
 
     fn run(&self, id: u64, from: usize, stop: &Arc<AtomicBool>) {
         let result = sync::unwound("making segments", || {
-            (self.make)(&self.media, &self.timeline, from, stop, &mut |product| {
+            (self.make)(&self.media, &self.cuts, from, stop, &mut |product| {
                 self.store(id, stop, product)
             })
         });

@@ -1,19 +1,64 @@
+use std::io::Read;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::media::{self, Source};
 use crate::plan::Delivery;
 use crate::profile::{Segments, VideoCodec};
 
-fn opened(name: &str) -> (Input, MediaInfo) {
-    crate::init();
+fn source(name: &str) -> Source {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name);
-    let source = Source::File(path);
+    Source::File(path)
+}
+
+fn opened(name: &str) -> (Input, MediaInfo) {
+    crate::init();
+    let source = source(name);
     let input = media::open(&source, Arc::default()).expect("the fixture");
     let info = MediaInfo::read(&input, &source.location());
+    (input, info)
+}
+
+fn sound() -> Plan {
+    Plan {
+        delivery: Delivery::Hls(Segments::Ts),
+        video: None,
+        audio: None,
+        subtitles: None,
+        audio_delay: 0.0,
+        adjustments: None,
+    }
+}
+
+/// Video stream `stream` copied, H.264.
+fn copied(stream: usize) -> Plan {
+    Plan {
+        video: Some(VideoPlan::Copy {
+            stream,
+            codec: VideoCodec::H264,
+            dolby_vision: false,
+        }),
+        ..sound()
+    }
+}
+
+/// All of `cuts`, once found.
+fn whole(cuts: &Cuts) -> Timeline {
+    let mut known = cuts.known();
+    assert!(known.all(&AtomicBool::new(false)));
+    known.timeline
+}
+
+/// 12 s of video with a keyframe every second and no index, as written
+/// through a pipe, taken to say how long it is.
+fn unindexed() -> (Input, MediaInfo) {
+    let (input, mut info) = opened("clip-no-duration.mkv");
+    info.duration = Some(12.0);
     (input, info)
 }
 
@@ -21,27 +66,12 @@ fn opened(name: &str) -> (Input, MediaInfo) {
 fn a_file_claiming_to_last_for_ever_has_no_more_than_the_most_segments() {
     let target = 6.0;
     let most = MOST_SEGMENTS as f64 * target;
-    let sound = Plan {
-        delivery: Delivery::Hls(Segments::Ts),
-        video: None,
-        audio: None,
-        subtitles: None,
-        audio_delay: 0.0,
-        adjustments: None,
-    };
-    let copied = Plan {
-        video: Some(VideoPlan::Copy {
-            stream: 0,
-            codec: VideoCodec::H264,
-            dolby_vision: false,
-        }),
-        ..sound.clone()
-    };
     // Cut every target length, and at the video's keyframes.
-    for (name, plan) in [("clip.mp4", copied), ("tone.m4a", sound)] {
+    for (name, plan) in [("clip.mp4", copied(0)), ("tone.m4a", sound())] {
         let (mut input, mut info) = opened(name);
         info.duration = Some(10.0 * most);
-        let cut = timeline(&mut input, &info, &plan, target);
+        let cuts = cuts(&mut input, &info, &plan, target, &source(name));
+        let cut = whole(&cuts);
         assert!(cut.len() <= MOST_SEGMENTS, "{name}: {} segments", cut.len());
         assert!(cut.end - info.start <= most, "{name}: ends at {}", cut.end);
     }
@@ -52,19 +82,336 @@ fn a_stream_the_file_hasnt_has_no_keyframes() {
     let (mut input, info) = opened("clip.mp4");
     assert!(!indexed_keyframes(&mut input, 0).is_empty(), "its video's");
     assert_eq!(indexed_keyframes(&mut input, 99), Vec::<i64>::new());
-    let plan = Plan {
-        delivery: Delivery::Hls(Segments::Ts),
-        video: Some(VideoPlan::Copy {
-            stream: 99,
-            codec: VideoCodec::H264,
-            dolby_vision: false,
-        }),
-        audio: None,
-        subtitles: None,
-        audio_delay: 0.0,
-        adjustments: None,
-    };
-    let cut = timeline(&mut input, &info, &plan, 0.5);
+    let cut = timeline(&mut input, &info, &copied(99), 0.5).expect("cut");
     assert!(cut.keyframes.is_none(), "cut every target length");
     assert!(cut.len() > 1, "{} segments", cut.len());
+}
+
+/// An index ending further from the end than a copied segment may be
+/// long lists too few: those read as the file was opened.
+#[test]
+fn an_index_ending_far_from_the_end_lists_too_few_keyframes() {
+    let (mut input, info) = opened("clip.mp4");
+    let cut = timeline(&mut input, &info, &copied(0), 0.5).expect("its index");
+    assert_eq!(cut.keyframes.map(|(keys, _)| keys.len()), Some(2));
+
+    let (mut input, info) = unindexed();
+    let read = indexed_keyframes(&mut input, 0);
+    let last = read.last().copied().unwrap_or(0) as f64 / 1000.0;
+    assert!(
+        last < 12.0 - 5.0 * 1.0,
+        "read as it was opened up to {last}"
+    );
+    assert_eq!(timeline(&mut input, &info, &copied(0), 1.0).err(), Some(0));
+    assert!(
+        timeline(&mut input, &info, &copied(0), 3.0).is_ok(),
+        "near enough"
+    );
+}
+
+#[test]
+fn a_scan_finds_the_keyframes_starting_segments() {
+    let (mut input, info) = unindexed();
+    let cuts = cuts(
+        &mut input,
+        &info,
+        &copied(0),
+        2.0,
+        &source("clip-no-duration.mkv"),
+    );
+    let cut = whole(&cuts);
+    assert_eq!(cut.starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+    assert_eq!(
+        cut.keyframes,
+        Some((vec![0, 2000, 4000, 6000, 8000, 10000], Domain::Pts))
+    );
+    assert_eq!(cut.end, 12.0);
+    assert_eq!(cuts.listed(), 6);
+    let extent = cuts.read(|_, extent| extent);
+    assert_eq!(
+        extent,
+        Extent::Found {
+            listed: 6,
+            ended: true,
+            target: 10
+        }
+    );
+    // At keyframes alone, the first a second and a half after the last.
+    let cuts = Cuts::scan(&source("clip-no-duration.mkv"), &info, 0, 1.5);
+    assert_eq!(whole(&cuts).starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+}
+
+#[test]
+fn a_scan_finding_no_keyframes_cuts_every_target_length() {
+    let (_, info) = unindexed();
+    // The file has no second video stream.
+    let cuts = Cuts::scan(&source("clip-no-duration.mkv"), &info, 1, 5.0);
+    let cut = whole(&cuts);
+    assert_eq!(cut.starts, [0.0, 5.0, 10.0]);
+    assert!(cut.keyframes.is_none());
+    assert_eq!(cut.end, 12.0);
+}
+
+/// Cuts found as far as `starts`, five seconds after one another, by a
+/// scan going on: the first at 0 and keyed by its time in milliseconds.
+fn growing(starts: &[f64]) -> Cuts {
+    let timeline = Timeline {
+        starts: Vec::new(),
+        end: 0.0,
+        keyframes: Some((Vec::new(), Domain::Pts)),
+    };
+    let cuts = Cuts::new(timeline, false, true, 0.0, 5.0);
+    find(&cuts, starts);
+    cuts
+}
+
+/// As a scan finds keyframes at `starts`.
+fn find(cuts: &Cuts, starts: &[f64]) {
+    let mut found = lock(&cuts.found);
+    for start in starts {
+        assert!(found.timeline.cut_at((start * 1000.0) as i64, *start, 5.0));
+        found.timeline.end = *start;
+    }
+    cuts.changed.notify_all();
+}
+
+#[test]
+fn lists_those_found_but_the_last_till_all_are() {
+    let cuts = growing(&[0.0, 5.0, 11.0]);
+    assert_eq!(cuts.listed(), 2, "the last's end isn't known");
+    assert_eq!(cuts.span(1), Some((5.0, 11.0)));
+    assert_eq!(cuts.span(2), None);
+    let listing = cuts.read(|timeline, extent| (timeline.len(), extent));
+    let found = Extent::Found {
+        listed: 2,
+        ended: false,
+        target: 25,
+    };
+    assert_eq!(listing, (3, found));
+
+    cuts.finish(14.0);
+    assert_eq!(cuts.listed(), 3);
+    assert_eq!(cuts.span(2), Some((11.0, 14.0)));
+    assert_eq!(cuts.span(3), None);
+    let ended = cuts.read(|_, extent| extent);
+    assert_eq!(
+        ended,
+        Extent::Found {
+            listed: 3,
+            ended: true,
+            target: 25
+        }
+    );
+    // Found once, for good.
+    cuts.finish(20.0);
+    assert_eq!(whole(&cuts).end, 14.0);
+    // Ending no earlier than the last starts, whatever the file says.
+    let cuts = growing(&[0.0, 5.0, 11.0]);
+    cuts.finish(8.0);
+    assert_eq!(whole(&cuts).end, 11.0);
+}
+
+#[test]
+fn those_known_at_once_are_listed_whole() {
+    let timeline = Timeline {
+        starts: vec![0.0, 6.0],
+        end: 10.0,
+        keyframes: None,
+    };
+    let cuts = Cuts::whole(timeline);
+    assert_eq!(cuts.listed(), 2);
+    assert_eq!(cuts.span(1), Some((6.0, 10.0)));
+    assert_eq!(cuts.read(|_, extent| extent), Extent::Whole);
+    assert_eq!(cuts.longest_at_first(&AtomicBool::new(false)), 6.0);
+}
+
+#[test]
+fn a_job_waits_for_where_its_segment_ends() {
+    let cuts = growing(&[0.0, 5.0]);
+    let stop = AtomicBool::new(false);
+    let mut known = cuts.known();
+    assert!(known.reach(0, &stop), "known already");
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            let mut known = cuts.known();
+            let reached = known.reach(2, &stop);
+            (reached, known.timeline.starts)
+        });
+        thread::sleep(Duration::from_millis(150));
+        assert!(!waiting.is_finished(), "waits for the scan");
+        find(&cuts, &[10.0]);
+        thread::sleep(Duration::from_millis(150));
+        assert!(!waiting.is_finished(), "the third's end isn't known");
+        find(&cuts, &[15.0]);
+        assert_eq!(waiting.join().unwrap(), (true, vec![0.0, 5.0, 10.0, 15.0]));
+    });
+
+    // Stopped while it waits, and once all are found.
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| cuts.known().all(&stop));
+        thread::sleep(Duration::from_millis(100));
+        stop.store(true, Ordering::Relaxed);
+        assert!(!waiting.join().unwrap());
+    });
+    assert!(!known.reach(5, &stop), "stopped");
+    cuts.finish(17.0);
+    let go_on = AtomicBool::new(false);
+    assert!(known.all(&go_on) && known.reach(9, &go_on));
+    assert_eq!(known.timeline.starts, [0.0, 5.0, 10.0, 15.0]);
+    assert_eq!(known.timeline.end, 17.0);
+}
+
+#[test]
+fn the_longest_at_first_is_found_as_far_as_a_scan_reads_or_too_long() {
+    let not = AtomicBool::new(false);
+    // Short enough, and longer than a copied segment may be.
+    let (mut input, info) = unindexed();
+    let found = cuts(
+        &mut input,
+        &info,
+        &copied(0),
+        2.0,
+        &source("clip-no-duration.mkv"),
+    );
+    assert_eq!(found.longest_at_first(&not), 2.0);
+    let (mut input, info) = opened("clip-one-key.mp4");
+    let found = cuts(
+        &mut input,
+        &info,
+        &copied(0),
+        1.0,
+        &source("clip-one-key.mp4"),
+    );
+    let longest = found.longest_at_first(&not);
+    assert!(longest > 5.0, "{longest}");
+
+    // A scan still reading, its segments five seconds long: as far as
+    // it's read, the one it's in, and one too long.
+    let at_first = |cuts: &Cuts, read: f64| {
+        lock(&cuts.found).read = read;
+        let cancel = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let looking = scope.spawn(|| cuts.longest_at_first(&cancel));
+            thread::sleep(Duration::from_millis(100));
+            let finished = looking.is_finished();
+            cancel.store(true, Ordering::Relaxed);
+            let longest = looking.join().unwrap();
+            finished.then_some(longest)
+        })
+    };
+    let starts: Vec<f64> = (0..10).map(|n| f64::from(n) * 5.0).collect();
+    let cuts = growing(&starts);
+    assert_eq!(at_first(&cuts, 49.0), None, "read too little of the file");
+    assert_eq!(at_first(&cuts, 50.0), Some(5.0), "read far enough");
+    let cuts = growing(&[0.0, 5.0]);
+    assert_eq!(at_first(&cuts, 30.0), None, "the one it's in long enough");
+    assert_eq!(at_first(&cuts, 31.0), Some(26.0), "then too long");
+    let cuts = growing(&[0.0, 30.0]);
+    assert_eq!(at_first(&cuts, 31.0), Some(30.0), "one found too long");
+
+    let cancel = AtomicBool::new(true);
+    let cuts = growing(&[0.0]);
+    assert_eq!(cuts.longest_at_first(&cancel), 0.0, "called off");
+}
+
+/// A host that takes requests and sends nothing back, and a source on
+/// it.
+fn hung() -> (TcpListener, Source) {
+    let host = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
+    (host, Source::Stream { url, live: false })
+}
+
+/// Whether the connection `held` is let go of within `within`.
+fn let_go(held: &mut std::net::TcpStream, within: Duration) -> bool {
+    held.set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    let asked = Instant::now();
+    let mut buffer = [0; 1024];
+    while asked.elapsed() < within {
+        if let Ok(0) = held.read(&mut buffer) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn a_scan_ends_once_closed_or_nothing_holds_its_cuts() {
+    crate::init();
+    let (_, info) = unindexed();
+    for close in [true, false] {
+        let (host, source) = hung();
+        let cuts = Cuts::scan(&source, &info, 0, 2.0);
+        let (mut held, _) = host.accept().unwrap();
+        assert!(!let_go(&mut held, Duration::from_millis(200)), "reads on");
+        if close {
+            cuts.close();
+        } else {
+            drop(cuts);
+        }
+        assert!(let_go(&mut held, Duration::from_secs(5)), "closed: {close}");
+    }
+}
+
+/// Takes `host`'s request, and sends back the first `sent` bytes of
+/// `name`, saying it's all of them, then nothing more: the connection,
+/// to hold.
+fn send_part(host: &TcpListener, name: &str, sent: usize) -> std::net::TcpStream {
+    use std::io::Write;
+    let Source::File(path) = source(name) else {
+        unreachable!()
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let (mut held, _) = host.accept().unwrap();
+    let mut asked = Vec::new();
+    let mut buffer = [0; 1024];
+    while !asked.windows(4).any(|end| end == b"\r\n\r\n") {
+        let read = held.read(&mut buffer).unwrap();
+        assert!(read > 0, "asked for nothing");
+        asked.extend_from_slice(&buffer[..read]);
+    }
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: video/x-matroska\r\nContent-Length: {}\r\n\r\n",
+        bytes.len()
+    );
+    held.write_all(head.as_bytes()).unwrap();
+    held.write_all(&bytes[..sent]).unwrap();
+    held
+}
+
+#[test]
+fn the_longest_at_first_is_known_once_a_scan_has_read_far_enough_of_a_file_still_coming() {
+    crate::init();
+    let (_, info) = unindexed();
+    let (host, source) = hung();
+    // Segments half a second long, cut at its keyframes, a second
+    // apart: ten of them five seconds in, and the first 24,000 bytes
+    // seven seconds of it.
+    let cuts = Cuts::scan(&source, &info, 0, 0.5);
+    let mut held = send_part(&host, "clip-no-duration.mkv", 24_000);
+    // Called off after five seconds, if it's still waiting.
+    let cancel = AtomicBool::new(false);
+    let (longest, took) = thread::scope(|scope| {
+        scope.spawn(|| {
+            let asked = Instant::now();
+            while !cancel.load(Ordering::Relaxed) && asked.elapsed() < Duration::from_secs(5) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            cancel.store(true, Ordering::Relaxed);
+        });
+        let asked = Instant::now();
+        let longest = cuts.longest_at_first(&cancel);
+        let took = asked.elapsed();
+        cancel.store(true, Ordering::Relaxed);
+        (longest, took)
+    });
+    assert!(took < Duration::from_secs(4), "waited for the rest");
+    assert_eq!(longest, 1.0);
+    let read = lock(&cuts.found).read;
+    assert!((5.0..=7.2).contains(&read), "read to {read}");
+    assert!(cuts.listed() >= 5, "{} listed", cuts.listed());
+    assert!(!lock(&cuts.found).done, "the rest is still to come");
+    cuts.close();
+    assert!(let_go(&mut held, Duration::from_secs(5)), "reads on");
 }

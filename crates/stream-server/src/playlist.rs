@@ -105,21 +105,72 @@ fn header(out: &mut String, target: u64, sequence: usize, kind: Option<Segments>
     }
 }
 
-/// A file's media playlist, every segment in it.
-pub(crate) fn vod(timeline: &Timeline, kind: Segments) -> String {
+/// How much of a file its playlists list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Extent {
+    /// All of it, known from the start: a VOD playlist.
+    Whole,
+    /// Its first `listed` segments while its keyframes are found, and all
+    /// of them once `ended`: an event playlist, which grows, saying
+    /// `target` throughout, as it may not change.
+    Found {
+        listed: usize,
+        ended: bool,
+        target: u64,
+    },
+}
+
+impl Extent {
+    /// Whether it's the last the playlist lists: all of the file.
+    pub fn last(self) -> bool {
+        !matches!(self, Self::Found { ended: false, .. })
+    }
+}
+
+/// A file's media playlist, its segments as far as `extent` says.
+pub(crate) fn vod(timeline: &Timeline, extent: Extent, kind: Segments) -> String {
+    listing(timeline, extent, Some(kind), |segment| {
+        format!("{segment}.{}", extension(kind))
+    })
+}
+
+/// A file's playlist of `kind` segments (WebVTT's for none), each named
+/// as `name` says, as far as `extent` says.
+fn listing(
+    timeline: &Timeline,
+    extent: Extent,
+    kind: Option<Segments>,
+    name: impl Fn(usize) -> String,
+) -> String {
+    let (target, listed, ended) = match extent {
+        Extent::Whole => (timeline.target(), timeline.len(), true),
+        Extent::Found {
+            listed,
+            ended,
+            target,
+        } => (target, listed, ended),
+    };
     let mut out = String::new();
-    header(&mut out, timeline.target(), 0, None);
-    out.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
-    header_tail(&mut out, kind);
-    for segment in 0..timeline.len() {
+    header(&mut out, target, 0, None);
+    if extent == Extent::Whole {
+        out.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
+    } else {
+        out.push_str("#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0\n");
+    }
+    if let Some(kind) = kind {
+        header_tail(&mut out, kind);
+    }
+    for segment in 0..listed {
         let _ = write!(
             out,
-            "#EXTINF:{:.3},\n{segment}.{}\n",
+            "#EXTINF:{:.3},\n{}\n",
             timeline.duration(segment),
-            extension(kind)
+            name(segment)
         );
     }
-    out.push_str("#EXT-X-ENDLIST\n");
+    if ended {
+        out.push_str("#EXT-X-ENDLIST\n");
+    }
     out
 }
 
@@ -154,20 +205,10 @@ pub(crate) fn live(window: &LiveWindow, kind: Segments) -> String {
     out
 }
 
-/// The subtitles' playlist: a WebVTT file for each of the video's segments.
-pub(crate) fn subtitles(timeline: &Timeline) -> String {
-    let mut out = String::new();
-    header(&mut out, timeline.target(), 0, None);
-    out.push_str("#EXT-X-PLAYLIST-TYPE:VOD\n");
-    for segment in 0..timeline.len() {
-        let _ = write!(
-            out,
-            "#EXTINF:{:.3},\ns{segment}.vtt\n",
-            timeline.duration(segment)
-        );
-    }
-    out.push_str("#EXT-X-ENDLIST\n");
-    out
+/// The subtitles' playlist: a WebVTT file for each of the video's segments,
+/// as far as `extent` says.
+pub(crate) fn subtitles(timeline: &Timeline, extent: Extent) -> String {
+    listing(timeline, extent, None, |segment| format!("s{segment}.vtt"))
 }
 
 /// A video stream's codec name, as `CODECS` takes it.

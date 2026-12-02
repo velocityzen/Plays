@@ -148,8 +148,8 @@ impl Server {
         self.add_unless(request, device, &Arc::new(AtomicBool::new(false)))
     }
 
-    /// As `add`, given up on soon once `cancel` is set: a big file with no
-    /// index of its keyframes, far away, is read whole to find them.
+    /// As `add`, given up on soon once `cancel` is set: a file with no
+    /// index of its keyframes, far away, is read a while to find the first.
     pub fn add_unless(
         &self,
         request: CastRequest,
@@ -163,21 +163,22 @@ impl Server {
         let mut plan = plan::plan(&info, &request)?;
         let live = request.source.is_live() || info.duration.is_none();
         let segment = self.shared.segment;
-        let timeline = match plan.delivery {
+        let cuts = match plan.delivery {
             Delivery::Hls(_) if !live => {
-                let mut timeline = segments::timeline(&mut input, &info, &plan, segment);
+                let source = &request.source;
+                let mut cuts = segments::cuts(&mut input, &info, &plan, segment, source);
                 let copied = matches!(plan.video, Some(VideoPlan::Copy { .. }));
-                if copied && timeline.longest() > segment * segments::LONGEST_COPIED {
+                let longest = cuts.longest_at_first(cancel);
+                if copied && longest > segment * segments::LONGEST_COPIED {
                     match plan::re_encode_video(&mut plan, &info, &request) {
-                        Ok(()) => timeline = segments::timeline(&mut input, &info, &plan, segment),
+                        Ok(()) => cuts = segments::cuts(&mut input, &info, &plan, segment, source),
                         Err(err) => log::warn!(
-                            "{}: keyframes {:.0} s apart, copied as they are: {err}",
-                            request.source.location(),
-                            timeline.longest()
+                            "{}: keyframes {longest:.0} s apart, copied as they are: {err}",
+                            source.location(),
                         ),
                     }
                 }
-                Some(timeline)
+                Some(cuts)
             }
             _ => None,
         };
@@ -202,15 +203,13 @@ impl Server {
             hvcc,
             text,
         });
-        let output = match (media.plan.delivery, timeline) {
+        let output = match (media.plan.delivery, cuts) {
             (Delivery::Direct, _) => Output::Direct,
             (Delivery::File, _) => match &media.source {
                 Source::File(path) => Output::File(path.clone()),
                 Source::Stream { .. } => Output::Direct,
             },
-            (Delivery::Hls(_), Some(timeline)) => {
-                Output::Vod(Vod::new(Arc::clone(&media), timeline))
-            }
+            (Delivery::Hls(_), Some(cuts)) => Output::Vod(Vod::new(Arc::clone(&media), cuts)),
             (Delivery::Hls(_), None) => Output::Live(Live::new(Arc::clone(&media))),
             (Delivery::Stream, _) => Output::Stream,
             (Delivery::Sound(container), _) => Output::Sound(container),
@@ -599,10 +598,10 @@ impl CastState {
         let kind = self.media.kind;
         match name {
             "master.m3u8" => self.master(),
-            "video.m3u8" => Response::bytes(HLS_MIME, vod.playlist()),
+            "video.m3u8" => listing(vod.playlist()),
             "init.mp4" if kind == Segments::Fmp4 => answer(vod.init(), "video/mp4"),
             _ => match segment_number(name, kind) {
-                Some(segment) if segment < vod.timeline().len() => {
+                Some(segment) if segment < vod.cuts().listed() => {
                     answer(vod.segment(segment), segment_mime(kind))
                 }
                 _ => Response::status(404),
@@ -695,7 +694,7 @@ impl CastState {
         };
         if name == "subs.m3u8" {
             return Some(match vod {
-                Some(vod) => Response::bytes(HLS_MIME, vod.subtitles_playlist()),
+                Some(vod) => listing(vod.subtitles_playlist()),
                 None => Response::status(404),
             });
         }
@@ -715,16 +714,15 @@ impl CastState {
             ("subs.srt", _, _) => {
                 Response::text("application/x-subrip; charset=utf-8", subtitles::srt(&cues))
             }
-            (_, Some(segment), Some(vod)) if segment < vod.timeline().len() => {
-                let timeline = vod.timeline();
-                let start = self.media.info.start;
-                let range = (
-                    timeline.start(segment) - start,
-                    timeline.end_of(segment) - start,
-                );
-                let mpegts = ((OFFSET + start) * 90_000.0).round() as u64;
-                Response::text(VTT, subtitles::webvtt(&cues, Some(range), Some(mpegts)))
-            }
+            (_, Some(segment), Some(vod)) => match vod.cuts().span(segment) {
+                Some((from, to)) => {
+                    let start = self.media.info.start;
+                    let range = (from - start, to - start);
+                    let mpegts = ((OFFSET + start) * 90_000.0).round() as u64;
+                    Response::text(VTT, subtitles::webvtt(&cues, Some(range), Some(mpegts)))
+                }
+                None => Response::status(404),
+            },
             _ => Response::status(404),
         })
     }
@@ -751,6 +749,17 @@ impl Shared {
         }
         log::debug!("{:?} {name}", request.method);
         state.respond(name, request)
+    }
+}
+
+/// A playlist, and whether it's its last: one that may yet grow is asked
+/// for again each time.
+fn listing((playlist, last): (Arc<Vec<u8>>, bool)) -> Response {
+    let response = Response::bytes(HLS_MIME, playlist);
+    if last {
+        response
+    } else {
+        response.with("Cache-Control", "no-cache")
     }
 }
 

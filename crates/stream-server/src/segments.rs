@@ -1,16 +1,25 @@
 //! Where a file's HLS segments start. Copied video can only be cut at its
 //! own keyframes, so segments start at the first keyframe at least the
-//! target length after the last start, read from the file's index (or, with
-//! none, by reading the file). Re-encoded video, and sound alone, are cut
-//! every target length, re-encoded video with a keyframe made there.
+//! target length after the last start, read from the file's index or, where
+//! it lists too few, found by reading the file as its segments are served.
+//! Re-encoded video, and sound alone, are cut every target length,
+//! re-encoded video with a keyframe made there.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::thread;
+use std::time::Duration;
 
 use ffmpeg::ffi;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 
-use crate::media::MediaInfo;
+use crate::Error;
+use crate::media::{self, MediaInfo, Source};
 use crate::plan::{Plan, VideoPlan};
+use crate::playlist::Extent;
 use crate::profile::Container;
+use crate::sync::{self, lock};
 
 /// The most segments a file is cut into, a week of six-second ones: a
 /// broken or crafted file can claim to last for ever.
@@ -19,6 +28,12 @@ pub(crate) const MOST_SEGMENTS: usize = 100_000;
 /// video with keyframes further apart than this is re-encoded, since all
 /// of a segment is held at once.
 pub(crate) const LONGEST_COPIED: f64 = 5.0;
+/// How much of a file a scan reads, in segment lengths, before its
+/// keyframes are taken as close enough to copy the video.
+const LOOKED_AT: f64 = 10.0;
+/// How long a wait for a scan goes before it looks whether it's been
+/// stopped.
+const LOOK: Duration = Duration::from_millis(50);
 
 /// Which timestamp a keyframe is known by: MP4's index holds decoding
 /// times, Matroska's (and a scan) presentation times.
@@ -68,59 +83,403 @@ impl Timeline {
     pub fn target(&self) -> u64 {
         self.longest().max(1.0).ceil() as u64
     }
+
+    /// Start a segment at keyframe `key`, at `time`, where it's at least
+    /// `target` after the last one's start and there's room for one more:
+    /// whether it did.
+    fn cut_at(&mut self, key: i64, time: f64, target: f64) -> bool {
+        if self.len() == MOST_SEGMENTS
+            || self
+                .starts
+                .last()
+                .is_some_and(|last| time - last < target - 1e-3)
+        {
+            return false;
+        }
+        self.starts.push(time);
+        if let Some((keys, _)) = &mut self.keyframes {
+            keys.push(key);
+        }
+        true
+    }
 }
 
-/// The segments for `plan`, each about `target` seconds long.
-pub(crate) fn timeline(input: &mut Input, media: &MediaInfo, plan: &Plan, target: f64) -> Timeline {
-    let start = media.start;
-    let claimed = media.duration.unwrap_or(0.0);
-    let end = start + claimed.min(MOST_SEGMENTS as f64 * target).max(0.0);
-    if let Some(VideoPlan::Copy { stream, .. }) = plan.video {
-        let time_base = f64::from(
-            input
-                .stream(stream)
-                .map_or(ffmpeg::Rational::new(1, 1), |stream| stream.time_base()),
-        );
-        let (keyframes, domain) = match indexed_keyframes(input, stream) {
-            keys if keys.len() > 1 => (
-                keys,
-                if media.container == Container::Mp4 {
-                    Domain::Dts
-                } else {
-                    Domain::Pts
-                },
-            ),
-            _ => (scanned_keyframes(input, stream), Domain::Pts),
-        };
-        if !keyframes.is_empty() {
-            let mut starts = Vec::new();
-            let mut kept = Vec::new();
-            for key in keyframes {
-                if starts.len() == MOST_SEGMENTS {
-                    break;
-                }
-                let time = key as f64 * time_base;
-                if starts
-                    .last()
-                    .is_none_or(|last: &f64| time - last >= target - 1e-3)
-                {
-                    starts.push(time);
-                    kept.push(key);
-                }
-            }
-            return Timeline {
-                end: end.max(starts.last().copied().unwrap_or(start)),
-                starts,
-                keyframes: Some((kept, domain)),
-            };
-        }
+/// The segments for `plan`, each about `target` seconds long: copied
+/// video's found by reading `source` as they're served, where the file's
+/// index doesn't list its keyframes.
+pub(crate) fn cuts(
+    input: &mut Input,
+    media: &MediaInfo,
+    plan: &Plan,
+    target: f64,
+    source: &Source,
+) -> Arc<Cuts> {
+    match timeline(input, media, plan, target) {
+        Ok(timeline) => Cuts::whole(timeline),
+        Err(stream) => Cuts::scan(source, media, stream, target),
     }
+}
+
+/// The segments for `plan`, each about `target` seconds long; or, for
+/// copied video whose keyframes the file's index doesn't list, its stream,
+/// to find them by reading it. An index that ends further from the end
+/// than a segment of copied video may be long is taken as not listing
+/// them: Matroska with no index of its own lists those read as the file
+/// was opened.
+pub(crate) fn timeline(
+    input: &mut Input,
+    media: &MediaInfo,
+    plan: &Plan,
+    target: f64,
+) -> Result<Timeline, usize> {
+    let end = end(media, target);
+    let copied = match plan.video {
+        Some(VideoPlan::Copy { stream, .. }) => input
+            .stream(stream)
+            .map(|found| (stream, f64::from(found.time_base()))),
+        _ => None,
+    };
+    let Some((stream, time_base)) = copied else {
+        return Ok(every(media.start, end, target));
+    };
+    let keys = indexed_keyframes(input, stream);
+    let covers = |last: &i64| *last as f64 * time_base >= end - target * LONGEST_COPIED;
+    if keys.len() < 2 || !keys.last().is_some_and(covers) {
+        return Err(stream);
+    }
+    let domain = if media.container == Container::Mp4 {
+        Domain::Dts
+    } else {
+        Domain::Pts
+    };
+    let mut timeline = Timeline {
+        starts: Vec::new(),
+        end,
+        keyframes: Some((Vec::new(), domain)),
+    };
+    for key in keys {
+        if timeline.len() == MOST_SEGMENTS {
+            break;
+        }
+        timeline.cut_at(key, key as f64 * time_base, target);
+    }
+    timeline.end = end.max(timeline.starts.last().copied().unwrap_or(media.start));
+    Ok(timeline)
+}
+
+/// Where a file's segments end: where it says it does, if it doesn't
+/// claim more than the most segments.
+fn end(media: &MediaInfo, target: f64) -> f64 {
+    let claimed = media.duration.unwrap_or(0.0);
+    media.start + claimed.min(MOST_SEGMENTS as f64 * target).max(0.0)
+}
+
+/// Segments every `target` seconds, from `start` to `end`.
+fn every(start: f64, end: f64, target: f64) -> Timeline {
     let count = ((end - start) / target).ceil().max(1.0) as usize;
     Timeline {
         starts: (0..count).map(|n| start + n as f64 * target).collect(),
         end,
         keyframes: None,
     }
+}
+
+/// A file's segments, as they're known: all at once, or found by a scan as
+/// it reads the file, the first before the rest.
+pub(crate) struct Cuts {
+    found: Mutex<Found>,
+    changed: Condvar,
+    /// Whether a scan finds them: playlists then list those found, and
+    /// grow.
+    scanned: bool,
+    /// Where the file starts, and how long segments are, about, in seconds.
+    start: f64,
+    target: f64,
+    /// Stops the scan.
+    stop: Arc<AtomicBool>,
+}
+
+struct Found {
+    timeline: Timeline,
+    /// Whether all are found.
+    done: bool,
+    /// When the video the scan read last shows, in seconds.
+    read: f64,
+}
+
+impl Found {
+    /// Those a playlist lists: those found, but the last while more are to
+    /// be found, whose end isn't known.
+    fn listed(&self) -> usize {
+        if self.done {
+            self.timeline.len()
+        } else {
+            self.timeline.len().saturating_sub(1)
+        }
+    }
+}
+
+impl Cuts {
+    /// All of them, known at once.
+    pub fn whole(timeline: Timeline) -> Arc<Self> {
+        Arc::new(Self::new(timeline, true, false, 0.0, 0.0))
+    }
+
+    fn new(timeline: Timeline, done: bool, scanned: bool, start: f64, target: f64) -> Self {
+        Self {
+            found: Mutex::new(Found {
+                read: start,
+                timeline,
+                done,
+            }),
+            changed: Condvar::new(),
+            scanned,
+            start,
+            target,
+            stop: Arc::default(),
+        }
+    }
+
+    /// Copied video stream `stream`'s, found by reading `source` on a
+    /// thread of its own, which ends once all are found or nothing holds
+    /// them. With no keyframes found, the video is cut every `target`
+    /// seconds, as where it's re-encoded.
+    pub fn scan(source: &Source, media: &MediaInfo, stream: usize, target: f64) -> Arc<Self> {
+        let timeline = Timeline {
+            starts: Vec::new(),
+            end: media.start,
+            keyframes: Some((Vec::new(), Domain::Pts)),
+        };
+        let cuts = Arc::new(Self::new(timeline, false, true, media.start, target));
+        let held = Arc::downgrade(&cuts);
+        let stop = Arc::clone(&cuts.stop);
+        let (source, end) = (source.clone(), end(media, target));
+        let spawned = thread::Builder::new()
+            .name("stream-server keyframes".into())
+            .spawn(move || {
+                let scanned = sync::unwound("finding keyframes", || {
+                    scan(&held, &source, stream, target, &stop)
+                });
+                if let Err(err) = scanned {
+                    log::warn!("{}: {err}", source.location());
+                }
+                if let Some(cuts) = held.upgrade() {
+                    cuts.finish(end);
+                }
+            });
+        if let Err(err) = spawned {
+            log::warn!("can't look for keyframes: {err}");
+            cuts.finish(end);
+        }
+        cuts
+    }
+
+    /// All are found, the file ending at `end`.
+    fn finish(&self, end: f64) {
+        let mut found = lock(&self.found);
+        if found.done {
+            return;
+        }
+        let timeline = &mut found.timeline;
+        match timeline.starts.last() {
+            Some(last) => timeline.end = end.max(*last),
+            None => *timeline = every(self.start, end, self.target),
+        }
+        found.done = true;
+        self.changed.notify_all();
+    }
+
+    /// Stop finding them, for good.
+    pub fn close(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// The segments playlists list, as far as they're known.
+    pub fn listed(&self) -> usize {
+        lock(&self.found).listed()
+    }
+
+    /// Where listed segment `segment` starts and ends.
+    pub fn span(&self, segment: usize) -> Option<(f64, f64)> {
+        let found = lock(&self.found);
+        let timeline = &found.timeline;
+        (segment < found.listed()).then(|| (timeline.start(segment), timeline.end_of(segment)))
+    }
+
+    /// `list` given those found so far and how much of them playlists
+    /// list.
+    pub fn read<R>(&self, list: impl FnOnce(&Timeline, Extent) -> R) -> R {
+        let found = lock(&self.found);
+        let extent = if self.scanned {
+            Extent::Found {
+                listed: found.listed(),
+                ended: found.done,
+                target: (self.target * LONGEST_COPIED).ceil() as u64,
+            }
+        } else {
+            Extent::Whole
+        };
+        list(&found.timeline, extent)
+    }
+
+    /// How long the longest segment is. A scan's, of those in the first
+    /// `LOOKED_AT` segment lengths of the file, the one it's in as long as
+    /// it's read: waiting for it to read that far, find one too long to
+    /// copy, or end, unless `cancel` is set first.
+    pub fn longest_at_first(&self, cancel: &AtomicBool) -> f64 {
+        let mut found = lock(&self.found);
+        loop {
+            let timeline = &found.timeline;
+            if found.done {
+                return timeline.longest();
+            }
+            let open = timeline.starts.last().map_or(0.0, |last| found.read - last);
+            let longest = timeline.longest().max(open);
+            if longest > self.target * LONGEST_COPIED
+                || found.read - self.start >= self.target * LOOKED_AT
+                || cancel.load(Ordering::Relaxed)
+            {
+                return longest;
+            }
+            found = sync::wait_timeout(&self.changed, found, LOOK);
+        }
+    }
+
+    /// A copy of those found so far, for a job.
+    pub fn known(&self) -> Known<'_> {
+        let found = lock(&self.found);
+        Known {
+            cuts: self,
+            timeline: found.timeline.clone(),
+            done: found.done,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Cuts {
+    /// Found by a scan as far as `timeline`, for other modules' tests.
+    pub(crate) fn scanned_as(timeline: Timeline, target: f64) -> Arc<Self> {
+        let start = timeline.starts.first().copied().unwrap_or(timeline.end);
+        Arc::new(Self::new(timeline, false, true, start, target))
+    }
+
+    /// The scan has found as far as `timeline`, and all once `done`.
+    pub(crate) fn found_as(&self, timeline: Timeline, done: bool) {
+        let mut found = lock(&self.found);
+        found.timeline = timeline;
+        found.done = done;
+        self.changed.notify_all();
+    }
+}
+
+impl Drop for Cuts {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// The segments a job knows of: a copy of those found when it started,
+/// taken further as it needs.
+pub(crate) struct Known<'a> {
+    cuts: &'a Cuts,
+    pub timeline: Timeline,
+    done: bool,
+}
+
+impl Known<'_> {
+    /// Whether where segment `segment` ends is known, as the next one's
+    /// start or with all found, waiting for the scan to find it: false if
+    /// `stop` is set first.
+    pub fn reach(&mut self, segment: usize, stop: &AtomicBool) -> bool {
+        self.until(stop, |known| known.timeline.len() > segment + 1)
+    }
+
+    /// Whether all are found, waiting for them: false if `stop` is set
+    /// first.
+    pub fn all(&mut self, stop: &AtomicBool) -> bool {
+        self.until(stop, |_| false)
+    }
+
+    /// Whether all are found or it's `enough`, waiting for more till
+    /// then: false if `stop` is set first.
+    fn until(&mut self, stop: &AtomicBool, enough: impl Fn(&Self) -> bool) -> bool {
+        while !self.done && !enough(self) {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            self.wait();
+        }
+        true
+    }
+
+    /// Take those found since, waiting a moment for more.
+    fn wait(&mut self) {
+        let cuts = self.cuts;
+        let mut found = lock(&cuts.found);
+        if !found.done && found.timeline.len() == self.timeline.len() {
+            found = sync::wait_timeout(&cuts.changed, found, LOOK);
+        }
+        let known = self.timeline.len();
+        let now = &found.timeline;
+        if found.done {
+            self.timeline = now.clone();
+        } else {
+            self.timeline.starts.extend_from_slice(&now.starts[known..]);
+            if let (Some((mine, _)), Some((theirs, _))) =
+                (&mut self.timeline.keyframes, &now.keyframes)
+            {
+                mine.extend_from_slice(&theirs[known..]);
+            }
+        }
+        self.done = found.done;
+    }
+}
+
+/// Read `source` for copied video stream `stream`'s keyframes, giving
+/// each that starts a segment to the cuts `held`, until `stop` is set, the
+/// file ends, or nothing holds them.
+fn scan(
+    held: &Weak<Cuts>,
+    source: &Source,
+    stream: usize,
+    target: f64,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), Error> {
+    let mut input = media::open(source, Arc::clone(stop))?;
+    let Some(time_base) = input
+        .stream(stream)
+        .map(|found| f64::from(found.time_base()))
+    else {
+        return Ok(());
+    };
+    set_discard(&mut input, Some(stream));
+    for (from, packet) in input.packets() {
+        let Some(at) = packet
+            .pts()
+            .or(packet.dts())
+            .filter(|_| from.index() == stream)
+        else {
+            continue;
+        };
+        let Some(cuts) = held.upgrade() else {
+            break;
+        };
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let time = at as f64 * time_base;
+        let mut found = lock(&cuts.found);
+        found.read = time;
+        let timeline = &mut found.timeline;
+        if packet.is_key() && timeline.cut_at(at, time, target) {
+            cuts.changed.notify_all();
+        }
+        if timeline.len() == MOST_SEGMENTS {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// The keyframes the container's index lists for `stream`, none if it
@@ -144,26 +503,6 @@ fn indexed_keyframes(input: &mut Input, stream: usize) -> Vec<i64> {
             }
         }
     }
-    keys.sort_unstable();
-    keys.dedup();
-    keys
-}
-
-/// The keyframes of `stream`, found by reading its packets.
-fn scanned_keyframes(input: &mut Input, stream: usize) -> Vec<i64> {
-    let _ = input.seek(0, ..);
-    set_discard(input, Some(stream));
-    let mut keys = Vec::new();
-    for (packet_stream, packet) in input.packets() {
-        if packet_stream.index() == stream
-            && packet.is_key()
-            && let Some(time) = packet.pts().or(packet.dts())
-        {
-            keys.push(time);
-        }
-    }
-    set_discard(input, None);
-    let _ = input.seek(0, ..);
     keys.sort_unstable();
     keys.dedup();
     keys

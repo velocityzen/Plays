@@ -96,11 +96,48 @@ fn lists_a_files_segments() {
         keyframes: None,
     };
     assert_eq!(
-        vod(&timeline, Segments::Fmp4),
+        vod(&timeline, Extent::Whole, Segments::Fmp4),
         "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n\
              #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n\
              #EXTINF:6.000,\n0.m4s\n#EXTINF:4.500,\n1.m4s\n#EXT-X-ENDLIST\n"
     );
+}
+
+/// While its keyframes are found, an event playlist lists those found as
+/// they're found, saying its target throughout, and ends once all are.
+#[test]
+fn lists_a_files_segments_as_they_are_found() {
+    let timeline = Timeline {
+        starts: vec![0.0, 6.0, 13.0],
+        end: 13.0,
+        keyframes: None,
+    };
+    let found = |listed, ended| Extent::Found {
+        listed,
+        ended,
+        target: 30,
+    };
+    let head = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:30\n#EXT-X-MEDIA-SEQUENCE:0\n\
+                #EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0\n";
+    assert_eq!(
+        vod(&timeline, found(2, false), Segments::Ts),
+        format!("{head}#EXT-X-INDEPENDENT-SEGMENTS\n#EXTINF:6.000,\n0.ts\n#EXTINF:7.000,\n1.ts\n")
+    );
+    assert_eq!(
+        subtitles(&timeline, found(2, false)),
+        format!("{head}#EXTINF:6.000,\ns0.vtt\n#EXTINF:7.000,\ns1.vtt\n")
+    );
+    let ended = Timeline {
+        end: 15.5,
+        ..timeline
+    };
+    assert!(
+        vod(&ended, found(3, true), Segments::Ts)
+            .ends_with("1.ts\n#EXTINF:2.500,\n2.ts\n#EXT-X-ENDLIST\n")
+    );
+    assert!(subtitles(&ended, found(3, true)).ends_with("s2.vtt\n#EXT-X-ENDLIST\n"));
+    assert!(Extent::Whole.last() && found(3, true).last());
+    assert!(!found(2, false).last());
 }
 
 /// Parameters with a Dolby Vision configuration of `profile`, at `level`,
