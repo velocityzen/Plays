@@ -22,7 +22,7 @@
 //! scales that: at the block's volume when cast, the renderer stays where
 //! it was.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::thread;
@@ -104,13 +104,33 @@ const MIMES: &[(Container, &[&str])] = &[
     ),
 ];
 
+/// Threads that ask renderers what they play, at most: as each can wait
+/// 13 s on one, a few, so a renderer slow to answer holds up no other.
+const MOST_ASKING: usize = 4;
+
 /// What each renderer found plays, by its UDN: `None` where it doesn't
-/// say. And which asking of each counts, the last, while it's asked.
+/// say. And those to ask, each once, as last found, in the order found;
+/// those being asked, and whether found again or gone since, so what they
+/// say doesn't count; and how many threads ask them.
 #[derive(Default)]
 struct Known {
     plays: HashMap<String, Option<Vec<Capability>>>,
-    asking: HashMap<String, u64>,
-    asked: u64,
+    waiting: VecDeque<::dlna::Device>,
+    asking: HashMap<String, bool>,
+    askers: usize,
+}
+
+impl Known {
+    /// The first renderer waiting that isn't being asked, now being asked.
+    fn next(&mut self) -> Option<::dlna::Device> {
+        let at = self
+            .waiting
+            .iter()
+            .position(|device| !self.asking.contains_key(&device.id))?;
+        let device = self.waiting.remove(at)?;
+        self.asking.insert(device.id.clone(), false);
+        Some(device)
+    }
 }
 
 pub struct DlnaTarget {
@@ -165,41 +185,72 @@ async fn learn(mut found: UnboundedReceiver<Found>, known: &Arc<Mutex<Known>>) {
             Found::Removed(device) => {
                 let mut known = known.lock();
                 known.plays.remove(&device.id);
-                known.asking.remove(&device.id);
+                known.waiting.retain(|waiting| waiting.id != device.id);
+                if let Some(since) = known.asking.get_mut(&device.id) {
+                    *since = true;
+                }
             }
         }
     }
 }
 
 /// Ask `device` what it plays, apart, so one slow to answer holds up no
-/// other. What it says counts unless it's been asked again since, or gone.
+/// other: once it's asked, if it's being asked now, and as it's found
+/// last; by a thread of those asking, another if there are fewer than the
+/// most. What it says counts unless it's found again since, or gone.
 fn ask(device: ::dlna::Device, known: &Arc<Mutex<Known>>) {
-    let asking = {
-        let mut known = known.lock();
-        known.asked += 1;
-        let asking = known.asked;
-        known.asking.insert(device.id.clone(), asking);
-        asking
-    };
-    let known = Arc::clone(known);
+    let mut lock = known.lock();
+    if let Some(since) = lock.asking.get_mut(&device.id) {
+        *since = true;
+    }
+    match lock
+        .waiting
+        .iter_mut()
+        .find(|waiting| waiting.id == device.id)
+    {
+        Some(waiting) => *waiting = device,
+        None => lock.waiting.push_back(device),
+    }
+    if lock.askers >= MOST_ASKING {
+        return;
+    }
+    lock.askers += 1;
+    drop(lock);
+    let asking = Arc::clone(known);
     let spawned = thread::Builder::new()
         .name("dlna asking".into())
-        .spawn(move || {
-            let capabilities = device
-                .capabilities()
-                .inspect_err(|err| {
-                    log::info!("dlna: {} doesn't say what it plays: {err}", device.name);
-                })
-                .ok()
-                .filter(|capabilities| !capabilities.is_empty());
-            let mut known = known.lock();
-            if known.asking.get(&device.id) == Some(&asking) {
-                known.asking.remove(&device.id);
-                known.plays.insert(device.id, capabilities);
-            }
-        });
+        .spawn(move || ask_each(&asking));
     if let Err(err) = spawned {
+        known.lock().askers -= 1;
         log::warn!("dlna: can't ask a renderer what it plays: {err}");
+    }
+}
+
+/// Ask each renderer waiting that isn't being asked what it plays, till
+/// there are none.
+fn ask_each(known: &Mutex<Known>) {
+    loop {
+        let device = {
+            let mut known = known.lock();
+            match known.next() {
+                Some(device) => device,
+                None => {
+                    known.askers -= 1;
+                    return;
+                }
+            }
+        };
+        let capabilities = device
+            .capabilities()
+            .inspect_err(|err| {
+                log::info!("dlna: {} doesn't say what it plays: {err}", device.name);
+            })
+            .ok()
+            .filter(|capabilities| !capabilities.is_empty());
+        let mut known = known.lock();
+        if known.asking.remove(&device.id) == Some(false) {
+            known.plays.insert(device.id, capabilities);
+        }
     }
 }
 

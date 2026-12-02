@@ -85,6 +85,121 @@ fn a_renderer_gone_while_asked_is_forgotten_once_it_answers() {
     assert!(known.lock().asking.is_empty());
 }
 
+#[test]
+fn a_renderer_found_again_and_again_as_its_asked_is_asked_once_more_after() {
+    use dlna::fake::{FakeRenderer, Kind as Renderer};
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let answer = std::time::Duration::from_millis(600);
+    tv.state().answer_after = answer;
+    let device = tv.device();
+    let (found, known) = learning();
+    found.unbounded_send(Found::Added(device.clone())).unwrap();
+    let asked = || tv.state().received("GetProtocolInfo").len();
+    assert!(tv.wait_for(|state| !state.received("GetProtocolInfo").is_empty()));
+    let started = Instant::now();
+    for _ in 0..20 {
+        found
+            .unbounded_send(Found::Changed(device.clone()))
+            .unwrap();
+    }
+    // Once, as last found, to be asked again; what it says first not
+    // counting: the threads started for it gone, none to ask.
+    let deadline = Instant::now() + answer / 2;
+    while known.lock().askers > 1 && Instant::now() < deadline {
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+    {
+        let known = known.lock();
+        assert_eq!(known.askers, 1);
+        assert_eq!(known.waiting.len(), 1);
+        assert_eq!(known.asking.get(&device.id), Some(&true));
+    }
+    let within = std::time::Duration::from_secs(3);
+    assert!(learned(&known, &device.id, within));
+    assert!(
+        started.elapsed() > answer * 2 - answer / 4,
+        "the second answer"
+    );
+    assert_eq!(asked(), 2, "the first, then once for all found since");
+    let known = known.lock();
+    assert!(known.waiting.is_empty() && known.asking.is_empty());
+}
+
+#[test]
+fn a_renderer_gone_before_its_asked_isnt() {
+    use dlna::fake::{FakeRenderer, Kind as Renderer};
+    let speakers: Vec<FakeRenderer> = (0..MOST_ASKING)
+        .map(|_| FakeRenderer::start(Renderer::Speaker))
+        .collect();
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let (devices, gone) = (
+        speakers
+            .iter()
+            .map(FakeRenderer::device)
+            .collect::<Vec<_>>(),
+        tv.device(),
+    );
+    for speaker in &speakers {
+        speaker.state().answer_after = std::time::Duration::from_millis(300);
+    }
+    let (found, known) = learning();
+    for device in &devices {
+        found.unbounded_send(Found::Added(device.clone())).unwrap();
+    }
+    // Waiting for those being asked.
+    found.unbounded_send(Found::Added(gone.clone())).unwrap();
+    found.unbounded_send(Found::Removed(gone.clone())).unwrap();
+    let within = std::time::Duration::from_secs(3);
+    for device in &devices {
+        assert!(learned(&known, &device.id, within), "{}", device.id);
+    }
+    assert!(!learned(
+        &known,
+        &gone.id,
+        std::time::Duration::from_millis(300)
+    ));
+    assert!(tv.state().received("GetProtocolInfo").is_empty());
+}
+
+#[test]
+fn renderers_are_asked_a_few_at_a_time() {
+    use dlna::fake::{FakeRenderer, Kind as Renderer};
+    let speakers: Vec<FakeRenderer> = (0..MOST_ASKING + 2)
+        .map(|_| FakeRenderer::start(Renderer::Speaker))
+        .collect();
+    let devices: Vec<_> = speakers.iter().map(FakeRenderer::device).collect();
+    for speaker in &speakers {
+        speaker.state().answer_after = std::time::Duration::from_millis(700);
+    }
+    let (found, known) = learning();
+    for device in &devices {
+        found.unbounded_send(Found::Added(device.clone())).unwrap();
+    }
+    let asked = || {
+        speakers
+            .iter()
+            .filter(|speaker| !speaker.state().received("GetProtocolInfo").is_empty())
+            .count()
+    };
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while asked() < MOST_ASKING && Instant::now() < deadline {
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(asked(), MOST_ASKING, "the rest as those answer");
+    assert_eq!(known.lock().askers, MOST_ASKING);
+    let within = std::time::Duration::from_secs(5);
+    for device in &devices {
+        assert!(learned(&known, &device.id, within), "{}", device.id);
+    }
+    assert_eq!(asked(), devices.len());
+    // Each thread gone once there are none to ask.
+    let deadline = Instant::now() + within;
+    while known.lock().askers > 0 && Instant::now() < deadline {
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(known.lock().askers, 0);
+}
+
 fn listed(name: &str) -> Option<Vec<Capability>> {
     let list = match name {
         "samsung" => include_str!("../../../crates/dlna/fixtures/samsung-protocol-info.txt"),
