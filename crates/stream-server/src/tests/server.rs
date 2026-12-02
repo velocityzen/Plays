@@ -85,6 +85,37 @@ fn a_stream_asked_for_as_the_cast_closes_is_stopped_too() {
 }
 
 #[test]
+fn subtitles_switched_from_are_no_longer_read() {
+    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    let cast = streamed(&server);
+    let state = &cast.state;
+    let srt = SubtitleSource::File {
+        path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.srt"),
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    let read = |source: Option<SubtitleSource>| {
+        state.set_subtitles(source);
+        lock(&state.subtitles).clone()
+    };
+    let stopped = |subtitles: &Subtitles| subtitles.stop.load(Ordering::Relaxed);
+    let first = read(Some(srt.clone())).unwrap();
+    let second = read(Some(srt.clone())).unwrap();
+    let third = read(Some(srt.clone())).unwrap();
+    assert!(stopped(&first) && stopped(&second), "those switched from");
+    assert!(!stopped(&third), "the one read");
+    assert!(read(None).is_none());
+    assert!(stopped(&third), "switched off");
+
+    let last = read(Some(srt.clone())).unwrap();
+    assert!(!stopped(&last));
+    state.close();
+    assert!(stopped(&last), "the cast closed");
+    assert!(stopped(&read(Some(srt)).unwrap()), "asked for after");
+}
+
+#[test]
 fn reads_time_seeks() {
     assert_eq!(npt_start("npt=12.5-"), Some(12.5));
     assert_eq!(npt_start("npt=0:01:02.5-30"), Some(62.5));

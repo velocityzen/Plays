@@ -414,6 +414,9 @@ struct Subtitles {
     name: String,
     language: Option<String>,
     reading: Arc<Reading>,
+    /// What stops reading them: set as others take their place, or the
+    /// cast closes.
+    stop: Arc<AtomicBool>,
 }
 
 impl CastState {
@@ -421,6 +424,9 @@ impl CastState {
         self.stop.store(true, Ordering::Relaxed);
         for stream in lock(&self.streams).iter() {
             stream.store(true, Ordering::Relaxed);
+        }
+        if let Some(subtitles) = &*lock(&self.subtitles) {
+            subtitles.stop.store(true, Ordering::Relaxed);
         }
         match &self.output {
             Output::Vod(vod) => vod.close(),
@@ -458,6 +464,9 @@ impl CastState {
 
     fn set_subtitles(&self, source: Option<SubtitleSource>) {
         let mut slot = lock(&self.subtitles);
+        if let Some(replaced) = slot.take() {
+            replaced.stop.store(true, Ordering::Relaxed);
+        }
         // Bitmap subtitles have no text to serve; the video has them, if
         // anything, and has text the plan draws into it.
         let bitmaps = |source: &SubtitleSource| match source {
@@ -492,16 +501,14 @@ impl CastState {
                 None,
             ),
         };
-        let reading = Reading::start(
-            source,
-            self.media.source.clone(),
-            Arc::clone(&self.stop),
-            false,
-        );
+        // Read under the lock: a `close` that's taken it has set this.
+        let stop = Arc::new(AtomicBool::new(self.stop.load(Ordering::Relaxed)));
+        let reading = Reading::start(source, self.media.source.clone(), Arc::clone(&stop), false);
         *slot = Some(Arc::new(Subtitles {
             name,
             language,
             reading,
+            stop,
         }));
     }
 
