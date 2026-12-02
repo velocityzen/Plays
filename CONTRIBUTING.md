@@ -20,7 +20,8 @@ what Plays does, [ARCHITECTURE.md](ARCHITECTURE.md) how it works.
 
 ## Building
 
-- Rust 1.85+ (edition 2024) and `clang` (bindgen makes FFmpeg's bindings)
+- Rust, the version `rust-toolchain.toml` names, which rustup installs,
+  and `clang` (bindgen makes FFmpeg's bindings)
 - `script/build-ffmpeg` builds FFmpeg 9.1 with dav1d once, from source,
   as static LGPL libraries in `build/ffmpeg-9.1`, the folder
   `.cargo/config.toml` names. A new version is named in both; the script

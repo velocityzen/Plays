@@ -1,0 +1,6 @@
+# The Rust Plays is built, checked and released with; rustup installs it
+# where it's missing. Moved on by hand, with script/check passing.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

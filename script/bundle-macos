@@ -39,7 +39,12 @@ icon=assets/AppIcon.icon
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cargo build --release
+# A release takes Cargo.lock as it is.
+if [ "$release" = true ]; then
+    cargo build --release --locked
+else
+    cargo build --release
+fi
 
 app=target/release/Plays.app
 plist="$app/Contents/Info.plist"

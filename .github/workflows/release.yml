@@ -50,7 +50,7 @@ jobs:
         with:
           persist-credentials: false
       - id: release
-        name: The tag is Cargo.toml's and Cargo.lock's version, not released yet, with notes
+        name: The tag is Cargo.toml's and Cargo.lock's version, not released yet, with notes, on main
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -96,6 +96,13 @@ jobs:
               exit 1
             fi
           fi
+          # What's released is on main: a dispatch on another branch would
+          # otherwise tag its commit.
+          on_main=$(gh api "repos/$GH_REPO/compare/main...$GITHUB_SHA" --jq .status)
+          if [ "$on_main" != identical ] && [ "$on_main" != behind ]; then
+            echo "::error::$GITHUB_SHA isn't on main ($on_main from it): release a commit on main"
+            exit 1
+          fi
           matrix=$(jq -c --arg os "$OS" '{include: map(select($os == "all" or .os == $os))}' <<<"$PLATFORMS")
           if [ "$(jq '.include | length' <<<"$matrix")" -eq 0 ]; then
             echo "::error::there's no platform for $OS"
@@ -115,8 +122,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
       - name: What FFmpeg is built with (macOS)
         if: runner.os == 'macOS'
         run: brew install ninja pkgconf
@@ -135,7 +142,7 @@ jobs:
         run: script/bundle-macos --release
       - name: Build (Linux)
         if: runner.os == 'Linux'
-        run: script/build-ffmpeg && cargo build --release
+        run: script/build-ffmpeg && cargo build --release --locked
       - name: Update files
         env:
           GH_TOKEN: ${{ github.token }}
