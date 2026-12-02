@@ -1,5 +1,5 @@
 //! A player window driven as someone at the screen would, on gpui's
-//! test platform (see `ui::testing`).
+//! test platform (see `crate::testing`).
 
 mod blocks;
 mod blocks_from_the_keyboard;
@@ -48,10 +48,10 @@ use crate::pip::PipEvent;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, FullScreen, PanelLook, Settings};
-use crate::ui::components::ComponentSize;
-use crate::ui::testing::{
+use crate::testing::{
     self, OPEN_WAIT, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
 };
+use crate::ui::components::ComponentSize;
 use crate::ui::theme::controls::SLIDER_KNOB;
 use crate::ui::theme::layout::{
     AUDIO_WINDOW_SIZE, BLOCK_GAP, DROP_GLOW, LOGO_MAX, LOGO_SCALE, WINDOW_GAP, WINDOW_MIN_SIZE,

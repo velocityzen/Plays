@@ -35,8 +35,11 @@ flowchart TB
         subgraph windows ["Windows"]
             player_window["PlayerWindow<br/>src/player_window: toolbar,<br/>grid, fitting, placing, sound"]
             blocks["Blocks (src/block)<br/>picture, subtitles, controls, console"]
+            palette["Command palette<br/>src/palette"]
         end
         pip["Picture in Picture<br/>src/pip, macOS"]
+        displays["Displays<br/>src/displays, blackout"]
+        ui["Components, theme, frame<br/>src/ui, naming no feature"]
     end
 
     subgraph media ["Media engine (src/media)"]
@@ -69,6 +72,11 @@ flowchart TB
     api --> player_window
     api --> blocks
     player_window --> blocks
+    player_window --> palette
+    palette -->|"runs"| api
+    player_window --> displays
+    windows --> ui
+    settings --> ui
     blocks --> player
     blocks --> pip
     player --> threads
@@ -90,6 +98,9 @@ flowchart TB
 ```
 
 Every action, from a key, a menu or a button, runs an API command by name.
+Each feature has a folder of its own, with a type for what it does and one
+for how it's drawn (`Block` and `BlockView`); `src/ui` holds only generic
+components, which name no feature.
 Each open file or stream is a `Player`, owned by its block: the audio
 output tells its clock what is heard, and the block draws the frame the
 clock has reached. A casting block's link thread drives the device through
@@ -97,7 +108,7 @@ its protocol's crate, and the stream server serves the device the file.
 
 Threads:
 
-- UI: gpui, everything in `src/app` and `src/ui`
+- UI: gpui: the app, its windows and what they draw, `src/ui`
 - Per player: `demux` and `decode` (`src/media/decoder/`), and `record` for
   a live stream but HLS
 - Per audio output: one opening its devices (`src/app/audio.rs`), and one
@@ -149,9 +160,14 @@ Inside `src/`:
 | `cli.rs`, `cli/` | The `plays` command line |
 | `app/` | Startup, menus, keymap, audio outputs (AirPlay, Bluetooth), the default player, updates, staying awake, smoke runs |
 | `media/` | Playback engine: decoding, mixers, clocks, subtitles, HDR |
-| `ui/` | gpui views: windows, blocks, Settings, Picture in Picture, components, theme |
+| `player_window/` | A player window: its blocks, toolbar, grid, placing, sound |
+| `block/` | A block: what it plays and how, and how it's drawn |
+| `palette/` | The command palette and Go to… |
+| `pip/` | Picture in Picture (macOS) |
+| `displays/` | Displays, and blacking out the others |
+| `ui/` | Generic: components, the theme, the text field, Markdown, the window's frame |
 | `cast/` | Casting blocks to TVs and speakers |
-| `settings.rs`, `settings/` | Settings, in `plays/settings.json` |
+| `settings.rs`, `settings/` | Settings, in `plays/settings.json`, and the Settings window |
 | `progress.rs` | Where each file stopped, its tracks, picture and delays, 30 days, in `plays/progress.json` |
 | `recents.rs` | Recent files and palette commands |
 | `files.rs` | The config folder, and whole-file writes |
@@ -546,7 +562,9 @@ flowchart TB
   (GNOME): the margin that resizes it, its rounded corners and shadow, its
   buttons, the same in every window, and the title bar that moves it
 - `src/ui/components/`, `theme.rs`: `RenderOnce` components, a form's
-  cards and rows among them, the name sheet, and the theme
+  cards and rows among them, the name sheet, and the theme, which is told
+  how the app looks (`Look`) rather than reading Settings
+- `src/ui/`: names no feature; `tests/generic.rs` checks
 - `src/ui/gallery.rs`: debug-only Component Gallery
 - `src/ui/markdown.rs`: Markdown drawn, for release notes
 

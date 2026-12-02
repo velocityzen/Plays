@@ -17,7 +17,7 @@ use crate::media::Source;
 use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::testing::{self, fixture, wait_until};
+use crate::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// What `invocation` hands back, run as a deferred command is.

@@ -174,7 +174,7 @@ pub const COMMANDS: &[Spec] = &[
         "app.show_components",
         "Component Gallery",
         "Show every component in each of its sizes and states, side by side.",
-        crate::ui::gallery::GalleryView::open_window,
+        show_components,
     )
     .keywords(&["developer", "debug", "components", "gallery", "sizes"])
     .developer(),
@@ -600,6 +600,16 @@ pub const EVENTS: &[EventKind] = &[
 fn copy(text: String, cx: &mut App) -> String {
     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
     text
+}
+
+/// The component gallery, opened on the display in use, floating as the
+/// player windows do.
+#[cfg(debug_assertions)]
+fn show_components(cx: &mut App) {
+    let display = crate::displays::in_use(cx);
+    if crate::ui::gallery::GalleryView::open_window(display, cx) {
+        crate::player_window::float_with_players(cx);
+    }
 }
 
 /// "Plays 0.1.0 (18 November 2026)".

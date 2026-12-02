@@ -17,7 +17,7 @@ use crate::cast::{Casting, Shows};
 use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::testing::{self, click, wait_until};
+use crate::testing::{self, click, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 fn listen(cx: &mut VisualTestContext, scope: Scope, positions: bool) -> UnboundedReceiver<Event> {

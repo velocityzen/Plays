@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::api::{self, Invocation};
-use crate::ui::testing;
+use crate::testing;
 
 #[gpui::test]
 fn opens_once_from_its_command_and_draws_every_size(cx: &mut TestAppContext) {
@@ -38,7 +38,7 @@ fn where_the_app_draws_the_decorations_its_title_bar_stays_over_what_scrolls(
     cx: &mut TestAppContext,
 ) {
     let (_, cx) = testing::start(cx);
-    TestAppContext::update(&cx, GalleryView::open_window);
+    TestAppContext::update(&cx, |cx| GalleryView::open_window(None, cx));
     cx.run_until_parked();
     let gallery = TestAppContext::update(&cx, |cx| {
         cx.windows()

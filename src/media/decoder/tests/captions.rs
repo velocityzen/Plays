@@ -12,7 +12,7 @@ use crate::media::subtitles::SubtitleDecoder;
 use crate::media::tests::made::{kept, made_in};
 use crate::media::tests::{options, subtitles_at, wait_until};
 use crate::media::tracks::{Track, TrackKind};
-use crate::ui::testing::{fixture, sample};
+use crate::testing::{fixture, sample};
 use subtitles::captions::Kind;
 
 /// The pair a picture carries, by when it shows: a pop-on caption of

@@ -11,7 +11,7 @@ use gpui::{
 
 use super::Slider;
 use crate::app;
-use crate::ui::testing::{find, painted, shows};
+use crate::testing::{find, painted, shows};
 use crate::ui::theme::menu;
 
 /// A slider across the window, whose tip says where along it the mouse

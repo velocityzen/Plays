@@ -11,7 +11,7 @@ use crate::app::player_windows;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::window::SettingsView;
-use crate::ui::testing::{self, press, shows};
+use crate::testing::{self, press, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Run `invocation` as a deferred command does, outside any window's

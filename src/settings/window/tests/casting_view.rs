@@ -65,7 +65,7 @@ fn devices_found_say_what_they_show() {
 
 #[gpui::test]
 fn drawing_text_subtitles_into_cast_video_is_switched_here(cx: &mut gpui::TestAppContext) {
-    use crate::ui::testing::{self, click};
+    use crate::testing::{self, click};
     let (_, mut cx) = testing::start(cx);
     let mut settings = testing::open_settings(&mut cx);
     // Tall enough for the pane's last group.

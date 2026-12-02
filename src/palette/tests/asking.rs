@@ -98,7 +98,7 @@ fn the_speeds_are_listed_as_the_menu_lists_them_the_one_playing_picked(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::palette::palette_view::tests::{aimed_at, open};
-    use crate::ui::testing;
+    use crate::testing;
 
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-subs.mkv"]);

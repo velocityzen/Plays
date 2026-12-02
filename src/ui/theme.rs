@@ -1,7 +1,62 @@
 use gpui::{App, Global, Hsla, SharedString, Window, WindowAppearance, black, rgb, white};
+use serde::{Deserialize, Serialize};
 
 use super::system_colors;
-use crate::settings::{Settings, ThemeMode};
+
+/// Light, dark, or as the system is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+/// How panels over the video (its controls, notes, menus and console) show
+/// the picture through them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelLook {
+    /// See-through black.
+    Plain,
+    /// The picture blurred and darkened.
+    #[default]
+    Frosted,
+    /// Glass: the picture a little frosted, under a clear, polished edge
+    /// that magnifies it and catches the light.
+    Glass,
+    /// Glass whose edge glows with the picture's colors, inside and out.
+    Glow,
+    /// The colors around, without the picture.
+    Tint,
+}
+
+/// How the app looks, as it's set (Settings → Appearance): light, dark or
+/// as the system is, and how panels over the video show it. The theme
+/// reads it; until it's set, it's the defaults.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub mode: ThemeMode,
+    pub panels: PanelLook,
+}
+
+impl Global for Look {}
+
+impl Look {
+    /// The look as it's set.
+    pub fn get(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+
+    /// Look so from now on, the windows drawn again if that's a change.
+    pub fn set(self, cx: &mut App) {
+        if cx.try_global::<Self>() != Some(&self) {
+            cx.set_global(self);
+            cx.refresh_windows();
+        }
+    }
+}
 
 /// The UI font picked at startup (see [`pick_ui_font`]).
 pub struct UiFont(pub SharedString);
@@ -125,7 +180,7 @@ pub struct Theme {
 
 impl Theme {
     pub fn get(window: &Window, cx: &App) -> Self {
-        let dark = match cx.global::<Settings>().theme {
+        let dark = match Look::get(cx).mode {
             ThemeMode::Dark => true,
             ThemeMode::Light => false,
             ThemeMode::System => matches!(
@@ -223,7 +278,7 @@ pub mod overlay {
 pub mod backdrop {
     use gpui::{BackdropStyle, hsla, px};
 
-    use crate::settings::PanelLook;
+    use super::PanelLook;
 
     /// The backdrop for a look; none for plain, whose panels are
     /// `overlay::scrim()`.

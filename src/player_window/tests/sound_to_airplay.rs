@@ -21,7 +21,7 @@ use crate::media::AudioOutput;
 use crate::media::output::{OpenError, Playing};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{AudioDevice, Settings};
-use crate::ui::testing::{self, click, open_settings, press, shows};
+use crate::testing::{self, click, open_settings, press, shows};
 
 const PIN: &str = "4321";
 const HERE: &str = "This computer";

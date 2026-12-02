@@ -3,7 +3,7 @@ use subtitles::testing::{pgs, webvtt_mkv, webvtt_mp4};
 use subtitles::{Placement, Text};
 
 use crate::media::subtitles::tests::cue_of;
-use crate::ui::testing::sample;
+use crate::testing::sample;
 
 fn naming(middle: &str) -> Naming {
     Naming::parse(middle)

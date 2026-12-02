@@ -282,7 +282,8 @@ mod tests;
 - `src/media/tests/`: the engine, tracks, subtitles, delays, colors, HDR, streams,
   playlist files, speed, probes; `player.rs`, each kind of stream
 - `src/media/decoder/tests/`: cover files and tags, timestamps, seeks, frame conversion
-- `src/ui/tests/`: the text field and IME, Markdown, the window's frame
+- `src/ui/tests/`: the text field and IME, Markdown, the window's frame, that
+  `src/ui` names no feature
 - `src/ui/components/tests/`: panels' looks in pixels, `gpui::render_offscreen` (macOS)
 - `src/block/tests/`: a block's controls, console, notes, playlist, delays, speed,
   skipping, framing, screenshots and their PQ and HLG math
@@ -322,7 +323,7 @@ mod tests;
 - What happens on real threads is waited for toward a deadline, not
   slept for and then checked: a busy machine is slower. Timing is
   compared with the player's clock, or the times a fake device notes.
-- `ui::testing` clicks and types, finding things by debug selector
+- `crate::testing` clicks and types, finding things by debug selector
   (`block-0`, a row's or button's id; a selected button also has
   `<id>-selected`); `testing::painted` lists the text a window drew, every
   character the same width; `testing::errors_logged`, the errors logged
@@ -418,6 +419,10 @@ time); Vulkan can be software (lavapipe). It uses `Xvfb`, `openbox`,
   declared with `#[path]` under its `cfg`, as `mod os` where each OS has
   one. The shared file keeps `cfg` on those declarations and `use` lines
   only; `cfg!` picks values in it.
+- Each feature has a folder of its own, with a type for what it does and
+  one for how it's drawn (`Block` and `BlockView`). `src/ui` holds only
+  generic components and names no feature; `src/ui/tests/generic.rs`
+  checks.
 - The crates in `crates/` know nothing of Plays or gpui (the protocol
   crates nothing of FFmpeg either), and build and test on their own;
   `crates/subtitles` draws with gpui only with its `gpui` feature

@@ -212,8 +212,7 @@ fn a_live_stream_goes_on_from_its_first_keyframe_opened_again() {
 #[test]
 fn a_live_stream_that_wont_open_again_as_it_was_reads_on_where_it_was() {
     let audio_only = || {
-        ffmpeg_safe::input_file(&crate::ui::testing::fixture("tone.m4a"))
-            .map_err(anyhow::Error::from)
+        ffmpeg_safe::input_file(&crate::testing::fixture("tone.m4a")).map_err(anyhow::Error::from)
     };
     for reopen in [&audio_only as &dyn Fn() -> anyhow::Result<Input>, &|| {
         Err(anyhow::anyhow!("gone"))

@@ -1,7 +1,6 @@
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::settings::Settings;
 use crate::ui::theme::UiFont;
 
 /// Characters of one to four bytes, and of one or two UTF-16 units:
@@ -277,10 +276,7 @@ fn ime_into_empty_text_and_with_empty_text(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn ime_is_told_where_wide_characters_are_drawn(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        cx.set_global(Settings::default());
-        cx.set_global(UiFont("Plays Test".into()));
-    });
+    cx.update(|cx| cx.set_global(UiFont("Plays Test".into())));
     let (input, cx) = cx.add_window_view(|_, cx| TextInput::new("Search", cx));
     let draw = |cx: &mut VisualTestContext| {
         cx.update(|window, _| window.refresh());

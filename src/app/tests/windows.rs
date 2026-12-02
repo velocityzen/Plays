@@ -3,7 +3,7 @@ use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, WindowId};
 use super::*;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::window::SettingsView;
-use crate::ui::testing::{self, press};
+use crate::testing::{self, press};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Open another player window, behind the one in front, as the test

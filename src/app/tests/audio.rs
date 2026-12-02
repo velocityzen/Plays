@@ -4,7 +4,7 @@ use std::thread::ThreadId;
 use gpui::TestAppContext;
 
 use super::*;
-use crate::ui::testing::wait_until;
+use crate::testing::wait_until;
 
 /// Whether the devices `open_slowly` opens are ready: each waits for
 /// it, or for `SLOW` at most.

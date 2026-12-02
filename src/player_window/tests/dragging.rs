@@ -6,7 +6,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px}
 
 use super::{open, players};
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::testing::{
+use crate::testing::{
     self, click, double_click, drag, drag_by, drag_from, find, fixture, shows, wait_until,
 };
 

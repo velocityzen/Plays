@@ -17,7 +17,7 @@ use crate::cast::fake::FakeTarget;
 use crate::files::Folder;
 use crate::settings::window::ffmpeg_version;
 use crate::settings::{Settings, ThemeMode};
-use crate::ui::testing::{self, click, find};
+use crate::testing::{self, click, find};
 
 fn run(cx: &mut VisualTestContext, command: &str, args: Value) -> Result<Value, Error> {
     let done = TestAppContext::update(cx, |cx| {

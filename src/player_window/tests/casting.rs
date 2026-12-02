@@ -21,8 +21,8 @@ use crate::media::tracks::TrackKind;
 use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
-use crate::ui::testing::view_of;
-use crate::ui::testing::{self, OPEN_WAIT, click, find, hover, painted, press, shows};
+use crate::testing::view_of;
+use crate::testing::{self, OPEN_WAIT, click, find, hover, painted, press, shows};
 use crate::ui::theme::motion::CAST_POLL;
 
 #[cfg(target_os = "macos")]

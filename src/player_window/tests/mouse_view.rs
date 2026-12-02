@@ -2,7 +2,7 @@ use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, 
 
 use super::open;
 use crate::settings::{PanelLook, Settings};
-use crate::ui::testing::{self, find};
+use crate::testing::{self, find};
 use crate::ui::theme::motion::MOUSE_IDLE;
 
 /// How much the controls show: the opacity of the panel under the seek

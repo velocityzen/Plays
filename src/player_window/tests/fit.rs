@@ -50,7 +50,7 @@ fn nothing_known_leaves_the_window_be() {
 fn a_framed_window_is_sized_with_its_margins(cx: &mut gpui::TestAppContext) {
     use gpui::{Decorations, Tiling};
 
-    use crate::ui::testing;
+    use crate::testing;
     use crate::ui::theme::frame::EDGE;
 
     let (_, mut cx) = testing::start(cx);

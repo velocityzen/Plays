@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use super::*;
-use crate::ui::testing::{
+use crate::testing::{
     self, click, drag, drag_by, find, hold_from, open_settings, painted, press, shows,
 };
 

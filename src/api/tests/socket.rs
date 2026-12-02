@@ -31,7 +31,7 @@ use crate::files::{self, permissions_hold_here};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
-use crate::ui::testing::{self, fixture, wait_until};
+use crate::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// A socket of a test's own, in a folder not made yet, and removed as the

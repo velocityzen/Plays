@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 
 use super::*;
 use crate::api::{self, Invocation};
-use crate::ui::testing;
+use crate::testing;
 
 /// A feed, as the test has it: what each check finds, how downloading and
 /// installing go, and how many times each was asked.

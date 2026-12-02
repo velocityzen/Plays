@@ -1,3 +1,8 @@
+//! Generic presentation: components, the theme, the text field,
+//! Markdown, the window's frame and its buttons, and the debug gallery.
+//! The app's features draw with it; it names none of them, and is told
+//! what it needs as values, such as how the app looks (`theme::Look`).
+
 pub mod components;
 #[cfg(test)]
 #[path = "tests/desktop_file.rs"]
@@ -6,13 +11,14 @@ pub mod frame;
 #[cfg(debug_assertions)]
 pub mod gallery;
 #[cfg(test)]
+#[path = "tests/generic.rs"]
+mod generic;
+#[cfg(test)]
 #[path = "tests/linux_shaders.rs"]
 mod linux_shaders;
 pub mod markdown;
 pub mod sentence;
 mod system_colors;
-#[cfg(test)]
-pub mod testing;
 pub mod text_input;
 pub mod theme;
 pub mod traffic_lights;

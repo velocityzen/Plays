@@ -19,7 +19,7 @@ use crate::api::events::cues;
 use crate::api::socket::tests::{serving, socket, talk};
 use crate::files::permissions_hold_here;
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::testing::{self, fixture, wait_until};
+use crate::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 #[cfg(target_os = "macos")]

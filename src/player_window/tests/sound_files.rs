@@ -10,8 +10,8 @@ use gpui::{
 use super::{drawn_in, open};
 use crate::files::test_folder;
 use crate::settings::{Settings, ThemeMode, Visualizer};
-use crate::ui::testing::view_of;
-use crate::ui::testing::{self, find, fixture, shows, wait_until};
+use crate::testing::view_of;
+use crate::testing::{self, find, fixture, shows, wait_until};
 use crate::ui::theme::Theme;
 use crate::ui::theme::player::{
     COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE, NOTE_TOP, SPEAKER_OPACITY,

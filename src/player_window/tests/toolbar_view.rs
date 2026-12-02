@@ -1,7 +1,7 @@
 use gpui::{Decorations, Modifiers, TestAppContext, Tiling, VisualTestContext, point, px};
 
 use super::shows_over_video;
-use crate::ui::testing::{self, click, find, fixture, painted, shows};
+use crate::testing::{self, click, find, fixture, painted, shows};
 use crate::ui::theme::layout::{TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
 
 const BUTTONS: [&str; 3] = ["minimize-window", "zoom-window", "close-window"];

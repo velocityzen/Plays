@@ -21,7 +21,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::tests::open;
 use crate::settings::{AudioDevice, DisplaySpeakers, Settings};
-use crate::ui::testing::{self, checked, click, find, fixture, hover, painted, shows, wait_until};
+use crate::testing::{self, checked, click, find, fixture, hover, painted, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Every block's mixer in `window`, and the device each plays through: its

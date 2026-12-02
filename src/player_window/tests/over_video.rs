@@ -17,8 +17,8 @@ use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{OverVideo, Settings};
-use crate::ui::testing::view_of;
-use crate::ui::testing::{self, OPEN_WAIT, click, hover, shows};
+use crate::testing::view_of;
+use crate::testing::{self, OPEN_WAIT, click, hover, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::theme::motion::MOUSE_IDLE;
 

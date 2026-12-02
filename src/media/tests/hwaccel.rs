@@ -46,7 +46,7 @@ fn takes_ffmpegs_own_av1_decoder_where_the_gpu_decodes_av1() {
 /// Frames of H.264 decoded on the GPU, as many as it has; none where
 /// nothing here decodes it, as in a container with no GPU.
 fn gpu_frames() -> Option<Vec<frame::Video>> {
-    let path = crate::ui::testing::fixture("clip.mp4");
+    let path = crate::testing::fixture("clip.mp4");
     let mut input = ffmpeg_safe::input_file(&path).unwrap();
     let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
     let index = stream.index();

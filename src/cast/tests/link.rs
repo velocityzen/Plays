@@ -5,7 +5,7 @@ use stream_server::{Profile, VideoCodec};
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
-use crate::ui::testing::fixture;
+use crate::testing::fixture;
 
 #[test]
 fn keeps_only_the_last_of_seeks_in_a_row() {

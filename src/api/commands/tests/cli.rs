@@ -5,7 +5,7 @@ use gpui::TestAppContext;
 use super::*;
 use crate::files::permissions_hold_here;
 use crate::settings::Settings;
-use crate::ui::testing;
+use crate::testing;
 
 #[cfg(target_os = "macos")]
 #[path = "cli+macos.rs"]

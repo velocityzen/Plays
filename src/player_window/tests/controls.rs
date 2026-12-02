@@ -12,9 +12,7 @@ use super::open;
 use crate::api::{self, Invocation};
 use crate::pip;
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::testing::{
-    self, OPEN_WAIT, click, double_click, drag, hover, press, shows, wait_until,
-};
+use crate::testing::{self, OPEN_WAIT, click, double_click, drag, hover, press, shows, wait_until};
 
 /// A stream's URL, at an address kept for examples, with the user and
 /// password it's watched with, which the URL sent keeps.

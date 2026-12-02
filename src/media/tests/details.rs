@@ -1,7 +1,7 @@
 use ffmpeg_next::{codec, media};
 
 use super::*;
-use crate::ui::testing::fixture;
+use crate::testing::fixture;
 
 /// What the console is told of the video in `name`, in `tests/fixtures`.
 fn of(name: &str) -> VideoDetails {

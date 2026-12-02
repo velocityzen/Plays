@@ -1,5 +1,5 @@
 //! The palette, opened with its keys over a player window and driven
-//! from the keyboard, as someone at the screen would (see `ui::testing`).
+//! from the keyboard, as someone at the screen would (see `crate::testing`).
 
 use gpui::{Bounds, Entity, Modifiers, Pixels, Rems, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Map, json};
@@ -15,7 +15,7 @@ use crate::palette::palette::Palette;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::settings::Settings;
-use crate::ui::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
+use crate::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::palette::{CHECK_WIDTH, FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
 

@@ -7,7 +7,7 @@ use crate::block::framing::{ASPECT_RATIOS, CROPS};
 use crate::media::tests::made::media;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::testing::{self, fixture};
+use crate::testing::{self, fixture};
 
 /// The block `window` has, once it has one and its file has opened.
 fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Block> {

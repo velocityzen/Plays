@@ -49,7 +49,7 @@ use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
 use crate::progress::{self, Progress};
 use crate::settings::Settings;
-use crate::ui::theme::{UiFont, pick_ui_font, refresh_system_colors};
+use crate::ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 
 /// How often quitting looks whether the devices cast to have stopped.
 const STOP_POLL: Duration = Duration::from_millis(5);
@@ -125,6 +125,7 @@ fn set_up(
     let font = pick_ui_font(cx);
     cx.set_global(UiFont(font));
     refresh_system_colors(cx);
+    follow_look(cx);
 
     windows::number(cx);
     crate::api::register(cx);
@@ -133,6 +134,21 @@ fn set_up(
     menus::watch_settings(cx);
     menus::watch_outputs(cx);
     follow_over_video_settings(cx);
+}
+
+/// The theme looks as Settings → Appearance has it, now and whenever
+/// they change.
+fn follow_look(cx: &mut App) {
+    fn look_as_set(cx: &mut App) {
+        let settings = cx.global::<Settings>();
+        Look {
+            mode: settings.theme,
+            panels: settings.panels,
+        }
+        .set(cx);
+    }
+    look_as_set(cx);
+    cx.observe_global::<Settings>(look_as_set).detach();
 }
 
 /// For `#[gpui::test]`s: the app as it starts, with default settings

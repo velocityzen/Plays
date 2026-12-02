@@ -5,7 +5,7 @@ use ffmpeg::util::format::sample::Type;
 use super::*;
 use crate::media::clock::Clock;
 use crate::media::decoder::shared::Shared;
-use crate::ui::testing::fixture;
+use crate::testing::fixture;
 
 /// A decoder of `tone.m4a`'s sound, resampling to 48 kHz into a source of
 /// its own.

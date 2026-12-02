@@ -1,5 +1,5 @@
 //! The Settings window, and the settings the menus change, driven as
-//! someone at the screen would (see `ui::testing`).
+//! someone at the screen would (see `crate::testing`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -26,7 +26,7 @@ use crate::files::Folder;
 use crate::media::output::DeviceInfo;
 use crate::player_window::forget_settings_place;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Settings, Visualizer, fields};
-use crate::ui::testing::{self, click, open_about, open_settings, press, shows, wait_until};
+use crate::testing::{self, click, open_about, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
 use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};
 

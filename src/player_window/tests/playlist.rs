@@ -14,7 +14,7 @@ use crate::block::Block;
 use crate::media::source::media_in;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Settings, SeveralFiles};
-use crate::ui::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
+use crate::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
 
 /// The app's clock, a step on: the window ticks its blocks, which go on to
 /// the next file once one has played to its end.

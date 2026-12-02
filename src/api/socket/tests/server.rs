@@ -151,7 +151,7 @@ fn app_open_answers_once_its_blocks_are_made_after_their_events(cx: &mut gpui::T
     use crate::api::socket::tests::{serving, talk};
 
     let (path, window, mut cx) = serving("opened", cx);
-    let clip = crate::ui::testing::fixture("clip.mp4");
+    let clip = crate::testing::fixture("clip.mp4");
     let clip = clip.display().to_string();
     let empty = crate::files::test_folder("open-nothing");
     std::fs::create_dir_all(&empty).unwrap();

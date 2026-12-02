@@ -20,7 +20,7 @@ use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
-use crate::ui::testing::{self, fixture};
+use crate::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Commands not run here, and why. They say they tell nothing.

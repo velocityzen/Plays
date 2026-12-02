@@ -16,6 +16,7 @@ pub use subtitles::{
 
 use crate::files::{self, Folder};
 use crate::hotkeys::Hotkeys;
+pub use crate::ui::theme::{PanelLook, ThemeMode};
 
 pub mod fields;
 pub mod window;
@@ -25,14 +26,6 @@ pub mod window;
 pub const VERSION: u64 = 1;
 /// The settings' file, in the app's folder.
 const FILE: &str = "settings.json";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThemeMode {
-    System,
-    Dark,
-    Light,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,24 +63,6 @@ impl MaxResolution {
 pub enum ControlsVisibility {
     Always,
     OnHover,
-}
-
-/// How panels over the video (its controls, notes, menus and console) show
-/// the picture through them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PanelLook {
-    /// See-through black.
-    Plain,
-    /// The picture blurred and darkened.
-    Frosted,
-    /// Glass: the picture a little frosted, under a clear, polished edge
-    /// that magnifies it and catches the light.
-    Glass,
-    /// Glass whose edge glows with the picture's colors, inside and out.
-    Glow,
-    /// The colors around, without the picture.
-    Tint,
 }
 
 /// Which panels show over the video, each turned off to keep the picture

@@ -9,7 +9,7 @@ use crate::api;
 use crate::api::socket::tests::serving;
 use crate::cli::show;
 use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
-use crate::ui::testing::wait_until;
+use crate::testing::wait_until;
 
 /// What stderr says as a script with `count` handlers starts listening.
 fn listening(count: &str) -> String {

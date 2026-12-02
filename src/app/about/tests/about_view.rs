@@ -1,7 +1,7 @@
 use gpui::{Decorations, TestAppContext, Tiling};
 
 use super::*;
-use crate::ui::testing::{self, click, find, open_about, shows};
+use crate::testing::{self, click, find, open_about, shows};
 use crate::ui::theme::layout::TOOLBAR_HEIGHT;
 
 #[gpui::test]

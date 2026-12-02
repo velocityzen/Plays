@@ -1,5 +1,4 @@
-//! What the tests share: JSON of any shape, its keys drawn from `keys` or
-//! any.
+//! JSON of any shape, its keys drawn from `keys` or any.
 
 use hegel::TestCase;
 use hegel::generators::{self as gs, Generator};

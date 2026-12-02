@@ -8,7 +8,7 @@ use super::*;
 use crate::api::socket::tests::serving;
 use crate::cli::Unanswered;
 use crate::cli::tests::{command_line, plays, plays_reading, window_id};
-use crate::ui::testing::wait_until;
+use crate::testing::wait_until;
 
 /// `code` kept as `name` beside the test's socket, at `path`: its path.
 fn kept(path: &Path, name: &str, code: &str) -> PathBuf {

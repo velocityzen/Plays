@@ -2220,7 +2220,7 @@ fn sound_with_a_cover_of_its_own_shows_that_one() {
 #[test]
 fn sound_shows_a_cover_ffmpeg_passes_over_in_its_tags_before_the_one_beside_it() {
     // Its JPEG, 500 by 500, tagged as of type 0, which FFmpeg passes over.
-    let Some(tagged) = crate::ui::testing::ignored("01 Рэп больше не кал.m4a") else {
+    let Some(tagged) = crate::testing::ignored("01 Рэп больше не кал.m4a") else {
         return;
     };
     let beside = picture_in("cover-tag", "cover.png", "64x48");

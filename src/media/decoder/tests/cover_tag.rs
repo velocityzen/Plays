@@ -5,7 +5,7 @@ use subtitles::testing::mp4_box;
 
 use super::*;
 use crate::media::source::Source;
-use crate::ui::testing::ignored;
+use crate::testing::ignored;
 
 /// The first bytes of a JPEG, a PNG and a BMP.
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF\0";

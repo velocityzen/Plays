@@ -9,7 +9,7 @@ use gpui::{
 
 use super::Panel;
 use crate::app;
-use crate::ui::testing::find;
+use crate::testing::find;
 
 const ROWS: usize = 10;
 const ROW: Pixels = px(30.);

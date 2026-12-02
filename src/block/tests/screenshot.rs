@@ -7,7 +7,7 @@ use crate::files::test_folder;
 use crate::media::Source;
 use crate::media::tests::{http, stream_media};
 use crate::settings::Settings;
-use crate::ui::testing;
+use crate::testing;
 
 fn canvas(width: usize, height: usize, pixel: impl Fn(usize, usize) -> [u16; 3]) -> Canvas {
     Canvas {

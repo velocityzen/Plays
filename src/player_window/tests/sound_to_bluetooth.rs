@@ -18,7 +18,7 @@ use crate::app::{AudioEngine, Bluetooth, Devices, Local, Paired, Route};
 use crate::media::AudioOutput;
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::settings::{AudioDevice, Settings};
-use crate::ui::testing::{self, click, open_settings};
+use crate::testing::{self, click, open_settings};
 
 const HERE: &str = "This computer";
 /// Paired, and connected from the start.

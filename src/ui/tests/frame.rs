@@ -6,8 +6,8 @@ use gpui::{
 use super::*;
 use crate::app;
 use crate::player_window::TOOLBAR_SPACE;
+use crate::testing::{self, click, find, open_about, open_settings, painted, shows};
 use crate::ui::gallery::GalleryView;
-use crate::ui::testing::{self, click, find, open_about, open_settings, painted, shows};
 
 /// Every handle, as the window's frame puts them: the sides, then the
 /// corners over their ends.
@@ -459,7 +459,7 @@ fn every_window(cx: &mut TestAppContext) -> Vec<(VisualTestContext, &'static str
     let (_, mut player) = testing::start(cx);
     let settings = open_settings(&mut player);
     let about = open_about(&mut player);
-    TestAppContext::update(cx, GalleryView::open_window);
+    TestAppContext::update(cx, |cx| GalleryView::open_window(None, cx));
     cx.run_until_parked();
     let gallery: AnyWindowHandle = TestAppContext::update(cx, |cx| {
         cx.windows()

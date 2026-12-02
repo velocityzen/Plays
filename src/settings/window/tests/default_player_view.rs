@@ -8,7 +8,7 @@ use gpui::{Task, TestAppContext, VisualTestContext};
 
 use crate::api::{self, Invocation};
 use crate::app::default_player::{Made, Opener, System};
-use crate::ui::testing::{self, click, open_settings, painted};
+use crate::testing::{self, click, open_settings, painted};
 
 thread_local! {
     /// The stand-in's formats and the app each opens in.

@@ -17,7 +17,7 @@ use crate::palette::{GO_TO, search};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
-use crate::ui::testing::{self, fixture, press, shows, wait_until};
+use crate::testing::{self, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Open Go to… over the window in front with its keys.

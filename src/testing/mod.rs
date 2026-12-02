@@ -1,9 +1,14 @@
-//! Driving the app's windows in `#[gpui::test]`s, as someone at the
+//! What the tests share: JSON of any shape for properties (`values`),
+//! and driving the app's windows in `#[gpui::test]`s, as someone at the
 //! screen would: find what's shown by its `debug_selector`, click it,
 //! press keys, and wait for files to open. gpui's test platform draws
 //! nothing, so tests check what happens and where things are, not pixels.
 //! Files decode on threads of their own, outside gpui's test executor, so
 //! waiting for them takes real time.
+
+mod values;
+
+pub use values::{json, key, keys_in};
 
 use std::cell::RefCell;
 use std::path::PathBuf;

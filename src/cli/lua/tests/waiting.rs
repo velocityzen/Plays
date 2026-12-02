@@ -11,7 +11,7 @@ use super::*;
 use crate::api;
 use crate::api::socket::tests::serving;
 use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
-use crate::ui::testing::wait_until;
+use crate::testing::wait_until;
 
 #[test]
 fn a_table_filter_matches_the_fields_it_has_numbers_by_their_values() {

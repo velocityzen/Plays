@@ -3,7 +3,7 @@ use gpui::{
     white,
 };
 
-use crate::settings::PanelLook;
+use crate::ui::theme::PanelLook;
 use crate::ui::theme::backdrop;
 
 const WIDTH: i32 = 400;

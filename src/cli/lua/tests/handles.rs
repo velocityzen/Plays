@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::api::socket::tests::serving;
 use crate::cli::tests::{playing_the_clip, plays, plays_while, step, window_id};
-use crate::ui::testing::wait_until;
+use crate::testing::wait_until;
 
 /// The handle of the one of `kind` whose id is `id`, its commands and
 /// waits handing back what they're given.

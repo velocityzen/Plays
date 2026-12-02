@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, Global, Hsla, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, black, div, rgb,
+    AnyElement, App, Bounds, Context, DisplayId, Entity, Global, Hsla, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, black, div, rgb,
 };
 
 use super::APP_ID;
@@ -25,8 +25,6 @@ use super::theme::gallery::{
 };
 use super::theme::layout::TRAFFIC_LIGHTS;
 use super::theme::text::TextStyle;
-use crate::displays;
-use crate::player_window::float_with_players;
 
 /// Every size, in the order each row shows them.
 const SIZES: [(ComponentSize, &str); 3] = [
@@ -82,18 +80,17 @@ impl GalleryView {
         }
     }
 
-    /// Bring the gallery to the front, opening it if it isn't open, on the
-    /// display in use (`displays::in_use`).
-    pub fn open_window(cx: &mut App) {
+    /// Bring the gallery to the front, opening it on `display` if it isn't
+    /// open. Whether it opened.
+    pub fn open_window(display: Option<DisplayId>, cx: &mut App) -> bool {
         if let Some(handle) = cx.try_global::<GalleryWindow>().map(|open| open.0)
             && handle
                 .update(cx, |_, window, _| window.activate_window())
                 .is_ok()
         {
-            return;
+            return false;
         }
         let mac = cfg!(target_os = "macos");
-        let display = displays::in_use(cx);
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -117,9 +114,12 @@ impl GalleryView {
         match opened {
             Ok(handle) => {
                 cx.set_global(GalleryWindow(handle));
-                float_with_players(cx);
+                true
             }
-            Err(err) => log::error!("could not open the component gallery: {err:#}"),
+            Err(err) => {
+                log::error!("could not open the component gallery: {err:#}");
+                false
+            }
         }
     }
 

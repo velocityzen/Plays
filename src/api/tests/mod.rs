@@ -13,7 +13,7 @@ use crate::block::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::window::SettingsView;
-use crate::ui::testing::{self, fixture};
+use crate::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 mod scopes;

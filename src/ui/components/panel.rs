@@ -4,8 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, Refineable, SharedString, StyleRefinement, Window, div};
 
 use super::{ComponentSize, Sizable};
-use crate::settings::Settings;
-use crate::ui::theme::{Theme, backdrop, overlay, panel, radius};
+use crate::ui::theme::{Look, Theme, backdrop, overlay, panel, radius};
 
 /// A floating panel to put anything in. By default it is a menu's: the
 /// theme's surface color with a hairline border, rounded corners and a
@@ -128,7 +127,7 @@ impl RenderOnce for Panel {
                 .p(size.pick(panel::OVERLAY_PADDING))
                 .text_color(overlay::text());
 
-            match backdrop::for_look(cx.global::<Settings>().panels) {
+            match backdrop::for_look(Look::get(cx).panels) {
                 Some(backdrop) => panel.backdrop(backdrop),
                 None => panel.bg(overlay::scrim()),
             }

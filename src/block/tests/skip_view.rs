@@ -14,7 +14,7 @@ use crate::media::chapters::{Chapter, Part};
 use crate::media::tests::made::{kept, made_in};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
-use crate::ui::testing::{self, fixture};
+use crate::testing::{self, fixture};
 
 /// `from`, copied as `name` in the media made for the tests, and again
 /// once it's made another way.

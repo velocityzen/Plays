@@ -4,7 +4,7 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 
 use super::*;
 use crate::media::output::DeviceInfo;
-use crate::ui::testing::{self, click, open_settings, painted, shows};
+use crate::testing::{self, click, open_settings, painted, shows};
 
 #[gpui::test]
 fn each_display_is_listed_to_pick_what_its_speakers_do(cx: &mut TestAppContext) {

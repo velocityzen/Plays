@@ -11,7 +11,7 @@ use crate::block::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
-use crate::ui::testing::{self, click, press, wait_until};
+use crate::testing::{self, click, press, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// A window in front with `clip.mp4`, and another behind it with

@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::ui::testing::{self, click, open_settings};
+use crate::testing::{self, click, open_settings};
 
 #[gpui::test]
 fn turning_the_next_episode_off_and_on_sets_it(cx: &mut TestAppContext) {

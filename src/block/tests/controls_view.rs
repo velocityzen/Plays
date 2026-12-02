@@ -4,8 +4,8 @@ use super::{
     Chapter, Control, PRIORITY, behind_label, by_priority, clearance, fitting, height, row_width,
     time_label,
 };
+use crate::testing::{self, fixture, shows};
 use crate::ui::components::ComponentSize;
-use crate::ui::testing::{self, fixture, shows};
 use crate::ui::theme::controls::HEIGHT;
 use crate::ui::theme::player::{CONTROLS_BUTTON_GAP, TIME_MIN_WIDTH, VOLUME_WIDTH};
 

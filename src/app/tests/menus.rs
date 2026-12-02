@@ -8,7 +8,7 @@ use crate::api::Invocation;
 use crate::cast::fake::FakeTarget;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::testing::{self, OPEN_WAIT};
+use crate::testing::{self, OPEN_WAIT};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Each action item's name and whether it is checked.
