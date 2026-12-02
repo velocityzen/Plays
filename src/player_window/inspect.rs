@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::PlayerWindow;
 use crate::api::events::WindowSeen;
-use crate::player::Block;
+use crate::block::Block;
 use crate::ui::displays;
 
 impl PlayerWindow {

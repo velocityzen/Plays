@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, EntityId, Pixels, Size, Window, px, size};
 
 use super::{PlayerWindow, TOOLBAR_SPACE};
-use crate::player::Block;
+use crate::block::Block;
 use crate::settings::Settings;
 use crate::ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WINDOW_MIN_SIZE};
 use crate::ui::theme::motion::{FIT_POLL, FIT_WAIT};

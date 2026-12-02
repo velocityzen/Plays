@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::PlayerWindowView;
 use super::blocks::columns;
-use crate::player::{Block, BlockLayout, BlockView, BlockViewEvent, DraggedBlock};
+use crate::block::{Block, BlockLayout, BlockView, BlockViewEvent, DraggedBlock};
 use crate::ui::theme::layout::BLOCK_GAP;
 
 /// What draws the window's blocks.

@@ -2,8 +2,8 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::Value;
 
 use crate::api::{self, Invocation};
+use crate::block::Block;
 use crate::media::tests::forced_media;
-use crate::player::Block;
 use crate::ui::testing::{self, checked, click, hover, shows};
 
 /// The menu of tracks, opened over `block`.

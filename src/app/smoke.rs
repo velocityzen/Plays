@@ -21,9 +21,9 @@ use serde_json::Value;
 
 use super::{AudioEngine, Route};
 use crate::api;
+use crate::block::Block;
 use crate::media::Source;
 use crate::media::tracks::TrackKind;
-use crate::player::Block;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::settings::{FloatOnTop, Settings};

@@ -17,8 +17,8 @@ use subtitles::{CueContent, Showing};
 use super::form::{group, percent_slider, range_slider, row, set};
 use super::languages::{List, languages_group};
 use super::{Pane, SettingsView};
+use crate::block::framing::{self, Adjustments, Framing};
 use crate::media::Orientation;
-use crate::player::framing::{self, Adjustments, Framing};
 use crate::settings::{
     Rgb, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle,
     fields,

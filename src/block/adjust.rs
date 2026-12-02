@@ -5,7 +5,7 @@ use gpui::Context;
 
 use super::block::Block;
 use crate::app::refresh_menus;
-use crate::player::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, next_ratio};
+use crate::block::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, next_ratio};
 
 impl Block {
     /// A quarter turn clockwise (`1`) or the other way (`-1`).

@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::registry::{self, Scope};
 use super::*;
-use crate::player::Block;
+use crate::block::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::ui::settings::SettingsView;
@@ -190,8 +190,8 @@ fn describes_each_command() {
 #[test]
 fn what_menus_and_controls_send_is_what_their_commands_take() {
     use super::commands::{cast, output, playback, video, window};
+    use crate::block::framing::{ASPECT_RATIOS, CROPS};
     use crate::cast::target::{Device, Shows};
-    use crate::player::framing::{ASPECT_RATIOS, CROPS};
     use crate::settings::AudioDevice;
 
     let tv = Device {

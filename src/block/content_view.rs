@@ -16,9 +16,9 @@ use super::block_view::BlockView;
 use super::controls_view;
 use super::sound::SoundLines;
 use super::visualizer::speaker;
+use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
-use crate::player::framing::Framing;
 use crate::settings::{MusicMode, Settings, Visualizer};
 use crate::ui::components::{ComponentSize, Icon};
 use crate::ui::theme::player::{

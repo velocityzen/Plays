@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, Scope};
 use crate::app::{last_front, player_windows};
-use crate::player::Block;
+use crate::block::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::all::Players;

@@ -21,8 +21,8 @@ use super::{CONTENT_GROUP, PlayerWindow, PlayerWindowEvent, TOOLBAR, toolbar_spa
 use crate::api::{self, Invocation};
 use crate::app::updates;
 #[cfg(test)]
-use crate::player::{Block, BlockView};
-use crate::player::{Graveyard, update_note};
+use crate::block::{Block, BlockView};
+use crate::block::{Graveyard, update_note};
 use crate::settings::Settings;
 use crate::ui::frame::framed;
 use crate::ui::open_url::{OpenUrlEvent, UrlForm};

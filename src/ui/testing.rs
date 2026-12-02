@@ -16,8 +16,8 @@ use gpui::{
 };
 
 use crate::app;
+use crate::block::{Block, BlockView};
 use crate::media::tests::made::{made_from, media};
-use crate::player::{Block, BlockView};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::ui::about::AboutView;

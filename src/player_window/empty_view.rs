@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::screensaver::{Screensaver, measure, note_home, note_room};
 use super::{CONTENT_GROUP, PlayerWindowView, toolbar_space};
 use crate::assets::LOGO;
-use crate::player::move_window_once_dragged;
+use crate::block::move_window_once_dragged;
 use crate::ui::components::Button;
 use crate::ui::open_url::UrlForm;
 use crate::ui::theme::Theme;

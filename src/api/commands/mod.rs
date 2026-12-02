@@ -20,8 +20,8 @@ use serde_json::Value;
 use super::Error;
 use super::events::EventKind;
 use super::registry::{Args, Outcome, Spec};
+use crate::block::Block;
 use crate::media::tracks::TrackKind;
-use crate::player::Block;
 use crate::player_window::all::Players;
 
 /// Every namespace's commands.

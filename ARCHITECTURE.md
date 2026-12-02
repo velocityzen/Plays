@@ -34,7 +34,7 @@ flowchart TB
         settings["Settings window<br/>src/ui/settings"]
         subgraph windows ["Windows"]
             player_window["PlayerWindow<br/>src/player_window: toolbar,<br/>grid, fitting, placing, sound"]
-            blocks["Blocks (src/player)<br/>picture, subtitles, controls, console"]
+            blocks["Blocks (src/block)<br/>picture, subtitles, controls, console"]
         end
         pip["Picture in Picture<br/>src/ui/pip, macOS"]
     end
@@ -264,7 +264,7 @@ GPU takes, a surface (`picture+macos.rs`) or planes (`picture+linux.rs`):
   the CPU (ETSI GS CCM 001), at the master's peak
 - `src/media/picture.rs`: the forms, and the gamma every player shares
 - `src/media/orientation.rs`: the eight turns and mirrors
-- `src/player/graveyard.rs`: replaced frames, kept a few display frames
+- `src/block/graveyard.rs`: replaced frames, kept a few display frames
   in case the GPU still reads them, then released (`Window::drop_image`)
 - HDR tone mapping: on macOS, gpui's shader under the EDR headroom; on
   Linux, the GPU, or the CPU for Dolby Vision
@@ -303,7 +303,7 @@ flowchart LR
   and one dragged from a display's speakers to another display through
   that one's, or never or always, as Settings say for each display
   (`display_speakers`)
-- `src/player/cast.rs`, `cast_view.rs`: casting a block, and its menu:
+- `src/block/cast.rs`, `cast_view.rs`: casting a block, and its menu:
   where its picture and its sound play
 
 ## Subtitles
@@ -346,7 +346,7 @@ flowchart LR
   clipped through a target that takes only what's in, an ASS line's
   outline and shadow each drawn apart as one shape, blurred by gpui's
   kernels (`raster.rs`); the picture's framing is Plays'
-  (`src/player/framing.rs`)
+  (`src/block/framing.rs`)
 
 ## The rest of the media engine
 
@@ -403,7 +403,7 @@ flowchart TB
         subgraph player_window ["PlayerWindow × N, a window, a PlayerWindowView drawing it: src/player_window"]
             direction TB
             wstate["blocks, active, maximized,<br/>sheets, place, display_sound"]
-            subgraph block ["Block × N, one per file, a BlockView drawing it: src/player"]
+            subgraph block ["Block × N, one per file, a BlockView drawing it: src/block"]
                 direction TB
                 bstate["layout, sound, picked tracks,<br/>playlist, label"]
                 playback["Playback"] --> player["Player<br/>src/media/player.rs"]
@@ -508,24 +508,24 @@ flowchart TB
   which draws its `PlayerWindow`; each part it draws is in a `_view.rs` of
   its own: toolbar, grid (a `BlockView` per block), the empty window, the
   mouse
-- `src/player/`: a block, a file per part; `playback.rs` holds its
+- `src/block/`: a block, a file per part; `playback.rs` holds its
   `Player` and the device it casts to, and every command goes through it
-- `src/player/block.rs`: `Block`, what a block plays and how, drawing
+- `src/block/block.rs`: `Block`, what a block plays and how, drawing
   nothing: the API, the menus and the palette reach a block through it
-- `src/player/block_view.rs`: `BlockView`, which draws a `Block` in its
+- `src/block/block_view.rs`: `BlockView`, which draws a `Block` in its
   window, and `BlockLayout`, where the window says it is; each part it
   draws is in a `_view.rs` of its own: header, controls, tracks menu,
   notes, console, cast menu, Skip's button, content, dragging
-- `src/player/failed.rs`: a block whose drawing panics says why and stops
-- `src/player/framing.rs`, `screenshot.rs`: how a block shows its picture,
+- `src/block/failed.rs`: a block whose drawing panics says why and stops
+- `src/block/framing.rs`, `screenshot.rs`: how a block shows its picture,
   turned, reshaped and cropped, and saving it
-- `src/player/sound.rs`: a sound file's title, artist, album and quality
-- `src/player/skip.rs`: Skip, decided from plain values: Skip Intro,
+- `src/block/sound.rs`: a sound file's title, artist, album and quality
+- `src/block/skip.rs`: Skip, decided from plain values: Skip Intro,
   Skip Credits or Next Episode, counting down to the next file over a
   video's last seconds, and whether a file plays on once it ends
-- `src/player/skip_view.rs`: Skip's button, its countdown ring, and
+- `src/block/skip_view.rs`: Skip's button, its countdown ring, and
   what pressing them does
-- `src/player/visualizer.rs`: what's drawn behind a sound file, a gpui
+- `src/block/visualizer.rs`: what's drawn behind a sound file, a gpui
   shader
 - `src/ui/pip/` (macOS): frames to an `AVSampleBufferDisplayLayer` that
   `AVPictureInPictureController` shows, pumped on a timer of its own,
@@ -619,7 +619,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    block["Block<br/>src/player/playback.rs"] -->|"play, pause, seek,<br/>volume, tracks"| link["Link<br/>a thread of its own"]
+    block["Block<br/>src/block/playback.rs"] -->|"play, pause, seek,<br/>volume, tracks"| link["Link<br/>a thread of its own"]
     link -->|"what the device does"| block
     casting["Casting<br/>asks the targets every second"] --> target["Target<br/>each protocol Settings have on"]
     target -->|"finds"| device(["TV or speaker"])

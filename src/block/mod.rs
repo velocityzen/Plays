@@ -7,6 +7,7 @@
 //! block through its `Block`; only its window draws it.
 
 mod adjust;
+#[allow(clippy::module_inception)]
 mod block;
 mod block_view;
 mod cast;

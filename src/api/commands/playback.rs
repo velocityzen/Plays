@@ -14,8 +14,8 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
+use crate::block::Block;
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
-use crate::player::Block;
 use crate::player_window::all::{self, Players};
 use crate::settings::Settings;
 

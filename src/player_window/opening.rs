@@ -12,10 +12,10 @@ use serde_json::json;
 
 use super::{PlayerWindow, PlayerWindowEvent};
 use crate::api::Id;
+use crate::block::Block;
 use crate::media::Source;
 use crate::media::playlist_file;
 use crate::media::source::{kind_of, media_in};
-use crate::player::Block;
 use crate::recents;
 use crate::settings::{Settings, SeveralFiles};
 use crate::ui::open_url::{OpenUrlDialog, OpenUrlEvent};

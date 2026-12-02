@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{open, players};
 use crate::api::{self, Error, Invocation, Target};
-use crate::player::Block;
+use crate::block::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;

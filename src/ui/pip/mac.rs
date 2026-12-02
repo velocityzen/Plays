@@ -83,11 +83,11 @@ use subtitles::render::{paint_cues, picture_painter};
 
 use super::compose::{Composer, Layout, Work, Ycc};
 use super::{PipEvent, Playback, Subtitles};
+use crate::block::framing::Framing;
 use crate::media::dovi::Reshaping;
 use crate::media::hdr::Transfer;
 use crate::media::picture::PictureId;
 use crate::media::{Orientation, Picture};
-use crate::player::framing::Framing;
 
 /// The same, give or take rounding.
 fn close(a: CGRect, b: CGRect) -> bool {

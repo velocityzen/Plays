@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::api::{self, Invocation, Target};
+use crate::block::osd::Osd;
+use crate::block::playlist::Playlist;
+use crate::block::skip::{After, COUNTDOWN};
 use crate::media::Source;
 use crate::media::chapters::{Chapter, Part};
 use crate::media::tests::made::{kept, made_in};
-use crate::player::osd::Osd;
-use crate::player::playlist::Playlist;
-use crate::player::skip::{After, COUNTDOWN};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};

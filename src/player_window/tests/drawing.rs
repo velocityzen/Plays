@@ -9,8 +9,8 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{drawn_in, open};
+use crate::block::Block;
 use crate::files::test_folder;
-use crate::player::Block;
 use crate::player_window::PlayerWindowHandle;
 use crate::ui::testing::view_of;
 use crate::ui::testing::{self, errors_logged, find, fixture, keep_errors, painted, wait_until};

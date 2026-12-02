@@ -13,11 +13,11 @@ use serde_json::json;
 
 use super::open;
 use crate::api::{self, Invocation, Target};
+use crate::block::Block;
 use crate::cast::fake::{Call, FakeTarget, KIND};
 use crate::cast::target::{Load, State};
 use crate::cast::{Casting, Device, Shows};
 use crate::media::tracks::TrackKind;
-use crate::player::Block;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
 use crate::ui::pip::{self, PipEvent};

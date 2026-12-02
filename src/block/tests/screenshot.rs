@@ -69,7 +69,7 @@ fn frames_the_picture_as_it_shows() {
         (4, 2),
         Orientation::UPRIGHT,
         &Adjustments {
-            crop: Some(crate::player::framing::CROPS[0]),
+            crop: Some(crate::block::framing::CROPS[0]),
             ..Adjustments::default()
         },
     )

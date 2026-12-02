@@ -12,7 +12,7 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
-use crate::player::Block;
+use crate::block::Block;
 use crate::player_window::{Toward, block_label_taken};
 use crate::settings::{OverVideo, Panel};
 

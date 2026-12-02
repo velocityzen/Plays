@@ -11,8 +11,8 @@ use super::PlayerWindow;
 use crate::api::Run;
 use crate::api::commands::cast;
 use crate::app::AudioEngine;
+use crate::block::Block;
 use crate::cast::{Casting, Device};
-use crate::player::Block;
 use crate::settings::AudioDevice;
 use crate::ui::pairing::{PairingDialog, PairingEvent, StartPairing};
 

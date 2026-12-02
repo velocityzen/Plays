@@ -10,8 +10,8 @@ use crate::api::args::{Arg, Kind};
 use crate::api::events::EventKind;
 use crate::api::registry::{Spec, on_mac};
 use crate::api::target;
+use crate::block::Block;
 use crate::media::tracks::TrackKind;
-use crate::player::Block;
 use crate::settings::{SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle};
 
 /// How far the delay commands move the subtitles.

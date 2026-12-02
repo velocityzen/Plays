@@ -3,12 +3,12 @@
 mod api;
 mod app;
 mod assets;
+mod block;
 mod cast;
 mod cli;
 mod files;
 mod hotkeys;
 mod media;
-mod player;
 mod player_window;
 mod progress;
 mod recents;

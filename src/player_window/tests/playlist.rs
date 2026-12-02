@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::open;
 use crate::api::{self, Invocation};
+use crate::block::Block;
 use crate::media::source::media_in;
-use crate::player::Block;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Settings, SeveralFiles};
 use crate::ui::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};

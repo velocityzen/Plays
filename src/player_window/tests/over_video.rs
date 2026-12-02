@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 
 use super::open;
 use crate::api::{self, Error, Invocation, Target};
+use crate::block::Block;
 use crate::files::{self, Folder};
 use crate::media::tracks::TrackKind;
-use crate::player::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{OverVideo, Settings};

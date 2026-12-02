@@ -285,7 +285,7 @@ mod tests;
 - `src/ui/tests/`: the text field and IME, Markdown, the window's frame
 - `src/ui/components/tests/`: panels' looks in pixels, `gpui::render_offscreen` (macOS)
 - `src/ui/pip/tests/`: Picture in Picture's frames, made on the GPU
-- `src/player/tests/`: a block's controls, console, notes, playlist, delays, speed,
+- `src/block/tests/`: a block's controls, console, notes, playlist, delays, speed,
   skipping, framing, screenshots and their PQ and HLG math
 - `src/ui/blackout/tests/`: blacking out the other displays
 - `src/player_window/tests/`: whole windows, a file per feature

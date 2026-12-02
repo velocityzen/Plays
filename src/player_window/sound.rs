@@ -20,9 +20,9 @@ use gpui::{App, Context, Entity, EntityId, Window};
 
 use super::{PlayerWindow, PlayerWindowHandle};
 use crate::app::{AudioEngine, Route, refresh_menus};
+use crate::block::Block;
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
-use crate::player::Block;
 use crate::settings::{AudioDevice, DisplaySpeakers, Settings};
 use crate::ui::displays::{self, DisplayInfo};
 

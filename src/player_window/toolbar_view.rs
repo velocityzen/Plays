@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::{PlayerWindowView, all};
 use crate::api::{self, Invocation, Run};
-use crate::player::Block;
+use crate::block::Block;
 use crate::ui::components::Button;
 use crate::ui::frame::{self, buttons_room, drawn_by_app, moves_window};
 use crate::ui::theme::Theme;
