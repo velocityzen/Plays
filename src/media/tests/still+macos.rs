@@ -14,7 +14,7 @@ fn a_surface_is_seen_in_the_colors_it_shows() {
     use crate::media::tests::made::media;
     use crate::media::tests::{
         MASTERED_AT_1000_NITS, block_differences, converted_first_frame, first_frame, hdr_media,
-        hdr_media_in,
+        hdr_media_in, lean,
     };
 
     let sdr = |name: &str, source: &str| {
@@ -58,6 +58,7 @@ fn a_surface_is_seen_in_the_colors_it_shows() {
             Some(Transfer::Pq),
         ),
     ];
+    let mut failed = Vec::new();
     for (name, path, transfer) in cases {
         let surface = first_frame(&path, true);
         assert!(matches!(surface, Picture::Frame(_)), "{name}: on the GPU");
@@ -75,22 +76,20 @@ fn a_surface_is_seen_in_the_colors_it_shows() {
         // As `surfaces_match_software_colors` compares them. Tone mapping
         // takes the brightest to white however they're read, as HDR kept
         // doesn't.
-        for (what, (mean, p90)) in [
-            (
-                "shown",
-                block_differences(width, height, levels(&shows), software),
-            ),
-            (
-                "kept",
-                block_differences(width, height, levels(&kept), levels(&file)),
-            ),
-        ] {
-            assert!(
-                mean < 1.5 && p90 < 3.0,
-                "{name}, {what}: colors differ by {mean:.2} levels on average, {p90:.2} at the 90th percentile"
-            );
-        }
+        type Levels<'a> = &'a dyn Fn(usize, usize, usize) -> f64;
+        let mut compare = |what: &str, a: Levels, b: Levels| {
+            let (mean, p90) = block_differences(width, height, a, b);
+            if !(mean < 1.5 && p90 < 3.0) {
+                let lean = lean(width, height, a, b);
+                failed.push(format!(
+                    "{name}, {what}: colors differ by {mean:.2} levels on average, {p90:.2} at the 90th percentile, leaning {lean:.2?}"
+                ));
+            }
+        };
+        compare("shown", &levels(&shows), &software);
+        compare("kept", &levels(&kept), &levels(&file));
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 /// Dolby Vision read back from a surface comes without its RPU, so its

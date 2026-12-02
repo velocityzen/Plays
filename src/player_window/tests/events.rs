@@ -519,8 +519,9 @@ fn positions_are_told_only_to_those_who_ask_once_a_second_at_most(cx: &mut TestA
     assert!(at[1].0 - at[0].0 >= POSITION_EVERY, "{at:?}");
     assert!(positions(&mut not_asked).is_empty());
 
-    // Paused, it stays where it is: told once more at most.
-    run(&mut cx, Invocation::new("block.playback.play_pause"));
+    // Paused, it stays where it is: told once more at most. Not a toggle,
+    // as the clip may have played to its end by now, and would play again.
+    run(&mut cx, Invocation::new("block.playback.pause"));
     let mut after = Vec::new();
     play_until(&mut cx, |_| {
         after.extend(positions(&mut asked));

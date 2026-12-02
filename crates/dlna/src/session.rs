@@ -25,11 +25,11 @@ use crate::xml::Element;
 
 /// How often to ask where it is, and how long it has to say.
 #[cfg(not(test))]
-const POLL: Duration = Duration::from_secs(1);
+pub(crate) const POLL: Duration = Duration::from_secs(1);
 #[cfg(not(test))]
 const POLL_ANSWER: Duration = Duration::from_secs(3);
 #[cfg(test)]
-const POLL: Duration = Duration::from_millis(50);
+pub(crate) const POLL: Duration = Duration::from_millis(50);
 #[cfg(test)]
 const POLL_ANSWER: Duration = Duration::from_millis(500);
 /// How many polls in a row may go unanswered before it's taken to be gone.

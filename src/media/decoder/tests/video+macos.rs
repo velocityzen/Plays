@@ -37,5 +37,16 @@ fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
         })
         .sum::<f64>()
         / (gpu.pixels.len() * 3) as f64;
-    assert!(apart < 2.0, "{apart:.2} levels apart on average");
+    let lean = [0, 1, 2].map(|c| {
+        gpu.pixels
+            .iter()
+            .zip(&cpu.pixels)
+            .map(|(a, b)| (f64::from(a[c]) - f64::from(b[c])) / 257.0)
+            .sum::<f64>()
+            / gpu.pixels.len() as f64
+    });
+    assert!(
+        apart < 2.0,
+        "{apart:.2} levels apart on average, leaning {lean:.2?}"
+    );
 }

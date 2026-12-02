@@ -7,8 +7,9 @@ use ffmpeg_next as ffmpeg;
 /// Device types to try, best first.
 pub const KINDS: &[Kind] = &[Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX];
 
-/// Whether the hardware of `kind` decodes `id`, where it says:
-/// VideoToolbox does AV1 only on Apple chips from the M3 on.
+/// Whether the hardware of `kind` decodes `id`, where it says: VideoToolbox,
+/// of AV1. Said wrongly, the decoder finds out at its first frame and
+/// decodes in software.
 pub fn decodes(id: codec::Id, kind: Kind) -> bool {
     #[link(name = "VideoToolbox", kind = "framework")]
     unsafe extern "C" {

@@ -613,17 +613,24 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
     fake.state().answer_after = Duration::ZERO;
 
     // Asked now, whatever the wait it was in, then as often as asked: here
-    // five times as often, for a picture following its sound.
+    // five times as often, for a picture following its sound. However long
+    // a poll takes here, ten take less time by at least half the waits
+    // that saves.
+    let ten_polls = || {
+        let (polls, start) = (asked(&fake), Instant::now());
+        assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 10));
+        start.elapsed()
+    };
+    let usually = ten_polls();
     let polls = asked(&fake);
     session.poll_every(Some(Duration::from_secs(60)));
     assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
-    let (polls, start) = (asked(&fake), Instant::now());
-    session.poll_every(Some(Duration::from_millis(10)));
-    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 10));
+    let often = Duration::from_millis(10);
+    session.poll_every(Some(often));
+    let polled = ten_polls();
     assert!(
-        start.elapsed() < Duration::from_millis(400),
-        "ten polls in {:?}",
-        start.elapsed()
+        polled + (crate::session::POLL - often) * 5 < usually,
+        "ten polls in {polled:?}, {usually:?} usually"
     );
     // What it's doing, without events for it, every third poll so often.
     let (polls, states) = {

@@ -27,7 +27,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(super) use macos::{
     MASTERED_AT_1000_NITS, attached_peak, block_differences, converted_first_frame, first_frame,
-    hdr_media, hdr_media_in,
+    hdr_media, hdr_media_in, lean,
 };
 
 pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
@@ -278,18 +278,23 @@ fn play_for(player: &mut Player, mixer: &Mixer, seconds: f64) -> (Vec<f64>, usiz
     let mut shown = Vec::new();
     let (mut heard, mut silence, mut longest) = (false, 0, 0);
     let mut buffer = vec![0.0f32; 480 * 2];
-    let start = Instant::now();
+    let (start, mut mixed) = (Instant::now(), 0);
     while start.elapsed().as_secs_f64() < seconds {
         player.tick();
-        mixer.mix(&mut buffer, 0.0, Instant::now());
-        for frame in buffer.as_chunks::<2>().0 {
-            if frame[0] == 0.0 {
-                silence += 1;
-            } else {
-                if heard {
-                    longest = longest.max(silence);
+        // As much as is due by now, however long the last turn took.
+        let due = (start.elapsed().as_secs_f64() * 48_000.0) as usize;
+        while mixed < due {
+            mixer.mix(&mut buffer, 0.0, Instant::now());
+            mixed += 480;
+            for frame in buffer.as_chunks::<2>().0 {
+                if frame[0] == 0.0 {
+                    silence += 1;
+                } else {
+                    if heard {
+                        longest = longest.max(silence);
+                    }
+                    (heard, silence) = (true, 0);
                 }
-                (heard, silence) = (true, 0);
             }
         }
         if let Some(pts) = player.frame_pts()
@@ -2450,8 +2455,10 @@ fn keeps_up_when_frames_are_rarely_consumed() {
         std::thread::sleep(Duration::from_millis(400));
     }
     player.tick();
+    // Not skipping, 16 of each 24 frames, it'd be a second behind by now;
+    // a busy machine may decode a few late all the same.
     let behind = player.position() - player.frame_pts().unwrap();
-    assert!(behind < 0.3, "video is {behind:.2}s behind the clock");
+    assert!(behind < 0.6, "video is {behind:.2}s behind the clock");
 }
 
 #[test]

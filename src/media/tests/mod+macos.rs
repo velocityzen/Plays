@@ -28,6 +28,7 @@ fn surfaces_match_software_colors() {
             &["-pix_fmt", "yuvj420p", "-color_range", "pc"],
         ),
     ];
+    let mut failed = Vec::new();
     for &(name, size, extra) in cases {
         let source = format!("testsrc2=size={size}:rate=30:duration=1");
         let mut args = vec!["-f", "lavfi", "-i", &source, "-c:v", "libx264", "-crf", "8"];
@@ -51,13 +52,16 @@ fn surfaces_match_software_colors() {
         // color edges (the timecode, the thin rainbow line), so judge the bulk
         // of the picture. Done right, 90% of blocks are within about a level;
         // a wrong matrix puts that at 20 levels or more.
-        let (mean, p90) =
-            block_differences(width, height, |x, y, c| surface.get(x, y, c), software);
-        assert!(
-            mean < 1.5 && p90 < 3.0,
-            "{name}: colors differ by {mean:.2} levels on average, {p90:.2} at the 90th percentile"
-        );
+        let shown = |x: usize, y: usize, c: usize| surface.get(x, y, c);
+        let (mean, p90) = block_differences(width, height, shown, software);
+        if !(mean < 1.5 && p90 < 3.0) {
+            let lean = lean(width, height, shown, software);
+            failed.push(format!(
+                "{name}: colors differ by {mean:.2} levels on average, {p90:.2} at the 90th percentile, leaning {lean:.2?}"
+            ));
+        }
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 /// A surface's buffer carries the gamma it's drawn with, set as it's drawn
@@ -448,6 +452,26 @@ pub(in crate::media) fn block_differences(
     let mean = diffs.iter().sum::<f64>() / diffs.len() as f64;
     let p90 = diffs[diffs.len() * 9 / 10];
     (mean, p90)
+}
+
+/// How far `a` is from `b` on average, each channel (0-255) apart and
+/// signed: a matrix or range taken wrongly leans one way, resampling
+/// doesn't.
+pub(in crate::media) fn lean(
+    width: usize,
+    height: usize,
+    a: impl Fn(usize, usize, usize) -> f64,
+    b: impl Fn(usize, usize, usize) -> f64,
+) -> [f64; 3] {
+    let mut sums = [0.0; 3];
+    for y in 0..height {
+        for x in 0..width {
+            for (c, sum) in sums.iter_mut().enumerate() {
+                *sum += a(x, y, c) - b(x, y, c);
+            }
+        }
+    }
+    sums.map(|sum| sum / (width * height) as f64)
 }
 
 /// RGB (0-255) of a surface as gpui's Metal shader computes it.

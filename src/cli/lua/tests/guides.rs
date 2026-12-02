@@ -10,6 +10,7 @@ use gpui::TestAppContext;
 use mlua::Lua;
 use serde_json::{Value, json};
 
+use crate::api;
 use crate::api::socket::tests::serving;
 use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
 use crate::files;
@@ -144,7 +145,8 @@ fn the_scripts_the_scripts_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     let where_ = folder.script(SCRIPTS, "where.lua");
     let to = folder.path("where.json");
     let to_arg = format!("to={to}");
-    let ran = plays(&mut cx, &path, &["do", "--for", "0.1", &where_, &to_arg]);
+    // Long enough to save once however slow the machine, not twice.
+    let ran = plays(&mut cx, &path, &["do", "--for", "1", &where_, &to_arg]);
     assert_eq!(
         (ran.status, ran.err.as_str()),
         (0, "running: 1 timer; Ctrl-C to stop\n"),
@@ -277,14 +279,18 @@ fn the_events_guides_clean_script_hides_the_panels_while_the_window_is_full_scre
     };
 
     let clean = folder.script(EVENTS, "clean.lua");
-    let mut full_screen = None;
-    let ran = plays_while(&mut cx, &path, &["do", "--for", "2", &clean], |cx, time| {
-        if time == 10 {
+    let (mut full_screen, mut out_of_it) = (None, None);
+    // Each step once the last is done, as slow as the machine is.
+    let ran = plays_while(&mut cx, &path, &["do", "--for", "5", &clean], |cx, time| {
+        if time == 0 {
+            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
+            assert!(listens, "it listens");
             plays(cx, &path, &["do", "window.full_screen.on"]);
-        }
-        if time == 40 {
+            wait_until(cx, |cx| shown(cx) == OverVideo::NONE);
             full_screen = Some(shown(cx));
             plays(cx, &path, &["do", "window.full_screen.off"]);
+            wait_until(cx, |cx| shown(cx) == OverVideo::default());
+            out_of_it = Some(shown(cx));
         }
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(20));
@@ -295,7 +301,7 @@ fn the_events_guides_clean_script_hides_the_panels_while_the_window_is_full_scre
         "{ran:?}"
     );
     assert_eq!(full_screen, Some(OverVideo::NONE), "none in full screen");
-    assert_eq!(shown(&mut cx), OverVideo::default(), "all once out of it");
+    assert_eq!(out_of_it, Some(OverVideo::default()), "all once out of it");
 }
 
 #[gpui::test]

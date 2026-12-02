@@ -152,26 +152,52 @@ fn a_decoder_takes_threads_for_the_size_of_its_pictures() {
     }
 }
 
+/// The API FFmpeg's own AV1 decoder, which decodes only on the GPU,
+/// decodes a frame of `packets` with here, if any: trying it, whatever the
+/// system says of its hardware.
+fn gpu_decodes_av1(stream: &StreamInfo, packets: &[Packet]) -> Option<&'static str> {
+    let codec = ffmpeg::decoder::find_by_name("av1")?;
+    let mut context = codec::context::Context::from_parameters(stream.parameters.clone()).ok()?;
+    let api = hwaccel::attach(&mut context, &codec)?;
+    let mut decoder = context.decoder().open_as(codec).ok()?.video().ok()?;
+    let mut frame = frame::Video::empty();
+    for packet in packets {
+        decoder.send_packet(packet).ok()?;
+        if decoder.receive_frame(&mut frame).is_ok() {
+            return hwaccel::is_hardware_frame(&frame).then_some(api);
+        }
+    }
+    decoder.send_eof().ok()?;
+    decoder.receive_frame(&mut frame).ok()?;
+    hwaccel::is_hardware_frame(&frame).then_some(api)
+}
+
 #[test]
 fn av1_decodes_on_the_gpu_where_it_can() {
     let (stream, packets) = video(&av1_media());
     let default = ffmpeg::decoder::find(codec::Id::AV1).unwrap();
-    let gpu = hwaccel::instead_of(&default).is_some();
+    // Where the system says the GPU decodes AV1, and where it does.
+    let said = hwaccel::instead_of(&default).is_some();
+    let api = gpu_decodes_av1(&stream, &packets);
+    assert!(said || api.is_none(), "{api:?} decodes AV1, unasked");
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
     assert_eq!(
         decoder.hardware.map(|hardware| hardware.only),
-        gpu.then_some(true)
+        said.then_some(true)
     );
     assert_eq!(
         decoder.decoder.codec().unwrap().name(),
-        if gpu { "av1" } else { "libdav1d" }
+        if said { "av1" } else { "libdav1d" }
     );
+    // Said wrongly, it decodes in software from its first error, every
+    // frame shown all the same.
+    assert_eq!(shown(&mut decoder, &packets), (tenths(10), api));
     assert_eq!(
-        shown(&mut decoder, &packets),
-        (tenths(10), gpu.then_some("VideoToolbox"))
+        decoder.reported,
+        Some(api.is_some()),
+        "where its frames were"
     );
-    assert_eq!(decoder.reported, Some(gpu), "where its frames were");
-    assert_eq!(decoder.hardware.is_some(), gpu);
+    assert_eq!(decoder.hardware.is_some(), api.is_some());
 
     // Not asked to, it doesn't.
     let decoder = VideoDecoder::new(&stream, None, false).unwrap();
