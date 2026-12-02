@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use super::*;
 
 #[cfg(target_os = "macos")]
@@ -113,6 +115,31 @@ fn subtitles_switched_from_are_no_longer_read() {
     state.close();
     assert!(stopped(&last), "the cast closed");
     assert!(stopped(&read(Some(srt)).unwrap()), "asked for after");
+}
+
+#[test]
+fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
+    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    // A host that takes the request and sends nothing back.
+    let host = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
+    let request = CastRequest::new(Source::Stream { url, live: false }, Profile::default());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    thread::scope(|scope| {
+        let adding = scope.spawn(|| server.add_unless(request, here, &cancel));
+        let _held = host.accept().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert!(!adding.is_finished(), "waits on the host");
+        cancel.store(true, Ordering::Relaxed);
+        let called_off = Instant::now();
+        while !adding.is_finished() {
+            assert!(called_off.elapsed() < Duration::from_secs(5), "reads on");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(adding.join().unwrap().is_err());
+    });
+    assert!(server.casts().is_empty());
 }
 
 #[test]

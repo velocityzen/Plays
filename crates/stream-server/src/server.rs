@@ -145,9 +145,20 @@ impl Server {
     /// link-local (on whatever port), and the URL to tell it. Opens the
     /// source to see what is in it, so it may take a moment.
     pub fn add(&self, request: CastRequest, device: SocketAddr) -> Result<Cast, Error> {
+        self.add_unless(request, device, &Arc::new(AtomicBool::new(false)))
+    }
+
+    /// As `add`, given up on soon once `cancel` is set: a big file with no
+    /// index of its keyframes, far away, is read whole to find them.
+    pub fn add_unless(
+        &self,
+        request: CastRequest,
+        device: SocketAddr,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Cast, Error> {
         let host = local_address(device, self.address)?;
         let stop = Arc::new(AtomicBool::new(false));
-        let mut input = media::open(&request.source, Arc::clone(&stop))?;
+        let mut input = media::open(&request.source, Arc::clone(cancel))?;
         let info = MediaInfo::read(&input, &request.source.location());
         let mut plan = plan::plan(&info, &request)?;
         let live = request.source.is_live() || info.duration.is_none();
@@ -174,6 +185,12 @@ impl Server {
         let variant = variant(&input, &info, &plan);
         let hvcc = completed_hvcc(&mut input, &plan);
         drop(input);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Source(format!(
+                "casting {} was called off",
+                request.source.location()
+            )));
+        }
         let text = drawn_text(&info, &plan, &request, &stop);
         let media = Arc::new(Media {
             source: request.source.clone(),

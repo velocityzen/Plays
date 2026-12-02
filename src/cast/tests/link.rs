@@ -119,7 +119,7 @@ fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<Shared>>) {
     let worker = Worker::start(
         fake,
         device,
-        Arc::new(server),
+        (Arc::new(server), Arc::default()),
         request(),
         Arc::clone(&shared),
     );
@@ -170,6 +170,30 @@ fn a_device_whose_name_has_a_nul_is_cast_to() {
     if let Some(thread) = link.stop() {
         thread.join().unwrap();
     }
+}
+
+/// Media far away read to cast it isn't read on once the link goes.
+#[test]
+fn a_link_let_go_of_while_its_media_is_read_stops_reading_it() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let server = Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    // A host that takes the request and sends nothing back.
+    let host = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
+    let request = Request {
+        source: Source::Stream { url, live: false },
+        ..request()
+    };
+    let link = Link::start(Arc::new(fake), device, Arc::new(server), request);
+    let _held = host.accept().unwrap();
+    let thread = link.stop().unwrap();
+    let let_go = std::time::Instant::now();
+    while !thread.is_finished() {
+        assert!(let_go.elapsed().as_secs() < 5, "reads on");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    thread.join().unwrap();
 }
 
 /// Where each time `device` was told to load the media had it start.

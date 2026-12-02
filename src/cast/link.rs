@@ -5,6 +5,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -155,6 +156,8 @@ struct Asked {
 pub struct Link {
     device: Device,
     commands: Sender<Command>,
+    /// Set as the link goes, so the media isn't read on for it.
+    cancel: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     /// Commands sent so far.
     sent: u64,
@@ -184,12 +187,14 @@ impl Link {
             position: request.start,
             playing: request.autoplay,
         };
+        let cancel = Arc::new(AtomicBool::new(false));
         let spawned = {
             let device = device.clone();
             let shared = Arc::clone(&shared);
+            let served = (server, Arc::clone(&cancel));
             thread::Builder::new()
                 .name(super::thread_name("cast to", &device.name))
-                .spawn(move || run(&*target, &device, server, request, receiver, shared))
+                .spawn(move || run(&*target, &device, served, request, receiver, shared))
         };
         let thread = spawned
             .inspect_err(|err| {
@@ -199,6 +204,7 @@ impl Link {
         Self {
             device,
             commands,
+            cancel,
             shared,
             sent: 0,
             asked,
@@ -382,15 +388,22 @@ impl Link {
     }
 }
 
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Cast to `device` from `server`, given up on as `cancel` is set.
 fn run(
     target: &dyn Target,
     device: &Device,
-    server: Arc<Server>,
+    served: (Arc<Server>, Arc<AtomicBool>),
     request: Request,
     commands: Receiver<Command>,
     shared: Arc<Mutex<Shared>>,
 ) {
-    match Worker::start(target, device, server, request, Arc::clone(&shared)) {
+    match Worker::start(target, device, served, request, Arc::clone(&shared)) {
         Ok(worker) => worker.serve(commands),
         Err(err) => {
             log::warn!("can't cast to {}: {err}", device.name);
@@ -403,6 +416,8 @@ fn run(
 struct Worker {
     session: Box<dyn Session>,
     server: Arc<Server>,
+    /// Set as the link goes: the media isn't read on for it.
+    cancel: Arc<AtomicBool>,
     address: SocketAddr,
     request: CastRequest,
     cast: Cast,
@@ -421,7 +436,7 @@ impl Worker {
     fn start(
         target: &dyn Target,
         device: &Device,
-        server: Arc<Server>,
+        (server, cancel): (Arc<Server>, Arc<AtomicBool>),
         request: Request,
         shared: Arc<Mutex<Shared>>,
     ) -> Result<Self, Error> {
@@ -435,7 +450,7 @@ impl Worker {
             ..CastRequest::new(request.source, session.profile())
         });
         let cast = server
-            .add(cast_request.clone(), device.address)
+            .add_unless(cast_request.clone(), device.address, &cancel)
             .map_err(|err| Error::Failed(err.to_string()))?;
         let load = Load {
             title: request.title,
@@ -449,6 +464,7 @@ impl Worker {
         let mut worker = Self {
             session,
             server,
+            cancel,
             address: device.address,
             request: cast_request,
             cast,
@@ -636,7 +652,7 @@ impl Worker {
     ) -> Result<(), Error> {
         let cast = self
             .server
-            .add(request.clone(), self.address)
+            .add_unless(request.clone(), self.address, &self.cancel)
             .map_err(|err| Error::Failed(err.to_string()))?;
         let old = std::mem::replace(&mut self.cast, cast);
         self.request = request;
