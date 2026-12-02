@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{PlayerWindow, PlayerWindowHandle, TITLE};
 use crate::app::player_windows;
-use crate::ui::name_sheet::{NameEvent, NameSheet};
+use crate::ui::components::name_sheet::{NameEvent, NameSheet};
 
 impl PlayerWindow {
     /// Label the window `label`, trimmed, its title showing it; a blank one

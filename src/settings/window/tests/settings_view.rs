@@ -16,6 +16,7 @@ use parking_lot::Mutex;
 
 use crate::api::commands::output;
 use crate::app::AudioEngine;
+use crate::app::about::{self, REPOSITORY};
 use crate::app::updates::{self, Found, Source};
 use crate::cast::fake::{FakeTarget, KIND};
 use crate::cast::target::{Device, Error, Session};
@@ -25,7 +26,6 @@ use crate::files::Folder;
 use crate::media::output::DeviceInfo;
 use crate::player_window::forget_settings_place;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Settings, Visualizer, fields};
-use crate::ui::about::{self, REPOSITORY};
 use crate::ui::testing::{self, click, open_about, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
 use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};

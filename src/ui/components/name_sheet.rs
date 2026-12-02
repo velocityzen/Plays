@@ -10,10 +10,10 @@ use gpui::{
     Subscription, Window, actions, black, div,
 };
 
-use super::components::{Button, Panel, Sizable};
-use super::text_input::{Edited, TextInput};
-use super::theme::text::TextStyle;
-use super::theme::{Theme, dialog, radius};
+use super::{Button, Panel, Sizable};
+use crate::ui::text_input::{Edited, TextInput};
+use crate::ui::theme::text::TextStyle;
+use crate::ui::theme::{Theme, dialog, radius};
 
 actions!(name_sheet, [Confirm, Cancel]);
 

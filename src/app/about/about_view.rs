@@ -1,6 +1,7 @@
 //! The About window: the app's icon, name, version, the day it was built,
 //! a link to its repository and its copyright, in a small window of its
-//! own, as macOS apps have it.
+//! own, as macOS apps have it. On macOS the icon is the app bundle's, when
+//! it runs from one (`about_view+macos.rs`); otherwise it's drawn.
 
 use std::sync::Arc;
 
@@ -10,66 +11,23 @@ use gpui::{
     WindowOptions, div, img, linear_color_stop, linear_gradient, rgb, svg, white,
 };
 
-use super::APP_ID;
-use super::components::{Button, Sizable};
-use super::frame::{framed, title_bar};
-use super::theme::Theme;
-use super::theme::about::{ICON, ICON_BOTTOM, ICON_GLYPH, ICON_RADIUS, ICON_TOP, WINDOW_SIZE};
-use super::theme::layout::TRAFFIC_LIGHTS;
-use super::theme::text::TextStyle;
+use super::about::{REPOSITORY, copyright, release_date, version};
 use crate::displays;
 use crate::player_window::float_with_players;
+use crate::ui::APP_ID;
+use crate::ui::components::{Button, Sizable};
+use crate::ui::frame::{framed, title_bar};
+use crate::ui::theme::Theme;
+use crate::ui::theme::about::{ICON, ICON_BOTTOM, ICON_GLYPH, ICON_RADIUS, ICON_TOP, WINDOW_SIZE};
+use crate::ui::theme::layout::TRAFFIC_LIGHTS;
+use crate::ui::theme::text::TextStyle;
 
 #[cfg(target_os = "macos")]
-#[path = "about+macos.rs"]
+#[path = "about_view+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]
-#[path = "about+linux.rs"]
+#[path = "about_view+linux.rs"]
 mod os;
-
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// The app's license, as `LICENSE` has it.
-pub const LICENSE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/LICENSE"));
-
-/// The app's repository, `Cargo.toml`'s.
-pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
-
-/// "Version 0.1.0".
-pub fn version() -> &'static str {
-    concat!("Version ", env!("CARGO_PKG_VERSION"))
-}
-
-/// The day the app was built, as "18 November 2026".
-pub fn release_date() -> String {
-    spell_date(env!("PLAYS_BUILD_DATE"))
-}
-
-/// "© 2026 2dubs LLC", from the license's copyright line.
-pub fn copyright() -> String {
-    copyright_in(LICENSE).unwrap_or_default()
-}
-
-/// The copyright `license` says, as "© 2026 2dubs LLC".
-fn copyright_in(license: &str) -> Option<String> {
-    license.lines().find_map(|line| {
-        let holder = line.trim().strip_prefix("Copyright (c) ")?;
-        Some(format!("© {holder}"))
-    })
-}
 
 /// The link to the app's repository, which opens it in the browser:
 /// "github.com/velocityzen/Plays".
@@ -81,17 +39,6 @@ pub fn repository_link(id: &'static str) -> Button {
         .link()
         .small()
         .on_click(|_, _, cx| cx.open_url(REPOSITORY))
-}
-
-/// "2026-11-18" as "18 November 2026"; as it is if it isn't a date.
-fn spell_date(date: &str) -> String {
-    let mut parts = date.split('-').map(str::parse::<usize>);
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(Ok(year)), Some(Ok(month @ 1..=12)), Some(Ok(day))) => {
-            format!("{day} {} {year}", MONTHS[month - 1])
-        }
-        _ => date.to_owned(),
-    }
 }
 
 pub struct AboutView {
@@ -220,5 +167,5 @@ fn drawn_icon() -> impl IntoElement {
 }
 
 #[cfg(test)]
-#[path = "tests/about.rs"]
+#[path = "tests/about_view.rs"]
 mod tests;

@@ -11,6 +11,8 @@ pub mod dlna;
 #[cfg(test)]
 pub mod fake;
 mod link;
+pub mod pairing;
+pub mod pairing_view;
 pub mod pairings;
 pub mod target;
 

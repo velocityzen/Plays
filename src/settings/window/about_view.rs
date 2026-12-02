@@ -14,9 +14,9 @@ use serde::Deserialize;
 
 use super::form::{group, row, set};
 use super::{Pane, SettingsView};
+use crate::app::about::{self, LICENSE};
 use crate::app::updates::{self, Found, State};
 use crate::settings::Settings;
-use crate::ui::about::{self, LICENSE};
 use crate::ui::components::{Button, ComponentSize, Icon, Sizable, Switch};
 use crate::ui::markdown;
 use crate::ui::sentence::capitalized;

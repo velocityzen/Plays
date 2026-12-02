@@ -12,9 +12,10 @@ use crate::api::Run;
 use crate::api::commands::cast;
 use crate::app::AudioEngine;
 use crate::block::Block;
+use crate::cast::pairing::StartPairing;
+use crate::cast::pairing_view::{PairingDialog, PairingEvent};
 use crate::cast::{Casting, Device};
 use crate::settings::AudioDevice;
-use crate::ui::pairing::{PairingDialog, PairingEvent, StartPairing};
 
 /// The sheet, and what's done once paired.
 pub(super) struct Pairing {

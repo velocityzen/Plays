@@ -488,6 +488,8 @@ flowchart TB
   swapping in on restart or quit, from the feed `resources/updates.json`
   names (`feed.rs`); moving Plays to Applications from where it was
   downloaded (`moving.rs`); `Source` stands in for it in tests
+- `src/app/about/`: what About says of the app, its version, build day
+  and copyright (`about.rs`), and the About window (`about_view.rs`)
 - `src/app/smoke.rs`: scripted runs of the real app (see
   [CONTRIBUTING.md](CONTRIBUTING.md#smoke-runs))
 - `src/hotkeys.rs`: every command's keys, bound in the context their
@@ -510,7 +512,7 @@ flowchart TB
 - `src/player_window/player_window_view.rs`: `PlayerWindowView`, the window's root,
   which draws its `PlayerWindow`; each part it draws is in a `_view.rs` of
   its own: toolbar, grid (a `BlockView` per block), the empty window, the
-  mouse
+  mouse, and the Open URL form and sheet (`open_url_view.rs`)
 - `src/block/`: a block, a file per part; `playback.rs` holds its
   `Player` and the device it casts to, and every command goes through it
 - `src/block/block.rs`: `Block`, what a block plays and how, drawing
@@ -544,7 +546,7 @@ flowchart TB
   (GNOME): the margin that resizes it, its rounded corners and shadow, its
   buttons, the same in every window, and the title bar that moves it
 - `src/ui/components/`, `theme.rs`: `RenderOnce` components, a form's
-  cards and rows among them, and the theme
+  cards and rows among them, the name sheet, and the theme
 - `src/ui/gallery.rs`: debug-only Component Gallery
 - `src/ui/markdown.rs`: Markdown drawn, for release notes
 
@@ -678,7 +680,9 @@ sequenceDiagram
   by model, other TVs H.264, video of another shape fitted to the screen
   `/info` lists, as they stretch it; speakers are outputs, not cast to
 - `src/cast/pairings.rs`: AirPlay credentials, owner-only (`AppPairings`)
-- `src/ui/pairing.rs`, `src/player_window/pairing.rs`: the PIN sheet
+- `src/cast/pairing.rs`: pairing with the PIN a device shows, on a thread
+  of its own; `pairing_view.rs`, `src/player_window/pairing.rs`: the PIN
+  sheet
 - `src/cast/fake.rs`: a protocol for tests
 
 ## The stream server

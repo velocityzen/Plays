@@ -14,6 +14,7 @@ mod inspect;
 mod mouse_view;
 mod naming;
 mod on_top;
+mod open_url_view;
 mod opening;
 mod over_video;
 mod pairing;
@@ -36,6 +37,7 @@ use crate::ui::theme::layout::TOOLBAR_HEIGHT;
 pub use focus::Toward;
 pub use naming::block_label_taken;
 pub use on_top::float_with_players;
+pub use open_url_view::bind_keys;
 pub use opening::Opening;
 pub use over_video::follow_settings as follow_over_video_settings;
 #[cfg(test)]

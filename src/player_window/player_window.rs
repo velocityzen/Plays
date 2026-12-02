@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::fit::Fitting;
+use super::open_url_view::OpenUrlDialog;
 use super::pairing::Pairing;
 use super::place::{Home, Place};
 use super::{PlayerWindowHandle, PlayerWindowView, TITLE};
@@ -26,8 +27,7 @@ use crate::palette::PaletteView;
 use crate::progress;
 use crate::settings::{AudioDevice, OverVideo, Settings};
 use crate::ui::APP_ID;
-use crate::ui::name_sheet::NameSheet;
-use crate::ui::open_url::OpenUrlDialog;
+use crate::ui::components::name_sheet::NameSheet;
 use crate::ui::theme;
 use crate::ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
 

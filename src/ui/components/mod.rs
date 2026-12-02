@@ -3,6 +3,8 @@
 //! builder methods, which picks its colors from the theme when drawn.
 //! Every one but a form's parts comes in three sizes ([`Sizable`]): small,
 //! medium (the default) and large, with its numbers for each in `theme`.
+//! The name sheet (`name_sheet`), a modal sheet with one field, is a view
+//! of its own, which a window holds.
 
 #![allow(
     dead_code,
@@ -16,6 +18,7 @@ mod form;
 mod icon;
 mod menu_row;
 mod meter;
+pub mod name_sheet;
 mod panel;
 mod popover;
 mod segmented;

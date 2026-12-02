@@ -8,16 +8,17 @@ use gpui::{
     Subscription, Window, actions, black, div,
 };
 
-use super::components::{Button, Icon, Panel, Sizable};
-use super::text_input::{Edited, TextInput};
-use super::theme::text::TextStyle;
-use super::theme::{Theme, dialog, radius};
 use crate::media::Source;
+use crate::ui::components::{Button, Icon, Panel, Sizable};
+use crate::ui::text_input::{Edited, TextInput};
+use crate::ui::theme::text::TextStyle;
+use crate::ui::theme::{Theme, dialog, radius};
 
 actions!(open_url, [Confirm, Cancel]);
 
 const CONTEXT: &str = "OpenUrl";
 
+/// The Open URL form's keys: Return opens, Escape cancels.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Confirm, Some(CONTEXT)),

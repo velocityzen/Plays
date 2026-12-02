@@ -2,6 +2,7 @@
 //! keys are bound in `keymap` and which the menu bar (`menus`) runs; going
 //! from window to window is in `windows`.
 
+pub mod about;
 mod audio;
 mod awake;
 mod bluetooth;

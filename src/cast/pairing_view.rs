@@ -1,29 +1,20 @@
-//! Pairing with a TV or speaker that asks for the PIN it shows, as an
-//! AirPlay receiver does the first time: a modal sheet over the window
-//! whose block was cast to it, or in front as it's played through. It shows
-//! a PIN once the sheet opens; a wrong one has it show another. Each step
-//! waits on the network, so pairing goes on on a thread of its own, which
-//! the sheet looks at as it goes.
-
-use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+//! The PIN sheet: a modal sheet over the window whose block was cast to
+//! a TV or speaker that asks for the PIN it shows, or in front as it's
+//! played through. It shows how pairing goes (`pairing`), looking at its
+//! thread as it goes, and takes the PIN typed.
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable, KeyBinding, MouseButton, SharedString, Task,
-    Window, actions, black, div,
+    App, Context, Entity, EventEmitter, Focusable, KeyBinding, MouseButton, Task, Window, actions,
+    black, div,
 };
-use parking_lot::Mutex;
 
-use super::components::{Button, Icon, Panel, Sizable};
-use super::sentence::capitalized;
-use super::text_input::TextInput;
-use super::theme::motion::PAIRING_POLL;
-use super::theme::text::TextStyle;
-use super::theme::{Theme, dialog, radius};
-use crate::cast::Error;
-use crate::cast::target::Pairing;
+use super::pairing::{Pairer, StartPairing, Step};
+use crate::ui::components::{Button, Icon, Panel, Sizable};
+use crate::ui::text_input::TextInput;
+use crate::ui::theme::motion::PAIRING_POLL;
+use crate::ui::theme::text::TextStyle;
+use crate::ui::theme::{Theme, dialog, radius};
 
 actions!(pairing, [Confirm, Cancel]);
 
@@ -36,9 +27,6 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Starts pairing, having the device show a PIN; waits on the network.
-pub type StartPairing = Arc<dyn Fn() -> Result<Box<dyn Pairing>, Error> + Send + Sync>;
-
 #[derive(Clone, Debug)]
 pub enum PairingEvent {
     /// Paired: what wanted it goes on.
@@ -46,32 +34,14 @@ pub enum PairingEvent {
     Dismiss,
 }
 
-/// How pairing goes, on its thread.
-#[derive(Clone, PartialEq, Debug)]
-enum Step {
-    /// Asking the TV to show a PIN.
-    Asking,
-    /// It shows one, to be typed; `wrong` is why the last didn't pair.
-    Showing {
-        wrong: Option<String>,
-    },
-    /// Checking the PIN typed with the TV.
-    Checking,
-    Paired,
-    /// It can't be paired with, for this reason.
-    Failed(String),
-}
-
 pub struct PairingDialog {
     /// What it pairs with is called.
     name: String,
     input: Entity<TextInput>,
+    /// How pairing goes, as last shown.
     step: Step,
-    /// What the pairing thread last said.
-    going: Arc<Mutex<Step>>,
-    /// The PINs typed, to the pairing thread, which stops once the sheet
-    /// lets go of it.
-    pins: Sender<String>,
+    /// The pairing, which stops once the sheet lets go of it.
+    pairer: Pairer,
     /// The field has been focused for the PIN it shows.
     focused: bool,
     _follow: Task<()>,
@@ -82,18 +52,7 @@ impl EventEmitter<PairingEvent> for PairingDialog {}
 impl PairingDialog {
     /// Pair with what's called `name`, starting with `start`.
     pub fn new(name: String, start: StartPairing, cx: &mut Context<Self>) -> Self {
-        let (pins, typed) = mpsc::channel();
-        let going = Arc::new(Mutex::new(Step::Asking));
-        let spawned = {
-            let name = name.clone();
-            let going = Arc::clone(&going);
-            thread::Builder::new()
-                .name(crate::cast::thread_name("pair with", &name))
-                .spawn(move || pair(&*start, &name, &typed, &going))
-        };
-        if let Err(err) = spawned {
-            *going.lock() = Step::Failed(err.to_string());
-        }
+        let pairer = Pairer::start(&name, start);
         let follow = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PAIRING_POLL).await;
@@ -107,8 +66,7 @@ impl PairingDialog {
             name,
             input: cx.new(|cx| TextInput::new("PIN", cx).large()),
             step: Step::Asking,
-            going,
-            pins,
+            pairer,
             focused: false,
             _follow: follow,
         }
@@ -117,7 +75,7 @@ impl PairingDialog {
     /// What it says now.
     #[cfg(test)]
     pub fn says(&self) -> String {
-        self.message().0.to_string()
+        self.step.says(&self.name).0
     }
 
     /// The TV shows a PIN, and the sheet waits for it to be typed.
@@ -129,7 +87,7 @@ impl PairingDialog {
     /// Show how pairing goes, and say so once it's paired. Whether it goes
     /// on.
     fn follow(&mut self, cx: &mut Context<Self>) -> bool {
-        let step = self.going.lock().clone();
+        let step = self.pairer.step();
         if step != self.step {
             if matches!(step, Step::Showing { .. }) {
                 // A PIN for the new one it shows.
@@ -139,14 +97,10 @@ impl PairingDialog {
             self.step = step;
             cx.notify();
         }
-        match &self.step {
-            Step::Paired => {
-                cx.emit(PairingEvent::Paired);
-                false
-            }
-            Step::Failed(_) => false,
-            Step::Asking | Step::Showing { .. } | Step::Checking => true,
+        if self.step == Step::Paired {
+            cx.emit(PairingEvent::Paired);
         }
+        !self.step.is_over()
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -157,9 +111,8 @@ impl PairingDialog {
         if pin.is_empty() {
             return;
         }
-        *self.going.lock() = Step::Checking;
+        self.pairer.check(pin);
         self.step = Step::Checking;
-        let _ = self.pins.send(pin);
         cx.notify();
     }
 
@@ -169,63 +122,6 @@ impl PairingDialog {
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(PairingEvent::Dismiss);
-    }
-
-    /// What the sheet says, and whether it's a failure.
-    fn message(&self) -> (SharedString, bool) {
-        let name = &self.name;
-        match &self.step {
-            Step::Asking => (format!("Asking {name} for a PIN…").into(), false),
-            Step::Showing { wrong: None } => (format!("Enter the PIN {name} shows.").into(), false),
-            Step::Showing { wrong: Some(why) } => (
-                format!("{}. Enter the new PIN {name} shows.", capitalized(why)).into(),
-                true,
-            ),
-            Step::Checking | Step::Paired => (format!("Pairing with {name}…").into(), false),
-            Step::Failed(why) => (format!("Can't pair with {name}: {why}").into(), true),
-        }
-    }
-}
-
-/// Pair on the pairing thread with what's called `name`: have it show a
-/// PIN (`start`), and check what's typed with it, until one pairs, it
-/// can't be reached, or the sheet lets go.
-fn pair(
-    start: &(dyn Fn() -> Result<Box<dyn Pairing>, Error> + Send + Sync),
-    name: &str,
-    typed: &Receiver<String>,
-    going: &Mutex<Step>,
-) {
-    let mut wrong = None;
-    loop {
-        let pairing = match start() {
-            Ok(pairing) => pairing,
-            Err(err) => {
-                *going.lock() = Step::Failed(err.to_string());
-                return;
-            }
-        };
-        *going.lock() = Step::Showing {
-            wrong: wrong.take(),
-        };
-        let Ok(pin) = typed.recv() else {
-            return;
-        };
-        match pairing.finish(&pin) {
-            Ok(()) => {
-                *going.lock() = Step::Paired;
-                return;
-            }
-            Err(err @ Error::Gone) => {
-                *going.lock() = Step::Failed(err.to_string());
-                return;
-            }
-            Err(err) => {
-                log::info!("pairing with {name}: {err}");
-                wrong = Some(err.to_string());
-                *going.lock() = Step::Asking;
-            }
-        }
     }
 }
 
@@ -237,7 +133,7 @@ impl Render for PairingDialog {
             self.focused = true;
             window.focus(&self.input.focus_handle(cx));
         }
-        let (says, failure) = self.message();
+        let (says, failure) = self.step.says(&self.name);
         let failed = matches!(self.step, Step::Failed(_));
         let field = matches!(self.step, Step::Showing { .. } | Step::Checking);
 
@@ -317,7 +213,3 @@ impl Render for PairingDialog {
             .child(card)
     }
 }
-
-#[cfg(test)]
-#[path = "tests/pairing.rs"]
-mod tests;

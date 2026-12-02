@@ -294,14 +294,15 @@ mod tests;
   what the panes decide, without a window
 - `src/palette/tests/`: the command palette, Go to…, Change Shortcut;
   what it lists and asks, without a window
-- `src/app/tests/`: menus, the keymap, windows, audio devices, speakers, Bluetooth, updates
+- `src/app/tests/`: menus, the keymap, windows, audio devices, speakers, Bluetooth, updates;
+  `src/app/about/tests/`: what About says, its window
 - `src/settings/tests/`: each setting's key and the values it takes
 - `src/tests/`: the settings, progress, recents and hotkeys files; the command line
 - `src/cli/tests/`: shell completions, `events` and `wait`, `info`, tables, Lua scripts
 - `src/cli/lua/tests/`: a script's sleeps, waits, handlers, timers,
   programs and JSON; the guides' examples and those in `lua/`
 - `src/api/tests/`, `src/api/*/tests/`: commands, events, the socket
-- `src/cast/tests/`: each protocol's profiles, AirPlay pairings, the cast link
+- `src/cast/tests/`: each protocol's profiles, AirPlay pairings, pairing with a PIN, the cast link
 - `crates/*/src/tests/`: each crate on its own, protocols against fake devices
 - `crates/subtitles/src/*/tests/`: each subtitle format's reading, and their layout and drawing
 - `*_properties.rs`: parsers fed what a hostile device or client might send

@@ -1,4 +1,3 @@
-pub mod about;
 pub mod components;
 #[cfg(test)]
 #[path = "tests/desktop_file.rs"]
@@ -10,9 +9,6 @@ pub mod gallery;
 #[path = "tests/linux_shaders.rs"]
 mod linux_shaders;
 pub mod markdown;
-pub mod name_sheet;
-pub mod open_url;
-pub mod pairing;
 pub mod sentence;
 mod system_colors;
 #[cfg(test)]

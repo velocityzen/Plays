@@ -10,6 +10,7 @@ use gpui::prelude::*;
 use gpui::{Context, PathPromptOptions, Window};
 use serde_json::json;
 
+use super::open_url_view::{OpenUrlDialog, OpenUrlEvent};
 use super::{PlayerWindow, PlayerWindowEvent};
 use crate::api::Id;
 use crate::block::Block;
@@ -18,7 +19,6 @@ use crate::media::playlist_file;
 use crate::media::source::{kind_of, media_in};
 use crate::recents;
 use crate::settings::{Settings, SeveralFiles};
-use crate::ui::open_url::{OpenUrlDialog, OpenUrlEvent};
 
 /// How what's opened plays, where not as Settings say.
 #[derive(Clone, Copy, Debug, Default)]

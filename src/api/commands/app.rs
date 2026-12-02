@@ -12,13 +12,13 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
 use crate::api::{self, Error};
+use crate::app::about::{self, AboutView};
 use crate::app::{AudioEngine, updates};
 use crate::media::Source;
 use crate::player_window::{Opening, PlayerWindow};
 use crate::recents;
 use crate::settings::window::{ABOUT, DEFAULT_PLAYER, SettingsView, ffmpeg_version};
 use crate::settings::{Panel, Settings, SeveralFiles};
-use crate::ui::about::{self, AboutView};
 use crate::ui::sentence::capitalized;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
