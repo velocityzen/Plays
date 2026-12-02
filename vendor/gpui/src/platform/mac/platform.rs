@@ -148,6 +148,11 @@ unsafe fn build_classes() {
                 sel!(onKeyboardLayoutChange:),
                 on_keyboard_layout_change as extern "C" fn(&mut Object, Sel, id),
             );
+            // Plays: the displays changed.
+            decl.add_method(
+                sel!(onDisplaysChange:),
+                on_displays_change as extern "C" fn(&mut Object, Sel, id),
+            );
 
             decl.register()
         }
@@ -167,6 +172,8 @@ pub(crate) struct MacPlatformState {
     metadata_pasteboard_type: id,
     reopen: Option<Box<dyn FnMut()>>,
     on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
+    /// Plays: what hears the displays change.
+    on_displays_change: Option<Box<dyn FnMut()>>,
     quit: Option<Box<dyn FnMut()>>,
     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
@@ -217,6 +224,7 @@ impl MacPlatform {
             finish_launching: None,
             dock_menu: None,
             on_keyboard_layout_change: None,
+            on_displays_change: None,
             menus: None,
             keyboard_mapper,
         }))
@@ -892,6 +900,10 @@ impl Platform for MacPlatform {
         self.0.lock().on_keyboard_layout_change = Some(callback);
     }
 
+    fn on_displays_change(&self, callback: Box<dyn FnMut()>) {
+        self.0.lock().on_displays_change = Some(callback);
+    }
+
     fn on_app_menu_action(&self, callback: Box<dyn FnMut(&dyn Action)>) {
         self.0.lock().menu_command = Some(callback);
     }
@@ -1406,6 +1418,13 @@ extern "C" fn did_finish_launching(this: &mut Object, _: Sel, _: id) {
             name: name
             object: nil
         ];
+        // Plays: a display connected, disconnected, moved or resized.
+        let name = ns_string("NSApplicationDidChangeScreenParametersNotification");
+        let _: () = msg_send![notification_center, addObserver: this as id
+            selector: sel!(onDisplaysChange:)
+            name: name
+            object: nil
+        ];
 
         let platform = get_mac_platform(this);
         let callback = platform.0.lock().finish_launching.take();
@@ -1450,6 +1469,16 @@ extern "C" fn on_keyboard_layout_change(this: &mut Object, _: Sel, _: id) {
             .lock()
             .on_keyboard_layout_change
             .get_or_insert(callback);
+    }
+}
+
+/// Plays: AppKit says the displays changed.
+extern "C" fn on_displays_change(this: &mut Object, _: Sel, _: id) {
+    let platform = unsafe { get_mac_platform(this) };
+    let callback = platform.0.lock().on_displays_change.take();
+    if let Some(mut callback) = callback {
+        callback();
+        platform.0.lock().on_displays_change.get_or_insert(callback);
     }
 }
 

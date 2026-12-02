@@ -1,6 +1,9 @@
-use gpui::{Bounds, point, px, size};
+use std::cell::Cell;
+use std::rc::Rc;
 
-use super::beside;
+use gpui::{Bounds, TestAppContext, point, px, size};
+
+use super::{beside, connected, on_change, watch};
 use crate::ui::theme::layout::WINDOW_GAP;
 
 #[cfg(target_os = "macos")]
@@ -49,4 +52,26 @@ fn a_window_opens_beside_the_one_it_came_from() {
         px(0.),
         "its left edge on it, when it's wider than that"
     );
+}
+
+/// The screens connected are heard as they come and go, with no timer to
+/// wait for, and what follows them hears each change.
+#[gpui::test]
+fn the_screens_are_heard_as_they_come_and_go(cx: &mut TestAppContext) {
+    let changes = Rc::new(Cell::new(0));
+    cx.update(|cx| {
+        watch(cx);
+        let changes = changes.clone();
+        on_change(cx, move |_| changes.set(changes.get() + 1)).detach();
+    });
+    let ids = |cx: &TestAppContext| -> Vec<u32> {
+        cx.update(|cx| connected(cx).iter().map(|screen| screen.id).collect())
+    };
+    let main = ids(cx);
+    let projector = cx.add_display(size(px(1280.), px(720.)));
+    assert_eq!(ids(cx), [main.clone(), vec![u32::from(projector)]].concat());
+    assert_eq!(changes.get(), 1, "connected");
+    cx.remove_display(projector);
+    assert_eq!(ids(cx), main);
+    assert_eq!(changes.get(), 2, "gone");
 }

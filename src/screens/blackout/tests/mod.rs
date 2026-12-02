@@ -1,8 +1,9 @@
 use std::time::Duration;
 
-use gpui::{point, px, size};
+use gpui::{TestAppContext, VisualTestContext, point, px, size};
 
 use super::*;
+use crate::testing;
 
 fn screen(screen: u32, x: f32) -> Area {
     Area {
@@ -83,4 +84,28 @@ fn the_mouse_shows_a_screen_from_moving_or_clicking_until_it_rests() {
         peek.showing(Some(mouse(5., true)), rested).is_some(),
         "clicked"
     );
+}
+
+/// A screen connected while a window is full screen is covered at once,
+/// and its cover goes as it does: the system says so, and Black out hears
+/// it, with no wait for it to look.
+#[gpui::test]
+fn covers_a_screen_as_soon_as_it_connects(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.update(|window, cx| {
+        screens::watch(cx);
+        watch(cx);
+        Settings::update(cx, false, |s| s.black_out_screens = true);
+        window.toggle_fullscreen();
+    });
+    let covers = |cx: &mut VisualTestContext| -> Vec<u32> {
+        cx.run_until_parked();
+        let covered = cx.update(|_, cx| covered(cx));
+        covered.iter().map(|area| area.screen).collect()
+    };
+    assert_eq!(covers(&mut cx), Vec::<u32>::new(), "the window's screen");
+    let projector = cx.add_display(size(px(1280.), px(720.)));
+    assert_eq!(covers(&mut cx), [u32::from(projector)], "connected");
+    cx.remove_display(projector);
+    assert_eq!(covers(&mut cx), Vec::<u32>::new(), "gone");
 }

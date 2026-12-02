@@ -510,6 +510,18 @@ releases it, so a display unplugged leaves `displays()` too. An output's
 size is its mode in use, not the last of those it lists, and it keeps up
 with changes after its first `done`: a mode, a scale, a place.
 
+`src/app.rs`, `src/platform.rs`, `src/app/test_context.rs` and every
+platform: `App::on_displays_change` runs a callback, in an update of its
+own, whenever the displays change: one connected or disconnected, moved or
+resized. macOS hears `NSApplicationDidChangeScreenParametersNotification`;
+X11 RandR's screen, CRTC and output notifications on every screen, and the
+root window configured anew, as `xrandr --setmonitor` does, once for each
+batch of events; Wayland each output's `done`, and its global removed
+(wlroots' compositors, Sway's, put every output at 0, 0 in `wl_output`, so
+there a move changes no bounds); Windows a window's `WM_DISPLAYCHANGE`, so
+only while one is open; the test platform `TestAppContext::add_display`
+and `remove_display`.
+
 `src/platform/linux/wayland/window.rs`: a window leaving full screen takes
 back the size it had before when the compositor gives it no size: Weston
 gives none (0×0) after `unset_fullscreen`, leaving the size to the window,

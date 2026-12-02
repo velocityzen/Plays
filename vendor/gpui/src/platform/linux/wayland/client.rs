@@ -361,6 +361,21 @@ impl WaylandClientStatePtr {
         text_input.commit();
     }
 
+    /// Plays: the app hears the outputs changed.
+    pub fn handle_displays_change(&self) {
+        let client = self.get_client();
+        let callback = client.borrow_mut().common.callbacks.displays_change.take();
+        if let Some(mut callback) = callback {
+            callback();
+            client
+                .borrow_mut()
+                .common
+                .callbacks
+                .displays_change
+                .get_or_insert(callback);
+        }
+    }
+
     pub fn handle_keyboard_layout_change(&self) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
@@ -968,6 +983,8 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                     {
                         output.release();
                     }
+                    drop(state);
+                    this.handle_displays_change();
                 }
             }
             _ => {}
@@ -1090,10 +1107,13 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
                 }
             }
             // Plays: kept after `done`, so the changes that follow, a
-            // mode, a scale or a place, update the output.
+            // mode, a scale or a place, update the output, and the app
+            // hears each.
             wl_output::Event::Done => {
                 if let Some(complete) = in_progress_output.complete() {
                     state.outputs.insert(output.id(), complete);
+                    drop(state);
+                    this.handle_displays_change();
                 }
             }
             _ => {}

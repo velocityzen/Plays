@@ -68,6 +68,8 @@ struct PlatformCallbacks {
     will_open_app_menu: Option<Box<dyn FnMut()>>,
     validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     keyboard_layout_change: Option<Box<dyn FnMut()>>,
+    /// Plays: what hears the displays change.
+    displays_change: Option<Box<dyn FnMut()>>,
 }
 
 impl WindowsPlatformState {
@@ -303,6 +305,10 @@ impl Platform for WindowsPlatform {
             .borrow_mut()
             .callbacks
             .keyboard_layout_change = Some(callback);
+    }
+
+    fn on_displays_change(&self, callback: Box<dyn FnMut()>) {
+        self.inner.state.borrow_mut().callbacks.displays_change = Some(callback);
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
@@ -699,6 +705,7 @@ impl WindowsPlatformInner {
             | WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD
             | WM_GPUI_DOCK_MENU_ACTION
             | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
+            | WM_GPUI_DISPLAYS_CHANGED
             | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(msg, wparam, lparam),
             _ => None,
         };
@@ -724,6 +731,7 @@ impl WindowsPlatformInner {
             WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD => self.run_foreground_task(),
             WM_GPUI_DOCK_MENU_ACTION => self.handle_dock_action_event(lparam.0 as _),
             WM_GPUI_KEYBOARD_LAYOUT_CHANGED => self.handle_keyboard_layout_change(),
+            WM_GPUI_DISPLAYS_CHANGED => self.handle_displays_change(),
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             _ => unreachable!(),
         }
@@ -780,6 +788,14 @@ impl WindowsPlatformInner {
             .take()?;
         callback();
         self.state.borrow_mut().callbacks.keyboard_layout_change = Some(callback);
+        Some(0)
+    }
+
+    /// Plays: the app hears the displays changed.
+    fn handle_displays_change(&self) -> Option<isize> {
+        let mut callback = self.state.borrow_mut().callbacks.displays_change.take()?;
+        callback();
+        self.state.borrow_mut().callbacks.displays_change = Some(callback);
         Some(0)
     }
 

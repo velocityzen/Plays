@@ -1070,8 +1070,9 @@ fn black_out_looks_only_while_its_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
-    // Looked at every second rather than each time Black out looks, ten
-    // times a second, as asking is slow on X11: it covers what was seen.
+    // Looked at as the system says they changed rather than each time
+    // Black out looks, ten times a second, as asking is slow on X11: it
+    // covers what was seen.
     let projector = screens::Screen {
         id: 7,
         name: "Projector".into(),

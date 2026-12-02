@@ -13,15 +13,9 @@
 //! of Plays' window in front, or with the mouse when none is. A window's
 //! bounds are relative to its screen, as gpui opens and reports them.
 
-use std::time::Duration;
-
-use gpui::{App, Bounds, DisplayId, Global, Pixels, Size, Window, point};
+use gpui::{App, Bounds, DisplayId, Global, Pixels, Size, Subscription, Window, point};
 
 use crate::ui::theme::layout::WINDOW_GAP;
-
-/// How often the screens, and the block in front's cast, are looked at:
-/// nothing tells when a screen connects, as an AirPlay screen does.
-pub const POLL: Duration = Duration::from_secs(1);
 
 /// A screen, as the system names it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -60,8 +54,9 @@ pub fn list(cx: &App) -> Vec<Screen> {
 }
 
 /// The screens connected when last looked (`watch`), as asking for them is
-/// too slow on X11 (a few round trips to the X server for each) to do for
-/// every frame drawn, or as often as Black out looks where they are.
+/// too slow on X11 (a few round trips to the X server for each, and their
+/// EDIDs) to do for every frame drawn, or as often as Black out looks
+/// where the mouse is.
 struct Connected(Vec<Screen>);
 impl Global for Connected {}
 
@@ -78,27 +73,28 @@ pub fn remember(screens: Vec<Screen>, cx: &mut App) {
     cx.set_global(Connected(screens));
 }
 
-/// Look at the screens every `POLL`, and draw the windows again
-/// when one comes or goes.
+/// Look at the screens now, and again whenever the system says they
+/// changed (on macOS AppKit, on X11 RandR, on Wayland the outputs), drawing
+/// the windows again when one comes, goes or moves.
 pub fn watch(cx: &mut App) {
     let now = list(cx);
     cx.set_global(Connected(now));
-    cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor().timer(POLL).await;
-            let looked = cx.update(|cx| {
-                let now = list(cx);
-                if cx.global::<Connected>().0 != now {
-                    cx.set_global(Connected(now));
-                    cx.refresh_windows();
-                }
-            });
-            if looked.is_err() {
-                break;
-            }
-        }
-    })
-    .detach();
+    cx.on_displays_change(look).detach();
+}
+
+/// Look at the screens again, as they changed.
+fn look(cx: &mut App) {
+    let now = list(cx);
+    if cx.global::<Connected>().0 != now {
+        cx.set_global(Connected(now));
+        cx.refresh_windows();
+    }
+}
+
+/// Run `then` whenever the screens connected change: one comes, goes or
+/// moves, as `watch` sees it.
+pub fn on_change(cx: &mut App, mut then: impl FnMut(&mut App) + 'static) -> Subscription {
+    cx.observe_global::<Connected>(move |cx| then(cx))
 }
 
 /// gpui's id for screen `id`, while it is connected.

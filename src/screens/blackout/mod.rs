@@ -121,11 +121,21 @@ struct Blackout {
 
 impl Global for Blackout {}
 
-/// Look, every `POLL` while the setting is on, at what to cover:
-/// while it's off, nothing wakes for it.
+/// Look, every `POLL` while the setting is on, at what to cover, for the
+/// mouse and windows full screen; and at once as the screens change: while
+/// it's off, nothing wakes for it.
 pub fn watch(cx: &mut App) {
     cx.observe_global::<Settings>(start_watching).detach();
+    screens::on_change(cx, follow_screens).detach();
     start_watching(cx);
+}
+
+/// Cover the screens as they are now, one come, gone or moved, while
+/// the setting is on.
+fn follow_screens(cx: &mut App) {
+    if cx.global::<Settings>().black_out_screens {
+        update(cx);
+    }
 }
 
 /// Start looking, when the setting is on and nothing looks yet. Turned
@@ -225,8 +235,8 @@ fn full_screen(cx: &mut App) -> (Vec<Spot>, f32) {
 }
 
 /// The screens, each one a cover can go over, as last looked at
-/// (`screens::connected`): asking the system ten times a second is too
-/// slow on X11.
+/// (`screens::connected`): asking the system as often as the mouse is
+/// looked at is too slow on X11.
 fn screens(cx: &App) -> Vec<Area> {
     screens::connected(cx)
         .into_iter()
@@ -240,7 +250,8 @@ fn screens(cx: &App) -> Vec<Area> {
 #[cfg(all(target_os = "macos", not(test)))]
 use mac::Covers as Native;
 
-/// How often it looks at what to cover.
+/// How often it looks at what to cover while it's on, for the mouse and
+/// windows full screen, which nothing tells of.
 pub(crate) const POLL: Duration = Duration::from_millis(100);
 /// How long a covered screen shows after the mouse moved or clicked on it,
 /// as it rests there.

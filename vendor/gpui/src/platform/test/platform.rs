@@ -30,6 +30,8 @@ pub(crate) struct TestPlatform {
     active_display: Rc<dyn PlatformDisplay>,
     /// Plays: displays connected after the first, the main one.
     pub(crate) other_displays: RefCell<Vec<Rc<dyn PlatformDisplay>>>,
+    /// Plays: what hears `add_display` and `remove_display`.
+    pub(crate) displays_change: RefCell<Option<Box<dyn FnMut()>>>,
     active_cursor: Mutex<CursorStyle>,
     current_clipboard_item: Mutex<Option<ClipboardItem>>,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -124,6 +126,7 @@ impl TestPlatform {
             active_cursor: Default::default(),
             active_display: Rc::new(TestDisplay::new()),
             other_displays: Default::default(),
+            displays_change: Default::default(),
             active_window: Default::default(),
             current_clipboard_item: Mutex::new(None),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -230,6 +233,15 @@ impl TestPlatform {
             .detach();
     }
 
+    /// Plays: tells the app the displays changed, as a system would.
+    pub(crate) fn simulate_displays_change(&self) {
+        let callback = self.displays_change.borrow_mut().take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.displays_change.borrow_mut().get_or_insert(callback);
+        }
+    }
+
     pub(crate) fn did_prompt_for_new_path(&self) -> bool {
         !self.prompts.borrow().new_path.is_empty()
     }
@@ -257,6 +269,10 @@ impl Platform for TestPlatform {
     }
 
     fn on_keyboard_layout_change(&self, _: Box<dyn FnMut()>) {}
+
+    fn on_displays_change(&self, callback: Box<dyn FnMut()>) {
+        *self.displays_change.borrow_mut() = Some(callback);
+    }
 
     fn run(&self, _on_finish_launching: Box<dyn FnOnce()>) {
         unimplemented!()

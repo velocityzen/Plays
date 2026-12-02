@@ -369,7 +369,7 @@ impl TestAppContext {
     }
 
     /// Plays: connects another display of `size`, after the others, and
-    /// returns its id.
+    /// returns its id. The app hears it, as from a system.
     pub fn add_display(&self, size: Size<Pixels>) -> DisplayId {
         let mut others = self.test_platform.other_displays.borrow_mut();
         let id = DisplayId(others.len() as u32 + 2);
@@ -377,15 +377,19 @@ impl TestAppContext {
             id,
             Bounds::new(Point::default(), size),
         )));
+        drop(others);
+        self.test_platform.simulate_displays_change();
         id
     }
 
-    /// Plays: disconnects display `id`, which `add_display` connected.
+    /// Plays: disconnects display `id`, which `add_display` connected. The
+    /// app hears it, as from a system.
     pub fn remove_display(&self, id: DisplayId) {
         self.test_platform
             .other_displays
             .borrow_mut()
             .retain(|display| display.id() != id);
+        self.test_platform.simulate_displays_change();
     }
 
     /// Simulates the user resizing the window to the new size.

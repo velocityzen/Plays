@@ -74,8 +74,8 @@ fn the_plays_menu_installs_the_command_line_tool_after_settings(cx: &mut TestApp
 #[gpui::test]
 fn lists_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
     let (_, cx) = testing::start(cx);
-    // Looked at every second, not each time the menus are made: asking
-    // is slow on X11.
+    // Looked at as the system says they changed, not each time the menus
+    // are made: asking is slow on X11.
     TestAppContext::update(&cx, |cx| {
         let mut seen = screens::list(cx);
         seen.push(screen(7, "Projector"));
@@ -88,6 +88,27 @@ fn lists_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
         "{:?}",
         state.screens
     );
+}
+
+/// A screen connected is listed at once, and gone as it goes: the system
+/// says so, and the menus hear it, with no wait.
+#[gpui::test]
+fn lists_a_screen_as_soon_as_it_connects(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.update(|_, cx| screens::watch(cx));
+    let listed = |cx: &mut VisualTestContext| -> Vec<u32> {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let menus = cx.try_global::<MenuState>();
+            menus.map_or_else(Vec::new, |menus| {
+                menus.screens.iter().map(|screen| screen.id).collect()
+            })
+        })
+    };
+    let projector = cx.add_display(gpui::size(gpui::px(1280.), gpui::px(720.)));
+    assert!(listed(&mut cx).contains(&u32::from(projector)), "connected");
+    cx.remove_display(projector);
+    assert!(!listed(&mut cx).contains(&u32::from(projector)), "gone");
 }
 
 #[gpui::test]

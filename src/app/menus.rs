@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 use gpui::{App, Global, Menu, MenuItem, SystemMenuType};
 use serde_json::{Value, json};
@@ -554,7 +555,8 @@ impl MenuState {
             .collect();
         Self {
             // As last looked at: asking the system is slow on X11, and this
-            // is made every second and as the mouse goes between blocks.
+            // is made every `OUTPUTS_POLL` and as the mouse goes between
+            // blocks.
             screens: screens::connected(cx),
             front,
             devices,
@@ -586,13 +588,20 @@ impl MenuState {
     }
 }
 
+/// How often the menus look at what nothing tells them of: the devices
+/// found on the network, the block in front's cast, the window in front
+/// moved to another screen.
+const OUTPUTS_POLL: Duration = Duration::from_secs(1);
+
 /// Set the menus again when a screen or a device comes or goes, the
 /// window in front is on another screen or follows other speakers, or
-/// the block in front casts.
+/// the block in front casts: as soon as the screens change, and every
+/// `OUTPUTS_POLL` for the rest.
 pub(super) fn watch_outputs(cx: &mut App) {
+    screens::on_change(cx, refresh).detach();
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(screens::POLL).await;
+            cx.background_executor().timer(OUTPUTS_POLL).await;
             if cx.update(refresh_outputs).is_err() {
                 break;
             }

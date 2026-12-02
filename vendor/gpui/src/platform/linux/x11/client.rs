@@ -353,6 +353,32 @@ impl X11Client {
             .context("Failed to get XCB atoms")?;
 
         let root = xcb_connection.setup().roots[0].root;
+        // Plays: RandR tells of monitors connected, disconnected, moved or
+        // resized, on every screen; and the root window of monitors set
+        // again (`xrandr --setmonitor`), as it's configured anew.
+        let randr_events = randr::NotifyMask::SCREEN_CHANGE
+            | randr::NotifyMask::CRTC_CHANGE
+            | randr::NotifyMask::OUTPUT_CHANGE;
+        let root_events = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+        let randr_selected = get_reply(
+            || "RandR isn't there",
+            xcb_connection.randr_query_version(1, 5),
+        )
+        .and_then(|_| {
+            xcb_connection.setup().roots.iter().try_for_each(|screen| {
+                check_reply(
+                    || "Failed to select RandR events",
+                    xcb_connection.randr_select_input(screen.root, randr_events),
+                )?;
+                check_reply(
+                    || "Failed to select the root window's events",
+                    xcb_connection.change_window_attributes(screen.root, &root_events),
+                )
+            })
+        });
+        if let Err(err) = randr_selected {
+            log::warn!("x11: displays connected or moved go unheard: {err:?}");
+        }
         let compositor_present = check_compositor_present(&xcb_connection, root);
         let gtk_frame_extents_supported =
             check_gtk_frame_extents_supported(&xcb_connection, &atoms, root);
@@ -532,6 +558,10 @@ impl X11Client {
             // details, this deduplicates them.
             let mut last_keymap_change_event: Option<Event> = None;
 
+            // Plays: RandR tells of one change in several events; the app
+            // hears it once.
+            let mut displays_changed = false;
+
             loop {
                 match xcb_connection.poll_for_event() {
                     Ok(Some(event)) => {
@@ -580,6 +610,18 @@ impl X11Client {
                                 }
                                 last_keymap_change_event = Some(event);
                             }
+                            Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => {
+                                displays_changed = true;
+                            }
+                            Event::ConfigureNotify(configure)
+                                if xcb_connection
+                                    .setup()
+                                    .roots
+                                    .iter()
+                                    .any(|screen| screen.root == configure.window) =>
+                            {
+                                displays_changed = true;
+                            }
                             _ => {
                                 if let Some(release_event) = last_key_release.take() {
                                     events.push(release_event);
@@ -604,6 +646,10 @@ impl X11Client {
             }
             if let Some(keymap_change_event) = last_keymap_change_event.take() {
                 events.push(keymap_change_event);
+            }
+
+            if displays_changed {
+                self.handle_displays_change();
             }
 
             if events.is_empty() && windows_to_refresh.is_empty() {
@@ -1361,6 +1407,20 @@ impl X11Client {
         state.restore_xim(ximc, xim_handler);
         drop(state);
         Some(())
+    }
+
+    /// Plays: the app hears the displays changed.
+    fn handle_displays_change(&self) {
+        let callback = self.0.borrow_mut().common.callbacks.displays_change.take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.0
+                .borrow_mut()
+                .common
+                .callbacks
+                .displays_change
+                .get_or_insert(callback);
+        }
     }
 
     fn handle_keyboard_layout_change(&self) {

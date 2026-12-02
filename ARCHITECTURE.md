@@ -553,8 +553,9 @@ flowchart TB
   then Dolby Vision reshaped to HDR10, gamma bent and subtitles laid over
   in one Metal pass (`compose.rs`); `src/block/pip.rs` pumps a block's
   frames to it on a timer of its own
-- `src/screens/`: the screens a window can go to and where new ones
-  open; `blackout/` covers the others while one is full screen
+- `src/screens/`: the screens a window can go to, heard as the system
+  says they change, and where new ones open; `blackout/` covers the
+  others while one is full screen
 - `src/palette/`: command palette and Go to…; what it lists, finds and
   asks for is plain (`Palette`, `commands`, `places`, `asking`), reading
   the app through `Lookup`; `PaletteView` draws it and sends what's picked

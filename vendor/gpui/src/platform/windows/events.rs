@@ -26,6 +26,8 @@ pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_USER + 4;
 pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
 pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
 pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
+/// Plays: the displays changed.
+pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 8;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 const AUTO_HIDE_TASKBAR_THICKNESS_PX: i32 = 1;
@@ -826,6 +828,16 @@ impl WindowsWindowInner {
     /// For example, in the case of condition 2, where the monitor on which the window is
     /// located has actually changed nothing, it will still receive this event.
     fn handle_display_change_msg(&self, handle: HWND) -> Option<isize> {
+        // Plays: the app hears it, from the platform's window.
+        unsafe {
+            PostMessageW(
+                Some(self.platform_window_handle),
+                WM_GPUI_DISPLAYS_CHANGED,
+                WPARAM(self.validation_number),
+                LPARAM(0),
+            )
+            .log_err();
+        }
         // NOTE:
         // Even the `lParam` holds the resolution of the screen, we just ignore it.
         // Because WM_DPICHANGED, WM_MOVE, WM_SIZE will come first, window reposition and resize
