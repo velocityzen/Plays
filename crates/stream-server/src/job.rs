@@ -1198,6 +1198,13 @@ impl Vod {
                 if let Some(err) = failed(&state, mine) {
                     return Err(err);
                 }
+                // Asked for elsewhere since, as when the device seeks,
+                // having let go of this: the job there goes on.
+                if state.wanted != segment {
+                    return Err(Error::Source(format!(
+                        "segment {segment} is no longer wanted"
+                    )));
+                }
                 if started == 2 {
                     return Err(Error::Mux(format!("segment {segment} wasn't made")));
                 }

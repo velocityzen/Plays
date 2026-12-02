@@ -398,3 +398,50 @@ fn a_live_job_that_panics_fails_what_waits_on_it_at_once() {
     assert!(!lock(&live.state).running, "let go of");
     assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
 }
+
+/// A job that makes nothing till it's stopped.
+fn idles(
+    _: &Media,
+    _: &Timeline,
+    _: usize,
+    stop: &Arc<AtomicBool>,
+    _: &mut dyn FnMut(Product) -> bool,
+) -> Result<(), Error> {
+    while !stop.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
+/// Once `vod` has started `jobs` jobs.
+fn started(vod: &Vod, jobs: u64) {
+    let asked = Instant::now();
+    while lock(&vod.state).jobs < jobs {
+        assert!(asked.elapsed() < Duration::from_secs(5), "never started");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_request_from_before_a_seek_starts_no_job_of_its_own_again() {
+    let (media, timeline) = tone_in(None);
+    let vod = Vod::made_by(Arc::new(media), timeline, idles);
+    let before = thread::spawn({
+        let vod = Arc::clone(&vod);
+        move || vod.segment(1)
+    });
+    started(&vod, 1);
+    // The device seeks, letting go of the first.
+    let after = thread::spawn({
+        let vod = Arc::clone(&vod);
+        move || vod.segment(8)
+    });
+    started(&vod, 2);
+    let err = before.join().unwrap().unwrap_err();
+    assert!(err.to_string().contains("no longer wanted"), "{err}");
+    let job = lock(&vod.state).job.as_ref().map(|job| job.from);
+    assert_eq!(job, Some(8), "the job after the seek goes on");
+    vod.close();
+    assert!(after.join().unwrap().is_err());
+    assert_eq!(lock(&vod.state).jobs, 2);
+}
