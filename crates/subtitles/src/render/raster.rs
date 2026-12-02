@@ -506,7 +506,7 @@ impl Drawing<'_> {
 
     /// Draw `paints` apart as they are, blur them as `blur` says and lay
     /// them over `target` once: as far as they reach on it, from as far
-    /// past its edges as reaches onto it.
+    /// past its edges as reaches onto it, `BLURRED_PAST` at most.
     fn blurred(&mut self, target: &mut dyn Target, blur: &Blur, paints: &[Paint]) {
         let reach = blur.reach(self.scale).map(|reach| reach as f32);
         let Some(extent) = self.extent(paints) else {
@@ -516,10 +516,11 @@ impl Drawing<'_> {
         let sides = [0.0, 0.0, width as f32, height as f32];
         let rect: [i32; 4] = std::array::from_fn(|at| {
             let (reach, side) = (reach[at % 2], sides[at]);
+            let past = reach.min(BLURRED_PAST);
             let at = if at < 2 {
-                (extent[at] - reach).max(side - reach).floor()
+                (extent[at] - reach).max(side - past).floor()
             } else {
-                (extent[at] + reach).min(side + reach).ceil()
+                (extent[at] + reach).min(side + past).ceil()
             };
             at.clamp(-1e9, 1e9) as i32
         });
@@ -564,7 +565,7 @@ impl Drawing<'_> {
     /// Draw `paints` apart as one shape, grown `grown` across and down,
     /// cut out where `cut` covers it, and lay it over `target` once.
     fn shape(&mut self, target: &mut dyn Target, paints: &[Paint], grown: [f32; 2], cut: &[Paint]) {
-        let grown = grown.map(|width| (width * self.scale).max(0.0));
+        let grown = grown.map(|width| grows(width, self.scale));
         let Some([left, top, right, bottom]) = self.extent(paints) else {
             return;
         };
@@ -630,7 +631,7 @@ impl Drawing<'_> {
                 Paint::Clipped { paints, .. } | Paint::Shaped { paints, .. } => self.extent(paints),
                 // As far as it grows, and a pixel more for its soft edges.
                 Paint::Shape { paints, grown, .. } => {
-                    let [across, down] = grown.map(|width| (width * scale).max(0.0) + 1.0);
+                    let [across, down] = grown.map(|width| grows(width, scale) + 1.0);
                     self.extent(paints).map(|[left, top, right, bottom]| {
                         [left - across, top - down, right + across, bottom + down]
                     })
@@ -667,6 +668,26 @@ impl Drawing<'_> {
             };
         }
         extent
+    }
+}
+
+/// How far a shape's grown at most, across and down, in the target's
+/// pixels, as gpui grows one on screen (`GROWN_MOST`).
+const GROWN_MOST: f32 = 256.0;
+
+/// How far past a target's edges what's blurred onto it is drawn from at
+/// most: from further, a blur that wide puts next to nothing on it.
+const BLURRED_PAST: f32 = 256.0;
+
+/// How far a shape `width` wide is grown in the target's pixels, `scale`
+/// to each of its own: no less than none, or for a NaN, no more than
+/// `GROWN_MOST`.
+fn grows(width: f32, scale: f32) -> f32 {
+    let grown = width * scale;
+    if grown > 0.0 {
+        grown.min(GROWN_MOST)
+    } else {
+        0.0
     }
 }
 

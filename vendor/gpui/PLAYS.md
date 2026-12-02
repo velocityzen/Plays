@@ -224,7 +224,8 @@ what's in one as it is):
 - `Blur::kernels` gives the kernels it's blurred by, one axis at a time,
   at most `BLUR_TAPS` taps each way: a wide Gaussian as a box, then its
   taps that far apart; passes as binomials, 64 at a time. Plays' raster
-  blurs by them too.
+  blurs by them too. A Gaussian is no wider than reaches the 1e6 pixels
+  `Blur::reach` does (`BLUR_SIGMA_MOST`).
 - The scene draws a blur at a draw order of its own
   (`BoundsTree::reserve`, `insert_reserved`), where what it paints shows,
   grown by as far as it reaches, and takes out one that shows nowhere;

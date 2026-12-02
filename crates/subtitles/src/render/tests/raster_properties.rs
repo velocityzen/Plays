@@ -628,3 +628,116 @@ fn a_blurred_box_keeps_what_it_covered_where_all_its_blur_lands_on_its_target(tc
     let (was, is) = (mass(&unblurred), mass(&blurred));
     assert!((was - is).abs() <= 1e-3 * was + 1e-3, "{was}, now {is}");
 }
+
+/// Any amount, however far: from none past what a float holds.
+fn any_amount(tc: &TestCase) -> f32 {
+    tc.draw(hegel::one_of!(
+        gs::floats::<f32>().min_value(0.0).max_value(1e4),
+        gs::floats::<f32>().min_value(1e4).max_value(f32::MAX),
+        gs::just(f32::INFINITY),
+        gs::just(f32::NAN),
+    ))
+}
+
+#[hegel::test(test_cases = 40)]
+fn a_shape_grown_and_blurred_however_far_is_drawn_in_bounded_room(tc: TestCase) {
+    let shape = Paint::Shape {
+        paints: vec![any_box(&tc)],
+        grown: [any_amount(&tc), any_amount(&tc)],
+        cut: Vec::new(),
+    };
+    let blurred = Paint::Blurred {
+        blur: gpui::Blur {
+            sigma: [any_amount(&tc), any_amount(&tc)],
+            passes: tc.draw(gs::integers::<u8>()),
+        },
+        paints: vec![shape],
+    };
+    let (width, height) = (
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(40)),
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(40)),
+    );
+    let mut target = Recorder::new(width, height);
+    let cx = gpui::TestAppContext::single();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let mut drawing = Drawing {
+        scale: height as f32 / TEXT_HEIGHT,
+        shift: [0; 2],
+        stretch: 1.0,
+        glyphs: GlyphCache::default(),
+        shapes: Shapes::default(),
+        warp: Warp::default(),
+        blurring: Blurring::default(),
+        edges: Vec::new(),
+        silhouettes: false,
+        text_system: &text_system,
+    };
+    drawing.draw(&mut target, &[blurred]);
+    let (across, down) = drawing.blurring.warp.size();
+    let past = 2 * (BLURRED_PAST as usize + 1);
+    assert!(
+        across <= width + past && down <= height + past,
+        "{across} × {down} for {width} × {height}"
+    );
+    cx.quit();
+}
+
+#[hegel::test(test_cases = 30)]
+fn a_line_bordered_shadowed_and_blurred_however_far_is_drawn(tc: TestCase) {
+    use std::sync::Arc;
+
+    use crate::ass::{Dialogue, Script, parse};
+    use crate::cue::CueContent;
+    use crate::style::SubtitleStyle;
+
+    let far = || gs::from_regex(r"[0-9]{1,6}(\.[0-9]{1,3})?(e[0-9]{1,2})?");
+    let layout = || gs::integers::<u32>().min_value(1).max_value(4000);
+    let script = Script::parse(&format!(
+        "[Script Info]\nPlayResX: 384\nPlayResY: 288\nLayoutResX: {}\nLayoutResY: {}\n\
+         ScaledBorderAndShadow: {}\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, BorderStyle, Outline, Shadow, Alignment\n\
+         Style: Default,Helvetica,20,{},{},{},2\n",
+        tc.draw(layout()),
+        tc.draw(layout()),
+        tc.draw(gs::sampled_from(vec!["yes", "no"])),
+        tc.draw(gs::sampled_from(vec![1, 3])),
+        tc.draw(far()),
+        tc.draw(far()),
+    ));
+    let tags = format!(
+        r"{{\bord{}\xbord{}\shad{}\blur{}\be{}}}Hi",
+        tc.draw(far()),
+        tc.draw(far()),
+        tc.draw(far()),
+        tc.draw(far()),
+        tc.draw(gs::integers::<u32>().max_value(300)),
+    );
+    let source = format!("0,0,Default,,0,0,0,,{tags}");
+    let line = Dialogue::parse(&source);
+    let texts: Vec<_> = parse(line.text, Some((&script, &line)))
+        .into_iter()
+        .collect();
+    let cue = Arc::new(CueContent {
+        texts,
+        bitmaps: Vec::new(),
+    });
+    let (width, height) = (
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(48)),
+        tc.draw(gs::integers::<usize>().min_value(1).max_value(36)),
+    );
+    let mut target = Recorder::new(width, height);
+    let mut cx = gpui::TestAppContext::with_native_text();
+    cx.add_empty_window().update(|window, cx| {
+        let paints = text_overlay(
+            &[cue],
+            &SubtitleStyle::default(),
+            &"Helvetica".into(),
+            (width as f32, height as f32),
+            None,
+            &mut crate::render::Places::default(),
+            window.text_system(),
+        );
+        draw_text(&mut target, &paints, cx.text_system());
+    });
+    cx.quit();
+}

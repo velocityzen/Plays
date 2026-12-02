@@ -829,6 +829,10 @@ fn pixels_within(bounds: Bounds<ScaledPixels>, size: Size<f32>) -> Option<[f32; 
 /// middle.
 pub const BLUR_TAPS: usize = 64;
 
+/// Plays: the widest a blur's Gaussian is, its deviation in pixels: three
+/// of them reach the 1e6 pixels `Blur::reach` reaches at most.
+const BLUR_SIGMA_MOST: f32 = 1e6 / 3.;
+
 /// Plays: a kernel a blur blurs by along one axis, each pixel the sum of
 /// its taps' pixels times their weights, nothing past what's blurred.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -874,6 +878,8 @@ impl Blur {
     /// first, and the taps of what's left of it; then its passes, up to
     /// `BLUR_TAPS` at a time, as the binomial weights of twice as many.
     pub fn kernels(&self, sigma: f32, mut each: impl FnMut(&BlurKernel)) {
+        // As far as `reach` lets it reach.
+        let sigma = sigma.min(BLUR_SIGMA_MOST);
         let gaussian = |sigma: f32, spacing: u32| {
             let (sigma, reach) = (f64::from(sigma), (3. * sigma).ceil() as u32);
             BlurKernel::new(spacing, |at| {
