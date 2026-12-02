@@ -120,7 +120,7 @@ fn menu(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
 /// changed yet to write it.
 fn show(path: &Path, cx: &mut App) {
     if !path.exists() {
-        cx.global::<Settings>().save(cx);
+        cx.global::<Settings>().save_now(cx);
     }
     cx.reveal_path(path);
 }

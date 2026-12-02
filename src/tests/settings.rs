@@ -295,10 +295,40 @@ fn settings_changed_are_saved_in_the_apps_folder_and_read_back(cx: &mut TestAppC
         Settings::update(cx, false, |settings| settings.master_volume = 0.5);
         assert!(!path.exists(), "not saved unless asked");
         Settings::update(cx, true, |settings| settings.resume_files = false);
+        assert!(!path.exists(), "saved off the UI thread");
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
         let saved = Settings::load(&folder);
         assert_eq!(&saved, cx.global::<Settings>());
         assert_eq!((saved.master_volume, saved.resume_files), (0.5, false));
     });
+}
+
+#[gpui::test]
+fn settings_saved_many_times_in_a_row_are_written_off_the_ui_thread_the_latest_kept(
+    cx: &mut TestAppContext,
+) {
+    let folder = Folder::for_test("settings-in-a-row");
+    let path = folder.file(FILE).unwrap();
+    cx.update(|cx| {
+        cx.set_global(folder.clone());
+        cx.set_global(Settings::default());
+        // As a key held down does.
+        for step in 1..=20_u8 {
+            Settings::update(cx, true, |settings| {
+                settings.master_volume = f32::from(step) / 20.0;
+            });
+        }
+        assert!(!path.exists(), "none written on the UI thread");
+    });
+    cx.run_until_parked();
+    assert_eq!(Settings::load(&folder).master_volume, 1.0, "the latest");
+    let left: Vec<_> = fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, [std::ffi::OsString::from(FILE)]);
 }
 
 #[gpui::test]
@@ -314,6 +344,7 @@ fn a_broken_file_is_kept_aside_and_saved_over_whole(cx: &mut TestAppContext) {
         cx.set_global(settings);
         Settings::update(cx, true, |settings| settings.master_volume = 0.75);
     });
+    cx.run_until_parked();
     assert_eq!(Settings::load(&folder).master_volume, 0.75);
     assert_eq!(kept_aside(&path).as_deref(), Some(half));
 }
@@ -337,6 +368,7 @@ fn a_file_that_cant_be_read_is_moved_aside_not_saved_over(cx: &mut TestAppContex
         cx.set_global(settings);
         Settings::update(cx, true, |settings| settings.master_volume = 0.75);
     });
+    cx.run_until_parked();
     assert_eq!(Settings::load(&folder).master_volume, 0.75);
     let aside = files::with_suffix(&path, ".bad");
     fs::set_permissions(&aside, fs::Permissions::from_mode(0o600)).unwrap();

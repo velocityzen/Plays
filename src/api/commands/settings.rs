@@ -284,7 +284,7 @@ fn file(cx: &App) -> Result<std::path::PathBuf, Error> {
 fn reveal(_: Args, cx: &mut App) -> Outcome {
     let path = file(cx)?;
     if !path.exists() {
-        cx.global::<Settings>().save(cx);
+        cx.global::<Settings>().save_now(cx);
     }
     // gpui's test platform can't.
     #[cfg(not(test))]

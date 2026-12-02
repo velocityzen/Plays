@@ -617,8 +617,16 @@ impl Settings {
         settings
     }
 
-    /// Save them in the app's folder.
-    pub fn save(&self, cx: &App) {
+    /// Save them in the app's folder, soon, off the UI thread, as a full
+    /// flush can take a while: several saves in a row are written once.
+    pub fn save(&self, cx: &mut App) {
+        if let Some(path) = Self::path(cx) {
+            files::write_soon(path, self.to_json().into_bytes(), cx);
+        }
+    }
+
+    /// Save the settings in their file now, as it's about to be shown.
+    pub fn save_now(&self, cx: &App) {
         let Some(path) = Self::path(cx) else {
             return;
         };

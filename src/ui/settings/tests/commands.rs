@@ -415,10 +415,13 @@ fn reveals_the_settings_file_saving_it_first(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let folder = keep_in(&mut cx, "commands-reveal");
     let file = folder.file("settings.json").unwrap();
-    assert_eq!(
-        run(&mut cx, "app.settings.reveal_file", Value::Null),
-        Ok(json!(file.display().to_string()))
-    );
+    // There as it's shown, not soon after.
+    let (done, there) = TestAppContext::update(&cx, |cx| {
+        let done = api::run(Invocation::new("app.settings.reveal_file"), cx);
+        (done, file.exists())
+    });
+    assert_eq!(done, Ok(json!(file.display().to_string())));
+    assert!(there, "saved before it's shown");
     let saved = saved(&folder).expect("saved first");
     assert_eq!(saved, settings(&mut cx, Settings::to_json));
 }
