@@ -18,6 +18,9 @@ pub const CODES: [[u8; 4]; 2] = [*b"wvtt", *b"tx3g"];
 /// The most of a track's sample descriptions read; a text track's are a
 /// few hundred bytes.
 const MOST: u64 = 64 * 1024;
+/// How deep in the file a box is read at most, as FFmpeg reads them: a
+/// track's sample descriptions are 6 down.
+pub(crate) const MOST_DEPTH: usize = 10;
 
 /// A text track, as its `trak` describes it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,14 +77,17 @@ pub fn read_file(path: &Path) -> Movie {
     File::open(path).map_or_else(|_| Movie::default(), |mut file| read(&mut file))
 }
 
-/// The MP4 file `file`'s movie, as far as it's whole and can be read.
+/// The MP4 file `file`'s movie, as far as it's whole and can be read:
+/// its first `moov`, as FFmpeg reads only that.
 pub fn read(file: &mut (impl Read + Seek)) -> Movie {
     let mut movie = Movie::default();
     let Ok(end) = file.seek(SeekFrom::End(0)) else {
         return movie;
     };
+    let mut read_moov = false;
     each_box(file, (0, end), &mut |file, kind, span| {
-        if kind == *b"moov" {
+        if kind == *b"moov" && !read_moov {
+            read_moov = true;
             each_box(
                 file,
                 span,
@@ -111,7 +117,7 @@ fn trak<F: Read + Seek>(file: &mut F, kind: [u8; 4], span: (u64, u64)) -> Option
     let mut entry = None;
     each_box(file, span, &mut |file, kind, span| match &kind {
         b"tkhd" => header = header.or_else(|| read_header(file, span)),
-        b"mdia" if entry.is_none() => entry = sample_entry(file, span),
+        b"mdia" if entry.is_none() => entry = sample_entry(file, span, 4),
         _ => {}
     });
     let (id, region) = header?;
@@ -151,12 +157,19 @@ fn read_header<F: Read + Seek>(file: &mut F, (start, end): (u64, u64)) -> Option
     ))
 }
 
-/// A media box's first sample entry, from `span`, if it's one of `CODES`:
-/// its code, and what it holds after its own 8 bytes.
-fn sample_entry<F: Read + Seek>(file: &mut F, span: (u64, u64)) -> Option<([u8; 4], Vec<u8>)> {
+/// A media box's first sample entry, from `span`, whose boxes are `depth`
+/// down in the file, if it's one of `CODES`: its code, and what it holds
+/// after its own 8 bytes. None deeper than `MOST_DEPTH` is read.
+fn sample_entry<F: Read + Seek>(
+    file: &mut F,
+    span: (u64, u64),
+    depth: usize,
+) -> Option<([u8; 4], Vec<u8>)> {
     let mut found = None;
     each_box(file, span, &mut |file, kind, span| match &kind {
-        b"minf" | b"stbl" if found.is_none() => found = sample_entry(file, span),
+        b"minf" | b"stbl" if found.is_none() && depth < MOST_DEPTH => {
+            found = sample_entry(file, span, depth + 1);
+        }
         b"stsd" if found.is_none() => found = first_entry(file, span),
         _ => {}
     });

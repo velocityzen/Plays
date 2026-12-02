@@ -78,3 +78,28 @@ fn any_bytes_are_a_movie_of_text_tracks_alone(tc: TestCase) {
         assert!(track.entry.len() <= bytes.len());
     }
 }
+
+#[hegel::test]
+fn sample_descriptions_however_deep_are_read_only_as_deep_as_ffmpeg_reads(tc: TestCase) {
+    use crate::testing::{mp4_box, mp4_tkhd};
+    let wrappers = tc.draw(gs::vecs(gs::booleans()).max_size(40));
+    let entry = mp4_box(b"tx3g", &[0, 0, 0, 0, 0, 0, 0, 1]);
+    let stsd = mp4_box(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &entry].concat());
+    let descriptions = wrappers.iter().fold(stsd, |inner, &minf| {
+        mp4_box(if minf { b"minf" } else { b"stbl" }, &inner)
+    });
+    let trak = mp4_box(
+        b"trak",
+        &[
+            &mp4_tkhd(0, 1, 0, (0, 0), (10, 10))[..],
+            &mp4_box(b"mdia", &descriptions),
+        ]
+        .concat(),
+    );
+    let movie = read(&mut Cursor::new(mp4_box(b"moov", &trak)));
+    // Below moov, trak and mdia.
+    assert_eq!(
+        movie.tracks.len(),
+        usize::from(wrappers.len() + 4 <= MOST_DEPTH)
+    );
+}

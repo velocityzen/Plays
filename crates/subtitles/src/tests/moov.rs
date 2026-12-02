@@ -251,3 +251,56 @@ fn a_track_is_found_by_its_streams_id_in_a_file() {
     }
     assert_eq!(read_file(&folder.join("none.mp4")), Movie::default());
 }
+
+/// A track whose sample descriptions are `wrappers` boxes further down
+/// than a media box, each a `minf` where `wrappers` says, else an `stbl`.
+fn nested_trak(wrappers: &[bool]) -> Vec<u8> {
+    let descriptions = wrappers
+        .iter()
+        .fold(stsd(b"tx3g", b"fields"), |inner, &minf| {
+            mp4_box(if minf { b"minf" } else { b"stbl" }, &inner)
+        });
+    let mdia = mp4_box(b"mdia", &descriptions);
+    mp4_box(
+        b"trak",
+        &[&mp4_tkhd(1, 3, 0, (-4, 0), (320, 60))[..], &mdia].concat(),
+    )
+}
+
+#[test]
+fn sample_descriptions_are_read_ten_boxes_deep_and_no_deeper() {
+    let read_at = |wrappers: usize| {
+        let moov = mp4_box(b"moov", &nested_trak(&vec![true; wrappers]));
+        text_tracks(&mut Cursor::new(moov))
+    };
+    // moov, trak and mdia above them, then the wrappers.
+    assert_eq!(read_at(MOST_DEPTH - 4), [timed_text()]);
+    assert_eq!(read_at(MOST_DEPTH - 3), []);
+}
+
+#[test]
+fn ten_thousand_nested_boxes_in_a_second_moov_are_passed_over() {
+    let deep = mp4_box(b"moov", &nested_trak(&vec![false; 10_000]));
+    let file = [
+        mp4_box(
+            b"moov",
+            &trak(&mp4_tkhd(0, 2, 0, (10, 400), (640, 80)), b"wvtt", &vttc()),
+        ),
+        deep.clone(),
+    ]
+    .concat();
+    assert_eq!(text_tracks(&mut Cursor::new(file)), [webvtt()]);
+    // Alone it's read, as far as it's allowed.
+    assert_eq!(text_tracks(&mut Cursor::new(deep)), []);
+}
+
+#[test]
+fn only_the_first_moov_is_read() {
+    let first = mp4_box(b"moov", &nested_trak(&[true, false]));
+    let second = mp4_box(
+        b"moov",
+        &trak(&mp4_tkhd(0, 2, 0, (10, 400), (640, 80)), b"wvtt", &vttc()),
+    );
+    let file = [first, second].concat();
+    assert_eq!(text_tracks(&mut Cursor::new(file)), [timed_text()]);
+}
