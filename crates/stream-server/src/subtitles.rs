@@ -141,15 +141,22 @@ impl Reading {
 
     /// The cues, once they're read, waited for a while at the most.
     pub fn cues(&self) -> Result<Arc<Vec<Cue>>, String> {
-        let deadline = Instant::now() + WAIT;
+        self.cues_within(WAIT)
+            .unwrap_or_else(|| Err("reading the subtitles took too long".into()))
+    }
+
+    /// The cues, or why they couldn't be read, if that's known within
+    /// `wait`.
+    pub fn cues_within(&self, wait: Duration) -> Option<Result<Arc<Vec<Cue>>, String>> {
+        let deadline = Instant::now() + wait;
         let mut cues = lock(&self.cues);
         loop {
             if let Some(result) = &*cues {
-                return result.clone();
+                return Some(result.clone());
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err("reading the subtitles took too long".into());
+                return None;
             }
             cues = sync::wait_timeout(&self.ready, cues, left);
         }

@@ -41,8 +41,14 @@ fn drawn(path: PathBuf, cx: &TestAppContext) -> DrawnText {
         class: None,
     };
     let media = Source::File(fixture("clip.mp4"));
+    let reading = Reading::start(subtitles, media, Arc::new(AtomicBool::new(false)), true);
+    drawn_from(reading, cx)
+}
+
+/// What `reading` reads, drawn as the app draws them in its default style.
+fn drawn_from(reading: Arc<Reading>, cx: &TestAppContext) -> DrawnText {
     DrawnText {
-        reading: Reading::start(subtitles, media, Arc::new(AtomicBool::new(false)), true),
+        reading,
         drawing: TextDrawing {
             text_system: cx.update(|cx| cx.text_system().clone()),
             style: SubtitleStyle::default(),
@@ -313,3 +319,48 @@ fn takes_the_sources_matrix_as_the_player_does() {
     );
 }
 
+#[test]
+fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
+    let cx = TestAppContext::with_native_text();
+    let srt = written(
+        "late.srt",
+        "1\n00:00:01,000 --> 00:00:09,000\nHello there\n",
+    );
+    let subtitles = SubtitleSource::File {
+        path: srt,
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    let media = Source::File(fixture("clip.mp4"));
+    // A big file far away: read past the wait.
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let reading = Reading::read_by(move || {
+        held.recv().unwrap();
+        crate::subtitles::read(&subtitles, &media, Arc::new(AtomicBool::new(false)), true)
+    });
+    let text = drawn_from(reading, &cx);
+    let asked = std::time::Instant::now();
+    let mut overlay = overlay(&text, 5.0);
+    assert!(asked.elapsed() < FIRST_CUES * 2, "{:?}", asked.elapsed());
+    let height = SIZE.1 as usize;
+    let mut layer = Layer::new(SIZE);
+    assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 6.5), 0..height), 0);
+    go.send(()).unwrap();
+    text.reading.cues().unwrap();
+    assert!(lit(&shown_at(&mut overlay, &mut layer, 7.0), 0..height) > 50);
+}
+
+#[test]
+fn subtitles_that_couldnt_be_read_arent_drawn_in() {
+    let cx = TestAppContext::with_native_text();
+    let reading = Reading::read_by(|| Err(crate::Error::Source("no such file".into())));
+    let text = drawn_from(reading, &cx);
+    assert!(text.reading.cues().is_err());
+    let ycbcr = YCbCr {
+        matrix: Matrix::Bt709,
+        full_range: false,
+    };
+    let made = TextOverlay::new(&text, 0.0, (SIZE, ycbcr), Coding::of(None, SIZE.1));
+    assert_eq!(made.err().as_deref(), Some("no such file"));
+}

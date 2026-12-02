@@ -8,6 +8,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ffmpeg::ffi;
 use ffmpeg_next as ffmpeg;
@@ -117,10 +118,17 @@ pub(crate) fn source_ycbcr(tags: &ffmpeg_safe::Tags, height: u32) -> YCbCr {
     }
 }
 
+/// How long a job waits for its subtitles to be read before it goes on
+/// without them, drawing them in once they are: a big file far away can
+/// take longer than a device waits for the first segment.
+const FIRST_CUES: Duration = Duration::from_secs(5);
+
 /// Text subtitles drawn into frames.
 pub(crate) struct TextOverlay {
-    /// Every cue, in the order they start, timed from the media's `start`.
-    cues: Arc<Vec<Cue>>,
+    reading: Arc<Reading>,
+    /// Every cue, in the order they start, timed from the media's `start`:
+    /// none till they're read.
+    cues: Option<Arc<Vec<Cue>>>,
     start: f64,
     /// How many of them have been queued.
     queued: usize,
@@ -139,16 +147,21 @@ pub(crate) struct TextOverlay {
 impl TextOverlay {
     /// For `text` of media that starts at `start`, over the source's
     /// `pixels`, encoded as `ycbcr` says, drawn into frames coded as
-    /// `coding` says: once its cues are read, or why they weren't.
+    /// `coding` says, waiting a little for its cues to be read: or why
+    /// they couldn't be.
     pub fn new(
         text: &DrawnText,
         start: f64,
         (pixels, ycbcr): ((u32, u32), YCbCr),
         coding: Coding,
     ) -> Result<Self, String> {
-        let cues = text.reading.cues()?;
+        let cues = text.reading.cues_within(FIRST_CUES).transpose()?;
+        if cues.is_none() {
+            log::info!("the subtitles are drawn in once they're read");
+        }
         let drawing = &text.drawing;
         Ok(Self {
+            reading: Arc::clone(&text.reading),
             cues,
             start,
             queued: 0,
@@ -164,8 +177,18 @@ impl TextOverlay {
     }
 
     /// Draw into `layer` what shows at `time`, in the media's timestamps,
-    /// once for as long as it shows.
+    /// once for as long as it shows: nothing till the cues are read.
     pub fn draw(&mut self, layer: &mut Layer, time: f64) {
+        if self.cues.is_none() {
+            match self.reading.cues_within(Duration::ZERO) {
+                None => return layer.clear(),
+                Some(Ok(cues)) => self.cues = Some(cues),
+                Some(Err(err)) => {
+                    log::warn!("the subtitles can't be drawn in: {err}");
+                    self.cues = Some(Arc::default());
+                }
+            }
+        }
         let time = time - self.start;
         self.queue_to(time);
         let showing = self.queue.showing(time);
@@ -191,7 +214,10 @@ impl TextOverlay {
 
     /// Queue the cues that start by `time`, but those over by then.
     fn queue_to(&mut self, time: f64) {
-        while let Some(cue) = self.cues.get(self.queued).filter(|cue| cue.start <= time) {
+        let Some(cues) = &self.cues else {
+            return;
+        };
+        while let Some(cue) = cues.get(self.queued).filter(|cue| cue.start <= time) {
             self.queued += 1;
             if cue.end > time {
                 let content = CueContent {
