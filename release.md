@@ -1,76 +1,77 @@
-# Plays — what's new since 0.2.0
+# Plays — what's new since 0.3.0
 
 ## ✨ New features
 
-### Playback
-- **The next episode plays on its own**: when a file plays to its end, the next episode in its folder plays: 9 then 10, 09 then 10, S01E09 then S01E10, and on to the next season's first. Turn it off in Settings → Playback → Play the next episode.
-- **A countdown to the next file**: over a video's last 15 seconds, a ring beside Next Episode counts down to the next file in the playlist or folder. Click Next Episode to play it now, or the ring's cross to stay on this file. Videos under a minute long don't count down.
-- **Your picks carry on to the next file**: the next or previous file plays in the audio and subtitle languages you picked, or with subtitles hidden. It also keeps your audio and subtitle delays where it has none of its own.
+### Casting
+- **Dolby Vision reaches an Apple TV 4K as Dolby Vision**: profiles 5 and 8 play there with their own metadata, not as plain HDR10 or HLG. Videos that could not be decoded there before now play.
+- **Subtitles in a cast look as they do in Plays**: when the video is re-encoded, text subtitles are drawn into it with their styles, positions and fonts. ASS and SSA subtitles are always drawn in, with their moves, colors and karaoke. A DLNA TV gets any text subtitles drawn in, since most ignore subtitle files sent beside the video. Turn on Settings → Casting → Always draw text subtitles into the video to draw plain subtitles in for AirPlay and Chromecast too.
+- **Films keep their shape on projectors and non-Apple AirPlay receivers**: many of these stretch every picture to fill a 16:9 screen. Plays now fits the film inside the screen's shape, with black bars on the sides or top and bottom.
+- **Casts start sooner for big files without an index**: a Matroska file with no cues starts playing on the TV once its first segments are found, instead of after the whole file is read.
 
-### Live streams
-- **Seeking back and pausing in any live stream**: RTMP, RTSP and HTTP live streams are recorded as they play, as HLS already could. Pause, seek back as far as is recorded, and press End to go live again.
-- **Settings → Playback → Record live streams** sets how much is kept: Off, 512 MB, 1, 2, 4 or 8 GB. The default is 2 GB.
-
-### Subtitles
-- **ASS and SSA drawn as libass draws them**:
-  - Lines move, fade and change as they show (`\move`, `\fad`, `\fade`, `\t`).
-  - Text turns, slants, stretches and blurs (`\frx`, `\fry`, `\frz`, `\fax`, `\fay`, `\org`, `\blur`, `\be`).
-  - Drawings (`\p`) show, and lines clip to drawings.
-  - Banner and Scroll effects move their lines, and `\kf` and `\K` karaoke sweep across their syllables.
-  - Layers keep lines out of each other's way, and lines break and wrap where libass breaks them.
-  - Letter spacing, scaling and kerning follow the script.
-  - Fonts and sizes can change part way through a line.
-  - Fonts come from the script's `[Fonts]` and from a Matroska file's attachments.
-  - Colors match the video as the script's YCbCr Matrix says.
-- **New subtitle formats**:
-  - Files beside a video: TTML and DFXP, MPL2, RealText, JACOsub, Phoenix Japanimation, AQTitle, Spruce STL, SCC, `.webvtt` and `.sup`. Each stream of a `.mks` is a track of its own.
-  - Tracks in a video: WebVTT in MP4 and Matroska, TTML in MP4, and CEA-708 captions. CEA-608 captions carried in the video itself (A/53, SCTE-20, DVD) are a track of their own.
-- **Each language is its own track** in a VobSub `.idx` and in a SAMI file.
-- **Forced subtitles**: a PGS or VobSub track's forced events, such as a film's foreign lines, show on their own when no other subtitles are picked, in the audio's language. Forced only, in the subtitle menu under a bitmap track that's showing, shows just those. Scripts can also use `*.subtitles.forced.toggle`, `.on` and `.off`.
-- **VobSub and DVD**: an index's `forced subs: ON`, `custom colors` and `org` are followed, and a DVD's VOB is drawn in the palette of the IFO beside it.
-- **WebVTT as the spec lays it out**: cues go in the box their position, size and alignment give. STYLE and REGION blocks style and place cues, in files and in MP4. Color classes color words, and ruby shows after its base.
-- **MP4 timed text**: karaoke, links, blinking text, highlights, and text boxes that clip and scroll.
-- **The file's own looks in other formats**, with File's own styles on: SRT, SAMI, MicroDVD, WebVTT and MP4 timed text show their sizes, fonts, colors, underlines and strikeouts, and rows line up left or right as they say. SubRip's `{\i1}` and `{\pos}` tags show.
-- **Bitmap subtitles from files beside a video** (`.sup`, `.idx`, `.mks`) are drawn into its casts, as its own are.
-
-### HDR and Dolby Vision
-- **HDR is tone mapped scene by scene** where HDR10+ or Dolby Vision gives each scene's peak. A dark scene is no longer dimmed for the video's brightest highlight.
-
-### Interface
-- **Searchable language lists**: Settings' Add Language menu has a search box. Return adds the first match and Escape closes it. Drag chosen languages by their grip to reorder them.
-- **Narrow blocks keep the controls you need most**: when there isn't room, the controls go a group at a time, least needed first, and play always stays.
-- **Controls show while you resize a window**, so you can see them fit.
-- **Files dragged over a window** light it up with a glow from its edges.
-- **Music Mode is now Music**, and Settings' panes are in a new order.
-
-### Mac app
-- **Move to Applications**: a Plays opened where it was downloaded offers to move itself to Applications, so it can update itself. Not Now asks again next time.
+### Screens and sound
+- **Sound follows a window to another screen**: drag a window from a laptop's screen to a monitor or TV and it plays through that screen's speakers, and back again. Headphones, Bluetooth and AirPlay outputs stay as they are. Turn it off in Settings → Audio → Play on the screen's speakers.
+- **Choose what each screen's speakers do**: Settings → Audio lists every connected screen, plus any unplugged one you set. Pick Default, Never or Always for each. Use Never for a monitor that has an HDMI audio output but no speakers.
+- **Audio → Block Output Device** shows the speakers a window follows, marked "Follows the Screen".
+- **Screens are noticed the moment they change**: the screen menus and Black out update as soon as a screen is plugged in, unplugged or moved.
 
 ### Linux
-- **Nix**: `nix run github:velocityzen/Plays` runs Plays and `nix profile install github:velocityzen/Plays` installs it, with FFmpeg 9.1 built in. `nix develop` gives a shell with what building it needs, all but Rust.
+- **Windows look and resize properly on GNOME**: Plays draws its own window frames, with rounded corners, a shadow, and edges and corners to resize from. Settings, About and the gallery have title bars. Every window's minimize, maximize and close buttons are in the same place.
+- **Full screen uses the whole screen**: the toolbar hides and comes back when the pointer reaches the top edge.
+- **Black out other screens on Wayland**: works where the compositor supports layer-shell (Sway, KDE, Hyprland; not GNOME). Moving the mouse onto a covered screen shows it until the mouse rests.
+- **The Linux download installs itself**: unpack it and run `install` to add Plays to your launcher, Open With and the default player choices.
+
+### Lua scripts and the command line
+- **Hold on to a block or a window**: `plays.block(name)` and `plays.window(name)` return handles, such as `b.playback.play()` and `b.wait("position@end")`, that keep pointing at the same block as others open and close.
+- **New cues**: `position@+10s` or `@+300f` is reached once the block has played that much longer. `position@end` is its file's end, and `@-5s` or `@-120f` comes that long before it, on every loop.
+- **Check a script without running it**: `plays do --check script.lua` lists each mistake as file:line:column, including misspelled commands, wrong arguments and unknown events, without needing Plays to be open.
+- **Editor completion**: `plays completions lua > plays.lua` gives lua-language-server, and the editors that use it, every command, argument, handle and event to complete and check.
+- **`app.open` tells you what it opened**: over the command line it answers with the new window and its blocks, once they exist.
+- **Paths work as you'd type them**: `.`, relative paths and `~` are resolved from where the script or `plays do` runs.
+
+## ⚠️ Changes that may affect your scripts
+- `display.ls` is now `screen.ls`, and `window.show_on_display` is now `window.show_on_screen`, taking `screen`. Settings files and saved window positions from before are read as they were.
+- A Lua command with nothing to return now returns `true` instead of `nil`, so `assert(...)` works on every call.
+- `--for` limits a script from its start, not from when its first run ends.
+- `-w 5` and `-b 5` always mean the fifth window or block. They never match an id that ends in 5.
+- `os.exit` in a script now stops it the way `plays.stop` does: `plays.on_stop` runs and programs it started are stopped. `io.write` output appears in order with `print`.
 
 ## 🔧 Improvements
-- **ASS outlines and shadows are each drawn as one shape**, on screen, in screenshots and in Picture in Picture. See-through outlines no longer darken where they overlap, and wide ones are smooth.
-- **The Outline edge of plain subtitles is smooth**, not eight copies of the text with jagged edges.
-- **ASS and SSA scripts are read as libass reads them**: styles, headers, tags, outlines, shadows, boxes, BorderStyle 4, underlines and font metrics.
-- **Subtitles cost less to draw**: moving and fading lines are read once, and a frame's subtitles are laid out again only when something changes.
-- **Casts show text subtitles as Plays does**, read the same way.
-- **PGS subtitles of another shape than the picture** fit it without stretching, and a PGS composition's crop is applied.
-- **The console** stays inside its block and above the controls, draws each value beside its label, and scrolls inside its panel.
-- **Skip Intro, Skip Credits and Next Episode** show on a note over the picture, as the update note's buttons do.
+- **Faster HDR and Dolby Vision on the CPU**: software-decoded HDR frames are tone mapped about three to four times faster.
+- **Faster subtitles**: blurred lines draw about four times faster, and styled and rotated lines about twice as fast. Shapes with thousands of curves no longer slow the picture down.
+- **Lighter casting**: HDR converted for a TV is about seven times faster. On macOS, subtitles in a cast are drawn and blended on the GPU.
+- **Picture in Picture on the GPU**: each frame is prepared in one GPU pass, about three times faster, or seven with Dolby Vision.
+- **Screenshots show subtitles as the player draws them**, in the same place, both upright and turned.
+- **Smoother Settings**: dragging a slider or flipping a switch no longer writes the settings file on the interface thread.
+- **Less copying while decoding on Linux**, and Dolby Vision frames reuse their work from one frame to the next.
+- **The toolbar is empty when nothing is open**, since the empty window already says so.
+- **Off macOS, Settings' title lines up** with the sidebar's first row.
 
 ## 🐛 Fixes
-- Next Episode went from `1.mkv` to `10.mkv` before `2.mkv`, and to `3.mkv` where there's no `2.mkv`.
-- At a subtitle size other than 100%, a karaoke template's effects drifted off their syllables and signs shrank where they stood.
-- While the controls showed, lines placed by `\pos` or `\move` stayed under them as the bottom lines moved up.
-- With File's own styles off, positioned lines lost their place: CEA-608 rows all showed at the top.
-- Lines showing together at the bottom were stacked with the first on top.
-- CEA-608 captions showed late and briefly, and casts lost the last one.
-- A video's own text subtitles in an encoding other than UTF-8 showed nothing.
-- A `.sup` file showed nothing, and some VobSub pictures showed with their halves swapped.
-- A subtitle line of no length showed until the next one.
-- WebVTT files whose cues weren't separated by blank lines showed nothing, or ran one cue into the next, and STYLE rules such as `*::cue(b)` were ignored.
-- A literal `{` showed as `\{` in casts.
-- An M4A's cover art didn't show when its tag didn't say what kind of picture it was.
-- A dragged language or file showed in other windows too.
-- On Linux, ALSA's "Found no matching channel map" messages no longer fill the terminal. They go to the debug log.
+- A window sent to another screen with Output Device came back invisible when it left full screen, while its sound played on.
+- A file that fails to play no longer counts as playing: it doesn't keep the computer awake, and a playlist moves on to the next file.
+- A damaged spot in the middle of a file no longer ends playback as if the file had finished.
+- A broadcast that switches between 4:3 and 16:9, or changes its colors, is shown correctly after the switch.
+- A file's embedded fonts no longer replace fonts for other files and plain subtitles, and opening a file again no longer adds its fonts twice.
+- Closing a block no longer waits on a network share that has stopped answering.
+- If the system refuses to keep the screen awake, Plays tries again.
+- A settings or recents file that can't be read is set aside as `NAME.bad` instead of being overwritten.
+- Re-encoded video now marks its pixels as square, so 4:3 films aren't stretched on some receivers.
+- A TV sent to a point between two seconds now shows the right position.
+- Casting recovers better:
+  - A cast ends when the TV goes away after a film finishes.
+  - A TV without event updates no longer waits ten seconds on each status check.
+  - A stopped cast frees its decoder and encoder at once.
+  - Seeking no longer starts two encoders.
+  - Subtitles you switch away from stop being read.
+  - Text subtitles no longer hold up the start of a cast or go missing after a minute.
+- On Linux, Open URL no longer freezes Plays when the app owning the clipboard doesn't answer.
+- On Linux, an update no longer replaces another app's AppImage that Plays was started from.
+
+## 🔒 Security
+- Crafted files can no longer hang or crash Plays with huge subtitle borders, blurs, shadows or font sizes, deeply nested MP4 boxes, drawings with thousands of curves, lines full of unclosed braces, audio frames claiming millions of samples, or keyframes with a million parameter sets.
+- Another device on the network can no longer take a known TV's place in the cast list.
+- Device names can no longer reverse text around them or crash Plays.
+- Replies from cast devices are read within strict size and depth limits.
+- A playlist opened from the internet can no longer open files on your computer.
+- The updater refuses an older update feed, and an update interrupted mid-install is rolled back the next time Plays starts.
+- The command line no longer talks to another user's Plays or through a socket folder that is a link.
