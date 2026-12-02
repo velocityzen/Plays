@@ -74,9 +74,20 @@ const TITLE: &str = "Plays";
 /// Linux has no menu bar, and the toolbar is what moves the window there
 /// when it draws its own decorations.
 const TOOLBAR: bool = cfg!(not(target_os = "macos"));
-/// The height the toolbar takes over the blocks. The line under it is
-/// inside its height, as gpui sizes boxes with their borders.
+/// The height the toolbar takes over the blocks, out of full screen. The
+/// line under it is inside its height, as gpui sizes boxes with their
+/// borders.
 pub const TOOLBAR_SPACE: Pixels = if TOOLBAR { TOOLBAR_HEIGHT } else { px(0.) };
+
+/// The height the toolbar takes over the blocks in `window`: none in full
+/// screen, where it shows over them.
+pub fn toolbar_space(window: &Window) -> Pixels {
+    if window.is_fullscreen() {
+        px(0.)
+    } else {
+        TOOLBAR_SPACE
+    }
+}
 /// The area under the toolbar, which files are dropped on.
 const CONTENT_GROUP: &str = "content";
 
@@ -147,6 +158,9 @@ pub struct Workspace {
     /// A timer is waiting to see whether the mouse rests.
     watching_idle: bool,
     traffic_lights_shown: bool,
+    /// In full screen, the toolbar shows over the video: the mouse reached
+    /// the screen's top edge and hasn't left the toolbar since.
+    toolbar_over_video: bool,
     /// Floating above other apps' windows, as last set.
     on_top: bool,
     /// The panels its blocks show over their videos, as those opened in it
@@ -219,27 +233,32 @@ impl Workspace {
         )
     }
 
+    /// Settings changed: how it goes full screen, the screensaver, the
+    /// volume, and its blocks' pictures for the gamma.
+    fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global::<Settings>();
+        window.set_fullscreen_style(settings.full_screen.style());
+        self.screensaver_settings_changed();
+        let (volume, gamma) = (settings.master_volume(), settings.gamma());
+        AudioEngine::set_master_volume(volume, cx);
+        if gamma != self.gamma {
+            self.gamma = gamma;
+            picture::set_gamma(gamma[0], gamma[1]);
+            for block in &self.blocks {
+                block
+                    .view
+                    .update(cx, |view, cx| view.picture_settings_changed(cx));
+            }
+        }
+        cx.notify();
+    }
+
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
         window.set_fullscreen_style(cx.global::<Settings>().full_screen.style());
-        let settings_subscription = cx.observe_global_in::<Settings>(window, |this, window, cx| {
-            let settings = cx.global::<Settings>();
-            window.set_fullscreen_style(settings.full_screen.style());
-            this.screensaver_settings_changed();
-            let (volume, gamma) = (settings.master_volume(), settings.gamma());
-            AudioEngine::set_master_volume(volume, cx);
-            if gamma != this.gamma {
-                this.gamma = gamma;
-                picture::set_gamma(gamma[0], gamma[1]);
-                for block in &this.blocks {
-                    block
-                        .view
-                        .update(cx, |view, cx| view.picture_settings_changed(cx));
-                }
-            }
-            cx.notify();
-        });
+        let settings_subscription =
+            cx.observe_global_in::<Settings>(window, Self::settings_changed);
         let casting_subscription = cx.observe_global::<Casting>(|_, cx| cx.notify());
         // Picks up an accent color changed in System Settings meanwhile.
         // The one in front is where the next launch opens, and where
@@ -311,6 +330,7 @@ impl Workspace {
             viewport: window.viewport_size(),
             watching_idle: false,
             traffic_lights_shown: true,
+            toolbar_over_video: false,
             over_video: cx.global::<Settings>().over_video,
             on_top: false,
             moving_to: None,
@@ -406,6 +426,10 @@ impl Render for Workspace {
         let drop_highlight = theme.drop_highlight;
         let dropping = window.active_drag_value::<ExternalPaths>(cx).is_some();
         let empty = self.blocks.is_empty();
+        let full_screen = window.is_fullscreen();
+        if !full_screen {
+            self.toolbar_over_video = false;
+        }
         let now = Instant::now();
         self.drop_glow.show(dropping, now);
         let glow = self.drop_glow.at(now);
@@ -434,7 +458,7 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .when(TOOLBAR, |this| {
+            .when(TOOLBAR && !full_screen, |this| {
                 this.child(self.render_toolbar(window, cx, &theme))
             })
             .child(
@@ -464,6 +488,9 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(|this, _: &KeyDownEvent, _, cx| this.used(cx)))
             .child(mouse::track_mouse(cx.entity().downgrade()))
             .child(workspace)
+            .when(self.toolbar_over_video, |this| {
+                this.child(self.render_toolbar_over_video(window, cx, &theme))
+            })
             .when(glow > 0., |this| {
                 this.child(drop_glow(theme.drop_glow).opacity(glow))
             })
@@ -473,7 +500,7 @@ impl Render for Workspace {
                 this.child(
                     div()
                         .absolute()
-                        .top(TOOLBAR_SPACE + NOTE_TOP)
+                        .top(toolbar_space(window) + NOTE_TOP)
                         .left_0()
                         .w_full()
                         .flex()

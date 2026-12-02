@@ -1,17 +1,19 @@
 //! The toolbar, where there is no menu bar: the open buttons and how much
 //! is open. Where the app draws the window's decorations, it's the window's
-//! title bar, which moves it, its buttons at its end the frame's.
+//! title bar, which moves it, its buttons at its end the frame's. In full
+//! screen it shows over the video, the window's buttons with it, from when
+//! the pointer reaches the screen's top edge till it leaves the toolbar.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Context, Window, div};
+use gpui::{AnyElement, App, ClickEvent, Context, Div, Pixels, Window, div};
 use serde_json::Value;
 
 use super::{Workspace, all};
 use crate::api::{self, Invocation, Run};
 use crate::ui::components::Button;
-use crate::ui::frame::{buttons_room, drawn_by_app, moves_window};
+use crate::ui::frame::{self, buttons_room, drawn_by_app, moves_window};
 use crate::ui::theme::Theme;
-use crate::ui::theme::layout::{COMPACT_WIDTH, TOOLBAR_HEIGHT};
+use crate::ui::theme::layout::{COMPACT_WIDTH, TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
 
 impl Workspace {
     pub(super) fn render_toolbar(
@@ -21,6 +23,8 @@ impl Workspace {
         theme: &Theme,
     ) -> impl IntoElement {
         let client_decorated = drawn_by_app(window);
+        // Nothing moves a window in full screen.
+        let moves = client_decorated && !window.is_fullscreen();
         let count = self.blocks.len();
         // What Play/Pause All pauses: a block playing in any window.
         let playing =
@@ -89,7 +93,7 @@ impl Workspace {
                     .px_2()
                     .text_xs()
                     .text_color(theme.text_muted)
-                    .when(client_decorated, moves_window)
+                    .when(moves, moves_window)
                     .children(status),
             )
             .child(
@@ -99,6 +103,28 @@ impl Workspace {
                         window.dispatch_action(Box::new(Run::command("app.settings.open")), cx)
                     }),
             )
+    }
+
+    /// The toolbar in full screen, over the video at the screen's top, with
+    /// the window's buttons, which the frame leaves it there.
+    pub(super) fn render_toolbar_over_video(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        theme: &Theme,
+    ) -> Div {
+        let client_decorated = drawn_by_app(window);
+        div()
+            .debug_selector(|| "toolbar-over-video".into())
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .occlude()
+            .child(self.render_toolbar(window, cx, theme))
+            .when(client_decorated, |this| {
+                this.child(frame::buttons(true, true, theme))
+            })
     }
 
     /// What is open, as the toolbar says it: how many files and streams;
@@ -125,6 +151,13 @@ impl Workspace {
             ),
         })
     }
+}
+
+/// Whether the toolbar shows over the video in full screen, the pointer
+/// `y` from the screen's top and the toolbar `shown` till then: from when
+/// the pointer reaches the top edge till it leaves the toolbar.
+pub(super) fn shows_over_video(shown: bool, y: Pixels) -> bool {
+    y <= TOOLBAR_REVEAL || (shown && y < TOOLBAR_HEIGHT)
 }
 
 /// A toolbar button. Narrow windows show just its icon so the toolbar still fits.

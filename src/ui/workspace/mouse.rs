@@ -1,13 +1,15 @@
 //! The mouse in and out of the window, and resting in it, and the traffic
 //! lights, which fade out with the controls while it is away or resting.
+//! In full screen, the toolbar comes over the video as it reaches the
+//! screen's top.
 
 use gpui::prelude::*;
 use gpui::{
-    Context, DispatchPhase, MouseDownEvent, MouseExitEvent, MouseMoveEvent, ScrollWheelEvent,
-    WeakEntity, Window, canvas,
+    Context, DispatchPhase, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
+    ScrollWheelEvent, WeakEntity, Window, canvas,
 };
 
-use super::Workspace;
+use super::{TOOLBAR, Workspace, toolbar};
 use crate::settings::{ControlsVisibility, Settings};
 use crate::ui::theme::motion::MOUSE_IDLE;
 use crate::ui::traffic_lights;
@@ -34,6 +36,22 @@ impl Workspace {
         if self.mouse_inside {
             self.mouse_inside = false;
             self.blocks_changed(cx);
+        }
+        if std::mem::take(&mut self.toolbar_over_video) {
+            cx.notify();
+        }
+    }
+
+    /// In full screen, the toolbar comes over the video as the mouse, `y`
+    /// from the window's top, reaches the screen's top edge, and goes as
+    /// it leaves the toolbar.
+    fn toolbar_follows(&mut self, y: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let shows = TOOLBAR
+            && window.is_fullscreen()
+            && toolbar::shows_over_video(self.toolbar_over_video, y);
+        if shows != self.toolbar_over_video {
+            self.toolbar_over_video = shows;
+            cx.notify();
         }
     }
 
@@ -129,9 +147,14 @@ pub(super) fn track_mouse(workspace: WeakEntity<Workspace>) -> impl IntoElement 
             });
             window.on_mouse_event({
                 let workspace = workspace.clone();
-                move |_: &MouseMoveEvent, phase, _, cx| {
+                move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble {
-                        workspace.update(cx, |this, cx| this.mouse_moved(cx)).ok();
+                        workspace
+                            .update(cx, |this, cx| {
+                                this.mouse_moved(cx);
+                                this.toolbar_follows(event.position.y, window, cx);
+                            })
+                            .ok();
                     }
                 }
             });

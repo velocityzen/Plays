@@ -12,7 +12,7 @@ use gpui::{
 use serde_json::Value;
 
 use super::screensaver::{measure, note_home, note_room};
-use super::{CONTENT_GROUP, TOOLBAR_SPACE, Workspace};
+use super::{CONTENT_GROUP, Workspace, toolbar_space};
 use crate::assets::LOGO;
 use crate::ui::components::Button;
 use crate::ui::player::move_window_once_dragged;
@@ -36,7 +36,7 @@ impl Workspace {
             ("Ctrl+O", "Shift+Ctrl+O")
         };
         let viewport = window.viewport_size();
-        let shorter = viewport.width.min(viewport.height - TOOLBAR_SPACE);
+        let shorter = viewport.width.min(viewport.height - toolbar_space(window));
         let accent = theme.accent;
         let size = (shorter * LOGO_SCALE).min(LOGO_MAX);
         let frame = self.screensaver_frame(size, window, cx);

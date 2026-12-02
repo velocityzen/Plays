@@ -5,9 +5,11 @@
 //! at its top right, in the same place in every window. What runs along a
 //! window's top moves it, as a title bar does, and leaves the buttons room:
 //! the player window's toolbar, Settings' pane title, and the title bar
-//! About and the gallery have. Where the system draws the decorations, as
-//! macOS, X11 and most other Wayland desktops do, a window is just what's
-//! in it.
+//! About and the gallery have. In full screen the buttons go with the
+//! player window's toolbar, which shows over the video only while the
+//! pointer is at the screen's top. Where the system draws the decorations,
+//! as macOS, X11 and most other Wayland desktops do, a window is just
+//! what's in it.
 
 use gpui::prelude::*;
 use gpui::{
@@ -25,8 +27,8 @@ use crate::ui::theme::layout::TOOLBAR_HEIGHT;
 use crate::ui::theme::text::TextStyle;
 
 /// `content` in its window's frame, which resizes the window if
-/// `resizable`, with the window's buttons: minimize and maximize, then
-/// close, or close alone if it doesn't resize.
+/// `resizable`, with the window's buttons, but in full screen: minimize and
+/// maximize, then close, or close alone if it doesn't resize.
 pub fn framed(
     content: impl IntoElement,
     resizable: bool,
@@ -42,6 +44,7 @@ pub fn framed(
     let margins = margins(decorations);
     let radii = radii(tiling);
     let floating = tiling == Tiling::default();
+    let full_screen = window.is_fullscreen();
     let inside = div()
         .debug_selector(|| "framed-window".into())
         .relative()
@@ -53,7 +56,9 @@ pub fn framed(
         .when(floating, |this| this.shadow(vec![shadow()]))
         .child(content)
         .child(outline(tiling, radii, theme.border))
-        .child(buttons(resizable, theme));
+        .when(!full_screen, |this| {
+            this.child(buttons(resizable, false, theme))
+        });
     div()
         .id("window-frame")
         .size_full()
@@ -225,11 +230,17 @@ fn cursor(edge: ResizeEdge) -> CursorStyle {
     }
 }
 
-/// The window's buttons, at its top right, over what's in it, which they
-/// keep presses from: minimize and maximize if it resizes, then close.
-fn buttons(resizable: bool, theme: &Theme) -> Div {
+/// The window's buttons, at the top right of what they're in, over it,
+/// which they keep presses from: minimize and maximize if it resizes, then
+/// close. In full screen, leaving it takes maximize's place.
+pub fn buttons(resizable: bool, full_screen: bool, theme: &Theme) -> Div {
     let button =
         |id: &'static str, icon: &'static str| Button::icon(id, icon).icon_color(theme.text_muted);
+    let middle = if full_screen {
+        button("leave-full-screen", "minimize").on_click(|_, window, _| window.toggle_fullscreen())
+    } else {
+        button("zoom-window", "window-max").on_click(|_, window, _| window.zoom_window())
+    };
     div()
         .absolute()
         .top_0()
@@ -245,9 +256,7 @@ fn buttons(resizable: bool, theme: &Theme) -> Div {
                 button("minimize-window", "window-min")
                     .on_click(|_, window, _| window.minimize_window()),
             )
-            .child(
-                button("zoom-window", "window-max").on_click(|_, window, _| window.zoom_window()),
-            )
+            .child(middle)
         })
         .child(button("close-window", "close").on_click(|_, window, _| window.remove_window()))
 }

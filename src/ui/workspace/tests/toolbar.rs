@@ -1,6 +1,8 @@
-use gpui::{Decorations, TestAppContext, Tiling};
+use gpui::{Decorations, Modifiers, TestAppContext, Tiling, VisualTestContext, point, px};
 
+use super::shows_over_video;
 use crate::ui::testing::{self, click, find, fixture, painted, shows};
+use crate::ui::theme::layout::{TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
 
 const BUTTONS: [&str; 3] = ["minimize-window", "zoom-window", "close-window"];
 
@@ -64,4 +66,66 @@ fn with_nothing_open_it_says_nothing_and_with_a_file_how_many(cx: &mut TestAppCo
     });
     assert!(one, "it opens");
     assert_eq!(said(&mut cx), ["1 file"]);
+}
+
+#[test]
+fn in_full_screen_it_shows_from_the_top_edge_till_the_mouse_leaves_it() {
+    let below = |y| y + px(0.5);
+    assert!(shows_over_video(false, px(0.)), "at the edge");
+    assert!(shows_over_video(false, TOOLBAR_REVEAL));
+    assert!(!shows_over_video(false, below(TOOLBAR_REVEAL)), "not yet");
+    assert!(!shows_over_video(false, px(20.)), "not from below");
+    assert!(shows_over_video(true, px(20.)), "over it");
+    assert!(shows_over_video(true, TOOLBAR_HEIGHT - px(0.5)));
+    assert!(!shows_over_video(true, TOOLBAR_HEIGHT), "off it");
+}
+
+/// Move the mouse to `y` from the window's top, halfway across.
+fn mouse_at(cx: &mut VisualTestContext, y: f32) {
+    let width = cx.update(|window, _| window.viewport_size().width);
+    cx.simulate_mouse_move(point(width / 2., px(y)), None, Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn in_full_screen_it_shows_over_the_video_while_the_mouse_is_at_the_top(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.simulate_decorations(Decorations::Client {
+        tiling: Tiling::tiled(),
+    });
+    cx.update(|window, _| window.toggle_fullscreen());
+    cx.run_until_parked();
+    mouse_at(&mut cx, 300.);
+    assert!(!shows(&mut cx, "open-url"), "not in full screen");
+    for button in BUTTONS {
+        assert!(!shows(&mut cx, button), "nor {button}");
+    }
+
+    mouse_at(&mut cx, 0.);
+    let toolbar = find(&mut cx, "toolbar-over-video");
+    assert_eq!(toolbar.top(), px(0.), "over the video, at the top");
+    assert!(shows(&mut cx, "open-url"));
+    let buttons = ["minimize-window", "leave-full-screen", "close-window"];
+    for button in buttons {
+        assert!(
+            toolbar.contains(&find(&mut cx, button).center()),
+            "{button} with it"
+        );
+    }
+    assert!(
+        !shows(&mut cx, "zoom-window"),
+        "leaving full screen in its place"
+    );
+    mouse_at(&mut cx, 30.);
+    assert!(shows(&mut cx, "open-url"), "while the mouse is over it");
+    mouse_at(&mut cx, 60.);
+    assert!(!shows(&mut cx, "open-url"), "gone as it leaves");
+
+    mouse_at(&mut cx, 0.);
+    click(&mut cx, "leave-full-screen");
+    cx.run_until_parked();
+    assert!(!cx.update(|window, _| window.is_fullscreen()));
+    mouse_at(&mut cx, 300.);
+    assert!(shows(&mut cx, "open-url"), "over the blocks again");
+    assert!(shows(&mut cx, "zoom-window"));
 }

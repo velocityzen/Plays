@@ -425,6 +425,9 @@ pub mod layout {
     /// The toolbar's height on Linux and Windows (macOS has none), without
     /// the 1px border under it.
     pub const TOOLBAR_HEIGHT: Pixels = px(44.);
+    /// How near the screen's top edge the pointer goes, in full screen, to
+    /// bring the toolbar over the video.
+    pub const TOOLBAR_REVEAL: Pixels = px(4.);
     /// Below this window width the toolbar's buttons lose their labels.
     pub const COMPACT_WIDTH: Pixels = px(760.);
     /// The gap between blocks.

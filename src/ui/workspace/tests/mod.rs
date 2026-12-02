@@ -36,7 +36,7 @@ use gpui::{
 };
 
 use super::place::Place;
-use super::{Fade, TOOLBAR_SPACE, Workspace, drop_glow_edges, faded};
+use super::{Fade, TOOLBAR_SPACE, Workspace, drop_glow_edges, faded, toolbar_space};
 use crate::api::Run;
 use crate::api::commands::window::show_on_display;
 use crate::api::{self, Invocation};
@@ -51,7 +51,8 @@ use crate::ui::testing::{
 };
 use crate::ui::theme::controls::SLIDER_KNOB;
 use crate::ui::theme::layout::{
-    AUDIO_WINDOW_SIZE, BLOCK_GAP, DROP_GLOW, LOGO_MAX, WINDOW_GAP, WINDOW_MIN_SIZE, WINDOW_SIZE,
+    AUDIO_WINDOW_SIZE, BLOCK_GAP, DROP_GLOW, LOGO_MAX, LOGO_SCALE, WINDOW_GAP, WINDOW_MIN_SIZE,
+    WINDOW_SIZE,
 };
 use crate::ui::theme::motion::{BLACKOUT_POLL, DROP_GLOW_FADE, FIT_POLL};
 use crate::ui::theme::{Theme, backdrop};
@@ -225,6 +226,15 @@ fn the_window_takes_its_videos_size_again_from_the_keys_or_the_menu(cx: &mut Tes
     press(&mut cx, "secondary-alt-0");
     cx.run_until_parked();
     assert_eq!(size_now(&mut cx), resized, "full screen as it was");
+}
+
+#[gpui::test]
+fn the_toolbar_takes_its_height_over_the_blocks_but_in_full_screen(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let space = |cx: &mut VisualTestContext| cx.update(|window, _| toolbar_space(window));
+    assert_eq!(space(&mut cx), TOOLBAR_SPACE);
+    cx.update(|window, _| window.toggle_fullscreen());
+    assert_eq!(space(&mut cx), px(0.), "it shows over them there");
 }
 
 #[gpui::test]
@@ -604,6 +614,21 @@ fn an_empty_window_shows_the_logo_with_the_open_buttons_alike_under_it(cx: &mut 
     let viewport = cx.update(|window, _| window.viewport_size());
     assert!(logo.top() > px(0.));
     assert!(find(&mut cx, "text-input").bottom() < viewport.height);
+    // Its share of the height under the toolbar, all of it in full screen.
+    let under_toolbar = viewport.height - TOOLBAR_SPACE;
+    assert!(
+        near(logo.size.width, under_toolbar * LOGO_SCALE),
+        "{:?}",
+        logo.size
+    );
+    cx.update(|window, _| window.toggle_fullscreen());
+    let logo = find(&mut cx, "logo");
+    assert!(
+        near(logo.size.width, viewport.height * LOGO_SCALE),
+        "{:?}",
+        logo.size
+    );
+    cx.update(|window, _| window.toggle_fullscreen());
 
     open(window, &mut cx, &["clip.mp4"], false);
     assert!(!shows(&mut cx, "logo"), "a file opened, it goes");

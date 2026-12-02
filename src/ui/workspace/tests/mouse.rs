@@ -27,6 +27,25 @@ fn mouse_out(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+// The toolbar is Linux's.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn in_full_screen_the_toolbar_goes_as_the_mouse_leaves_the_window(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.update(|window, _| window.toggle_fullscreen());
+    cx.simulate_mouse_move(point(px(200.), px(0.)), None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        testing::shows(&mut cx, "toolbar-over-video"),
+        "the mouse at the top"
+    );
+    mouse_out(&mut cx);
+    assert!(
+        !testing::shows(&mut cx, "toolbar-over-video"),
+        "gone with it"
+    );
+}
+
 #[gpui::test]
 fn a_window_resized_shows_its_controls_until_it_rests(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
