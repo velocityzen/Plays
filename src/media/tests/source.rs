@@ -12,6 +12,9 @@ fn parses_stream_urls() {
     assert!(Source::parse_url("file:///etc/passwd").is_err());
     assert!(Source::parse_url("https://").is_err());
     assert!(Source::parse_url("https://example.com/a b").is_err());
+    // Nor what a decoder's thread can't be named after.
+    assert!(Source::parse_url("https://example.com/a\0b").is_err());
+    assert!(Source::parse_url("https://example.com/a\u{85}b").is_err());
 }
 
 #[test]

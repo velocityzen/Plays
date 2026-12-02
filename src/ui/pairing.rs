@@ -88,7 +88,7 @@ impl PairingDialog {
             let name = name.clone();
             let going = Arc::clone(&going);
             thread::Builder::new()
-                .name(format!("pair with {name}"))
+                .name(crate::cast::thread_name("pair with", &name))
                 .spawn(move || pair(&*start, &name, &typed, &going))
         };
         if let Err(err) = spawned {
@@ -317,3 +317,7 @@ impl Render for PairingDialog {
             .child(card)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/pairing.rs"]
+mod tests;

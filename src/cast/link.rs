@@ -188,7 +188,7 @@ impl Link {
             let device = device.clone();
             let shared = Arc::clone(&shared);
             thread::Builder::new()
-                .name(format!("cast to {}", device.name))
+                .name(super::thread_name("cast to", &device.name))
                 .spawn(move || run(&*target, &device, server, request, receiver, shared))
         };
         let thread = spawned

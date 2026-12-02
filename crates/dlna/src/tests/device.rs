@@ -240,3 +240,13 @@ fn what_isnt_a_renderer() {
     assert!(Device::from_description("<root/>", "http://192.0.2.1/").is_err());
     assert!(Device::from_description("not xml", "http://192.0.2.1/").is_err());
 }
+
+#[test]
+fn a_name_is_read_without_control_characters() {
+    let description = include_str!("../../fixtures/samsung.xml").replace(
+        "[TV] Samsung Q70 Series (55)",
+        "\u{202e}[TV]\tSamsung\u{1}\n",
+    );
+    let tv = Device::from_description(&description, "http://192.0.2.10:9197/dmr").unwrap();
+    assert_eq!(tv.name, "[TV]Samsung");
+}

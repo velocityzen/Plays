@@ -173,7 +173,7 @@ impl Device {
             .collect();
         Ok(Self {
             id: text(renderer, "UDN"),
-            name: text(renderer, "friendlyName"),
+            name: network::shown_name(&text(renderer, "friendlyName")),
             manufacturer: text(renderer, "manufacturer"),
             model: text(renderer, "modelName"),
             location: location.to_owned(),

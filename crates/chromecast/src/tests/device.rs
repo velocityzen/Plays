@@ -108,3 +108,11 @@ fn a_record_without_an_id_isnt_a_device() {
         nameless.instance
     );
 }
+
+#[test]
+fn a_name_is_read_without_control_characters() {
+    let mut tv = google_tv();
+    tv.txt
+        .insert("fn".into(), "Living\0 Room\u{1b} TV\n".into());
+    assert_eq!(Device::from_record(&tv).unwrap().name, "Living Room TV");
+}

@@ -51,7 +51,7 @@ impl Device {
         }
         Some(Self {
             id: get(record, "id")?.to_owned(),
-            name: get(record, "fn").map_or_else(|| record.instance.clone(), str::to_owned),
+            name: network::shown_name(get(record, "fn").unwrap_or(&record.instance)),
             model: get(record, "md").unwrap_or_default().to_owned(),
             capabilities: Capabilities(
                 get(record, "ca")

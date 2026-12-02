@@ -347,6 +347,12 @@ impl Casting {
     }
 }
 
+/// A thread's name, `what` it does with the device called `name`: but its
+/// NULs, which a thread's name can't have and a device's may.
+pub fn thread_name(what: &str, name: &str) -> String {
+    format!("{what} {}", name.replace('\0', ""))
+}
+
 /// Devices of one protocol sharing a name, each named with its address
 /// too: anyone on the network can give a device of theirs another's name,
 /// as UPnP's renderers can, to be cast to in its place.

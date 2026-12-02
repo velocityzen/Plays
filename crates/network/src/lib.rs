@@ -2,7 +2,8 @@
 //! them all: connecting to the first of a device's addresses that takes
 //! it, connections taken that close for the other end however they're let
 //! go of (`Accepted`), reading HTTP and RTSP messages within bounds and in
-//! time, and, with the `mdns` feature, finding devices over mDNS.
+//! time, names as they're shown, and, with the `mdns` feature, finding
+//! devices over mDNS.
 
 #![forbid(unsafe_code)]
 
@@ -23,6 +24,19 @@ pub enum Found<D> {
     /// Its name, address, or what it says of itself changed.
     Changed(D),
     Removed(D),
+}
+
+/// A name a device gives, as it's shown: without control characters,
+/// which can't be shown and, a NUL, can't name a thread, nor those that
+/// turn text around (U+202A to U+202E, U+2066 to U+2069), which could
+/// make it read as another's; and without space around it.
+pub fn shown_name(name: &str) -> String {
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    name.chars()
+        .filter(|&c| !c.is_control() && !turns(c))
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 /// Lock `mutex`, even if a thread panicked holding it: what it guards is

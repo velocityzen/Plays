@@ -205,3 +205,14 @@ fn a_receiver_is_at_any_of_its_addresses() {
     assert!(!tv.is_at(&[ip("192.0.2.21"), ip("2001:db8::21")]));
     assert!(!tv.is_at(&[]));
 }
+
+#[test]
+fn a_name_is_read_without_control_characters() {
+    let (mut airplay, mut raop) = speaker();
+    airplay.instance = "Kitchen\0\u{202e}".into();
+    let speaker = Device::from_records(Some(&airplay), Some(&raop)).unwrap();
+    assert_eq!(speaker.name, "Kitchen");
+    raop.instance = "06AABBCCDDEE@Pantry\u{7}".into();
+    let speaker = Device::from_records(None, Some(&raop)).unwrap();
+    assert_eq!(speaker.name, "Pantry");
+}

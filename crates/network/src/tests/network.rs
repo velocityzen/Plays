@@ -83,3 +83,16 @@ fn a_connection_taken_and_let_go_of_closes_though_another_process_has_it() {
     holding.wait().ok();
     assert_eq!(read.ok(), Some(0), "the device sees it closed");
 }
+
+#[test]
+fn a_name_is_shown_without_control_characters_or_what_turns_text_around() {
+    assert_eq!(shown_name(" Living\0 Room\u{7}\n "), "Living Room");
+    assert_eq!(shown_name("\u{202e}VT moor gniviL"), "VT moor gniviL");
+    assert_eq!(shown_name("\u{2067}Kitchen\u{2069}\u{85}"), "Kitchen");
+    assert_eq!(
+        shown_name("Café 👨\u{200d}👩\u{200d}👧"),
+        "Café 👨\u{200d}👩\u{200d}👧",
+        "a joiner isn't one"
+    );
+    assert_eq!(shown_name("\0\u{1b}"), "");
+}

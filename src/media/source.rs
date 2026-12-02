@@ -157,6 +157,9 @@ impl Source {
         if text.chars().any(char::is_whitespace) {
             return Err("URLs can't contain spaces".into());
         }
+        if text.chars().any(char::is_control) {
+            return Err("URLs can't contain control characters".into());
+        }
         Ok(Self::Url(format!("{scheme}://{rest}")))
     }
 

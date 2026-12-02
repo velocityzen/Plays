@@ -131,10 +131,10 @@ impl Device {
             .and_then(|record| record.txt("deviceid"))
             .map(normalize_id)
             .or_else(|| raop_name.map(|(mac, _)| normalize_id(mac)))?;
-        let name = match airplay {
-            Some(record) => record.instance.clone(),
-            None => raop_name.map_or(main.instance.clone(), |(_, name)| name.to_owned()),
-        };
+        let name = network::shown_name(match airplay {
+            Some(record) => &record.instance,
+            None => raop_name.map_or(&main.instance, |(_, name)| name),
+        });
         let features = match get("features", "ft") {
             Some(text) => Features::parse(text)?,
             // Older AirPlay 1 speakers, the first AirPort Express among

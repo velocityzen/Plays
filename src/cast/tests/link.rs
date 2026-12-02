@@ -108,7 +108,27 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
 /// thread tells the block.
 fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<Shared>>) {
     let server = Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
-    let request = Request {
+    let shared = Arc::new(Mutex::new(Shared {
+        phase: Phase::Connecting,
+        status: None,
+        moving: false,
+        done: 0,
+        duration: None,
+        failure: None,
+    }));
+    let worker = Worker::start(
+        fake,
+        device,
+        Arc::new(server),
+        request(),
+        Arc::clone(&shared),
+    );
+    (worker.unwrap(), shared)
+}
+
+/// The clip to cast, from the start, playing.
+fn request() -> Request {
+    Request {
         source: Source::File(fixture("clip.mp4")),
         title: "clip.mp4".into(),
         video: Pick::Best,
@@ -121,17 +141,35 @@ fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<Shared>>) {
         looping: false,
         picture_here: false,
         changes: Changes::default(),
+    }
+}
+
+/// A device's name, which whoever runs it picks, can have a NUL, which a
+/// thread's name can't: it's cast to all the same.
+#[test]
+fn a_device_whose_name_has_a_nul_is_cast_to() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV\0\u{1}", Shows::Video);
+    let server = Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let link = Link::start(
+        Arc::new(fake.clone()),
+        device.clone(),
+        Arc::new(server),
+        request(),
+    );
+    let loaded = || {
+        let screen = fake.screen(&device);
+        let calls = &screen.lock().calls;
+        calls.iter().any(|call| matches!(call, Call::Load(_)))
     };
-    let shared = Arc::new(Mutex::new(Shared {
-        phase: Phase::Connecting,
-        status: None,
-        moving: false,
-        done: 0,
-        duration: None,
-        failure: None,
-    }));
-    let worker = Worker::start(fake, device, Arc::new(server), request, Arc::clone(&shared));
-    (worker.unwrap(), shared)
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !loaded() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(loaded(), "{:?}", link.phase());
+    if let Some(thread) = link.stop() {
+        thread.join().unwrap();
+    }
 }
 
 /// Where each time `device` was told to load the media had it start.
