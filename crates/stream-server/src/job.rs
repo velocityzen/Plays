@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -56,6 +56,9 @@ const LIVE_WINDOW: usize = 6;
 const LIVE_KEPT: usize = 10;
 /// Packets written to a progressive stream between sends.
 const STREAM_BATCH: usize = 24;
+/// How long a stream waits at a time for its device to take what it's
+/// made, before it looks again whether it's been stopped.
+const STREAM_WAIT: Duration = Duration::from_millis(20);
 
 /// What a cast's jobs make.
 pub(crate) struct Media {
@@ -1632,13 +1635,31 @@ fn make_stream(
             } else {
                 pipeline.muxer.finish()?
             };
-            if !bytes.is_empty() && sender.send(bytes).is_err() {
-                // The device hung up.
+            if !bytes.is_empty() && !send_chunk(sender, bytes, stop) {
                 return Ok(());
             }
         }
         if !more {
             return Ok(());
+        }
+    }
+}
+
+/// Send `bytes` to the device, waiting while it hasn't taken what it was
+/// sent before: false if it hangs up or the stream is stopped first, as a
+/// device that never reads again would keep it waiting.
+fn send_chunk(sender: &SyncSender<Vec<u8>>, mut bytes: Vec<u8>, stop: &AtomicBool) -> bool {
+    loop {
+        match sender.try_send(bytes) {
+            Ok(()) => return true,
+            Err(TrySendError::Disconnected(_)) => return false,
+            Err(TrySendError::Full(unsent)) => {
+                if stop.load(Ordering::Relaxed) {
+                    return false;
+                }
+                bytes = unsent;
+                thread::sleep(STREAM_WAIT);
+            }
         }
     }
 }

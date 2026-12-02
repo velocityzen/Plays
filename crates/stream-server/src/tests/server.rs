@@ -65,6 +65,26 @@ fn a_stream_past_the_most_stops_the_oldest_still_made() {
 }
 
 #[test]
+fn a_stream_asked_for_as_the_cast_closes_is_stopped_too() {
+    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    let cast = streamed(&server);
+    let state = Arc::clone(&cast.state);
+    // As `close` does, while a stream is being asked for.
+    let streams = lock(&state.streams);
+    let asked = thread::spawn({
+        let state = Arc::clone(&state);
+        move || state.new_stream()
+    });
+    thread::sleep(Duration::from_millis(100));
+    state.stop.store(true, Ordering::Relaxed);
+    for stream in streams.iter() {
+        stream.store(true, Ordering::Relaxed);
+    }
+    drop(streams);
+    assert!(asked.join().unwrap().load(Ordering::Relaxed));
+}
+
+#[test]
 fn reads_time_seeks() {
     assert_eq!(npt_start("npt=12.5-"), Some(12.5));
     assert_eq!(npt_start("npt=0:01:02.5-30"), Some(62.5));

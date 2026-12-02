@@ -606,8 +606,9 @@ impl CastState {
     /// What stops a stream about to be made: the cast closing, or
     /// `MOST_STREAMS` newer ones. A stream that's ended has let go of it.
     fn new_stream(&self) -> Arc<AtomicBool> {
-        let stop = Arc::new(AtomicBool::new(self.stop.load(Ordering::Relaxed)));
         let mut streams = lock(&self.streams);
+        // Read under the lock: a `close` that's taken it has set this.
+        let stop = Arc::new(AtomicBool::new(self.stop.load(Ordering::Relaxed)));
         streams.retain(|stream| Arc::strong_count(stream) > 1);
         if streams.len() >= MOST_STREAMS {
             streams.remove(0).store(true, Ordering::Relaxed);
