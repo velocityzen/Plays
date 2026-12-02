@@ -23,6 +23,7 @@ use crate::device::{Device, Pairing};
 use crate::error::{Error, Result};
 use crate::message::{Message, Reader};
 use crate::pairing::Credentials;
+use crate::property_list;
 use crate::rtp;
 
 const FEEDBACK: Duration = Duration::from_secs(2);
@@ -399,16 +400,14 @@ pub(crate) fn command_body(command: Dictionary) -> Value {
 
 /// The command in a request's body, if it holds one.
 pub(crate) fn command_in(body: &[u8]) -> Option<Dictionary> {
-    let body = Value::from_reader(std::io::Cursor::new(body)).ok()?;
+    let body = property_list::read(body)?;
     let data = body
         .as_dictionary()?
         .get("params")?
         .as_dictionary()?
         .get("data")?
         .as_data()?;
-    Value::from_reader(std::io::Cursor::new(data))
-        .ok()?
-        .into_dictionary()
+    property_list::dictionary(data)
 }
 
 /// What the event thread tells: whether the session was stopped, and that

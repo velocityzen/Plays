@@ -16,6 +16,7 @@ mod error;
 pub mod fake;
 mod message;
 mod pairing;
+mod property_list;
 mod rsa;
 mod rtp;
 mod screen;

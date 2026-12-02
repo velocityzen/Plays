@@ -144,11 +144,10 @@ impl Message {
         self.words().1.parse().unwrap_or(0)
     }
 
-    /// The body, a property list dictionary.
+    /// The body, a property list dictionary within
+    /// [`crate::property_list`]'s limits.
     pub fn dictionary(&self) -> Result<plist::Dictionary> {
-        plist::Value::from_reader(std::io::Cursor::new(&self.body))
-            .ok()
-            .and_then(plist::Value::into_dictionary)
+        crate::property_list::dictionary(&self.body)
             .ok_or_else(|| Error::protocol("an answer that isn't a property list"))
     }
 }

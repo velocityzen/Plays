@@ -147,3 +147,21 @@ fn connects_at_the_first_address_that_takes_it() {
     assert!(Connection::open(&[closed]).is_err());
     assert!(Connection::open(&[]).is_err());
 }
+
+#[test]
+fn an_answer_nested_deeper_than_any_may_be_is_an_error() {
+    let answer = |levels: usize| {
+        Message {
+        start: "RTSP/1.0 200 OK".into(),
+        headers: Vec::new(),
+        body: format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>a</key>{}<integer>7</integer>{}</dict></plist>",
+            "<array>".repeat(levels),
+            "</array>".repeat(levels),
+        )
+        .into_bytes(),
+    }
+    };
+    assert!(answer(31).dictionary().is_ok());
+    assert!(answer(32).dictionary().is_err());
+}
