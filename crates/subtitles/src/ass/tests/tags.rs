@@ -1784,3 +1784,31 @@ fn a_faded_line_of_a_style_mostly_placed_is_drawn_at_its_scripts_size_as_it_fade
     let faded = at(&text.timed.unwrap(), Moment::new(0.05, Some(1.0))).unwrap();
     assert!(faded.styled.unwrap().script_sized);
 }
+
+#[test]
+fn outlines_and_shadows_reach_no_further_than_the_canvas() {
+    // 640 × 360.
+    let script = script();
+    let borders = |tags: &str| {
+        let text = line(&script, "Default", [0; 3], &format!("{{{tags}}}x"));
+        let styled = text.styled.unwrap();
+        (styled.outline, styled.shadow)
+    };
+    assert_eq!(borders(r"\bord3e38\shad1e30"), ([640.0; 2], [640.0; 2]));
+    assert_eq!(borders(r"\xshad-1e9\yshad1e9"), ([2.0; 2], [-640.0, 640.0]));
+    assert_eq!(
+        borders(r"\ybord640\xshad-640"),
+        ([2.0, 640.0], [-640.0, 1.5])
+    );
+    // Nor as a transition goes there.
+    let text = line_at(&script, r"{\t(\bord1e30\xshad-1e30)}x", 500, 1000);
+    let styled = text.styled.unwrap();
+    assert_eq!((styled.outline, styled.shadow[0]), ([640.0; 2], -640.0));
+    // A style's own, on the canvas a script says nothing of: 384 × 288.
+    let script = Script::parse(&format!(
+        "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n{FORMAT_LINE}\n\
+         Style: Wide,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,1e9,1e9,2,10,12,14,1\n"
+    ));
+    let styled = line(&script, "Wide", [0; 3], "x").styled.unwrap();
+    assert_eq!((styled.outline, styled.shadow), ([384.0; 2], [384.0; 2]));
+}

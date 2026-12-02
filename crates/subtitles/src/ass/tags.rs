@@ -34,6 +34,13 @@ fn toward(from: f32, to: f32, k: f32) -> f32 {
     from * (1.0 - k) + to * k
 }
 
+/// The most a line's outline is wide, or its shadow is off it, on
+/// `canvas`: as wide as the canvas, which a wider one covers, or a further
+/// one leaves, all the same.
+fn reach(canvas: (f32, f32)) -> f32 {
+    canvas.0.max(canvas.1)
+}
+
 /// A byte `k` of the way from `from` to `to`, as libass rounds it: down.
 fn toward_byte(from: u8, to: u8, k: f32) -> u8 {
     toward(f32::from(from), f32::from(to), k) as u8
@@ -203,6 +210,17 @@ impl State {
             }
         }
         look
+    }
+
+    /// As `style` has it, its outline and shadow reaching no further
+    /// than `canvas` lets them.
+    fn of_on(style: &Style, canvas: (f32, f32)) -> Self {
+        let mut state = Self::of(style);
+        let most = reach(canvas);
+        let look = &mut state.look;
+        look.outline_width = look.outline_width.map(|width| width.clamp(0.0, most));
+        look.shadow_offset = look.shadow_offset.map(|offset| offset.clamp(-most, most));
+        state
     }
 
     fn of(style: &Style) -> Self {
@@ -632,11 +650,12 @@ fn parse_in(
     let scroll = script.and_then(|(script, line)| line.scroll(script));
     let banner = scroll.is_some_and(|scroll| scroll.direction.is_across());
     let mut line = Tagged::read(source, script.map(|(script, _)| script), style, banner);
+    let canvas = script.map_or(CANVAS, |(script, _)| script.canvas);
     let base = Base {
-        state: State::of(style),
+        state: State::of_on(style, canvas),
         alignment: style.alignment,
         border_style: style.border_style,
-        canvas: script.map_or(CANVAS, |(script, _)| script.canvas),
+        canvas,
         margins: script.map(|(_, line)| {
             std::array::from_fn(|at| line.margins[at].unwrap_or(style.margins[at]))
         }),
@@ -1269,24 +1288,27 @@ impl Change {
                 let size = (state.size * (1.0 + k * by / 10.0)).min(f32::MAX);
                 state.size = if size > 0.0 { size } else { style.size };
             }
+            // No further than the canvas, either.
             Self::Outline(axes, width) => {
+                let most = reach(base.canvas);
                 for at in axes.at() {
                     let now = state.look.outline_width[at];
                     state.look.outline_width[at] = width
                         .map_or(style.look.outline_width[at], |width| {
-                            toward(now, width, k).max(0.0)
+                            toward(now, width, k).clamp(0.0, most)
                         });
                 }
             }
             Self::Shadow(axes, offset) => {
+                let most = reach(base.canvas);
                 for at in axes.at() {
                     // No less than 0 for `\shad`, as VSFilter has it, but
                     // either way for `\xshad` and `\yshad`.
+                    let least = if axes == Axes::Both { 0.0 } else { -most };
                     let now = state.look.shadow_offset[at];
-                    state.look.shadow_offset[at] =
-                        offset.map_or(style.look.shadow_offset[at], |offset| {
-                            let to = toward(now, offset, k);
-                            if axes == Axes::Both { to.max(0.0) } else { to }
+                    state.look.shadow_offset[at] = offset
+                        .map_or(style.look.shadow_offset[at], |offset| {
+                            toward(now, offset, k).clamp(least, most)
                         });
                 }
             }
