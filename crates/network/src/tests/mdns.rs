@@ -17,6 +17,10 @@ impl Protocol for Named {
         let record = records.iter().flatten().next()?;
         Some(record.instance.clone())
     }
+
+    fn claiming(device: String, id: &str) -> String {
+        format!("{device} as {id}")
+    }
 }
 
 const FIRST: usize = 0;
@@ -50,14 +54,14 @@ fn a_record_at_loopback_is_left_out() {
     let mut directory = Directory::<Named>::default();
     let mut at_loopback = record("a", "A");
     at_loopback.addresses = vec!["127.0.0.1".parse().unwrap(), "::1".parse().unwrap()];
-    assert_eq!(directory.resolved(FIRST, "a.1".into(), at_loopback), None);
+    assert_eq!(directory.resolved(FIRST, "a.1".into(), at_loopback), []);
     assert!(directory.devices().is_empty());
 
     // Found, then at loopback too: only its other addresses kept.
     let mut also = record("a", "A");
     also.addresses.push("127.0.0.1".parse().unwrap());
     directory.resolved(FIRST, "a.1".into(), also);
-    let kept = &directory.records[FIRST]["a.1"].1;
+    let kept = &directory.records[FIRST]["a.1"].record;
     assert_eq!(kept.addresses, record("a", "A").addresses);
 
     // Then at loopback alone, or nowhere: gone.
@@ -65,7 +69,7 @@ fn a_record_at_loopback_is_left_out() {
     only.addresses = vec!["0.0.0.0".parse().unwrap()];
     assert_eq!(
         directory.resolved(FIRST, "a.1".into(), only),
-        Some(Found::Removed("A".into()))
+        [Found::Removed("A".into())]
     );
 }
 
@@ -79,17 +83,17 @@ fn records_past_the_most_kept_are_left_out() {
     assert_eq!(directory.devices().len(), MOST_KEPT);
     assert_eq!(
         directory.resolved(FIRST, "new.1".into(), record("new", "New")),
-        None
+        []
     );
     assert_eq!(directory.devices().len(), MOST_KEPT);
     // One kept is resolved again as ever, and another type has room.
     assert_eq!(
         directory.resolved(FIRST, "0.1".into(), record("0", "Renamed")),
-        Some(Found::Changed("Renamed".into()))
+        [Found::Changed("Renamed".into())]
     );
     assert_eq!(
         directory.resolved(SECOND, "new.2".into(), record("new", "New")),
-        Some(Found::Added("New".into()))
+        [Found::Added("New".into())]
     );
 }
 
@@ -98,28 +102,28 @@ fn the_newest_record_of_a_type_wins() {
     let mut directory = Directory::<Named>::default();
     assert_eq!(
         directory.resolved(FIRST, "a.1".into(), record("a", "Old")),
-        Some(Found::Added("Old".into()))
+        [Found::Added("Old".into())]
     );
     assert_eq!(
         directory.resolved(FIRST, "a.2".into(), record("a", "New")),
-        Some(Found::Changed("New".into()))
+        [Found::Changed("New".into())]
     );
     assert_eq!(
         directory.resolved(SECOND, "a.3".into(), record("a", "Second")),
-        None,
+        [],
         "the first type's still counts first"
     );
     assert_eq!(
         directory.removed(FIRST, "a.2"),
-        Some(Found::Changed("Old".into()))
+        [Found::Changed("Old".into())]
     );
     assert_eq!(
         directory.removed(FIRST, "a.1"),
-        Some(Found::Changed("Second".into()))
+        [Found::Changed("Second".into())]
     );
     assert_eq!(
         directory.removed(SECOND, "a.3"),
-        Some(Found::Removed("Second".into()))
+        [Found::Removed("Second".into())]
     );
     assert!(directory.devices().is_empty());
 }
@@ -130,10 +134,10 @@ fn a_record_that_names_another_device_leaves_the_one_before() {
     directory.resolved(FIRST, "shared".into(), record("a", "A"));
     assert_eq!(
         directory.resolved(FIRST, "shared".into(), record("b", "B")),
-        Some(Found::Added("B".into()))
+        [Found::Removed("A".into()), Found::Added("B".into())]
     );
     assert_eq!(directory.devices(), ["B"], "a has no record left");
-    assert_eq!(directory.removed(SECOND, "shared"), None, "of another type");
+    assert_eq!(directory.removed(SECOND, "shared"), [], "of another type");
     assert_eq!(
         directory.resolved(
             FIRST,
@@ -143,7 +147,76 @@ fn a_record_that_names_another_device_leaves_the_one_before() {
                 ..record("", "Nobody")
             }
         ),
-        None,
+        [],
         "a record without an id is no device"
     );
+}
+
+/// `record` at `addresses` alone.
+fn at(record: Record, addresses: &[&str]) -> Record {
+    Record {
+        addresses: addresses.iter().map(|ip| ip.parse().unwrap()).collect(),
+        ..record
+    }
+}
+
+#[test]
+fn a_record_of_a_known_id_at_another_address_is_a_device_of_its_own() {
+    let mut directory = Directory::<Named>::default();
+    directory.resolved(FIRST, "a.1".into(), record("a", "A"));
+    let impostor = at(record("a", "Impostor"), &["fe80::66", "192.168.1.66"]);
+    assert_eq!(
+        directory.resolved(FIRST, "a.2".into(), impostor.clone()),
+        [Found::Added("Impostor as a at 192.168.1.66".into())],
+        "kept as its IPv4 address says"
+    );
+    assert_eq!(
+        directory.resolved(
+            SECOND,
+            "a.3".into(),
+            at(record("a", "Also"), &["192.168.1.66"])
+        ),
+        [],
+        "the first type's still counts first"
+    );
+    assert_eq!(
+        directory.resolved(FIRST, "a.1".into(), record("a", "A")),
+        [],
+        "the first, heard again, is as it was"
+    );
+    assert_eq!(directory.devices(), ["A", "Impostor as a at 192.168.1.66"]);
+    // The first gone, the one heard of next is the id's.
+    assert_eq!(
+        directory.removed(FIRST, "a.1"),
+        [
+            Found::Removed("Impostor as a at 192.168.1.66".into()),
+            Found::Changed("Impostor".into())
+        ]
+    );
+    assert_eq!(directory.devices(), ["Impostor"]);
+}
+
+#[test]
+fn a_device_s_records_at_new_addresses_are_still_its_own() {
+    let mut directory = Directory::<Named>::default();
+    directory.resolved(FIRST, "a.1".into(), record("a", "A"));
+    directory.resolved(FIRST, "b.1".into(), at(record("b", "B"), &["192.168.1.40"]));
+    // Its address changed, and then the other type's record of it at
+    // both.
+    assert_eq!(
+        directory.resolved(FIRST, "a.1".into(), at(record("a", "A"), &["192.168.1.30"])),
+        []
+    );
+    let both = at(record("a", "Second"), &["192.168.1.30", "192.168.1.31"]);
+    directory.resolved(SECOND, "a.2".into(), both);
+    // Then another record of it, at an address of the other type's only.
+    assert_eq!(
+        directory.resolved(
+            FIRST,
+            "a.3".into(),
+            at(record("a", "New"), &["192.168.1.31"])
+        ),
+        [Found::Changed("New".into())]
+    );
+    assert_eq!(directory.devices(), ["New", "B"]);
 }

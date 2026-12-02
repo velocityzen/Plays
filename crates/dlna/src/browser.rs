@@ -3,7 +3,9 @@
 //! renderer found is read from its description; one that says byebye, or
 //! isn't heard from within the max-age it gave, is dropped. An address is
 //! described only so often, as an advert can be forged to point anywhere
-//! on the network.
+//! on the network; and as anyone can give any UDN, one heard of at another
+//! address while it's still where it was first is a renderer of its own,
+//! till the first lapses.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -59,6 +61,12 @@ const MOST_ADDRESSES: usize = 4 * MOST_KEPT;
 pub type Found = network::Found<Device>;
 
 struct Entry {
+    /// The UDN its adverts give, which it's kept by, but for one claiming
+    /// another's ([`claimed`]).
+    udn: String,
+    /// When it was first heard of: of those claiming a UDN, the first
+    /// heard of is the one that's kept by it once the one before lapses.
+    heard: Instant,
     location: String,
     /// Where its adverts came from, as `location` says: a byebye is taken
     /// only from there.
@@ -71,7 +79,26 @@ struct Entry {
     device: Option<Device>,
 }
 
-/// The renderers heard of, by the UDN their adverts give.
+impl Entry {
+    /// Its device, kept as `key`: one claiming another's UDN is told apart
+    /// by its id, as what it's kept as.
+    fn device_as(&self, key: &str) -> Option<Device> {
+        let mut device = self.device.clone()?;
+        if self.udn != key {
+            key.clone_into(&mut device.id);
+        }
+        Some(device)
+    }
+}
+
+/// What a renderer claiming `udn` at `address`, as another heard of
+/// first does, is kept as.
+fn claimed(udn: &str, address: IpAddr) -> String {
+    format!("{udn} at {address}")
+}
+
+/// The renderers heard of, by the UDN their adverts give, or for another
+/// claiming one, [`claimed`]'s.
 #[derive(Default)]
 struct Directory {
     entries: HashMap<String, Entry>,
@@ -178,12 +205,33 @@ impl Addresses {
 }
 
 impl Directory {
-    /// An advert heard; says where to read a description from, if one's
+    /// What a renderer `advert` is from is kept as: the renderer its UDN
+    /// names, if it's at the address that renderer is at, or that renderer
+    /// isn't anywhere now, or is reached over IPv6 and this is IPv4; else
+    /// one of its own, as any host on the network can give any UDN.
+    fn kept_as(&self, advert: &Advert, now: Instant) -> Option<String> {
+        let from = address_of(&advert.location)?;
+        let Some(entry) = self.entries.get(&advert.udn) else {
+            return Some(advert.udn.clone());
+        };
+        let same = entry.from == Some(from)
+            || entry.location.is_empty()
+            || entry.location_expires <= now
+            || over_ipv6(&entry.location) != over_ipv6(&advert.location);
+        Some(if same {
+            advert.udn.clone()
+        } else {
+            claimed(&advert.udn, from)
+        })
+    }
+
+    /// An advert heard; says what to describe and where from, if it's
     /// needed.
-    fn alive(&mut self, advert: &Advert, now: Instant) -> Option<String> {
+    fn alive(&mut self, advert: &Advert, now: Instant) -> Option<Described> {
         let expires = now + advert.max_age;
         let full = self.entries.len() >= MOST_KEPT;
-        match self.entries.get_mut(&advert.udn) {
+        let key = self.kept_as(advert, now)?;
+        match self.entries.get_mut(&key) {
             Some(entry) => {
                 entry.expires = entry.expires.max(expires);
                 if !advert.is_renderer() {
@@ -205,10 +253,10 @@ impl Directory {
                 entry.location.clone_from(&advert.location);
                 entry.from = address_of(&advert.location);
                 entry.location_expires = expires;
-                Some(advert.location.clone())
+                Some((key, advert.location.clone()))
             }
             None if advert.is_renderer() && full => {
-                log::debug!("dlna: {MOST_KEPT} renderers kept; not {}", advert.udn);
+                log::debug!("dlna: {MOST_KEPT} renderers kept; not {key}");
                 None
             }
             None if advert.is_renderer() => {
@@ -216,8 +264,10 @@ impl Directory {
                     return None;
                 }
                 self.entries.insert(
-                    advert.udn.clone(),
+                    key.clone(),
                     Entry {
+                        udn: advert.udn.clone(),
+                        heard: now,
                         location: advert.location.clone(),
                         from: address_of(&advert.location),
                         location_expires: expires,
@@ -225,20 +275,21 @@ impl Directory {
                         device: None,
                     },
                 );
-                Some(advert.location.clone())
+                Some((key, advert.location.clone()))
             }
             None => None,
         }
     }
 
-    /// The description from `location` read, or not.
-    fn described(&mut self, udn: &str, location: &str, device: Result<Device>) -> Option<Found> {
+    /// The description of what's kept as `key` from `location` read, or
+    /// not.
+    fn described(&mut self, key: &str, location: &str, device: Result<Device>) -> Option<Found> {
         if device.is_ok() {
             self.addresses.read_from(location);
         } else {
             self.addresses.failed_at(location);
         }
-        let entry = self.entries.get_mut(udn)?;
+        let entry = self.entries.get_mut(key)?;
         if entry.location != location {
             return None;
         }
@@ -246,12 +297,12 @@ impl Directory {
             Ok(device) if entry.device.as_ref() == Some(&device) => None,
             Ok(device) => {
                 let found = if entry.device.is_some() {
-                    Found::Changed(device.clone())
+                    Found::Changed
                 } else {
-                    Found::Added(device.clone())
+                    Found::Added
                 };
                 entry.device = Some(device);
-                Some(found)
+                entry.device_as(key).map(found)
             }
             Err(err) => {
                 log::debug!("dlna: {location}: {err}");
@@ -260,55 +311,92 @@ impl Directory {
                 if entry.device.is_some() {
                     entry.location.clear();
                 } else {
-                    self.entries.remove(udn);
+                    self.entries.remove(key);
                 }
                 None
             }
         }
     }
 
-    /// Its description couldn't be asked for: it is asked for again when
-    /// it's next heard from.
-    fn forget(&mut self, udn: &str) {
-        match self.entries.get_mut(udn) {
+    /// The description of what's kept as `key` couldn't be asked for: it
+    /// is asked for again when it's next heard from.
+    fn forget(&mut self, key: &str) {
+        match self.entries.get_mut(key) {
             Some(entry) if entry.device.is_some() => entry.location.clear(),
             Some(_) => {
-                self.entries.remove(udn);
+                self.entries.remove(key);
             }
             None => {}
         }
     }
 
-    fn byebye(&mut self, udn: &str) -> Option<Found> {
-        self.entries.remove(udn)?.device.map(Found::Removed)
+    /// What's kept as `key` gone. If it was kept by its UDN, the next
+    /// heard of claiming the UDN is kept by it now.
+    fn byebye(&mut self, key: &str) -> Vec<Found> {
+        let Some(gone) = self.entries.remove(key) else {
+            return Vec::new();
+        };
+        let mut found: Vec<Found> = gone
+            .device_as(key)
+            .into_iter()
+            .map(Found::Removed)
+            .collect();
+        if gone.udn != key {
+            return found;
+        }
+        let next = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.udn == gone.udn)
+            .min_by_key(|(_, entry)| entry.heard)
+            .map(|(key, _)| key.clone());
+        if let Some(next) = next
+            && let Some(entry) = self.entries.remove(&next)
+        {
+            found.extend(entry.device_as(&next).map(Found::Removed));
+            found.extend(entry.device_as(&gone.udn).map(Found::Added));
+            self.entries.insert(gone.udn, entry);
+        }
+        found
     }
 
-    /// A byebye heard `from` an address: taken only from where the
-    /// renderer's adverts came from, as anyone can send one.
-    fn byebye_from(&mut self, udn: &str, from: IpAddr) -> Option<Found> {
-        if self.entries.get(udn)?.from != Some(from) {
+    /// A byebye for `udn` heard `from` an address: taken only from where
+    /// the adverts of what it names came from, as anyone can send one.
+    fn byebye_from(&mut self, udn: &str, from: IpAddr) -> Vec<Found> {
+        let key = match self.entries.get(udn) {
+            Some(entry) if entry.from == Some(from) => udn.to_owned(),
+            _ => claimed(udn, from),
+        };
+        if self
+            .entries
+            .get(&key)
+            .is_none_or(|entry| entry.from != Some(from))
+        {
             log::debug!("dlna: {from} said byebye for {udn}, which isn't there");
-            return None;
+            return Vec::new();
         }
-        self.byebye(udn)
+        self.byebye(&key)
     }
 
     fn expire(&mut self, now: Instant) -> Vec<Found> {
         self.addresses.forget(now);
-        let over: Vec<String> = self
+        let mut over: Vec<(bool, String)> = self
             .entries
             .iter()
             .filter(|(_, entry)| entry.expires <= now)
-            .map(|(udn, _)| udn.clone())
+            .map(|(key, entry)| (entry.udn == *key, key.clone()))
             .collect();
-        over.iter().filter_map(|udn| self.byebye(udn)).collect()
+        // Those claiming another's UDN first, so none takes the place of
+        // one that lapses with it.
+        over.sort();
+        over.iter().flat_map(|(_, key)| self.byebye(key)).collect()
     }
 
     fn devices(&self) -> Vec<Device> {
         let mut devices: Vec<Device> = self
             .entries
-            .values()
-            .filter_map(|entry| entry.device.clone())
+            .iter()
+            .filter_map(|(key, entry)| entry.device_as(key))
             .collect();
         devices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
         devices
@@ -379,7 +467,8 @@ enum Input {
     /// A message, and the address it came from.
     Heard(Message, IpAddr),
     Described {
-        udn: String,
+        /// What it's kept as.
+        key: String,
         location: String,
         device: Box<Result<Device>>,
     },
@@ -406,7 +495,7 @@ struct Browsing {
     found: UnboundedSender<Found>,
 }
 
-/// A renderer's UDN, and where its description is.
+/// What a renderer is kept as, and where its description is.
 type Described = (String, String);
 
 /// `DESCRIBERS` threads reading the descriptions asked for, at most
@@ -422,12 +511,12 @@ fn describers(inputs: &mpsc::Sender<Input>) -> io::Result<mpsc::SyncSender<Descr
             .name("dlna describe".into())
             .spawn(move || {
                 loop {
-                    let Ok((udn, location)) = lock(&asked).recv() else {
+                    let Ok((key, location)) = lock(&asked).recv() else {
                         return;
                     };
                     let device = Box::new(Device::describe(&location));
                     let described = Input::Described {
-                        udn,
+                        key,
                         location,
                         device,
                     };
@@ -443,12 +532,12 @@ fn describers(inputs: &mpsc::Sender<Input>) -> io::Result<mpsc::SyncSender<Descr
 /// Have `advert`'s description read if it needs to be, or, with too many
 /// waiting already, forget it until it's heard from again.
 fn ask_for(directory: &mut Directory, describe: &mpsc::SyncSender<Described>, advert: &Advert) {
-    let Some(location) = directory.alive(advert, Instant::now()) else {
+    let Some((key, location)) = directory.alive(advert, Instant::now()) else {
         return;
     };
-    if let Err(err) = describe.try_send((advert.udn.clone(), location)) {
-        log::debug!("dlna: {} not described now: {err}", advert.udn);
-        directory.forget(&advert.udn);
+    if let Err(err) = describe.try_send((key.clone(), location)) {
+        log::debug!("dlna: {key} not described now: {err}");
+        directory.forget(&key);
     }
 }
 
@@ -521,8 +610,9 @@ impl Browsing {
         match message {
             Message::Alive(advert) => ask_for(&mut directory, &self.describe, &advert),
             Message::Byebye { udn, .. } => {
-                if let Some(found) = directory.byebye_from(&udn, from) {
-                    drop(directory);
+                let found = directory.byebye_from(&udn, from);
+                drop(directory);
+                for found in found {
                     self.tell(found);
                 }
             }
@@ -539,11 +629,11 @@ impl Browsing {
             match inputs.recv_timeout(TICK) {
                 Ok(Input::Heard(message, from)) => self.heard(message, from),
                 Ok(Input::Described {
-                    udn,
+                    key,
                     location,
                     device,
                 }) => {
-                    let found = lock(&self.directory).described(&udn, &location, *device);
+                    let found = lock(&self.directory).described(&key, &location, *device);
                     if let Some(found) = found {
                         self.tell(found);
                     }

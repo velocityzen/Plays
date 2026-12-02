@@ -1,7 +1,10 @@
 //! Finding devices over mDNS: browsing for one or more service types, and
 //! the devices their records make. A device may have a record of each
 //! type, which its id puts together; the newest of each is the one that
-//! counts. What a protocol makes of the records is its `Protocol`.
+//! counts. Anyone on the network can claim any id, so records of an id at
+//! addresses the first heard of doesn't have make a device of their own,
+//! till the first's are gone. What a protocol makes of the records is its
+//! `Protocol`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -64,15 +67,31 @@ pub trait Protocol: 'static {
     /// The device that the newest record of each service type for one id
     /// make, in the order of `SERVICES`; `None` where it has none.
     fn device(records: &[Option<&Record>]) -> Option<Self::Device>;
+
+    /// `device`, which claims the id of one heard of first at other
+    /// addresses, as `id`, so it's kept apart from it.
+    fn claiming(device: Self::Device, id: &str) -> Self::Device;
 }
 
-/// The records found, each with when it was resolved so a device's newest
-/// wins, and the devices they make.
+/// A record kept: when it was first resolved and last, so a device's
+/// newest wins and the first claim to an id keeps it.
+#[derive(Clone)]
+struct Kept {
+    first: u64,
+    newest: u64,
+    record: Record,
+}
+
+/// The records found and the devices they make.
 pub struct Directory<P: Protocol> {
     resolutions: u64,
     /// Each service type's records, by full name.
-    records: Vec<HashMap<String, (u64, Record)>>,
+    records: Vec<HashMap<String, Kept>>,
+    /// The devices, by the id they're kept as: their own, or for one
+    /// claiming another's, [`claimed`]'s.
     devices: BTreeMap<String, P::Device>,
+    /// What each id's devices are kept as.
+    claims: HashMap<String, Vec<String>>,
 }
 
 impl<P: Protocol> Default for Directory<P> {
@@ -81,8 +100,22 @@ impl<P: Protocol> Default for Directory<P> {
             resolutions: 0,
             records: vec![HashMap::new(); P::SERVICES.len()],
             devices: BTreeMap::new(),
+            claims: HashMap::new(),
         }
     }
+}
+
+/// What a device claiming `id` at `address`, as another heard of first
+/// does, is kept as.
+pub fn claimed(id: &str, address: IpAddr) -> String {
+    format!("{id} at {address}")
+}
+
+/// The records of one id at addresses they share, as `SERVICES` orders
+/// them: the newest of each type, and the addresses all of them are at.
+struct Claim<'a> {
+    addresses: Vec<IpAddr>,
+    newest: Vec<Option<(u64, &'a Record)>>,
 }
 
 impl<P: Protocol> Directory<P> {
@@ -95,34 +128,57 @@ impl<P: Protocol> Directory<P> {
         service: usize,
         fullname: String,
         mut record: Record,
-    ) -> Option<Found<P::Device>> {
+    ) -> Vec<Found<P::Device>> {
         record
             .addresses
             .retain(|ip| !ip.is_loopback() && !ip.is_unspecified());
         if record.addresses.is_empty() {
             return self.removed(service, &fullname);
         }
-        let id = P::id(service, &record)?;
-        let records = self.records.get_mut(service)?;
+        let (Some(id), Some(records)) = (P::id(service, &record), self.records.get_mut(service))
+        else {
+            return Vec::new();
+        };
         if records.len() >= MOST_KEPT && !records.contains_key(&fullname) {
             log::debug!("{}: {MOST_KEPT} records kept; not {fullname}", P::NAME);
-            return None;
+            return Vec::new();
         }
         self.resolutions += 1;
-        let before = records
-            .insert(fullname, (self.resolutions, record))
-            .and_then(|(_, old)| P::id(service, &old));
+        let resolution = self.resolutions;
+        let (first, before) = match records.get(&fullname) {
+            Some(kept) => (kept.first, P::id(service, &kept.record)),
+            None => (resolution, None),
+        };
+        records.insert(
+            fullname,
+            Kept {
+                first,
+                newest: resolution,
+                record,
+            },
+        );
+        let mut found = Vec::new();
         // A record that now names another device leaves the one before.
         if let Some(old) = before.filter(|old| *old != id) {
-            self.refresh(&old);
+            found.extend(self.refresh(&old));
         }
-        self.refresh(&id)
+        found.extend(self.refresh(&id));
+        found
     }
 
     /// A record of the `service`th type gone.
-    pub fn removed(&mut self, service: usize, fullname: &str) -> Option<Found<P::Device>> {
-        let (_, record) = self.records.get_mut(service)?.remove(fullname)?;
-        self.refresh(&P::id(service, &record)?)
+    pub fn removed(&mut self, service: usize, fullname: &str) -> Vec<Found<P::Device>> {
+        let Some(kept) = self
+            .records
+            .get_mut(service)
+            .and_then(|records| records.remove(fullname))
+        else {
+            return Vec::new();
+        };
+        match P::id(service, &kept.record) {
+            Some(id) => self.refresh(&id),
+            None => Vec::new(),
+        }
     }
 
     /// The devices, by id.
@@ -130,36 +186,97 @@ impl<P: Protocol> Directory<P> {
         self.devices.values().cloned().collect()
     }
 
-    /// Make the device `id` again from its newest records, saying what
-    /// changed.
-    fn refresh(&mut self, id: &str) -> Option<Found<P::Device>> {
-        let newest: Vec<Option<&Record>> = self
+    /// Make the devices claiming `id` again from their records, saying
+    /// what changed.
+    fn refresh(&mut self, id: &str) -> Vec<Found<P::Device>> {
+        let made: Vec<(String, P::Device)> = self
+            .claims_of(id)
+            .iter()
+            .filter_map(|claim| {
+                let newest: Vec<Option<&Record>> = claim
+                    .newest
+                    .iter()
+                    .map(|newest| newest.map(|(_, record)| record))
+                    .collect();
+                Some((P::device(&newest)?, claim.addresses.clone()))
+            })
+            .enumerate()
+            .map(|(n, (device, addresses))| {
+                if n == 0 {
+                    return (id.to_owned(), device);
+                }
+                // IPv4's first, as it's what's tried first.
+                let address = addresses
+                    .iter()
+                    .min_by_key(|address| (address.is_ipv6(), **address))
+                    .copied()
+                    .expect("a claim is at an address");
+                let kept_as = claimed(id, address);
+                let device = P::claiming(device, &kept_as);
+                (kept_as, device)
+            })
+            .collect();
+        let before = self.claims.remove(id).unwrap_or_default();
+        let mut found = Vec::new();
+        for kept_as in &before {
+            if !made.iter().any(|(made, _)| made == kept_as) {
+                found.extend(self.devices.remove(kept_as).map(Found::Removed));
+            }
+        }
+        for (kept_as, device) in &made {
+            match self.devices.insert(kept_as.clone(), device.clone()) {
+                Some(old) if old == *device => {}
+                Some(_) => found.push(Found::Changed(device.clone())),
+                None => found.push(Found::Added(device.clone())),
+            }
+        }
+        if !made.is_empty() {
+            self.claims.insert(
+                id.to_owned(),
+                made.into_iter().map(|(kept_as, _)| kept_as).collect(),
+            );
+        }
+        found
+    }
+
+    /// The records of `id`, in claims: each goes with the first heard of
+    /// at an address it's at, so a host's records of each type make one
+    /// device, as its addresses change, and another host's another.
+    fn claims_of(&self, id: &str) -> Vec<Claim<'_>> {
+        let mut records: Vec<(usize, &Kept)> = self
             .records
             .iter()
             .enumerate()
-            .map(|(service, records)| {
-                records
-                    .values()
-                    .filter(|(_, record)| P::id(service, record).as_deref() == Some(id))
-                    .max_by_key(|(when, _)| *when)
-                    .map(|(_, record)| record)
-            })
+            .flat_map(|(service, records)| records.values().map(move |kept| (service, kept)))
+            .filter(|(service, kept)| P::id(*service, &kept.record).as_deref() == Some(id))
             .collect();
-        let device = P::device(&newest);
-        match (device, self.devices.get(id)) {
-            (Some(device), Some(old)) if *old == device => None,
-            (Some(device), old) => {
-                let added = old.is_none();
-                self.devices.insert(id.to_owned(), device.clone());
-                Some(if added {
-                    Found::Added(device)
-                } else {
-                    Found::Changed(device)
-                })
+        records.sort_by_key(|(service, kept)| (kept.first, *service));
+        let mut claims: Vec<Claim<'_>> = Vec::new();
+        for (service, kept) in records {
+            let addresses = &kept.record.addresses;
+            let at = claims
+                .iter()
+                .position(|claim| claim.addresses.iter().any(|ip| addresses.contains(ip)));
+            let claim = match at {
+                Some(at) => &mut claims[at],
+                None => {
+                    claims.push(Claim {
+                        addresses: Vec::new(),
+                        newest: vec![None; P::SERVICES.len()],
+                    });
+                    claims.last_mut().expect("just pushed")
+                }
+            };
+            for ip in addresses {
+                if !claim.addresses.contains(ip) {
+                    claim.addresses.push(*ip);
+                }
             }
-            (None, Some(_)) => self.devices.remove(id).map(Found::Removed),
-            (None, None) => None,
+            if claim.newest[service].is_none_or(|(newest, _)| newest < kept.newest) {
+                claim.newest[service] = Some((kept.newest, &kept.record));
+            }
         }
+        claims
     }
 }
 
@@ -271,9 +388,9 @@ fn watch<P: Protocol>(
             ServiceEvent::ServiceRemoved(_, fullname) => {
                 lock(directory).removed(service, &fullname)
             }
-            _ => None,
+            _ => Vec::new(),
         };
-        if let Some(found) = found {
+        for found in found {
             log::debug!("{}: {found:?}", P::NAME);
             let _ = sender.unbounded_send(found);
         }

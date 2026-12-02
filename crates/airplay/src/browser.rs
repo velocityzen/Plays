@@ -44,6 +44,11 @@ impl Protocol for AirPlay {
         // This computer itself: what plays here would play here again.
         (!device.is_at(&this_computer())).then_some(device)
     }
+
+    fn claiming(mut device: Device, id: &str) -> Device {
+        id.clone_into(&mut device.id);
+        device
+    }
 }
 
 /// This computer's addresses on its networks, where its own AirPlay

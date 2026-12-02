@@ -26,6 +26,11 @@ impl Protocol for Cast {
     fn device(records: &[Option<&Record>]) -> Option<Device> {
         Device::from_record(records.first().copied().flatten()?)
     }
+
+    fn claiming(mut device: Device, id: &str) -> Device {
+        id.clone_into(&mut device.id);
+        device
+    }
 }
 
 /// Finds devices in the background, as they come and go.

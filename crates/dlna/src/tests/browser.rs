@@ -19,6 +19,11 @@ fn renderer_at(n: usize) -> Advert {
     }
 }
 
+/// Where `advert`'s description is to be read from, if it is.
+fn asks(directory: &mut Directory, advert: &Advert, now: Instant) -> Option<String> {
+    directory.alive(advert, now).map(|(_, location)| location)
+}
+
 fn device(name: &str) -> Device {
     Device {
         id: format!("uuid:{name}"),
@@ -43,13 +48,16 @@ fn no_more_renderers_are_kept_than_the_most() {
     let now = Instant::now();
     let tvs: Vec<_> = (0..=MOST_KEPT).map(renderer_at).collect();
     for tv in &tvs[..MOST_KEPT] {
-        assert!(directory.alive(tv, now).is_some());
+        assert!(asks(&mut directory, tv, now).is_some());
     }
     let one_more = &tvs[MOST_KEPT];
-    assert_eq!(directory.alive(one_more, now), None, "one too many");
+    assert_eq!(asks(&mut directory, one_more, now), None, "one too many");
     assert_eq!(directory.entries.len(), MOST_KEPT);
     directory.byebye("uuid:tv-0");
-    assert!(directory.alive(one_more, now).is_some(), "once one goes");
+    assert!(
+        asks(&mut directory, one_more, now).is_some(),
+        "once one goes"
+    );
 }
 
 #[test]
@@ -95,13 +103,17 @@ fn renderers_are_described_once_and_last_their_max_age() {
     let mut directory = Directory::default();
     let now = Instant::now();
     let service = advert("uuid:tv", "urn:schemas-upnp-org:service:AVTransport:1");
-    assert_eq!(directory.alive(&service, now), None, "not about a renderer");
+    assert_eq!(
+        asks(&mut directory, &service, now),
+        None,
+        "not about a renderer"
+    );
     let tv = advert("uuid:tv", MEDIA_RENDERER);
     assert_eq!(
-        directory.alive(&tv, now),
+        asks(&mut directory, &tv, now),
         Some("http://192.0.2.10/uuid:tv.xml".into())
     );
-    assert_eq!(directory.alive(&tv, now), None, "being described");
+    assert_eq!(asks(&mut directory, &tv, now), None, "being described");
     assert_eq!(
         directory.described("uuid:tv", &tv.location, Ok(device("TV"))),
         Some(Found::Added(device("TV")))
@@ -114,7 +126,7 @@ fn renderers_are_described_once_and_last_their_max_age() {
 
     // Any advert of its renews it.
     assert_eq!(
-        directory.alive(&service, now + Duration::from_secs(50)),
+        asks(&mut directory, &service, now + Duration::from_secs(50)),
         None
     );
     assert!(directory.expire(now + Duration::from_secs(100)).is_empty());
@@ -126,17 +138,20 @@ fn renderers_are_described_once_and_last_their_max_age() {
 }
 
 #[test]
-fn a_renderer_that_moves_is_described_again() {
+fn a_renderer_whose_description_moves_is_described_again() {
     let mut directory = Directory::default();
     let now = Instant::now();
     let tv = advert("uuid:tv", MEDIA_RENDERER);
-    directory.alive(&tv, now);
+    asks(&mut directory, &tv, now);
     directory.described("uuid:tv", &tv.location, Ok(device("TV")));
     let moved = Advert {
-        location: "http://192.0.2.11/dmr".into(),
+        location: "http://192.0.2.10:8080/dmr".into(),
         ..tv.clone()
     };
-    assert_eq!(directory.alive(&moved, now), Some(moved.location.clone()));
+    assert_eq!(
+        asks(&mut directory, &moved, now),
+        Some(moved.location.clone())
+    );
     assert_eq!(
         directory.described("uuid:tv", &tv.location, Ok(device("Old"))),
         None,
@@ -157,26 +172,29 @@ fn a_renderer_that_moves_is_described_again() {
     );
     assert_eq!(
         directory.byebye("uuid:tv"),
-        Some(Found::Removed(device("Renamed")))
+        [Found::Removed(device("Renamed"))]
     );
-    assert_eq!(directory.byebye("uuid:tv"), None);
+    assert_eq!(directory.byebye("uuid:tv"), []);
 }
 
-/// A renderer that moves and can't be read there at first, as when it
-/// says where it is before it answers there, is kept as it was and
-/// read when next heard from.
+/// A renderer whose description moves and can't be read there at first,
+/// as when it says where it is before it answers there, is kept as it was
+/// and read when next heard from.
 #[test]
-fn a_renderer_that_moves_is_read_again_when_its_first_read_fails() {
+fn a_renderer_whose_description_moves_is_read_again_when_its_first_read_fails() {
     let mut directory = Directory::default();
     let now = Instant::now();
     let tv = advert("uuid:tv", MEDIA_RENDERER);
-    directory.alive(&tv, now);
+    asks(&mut directory, &tv, now);
     directory.described("uuid:tv", &tv.location, Ok(device("TV")));
     let moved = Advert {
-        location: "http://192.0.2.11/dmr".into(),
+        location: "http://192.0.2.10:8080/dmr".into(),
         ..tv.clone()
     };
-    assert_eq!(directory.alive(&moved, now), Some(moved.location.clone()));
+    assert_eq!(
+        asks(&mut directory, &moved, now),
+        Some(moved.location.clone())
+    );
     let failed = Err(crate::Error::protocol("not yet"));
     assert_eq!(
         directory.described("uuid:tv", &moved.location, failed),
@@ -184,7 +202,7 @@ fn a_renderer_that_moves_is_read_again_when_its_first_read_fails() {
     );
     assert_eq!(directory.devices(), [device("TV")], "kept meanwhile");
     assert_eq!(
-        directory.alive(&moved, now),
+        asks(&mut directory, &moved, now),
         Some(moved.location.clone()),
         "read again"
     );
@@ -192,7 +210,147 @@ fn a_renderer_that_moves_is_read_again_when_its_first_read_fails() {
         directory.described("uuid:tv", &moved.location, Ok(device("Moved"))),
         Some(Found::Changed(device("Moved")))
     );
-    assert_eq!(directory.alive(&moved, now), None, "and not again");
+    assert_eq!(asks(&mut directory, &moved, now), None, "and not again");
+}
+
+/// Another host giving a renderer's UDN, as anyone can, is a renderer of
+/// its own while the first is where it was, its id told apart; once the
+/// first lapses or says byebye, it's kept by the UDN.
+#[test]
+fn another_host_giving_a_renderer_s_udn_is_a_renderer_of_its_own() {
+    let mut directory = Directory::default();
+    let now = Instant::now();
+    let later = |seconds| now + Duration::from_secs(seconds);
+    let tv = advert("uuid:tv", MEDIA_RENDERER);
+    directory.alive(&tv, now);
+    directory.described("uuid:tv", &tv.location, Ok(device("TV")));
+    let other = Advert {
+        location: "http://192.0.2.66/dmr".into(),
+        max_age: Duration::from_secs(120),
+        ..tv.clone()
+    };
+    let key = "uuid:tv at 192.0.2.66";
+    assert_eq!(
+        directory.alive(&other, later(10)),
+        Some((key.to_owned(), other.location.clone()))
+    );
+    let mut claiming = device("TV");
+    claiming.id = key.into();
+    assert_eq!(
+        directory.described(key, &other.location, Ok(device("TV"))),
+        Some(Found::Added(claiming.clone()))
+    );
+    assert_eq!(directory.devices(), [device("TV"), claiming.clone()]);
+    assert_eq!(
+        directory.alive(&tv, later(20)),
+        None,
+        "the first's as it was"
+    );
+    assert_eq!(directory.alive(&other, later(20)), None);
+    // Its byebye takes only itself, and the first's only the first.
+    let other_ip = "192.0.2.66".parse().unwrap();
+    let tv_ip = "192.0.2.10".parse().unwrap();
+    assert_eq!(
+        directory.byebye_from("uuid:tv", other_ip),
+        [Found::Removed(claiming.clone())]
+    );
+    assert_eq!(directory.devices(), [device("TV")]);
+    directory.alive(&other, later(30));
+    directory.described(key, &other.location, Ok(device("TV")));
+    assert_eq!(
+        directory.byebye_from("uuid:tv", tv_ip),
+        [
+            Found::Removed(device("TV")),
+            Found::Removed(claiming),
+            Found::Added(device("TV"))
+        ],
+        "the other kept by the UDN now, with its own id"
+    );
+    assert_eq!(directory.devices(), [device("TV")]);
+    assert_eq!(directory.byebye_from("uuid:tv", tv_ip), []);
+
+    // The first lapsing with one claiming its UDN: the one that's left is
+    // kept by it, and lapses when its own adverts do.
+    let mut directory = Directory::default();
+    directory.alive(&tv, now);
+    directory.described("uuid:tv", &tv.location, Ok(device("TV")));
+    directory.alive(&other, later(10));
+    directory.described(key, &other.location, Ok(device("Other")));
+    let found = directory.expire(later(60));
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(directory.devices(), [device("Other")]);
+    assert_eq!(directory.alive(&other, later(70)), None, "where it was");
+    assert_eq!(
+        directory.alive(&tv, later(70)),
+        Some(("uuid:tv at 192.0.2.10".to_owned(), tv.location.clone())),
+        "and the first back is the one of its own now"
+    );
+    assert_eq!(
+        directory.expire(later(200)),
+        [Found::Removed(device("Other"))]
+    );
+}
+
+/// Of several claiming a renderer's UDN, the first heard of is kept by it
+/// once the renderer's gone; and they lapsing with it, none is.
+#[test]
+fn the_first_heard_of_claiming_a_gone_renderer_s_udn_is_kept_by_it() {
+    let now = Instant::now();
+    let later = |seconds| now + Duration::from_secs(seconds);
+    let tv = advert("uuid:tv", MEDIA_RENDERER);
+    let at = |n: usize| Advert {
+        location: format!("http://192.0.2.{}/dmr", 100 + n),
+        ..tv.clone()
+    };
+    let claims = |directory: &mut Directory| {
+        directory.alive(&tv, now);
+        directory.described("uuid:tv", &tv.location, Ok(device("TV")));
+        for n in 0..8 {
+            let (key, location) = directory.alive(&at(n), later(n as u64 + 1)).unwrap();
+            directory.described(&key, &location, Ok(device(&format!("Claim{n}"))));
+        }
+    };
+    let mut directory = Directory::default();
+    claims(&mut directory);
+    directory.byebye_from("uuid:tv", "192.0.2.10".parse().unwrap());
+    let kept = directory.devices();
+    let first = kept.iter().find(|device| device.name == "Claim0").unwrap();
+    assert_eq!(first.id, "uuid:Claim0", "kept by the UDN, with its own id");
+    assert_eq!(
+        directory.alive(&at(0), later(10)),
+        None,
+        "and heard again, it's where it was"
+    );
+
+    let mut directory = Directory::default();
+    claims(&mut directory);
+    directory.expire(later(100));
+    assert!(directory.devices().is_empty(), "{:?}", directory.devices());
+}
+
+/// A renderer's description lapsing, though other adverts of it keep it,
+/// it's taken as moved when heard of at another address.
+#[test]
+fn a_renderer_whose_description_has_lapsed_moves_to_another_address() {
+    let mut directory = Directory::default();
+    let now = Instant::now();
+    let tv = advert("uuid:tv", MEDIA_RENDERER);
+    directory.alive(&tv, now);
+    directory.described("uuid:tv", &tv.location, Ok(device("TV")));
+    let root = Advert {
+        max_age: Duration::from_secs(600),
+        ..advert("uuid:tv", "upnp:rootdevice")
+    };
+    directory.alive(&root, now);
+    let moved = Advert {
+        location: "http://192.0.2.11/dmr".into(),
+        ..tv.clone()
+    };
+    let later = now + Duration::from_secs(61);
+    assert_eq!(
+        directory.alive(&moved, later),
+        Some(("uuid:tv".to_owned(), moved.location.clone()))
+    );
 }
 
 #[test]
@@ -258,40 +416,44 @@ fn a_renderer_on_both_ip_versions_is_reached_over_ipv4_while_it_is_there() {
         ..v4.clone()
     };
     let later = |seconds| now + Duration::from_secs(seconds);
-    assert_eq!(directory.alive(&v4, now), Some(v4.location.clone()));
+    assert_eq!(asks(&mut directory, &v4, now), Some(v4.location.clone()));
     directory.described("uuid:tv", &v4.location, Ok(device("TV")));
-    assert_eq!(directory.alive(&v6, later(30)), None, "kept over IPv4");
-    assert_eq!(directory.alive(&v4, later(40)), None);
-    assert_eq!(directory.alive(&v6, later(90)), None, "IPv4's renewed");
+    assert_eq!(asks(&mut directory, &v6, later(30)), None, "kept over IPv4");
+    assert_eq!(asks(&mut directory, &v4, later(40)), None);
+    assert_eq!(asks(&mut directory, &v6, later(90)), None, "IPv4's renewed");
     assert!(directory.expire(later(100)).is_empty(), "heard over IPv6");
     assert_eq!(
-        directory.alive(&v6, later(100)),
+        asks(&mut directory, &v6, later(100)),
         Some(v6.location.clone()),
         "not heard over IPv4 since"
     );
     directory.described("uuid:tv", &v6.location, Ok(device("TV")));
     assert_eq!(
-        directory.alive(&v4, later(110)),
+        asks(&mut directory, &v4, later(110)),
         Some(v4.location.clone()),
         "back on IPv4"
     );
-    assert_eq!(directory.alive(&v6, later(115)), None, "and kept there");
+    assert_eq!(
+        asks(&mut directory, &v6, later(115)),
+        None,
+        "and kept there"
+    );
 
     let failed = Err(crate::Error::protocol("not there"));
     assert_eq!(directory.described("uuid:tv", &v4.location, failed), None);
     assert_eq!(
-        directory.alive(&v6, later(120)),
+        asks(&mut directory, &v6, later(120)),
         Some(v6.location.clone()),
         "read over IPv6 when it can't be over IPv4"
     );
 
     let mut directory = Directory::default();
-    assert_eq!(directory.alive(&v6, now), Some(v6.location.clone()));
-    assert_eq!(directory.alive(&v6, now), None);
+    assert_eq!(asks(&mut directory, &v6, now), Some(v6.location.clone()));
+    assert_eq!(asks(&mut directory, &v6, now), None);
     assert_eq!(
         directory.alive(&v4, now),
-        Some(v4.location.clone()),
-        "found on IPv6 first"
+        Some(("uuid:tv".to_owned(), v4.location.clone())),
+        "found on IPv6 first, and the same renderer over IPv4"
     );
 }
 
@@ -306,7 +468,7 @@ fn an_advert_lasting_for_ever_lasts_a_day() {
     };
     let mut directory = Directory::default();
     let now = Instant::now();
-    assert!(directory.alive(&tv, now).is_some());
+    assert!(asks(&mut directory, &tv, now).is_some());
     directory.described("uuid:tv", &tv.location, Ok(device("TV")));
     let day = now + LONGEST_AGE;
     assert!(directory.expire(day - Duration::from_secs(1)).is_empty());
@@ -317,13 +479,13 @@ fn an_advert_lasting_for_ever_lasts_a_day() {
 fn a_renderer_that_cant_be_described_is_tried_again() {
     let mut directory = Directory::default();
     let tv = advert("uuid:tv", MEDIA_RENDERER);
-    directory.alive(&tv, Instant::now());
+    asks(&mut directory, &tv, Instant::now());
     assert_eq!(
         directory.described("uuid:tv", &tv.location, Err(crate::Error::protocol("no"))),
         None
     );
-    assert_eq!(directory.byebye("uuid:tv"), None, "not found, so not gone");
-    assert!(directory.alive(&tv, Instant::now()).is_some());
+    assert_eq!(directory.byebye("uuid:tv"), [], "not found, so not gone");
+    assert!(asks(&mut directory, &tv, Instant::now()).is_some());
 }
 
 /// However many renderers say they're at one address, it's described only
@@ -341,25 +503,28 @@ fn an_address_is_described_only_so_often() {
         .map(|n| at(&format!("uuid:tv-{}", "x".repeat(n)), "192.0.2.10"))
         .collect();
     for tv in &tvs[..DESCRIBED_A_MINUTE] {
-        assert!(directory.alive(tv, now).is_some(), "{}", tv.udn);
+        assert!(asks(&mut directory, tv, now).is_some(), "{}", tv.udn);
     }
     let one_more = &tvs[DESCRIBED_A_MINUTE];
-    assert_eq!(directory.alive(one_more, now), None, "one too many");
+    assert_eq!(asks(&mut directory, one_more, now), None, "one too many");
     let elsewhere = at("uuid:elsewhere", "192.0.2.11");
     assert!(
-        directory.alive(&elsewhere, now).is_some(),
+        asks(&mut directory, &elsewhere, now).is_some(),
         "another address"
     );
     let moved = Advert {
         location: "http://192.0.2.10/moved".into(),
         ..elsewhere
     };
-    assert_eq!(directory.alive(&moved, now), None, "nor moving there");
+    assert_eq!(asks(&mut directory, &moved, now), None, "nor moving there");
     let later = now + MINUTE;
-    assert!(directory.alive(one_more, later).is_some(), "a minute on");
+    assert!(
+        asks(&mut directory, one_more, later).is_some(),
+        "a minute on"
+    );
     for n in 0..=2 * DESCRIBED_A_MINUTE {
         let fake = at(&format!("uuid:fake-{n}"), "127.0.0.1");
-        assert!(directory.alive(&fake, now).is_some(), "on loopback");
+        assert!(asks(&mut directory, &fake, now).is_some(), "on loopback");
     }
     directory.expire(later + MINUTE);
     assert!(directory.addresses.0.is_empty(), "forgotten in time");
@@ -374,32 +539,36 @@ fn an_address_whose_descriptions_keep_failing_is_let_be() {
     let now = Instant::now();
     let tv = advert("uuid:tv", MEDIA_RENDERER);
     let fail = |directory: &mut Directory, at| {
-        assert_eq!(directory.alive(&tv, at), Some(tv.location.clone()));
+        assert_eq!(asks(directory, &tv, at), Some(tv.location.clone()));
         let failed = Err(crate::Error::protocol("no"));
         directory.described("uuid:tv", &tv.location, failed);
     };
     for _ in 1..FAILS {
         fail(&mut directory, now);
     }
-    assert_eq!(directory.alive(&tv, now), Some(tv.location.clone()));
+    assert_eq!(asks(&mut directory, &tv, now), Some(tv.location.clone()));
     directory.described("uuid:tv", &tv.location, Ok(device("TV")));
     directory.byebye("uuid:tv");
     for _ in 0..FAILS {
         fail(&mut directory, now);
     }
-    assert_eq!(directory.alive(&tv, now + REST / 2), None, "let be");
+    assert_eq!(asks(&mut directory, &tv, now + REST / 2), None, "let be");
     directory.expire(now + REST / 2);
-    assert_eq!(directory.alive(&tv, now + REST / 2), None, "remembered");
+    assert_eq!(
+        asks(&mut directory, &tv, now + REST / 2),
+        None,
+        "remembered"
+    );
     let rested = now + REST;
     assert_eq!(
-        directory.alive(&tv, rested),
+        asks(&mut directory, &tv, rested),
         Some(tv.location.clone()),
         "described again once rested"
     );
     let failed = Err(crate::Error::protocol("no"));
     directory.described("uuid:tv", &tv.location, failed);
     assert_eq!(
-        directory.alive(&tv, rested),
+        asks(&mut directory, &tv, rested),
         Some(tv.location.clone()),
         "its failures counted over"
     );
@@ -414,19 +583,19 @@ fn only_so_many_addresses_are_remembered() {
     let failed = || Err(crate::Error::protocol("no"));
     for n in 0..MOST_ADDRESSES {
         let tv = renderer_at(n);
-        assert!(directory.alive(&tv, now).is_some(), "{}", tv.location);
+        assert!(asks(&mut directory, &tv, now).is_some(), "{}", tv.location);
         directory.described(&tv.udn, &tv.location, failed());
     }
     assert!(directory.entries.is_empty(), "none could be described");
     let one_more = renderer_at(MOST_ADDRESSES);
-    assert_eq!(directory.alive(&one_more, now), None, "one too many");
+    assert_eq!(asks(&mut directory, &one_more, now), None, "one too many");
     assert_eq!(
-        directory.alive(&one_more, now + MINUTE),
+        asks(&mut directory, &one_more, now + MINUTE),
         None,
         "failing ones remembered"
     );
     assert!(
-        directory.alive(&one_more, now + REST).is_some(),
+        asks(&mut directory, &one_more, now + REST).is_some(),
         "once forgotten"
     );
     directory.expire(now + REST);
@@ -442,30 +611,33 @@ fn a_renderer_says_byebye_only_from_where_it_is() {
     let tv = advert("uuid:tv", MEDIA_RENDERER);
     let (there, elsewhere): (IpAddr, IpAddr) =
         ("192.0.2.10".parse().unwrap(), "192.0.2.66".parse().unwrap());
-    directory.alive(&tv, now);
+    asks(&mut directory, &tv, now);
     directory.described("uuid:tv", &tv.location, Ok(device("TV")));
-    assert_eq!(directory.byebye_from("uuid:tv", elsewhere), None);
+    assert_eq!(directory.byebye_from("uuid:tv", elsewhere), []);
     assert_eq!(directory.devices(), [device("TV")], "kept");
-    let failed = Err(crate::Error::protocol("no"));
-    directory.described("uuid:tv", &tv.location, failed);
+    let failed = || Err(crate::Error::protocol("no"));
+    directory.described("uuid:tv", &tv.location, failed());
     assert_eq!(
         directory.byebye_from("uuid:tv", there),
-        Some(Found::Removed(device("TV")))
+        [Found::Removed(device("TV"))]
     );
 
+    // Moved once it can't be read where it was.
     let moved = Advert {
         location: "http://192.0.2.11/dmr".into(),
         ..tv.clone()
     };
-    directory.alive(&tv, now);
+    asks(&mut directory, &tv, now);
     directory.described("uuid:tv", &tv.location, Ok(device("TV")));
-    directory.alive(&moved, now);
-    assert_eq!(directory.byebye_from("uuid:tv", there), None, "moved");
+    asks(&mut directory, &tv, now + MINUTE);
+    directory.described("uuid:tv", &tv.location, failed());
+    assert!(asks(&mut directory, &moved, now + MINUTE).is_some());
+    assert_eq!(directory.byebye_from("uuid:tv", there), [], "moved");
     assert_eq!(
         directory.byebye_from("uuid:tv", "192.0.2.11".parse().unwrap()),
-        Some(Found::Removed(device("TV")))
+        [Found::Removed(device("TV"))]
     );
-    assert_eq!(directory.byebye_from("uuid:gone", there), None);
+    assert_eq!(directory.byebye_from("uuid:gone", there), []);
 }
 
 /// A byebye heard is taken from where its renderer is, not from elsewhere.
@@ -490,7 +662,7 @@ fn a_byebye_heard_from_elsewhere_is_let_be() {
     let tv = advert("uuid:tv", MEDIA_RENDERER);
     {
         let mut directory = lock(&directory);
-        directory.alive(&tv, Instant::now());
+        asks(&mut directory, &tv, Instant::now());
         directory.described("uuid:tv", &tv.location, Ok(device("TV")));
     }
     let byebye = || Message::Byebye {
