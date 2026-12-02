@@ -222,6 +222,9 @@ fn an_hdr_buffer_as_drawn_is_its_own_surface() {
     let raw = source.as_concrete_TypeRef();
     let surface = converter.convert_buffer(&frame, raw, 16, 16).unwrap();
     assert_eq!(surface.buffer().as_concrete_TypeRef(), raw);
+    // Its gamma set as it's made, before it's shared: drawing it writes
+    // nothing more.
+    assert_eq!(attached_gamma(&source), Some(surface.gamma()));
     let smaller = converter.convert_buffer(&frame, raw, 8, 8).unwrap();
     assert_ne!(smaller.buffer().as_concrete_TypeRef(), raw);
     assert_eq!(smaller.size(), (8, 8));

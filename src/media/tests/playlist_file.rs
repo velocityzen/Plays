@@ -159,6 +159,9 @@ fn entries_of_a_playlist_from_the_network_name_streams_from_where_it_is() {
         resolve("rtmp://other.example/live", &base),
         Some(stream("rtmp://other.example/live"))
     );
+    // Nothing here, which a file of the playlist's would.
+    assert_eq!(resolve("file:///Users/", &base), None);
+    assert_eq!(resolve("FILE:///etc/hosts", &base), None);
 }
 
 #[test]

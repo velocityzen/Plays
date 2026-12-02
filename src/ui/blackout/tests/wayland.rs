@@ -29,6 +29,13 @@ fn an_output_is_where_gpui_has_it_once_its_place_and_size_are_said() {
 }
 
 #[test]
+fn a_connection_that_cant_be_made_is_tried_again_less_often_each_time() {
+    let waits: Vec<u64> = (1..=8).map(|failed| wait_after(failed).as_secs()).collect();
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60], "a minute at most");
+    assert_eq!(wait_after(u32::MAX), MOST_WAIT);
+}
+
+#[test]
 fn each_screen_is_covered_on_the_output_at_its_bounds() {
     let (left, right, far) = (
         at(0., 0., 1920., 1080.),

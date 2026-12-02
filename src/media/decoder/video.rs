@@ -81,6 +81,8 @@ pub(super) struct VideoDecoder {
     /// whether the frame asked for has.
     shown: Option<Instant>,
     pub(super) reached: bool,
+    /// Told the packets ended: what it holds comes out as there's room.
+    ending: bool,
     pub(super) finished: bool,
 }
 
@@ -226,6 +228,7 @@ impl VideoDecoder {
             position: None,
             shown: None,
             reached: false,
+            ending: false,
             finished: false,
         })
     }
@@ -270,6 +273,7 @@ impl VideoDecoder {
             layers.reset();
         }
         self.waiting.clear();
+        self.ending = false;
         self.finished = false;
         self.position = None;
         self.retarget();
@@ -347,9 +351,16 @@ impl VideoDecoder {
         }
     }
 
+    /// The packets ended: take what the decoder holds, as the frames
+    /// queued have room for it, again till it's all out, then finished.
     pub(super) fn finish(&mut self, session: &Session) {
-        let _ = self.decoder.send_eof();
-        self.drain(session);
+        if !self.ending {
+            let _ = self.decoder.send_eof();
+            self.ending = true;
+        }
+        if !self.drain(session) {
+            return;
+        }
         if let Some(layers) = &mut self.layers {
             layers.finish();
         }
@@ -415,18 +426,23 @@ impl VideoDecoder {
         session.shared.update_info(|info| info.hardware = shown);
     }
 
-    fn drain(&mut self, session: &Session) {
+    /// Take the frames the decoder has: whether that's all it has now, or
+    /// all at the end, as against waiting for room.
+    fn drain(&mut self, session: &Session) -> bool {
         loop {
+            if self.ending && session.shared.queued_frames() >= self.max_queued_frames() {
+                return false;
+            }
             match self.decoder.receive_frame(&mut self.decoded) {
                 Ok(()) => {}
-                Err(ffmpeg::Error::Eof) => break,
+                Err(ffmpeg::Error::Eof) => return true,
                 Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
-                    break;
+                    return true;
                 }
                 Err(err) => {
                     log::debug!("video decode error: {err}");
                     self.failed(session);
-                    break;
+                    return true;
                 }
             }
             self.errors = 0;

@@ -72,6 +72,47 @@ fn shown(decoder: &mut VideoDecoder, packets: &[Packet]) -> (Vec<i64>, Option<&'
     (times, shared.info().unwrap().hardware)
 }
 
+#[test]
+fn what_the_decoder_holds_at_the_end_comes_as_theres_room_for_it() {
+    // B-frames, which the decoder holds to put in order.
+    let thirty = media(
+        "thirty-frames-h264.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x120:rate=30:duration=1",
+            "-c:v",
+            "libx264",
+            "-bf",
+            "3",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    );
+    let (stream, packets) = video(&thirty);
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = session(&shared);
+    for packet in &packets {
+        decoder.decode(packet, &session);
+    }
+    let queued = shared.queued_frames();
+    assert!(
+        (decoder.max_queued_frames()..30).contains(&queued),
+        "{queued}: past the most, as nothing played, and some held"
+    );
+    // None while the queue's full.
+    decoder.finish(&session);
+    assert_eq!(shared.queued_frames(), queued);
+    assert!(!decoder.finished);
+    shared.frames().unwrap().clear();
+    decoder.finish(&session);
+    assert!(decoder.finished);
+    assert_eq!(queued + shared.queued_frames(), 30, "every frame");
+}
+
 /// Every tenth of a second, from 0, in milliseconds.
 fn tenths(count: i64) -> Vec<i64> {
     (0..count).map(|i| i * 100).collect()

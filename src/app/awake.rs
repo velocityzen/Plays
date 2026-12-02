@@ -9,6 +9,9 @@ use crate::ui::workspace::Workspace;
 
 /// How often what plays is looked at.
 const POLL: Duration = Duration::from_secs(1);
+/// The most looks between tries to keep awake what couldn't be, as the
+/// tries that failed in a row double them: about a minute.
+const MOST_BETWEEN_TRIES: u32 = 63;
 
 /// What playing keeps awake.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
@@ -24,27 +27,70 @@ pub enum Awake {
 /// Look at what plays in every window, and keep awake what it needs.
 pub fn watch(cx: &mut App) {
     cx.spawn(async move |cx| {
-        let mut awake = Awake::Nothing;
+        let mut keeping = Keeping::default();
         let mut hold = None;
         loop {
             cx.background_executor().timer(POLL).await;
             let Ok(want) = cx.update(playing) else {
                 return;
             };
-            if want == awake {
+            if !keeping.tries(want) {
                 continue;
             }
             log::debug!("keeping awake: {want:?}");
             if let Some(old) = hold.take() {
                 platform::release(old).await;
             }
-            awake = want;
             if want != Awake::Nothing {
                 hold = platform::hold(want).await;
             }
+            keeping.held(want, hold.is_some());
         }
     })
     .detach();
+}
+
+/// What's kept awake, and when to try again to keep awake what couldn't
+/// be: the portal not up yet, say.
+#[derive(Debug, Default)]
+struct Keeping {
+    awake: Awake,
+    /// Tries in a row that failed.
+    failed: u32,
+    /// Looks to wait till the next.
+    waits: u32,
+}
+
+impl Keeping {
+    /// Whether to keep `want` awake now, in place of what is.
+    fn tries(&mut self, want: Awake) -> bool {
+        if want == self.awake {
+            self.failed = 0;
+            self.waits = 0;
+            return false;
+        }
+        if self.waits > 0 {
+            self.waits -= 1;
+            return false;
+        }
+        true
+    }
+
+    /// That keeping `want` awake `held`, or not: nothing is, then.
+    fn held(&mut self, want: Awake, held: bool) {
+        if held || want == Awake::Nothing {
+            self.awake = want;
+            self.failed = 0;
+            return;
+        }
+        log::warn!("can't keep awake {want:?}");
+        self.awake = Awake::Nothing;
+        self.failed += 1;
+        self.waits = 2_u32
+            .saturating_pow(self.failed)
+            .saturating_sub(1)
+            .min(MOST_BETWEEN_TRIES);
+    }
 }
 
 /// What the players in every window keep awake.
@@ -67,6 +113,10 @@ mod platform;
 #[cfg(target_os = "linux")]
 #[path = "awake+linux.rs"]
 mod platform;
+
+#[cfg(test)]
+#[path = "tests/awake.rs"]
+mod tests;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod platform {

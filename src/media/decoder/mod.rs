@@ -42,7 +42,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -85,6 +85,9 @@ const SUBTITLE_FILE_AHEAD: f64 = 2.0;
 /// waits for rings it awake sooner; only time brings a subtitle file's
 /// next cues within reach, and they are decoded seconds early.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
+/// How often waiting for the subtitle files beside a file checks it's
+/// still open: a share that's stopped answering may keep them for ever.
+const SUBTITLE_FILES_WAIT: Duration = Duration::from_millis(50);
 const AV_TIME_BASE: f64 = 1_000_000.0;
 const NO_PTS: i64 = i64::MIN;
 
@@ -797,7 +800,8 @@ fn run(
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
     let mut decoders = Decoders::new(&input, options, source);
     if let Some(looking) = looking {
-        add_subtitle_files(looking, &mut tracks, &mut decoders);
+        let found = found(&looking, || shared.stopped())?;
+        add_subtitle_files(found, &mut tracks, &mut decoders);
     }
 
     let mut cover = open_best_video(&input, &mut decoders, options, source);
@@ -906,29 +910,43 @@ fn run(
     }
 }
 
-/// Look for the subtitle files beside a file, on a thread of their own.
-fn look_for_subtitle_files(source: &Source) -> Option<JoinHandle<Vec<Track>>> {
+/// Look for the subtitle files beside a file, on a thread of their own,
+/// which says what it found.
+fn look_for_subtitle_files(source: &Source) -> Option<Receiver<Vec<Track>>> {
     match source {
         Source::File(path) => {
             let path = path.clone();
+            let (found, finding) = std::sync::mpsc::sync_channel(1);
             thread::Builder::new()
                 .name("subtitle files".into())
-                .spawn(move || external::tracks(&path))
+                .spawn(move || found.send(external::tracks(&path)).ok())
                 .inspect_err(|err| log::warn!("{source}: not looking for subtitle files: {err}"))
                 .ok()
+                .map(|_| finding)
         }
         _ => None,
     }
 }
 
-/// Once they're found, add the subtitle files beside it to its tracks,
-/// after its own streams.
-fn add_subtitle_files(
-    looking: JoinHandle<Vec<Track>>,
-    tracks: &mut Vec<Track>,
-    decoders: &mut Decoders,
-) {
-    for mut track in looking.join().unwrap_or_default() {
+/// What `looking` finds, none if it failed; or an error once it's
+/// `stopped` first, the search left to end alone, as it may not.
+fn found<T>(looking: &Receiver<T>, stopped: impl Fn() -> bool) -> Result<Option<T>> {
+    loop {
+        match looking.recv_timeout(SUBTITLE_FILES_WAIT) {
+            Ok(found) => return Ok(Some(found)),
+            Err(RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(RecvTimeoutError::Timeout) if stopped() => {
+                bail!("closed while looking for the subtitle files beside it")
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// Add the subtitle files `found` beside it to its tracks, after its own
+/// streams.
+fn add_subtitle_files(found: Option<Vec<Track>>, tracks: &mut Vec<Track>, decoders: &mut Decoders) {
+    for mut track in found.unwrap_or_default() {
         let Some(file) = track.file.clone() else {
             continue;
         };
@@ -1410,7 +1428,9 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
             }
             Next::End => {
                 v.finish(session);
-                if let Some(captions) = &mut decoders.captions {
+                if v.finished
+                    && let Some(captions) = &mut decoders.captions
+                {
                     // It decodes them if they're what's playing.
                     let decoder = decoders.subtitle.as_mut();
                     captions.finish(decoder, session.start_offset(), |cue| {

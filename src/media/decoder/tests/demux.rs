@@ -9,6 +9,94 @@ fn packet(stream: usize, time: i64, duration: i64) -> Packet {
     packet
 }
 
+/// A feed that reads `0`, in turn, then the end.
+struct Reads(VecDeque<Result<Packet, ffmpeg::Error>>);
+
+impl Feed for Reads {
+    fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
+        self.0.pop_front().unwrap_or(Err(ffmpeg::Error::Eof))
+    }
+
+    fn seek_before(&mut self, _: i64, _: Option<usize>) -> Result<(), ffmpeg::Error> {
+        Ok(())
+    }
+
+    fn seek_after(&mut self, _: i64) -> Result<(), ffmpeg::Error> {
+        Ok(())
+    }
+
+    fn ends_before(&self, _: usize, _: f64) -> bool {
+        false
+    }
+
+    fn go_live(&mut self, _: Option<(usize, f64)>, _: &str) -> Landing {
+        Landing::default()
+    }
+}
+
+/// How many packets the demux thread queues of sound that reads as
+/// `reads`, by the time it's found the end.
+fn queued_of(reads: Vec<Result<Packet, ffmpeg::Error>>) -> usize {
+    let demuxer = Demuxer {
+        packets: Mutex::new(Packets {
+            video: None,
+            audio: Some(PacketQueue::new(0, 1.0 / 1000.0)),
+            subtitle: None,
+            spare: Vec::new(),
+            cover_index: None,
+            cover: None,
+            cover_seen: false,
+            bytes: 0,
+            serial: 0,
+            eof: false,
+            seek: None,
+            landed: None,
+            stopped: false,
+        }),
+        wake: Condvar::new(),
+        limits: FILE_READ_AHEAD,
+        shared: Arc::new(Shared::new(None, 1.0)),
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| demux(Reads(reads.into()), &demuxer, "test"));
+        let ended = (0..500).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            demuxer.packets.lock().eof
+        });
+        let mut packets = demuxer.packets.lock();
+        packets.stopped = true;
+        demuxer.wake.notify_all();
+        assert!(ended, "it finds the end");
+        packets
+            .audio
+            .as_ref()
+            .map_or(0, |queue| queue.packets.len())
+    })
+}
+
+#[test]
+fn what_cant_be_read_is_read_past_a_few_times_in_a_row_then_taken_as_the_end() {
+    let read = |time| Ok(packet(0, time, 1));
+    let damaged = |reads: u32| (0..reads).map(|_| Err(ffmpeg::Error::InvalidData));
+    // Here and there, and as many in a row as it reads past.
+    let reads = [read(0), Err(ffmpeg::Error::InvalidData), read(1)]
+        .into_iter()
+        .chain(damaged(MOST_DAMAGED))
+        .chain([read(2)])
+        .collect();
+    assert_eq!(queued_of(reads), 3);
+    // One more is the end.
+    let reads = [read(0)]
+        .into_iter()
+        .chain(damaged(MOST_DAMAGED + 1))
+        .chain([read(1)])
+        .collect();
+    assert_eq!(queued_of(reads), 1);
+    // As is any other error.
+    let failed = Err(ffmpeg::Error::Other { errno: libc::EIO });
+    assert_eq!(queued_of(vec![read(0), failed, read(1)]), 1);
+}
+
 #[test]
 fn timestamps_at_the_ends_of_what_they_can_be_are_no_trouble() {
     let mut queue = PacketQueue::new(0, 1.0 / 1000.0);

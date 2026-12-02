@@ -117,10 +117,11 @@ pub struct Surface {
 }
 
 // SAFETY: CoreVideo buffers are reference counted thread-safely, and nothing
-// writes to the pixels once they're decoded, uploaded or transferred. The one thing
-// written later is the gamma attachment, by `for_drawing` alone: on the main
-// thread as it paints, which stops while Picture in Picture hands the buffer
-// to AVKit, and only when the gamma changed.
+// writes to the pixels once they're decoded, uploaded or transferred, nor
+// to their attachments, set as they're made, before they're shared. The one
+// written later is the gamma, by `for_drawing` alone, only when the gamma
+// changed since it was made: on the main thread as it paints, which stops
+// while Picture in Picture hands the buffer to AVKit.
 unsafe impl Send for Surface {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for Surface {}
@@ -158,29 +159,12 @@ impl Surface {
     }
 
     /// The buffer to draw now, with the current gamma for its kind of video
-    /// attached. Set as it is drawn, so a change shows on every surface at
-    /// once, paused ones included, and only when it changed.
+    /// attached: as it was made, else set again as it's drawn, so a change
+    /// shows on every surface at once, paused ones included.
     pub fn for_drawing(&self) -> CVPixelBuffer {
-        let key = CFString::from_static_string(GAMMA_ATTACHMENT);
         let gamma = self.gamma();
-        let attached = self
-            .buffer
-            .as_buffer()
-            .get_attachment(&key, None)
-            .and_then(|value| value.downcast::<CFNumber>())
-            .and_then(|number| number.to_f32());
-        if attached != Some(gamma) {
-            let gamma = CFNumber::from(gamma);
-            // SAFETY: the buffer is valid; gpui reads attachments on this
-            // thread, when it draws.
-            unsafe {
-                CVBufferSetAttachment(
-                    self.buffer.as_concrete_TypeRef(),
-                    key.as_concrete_TypeRef(),
-                    gamma.as_CFTypeRef(),
-                    kCVAttachmentMode_ShouldNotPropagate,
-                );
-            }
+        if attached_gamma(&self.buffer) != Some(gamma) {
+            tag_gamma(&self.buffer, gamma);
         }
         self.buffer.clone()
     }
@@ -535,6 +519,7 @@ impl Converter {
         if let Some(nits) = peak_nits {
             tag_peak(&destination, nits);
         }
+        tag_gamma(&destination, picture::gamma(hdr));
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Ok(Surface {
             buffer: destination,
@@ -753,6 +738,33 @@ fn tag_dolby_vision(destination: &CVPixelBuffer, reshaping: &Reshaping) {
             buffer,
             key.as_concrete_TypeRef(),
             params.as_CFTypeRef(),
+            kCVAttachmentMode_ShouldNotPropagate,
+        );
+    }
+}
+
+/// The gamma `buffer` is drawn with, if it says.
+fn attached_gamma(buffer: &CVPixelBuffer) -> Option<f32> {
+    let key = CFString::from_static_string(GAMMA_ATTACHMENT);
+    buffer
+        .as_buffer()
+        .get_attachment(&key, None)
+        .and_then(|value| value.downcast::<CFNumber>())
+        .and_then(|number| number.to_f32())
+}
+
+/// Give a surface the gamma to draw it with: as it's made, or as it's
+/// drawn on the main thread, where gpui reads it, once it changed.
+fn tag_gamma(destination: &CVPixelBuffer, gamma: f32) {
+    let key = CFString::from_static_string(GAMMA_ATTACHMENT);
+    let gamma = CFNumber::from(gamma);
+    // SAFETY: the buffer is valid, and read elsewhere only as `Surface`
+    // says.
+    unsafe {
+        CVBufferSetAttachment(
+            destination.as_concrete_TypeRef(),
+            key.as_concrete_TypeRef(),
+            gamma.as_CFTypeRef(),
             kCVAttachmentMode_ShouldNotPropagate,
         );
     }

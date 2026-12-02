@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use hegel::TestCase;
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator};
 use url::Url;
 
 use super::*;
@@ -72,12 +72,18 @@ fn a_pls_lists_what_was_written_in_it_by_number(tc: TestCase) {
 
 #[hegel::test]
 fn any_entry_names_a_source_or_nothing_from_anywhere(tc: TestCase) {
-    let entry = tc.draw(gs::text());
+    let entry = tc.draw(hegel::one_of!(
+        gs::text(),
+        gs::text().map(|path| format!("file://{path}"))
+    ));
     if let Some(Source::File(path)) = resolve(&entry, &Base::Folder(Path::new("/lists"))) {
         assert!(path.is_absolute(), "{path:?}");
     }
     let base = Url::parse("https://radio.example/lists/all.m3u").unwrap();
-    if let Some(Source::Url(url)) = resolve(&entry, &Base::Url(&base)) {
-        assert!(Source::parse_url(&url).is_ok(), "{url}");
+    match resolve(&entry, &Base::Url(&base)) {
+        Some(Source::Url(url)) => assert!(Source::parse_url(&url).is_ok(), "{url}"),
+        // No file here from a playlist from the network.
+        Some(Source::File(path)) => panic!("{path:?}"),
+        None => {}
     }
 }

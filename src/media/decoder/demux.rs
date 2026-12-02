@@ -40,6 +40,9 @@ const EXACT_SKIP: f64 = 1.0;
 const PEEK_PACKETS: usize = 512;
 /// How long a network read that has nothing yet waits to try again.
 pub(super) const READ_AGAIN_WAIT: Duration = Duration::from_millis(4);
+/// The most reads in a row that find what can't be read, as a damaged
+/// part of a file, read past before it's taken as the end, as players do.
+const MOST_DAMAGED: u32 = 32;
 
 pub(super) fn packet_time(packet: &Packet, time_base: f64) -> Option<f64> {
     packet
@@ -426,6 +429,7 @@ pub(super) fn demux(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
         panic!("the demux thread failing, as the test asked");
     }
     let stopping = || demuxer.shared.stopped();
+    let mut damaged = 0;
     loop {
         let seek = {
             let mut packets = demuxer.packets.lock();
@@ -470,6 +474,8 @@ pub(super) fn demux(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
                     None => {}
                     Some(_) if stopping() => return,
                     Some(ffmpeg::Error::Eof) => packets.eof = true,
+                    // Read past, as below.
+                    Some(ffmpeg::Error::InvalidData) => {}
                     Some(err) => {
                         log::warn!("{name}: read error, treating it as the end: {err}");
                         packets.eof = true;
@@ -489,7 +495,15 @@ pub(super) fn demux(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
             continue;
         }
         let waited = match result {
-            Ok(packet) => packets.push(packet),
+            Ok(packet) => {
+                damaged = 0;
+                packets.push(packet)
+            }
+            Err(ffmpeg::Error::InvalidData) if damaged < MOST_DAMAGED => {
+                damaged += 1;
+                log::debug!("{name}: reading past what can't be read");
+                continue;
+            }
             Err(ffmpeg::Error::Eof) => {
                 packets.eof = true;
                 true

@@ -184,7 +184,9 @@ pub(crate) enum Base<'a> {
 
 /// What `entry`, from a playlist at `base`, names: a stream, a file by its
 /// URL, or a file by its path, whole or from `base`. `None` for an
-/// address Plays can't open, or a Windows path anywhere else.
+/// address Plays can't open, or a Windows path anywhere else; nor a file
+/// from a playlist from the network, which no one there may open or list
+/// here.
 pub(crate) fn resolve(entry: &str, base: &Base) -> Option<Source> {
     let entry = entry.trim();
     if entry.contains("://") {
@@ -192,6 +194,9 @@ pub(crate) fn resolve(entry: &str, base: &Base) -> Option<Source> {
             .get(..7)
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"))
         {
+            let Base::Folder(_) = base else {
+                return None;
+            };
             let url = Url::parse(entry).ok()?;
             return url.to_file_path().ok().map(Source::File);
         }

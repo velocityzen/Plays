@@ -1,8 +1,9 @@
 //! The covers on Wayland: a black layer over each other output, above
 //! everything else (wlr layer-shell's overlay), that never takes the
-//! keyboard. On a connection of its own, made the first time there is
-//! something to cover; none where the compositor has no layer-shell, as
-//! GNOME hasn't. gpui counts each output as a display, at its place and
+//! keyboard. On a connection of its own, made on a thread of its own the
+//! first time there is something to cover, and again, less often each
+//! time, while it can't be, or once it's lost; none where the compositor
+//! has no layer-shell, as GNOME hasn't. gpui counts each output as a display, at its place and
 //! size, which is how a screen's output is found.
 //!
 //! A cover sees the mouse only while it's over it, and no app is told
@@ -16,6 +17,9 @@
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, FromRawFd};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use gpui::{Bounds, DevicePixels, Pixels, point, size};
 use wayland_client::backend::WaylandError;
@@ -46,25 +50,87 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 use super::{Mouse, Screen, Spot};
 use crate::ui::theme::motion::BLACKOUT_POLL;
 
+/// The wait to connect again after the first try that failed, doubled
+/// after each that fails in a row, up to the most.
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+const MOST_WAIT: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
 pub struct Covers {
     wayland: Option<Wayland>,
-    tried: bool,
+    /// The connection being made, which waits on the compositor.
+    connecting: Option<Receiver<Connected>>,
+    /// When to try again, after tries that failed, and how many in a row.
+    again: Option<Instant>,
+    failed: u32,
+    /// The compositor can't have covers.
+    never: bool,
 }
 
 impl Covers {
     /// The connection, with what the compositor has said since it was
-    /// last looked at; none where it can't be made, or is lost.
+    /// last looked at; none while it's being made, nor where it can't be,
+    /// or is lost.
     fn wayland(&mut self) -> Option<&mut Wayland> {
-        if !self.tried {
-            self.tried = true;
-            self.wayland = Wayland::connect();
+        if self.wayland.is_none() {
+            self.connect();
         }
         if !self.wayland.as_mut()?.dispatch() {
             log::warn!("Black out other displays: the Wayland connection was lost");
             self.wayland = None;
+            self.failed();
         }
         self.wayland.as_mut()
+    }
+
+    /// Take the connection made, or start making one when it's time.
+    fn connect(&mut self) {
+        if let Some(connecting) = &self.connecting {
+            match connecting.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Ok(Connected::Made(wayland)) => {
+                    self.wayland = Some(*wayland);
+                    self.failed = 0;
+                }
+                Ok(Connected::Never) => self.never = true,
+                Ok(Connected::Failed) | Err(TryRecvError::Disconnected) => self.failed(),
+            }
+            self.connecting = None;
+            return;
+        }
+        if self.never || self.again.is_some_and(|again| Instant::now() < again) {
+            return;
+        }
+        let (made, connecting) = mpsc::sync_channel(1);
+        let started = thread::Builder::new()
+            .name("blackout wayland".into())
+            .spawn(move || made.send(Wayland::connect()).ok());
+        match started {
+            Ok(_) => self.connecting = Some(connecting),
+            Err(err) => {
+                log::warn!("Black out other displays: can't connect: {err}");
+                self.failed();
+            }
+        }
+    }
+
+    /// A try to connect failed, or the connection was lost: wait longer
+    /// to try again.
+    fn failed(&mut self) {
+        self.failed += 1;
+        self.again = Some(Instant::now() + wait_after(self.failed));
+    }
+
+    /// Wait for the connection being made, as the tests' first look does.
+    #[cfg(test)]
+    fn connected(&mut self) -> Option<&mut Wayland> {
+        for _ in 0..500 {
+            if self.wayland().is_some() || self.connecting.is_none() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.wayland()
     }
 
     /// The display the mouse was last seen on, over a cover. Asked only
@@ -105,7 +171,7 @@ impl Covers {
     /// The outputs, each a display, as gpui has them.
     #[cfg(test)]
     pub fn outputs(&mut self) -> Option<Vec<Bounds<Pixels>>> {
-        let state = &self.wayland()?.state;
+        let state = &self.connected()?.state;
         Some(
             state
                 .outputs
@@ -119,7 +185,7 @@ impl Covers {
     /// it has answered everything asked.
     #[cfg(test)]
     pub fn covered(&mut self) -> Option<Vec<(u32, Option<Size>)>> {
-        let wayland = self.wayland()?;
+        let wayland = self.connected()?;
         wayland.queue.roundtrip(&mut wayland.state).ok()?;
         let covers = &wayland.state.covers;
         Some(
@@ -131,17 +197,38 @@ impl Covers {
     }
 }
 
+/// The wait after `failed` tries in a row that failed.
+fn wait_after(failed: u32) -> Duration {
+    let doubled = 1_u32 << failed.saturating_sub(1).min(6);
+    (FIRST_WAIT * doubled).min(MOST_WAIT)
+}
+
+/// What a try to connect came to.
+enum Connected {
+    Made(Box<Wayland>),
+    /// The compositor can't have covers.
+    Never,
+    /// It may yet: it isn't up, or went.
+    Failed,
+}
+
 struct Wayland {
     queue: EventQueue<State>,
     state: State,
 }
 
 impl Wayland {
-    fn connect() -> Option<Wayland> {
-        let connection = Connection::connect_to_env().ok()?;
-        let (globals, mut queue) = registry_queue_init::<State>(&connection).ok()?;
+    fn connect() -> Connected {
+        let Ok(connection) = Connection::connect_to_env() else {
+            return Connected::Failed;
+        };
+        let Ok((globals, mut queue)) = registry_queue_init::<State>(&connection) else {
+            return Connected::Failed;
+        };
         let qh = queue.handle();
-        let kit = Kit::bind(&globals, &qh)?;
+        let Some(kit) = Kit::bind(&globals, &qh) else {
+            return Connected::Never;
+        };
         let mut state = State {
             kit,
             qh: qh.clone(),
@@ -159,8 +246,10 @@ impl Wayland {
             }
         });
         // What each output and the seat are.
-        queue.roundtrip(&mut state).ok()?;
-        Some(Wayland { queue, state })
+        if queue.roundtrip(&mut state).is_err() {
+            return Connected::Failed;
+        }
+        Connected::Made(Box::new(Wayland { queue, state }))
     }
 
     /// Read and handle what the compositor has sent, without waiting for
