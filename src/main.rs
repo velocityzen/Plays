@@ -6,6 +6,7 @@ mod assets;
 mod block;
 mod cast;
 mod cli;
+mod displays;
 mod files;
 mod hotkeys;
 mod media;

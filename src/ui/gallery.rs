@@ -17,7 +17,6 @@ use super::components::{
     Badge, Button, ButtonVariant, Card, ComponentSize, Icon, MenuRow, Meter, Panel, Segmented,
     Sizable, Slider, SliderEvent, Switch,
 };
-use super::displays;
 use super::frame::{framed, title_bar};
 use super::text_input::TextInput;
 use super::theme::Theme;
@@ -26,6 +25,7 @@ use super::theme::gallery::{
 };
 use super::theme::layout::TRAFFIC_LIGHTS;
 use super::theme::text::TextStyle;
+use crate::displays;
 use crate::player_window::float_with_players;
 
 /// Every size, in the order each row shows them.

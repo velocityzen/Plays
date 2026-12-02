@@ -1,10 +1,8 @@
 pub mod about;
-pub mod blackout;
 pub mod components;
 #[cfg(test)]
 #[path = "tests/desktop_file.rs"]
 mod desktop_file;
-pub mod displays;
 pub mod frame;
 #[cfg(debug_assertions)]
 pub mod gallery;

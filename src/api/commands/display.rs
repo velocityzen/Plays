@@ -4,7 +4,7 @@ use gpui::App;
 use serde_json::{Value, json};
 
 use crate::api::registry::{Scope, Spec};
-use crate::ui::displays;
+use crate::displays;
 
 pub const COMMANDS: &[Spec] = &[Spec::query(
     "display.ls",

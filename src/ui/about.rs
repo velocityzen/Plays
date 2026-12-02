@@ -12,12 +12,12 @@ use gpui::{
 
 use super::APP_ID;
 use super::components::{Button, Sizable};
-use super::displays;
 use super::frame::{framed, title_bar};
 use super::theme::Theme;
 use super::theme::about::{ICON, ICON_BOTTOM, ICON_GLYPH, ICON_RADIUS, ICON_TOP, WINDOW_SIZE};
 use super::theme::layout::TRAFFIC_LIGHTS;
 use super::theme::text::TextStyle;
+use crate::displays;
 use crate::player_window::float_with_players;
 
 #[cfg(target_os = "macos")]

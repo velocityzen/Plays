@@ -12,7 +12,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 
 use super::{Mouse, Screen, Spot};
-use crate::ui::displays;
+use crate::displays;
 
 /// Buttons 1 to 5 down, in a pointer's state.
 const BUTTONS: u16 = 0x1f00;

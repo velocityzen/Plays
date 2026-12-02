@@ -16,13 +16,13 @@ use gpui::{
 use super::{PANES, default_player, file_view, hotkeys_view, languages_view, subtitles_view};
 use crate::api::socket::NotListening;
 use crate::cast::Casting;
+use crate::displays;
 use crate::player_window::{
     float_with_players, note_settings_place, save_settings_place, settings_place,
 };
 use crate::settings::Settings;
 use crate::ui::APP_ID;
 use crate::ui::components::Icon;
-use crate::ui::displays;
 use crate::ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
 use crate::ui::theme::settings::{

@@ -286,7 +286,8 @@ mod tests;
 - `src/ui/components/tests/`: panels' looks in pixels, `gpui::render_offscreen` (macOS)
 - `src/block/tests/`: a block's controls, console, notes, playlist, delays, speed,
   skipping, framing, screenshots and their PQ and HLG math
-- `src/ui/blackout/tests/`: blacking out the other displays
+- `src/displays/tests/`: where new windows open; `blackout/tests/`:
+  blacking out the other displays
 - `src/pip/tests/`: Picture in Picture's frames, made on the GPU
 - `src/player_window/tests/`: whole windows, a file per feature
 - `src/settings/window/tests/`: Settings' panes, settings as commands, About;

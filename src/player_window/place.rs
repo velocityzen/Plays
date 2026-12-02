@@ -12,8 +12,8 @@ use gpui::{App, Bounds, Context, DisplayId, Global, Pixels, Window, point, px, s
 use serde::{Deserialize, Serialize};
 
 use super::{PlayerWindow, PlayerWindowHandle};
+use crate::displays::{self, DisplayInfo};
 use crate::files::{self, Folder};
-use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Where a window was: its display, and its bounds there.

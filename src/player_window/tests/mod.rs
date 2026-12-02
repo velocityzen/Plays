@@ -42,6 +42,7 @@ use crate::api::Run;
 use crate::api::commands::window::show_on_display;
 use crate::api::{self, Invocation};
 use crate::block::Block;
+use crate::displays::{self, blackout};
 use crate::media::tracks::TrackKind;
 use crate::pip::PipEvent;
 use crate::player_window::PlayerWindowHandle;
@@ -58,7 +59,6 @@ use crate::ui::theme::layout::{
 };
 use crate::ui::theme::motion::{BLACKOUT_POLL, DROP_GLOW_FADE, FIT_POLL};
 use crate::ui::theme::{Theme, backdrop};
-use crate::ui::{blackout, displays};
 
 /// The lines of text drawn in the element tagged `selector`.
 pub(super) fn drawn_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {

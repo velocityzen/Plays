@@ -4,7 +4,7 @@
 use gpui::{Context, Window};
 
 use super::PlayerWindow;
-use crate::ui::displays;
+use crate::displays;
 
 impl PlayerWindow {
     /// Put the window full screen on display `id`. One full screen

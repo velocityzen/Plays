@@ -22,12 +22,12 @@ use crate::api::{self, Run, Target, front_window};
 use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::block::speed::{SPEEDS, speed_text};
 use crate::cast::{Casting, Device, Shows};
+use crate::displays::{self, DisplayInfo};
 use crate::files;
 use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::settings::{AudioDevice, Settings};
-use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::theme::motion::DISPLAYS_POLL;
 
 /// Set the menu bar as things are now.

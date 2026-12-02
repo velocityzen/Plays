@@ -4,7 +4,7 @@ use super::beside;
 use crate::ui::theme::layout::WINDOW_GAP;
 
 #[cfg(target_os = "macos")]
-#[path = "displays+macos.rs"]
+#[path = "mod+macos.rs"]
 mod macos;
 
 #[test]

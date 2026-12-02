@@ -190,14 +190,15 @@ pub fn inside(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::new(point(x, y), size)
 }
 
+pub mod blackout;
+
 // What it asks of AppKit, the blackout asks too.
 #[cfg(target_os = "macos")]
-#[path = "displays+macos.rs"]
-pub(super) mod os;
+#[path = "mod+macos.rs"]
+mod os;
 #[cfg(not(target_os = "macos"))]
-#[path = "displays+linux.rs"]
+#[path = "mod+linux.rs"]
 mod os;
 
 #[cfg(test)]
-#[path = "tests/displays.rs"]
 mod tests;

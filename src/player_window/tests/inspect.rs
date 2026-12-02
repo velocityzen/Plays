@@ -11,12 +11,12 @@ use crate::api::{self, Invocation};
 use crate::app::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
+use crate::displays::{self, DisplayInfo};
 use crate::files;
 use crate::media::Source;
 use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 

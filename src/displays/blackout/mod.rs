@@ -23,9 +23,9 @@ use std::time::Instant;
 
 use gpui::{App, Bounds, Global, Pixels, Point};
 
+use crate::displays;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
-use crate::ui::displays;
 use crate::ui::theme::motion::{BLACKOUT_PEEK, BLACKOUT_POLL};
 
 /// What a cover can go over: a display.

@@ -11,7 +11,7 @@ use objc2_app_kit::{
 use objc2_foundation::NSRect;
 
 use super::{Mouse, Screen, Spot};
-use crate::ui::displays::os::{contains, number};
+use crate::displays::os::{contains, number};
 
 /// Above the menu bar (24) and the Dock (20): `NSStatusWindowLevel`.
 const LEVEL: NSWindowLevel = 25;

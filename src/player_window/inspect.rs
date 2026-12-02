@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use super::PlayerWindow;
 use crate::api::events::WindowSeen;
 use crate::block::Block;
-use crate::ui::displays;
+use crate::displays;
 
 impl PlayerWindow {
     /// What `window.ls` says of it: its id, label and title, its `number`

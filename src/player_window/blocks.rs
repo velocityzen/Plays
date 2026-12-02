@@ -11,9 +11,9 @@ use crate::api::{self, Invocation};
 use crate::app::{Awake, refresh_menus};
 use crate::block::Block;
 use crate::cast::Device;
+use crate::displays;
 use crate::progress::{self, Note};
 use crate::settings::Settings;
-use crate::ui::displays;
 use crate::ui::theme::layout::{
     AUDIO_WINDOW_SIZE, VIDEO_WINDOW_SIZE, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
