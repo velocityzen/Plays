@@ -188,3 +188,91 @@ fn any_lines_in_any_style_lay_out_where_they_can_be_drawn(tc: TestCase) {
     cx.quit();
     assert_finite(&marks);
 }
+
+/// Every line's height, however deep its mark.
+fn line_heights(marks: &[TextMark], heights: &mut Vec<f32>) {
+    for mark in marks {
+        match mark {
+            TextMark::Line { line_height, .. } => heights.push(f32::from(*line_height)),
+            TextMark::Clipped { marks, .. }
+            | TextMark::Shaped { marks, .. }
+            | TextMark::Transformed { marks, .. }
+            | TextMark::Blurred { marks, .. } => line_heights(marks, heights),
+            TextMark::Shape { marks, cut, .. } => {
+                line_heights(marks, heights);
+                line_heights(cut, heights);
+            }
+            TextMark::Background { .. } => {}
+        }
+    }
+}
+
+#[hegel::test(test_cases = 40)]
+fn a_plain_line_of_any_size_is_no_taller_than_the_picture(tc: TestCase) {
+    let scale = tc.draw(hegel::one_of!(
+        gs::floats::<f32>().min_value(0.5).max_value(100.0),
+        gs::floats::<f32>().min_value(100.0).max_value(f32::MAX),
+        gs::just(f32::MAX),
+    ));
+    let words = tc.draw(gs::from_regex("[A-Za-z]{1,8}( [A-Za-z]{1,8}){0,3}"));
+    let text = Text {
+        text: words.clone(),
+        spans: vec![crate::cue::Span {
+            len: words.len(),
+            ..crate::cue::Span::default()
+        }],
+        placement: Placement::Bottom,
+        align: Align::Center,
+        cue_box: None,
+        text_box: None,
+        styled: None,
+        timed: None,
+        size: scale,
+        fonts: Vec::new(),
+    };
+    let style = SubtitleStyle {
+        file_styles: true,
+        size: tc.draw(gs::floats::<f32>().min_value(0.0).max_value(10.0)),
+        ..SubtitleStyle::default()
+    }
+    .clamped();
+    let (width, height) = (
+        f32::from(tc.draw(gs::integers::<u16>().min_value(1).max_value(4000))),
+        f32::from(tc.draw(gs::integers::<u16>().min_value(1).max_value(4000))),
+    );
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(width), px(height)),
+    };
+    let place = TextPlace {
+        picture,
+        framing: None,
+        visible: picture,
+        area: picture,
+        controls_top: None,
+        as_shapes: tc.draw(gs::booleans()),
+    };
+    let cue = Arc::new(CueContent {
+        texts: vec![text],
+        bitmaps: Vec::new(),
+    });
+    let mut cx = TestAppContext::with_native_text();
+    let family = SharedString::from("Helvetica");
+    let marks = cx.add_empty_window().update(|window, _| {
+        text_marks(
+            &[cue],
+            &style,
+            &family,
+            &place,
+            &mut Places::default(),
+            window.text_system(),
+        )
+    });
+    cx.quit();
+    assert_finite(&marks);
+    let mut heights = Vec::new();
+    line_heights(&marks, &mut heights);
+    for line_height in heights {
+        assert!(line_height <= height * 1.001, "{line_height} on {height}");
+    }
+}

@@ -121,6 +121,8 @@ struct Metrics {
     font_size: f32,
     line_height: f32,
     wrap_width: f32,
+    /// The tallest a line is: the picture's height.
+    tallest: f32,
 }
 
 /// The font family `style` names, or `default` if it names none.
@@ -256,6 +258,7 @@ fn plain_marks(
         font_size,
         line_height: font_size * LINE_HEIGHT,
         wrap_width: width * WRAP_WIDTH,
+        tallest: f32::from(place.visible.size.height),
     };
     let blocks: Vec<Block> = texts
         .iter()
@@ -536,7 +539,10 @@ fn block(
     style: &SubtitleStyle,
     text_system: &WindowTextSystem,
 ) -> Block {
+    // No taller than the picture, whatever the file says, as a script's
+    // lines aren't.
     let size = if style.file_styles { text.size } else { 1.0 };
+    let size = size.min(metrics.tallest / metrics.line_height);
     let metrics = &Metrics {
         font_size: metrics.font_size * size,
         line_height: metrics.line_height * size,
