@@ -19,10 +19,10 @@ use crate::media::decoder::MediaInfo;
 use crate::media::picking::{Carried, Picked, Wanted};
 use crate::media::player::Tick;
 use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
+use crate::player::framing::{Adjustments, Framing};
 use crate::progress::{self, Kept, Note};
 use crate::recents;
 use crate::settings::{AudioDevice, OverVideo, Settings};
-use crate::ui::framing::{Adjustments, Framing};
 
 /// What a block tells whoever draws it.
 pub enum BlockEvent {

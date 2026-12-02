@@ -346,7 +346,7 @@ flowchart LR
   clipped through a target that takes only what's in, an ASS line's
   outline and shadow each drawn apart as one shape, blurred by gpui's
   kernels (`raster.rs`); the picture's framing is Plays'
-  (`src/ui/framing.rs`)
+  (`src/player/framing.rs`)
 
 ## The rest of the media engine
 
@@ -510,6 +510,8 @@ flowchart TB
   draws is in a `_view.rs` of its own: header, controls, tracks menu,
   notes, console, cast menu, Skip's button, content, dragging
 - `src/player/failed.rs`: a block whose drawing panics says why and stops
+- `src/player/framing.rs`, `screenshot.rs`: how a block shows its picture,
+  turned, reshaped and cropped, and saving it
 - `src/player/sound.rs`: a sound file's title, artist, album and quality
 - `src/player/skip.rs`: Skip, decided from plain values: Skip Intro,
   Skip Credits or Next Episode, counting down to the next file over a
@@ -528,7 +530,6 @@ flowchart TB
 - `src/ui/frame.rs`: a window's frame where the app draws its decorations
   (GNOME): the margin that resizes it, its rounded corners and shadow, its
   buttons, the same in every window, and the title bar that moves it
-- `src/ui/framing.rs`, `screenshot.rs`: a block's picture, and saving it
 - `src/ui/components/`, `theme.rs`: `RenderOnce` components, and the theme
 - `src/ui/gallery.rs`: debug-only Component Gallery
 - `src/ui/markdown.rs`: Markdown drawn, for release notes

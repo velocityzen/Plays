@@ -18,6 +18,7 @@ use super::form::{group, percent_slider, range_slider, row, set};
 use super::languages::{List, languages_group};
 use super::{Pane, SettingsView};
 use crate::media::Orientation;
+use crate::player::framing::{self, Adjustments, Framing};
 use crate::settings::{
     Rgb, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle,
     fields,
@@ -25,7 +26,6 @@ use crate::settings::{
 use crate::ui::components::{
     Button, Card, ComponentSize, MenuRow, Panel, Popover, Segmented, Switch,
 };
-use crate::ui::framing::{self, Adjustments, Framing};
 use crate::ui::theme::settings::{
     FONT_BUTTON_WIDTH, FONT_MENU_HEIGHT, FONT_MENU_TOP, FONT_MENU_WIDTH, PREVIEW_PICTURE,
     PREVIEW_SIZE, PREVIEW_SKY, PREVIEW_SUN, PREVIEW_SUN_CENTER, PREVIEW_SUN_SIZE, SUBTITLES_COLOR,

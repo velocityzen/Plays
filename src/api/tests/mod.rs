@@ -190,8 +190,8 @@ fn describes_each_command() {
 fn what_menus_and_controls_send_is_what_their_commands_take() {
     use super::commands::{cast, output, playback, video, window};
     use crate::cast::target::{Device, Shows};
+    use crate::player::framing::{ASPECT_RATIOS, CROPS};
     use crate::settings::AudioDevice;
-    use crate::ui::framing::{ASPECT_RATIOS, CROPS};
 
     let tv = Device {
         kind: "Chromecast",

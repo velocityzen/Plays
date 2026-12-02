@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::Folder;
 use crate::media::picking::Picked;
+use crate::player::framing::Adjustments;
 use crate::settings::Settings;
-use crate::ui::framing::Adjustments;
 
 /// How long a file's place is kept since it last played.
 pub const KEEP_DAYS: u64 = 30;
@@ -65,7 +65,7 @@ mod picture {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use crate::media::Orientation;
-    use crate::ui::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
+    use crate::player::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
 
     #[derive(Default, Serialize, Deserialize)]
     #[serde(default)]

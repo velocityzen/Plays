@@ -5,7 +5,7 @@ use super::*;
 use crate::api::{self, Invocation, Target};
 use crate::media::tests::made::media;
 use crate::media::tracks::TrackKind;
-use crate::ui::framing::{ASPECT_RATIOS, CROPS};
+use crate::player::framing::{ASPECT_RATIOS, CROPS};
 use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
 

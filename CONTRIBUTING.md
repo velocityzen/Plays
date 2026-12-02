@@ -282,11 +282,11 @@ mod tests;
 - `src/media/tests/`: the engine, tracks, subtitles, delays, colors, HDR, streams,
   playlist files, speed, probes; `player.rs`, each kind of stream
 - `src/media/decoder/tests/`: cover files and tags, timestamps, seeks, frame conversion
-- `src/ui/tests/`: screenshots, framing, PQ and HLG math, the text field and IME
+- `src/ui/tests/`: the text field and IME, Markdown, the window's frame
 - `src/ui/components/tests/`: panels' looks in pixels, `gpui::render_offscreen` (macOS)
 - `src/ui/pip/tests/`: Picture in Picture's frames, made on the GPU
 - `src/player/tests/`: a block's controls, console, notes, playlist, delays, speed,
-  skipping
+  skipping, framing, screenshots and their PQ and HLG math
 - `src/ui/blackout/tests/`: blacking out the other displays
 - `src/ui/workspace/tests/`: whole windows, a file per feature
 - `src/ui/settings/tests/`: Settings' panes, settings as commands, About

@@ -13,8 +13,8 @@ use gpui::{SharedString, TextSystem, WindowTextSystem};
 use subtitles::CueContent;
 use subtitles::render::Places;
 
+use crate::player::framing::Framing;
 use crate::settings::SubtitleStyle;
-use crate::ui::framing::Framing;
 
 #[cfg(target_os = "macos")]
 mod compose;

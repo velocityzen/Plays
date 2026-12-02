@@ -13,7 +13,7 @@ use crate::api::target;
 use crate::api::{Error, Run};
 use crate::media::tracks::TrackKind;
 use crate::player::Block;
-use crate::ui::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use crate::player::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::ui::workspace::all::Players;
 
 pub const COMMANDS: &[Spec] = &[

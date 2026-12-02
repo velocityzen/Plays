@@ -18,6 +18,7 @@ mod content_view;
 mod controls_view;
 mod drag_view;
 mod failed;
+pub mod framing;
 mod graveyard;
 mod header_view;
 mod inspect;

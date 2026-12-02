@@ -25,9 +25,9 @@ use crate::api::Run;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::media::picture::PictureId;
+use crate::player::framing::Framing;
 use crate::settings::{ControlsVisibility, Settings, SubtitleStyle, VideoFit};
 use crate::ui::components::Panel;
-use crate::ui::framing::Framing;
 use crate::ui::theme::Theme;
 use crate::ui::theme::motion::{LEVEL_FALLOFF, OSD_DURATION};
 

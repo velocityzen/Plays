@@ -5,7 +5,7 @@ use gpui::{Bounds, Pixels, Window};
 
 use super::{PipEvent, Playback, Subtitles};
 use crate::media::Picture;
-use crate::ui::framing::Framing;
+use crate::player::framing::Framing;
 
 /// Picture in Picture isn't there on this system.
 pub fn supported() -> bool {

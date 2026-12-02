@@ -21,8 +21,8 @@ use crate::media::Source;
 use crate::media::decoder::MediaInfo;
 use crate::media::details::VideoDetails;
 use crate::media::tracks::TrackKind;
+use crate::player::framing::Adjustments;
 use crate::settings::Settings;
-use crate::ui::framing::Adjustments;
 use crate::ui::theme::UiFont;
 use crate::ui::theme::motion::{CAST_POLL, NEXT_CAST_POLL};
 

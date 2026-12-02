@@ -6,7 +6,6 @@ pub mod components;
 mod desktop_file;
 pub mod displays;
 pub mod frame;
-pub mod framing;
 #[cfg(debug_assertions)]
 pub mod gallery;
 #[cfg(test)]
@@ -18,7 +17,6 @@ pub mod open_url;
 pub mod pairing;
 pub mod palette;
 pub mod pip;
-pub mod screenshot;
 pub mod sentence;
 pub mod settings;
 mod system_colors;

@@ -87,7 +87,7 @@ use crate::media::dovi::Reshaping;
 use crate::media::hdr::Transfer;
 use crate::media::picture::PictureId;
 use crate::media::{Orientation, Picture};
-use crate::ui::framing::Framing;
+use crate::player::framing::Framing;
 
 /// The same, give or take rounding.
 fn close(a: CGRect, b: CGRect) -> bool {

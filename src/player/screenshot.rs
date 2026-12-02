@@ -1,14 +1,37 @@
-//! What the screenshot shortcut and menu item do to a block: save the frame
-//! it shows, and say where it went.
+//! Screenshots: the frame a block shows, saved as a PNG or JPEG file at the
+//! video's full resolution, turned, reshaped and cropped as it shows, with
+//! the subtitles showing drawn in.
+//!
+//! The frame is decoded again on its own (`media::still`), since what the
+//! block has may be scaled down or on the GPU; a live stream's can't be,
+//! so it's the picture the block shows, at the size it plays at. Its
+//! subtitles are drawn by gpui's renderer with no window, as the player
+//! paints them on the picture as it shows, and laid over it. HDR video is
+//! tone mapped, or kept in a 16-bit PNG whose cICP chunk says it is
+//! BT.2020 PQ or HLG; subtitles go over it at HDR reference white.
+//!
+//! The screenshot shortcut and menu item take one of the frame a block
+//! shows (`Block::take_screenshot`), and a note says where it went.
 
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufWriter, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui::{AppContext as _, Context, Window};
+use anyhow::{Context as _, Result};
+use gpui::{
+    AppContext as _, Context, OffscreenRenderer, SharedString, TextSystem, Window, WindowTextSystem,
+};
 use subtitles::Showing;
+use subtitles::render::{Places, paint_cues, picture_painter};
 
 use super::block::Block;
-use crate::settings::Settings;
-use crate::ui::screenshot::{self, Frame, Request, Subtitles};
+use super::framing::{Adjustments, Framing};
+use crate::media::hdr::{self, Transfer};
+use crate::media::picture::rows;
+use crate::media::still::{self, Still};
+use crate::media::{Orientation, Picture, Source};
+use crate::settings::{ScreenshotFormat, ScreenshotSettings, Settings, SubtitleStyle};
 use crate::ui::theme::Theme;
 
 impl Block {
@@ -62,7 +85,7 @@ impl Block {
             settings: shots,
             folder,
         };
-        let task = cx.background_spawn(async move { screenshot::take(request) });
+        let task = cx.background_spawn(async move { take(request) });
         cx.spawn(async move |this, cx| {
             let taken = task.await;
             this.update(cx, |this, cx| match taken {
@@ -87,6 +110,353 @@ fn saved(path: &Path) -> String {
         Some(folder) => format!("Screenshot saved to {}", folder.to_string_lossy()),
         None => "Screenshot saved".to_owned(),
     }
+}
+
+/// What to save, gathered on the UI thread.
+pub struct Request {
+    pub source: Source,
+    pub frame: Frame,
+    /// When it shows, in seconds, for the file's name.
+    pub position: f64,
+    /// How the file says to turn the picture, and how it was adjusted.
+    pub orientation: Orientation,
+    pub adjustments: Adjustments,
+    pub subtitles: Subtitles,
+    pub settings: ScreenshotSettings,
+    pub folder: PathBuf,
+}
+
+/// The subtitles showing, to draw over the frame.
+pub struct Subtitles {
+    pub cues: Showing,
+    /// How their text looks, and the font when the style names none.
+    pub style: SubtitleStyle,
+    pub font: SharedString,
+    /// What their text is laid out with.
+    pub text_system: Arc<TextSystem>,
+}
+
+/// The frame to save.
+pub enum Frame {
+    /// Decoded again from the file: its video track, by stream index, and
+    /// when it shows, in the stream's time base. A stream is opened with
+    /// the resolution limit it was opened with, its playlist cut down to
+    /// the variant playing.
+    Decoded {
+        max_short_side: Option<u32>,
+        stream: usize,
+        timestamp: i64,
+    },
+    /// The picture the block shows: a live stream's.
+    Shown(Picture),
+}
+
+/// Decode the frame, draw it as it shows and save it. The file written.
+pub fn take(request: Request) -> Result<PathBuf> {
+    let settings = &request.settings;
+    let still = match &request.frame {
+        &Frame::Decoded {
+            max_short_side,
+            stream,
+            timestamp,
+        } => still::grab(
+            &request.source,
+            max_short_side,
+            stream,
+            timestamp,
+            settings.keeps_hdr(),
+        )?,
+        Frame::Shown(picture) => still::shown(picture, settings.keeps_hdr())?,
+    };
+    let canvas = Canvas::from(still);
+    let framing = Framing::new(
+        (canvas.width as u32, canvas.height as u32),
+        request.orientation,
+        &request.adjustments,
+    )
+    .context("the picture has no size")?;
+    let mut canvas = canvas.framed(&framing);
+    let size = (canvas.width, canvas.height);
+    if let Some(subtitles) = request.subtitles.drawn(&framing, size)? {
+        canvas.lay_over(&subtitles);
+    }
+
+    let bytes = canvas.encode(settings)?;
+    let name = file_name(&request.source.name(), request.position);
+    save(&request.folder, &name, settings.format.extension(), &bytes)
+}
+
+impl Subtitles {
+    /// What shows, as the player paints it on a picture `width` × `height`
+    /// shown as `framing` says, drawn by gpui's renderer: row by row, each
+    /// pixel's color in sRGB premultiplied by its alpha. None when nothing
+    /// shows. The renderer is made for it, then let go with its texture,
+    /// as big as the picture.
+    fn drawn(
+        &self,
+        framing: &Framing,
+        (width, height): (usize, usize),
+    ) -> Result<Option<Vec<[f32; 4]>>> {
+        let cues = &self.cues;
+        if cues
+            .iter()
+            .all(|cue| cue.texts.is_empty() && cue.bitmaps.is_empty())
+        {
+            return Ok(None);
+        }
+        let mut renderer = OffscreenRenderer::new().context("no GPU to draw subtitles with")?;
+        let text_system = &self.text_system;
+        let size = (width as u32, height as u32);
+        let mut painter = picture_painter(&renderer, text_system.clone(), size);
+        paint_cues(
+            cues,
+            &self.style,
+            &self.font,
+            Some(framing),
+            &mut Places::default(),
+            &WindowTextSystem::new(text_system.clone()),
+            &mut painter,
+        );
+        renderer.render(painter)?;
+        let mut pixels = Vec::new();
+        renderer.read(&mut pixels);
+        Ok(Some(pixels))
+    }
+}
+
+/// The name a screenshot is saved as, without its extension: the file's
+/// own and where in it, `movie 01-23-45.678`.
+pub fn file_name(media: &str, position: f64) -> String {
+    let stem = Path::new(media)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let stem = stem.trim();
+    let stem = if stem.is_empty() { "Plays" } else { stem };
+    let millis = (position.max(0.0) * 1000.0).round() as u64;
+    let (hours, minutes) = (millis / 3_600_000, millis / 60_000 % 60);
+    let (seconds, millis) = (millis / 1000 % 60, millis % 1000);
+    format!("{stem} {hours:02}-{minutes:02}-{seconds:02}.{millis:03}")
+}
+
+/// Write `bytes` to `name.extension` in `folder`, or `name 2.extension`
+/// and so on if that is taken, never replacing a file.
+fn save(folder: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf> {
+    fs::create_dir_all(folder)
+        .with_context(|| format!("can't make the folder {}", folder.display()))?;
+    for n in 1.. {
+        let file = match n {
+            1 => format!("{name}.{extension}"),
+            n => format!("{name} {n}.{extension}"),
+        };
+        let path = folder.join(file);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => {
+                let written = write_all(file, bytes);
+                if written.is_err() {
+                    let _ = fs::remove_file(&path);
+                }
+                written.with_context(|| format!("can't write {}", path.display()))?;
+                return Ok(path);
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(err).with_context(|| format!("can't write to {}", folder.display()));
+            }
+        }
+    }
+    unreachable!("some name is free")
+}
+
+fn write_all(file: File, bytes: &[u8]) -> io::Result<()> {
+    let mut writer = BufWriter::new(file);
+    writer.write_all(bytes)?;
+    writer.flush()
+}
+
+/// A picture being drawn on: RGB, 16 bits a sample, in sRGB or an HDR
+/// signal.
+pub(crate) struct Canvas {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) pixels: Vec<[u16; 3]>,
+    hdr: Option<Transfer>,
+}
+
+impl From<Still> for Canvas {
+    fn from(still: Still) -> Self {
+        Self {
+            width: still.width as usize,
+            height: still.height as usize,
+            pixels: still.pixels,
+            hdr: still.hdr,
+        }
+    }
+}
+
+impl Canvas {
+    /// The picture as it shows: turned, reshaped and cropped.
+    fn framed(self, framing: &Framing) -> Self {
+        let content = framing.content();
+        let width = (framing.size.0.round() as usize).max(1);
+        let height = (framing.size.1.round() as usize).max(1);
+        let untouched = [content.origin, content.across, content.down]
+            .concat()
+            .iter()
+            .zip([0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+            .all(|(a, b)| (a - b).abs() < 1e-6);
+        if untouched && (width, height) == (self.width, self.height) {
+            return self;
+        }
+        let (source_width, source_height) = (self.width, self.height);
+        let source = &self.pixels;
+        let pixels = rows(width, height, |y, out| {
+            let v = (y as f32 + 0.5) / height as f32;
+            for (x, out) in out.iter_mut().enumerate() {
+                let u = (x as f32 + 0.5) / width as f32;
+                let sx = content.origin[0] + u * content.across[0] + v * content.down[0];
+                let sy = content.origin[1] + u * content.across[1] + v * content.down[1];
+                let sample = bilinear(
+                    sx * source_width as f32 - 0.5,
+                    sy * source_height as f32 - 0.5,
+                    source_width,
+                    source_height,
+                    |x, y| source[y * source_width + x].map(f32::from),
+                );
+                *out = sample.map(|c| c.round() as u16);
+            }
+        });
+        Self {
+            width,
+            height,
+            pixels,
+            hdr: self.hdr,
+        }
+    }
+
+    /// The canvas as a file in the format asked for.
+    fn encode(&self, settings: &ScreenshotSettings) -> Result<Vec<u8>> {
+        let (width, height) = (self.width as u32, self.height as u32);
+        let mut bytes = Vec::new();
+        match (settings.format, self.hdr) {
+            (ScreenshotFormat::Png, Some(transfer)) => {
+                let mut encoder = png::Encoder::new(&mut bytes, width, height);
+                encoder.set_color(png::ColorType::Rgb);
+                encoder.set_depth(png::BitDepth::Sixteen);
+                let mut writer = encoder.write_header()?;
+                // BT.2020 primaries, PQ (16) or HLG (18), RGB, full range.
+                let transfer = match transfer {
+                    Transfer::Pq => 16,
+                    Transfer::Hlg => 18,
+                };
+                writer.write_chunk(png::chunk::cICP, &[9, transfer, 0, 1])?;
+                let samples: Vec<u8> = self
+                    .pixels
+                    .iter()
+                    .flat_map(|pixel| pixel.iter().flat_map(|sample| sample.to_be_bytes()))
+                    .collect();
+                writer.write_image_data(&samples)?;
+                writer.finish()?;
+            }
+            (ScreenshotFormat::Png, None) => {
+                let mut encoder = png::Encoder::new(&mut bytes, width, height);
+                encoder.set_color(png::ColorType::Rgb);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+                let mut writer = encoder.write_header()?;
+                writer.write_image_data(&self.rgb8())?;
+                writer.finish()?;
+            }
+            (ScreenshotFormat::Jpeg, _) => {
+                image::codecs::jpeg::JpegEncoder::new_with_quality(
+                    &mut bytes,
+                    settings.jpeg_quality(),
+                )
+                .encode(
+                    &self.rgb8(),
+                    width,
+                    height,
+                    image::ExtendedColorType::Rgb8,
+                )?;
+            }
+        }
+        Ok(bytes)
+    }
+
+    fn rgb8(&self) -> Vec<u8> {
+        self.pixels
+            .iter()
+            .flat_map(|pixel| pixel.map(|sample| ((u32::from(sample) * 255 + 32767) / 65535) as u8))
+            .collect()
+    }
+
+    /// Lay `overlay`, as big as the canvas, over it: row by row, each
+    /// pixel's color in sRGB premultiplied by its alpha, laid over the
+    /// canvas's pixel in its signal.
+    fn lay_over(&mut self, overlay: &[[f32; 4]]) {
+        for (at, &[red, green, blue, alpha]) in overlay.iter().enumerate() {
+            if alpha <= 0.0 {
+                continue;
+            }
+            let srgb = [red, green, blue].map(|sample| (sample / alpha).clamp(0.0, 1.0));
+            let signal = self.signal(srgb);
+            self.blend(at % self.width, at / self.width, signal, alpha);
+        }
+    }
+
+    /// An sRGB color in this canvas's signal.
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        match self.hdr {
+            None => srgb,
+            Some(transfer) => hdr::sdr_to_hdr(srgb, transfer),
+        }
+    }
+
+    /// Lay `signal` over the pixel at `x`, `y` with `alpha`.
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let alpha = alpha.min(1.0);
+        let pixel = &mut self.pixels[y * self.width + x];
+        for (sample, signal) in pixel.iter_mut().zip(signal) {
+            let base = f32::from(*sample) / 65535.0;
+            let mixed = signal * alpha + base * (1.0 - alpha);
+            *sample = (mixed.clamp(0.0, 1.0) * 65535.0).round() as u16;
+        }
+    }
+}
+
+/// The pixel at `x`, `y` of a picture `width` × `height`, between its
+/// pixels' centers, as `pixel` gives them.
+fn bilinear<const N: usize>(
+    x: f32,
+    y: f32,
+    width: usize,
+    height: usize,
+    pixel: impl Fn(usize, usize) -> [f32; N],
+) -> [f32; N] {
+    let x = x.clamp(0.0, (width - 1) as f32);
+    let y = y.clamp(0.0, (height - 1) as f32);
+    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let [a, b, c, d] = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| pixel(x, y));
+    std::array::from_fn(|i| {
+        let top = a[i] + (b[i] - a[i]) * fx;
+        let bottom = c[i] + (d[i] - c[i]) * fx;
+        top + (bottom - top) * fy
+    })
 }
 
 #[cfg(test)]
