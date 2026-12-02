@@ -99,7 +99,8 @@ Each release:
    ```
 
    It sets `version` in `Cargo.toml`, `Cargo.lock` and `flake.nix`,
-   commits them with `release.md`, tags the commit, and pushes `main` and
+   commits them with `release.md`, runs `script/check` on the commit (in
+   a worktree of it), tags it only if that passes, and pushes `main` and
    the tag once you say so, for every OS. A tag of a release that failed
    is moved. Or Actions → Release → Run workflow, on that commit, with the
    tag and the OS: `all`, `macos` or `linux`. The workflow:

@@ -11,6 +11,11 @@
 # release.md is empty or this isn't main. A tag VERSION not released yet,
 # on another commit (a release that failed), is moved to this one.
 #
+# Before tagging, script/check runs on the commit as it is, not on the
+# tree, which may hold changes the commit doesn't: in a worktree of it,
+# with this tree's FFmpeg, test files and target. Where it fails, nothing
+# is tagged; fix it and run this again.
+#
 # REMOTE: the remote main and the tag go to (origin if unset).
 # Needs gh and cargo.
 set -euo pipefail
@@ -61,6 +66,26 @@ else
     echo "committed $(git log -1 --format='%h %s')"
 fi
 commit=$(git rev-parse HEAD)
+
+# script/check on `commit`, in a worktree of it that's removed after.
+check_commit() {
+    local root=$PWD tree ffmpeg status=0
+    tree=$(mktemp -d "${TMPDIR:-/tmp}/plays-release.XXXXXX")
+    git worktree add -q --detach "$tree" "$commit"
+    trap 'git -C "$root" worktree remove --force "$tree"' EXIT
+    # .cargo/config.toml's, relative to this tree rather than the worktree.
+    ffmpeg=$(sed -n 's/^FFMPEG_DIR = { value = "\(.*\)", relative = true }$/\1/p' .cargo/config.toml)
+    if [ -d ignore ]; then
+        ln -s "$root/ignore" "$tree/ignore"
+    fi
+    (cd "$tree" && FFMPEG_DIR="$root/$ffmpeg" CARGO_TARGET_DIR="$root/target" script/check) ||
+        status=$?
+    git worktree remove --force "$tree"
+    trap - EXIT
+    return "$status"
+}
+echo "script/check on $(git log -1 --format='%h' "$commit"), which may take a while"
+check_commit || fail "script/check failed on ${commit:0:7}, so $version isn't tagged"
 
 if was=$(git rev-parse -q --verify "refs/tags/$version^{commit}"); then
     if [ "$was" != "$commit" ]; then
