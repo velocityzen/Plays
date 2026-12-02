@@ -21,10 +21,7 @@ use crate::settings::Settings;
 use crate::ui::components::{
     Badge, Button, ComponentSize, Panel, Popover, Sizable, Slide, Slider, SliderEvent,
 };
-use crate::ui::theme::player::{
-    CONTROLS_BUTTON_GAP, CONTROLS_GAP, CONTROLS_INSET, TIME_MIN_WIDTH, TRACK_MENU_OFFSET,
-    VOLUME_WIDTH,
-};
+use crate::ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
 use crate::ui::theme::{Theme, controls, overlay, panel};
 
 /// The controls' panel is small: it is short, and has buttons close to its
@@ -35,7 +32,7 @@ const PANEL_SIZE: ComponentSize = ComponentSize::Small;
 /// the panel's padding, and the gap below it. Subtitles stay above them
 /// while they show.
 pub(super) fn height(live: bool) -> Pixels {
-    CONTROLS_INSET
+    panel::INSET
         + PANEL_SIZE.pick(panel::OVERLAY_PADDING) * 2.
         + ComponentSize::Medium.pick(controls::HEIGHT)
         + if live {
@@ -126,10 +123,10 @@ fn row_width(controls: &[Control]) -> Pixels {
         *width += control.width();
         *count += 1;
     }
-    let [left, middle, right] = sides
-        .map(|(width, count)| width + CONTROLS_BUTTON_GAP * f32::from(count.saturating_sub(1)));
+    let [left, middle, right] =
+        sides.map(|(width, count)| width + CONTROLS_GAP * f32::from(count.saturating_sub(1)));
     let side = if left > right { left } else { right };
-    middle + side * 2. + CONTROLS_BUTTON_GAP * 2.
+    middle + side * 2. + CONTROLS_GAP * 2.
 }
 
 /// Those of `present` that a row `width` across has room for: as many of
@@ -255,9 +252,9 @@ impl BlockControlsView {
             .apply(
                 div()
                     .absolute()
-                    .bottom(CONTROLS_INSET)
-                    .left(CONTROLS_INSET)
-                    .right(CONTROLS_INSET),
+                    .bottom(panel::INSET)
+                    .left(panel::INSET)
+                    .right(panel::INSET),
             )
             .child(
                 Panel::new()
@@ -274,7 +271,7 @@ impl BlockControlsView {
                             .relative()
                             .flex()
                             .items_center()
-                            .gap(CONTROLS_BUTTON_GAP)
+                            .gap(CONTROLS_GAP)
                             .child(measure(self.width.clone()))
                             // The time and the buttons on the right take equal
                             // room, so the transport is in the middle.
@@ -354,7 +351,7 @@ impl BlockControlsView {
             .flex()
             .items_center()
             .justify_end()
-            .gap(CONTROLS_BUTTON_GAP)
+            .gap(CONTROLS_GAP)
             .children(cast.filter(|_| shows(Control::Cast)))
             .when_some(tracks, |this, info| {
                 this.child(self.render_tracks_button(info, theme, cx))
@@ -461,7 +458,7 @@ fn render_transport(
         .flex()
         .flex_none()
         .items_center()
-        .gap(CONTROLS_BUTTON_GAP)
+        .gap(CONTROLS_GAP)
         .when(shows(Control::Previous), |this| {
             this.child(
                 Button::icon("previous", "previous")

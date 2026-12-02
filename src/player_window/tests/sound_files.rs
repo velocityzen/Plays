@@ -13,8 +13,9 @@ use crate::settings::{Settings, ThemeMode, Visualizer};
 use crate::testing::view_of;
 use crate::testing::{self, find, fixture, shows, wait_until};
 use crate::ui::theme::Theme;
+use crate::ui::theme::panel;
 use crate::ui::theme::player::{
-    COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE, NOTE_TOP, SPEAKER_OPACITY,
+    COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE, SPEAKER_OPACITY,
 };
 
 #[gpui::test]
@@ -83,7 +84,7 @@ fn cover_fits_its_block(cx: &mut VisualTestContext) {
     let (block, cover) = cover_in(cx, 900., 400.);
     assert!(square(cover), "{cover:?}");
     assert!(
-        (cover.top() - block.top() - NOTE_TOP).abs() < px(0.5),
+        (cover.top() - block.top() - panel::TOP).abs() < px(0.5),
         "as tall as fits below the header in {block:?}: {cover:?}"
     );
     assert!(cover.size.width < block.size.width - SIDES * 2.);
@@ -102,7 +103,7 @@ fn cover_fits_its_block(cx: &mut VisualTestContext) {
             && (block.right() - cover.right() - SIDES).abs() < px(0.5),
         "as wide as {block:?} lets it be: {cover:?}"
     );
-    assert!(cover.top() > block.top() + NOTE_TOP + px(1.));
+    assert!(cover.top() > block.top() + panel::TOP + px(1.));
 
     let (block, cover) = cover_in(cx, 180., 160.);
     assert_eq!(cover.size, size(COVER_MIN_SIZE, COVER_MIN_SIZE));

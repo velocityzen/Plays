@@ -48,7 +48,6 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 use super::{Area, Mouse, Spot};
-use crate::ui::theme::motion::BLACKOUT_POLL;
 
 /// The wait to connect again after the first try that failed, doubled
 /// after each that fails in a row, up to the most.
@@ -465,7 +464,7 @@ impl State {
         if self.rest.is_none()
             && let (Some(idle), Some(seat)) = (&self.kit.idle, &self.seat)
         {
-            let timeout = BLACKOUT_POLL.as_millis() as u32;
+            let timeout = super::POLL.as_millis() as u32;
             self.rest = Some(idle.get_input_idle_notification(timeout, seat, &self.qh, ()));
             self.sight.rested(false);
         }

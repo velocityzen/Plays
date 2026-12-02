@@ -40,6 +40,8 @@ mod visualizer;
 
 pub use block::{Block, format_time};
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
+#[cfg(test)]
+pub(crate) use cast::CAST_POLL;
 pub use drag_view::{DraggedBlock, move_window_once_dragged};
 pub use graveyard::Graveyard;
 pub use osd_view::update_note;

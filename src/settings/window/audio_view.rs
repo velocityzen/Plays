@@ -16,9 +16,9 @@ use crate::screens;
 use crate::settings::{AudioDevice, ScreenSpeakers, Settings, fields};
 use crate::ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
 use crate::ui::theme::Theme;
+use crate::ui::theme::menu;
 use crate::ui::theme::settings::{
-    AUDIO_COLOR, DEVICE_BUTTON_WIDTH, DEVICE_MENU_MAX_HEIGHT, DEVICE_MENU_TOP, DEVICE_MENU_WIDTH,
-    OUTPUT_MAX_WIDTH,
+    AUDIO_COLOR, DEVICE_BUTTON_WIDTH, DEVICE_MENU_WIDTH, MENU_TOP, OUTPUT_MAX_WIDTH,
 };
 
 pub(super) struct AudioPane;
@@ -170,10 +170,7 @@ fn device_picker(
             .w(DEVICE_BUTTON_WIDTH)
             .on_click(cx.listener(open_devices)),
     )
-    .anchor(
-        Corner::TopRight,
-        point(DEVICE_BUTTON_WIDTH, DEVICE_MENU_TOP),
-    )
+    .anchor(Corner::TopRight, point(DEVICE_BUTTON_WIDTH, MENU_TOP))
     .when(view.device_menu, |this| {
         this.menu(device_menu(s, theme, cx))
     })
@@ -229,9 +226,9 @@ fn device_menu(s: &Settings, theme: &Theme, cx: &mut Context<SettingsView>) -> i
     Panel::new()
         .occlude()
         .w(DEVICE_MENU_WIDTH)
-        .max_h(DEVICE_MENU_MAX_HEIGHT)
+        .max_h(menu::MAX_HEIGHT)
         .scrollable()
-        .py_1()
+        .py(menu::PADDING)
         .children(rows)
 }
 

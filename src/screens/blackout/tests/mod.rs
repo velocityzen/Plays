@@ -76,7 +76,7 @@ fn the_mouse_shows_a_screen_from_moving_or_clicking_until_it_rests() {
         peek.showing(Some(mouse(5., false)), later(0.1)).is_some(),
         "moved"
     );
-    let rested = later(0.1) + BLACKOUT_PEEK;
+    let rested = later(0.1) + PEEK;
     assert!(peek.showing(Some(mouse(5., false)), later(0.2)).is_some());
     assert_eq!(peek.showing(Some(mouse(5., false)), rested), None, "rested");
     assert!(

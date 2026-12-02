@@ -4,7 +4,7 @@
 //! was resized meanwhile; after that the window is the user's to size, or
 //! to have sized so again with Video → Match Video Size.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{App, Context, EntityId, Pixels, Size, Window, px, size};
@@ -13,7 +13,12 @@ use super::{PlayerWindow, TOOLBAR_SPACE};
 use crate::block::Block;
 use crate::settings::Settings;
 use crate::ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WINDOW_MIN_SIZE};
-use crate::ui::theme::motion::{FIT_POLL, FIT_WAIT};
+
+/// How long files just opened get to say how big their videos are (from a
+/// network drive, it can take a while) before their window is sized for the
+/// ones that have, and how often it looks.
+const FIT_WAIT: Duration = Duration::from_secs(30);
+pub(super) const FIT_POLL: Duration = Duration::from_millis(50);
 
 #[cfg(target_os = "macos")]
 #[path = "fit+macos.rs"]

@@ -3,6 +3,8 @@
 //! played through. It shows how pairing goes (`pairing`), looking at its
 //! thread as it goes, and takes the PIN typed.
 
+use std::time::Duration;
+
 use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, EventEmitter, Focusable, KeyBinding, MouseButton, Task, Window, actions,
@@ -12,9 +14,11 @@ use gpui::{
 use super::pairing::{Pairer, StartPairing, Step};
 use crate::ui::components::{Button, Icon, Panel, Sizable};
 use crate::ui::text_input::TextInput;
-use crate::ui::theme::motion::PAIRING_POLL;
 use crate::ui::theme::text::TextStyle;
 use crate::ui::theme::{Theme, dialog, radius};
+
+/// How often the sheet looks at how pairing goes.
+const PAIRING_POLL: Duration = Duration::from_millis(100);
 
 actions!(pairing, [Confirm, Cancel]);
 

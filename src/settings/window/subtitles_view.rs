@@ -27,10 +27,11 @@ use crate::settings::{
 use crate::ui::components::{
     Button, Card, ComponentSize, MenuRow, Panel, Popover, Segmented, Switch,
 };
+use crate::ui::theme::controls;
+use crate::ui::theme::menu;
 use crate::ui::theme::settings::{
-    FONT_BUTTON_WIDTH, FONT_MENU_HEIGHT, FONT_MENU_TOP, FONT_MENU_WIDTH, PREVIEW_PICTURE,
-    PREVIEW_SIZE, PREVIEW_SKY, PREVIEW_SUN, PREVIEW_SUN_CENTER, PREVIEW_SUN_SIZE, SUBTITLES_COLOR,
-    SWATCH, SWATCH_PADDING,
+    FONT_BUTTON_WIDTH, FONT_MENU_WIDTH, MENU_TOP, PREVIEW_PICTURE, PREVIEW_SIZE, PREVIEW_SKY,
+    PREVIEW_SUN, PREVIEW_SUN_CENTER, PREVIEW_SUN_SIZE, SUBTITLES_COLOR, SWATCH,
 };
 use crate::ui::theme::{Theme, radius};
 
@@ -226,7 +227,7 @@ fn swatches(id: &'static str, key: &'static str, selected: Rgb, theme: &Theme) -
                         .id((id, index))
                         .flex_none()
                         .size(SWATCH)
-                        .p(SWATCH_PADDING)
+                        .p(controls::INNER_PADDING)
                         .rounded_full()
                         .border_2()
                         .border_color(if color == selected {
@@ -356,7 +357,7 @@ fn font_picker(
             .w(FONT_BUTTON_WIDTH)
             .on_click(cx.listener(open_fonts)),
     )
-    .anchor(Corner::TopRight, point(FONT_BUTTON_WIDTH, FONT_MENU_TOP))
+    .anchor(Corner::TopRight, point(FONT_BUTTON_WIDTH, MENU_TOP))
     .when(view.font_menu.open, |this| {
         this.menu(font_menu(view, current, theme, cx))
     })
@@ -398,8 +399,8 @@ fn font_menu(
         }),
     )
     .track_scroll(view.font_menu.scroll.clone())
-    .h(FONT_MENU_HEIGHT)
-    .py_1();
+    .h(menu::MAX_HEIGHT)
+    .py(menu::PADDING);
     Panel::new().occlude().w(FONT_MENU_WIDTH).child(list)
 }
 

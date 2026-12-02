@@ -18,7 +18,7 @@ use super::block_view::{BlockView, clearance};
 use super::osd_view::note_button;
 use super::skip::{Skip, ring, seconds};
 use crate::ui::components::{Button, ComponentSize, Icon, Panel};
-use crate::ui::theme::player::{CONTROLS_INSET, COUNTDOWN_RING_WIDTH, COUNTDOWN_SECONDS};
+use crate::ui::theme::player::{COUNTDOWN_RING_WIDTH, COUNTDOWN_SECONDS};
 use crate::ui::theme::{controls, overlay, panel};
 
 impl BlockView {
@@ -38,8 +38,8 @@ impl BlockView {
         ));
         div()
             .absolute()
-            .right(CONTROLS_INSET)
-            .bottom(clearance(block) + CONTROLS_INSET)
+            .right(panel::INSET)
+            .bottom(clearance(block) + panel::INSET)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Panel::note(

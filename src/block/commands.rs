@@ -9,7 +9,10 @@ use super::tracks::{shows_forced, track_choices};
 use crate::app::refresh_menus;
 use crate::media::chapters::{self, Chapter};
 use crate::media::tracks::TrackKind;
-use crate::ui::theme::motion::CHAPTER_RESTART;
+
+/// How far into a chapter, in seconds, going to the one before goes back to
+/// its start instead.
+const CHAPTER_RESTART: f64 = 2.0;
 
 impl Block {
     pub fn play_pause(&mut self, cx: &mut Context<Self>) {

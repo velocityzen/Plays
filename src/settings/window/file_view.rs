@@ -15,9 +15,9 @@ use super::file::{EXPORT_NAME, Item, export_folder, items, read_copy, write_copy
 use super::form::update_settings;
 use crate::settings::Settings;
 use crate::ui::components::{Icon, MenuRow, Panel, Popover};
-use crate::ui::theme::settings::{
-    FILE_CHEVRON, FILE_COLOR, FILE_MENU_GAP, FILE_MENU_WIDTH, SIDEBAR_ROW_HEIGHT,
-};
+use crate::ui::theme::controls;
+use crate::ui::theme::menu;
+use crate::ui::theme::settings::{FILE_COLOR, FILE_MENU_WIDTH, SIDEBAR_ROW_HEIGHT};
 use crate::ui::theme::{Theme, radius};
 
 /// The sidebar's row for the settings file, which opens its menu.
@@ -36,7 +36,7 @@ pub(super) fn file_menu(
         .gap_2()
         .h(SIDEBAR_ROW_HEIGHT)
         .px_1p5()
-        .superellipse(radius::FRAME)
+        .superellipse(radius::ROW)
         .text_sm()
         .map(|this| {
             if open {
@@ -53,11 +53,11 @@ pub(super) fn file_menu(
         .child(div().flex_1().min_w_0().truncate().child("Settings File"))
         .child(
             Icon::new("chevron-up-down")
-                .size(FILE_CHEVRON)
+                .size(controls::ICON[0])
                 .color(theme.text_muted),
         );
     Popover::new("settings-file-backdrop", row)
-        .anchor(Corner::BottomLeft, point(px(0.), -FILE_MENU_GAP))
+        .anchor(Corner::BottomLeft, point(px(0.), -menu::GAP))
         .when(open, |this| this.menu(menu(theme, cx)))
         .on_dismiss(cx.listener(|view, _, _, cx| {
             view.file_menu = false;
@@ -96,7 +96,7 @@ fn menu(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
     Panel::new()
         .occlude()
         .w(FILE_MENU_WIDTH)
-        .child(div().py_1().children(rows))
+        .child(div().py(menu::PADDING).children(rows))
 }
 
 /// Show the file in its folder, writing it first if nothing has been

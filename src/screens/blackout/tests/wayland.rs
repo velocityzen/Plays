@@ -397,7 +397,7 @@ fn a_cover_sees_the_mouse_moved_or_pressed_over_it_till_nothing_is_full_screen()
     let peeking = seen(&mut covers).expect("seen there still, with no covers");
     assert_eq!(peeking.spot.screen, other.screen);
     assert!(peeking.busy, "input that hasn't rested");
-    std::thread::sleep(BLACKOUT_POLL * 3);
+    std::thread::sleep(crate::screens::blackout::POLL * 3);
     assert!(!seen(&mut covers).unwrap().busy, "rested");
 
     covers.forget();

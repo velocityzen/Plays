@@ -5,7 +5,8 @@ use gpui::{
 };
 
 use super::{ClickHandler, ComponentSize, Sizable};
-use crate::ui::theme::menu::{CHECK_WIDTH, DETAIL_HOVER, ROW_HEIGHT, ROW_PADDING};
+use crate::ui::theme::controls;
+use crate::ui::theme::menu::{CHECK_WIDTH, ROW_HEIGHT, ROW_PADDING};
 use crate::ui::theme::{Theme, overlay, radius};
 
 /// Rows light up as a whole, details included.
@@ -133,7 +134,7 @@ impl RenderOnce for MenuRow {
                         .text_color(muted)
                         .when(clickable, |this| {
                             this.group_hover(GROUP, |style| {
-                                style.text_color(white().opacity(DETAIL_HOVER))
+                                style.text_color(white().opacity(controls::SECONDARY))
                             })
                         })
                         .child(detail),

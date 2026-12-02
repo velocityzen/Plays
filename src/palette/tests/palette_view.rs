@@ -17,7 +17,8 @@ use crate::recents;
 use crate::settings::Settings;
 use crate::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
-use crate::ui::theme::palette::{CHECK_WIDTH, FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
+use crate::ui::theme::menu;
+use crate::ui::theme::palette::{FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
 
 /// Open the palette over the window in front with its keys.
 pub(in crate::palette) fn open_palette(cx: &mut VisualTestContext) {
@@ -804,7 +805,7 @@ fn rows_fill_the_list_as_wide_as_the_field_and_end_in_their_keys(cx: &mut TestAp
     // Within a pixel: the keys' box is whole pixels wide, their text not.
     let (end, start) = (
         row.right() - keys.right(),
-        name.left() - row.left() - CHECK_WIDTH - px(8.),
+        name.left() - row.left() - menu::CHECK_WIDTH[1] - px(8.),
     );
     assert!(
         (end - start).abs() < px(1.),

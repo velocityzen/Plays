@@ -9,8 +9,9 @@ use super::block::Block;
 use super::block_view::{BlockView, clearance};
 use super::console::{Facts, describe, sections};
 use crate::ui::components::Panel;
-use crate::ui::theme::console::{FONT, INSET, LABEL_WIDTH, MAX_WIDTH, TOP};
+use crate::ui::theme::console::{FONT, LABEL_WIDTH, MAX_WIDTH};
 use crate::ui::theme::overlay;
+use crate::ui::theme::panel;
 
 impl BlockView {
     pub(super) fn render_console(&self, block: &Block) -> Option<Div> {
@@ -58,10 +59,10 @@ impl BlockView {
             div()
                 .debug_selector(|| "console-room".into())
                 .absolute()
-                .top(TOP)
-                .left(INSET)
-                .right(INSET)
-                .bottom(clearance(block) + INSET)
+                .top(panel::TOP)
+                .left(panel::INSET)
+                .right(panel::INSET)
+                .bottom(clearance(block) + panel::INSET)
                 .flex()
                 .items_start()
                 .child(

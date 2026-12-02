@@ -19,7 +19,10 @@ use crate::cast::{Changes, Device};
 use crate::media::player::Tick;
 use crate::media::tracks::TrackKind;
 use crate::media::{Mixer, Picture, Player, PlayerOptions, Source};
-use crate::ui::theme::motion::END_FOLLOW_SEEK;
+
+/// A picture that followed the sound on a device is taken to be where the
+/// device was when the cast ends, this near, in seconds.
+const END_FOLLOW_SEEK: f64 = 0.25;
 
 /// A block's playback, here or on the device it casts to.
 pub(super) struct Playback {

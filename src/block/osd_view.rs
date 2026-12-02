@@ -14,8 +14,8 @@ use super::osd::{Osd, TrackReel};
 use super::tracks_view::track_row;
 use crate::app::updates::{self, Notice};
 use crate::ui::components::{Button, ComponentSize, Panel, Sizable};
-use crate::ui::theme::motion::{OSD_DURATION, OSD_FADE, REEL_ROLL};
-use crate::ui::theme::player::{NOTE_TOP, REEL_FADED, TRACK_MENU_WIDTH};
+use crate::ui::theme::motion::{OSD_DURATION, QUICK};
+use crate::ui::theme::player::{REEL_FADED, TRACK_MENU_WIDTH};
 use crate::ui::theme::{menu, panel};
 
 impl BlockView {
@@ -30,7 +30,7 @@ impl BlockView {
         let osd = block.osd.as_ref().and_then(|(osd, shown)| {
             let shown = shown.elapsed();
             let left = OSD_DURATION.checked_sub(shown)?;
-            let fade = (left.as_secs_f32() / OSD_FADE.as_secs_f32()).min(1.0);
+            let fade = (left.as_secs_f32() / QUICK.as_secs_f32()).min(1.0);
             let note = match osd {
                 Osd::Text(text) => Panel::note(text.clone()).into_any_element(),
                 Osd::Reel(reel) => render_reel(reel, shown),
@@ -47,7 +47,7 @@ impl BlockView {
         Some(
             div()
                 .absolute()
-                .top(NOTE_TOP)
+                .top(panel::TOP)
                 .left_0()
                 .w_full()
                 .flex()
@@ -122,7 +122,7 @@ pub(super) fn note_button(button: Button) -> Button {
 fn render_reel(reel: &TrackReel, shown: Duration) -> AnyElement {
     let count = reel.choices.len();
     let row_height = ComponentSize::Medium.pick(menu::ROW_HEIGHT);
-    let t = (shown.as_secs_f32() / REEL_ROLL.as_secs_f32()).min(1.0);
+    let t = (shown.as_secs_f32() / QUICK.as_secs_f32()).min(1.0);
     let rolled = 1.0 - (1.0 - t).powi(3);
     // Rows from the middle once rolled: the one two before is in view above
     // until it rolls out.
@@ -147,7 +147,7 @@ fn render_reel(reel: &TrackReel, shown: Duration) -> AnyElement {
     Panel::new()
         .overlay()
         .w(TRACK_MENU_WIDTH)
-        .p(panel::REEL_PADDING)
+        .p(menu::PADDING)
         .child(
             div()
                 .relative()

@@ -28,7 +28,6 @@ use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Settings};
-use crate::ui::theme::motion::SCREENS_POLL;
 
 /// Set the menu bar as things are now.
 pub(super) fn set_menus(cx: &mut App) {
@@ -593,7 +592,7 @@ impl MenuState {
 pub(super) fn watch_outputs(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(SCREENS_POLL).await;
+            cx.background_executor().timer(screens::POLL).await;
             if cx.update(refresh_outputs).is_err() {
                 break;
             }

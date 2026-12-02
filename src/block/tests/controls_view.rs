@@ -7,7 +7,7 @@ use super::{
 use crate::testing::{self, fixture, shows};
 use crate::ui::components::ComponentSize;
 use crate::ui::theme::controls::HEIGHT;
-use crate::ui::theme::player::{CONTROLS_BUTTON_GAP, TIME_MIN_WIDTH, VOLUME_WIDTH};
+use crate::ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, VOLUME_WIDTH};
 
 #[test]
 fn subtitles_keep_clear_of_the_controls_only_while_they_show() {
@@ -46,7 +46,7 @@ fn a_live_stream_behind_says_by_how_much() {
 
 #[test]
 fn the_transport_stays_in_the_middle_of_its_row() {
-    let (button, gap) = (ComponentSize::Medium.pick(HEIGHT), CONTROLS_BUTTON_GAP);
+    let (button, gap) = (ComponentSize::Medium.pick(HEIGHT), CONTROLS_GAP);
     let right = button + gap + VOLUME_WIDTH;
     let row = [Control::Play, Control::Time, Control::Mute, Control::Volume];
     assert!(right > TIME_MIN_WIDTH);

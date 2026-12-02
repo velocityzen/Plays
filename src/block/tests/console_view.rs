@@ -8,6 +8,7 @@ use crate::player_window::PlayerWindowHandle;
 use crate::player_window::TOOLBAR_SPACE;
 use crate::settings::{PanelLook, Settings};
 use crate::testing::{self, find, fixture};
+use crate::ui::theme::panel;
 
 /// A block playing a clip, its console showing.
 fn console_on(cx: &mut TestAppContext) -> (VisualTestContext, PlayerWindowHandle, Entity<Block>) {
@@ -162,12 +163,13 @@ fn the_console_stays_within_its_block_above_the_controls(cx: &mut TestAppContext
         let room = find(&mut cx, "block-0");
         let console = find(&mut cx, "console");
         assert!(
-            console.origin.x >= room.origin.x + INSET && console.right() <= room.right() - INSET,
+            console.origin.x >= room.origin.x + panel::INSET
+                && console.right() <= room.right() - panel::INSET,
             "{width}×{height}: across, {console:?} in {room:?}"
         );
         assert!(
-            console.origin.y >= room.origin.y + TOP
-                && console.bottom() <= room.bottom() - clearance - INSET,
+            console.origin.y >= room.origin.y + panel::TOP
+                && console.bottom() <= room.bottom() - clearance - panel::INSET,
             "{width}×{height}: down, {console:?} in {room:?}"
         );
     }

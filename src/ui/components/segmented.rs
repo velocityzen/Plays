@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{App, ElementId, Window, div};
 
 use super::{ComponentSize, Sizable};
-use crate::ui::theme::controls::{DISABLED, HEIGHT, PADDING, SEGMENTED_PADDING};
+use crate::ui::theme::controls::{DISABLED, HEIGHT, INNER_PADDING, PADDING};
 use crate::ui::theme::{Theme, radius};
 
 type SelectHandler<T> = Rc<dyn Fn(&T, &mut Window, &mut App) + 'static>;
@@ -69,10 +69,10 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
             .flex()
             .flex_none()
             .flex_wrap()
-            .p(SEGMENTED_PADDING)
-            .gap(SEGMENTED_PADDING)
+            .p(INNER_PADDING)
+            .gap(INNER_PADDING)
             // Round about the segments' corners, the padding away.
-            .superellipse(corner + SEGMENTED_PADDING)
+            .superellipse(corner + INNER_PADDING)
             .bg(theme.surface_active)
             .when(!enabled, |this| this.opacity(DISABLED))
             .children(
@@ -87,7 +87,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
                             .debug_selector(move || format!("{group}-{label}"))
                             .flex()
                             .items_center()
-                            .h(size.pick(HEIGHT) - SEGMENTED_PADDING * 2.)
+                            .h(size.pick(HEIGHT) - INNER_PADDING * 2.)
                             .px(size.pick(PADDING))
                             .superellipse(corner)
                             .when(enabled, |this| this.cursor_pointer())

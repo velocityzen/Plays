@@ -6,7 +6,7 @@ use gpui::{
 
 use super::{ClickHandler, ComponentSize, ControlFrame, Icon, Sizable};
 use crate::ui::theme::controls::{
-    BUTTON_ICON, DISABLED, FILLED_ACTIVE, FILLED_HOVER, FILLED_SHORTCUT, HEIGHT, TINT, TINT_ACTIVE,
+    BUTTON_ICON, DISABLED, FILLED_ACTIVE, FILLED_HOVER, HEIGHT, SECONDARY, TINT, TINT_ACTIVE,
     TINT_HOVER, WIDE_PADDING,
 };
 use crate::ui::theme::{Theme, overlay};
@@ -233,7 +233,7 @@ impl Look {
             border: color,
             text: white(),
             icon: white(),
-            shortcut: white().opacity(FILLED_SHORTCUT),
+            shortcut: white().opacity(SECONDARY),
             hover: color.opacity(FILLED_HOVER),
             active: color.opacity(FILLED_ACTIVE),
             selected: color.opacity(FILLED_ACTIVE),
@@ -278,7 +278,7 @@ impl Look {
                     border: clear,
                     text: accent,
                     icon: accent,
-                    shortcut: accent.opacity(FILLED_SHORTCUT),
+                    shortcut: accent.opacity(SECONDARY),
                     hover: accent.opacity(TINT_HOVER),
                     active: accent.opacity(TINT_ACTIVE),
                     selected: accent.opacity(TINT_ACTIVE),

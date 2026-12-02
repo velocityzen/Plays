@@ -20,10 +20,8 @@ use crate::media::tracks::language_name;
 use crate::settings::Settings;
 use crate::ui::components::{Button, ComponentSize, Icon, MenuRow, Panel, Popover, Sizable as _};
 use crate::ui::text_input::{Edited, TextInput};
-use crate::ui::theme::settings::{
-    LANGUAGE_BUTTON_WIDTH, LANGUAGE_GRIP, LANGUAGE_MENU_MAX_HEIGHT, LANGUAGE_MENU_TOP,
-    LANGUAGE_MENU_WIDTH,
-};
+use crate::ui::theme::menu;
+use crate::ui::theme::settings::{LANGUAGE_BUTTON_WIDTH, LANGUAGE_MENU_WIDTH, MENU_TOP};
 use crate::ui::theme::{Theme, controls, radius};
 
 actions!(language_menu, [AddFirst, Shut]);
@@ -139,7 +137,7 @@ fn row_look(list: List, chosen: &[String], at: usize, theme: &Theme) -> Stateful
                 .min_w_0()
                 .child(
                     Icon::new("grip")
-                        .size(LANGUAGE_GRIP)
+                        .size(controls::BUTTON_ICON[1])
                         .color(theme.text_muted),
                 )
                 .child(
@@ -258,10 +256,7 @@ fn add_language(
                 cx.notify();
             })),
     )
-    .anchor(
-        Corner::TopRight,
-        point(LANGUAGE_BUTTON_WIDTH, LANGUAGE_MENU_TOP),
-    )
+    .anchor(Corner::TopRight, point(LANGUAGE_BUTTON_WIDTH, MENU_TOP))
     .when_some(menu, |this, menu| {
         this.menu(language_menu(menu, chosen, theme, cx))
     })
@@ -315,9 +310,9 @@ fn language_menu(
                 .child(
                     div()
                         .id(SharedString::from(format!("{}-menu", list.id())))
-                        .max_h(LANGUAGE_MENU_MAX_HEIGHT)
+                        .max_h(menu::MAX_HEIGHT)
                         .overflow_y_scroll()
-                        .py_1()
+                        .py(menu::PADDING)
                         .children(rows)
                         .when(none, |this| {
                             this.child(

@@ -8,6 +8,8 @@
 //! The cast button's menu, which says where the block plays, is its
 //! view's (`cast_view`).
 
+use std::time::Duration;
+
 use gpui::{App, Context, Task};
 use stream_server::{Pick, SubtitleSource, TextDrawing};
 
@@ -24,7 +26,13 @@ use crate::media::details::VideoDetails;
 use crate::media::tracks::TrackKind;
 use crate::settings::Settings;
 use crate::ui::theme::UiFont;
-use crate::ui::theme::motion::{CAST_POLL, NEXT_CAST_POLL};
+
+/// How often a casting block looks at what its device last said, which
+/// moves its bar.
+pub(crate) const CAST_POLL: Duration = Duration::from_millis(250);
+/// How often a cast going on with the next file looks whether it's known
+/// yet what that file holds.
+const NEXT_CAST_POLL: Duration = Duration::from_millis(50);
 
 /// A block's cast.
 pub(super) struct Cast {

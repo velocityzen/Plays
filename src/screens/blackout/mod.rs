@@ -19,14 +19,13 @@ mod wayland;
 #[cfg(all(target_os = "linux", not(test)))]
 mod x11;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Bounds, Global, Pixels, Point};
 
 use crate::player_window::PlayerWindowHandle;
 use crate::screens;
 use crate::settings::Settings;
-use crate::ui::theme::motion::{BLACKOUT_PEEK, BLACKOUT_POLL};
 
 /// What a cover can go over: a screen.
 #[derive(Clone, PartialEq, Debug)]
@@ -90,7 +89,7 @@ pub struct Mouse {
 }
 
 /// Which screen the mouse shows: the one it is on, from when it moves or
-/// clicks there until it has rested `BLACKOUT_PEEK`.
+/// clicks there until it has rested `PEEK`.
 #[derive(Default)]
 struct Peek {
     last: Option<(f64, f64)>,
@@ -105,7 +104,7 @@ impl Peek {
         }
         self.last = Some(mouse.at);
         self.stirred
-            .is_some_and(|stirred| now - stirred < BLACKOUT_PEEK)
+            .is_some_and(|stirred| now - stirred < PEEK)
             .then_some(mouse.spot)
     }
 }
@@ -116,13 +115,13 @@ struct Blackout {
     covered: Vec<Area>,
     peek: Peek,
     native: Native,
-    /// Something looks, every `BLACKOUT_POLL`, at what to cover.
+    /// Something looks, every `POLL`, at what to cover.
     watching: bool,
 }
 
 impl Global for Blackout {}
 
-/// Look, every `BLACKOUT_POLL` while the setting is on, at what to cover:
+/// Look, every `POLL` while the setting is on, at what to cover:
 /// while it's off, nothing wakes for it.
 pub fn watch(cx: &mut App) {
     cx.observe_global::<Settings>(start_watching).detach();
@@ -138,7 +137,7 @@ fn start_watching(cx: &mut App) {
     cx.global_mut::<Blackout>().watching = true;
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(BLACKOUT_POLL).await;
+            cx.background_executor().timer(POLL).await;
             let on = cx.update(|cx| {
                 update(cx);
                 let on = cx.global::<Settings>().black_out_screens;
@@ -240,6 +239,12 @@ fn screens(cx: &App) -> Vec<Area> {
 
 #[cfg(all(target_os = "macos", not(test)))]
 use mac::Covers as Native;
+
+/// How often it looks at what to cover.
+pub(crate) const POLL: Duration = Duration::from_millis(100);
+/// How long a covered screen shows after the mouse moved or clicked on it,
+/// as it rests there.
+const PEEK: Duration = Duration::from_secs(3);
 
 /// On Linux, X11's covers or Wayland's, as gpui runs on either.
 #[cfg(all(target_os = "linux", not(test)))]

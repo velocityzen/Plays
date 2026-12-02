@@ -115,8 +115,8 @@ impl Palette {
                 text: white().opacity(0.85),
                 text_muted: white().opacity(0.55),
                 border: white().opacity(0.05),
-                accent: rgb(0x0a84ff).into(),
-                danger: rgb(0xff453a).into(),
+                accent: rgb(system::dark::BLUE).into(),
+                danger: rgb(system::dark::RED).into(),
             }
         } else {
             Self {
@@ -124,10 +124,43 @@ impl Palette {
                 text: black().opacity(0.85),
                 text_muted: black().opacity(0.5),
                 border: black().opacity(0.05),
-                accent: rgb(0x007aff).into(),
-                danger: rgb(0xff3b30).into(),
+                accent: rgb(system::light::BLUE).into(),
+                danger: rgb(system::light::RED).into(),
             }
         }
+    }
+}
+
+/// macOS' system colors, in its light appearance and its dark, which the
+/// standard palette, Settings' badges, the screensaver and the gallery take
+/// theirs from. A badge's white glyph shows on the light appearance's, but
+/// for the grays, whose light ones are nearly white; the screensaver's
+/// logo, on black, takes the dark appearance's.
+pub mod system {
+    pub mod light {
+        pub const RED: u32 = 0xff3b30;
+        pub const ORANGE: u32 = 0xff9500;
+        pub const GREEN: u32 = 0x34c759;
+        pub const MINT: u32 = 0x00c7be;
+        pub const TEAL: u32 = 0x30b0c7;
+        pub const BLUE: u32 = 0x007aff;
+        pub const INDIGO: u32 = 0x5856d6;
+        pub const PURPLE: u32 = 0xaf52de;
+        pub const PINK: u32 = 0xff2d55;
+        pub const BROWN: u32 = 0xa2845e;
+        pub const GRAY: u32 = 0x8e8e93;
+    }
+
+    pub mod dark {
+        pub const RED: u32 = 0xff453a;
+        pub const ORANGE: u32 = 0xff9f0a;
+        pub const YELLOW: u32 = 0xffd60a;
+        pub const GREEN: u32 = 0x30d158;
+        pub const BLUE: u32 = 0x0a84ff;
+        pub const PURPLE: u32 = 0xbf5af2;
+        pub const PINK: u32 = 0xff375f;
+        pub const GRAY2: u32 = 0x636366;
+        pub const GRAY3: u32 = 0x48484a;
     }
 }
 
@@ -244,8 +277,9 @@ pub mod overlay {
     pub fn text() -> Hsla {
         hsla(0.0, 0.0, 1.0, 0.95)
     }
+    /// Text that says less (`controls::SECONDARY`).
     pub fn text_muted() -> Hsla {
-        hsla(0.0, 0.0, 1.0, 0.7)
+        hsla(0.0, 0.0, 1.0, super::controls::SECONDARY)
     }
     pub fn hover() -> Hsla {
         hsla(0.0, 0.0, 1.0, 0.16)
@@ -283,6 +317,16 @@ pub mod backdrop {
     /// The backdrop for a look; none for plain, whose panels are
     /// `overlay::scrim()`.
     pub fn for_look(look: PanelLook) -> Option<BackdropStyle> {
+        let glass = BackdropStyle {
+            blur: px(3.),
+            saturation: 1.25,
+            brightness: 0.6,
+            tint: hsla(0., 0., 0., 0.12),
+            refraction: px(5.),
+            edge: px(6.),
+            rim: 0.55,
+            ..Default::default()
+        };
         let style = match look {
             PanelLook::Plain => return None,
             PanelLook::Frosted => BackdropStyle {
@@ -294,27 +338,13 @@ pub mod backdrop {
                 rim: 0.12,
                 ..Default::default()
             },
-            PanelLook::Glass => BackdropStyle {
-                blur: px(3.),
-                saturation: 1.25,
-                brightness: 0.6,
-                tint: hsla(0., 0., 0., 0.12),
-                refraction: px(5.),
-                edge: px(6.),
-                rim: 0.55,
-                ..Default::default()
-            },
+            PanelLook::Glass => glass,
+            // Glass, its edge brighter, glowing.
             PanelLook::Glow => BackdropStyle {
-                blur: px(3.),
-                saturation: 1.25,
-                brightness: 0.55,
-                tint: hsla(0., 0., 0., 0.15),
-                refraction: px(5.),
-                edge: px(6.),
                 rim: 0.7,
                 glow: 0.8,
                 halo: px(18.),
-                ..Default::default()
+                ..glass
             },
             PanelLook::Tint => BackdropStyle {
                 average: 1.,
@@ -375,13 +405,15 @@ pub mod radius {
     pub const DIALOG: Pixels = px(12.);
     /// Cards: a group of settings, the subtitle preview.
     pub const CARD: [Pixels; 3] = [px(8.), px(10.), px(12.)];
-    /// Menus; cover art has a medium one's corners.
-    pub const MENU: [Pixels; 3] = [px(6.), px(8.), px(10.)];
-    /// Rows in the Settings sidebar.
-    pub const FRAME: Pixels = px(7.);
     /// Buttons, text fields and hotkey chips; the subtitle preview's
     /// picture has a medium one's corners.
     pub const CONTROL: [Pixels; 3] = [px(6.), px(8.), px(10.)];
+    /// Menus, as the controls that open them; cover art has a medium
+    /// one's corners.
+    pub const MENU: [Pixels; 3] = CONTROL;
+    /// Rows of a list that fill as they're picked: the Settings sidebar's,
+    /// the palette's and its chip, the settings file's button.
+    pub const ROW: Pixels = px(8.);
     /// Rows in menus, segments (their frame adds its padding to theirs),
     /// and badges with an icon.
     pub const ITEM: [Pixels; 3] = [px(4.), px(5.), px(6.)];
@@ -389,8 +421,9 @@ pub mod radius {
     pub const BADGE: [Pixels; 3] = [px(3.), px(4.), px(5.)];
 }
 
-/// The room inside panels (`Panel`). A menu's rows keep their own room, so
-/// that its lists scroll and its columns divide from edge to edge.
+/// The room inside panels (`Panel`), and where those over the picture go.
+/// A menu's rows keep their own room, so that its lists scroll and its
+/// columns divide from edge to edge.
 pub mod panel {
     use gpui::{Pixels, px};
 
@@ -402,8 +435,12 @@ pub mod panel {
     /// Between notes shown at once: the one that an update is ready, and
     /// one on what a shortcut did.
     pub const NOTES_GAP: Pixels = px(8.);
-    /// Around the track reel's rows, as much as a menu has around its rows.
-    pub const REEL_PADDING: Pixels = px(4.);
+    /// How far panels over the picture keep from the block's sides and
+    /// bottom: the controls, the console.
+    pub const INSET: Pixels = px(10.);
+    /// Where panels at the block's top go: under the header, and under the
+    /// traffic lights on macOS: notes, the console, cover art.
+    pub const TOP: Pixels = px(44.);
 }
 
 /// How long things take.
@@ -412,46 +449,17 @@ pub mod motion {
 
     /// How long a note on what a shortcut did shows.
     pub const OSD_DURATION: Duration = Duration::from_millis(1200);
-    /// How long, at the end of that, it takes to fade out.
-    pub const OSD_FADE: Duration = Duration::from_millis(200);
-    /// How long the track reel takes to roll to the track picked.
-    pub const REEL_ROLL: Duration = Duration::from_millis(220);
-    /// How long the glow in from a window's edges takes to fade all the
-    /// way in as files are dragged over it, or out as they leave.
-    pub const DROP_GLOW_FADE: Duration = Duration::from_millis(150);
+    /// How long a quick change takes: a note fading out at the end of
+    /// `OSD_DURATION`, the track reel rolling to the track picked, the glow
+    /// in from a window's edges fading all the way in as files are dragged
+    /// over it, or out as they leave.
+    pub const QUICK: Duration = Duration::from_millis(200);
     /// How long the mouse can rest before a playing block's header and
     /// controls fade (and the pointer hides), as if it had left the window.
     pub const MOUSE_IDLE: Duration = Duration::from_millis(2500);
-    /// How long files just opened get to say how big their videos are
-    /// (from a network drive, it can take a while) before their window is
-    /// sized for the ones that have, and how often it looks.
-    pub const FIT_WAIT: Duration = Duration::from_secs(30);
-    pub const FIT_POLL: Duration = Duration::from_millis(50);
     /// How much of the sound's level the speaker shows is kept each frame
     /// as the sound gets quieter; it rises at once.
     pub const LEVEL_FALLOFF: f32 = 0.88;
-    /// How often a casting block looks at what its device last said, which
-    /// moves its bar.
-    pub const CAST_POLL: Duration = Duration::from_millis(250);
-    /// How often a pairing sheet looks at how pairing with its TV goes.
-    pub const PAIRING_POLL: Duration = Duration::from_millis(100);
-    /// How often a cast going on with the next file looks whether it's
-    /// known yet what that file holds.
-    pub const NEXT_CAST_POLL: Duration = Duration::from_millis(50);
-    /// A picture that followed the sound on a device is taken to be where
-    /// the device was when the cast ends, this near, in seconds.
-    pub const END_FOLLOW_SEEK: f64 = 0.25;
-    /// How far into a chapter going to the one before goes back to its
-    /// start instead.
-    pub const CHAPTER_RESTART: f64 = 2.0;
-    /// How often Black out other screens looks at what to cover.
-    pub const BLACKOUT_POLL: Duration = Duration::from_millis(100);
-    /// How long a covered screen shows after the mouse moved or clicked
-    /// on it, as it rests there.
-    pub const BLACKOUT_PEEK: Duration = Duration::from_secs(3);
-    /// How often the screens, and the block in front's cast, are looked at:
-    /// nothing tells when a screen connects, as an AirPlay screen does.
-    pub const SCREENS_POLL: Duration = Duration::from_secs(1);
 }
 
 /// Windows and how blocks fill them.
@@ -534,8 +542,6 @@ pub mod frame {
     pub const BUTTONS_END: Pixels = px(8.);
 }
 
-/// Menu rows, by size (the track menu's, the track reel's and the font
-/// menu's are medium), and where menus go.
 /// An empty window's screensaver: its buttons fade out and its logo
 /// bounces off its edges, taking the next color at each.
 pub mod screensaver {
@@ -549,10 +555,15 @@ pub mod screensaver {
     /// How fast the logo goes, across and down at once, in points a second.
     pub const SPEED: f64 = 90.;
     /// The colors it takes in turn, one per edge it bounces off.
-    pub const COLORS: [u32; 6] = [0xff375f, 0xff9f0a, 0xffd60a, 0x34c759, 0x0a84ff, 0xbf5af2];
+    pub const COLORS: [u32; 6] = {
+        use super::system::dark::*;
+        [PINK, ORANGE, YELLOW, GREEN, BLUE, PURPLE]
+    };
     pub const COLOR_OPACITY: f32 = 0.9;
 }
 
+/// Menu rows, by size (the track menu's, the track reel's and the font
+/// menu's are medium), and where menus go.
 pub mod menu {
     use gpui::{Pixels, px};
 
@@ -560,8 +571,13 @@ pub mod menu {
     pub const ROW_HEIGHT: [Pixels; 3] = [px(22.), px(26.), px(30.)];
     pub const ROW_PADDING: [Pixels; 3] = [px(6.), px(8.), px(10.)];
     pub const CHECK_WIDTH: [Pixels; 3] = [px(12.), px(14.), px(16.)];
-    /// A row's detail while the row is hovered, as an opacity of white.
-    pub const DETAIL_HOVER: f32 = 0.8;
+    /// Above a menu's first row and below its last; the track reel's and
+    /// the palette's lists have as much.
+    pub const PADDING: Pixels = px(4.);
+    /// How far a menu opens from what opens it.
+    pub const GAP: Pixels = px(4.);
+    /// The most a menu is tall before it scrolls.
+    pub const MAX_HEIGHT: Pixels = px(300.);
     /// How far a menu keeps from the window's edges.
     pub const WINDOW_MARGIN: Pixels = px(8.);
 }
@@ -585,11 +601,13 @@ pub mod controls {
     /// An icon on its own, as on an icon button, unless it is given a size.
     pub const ICON: [Pixels; 3] = [px(12.), px(16.), px(20.)];
     /// A filled button's (primary, danger) background when hovered and
-    /// pressed, as an opacity of its color, and its shortcut's text, as one
-    /// of white.
+    /// pressed, as an opacity of its color.
     pub const FILLED_HOVER: f32 = 0.85;
     pub const FILLED_ACTIVE: f32 = 0.7;
-    pub const FILLED_SHORTCUT: f32 = 0.7;
+    /// Text that says less than what it's beside, as an opacity of that
+    /// text's color: a button's shortcut, the detail of a menu row hovered
+    /// or a palette row picked, muted text over the picture.
+    pub const SECONDARY: f32 = 0.75;
     /// A secondary button's tint of the accent, as its opacity: at rest,
     /// hovered, and pressed or selected.
     pub const TINT: f32 = 0.12;
@@ -608,17 +626,16 @@ pub mod controls {
     /// How far above a slider its tip is: over the seek bar, a little above
     /// the controls' panel.
     pub const SLIDER_TIP_GAP: Pixels = px(12.);
-    /// A switch, and the room around its knob, which fills the rest of its
-    /// height.
+    /// A switch.
     pub const SWITCH: [Size<Pixels>; 3] = [
         size(px(28.), px(16.)),
         size(px(36.), px(20.)),
         size(px(44.), px(24.)),
     ];
-    pub const SWITCH_PADDING: Pixels = px(2.);
-    /// The padding in a segmented control, and the gap between segments,
-    /// which fill the rest of its height.
-    pub const SEGMENTED_PADDING: Pixels = px(2.);
+    /// The room between a control's frame and what fills it: a switch's
+    /// knob, a segmented control's segments (and between them), which fill
+    /// the rest of its height, and a color swatch's color, in its ring.
+    pub const INNER_PADDING: Pixels = px(2.);
     /// A badge with an icon, which is square, and its icon; the room on a
     /// badge with a word's sides.
     pub const BADGE: [Pixels; 3] = [px(16.), px(20.), px(24.)];
@@ -630,23 +647,20 @@ pub mod controls {
     /// How close to a text field's right edge the caret may get before the
     /// text scrolls.
     pub const TEXT_SCROLL_MARGIN: Pixels = px(2.);
-    /// Selected text's background, as an opacity of the accent.
-    pub const SELECTION: f32 = 0.3;
+    /// Selected text's background, as an opacity of the accent: as a
+    /// button pressed or selected is tinted.
+    pub const SELECTION: f32 = TINT_ACTIVE;
 }
 
 /// A player's block.
 pub mod player {
     use gpui::{Pixels, Point, point, px};
 
-    /// How far the controls' panel floats from the block's sides and bottom.
-    pub const CONTROLS_INSET: Pixels = px(10.);
-    /// The gap between the seek bar and the buttons under it.
+    /// Between the seek bar and the buttons under it, between those
+    /// buttons, and between them and the time.
     pub const CONTROLS_GAP: Pixels = px(2.);
     /// The volume slider's width.
     pub const VOLUME_WIDTH: Pixels = px(72.);
-    /// Between the buttons under the seek bar, and between them and the
-    /// time.
-    pub const CONTROLS_BUTTON_GAP: Pixels = px(2.);
     /// The least room the time under the seek bar takes, enough for
     /// "0:00 / 0:00": where there's less, it goes before play.
     pub const TIME_MIN_WIDTH: Pixels = px(76.);
@@ -654,12 +668,8 @@ pub mod player {
     pub const TRACK_MENU_OFFSET: Point<Pixels> = point(px(28.), px(-6.));
     /// A column of the track menu, and the track reel.
     pub const TRACK_MENU_WIDTH: Pixels = px(240.);
-    /// The most a column of the track menu is tall; it scrolls beyond.
-    pub const TRACK_MENU_MAX_HEIGHT: Pixels = px(320.);
     /// How bright the tracks before and after the one picked are on the reel.
     pub const REEL_FADED: f32 = 0.4;
-    /// How far from the block's top notes show, below the title bar.
-    pub const NOTE_TOP: Pixels = px(44.);
     /// The most an error message is wide.
     pub const ERROR_MAX_WIDTH: Pixels = px(420.);
     /// The least cover art is wide, square, as its block shrinks; it grows
@@ -689,9 +699,6 @@ pub mod console {
 
     use gpui::{Pixels, px};
 
-    /// Where it sits in the block: under the header, on the left.
-    pub const TOP: Pixels = px(44.);
-    pub const INSET: Pixels = px(12.);
     /// The labels' column, and the most it is wide.
     pub const LABEL_WIDTH: Pixels = px(72.);
     pub const MAX_WIDTH: Pixels = px(560.);
@@ -734,12 +741,14 @@ pub mod gallery {
     /// The width a slider, a meter, a text field or a menu row is given.
     pub const FILL_WIDTH: Pixels = px(200.);
     /// The badges' color.
-    pub const BADGE_COLOR: u32 = 0xff3b30;
+    pub const BADGE_COLOR: u32 = super::system::light::RED;
 }
 
 /// The Settings window.
 pub mod settings {
     use gpui::{Pixels, Size, point, px, size};
+
+    use super::system::{dark, light};
 
     pub const SIDEBAR_WIDTH: Pixels = px(200.);
     /// Room above the sidebar's first row: under the traffic lights on
@@ -747,63 +756,51 @@ pub mod settings {
     pub const SIDEBAR_TOP_MAC: Pixels = px(48.);
     pub const SIDEBAR_TOP: Pixels = px(10.);
     pub const SIDEBAR_ROW_HEIGHT: Pixels = px(30.);
-    /// The sections' badges' colors, macOS's system colors as System Settings has
-    /// them.
-    pub const PLAYBACK_COLOR: u32 = 0x34c759;
-    pub const AUDIO_COLOR: u32 = 0xff375f;
-    pub const MUSIC_MODE_COLOR: u32 = 0xac8e68;
-    pub const VIDEO_COLOR: u32 = 0x0a84ff;
-    pub const SUBTITLES_COLOR: u32 = 0xff9f0a;
-    pub const CASTING_COLOR: u32 = 0x00c7be;
-    pub const SCREENSHOTS_COLOR: u32 = 0xbf5af2;
-    pub const HOTKEYS_COLOR: u32 = 0x5e5ce6;
-    pub const APPEARANCE_COLOR: u32 = 0x8e8e93;
-    /// Red, as Plays' own icon is.
-    pub const DEFAULT_PLAYER_COLOR: u32 = 0xff3b30;
+    /// The sections' badges' colors, macOS' system colors as System
+    /// Settings has them (`system`).
+    pub const PLAYBACK_COLOR: u32 = light::GREEN;
+    pub const AUDIO_COLOR: u32 = light::PINK;
+    pub const MUSIC_MODE_COLOR: u32 = light::BROWN;
+    pub const VIDEO_COLOR: u32 = light::BLUE;
+    pub const SUBTITLES_COLOR: u32 = light::ORANGE;
+    pub const CASTING_COLOR: u32 = light::MINT;
+    pub const SCREENSHOTS_COLOR: u32 = light::PURPLE;
+    pub const HOTKEYS_COLOR: u32 = light::INDIGO;
+    pub const APPEARANCE_COLOR: u32 = light::GRAY;
+    /// As Plays' own icon is.
+    pub const DEFAULT_PLAYER_COLOR: u32 = super::about::ICON_TOP;
     /// Dark, as a terminal is.
-    pub const COMMAND_LINE_COLOR: u32 = 0x48484a;
-    pub const ABOUT_COLOR: u32 = 0x30b0c7;
+    pub const COMMAND_LINE_COLOR: u32 = dark::GRAY3;
+    pub const ABOUT_COLOR: u32 = light::TEAL;
     /// The settings file's badge, at the foot of the sidebar.
-    pub const FILE_COLOR: u32 = 0x636366;
-    /// The settings file's menu, and how far above its row it opens.
+    pub const FILE_COLOR: u32 = dark::GRAY2;
+    /// The settings file's menu.
     pub const FILE_MENU_WIDTH: Pixels = px(200.);
-    pub const FILE_MENU_GAP: Pixels = px(4.);
-    /// The chevron on the settings file's row.
-    pub const FILE_CHEVRON: Pixels = px(12.);
-    /// The pane's title bar, in line with the traffic lights on macOS.
+    /// The pane's title bar, as high as the traffic lights (at
+    /// `layout::TRAFFIC_LIGHTS`) are centered in on macOS.
     pub const TITLE_HEIGHT: Pixels = px(42.);
     /// A slider with its value next to it, and the value's width.
     pub const SLIDER_WIDTH: Pixels = px(200.);
     pub const SLIDER_VALUE_WIDTH: Pixels = px(40.);
-    /// A color swatch, and the room between it and the ring round the one
-    /// picked.
+    /// A color swatch, the one picked in a ring (`controls::INNER_PADDING`
+    /// out).
     pub const SWATCH: Pixels = px(26.);
-    pub const SWATCH_PADDING: Pixels = px(2.);
     /// The most the audio output's name is wide.
     pub const OUTPUT_MAX_WIDTH: Pixels = px(260.);
     /// The audio output button, which its menu lines up with.
     pub const DEVICE_BUTTON_WIDTH: Pixels = px(220.);
-    /// How far below the audio output button's top its menu goes.
-    pub const DEVICE_MENU_TOP: Pixels = px(32.);
     pub const DEVICE_MENU_WIDTH: Pixels = px(300.);
-    /// The most the menu of audio outputs is tall before it scrolls.
-    pub const DEVICE_MENU_MAX_HEIGHT: Pixels = px(320.);
+    /// How far below a medium button's top the menu it opens goes: its
+    /// height (`controls::HEIGHT`), and a menu's gap (`menu::GAP`). The
+    /// audio output's, the font's and the languages' menus go there.
+    pub const MENU_TOP: Pixels = px(32.);
     /// The subtitle font button, which its menu lines up with.
     pub const FONT_BUTTON_WIDTH: Pixels = px(200.);
-    /// How far below the font button's top its menu goes.
-    pub const FONT_MENU_TOP: Pixels = px(32.);
     pub const FONT_MENU_WIDTH: Pixels = px(260.);
-    pub const FONT_MENU_HEIGHT: Pixels = px(280.);
     /// The button that adds a preferred language, which its menu lines up
     /// with.
     pub const LANGUAGE_BUTTON_WIDTH: Pixels = px(160.);
-    /// How far below that button's top its menu goes.
-    pub const LANGUAGE_MENU_TOP: Pixels = px(32.);
     pub const LANGUAGE_MENU_WIDTH: Pixels = px(220.);
-    /// The most the menu of languages is tall before it scrolls.
-    pub const LANGUAGE_MENU_MAX_HEIGHT: Pixels = px(280.);
-    /// The grip before a chosen language, which drags it to another's place.
-    pub const LANGUAGE_GRIP: Pixels = px(14.);
     /// The most a command's hotkey chips take before wrapping.
     pub const HOTKEY_KEYS_MAX_WIDTH: Pixels = px(280.);
     /// The most a credit's license takes in About, such as "MIT OR
@@ -835,25 +832,16 @@ pub mod palette {
     /// The search field: filled, with the magnifier before what's typed.
     pub const FIELD_HEIGHT: Pixels = px(40.);
     pub const FIELD_RADIUS: Pixels = px(10.);
-    pub const SEARCH_ICON: Pixels = px(16.);
     /// How far the field keeps from the card's sides, and the rows from
     /// the list's: the row picked is as wide as the field.
     pub const INSET: Pixels = px(8.);
     /// A row's height, and a heading's.
     pub const ROW_HEIGHT: Pixels = px(32.);
-    /// The row picked's corners, and the chip's in the field.
-    pub const ROW_RADIUS: Pixels = px(8.);
     /// How many rows and headings show before the list scrolls.
     pub const ROWS: usize = 12;
-    /// Above the first row and below the last.
-    pub const LIST_PADDING: Pixels = px(6.);
     /// How far it keeps from the window's sides and bottom: in a window too
     /// short for all its rows, it ends there, and the list scrolls.
     pub const MARGIN: Pixels = px(16.);
-    /// Where a check goes, before the name.
-    pub const CHECK_WIDTH: Pixels = px(14.);
-    /// A detail's opacity, white on the row picked.
-    pub const DETAIL_SELECTED: f32 = 0.8;
     /// A keycap's corners, in the footer.
     pub const KEYCAP_RADIUS: Pixels = px(5.);
 }
@@ -868,3 +856,7 @@ pub mod dialog {
     /// How dark the window behind it gets.
     pub const BACKDROP: f32 = 0.45;
 }
+
+#[cfg(test)]
+#[path = "tests/theme.rs"]
+mod tests;

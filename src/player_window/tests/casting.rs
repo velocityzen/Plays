@@ -14,6 +14,7 @@ use serde_json::json;
 use super::open;
 use crate::api::{self, Invocation, Target};
 use crate::block::Block;
+use crate::block::CAST_POLL;
 use crate::cast::fake::{Call, FakeTarget, KIND};
 use crate::cast::target::{Load, State};
 use crate::cast::{Casting, Device, Shows};
@@ -23,7 +24,6 @@ use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
 use crate::testing::view_of;
 use crate::testing::{self, OPEN_WAIT, click, find, hover, painted, press, shows};
-use crate::ui::theme::motion::CAST_POLL;
 
 #[cfg(target_os = "macos")]
 #[path = "casting+macos.rs"]

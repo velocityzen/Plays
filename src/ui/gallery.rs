@@ -24,6 +24,7 @@ use super::theme::gallery::{
     BADGE_COLOR, FILL_WIDTH, LABEL_WIDTH, SIZE_WIDTH, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
 use super::theme::layout::TRAFFIC_LIGHTS;
+use super::theme::menu;
 use super::theme::text::TextStyle;
 
 /// Every size, in the order each row shows them.
@@ -414,7 +415,7 @@ impl GalleryView {
                 });
             let panel = Panel::new()
                 .w(FILL_WIDTH)
-                .py_1()
+                .py(menu::PADDING)
                 .with_size(size)
                 .children(rows);
             if overlay { panel.overlay() } else { panel }.into_any_element()

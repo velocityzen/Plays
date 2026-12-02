@@ -12,7 +12,8 @@ use crate::media::decoder::MediaInfo;
 use crate::media::tracks::TrackKind;
 use crate::ui::components::{MenuRow, Panel};
 use crate::ui::theme::Theme;
-use crate::ui::theme::player::{TRACK_MENU_MAX_HEIGHT, TRACK_MENU_WIDTH};
+use crate::ui::theme::menu;
+use crate::ui::theme::player::TRACK_MENU_WIDTH;
 use crate::ui::theme::text::TextStyle;
 
 impl BlockControlsView {
@@ -41,7 +42,7 @@ impl BlockControlsView {
             let selected = info.selected(kind);
             let mut list = div()
                 .id(heading)
-                .max_h(TRACK_MENU_MAX_HEIGHT)
+                .max_h(menu::MAX_HEIGHT)
                 .overflow_y_scroll()
                 .pb_1();
             for choice in &choices {
@@ -82,16 +83,20 @@ impl BlockControlsView {
 /// Below the subtitles, the row that shows their forced events alone
 /// or all of them.
 fn forced_row(info: &MediaInfo, theme: &Theme, cx: &Context<BlockView>) -> Div {
-    div().border_t_1().border_color(theme.border).py_1().child(
-        MenuRow::new("forced", "Forced only")
-            .checked(info.forced_subtitles)
-            .mx_1()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.controls.tracks_open = false;
-                cx.notify();
-                this.send("block.subtitles.forced.toggle", Value::Null, cx);
-            })),
-    )
+    div()
+        .border_t_1()
+        .border_color(theme.border)
+        .py(menu::PADDING)
+        .child(
+            MenuRow::new("forced", "Forced only")
+                .checked(info.forced_subtitles)
+                .mx_1()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.controls.tracks_open = false;
+                    cx.notify();
+                    this.send("block.subtitles.forced.toggle", Value::Null, cx);
+                })),
+        )
 }
 
 /// The command that plays a track of `kind`.

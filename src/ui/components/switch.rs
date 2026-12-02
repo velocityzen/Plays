@@ -3,7 +3,7 @@ use gpui::{App, ElementId, Window, div, white};
 
 use super::{ComponentSize, Sizable};
 use crate::ui::theme::Theme;
-use crate::ui::theme::controls::{DISABLED, SWITCH, SWITCH_PADDING};
+use crate::ui::theme::controls::{DISABLED, INNER_PADDING, SWITCH};
 
 type ToggleHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
@@ -64,7 +64,7 @@ impl RenderOnce for Switch {
             .when(on, |this| this.justify_end())
             .w(size.width)
             .h(size.height)
-            .p(SWITCH_PADDING)
+            .p(INNER_PADDING)
             .rounded_full()
             .bg(if on { theme.accent } else { theme.track })
             .map(|this| {
@@ -78,7 +78,7 @@ impl RenderOnce for Switch {
             })
             .child(
                 div()
-                    .size(size.height - SWITCH_PADDING * 2.)
+                    .size(size.height - INNER_PADDING * 2.)
                     .rounded_full()
                     .bg(white()),
             )

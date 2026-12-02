@@ -21,8 +21,9 @@ use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::settings::{MusicMode, Settings, Visualizer};
 use crate::ui::components::{ComponentSize, Icon};
+use crate::ui::theme::panel;
 use crate::ui::theme::player::{
-    COVER_MIN_SIZE, ERROR_MAX_WIDTH, NO_COVER_ICON_SCALE, NO_COVER_SCALE, NOTE_TOP, PIP_ICON,
+    COVER_MIN_SIZE, ERROR_MAX_WIDTH, NO_COVER_ICON_SCALE, NO_COVER_SCALE, PIP_ICON,
 };
 use crate::ui::theme::{Theme, radius};
 
@@ -129,7 +130,7 @@ impl BlockView {
             .justify_center()
             .gap_3()
             .px_4()
-            .pt(NOTE_TOP)
+            .pt(panel::TOP)
             .pb(controls_view::height(info.live))
             .children(match mode.visualizer {
                 Visualizer::Speaker => Some(speaker(self.level, theme.speaker)),

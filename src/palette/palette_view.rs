@@ -30,10 +30,13 @@ use crate::settings::fields;
 use crate::settings::window::installed_fonts;
 use crate::ui::components::{Icon, Panel};
 use crate::ui::text_input::{Edited, TextInput};
+use crate::ui::theme::controls;
+use crate::ui::theme::menu;
 use crate::ui::theme::palette::{
-    CHECK_WIDTH, DETAIL_SELECTED, FIELD_HEIGHT, FIELD_RADIUS, INSET, KEYCAP_RADIUS, LIST_PADDING,
-    MARGIN, RADIUS, ROW_HEIGHT, ROW_RADIUS, ROWS, SEARCH_ICON, WIDTH as PALETTE_WIDTH,
+    FIELD_HEIGHT, FIELD_RADIUS, INSET, KEYCAP_RADIUS, MARGIN, RADIUS, ROW_HEIGHT, ROWS,
+    WIDTH as PALETTE_WIDTH,
 };
+use crate::ui::theme::radius;
 use crate::ui::theme::text::TextStyle;
 use crate::ui::theme::{Theme, dialog};
 
@@ -387,7 +390,7 @@ impl PaletteView {
                     .flex_none()
                     .child(
                         Icon::new("search")
-                            .size(SEARCH_ICON)
+                            .size(controls::ICON[1])
                             .color(theme.text_muted),
                     ),
             )
@@ -398,7 +401,7 @@ impl PaletteView {
                         .flex_none()
                         .px_2()
                         .py_0p5()
-                        .superellipse(ROW_RADIUS)
+                        .superellipse(radius::ROW)
                         .bg(theme.surface_active)
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
@@ -505,8 +508,8 @@ impl PaletteView {
             )
             .track_scroll(self.scroll.clone())
             .w_full()
-            .h(ROW_HEIGHT * lines.min(ROWS) as f32 + LIST_PADDING * 2.)
-            .py(LIST_PADDING)
+            .h(ROW_HEIGHT * lines.min(ROWS) as f32 + menu::PADDING * 2.)
+            .py(menu::PADDING)
             .into_any_element()
         } else if typing {
             div().into_any_element()
@@ -542,7 +545,7 @@ impl PaletteView {
                 .pb_1()
                 .text_label()
                 .text_color(theme.text_muted)
-                .child(div().flex_none().w(CHECK_WIDTH))
+                .child(div().flex_none().w(menu::CHECK_WIDTH[1]))
                 .child(heading),
         )
     }
@@ -552,7 +555,7 @@ impl PaletteView {
         let row = &palette.rows[ix];
         let selected = ix == palette.selected;
         let muted = if selected {
-            white().opacity(DETAIL_SELECTED)
+            white().opacity(controls::SECONDARY)
         } else {
             theme.text_muted
         };
@@ -584,7 +587,7 @@ impl PaletteView {
             .id(id)
             .debug_selector(move || selector.to_string())
             .items_center()
-            .superellipse(ROW_RADIUS)
+            .superellipse(radius::ROW)
             .cursor_pointer()
             .when(selected, |this| this.bg(accent).text_color(white()))
             // What's pointed at is picked: what Return runs.
@@ -602,7 +605,7 @@ impl PaletteView {
             .child(
                 div()
                     .flex_none()
-                    .w(CHECK_WIDTH)
+                    .w(menu::CHECK_WIDTH[1])
                     .when(check, |this| this.child("✓")),
             )
             .child(

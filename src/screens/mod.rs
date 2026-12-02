@@ -13,10 +13,15 @@
 //! of Plays' window in front, or with the mouse when none is. A window's
 //! bounds are relative to its screen, as gpui opens and reports them.
 
+use std::time::Duration;
+
 use gpui::{App, Bounds, DisplayId, Global, Pixels, Size, Window, point};
 
 use crate::ui::theme::layout::WINDOW_GAP;
-use crate::ui::theme::motion::SCREENS_POLL;
+
+/// How often the screens, and the block in front's cast, are looked at:
+/// nothing tells when a screen connects, as an AirPlay screen does.
+pub const POLL: Duration = Duration::from_secs(1);
 
 /// A screen, as the system names it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -73,14 +78,14 @@ pub fn remember(screens: Vec<Screen>, cx: &mut App) {
     cx.set_global(Connected(screens));
 }
 
-/// Look at the screens every `SCREENS_POLL`, and draw the windows again
+/// Look at the screens every `POLL`, and draw the windows again
 /// when one comes or goes.
 pub fn watch(cx: &mut App) {
     let now = list(cx);
     cx.set_global(Connected(now));
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(SCREENS_POLL).await;
+            cx.background_executor().timer(POLL).await;
             let looked = cx.update(|cx| {
                 let now = list(cx);
                 if cx.global::<Connected>().0 != now {

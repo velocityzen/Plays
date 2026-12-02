@@ -198,7 +198,7 @@ impl SettingsView {
                     .gap_2()
                     .h(SIDEBAR_ROW_HEIGHT)
                     .px_1p5()
-                    .superellipse(radius::FRAME)
+                    .superellipse(radius::ROW)
                     .text_sm()
                     // As tall as the row, for the pane's title to sit on
                     // the first's baseline.

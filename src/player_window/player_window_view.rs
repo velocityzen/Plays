@@ -28,8 +28,8 @@ use crate::settings::Settings;
 use crate::ui::frame::framed;
 use crate::ui::theme::Theme;
 use crate::ui::theme::layout::DROP_GLOW;
-use crate::ui::theme::motion::DROP_GLOW_FADE;
-use crate::ui::theme::player::NOTE_TOP;
+use crate::ui::theme::motion::QUICK;
+use crate::ui::theme::panel;
 
 /// Draws a player window, its root view.
 pub struct PlayerWindowView {
@@ -296,7 +296,7 @@ impl Render for PlayerWindowView {
                 this.child(
                     div()
                         .absolute()
-                        .top(toolbar_space(window) + NOTE_TOP)
+                        .top(toolbar_space(window) + panel::TOP)
                         .left_0()
                         .w_full()
                         .flex()
@@ -338,7 +338,7 @@ fn drop_glow(color: Hsla) -> Div {
 }
 
 /// How far something is in, from 0 (gone) to 1, as it fades in or out
-/// over `DROP_GLOW_FADE`.
+/// over `QUICK`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Fade {
     /// Whether it's fading in, or out.
@@ -376,10 +376,10 @@ impl Fade {
 }
 
 /// How far in something is that set off from `from` toward in (`shown`)
-/// or out `elapsed` ago: the whole way takes `DROP_GLOW_FADE`, and part of
+/// or out `elapsed` ago: the whole way takes `QUICK`, and part of
 /// it that part.
 pub(super) fn faded(from: f32, shown: bool, elapsed: Duration) -> f32 {
-    let step = elapsed.as_secs_f32() / DROP_GLOW_FADE.as_secs_f32();
+    let step = elapsed.as_secs_f32() / QUICK.as_secs_f32();
     if shown {
         (from + step).min(1.)
     } else {
