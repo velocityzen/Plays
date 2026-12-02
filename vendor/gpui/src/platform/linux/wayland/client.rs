@@ -1974,7 +1974,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     drop(pipe.write);
 
                     let read_task = state.common.background_executor.spawn(async {
-                        let buffer = unsafe { read_fd(fd)? };
+                        // Plays: `read_fd` gives up on a source that never sends.
+                        let buffer = read_fd(fd)?;
                         let text = String::from_utf8(buffer)?;
                         anyhow::Ok(text)
                     });
