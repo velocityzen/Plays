@@ -16,10 +16,9 @@ GPU-accelerated UI framework.
 
 ### Playback
 
-- Any number of files and folders, side by side in a grid, or one after
-  another in one block as a playlist
-- Playlist files (`.m3u`, `.m3u8`, `.pls`), on disk or over HTTP, each in
-  one block
+- It plays files and folders, side by side in a grid, or one after
+  another as a playlist
+- Playlist files (`.m3u`, `.m3u8`, `.pls`), on disk or over HTTP
 - Streams: HTTP(S), HLS, DASH, RTMP, RTSP. A live one paused at its live
   edge plays on from where it is now; a live HLS one seeks back as far as
   its server keeps, any other as far as it was recorded (2 GB by default,
@@ -32,55 +31,13 @@ GPU-accelerated UI framework.
   MV-HEVC too; VA-API, NVDEC or VDPAU on Linux
 - Chapters, and Skip Intro, Skip Credits and Next Episode where they
   mark them
-- Previous and next file in the folder or playlist
-- The next episode in the folder once one ends, numbered one more,
-  padded or not, as Settings → Playback says
-- A countdown over a video's last 15 seconds to the next file, for one
-  over a minute long, its cross to stay on this one
-- Open Recent
+- Binge Mode
 - Files resume where they were left, with their tracks, picture
   adjustments and delays
-- Music Mode for audio files: cover art, title, artist, album and quality,
-  over a speaker moving with the sound; the speaker and quality can be off
-- The screen stays awake while video plays
+- Music Mode for audio files: cover art, title, artist, album and quality
 - Play, pause, seek, step, mute, and change the volume, speed, tracks,
   subtitles and picture of every block in a window, or in every window, at once
-
-### Picture
-
-- HDR10, HDR10+, HLG and Dolby Vision (profiles 5 and 20, and profile 7's
-  enhancement layer, too): brighter than SDR white on macOS (EDR), tone
-  mapped elsewhere, by each scene's peak where HDR10+ or Dolby Vision
-  gives it
-- Rotate, flip, aspect ratio and crop
-- Gamma for SDR and for HDR
-- Fit or fill
-
-### Tracks and subtitles
-
-- Switch audio, subtitle and video tracks
-- Text subtitles (SRT, ASS, WebVTT, MP4 timed text, TTML, SAMI, MicroDVD,
-  SubViewer, MPL2 and more), styled in Settings, or in the fonts, sizes,
-  colors and places their files give them; underlined, struck out and
-  lined up left or right as they say
-- ASS and SSA in their own fonts and sizes run by run, the fonts they or
-  the file bring too, colors, outlines, places and karaoke, moving,
-  fading, changing, turned, slanted, stretched, blurred, drawn and clipped
-  as they say
-- WebVTT cues where their settings and regions put them, styled by their
-  STYLE blocks; MP4 timed text in its box, scrolling through it, with its
-  karaoke, highlights and blinking
-- Bitmap subtitles (PGS, VobSub, DVB)
-- Forced subtitles only, from PGS and VobSub: where nothing else shows, in
-  the audio's language
-- Subtitle files beside the video, and a video's own text tracks, in
-  legacy encodings too
-- Closed captions (CEA-608 and CEA-708): a track of their own, an `.scc`
-  file, or carried in the video
-- Preferred audio and subtitle languages, found by typing and dragged into
-  order
-- Audio and subtitle delay
-- The languages and delays picked in a file go on to the next
+- [Lua scripts](docs/lua.md)
 
 ### Windows and blocks
 
@@ -96,7 +53,38 @@ GPU-accelerated UI framework.
 - A narrow block's controls keep those wanted most, the skips together
 - Frosted, glass, glow, tint or plain overlays
 - Picture in Picture (macOS 12 and later)
-- A screensaver in an empty window
+
+### Picture
+
+- HDR10, HDR10+, HLG and Dolby Vision (profiles 5 and 20, and profile 7's
+  enhancement layer, too): brighter than SDR white on macOS (EDR), tone
+  mapped elsewhere, by each scene's peak where HDR10+ or Dolby Vision
+  gives it
+- Rotate, flip, aspect ratio and crop
+- Gamma for SDR and for HDR
+- Fit or fill
+
+### Tracks and subtitles
+
+- Text subtitles (SRT, ASS, WebVTT, MP4 timed text, TTML, SAMI, MicroDVD,
+  SubViewer, MPL2 and more)
+- ASS and SSA in their own fonts and sizes run by run, the fonts they or
+  the file bring too, colors, outlines, places and karaoke, moving,
+  fading, changing, turned, slanted, stretched, blurred, drawn and clipped
+  as they say
+- WebVTT cues where their settings and regions put them, styled by their
+  STYLE blocks; MP4 timed text in its box, scrolling through it, with its
+  karaoke, highlights and blinking
+- Bitmap subtitles (PGS, VobSub, DVB)
+- Forced subtitles only, from PGS and VobSub: where nothing else shows, in
+  the audio's language
+- Subtitle files beside the video, and a video's own text tracks, in
+  legacy encodings too
+- Closed captions (CEA-608 and CEA-708): a track of their own, an `.scc`
+  file, or carried in the video
+- Preferred audio and subtitle languages
+- Audio and subtitle delay
+- The languages and delays picked in a file go on to the next
 
 ### Displays and sound
 
@@ -144,8 +132,6 @@ GPU-accelerated UI framework.
 - Settings in a JSON file you can export, import and reset
 - Plays as the default player, for the formats you pick in Settings
 - Updates itself from a signed feed, downloading only what changed where it can
-- A menu bar on macOS, a toolbar on Linux; on GNOME, rounded windows
-  resized from their edges, each with a title bar to move and close it
 
 ## Getting Plays
 
@@ -317,21 +303,21 @@ don't allow is in [docs/failures.md](docs/failures.md).
 Tested with pretend devices; checked with real ones (✅), not yet (⬜), or
 not on that system (—):
 
-| Device | macOS | Linux |
-| --- | --- | --- |
-| Bluetooth headphones | ✅ | ⬜ |
-| AirPlay 2 speaker | ✅ | ⬜ |
-| AirPlay 1 speaker, such as an AirPort Express | ⬜ | ⬜ |
-| Apple TV | ✅ | ⬜ |
-| TV of another make with AirPlay | ✅ | ⬜ |
-| Chromecast | ⬜ | ⬜ |
-| Google TV | ⬜ | ⬜ |
-| Nest speaker or display | ⬜ | ⬜ |
-| DLNA speaker | ✅ | ⬜ |
-| DLNA TV | ✅ | ⬜ |
-| A TV's speakers, for a window sent to it | ⬜ | — |
-| A Studio Display's speakers, for a window sent or dragged to it | ✅ | — |
-| A monitor's HDMI output with no speakers, set to Never | ✅ | — |
+| Device                                                          | macOS | Linux |
+| --------------------------------------------------------------- | ----- | ----- |
+| Bluetooth headphones                                            | ✅    | ⬜    |
+| AirPlay 2 speaker                                               | ✅    | ⬜    |
+| AirPlay 1 speaker, such as an AirPort Express                   | ⬜    | ⬜    |
+| Apple TV                                                        | ✅    | ⬜    |
+| TV of another make with AirPlay                                 | ✅    | ⬜    |
+| Chromecast                                                      | ⬜    | ⬜    |
+| Google TV                                                       | ⬜    | ⬜    |
+| Nest speaker or display                                         | ⬜    | ⬜    |
+| DLNA speaker                                                    | ✅    | ⬜    |
+| DLNA TV                                                         | ✅    | ⬜    |
+| A TV's speakers, for a window sent to it                        | ⬜    | —     |
+| A Studio Display's speakers, for a window sent or dragged to it | ✅    | —     |
+| A monitor's HDMI output with no speakers, set to Never          | ✅    | —     |
 
 Checked with: an Apple TV 4K, HDR10 playing, not yet seen to be in HDR;
 a VisionMaster projector, a Google TV, over AirPlay, and over DLNA in
