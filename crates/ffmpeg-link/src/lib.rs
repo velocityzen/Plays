@@ -50,20 +50,25 @@ pub fn link() {
         }
     }
     seen.reverse();
-    // Link arguments go after every library on the command line, so GNU ld
-    // links FFmpeg's libraries again, in order, then what they need. Apple's
-    // linker doesn't mind the order, and warns about libraries given twice,
-    // as FFmpeg's are and libSystem's (threads and math) would be.
-    for arg in seen {
-        let ffmpeg = LIBRARIES.iter().any(|name| arg == [format!("-l{name}")]);
-        let system = arg == ["-lm"] || arg == ["-pthread"];
-        if !(apple && (ffmpeg || system)) {
-            for part in arg {
-                println!("cargo:rustc-link-arg={part}");
-            }
+    for arg in seen.into_iter().filter(|arg| passed(arg, apple)) {
+        for part in arg {
+            println!("cargo:rustc-link-arg={part}");
         }
     }
     link_compiler_runtime();
+}
+
+/// Whether one of FFmpeg's link arguments goes to the linker. Link arguments
+/// go after every library on the command line, so GNU ld links FFmpeg's
+/// libraries again, in order, then what they need. Apple's linker doesn't
+/// mind the order, and warns about libraries given twice, as FFmpeg's are
+/// and libSystem's math would be. `-pthread` goes to neither: Rust links
+/// threads itself, with `-nodefaultlibs`, which leaves `-pthread` nothing to
+/// do, and clang warns that it went unused.
+fn passed(arg: &[String], apple: bool) -> bool {
+    let ffmpeg = LIBRARIES.iter().any(|name| arg == [format!("-l{name}")]);
+    let math = arg == ["-lm"];
+    arg != ["-pthread"] && !(apple && (ffmpeg || math))
 }
 
 /// The C compiler's runtime library, which FFmpeg and dav1d call into: on
