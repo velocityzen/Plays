@@ -1260,6 +1260,20 @@ fn parses_ass_markup() {
     assert_eq!(parse_ass(r" \N "), None);
     // An unclosed brace is just text.
     assert_eq!(parse_ass("a { b").unwrap().text, "a { b");
+    assert_eq!(parse_ass("{\\i1}a { b {").unwrap().text, "a { b {");
+}
+
+#[test]
+fn a_line_of_braces_none_closes_is_read_in_one_go() {
+    // Each looked for a close to the end, a million would take minutes.
+    let braces = "{".repeat(1_000_000);
+    let began = std::time::Instant::now();
+    assert_eq!(parse_ass(&braces).unwrap().text.len(), braces.len());
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
 }
 
 #[test]

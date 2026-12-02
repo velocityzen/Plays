@@ -109,6 +109,7 @@ pub mod sys {
 
     /// `AVDOVIRpuDataHeader`.
     #[repr(C)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct RpuDataHeader {
         pub rpu_type: u8,
         pub rpu_format: u16,
@@ -132,6 +133,7 @@ pub mod sys {
 
     /// `AVDOVIReshapingCurve`.
     #[repr(C)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct ReshapingCurve {
         pub num_pivots: u8,
         pub pivots: [u16; MAX_PIECES + 1],
@@ -149,7 +151,7 @@ pub mod sys {
     /// `AVDOVINLQParams`: how a component's enhancement layer is
     /// dequantized, in fixed point with `coef_log2_denom` bits of fraction.
     #[repr(C)]
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct NlqParams {
         pub nlq_offset: u16,
         pub vdr_in_max: u64,
@@ -159,6 +161,7 @@ pub mod sys {
 
     /// `AVDOVIDataMapping`.
     #[repr(C)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct DataMapping {
         pub vdr_rpu_id: u8,
         pub mapping_color_space: u8,

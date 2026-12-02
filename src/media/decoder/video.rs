@@ -17,7 +17,7 @@ use super::convert::{Scaler, convert, output_size, set_aspect};
 use super::demux::packet_time;
 use super::layers::{Found, Layers};
 use super::{Session, StreamInfo, VideoFrame, codec_name};
-use crate::media::enhancement::Composer;
+use crate::media::enhancement::Composing;
 use crate::media::hwaccel;
 use crate::media::orientation::Orientation;
 use crate::media::picture::Picture;
@@ -101,6 +101,8 @@ struct Pictures {
     downloaded: frame::Video,
     /// The last frame composed of Dolby Vision's two layers.
     composed: frame::Video,
+    /// How the frames before were composed, kept for the next.
+    composing: Composing,
     /// Whether composing has failed, said once.
     failed: bool,
 }
@@ -215,6 +217,7 @@ impl VideoDecoder {
                 },
                 downloaded: frame::Video::empty(),
                 composed: frame::Video::empty(),
+                composing: Composing::default(),
                 failed: false,
             },
             decoded: frame::Video::empty(),
@@ -609,7 +612,10 @@ impl Pictures {
         };
         // The RPU comes with the base layer in one track, with the
         // enhancement layer in two.
-        let composer = Composer::of(base).or_else(|| Composer::of(enhancement))?;
+        let composer = match self.composing.of(base) {
+            Some(composer) => composer,
+            None => self.composing.of(enhancement)?,
+        };
         if let Err(err) = composer.compose(base, enhancement, &mut self.composed) {
             if !std::mem::replace(&mut self.failed, true) {
                 log::warn!("{}: {err:#}; showing the base layer", session.name);

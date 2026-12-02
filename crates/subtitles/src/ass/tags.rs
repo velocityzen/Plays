@@ -688,15 +688,19 @@ impl Tagged {
         };
         let mut pen = Pen::default();
         let mut rest = source;
+        // Once no brace is left to close one, none is for any after it:
+        // not looked for again, for each, to the end.
+        let mut closes = true;
         while let Some(c) = rest.chars().next() {
-            if c == '{'
-                && let Some(close) = rest.find('}')
-            {
-                for (name, value) in tags(&rest[1..close]) {
-                    line.tag(script, style, &mut pen, (name, value));
+            if c == '{' && closes {
+                if let Some(close) = rest.find('}') {
+                    for (name, value) in tags(&rest[1..close]) {
+                        line.tag(script, style, &mut pen, (name, value));
+                    }
+                    rest = &rest[close + 1..];
+                    continue;
                 }
-                rest = &rest[close + 1..];
-                continue;
+                closes = false;
             }
             if pen.scale > 0 {
                 // A drawing, as far as the next brace: past this one, if

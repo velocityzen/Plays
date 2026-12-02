@@ -170,6 +170,23 @@ pub(crate) struct VideoSettings<'a> {
     pub global_header: bool,
 }
 
+/// `spare` to make a frame of `format` at `width` × `height` in, where it's
+/// one and nothing else holds its pixels (an encoder may, till it's done
+/// with them), else a new one.
+fn reused(spare: Option<frame::Video>, format: Pixel, width: u32, height: u32) -> frame::Video {
+    match spare {
+        Some(spare)
+            if (spare.format(), spare.width(), spare.height()) == (format, width, height)
+                // SAFETY: the frame is valid, and only read, as FFmpeg's
+                // own callers do through a pointer it takes as mutable.
+                && unsafe { ffi::av_frame_is_writable(spare.as_ptr().cast_mut()) } > 0 =>
+        {
+            spare
+        }
+        _ => frame::Video::new(format, width, height),
+    }
+}
+
 /// Scaling, and the format and size it scales from and the size it scales
 /// to.
 type Scaler = (scaling::Context, (Pixel, u32, u32), (u32, u32));
@@ -189,6 +206,9 @@ pub(crate) struct VideoEncoder {
     converter: Option<Box<hdr::Converter>>,
     /// Whether that conversion failed, after which frames are only scaled.
     conversion_failed: bool,
+    /// The last frame encoded, to scale the next into once the encoder's
+    /// let it go: a 4K frame is 25 MB to take and fault in each time.
+    spare: Option<frame::Video>,
     /// Where frames go on their way to the encoder.
     upload: os::Upload,
     /// The subtitles drawn into its frames, blended into each.
@@ -284,6 +304,7 @@ impl VideoEncoder {
             reshapes: settings.reshapes,
             converter: None,
             conversion_failed: false,
+            spare: None,
             upload,
             layer: Layer::new((settings.width, settings.height)),
             square,
@@ -373,8 +394,8 @@ impl VideoEncoder {
             .map_err(|err| Error::Encode(format!("scaling: {err}")))?;
             self.scaler = Some((scaler, source, (width, height)));
         }
+        let mut frame = reused(self.spare.take(), self.format, width, height);
         let (scaler, ..) = self.scaler.as_mut().expect("the scaler was just made");
-        let mut frame = frame::Video::new(self.format, width, height);
         scaler
             .run(decoded, &mut frame)
             .map_err(|err| Error::Encode(format!("scaling: {err}")))?;
@@ -390,8 +411,8 @@ impl VideoEncoder {
         width: u32,
         height: u32,
     ) -> Option<frame::Video> {
+        let mut frame = reused(self.spare.take(), self.format, width, height);
         let converter = self.converter.get_or_insert_with(Box::default);
-        let mut frame = frame::Video::new(self.format, width, height);
         if let Err(err) = converter.run(decoded, conversion, &mut frame) {
             log::warn!("HDR video can't be converted, so it's only scaled: {err}");
             self.converter = None;
@@ -412,12 +433,15 @@ impl VideoEncoder {
             picture::Type::None
         });
 
-        if let Some(sent) = self.upload.send(&mut self.encoder, &mut frame, &self.layer) {
-            return sent;
-        }
-        self.encoder
-            .send_frame(&frame)
-            .map_err(|err| Error::Encode(format!("encoding: {err}")))
+        let sent = match self.upload.send(&mut self.encoder, &mut frame, &self.layer) {
+            Some(sent) => sent,
+            None => self
+                .encoder
+                .send_frame(&frame)
+                .map_err(|err| Error::Encode(format!("encoding: {err}"))),
+        };
+        self.spare = Some(frame);
+        sent
     }
 
     pub fn send_eof(&mut self) -> Result<(), Error> {

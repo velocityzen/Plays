@@ -124,6 +124,8 @@ pub struct Composer {
     /// Each component's residual for every enhancement layer code.
     residuals: [Vec<i32>; 3],
     peak_nits: Option<f32>,
+    /// What of the RPU it's of, which another frame's may say again.
+    made_of: Box<(sys::RpuDataHeader, sys::DataMapping)>,
 }
 
 impl Composer {
@@ -131,10 +133,18 @@ impl Composer {
     /// this can compose: one residual over the whole picture, dequantized
     /// linearly with a dead zone, onto Y'CbCr.
     pub fn of(frame: &frame::Video) -> Option<Self> {
-        let rpu = ffmpeg_safe::rpu(frame)?;
+        Self::of_rpu(&ffmpeg_safe::rpu(frame)?)
+    }
+
+    fn of_rpu(rpu: &ffmpeg_safe::Rpu) -> Option<Self> {
         let mut composer = Self::new(rpu.header, rpu.mapping, rpu.color)?;
-        composer.peak_nits = ::hdr::rpu_peak(&rpu);
+        composer.peak_nits = ::hdr::rpu_peak(rpu);
         Some(composer)
+    }
+
+    /// Whether it composes as `rpu` says, but for the peak.
+    fn is_of(&self, rpu: &ffmpeg_safe::Rpu) -> bool {
+        *self.made_of == (rpu.header.clone(), rpu.mapping.clone())
     }
 
     fn new(
@@ -200,6 +210,7 @@ impl Composer {
             nlq,
             residuals,
             peak_nits: ::hdr::mastered_peak(color),
+            made_of: Box::new((header.clone(), mapping.clone())),
         })
     }
 
@@ -240,15 +251,15 @@ impl Composer {
             let layer = Codes::of(&el.0[c]);
             let (plane, stride) =
                 ffmpeg_safe::plane_mut(out, c).context("the frame made for it has no plane")?;
-            picture::in_rows(plane, stride, |y, row| {
-                let el_row = if upscale {
-                    enhancement_row_upscaled(&layer, c > 0, y, width)
+            picture::in_rows_with(plane, stride, Rows::default, |rows, y, row| {
+                if upscale {
+                    enhancement_row_upscaled(&layer, c > 0, y, width, rows);
                 } else {
-                    enhancement_row_as_is(&layer, y, width)
-                };
-                let mapped = self.mapped_row(&bl, c, y);
+                    enhancement_row_as_is(&layer, y, width, rows);
+                }
+                self.mapped_row(&bl, c, y, rows);
                 let (row, _) = row[..width * 2].as_chunks_mut::<2>();
-                for ((out, &v), &e) in row.iter_mut().zip(&mapped).zip(&el_row) {
+                for ((out, &v), &e) in row.iter_mut().zip(&rows.mapped).zip(&rows.enhancement) {
                     *out = reconstruct(v, self.residual(c, e)).to_le_bytes();
                 }
             });
@@ -256,36 +267,49 @@ impl Composer {
         self.tag(base, out)
     }
 
-    /// Row `y` of component `c`'s mapped base layer: 16-bit values.
-    fn mapped_row(&self, bl: &Planes, c: usize, y: usize) -> Vec<u16> {
-        let own = bl.0[c].row(y);
-        if let Some(mapped) = &self.mapped[c] {
-            return own
-                .iter()
-                .map(|&s| mapped[usize::from(s).min(mapped.len() - 1)])
-                .collect();
+    /// Row `y` of component `c`'s mapped base layer, into `rows.mapped`:
+    /// 16-bit values.
+    fn mapped_row(&self, bl: &Planes, c: usize, y: usize, rows: &mut Rows) {
+        let Rows {
+            own,
+            other,
+            top,
+            bottom,
+            scaled,
+            mapped,
+            ..
+        } = rows;
+        bl.0[c].row(y, own);
+        mapped.clear();
+        if let Some(table) = &self.mapped[c] {
+            let last = table.len() - 1;
+            mapped.extend(own.iter().map(|&s| table[usize::from(s).min(last)]));
+            return;
         }
         // MMR, over chroma: luma comes down to chroma's size.
-        let other = bl.0[3 - c].row(y);
+        bl.0[3 - c].row(y, other);
         let luma = &bl.0[0];
-        let (top, bottom) = (luma.row(2 * y), luma.row((2 * y + 1).min(luma.height - 1)));
+        luma.row(2 * y, top);
+        luma.row((2 * y + 1).min(luma.height - 1), bottom);
         let curve = &self.curves[c];
         let samples = own
             .iter()
-            .zip(&other)
+            .zip(other.iter())
             .enumerate()
             .map(|(x, (&own, &other))| {
-                let s0 = downsampled_luma(&top, &bottom, x);
+                let s0 = downsampled_luma(top, bottom, x);
                 let (s1, s2) = if c == 1 { (own, other) } else { (other, own) };
                 [s0, i64::from(s1), i64::from(s2)]
             });
         // Usually one piece, of MMR, all along: a row at a time, which
         // vectorizes.
         let [Piece::Mmr(mmr)] = &curve.pieces[..] else {
-            return samples.map(|samples| self.map(curve, samples, c)).collect();
+            mapped.extend(samples.map(|samples| self.map(curve, samples, c)));
+            return;
         };
-        let scaled: Vec<[f32; 3]> = samples.map(|samples| self.scaled(samples)).collect();
-        scaled.iter().map(|&samples| mmr.map(samples)).collect()
+        scaled.clear();
+        scaled.extend(samples.map(|samples| self.scaled(samples)));
+        mapped.extend(scaled.iter().map(|&samples| mmr.map(samples)));
     }
 
     /// MMR's samples: each code clamped to its curve, over 2^bit depth.
@@ -369,6 +393,25 @@ impl Composer {
             hdr::attach_peak(out, nits)?;
         }
         Ok(())
+    }
+}
+
+/// The composing of the frames before, kept while their RPU says the same,
+/// as it does for a shot or a whole film: making it maps each component's
+/// every code, which would otherwise be done for each frame.
+#[derive(Default)]
+pub struct Composing(Option<Composer>);
+
+impl Composing {
+    /// The composing `frame`'s RPU says, as `Composer::of`: the last's
+    /// again where it says the same of it, at this frame's peak.
+    pub fn of(&mut self, frame: &frame::Video) -> Option<&Composer> {
+        let rpu = ffmpeg_safe::rpu(frame)?;
+        match &mut self.0 {
+            Some(kept) if kept.is_of(&rpu) => kept.peak_nits = ::hdr::rpu_peak(&rpu),
+            kept => *kept = Composer::of_rpu(&rpu),
+        }
+        self.0.as_ref()
     }
 }
 
@@ -484,17 +527,19 @@ const ACROSS: [i32; 8] = [22, 94, -524, 2456, 2456, -524, 94, 22];
 const ACROSS_BITS: u32 = 12;
 
 /// Row `y` of an enhancement layer component as big as the base layer, as
-/// it is, `width` codes; past its last row, its last.
-fn enhancement_row_as_is(plane: &Codes, y: usize, width: usize) -> Vec<u16> {
-    let mut row = plane.row(y.min(plane.height - 1)).to_vec();
+/// it is, `width` codes, into `rows.enhancement`; past its last row, its
+/// last.
+fn enhancement_row_as_is(plane: &Codes, y: usize, width: usize, rows: &mut Rows) {
+    let row = &mut rows.enhancement;
+    row.clear();
+    row.extend_from_slice(plane.row(y.min(plane.height - 1)));
     row.resize(width, 0);
-    row
 }
 
 /// Row `y` of an enhancement layer component half the base layer's size,
 /// doubled each way by annex B's filters, down first, then across, `width`
-/// codes. Samples past an edge are the edge's.
-fn enhancement_row_upscaled(plane: &Codes, chroma: bool, y: usize, width: usize) -> Vec<u16> {
+/// codes, into `rows.enhancement`. Samples past an edge are the edge's.
+fn enhancement_row_upscaled(plane: &Codes, chroma: bool, y: usize, width: usize, rows: &mut Rows) {
     let source = |offset: isize| {
         let row = (y / 2) as isize + offset;
         plane.row(row.clamp(0, plane.height as isize - 1) as usize)
@@ -508,7 +553,9 @@ fn enhancement_row_upscaled(plane: &Codes, chroma: bool, y: usize, width: usize)
     // Down, with the samples past each end the end's, for the filter
     // across.
     let (before, after) = (3, 4);
-    let mut down = vec![0i32; before + plane.width + after];
+    let down = &mut rows.down;
+    down.clear();
+    down.resize(before + plane.width + after, 0);
     for &(offset, weight) in taps {
         for (sum, &sample) in down[before..].iter_mut().zip(source(offset)) {
             *sum += weight * i32::from(sample);
@@ -520,7 +567,9 @@ fn enhancement_row_upscaled(plane: &Codes, chroma: bool, y: usize, width: usize)
     let (first, last) = (down[before], down[before + plane.width - 1]);
     down[..before].fill(first);
     down[before + plane.width..].fill(last);
-    let mut row = vec![0u16; width];
+    let row = &mut rows.enhancement;
+    row.clear();
+    row.resize(width, 0);
     for (pair, window) in row.chunks_mut(2).zip(down.windows(ACROSS.len())) {
         // The sample itself, then the one between it and the next.
         pair[0] = window[before] as u16;
@@ -529,7 +578,26 @@ fn enhancement_row_upscaled(plane: &Codes, chroma: bool, y: usize, width: usize)
             *between = clip((sum + (1 << (ACROSS_BITS - 1))) >> ACROSS_BITS);
         }
     }
-    row
+}
+
+/// What composing a row takes, kept from one row to the next of a band's,
+/// so none is allocated for each: thousands a frame at 4K.
+#[derive(Default)]
+struct Rows {
+    /// The component's base layer codes, and for MMR, the other chroma's
+    /// and the rows of luma above and below.
+    own: Vec<u16>,
+    other: Vec<u16>,
+    top: Vec<u16>,
+    bottom: Vec<u16>,
+    /// MMR's samples, before they're mapped.
+    scaled: Vec<[f32; 3]>,
+    /// The base layer, mapped.
+    mapped: Vec<u16>,
+    /// The enhancement layer's codes, and the sums of its filter down
+    /// where it's upscaled.
+    enhancement: Vec<u16>,
+    down: Vec<i32>,
 }
 
 fn clip(value: i32) -> u16 {
@@ -553,15 +621,19 @@ struct Plane<'a> {
 }
 
 impl Plane<'_> {
-    /// Row `y`'s codes.
-    fn row(&self, y: usize) -> Vec<u16> {
+    /// Row `y`'s codes, into `out`.
+    fn row(&self, y: usize, out: &mut Vec<u16>) {
+        out.resize(self.width, 0);
+        self.read(y, out);
+    }
+
+    /// Row `y`'s codes, as many as `out` holds.
+    fn read(&self, y: usize, out: &mut [u16]) {
         let row = &self.data[y * self.stride..];
-        (0..self.width)
-            .map(|x| {
-                let i = 2 * (x * self.step + self.first);
-                u16::from_le_bytes([row[i], row[i + 1]]) >> self.shift
-            })
-            .collect()
+        for (x, out) in out.iter_mut().enumerate() {
+            let i = 2 * (x * self.step + self.first);
+            *out = u16::from_le_bytes([row[i], row[i + 1]]) >> self.shift;
+        }
     }
 }
 
@@ -575,9 +647,7 @@ struct Codes {
 impl Codes {
     fn of(plane: &Plane) -> Self {
         Self {
-            codes: picture::rows(plane.width, plane.height, |y, out| {
-                out.copy_from_slice(&plane.row(y));
-            }),
+            codes: picture::rows(plane.width, plane.height, |y, out| plane.read(y, out)),
             width: plane.width,
             height: plane.height,
         }

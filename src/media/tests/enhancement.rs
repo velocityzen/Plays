@@ -92,8 +92,40 @@ fn codes(frame: &frame::Video) -> Vec<Vec<Vec<u16>>> {
     planes
         .0
         .iter()
-        .map(|plane| (0..plane.height).map(|y| plane.row(y)).collect())
+        .map(|plane| (0..plane.height).map(|y| row(plane, y)).collect())
         .collect()
+}
+
+/// Row `y` of `plane`'s codes.
+fn row(plane: &Plane, y: usize) -> Vec<u16> {
+    let mut out = vec![9999; 3];
+    plane.row(y, &mut out);
+    out
+}
+
+/// Row `y` of `plane`, upscaled to `width`, into rows kept from another
+/// row's.
+pub(super) fn upscaled(plane: &Codes, chroma: bool, y: usize, width: usize) -> Vec<u16> {
+    let mut rows = kept_rows();
+    enhancement_row_upscaled(plane, chroma, y, width, &mut rows);
+    rows.enhancement
+}
+
+/// Row `y` of `plane` as it is, `width` codes, into rows kept from another
+/// row's.
+fn as_is(plane: &Codes, y: usize, width: usize) -> Vec<u16> {
+    let mut rows = kept_rows();
+    enhancement_row_as_is(plane, y, width, &mut rows);
+    rows.enhancement
+}
+
+/// What rows before left: more than a row's, and none of it right.
+fn kept_rows() -> Rows {
+    Rows {
+        enhancement: vec![9999; 40],
+        down: vec![-9999; 40],
+        ..Rows::default()
+    }
 }
 
 /// `frame`'s codes, each `by` more.
@@ -330,16 +362,16 @@ fn the_enhancement_layer_doubles_by_annex_bs_filters() {
     let flat = plane(&[&[700u16; 6] as &[u16]; 4]);
     for chroma in [false, true] {
         for y in 0..8 {
-            assert_eq!(enhancement_row_upscaled(&flat, chroma, y, 12), [700; 12]);
+            assert_eq!(upscaled(&flat, chroma, y, 12), [700; 12]);
         }
     }
     // As big as the base layer, it is as it is.
     let rows = plane(&[&[0, 1, 2, 3], &[4, 5, 6, 7], &[8, 9, 10, 11]]);
-    assert_eq!(enhancement_row_as_is(&rows, 1, 4), [4, 5, 6, 7]);
-    assert_eq!(enhancement_row_as_is(&rows, 9, 4), [8, 9, 10, 11]);
+    assert_eq!(as_is(&rows, 1, 4), [4, 5, 6, 7]);
+    assert_eq!(as_is(&rows, 9, 4), [8, 9, 10, 11]);
     // Down: luma by four rows, chroma by two.
     let down = plane(&[&[100; 2], &[200; 2], &[300; 2], &[400; 2]]);
-    let at = |chroma, y| enhancement_row_upscaled(&down, chroma, y, 4)[0];
+    let at = |chroma, y| upscaled(&down, chroma, y, 4)[0];
     // (-3·100 + 29·100 + 111·200 - 9·300 + 64) / 128, the row above the
     // first being the first.
     assert_eq!(at(false, 2), 173);
@@ -355,7 +387,7 @@ fn the_enhancement_layer_doubles_by_annex_bs_filters() {
     assert_eq!(at(true, 3), 225);
     // Across: each sample, then eight taps for the one after it.
     let step = plane(&[&[0, 0, 0, 1000, 1000, 1000, 1000, 1000]]);
-    let row = enhancement_row_upscaled(&step, false, 0, 16);
+    let row = upscaled(&step, false, 0, 16);
     for m in 0..8 {
         assert_eq!(row[2 * m], step.codes[m], "sample {m}");
     }
@@ -365,7 +397,7 @@ fn the_enhancement_layer_doubles_by_annex_bs_filters() {
     assert_eq!(row[3], 0);
     assert_eq!(row[7], 1100);
     // A row cut short of the last sample.
-    assert_eq!(enhancement_row_upscaled(&step, false, 0, 15).len(), 15);
+    assert_eq!(upscaled(&step, false, 0, 15).len(), 15);
 }
 
 #[test]
@@ -374,9 +406,9 @@ fn reads_p010_and_planar_alike() {
     for format in [Pixel::YUV420P10LE, Pixel::P010LE] {
         let frame = frame(format, (4, 2), code);
         let planes = Planes::of(&frame).unwrap();
-        assert_eq!(planes.0[0].row(1), [10, 11, 12, 13], "{format:?}");
-        assert_eq!(planes.0[1].row(0), [100, 101], "{format:?}");
-        assert_eq!(planes.0[2].row(0), [200, 201], "{format:?}");
+        assert_eq!(row(&planes.0[0], 1), [10, 11, 12, 13], "{format:?}");
+        assert_eq!(row(&planes.0[1], 0), [100, 101], "{format:?}");
+        assert_eq!(row(&planes.0[2], 0), [200, 201], "{format:?}");
     }
     let odd = frame(Pixel::YUV420P10LE, (5, 3), code);
     let planes = Planes::of(&odd).unwrap();
@@ -581,7 +613,7 @@ fn chroma_maps_by_mmr_over_the_luma_around_it() {
     cb.mmr_coef[0][0][0] = 1 << 23;
     let composer = Composer::new(&header, &mapping, &color).unwrap();
     composer.compose(&base, &flat, &mut out).unwrap();
-    assert_eq!(Planes::of(&out).unwrap().0[1].row(0), [512, 512]);
+    assert_eq!(row(&Planes::of(&out).unwrap().0[1], 0), [512, 512]);
 }
 
 #[test]
@@ -648,6 +680,44 @@ fn takes_its_rpu_from_a_frames_side_data() {
     attach_rpu(&mut shot, &header, &mapping, &color, Some(level1));
     let peak = Composer::of(&shot).unwrap().peak_nits.unwrap();
     assert!((peak - 1000.6).abs() < 0.1, "{peak}");
+}
+
+#[test]
+fn a_frames_composing_is_the_last_ones_where_its_rpu_says_the_same() {
+    let (header, mut mapping, color) = profile7();
+    let with = |mapping: &sys::DataMapping, level1| {
+        let mut video = frame(Pixel::YUV420P10LE, (2, 2), |_, _, _| 512);
+        attach_rpu(&mut video, &header, mapping, &color, level1);
+        video
+    };
+    let tables = |composer: &Composer| composer.residuals[0].as_ptr();
+    let mut composing = Composing::default();
+    let made = tables(composing.of(&with(&mapping, None)).unwrap());
+    // Another shot: its peak, the tables as they were.
+    let level1 = sys::DmLevel1 {
+        min_pq: 0,
+        max_pq: 3079,
+        avg_pq: 2000,
+    };
+    let shot = with(&mapping, Some(level1));
+    let composer = composing.of(&shot).unwrap();
+    assert_eq!(tables(composer), made);
+    assert_eq!(composer.peak_nits, Composer::of(&shot).unwrap().peak_nits);
+    // Another mapping: made as it says.
+    mapping.nlq[1].nlq_offset = 500;
+    let other = with(&mapping, None);
+    let composer = composing.of(&other).unwrap();
+    assert_ne!(tables(composer), made);
+    assert_eq!(composer.residuals, Composer::of(&other).unwrap().residuals);
+    assert_eq!(composer.peak_nits, Some(3999.685));
+    // None without an RPU, nor one it can't compose.
+    assert!(
+        composing
+            .of(&frame::Video::new(Pixel::YUV420P10LE, 2, 2))
+            .is_none()
+    );
+    mapping.nlq_method_idc = 1;
+    assert!(composing.of(&with(&mapping, None)).is_none());
 }
 
 /// Bits written most significant first, as an RPU's are.
@@ -898,4 +968,37 @@ fn ffmpeg_reads_a_written_rpu_with_the_frame_it_comes_with() {
         );
     }
     assert_eq!(composer.peak_nits, Some(3999.685));
+}
+
+#[test]
+fn each_row_of_a_band_composes_as_it_would_on_its_own() {
+    let (header, mut mapping, color) = profile7();
+    // Chroma by MMR, over the luma around it; luma by its polynomial.
+    for (c, k) in [(1, 2), (2, 0)] {
+        let curve = &mut mapping.curves[c];
+        curve.mapping_idc[0] = sys::MAPPING_MMR;
+        curve.mmr_order[0] = 1;
+        curve.mmr_coef[0][0][k] = 1 << 22;
+    }
+    let composer = Composer::new(&header, &mapping, &color).unwrap();
+    // Every row unlike the last, many to a band.
+    let code = |c: usize, x: usize, y: usize| (64 + 8 * y + 2 * x + 100 * c) as u16 % 1000;
+    let tall = 64;
+    let base = frame(Pixel::YUV420P10LE, (4, tall), code);
+    let flat = |height| frame(Pixel::YUV420P10LE, (4, height), |_, _, _| 512);
+    let mut out = frame::Video::empty();
+    composer.compose(&base, &flat(tall), &mut out).unwrap();
+    let all = codes(&out);
+    for pair in 0..tall as usize / 2 {
+        let base = frame(Pixel::YUV420P10LE, (4, 2), |c, x, y| {
+            let y = if c == 0 { 2 * pair + y } else { pair };
+            code(c, x, y)
+        });
+        let mut alone = frame::Video::empty();
+        composer.compose(&base, &flat(2), &mut alone).unwrap();
+        let alone = codes(&alone);
+        assert_eq!(all[0][2 * pair..2 * pair + 2], alone[0], "luma of {pair}");
+        assert_eq!(all[1][pair], alone[1][0], "Cb of {pair}");
+        assert_eq!(all[2][pair], alone[2][0], "Cr of {pair}");
+    }
 }

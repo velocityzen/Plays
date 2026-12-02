@@ -4,6 +4,65 @@ use super::*;
 #[path = "encode+macos.rs"]
 mod macos;
 
+#[test]
+fn a_frame_encoded_is_scaled_into_again_once_nothing_else_holds_it() {
+    // SAFETY: reading a field of a valid frame.
+    let pixels = |frame: &frame::Video| unsafe { (*frame.as_ptr()).data[0] };
+    let made = || frame::Video::new(Pixel::NV12, 64, 32);
+    let spare = made();
+    let at = pixels(&spare);
+    assert_eq!(pixels(&reused(Some(spare), Pixel::NV12, 64, 32)), at);
+    // Held elsewhere too, as by an encoder till it's done with it.
+    let spare = made();
+    // SAFETY: the frame is valid; the clone holds its pixels too.
+    let held = unsafe { frame::Video::wrap(ffi::av_frame_clone(spare.as_ptr())) };
+    assert_ne!(
+        pixels(&reused(Some(spare), Pixel::NV12, 64, 32)),
+        pixels(&held)
+    );
+    // Another size or format.
+    let smaller = reused(Some(made()), Pixel::NV12, 32, 32);
+    assert_eq!((smaller.width(), smaller.height()), (32, 32));
+    assert_eq!(
+        reused(Some(made()), Pixel::P010LE, 64, 32).format(),
+        Pixel::P010LE
+    );
+    let new = reused(None, Pixel::NV12, 64, 32);
+    assert_eq!(
+        (new.format(), new.width(), new.height()),
+        (Pixel::NV12, 64, 32)
+    );
+}
+
+#[test]
+fn keeps_the_frame_it_encoded_to_scale_the_next_into() {
+    let (width, height) = (320, 240);
+    let codec = VideoCodec::H264;
+    if !crate::testing::encodes_here(codec, false) {
+        return;
+    }
+    let mut encoder = VideoEncoder::open(&VideoSettings {
+        encoder: video_encoder(codec, width, height, false).unwrap(),
+        codec,
+        width,
+        height,
+        ten_bit: false,
+        bit_rate: 1_000_000,
+        time_base: Rational::new(1, 25),
+        frame_rate: Some(Rational::new(25, 1)),
+        colors: None,
+        reshapes: false,
+        global_header: false,
+    })
+    .unwrap();
+    // SAFETY: reading a field of a valid frame.
+    let pixels = |frame: &frame::Video| unsafe { (*frame.as_ptr()).data[0] };
+    let frame = frame::Video::new(Pixel::NV12, width, height);
+    let at = pixels(&frame);
+    encoder.encode(frame, 0, true).unwrap();
+    assert_eq!(encoder.spare.as_ref().map(pixels), Some(at));
+}
+
 /// An encoder failing to open (too big a picture, or the hardware's
 /// sessions used up) is left alone a while at that size, not for good.
 #[test]

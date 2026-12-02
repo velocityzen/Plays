@@ -48,10 +48,15 @@ pub(crate) fn lacks_parameter_sets(record: &[u8]) -> bool {
     read(record).is_some_and(|(_, arrays)| PARAMETER_SETS.iter().any(|&kind| !holds(&arrays, kind)))
 }
 
+/// The most parameter sets of a kind a stream has: their ids go to 15 for
+/// VPS and SPS, and to 63 for PPS. More, in a sample, are from a broken or
+/// hostile file, and each looked for among the rest would take for ever.
+const MOST_OF_A_KIND: usize = 64;
+
 /// `record` with the parameter sets it lacks from `sample`, a keyframe whose
 /// NAL units each follow a length as the record says: those of the base
-/// layer, each once. None where it lacks none, isn't a record, or the
-/// sample doesn't carry all it lacks.
+/// layer, each once, `MOST_OF_A_KIND` of each at most. None where it lacks
+/// none, isn't a record, or the sample doesn't carry all it lacks.
 pub(crate) fn completed(record: &[u8], sample: &[u8]) -> Option<Vec<u8>> {
     let (length_size, arrays) = read(record)?;
     let lacking: Vec<u8> = PARAMETER_SETS
@@ -81,6 +86,7 @@ pub(crate) fn completed(record: &[u8], sample: &[u8]) -> Option<Vec<u8>> {
         let (kind, layer) = ((header >> 1) & 0x3f, ((header & 1) << 5) | (layer >> 3));
         if let Some((_, units)) = found.iter_mut().find(|(first, _)| first & 0x3f == kind)
             && layer == 0
+            && units.len() < MOST_OF_A_KIND
             && !units.contains(&unit)
         {
             units.push(unit);

@@ -152,13 +152,29 @@ pub fn is_hardware_frame(frame: &frame::Video) -> bool {
     unsafe { !(*frame.as_ptr()).hw_frames_ctx.is_null() }
 }
 
-/// Copy a GPU frame into memory (usually as NV12, or P010 for 10-bit video).
+/// Copy a GPU frame into memory (usually as NV12, or P010 for 10-bit video):
+/// into `target`'s own, where it was the last frame's, as it's taken and
+/// faulted in at 4K sixty times a second otherwise.
 pub fn download(source: &frame::Video, target: &mut frame::Video) -> Result<()> {
-    // SAFETY: both frames are valid; the target is reset first so FFmpeg
-    // allocates fresh buffers of the right format for it.
+    let reused = holds_room_for(target, source);
+    // SAFETY: both frames are valid; the target keeps its buffers only where
+    // they fit and nothing else holds them, else is reset first so FFmpeg
+    // allocates fresh ones of the right format for it.
     unsafe {
-        ffi::av_frame_unref(target.as_mut_ptr());
-        let result = ffi::av_hwframe_transfer_data(target.as_mut_ptr(), source.as_ptr(), 0);
+        let into = target.as_mut_ptr();
+        if reused {
+            // What it said of the last frame, which copying the props adds
+            // to rather than replaces.
+            ffi::av_frame_side_data_free(&mut (*into).side_data, &mut (*into).nb_side_data);
+            ffi::av_dict_free(&mut (*into).metadata);
+        } else {
+            ffi::av_frame_unref(into);
+        }
+        let mut result = ffi::av_hwframe_transfer_data(into, source.as_ptr(), 0);
+        if result < 0 && reused {
+            ffi::av_frame_unref(into);
+            result = ffi::av_hwframe_transfer_data(into, source.as_ptr(), 0);
+        }
         if result < 0 {
             bail!(
                 "copying a frame from the GPU failed: {}",
@@ -169,6 +185,25 @@ pub fn download(source: &frame::Video, target: &mut frame::Video) -> Result<()> 
         ffi::av_frame_copy_props(target.as_mut_ptr(), source.as_ptr());
     }
     Ok(())
+}
+
+/// Whether `target` has pixels to copy GPU frame `source` into: its size,
+/// in the format the GPU keeps it in, and held by nothing else.
+fn holds_room_for(target: &frame::Video, source: &frame::Video) -> bool {
+    // SAFETY: both frames are valid, and only read; a GPU frame's frames
+    // context is an AVHWFramesContext.
+    unsafe {
+        let (into, from) = (target.as_ptr(), source.as_ptr());
+        if (*into).buf[0].is_null() || (*from).hw_frames_ctx.is_null() {
+            return false;
+        }
+        let frames = (*(*from).hw_frames_ctx)
+            .data
+            .cast::<ffi::AVHWFramesContext>();
+        ((*into).width, (*into).height) == ((*from).width, (*from).height)
+            && (*into).format == (*frames).sw_format as i32
+            && ffi::av_frame_is_writable(into.cast_mut()) > 0
+    }
 }
 
 #[cfg(test)]

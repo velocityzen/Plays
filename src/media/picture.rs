@@ -129,13 +129,25 @@ fn pool() -> Option<&'static rayon::ThreadPool> {
 /// bands of them spread over the cores. The last may be shorter, as a
 /// frame's plane's is, to the end of its picture.
 pub fn in_rows<T: Send>(pixels: &mut [T], row_len: usize, row: impl Fn(usize, &mut [T]) + Sync) {
+    in_rows_with(pixels, row_len, || (), |(), y, out| row(y, out));
+}
+
+/// As `in_rows`, each band's rows given what `kept` makes, once a band,
+/// to keep from one row to the next: what a row takes to work out.
+pub fn in_rows_with<T: Send, K>(
+    pixels: &mut [T],
+    row_len: usize,
+    kept: impl Fn() -> K + Sync,
+    row: impl Fn(&mut K, usize, &mut [T]) + Sync,
+) {
     if row_len == 0 || pixels.is_empty() {
         return;
     }
     let height = pixels.len().div_ceil(row_len);
     let band = |(band, out): (usize, &mut [T]), band_rows: usize| {
+        let mut kept = kept();
         for (y, out) in out.chunks_mut(row_len).enumerate() {
-            row(band * band_rows + y, out);
+            row(&mut kept, band * band_rows + y, out);
         }
     };
     let Some(pool) = pool() else {

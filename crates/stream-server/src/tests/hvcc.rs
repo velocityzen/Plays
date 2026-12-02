@@ -108,6 +108,29 @@ fn completes_a_record_with_its_keyframes_parameter_sets() {
 }
 
 #[test]
+fn a_keyframe_of_ever_so_many_parameter_sets_gives_the_most_a_stream_has() {
+    // Two hundred thousand picture parameter sets, each its own.
+    let (vps, sps) = (unit(32, 0, &[1]), unit(33, 0, &[2]));
+    let mut units = vec![vps, sps];
+    units.extend((0..200_000_u32).map(|n| unit(34, 0, &n.to_be_bytes())));
+    let began = std::time::Instant::now();
+    let completed = completed(&record(4, &[]), &sample(4, &units)).unwrap();
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    let (_, arrays) = read(&completed).unwrap();
+    let counts: Vec<usize> = arrays.iter().map(|(_, units)| units.len()).collect();
+    assert_eq!(counts, [1, 1, MOST_OF_A_KIND]);
+    assert_eq!(
+        arrays[2].1[..2],
+        [&units[2][..], &units[3][..]],
+        "the first"
+    );
+}
+
+#[test]
 fn leaves_a_record_with_them_or_a_keyframe_without_them() {
     let (vps, sps, pps) = (unit(32, 0, &[1]), unit(33, 0, &[2]), unit(34, 0, &[3]));
     let keyframe = sample(4, &[vps.clone(), sps.clone(), pps.clone()]);

@@ -282,9 +282,6 @@ impl Lengths {
     }
 }
 
-// SAFETY: the pipeline is made and used by one job thread at a time.
-unsafe impl Send for Pipeline {}
-
 impl Pipeline {
     /// Open the source, seek to `start`, set up each track and write the
     /// output's header.

@@ -47,6 +47,38 @@ fn runs_over_a_last_row_shorter_than_the_rest() {
 }
 
 #[test]
+fn what_a_band_keeps_is_made_once_for_its_rows_in_order() {
+    let mut pixels = vec![0u32; 2 * 1000];
+    let made = Mutex::new(0);
+    in_rows_with(
+        &mut pixels,
+        2,
+        || {
+            *made.lock().unwrap() += 1;
+            Vec::new()
+        },
+        |kept: &mut Vec<usize>, y, row| {
+            // Each band's rows one after another.
+            assert!(
+                kept.last().is_none_or(|&last| last + 1 == y),
+                "{kept:?} {y}"
+            );
+            kept.push(y);
+            row.fill(y as u32);
+        },
+    );
+    let made = made.into_inner().unwrap();
+    let bands = pool().map_or(1, rayon::ThreadPool::current_num_threads);
+    assert!((1..=bands).contains(&made), "made {made} times");
+    assert!(
+        pixels
+            .chunks(2)
+            .enumerate()
+            .all(|(y, row)| row == [y as u32; 2])
+    );
+}
+
+#[test]
 fn gamma_keeps_black_and_white() {
     for gamma in [0.5, 1.0, 1.4, 2.0] {
         let table = gamma_table(gamma);
