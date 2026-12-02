@@ -40,6 +40,7 @@ pub mod mp4;
 #[cfg(feature = "gpui")]
 pub mod render;
 pub mod sami;
+mod sfnt;
 pub mod srt;
 mod style;
 #[cfg(any(test, feature = "testing"))]

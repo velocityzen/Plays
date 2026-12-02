@@ -326,6 +326,7 @@ flowchart LR
   sample entry, and its samples a moment at a time), `demuxed.rs` (what
   FFmpeg demuxes but can't decode, or not all of, by its codec, tag and
   header), `moov.rs` (an MP4 file's text tracks, as its `moov` describes
+  them), `sfnt.rs` (a font file's faces, named for the track that brings
   them), `css.rs`, `mp4.rs`, `utf16.rs` (CSS's colours and families, MP4
   boxes, UTF-16, shared by formats); what each format does and what's
   left:

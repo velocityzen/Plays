@@ -75,7 +75,9 @@ Drawn:
   or unknown one, without one, or on a picture not in Y'CbCr
 - in the fonts `[Fonts]` and the file's attachments bring (`Fonts`), each
   of a collection, before those installed; by family, full or PostScript
-  name, in any case
+  name, in any case; each named for its track alone, as its family's
+  faces among them make it (`sfnt.rs`), so it's found for no other's
+  subtitles, and added once however often it's brought
 - each run in its own font and size, `\fs` times `\fscy` unless that's
   none, each font as tall as its win ascent and descent, on its row's
   baseline, the picture's height at most; letters stretched by `\fscx`

@@ -267,8 +267,10 @@ impl Script {
     /// The script, its fonts followed by `file`'s, its file's.
     #[must_use]
     pub fn with_fonts(mut self, file: Option<Arc<Fonts>>) -> Self {
-        let own = self.fonts.take().map(|own| own.take()).unwrap_or_default();
-        self.fonts = Fonts::new(own, file);
+        self.fonts = match self.fonts.take() {
+            Some(own) => Some(own.followed_by(file)),
+            None => file,
+        };
         self
     }
 

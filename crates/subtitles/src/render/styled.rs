@@ -35,7 +35,8 @@ use gpui::{
 
 use crate::ass::Edge;
 use crate::cue::{
-    BorderStyle, DRAWN, Drawn, Look, ScrollDirection, Singing, Span, Styled, Text, Turn, Wrap,
+    BorderStyle, DRAWN, Drawn, Fonts, Look, ScrollDirection, Singing, Span, Styled, Text, Turn,
+    Wrap,
 };
 use crate::render::layout::{TextMark, TextPlace, row_widths};
 use crate::render::theme::{ABOVE_CONTROLS, MIN_WRAP, OUTLINE_RING, OUTLINE_RINGS};
@@ -397,12 +398,23 @@ fn on_picture(styled: &Styled, place: &TextPlace, (x, y): (f32, f32)) -> (f32, f
     )
 }
 
-/// The font `name`d, if it's installed or its track brings it, else
-/// `family`.
-fn family_of(name: &str, family: &SharedString, text_system: &WindowTextSystem) -> SharedString {
-    let named = SharedString::from(name.to_owned());
-    let installed = !named.is_empty() && text_system.font_id(&gpui::font(named.clone())).is_ok();
-    if installed { named } else { family.clone() }
+/// The font `name`d: the one its track brings by that name, else the one
+/// installed, else `family`.
+fn family_of(
+    name: &str,
+    family: &SharedString,
+    brought: Option<&Fonts>,
+    text_system: &WindowTextSystem,
+) -> SharedString {
+    let found = |name: SharedString| {
+        let found = !name.is_empty() && text_system.font_id(&gpui::font(name.clone())).is_ok();
+        found.then_some(name)
+    };
+    brought
+        .and_then(|fonts| fonts.named(name))
+        .and_then(|name| found(SharedString::from(name.to_owned())))
+        .or_else(|| found(SharedString::from(name.to_owned())))
+        .unwrap_or_else(|| family.clone())
 }
 
 /// The faces `text`, a line of `styled`, is in: the font it names, then
@@ -416,7 +428,8 @@ fn faces(
     text_system: &WindowTextSystem,
 ) -> (Vec<Face>, Vec<usize>) {
     add_fonts(styled, text_system);
-    let mut families = vec![family_of(&styled.font, family, text_system)];
+    let brought = styled.fonts.as_deref();
+    let mut families = vec![family_of(&styled.font, family, brought, text_system)];
     let mut fonts = Vec::with_capacity(text.fonts.len() + 1);
     fonts.push(0);
     for font in &text.fonts {
@@ -424,7 +437,7 @@ fn faces(
             fonts.push(0);
             continue;
         }
-        let named = family_of(font, family, text_system);
+        let named = family_of(font, family, brought, text_system);
         let at = families.iter().position(|known| *known == named);
         fonts.push(at.unwrap_or_else(|| {
             families.push(named);

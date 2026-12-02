@@ -60,6 +60,9 @@ pub struct TextSystem {
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<LineWrapper>>>,
     font_runs_pool: Mutex<Vec<Vec<FontRun>>>,
     fallback_font_stack: SmallVec<[Font; 2]>,
+    /// Plays: a hash of each font added, keyed for this process, for each
+    /// to be added once, however often it's handed over.
+    added_fonts: Mutex<(std::hash::RandomState, collections::HashSet<u64>)>,
 }
 
 impl TextSystem {
@@ -72,6 +75,7 @@ impl TextSystem {
             font_ids_by_font: RwLock::default(),
             wrapper_pool: Mutex::default(),
             font_runs_pool: Mutex::default(),
+            added_fonts: Mutex::default(),
             fallback_font_stack: smallvec![
                 // TODO: Remove this when Linux have implemented setting fallbacks.
                 font(".ZedMono"),
@@ -104,12 +108,26 @@ impl TextSystem {
 
     /// Add a font's data to the text system.
     ///
-    /// Plays: and forget which fonts were found for which, as those added
-    /// may now be found for some, those not found before too.
-    pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
+    /// Plays: those not added yet, and forget which fonts were found for
+    /// which, as those added may now be found for some, those not found
+    /// before too; how many were new.
+    pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<usize> {
+        use std::hash::BuildHasher as _;
+        let fonts: Vec<_> = {
+            let mut added = self.added_fonts.lock();
+            let (key, hashes) = &mut *added;
+            fonts
+                .into_iter()
+                .filter(|font| hashes.insert(key.hash_one(font.as_ref())))
+                .collect()
+        };
+        if fonts.is_empty() {
+            return Ok(0);
+        }
+        let count = fonts.len();
         let added = self.platform_text_system.add_fonts(fonts);
         self.font_ids_by_font.write().clear();
-        added
+        added.map(|()| count)
     }
 
     /// Get the FontId for the configure font family and style.

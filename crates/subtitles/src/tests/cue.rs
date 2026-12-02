@@ -1,5 +1,6 @@
 use super::*;
 use crate::ass::{Dialogue, Script};
+use crate::sfnt::Face;
 use crate::text::parse_plain;
 
 fn cue(start: f64, end: Option<f64>) -> Cue {
@@ -470,6 +471,123 @@ fn fonts_are_taken_once_their_own_then_their_files() {
     let other = Fonts::new(vec![vec![1]], None).unwrap();
     assert_ne!(*own, *other);
     assert_eq!(format!("{other:?}"), "Fonts { pending: 1, then: None }");
+}
+
+/// The font file `name` among macOS's, if this machine has it.
+fn macs_font(name: &str) -> Option<Vec<u8>> {
+    let path = format!("/System/Library/Fonts/Supplemental/{name}");
+    let bytes = std::fs::read(&path).ok();
+    if bytes.is_none() {
+        eprintln!("no {path} here: not checked");
+    }
+    bytes
+}
+
+/// What `name` is prefixed with, as `fonts` find it.
+fn prefix_of<'a>(fonts: &'a Fonts, name: &str) -> &'a str {
+    let found = fonts.named(name).unwrap();
+    &found[..found.len() - name.len()]
+}
+
+#[test]
+fn fonts_are_found_by_their_names_prefixed_their_own_then_their_files() {
+    let (Some(verdana), Some(georgia)) = (macs_font("Verdana.ttf"), macs_font("Georgia.ttf"))
+    else {
+        return;
+    };
+    let file = Fonts::new(vec![georgia], None);
+    let own = Fonts::new(vec![verdana], file.clone()).unwrap();
+    let (prefix, files) = (prefix_of(&own, "Verdana"), prefix_of(&own, "Georgia"));
+    assert_eq!(prefix.len(), 17, "{prefix}");
+    assert_ne!(prefix, files, "each family its own");
+    // In any case, as the font names itself.
+    assert_eq!(
+        own.named("vERDANA"),
+        Some(format!("{prefix}Verdana").as_str())
+    );
+    assert_eq!(
+        own.named("Georgia"),
+        file.as_deref().unwrap().named("georgia")
+    );
+    assert_eq!(own.named("Arial"), None);
+    assert_eq!(file.as_deref().unwrap().named("Verdana"), None);
+    // Each of its faces, named so.
+    let faces = own.take();
+    assert_eq!(faces.len(), 2);
+    let families: Vec<_> = faces
+        .iter()
+        .map(|face| Face::all(face)[0].family().unwrap())
+        .collect();
+    assert_eq!(
+        families,
+        [format!("{prefix}Verdana"), format!("{files}Georgia")]
+    );
+}
+
+#[test]
+fn the_same_faces_of_a_family_are_named_the_same_however_theyre_brought() {
+    let (Some(verdana), Some(bold), Some(georgia)) = (
+        macs_font("Verdana.ttf"),
+        macs_font("Verdana Bold.ttf"),
+        macs_font("Georgia.ttf"),
+    ) else {
+        return;
+    };
+    let alone = Fonts::new(vec![verdana.clone()], None).unwrap();
+    let again = Fonts::new(vec![verdana.clone()], None).unwrap();
+    let with = Fonts::new(vec![georgia, verdana.clone()], None).unwrap();
+    assert_eq!(prefix_of(&alone, "Verdana"), prefix_of(&again, "Verdana"));
+    assert_eq!(prefix_of(&alone, "Verdana"), prefix_of(&with, "Verdana"));
+    let face = alone.take();
+    assert_eq!(face, again.take());
+    assert_eq!(face[..], with.take()[1..]);
+    // With another face of its family, both are another family's.
+    let both = Fonts::new(vec![verdana.clone(), bold.clone()], None).unwrap();
+    assert_ne!(prefix_of(&both, "Verdana"), prefix_of(&alone, "Verdana"));
+    assert_eq!(
+        prefix_of(&both, "Verdana"),
+        prefix_of(&both, "Verdana Bold")
+    );
+    assert_eq!(
+        prefix_of(&both, "Verdana"),
+        prefix_of(&both, "Verdana-Bold")
+    );
+    // Whichever comes first.
+    let turned = Fonts::new(vec![bold, verdana], None).unwrap();
+    assert_eq!(prefix_of(&turned, "Verdana"), prefix_of(&both, "Verdana"));
+}
+
+#[test]
+fn fonts_followed_by_another_files_are_found_with_their_own_files_then_those() {
+    let (Some(verdana), Some(georgia), Some(times)) = (
+        macs_font("Verdana.ttf"),
+        macs_font("Georgia.ttf"),
+        macs_font("Times New Roman.ttf"),
+    ) else {
+        return;
+    };
+    let file = Fonts::new(vec![georgia], None);
+    let own = Fonts::new(vec![verdana], file).unwrap();
+    let other = Fonts::new(vec![times], None);
+    let followed = own.followed_by(other.clone());
+    assert_eq!(followed.named("Verdana"), own.named("Verdana"));
+    assert_eq!(followed.named("Georgia"), own.named("Georgia"));
+    assert_eq!(
+        followed.named("Times New Roman"),
+        other.as_deref().unwrap().named("Times New Roman")
+    );
+    // Its own and its file's taken with it, the other file's with that.
+    assert!(own.take().is_empty());
+    assert_eq!(followed.take().len(), 3);
+    assert!(other.unwrap().take().is_empty());
+    let file = Fonts::new(vec![b"file".to_vec()], None);
+    let own = Fonts::new(vec![b"own".to_vec()], file).unwrap();
+    let followed = own.followed_by(Fonts::new(vec![b"other".to_vec()], None));
+    let taken = followed.take();
+    assert_eq!(
+        taken,
+        [b"own".to_vec(), b"file".to_vec(), b"other".to_vec()]
+    );
 }
 
 #[test]

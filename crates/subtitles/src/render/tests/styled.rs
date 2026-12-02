@@ -2239,10 +2239,18 @@ fn script_bringing(font: &str, font_file: &[u8]) -> Script {
 /// laid out, one after another in the same window.
 fn widths(lines: &[(&Script, &str)]) -> Vec<f32> {
     let mut cx = TestAppContext::with_native_text();
+    let widths = widths_in(&mut cx, lines);
+    cx.quit();
+    widths
+}
+
+/// How wide each of `lines` is laid out, as `widths` has them, in a
+/// window of `cx`.
+fn widths_in(cx: &mut TestAppContext, lines: &[(&Script, &str)]) -> Vec<f32> {
     let family = SharedString::from(FONT);
     let style = SubtitleStyle::default();
     let place = place(640.0, 360.0, false);
-    let widths = cx.add_empty_window().update(|window, _| {
+    cx.add_empty_window().update(|window, _| {
         lines
             .iter()
             .map(|(script, text)| {
@@ -2270,9 +2278,7 @@ fn widths(lines: &[(&Script, &str)]) -> Vec<f32> {
                     .unwrap()
             })
             .collect()
-    });
-    cx.quit();
-    widths
+    })
 }
 
 #[test]
@@ -2322,10 +2328,11 @@ fn a_files_fonts_and_each_of_a_collection_are_drawn_with_those_that_load() {
     }
     let font = renamed("/System/Library/Fonts/Times.ttc", "Times", "Plays");
     let fonts = Fonts::new(vec![b"not a font".to_vec(), font], None);
-    let (brings, times) = (script_in("Plays").with_fonts(fonts), script_in("Times"));
+    let brings = script_in("Plays").with_fonts(fonts.clone());
+    let times = script_in("Times");
     let (text, bold) = ("Subtitles here", r"{\b1}Subtitles here");
     // By its family in any case too, which is no full name.
-    let lower = script_in("plays");
+    let lower = script_in("plays").with_fonts(fonts);
     let found = widths(&[
         (&brings, text),
         (&brings, bold),
@@ -2359,7 +2366,7 @@ fn a_font_brought_is_drawn_with_in_place_of_one_installed_of_its_name() {
 }
 
 #[test]
-fn fonts_found_for_a_brought_fonts_names_before_are_found_again() {
+fn a_font_one_file_brings_is_drawn_with_for_its_subtitles_alone() {
     if !macs_fonts_here() {
         return;
     }
@@ -2370,22 +2377,51 @@ fn fonts_found_for_a_brought_fonts_names_before_are_found_again() {
     );
     let (verdana, bold) = (script_in("Verdana"), script_in("Verdana Bold"));
     let (brings, georgia) = (script_bringing("Verdana", &font), script_in("Georgia"));
+    let by_full_name = script_bringing("Verdana Bold", &font);
     let text = "Subtitles here";
     let found = widths(&[
         (&verdana, text),
         (&bold, text),
         (&brings, text),
+        (&by_full_name, text),
         (&verdana, text),
         (&bold, text),
         (&georgia, r"{\b1}Subtitles here"),
     ]);
-    let georgia_bold = found[5];
+    let georgia_bold = found[6];
     assert!((found[0] - georgia_bold).abs() > 5.0, "{found:?}");
     assert!((found[1] - georgia_bold).abs() > 5.0, "{found:?}");
-    // By its family, then its full name.
-    for width in &found[2..5] {
-        near(*width, georgia_bold, 0.01);
+    // By its family, then its full name, for those that bring it.
+    near(found[2], georgia_bold, 0.01);
+    near(found[3], georgia_bold, 0.01);
+    // Verdana's still Verdana for those that don't.
+    near(found[4], found[0], 0.01);
+    near(found[5], found[1], 0.01);
+}
+
+#[test]
+fn a_font_brought_again_is_added_once() {
+    if !macs_fonts_here() {
+        return;
     }
+    let font = renamed(&format!("{SUPPLEMENTAL}/Verdana.ttf"), "Verdana", "Georgia");
+    // The same file opened twice: its script read again.
+    let (first, again) = (
+        script_bringing("Georgia", &font),
+        script_bringing("Georgia", &font),
+    );
+    let text = "Subtitles here";
+    let mut cx = TestAppContext::with_native_text();
+    let found = widths_in(&mut cx, &[(&first, text), (&again, text)]);
+    near(found[0], found[1], 0.01);
+    let verdana = widths_in(&mut cx, &[(&script_in("Verdana"), text)]);
+    near(found[0], verdana[0], 0.01);
+    // Brought once more, it's none the text system hasn't.
+    let faces = Fonts::new(vec![font], None).unwrap().take();
+    let text_system = cx.update(|cx| cx.text_system().clone());
+    let added = text_system.add_fonts(faces.into_iter().map(Cow::Owned).collect());
+    assert_eq!(added.unwrap(), 0);
+    cx.quit();
 }
 
 /// A line of `script`'s Default style.
@@ -3727,4 +3763,26 @@ fn a_drawing_ending_a_stretched_row_is_laid_out_no_narrower_than_nothing() {
         }
     }
     assert!(narrower.is_empty(), "{narrower:?}");
+}
+
+#[test]
+fn a_family_of_cff_outlines_brought_alone_and_with_more_of_it_is_found_each_way() {
+    if !macs_fonts_here() {
+        return;
+    }
+    let regular = std::fs::read(format!("{SUPPLEMENTAL}/STIXGeneral.otf")).unwrap();
+    let bold = std::fs::read(format!("{SUPPLEMENTAL}/STIXGeneralBol.otf")).unwrap();
+    // The same face, named for each set of the family it's in.
+    let alone = script_in("STIXGeneral").with_fonts(Fonts::new(vec![regular.clone()], None));
+    let both = script_in("STIXGeneral").with_fonts(Fonts::new(vec![regular, bold], None));
+    let text = "Subtitles here";
+    let found = widths(&[
+        (&alone, text),
+        (&both, text),
+        (&both, r"{\b1}Subtitles here"),
+        (&script_in(FONT), text),
+    ]);
+    near(found[0], found[1], 0.01);
+    assert!(found[2] > found[1] + 5.0, "{found:?}");
+    assert!((found[0] - found[3]).abs() > 5.0, "{found:?}");
 }

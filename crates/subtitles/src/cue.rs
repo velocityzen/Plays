@@ -17,11 +17,14 @@
 //!
 //! What each format keeps and leaves out: `FEATURES.md`.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::hash::{BuildHasher, RandomState};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::ass::{self, Drawing, Moment, Timed};
 use crate::bitmap::{Image, fit};
+use crate::sfnt::Face;
 use crate::webvtt::CueBox;
 use crate::ycbcr::YCbCr;
 
@@ -474,22 +477,30 @@ pub struct Styled {
 /// of its script each `delay` milliseconds, as VSFilter has it, in whole
 /// pixels of its layout.
 /// Fonts a track brings, in its script's `[Fonts]` or its file's
-/// attachments, as their files' bytes, till they're taken to be drawn
-/// with: each is taken once, then are only the text system's.
+/// attachments: each face of them, a collection's each on its own, its
+/// names prefixed for the fonts it came with, so it's found for their
+/// track's subtitles alone, till they're taken to be drawn with: each is
+/// taken once, then are only the text system's.
 pub struct Fonts {
     pending: Mutex<Vec<Vec<u8>>>,
+    /// The names its faces are found by, in lower case, and the names
+    /// they're found by instead.
+    names: HashMap<String, String>,
     /// Its file's, which the file's other tracks share.
     then: Option<Arc<Fonts>>,
 }
 
 impl Fonts {
     /// `fonts`, then those `then` brings; just those if `fonts` is none.
+    /// Files that hold no fonts are left out.
     pub fn new(fonts: Vec<Vec<u8>>, then: Option<Arc<Self>>) -> Option<Arc<Self>> {
         if fonts.is_empty() {
             return then;
         }
+        let (pending, names) = scoped(&fonts);
         Some(Arc::new(Self {
-            pending: Mutex::new(fonts),
+            pending: Mutex::new(pending),
+            names,
             then,
         }))
     }
@@ -497,13 +508,90 @@ impl Fonts {
     /// The fonts not yet taken, its own and then its file's: none once
     /// they are.
     pub fn take(&self) -> Vec<Vec<u8>> {
-        let mut fonts =
-            std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut fonts = self.take_own();
         if let Some(then) = &self.then {
             fonts.append(&mut then.take());
         }
         fonts
     }
+
+    fn take_own(&self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// These fonts, followed by `file`'s instead of those they were.
+    pub fn followed_by(&self, file: Option<Arc<Self>>) -> Arc<Self> {
+        Arc::new(Self {
+            pending: Mutex::new(self.take_own()),
+            names: self.names.clone(),
+            then: match &self.then {
+                Some(then) => Some(then.followed_by(file)),
+                None => file,
+            },
+        })
+    }
+
+    /// The name a font these bring is found by in place of `name`, one of
+    /// its own in any case: its own first, then its file's.
+    pub fn named(&self, name: &str) -> Option<&str> {
+        self.names
+            .get(&name.to_ascii_lowercase())
+            .map(String::as_str)
+            .or_else(|| self.then.as_ref()?.named(name))
+    }
+}
+
+/// The faces of the font files `fonts`, each with its names prefixed for
+/// its family's faces among them, and what names they're found by
+/// instead: the same faces of a family are named the same, however often
+/// and with whichever others they're brought, to be added once. A file
+/// that holds no font is as it was, for the text system to say it won't
+/// load; a face whose names won't fit with a prefix is left out.
+fn scoped(fonts: &[Vec<u8>]) -> (Vec<Vec<u8>>, HashMap<String, String>) {
+    static KEY: OnceLock<RandomState> = OnceLock::new();
+    let key = KEY.get_or_init(RandomState::new);
+    let files: Vec<Vec<Face>> = fonts.iter().map(|font| Face::all(font)).collect();
+    let faces: Vec<&Face> = files.iter().flatten().collect();
+    let families: Vec<String> = faces
+        .iter()
+        .map(|face| face.family().unwrap_or_default().to_ascii_lowercase())
+        .collect();
+    let hashes: Vec<u64> = faces
+        .iter()
+        .map(|face| key.hash_one(face.tables().collect::<Vec<_>>()))
+        .collect();
+    let mut prefixes: HashMap<&str, String> = HashMap::new();
+    for family in &families {
+        prefixes.entry(family).or_insert_with(|| {
+            let mut of: Vec<u64> = (0..faces.len())
+                .filter(|&at| families[at] == *family)
+                .map(|at| hashes[at])
+                .collect();
+            of.sort_unstable();
+            format!("{:016x}-", key.hash_one((family, of)))
+        });
+    }
+    let mut names = HashMap::new();
+    let mut scoped = Vec::with_capacity(faces.len());
+    let mut faces = faces.into_iter().zip(&families);
+    for (font, file) in fonts.iter().zip(&files) {
+        if file.is_empty() {
+            scoped.push(font.clone());
+        }
+        for (face, family) in faces.by_ref().take(file.len()) {
+            let prefix = &prefixes[family.as_str()];
+            let Some(bytes) = face.renamed(prefix) else {
+                continue;
+            };
+            scoped.push(bytes);
+            for (_, name) in face.names() {
+                names
+                    .entry(name.to_ascii_lowercase())
+                    .or_insert_with(|| format!("{prefix}{name}"));
+            }
+        }
+    }
+    (scoped, names)
 }
 
 impl fmt::Debug for Fonts {

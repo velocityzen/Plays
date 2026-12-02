@@ -353,6 +353,8 @@ them (`src/platform/mac/text_system.rs`, `src/text_system.rs`):
   installed, by family, else PostScript or full name
 - the fonts found for the names an added font has are forgotten, and
   `TextSystem::add_fonts` forgets all it found, those it didn't find too
+- `TextSystem::add_fonts` adds a font's bytes once, however often they're
+  handed over, by a hash of them, and says how many were new
 
 Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
 `src/window.rs`, `src/platform/blade/blade_yuv.rs`, `blade_renderer.rs`
