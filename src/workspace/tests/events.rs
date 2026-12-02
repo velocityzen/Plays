@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::open;
@@ -18,6 +18,7 @@ use crate::media::output::DeviceInfo;
 use crate::ui::testing::{self, click, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 fn listen(cx: &mut VisualTestContext, scope: Scope, positions: bool) -> UnboundedReceiver<Event> {
     TestAppContext::update(cx, |cx| events::listen(scope, positions, cx))
@@ -67,13 +68,13 @@ fn play_until(
     false
 }
 
-fn window_id(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Id {
+fn window_id(window: WorkspaceHandle, cx: &VisualTestContext) -> Id {
     window.read_with(cx, |workspace, _| workspace.id()).unwrap()
 }
 
-fn block_id(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Id {
+fn block_id(window: WorkspaceHandle, cx: &VisualTestContext) -> Id {
     window
-        .read_with(cx, |workspace, cx| workspace.blocks[0].block.read(cx).id())
+        .read_with(cx, |workspace, cx| workspace.blocks[0].read(cx).id())
         .unwrap()
 }
 
@@ -378,12 +379,7 @@ fn how_a_file_plays_is_told_for_its_controls_and_commands(cx: &mut TestAppContex
     let shown = play_until(&mut cx, |cx| {
         window
             .read_with(cx, |workspace, cx| {
-                workspace.blocks[0]
-                    .block
-                    .read(cx)
-                    .player()
-                    .frame_pts()
-                    .is_some()
+                workspace.blocks[0].read(cx).player().frame_pts().is_some()
             })
             .unwrap()
     });
@@ -670,7 +666,7 @@ fn tracks_and_a_file_opened_in_place_of_another_are_told_as_they_change(cx: &mut
     // Opened in place by no command, and known before the app looks: told
     // as another file still.
     let view = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.open_neighbor(-1, cx));
     let back = wait_until(&mut cx, |cx| {
@@ -707,7 +703,7 @@ fn a_file_that_cant_open_is_told_so_and_where_it_is_isnt(cx: &mut TestAppContext
                 workspace
                     .blocks
                     .first()
-                    .is_some_and(|block| block.block.read(cx).player().error().is_some())
+                    .is_some_and(|block| block.read(cx).player().error().is_some())
             })
             .unwrap()
     });

@@ -1,7 +1,7 @@
 //! Changing a command's shortcut in the palette (⌘Return): its keys
 //! listed, a key pressed added, one picked removed.
 
-use gpui::{KeyDownEvent, Keystroke, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
 
 use super::HEADING;
 use crate::api::{self, Invocation};
@@ -14,7 +14,7 @@ use crate::ui::palette::tests::{
 use crate::ui::palette::{COMMAND, Palette};
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, press, shows};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// `command`'s keys, as saved.
 fn keys(cx: &mut VisualTestContext, command: &str) -> Vec<String> {
@@ -27,16 +27,16 @@ fn key(text: &str) -> String {
 }
 
 /// The command whose keys the palette over `window` changes.
-fn changing(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Option<&'static str> {
+fn changing(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<&'static str> {
     read(window, cx, Palette::changing)
 }
 
-fn picked(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Option<String> {
+fn picked(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<String> {
     read(window, cx, Palette::picked)
 }
 
 /// Open the palette, pick New Window and change its keys with ⌘Return.
-fn change_new_window(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) {
+fn change_new_window(window: WorkspaceHandle, cx: &mut VisualTestContext) {
     open_palette(cx);
     type_in(cx, "new window");
     press_and_wait(cx, "secondary-enter");

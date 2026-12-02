@@ -3,92 +3,55 @@
 //! another window or one of its own.
 
 use anyhow::Result;
-use gpui::{
-    App, AppContext, Context, Entity, EntityId, Pixels, Size, Window, WindowHandle, px, size,
-};
+use gpui::{App, Context, Entity, EntityId, Pixels, Size, Window, px, size};
 use serde_json::Value;
 
-use super::{Slot, TOOLBAR_SPACE, Workspace};
+use super::{TOOLBAR_SPACE, Workspace, WorkspaceEvent, WorkspaceHandle};
 use crate::api::{self, Invocation};
 use crate::app::{Awake, refresh_menus};
 use crate::cast::Device;
-use crate::player::{Block, BlockLayout, BlockView, BlockViewEvent};
+use crate::player::Block;
 use crate::progress::{self, Note};
+use crate::settings::Settings;
 use crate::ui::displays;
 use crate::ui::theme::layout::{
     AUDIO_WINDOW_SIZE, VIDEO_WINDOW_SIZE, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };
 
-/// A block one window let go of, and what drew it there, for another
-/// to take in.
-pub struct Released {
-    block: Entity<Block>,
-    view: Entity<BlockView>,
-}
-
 impl Workspace {
-    /// Add `block`, drawn here, last among them.
+    /// Add `block`, playing here, last among them.
     pub(super) fn add_block(&mut self, block: Entity<Block>, cx: &mut Context<Self>) {
         self.play_here(&block, cx);
-        let graveyard = self.graveyard.clone();
-        let window = self.window;
-        let view = cx.new(|cx| BlockView::new(block.clone(), graveyard, window, cx));
-        self.add_view(block, view, cx);
+        self.blocks.push(block);
     }
 
-    /// Add `block`, drawn by `view`, last among them.
-    fn add_view(&mut self, block: Entity<Block>, view: Entity<BlockView>, cx: &mut Context<Self>) {
-        let id = block.entity_id();
-        let subscription = cx.subscribe(&view, move |this, _, event, cx| match event {
-            BlockViewEvent::Activate => {
-                this.active = Some(id);
-                this.keyboard_focus = false;
-                this.blocks_changed(cx);
-                // Video → Aspect Ratio and Crop check this one's now.
-                refresh_menus(cx);
-            }
-            BlockViewEvent::Pressed => this.note_front_block(id),
-        });
-        self.blocks.push(Slot {
-            block,
-            view,
-            _subscription: subscription,
-        });
-    }
-
-    /// Tell the blocks where they are and whether the mouse is in the window.
-    /// The one in the top-left corner is under the traffic lights.
+    /// The blocks changed, or where they are: what draws the window
+    /// follows.
     pub(super) fn blocks_changed(&mut self, cx: &mut Context<Self>) {
-        let alone = self.blocks.len() == 1;
-        let top_left = self.maximized.or_else(|| self.blocks.first().map(Slot::id));
-        let active = self.active_block().map(|block| block.entity_id());
-        // A ring tells which block the keys went to, among others.
-        let ring = self.keyboard_focus && self.maximized.is_none() && !alone;
-        for slot in &self.blocks {
-            let id = Some(slot.id());
-            let layout = BlockLayout {
-                active: active == id,
-                focus_ring: ring && active == id,
-                maximized: self.maximized == id,
-                alone,
-                top_left: top_left == id,
-                mouse_in_window: self.mouse_inside,
-                mouse_idle: self.mouse_idle,
-                resizing: self.resizing,
-            };
-            slot.view.update(cx, |view, cx| view.set_layout(layout, cx));
-        }
         cx.notify();
+    }
+
+    /// Where the block `id` is among them.
+    fn place_of(&self, id: EntityId) -> Option<usize> {
+        self.blocks.iter().position(|block| block.entity_id() == id)
+    }
+
+    /// The block `id`.
+    fn block(&self, id: EntityId) -> Option<&Entity<Block>> {
+        self.blocks.iter().find(|block| block.entity_id() == id)
     }
 
     /// Close the block `id`; the window stays, empty after the last.
     pub fn close(&mut self, id: EntityId, cx: &mut Context<Self>) {
-        if let Some(index) = self.blocks.iter().position(|slot| slot.id() == id) {
-            let slot = self.blocks.remove(index);
-            let note = slot.block.read(cx).progress();
+        if let Some(index) = self.place_of(id) {
+            let block = self.blocks.remove(index);
+            let note = block.read(cx).progress();
             progress::note(note, true, cx);
-            slot.view.update(cx, |view, cx| view.release_pictures(cx));
-            Self::let_go_of_block_sound(&slot.block, cx);
+            Self::let_go_of_block_sound(&block, cx);
+            cx.emit(WorkspaceEvent::LetGo {
+                block,
+                closed: true,
+            });
         }
         if self.maximized == Some(id) {
             self.maximized = None;
@@ -102,15 +65,15 @@ impl Workspace {
     /// Run `command` on the block `id`, given `args` (null for none), once
     /// the event is handled: what the window does to its blocks, a drop say.
     pub(super) fn send_to_block(&self, id: EntityId, command: &str, args: Value, cx: &mut App) {
-        let Some(slot) = self.blocks.iter().find(|slot| slot.id() == id) else {
+        let Some(block) = self.block(id) else {
             return;
         };
-        let name = slot.block.read(cx).id().to_string();
+        let name = block.read(cx).id().to_string();
         api::dispatch(Invocation::new(command).with_args(args).on_block(name), cx);
     }
 
     /// Run `command` in this window, given `args` (null for none), once the
-    /// event is handled: what its controls do.
+    /// event is handled.
     pub(super) fn send(&self, command: &str, args: Value, cx: &mut App) {
         let invocation = Invocation::new(command)
             .with_args(args)
@@ -126,11 +89,11 @@ impl Workspace {
         id: EntityId,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Result<Option<WindowHandle<Self>>> {
-        let Some(slot) = self.blocks.iter().find(|slot| slot.id() == id) else {
+    ) -> Result<Option<WorkspaceHandle>> {
+        let Some(block) = self.block(id) else {
             return Ok(None);
         };
-        let window_size = window_size_for(slot.block.read(cx));
+        let window_size = window_size_for(block.read(cx));
         let here = window.display(cx).map(|display| (display, window.bounds()));
         let opened = match here {
             Some((display, from)) => {
@@ -140,41 +103,39 @@ impl Workspace {
             None => Self::open_window(window_size, cx),
         };
         let opened = opened?;
-        let Some(released) = self.release_block(id, cx) else {
+        let Some(block) = self.release_block(id, cx) else {
             return Ok(None);
         };
-        opened.update(cx, |workspace, _, cx| workspace.take_block(released, cx))?;
+        opened.update(cx, |workspace, _, cx| workspace.take_block(block, cx))?;
         Ok(Some(opened))
     }
 
     /// Let go of the block `id`, for another window to take in (`take_block`).
-    pub fn release_block(&mut self, id: EntityId, cx: &mut Context<Self>) -> Option<Released> {
-        let index = self.blocks.iter().position(|slot| slot.id() == id)?;
-        let slot = self.blocks.remove(index);
+    pub fn release_block(&mut self, id: EntityId, cx: &mut Context<Self>) -> Option<Entity<Block>> {
+        let index = self.place_of(id)?;
+        let block = self.blocks.remove(index);
         if self.maximized == Some(id) {
             self.maximized = None;
         }
         if self.active == Some(id) {
             self.active = None;
         }
+        cx.emit(WorkspaceEvent::LetGo {
+            block: block.clone(),
+            closed: false,
+        });
         self.blocks_changed(cx);
-        Some(Released {
-            block: slot.block,
-            view: slot.view,
-        })
+        Some(block)
     }
 
     /// Take in a block another window let go of, last among them, playing
     /// on through its own output, or else through what this one plays
     /// through; keys go to it.
-    pub fn take_block(&mut self, Released { block, view }: Released, cx: &mut Context<Self>) {
-        let (graveyard, window) = (self.graveyard.clone(), self.window);
-        view.update(cx, |view, cx| view.move_to_window(graveyard, window, cx));
+    pub fn take_block(&mut self, block: Entity<Block>, cx: &mut Context<Self>) {
         let id = block.entity_id();
         self.active = Some(id);
         self.note_front_block(id);
-        self.play_here(&block, cx);
-        self.add_view(block, view, cx);
+        self.add_block(block, cx);
         self.blocks_changed(cx);
         refresh_menus(cx);
     }
@@ -184,7 +145,7 @@ impl Workspace {
         let others: Vec<EntityId> = self
             .blocks
             .iter()
-            .map(Slot::id)
+            .map(Entity::entity_id)
             .filter(|&other| other != id)
             .collect();
         for other in others {
@@ -195,9 +156,12 @@ impl Workspace {
     pub fn close_all(&mut self, cx: &mut Context<Self>) {
         let notes = self.progress(cx);
         progress::note(notes, true, cx);
-        for slot in self.blocks.drain(..) {
-            slot.view.update(cx, |view, cx| view.release_pictures(cx));
-            Self::let_go_of_block_sound(&slot.block, cx);
+        for block in std::mem::take(&mut self.blocks) {
+            Self::let_go_of_block_sound(&block, cx);
+            cx.emit(WorkspaceEvent::LetGo {
+                block,
+                closed: true,
+            });
         }
         self.maximized = None;
         self.active = None;
@@ -208,7 +172,7 @@ impl Workspace {
     /// moving over, as a block dragged onto another goes; past the last is
     /// last. Shortcuts go to it there.
     pub fn move_block_to(&mut self, id: EntityId, place: usize, cx: &mut Context<Self>) {
-        let Some(from) = self.blocks.iter().position(|slot| slot.id() == id) else {
+        let Some(from) = self.place_of(id) else {
             return;
         };
         let to = place.min(self.blocks.len() - 1);
@@ -239,26 +203,16 @@ impl Workspace {
 
     /// The block shortcuts go to: the maximized one, else the one the mouse
     /// was last over (or clicked), else the first.
-    fn active_slot(&self) -> Option<&Slot> {
-        let find = |id: EntityId| self.blocks.iter().find(|slot| slot.id() == id);
+    fn shortcut_block(&self) -> Option<&Entity<Block>> {
         self.maximized
-            .and_then(find)
-            .or_else(|| self.active.and_then(find))
+            .and_then(|id| self.block(id))
+            .or_else(|| self.active.and_then(|id| self.block(id)))
             .or_else(|| self.blocks.first())
     }
 
-    /// The block shortcuts go to (`active_slot`).
+    /// The block shortcuts go to (`shortcut_block`).
     pub(super) fn active_block(&self) -> Option<Entity<Block>> {
-        self.active_slot().map(|slot| slot.block.clone())
-    }
-
-    /// What draws the block `id`.
-    #[cfg(test)]
-    pub(crate) fn view_of(&self, id: EntityId) -> Option<&Entity<BlockView>> {
-        self.blocks
-            .iter()
-            .find(|slot| slot.id() == id)
-            .map(|slot| &slot.view)
+        self.shortcut_block().cloned()
     }
 
     /// What its players keep awake: the screen while a video plays, the
@@ -267,8 +221,8 @@ impl Workspace {
     pub fn keeps_awake(&self, cx: &App) -> Awake {
         self.blocks
             .iter()
-            .map(|slot| {
-                let block = slot.block.read(cx);
+            .map(|block| {
+                let block = block.read(cx);
                 let player = block.player();
                 if block.casting().is_some() {
                     Awake::Computer
@@ -287,8 +241,8 @@ impl Workspace {
     /// The names of the chapters of the block shortcuts go to, and the one
     /// it's in.
     pub fn active_chapters(&self, cx: &App) -> (Vec<String>, Option<usize>) {
-        self.active_slot().map_or((Vec::new(), None), |slot| {
-            let block = slot.block.read(cx);
+        self.shortcut_block().map_or((Vec::new(), None), |block| {
+            let block = block.read(cx);
             let names = block
                 .chapters()
                 .iter()
@@ -303,20 +257,20 @@ impl Workspace {
     pub fn progress(&self, cx: &App) -> Vec<Note> {
         self.blocks
             .iter()
-            .filter_map(|slot| slot.block.read(cx).progress())
+            .filter_map(|block| block.read(cx).progress())
             .collect()
     }
 
     /// The device the block shortcuts go to casts to.
     pub fn active_casting(&self, cx: &App) -> Option<Device> {
-        self.active_slot()?.block.read(cx).casting().cloned()
+        self.shortcut_block()?.read(cx).casting().cloned()
     }
 
     /// Whether the block shortcuts go to has sound, or isn't yet known to
     /// have none; with no block, whether one would.
     pub fn active_has_audio(&self, cx: &App) -> bool {
-        self.active_slot().is_none_or(|slot| {
-            slot.block
+        self.shortcut_block().is_none_or(|block| {
+            block
                 .read(cx)
                 .player()
                 .info()
@@ -336,7 +290,7 @@ impl Workspace {
     pub fn stop_casts(&mut self, cx: &mut App) -> Vec<std::thread::JoinHandle<()>> {
         self.blocks
             .iter()
-            .filter_map(|slot| slot.block.update(cx, |block, _| block.stop_cast()))
+            .filter_map(|block| block.update(cx, |block, _| block.stop_cast()))
             .collect()
     }
 
@@ -351,6 +305,13 @@ impl Workspace {
             block.update(cx, f);
         }
     }
+}
+
+/// How many columns `count` blocks are laid out in, as Settings say.
+pub(super) fn columns(count: usize, cx: &App) -> usize {
+    cx.global::<Settings>()
+        .columns_for(count)
+        .clamp(1, count.max(1))
 }
 
 /// A window for one file: the video at the size it shows (scaled down to

@@ -5,7 +5,7 @@
 
 use gpui::{App, Context};
 
-use super::Workspace;
+use super::{Workspace, WorkspaceHandle};
 use crate::settings::{OverVideo, Settings};
 
 impl Workspace {
@@ -26,9 +26,8 @@ impl Workspace {
     /// its blocks, whatever each showed.
     pub fn show_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
         self.over_video = shown;
-        for slot in &self.blocks {
-            slot.block
-                .update(cx, |block, cx| block.set_over_video(shown, cx));
+        for block in &self.blocks {
+            block.update(cx, |block, cx| block.set_over_video(shown, cx));
         }
         cx.notify();
     }
@@ -37,8 +36,8 @@ impl Workspace {
     /// them, in it and each of its blocks.
     fn follow_over_video(&mut self, old: OverVideo, new: OverVideo, cx: &mut Context<Self>) {
         self.over_video = self.over_video.follow(old, new);
-        for slot in &self.blocks {
-            slot.block.update(cx, |block, cx| {
+        for block in &self.blocks {
+            block.update(cx, |block, cx| {
                 let shown = block.over_video().follow(old, new);
                 block.set_over_video(shown, cx);
             });
@@ -58,7 +57,7 @@ pub fn follow_settings(cx: &mut App) {
             return;
         }
         for window in cx.windows() {
-            if let Some(window) = window.downcast::<Workspace>() {
+            if let Some(window) = WorkspaceHandle::of(window) {
                 window
                     .update(cx, |workspace, _, cx| {
                         workspace.follow_over_video(old, new, cx);

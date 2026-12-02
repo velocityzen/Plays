@@ -2,7 +2,7 @@
 //! back to a block clicked or gone to before, naming one, copying its
 //! file's path or where it is, and the keys for them.
 
-use gpui::{Entity, EntityId, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Entity, EntityId, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::{open, players};
@@ -12,6 +12,7 @@ use crate::settings::Settings;
 use crate::ui::testing::{self, click, fixture, hover, press, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Run `invocation` as a deferred command does, outside any window's
 /// update, and what it hands back.
@@ -40,7 +41,7 @@ fn run_on(
 }
 
 /// `command` aimed at `window`.
-fn in_window(command: &str, window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Invocation {
+fn in_window(command: &str, window: WorkspaceHandle, cx: &VisualTestContext) -> Invocation {
     let name = window
         .read_with(cx, |workspace, _| workspace.id().to_string())
         .unwrap();
@@ -48,7 +49,7 @@ fn in_window(command: &str, window: WindowHandle<Workspace>, cx: &VisualTestCont
 }
 
 /// The blocks' players, in order.
-fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<Entity<Block>> {
+fn blocks(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
         .read_with(cx, |workspace, _| workspace.players())
         .unwrap()
@@ -59,7 +60,7 @@ fn ids(blocks: &[Entity<Block>]) -> Vec<EntityId> {
 }
 
 /// The block keys go to.
-fn in_front(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Option<EntityId> {
+fn in_front(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<EntityId> {
     window
         .read_with(cx, |workspace, _| {
             workspace.active_player().map(|block| block.entity_id())
@@ -72,7 +73,7 @@ fn label(block: &Entity<Block>, cx: &VisualTestContext) -> Option<String> {
 }
 
 /// Open another player window, with `files` in it.
-fn open_player(cx: &mut VisualTestContext, files: &[&str]) -> WindowHandle<Workspace> {
+fn open_player(cx: &mut VisualTestContext, files: &[&str]) -> WorkspaceHandle {
     let window = TestAppContext::update(cx, |cx| Workspace::open_window(WINDOW_SIZE, cx))
         .expect("opening a window");
     cx.run_until_parked();
@@ -348,7 +349,7 @@ fn shift_command_return_maximizes_the_block_in_front_and_move_says_where_it_is(
 }
 
 /// What `window`'s blocks keep awake.
-fn awake(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> crate::app::Awake {
+fn awake(window: WorkspaceHandle, cx: &VisualTestContext) -> crate::app::Awake {
     window
         .read_with(cx, |workspace, cx| workspace.keeps_awake(cx))
         .unwrap()
@@ -383,7 +384,7 @@ fn a_block_that_cant_play_keeps_nothing_awake(cx: &mut TestAppContext) {
                     workspace
                         .blocks
                         .first()
-                        .is_some_and(|block| block.block.read(cx).player().error().is_some())
+                        .is_some_and(|block| block.read(cx).player().error().is_some())
                 })
                 .unwrap()
         });

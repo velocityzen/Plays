@@ -11,13 +11,14 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui::{AnyWindowHandle, App, Context, Entity, Window, WindowHandle};
+use gpui::{AnyWindowHandle, App, Context, Entity, Window};
 use serde::{Deserialize, Serialize};
 
 use super::{Error, Scope};
 use crate::app::{last_front, player_windows};
 use crate::player::Block;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 use crate::workspace::all::Players;
 
 /// A window's or a block's id: given once, and never to another.
@@ -131,21 +132,21 @@ fn one_of(
 }
 
 /// The player windows, in the order ⌘1 to ⌘9 count them.
-pub fn windows(cx: &App) -> Vec<WindowHandle<Workspace>> {
+pub fn windows(cx: &App) -> Vec<WorkspaceHandle> {
     player_windows(cx)
         .into_iter()
-        .filter_map(|window| window.downcast::<Workspace>())
+        .filter_map(WorkspaceHandle::of)
         .collect()
 }
 
 /// The player window in front: the one active, else the frontmost of
 /// them, else the one in front last, else any. One the system still says
 /// is in front once it has closed isn't.
-pub fn front_window(cx: &App) -> Option<WindowHandle<Workspace>> {
+pub fn front_window(cx: &App) -> Option<WorkspaceHandle> {
     let open = cx.windows();
     let player = |window: AnyWindowHandle| {
         open.contains(&window)
-            .then(|| window.downcast::<Workspace>())
+            .then(|| WorkspaceHandle::of(window))
             .flatten()
     };
     cx.active_window()
@@ -161,11 +162,11 @@ pub fn front_window(cx: &App) -> Option<WindowHandle<Workspace>> {
 }
 
 /// The window `target` names, or the one in front.
-pub fn window(target: &Target, cx: &App) -> Result<WindowHandle<Workspace>, Error> {
+pub fn window(target: &Target, cx: &App) -> Result<WorkspaceHandle, Error> {
     let Some(name) = &target.window else {
         return front_window(cx).ok_or_else(|| Error::not_found("window", "in front"));
     };
-    let windows: Vec<(WindowHandle<Workspace>, &Workspace)> = windows(cx)
+    let windows: Vec<(WorkspaceHandle, &Workspace)> = windows(cx)
         .into_iter()
         .filter_map(|window| Some((window, window.read(cx).ok()?)))
         .collect();
@@ -185,7 +186,7 @@ pub fn window(target: &Target, cx: &App) -> Result<WindowHandle<Workspace>, Erro
 /// with none named, in any by id, label or the end of its id, and in the
 /// window in front by position. With no block named, the one keys go to
 /// in the window named or in front.
-pub fn block(target: &Target, cx: &App) -> Result<(WindowHandle<Workspace>, Entity<Block>), Error> {
+pub fn block(target: &Target, cx: &App) -> Result<(WorkspaceHandle, Entity<Block>), Error> {
     let Some(name) = &target.block else {
         let window = window(target, cx)?;
         let active = read(window, cx)?.active_player();
@@ -228,7 +229,7 @@ pub fn block(target: &Target, cx: &App) -> Result<(WindowHandle<Workspace>, Enti
 }
 
 /// `window`'s workspace, to read.
-pub fn read(window: WindowHandle<Workspace>, cx: &App) -> Result<&Workspace, Error> {
+pub fn read(window: WorkspaceHandle, cx: &App) -> Result<&Workspace, Error> {
     window.read(cx).map_err(|_| closed())
 }
 

@@ -238,7 +238,8 @@ fn a_handle_takes_the_press_from_the_window_under_it(cx: &mut TestAppContext) {
     decorated(&mut cx, Tiling::default());
     let moves = |cx: &mut VisualTestContext| {
         window
-            .read_with(cx, |workspace, _| workspace.window_moves())
+            .view()
+            .read_with(cx, |view, _| view.window_moves())
             .unwrap()
     };
     // Over the empty window's rounded corner, a drag resizes the window

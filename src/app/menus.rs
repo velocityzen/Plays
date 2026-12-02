@@ -28,7 +28,7 @@ use crate::recents;
 use crate::settings::{AudioDevice, Settings};
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::theme::motion::DISPLAYS_POLL;
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Set the menu bar as things are now.
 pub(super) fn set_menus(cx: &mut App) {
@@ -536,7 +536,7 @@ impl MenuState {
             .enumerate()
             .filter(|(_, other)| window.is_none_or(|front| front.window_id() != other.window_id()))
             .filter_map(|(at, other)| {
-                let workspace = other.downcast::<Workspace>()?.read(cx).ok()?;
+                let workspace = WorkspaceHandle::of(other)?.read(cx).ok()?;
                 let title = workspace
                     .label()
                     .map_or_else(|| format!("Window {}", at + 1), str::to_owned);

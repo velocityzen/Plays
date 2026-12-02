@@ -3,41 +3,76 @@
 //! In full screen, the toolbar comes over the video as it reaches the
 //! screen's top.
 
+use std::time::Instant;
+
 use gpui::prelude::*;
 use gpui::{
     Context, DispatchPhase, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
-    ScrollWheelEvent, WeakEntity, Window, canvas,
+    ScrollWheelEvent, Size, WeakEntity, Window, canvas,
 };
 
-use super::{TOOLBAR, Workspace, toolbar};
+use super::{TOOLBAR, WorkspaceView, toolbar_view};
 use crate::settings::{ControlsVisibility, Settings};
 use crate::ui::theme::motion::MOUSE_IDLE;
 use crate::ui::traffic_lights;
 
-impl Workspace {
+/// The mouse in the window, as its blocks are drawn.
+pub(super) struct Mouse {
+    /// The mouse is over the window, so the controls and traffic lights
+    /// show, unless it has been resting there (`idle`).
+    pub(super) inside: bool,
+    pub(super) idle: bool,
+    moved_at: Instant,
+    /// The window's size changed since the mouse last moved or rested: its
+    /// blocks show their controls meanwhile, as a resize sends no mouse
+    /// moves, and grabbing an edge takes the mouse out of the window.
+    pub(super) resizing: bool,
+    /// How big the window is inside, as last drawn.
+    viewport: Size<Pixels>,
+    /// A timer is waiting to see whether the mouse rests.
+    watching_idle: bool,
+}
+
+impl Mouse {
+    /// The mouse in a window `viewport` big inside, as it opens at `now`.
+    pub(super) fn new(viewport: Size<Pixels>, now: Instant) -> Self {
+        Self {
+            inside: true,
+            idle: false,
+            moved_at: now,
+            resizing: false,
+            viewport,
+            watching_idle: false,
+        }
+    }
+}
+
+impl WorkspaceView {
     fn mouse_moved(&mut self, cx: &mut Context<Self>) {
         self.used(cx);
-        self.mouse_moved_at = cx.background_executor().now();
-        if !self.mouse_inside || self.mouse_idle || self.keyboard_focus || self.resizing {
-            self.mouse_inside = true;
-            self.mouse_idle = false;
-            self.resizing = false;
+        self.mouse.moved_at = cx.background_executor().now();
+        let keyboard_focus = self.workspace.read(cx).keyboard_focus;
+        if !self.mouse.inside || self.mouse.idle || keyboard_focus || self.mouse.resizing {
+            self.mouse.inside = true;
+            self.mouse.idle = false;
+            self.mouse.resizing = false;
             // The block under it is in front now.
-            self.keyboard_focus = false;
+            self.workspace
+                .update(cx, |workspace, cx| workspace.mouse_moved(cx));
             self.blocks_changed(cx);
         }
-        if !self.watching_idle {
-            self.watching_idle = true;
+        if !self.mouse.watching_idle {
+            self.mouse.watching_idle = true;
             self.watch_idle(cx);
         }
     }
 
     fn mouse_left(&mut self, cx: &mut Context<Self>) {
-        if self.mouse_inside {
-            self.mouse_inside = false;
+        if self.mouse.inside {
+            self.mouse.inside = false;
             self.blocks_changed(cx);
         }
-        if std::mem::take(&mut self.toolbar_over_video) {
+        if std::mem::take(&mut self.toolbar.over_video) {
             cx.notify();
         }
     }
@@ -48,9 +83,9 @@ impl Workspace {
     fn toolbar_follows(&mut self, y: Pixels, window: &Window, cx: &mut Context<Self>) {
         let shows = TOOLBAR
             && window.is_fullscreen()
-            && toolbar::shows_over_video(self.toolbar_over_video, y);
-        if shows != self.toolbar_over_video {
-            self.toolbar_over_video = shows;
+            && toolbar_view::shows_over_video(self.toolbar.over_video, y);
+        if shows != self.toolbar.over_video {
+            self.toolbar.over_video = shows;
             cx.notify();
         }
     }
@@ -60,13 +95,13 @@ impl Workspace {
     /// does, or the mouse moves.
     pub(super) fn note_size(&mut self, window: &Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
-        if std::mem::replace(&mut self.viewport, size) == size {
+        if std::mem::replace(&mut self.mouse.viewport, size) == size {
             return;
         }
-        self.resizing = true;
-        self.mouse_moved_at = cx.background_executor().now();
-        if !self.watching_idle {
-            self.watching_idle = true;
+        self.mouse.resizing = true;
+        self.mouse.moved_at = cx.background_executor().now();
+        if !self.mouse.watching_idle {
+            self.mouse.watching_idle = true;
             self.watch_idle(cx);
         }
         self.blocks_changed(cx);
@@ -83,16 +118,16 @@ impl Workspace {
                     let rested = cx
                         .background_executor()
                         .now()
-                        .saturating_duration_since(this.mouse_moved_at);
+                        .saturating_duration_since(this.mouse.moved_at);
                     if rested < MOUSE_IDLE {
                         return Some(MOUSE_IDLE - rested);
                     }
-                    this.watching_idle = false;
-                    let resized = std::mem::take(&mut this.resizing);
-                    if this.mouse_inside {
-                        this.mouse_idle = true;
+                    this.mouse.watching_idle = false;
+                    let resized = std::mem::take(&mut this.mouse.resizing);
+                    if this.mouse.inside {
+                        this.mouse.idle = true;
                     }
-                    if this.mouse_inside || resized {
+                    if this.mouse.inside || resized {
                         this.blocks_changed(cx);
                     }
                     None
@@ -110,15 +145,16 @@ impl Workspace {
     /// and the mouse is away from the window or resting.
     pub(super) fn update_traffic_lights(&mut self, window: &Window, cx: &Context<Self>) {
         // The screensaver hides them too.
-        let show = !self.screensaver.bouncing()
-            && ((self.mouse_inside
-                && (!self.mouse_idle
+        let show = !self.empty.screensaver.bouncing()
+            && ((self.mouse.inside
+                && (!self.mouse.idle
                     || self
-                        .blocks
+                        .grid
+                        .slots
                         .iter()
                         .any(|slot| slot.view.read(cx).over_bars())))
                 || cx.global::<Settings>().controls == ControlsVisibility::Always
-                || !self.any_playing(cx));
+                || !self.workspace.read(cx).any_playing(cx));
         if show != self.traffic_lights_shown {
             self.traffic_lights_shown = show;
             traffic_lights::set_visible(window, show);
@@ -129,7 +165,7 @@ impl Workspace {
 /// Follows the mouse in and out of the window. gpui keeps the last position
 /// after the mouse leaves, so hovering alone would leave things showing.
 /// A press or scroll, wherever it goes, uses the window too.
-pub(super) fn track_mouse(workspace: WeakEntity<Workspace>) -> impl IntoElement {
+pub(super) fn track_mouse(workspace: WeakEntity<WorkspaceView>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |_, _, window, _| {

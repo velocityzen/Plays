@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{
     Bounds, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
-    VisualTestContext, WindowHandle, point, px,
+    VisualTestContext, point, px,
 };
 
 use super::*;
@@ -14,7 +14,7 @@ use crate::settings::Settings;
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, click, find, hover, press, shows};
 use crate::ui::theme::screensaver::{RETURN, SPEED};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 use crate::workspace::tests::open;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -30,15 +30,17 @@ fn logo(cx: &mut VisualTestContext) -> Bounds<Pixels> {
     find(cx, "logo")
 }
 
-fn bouncing(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> bool {
+fn bouncing(window: WorkspaceHandle, cx: &VisualTestContext) -> bool {
     window
-        .read_with(cx, |workspace, _| workspace.screensaver.bouncing())
+        .view()
+        .read_with(cx, |view, _| view.empty.screensaver.bouncing())
         .unwrap()
 }
 
-fn traffic_lights(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> bool {
+fn traffic_lights(window: WorkspaceHandle, cx: &VisualTestContext) -> bool {
     window
-        .read_with(cx, |workspace, _| workspace.traffic_lights_shown)
+        .view()
+        .read_with(cx, |view, _| view.traffic_lights_shown)
         .unwrap()
 }
 
@@ -134,7 +136,8 @@ fn a_click_on_the_logo_draws_it_in_its_next_color_which_it_keeps_through_the_scr
     // The color it was last drawn in: a click draws it again itself.
     let drawn = |cx: &VisualTestContext| {
         window
-            .read_with(cx, |workspace, _| workspace.screensaver.shown_color())
+            .view()
+            .read_with(cx, |view, _| view.empty.screensaver.shown_color())
             .unwrap()
     };
     assert_eq!(drawn(&cx), None, "its own color");
@@ -145,7 +148,8 @@ fn a_click_on_the_logo_draws_it_in_its_next_color_which_it_keeps_through_the_scr
         assert_eq!(drawn(&cx), next, "drawn in the next color");
     }
     let moves = window
-        .read_with(&cx, |workspace, _| workspace.window_moves)
+        .view()
+        .read_with(&cx, |view, _| view.empty.window_moves)
         .unwrap();
     assert_eq!(moves, 0, "the window stays put");
 

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui::{TestAppContext, WindowHandle};
+use gpui::TestAppContext;
 use mlua::Lua;
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
 use crate::files;
 use crate::settings::OverVideo;
 use crate::ui::testing::{self, fixture, wait_until};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 const SCRIPTS: &str = include_str!("../../../../docs/lua.md");
 const EVENTS: &str = include_str!("../../../../docs/lua-events.md");
@@ -62,7 +62,7 @@ impl Folder {
 fn open(
     cx: &mut TestAppContext,
     path: &Path,
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     files: &[&str],
     blocks: usize,
 ) {

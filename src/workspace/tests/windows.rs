@@ -3,7 +3,7 @@
 //! moving one in the ⌘1 to ⌘9 numbering; and a closed one, which its
 //! platform may still call about.
 
-use gpui::{TestAppContext, VisualTestContext, WindowHandle, WindowId};
+use gpui::{TestAppContext, VisualTestContext, WindowId};
 use serde_json::{Value, json};
 
 use crate::api::{self, Error, Invocation, Target};
@@ -12,6 +12,7 @@ use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, press, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Run `invocation` as a deferred command does, outside any window's
 /// update, and what it hands back.
@@ -22,29 +23,24 @@ fn run(cx: &mut VisualTestContext, invocation: Invocation) -> Result<Value, Erro
 }
 
 /// `command`, given `args`, aimed at `window`.
-fn on(
-    command: &str,
-    args: Value,
-    window: WindowHandle<Workspace>,
-    cx: &VisualTestContext,
-) -> Invocation {
+fn on(command: &str, args: Value, window: WorkspaceHandle, cx: &VisualTestContext) -> Invocation {
     Invocation::new(command)
         .with_args(args)
         .in_window(name(window, cx))
 }
 
 /// The API's name for `window`.
-fn name(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> String {
+fn name(window: WorkspaceHandle, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, _| workspace.id().to_string())
         .unwrap()
 }
 
 /// The player window the API names `name`.
-fn named(name: &str, cx: &VisualTestContext) -> WindowHandle<Workspace> {
+fn named(name: &str, cx: &VisualTestContext) -> WorkspaceHandle {
     cx.windows()
         .into_iter()
-        .filter_map(|window| window.downcast::<Workspace>())
+        .filter_map(WorkspaceHandle::of)
         .find(|window| {
             window
                 .read_with(cx, |workspace, _| workspace.id().to_string() == name)
@@ -55,14 +51,14 @@ fn named(name: &str, cx: &VisualTestContext) -> WindowHandle<Workspace> {
 
 /// Open another player window, behind the one in front, as the test
 /// platform leaves new windows.
-fn open_player(cx: &mut VisualTestContext) -> WindowHandle<Workspace> {
+fn open_player(cx: &mut VisualTestContext) -> WorkspaceHandle {
     let window = TestAppContext::update(cx, |cx| Workspace::open_window(WINDOW_SIZE, cx))
         .expect("opening a window");
     cx.run_until_parked();
     window
 }
 
-fn bring_to_front(window: WindowHandle<Workspace>, cx: &VisualTestContext) {
+fn bring_to_front(window: WorkspaceHandle, cx: &VisualTestContext) {
     let mut window = VisualTestContext::from_window(window.into(), cx);
     window.update(|window, _| window.activate_window());
     window.run_until_parked();
@@ -83,22 +79,22 @@ fn numbered(cx: &VisualTestContext) -> Vec<WindowId> {
 }
 
 /// `windows`, as `numbered` has them.
-fn ids(windows: &[WindowHandle<Workspace>]) -> Vec<WindowId> {
+fn ids(windows: &[WorkspaceHandle]) -> Vec<WindowId> {
     windows.iter().map(|window| window.window_id()).collect()
 }
 
-fn label(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Option<String> {
+fn label(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<String> {
     window
         .read_with(cx, |workspace, _| workspace.label().map(str::to_owned))
         .unwrap()
 }
 
-fn title(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Option<String> {
+fn title(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<String> {
     VisualTestContext::from_window(window.into(), cx).window_title()
 }
 
 /// Press `keys` in `window`.
-fn press_in(window: WindowHandle<Workspace>, cx: &VisualTestContext, keys: &str) {
+fn press_in(window: WorkspaceHandle, cx: &VisualTestContext, keys: &str) {
     let mut window = VisualTestContext::from_window(window.into(), cx);
     press(&mut window, keys);
     window.run_until_parked();

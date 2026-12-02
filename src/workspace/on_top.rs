@@ -4,7 +4,7 @@
 
 use gpui::{App, Context, Window};
 
-use super::Workspace;
+use super::{Workspace, WorkspaceHandle};
 use crate::settings::{FloatOnTop, Settings};
 
 impl Workspace {
@@ -31,10 +31,10 @@ pub fn float_with_players(cx: &mut App) {
     let windows = cx.windows();
     let on_top = windows
         .iter()
-        .filter_map(|handle| handle.downcast::<Workspace>())
+        .filter_map(|&window| WorkspaceHandle::of(window))
         .any(|handle| handle.read(cx).is_ok_and(|workspace| workspace.on_top));
     for handle in windows {
-        if handle.downcast::<Workspace>().is_none() {
+        if WorkspaceHandle::of(handle).is_none() {
             handle
                 .update(cx, |_, window, _| window.set_on_top(on_top))
                 .ok();

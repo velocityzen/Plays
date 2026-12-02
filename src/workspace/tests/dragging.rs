@@ -2,20 +2,21 @@
 //! another block, or, with no other block showing, the window with it; and
 //! an empty window, by anything but its buttons and field.
 
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
 use super::{open, players};
 use crate::ui::testing::{
     self, click, double_click, drag, drag_by, drag_from, find, fixture, shows, wait_until,
 };
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// How many times each block's picture has moved the window.
-fn window_moves(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<usize> {
+fn window_moves(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<usize> {
     window
-        .read_with(cx, |workspace, cx| {
-            workspace
-                .blocks
+        .view()
+        .read_with(cx, |view, cx| {
+            view.grid
+                .slots
                 .iter()
                 .map(|slot| slot.view.read(cx).window_moves)
                 .collect()
@@ -96,8 +97,7 @@ fn with_no_other_block_showing_the_picture_drags_the_window(cx: &mut TestAppCont
     let opened = wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |workspace, cx| {
-                workspace.blocks.len() == 2
-                    && workspace.blocks[1].block.read(cx).player().is_known()
+                workspace.blocks.len() == 2 && workspace.blocks[1].read(cx).player().is_known()
             })
             .unwrap()
     });
@@ -114,7 +114,8 @@ fn an_empty_window_drags_by_anything_but_what_is_in_its_ring(cx: &mut TestAppCon
     let (window, mut cx) = testing::start(cx);
     let moves = |cx: &VisualTestContext| {
         window
-            .read_with(cx, |workspace, _| workspace.window_moves)
+            .view()
+            .read_with(cx, |view, _| view.empty.window_moves)
             .unwrap()
     };
     let corner = find(&mut cx, "empty").origin + point(px(20.), px(20.));

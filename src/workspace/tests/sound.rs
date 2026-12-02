@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use gpui::{Bounds, DisplayId, TestAppContext, VisualTestContext, WindowHandle, px, size};
+use gpui::{Bounds, DisplayId, TestAppContext, VisualTestContext, px, size};
 
 use super::*;
 use crate::api::commands::output;
@@ -21,14 +21,12 @@ use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::testing::{self, checked, click, find, fixture, hover, painted, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 use crate::workspace::tests::open;
 
 /// Every block's mixer in `window`, and the device each plays through: its
 /// own, or the speakers of the display the window was sent to.
-fn sound(
-    window: WindowHandle<Workspace>,
-    cx: &TestAppContext,
-) -> (Vec<Arc<Mixer>>, Vec<Option<String>>) {
+fn sound(window: WorkspaceHandle, cx: &TestAppContext) -> (Vec<Arc<Mixer>>, Vec<Option<String>>) {
     window
         .read_with(cx, |workspace, cx| {
             let display = workspace.display_sound().map(|device| device.name.clone());
@@ -36,7 +34,7 @@ fn sound(
                 .blocks
                 .iter()
                 .filter_map(|block| {
-                    let view = block.block.read(cx);
+                    let view = block.read(cx);
                     let own = view.sound_device().map(|device| device.name.clone());
                     Some((view.player().mixer()?, own.or_else(|| display.clone())))
                 })
@@ -111,7 +109,7 @@ fn a_blocks_menu_says_where_its_picture_and_its_sound_play(cx: &mut TestAppConte
 
     // Cast with its sound: that's where both play.
     let view = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.cast_to(Some(tv.clone()), cx));
     cx.run_until_parked();
@@ -184,7 +182,7 @@ fn a_blocks_picture_cast_checks_no_display(cx: &mut TestAppContext) {
     click(&mut cx, "cast");
 
     let view = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.cast_to(Some(tv.clone()), cx));
     cx.run_until_parked();
@@ -284,10 +282,10 @@ fn a_block_plays_through_an_output_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(devices, [Some("TV".into()), None]);
 
     // Picked for it too, it shares the output.
-    let name = |window: WindowHandle<Workspace>, at: usize, cx: &VisualTestContext| {
+    let name = |window: WorkspaceHandle, at: usize, cx: &VisualTestContext| {
         window
             .read_with(cx, |workspace, cx| {
-                workspace.blocks[at].block.read(cx).id().to_string()
+                workspace.blocks[at].read(cx).id().to_string()
             })
             .unwrap()
     };
@@ -313,7 +311,7 @@ fn a_block_plays_through_an_output_of_its_own(cx: &mut TestAppContext) {
         .windows()
         .into_iter()
         .find(|window| !before.contains(window))
-        .and_then(|window| window.downcast::<Workspace>())
+        .and_then(WorkspaceHandle::of)
         .expect("a window for the block");
     assert_eq!(name(popped, 0, &cx), tone);
     let (mixers, devices) = sound(popped, &cx);
@@ -346,7 +344,7 @@ fn a_block_closed_lets_go_of_its_output(cx: &mut TestAppContext) {
     let outputs = |cx: &mut VisualTestContext| cx.update(|_, cx| AudioEngine::other_outputs(cx));
     let names: Vec<String> = window
         .read_with(&cx, |workspace, cx| {
-            let views = workspace.blocks.iter().map(|block| block.block.read(cx));
+            let views = workspace.blocks.iter().map(|block| block.read(cx));
             views.map(|view| view.id().to_string()).collect()
         })
         .unwrap();
@@ -373,7 +371,7 @@ fn a_block_closed_lets_go_of_its_output(cx: &mut TestAppContext) {
 
 /// Whether the window is full screen and away on another display, once
 /// it has drawn.
-fn away(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> bool {
+fn away(window: WorkspaceHandle, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     window
@@ -383,14 +381,14 @@ fn away(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> bool {
 
 /// Have Output Device send the window full screen to display `to`.
 #[track_caller]
-fn send(window: WindowHandle<Workspace>, to: u32, cx: &mut VisualTestContext) {
+fn send(window: WorkspaceHandle, to: u32, cx: &mut VisualTestContext) {
     cx.dispatch_action(show_on_display(to));
     assert!(away(window, cx), "full screen on the other display");
 }
 
 /// Leave full screen, which brings a window Output Device sent away back.
 #[track_caller]
-fn come_back(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) {
+fn come_back(window: WorkspaceHandle, cx: &mut VisualTestContext) {
     cx.update(|window, _| window.toggle_fullscreen());
     assert!(!away(window, cx), "back where it was");
 }
@@ -689,7 +687,7 @@ fn a_blocks_menu_checks_the_speakers_its_window_follows(cx: &mut TestAppContext)
     let phantom = fake.add("Phantom", Shows::Sound);
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
     let view = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.cast_to(Some(phantom.clone()), cx));
     cx.run_until_parked();

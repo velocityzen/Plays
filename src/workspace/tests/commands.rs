@@ -3,9 +3,7 @@
 
 use std::slice;
 
-use gpui::{
-    Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point,
-};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use serde_json::{Value, json};
 
 use super::open;
@@ -17,6 +15,7 @@ use crate::settings::Settings;
 use crate::ui::testing::{self, find, fixture, hover, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Run `invocation` as a deferred command does, outside any window's
 /// update, and what it hands back.
@@ -38,24 +37,24 @@ fn run_on(
 }
 
 /// `window`'s blocks.
-fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<Entity<Block>> {
+fn blocks(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
         .read_with(cx, |workspace, _| workspace.players())
         .unwrap()
 }
 
 /// The API's name for `window`.
-fn name(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> String {
+fn name(window: WorkspaceHandle, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, _| workspace.id().to_string())
         .unwrap()
 }
 
 /// The player window the API names `name`.
-fn named(name: &str, cx: &VisualTestContext) -> WindowHandle<Workspace> {
+fn named(name: &str, cx: &VisualTestContext) -> WorkspaceHandle {
     cx.windows()
         .into_iter()
-        .filter_map(|window| window.downcast::<Workspace>())
+        .filter_map(WorkspaceHandle::of)
         .find(|window| {
             window
                 .read_with(cx, |workspace, _| workspace.id().to_string() == name)

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui::{App, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{App, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::*;
@@ -21,6 +21,7 @@ use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Commands not run here, and why. They say they tell nothing.
 const NOT_RUN: [(&str, &str); 3] = [
@@ -500,7 +501,7 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
 }
 
 /// Open `files` in a new player window, and wait for them to open.
-fn new_window(files: &[&str], cx: &mut TestAppContext) -> WindowHandle<Workspace> {
+fn new_window(files: &[&str], cx: &mut TestAppContext) -> WorkspaceHandle {
     let window = cx
         .update(|cx| Workspace::open_window(WINDOW_SIZE, cx))
         .unwrap();
@@ -539,7 +540,7 @@ fn all_open(cx: &mut TestAppContext) -> bool {
         let windows = cx.windows();
         windows
             .into_iter()
-            .filter_map(|window| window.downcast::<Workspace>())
+            .filter_map(WorkspaceHandle::of)
             .filter_map(|window| window.read(cx).ok().map(Workspace::players))
             .flatten()
             .all(|player| {
@@ -555,7 +556,7 @@ fn all_moved(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| {
         cx.windows()
             .into_iter()
-            .filter_map(|window| window.downcast::<Workspace>())
+            .filter_map(WorkspaceHandle::of)
             .filter_map(|window| window.read(cx).ok().map(Workspace::players))
             .flatten()
             .all(|player| {

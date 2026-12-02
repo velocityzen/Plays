@@ -47,6 +47,7 @@ use crate::progress::{self, Progress};
 use crate::settings::Settings;
 use crate::ui::theme::{UiFont, pick_ui_font, refresh_system_colors};
 use crate::ui::{blackout, displays};
+use crate::workspace::WorkspaceHandle;
 use crate::workspace::{Workspace, follow_over_video_settings, save_place_on_quit};
 
 /// How often quitting looks whether the devices cast to have stopped.
@@ -148,7 +149,7 @@ fn keep_progress(cx: &mut App) {
         let notes: Vec<progress::Note> = cx
             .windows()
             .into_iter()
-            .filter_map(|window| window.downcast::<Workspace>())
+            .filter_map(WorkspaceHandle::of)
             .filter_map(|window| window.read(cx).ok().map(|w| w.progress(cx)))
             .flatten()
             .collect();
@@ -194,7 +195,7 @@ pub(crate) fn stop_all_casts(cx: &mut App) -> Vec<std::thread::JoinHandle<()>> {
     let mut stopping: Vec<_> = cx
         .windows()
         .into_iter()
-        .filter_map(|window| window.downcast::<Workspace>())
+        .filter_map(WorkspaceHandle::of)
         .filter_map(|window| window.update(cx, |w, _, cx| w.stop_casts(cx)).ok())
         .flatten()
         .collect();

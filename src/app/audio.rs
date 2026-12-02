@@ -33,7 +33,7 @@ use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
 use crate::settings::{AudioDevice, AudioOutputSettings, Settings};
 use crate::ui::pairing::StartPairing;
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// How often a device that isn't connected is looked for.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
@@ -603,7 +603,7 @@ impl AudioEngine {
             Settings::update(cx, true, |settings| settings.audio_output.device = None);
         }
         let windows = cx.windows().into_iter();
-        for window in windows.filter_map(|window| window.downcast::<Workspace>()) {
+        for window in windows.filter_map(WorkspaceHandle::of) {
             let _ = window.update(cx, |workspace, _, cx| workspace.unpick(id, cx));
         }
     }

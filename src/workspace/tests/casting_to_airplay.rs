@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 use plist::{Dictionary, Value};
 use serde_json::json;
 
@@ -20,7 +20,7 @@ use crate::cast::{AppPairings, Casting, Pairings};
 use crate::media::output::DeviceInfo;
 use crate::media::tracks::TrackKind;
 use crate::ui::testing::{self, click, press, shows};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 const PIN: &str = "4321";
 
@@ -39,7 +39,7 @@ fn start(
     tv: &FakeReceiver,
     file: &str,
     playing: bool,
-) -> (WindowHandle<Workspace>, VisualTestContext) {
+) -> (WorkspaceHandle, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     let target = AirPlayTarget::with(vec![tv.device()], pairings(&mut cx));
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(target)])));
@@ -171,7 +171,7 @@ fn a_tv_cast_to_is_checked_for_the_sound_as_the_output_it_is_too(cx: &mut TestAp
 }
 
 /// Whether the pairing sheet waits for the PIN the TV shows.
-pub(super) fn wants_pin(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn wants_pin(window: WorkspaceHandle, cx: &mut VisualTestContext) -> bool {
     window
         .read_with(cx, |workspace, cx| {
             workspace
@@ -182,7 +182,7 @@ pub(super) fn wants_pin(window: WindowHandle<Workspace>, cx: &mut VisualTestCont
 }
 
 /// What the pairing sheet says.
-pub(super) fn sheet_says(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> String {
+pub(super) fn sheet_says(window: WorkspaceHandle, cx: &mut VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, cx| {
             workspace
@@ -603,14 +603,14 @@ fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
 
 /// Cast block `at` to `device` (`cast.to`), as its menu does.
 fn cast_block(
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     at: usize,
     device: &airplay::Device,
     cx: &mut VisualTestContext,
 ) {
     let name = window
         .read_with(cx, |workspace, cx| {
-            workspace.blocks[at].block.read(cx).id().to_string()
+            workspace.blocks[at].read(cx).id().to_string()
         })
         .unwrap();
     let args = json!({"device": device.id, "kind": KIND});
@@ -642,7 +642,7 @@ fn a_tv_forgotten_is_cast_to_no_longer(cx: &mut TestAppContext) {
     let casting = |at: usize, cx: &mut VisualTestContext| {
         window
             .read_with(cx, |workspace, cx| {
-                let view = workspace.blocks[at].block.read(cx);
+                let view = workspace.blocks[at].read(cx);
                 view.casting().map(|device| device.id.clone())
             })
             .unwrap()

@@ -19,7 +19,7 @@ use gpui::{
     rgb, size,
 };
 
-use super::Workspace;
+use super::WorkspaceView;
 use crate::settings::Settings;
 use crate::ui::theme::screensaver::{COLOR_OPACITY, COLORS, FADE, RETURN, SPEED};
 
@@ -225,20 +225,20 @@ fn part(gone: Duration, whole: Duration) -> f32 {
     (gone.as_secs_f32() / whole.as_secs_f32()).min(1.)
 }
 
-impl Workspace {
+impl WorkspaceView {
     /// The window was used: the mouse moved, pressed or scrolled in it, or
     /// a key was pressed. The logo, out, is drawn frame after frame, the
     /// next of them on its way back.
     pub(super) fn used(&mut self, cx: &App) {
-        self.screensaver.used(cx.background_executor().now());
+        self.empty.screensaver.used(cx.background_executor().now());
     }
 
     /// Whether the window may rest: it is empty and in front, no URL is
     /// being typed into it, and the screensaver is on. Each of those
     /// changing draws it.
     fn may_rest(&self, window: &Window, cx: &App) -> bool {
-        self.blocks.is_empty()
-            && !self.url_form_open
+        self.workspace.read(cx).blocks.is_empty()
+            && !self.empty.url_form_open
             && window.is_window_active()
             && cx.global::<Settings>().screensaver
     }
@@ -247,7 +247,7 @@ impl Workspace {
     pub(super) fn tend_screensaver(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let may = self.may_rest(window, cx);
-        let saver = &mut self.screensaver;
+        let saver = &mut self.empty.screensaver;
         saver.allow(may, now);
         saver.settle(now);
         if may && saver.state == State::Resting && saver.watch.is_none() {
@@ -257,13 +257,13 @@ impl Workspace {
 
     /// The logo clicked in its place: its next color.
     pub(super) fn logo_clicked(&mut self, cx: &mut Context<Self>) {
-        self.screensaver.next_color();
+        self.empty.screensaver.next_color();
         cx.notify();
     }
 
     /// Another timeout: wait for it from the start.
     pub(super) fn screensaver_settings_changed(&mut self) {
-        self.screensaver.watch = None;
+        self.empty.screensaver.watch = None;
     }
 
     /// The empty window's frame now, the logo `logo` across: more follow
@@ -274,7 +274,10 @@ impl Workspace {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> Frame {
-        let frame = self.screensaver.frame(logo, cx.background_executor().now());
+        let frame = self
+            .empty
+            .screensaver
+            .frame(logo, cx.background_executor().now());
         if frame.logo_at.is_some() {
             window.request_animation_frame();
         }
@@ -284,12 +287,15 @@ impl Workspace {
 
 /// Once the window has rested long enough, set the logo off; till then,
 /// wait. Drawn while it may not rest, the window lets this go.
-fn watch_rest(window: &mut Window, cx: &mut Context<Workspace>) -> Task<()> {
+fn watch_rest(window: &mut Window, cx: &mut Context<WorkspaceView>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
         loop {
             let wait = this.update_in(cx, |this, _, cx| {
                 let after = cx.global::<Settings>().screensaver_after();
-                let wait = this.screensaver.rest(after, cx.background_executor().now());
+                let wait = this
+                    .empty
+                    .screensaver
+                    .rest(after, cx.background_executor().now());
                 if wait.is_none() {
                     cx.notify();
                 }
@@ -305,13 +311,13 @@ fn watch_rest(window: &mut Window, cx: &mut Context<Workspace>) -> Task<()> {
 
 /// Notes where it's laid out: the room the logo bounces in, or its place.
 pub(super) fn measure(
-    workspace: WeakEntity<Workspace>,
+    workspace: WeakEntity<WorkspaceView>,
     note: fn(&mut Screensaver, Bounds<Pixels>),
 ) -> impl IntoElement {
     canvas(
         move |bounds, _, cx| {
             workspace
-                .update(cx, |this, _| note(&mut this.screensaver, bounds))
+                .update(cx, |this, _| note(&mut this.empty.screensaver, bounds))
                 .ok();
         },
         |_, (), _, _| {},

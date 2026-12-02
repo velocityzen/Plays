@@ -2,11 +2,11 @@
 //! someone at the screen would press: the block they go to is the one
 //! shortcuts go to, with a ring round it till the mouse moves.
 
-use gpui::{EntityId, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{EntityId, Modifiers, TestAppContext, VisualTestContext};
 
 use super::{open, players, zoom};
 use crate::ui::testing::{self, find, hover, press, shows};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 const LEFT: &str = "secondary-alt-left";
 const RIGHT: &str = "secondary-alt-right";
@@ -20,7 +20,7 @@ const MOVE_UP: &str = "secondary-alt-shift-up";
 const MOVE_DOWN: &str = "secondary-alt-shift-down";
 
 /// The blocks, in order.
-fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<EntityId> {
+fn blocks(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<EntityId> {
     players(window, cx)
         .iter()
         .map(|&(block, ..)| block)
@@ -28,14 +28,14 @@ fn blocks(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<Entity
 }
 
 /// Where the block in front is in the window's order.
-fn in_front(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> usize {
+fn in_front(window: WorkspaceHandle, cx: &VisualTestContext) -> usize {
     window
         .read_with(cx, |workspace, _| {
             let front = workspace.active_block().map(|view| view.entity_id());
             workspace
                 .blocks
                 .iter()
-                .position(|block| Some(block.id()) == front)
+                .position(|block| Some(block.entity_id()) == front)
         })
         .unwrap()
         .expect("a block in front")
@@ -54,7 +54,7 @@ fn ringed(cx: &mut VisualTestContext) -> Option<usize> {
 }
 
 /// Which blocks are muted, in order.
-fn muted(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<bool> {
+fn muted(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<bool> {
     players(window, cx)
         .iter()
         .map(|&(_, _, muted)| muted)
@@ -212,7 +212,7 @@ fn with_a_block_maximized_the_keys_show_another_and_move_none(cx: &mut TestAppCo
         panic!("three blocks");
     };
     let first = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].clone())
         .unwrap();
     zoom(&first, &mut cx);
     cx.run_until_parked();

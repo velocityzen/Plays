@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gpui::{Background, Entity, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Background, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::*;
@@ -14,7 +14,7 @@ use crate::player::playlist::Playlist;
 use crate::player::skip::{After, COUNTDOWN};
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// `from`, copied as `name` in the media made for the tests, and again
 /// once it's made another way.
@@ -49,11 +49,7 @@ fn comes_to(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> b
 
 /// The block `window` opens `path` in, paused, once it's open and its
 /// folder looked through.
-fn opened(
-    window: WindowHandle<Workspace>,
-    path: &Path,
-    cx: &mut VisualTestContext,
-) -> Entity<Block> {
+fn opened(window: WorkspaceHandle, path: &Path, cx: &mut VisualTestContext) -> Entity<Block> {
     let paths = vec![path.to_owned()];
     window
         .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
@@ -267,7 +263,7 @@ fn long_sound() -> Option<PathBuf> {
 /// The block `window` opens `first` in, paused at its start, `then` after
 /// it in its playlist.
 fn opened_before(
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     first: &Path,
     then: &Path,
     cx: &mut VisualTestContext,

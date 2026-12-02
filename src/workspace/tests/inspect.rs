@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use gpui::{Bounds, TestAppContext, VisualTestContext, WindowHandle, point, px, size};
+use gpui::{Bounds, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 
 use super::open;
@@ -18,6 +18,7 @@ use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// What `invocation` hands back, run as a deferred command is.
 fn query(cx: &mut VisualTestContext, invocation: Invocation) -> Value {
@@ -31,14 +32,14 @@ fn on_block(cx: &mut VisualTestContext, command: &str, args: Value, name: &str) 
     query(cx, Invocation::new(command).with_args(args).on_block(name))
 }
 
-fn id(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> String {
+fn id(window: WorkspaceHandle, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, _| workspace.id().to_string())
         .unwrap()
 }
 
 /// The ids of `window`'s blocks, in order.
-fn block_ids(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<String> {
+fn block_ids(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<String> {
     window
         .read_with(cx, |workspace, cx| {
             workspace
@@ -119,7 +120,7 @@ fn window_ls_and_inspect_say_what_each_window_is(cx: &mut TestAppContext) {
 /// A window with a file with chapters and one with subtitles, and the
 /// ids of their blocks.
 struct TwoFiles {
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     cx: VisualTestContext,
     chapters: String,
     subs: String,
@@ -243,7 +244,7 @@ fn block_ls_says_whether_a_blocks_file_opened_is_opening_or_couldnt(cx: &mut Tes
 
 /// Tick `window`'s blocks, as drawing does, until none is buffering: a
 /// seek has its frame. Whether that was in time.
-fn buffered(window: WindowHandle<Workspace>, cx: &mut TestAppContext) -> bool {
+fn buffered(window: WorkspaceHandle, cx: &mut TestAppContext) -> bool {
     wait_until(cx, |cx| {
         window
             .update(cx, |workspace, _, cx| {
@@ -532,7 +533,7 @@ fn app_formats_says_what_plays_opens_each_video_or_audio(cx: &mut TestAppContext
 #[gpui::test]
 fn a_query_between_doesnt_end_a_walk_back(cx: &mut TestAppContext) {
     let (a, mut cx) = testing::start(cx);
-    let others: Vec<WindowHandle<Workspace>> = (0..2)
+    let others: Vec<WorkspaceHandle> = (0..2)
         .map(|_| TestAppContext::update(&cx, |cx| Workspace::open_window(WINDOW_SIZE, cx)).unwrap())
         .collect();
     for window in [others[0], others[1]] {

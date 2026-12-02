@@ -3,25 +3,58 @@
 //! it moves the window, as its title bar does. Left alone, its logo
 //! bounces about (`screensaver`).
 
+use std::time::Instant;
+
 use gpui::prelude::*;
 use gpui::{
-    Context, Div, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
-    div, svg,
+    Context, Div, Entity, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Window, div, svg,
 };
 
 use serde_json::Value;
 
-use super::screensaver::{measure, note_home, note_room};
-use super::{CONTENT_GROUP, Workspace, toolbar_space};
+use super::screensaver::{Screensaver, measure, note_home, note_room};
+use super::{CONTENT_GROUP, WorkspaceView, toolbar_space};
 use crate::assets::LOGO;
 use crate::player::move_window_once_dragged;
 use crate::ui::components::Button;
+use crate::ui::open_url::UrlForm;
 use crate::ui::theme::Theme;
 use crate::ui::theme::layout::{
     EMPTY_GAP, EMPTY_WIDTH, LOGO_DROP_OPACITY, LOGO_MAX, LOGO_OPACITY, LOGO_SCALE,
 };
 
-impl Workspace {
+/// The empty window's own part of drawing a window.
+pub(super) struct EmptyView {
+    /// The "Open URL" form, which takes the place of the buttons while
+    /// `url_form_open`.
+    pub(super) url_form: Entity<UrlForm>,
+    pub(super) url_form_open: bool,
+    /// Where it was pressed, while that may yet move the window.
+    press: Option<Point<Pixels>>,
+    /// Left alone, its logo bounces about.
+    pub(super) screensaver: Screensaver,
+    /// How many times it has moved the window by being pressed.
+    #[cfg(test)]
+    pub(super) window_moves: usize,
+}
+
+impl EmptyView {
+    /// The empty window, with `url_form` for its "Open URL" form, as it
+    /// opens at `now`.
+    pub(super) fn new(url_form: Entity<UrlForm>, now: Instant) -> Self {
+        Self {
+            url_form,
+            url_form_open: false,
+            press: None,
+            screensaver: Screensaver::new(now),
+            #[cfg(test)]
+            window_moves: 0,
+        }
+    }
+}
+
+impl WorkspaceView {
     /// The app's logo, as large as the window allows, with the open
     /// buttons under it, side by side and alike.
     pub(super) fn render_empty(
@@ -78,8 +111,8 @@ impl Workspace {
             .opacity(frame.buttons)
             .when(frame.buttons <= 0., Styled::invisible)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        let under = if self.url_form_open {
-            under.w(EMPTY_WIDTH).child(self.url_form.clone())
+        let under = if self.empty.url_form_open {
+            under.w(EMPTY_WIDTH).child(self.empty.url_form.clone())
         } else {
             // Two columns alike, each as wide as the wider button, as one
             // whose shortcut is spelled out, Ctrl+Shift+O, needs.
@@ -134,18 +167,18 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, _| {
-                    this.empty_press = Some(event.position);
+                    this.empty.press = Some(event.position);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.empty_press = None),
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.empty.press = None),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
-                if move_window_once_dragged(&mut this.empty_press, event, window) {
+                if move_window_once_dragged(&mut this.empty.press, event, window) {
                     #[cfg(test)]
                     {
-                        this.window_moves += 1;
+                        this.empty.window_moves += 1;
                     }
                 }
             }))

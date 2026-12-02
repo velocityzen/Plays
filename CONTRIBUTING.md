@@ -275,7 +275,7 @@ mod tests;
   `#[hegel::explicit_test_case]`, keeps it.
 - Window tests are `workspace`'s, in `src/workspace/tests/`, a file
   per feature; one named for a workspace code file, such as `screensaver`,
-  is that file's tests (`ui::workspace::screensaver::tests`).
+  is that file's tests (`workspace::screensaver::tests`).
 
 ### What's tested where
 

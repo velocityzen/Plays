@@ -6,7 +6,7 @@
 use gpui::{App, AppContext, Context, EntityId, Window};
 use serde_json::json;
 
-use super::{TITLE, Workspace};
+use super::{TITLE, Workspace, WorkspaceHandle};
 use crate::app::player_windows;
 use crate::ui::name_sheet::{NameEvent, NameSheet};
 
@@ -61,10 +61,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(block) = self.blocks.iter().find(|block| block.id() == id) else {
+        let Some(block) = self.blocks.iter().find(|block| block.entity_id() == id) else {
             return;
         };
-        let label = block.block.read(cx).label().map(str::to_owned);
+        let label = block.read(cx).label().map(str::to_owned);
         self.ask(
             "rename-block",
             "Rename Block",
@@ -121,7 +121,7 @@ impl Workspace {
         !label.is_empty()
             && player_windows(cx)
                 .into_iter()
-                .filter_map(|window| window.downcast::<Self>()?.read(cx).ok())
+                .filter_map(|window| WorkspaceHandle::of(window)?.read(cx).ok())
                 .any(|other| other.label.as_deref() == Some(label))
     }
 
@@ -131,7 +131,7 @@ impl Workspace {
     fn block_label_taken(&self, label: &str, id: EntityId, cx: &App) -> bool {
         self.blocks
             .iter()
-            .any(|block| block.id() != id && block.block.read(cx).label() == Some(label))
+            .any(|block| block.entity_id() != id && block.read(cx).label() == Some(label))
             || block_label_taken(label, id, cx)
     }
 }
@@ -141,7 +141,7 @@ impl Workspace {
 pub fn block_label_taken(label: &str, id: EntityId, cx: &App) -> bool {
     player_windows(cx)
         .into_iter()
-        .filter_map(|window| window.downcast::<Workspace>()?.read(cx).ok())
+        .filter_map(|window| WorkspaceHandle::of(window)?.read(cx).ok())
         .flat_map(Workspace::players)
         .any(|block| block.entity_id() != id && block.read(cx).label() == Some(label))
 }

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use chromecast::fake::{FakeDevice, Kind};
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 use serde_json::Value;
 
 use super::casting::{block, get, wait};
@@ -15,7 +15,7 @@ use crate::cast::{Casting, Shows};
 use crate::media::tracks::TrackKind;
 use crate::settings::{Rgb, Settings, SubtitleEdge};
 use crate::ui::testing::{self, click, press, shows};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 const MEDIA: &str = "urn:x-cast:com.google.cast.media";
 const RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
@@ -27,7 +27,7 @@ fn start(
     device: &FakeDevice,
     file: &str,
     playing: bool,
-) -> (WindowHandle<Workspace>, VisualTestContext) {
+) -> (WorkspaceHandle, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     let target = ChromecastTarget::with(vec![device.device()]);
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(target)])));

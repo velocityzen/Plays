@@ -7,9 +7,7 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point,
-};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 
 use serde_json::json;
 
@@ -25,7 +23,7 @@ use crate::ui::pip::{self, PipEvent};
 use crate::ui::testing::view_of;
 use crate::ui::testing::{self, OPEN_WAIT, click, find, hover, painted, press, shows};
 use crate::ui::theme::motion::CAST_POLL;
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 #[cfg(target_os = "macos")]
 #[path = "casting+macos.rs"]
@@ -37,12 +35,7 @@ fn start(
     cx: &mut TestAppContext,
     file: &str,
     playing: bool,
-) -> (
-    WindowHandle<Workspace>,
-    VisualTestContext,
-    FakeTarget,
-    Device,
-) {
+) -> (WorkspaceHandle, VisualTestContext, FakeTarget, Device) {
     let (window, mut cx) = testing::start(cx);
     let fake = FakeTarget::default();
     let tv = fake.add("Living Room", Shows::Video);
@@ -57,9 +50,9 @@ fn start(
     (window, cx, fake, tv)
 }
 
-pub(super) fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<Block> {
+pub(super) fn block(window: WorkspaceHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |workspace, _| workspace.blocks[0].block.clone())
+        .read_with(cx, |workspace, _| workspace.blocks[0].clone())
         .unwrap()
 }
 
@@ -106,7 +99,7 @@ pub(super) fn wait(
 
 /// Cast the block to `device`, and wait for it to play there.
 fn cast(
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     cx: &mut VisualTestContext,
     fake: &FakeTarget,
     device: &Device,
@@ -476,7 +469,7 @@ fn a_device_that_takes_only_files_keeps_the_delay_and_adjustments_here(cx: &mut 
 /// What a Picture in Picture window's button asks of `view`.
 fn pip_button(
     cx: &mut VisualTestContext,
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     block: &Entity<Block>,
     event: PipEvent,
 ) {
@@ -703,7 +696,7 @@ fn another_track_loads_it_again_with_the_subtitles(cx: &mut TestAppContext) {
 
 const BITMAPS_STAY: &str = "Bitmap subtitles stay on this computer";
 
-fn stays_here(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+fn stays_here(window: WorkspaceHandle, cx: &mut VisualTestContext) -> Vec<&'static str> {
     block(window, cx).read_with(cx, |view, cx| view.cast_stays_here(cx))
 }
 

@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::open;
@@ -14,23 +14,23 @@ use crate::ui::pip;
 use crate::ui::testing::{
     self, OPEN_WAIT, click, double_click, drag, hover, press, shows, wait_until,
 };
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// A stream's URL, at an address kept for examples, with the user and
 /// password it's watched with, which the URL sent keeps.
 const URL: &str = "rtsp://viewer:secret@192.0.2.1/live";
 
 /// The API's name for block `at` in `window`.
-fn block_name(window: WindowHandle<Workspace>, at: usize, cx: &VisualTestContext) -> String {
+fn block_name(window: WorkspaceHandle, at: usize, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, cx| {
-            workspace.blocks[at].block.read(cx).id().to_string()
+            workspace.blocks[at].read(cx).id().to_string()
         })
         .unwrap()
 }
 
 /// The API's name for `window`.
-fn window_name(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> String {
+fn window_name(window: WorkspaceHandle, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, _| workspace.id().to_string())
         .unwrap()
@@ -61,7 +61,7 @@ fn each_of_a_blocks_controls_sends_its_command_to_it(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-subs.mkv"], false);
     let view = window
-        .read_with(&cx, |workspace, _| workspace.blocks[0].block.clone())
+        .read_with(&cx, |workspace, _| workspace.blocks[0].clone())
         .unwrap();
     let neighbors = wait_until(&mut cx, |cx| {
         view.read_with(cx, |view, _| view.knows_neighbors())

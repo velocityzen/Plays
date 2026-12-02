@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dlna::fake::{FakeRenderer, Kind};
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 
 use super::casting::{block, get, wait};
 use super::open;
@@ -14,7 +14,7 @@ use crate::cast::dlna::DlnaTarget;
 use crate::cast::{Casting, Shows};
 use crate::media::tracks::TrackKind;
 use crate::ui::testing::{self, click, press, shows};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// The app with a DLNA target that has found `renderer`, and `file` open
 /// in its window, playing or paused.
@@ -23,7 +23,7 @@ fn start(
     renderer: &FakeRenderer,
     file: &str,
     playing: bool,
-) -> (WindowHandle<Workspace>, VisualTestContext) {
+) -> (WorkspaceHandle, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     let target = DlnaTarget::start_at(renderer.search_at());
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(target)])));

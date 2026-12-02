@@ -7,7 +7,7 @@
 use gpui::{App, Context, EntityId};
 
 use super::Workspace;
-use super::grid::columns;
+use super::blocks::columns;
 use crate::api;
 use crate::app::refresh_menus;
 
@@ -29,7 +29,7 @@ impl Workspace {
         let Some((_, to)) = self.step(toward, cx) else {
             return;
         };
-        let id = self.blocks[to].id();
+        let id = self.blocks[to].entity_id();
         self.bring_block(id, cx);
     }
 
@@ -79,8 +79,25 @@ impl Workspace {
         refresh_menus(cx);
     }
 
+    /// The block `id` was clicked, or the mouse went over it: shortcuts
+    /// go to it, and it shows no ring.
+    pub(super) fn activate(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        self.active = Some(id);
+        self.keyboard_focus = false;
+        self.blocks_changed(cx);
+        // Video → Aspect Ratio and Crop check this one's now.
+        refresh_menus(cx);
+    }
+
+    /// The mouse moved: the block under it is in front, with no ring.
+    pub(super) fn mouse_moved(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.keyboard_focus) {
+            self.blocks_changed(cx);
+        }
+    }
+
     fn block_ids(&self) -> Vec<EntityId> {
-        self.blocks.iter().map(|block| block.id()).collect()
+        self.blocks.iter().map(|block| block.entity_id()).collect()
     }
 
     /// Swap the block in front with the one `toward` it, staying in front.
@@ -92,7 +109,7 @@ impl Workspace {
         let Some((from, to)) = self.step(toward, cx) else {
             return;
         };
-        let id = self.blocks[from].id();
+        let id = self.blocks[from].entity_id();
         self.blocks.swap(from, to);
         self.active = Some(id);
         self.keyboard_focus = true;
@@ -104,7 +121,10 @@ impl Workspace {
     /// there.
     fn step(&self, toward: Toward, cx: &App) -> Option<(usize, usize)> {
         let front = self.active_block()?.entity_id();
-        let from = self.blocks.iter().position(|t| t.id() == front)?;
+        let from = self
+            .blocks
+            .iter()
+            .position(|block| block.entity_id() == front)?;
         let count = self.blocks.len();
         let to = neighbor(from, count, columns(count, cx), toward)?;
         Some((from, to))

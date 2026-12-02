@@ -2,21 +2,22 @@
 //! closes, lets its player go: nothing holds it or what drew it, and its
 //! sound has left the mixer.
 
-use gpui::{Entity, TestAppContext, VisualTestContext, WeakEntity, WindowHandle};
+use gpui::{Entity, TestAppContext, VisualTestContext, WeakEntity};
 
 use super::open;
 use crate::api::{self, Invocation};
 use crate::app::AudioEngine;
 use crate::player::{Block, BlockView};
 use crate::ui::testing;
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// The block `at` in `window` and what draws it, held weakly, as no one
 /// else should hold them.
-fn block(window: WindowHandle<Workspace>, at: usize, cx: &VisualTestContext) -> Held {
+fn block(window: WorkspaceHandle, at: usize, cx: &VisualTestContext) -> Held {
     window
-        .read_with(cx, |workspace, _| {
-            let slot = &workspace.blocks[at];
+        .view()
+        .read_with(cx, |view, _| {
+            let slot = &view.grid.slots[at];
             Held {
                 block: slot.block.downgrade(),
                 view: slot.view.downgrade(),
@@ -39,10 +40,10 @@ impl Held {
 
 /// Run `command` on the block `at` in `window`, as its header's buttons
 /// do. (Every block draws them, so a click can't tell which is meant.)
-fn run_on(command: &str, window: WindowHandle<Workspace>, at: usize, cx: &mut VisualTestContext) {
+fn run_on(command: &str, window: WorkspaceHandle, at: usize, cx: &mut VisualTestContext) {
     let name = window
         .read_with(cx, |workspace, cx| {
-            workspace.blocks[at].block.read(cx).id().to_string()
+            workspace.blocks[at].read(cx).id().to_string()
         })
         .unwrap();
     let invocation = Invocation::new(command).on_block(name);
@@ -106,7 +107,7 @@ fn a_block_moved_to_a_window_that_closes_lets_its_player_go(cx: &mut TestAppCont
         .windows()
         .into_iter()
         .find(|window| !before.contains(window))
-        .and_then(|window| window.downcast::<Workspace>())
+        .and_then(WorkspaceHandle::of)
         .expect("a window for the block");
     assert!(moved.upgrade().is_some(), "the block plays on there");
     assert_eq!(mixed(&cx), 2);

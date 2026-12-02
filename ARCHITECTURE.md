@@ -400,7 +400,7 @@ flowchart TB
 
     subgraph windows ["Windows"]
         direction TB
-        subgraph workspace ["Workspace × N, a window: src/workspace"]
+        subgraph workspace ["Workspace × N, a window, a WorkspaceView drawing it: src/workspace"]
             direction TB
             wstate["blocks, active, maximized,<br/>sheets, place, display_sound"]
             subgraph block ["Block × N, one per file, a BlockView drawing it: src/player"]
@@ -499,8 +499,15 @@ flowchart TB
   still waiting as the app quits
 - `src/recents.rs`, `src/progress.rs`: recent files; each file's place,
   tracks, picture adjustments and delays; both saved with `write_soon`
-- `src/workspace/`: a window, a file per part: opening, blocks, grid,
-  focus, fitting, placing, full screen, sound, the empty window
+- `src/workspace/`: a window, a file per part: opening, blocks, focus,
+  fitting, placing, full screen, sound
+- `src/workspace/workspace.rs`: `Workspace`, what a window holds, drawing
+  nothing: the API, the menus and the palette reach a window through it,
+  by its `WorkspaceHandle`
+- `src/workspace/workspace_view.rs`: `WorkspaceView`, the window's root,
+  which draws its `Workspace`; each part it draws is in a `_view.rs` of
+  its own: toolbar, grid (a `BlockView` per block), the empty window, the
+  mouse
 - `src/player/`: a block, a file per part; `playback.rs` holds its
   `Player` and the device it casts to, and every command goes through it
 - `src/player/block.rs`: `Block`, what a block plays and how, drawing

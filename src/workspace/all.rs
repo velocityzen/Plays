@@ -2,9 +2,9 @@
 //! every player window, so a block popped out onto another display stays
 //! with the others, whether it plays here or on a device it casts to.
 
-use gpui::{App, Context, Entity, Window, WindowHandle, WindowId};
+use gpui::{App, Context, Entity, Window, WindowId};
 
-use super::Workspace;
+use super::{Workspace, WorkspaceHandle};
 use crate::app::player_windows;
 use crate::media::tracks::TrackKind;
 use crate::player::Block;
@@ -12,9 +12,7 @@ use crate::player::Block;
 impl Workspace {
     /// Whether a block in this window plays.
     pub(super) fn any_playing(&self, cx: &App) -> bool {
-        self.blocks
-            .iter()
-            .any(|block| block.block.read(cx).is_playing())
+        self.blocks.iter().any(|block| block.read(cx).is_playing())
     }
 
     /// Whether it ticks often: something in it plays, or it's on its way
@@ -32,8 +30,8 @@ fn views_but(except: Option<WindowId>, cx: &App) -> Vec<Entity<Block>> {
         if Some(window.window_id()) == except {
             continue;
         }
-        if let Some(Ok(workspace)) = window.downcast::<Workspace>().map(|window| window.read(cx)) {
-            views.extend(workspace.blocks.iter().map(|slot| slot.block.clone()));
+        if let Some(Ok(workspace)) = WorkspaceHandle::of(window).map(|window| window.read(cx)) {
+            views.extend(workspace.blocks.iter().cloned());
         }
     }
     views
@@ -54,7 +52,7 @@ pub fn playing_elsewhere(window: WindowId, cx: &App) -> bool {
 
 /// The players of some blocks, each with its window, to do the same to
 /// them all: those in a window, or in every player window.
-pub struct Players(Vec<(WindowHandle<Workspace>, Entity<Block>)>);
+pub struct Players(Vec<(WorkspaceHandle, Entity<Block>)>);
 
 impl Players {
     /// Those in every player window, window by window as ⌘1 to ⌘9 count
@@ -63,14 +61,14 @@ impl Players {
         Self(
             player_windows(cx)
                 .into_iter()
-                .filter_map(|window| window.downcast::<Workspace>())
+                .filter_map(WorkspaceHandle::of)
                 .flat_map(|window| Self::of(window, cx).0)
                 .collect(),
         )
     }
 
     /// Those in `window`, in its grid's order.
-    pub fn of(window: WindowHandle<Workspace>, cx: &App) -> Self {
+    pub fn of(window: WorkspaceHandle, cx: &App) -> Self {
         let players = window.read(cx).map(Workspace::players).unwrap_or_default();
         Self(players.into_iter().map(|player| (window, player)).collect())
     }

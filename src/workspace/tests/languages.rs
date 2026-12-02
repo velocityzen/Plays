@@ -2,7 +2,7 @@
 //! Settings prefer that it has, and with the tracks picked in it before,
 //! kept with where it was left.
 
-use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::open;
@@ -11,7 +11,7 @@ use crate::media::picking::Picked;
 use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// clip-languages.mkv's English and German audio tracks.
 const ENGLISH_AUDIO: usize = 1;
@@ -21,7 +21,7 @@ const ENGLISH_SUBTITLES: usize = 3;
 const FRENCH_SUBTITLES: usize = 4;
 
 /// `window`'s first block.
-fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<Block> {
+fn block(window: WorkspaceHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
         .read_with(cx, |workspace, _| workspace.players()[0].clone())
         .unwrap()
@@ -36,16 +36,13 @@ fn playing(block: &Entity<Block>, cx: &VisualTestContext) -> (Option<usize>, Opt
 }
 
 /// Open clip-languages.mkv in `window`, and say what it plays.
-fn opened(
-    window: WindowHandle<Workspace>,
-    cx: &mut VisualTestContext,
-) -> (Option<usize>, Option<usize>) {
+fn opened(window: WorkspaceHandle, cx: &mut VisualTestContext) -> (Option<usize>, Option<usize>) {
     open(window, cx, &["clip-languages.mkv"], false);
     playing(&block(window, cx), cx)
 }
 
 /// Close `window`'s blocks, which leaves where their files were.
-fn close_all(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) {
+fn close_all(window: WorkspaceHandle, cx: &mut VisualTestContext) {
     window
         .update(cx, |workspace, _, cx| workspace.close_all(cx))
         .unwrap();

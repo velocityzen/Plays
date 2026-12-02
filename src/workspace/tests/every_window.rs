@@ -2,7 +2,7 @@
 //! window, so a block popped out onto another display stays with the
 //! others. Closing all is a window's own, as are Play and Pause Window.
 
-use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::Value;
 
 use super::{open, times, wait_for_frames};
@@ -12,17 +12,12 @@ use crate::settings::Settings;
 use crate::ui::testing::{self, click, press, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// A window in front with `clip.mp4`, and another behind it with
 /// `clip-ip.mkv`, two seconds each at 25 frames a second; both paused,
 /// the first at 1.2 seconds and the other at 0.4.
-fn two_windows(
-    cx: &mut TestAppContext,
-) -> (
-    WindowHandle<Workspace>,
-    WindowHandle<Workspace>,
-    VisualTestContext,
-) {
+fn two_windows(cx: &mut TestAppContext) -> (WorkspaceHandle, WorkspaceHandle, VisualTestContext) {
     let (front, mut visual) = testing::start(cx);
     let back = cx
         .update(|cx| Workspace::open_window(WINDOW_SIZE, cx))
@@ -42,9 +37,9 @@ fn two_windows(
 }
 
 /// The player in `window`'s one block.
-fn view(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<Block> {
+fn view(window: WorkspaceHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |workspace, _| workspace.blocks[0].block.clone())
+        .read_with(cx, |workspace, _| workspace.blocks[0].clone())
         .unwrap()
 }
 
@@ -57,7 +52,7 @@ fn run(cx: &mut VisualTestContext, invocation: Invocation) -> Result<Value, Erro
 }
 
 /// Whether the blocks in `windows` play, in order.
-fn playing(windows: &[WindowHandle<Workspace>], cx: &VisualTestContext) -> Vec<bool> {
+fn playing(windows: &[WorkspaceHandle], cx: &VisualTestContext) -> Vec<bool> {
     windows
         .iter()
         .map(|&window| view(window, cx).read_with(cx, |view, _| view.player().is_playing()))
@@ -165,7 +160,7 @@ fn closing_all_is_a_windows_own_and_the_rest_take_no_window(cx: &mut TestAppCont
     );
 
     run(&mut cx, Invocation::new("block.close_all").in_window(name)).unwrap();
-    let blocks = |window: WindowHandle<Workspace>, cx: &VisualTestContext| {
+    let blocks = |window: WorkspaceHandle, cx: &VisualTestContext| {
         window
             .read_with(cx, |workspace, _| workspace.blocks.len())
             .unwrap()
@@ -178,7 +173,7 @@ fn play_and_pause_set_a_block_or_a_window_as_asked_whatever_it_was(cx: &mut Test
     let (front, back, mut cx) = two_windows(cx);
     let windows = [front, back];
     let block = view(front, &cx).read_with(&cx, |view, _| view.id().to_string());
-    let window = |window: WindowHandle<Workspace>, cx: &VisualTestContext| {
+    let window = |window: WorkspaceHandle, cx: &VisualTestContext| {
         window
             .read_with(cx, |workspace, _| workspace.id().to_string())
             .unwrap()
@@ -234,13 +229,7 @@ fn forced_subtitles_alone_turn_where_bitmap_subtitles_show(cx: &mut TestAppConte
         .unwrap();
     let blocks = |cx: &mut VisualTestContext| {
         window
-            .read_with(cx, |workspace, _| {
-                workspace
-                    .blocks
-                    .iter()
-                    .map(|block| block.block.clone())
-                    .collect::<Vec<_>>()
-            })
+            .read_with(cx, |workspace, _| workspace.blocks.clone())
             .unwrap()
     };
     let shown = wait_until(&mut cx, |cx| {

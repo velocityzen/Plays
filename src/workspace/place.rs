@@ -8,12 +8,10 @@
 use std::fs;
 
 use anyhow::Result;
-use gpui::{
-    App, Bounds, Context, DisplayId, Global, Pixels, Window, WindowHandle, point, px, size,
-};
+use gpui::{App, Bounds, Context, DisplayId, Global, Pixels, Window, point, px, size};
 use serde::{Deserialize, Serialize};
 
-use super::Workspace;
+use super::{Workspace, WorkspaceHandle};
 use crate::files::{self, Folder};
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -199,17 +197,14 @@ impl Workspace {
     /// Open the first window of a launch where the last one closed was
     /// (`load`), or as a new window opens when there's none or its display
     /// is gone, at its size.
-    pub fn open_first_window(cx: &mut App) -> Result<WindowHandle<Self>> {
+    pub fn open_first_window(cx: &mut App) -> Result<WorkspaceHandle> {
         Self::open_window_where(load(PLAYER_FILE, cx), cx)
     }
 
     /// Open a window at `place`, on its display and as much of it as fits;
     /// centered on the display in use, at its size, when its display is
     /// gone; or as a new window opens, without one.
-    pub(crate) fn open_window_where(
-        place: Option<Place>,
-        cx: &mut App,
-    ) -> Result<WindowHandle<Self>> {
+    pub(crate) fn open_window_where(place: Option<Place>, cx: &mut App) -> Result<WorkspaceHandle> {
         let Some(place) = place else {
             return Self::open_window(WINDOW_SIZE, cx);
         };

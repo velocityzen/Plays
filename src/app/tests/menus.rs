@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Bounds, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Bounds, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::api::Invocation;
@@ -9,6 +9,7 @@ use crate::cast::fake::FakeTarget;
 use crate::ui::testing::{self, OPEN_WAIT};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Each action item's name and whether it is checked.
 fn listed(menu: &Menu) -> Vec<(String, bool)> {
@@ -464,7 +465,7 @@ fn the_menus_know_the_blocks_in_front_and_the_other_windows(cx: &mut TestAppCont
     let open = |cx: &mut VisualTestContext| {
         TestAppContext::update(cx, |cx| Workspace::open_window(WINDOW_SIZE, cx)).unwrap()
     };
-    let name = |window: WindowHandle<Workspace>, cx: &VisualTestContext| {
+    let name = |window: WorkspaceHandle, cx: &VisualTestContext| {
         window
             .read_with(cx, |workspace, _| workspace.id().to_string())
             .unwrap()
@@ -480,7 +481,7 @@ fn the_menus_know_the_blocks_in_front_and_the_other_windows(cx: &mut TestAppCont
 
     let state = now(&cx);
     assert_eq!(state.blocks, 1, "the window in front's");
-    let others = |names: [(WindowHandle<Workspace>, &str); 2], cx: &VisualTestContext| {
+    let others = |names: [(WorkspaceHandle, &str); 2], cx: &VisualTestContext| {
         names.map(|(window, title)| (name(window, cx), title.to_owned()))
     };
     let expected = others([(second, "Window 2"), (third, "Window 3")], &cx);
@@ -993,7 +994,7 @@ fn audio_checks_the_speakers_the_window_in_front_follows(cx: &mut TestAppContext
 
     // Its sound cast to a speaker: as the block's menu says, not those.
     let kitchen = TestAppContext::update(&cx, MenuState::now).speakers[0].clone();
-    let window = cx.windows()[0].downcast::<Workspace>().unwrap();
+    let window = WorkspaceHandle::of(cx.windows()[0]).unwrap();
     window
         .update(&mut cx, |workspace, _, cx| {
             workspace.with_active(cx, |view, cx| view.cast_to(Some(kitchen), cx))

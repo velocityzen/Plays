@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, EntityId, Window};
 
-use super::Workspace;
+use super::{Workspace, WorkspaceHandle};
 use crate::app::{AudioEngine, Route, refresh_menus};
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
@@ -51,8 +51,8 @@ impl Workspace {
         let Some(view) = self
             .blocks
             .iter()
-            .find(|block| block.id() == id)
-            .map(|slot| slot.block.clone())
+            .find(|block| block.entity_id() == id)
+            .cloned()
         else {
             return;
         };
@@ -112,7 +112,7 @@ impl Workspace {
         // Once this window is done with, to have it with the others.
         cx.defer(move |cx| {
             let windows = cx.windows().into_iter();
-            for window in windows.filter_map(|window| window.downcast::<Workspace>()) {
+            for window in windows.filter_map(WorkspaceHandle::of) {
                 let _ = window.update(cx, |workspace, _, cx| {
                     let follows = workspace.display_sound();
                     if follows.is_some_and(|device| device.id == followed.id) {
@@ -223,7 +223,7 @@ impl Workspace {
             Some((device, mixer))
         });
         for block in &self.blocks {
-            self.play_here(&block.block, cx);
+            self.play_here(block, cx);
         }
         // Once its blocks have left it.
         if let Some((device, _)) = old {
@@ -250,10 +250,10 @@ impl Workspace {
             .blocks
             .iter()
             .filter(|block| {
-                let own = block.block.read(cx).sound_device();
+                let own = block.read(cx).sound_device();
                 own.is_some_and(|own| own.id == id)
             })
-            .map(|block| block.id())
+            .map(|block| block.entity_id())
             .collect();
         for block in picked {
             self.set_block_sound(block, None, cx);
@@ -274,7 +274,7 @@ impl Workspace {
     /// Let go of the outputs it and its blocks play through as it closes.
     pub(super) fn let_go_of_sound(&mut self, cx: &mut App) {
         for block in &self.blocks {
-            Self::let_go_of_block_sound(&block.block, cx);
+            Self::let_go_of_block_sound(block, cx);
         }
         if let Some((device, _)) = self.display_sound.take() {
             AudioEngine::let_go(&device, cx);

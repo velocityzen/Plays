@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{Context, PathPromptOptions, Window};
 use serde_json::json;
 
-use super::Workspace;
+use super::{Workspace, WorkspaceEvent};
 use crate::api::Id;
 use crate::media::Source;
 use crate::media::playlist_file;
@@ -145,9 +145,7 @@ impl Workspace {
     /// in a sheet over a window that is playing. Focuses it if already up.
     pub fn show_open_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.blocks.is_empty() {
-            self.url_form_open = true;
-            self.url_form.update(cx, |form, cx| form.focus(window, cx));
-            cx.notify();
+            cx.emit(WorkspaceEvent::ShowUrlForm);
             return;
         }
         if let Some((dialog, _)) = &self.open_url {

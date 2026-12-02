@@ -4,6 +4,7 @@ use super::*;
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, press};
 use crate::ui::theme::layout::WINDOW_SIZE;
+use crate::workspace::WorkspaceHandle;
 
 /// Open another player window, behind the one in front, as the test
 /// platform leaves new windows.
@@ -17,8 +18,7 @@ fn open_player(cx: &mut VisualTestContext) -> AnyWindowHandle {
 
 /// Label the player window `window` as Rename Window does.
 fn label(window: AnyWindowHandle, label: &str, cx: &mut VisualTestContext) {
-    window
-        .downcast::<Workspace>()
+    WorkspaceHandle::of(window)
         .expect("a player window")
         .update(cx, |workspace, window, cx| {
             workspace.set_label(label, window, cx)

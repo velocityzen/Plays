@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::open;
@@ -14,7 +14,7 @@ use crate::media::source::media_in;
 use crate::player::Block;
 use crate::settings::{Settings, SeveralFiles};
 use crate::ui::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// The app's clock, a step on: the window ticks its blocks, which go on to
 /// the next file once one has played to its end.
@@ -55,7 +55,7 @@ fn in_turn(cx: &mut VisualTestContext) {
 /// Open `paths` in `window` at once, and wait until the one block they
 /// open in plays its first.
 pub(in crate::workspace) fn open_in_turn(
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     cx: &mut VisualTestContext,
     paths: Vec<PathBuf>,
 ) -> Entity<Block> {

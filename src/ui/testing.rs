@@ -12,8 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollWheelEvent, SharedString, TestAppContext, VisualTestContext, WindowHandle,
-    point, px,
+    ScrollDelta, ScrollWheelEvent, SharedString, TestAppContext, VisualTestContext, point, px,
 };
 
 use crate::app;
@@ -23,6 +22,7 @@ use crate::ui::about::AboutView;
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// How long a file in `tests/fixtures` may take to open, or to start
 /// playing.
@@ -116,7 +116,7 @@ pub fn episodes() -> (PathBuf, PathBuf) {
 
 /// The app as it starts (default settings, silent audio), and its first
 /// window, empty and in front.
-pub fn start(cx: &mut TestAppContext) -> (WindowHandle<Workspace>, VisualTestContext) {
+pub fn start(cx: &mut TestAppContext) -> (WorkspaceHandle, VisualTestContext) {
     cx.update(app::set_up_for_tests);
     let window = cx
         .update(|cx| Workspace::open_window(WINDOW_SIZE, cx))
@@ -186,12 +186,17 @@ fn draw(cx: &mut VisualTestContext) {
 /// them: ticking each, as the window does while it doesn't draw, which
 /// the test platform does only when asked. One set to play starts once
 /// what it plays from is there.
-pub fn all_started(window: WindowHandle<Workspace>, count: usize, cx: &mut TestAppContext) -> bool {
+pub fn all_started(window: WorkspaceHandle, count: usize, cx: &mut TestAppContext) -> bool {
     window
-        .update(cx, |workspace, _, cx| {
-            for view in workspace.views() {
+        .view()
+        .update(cx, |view, _, cx| {
+            for view in view.views() {
                 view.update(cx, |view, cx| view.background_tick(cx));
             }
+        })
+        .unwrap();
+    window
+        .read_with(cx, |workspace, cx| {
             let players = workspace.players();
             players.len() == count && players.iter().all(|block| block.read(cx).has_started())
         })
@@ -200,14 +205,13 @@ pub fn all_started(window: WindowHandle<Workspace>, count: usize, cx: &mut TestA
 
 /// What draws `block` in `window`.
 pub fn view_of(
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     block: &Entity<Block>,
     cx: &VisualTestContext,
 ) -> Entity<BlockView> {
     window
-        .read_with(cx, |workspace, _| {
-            workspace.view_of(block.entity_id()).cloned()
-        })
+        .view()
+        .read_with(cx, |view, _| view.view_of(block))
         .unwrap()
         .expect("the block is in the window")
 }

@@ -4,7 +4,7 @@
 
 use gpui::{
     AppContext, Entity, ExternalPaths, FileDropEvent, TestAppContext, TextRun, VisualTestContext,
-    WindowHandle, point, px, size,
+    point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -14,17 +14,11 @@ use crate::player::Block;
 use crate::ui::testing::view_of;
 use crate::ui::testing::{self, errors_logged, find, fixture, keep_errors, painted, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
-fn blocks(window: WindowHandle<Workspace>, cx: &impl AppContext) -> Vec<Entity<Block>> {
+fn blocks(window: WorkspaceHandle, cx: &impl AppContext) -> Vec<Entity<Block>> {
     window
-        .read_with(cx, |workspace, _| {
-            workspace
-                .blocks
-                .iter()
-                .map(|block| block.block.clone())
-                .collect()
-        })
+        .read_with(cx, |workspace, _| workspace.blocks.clone())
         .unwrap()
 }
 

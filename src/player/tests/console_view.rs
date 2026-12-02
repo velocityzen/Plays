@@ -1,17 +1,16 @@
 use gpui::{
     Bounds, Entity, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, TestAppContext,
-    VisualTestContext, WindowHandle, point, px, size,
+    VisualTestContext, point, px, size,
 };
 
 use super::*;
 use crate::settings::{PanelLook, Settings};
 use crate::ui::testing::{self, find, fixture};
-use crate::workspace::{TOOLBAR_SPACE, Workspace};
+use crate::workspace::TOOLBAR_SPACE;
+use crate::workspace::WorkspaceHandle;
 
 /// A block playing a clip, its console showing.
-fn console_on(
-    cx: &mut TestAppContext,
-) -> (VisualTestContext, WindowHandle<Workspace>, Entity<Block>) {
+fn console_on(cx: &mut TestAppContext) -> (VisualTestContext, WorkspaceHandle, Entity<Block>) {
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |workspace, _, cx| {

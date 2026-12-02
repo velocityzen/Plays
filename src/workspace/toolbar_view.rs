@@ -5,32 +5,42 @@
 //! the pointer reaches the screen's top edge till it leaves the toolbar.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Context, Div, Pixels, Window, div};
+use gpui::{AnyElement, App, ClickEvent, Context, Div, Entity, Pixels, Window, div};
 use serde_json::Value;
 
-use super::{Workspace, all};
+use super::{WorkspaceView, all};
 use crate::api::{self, Invocation, Run};
+use crate::player::Block;
 use crate::ui::components::Button;
 use crate::ui::frame::{self, buttons_room, drawn_by_app, moves_window};
 use crate::ui::theme::Theme;
 use crate::ui::theme::layout::{COMPACT_WIDTH, TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
 
-impl Workspace {
+/// The toolbar's own part of drawing a window.
+#[derive(Default)]
+pub(super) struct ToolbarView {
+    /// In full screen, the toolbar shows over the video: the mouse reached
+    /// the screen's top edge and hasn't left the toolbar since.
+    pub(super) over_video: bool,
+}
+
+impl WorkspaceView {
     pub(super) fn render_toolbar(
         &self,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
         theme: &Theme,
     ) -> impl IntoElement {
         let client_decorated = drawn_by_app(window);
         // Nothing moves a window in full screen.
         let moves = client_decorated && !window.is_fullscreen();
-        let count = self.blocks.len();
+        let workspace = self.workspace.read(cx);
+        let count = workspace.blocks.len();
         // What Play/Pause All pauses: a block playing in any window.
-        let playing =
-            self.any_playing(cx) || all::playing_elsewhere(window.window_handle().window_id(), cx);
+        let playing = workspace.any_playing(cx)
+            || all::playing_elsewhere(window.window_handle().window_id(), cx);
         let compact = window.viewport_size().width < COMPACT_WIDTH;
-        let status = self.status(cx);
+        let status = status(&workspace.blocks, cx);
 
         div()
             .flex()
@@ -110,7 +120,7 @@ impl Workspace {
     pub(super) fn render_toolbar_over_video(
         &self,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
         theme: &Theme,
     ) -> Div {
         let client_decorated = drawn_by_app(window);
@@ -126,31 +136,30 @@ impl Workspace {
                 this.child(frame::buttons(true, true, theme))
             })
     }
+}
 
-    /// What is open, as the toolbar says it: how many files and streams;
-    /// nothing where nothing is, as the empty window shows.
-    fn status(&self, cx: &App) -> Option<String> {
-        let count = self.blocks.len();
-        let streams = self
-            .blocks
-            .iter()
-            .filter(|t| t.block.read(cx).player().is_network())
-            .count();
-        let plural = |n: usize, one: &str, many: &str| match n {
-            1 => format!("1 {one}"),
-            n => format!("{n} {many}"),
-        };
-        Some(match (count - streams, streams) {
-            (0, 0) => return None,
-            (files, 0) => plural(files, "file", "files"),
-            (0, streams) => plural(streams, "stream", "streams"),
-            (files, streams) => format!(
-                "{} · {}",
-                plural(files, "file", "files"),
-                plural(streams, "stream", "streams")
-            ),
-        })
-    }
+/// What is open, `blocks`, as the toolbar says it: how many files and
+/// streams; nothing where nothing is, as the empty window shows.
+fn status(blocks: &[Entity<Block>], cx: &App) -> Option<String> {
+    let count = blocks.len();
+    let streams = blocks
+        .iter()
+        .filter(|block| block.read(cx).player().is_network())
+        .count();
+    let plural = |n: usize, one: &str, many: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    };
+    Some(match (count - streams, streams) {
+        (0, 0) => return None,
+        (files, 0) => plural(files, "file", "files"),
+        (0, streams) => plural(streams, "stream", "streams"),
+        (files, streams) => format!(
+            "{} · {}",
+            plural(files, "file", "files"),
+            plural(streams, "stream", "streams")
+        ),
+    })
 }
 
 /// Whether the toolbar shows over the video in full screen, the pointer
@@ -180,5 +189,5 @@ fn tool(
 
 // macOS has a menu bar instead.
 #[cfg(all(test, not(target_os = "macos")))]
-#[path = "tests/toolbar.rs"]
+#[path = "tests/toolbar_view.rs"]
 mod tests;

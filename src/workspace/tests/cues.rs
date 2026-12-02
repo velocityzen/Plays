@@ -4,14 +4,14 @@
 use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::open;
 use crate::api::events::{self, CUE, Event, Scope, cues};
 use crate::api::{self, Error, Invocation};
 use crate::ui::testing;
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// The app's clock, a step on, as `events`' tests move it.
 const STEP: Duration = Duration::from_millis(100);
@@ -76,10 +76,10 @@ fn seek(cx: &mut VisualTestContext, time: f64) {
     );
 }
 
-fn block_id(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> String {
+fn block_id(window: WorkspaceHandle, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, cx| {
-            workspace.blocks[0].block.read(cx).id().to_string()
+            workspace.blocks[0].read(cx).id().to_string()
         })
         .unwrap()
 }

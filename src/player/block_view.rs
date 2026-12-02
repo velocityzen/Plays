@@ -271,14 +271,9 @@ impl BlockView {
         }
     }
 
-    /// Move this block to another window, `window`, whose frames are
-    /// released through `graveyard`.
-    pub fn move_to_window(
-        &mut self,
-        graveyard: Graveyard,
-        window: AnyWindowHandle,
-        cx: &mut Context<Self>,
-    ) {
+    /// Its block moved to another window, which draws it from now on: what
+    /// it drew here goes. Call before letting go of the view.
+    pub fn moved_away(&mut self, cx: &mut Context<Self>) {
         // Picture in Picture's layer is in the old window.
         self.close_picture_in_picture(cx);
         // Pictures drawn so far are in the old window's texture atlas, so the
@@ -291,8 +286,6 @@ impl BlockView {
         for cue in std::mem::take(&mut self.cues).iter() {
             self.bury_cue(cue);
         }
-        self.graveyard = graveyard;
-        self.window = window;
     }
 
     /// Hand every frame its block drew to the graveyard; call before

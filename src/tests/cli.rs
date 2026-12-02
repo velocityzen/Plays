@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
-use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext, WindowHandle, point};
+use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext, point};
 use serde_json::{Value, json};
 
 use super::*;
@@ -20,7 +20,7 @@ use crate::api::socket::tests::{serving, socket, talk};
 use crate::files::permissions_hold_here;
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 #[cfg(target_os = "macos")]
 #[path = "cli+macos.rs"]
@@ -123,7 +123,7 @@ pub(super) fn plays_while(
     running.join().unwrap()
 }
 
-pub(super) fn window_id(window: WindowHandle<Workspace>, cx: &TestAppContext) -> String {
+pub(super) fn window_id(window: WorkspaceHandle, cx: &TestAppContext) -> String {
     window
         .read_with(cx, |workspace, _| workspace.id().to_string())
         .unwrap()
@@ -1066,7 +1066,7 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
 
 /// Drop `files` on the middle of `window` as the system does: dragged in,
 /// then let go.
-fn drop_files(window: WindowHandle<Workspace>, cx: &TestAppContext, files: &[PathBuf]) {
+fn drop_files(window: WorkspaceHandle, cx: &TestAppContext, files: &[PathBuf]) {
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     let position = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
     let paths = ExternalPaths::for_test(files.iter().cloned());
@@ -1269,11 +1269,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
 }
 
 /// Open the clip in `window`, and wait until it plays.
-pub(super) fn playing_the_clip(
-    cx: &mut TestAppContext,
-    path: &Path,
-    window: WindowHandle<Workspace>,
-) {
+pub(super) fn playing_the_clip(cx: &mut TestAppContext, path: &Path, window: WorkspaceHandle) {
     plays(cx, path, &["open", "tests/fixtures/clip.mp4"]);
     let playing = wait_until(cx, |cx| {
         window

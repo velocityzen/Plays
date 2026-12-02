@@ -16,9 +16,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    AnyWindowHandle, App, AsyncApp, Entity, Global, Keystroke, Pixels, Size, WindowHandle, px, size,
-};
+use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Keystroke, Pixels, Size, px, size};
 use serde_json::Value;
 
 use super::{AudioEngine, Route};
@@ -29,6 +27,7 @@ use crate::player::Block;
 use crate::settings::{FloatOnTop, Settings};
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
+use crate::workspace::WorkspaceHandle;
 use crate::workspace::{TOOLBAR_SPACE, Workspace};
 
 /// How long a whole scenario may take.
@@ -1028,7 +1027,7 @@ fn with_player<R>(
     .map_err(|_| "the app went away".to_string())?
 }
 
-fn workspace(cx: &App) -> Result<WindowHandle<Workspace>, String> {
+fn workspace(cx: &App) -> Result<WorkspaceHandle, String> {
     api::front_window(cx).ok_or_else(|| "no window".to_string())
 }
 

@@ -103,9 +103,9 @@ impl Workspace {
             || self
                 .blocks
                 .iter()
-                .filter(|block| fitting.opened.contains(&block.id()))
+                .filter(|block| fitting.opened.contains(&block.entity_id()))
                 .all(|block| {
-                    let player = block.block.read(cx).player();
+                    let player = block.read(cx).player();
                     player.is_known() || player.error().is_some()
                 })
     }
@@ -129,7 +129,7 @@ impl Workspace {
         let cells: Vec<_> = self
             .blocks
             .iter()
-            .filter_map(|block| shown_size(block.block.read(cx)))
+            .filter_map(|block| shown_size(block.read(cx)))
             .collect();
         let room = screen::room(window, cx);
         let room = size(room.width, room.height - TOOLBAR_SPACE);

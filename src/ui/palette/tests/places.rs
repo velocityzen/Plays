@@ -1,6 +1,6 @@
 //! Go to… (⌘P): what it lists, finding a place, and where Return goes.
 
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::Kind;
@@ -14,6 +14,7 @@ use crate::ui::palette::{GO_TO, Palette, search};
 use crate::ui::testing::{self, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Open Go to… over the window in front with its keys.
 fn open_go_to(cx: &mut VisualTestContext) {
@@ -22,7 +23,7 @@ fn open_go_to(cx: &mut VisualTestContext) {
 }
 
 /// What it lists, by kind and name.
-fn places(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<(Kind, String)> {
+fn places(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<(Kind, String)> {
     read(window, cx, Palette::places_listed)
 }
 
@@ -36,7 +37,7 @@ fn of(listed: &[(Kind, String)], kind: Kind) -> Vec<&str> {
 }
 
 /// The file `window`'s front block plays.
-fn front_file(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Option<String> {
+fn front_file(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<String> {
     window
         .read_with(cx, |workspace, cx| {
             let player = workspace.active_player()?;
@@ -46,7 +47,7 @@ fn front_file(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Option
 }
 
 /// Wait until `window`'s front block has looked through its folder.
-fn wait_for_folder(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) {
+fn wait_for_folder(window: WorkspaceHandle, cx: &mut VisualTestContext) {
     let looked = wait_until(cx, |cx| {
         window
             .read_with(cx, |workspace, cx| {
@@ -60,7 +61,7 @@ fn wait_for_folder(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) 
 }
 
 /// A second window, labeled `label`, behind the first, and its target.
-fn second_window(label: &str, cx: &mut VisualTestContext) -> (WindowHandle<Workspace>, Target) {
+fn second_window(label: &str, cx: &mut VisualTestContext) -> (WorkspaceHandle, Target) {
     let second = TestAppContext::update(cx, |cx| Workspace::open_window(WINDOW_SIZE, cx)).unwrap();
     let id = second
         .read_with(cx, |workspace, _| workspace.id().to_string())

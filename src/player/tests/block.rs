@@ -1,4 +1,4 @@
-use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::*;
@@ -7,10 +7,10 @@ use crate::media::tests::made::media;
 use crate::media::tracks::TrackKind;
 use crate::player::framing::{ASPECT_RATIOS, CROPS};
 use crate::ui::testing::{self, fixture};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// The block `window` has, once it has one and its file has opened.
-fn opened(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Entity<Block> {
+fn opened(window: WorkspaceHandle, cx: &mut VisualTestContext) -> Entity<Block> {
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |workspace, _| workspace.players().first().cloned())
@@ -483,7 +483,7 @@ fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppCon
 
 /// The block `window` has, once it has one and its file has opened or
 /// failed to.
-fn opened_or_failed(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Entity<Block> {
+fn opened_or_failed(window: WorkspaceHandle, cx: &mut VisualTestContext) -> Entity<Block> {
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |workspace, _| workspace.players().first().cloned())

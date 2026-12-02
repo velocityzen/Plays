@@ -19,7 +19,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::client::{self, Client, Failure};
@@ -32,6 +32,7 @@ use crate::settings::Settings;
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// A socket of a test's own, in a folder not made yet, and removed as the
 /// test ends, pass or fail. Short: a socket's path has room for about a
@@ -127,7 +128,7 @@ fn listen_as_another_process() {
 pub(crate) fn serving(
     name: &str,
     cx: &mut TestAppContext,
-) -> (PathBuf, WindowHandle<Workspace>, VisualTestContext) {
+) -> (PathBuf, WorkspaceHandle, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     let path = socket(name);
     TestAppContext::update(&cx, |cx| serve(path.clone(), None, cx));
@@ -196,7 +197,7 @@ fn kinds(heard: &[(String, Value)]) -> Vec<&str> {
     heard.iter().map(|(kind, _)| kind.as_str()).collect()
 }
 
-fn window_id(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> String {
+fn window_id(window: WorkspaceHandle, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |workspace, _| workspace.id().to_string())
         .unwrap()
@@ -705,7 +706,7 @@ fn off() -> (u8, String) {
 }
 
 /// Whether `window` comes to play the clip, and it alone.
-fn plays_the_clip(cx: &mut VisualTestContext, window: WindowHandle<Workspace>) -> bool {
+fn plays_the_clip(cx: &mut VisualTestContext, window: WorkspaceHandle) -> bool {
     let clip = fixture("clip.mp4").display().to_string();
     wait_until(cx, |cx| {
         window

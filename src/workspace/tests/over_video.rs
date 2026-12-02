@@ -6,7 +6,7 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle, px};
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
 use serde_json::{Value, json};
 
 use super::open;
@@ -20,6 +20,7 @@ use crate::ui::testing::{self, OPEN_WAIT, click, hover, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::theme::motion::MOUSE_IDLE;
 use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Run `command` as a deferred command does, outside any window's update.
 fn run(cx: &mut VisualTestContext, command: &str) -> Result<Value, Error> {
@@ -37,7 +38,7 @@ fn shown(cx: &mut VisualTestContext) -> OverVideo {
 }
 
 /// `window`'s first block.
-fn block(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Entity<Block> {
+fn block(window: WorkspaceHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
         .read_with(cx, |workspace, _| workspace.players()[0].clone())
         .unwrap()
@@ -50,7 +51,7 @@ fn in_block(block: &Entity<Block>, cx: &VisualTestContext) -> OverVideo {
 
 /// What `window` shows over its blocks' videos, as those opened in it start
 /// out.
-fn in_window(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> OverVideo {
+fn in_window(window: WorkspaceHandle, cx: &VisualTestContext) -> OverVideo {
     window
         .read_with(cx, |workspace, _| workspace.over_video())
         .unwrap()
@@ -67,7 +68,7 @@ fn on_block(block: &Entity<Block>, command: &str, cx: &mut VisualTestContext) {
 }
 
 /// Run `command` on `window`, by its name.
-fn on_window(window: WindowHandle<Workspace>, command: &str, cx: &mut VisualTestContext) {
+fn on_window(window: WorkspaceHandle, command: &str, cx: &mut VisualTestContext) {
     let name = window
         .read_with(cx, |workspace, _| workspace.id().to_string())
         .unwrap();
@@ -79,7 +80,7 @@ fn on_window(window: WindowHandle<Workspace>, command: &str, cx: &mut VisualTest
 }
 
 /// Open another player window, with `files` in it.
-fn open_player(cx: &mut VisualTestContext, files: &[&str]) -> WindowHandle<Workspace> {
+fn open_player(cx: &mut VisualTestContext, files: &[&str]) -> WorkspaceHandle {
     let window = TestAppContext::update(cx, |cx| Workspace::open_window(WINDOW_SIZE, cx))
         .expect("opening a window");
     cx.run_until_parked();
@@ -565,8 +566,9 @@ fn a_mouse_resting_over_the_picture_fades_the_controls(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let resting = |cx: &VisualTestContext| {
         window
-            .read_with(cx, |workspace, cx| {
-                workspace.blocks[0].view.read(cx).layout().mouse_idle
+            .view()
+            .read_with(cx, |view, cx| {
+                view.grid.slots[0].view.read(cx).layout().mouse_idle
             })
             .unwrap()
     };

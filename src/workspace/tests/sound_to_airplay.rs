@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use airplay::fake::{FakeReceiver, Kind};
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, VisualTestContext};
 
 use super::casting::wait;
 use super::casting_to_airplay::{sheet_says, wants_pin};
@@ -21,7 +21,7 @@ use crate::media::AudioOutput;
 use crate::media::output::{OpenError, Playing};
 use crate::settings::{AudioDevice, Settings};
 use crate::ui::testing::{self, click, open_settings, press, shows};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 const PIN: &str = "4321";
 const HERE: &str = "This computer";
@@ -47,7 +47,7 @@ fn start(
     cx: &mut TestAppContext,
     receivers: &[&FakeReceiver],
     wait_for_device: bool,
-) -> (WindowHandle<Workspace>, VisualTestContext, Arc<Speakers>) {
+) -> (WorkspaceHandle, VisualTestContext, Arc<Speakers>) {
     let (window, mut cx) = testing::start(cx);
     let found = receivers.iter().map(|receiver| receiver.device()).collect();
     let speakers = cx.update(|_, cx| {
@@ -178,7 +178,7 @@ fn a_speaker_going_away_falls_back_as_settings_say_and_is_played_through_once_ba
 }
 
 /// Have the sheet up over `window` ask for the PIN `tv` shows, and give it.
-fn pair(window: WindowHandle<Workspace>, cx: &mut VisualTestContext, tv: &FakeReceiver) {
+fn pair(window: WorkspaceHandle, cx: &mut VisualTestContext, tv: &FakeReceiver) {
     wait(cx, "a sheet to ask for the PIN", |cx| wants_pin(window, cx));
     assert!(tv.state().pin_shown, "the TV shows it");
     assert_eq!(sheet_says(window, cx), "Enter the PIN Fake TV shows.");
@@ -223,10 +223,10 @@ fn a_tv_a_block_plays_through_wants_its_pin_too(cx: &mut TestAppContext) {
 }
 
 /// The device the block in `window` plays through of its own, by name.
-fn block_sound(window: WindowHandle<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+fn block_sound(window: WorkspaceHandle, cx: &mut VisualTestContext) -> Option<String> {
     window
         .read_with(cx, |workspace, cx| {
-            let view = workspace.blocks[0].block.read(cx);
+            let view = workspace.blocks[0].read(cx);
             view.sound_device().map(|device| device.name.clone())
         })
         .unwrap()

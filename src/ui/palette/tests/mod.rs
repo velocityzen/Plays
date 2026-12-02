@@ -1,10 +1,7 @@
 //! The palette, opened with its keys over a player window and driven
 //! from the keyboard, as someone at the screen would (see `ui::testing`).
 
-use gpui::{
-    Bounds, Entity, Modifiers, Pixels, Rems, TestAppContext, VisualTestContext, WindowHandle,
-    point, px,
-};
+use gpui::{Bounds, Entity, Modifiers, Pixels, Rems, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Map, json};
 
 use super::asking::{self, Ask};
@@ -16,7 +13,7 @@ use crate::settings::Settings;
 use crate::ui::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::palette::{CHECK_WIDTH, FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
-use crate::workspace::Workspace;
+use crate::workspace::WorkspaceHandle;
 
 /// Open the palette over the window in front with its keys.
 pub(super) fn open_palette(cx: &mut VisualTestContext) {
@@ -24,10 +21,7 @@ pub(super) fn open_palette(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-pub(super) fn palette(
-    window: WindowHandle<Workspace>,
-    cx: &VisualTestContext,
-) -> Option<Entity<Palette>> {
+pub(super) fn palette(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<Entity<Palette>> {
     window
         .read_with(cx, |workspace, _| workspace.palette())
         .unwrap()
@@ -35,7 +29,7 @@ pub(super) fn palette(
 
 /// What `f` reads of the palette over `window`, which is up.
 pub(super) fn read<R>(
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     cx: &VisualTestContext,
     f: impl FnOnce(&Palette) -> R,
 ) -> R {
@@ -43,14 +37,14 @@ pub(super) fn read<R>(
     palette.read_with(cx, |palette, _| f(palette))
 }
 
-pub(super) fn listed(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<String> {
+pub(super) fn listed(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<String> {
     read(window, cx, Palette::listed)
 }
 
 /// Each heading the palette over `window` shows, and what it lists under
 /// it: with no headings, all of it under "".
 pub(super) fn sections(
-    window: WindowHandle<Workspace>,
+    window: WorkspaceHandle,
     cx: &VisualTestContext,
 ) -> Vec<(String, Vec<String>)> {
     read(window, cx, Palette::sections)
@@ -103,7 +97,7 @@ pub(super) fn ran(cx: &mut VisualTestContext) -> Vec<Invocation> {
 }
 
 /// The API's name for `window`, as a target.
-pub(super) fn aimed_at(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Target {
+pub(super) fn aimed_at(window: WorkspaceHandle, cx: &VisualTestContext) -> Target {
     Target {
         window: Some(
             window
@@ -115,7 +109,7 @@ pub(super) fn aimed_at(window: WindowHandle<Workspace>, cx: &VisualTestContext) 
 }
 
 /// Open the fixtures `files` into `window`, and wait until they have.
-pub(super) fn open(window: WindowHandle<Workspace>, cx: &mut VisualTestContext, files: &[&str]) {
+pub(super) fn open(window: WorkspaceHandle, cx: &mut VisualTestContext, files: &[&str]) {
     let paths = files.iter().map(|file| fixture(file)).collect();
     window
         .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
@@ -841,11 +835,7 @@ fn its_text_is_as_big_as_in_menus_and_settings(cx: &mut TestAppContext) {
 }
 
 /// Which of `ids` it lists first.
-fn listed_first_of(
-    window: WindowHandle<Workspace>,
-    cx: &VisualTestContext,
-    ids: &[&str],
-) -> String {
+fn listed_first_of(window: WorkspaceHandle, cx: &VisualTestContext, ids: &[&str]) -> String {
     listed(window, cx)
         .into_iter()
         .find(|listed| ids.contains(&listed.as_str()))
