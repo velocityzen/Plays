@@ -803,3 +803,12 @@ fn an_ass_files_drawings_are_left_out_of_a_cast() {
         .collect();
     assert_eq!(texts, ["Hi"]);
 }
+
+#[test]
+fn reading_that_panics_fails_what_waits_on_it_at_once() {
+    let asked = std::time::Instant::now();
+    let reading = Reading::read_by(|| panic!("made to panic"));
+    let err = reading.cues().unwrap_err();
+    assert!(err.ends_with("made to panic"), "{err}");
+    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
+}

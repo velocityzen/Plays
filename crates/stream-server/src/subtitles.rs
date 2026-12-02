@@ -107,6 +107,13 @@ impl Reading {
         stop: Arc<AtomicBool>,
         drawn: bool,
     ) -> Arc<Self> {
+        Self::read_by(move || read(&subtitles, &source, stop, drawn))
+    }
+
+    /// The cues `read` reads, on a thread of their own.
+    pub(crate) fn read_by(
+        read: impl FnOnce() -> Result<Vec<Cue>, Error> + Send + 'static,
+    ) -> Arc<Self> {
         let reading = Arc::new(Self {
             cues: Mutex::default(),
             ready: Condvar::new(),
@@ -116,7 +123,7 @@ impl Reading {
             .spawn({
                 let reading = Arc::clone(&reading);
                 move || {
-                    let read = read(&subtitles, &source, stop, drawn)
+                    let read = sync::unwound("reading the subtitles", read)
                         .map(Arc::new)
                         .map_err(|err| err.to_string());
                     if let Err(err) = &read {

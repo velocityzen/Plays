@@ -43,3 +43,26 @@ fn a_wait_timed_out_goes_on_past_a_panic() {
     let guard = wait_timeout(&Condvar::new(), lock(&mutex), Duration::from_millis(1));
     assert_eq!(*guard, 1);
 }
+
+#[test]
+fn work_that_panics_fails_saying_what_it_said() {
+    let said =
+        |work: fn() -> Result<u32, Error>| unwound("the work", work).map_err(|err| err.to_string());
+    assert_eq!(said(|| Ok(7)), Ok(7));
+    assert_eq!(
+        said(|| Err(Error::Mux("no room".into()))),
+        Err("no room".into())
+    );
+    assert_eq!(
+        said(|| panic!("made to panic")),
+        Err("the work stopped: made to panic".into())
+    );
+    assert_eq!(
+        said(|| panic!("made to panic at {}", 3)),
+        Err("the work stopped: made to panic at 3".into())
+    );
+    assert_eq!(
+        said(|| std::panic::panic_any(3)),
+        Err("the work stopped: for no reason it gave".into())
+    );
+}

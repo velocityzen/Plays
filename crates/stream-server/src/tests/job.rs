@@ -360,3 +360,41 @@ fn a_stream_whose_device_hung_up_ends() {
     drop(receiver);
     assert!(!send_chunk(&sender, vec![2], &stop), "full, then gone");
 }
+
+/// A job that panics as it starts.
+fn panics(
+    _: &Media,
+    _: &Timeline,
+    _: usize,
+    _: &Arc<AtomicBool>,
+    _: &mut dyn FnMut(Product) -> bool,
+) -> Result<(), Error> {
+    panic!("made to panic");
+}
+
+#[test]
+fn a_job_that_panics_fails_its_request_at_once_and_another_starts() {
+    let (media, timeline) = tone_in(None);
+    let vod = Vod::made_by(Arc::new(media), timeline, panics);
+    let asked = Instant::now();
+    let err = vod.segment(3).unwrap_err();
+    assert!(err.to_string().ends_with("made to panic"), "{err}");
+    assert!(lock(&vod.state).job.is_none(), "let go of");
+    assert!(vod.segment(5).is_err());
+    assert_eq!(lock(&vod.state).jobs, 2, "another started");
+    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
+}
+
+#[test]
+fn a_live_job_that_panics_fails_what_waits_on_it_at_once() {
+    let (media, _) = tone_in(None);
+    let live = Live::made_by(Arc::new(media), |_, _, _| panic!("made to panic"));
+    let asked = Instant::now();
+    let Err(err) = live.window() else {
+        panic!("a window of a job that panicked");
+    };
+    assert!(err.to_string().ends_with("made to panic"), "{err}");
+    assert!(live.init().is_err());
+    assert!(!lock(&live.state).running, "let go of");
+    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
+}

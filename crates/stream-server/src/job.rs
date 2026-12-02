@@ -1066,10 +1066,20 @@ fn read_through(
     }
 }
 
+/// What makes a file's segments from one on: `make_segments`.
+type MakeSegments = fn(
+    &Media,
+    &Timeline,
+    usize,
+    &Arc<AtomicBool>,
+    &mut dyn FnMut(Product) -> bool,
+) -> Result<(), Error>;
+
 /// A file's HLS segments, made as they are asked for.
 pub(crate) struct Vod {
     media: Arc<Media>,
     timeline: Timeline,
+    make: MakeSegments,
     /// The media playlist and the subtitles', made when first asked for.
     playlist: OnceLock<Arc<Vec<u8>>>,
     subtitles: OnceLock<Arc<Vec<u8>>>,
@@ -1102,9 +1112,14 @@ struct Running {
 
 impl Vod {
     pub fn new(media: Arc<Media>, timeline: Timeline) -> Arc<Self> {
+        Self::made_by(media, timeline, make_segments)
+    }
+
+    fn made_by(media: Arc<Media>, timeline: Timeline, make: MakeSegments) -> Arc<Self> {
         Arc::new(Self {
             media,
             timeline,
+            make,
             playlist: OnceLock::new(),
             subtitles: OnceLock::new(),
             state: Mutex::default(),
@@ -1245,8 +1260,10 @@ impl Vod {
     }
 
     fn run(&self, id: u64, from: usize, stop: &Arc<AtomicBool>) {
-        let result = make_segments(&self.media, &self.timeline, from, stop, &mut |product| {
-            self.store(id, stop, product)
+        let result = sync::unwound("making segments", || {
+            (self.make)(&self.media, &self.timeline, from, stop, &mut |product| {
+                self.store(id, stop, product)
+            })
         });
         let mut state = lock(&self.state);
         if let Err(err) = result
@@ -1308,8 +1325,13 @@ fn failed(state: &VodState, mine: Option<u64>) -> Option<Error> {
 /// first asked for, keeping the last few segments. A source that isn't
 /// live, only silent about how long it is, is read no faster than the
 /// device plays it: a few segments past the last it asked for.
+/// What makes a live stream's segments: `make_live`.
+type MakeLive =
+    fn(&Media, &Arc<AtomicBool>, &mut dyn FnMut(LiveProduct) -> bool) -> Result<(), Error>;
+
 pub(crate) struct Live {
     media: Arc<Media>,
+    make: MakeLive,
     paced: bool,
     state: Mutex<LiveState>,
     changed: Condvar,
@@ -1343,9 +1365,14 @@ pub(crate) struct LiveWindow {
 
 impl Live {
     pub fn new(media: Arc<Media>) -> Arc<Self> {
+        Self::made_by(media, make_live)
+    }
+
+    fn made_by(media: Arc<Media>, make: MakeLive) -> Arc<Self> {
         Arc::new(Self {
             paced: !media.source.is_live(),
             media,
+            make,
             state: Mutex::default(),
             changed: Condvar::new(),
         })
@@ -1456,7 +1483,9 @@ impl Live {
     }
 
     fn run(&self, stop: &Arc<AtomicBool>) {
-        let result = make_live(&self.media, stop, &mut |product| self.store(product));
+        let result = sync::unwound("the live stream", || {
+            (self.make)(&self.media, stop, &mut |product| self.store(product))
+        });
         let mut state = lock(&self.state);
         if let Err(err) = result
             && !stop.load(Ordering::Relaxed)
