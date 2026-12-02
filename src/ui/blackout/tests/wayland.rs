@@ -1,4 +1,5 @@
 use gpui::{Bounds, point, px, size};
+use skipped::{Need, skip};
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
 
@@ -130,16 +131,19 @@ fn globals_here() -> Option<Vec<String>> {
 /// why.
 fn live_screens(covers: &mut Covers) -> Option<Vec<Screen>> {
     let Some(globals) = globals_here() else {
-        eprintln!("skipped: no Wayland compositor (WAYLAND_DISPLAY) to cover outputs on");
+        skip(
+            Need::Wayland,
+            "no Wayland compositor (WAYLAND_DISPLAY) to cover outputs on",
+        );
         return None;
     };
     let count = |interface: &str| globals.iter().filter(|name| *name == interface).count();
     if count(ZwlrLayerShellV1::interface().name) == 0 {
-        eprintln!("skipped: the compositor has no layer-shell");
+        skip(Need::Wayland, "the compositor has no layer-shell");
         return None;
     }
     if count(WlOutput::interface().name) < 2 {
-        eprintln!("skipped: the compositor has one output");
+        skip(Need::Wayland, "the compositor has one output");
         return None;
     }
     let outputs = covers.outputs().expect("covers, as there's layer-shell");
@@ -215,7 +219,10 @@ fn looks(covers: &mut Covers, screens: &[Screen], black: &[bool]) {
     }
     match seen {
         Some(seen) => assert_eq!(seen, black, "black over the screens covered alone"),
-        None => eprintln!("not looked at: no grim and swaymsg to screenshot Sway's outputs"),
+        None => skip(
+            Need::Wayland,
+            "no grim and swaymsg to screenshot Sway's outputs",
+        ),
     }
 }
 
@@ -292,7 +299,10 @@ fn an_output_unplugged_takes_its_cover_with_it() {
         return;
     };
     let Some(before) = sways_names() else {
-        eprintln!("skipped: no Sway (swaymsg, SWAYSOCK) to add an output to");
+        skip(
+            Need::Wayland,
+            "no Sway (swaymsg, SWAYSOCK) to add an output to",
+        );
         return;
     };
     let outputs = covers.outputs().unwrap();
@@ -342,7 +352,7 @@ fn a_cover_sees_the_mouse_moved_or_pressed_over_it_till_nothing_is_full_screen()
         return;
     };
     let Some(mut hand) = Hand::new(&screens) else {
-        eprintln!("skipped: the compositor has no virtual pointers");
+        skip(Need::Wayland, "the compositor has no virtual pointers");
         return;
     };
     let other = &screens[1];

@@ -36,5 +36,7 @@ minisign = { version = "0.7", optional = true }
 libc = "0.2"
 
 [dev-dependencies]
+# Tests that can't run here said, listed and, where required, failed.
+skipped = { path = "../skipped" }
 hegeltest = "0.54"
 minisign = "0.7"

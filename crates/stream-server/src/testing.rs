@@ -41,7 +41,10 @@ pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
     let here = encode::video_encoder(codec, 1280, 720, ten_bit).is_some();
     if !here {
         let depth = if ten_bit { 10 } else { 8 };
-        eprintln!("no {depth}-bit {codec:?} hardware encoder here: not checked");
+        skipped::skip(
+            skipped::Need::Encoder,
+            &format!("no {depth}-bit {codec:?} hardware encoder here"),
+        );
     }
     here
 }

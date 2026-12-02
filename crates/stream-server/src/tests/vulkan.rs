@@ -29,7 +29,10 @@ fn imports_here() -> bool {
     static HERE: OnceLock<bool> = OnceLock::new();
     let here = *HERE.get_or_init(|| Gpu::new((16, 10)).is_ok_and(|gpu| gpu.imports_planes()));
     if !here {
-        eprintln!("no GPU here that imports DMA-BUFs' images: not checked");
+        skipped::skip(
+            skipped::Need::Gpu,
+            "no GPU here that imports DMA-BUFs' images",
+        );
     }
     here
 }

@@ -26,6 +26,8 @@ log = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+# Tests that can't run here said, listed and, where required, failed.
+skipped = { path = "../skipped" }
 # Text shaped and rasterized by the system's own text system, headless.
 gpui = { version = "0.2.2", features = ["test-support"] }
 # Benchmarks, with each run's allocations and their bytes counted. Without

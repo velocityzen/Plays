@@ -126,6 +126,7 @@ on its own. Clippy lints in the root `Cargo.toml` apply to all.
 | `crates/subtitles` | Subtitles read and timed, for Plays and the stream server: cues, ASS and SSA scripts, WebVTT settings, bitmaps' images and where their canvas goes, the style; with its `gpui` feature, laid out, painted and drawn into pixels |
 | `crates/ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all: colors, channel layouts, tags, frame planes, subtitle text, attached fonts, side data; files opened reaching only files, streams as Plays waits on them; bitstream filters; FFmpeg's set-up |
 | `crates/completions` | Shell completion scripts for a clap command line |
+| `crates/skipped` | Tests that can't run for what a machine lacks: said, listed for a summary, or failed where required |
 | `crates/file-types` | The formats Plays opens, and what macOS and Linux are told of them, with an icon each |
 | `crates/updater` | An app updating itself: a signed feed, whole and delta update files, swapping one in; and `updater`, which makes a release |
 | `vendor/blade-graphics` | blade-graphics 0.7.1, patched to import DMA-BUFs |

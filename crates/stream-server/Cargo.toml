@@ -10,10 +10,13 @@ publish = false
 workspace = true
 
 [features]
-# `testing`: subtitles drawn into frames and blended, for the benchmarks.
-testing = []
+# `testing`: subtitles drawn into frames and blended, for the benchmarks;
+# whether video can be re-encoded here, for tests that do.
+testing = ["dep:skipped"]
 
 [dependencies]
+# Tests that can't run here said, listed and, where required, failed.
+skipped = { path = "../skipped", optional = true }
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
 ffmpeg-next = { version = "9.1", default-features = false, features = [
     "codec",
@@ -57,6 +60,7 @@ bytemuck = { version = "1", features = ["derive"] }
 ffmpeg-link = { path = "../ffmpeg-link" }
 
 [dev-dependencies]
+skipped = { path = "../skipped" }
 # A text system of the platform's own, with its fonts, for text drawn in.
 gpui = { version = "0.2.2", features = ["test-support"] }
 # Profile 5's RPU and HDR10's metadata on frames.

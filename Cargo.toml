@@ -127,6 +127,8 @@ ffmpeg-link = { path = "crates/ffmpeg-link" }
 # gpui's test platform, for `#[gpui::test]`s: headless windows, simulated
 # input and a deterministic executor. Only in test builds.
 [dev-dependencies]
+# Tests that can't run here said, listed and, where required, failed.
+skipped = { path = "crates/skipped" }
 gpui = { version = "0.2.2", features = ["test-support"] }
 # Their fake devices, for casting to them headless.
 dlna = { path = "crates/dlna", features = ["fake"] }

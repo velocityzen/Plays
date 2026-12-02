@@ -14,7 +14,27 @@ check() {
 }
 check cargo fmt --all -- --check
 check cargo clippy --workspace --all-targets --all-features -- -D warnings
+# The tests that can't run here, for what this machine lacks, each listed
+# as what it needs, why and which (crates/skipped), then summed up.
+PLAYS_SKIPPED=$(mktemp "${TMPDIR:-/tmp}/plays-skipped.XXXXXX")
+export PLAYS_SKIPPED
+trap 'rm -f "$PLAYS_SKIPPED"' EXIT
 check cargo test --workspace
+if [ -s "$PLAYS_SKIPPED" ]; then
+    tests=$(cut -f3 "$PLAYS_SKIPPED" | sort -u | wc -l | tr -d ' ')
+    echo "== skipped $tests tests, for what this machine lacks" \
+        "(PLAYS_REQUIRE=<needs> fails them):"
+    # By what each needs, its tests, then each reason and how many say it.
+    sort -u "$PLAYS_SKIPPED" | awk -F'\t' '
+        $1 != need { if (need != "") flush(); need = $1 }
+        { count[$2]++; if (!($3 in tests)) { tests[$3]; total++ } }
+        function flush(   why) {
+            printf "  %d %s\n", total, need
+            for (why in count) printf "      %d: %s\n", count[why], why
+            delete count; delete tests; total = 0
+        }
+        END { if (need != "") flush() }'
+fi
 # No crate in the build that a future Rust will reject, as cargo says at
 # the end of one.
 future_proof() {

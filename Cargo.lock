@@ -1275,6 +1275,7 @@ dependencies = [
  "clap_complete",
  "clap_complete_nushell",
  "serde_json",
+ "skipped",
 ]
 
 [[package]]
@@ -5036,6 +5037,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "skipped",
  "stream-server",
  "subtitles",
  "unicode-segmentation",
@@ -6360,6 +6362,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
+name = "skipped"
+version = "0.1.0"
+
+[[package]]
 name = "skrifa"
 version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6538,6 +6544,7 @@ dependencies = [
  "metal",
  "network",
  "rayon",
+ "skipped",
  "socket2",
  "subtitles",
 ]
@@ -6611,6 +6618,7 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "skipped",
 ]
 
 [[package]]
@@ -7401,6 +7409,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "skipped",
  "ureq",
  "url",
  "zstd",

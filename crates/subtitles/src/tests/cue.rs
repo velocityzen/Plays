@@ -478,7 +478,7 @@ fn macs_font(name: &str) -> Option<Vec<u8>> {
     let path = format!("/System/Library/Fonts/Supplemental/{name}");
     let bytes = std::fs::read(&path).ok();
     if bytes.is_none() {
-        eprintln!("no {path} here: not checked");
+        skipped::skip(skipped::Need::Fonts, &format!("no {path} here"));
     }
     bytes
 }

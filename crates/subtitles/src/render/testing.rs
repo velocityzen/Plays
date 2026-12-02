@@ -142,7 +142,7 @@ pub(crate) fn installed(family: &str) -> bool {
     });
     cx.quit();
     if !here {
-        eprintln!("no {family} font here: not checked");
+        skipped::skip(skipped::Need::Fonts, &format!("no {family} font here"));
     }
     here
 }

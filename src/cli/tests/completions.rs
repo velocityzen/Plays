@@ -215,7 +215,7 @@ fn fish(folder: &Path, args: &[&str]) -> Option<Vec<String>> {
     {
         Ok(output) => Some(printed(&output)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            eprintln!("no fish to ask: what it offers goes unchecked");
+            skipped::skip(skipped::Need::Shell, "no fish to ask what it offers");
             None
         }
         Err(err) => panic!("{err}"),
@@ -341,7 +341,7 @@ fn nu(folder: &Path, args: &[&str]) -> Option<Vec<String>> {
     {
         Ok(output) => Some(printed(&output)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            eprintln!("no nu to ask: what it offers goes unchecked");
+            skipped::skip(skipped::Need::Shell, "no nu to ask what it offers");
             None
         }
         Err(err) => panic!("{err}"),
@@ -424,7 +424,7 @@ fn zsh_reads_its_script_and_it_offers_the_commands_ids_and_files() {
             printed(&output);
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            eprintln!("no zsh to read it: whether it can goes unchecked");
+            skipped::skip(skipped::Need::Shell, "no zsh to read it");
         }
         Err(err) => panic!("{err}"),
     }

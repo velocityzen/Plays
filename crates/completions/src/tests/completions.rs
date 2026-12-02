@@ -107,7 +107,10 @@ pub(crate) fn ask(shell: &str, folder: &Path, args: &[&str]) -> Option<Vec<Strin
     match Process::new(shell).args(args).current_dir(folder).output() {
         Ok(output) => Some(printed(&output)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            eprintln!("no {shell} to ask: what it offers goes unchecked");
+            skipped::skip(
+                skipped::Need::Shell,
+                &format!("no {shell} to ask what it offers"),
+            );
             None
         }
         Err(err) => panic!("{err}"),

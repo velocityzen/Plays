@@ -180,6 +180,11 @@ script/check                        # all a change passes before a commit
   that no crate is one a future Rust rejects, gpui's Linux build and
   cargo-deny's advisories; it skips the last two, saying what they need,
   when that isn't installed.
+- A test that can't run for what a machine lacks says so and passes;
+  `script/check` sums those up by what they need. `PLAYS_REQUIRE` fails
+  them instead, naming needs split by commas, or `all`: `assets`,
+  `encoder`, `fonts`, `gpu`, `wayland`, `shell`, `unprivileged`
+  (`crates/skipped`).
 
 - The engine tests make clips with the `ffmpeg` command line tool, with
   libx264, libx265, libsvtav1, libvpx, libopus and libmp3lame

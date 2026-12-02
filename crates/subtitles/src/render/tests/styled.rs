@@ -628,7 +628,7 @@ fn an_emojis_outline_is_its_outline_in_the_outlines_color() {
     let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
     let face = |canvas: &Canvas| extent(canvas, |[r, g, b]| r > 50000 && g > 35000 && b < 30000);
     if face(&draw("\u{1F600}")).is_none() {
-        eprintln!("no font here draws emoji in color: not checked");
+        skipped::skip(skipped::Need::Fonts, "no font here draws emoji in color");
         return;
     }
     let outlined = draw("{\\bord6\\3c&H0000FF&}\u{1F600}");
@@ -2187,7 +2187,7 @@ const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental";
 fn macs_fonts_here() -> bool {
     let here = std::path::Path::new(SUPPLEMENTAL).is_dir();
     if !here {
-        eprintln!("no {SUPPLEMENTAL} here: not checked");
+        skipped::skip(skipped::Need::Fonts, &format!("no {SUPPLEMENTAL} here"));
     }
     here
 }

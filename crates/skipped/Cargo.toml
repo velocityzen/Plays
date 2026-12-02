@@ -1,0 +1,10 @@
+[package]
+name = "skipped"
+version = "0.1.0"
+edition = "2024"
+description = "Tests that can't run on a machine for what it lacks: each said, listed for a run's summary, or failed where it's required"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
