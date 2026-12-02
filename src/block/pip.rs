@@ -1,4 +1,4 @@
-//! Playing a block in Picture in Picture (`ui::pip`). The window it came
+//! Playing a block in Picture in Picture (`crate::pip`). The window it came
 //! from may not be drawing (gpui stops while it is covered or minimized),
 //! so a pump of its own moves the player along and hands over each frame as
 //! it is due, with the subtitles showing laid out for it; and what the
@@ -19,8 +19,8 @@ use super::block::PictureInPicture;
 use super::block_view::{BlockView, BlockViewEvent};
 use crate::block::framing::Framing;
 use crate::media::Picture;
+use crate::pip::{Pip, PipEvent, Playback, Subtitles};
 use crate::settings::{Settings, SubtitleStyle};
-use crate::ui::pip::{Pip, PipEvent, Playback, Subtitles};
 use crate::ui::theme::Theme;
 
 /// The least the pump waits for the next frame, due or not.

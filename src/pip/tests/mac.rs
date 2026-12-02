@@ -12,8 +12,8 @@ use super::*;
 use crate::block::framing::{Adjustments, CROPS, Ratio};
 use crate::media::hdr;
 use crate::media::picture::gamma_table;
+use crate::pip::compose::tests::{Sample, bend, chroma, luma, write};
 use crate::settings::SubtitleStyle;
-use crate::ui::pip::compose::tests::{Sample, bend, chroma, luma, write};
 
 /// How the block frames a picture of `size`, upright, adjusted so.
 fn framing(size: (u32, u32), aspect: Option<Ratio>, crop: Option<Ratio>) -> Framing {

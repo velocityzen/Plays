@@ -15,7 +15,6 @@ pub mod markdown;
 pub mod name_sheet;
 pub mod open_url;
 pub mod pairing;
-pub mod pip;
 pub mod sentence;
 mod system_colors;
 #[cfg(test)]

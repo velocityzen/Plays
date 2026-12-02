@@ -36,7 +36,7 @@ flowchart TB
             player_window["PlayerWindow<br/>src/player_window: toolbar,<br/>grid, fitting, placing, sound"]
             blocks["Blocks (src/block)<br/>picture, subtitles, controls, console"]
         end
-        pip["Picture in Picture<br/>src/ui/pip, macOS"]
+        pip["Picture in Picture<br/>src/pip, macOS"]
     end
 
     subgraph media ["Media engine (src/media)"]
@@ -530,13 +530,14 @@ flowchart TB
   what pressing them does
 - `src/block/visualizer.rs`: what's drawn behind a sound file, a gpui
   shader
+- `src/pip/` (macOS): frames to an `AVSampleBufferDisplayLayer` that
+  `AVPictureInPictureController` shows, framed as the block frames them,
+  then Dolby Vision reshaped to HDR10, gamma bent and subtitles laid over
+  in one Metal pass (`compose.rs`); `src/block/pip.rs` pumps a block's
+  frames to it on a timer of its own
 - `src/palette/`: command palette and Go to…; what it lists, finds and
   asks for is plain (`Palette`, `commands`, `places`, `asking`), reading
   the app through `Lookup`; `PaletteView` draws it and sends what's picked
-- `src/ui/pip/` (macOS): frames to an `AVSampleBufferDisplayLayer` that
-  `AVPictureInPictureController` shows, pumped on a timer of its own,
-  framed as the block frames them, then Dolby Vision reshaped to HDR10,
-  gamma bent and subtitles laid over in one Metal pass (`compose.rs`)
 - `src/ui/displays.rs`, `blackout/`: displays, and blacking out the others
 - `src/ui/frame.rs`: a window's frame where the app draws its decorations
   (GNOME): the margin that resizes it, its rounded corners and shadow, its

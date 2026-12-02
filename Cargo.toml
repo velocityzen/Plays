@@ -90,7 +90,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 core-foundation = "0.10"
 core-video = { version = "0.4", features = ["metal"] }
 # The Metal gpui draws with, for Picture in Picture's frames
-# (`ui::pip::compose`).
+# (`pip::compose`).
 metal = "0.29"
 # AppKit and the rest of macOS's Objective-C, through bindings whose types
 # are checked: Picture in Picture, the traffic lights, which gpui has no way

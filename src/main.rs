@@ -10,6 +10,7 @@ mod files;
 mod hotkeys;
 mod media;
 mod palette;
+mod pip;
 mod player_window;
 mod progress;
 mod recents;

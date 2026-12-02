@@ -13,11 +13,11 @@ use metal::{Device, MTLRegion};
 use super::*;
 use crate::media::hdr::{self, REFERENCE_WHITE_NITS};
 use crate::media::picture::apply_gamma;
+use crate::pip::mac::Buffers;
 use crate::settings::GAMMA_RANGE;
-use crate::ui::pip::mac::Buffers;
 
 /// A sample of a Y'CbCr plane, as its container holds it.
-pub(in crate::ui::pip) trait Sample: Copy {
+pub(in crate::pip) trait Sample: Copy {
     fn code(self) -> u32;
     fn from_code(code: u32) -> Self;
 }
@@ -43,7 +43,7 @@ impl Sample for u16 {
 }
 
 /// A signal's code, as the pass writes it: in its container, shifted up.
-pub(in crate::ui::pip) fn write(ycc: &Ycc, value: f32, (offset, scale): (f32, f32)) -> u32 {
+pub(in crate::pip) fn write(ycc: &Ycc, value: f32, (offset, scale): (f32, f32)) -> u32 {
     let code = (offset + value * scale)
         .round()
         .clamp(0.0, ycc.max() as f32);
@@ -51,15 +51,15 @@ pub(in crate::ui::pip) fn write(ycc: &Ycc, value: f32, (offset, scale): (f32, f3
 }
 
 /// A code's signal, as the pass reads it.
-pub(in crate::ui::pip) fn read(ycc: &Ycc, code: u32, (offset, scale): (f32, f32)) -> f32 {
+pub(in crate::pip) fn read(ycc: &Ycc, code: u32, (offset, scale): (f32, f32)) -> f32 {
     ((code >> ycc.shift) as f32 - offset) / scale
 }
 
-pub(in crate::ui::pip) fn luma(ycc: &Ycc, [r, g, b]: [f32; 3]) -> f32 {
+pub(in crate::pip) fn luma(ycc: &Ycc, [r, g, b]: [f32; 3]) -> f32 {
     ycc.kr * r + (1.0 - ycc.kr - ycc.kb) * g + ycc.kb * b
 }
 
-pub(in crate::ui::pip) fn chroma(ycc: &Ycc, rgb: [f32; 3]) -> [f32; 2] {
+pub(in crate::pip) fn chroma(ycc: &Ycc, rgb: [f32; 3]) -> [f32; 2] {
     let y = luma(ycc, rgb);
     let [r, _, b] = rgb;
     [
@@ -76,7 +76,7 @@ fn rgb(ycc: &Ycc, y: f32, [cb, cr]: [f32; 2]) -> [f32; 3] {
 }
 
 /// `signal` (R', G' or B') with `gamma`, as the block's shader bends it.
-pub(in crate::ui::pip) fn bend(signal: f32, gamma: f32, transfer: Option<Transfer>) -> f32 {
+pub(in crate::pip) fn bend(signal: f32, gamma: f32, transfer: Option<Transfer>) -> f32 {
     let signal = signal.clamp(0.0, 1.0);
     let bent = |light: f32| hdr::srgb_decode(apply_gamma(hdr::srgb_encode(light), gamma));
     match transfer {

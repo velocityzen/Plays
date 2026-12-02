@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::open;
 use crate::api::{self, Invocation};
+use crate::pip;
 use crate::player_window::PlayerWindowHandle;
-use crate::ui::pip;
 use crate::ui::testing::{
     self, OPEN_WAIT, click, double_click, drag, hover, press, shows, wait_until,
 };

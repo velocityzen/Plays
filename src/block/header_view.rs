@@ -9,8 +9,8 @@ use serde_json::Value;
 use super::block::Block;
 use super::block_view::{BlockLayout, BlockView, Reveal};
 use crate::media::decoder::MediaInfo;
+use crate::pip;
 use crate::ui::components::Button;
-use crate::ui::pip;
 use crate::ui::theme::layout::TRAFFIC_LIGHTS_WIDTH;
 use crate::ui::theme::overlay;
 

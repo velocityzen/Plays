@@ -589,7 +589,7 @@ impl Block {
             cx.emit(BlockEvent::PictureInPicture(false));
             return;
         }
-        if !crate::ui::pip::supported() {
+        if !crate::pip::supported() {
             self.note(
                 if cfg!(target_os = "macos") {
                     "Picture in Picture needs macOS 12 or later"
