@@ -37,6 +37,7 @@ pub(crate) const SCROLL_LINES: f32 = 3.0;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 pub(crate) const DOUBLE_CLICK_DISTANCE: Pixels = px(5.0);
+#[cfg(feature = "keyring")] // Plays: the keyring only with the feature.
 pub(crate) const KEYRING_LABEL: &str = "zed-github-account";
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -499,6 +500,24 @@ impl<P: LinuxClient + 'static> Platform for P {
         self.with_common(|common| common.auto_hide_scrollbars)
     }
 
+    // Plays: the keyring only with the `keyring` feature; without it,
+    // nothing is kept, so nothing is found.
+    #[cfg(not(feature = "keyring"))]
+    fn write_credentials(&self, _: &str, _: &str, _: &[u8]) -> Task<Result<()>> {
+        Task::ready(Err(anyhow!("built without the keyring")))
+    }
+
+    #[cfg(not(feature = "keyring"))]
+    fn read_credentials(&self, _: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
+        Task::ready(Ok(None))
+    }
+
+    #[cfg(not(feature = "keyring"))]
+    fn delete_credentials(&self, _: &str) -> Task<Result<()>> {
+        Task::ready(Ok(()))
+    }
+
+    #[cfg(feature = "keyring")]
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
         let url = url.to_string();
         let username = username.to_string();
@@ -518,6 +537,7 @@ impl<P: LinuxClient + 'static> Platform for P {
         })
     }
 
+    #[cfg(feature = "keyring")]
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
         let url = url.to_string();
         self.background_executor().spawn(async move {
@@ -546,6 +566,7 @@ impl<P: LinuxClient + 'static> Platform for P {
         })
     }
 
+    #[cfg(feature = "keyring")]
     fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
         let url = url.to_string();
         self.background_executor().spawn(async move {

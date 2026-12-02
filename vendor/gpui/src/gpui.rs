@@ -84,6 +84,7 @@ pub use executor::*;
 pub use geometry::*;
 pub use global::*;
 pub use gpui_macros::{AppContext, IntoElement, Render, VisualContext, register_action, test};
+#[cfg(feature = "http-client")] // Plays: only with the feature.
 pub use http_client;
 pub use input::*;
 pub use inspector::*;

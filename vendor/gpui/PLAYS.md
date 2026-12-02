@@ -612,6 +612,19 @@ doesn't show in the padding.
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.
 
+`Cargo.toml`, `src/app.rs`, `src/app/test_context.rs`, `src/gpui.rs`,
+`src/elements/img.rs`, `src/platform/linux/platform.rs` and the X11 and
+Wayland clients: gpui's HTTP client (gpui_http_client, and with it reqwest,
+tokio and quinn) is behind the `http-client` feature and Linux's keyring
+(oo7) behind `keyring`, both off, as Plays uses neither. Without the first
+there's no `App::http_client`, and an image from a URL fails to load; an
+image's URI and an HTTP status come from the http crate, and files dropped
+on Linux are read as URLs with the url crate. Without the second, writing
+credentials fails and none are found. Cargo.lock still lists the client's
+crates, as a lockfile does every optional one; nothing builds them.
+wayland-protocols is 0.32, and wayland-protocols-plasma 0.3, as ashpd and
+Plays use, so it's built once.
+
 `src/taffy.rs`: two float literals are typed as `f32`, which newer Rust
 warns about otherwise.
 

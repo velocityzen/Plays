@@ -156,11 +156,18 @@ impl TestAppContext {
         let foreground_executor = ForegroundExecutor::new(arc_dispatcher);
         let platform = platform(background_executor.clone(), foreground_executor.clone());
         let asset_source = Arc::new(());
-        let http_client = http_client::FakeHttpClient::with_404_response();
         let text_system = Arc::new(TextSystem::new(platform.text_system()));
 
         Self {
-            app: App::new_app(platform.clone(), asset_source, http_client),
+            app: {
+                let app = App::new_app(platform.clone(), asset_source);
+                // Plays: an HTTP client only with the `http-client` feature.
+                #[cfg(feature = "http-client")]
+                {
+                    app.borrow_mut().http_client = http_client::FakeHttpClient::with_404_response();
+                }
+                app
+            },
             background_executor,
             foreground_executor,
             dispatcher,
