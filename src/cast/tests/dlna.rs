@@ -38,6 +38,23 @@ fn learning() -> (UnboundedSender<Found>, Arc<Mutex<Known>>) {
     (found, known)
 }
 
+/// Whether what `learn` knows comes to be `so` within `within`: it takes
+/// what's found on a thread of its own, in its own time.
+fn comes_to(
+    known: &Mutex<Known>,
+    within: std::time::Duration,
+    so: impl Fn(&Known) -> bool,
+) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        if so(&known.lock()) {
+            return true;
+        }
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+    false
+}
+
 fn learned(known: &Mutex<Known>, id: &str, within: std::time::Duration) -> bool {
     let deadline = Instant::now() + within;
     while Instant::now() < deadline {
@@ -75,13 +92,22 @@ fn a_renderer_slow_to_say_what_it_plays_holds_up_no_other() {
 fn a_renderer_gone_while_asked_is_forgotten_once_it_answers() {
     use dlna::fake::{FakeRenderer, Kind as Renderer};
     let tv = FakeRenderer::start(Renderer::Tv);
-    tv.state().answer_after = std::time::Duration::from_millis(300);
+    let answer = std::time::Duration::from_secs(1);
+    tv.state().answer_after = answer;
+    // Taken now: the fake answers one at a time, so asking it for its
+    // description while it holds its answer would wait as long.
+    let device = tv.device();
+    let id = device.id.clone();
     let (found, known) = learning();
-    found.unbounded_send(Found::Added(tv.device())).unwrap();
-    found.unbounded_send(Found::Removed(tv.device())).unwrap();
+    found.unbounded_send(Found::Added(device.clone())).unwrap();
     assert!(tv.wait_for(|state| !state.received("GetProtocolInfo").is_empty()));
-    let answered = std::time::Duration::from_secs(1);
-    assert!(!learned(&known, &tv.device().id, answered));
+    found.unbounded_send(Found::Removed(device)).unwrap();
+    assert!(
+        comes_to(&known, answer / 2, |known| known.asking.get(&id)
+            == Some(&true)),
+        "gone while asked"
+    );
+    assert!(!learned(&known, &id, answer * 2));
     assert!(known.lock().asking.is_empty());
 }
 
@@ -104,16 +130,14 @@ fn a_renderer_found_again_and_again_as_its_asked_is_asked_once_more_after() {
     }
     // Once, as last found, to be asked again; what it says first not
     // counting: the threads started for it gone, none to ask.
-    let deadline = Instant::now() + answer / 2;
-    while known.lock().askers > 1 && Instant::now() < deadline {
-        thread::sleep(std::time::Duration::from_millis(5));
-    }
-    {
-        let known = known.lock();
-        assert_eq!(known.askers, 1);
-        assert_eq!(known.waiting.len(), 1);
-        assert_eq!(known.asking.get(&device.id), Some(&true));
-    }
+    assert!(
+        comes_to(&known, answer / 2, |known| {
+            known.askers == 1
+                && known.waiting.len() == 1
+                && known.asking.get(&device.id) == Some(&true)
+        }),
+        "found again while asked"
+    );
     let within = std::time::Duration::from_secs(3);
     assert!(learned(&known, &device.id, within));
     assert!(
