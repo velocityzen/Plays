@@ -1,0 +1,57 @@
+# Clippy and the workspace's tests on macOS and Linux, of the commit run
+# on. The Release workflow runs it before it builds anything, so a commit
+# whose tests fail on either isn't released; or run it by hand (Actions →
+# Tests). Tests whose needs a runner lacks (a hardware encoder, a font)
+# skip, saying so.
+name: Tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos, runner: macos-26 }
+          - { os: linux, runner: ubuntu-24.04 }
+    env:
+      # Debug info would take more of the disk than a runner has.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk (Linux)
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      # The ffmpeg command makes the tests' clips.
+      - name: What FFmpeg is built with, and the ffmpeg command (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja pkgconf ffmpeg
+      - name: What Plays is built and tested with (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
+            libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev ffmpeg
+      - name: FFmpeg
+        run: script/build-ffmpeg
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked --no-fail-fast

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# What a change passes before it's committed, as there's no CI yet: the
+# What a change passes before it's committed (a release runs clippy and the
+# tests again, on macOS and Linux: .github/workflows/test.yml): the
 # formatting, clippy with every feature, the workspace's tests, no crate a
 # future Rust rejects, gpui built for Linux (on macOS, when that target and
 # a C compiler for it are installed), and cargo-deny's advisories (when

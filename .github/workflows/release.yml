@@ -1,10 +1,11 @@
 # A tag VERSION pushed releases its commit for every OS. Run by hand
 # (Actions → Release → Run workflow, on the commit to release), it takes the
 # tag and the OS the release is for, or all, as a fix for one OS is. Either
-# builds each of the OS's platforms, makes their update files
-# (script/release-files) and publishes a GitHub release of them, its notes
-# the committed release.md. No key is here: the feed that points Plays at
-# the release is signed and pushed with script/feed add VERSION.
+# runs the tests on macOS and Linux (test.yml), then builds each of the
+# OS's platforms, makes their update files (script/release-files) and
+# publishes a GitHub release of them, its notes the committed release.md.
+# No key is here: the feed that points Plays at the release is signed and
+# pushed with script/feed add VERSION.
 name: Release
 
 on:
@@ -110,9 +111,18 @@ jobs:
           fi
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
 
+  # Clippy and the tests, on macOS and Linux: nothing is built or released
+  # from a commit that fails them.
+  test:
+    name: Tests
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
   build:
     name: ${{ matrix.platform }}
-    needs: check
+    needs: [check, test]
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
