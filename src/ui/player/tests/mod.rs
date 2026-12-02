@@ -448,3 +448,57 @@ fn text_subtitles_show_whole(cx: &mut TestAppContext) {
         (true, false, Some("No bitmap subtitles".to_owned()))
     );
 }
+
+/// A file in a playlist that can't play while it's set to gives way to
+/// the next, which plays, saying so.
+#[gpui::test]
+fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, false, |s| {
+            s.several_files = crate::settings::SeveralFiles::Playlist;
+        });
+    });
+    let broken = crate::files::test_folder("playlist-cant-play").join("broken.mp4");
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(&broken, b"not a video, nor anything else").unwrap();
+    window
+        .update(&mut cx, |workspace, _, cx| {
+            workspace.open_paths(vec![broken, fixture("tone.m4a")], cx);
+        })
+        .unwrap();
+    let block = opened_or_failed(window, &mut cx);
+    let next = testing::wait_until(&mut cx, |cx| {
+        block.update(cx, |view, cx| view.background_tick(cx));
+        block.read_with(cx, |view, _| {
+            view.is_playing() && view.file().and_then(Path::file_name) == Some("tone.m4a".as_ref())
+        })
+    });
+    assert!(next, "the next plays: {:?}", playing_file(&block, &cx));
+    assert_eq!(
+        block.read_with(&cx, |view, _| view.noted()).as_deref(),
+        Some("Couldn't play broken.mp4")
+    );
+}
+
+/// The block `window` has, once it has one and its file has opened or
+/// failed to.
+fn opened_or_failed(
+    window: WindowHandle<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Entity<PlayerView> {
+    let block = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |workspace, _| workspace.players().first().cloned())
+            .unwrap()
+    };
+    let done = testing::wait_until(cx, |cx| {
+        block(cx).is_some_and(|view| {
+            view.read_with(cx, |view, _| {
+                view.player().is_known() || view.player().error().is_some()
+            })
+        })
+    });
+    assert!(done, "it opens or fails");
+    block(cx).unwrap()
+}

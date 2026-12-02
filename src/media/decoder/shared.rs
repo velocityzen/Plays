@@ -239,6 +239,11 @@ impl Shared {
         self.error.lock().clone()
     }
 
+    /// Whether a decoder thread has failed.
+    pub fn has_failed(&self) -> bool {
+        self.error.lock().is_some()
+    }
+
     /// Say why it can't play, unless a thread that failed first has.
     pub(in crate::media) fn fail(&self, why: String) {
         self.error.lock().get_or_insert(why);

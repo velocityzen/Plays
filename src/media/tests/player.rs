@@ -906,3 +906,26 @@ fn plays_and_seeks_hls_of_fragmented_mp4() {
     });
     assert!(landed, "seek landed on {:?}", player.frame_pts());
 }
+
+/// A player set to play that fails plays no more: it isn't playing,
+/// though it was set to.
+#[test]
+fn a_player_that_fails_while_set_to_play_isnt_playing() {
+    let mut player = Player::open(
+        Source::File(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4")),
+        None,
+        options(true, false),
+    );
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            player.tick();
+            player.has_started()
+        }),
+        "it plays"
+    );
+    assert!(player.is_playing() && !player.failed_playing());
+    player.fail("the drive went".to_owned());
+    assert!(!player.is_playing() && player.failed_playing());
+    player.pause();
+    assert!(!player.is_playing() && !player.failed_playing());
+}

@@ -317,8 +317,15 @@ impl Player {
         self.shared.cover()
     }
 
+    /// Whether it plays: it's set to, and hasn't failed, after which
+    /// nothing more comes.
     pub fn is_playing(&self) -> bool {
-        self.playing
+        self.playing && !self.shared.has_failed()
+    }
+
+    /// Whether it failed while set to play.
+    pub fn failed_playing(&self) -> bool {
+        self.playing && self.shared.has_failed()
     }
 
     /// Waiting for data before (re)starting playback.

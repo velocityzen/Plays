@@ -346,3 +346,50 @@ fn shift_command_return_maximizes_the_block_in_front_and_move_says_where_it_is(
     let place = TestAppContext::update(&cx, |cx| api::state("block.move", &Target::default(), cx));
     assert_eq!(place, Ok(json!(2)), "its place, from 1");
 }
+
+/// What `window`'s blocks keep awake.
+fn awake(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> crate::app::Awake {
+    window
+        .read_with(cx, |workspace, cx| workspace.keeps_awake(cx))
+        .unwrap()
+}
+
+/// A block that can't play its file, once it's open or from the start,
+/// keeps nothing awake, though it was set to play.
+#[gpui::test]
+fn a_block_that_cant_play_keeps_nothing_awake(cx: &mut TestAppContext) {
+    use crate::app::Awake;
+    use crate::media::decoder::PANICS_IN_DEMUX;
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], true);
+    assert_eq!(awake(window, &cx), Awake::Screen);
+
+    let folder = crate::files::test_folder("cant-play");
+    std::fs::create_dir_all(&folder).unwrap();
+    let fails = folder.join(format!("{PANICS_IN_DEMUX}.mp4"));
+    std::fs::copy(fixture("clip.mp4"), &fails).unwrap();
+    let broken = folder.join("broken.mp4");
+    std::fs::write(&broken, b"not a video, nor anything else").unwrap();
+    for path in [fails, broken] {
+        window
+            .update(&mut cx, |workspace, _, cx| {
+                workspace.close_all(cx);
+                workspace.open_paths(vec![path.clone()], cx);
+            })
+            .unwrap();
+        let failed = testing::wait_until(&mut cx, |cx| {
+            window
+                .read_with(cx, |workspace, cx| {
+                    workspace
+                        .blocks
+                        .first()
+                        .is_some_and(|block| block.view.read(cx).player().error().is_some())
+                })
+                .unwrap()
+        });
+        assert!(failed, "{path:?} played");
+        let [block] = blocks(window, &cx).try_into().unwrap();
+        assert!(block.read_with(&cx, |view, _| !view.is_playing()));
+        assert_eq!(awake(window, &cx), Awake::Nothing, "{path:?}");
+    }
+}

@@ -445,10 +445,16 @@ impl PlayerView {
     /// Once this file has played to its end, play on, playing, as
     /// `State::plays_on` says (`skip`): the next file in its playlist, if it has
     /// one, else its next episode in its folder (`Neighbors::next_episode`).
+    /// A file in a playlist that can't play while it's set to gives way to
+    /// the next, saying so.
     fn play_on(&mut self, cx: &mut Context<Self>) {
-        if !self.playback.played_out() || !self.skip_state(cx).plays_on() {
+        let failed = self.playlist.is_some()
+            && self.casting().is_none()
+            && self.playback.local().failed_playing();
+        if !(self.playback.played_out() || failed) || !self.skip_state(cx).plays_on() {
             return;
         }
+        let failed = failed.then(|| self.title.clone());
         let next = match &mut self.playlist {
             Some(playlist) => playlist.step(1),
             None => self
@@ -457,6 +463,9 @@ impl PlayerView {
         };
         if let Some(next) = next {
             self.switch_to(next, true, cx);
+            if let Some(title) = failed {
+                self.note(format!("Couldn't play {title}"), cx);
+            }
         }
     }
 
