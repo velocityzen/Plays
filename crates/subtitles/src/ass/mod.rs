@@ -13,6 +13,6 @@ mod tags;
 mod testing;
 
 pub use dialogue::Dialogue;
-pub use drawing::{Drawing, Edge, coverage};
+pub use drawing::{Drawing, Edge, MOST_EDGES, coverage, coverage_mask};
 pub use script::Script;
 pub use tags::{Defaults, Moment, Timed, at, parse, parse_ass, parse_defaulted, parse_event};

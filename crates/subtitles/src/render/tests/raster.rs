@@ -69,7 +69,7 @@ fn a_shaped_target_takes_pixels_as_much_as_its_drawing_covers_them() {
             width: 5,
             pixels: vec![0.0; 25],
         };
-        let mut shaped = Shaped::new(&mut target, triangle.clone(), inverse);
+        let mut shaped = Shaped::new(&mut target, &triangle, inverse);
         for (x, y) in (0..5).flat_map(|y| (0..5).map(move |x| (x, y))) {
             shaped.blend(x, y, [1.0; 3], 0.5);
         }
@@ -92,8 +92,8 @@ fn a_shaped_target_takes_pixels_as_much_as_its_drawing_covers_them() {
         width: 2,
         pixels: vec![0.0; 2],
     };
-    Shaped::new(&mut target, Vec::new(), false).blend(0, 0, [1.0; 3], 1.0);
-    Shaped::new(&mut target, Vec::new(), true).blend(1, 0, [1.0; 3], 1.0);
+    Shaped::new(&mut target, &[], false).blend(0, 0, [1.0; 3], 1.0);
+    Shaped::new(&mut target, &[], true).blend(1, 0, [1.0; 3], 1.0);
     assert_eq!(target.pixels, [0.0, 1.0]);
 }
 
@@ -115,6 +115,27 @@ impl Target for Alphas {
 }
 
 #[test]
+fn a_shaped_target_takes_the_pixels_its_drawing_starts_within_in_part() {
+    // From halfway into the second column and row.
+    let square = closed(&[[1.5, 1.5], [3.0, 1.5], [3.0, 3.0], [1.5, 3.0]]);
+    let mut target = Gray {
+        width: 4,
+        pixels: vec![0.0; 16],
+    };
+    let mut shaped = Shaped::new(&mut target, &square, false);
+    for (x, y) in (0..4).flat_map(|y| (0..4).map(move |x| (x, y))) {
+        shaped.blend(x, y, [1.0; 3], 1.0);
+    }
+    #[rustfmt::skip]
+    assert_eq!(target.pixels, [
+        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.25, 0.5, 0.0,
+        0.0, 0.5, 1.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+    ]);
+}
+
+#[test]
 fn a_sliver_of_a_drawing_blends_a_pixel_with_something_or_not_at_all() {
     // It covers less of the pixel than half of it is an f32 of.
     let sliver = closed(&[
@@ -124,7 +145,7 @@ fn a_sliver_of_a_drawing_blends_a_pixel_with_something_or_not_at_all() {
     ]);
     let mut target = Alphas(Vec::new());
     for inverse in [false, true] {
-        Shaped::new(&mut target, sliver.clone(), inverse).blend(0, 0, [1.0; 3], 0.5);
+        Shaped::new(&mut target, &sliver, inverse).blend(0, 0, [1.0; 3], 0.5);
     }
     assert_eq!(target.0, [0.5]);
 }

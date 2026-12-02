@@ -73,6 +73,29 @@ fn coverage_is_none_to_all_and_either_way_round(tc: TestCase) {
 }
 
 #[hegel::test]
+fn a_mask_covers_each_pixel_as_coverage_does(tc: TestCase) {
+    let source = tc.draw(commands());
+    let edges = edges_of(&Drawing::parse(&source, 1));
+    let at = || gs::integers::<i16>().min_value(-60).max_value(60);
+    let (left, top) = (i64::from(tc.draw(at())), i64::from(tc.draw(at())));
+    let size = || gs::integers::<usize>().max_value(24);
+    let (width, height) = (tc.draw(size()), tc.draw(size()));
+    let mask = coverage_mask(&edges, [left, top], (width, height));
+    assert_eq!(mask.len(), width * height);
+    // Each pixel's edges summed in another order.
+    let tolerance = 1e-5 * (1 + edges.len()) as f32;
+    for (at, &covered) in mask.iter().enumerate() {
+        let x = (left + (at % width.max(1)) as i64) as f32;
+        let y = (top + (at / width.max(1)) as i64) as f32;
+        let expected = coverage(&edges, x, y);
+        assert!(
+            (covered - expected).abs() <= tolerance,
+            "{source:?} at ({x}, {y}): {covered}, not {expected}"
+        );
+    }
+}
+
+#[hegel::test]
 fn a_triangle_covers_its_area_across_the_pixels(tc: TestCase) {
     let at = || gs::floats::<f32>().min_value(0.0).max_value(8.0);
     let corners: [[f32; 2]; 3] = [0, 1, 2].map(|_| [tc.draw(at()), tc.draw(at())]);

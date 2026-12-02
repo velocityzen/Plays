@@ -236,6 +236,43 @@ fn points_go_where_the_map_puts_them_before_curves_are_cut() {
 }
 
 #[test]
+fn a_drawing_of_many_curves_is_cut_into_no_more_than_the_most_edges() {
+    // 3,000 curves, each bent enough to be cut into 150 lines.
+    let curves: String = (0..3000)
+        .map(|at| {
+            format!(
+                "b {} 1000 {} -1000 {} 0 ",
+                at * 10 + 3,
+                at * 10 + 6,
+                at * 10 + 10
+            )
+        })
+        .collect();
+    let mut edges = Vec::new();
+    Drawing::parse(&format!("m 0 0 {curves}"), 1).edges(|point| point, 0.1, &mut edges);
+    assert!(edges.len() <= MOST_EDGES, "{}", edges.len());
+    assert!(
+        edges.len() > MOST_EDGES / 4,
+        "cut more coarsely than it needs"
+    );
+    assert_eq!(edges.last().map(|edge| edge[1]), Some([0.0, 0.0]), "closed");
+    // One within them is cut as finely as asked.
+    let mut one = Vec::new();
+    Drawing::parse("m 0 0 b 3 1000 6 -1000 10 0", 1).edges(|point| point, 0.1, &mut one);
+    assert_eq!(one.len(), 151, "150 lines, and the one back");
+}
+
+#[test]
+fn a_drawing_of_more_lines_than_the_most_edges_keeps_them_all() {
+    let lines: String = (1..=MOST_EDGES + 10)
+        .map(|at| format!("{at} {} ", at % 2))
+        .collect();
+    let mut edges = Vec::new();
+    Drawing::parse(&format!("m 0 0 l {lines}"), 1).edges(|point| point, 0.1, &mut edges);
+    assert_eq!(edges.len(), MOST_EDGES + 11);
+}
+
+#[test]
 fn coverage_is_how_much_of_each_pixel_the_shape_covers() {
     let square = closed(&[[0.0, 0.0], [10.5, 0.0], [10.5, 10.0], [0.0, 10.0]]);
     assert_eq!(coverage(&square, 5.0, 5.0), 1.0);
@@ -248,6 +285,22 @@ fn coverage_is_how_much_of_each_pixel_the_shape_covers() {
     assert!((coverage(&triangle, 5.0, 4.0) - 0.5).abs() < 1e-6);
     assert_eq!(coverage(&triangle, 4.0, 4.0), 1.0);
     assert_eq!(coverage(&triangle, 6.0, 4.0), 0.0);
+}
+
+#[test]
+fn a_mask_covers_the_pixels_a_shape_ends_within_in_part() {
+    // From halfway into the second column and row to halfway into the
+    // fourth.
+    let square = closed(&[[1.5, 1.5], [3.5, 1.5], [3.5, 3.5], [1.5, 3.5]]);
+    let mask = coverage_mask(&square, [0, 0], (5, 5));
+    #[rustfmt::skip]
+    assert_eq!(mask, [
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.25, 0.5, 0.25, 0.0,
+        0.0, 0.5, 1.0, 0.5, 0.0,
+        0.0, 0.25, 0.5, 0.25, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0,
+    ]);
 }
 
 #[test]

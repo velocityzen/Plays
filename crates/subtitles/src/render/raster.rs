@@ -15,7 +15,7 @@ use gpui::{
     Pixels, Projection, Rgba, SharedString, TextSystem, WindowTextSystem, point, px, size,
 };
 
-use crate::ass::{Edge, coverage};
+use crate::ass::{Edge, coverage_mask};
 use crate::bitmap::Image;
 use crate::cue::CueContent;
 use crate::render::Places;
@@ -438,9 +438,9 @@ impl Drawing<'_> {
                             .iter()
                             .map(|edge| edge.map(|[x, y]| [x * scale - across, y * scale - down])),
                     );
-                    let mut shaped = Shaped::new(&mut *target, scaled, *inverse);
+                    let mut shaped = Shaped::new(&mut *target, &scaled, *inverse);
+                    self.edges = scaled;
                     self.draw(&mut shaped, paints);
-                    self.edges = shaped.edges;
                 }
                 Paint::Shape { paints, grown, cut } => self.shape(target, paints, *grown, cut),
                 Paint::Turned { projection, paints } => self.turned(target, projection, paints),
@@ -1513,13 +1513,16 @@ fn kept([left, top, right, bottom]: [f32; 4], inverse: bool, x: usize, y: usize)
 /// it doesn't; nothing beyond `bounds`, their left, top, right and bottom.
 struct Shaped<'a> {
     target: &'a mut dyn Target,
-    edges: Vec<Edge>,
-    bounds: [f32; 4],
+    /// How much of each pixel of the box from `at`, `width` wide, the
+    /// shape covers: none past it.
+    mask: Vec<f32>,
+    at: [usize; 2],
+    width: usize,
     inverse: bool,
 }
 
 impl<'a> Shaped<'a> {
-    fn new(target: &'a mut dyn Target, edges: Vec<Edge>, inverse: bool) -> Self {
+    fn new(target: &'a mut dyn Target, edges: &[Edge], inverse: bool) -> Self {
         let mut bounds = [
             f32::INFINITY,
             f32::INFINITY,
@@ -1534,10 +1537,24 @@ impl<'a> Shaped<'a> {
                 bounds[3].max(*y),
             ];
         }
+        // The pixels it reaches into, on the target.
+        let (target_width, target_height) = target.size();
+        let [left, top, right, bottom] = bounds;
+        let within = |from: f32, to: f32, most: usize| {
+            let from = from.floor().clamp(0.0, most as f32) as usize;
+            from..(to.ceil().clamp(0.0, most as f32) as usize).max(from)
+        };
+        let (columns, rows) = (
+            within(left, right, target_width),
+            within(top, bottom, target_height),
+        );
+        let at = [columns.start, rows.start];
+        let mask = coverage_mask(edges, at.map(|at| at as i64), (columns.len(), rows.len()));
         Self {
             target,
-            edges,
-            bounds,
+            mask,
+            at,
+            width: columns.len(),
             inverse,
         }
     }
@@ -1553,19 +1570,20 @@ impl Target for Shaped<'_> {
     }
 
     fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
-        let [left, top, right, bottom] = self.bounds;
-        let (x, y) = (x as f32, y as f32);
-        let near = x + 1.0 > left && x < right && y + 1.0 > top && y < bottom;
-        let covered = if near {
-            coverage(&self.edges, x, y)
-        } else {
-            0.0
+        let [left, top] = self.at;
+        let covered = match (x.checked_sub(left), y.checked_sub(top)) {
+            (Some(column), Some(row)) if column < self.width => self
+                .mask
+                .get(row * self.width + column)
+                .copied()
+                .unwrap_or(0.0),
+            _ => 0.0,
         };
         let shown = if self.inverse { 1.0 - covered } else { covered };
         // Not where so little is shown it rounds away.
         let alpha = alpha * shown;
         if alpha > 0.0 {
-            self.target.blend(x as usize, y as usize, signal, alpha);
+            self.target.blend(x, y, signal, alpha);
         }
     }
 }

@@ -75,8 +75,25 @@ impl Drawing {
 
     /// Its edges, its points put where `map` puts them, an affine map, as
     /// Béziers are cut into lines after it, no further than `tolerance`
-    /// from them; added to `edges`.
+    /// from them; added to `edges`. No more than `MOST_EDGES`, where its
+    /// curves can be cut more coarsely.
     pub fn edges(&self, map: impl Fn([f32; 2]) -> [f32; 2], tolerance: f32, edges: &mut Vec<Edge>) {
+        let from = edges.len();
+        let mut tolerance = tolerance;
+        while !self.cut(&map, tolerance, edges) && edges.len() - from > MOST_EDGES {
+            edges.truncate(from);
+            tolerance *= 4.0;
+        }
+    }
+
+    /// Its edges, cut as `edges` says: whether each curve was one line.
+    fn cut(
+        &self,
+        map: &impl Fn([f32; 2]) -> [f32; 2],
+        tolerance: f32,
+        edges: &mut Vec<Edge>,
+    ) -> bool {
+        let mut straight = true;
         let mut start: Option<[f32; 2]> = None;
         let mut last = [0.0; 2];
         let to = |edges: &mut Vec<Edge>, last: &mut [f32; 2], point: [f32; 2]| {
@@ -97,9 +114,10 @@ impl Drawing {
                 }
                 Segment::Line(point) => to(edges, &mut last, map(point)),
                 Segment::Cubic(points) => {
-                    let [c1, c2, end] = points.map(&map);
+                    let [c1, c2, end] = points.map(map);
                     let from = last;
                     let pieces = pieces([from, c1, c2, end], tolerance);
+                    straight &= pieces == 1;
                     for i in 1..pieces {
                         let point = bezier([from, c1, c2, end], i as f32 / pieces as f32);
                         to(edges, &mut last, point);
@@ -111,8 +129,14 @@ impl Drawing {
         if let Some(start) = start {
             to(edges, &mut last, start);
         }
+        straight
     }
 }
+
+/// Edges a drawing is cut into at most, as long as its curves can be cut
+/// more coarsely: a drawing of thousands of curves, each up to 256 lines,
+/// would otherwise take millions to fill.
+pub const MOST_EDGES: usize = 16_384;
 
 /// How many lines a cubic Bézier through `points` is cut into to be
 /// within `tolerance` of it: its chords are no further from it than 3/4
@@ -315,6 +339,53 @@ pub fn coverage(edges: &[Edge], x: f32, y: f32) -> f32 {
         .sum::<f32>()
         .abs()
         .min(1.0)
+}
+
+/// How much of each pixel of the box `width` by `height` from (`left`,
+/// `top`) `edges` cover, row by row, as `coverage` has it, though worked
+/// out for them all at once: each edge adds, along each row it crosses,
+/// how much more of each pixel it passes is right of it than of the one
+/// before, so a row's sum from its left is what of each pixel is.
+pub fn coverage_mask(
+    edges: &[Edge],
+    [left, top]: [i64; 2],
+    (width, height): (usize, usize),
+) -> Vec<f32> {
+    let mut mask = vec![0.0_f32; width * height];
+    if width == 0 {
+        return mask;
+    }
+    let last = width as i64 - 1;
+    for &edge in edges {
+        let [[x0, y0], [x1, y1]] = edge;
+        let rows = ((y0.min(y1).floor() as i64).saturating_sub(top)).max(0)
+            ..((y0.max(y1).ceil() as i64).saturating_sub(top)).min(height as i64);
+        // Left of the first column, none of a pixel is right of it; from
+        // the last on, all of it is.
+        let first = ((x0.min(x1).floor() as i64).saturating_sub(left)).max(0);
+        if first > last {
+            continue;
+        }
+        let columns = first..=((x0.max(x1).ceil() as i64).saturating_sub(left)).clamp(first, last);
+        for row in rows {
+            let y = (top + row) as f32;
+            let at = row as usize * width;
+            let mut before = 0.0;
+            for column in columns.clone() {
+                let covered = right_of(edge, (left + column) as f32 + 1.0, y);
+                mask[at + column as usize] += covered - before;
+                before = covered;
+            }
+        }
+    }
+    for row in mask.chunks_mut(width) {
+        let mut sum = 0.0;
+        for pixel in row {
+            sum += *pixel;
+            *pixel = sum.abs().min(1.0);
+        }
+    }
+    mask
 }
 
 /// How much of the row of a pixel from `y` to `y + 1` is right of `edge`

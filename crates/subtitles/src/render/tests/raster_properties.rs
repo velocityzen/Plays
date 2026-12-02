@@ -242,7 +242,7 @@ fn a_drawing_and_its_inverse_share_each_pixel_between_them(tc: TestCase) {
         .collect();
     let mut target = Recorder::new(width, height);
     for inverse in [false, true] {
-        let mut shaped = Shaped::new(&mut target, edges.clone(), inverse);
+        let mut shaped = Shaped::new(&mut target, &edges, inverse);
         for y in 0..height {
             for x in 0..width {
                 shaped.blend(x, y, [0.5; 3], 0.5);
