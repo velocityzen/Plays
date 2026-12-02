@@ -442,4 +442,3 @@ fn takes_the_frames_colors() {
     // the source was.
     assert_eq!(Coding::of(None, 480), SDR);
 }
-
