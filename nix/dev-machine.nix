@@ -130,8 +130,19 @@ in
     # UTM's shared clipboard: SPICE's daemon, and its agent in each desktop
     # session, which carries the clipboard. A GNOME session skips the agent's
     # autostart entry (X-systemd-skip), so it starts with the session here,
-    # reaching a Wayland desktop through XWayland.
+    # reaching a Wayland desktop through XWayland. Desktops that run
+    # autostart entries themselves, as XFCE does, would start a second agent,
+    # and the daemon turns off a session's agents when it has two, so the
+    # entry is hidden: /etc/xdg comes first in XDG_CONFIG_DIRS.
     services.spice-vdagentd.enable = lib.mkIf cfg.utm true;
+    environment.etc."xdg/autostart/spice-vdagent.desktop" = lib.mkIf cfg.utm {
+      text = ''
+        [Desktop Entry]
+        Type=Application
+        Name=Spice vdagent
+        Hidden=true
+      '';
+    };
     systemd.user.services.spice-vdagent = lib.mkIf cfg.utm {
       description = "SPICE agent, sharing the clipboard with UTM";
       wantedBy = [ "graphical-session.target" ];
