@@ -296,3 +296,51 @@ fn gamma_keeps_black_and_white_and_bends_between_them() {
     assert_eq!(sunk[255], 255, "past white, within the codes");
     assert_eq!(table(64, 940, 1023, 1.0), (0..=1023).collect::<Vec<u16>>());
 }
+
+#[test]
+fn pads_a_frame_with_black_around_it() {
+    let mut frame = counted(2, 2);
+    frame.set_pts(Some(42));
+    let padded = pad(&frame, (6, 4), (2, 2));
+    assert_eq!((padded.width(), padded.height()), (6, 4));
+    assert_eq!(padded.pts(), Some(42), "its timestamps kept");
+    assert_eq!(
+        rows_of(&padded, 0, 6),
+        [
+            [16, 16, 16, 16, 16, 16],
+            [16, 16, 16, 16, 16, 16],
+            [16, 16, 1, 2, 16, 16],
+            [16, 16, 3, 4, 16, 16],
+        ],
+        "luma, black in video range"
+    );
+    assert_eq!(
+        rows_of(&padded, 1, 6),
+        [
+            [128, 128, 128, 128, 128, 128],
+            [128, 128, 10, 100, 128, 128]
+        ],
+        "chroma, black's its middle"
+    );
+}
+
+#[test]
+fn pads_ten_bit_frames_with_ten_bit_black() {
+    let mut frame = frame::Video::new(Pixel::P010LE, 2, 2);
+    let (luma, stride) = ffmpeg_safe::plane_mut(&mut frame, 0).unwrap();
+    for (at, code) in [(0, 101u16), (2, 102), (stride, 103), (stride + 2, 104)] {
+        luma[at..at + 2].copy_from_slice(&(code << 6).to_le_bytes());
+    }
+    let pair = [(300u16 << 6).to_le_bytes(), (700u16 << 6).to_le_bytes()];
+    ffmpeg_safe::plane_mut(&mut frame, 1).unwrap().0[..4].copy_from_slice(pair.as_flattened());
+    let padded = pad(&frame, (4, 2), (2, 0));
+    let codes = |row: Vec<u8>| -> Vec<u16> {
+        row.chunks(2)
+            .map(|sample| u16::from_le_bytes([sample[0], sample[1]]) >> 6)
+            .collect()
+    };
+    let luma: Vec<Vec<u16>> = rows_of(&padded, 0, 8).into_iter().map(codes).collect();
+    assert_eq!(luma, [[64, 64, 101, 102], [64, 64, 103, 104]]);
+    let chroma: Vec<Vec<u16>> = rows_of(&padded, 1, 8).into_iter().map(codes).collect();
+    assert_eq!(chroma, [[512, 512, 300, 700]]);
+}

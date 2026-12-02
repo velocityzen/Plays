@@ -97,6 +97,11 @@ pub struct Profile {
     /// as it is, as a TV lists those it decodes; `None`, any.
     pub dolby_vision: Option<Vec<u8>>,
     pub max_channels: u16,
+    /// The shape of the screen it stretches every picture to fill,
+    /// whatever shape the picture says it is, as some TVs' AirPlay does:
+    /// video of another shape goes fitted to it, with black around it,
+    /// re-encoded for that.
+    pub fills: Option<f64>,
 }
 
 /// Full HD's picture, 1080p: what nearly every TV and streaming stick
@@ -124,6 +129,7 @@ impl Default for Profile {
             hdr: Vec::new(),
             dolby_vision: None,
             max_channels: 2,
+            fills: None,
         }
     }
 }

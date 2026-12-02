@@ -176,6 +176,8 @@ enum Work {
         text: Option<Box<TextOverlay>>,
         /// What's done to the picture.
         adjustments: Option<Adjustments>,
+        /// Where the picture goes in each frame, black around it.
+        fitted: Option<[u32; 4]>,
     },
     Audio {
         decoder: ffmpeg::decoder::Audio,
@@ -467,6 +469,7 @@ impl Pipeline {
                 overlay,
                 text,
                 adjustments,
+                fitted,
             } => {
                 let end = packet.is_none();
                 send(decoder, packet.as_ref(), "video");
@@ -485,7 +488,7 @@ impl Pipeline {
                         _ => ts,
                     };
                     *last = Some(pts);
-                    let frame = prepared(encoder, &mut decoded, adjustments.as_ref())?;
+                    let frame = prepared(encoder, &mut decoded, adjustments.as_ref(), *fitted)?;
                     if let Some(overlay) = overlay {
                         overlay.draw(encoder.layer(), time - subtitle_delay);
                     }
@@ -580,20 +583,29 @@ fn copy_video(
 }
 
 /// `decoded` as `encoder` takes it: at its size and in its format, with
-/// `adjustments` done.
+/// `adjustments` done, and where it's `fitted`, there, black around it.
 fn prepared(
     encoder: &mut VideoEncoder,
     decoded: &mut frame::Video,
     adjustments: Option<&Adjustments>,
+    fitted: Option<[u32; 4]>,
 ) -> Result<frame::Video, Error> {
-    let Some(adjustments) = adjustments else {
-        return encoder.scale(decoded);
+    let size = encoder.size();
+    let [left, top, width, height] = fitted.unwrap_or([0, 0, size.0, size.1]);
+    let frame = match adjustments {
+        None if fitted.is_none() => return encoder.scale(decoded),
+        None => encoder.scale_to(decoded, width, height)?,
+        Some(adjustments) => {
+            adjust::crop(decoded, adjustments);
+            let (width, height) = adjust::before_turning(adjustments, width, height);
+            let scaled = encoder.scale_to(decoded, width, height)?;
+            adjust::finish(scaled, adjustments)
+        }
     };
-    adjust::crop(decoded, adjustments);
-    let (width, height) = encoder.size();
-    let (width, height) = adjust::before_turning(adjustments, width, height);
-    let scaled = encoder.scale_to(decoded, width, height)?;
-    Ok(adjust::finish(scaled, adjustments))
+    Ok(match fitted {
+        Some(_) => adjust::pad(&frame, size, (left, top)),
+        None => frame,
+    })
 }
 
 /// A copied sound packet to pass on, `shift` seconds later, from `from`
@@ -711,6 +723,7 @@ fn video_work(
             ten_bit,
             hdr,
             bit_rate,
+            fitted,
             ..
         } => {
             let decoder = open_video_decoder(&parameters, time_base)?;
@@ -722,7 +735,7 @@ fn video_work(
             let coding = Coding::of(colors.as_ref(), *height);
             let ycbcr = text::source_ycbcr(&Tags::of_parameters(&parameters), size.1);
             let (overlay, text) = drawn_in(media, input, (size, ycbcr), coding, from_time);
-            let encoder = VideoEncoder::open(&VideoSettings {
+            let mut encoder = VideoEncoder::open(&VideoSettings {
                 encoder,
                 codec: *to,
                 width: *width,
@@ -735,6 +748,9 @@ fn video_work(
                 reshapes,
                 global_header,
             })?;
+            if let Some(picture) = fitted {
+                encoder.fit(*picture);
+            }
             let out = OutStream {
                 parameters: encoder.parameters(),
                 time_base: encoder.time_base(),
@@ -751,6 +767,7 @@ fn video_work(
                     overlay: overlay.map(Box::new),
                     text: text.map(Box::new),
                     adjustments: media.plan.adjustments,
+                    fitted: *fitted,
                 },
                 out,
             )

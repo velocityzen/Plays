@@ -330,3 +330,39 @@ pub fn text_cases() -> Vec<(Coding, SubtitleStyle, u16)> {
         (hlg, one_color, 2),
     ]
 }
+
+/// A layer over the picture fitted in frames, bars around it, blends into
+/// the picture what it would into the picture alone: within a code, as the
+/// GPU blends.
+#[test]
+fn a_layer_over_a_fitted_picture_blends_into_the_picture_alone() {
+    use super::{Drawn, Layer};
+    use crate::adjust::pad;
+
+    let image = crate::overlay::tests::bar(1, 1, 5, 2);
+    let placement = ((8, 4), [0.0, 1.0]);
+    let coding = Coding::of(None, 10);
+    for ten_bit in [false, true] {
+        let mut code = 0;
+        let picture = filled((8, 4), ten_bit, || {
+            code = (code + 37) % 200 + 20;
+            code
+        });
+        let frame = pad(&picture, (16, 10), (4, 2));
+        let mut layer = Layer::over([4, 2, 8, 4]);
+        layer.draw_images(
+            Drawn::Set(1),
+            std::slice::from_ref(&image),
+            placement,
+            &coding,
+        );
+        let mut blended = frame.clone();
+        layer.blend_into(&mut blended).unwrap();
+        let alone = blended_on_cpu(&picture, std::slice::from_ref(&image), placement, &coding);
+        let expected = pad(&alone, (16, 10), (4, 2));
+        assert_ne!(samples(&expected), samples(&frame), "drawn in");
+        if let Err(err) = within(&blended, &expected, 1) {
+            panic!("ten bits {ten_bit}: {err}");
+        }
+    }
+}

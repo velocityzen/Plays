@@ -126,7 +126,9 @@ GPU-accelerated UI framework.
   re-encoded, re-encoding it for styled ones (ASS, SSA), for any to a DLNA
   TV, or always
 - Delays, gamma and picture adjustments go along
-- Phone video upright and anamorphic video at its shape
+- Phone video upright and anamorphic video at its shape; fitted with black
+  bars to the screen of an AirPlay TV of another make than Apple's, which
+  stretches whatever it's given
 - A video's sound to a speaker while its picture plays here
 
 ### And

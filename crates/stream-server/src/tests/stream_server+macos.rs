@@ -275,6 +275,107 @@ fn shows_video_as_its_file_says() {
     assert_eq!(encoded(&container), Some((214, 120)));
 }
 
+/// Video of another shape than the screen of a device that stretches it
+/// to fill that goes fitted to it, black either side of the picture.
+#[test]
+fn fits_video_to_a_screen_that_stretches_it() {
+    let server = server();
+    let frame = |cast: &crate::Cast| {
+        let segment = get(&sibling(&cast.url(), "0.ts"));
+        assert_eq!(segment.status, 200);
+        decode(&segment.body, "ts").remove(0).1
+    };
+    let mut request = CastRequest::new(Source::File(fixture("clip.mp4")), hls(Segments::Ts));
+    request.adjustments = Some(Adjustments::default());
+    let plain = frame(&server.add(request, LOCALHOST).unwrap());
+    let stretches = Profile {
+        fills: Some(16.0 / 9.0),
+        ..hls(Segments::Ts)
+    };
+    // 4:3, 160 × 120, in 214 × 120: 26 columns of black to its left, 28
+    // to its right.
+    let fitted = cast(&server, "clip.mp4", stretches);
+    assert!(
+        matches!(
+            fitted.plan().video,
+            Some(VideoPlan::Encode {
+                width: 214,
+                height: 120,
+                fitted: Some([26, 0, 160, 120]),
+                ..
+            })
+        ),
+        "{:?}",
+        fitted.plan().video
+    );
+    let (video, _) = fetch(&fitted.url(), Segments::Ts, 0);
+    assert_eq!((video.width, video.height), (214, 120));
+    let planes = frame(&fitted);
+    let black = |plane: &[u8], width: usize, columns: &[std::ops::Range<usize>], code: u8| {
+        plane.chunks(width).all(|row| {
+            columns
+                .iter()
+                .flat_map(|columns| &row[columns.clone()])
+                .all(|&sample| sample.abs_diff(code) <= 2)
+        })
+    };
+    // Away from the picture's edges, which encoding blurs.
+    assert!(black(&planes[0], 214, &[0..18, 194..214], 16), "luma");
+    for chroma in &planes[1..] {
+        assert!(black(chroma, 107, &[0..9, 97..107], 128), "chroma");
+    }
+    // The picture between, as it is.
+    let total: f64 = (0..120)
+        .flat_map(|y| (0..160).map(move |x| (x, y)))
+        .map(|(x, y)| f64::from(planes[0][y * 214 + 26 + x].abs_diff(plain[0][y * 160 + x])))
+        .sum();
+    let apart = total / (160.0 * 120.0);
+    assert!(apart < 4.0, "{apart}");
+}
+
+/// Bitmap subtitles drawn into video fitted to a screen go on its picture,
+/// where they'd be on the picture alone.
+#[test]
+fn draws_subtitles_on_the_picture_fitted_to_a_screen() {
+    let server = server();
+    let stretches = Profile {
+        fills: Some(16.0 / 9.0),
+        ..hls(Segments::Ts)
+    };
+    let frames = |profile: &Profile, subtitles: bool| {
+        let mut request =
+            CastRequest::new(Source::File(fixture("clip-dvdsub.mkv")), profile.clone());
+        request.subtitles = subtitles.then_some(SubtitleSource::Track(2));
+        request.adjustments = Some(Adjustments::default());
+        first_frames(&server.add(request, LOCALHOST).unwrap())
+    };
+    // The first cue's bar, low in the picture, halfway through it.
+    let showing = |frames: &[(f64, Vec<Vec<u8>>)]| {
+        frames
+            .iter()
+            .find(|(time, _)| time - 10.0 > 0.5)
+            .map(|(_, planes)| planes[0].clone())
+            .unwrap()
+    };
+    // The first and last columns it lights, on the rows it's on.
+    let lit = |profile: &Profile, width: usize| {
+        let with = showing(&frames(profile, true));
+        let without = showing(&frames(profile, false));
+        let columns: Vec<usize> = (0..width)
+            .filter(|&x| {
+                (96..112).any(|y| with[y * width + x].abs_diff(without[y * width + x]) > 40)
+            })
+            .collect();
+        (columns[0], *columns.last().unwrap())
+    };
+    let (left, right) = lit(&hls(Segments::Ts), 160);
+    let (fitted_left, fitted_right) = lit(&stretches, 214);
+    assert!(
+        fitted_left.abs_diff(left + 26) <= 2 && fitted_right.abs_diff(right + 26) <= 2,
+        "{left}..{right} alone, {fitted_left}..{fitted_right} fitted"
+    );
+}
+
 /// The video frames of `bytes`, read as a file, decoded: each one's time
 /// and its planes, luma then chroma, row after row.
 fn decode(bytes: &[u8], extension: &str) -> Vec<(f64, Vec<Vec<u8>>)> {

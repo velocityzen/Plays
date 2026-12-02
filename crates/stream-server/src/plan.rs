@@ -9,8 +9,10 @@
 //! here: styled ones (ASS, SSA), any to a device that shows none it's
 //! given, and any at all where the request asks for them always to be. Video
 //! re-encoded is turned and shaped as its file says, and so is video a
-//! copy would show otherwise, where it can be. A sound delay has the media
-//! sent other than as it is, where it can be.
+//! copy would show otherwise, where it can be. Video of another shape than
+//! the screen of a device that stretches whatever it's given to fill it is
+//! re-encoded fitted to it, with black around it, where it can be. A sound
+//! delay has the media sent other than as it is, where it can be.
 
 use crate::Error;
 use crate::adjust::Adjustments;
@@ -74,6 +76,11 @@ pub enum VideoPlan {
         /// to SDR.
         hdr: Option<Hdr>,
         bit_rate: u64,
+        /// Where the picture goes in each frame, its left, top, width and
+        /// height, black around it: fitted to the screen of a device that
+        /// stretches whatever it's given to fill it (`Profile::fills`).
+        /// None, all of it.
+        fitted: Option<[u32; 4]>,
     },
 }
 
@@ -110,16 +117,23 @@ pub struct Plan {
 
 impl Plan {
     /// A few words on what happens to the media, for a person:
-    /// "as is", "repackaged", "re-encoded to H.264, subtitles drawn in".
+    /// "as is", "repackaged", "re-encoded to H.264, subtitles drawn in",
+    /// "re-encoded to H.264, fitted to the screen".
     pub fn describe(&self) -> String {
         if matches!(self.delivery, Delivery::Direct | Delivery::File) {
             return "as is".into();
         }
-        let done = self.what_is_done();
-        match self.subtitles {
-            Some(_) => format!("{done}, subtitles drawn in"),
-            None => done,
+        let mut said = self.what_is_done();
+        if let Some(VideoPlan::Encode {
+            fitted: Some(_), ..
+        }) = self.video
+        {
+            said.push_str(", fitted to the screen");
         }
+        if self.subtitles.is_some() {
+            said.push_str(", subtitles drawn in");
+        }
+        said
     }
 
     fn what_is_done(&self) -> String {
@@ -259,13 +273,15 @@ fn audio_name(codec: AudioCodec) -> &'static str {
 
 /// The plan for playing the streams `request` picks of `media` on the
 /// device it goes to, with as much of what else it asks as the device can
-/// be given: bitmap subtitles, text ones the device can't show as here
-/// and adjustments have the video re-encoded for them, and a sound delay
-/// has the media sent other than as it is.
+/// be given: bitmap subtitles, text ones the device can't show as here,
+/// adjustments, and a shape other than the screen's of a device that
+/// stretches it to fill that have the video re-encoded for them, and a
+/// sound delay has the media sent other than as it is.
 pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
     let draw = bitmaps(media, request.subtitles.as_ref()).is_some()
         || draws_text(media, request)
-        || request.adjustments.is_some();
+        || request.adjustments.is_some()
+        || misshapen(media, request);
     let delay = request.audio_delay != 0.0;
     if draw
         && let Ok(plan) = planned(media, request, true, delay)
@@ -397,6 +413,66 @@ fn adjustments_for(info: &VideoInfo, requested: Option<Adjustments>) -> Option<A
         }),
         None => (info.own != Adjustments::default()).then_some(info.own),
     }
+}
+
+/// Whether the video `request` picks of `media` would be stretched by a
+/// device that fills its screen with whatever it's given, of another shape.
+fn misshapen(media: &MediaInfo, request: &CastRequest) -> bool {
+    let Some(screen) = request.profile.fills else {
+        return false;
+    };
+    let info = pick(media, request.video, true)
+        .ok()
+        .flatten()
+        .and_then(|stream| media.video(stream));
+    info.is_some_and(|info| {
+        let (width, height) = shown(info, adjustments_for(info, request.adjustments).as_ref());
+        padded(width, height, screen).is_some()
+    })
+}
+
+/// The size `info`'s picture shows at, `adjustments` done.
+fn shown(info: &VideoInfo, adjustments: Option<&Adjustments>) -> (f64, f64) {
+    match adjustments {
+        Some(adjustments) => adjustments.shown(info.width, info.height),
+        None => (f64::from(info.width), f64::from(info.height)),
+    }
+}
+
+/// A picture `width` × `height` with black added to make it `screen`'s
+/// shape, where it's another, never made smaller.
+fn padded(width: f64, height: f64, screen: f64) -> Option<(f64, f64)> {
+    let shape = width / height;
+    if !shape.is_finite() || !screen.is_finite() || screen <= 0.0 {
+        return None;
+    }
+    if (shape / screen - 1.0).abs() <= 0.01 {
+        return None;
+    }
+    Some(if shape < screen {
+        (height * screen, height)
+    } else {
+        (width, width / screen)
+    })
+}
+
+/// Where a picture of `shape` goes in a frame of `size`, as large as it
+/// fits, centered: its left, top, width and height, in even numbers, as
+/// 4:2:0 needs.
+pub(crate) fn fitted_in(shape: f64, (width, height): (u32, u32)) -> [u32; 4] {
+    let even = |value: f64| ((value / 2.0).round() as u32 * 2).max(2);
+    let (across, down) = if shape > f64::from(width) / f64::from(height) {
+        (width, even(f64::from(width) / shape).min(height))
+    } else {
+        (even(f64::from(height) * shape).min(width), height)
+    };
+    let half_even = |room: u32| room / 4 * 2;
+    [
+        half_even(width - across),
+        half_even(height - down),
+        across,
+        down,
+    ]
 }
 
 /// Whether `info` copied into `segments` shows otherwise than its file
@@ -601,7 +677,8 @@ pub(crate) fn re_encode_video(
     Ok(())
 }
 
-/// The video re-encoded at the size it shows at, `adjustments` done.
+/// The video re-encoded at the size it shows at, `adjustments` done,
+/// fitted to the screen of a device that stretches it to fill that.
 fn encoded_video(
     info: &VideoInfo,
     stream: usize,
@@ -609,17 +686,17 @@ fn encoded_video(
     segments: Segments,
     adjustments: Option<&Adjustments>,
 ) -> Result<VideoPlan, Error> {
-    let (width, height) = match adjustments {
-        Some(adjustments) => {
-            let (width, height) = adjustments.shown(info.width, info.height);
-            fit_size(
-                width.round() as u32,
-                height.round() as u32,
-                profile.max_size,
-            )
-        }
-        None => fit_size(info.width, info.height, profile.max_size),
-    };
+    let (shown_width, shown_height) = shown(info, adjustments);
+    let padded = profile
+        .fills
+        .and_then(|screen| padded(shown_width, shown_height, screen));
+    let (width, height) = padded.unwrap_or((shown_width, shown_height));
+    let (width, height) = fit_size(
+        width.round() as u32,
+        height.round() as u32,
+        profile.max_size,
+    );
+    let fitted = padded.map(|_| fitted_in(shown_width / shown_height, (width, height)));
     let deep = info.bit_depth > 8 || info.hdr.is_some();
     let mut candidates: Vec<VideoCodec> = profile
         .video
@@ -655,6 +732,7 @@ fn encoded_video(
                 ten_bit,
                 hdr,
                 bit_rate: video_bit_rate(width, height, info.frame_rate, to),
+                fitted,
             });
         }
     }

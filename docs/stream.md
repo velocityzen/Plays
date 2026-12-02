@@ -115,7 +115,8 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
   subtitles drawn in, the media's or a `.sup` or `.mks` file's; text ones
   drawn in as the player draws them, an ASS line where it's placed in its
   own font, where the video's re-encoded, for ASS and SSA, for a DLNA TV,
-  or always; turned, cropped and gamma
+  or always; turned, cropped and gamma; fitted, black around it, to the
+  screen of a device that stretches it (AirPlay TVs of other makes)
 - MPEG-TS from a time (DLNA), with SubRip
 - HDR10 and HLG for a device not given them, 8-bit or 10-bit: fitted to
   SDR in BT.709; Dolby Vision as its base layer, HDR10 or HLG

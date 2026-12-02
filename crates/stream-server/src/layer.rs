@@ -1,6 +1,7 @@
 //! What a cast's subtitles are drawn into before they're blended into its
-//! frames: a layer the frames' size, in their colors, drawn again only when
-//! what shows changes, and blended into each frame while it shows. On macOS
+//! frames: a layer the frames' size, or the picture's where it's fitted in
+//! them, bars around it, in their colors, drawn again only when what shows
+//! changes, and blended into each frame while it shows. On macOS
 //! it's drawn and blended on the GPU (`layer+macos.rs`): text by gpui's
 //! renderer, as the player paints it, a display set's images scaled from
 //! their indices and palette, and blended into the pixel buffer each frame

@@ -2,7 +2,8 @@
 //! turned and mirrored, shown at another aspect ratio, cropped to another
 //! shape (centered), and its signal bent by gamma. Each frame is cropped
 //! before it's scaled, turned plane by plane once it is, and its luma
-//! bent through a table, on its way to the encoder.
+//! bent through a table, on its way to the encoder; and put in a frame of
+//! a screen's shape, black around it, where it's fitted to one (`pad`).
 
 use ffmpeg::format::Pixel;
 use ffmpeg::{ffi, frame};
@@ -145,6 +146,46 @@ pub(crate) fn finish(frame: frame::Video, adjustments: &Adjustments) -> frame::V
         bend(&mut frame, adjustments.gamma);
     }
     frame
+}
+
+/// `frame`, NV12 or P010, in a frame of `size`, black around it, its
+/// top left at `at`, in even numbers.
+pub(crate) fn pad(frame: &frame::Video, size: (u32, u32), at: (u32, u32)) -> frame::Video {
+    let mut padded = frame::Video::new(frame.format(), size.0, size.1);
+    let ten_bit = frame.format() == Pixel::P010LE;
+    let sample = if ten_bit { 2 } else { 1 };
+    // Video range's black: luma's lowest code, chroma's middle one. Luma
+    // a sample a pixel; chroma a pair of them for a pixel of half the size
+    // each way.
+    for (plane, scale, black) in [(0, 1, 16u16), (1, 2, 128)] {
+        let (target, stride) =
+            ffmpeg_safe::plane_mut(&mut padded, plane).expect("a frame made here, stored top down");
+        if ten_bit {
+            let code = (black << 2 << 6).to_le_bytes();
+            for pair in target.as_chunks_mut::<2>().0 {
+                *pair = code;
+            }
+        } else {
+            target.fill(black as u8);
+        }
+        let (source, from_stride) =
+            ffmpeg_safe::plane(frame, plane).expect("a frame made here, stored top down");
+        let row = (frame.width() as usize).div_ceil(scale) * scale * sample;
+        let left = at.0 as usize / scale * scale * sample;
+        let top = at.1 as usize / scale;
+        for (y, from) in source
+            .chunks(from_stride)
+            .take((frame.height() as usize).div_ceil(scale))
+            .enumerate()
+        {
+            let start = (top + y) * stride + left;
+            target[start..start + row].copy_from_slice(&from[..row]);
+        }
+    }
+    // SAFETY: both frames are valid; what's copied is the source's
+    // timestamps, colors and side data, which the frame made here lacks.
+    unsafe { ffi::av_frame_copy_props(padded.as_mut_ptr(), frame.as_ptr()) };
+    padded
 }
 
 /// `frame` turned `turns` quarter turns clockwise, after mirroring if

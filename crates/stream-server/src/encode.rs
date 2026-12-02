@@ -313,6 +313,13 @@ impl VideoEncoder {
         &mut self.layer
     }
 
+    /// Its subtitles drawn over just `picture`, the part of its frames the
+    /// video's fitted in, bars around it: its left and top, even, width and
+    /// height.
+    pub fn fit(&mut self, picture: [u32; 4]) {
+        self.layer = Layer::over(picture);
+    }
+
     /// A decoded frame at the encoder's size and in its format, NV12 or
     /// P010, to draw on before it is encoded.
     pub fn scale(&mut self, decoded: &frame::Video) -> Result<frame::Video, Error> {

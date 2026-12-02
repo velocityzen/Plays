@@ -64,7 +64,7 @@ fn a_tv_that_turns_this_computer_away_later_says_what_lets_it_in() {
 #[test]
 fn an_apple_tv_4k_gets_hevc_hdr_and_dolby_vision_up_to_2160p_in_fragmented_mp4() {
     for model in ["AppleTV6,2", "AppleTV11,1", "AppleTV14,1"] {
-        let tv = profile(model);
+        let tv = profile(model, None);
         assert_eq!(tv.video, [VideoCodec::H264, VideoCodec::Hevc], "{model}");
         assert_eq!(tv.max_size, Some(UHD), "{model}");
         assert_eq!(tv.max_bit_depth, 10, "{model}");
@@ -87,7 +87,7 @@ fn an_apple_tv_4k_gets_hevc_hdr_and_dolby_vision_up_to_2160p_in_fragmented_mp4()
 
 #[test]
 fn an_apple_tv_hd_gets_hevc_without_hdr_up_to_1080p() {
-    let hd = profile("AppleTV5,3");
+    let hd = profile("AppleTV5,3", None);
     assert_eq!(hd.video, [VideoCodec::H264, VideoCodec::Hevc]);
     assert_eq!(hd.max_size, Some(FULL_HD));
     assert_eq!(hd.max_bit_depth, 10);
@@ -98,13 +98,13 @@ fn an_apple_tv_hd_gets_hevc_without_hdr_up_to_1080p() {
 
 #[test]
 fn an_older_apple_tv_and_any_other_tv_get_h264() {
-    let old = profile("AppleTV3,2");
+    let old = profile("AppleTV3,2", None);
     assert_eq!(old.video, [VideoCodec::H264]);
     assert_eq!(old.max_size, Some(FULL_HD));
     assert_eq!(old.hls, Some(Segments::Ts));
     assert!(old.audio.contains(&AudioCodec::Ac3));
     for model in ["UN55TU8000", "VisionMaster", "AppleTV", "", "AppleTVx,1"] {
-        let other = profile(model);
+        let other = profile(model, None);
         assert_eq!(other.video, [VideoCodec::H264], "{model}");
         assert_eq!(other.audio, [AudioCodec::Aac], "{model}");
         assert_eq!(other.max_channels, 2, "{model}");
@@ -148,22 +148,95 @@ fn a_tv_of_another_make_gets_h264_whatever_hdr_its_screen_lists() {
     let target = AirPlayTarget::with(vec![projector], pairings);
     let mut session = target.connect(&target.devices().remove(0)).unwrap();
     let served = session.profile();
-    assert_eq!(served, profile("VisionMaster"));
+    assert_eq!(served, profile("VisionMaster", None));
     assert_eq!(served.video, [VideoCodec::H264]);
     assert!(served.hdr.is_empty(), "fitted to SDR");
     assert_eq!(served.max_size, Some(FULL_HD));
     assert_eq!(served.hls, Some(Segments::Ts));
-    assert!(
-        tv.state().requests("GET", "/info").is_empty(),
-        "what it lists isn't asked"
+    assert_eq!(
+        tv.state().requests("GET", "/info").len(),
+        1,
+        "asked only its screen's shape"
     );
     session.stop().unwrap();
 }
 
 #[test]
+fn a_tv_of_another_make_gets_video_of_another_shape_fitted_to_its_screen() {
+    use ::airplay::Screen;
+
+    let screen = |max_size| Screen {
+        max_size,
+        hdr: Vec::new(),
+        dolby_vision: Vec::new(),
+    };
+    let fills = |model: &str, screen: Option<&Screen>| profile(model, screen).fills;
+    for model in ["VisionMaster", "UN55TU8000", ""] {
+        assert_eq!(fills(model, None), Some(16.0 / 9.0), "{model}");
+        assert_eq!(
+            fills(model, Some(&screen(Some((1024, 768))))),
+            Some(4.0 / 3.0),
+            "{model}"
+        );
+        assert_eq!(
+            fills(model, Some(&screen(None))),
+            Some(16.0 / 9.0),
+            "{model}"
+        );
+    }
+    // Apple's show a picture in its shape.
+    let square = screen(Some((1080, 1080)));
+    for model in [
+        "AppleTV11,1",
+        "AppleTV3,2",
+        "AppleTV",
+        "Mac16,5",
+        "MacBookPro18,3",
+        "iMac21,1",
+        "AudioAccessory5,1",
+    ] {
+        assert_eq!(fills(model, Some(&square)), None, "{model}");
+    }
+}
+
+#[test]
+fn only_a_tv_of_another_make_is_asked_its_screen() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+    use plist::{Dictionary, Value};
+
+    let tv = FakeReceiver::start(Kind::Tv { pin: "1234" });
+    let mut display = Dictionary::new();
+    display.insert("widthPixels".into(), Value::Integer(1024.into()));
+    display.insert("heightPixels".into(), Value::Integer(768.into()));
+    let mut info = Dictionary::new();
+    info.insert(
+        "displays".into(),
+        Value::Array(vec![Value::Dictionary(display)]),
+    );
+    tv.state().info = Some(info);
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app()));
+    AirPlayPairing::start(tv.device(), Arc::clone(&pairings))
+        .and_then(|pairing| pairing.finish("1234"))
+        .unwrap();
+    let fills = |model: &str| {
+        let mut receiver = tv.device();
+        receiver.model = model.into();
+        let target = AirPlayTarget::with(vec![receiver], Arc::clone(&pairings));
+        let mut session = target.connect(&target.devices().remove(0)).unwrap();
+        let fills = session.profile().fills;
+        session.stop().unwrap();
+        fills
+    };
+    assert_eq!(fills("AppleTV11,1"), None);
+    assert!(tv.state().requests("GET", "/info").is_empty());
+    assert_eq!(fills("Projector"), Some(4.0 / 3.0));
+    assert_eq!(tv.state().requests("GET", "/info").len(), 1);
+}
+
+#[test]
 fn everything_goes_as_hls_with_subtitles_in_the_playlist() {
     for model in ["AppleTV11,1", "AppleTV5,3", "AppleTV3,2", "UN55TU8000"] {
-        let tv = profile(model);
+        let tv = profile(model, None);
         assert!(tv.files.is_empty(), "{model}");
         assert!(tv.hls_subtitles, "{model}");
         assert!(tv.fetches_urls, "{model}");

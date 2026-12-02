@@ -9,12 +9,14 @@
 //! What one plays goes by its model: an Apple TV 4K HEVC and HDR, as Apple
 //! lists. Everything goes as HLS, so subtitles go in its playlist, which
 //! the receiver draws in its own style; other subtitles have it play the
-//! media again from where it is, as it reads the playlist only once.
+//! media again from where it is, as it reads the playlist only once. A TV
+//! of another make stretches every picture to fill its screen, so video of
+//! another shape goes to it fitted to its screen's, black around it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ::airplay::{Browser, Event, PinPairing, PlaybackInfo, PlaybackState, VideoSession};
+use ::airplay::{Browser, Event, PinPairing, PlaybackInfo, PlaybackState, Screen, VideoSession};
 use futures::channel::mpsc::UnboundedReceiver;
 use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 
@@ -107,11 +109,15 @@ impl Target for AirPlayTarget {
         let receiver = self.receiver(device)?;
         let credentials = self.pairings.credentials(&receiver.id);
         let sender = self.pairings.sender();
+        // Only a TV that stretches pictures to its screen is asked its shape.
+        let screen = (!by_apple(&receiver.model))
+            .then(|| Screen::ask(&receiver))
+            .flatten();
         match VideoSession::connect(&receiver, credentials.as_ref(), &sender) {
             Ok((session, events)) => Ok(Box::new(AirPlaySession::new(
                 session,
                 events,
-                profile(&receiver.model),
+                profile(&receiver.model, screen.as_ref()),
             ))),
             Err(::airplay::Error::NeedsPin) => Err(Error::NeedsPin),
             // It no longer knows us, as after it's reset: paired again,
@@ -181,16 +187,21 @@ pub(crate) fn turned_away(receiver: &::airplay::Device) -> String {
 /// every TV plays: H.264 and AAC in MPEG-TS, its HDR fitted to SDR, whatever
 /// HDR its screen lists: a TV's own player may show no HEVC, as a Google
 /// TV's plays its sound over a black picture, nor start on fragmented MP4,
-/// asking for no `init.mp4`. Always as HLS, never a file as it is, so
-/// subtitles go in the playlist.
-fn profile(model: &str) -> Profile {
+/// asking for no `init.mp4`; and as it stretches every picture to fill its
+/// `screen`, whatever shape the picture says it is, video of another shape
+/// goes fitted to the screen's, 16:9 where it doesn't say. Always as HLS,
+/// never a file as it is, so subtitles go in the playlist.
+fn profile(model: &str, screen: Option<&Screen>) -> Profile {
     let plain = Profile {
         files: Vec::new(),
         hls_subtitles: true,
         ..Profile::default()
     };
     let Some(generation) = apple_tv(model) else {
-        return plain;
+        return Profile {
+            fills: (!by_apple(model)).then(|| filled(screen)),
+            ..plain
+        };
     };
     let apple = Profile {
         audio: vec![
@@ -221,6 +232,24 @@ fn profile(model: &str) -> Profile {
         },
         _ => apple,
     }
+}
+
+/// Whether `model` is one of Apple's, which shows a picture in its own
+/// shape: an Apple TV, a Mac or a HomePod.
+fn by_apple(model: &str) -> bool {
+    ["AppleTV", "Mac", "iMac", "AudioAccessory"]
+        .iter()
+        .any(|apple| model.starts_with(apple))
+}
+
+/// The shape of `screen`, as it says it is: 16:9, nearly every TV's,
+/// where it doesn't say.
+fn filled(screen: Option<&Screen>) -> f64 {
+    screen
+        .and_then(|screen| screen.max_size)
+        .map_or(16.0 / 9.0, |(width, height)| {
+            f64::from(width) / f64::from(height)
+        })
 }
 
 /// An Apple TV's generation, from its model: 6 in `AppleTV6,2`.

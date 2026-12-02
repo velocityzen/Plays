@@ -653,7 +653,8 @@ sequenceDiagram
   TVs take HLS; HDR to one naming no codecs whose screen, as AirPlay there
   says, shows it; subtitles as SRT
 - `src/cast/airplay.rs`: always HLS, subtitles in the playlist; Apple TVs
-  by model, other TVs H.264; speakers are outputs, not cast to
+  by model, other TVs H.264, video of another shape fitted to the screen
+  `/info` lists, as they stretch it; speakers are outputs, not cast to
 - `src/cast/pairings.rs`: AirPlay credentials, owner-only (`AppPairings`)
 - `src/ui/pairing.rs`, `src/ui/workspace/pairing.rs`: the PIN sheet
 - `src/cast/fake.rs`: a protocol for tests
@@ -677,7 +678,8 @@ flowchart LR
 - `profile.rs`: what a device plays: containers, codecs, size, HDR
 - `media.rs`: opening and reading media
 - `plan.rs`: the least work that plays, each track copied or re-encoded;
-  video turned and shaped as its file says
+  video turned and shaped as its file says, and fitted to a screen that
+  stretches it
 - `encode.rs`: hardware video encoders only (VideoToolbox, NVENC, VA-API);
   on macOS frames go to VideoToolbox in IOSurface pixel buffers; H.264's
   headers rewritten by `h264_metadata` to say its pixels are square
@@ -687,15 +689,16 @@ flowchart LR
 - `job.rs`: segments made three ahead of the device; a seek starts another
 - `overlay.rs`: bitmap subtitles drawn into the video, re-encoded for them;
   a file's read as it plays
-- `layer.rs`: what shows drawn into a layer of the frames and blended into
-  each: on macOS on the GPU with Metal, text drawn by gpui's renderer,
+- `layer.rs`: what shows drawn into a layer of the frames, or of the
+  picture fitted in them, and blended into each: on macOS on the GPU with Metal, text drawn by gpui's renderer,
   blended in place in the pixel buffer, only where something's drawn
   (`layer.metal`); on Linux on the CPU (`blend.rs`); their times:
   `crates/stream-server/BENCHMARKS.md`
 - `vulkan.rs`: the layer on Linux's GPU, with Vulkan, as on macOS, blended
   into a frame's planes imported as DMA-BUFs (`layer.wgsl`); the cast
   doesn't use it yet
-- `adjust.rs`: the block's crop, aspect, turns, flips and gamma, re-encoded
+- `adjust.rs`: the block's crop, aspect, turns, flips and gamma, re-encoded;
+  black around a fitted picture
 - `hdr.rs`: HDR fitted to SDR for a device not given it, as Plays shows it,
   coded for BT.1886; Dolby Vision's IPT reshaped into HDR10 or SDR; its
   rows by `crates/hdr`'s `TvMapper`, shared out among the cores

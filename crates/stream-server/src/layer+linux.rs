@@ -14,7 +14,10 @@ use crate::overlay::{Coding, Image};
 /// each.
 pub(crate) struct Layer {
     size: (usize, usize),
-    /// What's drawn, and its patches.
+    /// Where it goes in the frames: their top left corner, or the picture's
+    /// where it's fitted in them, bars around it.
+    at: (usize, usize),
+    /// What's drawn, and its patches, where they go in the frames.
     drawn: Option<(Drawn, Vec<Patch>)>,
     /// Whether it shows over the next frame.
     shows: bool,
@@ -26,8 +29,16 @@ pub(crate) struct Layer {
 impl Layer {
     /// For frames `size` big.
     pub fn new(size: (u32, u32)) -> Self {
+        Self::over([0, 0, size.0, size.1])
+    }
+
+    /// Over the part of the frames `picture` says, its left and top even,
+    /// width and height: where the picture's fitted in them, bars around
+    /// it.
+    pub fn over([left, top, width, height]: [u32; 4]) -> Self {
         Self {
-            size: (size.0 as usize, size.1 as usize),
+            size: (width as usize, height as usize),
+            at: (left as usize, top as usize),
             drawn: None,
             shows: false,
             #[cfg(test)]
@@ -92,7 +103,12 @@ impl Layer {
         self.drew(Drawn::Text(text.showing), tiles.patches());
     }
 
-    fn drew(&mut self, drawn: Drawn, patches: Vec<Patch>) {
+    fn drew(&mut self, drawn: Drawn, mut patches: Vec<Patch>) {
+        // Even, so each patch's chroma stays as it was worked out.
+        for patch in &mut patches {
+            patch.x += self.at.0;
+            patch.y += self.at.1;
+        }
         self.drawn = Some((drawn, patches));
         self.shows = true;
         #[cfg(test)]

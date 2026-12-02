@@ -9,6 +9,36 @@ fn fits_the_picture_in_even_numbers() {
     assert_eq!(fit_size(161, 121, None), (162, 122));
 }
 
+#[test]
+fn fits_a_picture_of_another_shape_centered_in_even_numbers() {
+    assert_eq!(fitted_in(4.0 / 3.0, (1920, 1080)), [240, 0, 1440, 1080]);
+    assert_eq!(fitted_in(4.0 / 3.0, (1280, 720)), [160, 0, 960, 720]);
+    assert_eq!(fitted_in(2.39, (1920, 1080)), [0, 138, 1920, 804]);
+    // Its left and top even: a pixel more to the right where they can't
+    // be both.
+    assert_eq!(fitted_in(1.0, (726, 720)), [2, 0, 720, 720]);
+    assert_eq!(fitted_in(1.0, (720, 726)), [0, 2, 720, 720]);
+}
+
+#[test]
+fn pads_a_picture_of_another_shape_than_the_screen() {
+    let wide = 16.0 / 9.0;
+    let padded = |width, height, screen| {
+        padded(width, height, screen)
+            .map(|(width, height): (f64, f64)| (width.round(), height.round()))
+    };
+    assert_eq!(padded(1440.0, 1080.0, wide), Some((1920.0, 1080.0)));
+    assert_eq!(padded(1920.0, 800.0, wide), Some((1920.0, 1080.0)));
+    assert_eq!(padded(1080.0, 1440.0, 4.0 / 3.0), Some((1920.0, 1440.0)));
+    // Within a hundredth of it, it's taken as its shape.
+    assert_eq!(padded(1920.0, 1080.0, wide), None);
+    assert_eq!(padded(1920.0, 1088.0, wide), None);
+    assert_eq!(padded(1920.0, 1060.0, wide), Some((1920.0, 1080.0)));
+    assert_eq!(padded(0.0, 0.0, wide), None);
+    assert_eq!(padded(1440.0, 1080.0, 0.0), None);
+    assert_eq!(padded(1440.0, 1080.0, f64::INFINITY), None);
+}
+
 /// A Matroska file of 720p `codec`, AAC stereo and bitmap subtitles.
 fn with_pictures(codec: VideoCodec) -> MediaInfo {
     let stream = |index, kind| crate::media::StreamInfo {
@@ -474,6 +504,81 @@ fn encoded(plan: &Plan) -> Option<(u32, u32)> {
         Some(VideoPlan::Encode { width, height, .. }) => Some((width, height)),
         _ => None,
     }
+}
+
+/// `with_pictures`' H.264, `width` × `height`.
+fn sized(width: u32, height: u32) -> MediaInfo {
+    let mut media = with_pictures(VideoCodec::H264);
+    if let StreamKind::Video(video) = &mut media.streams[0].kind {
+        video.width = width;
+        video.height = height;
+    }
+    media
+}
+
+#[test]
+fn re_encodes_video_of_another_shape_fitted_to_a_screen_that_stretches_it() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let stretches = Profile {
+        fills: Some(16.0 / 9.0),
+        ..Profile::default()
+    };
+    let fitted = |plan: &Plan| match plan.video {
+        Some(VideoPlan::Encode {
+            width,
+            height,
+            fitted,
+            ..
+        }) => Some(((width, height), fitted)),
+        _ => None,
+    };
+    // 4:3 goes in 16:9, black either side of it.
+    let four_three = plan(&sized(960, 720), &asking(stretches.clone(), None)).unwrap();
+    assert_eq!(
+        fitted(&four_three),
+        Some(((1280, 720), Some([160, 0, 960, 720])))
+    );
+    assert_eq!(
+        four_three.describe(),
+        "re-encoded to H.264, fitted to the screen"
+    );
+    // Made smaller as it's fitted, where it's larger than the device takes.
+    let large = plan(&sized(2880, 2160), &asking(stretches.clone(), None)).unwrap();
+    assert_eq!(
+        fitted(&large),
+        Some(((1920, 1080), Some([240, 0, 1440, 1080])))
+    );
+    // Its shape, or a device that shows it in its own, and it goes as it is.
+    let wide = plan(&sized(1280, 720), &asking(stretches.clone(), None)).unwrap();
+    assert_eq!(fitted(&wide), None);
+    let shown = plan(&sized(960, 720), &asking(Profile::default(), None)).unwrap();
+    assert_eq!(fitted(&shown), None);
+    // As it shows: turned on its side, it's fitted tall.
+    let turned = Adjustments {
+        turns: 1,
+        ..Adjustments::default()
+    };
+    let tall = plan(&sized(1280, 720), &asking(stretches.clone(), Some(turned))).unwrap();
+    assert_eq!(
+        fitted(&tall),
+        Some(((1920, 1080), Some([656, 0, 608, 1080])))
+    );
+    // Re-encoded anyway, it's fitted as well.
+    let subtitled = CastRequest {
+        subtitles: Some(SubtitleSource::Track(2)),
+        ..asking(stretches, None)
+    };
+    let drawn = plan(&sized(960, 720), &subtitled).unwrap();
+    assert_eq!(
+        fitted(&drawn),
+        Some(((1280, 720), Some([160, 0, 960, 720])))
+    );
+    assert_eq!(
+        drawn.describe(),
+        "re-encoded to H.264, fitted to the screen, subtitles drawn in"
+    );
 }
 
 #[test]

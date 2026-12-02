@@ -155,6 +155,9 @@ fn copy(
 /// into each.
 pub(crate) struct Layer {
     size: (u32, u32),
+    /// Where it goes in the frames: their top left corner, or the picture's
+    /// where it's fitted in them, bars around it.
+    at: (u32, u32),
     /// Made when first drawn into.
     gpu: Option<Gpu>,
     /// Whether the GPU couldn't be had, so nothing's drawn.
@@ -170,8 +173,16 @@ pub(crate) struct Layer {
 impl Layer {
     /// For frames `size` big.
     pub fn new(size: (u32, u32)) -> Self {
+        Self::over([0, 0, size.0, size.1])
+    }
+
+    /// Over the part of the frames `picture` says, its left and top even,
+    /// width and height: where the picture's fitted in them, bars around
+    /// it.
+    pub fn over([left, top, width, height]: [u32; 4]) -> Self {
         Self {
-            size,
+            size: (width, height),
+            at: (left, top),
             gpu: None,
             no_gpu: false,
             drawn: None,
@@ -253,12 +264,12 @@ impl Layer {
         }
     }
 
-    /// Start blending what shows into `frame`, a buffer of a frame its
-    /// size, P010 if `ten_bit`, else NV12: the blend running, if anything's
+    /// Start blending what shows into `frame`, a buffer of a frame it's
+    /// over, P010 if `ten_bit`, else NV12: the blend running, if anything's
     /// drawn to blend.
     pub fn blend(&self, frame: &CVPixelBuffer, ten_bit: bool) -> Result<Option<Blend>, String> {
         let gpu = self.gpu.as_ref().ok_or("nothing's drawn")?;
-        gpu.blend(frame, ten_bit, self.size)
+        gpu.blend(frame, ten_bit, (self.size, self.at))
     }
 
     /// Blend what shows into `frame`, NV12 or P010, as it's blended into
@@ -348,8 +359,8 @@ struct Place {
 }
 
 /// A frame's limited-range levels, as `layer.metal`'s `Levels` takes them:
-/// `blend`'s, for 8 bits or 10; its size, and the first chroma sample
-/// blended.
+/// `blend`'s, for 8 bits or 10; the layer's size, the first of its chroma
+/// samples blended, and where it goes in the frame.
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct Levels {
@@ -363,10 +374,16 @@ struct Levels {
     height: u32,
     left: u32,
     top: u32,
+    across: u32,
+    down: u32,
 }
 
 impl Levels {
-    fn of(ten_bit: bool, (width, height): (u32, u32), (left, top): (u32, u32)) -> Self {
+    fn of(
+        ten_bit: bool,
+        ((width, height), (across, down)): ((u32, u32), (u32, u32)),
+        (left, top): (u32, u32),
+    ) -> Self {
         let unit = if ten_bit { 4.0 } else { 1.0 };
         Self {
             black: 16.0 * unit,
@@ -379,6 +396,8 @@ impl Levels {
             height,
             left,
             top,
+            across,
+            down,
         }
     }
 }
@@ -607,12 +626,13 @@ impl Gpu {
     }
 
     /// Start blending the layer into `frame`'s pixels, in place, where
-    /// something's drawn: a frame `size` big, P010 if `ten_bit`, else NV12.
+    /// something's drawn: a layer `size` big, `at` its left and top, even,
+    /// in the frame, P010 if `ten_bit`, else NV12.
     fn blend(
         &self,
         frame: &CVPixelBuffer,
         ten_bit: bool,
-        size: (u32, u32),
+        (size, at): ((u32, u32), (u32, u32)),
     ) -> Result<Option<Blend>, String> {
         let Some([left, top, right, bottom]) = self.drawn else {
             return Ok(None);
@@ -628,7 +648,7 @@ impl Gpu {
         ];
         // The chroma samples covering what's drawn.
         let first = (left / 2, top / 2);
-        let levels = Levels::of(ten_bit, size, first);
+        let levels = Levels::of(ten_bit, (size, at), first);
         let commands = self.start(|encoder| {
             for (plane, texture) in planes.iter().enumerate() {
                 // SAFETY: the texture lives while the blend does, past the

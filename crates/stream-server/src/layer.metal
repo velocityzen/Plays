@@ -158,8 +158,8 @@ kernel void image(texture2d<uint, access::read> indices [[texture(0)]],
 }
 
 // A frame's limited-range levels (`blend::Levels`), how far up its
-// containers its samples sit, its size, and the first chroma sample of
-// those blended.
+// containers its samples sit; the layer's size, the first of its chroma
+// samples blended, and where it goes in the frame, even.
 struct Levels {
   float black;
   float luma;
@@ -171,6 +171,8 @@ struct Levels {
   uint height;
   uint left;
   uint top;
+  uint across;
+  uint down;
 };
 
 // `value`, premultiplied by `alpha`, blended into a sample's `code`, its
@@ -186,8 +188,8 @@ uint blended(uint code, float base, float span, float value, float alpha, consta
 
 // The layer blended into a frame's planes, NV12 or P010, in place, each
 // read and written through a texture of its own: luma by pixel, chroma by
-// the average of the four pixels each sample covers, those in the frame.
-// A thread a chroma sample, from the first.
+// the average of the four pixels each sample covers, those in the layer.
+// A thread a chroma sample of the layer's, from the first.
 kernel void blend(texture2d<uint, access::read> luma_in [[texture(0)]],
                   texture2d<uint, access::read> chroma_in [[texture(1)]],
                   texture2d<uint, access::write> luma_out [[texture(2)]],
@@ -200,6 +202,8 @@ kernel void blend(texture2d<uint, access::read> luma_in [[texture(0)]],
   if (block.x >= (size.x + 1) / 2 || block.y >= (size.y + 1) / 2) {
     return;
   }
+  // Where the layer goes in the frame, even.
+  uint2 shift = uint2(l.across, l.down);
   float4 sum = float4(0.0);
   for (uint i = 0; i < 4; i++) {
     uint2 at = block * 2 + uint2(i % 2, i / 2);
@@ -207,12 +211,13 @@ kernel void blend(texture2d<uint, access::read> luma_in [[texture(0)]],
       continue;
     }
     float4 over = layer.read(at);
-    uint code = luma_in.read(at).r;
-    luma_out.write(uint4(blended(code, l.black, l.luma, over.x, over.w, l)), at);
+    uint code = luma_in.read(at + shift).r;
+    luma_out.write(uint4(blended(code, l.black, l.luma, over.x, over.w, l)), at + shift);
     sum += over / 4.0;
   }
-  uint2 codes = chroma_in.read(block).rg;
+  uint2 frame_block = block + shift / 2;
+  uint2 codes = chroma_in.read(frame_block).rg;
   uint cb = blended(codes.x, l.middle, l.chroma, sum.y, sum.w, l);
   uint cr = blended(codes.y, l.middle, l.chroma, sum.z, sum.w, l);
-  chroma_out.write(uint4(cb, cr, 0, 0), block);
+  chroma_out.write(uint4(cb, cr, 0, 0), frame_block);
 }
