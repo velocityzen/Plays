@@ -3,8 +3,8 @@
 //! File → Open Recent and Go to… offer. Each list is kept in a file of its
 //! own in the app's folder, for the next launch.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use gpui::{App, Global};
@@ -71,20 +71,31 @@ impl Recents {
         cx.default_global::<Kept>().0.insert(self.file, list);
     }
 
+    /// The list in its file. One not read whole, or not all UTF-8, which
+    /// is read as near as it can be, is kept beside it as `NAME.bad`, as
+    /// saving over it would lose it; one that can't be read at all is
+    /// moved there.
     fn load(&self, cx: &App) -> Vec<String> {
         let Some(path) = Folder::of(cx).file(self.file) else {
             return Vec::new();
         };
-        let Ok(text) = fs::read_to_string(&path) else {
+        let Some(bytes) = files::read_or_set_aside(&path) else {
             return Vec::new();
         };
-        serde_json::from_str::<Vec<String>>(&text)
-            .inspect_err(|err| log::warn!("ignoring {}: {err}", path.display()))
-            .map(|mut list| {
+        let text = String::from_utf8_lossy(&bytes);
+        match serde_json::from_str::<Vec<String>>(&text) {
+            Ok(mut list) => {
+                if let Cow::Owned(_) = text {
+                    files::keep_aside(&path, &bytes, "it isn't all UTF-8");
+                }
                 list.truncate(self.kept);
                 list
-            })
-            .unwrap_or_default()
+            }
+            Err(err) => {
+                files::keep_aside(&path, &bytes, &err.to_string());
+                Vec::new()
+            }
+        }
     }
 
     /// Save `list` in its file, soon, off the UI thread.

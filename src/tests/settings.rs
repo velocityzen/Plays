@@ -1,3 +1,5 @@
+use std::fs;
+
 use gpui::TestAppContext;
 
 use super::*;
@@ -52,6 +54,22 @@ fn a_file_half_written_is_kept_aside() {
     let path = file("half", text);
     assert_eq!(Settings::load_from(&path), Settings::default());
     assert_eq!(kept_aside(&path).as_deref(), Some(text));
+}
+
+#[test]
+fn a_file_not_all_utf8_is_read_as_near_as_it_can_be_and_kept_aside() {
+    // A folder named in another encoding: each setting reads, the folder
+    // as near as it can be, though saving it would lose the name.
+    let bytes = b"{ \"master_volume\": 0.5, \"screenshots\": { \"folder\": \"/f\xf6to\" } }";
+    let path = file("not-utf8", "");
+    files::write_whole(&path, bytes).unwrap();
+    let settings = Settings::load_from(&path);
+    assert_eq!(settings.master_volume, 0.5);
+    assert_eq!(
+        settings.screenshots.folder.as_deref(),
+        Some(Path::new("/f\u{fffd}to"))
+    );
+    assert_eq!(fs::read(files::with_suffix(&path, ".bad")).unwrap(), bytes);
 }
 
 #[test]
@@ -298,6 +316,31 @@ fn a_broken_file_is_kept_aside_and_saved_over_whole(cx: &mut TestAppContext) {
     });
     assert_eq!(Settings::load(&folder).master_volume, 0.75);
     assert_eq!(kept_aside(&path).as_deref(), Some(half));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_file_that_cant_be_read_is_moved_aside_not_saved_over(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    if !files::permissions_hold_here() {
+        return;
+    }
+    let folder = Folder::for_test("settings-unreadable");
+    let path = folder.file(FILE).unwrap();
+    let text = r#"{ "master_volume": 0.5 }"#;
+    files::write_whole(&path, text.as_bytes()).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    let settings = Settings::load(&folder);
+    assert_eq!(settings, Settings::default());
+    cx.update(|cx| {
+        cx.set_global(folder.clone());
+        cx.set_global(settings);
+        Settings::update(cx, true, |settings| settings.master_volume = 0.75);
+    });
+    assert_eq!(Settings::load(&folder).master_volume, 0.75);
+    let aside = files::with_suffix(&path, ".bad");
+    fs::set_permissions(&aside, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(kept_aside(&path).as_deref(), Some(text));
 }
 
 #[test]

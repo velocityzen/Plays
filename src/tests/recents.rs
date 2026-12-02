@@ -1,3 +1,5 @@
+use std::fs;
+
 use gpui::TestAppContext;
 
 use super::*;
@@ -64,4 +66,69 @@ fn each_list_is_kept_apart_in_its_own_file_and_cleared_alone(cx: &mut TestAppCon
         forget(cx);
         assert!(FILES.list(cx).is_empty(), "cleared in its file too");
     });
+}
+
+/// The files list read from `bytes` in its file, and what was kept beside it.
+fn read_from(name: &str, bytes: &[u8], cx: &mut TestAppContext) -> (Vec<String>, Option<Vec<u8>>) {
+    let folder = Folder::for_test(name);
+    let path = folder.file(FILES.file).unwrap();
+    files::write_whole(&path, bytes).unwrap();
+    let list = cx.update(|cx| {
+        cx.set_global(folder.clone());
+        forget(cx);
+        FILES.list(cx)
+    });
+    (list, fs::read(files::with_suffix(&path, ".bad")).ok())
+}
+
+#[gpui::test]
+fn a_list_is_read_and_nothing_kept_aside(cx: &mut TestAppContext) {
+    let bytes = br#"["/media/b.mkv", "/media/a.mkv"]"#;
+    let (list, aside) = read_from("recents-good", bytes, cx);
+    assert_eq!(list, ["/media/b.mkv", "/media/a.mkv"]);
+    assert_eq!(aside, None);
+}
+
+#[gpui::test]
+fn a_list_half_written_is_kept_aside(cx: &mut TestAppContext) {
+    let bytes = br#"["/media/b.mkv", "/med"#;
+    let (list, aside) = read_from("recents-half", bytes, cx);
+    assert!(list.is_empty());
+    assert_eq!(aside.as_deref(), Some(&bytes[..]));
+}
+
+#[gpui::test]
+fn a_list_not_all_utf8_is_read_as_near_as_it_can_be_and_kept_aside(cx: &mut TestAppContext) {
+    let bytes = b"[\"/media/b\xff.mkv\"]";
+    let (list, aside) = read_from("recents-not-utf8", bytes, cx);
+    assert_eq!(list, ["/media/b\u{fffd}.mkv"]);
+    assert_eq!(aside.as_deref(), Some(&bytes[..]));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_list_that_cant_be_read_is_moved_aside_not_saved_over(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    if !files::permissions_hold_here() {
+        return;
+    }
+    let folder = Folder::for_test("recents-unreadable");
+    let path = folder.file(FILES.file).unwrap();
+    let bytes = br#"["/media/a.mkv"]"#;
+    files::write_whole(&path, bytes).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    cx.update(|cx| {
+        cx.set_global(folder.clone());
+        forget(cx);
+        assert!(FILES.list(cx).is_empty());
+        FILES.note("/media/b.mkv", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        forget(cx);
+        assert_eq!(FILES.list(cx), ["/media/b.mkv"]);
+    });
+    let aside = files::with_suffix(&path, ".bad");
+    fs::set_permissions(&aside, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read(aside).unwrap(), bytes);
 }

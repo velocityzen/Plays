@@ -160,6 +160,47 @@ fn create(path: &Path, private: bool) -> io::Result<File> {
     options.open(path)
 }
 
+/// What the app's file at `path` holds, or `None` if there's none there.
+/// One that's there but can't be read is moved aside, as `NAME.bad`, so
+/// what's saved in its place doesn't lose it: `None` too.
+pub fn read_or_set_aside(path: &Path) -> Option<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => {
+            let aside = with_suffix(path, ".bad");
+            match fs::rename(path, &aside) {
+                Ok(()) => log::warn!(
+                    "{}: {err}; it's kept as {}",
+                    path.display(),
+                    aside.display()
+                ),
+                Err(moving) => log::warn!(
+                    "{}: {err}; it couldn't be kept as {}: {moving}",
+                    path.display(),
+                    aside.display()
+                ),
+            }
+            None
+        }
+    }
+}
+
+/// `bytes`, read from the app's file at `path` and not taken whole, as
+/// `wrong` says, kept beside it as `NAME.bad`: saving over it would lose
+/// what wasn't.
+pub fn keep_aside(path: &Path, bytes: &[u8], wrong: &str) {
+    let aside = with_suffix(path, ".bad");
+    log::warn!(
+        "{}: {wrong}; it's kept as {}",
+        path.display(),
+        aside.display()
+    );
+    if let Err(err) = write_whole(&aside, bytes) {
+        log::warn!("could not keep {}: {err}", aside.display());
+    }
+}
+
 /// `path` with `suffix` after its whole name: `settings.json.bad`.
 pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();

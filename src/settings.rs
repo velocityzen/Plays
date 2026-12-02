@@ -1,5 +1,5 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::fs;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -579,13 +579,19 @@ impl Settings {
 
     /// The settings in `path`, each value read on its own: one a setting
     /// can't take leaves just that setting as Plays starts it out. A file
-    /// not read whole, or from a later Plays, whose settings this one would
-    /// lose saving over it, is kept beside it as `settings.json.bad`.
+    /// not read whole, not all UTF-8, which is read as near as it can be,
+    /// or from a later Plays, whose settings this one would lose saving
+    /// over it, is kept beside it as `settings.json.bad`; one that can't be
+    /// read at all is moved there.
     fn load_from(path: &Path) -> Self {
-        let Ok(text) = fs::read_to_string(path) else {
+        let Some(bytes) = files::read_or_set_aside(path) else {
             return Self::default();
         };
+        let text = String::from_utf8_lossy(&bytes);
         let mut wrong = Vec::new();
+        if let Cow::Owned(_) = text {
+            wrong.push("it isn't all UTF-8".to_owned());
+        }
         let settings = match serde_json::from_str(&text) {
             Ok(Value::Object(mut fields)) => {
                 let version = fields.remove("version").and_then(|v| v.as_u64());
@@ -606,16 +612,7 @@ impl Settings {
             }
         };
         if !wrong.is_empty() {
-            let aside = files::with_suffix(path, ".bad");
-            log::warn!(
-                "{}: {}; it's kept as {}",
-                path.display(),
-                wrong.join(", "),
-                aside.display()
-            );
-            if let Err(err) = files::write_whole(&aside, text.as_bytes()) {
-                log::warn!("could not keep {}: {err}", aside.display());
-            }
+            files::keep_aside(path, &bytes, &wrong.join(", "));
         }
         settings
     }

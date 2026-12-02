@@ -151,3 +151,54 @@ fn a_private_file_is_its_owners_alone_though_one_left_beside_it_was_not() {
     assert_eq!(fs::read(folder.join("airplay.json")).unwrap(), b"{}");
     let _ = fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn an_apps_file_is_read_whole_and_none_is_there_till_one_is_written() {
+    let folder = test_folder("read-or-set-aside");
+    let path = folder.join("settings.json");
+    assert_eq!(read_or_set_aside(&path), None);
+    assert!(!with_suffix(&path, ".bad").exists(), "nothing set aside");
+    write_whole(&path, b"{}").unwrap();
+    assert_eq!(read_or_set_aside(&path).as_deref(), Some(&b"{}"[..]));
+    assert!(!with_suffix(&path, ".bad").exists(), "nothing set aside");
+}
+
+#[test]
+fn what_cant_be_read_is_moved_aside_for_what_is_saved_in_its_place() {
+    let folder = test_folder("set-aside");
+    let path = folder.join("settings.json");
+    fs::create_dir_all(path.join("inside")).unwrap();
+    assert_eq!(read_or_set_aside(&path), None);
+    assert!(!path.exists(), "moved");
+    assert!(with_suffix(&path, ".bad").join("inside").is_dir(), "kept");
+    write_whole(&path, b"{}").unwrap();
+    assert_eq!(read_or_set_aside(&path).as_deref(), Some(&b"{}"[..]));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_this_process_cant_read_is_moved_aside() {
+    use std::os::unix::fs::PermissionsExt;
+    if !permissions_hold_here() {
+        return;
+    }
+    let folder = test_folder("set-aside-unreadable");
+    let path = folder.join("settings.json");
+    write_whole(&path, b"{ \"master_volume\": 0.5 }").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(read_or_set_aside(&path), None);
+    assert!(!path.exists(), "moved");
+    let aside = with_suffix(&path, ".bad");
+    fs::set_permissions(&aside, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read(&aside).unwrap(), b"{ \"master_volume\": 0.5 }");
+}
+
+#[test]
+fn what_isnt_taken_whole_is_kept_beside_its_file() {
+    let folder = test_folder("keep-aside");
+    let path = folder.join("settings.json");
+    write_whole(&path, b"{}").unwrap();
+    keep_aside(&path, b"{ \xff", "it isn't all UTF-8");
+    assert_eq!(fs::read(with_suffix(&path, ".bad")).unwrap(), b"{ \xff");
+    assert_eq!(fs::read(&path).unwrap(), b"{}", "the file left as it is");
+}
