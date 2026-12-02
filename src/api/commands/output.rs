@@ -109,8 +109,8 @@ fn pick_block_device(args: Args, target: &Target, cx: &mut App) -> Outcome {
     }
     let id = block.entity_id();
     window
-        .update(cx, |workspace, _, cx| {
-            workspace.set_block_sound(id, device, cx)
+        .update(cx, |player_window, _, cx| {
+            player_window.set_block_sound(id, device, cx)
         })
         .map_err(|_| Error::failed("the window has closed"))?;
     done()

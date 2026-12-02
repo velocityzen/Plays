@@ -434,13 +434,13 @@ fn tell(block: Id, now: Moment, reached: Vec<(Arc<str>, UnboundedSender<Event>)>
     let Ok((window, view)) = target::block(&named, cx) else {
         return;
     };
-    let Ok(workspace) = target::read(window, cx) else {
+    let Ok(player_window) = target::read(window, cx) else {
         return;
     };
     let at = playhead(now.time, now.duration, now.frame_rate);
     let payload = json!({
-        "window_id": workspace.id().to_string(),
-        "window_title": workspace.title(),
+        "window_id": player_window.id().to_string(),
+        "window_title": player_window.title(),
         "block_id": block.to_string(),
         "block_title": view.read(cx).header_title().to_string(),
         "position": at["position"],

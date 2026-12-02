@@ -12,7 +12,7 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Spec, on_mac};
 use crate::api::target;
 use crate::media::tracks::TrackKind;
-use crate::workspace::all::Players;
+use crate::player_window::all::Players;
 
 /// How far the volume commands change a block's volume.
 const VOLUME_STEP: f32 = 0.05;

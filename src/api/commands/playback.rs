@@ -16,8 +16,8 @@ use crate::api::target;
 use crate::api::{Error, Run};
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
 use crate::player::Block;
+use crate::player_window::all::{self, Players};
 use crate::settings::Settings;
-use crate::workspace::all::{self, Players};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(

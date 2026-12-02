@@ -1,16 +1,16 @@
 use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, WindowId};
 
 use super::*;
+use crate::player_window::PlayerWindowHandle;
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, press};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::WorkspaceHandle;
 
 /// Open another player window, behind the one in front, as the test
 /// platform leaves new windows.
 fn open_player(cx: &mut VisualTestContext) -> AnyWindowHandle {
     let window = cx
-        .update(|_, cx| Workspace::open_window(WINDOW_SIZE, cx))
+        .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
         .expect("opening a window");
     cx.run_until_parked();
     window.into()
@@ -18,10 +18,10 @@ fn open_player(cx: &mut VisualTestContext) -> AnyWindowHandle {
 
 /// Label the player window `window` as Rename Window does.
 fn label(window: AnyWindowHandle, label: &str, cx: &mut VisualTestContext) {
-    WorkspaceHandle::of(window)
+    PlayerWindowHandle::of(window)
         .expect("a player window")
-        .update(cx, |workspace, window, cx| {
-            workspace.set_label(label, window, cx)
+        .update(cx, |player_window, window, cx| {
+            player_window.set_label(label, window, cx)
         })
         .expect("the window")
         .expect("a label of its own");

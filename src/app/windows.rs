@@ -11,7 +11,7 @@ use gpui::{AnyWindowHandle, App, Global};
 use super::history::FocusHistory;
 use super::menus;
 use crate::api;
-use crate::workspace::Workspace;
+use crate::player_window::PlayerWindow;
 
 /// The player windows, in the order ⌘1 to ⌘9 count them: the order they
 /// opened, unless one was moved. Closed ones are left out as the list is
@@ -27,7 +27,7 @@ impl Global for History {}
 
 /// Number the player windows as they open.
 pub(super) fn number(cx: &mut App) {
-    cx.observe_new::<Workspace>(|_, window, cx| {
+    cx.observe_new::<PlayerWindow>(|_, window, cx| {
         if let Some(window) = window {
             let handle = window.window_handle();
             cx.default_global::<Opened>().0.push(handle);

@@ -22,8 +22,8 @@ use crate::settings::Settings;
 fn context(reach: Reach, key: &Keystroke) -> &'static str {
     let types = !(key.modifiers.platform || key.modifiers.control);
     match (reach, types) {
-        (Reach::NotTyping, _) | (Reach::Files, true) => "Workspace && !TextInput && !Recording",
-        (Reach::Files, false) => "Workspace && !Recording",
+        (Reach::NotTyping, _) | (Reach::Files, true) => "PlayerWindow && !TextInput && !Recording",
+        (Reach::Files, false) => "PlayerWindow && !Recording",
         (Reach::Anywhere, true) => "!TextInput && !Recording",
         (Reach::Anywhere, false) => "!Recording",
     }

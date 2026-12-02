@@ -35,7 +35,7 @@ pub use error::Error;
 pub use registry::{Reach, Scope, Spec, all, by_id, find};
 pub use target::{Id, Target, front_window, read_block};
 
-use crate::workspace::{self, Workspace};
+use crate::player_window::{self, PlayerWindow};
 
 /// What keys, menu items and the controls that send actions send: run
 /// this. One action for every command, so a command needs nothing more
@@ -246,13 +246,15 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
             Ok(Value::Null)
         }
         registry::Run::AppWith(run) => run(args, cx),
-        registry::Run::Window(run) => target::in_window(&target, cx, |workspace, window, cx| {
-            run(workspace, window, cx);
-            Ok(Value::Null)
-        }),
+        registry::Run::Window(run) => {
+            target::in_window(&target, cx, |player_window, window, cx| {
+                run(player_window, window, cx);
+                Ok(Value::Null)
+            })
+        }
         registry::Run::WindowWith(run) => {
-            target::in_window(&target, cx, |workspace, window, cx| {
-                run(args, workspace, window, cx)
+            target::in_window(&target, cx, |player_window, window, cx| {
+                run(args, player_window, window, cx)
             })
         }
         registry::Run::Block(run) => target::on_block(&target, cx, |player, window, cx| {
@@ -337,11 +339,11 @@ pub fn dispatch(invocation: Invocation, cx: &mut App) {
 pub fn in_window_later(
     target: Target,
     cx: &mut App,
-    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+    f: impl FnOnce(&mut PlayerWindow, &mut Window, &mut Context<PlayerWindow>) + 'static,
 ) {
     cx.defer(move |cx| {
-        let done = target::in_window(&target, cx, |workspace, window, cx| {
-            f(workspace, window, cx);
+        let done = target::in_window(&target, cx, |player_window, window, cx| {
+            f(player_window, window, cx);
             Ok(())
         });
         if let Err(err) = done {
@@ -376,7 +378,7 @@ pub fn can_run(command: &str, target: &Target, cx: &mut App) -> bool {
                 || target::window(target, cx).is_ok()
         }
         registry::Scope::Window | registry::Scope::Blocks => target::window(target, cx).is_ok(),
-        registry::Scope::EveryBlock => !workspace::all::views(cx).is_empty(),
+        registry::Scope::EveryBlock => !player_window::all::views(cx).is_empty(),
         registry::Scope::Block => target::block(target, cx).is_ok(),
     };
     there && spec.check_target(target).is_ok() && (spec.available)()

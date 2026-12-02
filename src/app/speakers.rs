@@ -23,7 +23,7 @@ use crate::cast::target::{Error, Pairing};
 use crate::cast::{AppPairings, Pairings};
 use crate::media::AudioOutput;
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
-use crate::workspace::all;
+use crate::player_window::all;
 
 /// What a speaker's id starts with among the outputs, after which comes
 /// its id among AirPlay receivers.

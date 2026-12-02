@@ -80,14 +80,14 @@ fn every_command_that_takes_keys_has_its_own_and_they_dont_clash() {
 fn binds_each_key_where_its_command_works() {
     let keymap = Keymap::new(Hotkeys::default().bindings());
     let root = KeyContext::new_with_defaults();
-    let player = [root.clone(), context("Workspace")];
-    let typing = [root.clone(), context("Workspace"), context("TextInput")];
+    let player = [root.clone(), context("PlayerWindow")];
+    let typing = [root.clone(), context("PlayerWindow"), context("TextInput")];
     let elsewhere = [root.clone(), context("Settings")];
     let recording = [root.clone(), context("Settings Recording")];
     // The palette over a player window, waiting for keys.
     let palette_recording = [
         root,
-        context("Workspace"),
+        context("PlayerWindow"),
         context("CommandPalette Recording"),
     ];
     // An empty player window sets no context.

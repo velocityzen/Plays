@@ -4,23 +4,23 @@ use gpui::{
 };
 
 use super::*;
+use crate::player_window::PlayerWindowHandle;
+use crate::player_window::TOOLBAR_SPACE;
 use crate::settings::{PanelLook, Settings};
 use crate::ui::testing::{self, find, fixture};
-use crate::workspace::TOOLBAR_SPACE;
-use crate::workspace::WorkspaceHandle;
 
 /// A block playing a clip, its console showing.
-fn console_on(cx: &mut TestAppContext) -> (VisualTestContext, WorkspaceHandle, Entity<Block>) {
+fn console_on(cx: &mut TestAppContext) -> (VisualTestContext, PlayerWindowHandle, Entity<Block>) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
     let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     assert!(started, "it opens");
     let block = window
-        .read_with(&cx, |workspace, _| workspace.players()[0].clone())
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
     block.update(&mut cx, |view, cx| view.turn_console(|_| true, cx));
     (cx, window, block)

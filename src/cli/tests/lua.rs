@@ -209,7 +209,7 @@ fn a_script_calls_commands_on_its_window_and_block(cx: &mut TestAppContext) {
     );
     let opened = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 2
     });

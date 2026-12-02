@@ -23,10 +23,10 @@ use std::time::Instant;
 
 use gpui::{App, Bounds, Global, Pixels, Point};
 
+use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
 use crate::ui::displays;
 use crate::ui::theme::motion::{BLACKOUT_PEEK, BLACKOUT_POLL};
-use crate::workspace::WorkspaceHandle;
 
 /// What a cover can go over: a display.
 #[derive(Clone, PartialEq, Debug)]
@@ -205,7 +205,7 @@ fn full_screen(cx: &mut App) -> (Vec<Spot>, f32) {
     let spots = cx
         .windows()
         .into_iter()
-        .filter_map(WorkspaceHandle::of)
+        .filter_map(PlayerWindowHandle::of)
         .filter_map(|handle| {
             handle
                 .update(cx, |_, window, cx| {

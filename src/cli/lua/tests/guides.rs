@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use crate::api::socket::tests::serving;
 use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
 use crate::files;
+use crate::player_window::PlayerWindowHandle;
 use crate::settings::OverVideo;
 use crate::ui::testing::{self, fixture, wait_until};
-use crate::workspace::WorkspaceHandle;
 
 const SCRIPTS: &str = include_str!("../../../../docs/lua.md");
 const EVENTS: &str = include_str!("../../../../docs/lua-events.md");
@@ -62,7 +62,7 @@ impl Folder {
 fn open(
     cx: &mut TestAppContext,
     path: &Path,
-    window: WorkspaceHandle,
+    window: PlayerWindowHandle,
     files: &[&str],
     blocks: usize,
 ) {
@@ -70,7 +70,7 @@ fn open(
     plays(cx, path, &args);
     let opened = wait_until(cx, |cx| {
         window
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == blocks
     });
@@ -272,7 +272,7 @@ fn the_events_guides_clean_script_hides_the_panels_while_the_window_is_full_scre
     open(&mut cx, &path, window, &["tests/fixtures/clip.mp4"], 1);
     let shown = |cx: &mut TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.over_video())
+            .read_with(cx, |player_window, _| player_window.over_video())
             .unwrap()
     };
 

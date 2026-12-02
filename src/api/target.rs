@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 use super::{Error, Scope};
 use crate::app::{last_front, player_windows};
 use crate::player::Block;
-use crate::workspace::Workspace;
-use crate::workspace::WorkspaceHandle;
-use crate::workspace::all::Players;
+use crate::player_window::PlayerWindow;
+use crate::player_window::PlayerWindowHandle;
+use crate::player_window::all::Players;
 
 /// A window's or a block's id: given once, and never to another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -132,21 +132,21 @@ fn one_of(
 }
 
 /// The player windows, in the order ⌘1 to ⌘9 count them.
-pub fn windows(cx: &App) -> Vec<WorkspaceHandle> {
+pub fn windows(cx: &App) -> Vec<PlayerWindowHandle> {
     player_windows(cx)
         .into_iter()
-        .filter_map(WorkspaceHandle::of)
+        .filter_map(PlayerWindowHandle::of)
         .collect()
 }
 
 /// The player window in front: the one active, else the frontmost of
 /// them, else the one in front last, else any. One the system still says
 /// is in front once it has closed isn't.
-pub fn front_window(cx: &App) -> Option<WorkspaceHandle> {
+pub fn front_window(cx: &App) -> Option<PlayerWindowHandle> {
     let open = cx.windows();
     let player = |window: AnyWindowHandle| {
         open.contains(&window)
-            .then(|| WorkspaceHandle::of(window))
+            .then(|| PlayerWindowHandle::of(window))
             .flatten()
     };
     cx.active_window()
@@ -162,19 +162,19 @@ pub fn front_window(cx: &App) -> Option<WorkspaceHandle> {
 }
 
 /// The window `target` names, or the one in front.
-pub fn window(target: &Target, cx: &App) -> Result<WorkspaceHandle, Error> {
+pub fn window(target: &Target, cx: &App) -> Result<PlayerWindowHandle, Error> {
     let Some(name) = &target.window else {
         return front_window(cx).ok_or_else(|| Error::not_found("window", "in front"));
     };
-    let windows: Vec<(WorkspaceHandle, &Workspace)> = windows(cx)
+    let windows: Vec<(PlayerWindowHandle, &PlayerWindow)> = windows(cx)
         .into_iter()
         .filter_map(|window| Some((window, window.read(cx).ok()?)))
         .collect();
     let named: Vec<Named> = windows
         .iter()
-        .map(|(_, workspace)| Named {
-            id: workspace.id(),
-            label: workspace.label(),
+        .map(|(_, player_window)| Named {
+            id: player_window.id(),
+            label: player_window.label(),
         })
         .collect();
     let positions: Vec<usize> = (0..named.len()).collect();
@@ -186,11 +186,11 @@ pub fn window(target: &Target, cx: &App) -> Result<WorkspaceHandle, Error> {
 /// with none named, in any by id, label or the end of its id, and in the
 /// window in front by position. With no block named, the one keys go to
 /// in the window named or in front.
-pub fn block(target: &Target, cx: &App) -> Result<(WorkspaceHandle, Entity<Block>), Error> {
+pub fn block(target: &Target, cx: &App) -> Result<(PlayerWindowHandle, Entity<Block>), Error> {
     let Some(name) = &target.block else {
         let window = window(target, cx)?;
         let active = read(window, cx)?.active_player();
-        let id = || read(window, cx).map(Workspace::id);
+        let id = || read(window, cx).map(PlayerWindow::id);
         return match active {
             Some(block) => Ok((window, block)),
             None => Err(Error::not_found("block", format!("in window {}", id()?))),
@@ -228,8 +228,8 @@ pub fn block(target: &Target, cx: &App) -> Result<(WorkspaceHandle, Entity<Block
     Ok(blocks.swap_remove(at))
 }
 
-/// `window`'s workspace, to read.
-pub fn read(window: WorkspaceHandle, cx: &App) -> Result<&Workspace, Error> {
+/// What `window` holds, to read.
+pub fn read(window: PlayerWindowHandle, cx: &App) -> Result<&PlayerWindow, Error> {
     window.read(cx).map_err(|_| closed())
 }
 
@@ -237,7 +237,7 @@ pub fn read(window: WorkspaceHandle, cx: &App) -> Result<&Workspace, Error> {
 pub fn in_window<R>(
     target: &Target,
     cx: &mut App,
-    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> Result<R, Error>,
+    f: impl FnOnce(&mut PlayerWindow, &mut Window, &mut Context<PlayerWindow>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let window = window(target, cx)?;
     window.update(cx, f).map_err(|_| closed())?

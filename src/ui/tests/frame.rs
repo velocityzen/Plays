@@ -5,9 +5,9 @@ use gpui::{
 
 use super::*;
 use crate::app;
+use crate::player_window::TOOLBAR_SPACE;
 use crate::ui::gallery::GalleryView;
 use crate::ui::testing::{self, click, find, open_about, open_settings, painted, shows};
-use crate::workspace::TOOLBAR_SPACE;
 
 /// Every handle, as the window's frame puts them: the sides, then the
 /// corners over their ends.

@@ -369,7 +369,9 @@ fn see(cx: &mut App) -> Seen {
         .into_iter()
         .filter_map(|window| {
             window
-                .update(cx, |workspace, window, cx| workspace.seen(window, cx))
+                .update(cx, |player_window, window, cx| {
+                    player_window.seen(window, cx)
+                })
                 .ok()
         })
         .collect();

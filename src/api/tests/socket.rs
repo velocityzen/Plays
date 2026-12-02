@@ -28,11 +28,11 @@ use super::server::LONGEST;
 use super::*;
 use crate::api::{self, Error, Invocation, Target};
 use crate::files::{self, permissions_hold_here};
+use crate::player_window::PlayerWindow;
+use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
-use crate::workspace::WorkspaceHandle;
 
 /// A socket of a test's own, in a folder not made yet, and removed as the
 /// test ends, pass or fail. Short: a socket's path has room for about a
@@ -128,7 +128,7 @@ fn listen_as_another_process() {
 pub(crate) fn serving(
     name: &str,
     cx: &mut TestAppContext,
-) -> (PathBuf, WorkspaceHandle, VisualTestContext) {
+) -> (PathBuf, PlayerWindowHandle, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     let path = socket(name);
     TestAppContext::update(&cx, |cx| serve(path.clone(), None, cx));
@@ -197,9 +197,9 @@ fn kinds(heard: &[(String, Value)]) -> Vec<&str> {
     heard.iter().map(|(kind, _)| kind.as_str()).collect()
 }
 
-fn window_id(window: WorkspaceHandle, cx: &VisualTestContext) -> String {
+fn window_id(window: PlayerWindowHandle, cx: &VisualTestContext) -> String {
     window
-        .read_with(cx, |workspace, _| workspace.id().to_string())
+        .read_with(cx, |player_window, _| player_window.id().to_string())
         .unwrap()
 }
 
@@ -642,7 +642,9 @@ fn a_call_comes_back_with_its_result_or_why_not(cx: &mut TestAppContext) {
     );
     assert_eq!(listed[0]["id"], json!(id));
     assert_eq!(renamed, Value::Null);
-    let label = window.read_with(&cx, |workspace, _| workspace.label().map(str::to_owned));
+    let label = window.read_with(&cx, |player_window, _| {
+        player_window.label().map(str::to_owned)
+    });
     assert_eq!(label.unwrap().as_deref(), Some("Films"), "it ran");
     let [none, bad, missing] = wrong;
     assert_eq!(none, (1, "no command window.dance".to_owned()));
@@ -706,12 +708,12 @@ fn off() -> (u8, String) {
 }
 
 /// Whether `window` comes to play the clip, and it alone.
-fn plays_the_clip(cx: &mut VisualTestContext, window: WorkspaceHandle) -> bool {
+fn plays_the_clip(cx: &mut VisualTestContext, window: PlayerWindowHandle) -> bool {
     let clip = fixture("clip.mp4").display().to_string();
     wait_until(cx, |cx| {
         window
-            .read_with(cx, |workspace, cx| {
-                let files = workspace.players();
+            .read_with(cx, |player_window, cx| {
+                let files = player_window.players();
                 files.len() == 1 && files[0].read(cx).summary()["file"] == clip
             })
             .unwrap()
@@ -908,8 +910,8 @@ fn a_plays_started_with_files_hands_them_to_the_one_running(cx: &mut TestAppCont
     let clip = fixture("clip.mp4").display().to_string();
     let open = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, cx| {
-                let files = workspace.players();
+            .read_with(cx, |player_window, cx| {
+                let files = player_window.players();
                 files.len() == 1 && files[0].read(cx).summary()["file"] == clip
             })
             .unwrap()
@@ -977,8 +979,8 @@ fn another_plays_started_with_files_hands_them_over_and_exits(cx: &mut TestAppCo
     let clip = fixture("clip.mp4").display().to_string();
     let open = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, cx| {
-                let files = workspace.players();
+            .read_with(cx, |player_window, cx| {
+                let files = player_window.players();
                 files.len() == 1 && files[0].read(cx).summary()["file"] == clip
             })
             .unwrap()
@@ -1092,7 +1094,7 @@ fn a_plays_that_cant_open_what_its_handed_says_why(cx: &mut TestAppContext) {
     let (status, why) = handed.unwrap_err();
     assert_eq!(status, 2);
     assert!(why.contains("gopher:// streams aren't supported"), "{why}");
-    let files = window.read_with(&cx, |workspace, _| workspace.players().len());
+    let files = window.read_with(&cx, |player_window, _| player_window.players().len());
     assert_eq!(files.unwrap(), 0);
 }
 
@@ -1213,14 +1215,14 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
     assert!(why.contains("subscribe before"), "{why}");
 
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![fixture("clip.mp4")], cx);
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx);
         })
         .unwrap();
     let opened = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, cx| {
-                let players = workspace.players();
+            .read_with(cx, |player_window, cx| {
+                let players = player_window.players();
                 let first = players.first();
                 first.is_some_and(|block| block.read(cx).player().is_playing())
             })
@@ -1228,7 +1230,9 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
     });
     assert!(opened);
     let block = window
-        .read_with(&cx, |workspace, cx| workspace.players()[0].read(cx).id())
+        .read_with(&cx, |player_window, cx| {
+            player_window.players()[0].read(cx).id()
+        })
         .unwrap()
         .to_string();
     let name = format!("block.{block}.position@1s");
@@ -1276,7 +1280,8 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
 #[gpui::test]
 fn a_subscriber_to_one_window_hears_only_its_events(cx: &mut TestAppContext) {
     let (path, first, mut cx) = serving("window", cx);
-    let second = TestAppContext::update(&cx, |cx| Workspace::open_window(WINDOW_SIZE, cx)).unwrap();
+    let second =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
     cx.run_until_parked();
     let (answer, hearing) = listening(
         &mut cx,

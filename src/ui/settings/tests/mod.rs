@@ -22,13 +22,13 @@ use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
 use crate::media::output::DeviceInfo;
+use crate::player_window::forget_settings_place;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Settings, Visualizer, fields};
 use crate::ui::about::{self, REPOSITORY};
 use crate::ui::displays;
 use crate::ui::testing::{self, click, open_about, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
 use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};
-use crate::workspace::forget_settings_place;
 
 #[cfg(target_os = "macos")]
 #[path = "mod+macos.rs"]

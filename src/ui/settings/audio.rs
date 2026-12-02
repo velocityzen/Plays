@@ -10,6 +10,7 @@ use super::languages::{List, languages_group};
 use super::{Pane, SettingsView};
 use crate::api::commands::output;
 use crate::app::{AudioEngine, Route};
+use crate::player_window::display_speakers;
 use crate::settings::{AudioDevice, DisplaySpeakers, Settings, fields};
 use crate::ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
 use crate::ui::displays;
@@ -18,7 +19,6 @@ use crate::ui::theme::settings::{
     AUDIO_COLOR, DEVICE_BUTTON_WIDTH, DEVICE_MENU_MAX_HEIGHT, DEVICE_MENU_TOP, DEVICE_MENU_WIDTH,
     OUTPUT_MAX_WIDTH,
 };
-use crate::workspace::display_speakers;
 
 pub(super) struct AudioPane;
 

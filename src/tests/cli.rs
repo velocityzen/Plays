@@ -18,9 +18,9 @@ use super::*;
 use crate::api::events::cues;
 use crate::api::socket::tests::{serving, socket, talk};
 use crate::files::permissions_hold_here;
+use crate::player_window::PlayerWindowHandle;
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::WorkspaceHandle;
 
 #[cfg(target_os = "macos")]
 #[path = "cli+macos.rs"]
@@ -123,9 +123,9 @@ pub(super) fn plays_while(
     running.join().unwrap()
 }
 
-pub(super) fn window_id(window: WorkspaceHandle, cx: &TestAppContext) -> String {
+pub(super) fn window_id(window: PlayerWindowHandle, cx: &TestAppContext) -> String {
     window
-        .read_with(cx, |workspace, _| workspace.id().to_string())
+        .read_with(cx, |player_window, _| player_window.id().to_string())
         .unwrap()
 }
 
@@ -571,7 +571,9 @@ fn a_command_runs_with_its_arguments_and_says_what_it_handed_back(cx: &mut TestA
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (0, "", "")
     );
-    let label = window.read_with(&cx, |workspace, _| workspace.label().map(str::to_owned));
+    let label = window.read_with(&cx, |player_window, _| {
+        player_window.label().map(str::to_owned)
+    });
     assert_eq!(
         label.unwrap().as_deref(),
         Some("1984"),
@@ -666,7 +668,7 @@ fn windows_and_their_blocks_are_listed(cx: &mut TestAppContext) {
     assert_eq!((ran.status, ran.out.as_str()), (0, ""), "{ran:?}");
     let opened = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 2
     });
@@ -821,7 +823,7 @@ fn blocks_are_focused_maximized_renamed_moved_and_closed(cx: &mut TestAppContext
     );
     let opened = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 3
     });
@@ -861,8 +863,8 @@ fn blocks_are_focused_maximized_renamed_moved_and_closed(cx: &mut TestAppContext
     let ran = plays(&mut cx, &path, &["block", "zoom", "Sound"]);
     assert_eq!(ran.status, 0, "{ran:?}");
     let zoomed = window
-        .update(&mut cx, |workspace, window, cx| {
-            workspace.seen(window, cx).maximized
+        .update(&mut cx, |player_window, window, cx| {
+            player_window.seen(window, cx).maximized
         })
         .unwrap();
     assert!(zoomed.is_some(), "it fills the window");
@@ -900,7 +902,7 @@ fn files_open_by_their_full_paths_in_a_new_window_or_the_one_named(cx: &mut Test
     );
     let shown = wait_until(&mut cx, |cx| {
         first
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 1
     });
@@ -967,8 +969,8 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
         let now = wait_until(cx, |cx| {
             playing == testing::all_started(window, 1, cx)
                 && window
-                    .read_with(cx, |workspace, cx| {
-                        workspace.players().first().is_some_and(|view| {
+                    .read_with(cx, |player_window, cx| {
+                        player_window.players().first().is_some_and(|view| {
                             let view = view.read(cx);
                             view.player().is_known() && view.is_playing() == playing
                         })
@@ -1066,7 +1068,7 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
 
 /// Drop `files` on the middle of `window` as the system does: dragged in,
 /// then let go.
-fn drop_files(window: WorkspaceHandle, cx: &TestAppContext, files: &[PathBuf]) {
+fn drop_files(window: PlayerWindowHandle, cx: &TestAppContext, files: &[PathBuf]) {
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     let position = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
     let paths = ExternalPaths::for_test(files.iter().cloned());
@@ -1116,8 +1118,8 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
     );
     let window_id = window_id(window, &cx);
     let blocks: Vec<(String, String)> = window
-        .read_with(&cx, |workspace, cx| {
-            workspace
+        .read_with(&cx, |player_window, cx| {
+            player_window
                 .players()
                 .iter()
                 .map(|view| {
@@ -1171,7 +1173,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
     );
     let opened = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 2
     });
@@ -1269,12 +1271,12 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
 }
 
 /// Open the clip in `window`, and wait until it plays.
-pub(super) fn playing_the_clip(cx: &mut TestAppContext, path: &Path, window: WorkspaceHandle) {
+pub(super) fn playing_the_clip(cx: &mut TestAppContext, path: &Path, window: PlayerWindowHandle) {
     plays(cx, path, &["open", "tests/fixtures/clip.mp4"]);
     let playing = wait_until(cx, |cx| {
         window
-            .read_with(cx, |workspace, cx| {
-                let players = workspace.players();
+            .read_with(cx, |player_window, cx| {
+                let players = player_window.players();
                 let first = players.first();
                 first.is_some_and(|block| block.read(cx).player().is_playing())
             })
@@ -1296,7 +1298,9 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
     let (path, window, mut cx) = serving("cli-cue", cx);
     playing_the_clip(&mut cx, &path, window);
     let id = window
-        .read_with(&cx, |workspace, cx| workspace.players()[0].read(cx).id())
+        .read_with(&cx, |player_window, cx| {
+            player_window.players()[0].read(cx).id()
+        })
         .unwrap();
     let block = id.to_string();
     let cue = format!("block.{block}.position@1s");
@@ -1524,7 +1528,9 @@ fn the_api_is_listed_described_and_called(cx: &mut TestAppContext) {
         &["api", "call", "window.rename", r#"{"label": "Den"}"#],
     );
     assert_eq!((ran.status, ran.out.as_str()), (0, "null\n"), "{ran:?}");
-    let label = window.read_with(&cx, |workspace, _| workspace.label().map(str::to_owned));
+    let label = window.read_with(&cx, |player_window, _| {
+        player_window.label().map(str::to_owned)
+    });
     assert_eq!(label.unwrap().as_deref(), Some("Den"));
 }
 
@@ -1647,7 +1653,9 @@ fn ctrl_c_stops_a_script_where_it_is_and_runs_its_on_stop_function(cx: &mut Test
     let (path, window, mut cx) = serving("cli-ctrl-c", cx);
     let label = |cx: &TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.label().map(str::to_owned))
+            .read_with(cx, |player_window, _| {
+                player_window.label().map(str::to_owned)
+            })
             .unwrap()
     };
     // "Went on" if the script went on past where Ctrl-C stopped it, or

@@ -10,8 +10,8 @@ use super::commands;
 use super::target::Target;
 use super::{Error, Source};
 use crate::player::Block;
-use crate::workspace::Workspace;
-use crate::workspace::all::Players;
+use crate::player_window::PlayerWindow;
+use crate::player_window::all::Players;
 
 /// What a command hands back, or why it didn't run.
 pub type Outcome = Result<Value, Error>;
@@ -80,8 +80,8 @@ impl Args<'_> {
     }
 }
 
-type WindowFn = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
-type WindowWithFn = fn(Args, &mut Workspace, &mut Window, &mut Context<Workspace>) -> Outcome;
+type WindowFn = fn(&mut PlayerWindow, &mut Window, &mut Context<PlayerWindow>);
+type WindowWithFn = fn(Args, &mut PlayerWindow, &mut Window, &mut Context<PlayerWindow>) -> Outcome;
 type BlockFn = fn(&mut Block, &mut Window, &mut Context<Block>);
 type BlockWithFn = fn(Args, &mut Block, &mut Window, &mut Context<Block>) -> Outcome;
 type PlayersFn = fn(&Players, &mut App);

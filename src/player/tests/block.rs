@@ -6,14 +6,16 @@ use crate::api::{self, Invocation, Target};
 use crate::media::tests::made::media;
 use crate::media::tracks::TrackKind;
 use crate::player::framing::{ASPECT_RATIOS, CROPS};
+use crate::player_window::PlayerWindowHandle;
 use crate::ui::testing::{self, fixture};
-use crate::workspace::WorkspaceHandle;
 
 /// The block `window` has, once it has one and its file has opened.
-fn opened(window: WorkspaceHandle, cx: &mut VisualTestContext) -> Entity<Block> {
+fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Block> {
     let block = |cx: &TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.players().first().cloned())
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
             .unwrap()
     };
     let known = testing::wait_until(cx, |cx| {
@@ -45,14 +47,14 @@ fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppCon
     };
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.players())
+            .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
     let open = |cx: &mut VisualTestContext| {
         let before = players(cx).len();
         window
-            .update(cx, |workspace, _, cx| {
-                workspace.open_sources(vec![live()], cx)
+            .update(cx, |player_window, _, cx| {
+                player_window.open_sources(vec![live()], cx)
             })
             .unwrap();
         let opened = testing::wait_until(cx, |cx| players(cx).len() > before);
@@ -91,8 +93,8 @@ fn a_file_opened_again_shows_and_syncs_as_it_was_set_to(cx: &mut TestAppContext)
     let (window, mut cx) = testing::start(cx);
     let open = |cx: &mut VisualTestContext| {
         window
-            .update(cx, |workspace, _, cx| {
-                workspace.open_paths(vec![fixture("clip-subs.mkv")], cx)
+            .update(cx, |player_window, _, cx| {
+                player_window.open_paths(vec![fixture("clip-subs.mkv")], cx)
             })
             .unwrap();
         opened(window, cx)
@@ -178,8 +180,8 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
     });
     let [first, _] = episodes_in_languages();
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![first], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![first], cx)
         })
         .unwrap();
     let block = opened(window, &mut cx);
@@ -258,8 +260,8 @@ fn the_next_episode_plays_once_one_ends_as_settings_say(cx: &mut TestAppContext)
     let (first, _) = testing::episodes();
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![first], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![first], cx)
         })
         .unwrap();
     let block = opened(window, &mut cx);
@@ -329,8 +331,8 @@ fn the_next_episode_plays_once_one_ends_as_settings_say(cx: &mut TestAppContext)
 fn subtitles_are_told_how_the_video_is_encoded(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![fixture("clip.mp4")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
     let block = opened(window, &mut cx);
@@ -350,8 +352,8 @@ fn subtitles_are_told_how_the_video_is_encoded(cx: &mut TestAppContext) {
 fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![crate::media::tests::forced_media()], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![crate::media::tests::forced_media()], cx)
         })
         .unwrap();
     let block = opened(window, &mut cx);
@@ -435,8 +437,8 @@ fn text_subtitles_show_whole(cx: &mut TestAppContext) {
         });
     });
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
     let block = opened(window, &mut cx);
@@ -468,8 +470,8 @@ fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppCon
     std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
     std::fs::write(&broken, b"not a video, nor anything else").unwrap();
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![broken, fixture("tone.m4a")], cx);
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![broken, fixture("tone.m4a")], cx);
         })
         .unwrap();
     let block = opened_or_failed(window, &mut cx);
@@ -488,10 +490,12 @@ fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppCon
 
 /// The block `window` has, once it has one and its file has opened or
 /// failed to.
-fn opened_or_failed(window: WorkspaceHandle, cx: &mut VisualTestContext) -> Entity<Block> {
+fn opened_or_failed(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Block> {
     let block = |cx: &TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.players().first().cloned())
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
             .unwrap()
     };
     let done = testing::wait_until(cx, |cx| {

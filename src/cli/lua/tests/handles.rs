@@ -168,7 +168,7 @@ fn a_script_holds_a_block_or_a_window_and_calls_its_commands_on_it(cx: &mut Test
     );
     let opened = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 2
     });

@@ -48,10 +48,10 @@ use super::theme::text::TextStyle;
 use super::theme::{Theme, radius};
 use crate::api::socket::NotListening;
 use crate::cast::Casting;
-use crate::settings::Settings;
-use crate::workspace::{
+use crate::player_window::{
     float_with_players, note_settings_place, save_settings_place, settings_place,
 };
+use crate::settings::Settings;
 
 /// A pane of the Settings window, and its entry in the sidebar.
 trait Pane {

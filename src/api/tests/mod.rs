@@ -10,11 +10,11 @@ use serde_json::json;
 use super::registry::{self, Scope};
 use super::*;
 use crate::player::Block;
+use crate::player_window::PlayerWindow;
+use crate::player_window::PlayerWindowHandle;
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
-use crate::workspace::WorkspaceHandle;
 
 mod scopes;
 mod tells;
@@ -275,16 +275,22 @@ fn an_invocation_reads_and_writes_as_json() {
 }
 
 /// The players in `window`, in grid order.
-fn players(window: WorkspaceHandle, cx: &mut VisualTestContext) -> Vec<Entity<Block>> {
+fn players(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Vec<Entity<Block>> {
     TestAppContext::update(cx, |cx| window.read(cx).unwrap().players())
 }
 
 /// Open `files` in `window`, and wait for its blocks and what's in them to
 /// be known.
-fn open(window: WorkspaceHandle, files: &[&str], cx: &mut VisualTestContext) -> Vec<Entity<Block>> {
+fn open(
+    window: PlayerWindowHandle,
+    files: &[&str],
+    cx: &mut VisualTestContext,
+) -> Vec<Entity<Block>> {
     let paths = files.iter().map(|file| fixture(file)).collect();
     window
-        .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
         .unwrap();
     let opened = testing::wait_until(cx, |cx| {
         TestAppContext::update(cx, |cx| {
@@ -391,7 +397,7 @@ fn a_command_aimed_at_a_block_acts_on_it_not_on_the_one_in_front(cx: &mut TestAp
 
     // Another window, behind the first, as the test platform leaves it.
     let back = cx
-        .update(|_, cx| Workspace::open_window(WINDOW_SIZE, cx))
+        .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
         .unwrap();
     let [other] = <[_; 1]>::try_from(open(back, &["tone.m4a"], &mut cx))
         .ok()
@@ -435,7 +441,7 @@ fn a_command_aimed_at_a_block_acts_on_it_not_on_the_one_in_front(cx: &mut TestAp
         run_now(Invocation::new("app.settings.open"), &mut cx).unwrap();
     }
     let settings = TestAppContext::update(&cx, |cx| cx.active_window());
-    assert!(settings.is_some_and(|window| WorkspaceHandle::of(window).is_none()));
+    assert!(settings.is_some_and(|window| PlayerWindowHandle::of(window).is_none()));
     assert_eq!(in_front(&mut cx), Some(back), "behind Settings");
     run_now(mute().on_block("1"), &mut cx).unwrap();
     assert!(!muted(&other, &mut cx));
@@ -483,7 +489,7 @@ fn goes_to_a_chapter_by_its_number(cx: &mut TestAppContext) {
 fn closes_the_window_in_front_settings_too_or_the_one_named(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     let back = cx
-        .update(|_, cx| Workspace::open_window(WINDOW_SIZE, cx))
+        .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
         .unwrap();
     TestAppContext::update(&cx, SettingsView::open_window);
     let settings = cx

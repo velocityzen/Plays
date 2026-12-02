@@ -9,11 +9,11 @@ use super::{COMMAND, Palette, State, recents};
 use crate::api::{self, Invocation, Source, Target};
 use crate::app::player_windows;
 use crate::files::Folder;
+use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
 use crate::ui::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::palette::{CHECK_WIDTH, FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
-use crate::workspace::WorkspaceHandle;
 
 /// Open the palette over the window in front with its keys.
 pub(super) fn open_palette(cx: &mut VisualTestContext) {
@@ -21,15 +21,18 @@ pub(super) fn open_palette(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-pub(super) fn palette(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<Entity<Palette>> {
+pub(super) fn palette(
+    window: PlayerWindowHandle,
+    cx: &VisualTestContext,
+) -> Option<Entity<Palette>> {
     window
-        .read_with(cx, |workspace, _| workspace.palette())
+        .read_with(cx, |player_window, _| player_window.palette())
         .unwrap()
 }
 
 /// What `f` reads of the palette over `window`, which is up.
 pub(super) fn read<R>(
-    window: WorkspaceHandle,
+    window: PlayerWindowHandle,
     cx: &VisualTestContext,
     f: impl FnOnce(&Palette) -> R,
 ) -> R {
@@ -37,14 +40,14 @@ pub(super) fn read<R>(
     palette.read_with(cx, |palette, _| f(palette))
 }
 
-pub(super) fn listed(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<String> {
+pub(super) fn listed(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<String> {
     read(window, cx, Palette::listed)
 }
 
 /// Each heading the palette over `window` shows, and what it lists under
 /// it: with no headings, all of it under "".
 pub(super) fn sections(
-    window: WorkspaceHandle,
+    window: PlayerWindowHandle,
     cx: &VisualTestContext,
 ) -> Vec<(String, Vec<String>)> {
     read(window, cx, Palette::sections)
@@ -97,11 +100,11 @@ pub(super) fn ran(cx: &mut VisualTestContext) -> Vec<Invocation> {
 }
 
 /// The API's name for `window`, as a target.
-pub(super) fn aimed_at(window: WorkspaceHandle, cx: &VisualTestContext) -> Target {
+pub(super) fn aimed_at(window: PlayerWindowHandle, cx: &VisualTestContext) -> Target {
     Target {
         window: Some(
             window
-                .read_with(cx, |workspace, _| workspace.id().to_string())
+                .read_with(cx, |player_window, _| player_window.id().to_string())
                 .unwrap(),
         ),
         block: None,
@@ -109,15 +112,17 @@ pub(super) fn aimed_at(window: WorkspaceHandle, cx: &VisualTestContext) -> Targe
 }
 
 /// Open the fixtures `files` into `window`, and wait until they have.
-pub(super) fn open(window: WorkspaceHandle, cx: &mut VisualTestContext, files: &[&str]) {
+pub(super) fn open(window: PlayerWindowHandle, cx: &mut VisualTestContext, files: &[&str]) {
     let paths = files.iter().map(|file| fixture(file)).collect();
     window
-        .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
         .unwrap();
     let opened = wait_until(cx, |cx| {
         window
-            .read_with(cx, |workspace, cx| {
-                let players = workspace.players();
+            .read_with(cx, |player_window, cx| {
+                let players = player_window.players();
                 players.len() == files.len()
                     && players
                         .iter()
@@ -291,8 +296,8 @@ fn the_all_commands_run_from_it_aimed_at_no_window_as_they_reach_every_one(
         [Invocation::new("app.playback.play").from(Source::Palette)]
     );
     let playing = window
-        .read_with(&cx, |workspace, cx| {
-            workspace.players()[0].read(cx).is_playing()
+        .read_with(&cx, |player_window, cx| {
+            player_window.players()[0].read(cx).is_playing()
         })
         .unwrap();
     assert!(playing, "it ran");
@@ -339,8 +344,8 @@ fn a_command_taking_a_choice_asks_for_it_from_a_list(cx: &mut TestAppContext) {
     went.target = aimed_at(window, &cx);
     assert_eq!(ran(&mut cx), [went]);
     let position = window
-        .read_with(&cx, |workspace, cx| {
-            workspace.players()[0].read(cx).position()
+        .read_with(&cx, |player_window, cx| {
+            player_window.players()[0].read(cx).position()
         })
         .unwrap();
     assert!((position - 1.4).abs() < 1e-6, "at {position}");
@@ -835,7 +840,7 @@ fn its_text_is_as_big_as_in_menus_and_settings(cx: &mut TestAppContext) {
 }
 
 /// Which of `ids` it lists first.
-fn listed_first_of(window: WorkspaceHandle, cx: &VisualTestContext, ids: &[&str]) -> String {
+fn listed_first_of(window: PlayerWindowHandle, cx: &VisualTestContext, ids: &[&str]) -> String {
     listed(window, cx)
         .into_iter()
         .find(|listed| ids.contains(&listed.as_str()))
@@ -954,8 +959,8 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
 
     let looked = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, cx| {
-                workspace.players()[0].read(cx).knows_neighbors()
+            .read_with(cx, |player_window, cx| {
+                player_window.players()[0].read(cx).knows_neighbors()
             })
             .unwrap()
     });

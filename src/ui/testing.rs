@@ -18,11 +18,11 @@ use gpui::{
 use crate::app;
 use crate::media::tests::made::{made_from, media};
 use crate::player::{Block, BlockView};
+use crate::player_window::PlayerWindow;
+use crate::player_window::PlayerWindowHandle;
 use crate::ui::about::AboutView;
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
-use crate::workspace::WorkspaceHandle;
 
 /// How long a file in `tests/fixtures` may take to open, or to start
 /// playing.
@@ -116,10 +116,10 @@ pub fn episodes() -> (PathBuf, PathBuf) {
 
 /// The app as it starts (default settings, silent audio), and its first
 /// window, empty and in front.
-pub fn start(cx: &mut TestAppContext) -> (WorkspaceHandle, VisualTestContext) {
+pub fn start(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
     cx.update(app::set_up_for_tests);
     let window = cx
-        .update(|cx| Workspace::open_window(WINDOW_SIZE, cx))
+        .update(|cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
         .expect("opening a window");
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     // The test platform doesn't bring new windows to the front.
@@ -186,7 +186,7 @@ fn draw(cx: &mut VisualTestContext) {
 /// them: ticking each, as the window does while it doesn't draw, which
 /// the test platform does only when asked. One set to play starts once
 /// what it plays from is there.
-pub fn all_started(window: WorkspaceHandle, count: usize, cx: &mut TestAppContext) -> bool {
+pub fn all_started(window: PlayerWindowHandle, count: usize, cx: &mut TestAppContext) -> bool {
     window
         .view()
         .update(cx, |view, _, cx| {
@@ -196,8 +196,8 @@ pub fn all_started(window: WorkspaceHandle, count: usize, cx: &mut TestAppContex
         })
         .unwrap();
     window
-        .read_with(cx, |workspace, cx| {
-            let players = workspace.players();
+        .read_with(cx, |player_window, cx| {
+            let players = player_window.players();
             players.len() == count && players.iter().all(|block| block.read(cx).has_started())
         })
         .unwrap()
@@ -205,7 +205,7 @@ pub fn all_started(window: WorkspaceHandle, count: usize, cx: &mut TestAppContex
 
 /// What draws `block` in `window`.
 pub fn view_of(
-    window: WorkspaceHandle,
+    window: PlayerWindowHandle,
     block: &Entity<Block>,
     cx: &VisualTestContext,
 ) -> Entity<BlockView> {

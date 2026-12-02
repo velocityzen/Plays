@@ -514,7 +514,7 @@ impl Playback {
     }
 }
 
-/// The block's playback, as the workspace, the menus and the shortcuts
+/// The block's playback, as the player window, the menus and the shortcuts
 /// reach it: each goes through `Playback`.
 impl Block {
     /// The player here, to read.

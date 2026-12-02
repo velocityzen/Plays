@@ -161,8 +161,8 @@ fn shown(cx: &mut VisualTestContext) -> Vec<&'static str> {
 fn a_narrow_block_shows_the_controls_wanted_most(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
     let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));

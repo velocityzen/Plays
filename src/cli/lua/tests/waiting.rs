@@ -198,7 +198,7 @@ fn a_wait_for_where_a_file_is_hears_positions(cx: &mut TestAppContext) {
     plays(&mut cx, &path, &["open", "tests/fixtures/clip.mp4"]);
     let opened = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
             == 1
     });

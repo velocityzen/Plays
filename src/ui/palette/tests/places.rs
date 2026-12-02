@@ -6,6 +6,8 @@ use serde_json::json;
 use super::Kind;
 use crate::api::{self, Invocation, Source, Target};
 use crate::files;
+use crate::player_window::PlayerWindow;
+use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::ui::palette::tests::{
     aimed_at, clear, open, open_palette, painted, palette, press_and_wait, ran, read, type_in,
@@ -13,8 +15,6 @@ use crate::ui::palette::tests::{
 use crate::ui::palette::{GO_TO, Palette, search};
 use crate::ui::testing::{self, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
-use crate::workspace::WorkspaceHandle;
 
 /// Open Go to… over the window in front with its keys.
 fn open_go_to(cx: &mut VisualTestContext) {
@@ -23,7 +23,7 @@ fn open_go_to(cx: &mut VisualTestContext) {
 }
 
 /// What it lists, by kind and name.
-fn places(window: WorkspaceHandle, cx: &VisualTestContext) -> Vec<(Kind, String)> {
+fn places(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<(Kind, String)> {
     read(window, cx, Palette::places_listed)
 }
 
@@ -37,21 +37,21 @@ fn of(listed: &[(Kind, String)], kind: Kind) -> Vec<&str> {
 }
 
 /// The file `window`'s front block plays.
-fn front_file(window: WorkspaceHandle, cx: &VisualTestContext) -> Option<String> {
+fn front_file(window: PlayerWindowHandle, cx: &VisualTestContext) -> Option<String> {
     window
-        .read_with(cx, |workspace, cx| {
-            let player = workspace.active_player()?;
+        .read_with(cx, |player_window, cx| {
+            let player = player_window.active_player()?;
             Some(files::name(player.read(cx).file()?))
         })
         .unwrap()
 }
 
 /// Wait until `window`'s front block has looked through its folder.
-fn wait_for_folder(window: WorkspaceHandle, cx: &mut VisualTestContext) {
+fn wait_for_folder(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
     let looked = wait_until(cx, |cx| {
         window
-            .read_with(cx, |workspace, cx| {
-                workspace
+            .read_with(cx, |player_window, cx| {
+                player_window
                     .active_player()
                     .is_some_and(|player| player.read(cx).knows_neighbors())
             })
@@ -61,10 +61,11 @@ fn wait_for_folder(window: WorkspaceHandle, cx: &mut VisualTestContext) {
 }
 
 /// A second window, labeled `label`, behind the first, and its target.
-fn second_window(label: &str, cx: &mut VisualTestContext) -> (WorkspaceHandle, Target) {
-    let second = TestAppContext::update(cx, |cx| Workspace::open_window(WINDOW_SIZE, cx)).unwrap();
+fn second_window(label: &str, cx: &mut VisualTestContext) -> (PlayerWindowHandle, Target) {
+    let second =
+        TestAppContext::update(cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
     let id = second
-        .read_with(cx, |workspace, _| workspace.id().to_string())
+        .read_with(cx, |player_window, _| player_window.id().to_string())
         .unwrap();
     let target = Target {
         window: Some(id),
@@ -86,13 +87,13 @@ fn its_keys_list_the_windows_their_blocks_the_files_in_the_folder_and_those_play
     let (stage, _) = second_window("Stage", &mut cx);
     // In front in its window, but not in this one.
     stage
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![fixture("tone.m4a")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("tone.m4a")], cx)
         })
         .unwrap();
     let opened = wait_until(&mut cx, |cx| {
         stage
-            .read_with(cx, |workspace, _| workspace.players().len() == 1)
+            .read_with(cx, |player_window, _| player_window.players().len() == 1)
             .unwrap()
     });
     assert!(opened);
@@ -259,8 +260,8 @@ fn return_goes_to_a_block_or_window_plays_a_file_in_the_folder_or_opens_one_play
         "clip.mp4"
     };
     let other_id = window
-        .read_with(&cx, |workspace, cx| {
-            workspace
+        .read_with(&cx, |player_window, cx| {
+            player_window
                 .players()
                 .into_iter()
                 .find(|player| player.read(cx).file().map(files::name).as_deref() == Some(other))
@@ -299,7 +300,7 @@ fn return_goes_to_a_block_or_window_plays_a_file_in_the_folder_or_opens_one_play
     assert_eq!(front_file(window, &cx).as_deref(), Some("clip-opus.mkv"));
     let blocks = |cx: &VisualTestContext| {
         window
-            .read_with(cx, |workspace, _| workspace.players().len())
+            .read_with(cx, |player_window, _| player_window.players().len())
             .unwrap()
     };
     assert_eq!(blocks(&cx), 2, "none added");
@@ -376,13 +377,15 @@ fn files_opened_or_played_in_place_are_noted_once_the_latest_first(cx: &mut Test
     // Another block with `file`, and wait until there are `blocks`.
     let add = |cx: &mut VisualTestContext, file: &str, blocks: usize| {
         window
-            .update(cx, |workspace, _, cx| {
-                workspace.open_paths(vec![fixture(file)], cx)
+            .update(cx, |player_window, _, cx| {
+                player_window.open_paths(vec![fixture(file)], cx)
             })
             .unwrap();
         let added = wait_until(cx, |cx| {
             window
-                .read_with(cx, |workspace, _| workspace.players().len() == blocks)
+                .read_with(cx, |player_window, _| {
+                    player_window.players().len() == blocks
+                })
                 .unwrap()
         });
         assert!(added, "{file} opens");
@@ -399,7 +402,7 @@ fn files_opened_or_played_in_place_are_noted_once_the_latest_first(cx: &mut Test
 
     // The next file in clip.mp4's folder, in its place.
     let block = window
-        .read_with(&cx, |workspace, _| workspace.players()[1].clone())
+        .read_with(&cx, |player_window, _| player_window.players()[1].clone())
         .unwrap();
     let looked = wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.knows_neighbors())

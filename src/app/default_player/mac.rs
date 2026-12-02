@@ -223,8 +223,8 @@ pub fn make(formats: Vec<&'static Format>, cx: &mut App) -> Task<Made> {
 /// whether it did (Use, not Keep); nothing when it's done already, as it is
 /// before macOS 12.
 fn ask(id: &str) -> Option<oneshot::Receiver<bool>> {
-    let workspace = NSWorkspace::sharedWorkspace();
-    let new_api = workspace
+    let player_window = NSWorkspace::sharedWorkspace();
+    let new_api = player_window
         .respondsToSelector(sel!(setDefaultApplicationAtURL:toOpenContentType:completionHandler:));
     // Found as it's asked for, as UTType is macOS 11's and Plays runs on 10.15.
     let Some(types) = AnyClass::get(c"UTType").filter(|_| new_api) else {
@@ -253,7 +253,7 @@ fn ask(id: &str) -> Option<oneshot::Receiver<bool>> {
     // thread, where `make` runs; it copies the block and keeps it until it
     // calls it.
     let () = unsafe {
-        msg_send![&workspace, setDefaultApplicationAtURL: &*app,
+        msg_send![&player_window, setDefaultApplicationAtURL: &*app,
             toOpenContentType: &*content_type,
             completionHandler: &*callback]
     };

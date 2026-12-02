@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::App;
 
-use crate::workspace::WorkspaceHandle;
+use crate::player_window::PlayerWindowHandle;
 
 /// How often what plays is looked at.
 const POLL: Duration = Duration::from_secs(1);
@@ -97,7 +97,7 @@ impl Keeping {
 fn playing(cx: &mut App) -> Awake {
     cx.windows()
         .into_iter()
-        .filter_map(WorkspaceHandle::of)
+        .filter_map(PlayerWindowHandle::of)
         .filter_map(|window| window.read(cx).ok().map(|w| w.keeps_awake(cx)))
         .max()
         .unwrap_or_default()

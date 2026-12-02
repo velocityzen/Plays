@@ -14,13 +14,13 @@ use crate::api::target::{self, Target};
 use crate::api::{self, Error};
 use crate::app::{AudioEngine, updates};
 use crate::media::Source;
+use crate::player_window::{Opening, PlayerWindow};
 use crate::recents;
 use crate::settings::{Panel, Settings, SeveralFiles};
 use crate::ui::about::{self, AboutView};
 use crate::ui::sentence::capitalized;
 use crate::ui::settings::{ABOUT, DEFAULT_PLAYER, SettingsView, ffmpeg_version};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::{Opening, Workspace};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
@@ -700,19 +700,19 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
         .collect::<Result<Vec<_>, _>>()?;
     let window = match target::window(target, cx) {
         Ok(window) => window,
-        Err(_) if target.window.is_none() => Workspace::open_window(WINDOW_SIZE, cx)
+        Err(_) if target.window.is_none() => PlayerWindow::open_window(WINDOW_SIZE, cx)
             .map_err(|err| Error::failed(format!("can't open a window: {err:#}")))?,
         Err(err) => return Err(err),
     };
     let made = window
-        .update(cx, |workspace, window, cx| {
+        .update(cx, |player_window, window, cx| {
             window.activate_window();
             let opening = Opening {
                 autoplay,
                 several_files,
                 kind: kind.map(Into::into),
             };
-            workspace.open_as(sources, opening, cx)
+            player_window.open_as(sources, opening, cx)
         })
         .map_err(|_| Error::failed("the window has closed"))?;
     let id = target::read(window, cx)?.id().to_string();

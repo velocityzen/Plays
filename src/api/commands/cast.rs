@@ -184,7 +184,9 @@ fn pair_with(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let device = find(args, block.read(cx).casting(), cx)?;
     window
-        .update(cx, |workspace, _, cx| workspace.pair(&block, device, cx))
+        .update(cx, |player_window, _, cx| {
+            player_window.pair(&block, device, cx)
+        })
         .map_err(|_| Error::failed("the window has closed"))?;
     done()
 }

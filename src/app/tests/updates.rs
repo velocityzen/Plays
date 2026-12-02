@@ -392,17 +392,19 @@ fn an_update_ready_isnt_said_with_notes_hidden(cx: &mut TestAppContext) {
 fn an_update_ready_is_said_over_the_block_keys_go_to_above_its_notes(cx: &mut TestAppContext) {
     let (window, mut visual) = testing::start(cx);
     window
-        .update(cx, |workspace, _, cx| {
-            workspace.open_paths(vec![testing::fixture("clip.mp4")], cx);
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip.mp4")], cx);
         })
         .unwrap();
     assert!(testing::wait_until(cx, |cx| {
         window
-            .read_with(cx, |workspace, _| workspace.active_player().is_some())
+            .read_with(cx, |player_window, _| {
+                player_window.active_player().is_some()
+            })
             .unwrap()
     }));
     let block = window
-        .read_with(cx, |workspace, _| workspace.active_player())
+        .read_with(cx, |player_window, _| player_window.active_player())
         .unwrap()
         .unwrap();
     let fake = Fake::finding(Some(found()));

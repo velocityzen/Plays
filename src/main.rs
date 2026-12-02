@@ -9,13 +9,13 @@ mod files;
 mod hotkeys;
 mod media;
 mod player;
+mod player_window;
 mod progress;
 mod recents;
 mod settings;
 #[cfg(test)]
 mod testing;
 mod ui;
-mod workspace;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

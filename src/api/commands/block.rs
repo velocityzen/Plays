@@ -13,8 +13,8 @@ use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
 use crate::player::Block;
+use crate::player_window::{Toward, block_label_taken};
 use crate::settings::{OverVideo, Panel};
-use crate::workspace::{Toward, block_label_taken};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
@@ -97,8 +97,8 @@ pub const COMMANDS: &[Spec] = &[
         "Close every file in the window. The window stays, empty.",
         Scope::Blocks,
         |_, target, cx| {
-            target::in_window(target, cx, |workspace, _, cx| {
-                workspace.close_all(cx);
+            target::in_window(target, cx, |player_window, _, cx| {
+                player_window.close_all(cx);
                 done()
             })
         },
@@ -124,7 +124,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.focus.left",
         "Focus Block to the Left",
         "Send keys to the block left of the one they go to.",
-        |workspace, _, cx| workspace.focus_block(Toward::Left, cx),
+        |player_window, _, cx| player_window.focus_block(Toward::Left, cx),
     )
     .tells(&["block.active_changed"])
     .setting("focus_left")
@@ -133,7 +133,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.focus.right",
         "Focus Block to the Right",
         "Send keys to the block right of the one they go to.",
-        |workspace, _, cx| workspace.focus_block(Toward::Right, cx),
+        |player_window, _, cx| player_window.focus_block(Toward::Right, cx),
     )
     .tells(&["block.active_changed"])
     .setting("focus_right")
@@ -142,7 +142,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.focus.up",
         "Focus Block Above",
         "Send keys to the block above the one they go to.",
-        |workspace, _, cx| workspace.focus_block(Toward::Up, cx),
+        |player_window, _, cx| player_window.focus_block(Toward::Up, cx),
     )
     .tells(&["block.active_changed"])
     .setting("focus_up")
@@ -151,7 +151,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.focus.down",
         "Focus Block Below",
         "Send keys to the block below the one they go to.",
-        |workspace, _, cx| workspace.focus_block(Toward::Down, cx),
+        |player_window, _, cx| player_window.focus_block(Toward::Down, cx),
     )
     .tells(&["block.active_changed"])
     .setting("focus_down")
@@ -160,7 +160,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.focus.previous",
         "Focus Previous Block",
         "Send keys to the block before the one they go to, the last before the first.",
-        |workspace, _, cx| workspace.focus_block(Toward::Previous, cx),
+        |player_window, _, cx| player_window.focus_block(Toward::Previous, cx),
     )
     .tells(&["block.active_changed"])
     .setting("focus_previous_block")
@@ -169,7 +169,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.focus.next",
         "Focus Next Block",
         "Send keys to the block after the one they go to, the first after the last.",
-        |workspace, _, cx| workspace.focus_block(Toward::Next, cx),
+        |player_window, _, cx| player_window.focus_block(Toward::Next, cx),
     )
     .tells(&["block.active_changed"])
     .setting("focus_next_block")
@@ -179,7 +179,7 @@ pub const COMMANDS: &[Spec] = &[
         "Go Back One Block",
         "Send keys to the block clicked or gone to before the one they go to; again, the \
          one before that, and so on, until something else is done.",
-        |workspace, _, cx| workspace.back_block(cx),
+        |player_window, _, cx| player_window.back_block(cx),
     )
     .tells(&["block.active_changed"])
     .keywords(&["history", "previous", "last", "return", "focus"]),
@@ -188,7 +188,7 @@ pub const COMMANDS: &[Spec] = &[
         "Go to Recent Block",
         "Send keys to the block clicked or gone to last but the one they go to; again, \
          back to that one.",
-        |workspace, _, cx| workspace.recent_block(cx),
+        |player_window, _, cx| player_window.recent_block(cx),
     )
     .tells(&["block.active_changed"])
     .keywords(&["history", "last", "toggle", "alternate", "switch", "focus"]),
@@ -196,7 +196,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.move.left",
         "Move Block Left",
         "Swap the block keys go to with the one to its left.",
-        |workspace, _, cx| workspace.move_front_block(Toward::Left, cx),
+        |player_window, _, cx| player_window.move_front_block(Toward::Left, cx),
     )
     .tells(&["window.layout_changed"])
     .setting("move_block_left")
@@ -205,7 +205,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.move.right",
         "Move Block Right",
         "Swap the block keys go to with the one to its right.",
-        |workspace, _, cx| workspace.move_front_block(Toward::Right, cx),
+        |player_window, _, cx| player_window.move_front_block(Toward::Right, cx),
     )
     .tells(&["window.layout_changed"])
     .setting("move_block_right")
@@ -214,7 +214,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.move.up",
         "Move Block Up",
         "Swap the block keys go to with the one above it.",
-        |workspace, _, cx| workspace.move_front_block(Toward::Up, cx),
+        |player_window, _, cx| player_window.move_front_block(Toward::Up, cx),
     )
     .tells(&["window.layout_changed"])
     .setting("move_block_up")
@@ -223,7 +223,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.move.down",
         "Move Block Down",
         "Swap the block keys go to with the one below it.",
-        |workspace, _, cx| workspace.move_front_block(Toward::Down, cx),
+        |player_window, _, cx| player_window.move_front_block(Toward::Down, cx),
     )
     .tells(&["window.layout_changed"])
     .setting("move_block_down")
@@ -670,7 +670,7 @@ fn close(_: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let id = Entity::entity_id(&block);
     window
-        .update(cx, |workspace, _, cx| workspace.close(id, cx))
+        .update(cx, |player_window, _, cx| player_window.close(id, cx))
         .map_err(|_| closed())?;
     done()
 }
@@ -681,7 +681,9 @@ fn close_others(_: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let id = Entity::entity_id(&block);
     window
-        .update(cx, |workspace, _, cx| workspace.close_others(id, cx))
+        .update(cx, |player_window, _, cx| {
+            player_window.close_others(id, cx)
+        })
         .map_err(|_| closed())?;
     done()
 }
@@ -700,9 +702,9 @@ fn rename(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let id = Entity::entity_id(&block);
     let Some(label) = label else {
         window
-            .update(cx, |workspace, window, cx| {
+            .update(cx, |player_window, window, cx| {
                 window.activate_window();
-                workspace.ask_for_block_label(id, window, cx);
+                player_window.ask_for_block_label(id, window, cx);
             })
             .map_err(|_| closed())?;
         return done();
@@ -735,7 +737,9 @@ fn zoom(_: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let id = Entity::entity_id(&block);
     window
-        .update(cx, |workspace, window, cx| workspace.zoom(id, window, cx))
+        .update(cx, |player_window, window, cx| {
+            player_window.zoom(id, window, cx)
+        })
         .map_err(|_| closed())?;
     done()
 }
@@ -745,8 +749,8 @@ fn focus(_: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let id = Entity::entity_id(&block);
     window
-        .update(cx, |workspace, window, cx| {
-            workspace.bring_block(id, cx);
+        .update(cx, |player_window, window, cx| {
+            player_window.bring_block(id, cx);
             window.activate_window();
         })
         .map_err(|_| closed())?;
@@ -769,8 +773,8 @@ fn put(args: Args, target: &Target, cx: &mut App) -> Outcome {
     }
     let id = Entity::entity_id(&block);
     window
-        .update(cx, |workspace, _, cx| {
-            workspace.move_block_to(id, position - 1, cx)
+        .update(cx, |player_window, _, cx| {
+            player_window.move_block_to(id, position - 1, cx)
         })
         .map_err(|_| closed())?;
     done()
@@ -796,11 +800,15 @@ fn send_to_window(args: Args, target: &Target, cx: &mut App) -> Outcome {
     }
     let id = Entity::entity_id(&block);
     let released = from
-        .update(cx, |workspace, _, cx| workspace.release_block(id, cx))
+        .update(cx, |player_window, _, cx| {
+            player_window.release_block(id, cx)
+        })
         .map_err(|_| closed())?;
     if let Some(view) = released {
-        to.update(cx, |workspace, _, cx| workspace.take_block(view, cx))
-            .map_err(|_| closed())?;
+        to.update(cx, |player_window, _, cx| {
+            player_window.take_block(view, cx)
+        })
+        .map_err(|_| closed())?;
     }
     done()
 }
@@ -810,8 +818,8 @@ fn move_to_new_window(_: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let id = Entity::entity_id(&block);
     let opened = window
-        .update(cx, |workspace, window, cx| {
-            workspace.move_to_new_window(id, window, cx)
+        .update(cx, |player_window, window, cx| {
+            player_window.move_to_new_window(id, window, cx)
         })
         .map_err(|_| closed())?
         .map_err(|err| Error::failed(format!("can't open a window: {err:#}")))?;

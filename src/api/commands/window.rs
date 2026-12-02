@@ -13,11 +13,11 @@ use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Invocation, Run, Source};
 use crate::app::{back_window, move_window, player_windows, recent_window, step_window};
+use crate::player_window::PlayerWindow;
 use crate::recents;
 use crate::settings::{FloatOnTop, OverVideo, Panel, Settings};
 use crate::ui::palette::{self, Listing};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
@@ -59,9 +59,9 @@ pub const COMMANDS: &[Spec] = &[
         "window.open_files",
         "Open…",
         "Choose files or folders to play in the window.",
-        |workspace, window, cx| {
+        |player_window, window, cx| {
             window.activate_window();
-            workspace.prompt_open(window, cx);
+            player_window.prompt_open(window, cx);
         },
     )
     .keywords(&["file", "folder", "add", "play"])
@@ -72,9 +72,9 @@ pub const COMMANDS: &[Spec] = &[
         "window.open_url",
         "Open URL…",
         "Type the URL of a stream to play in the window.",
-        |workspace, window, cx| {
+        |player_window, window, cx| {
             window.activate_window();
-            workspace.show_open_url(window, cx);
+            player_window.show_open_url(window, cx);
         },
     )
     .keywords(&["stream", "link", "network", "http", "rtsp"])
@@ -143,15 +143,15 @@ pub const COMMANDS: &[Spec] = &[
             Kind::Text,
             "What to call it; no two windows are called the same.",
         )],
-        |args, workspace, window, cx| {
+        |args, player_window, window, cx| {
             let Rename { label } = args.read()?;
             match label {
-                Some(label) => workspace
+                Some(label) => player_window
                     .set_label(&label, window, cx)
                     .map_err(|why| Error::bad_args(args.command, why))?,
                 None => {
                     window.activate_window();
-                    workspace.ask_for_label(window, cx);
+                    player_window.ask_for_label(window, cx);
                 }
             }
             done()
@@ -272,7 +272,7 @@ pub const COMMANDS: &[Spec] = &[
         "Match Video Size",
         "Size the window for its videos to show at their own size, as far as the screen \
          allows.",
-        |workspace, window, cx| workspace.match_video_size(window, cx),
+        |player_window, window, cx| player_window.match_video_size(window, cx),
     )
     .keywords(&["fit", "resize", "actual size"])
     .setting("match_video_size")
@@ -356,9 +356,9 @@ pub const COMMANDS: &[Spec] = &[
             Kind::Integer { min: 0 },
             "The display's id.",
         )],
-        |args, workspace, window, cx| {
+        |args, player_window, window, cx| {
             let OnDisplay { display } = args.read()?;
-            workspace.show_on_display(display, window, cx);
+            player_window.show_on_display(display, window, cx);
             done()
         },
     )
@@ -369,7 +369,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show/Hide All in Window",
         "Hide every panel over the video in each block in the window while the window \
          shows any, else show them all.",
-        |workspace, _, cx| switch_panel(Switch::Toggle, None, workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::Toggle, None, player_window, cx),
     )
     .tells(TELLS_ALL)
     .keywords(&["hide", "interface", "ui", "panels", "clean"])
@@ -379,7 +379,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show All in Window",
         "Show every panel over the video in each block in the window, and those opened \
          in it.",
-        |workspace, _, cx| switch_panel(Switch::On, None, workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::On, None, player_window, cx),
     )
     .tells(TELLS_ALL_ON)
     .keywords(&["interface", "ui", "panels"]),
@@ -388,7 +388,7 @@ pub const COMMANDS: &[Spec] = &[
         "Hide All in Window",
         "Hide every panel over the video in each block in the window, and those opened \
          in it.",
-        |workspace, _, cx| switch_panel(Switch::Off, None, workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::Off, None, player_window, cx),
     )
     .tells(TELLS_ALL_OFF)
     .keywords(&["interface", "ui", "panels", "clean"]),
@@ -398,17 +398,17 @@ pub const COMMANDS: &[Spec] = &[
         "Show the panels named over the video in each block in the window, and those \
          opened in it, and hide the rest.",
         &[PANELS_SHOWN],
-        |args, workspace, _, cx| {
+        |args, player_window, _, cx| {
             let ShowPanels { visible } = args.read()?;
-            workspace.show_over_video(OverVideo::showing(&visible), cx);
+            player_window.show_over_video(OverVideo::showing(&visible), cx);
             done()
         },
     )
     .tells(TELLS_ALL_OFF)
     .keywords(&["hide", "interface", "ui", "panels", "clean", "show"])
     .state(|target, cx| {
-        target::in_window(target, cx, |workspace, _, _| {
-            Ok(json!(workspace.over_video().visible()))
+        target::in_window(target, cx, |player_window, _, _| {
+            Ok(json!(player_window.over_video().visible()))
         })
     }),
     Spec::window(
@@ -416,7 +416,9 @@ pub const COMMANDS: &[Spec] = &[
         "Show/Hide Controls in Window",
         "Show the seek bar and buttons at the bottom of each block in the window, and \
          those opened in it, or hide them.",
-        |workspace, _, cx| switch_panel(Switch::Toggle, Some(panels::controls), workspace, cx),
+        |player_window, _, cx| {
+            switch_panel(Switch::Toggle, Some(panels::controls), player_window, cx)
+        },
     )
     .tells(&[
         "window.controls.on",
@@ -432,7 +434,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show Controls in Window",
         "Show the seek bar and buttons at the bottom of each block in the window, and \
          those opened in it.",
-        |workspace, _, cx| switch_panel(Switch::On, Some(panels::controls), workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::On, Some(panels::controls), player_window, cx),
     )
     .tells(&["window.controls.on", "block.controls.on"])
     .keywords(&["player controls", "seek bar", "bottom bar"]),
@@ -441,7 +443,7 @@ pub const COMMANDS: &[Spec] = &[
         "Hide Controls in Window",
         "Hide the seek bar and buttons at the bottom of each block in the window, and \
          those opened in it.",
-        |workspace, _, cx| switch_panel(Switch::Off, Some(panels::controls), workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::Off, Some(panels::controls), player_window, cx),
     )
     .tells(&["window.controls.off", "block.controls.off"])
     .keywords(&["player controls", "seek bar", "bottom bar"]),
@@ -450,7 +452,9 @@ pub const COMMANDS: &[Spec] = &[
         "Show/Hide Top Bar in Window",
         "Show the file's name and buttons at the top of each block in the window, and \
          those opened in it, or hide them.",
-        |workspace, _, cx| switch_panel(Switch::Toggle, Some(panels::top_bar), workspace, cx),
+        |player_window, _, cx| {
+            switch_panel(Switch::Toggle, Some(panels::top_bar), player_window, cx)
+        },
     )
     .tells(&[
         "window.top_bar.on",
@@ -466,7 +470,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show Top Bar in Window",
         "Show the file's name and buttons at the top of each block in the window, and \
          those opened in it.",
-        |workspace, _, cx| switch_panel(Switch::On, Some(panels::top_bar), workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::On, Some(panels::top_bar), player_window, cx),
     )
     .tells(&["window.top_bar.on", "block.top_bar.on"])
     .keywords(&["header", "title", "buttons"]),
@@ -475,7 +479,7 @@ pub const COMMANDS: &[Spec] = &[
         "Hide Top Bar in Window",
         "Hide the file's name and buttons at the top of each block in the window, and \
          those opened in it.",
-        |workspace, _, cx| switch_panel(Switch::Off, Some(panels::top_bar), workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::Off, Some(panels::top_bar), player_window, cx),
     )
     .tells(&["window.top_bar.off", "block.top_bar.off"])
     .keywords(&["header", "title", "buttons"]),
@@ -485,8 +489,13 @@ pub const COMMANDS: &[Spec] = &[
         "Show the reel of tracks a shortcut rolls to the audio, video or subtitles \
          picked, over each block in the window, and those opened in it, or switch \
          without it.",
-        |workspace, _, cx| {
-            switch_panel(Switch::Toggle, Some(panels::track_switcher), workspace, cx)
+        |player_window, _, cx| {
+            switch_panel(
+                Switch::Toggle,
+                Some(panels::track_switcher),
+                player_window,
+                cx,
+            )
         },
     )
     .tells(&[
@@ -503,7 +512,9 @@ pub const COMMANDS: &[Spec] = &[
         "Show Track Switcher in Window",
         "Show the reel of tracks a shortcut rolls to the audio, video or subtitles \
          picked, over each block in the window, and those opened in it.",
-        |workspace, _, cx| switch_panel(Switch::On, Some(panels::track_switcher), workspace, cx),
+        |player_window, _, cx| {
+            switch_panel(Switch::On, Some(panels::track_switcher), player_window, cx)
+        },
     )
     .tells(&["window.track_switcher.on", "block.track_switcher.on"])
     .keywords(&["reel", "streams", "audio track", "subtitle track"]),
@@ -512,7 +523,9 @@ pub const COMMANDS: &[Spec] = &[
         "Hide Track Switcher in Window",
         "Switch tracks without the reel in each block in the window, and those opened \
          in it.",
-        |workspace, _, cx| switch_panel(Switch::Off, Some(panels::track_switcher), workspace, cx),
+        |player_window, _, cx| {
+            switch_panel(Switch::Off, Some(panels::track_switcher), player_window, cx)
+        },
     )
     .tells(&["window.track_switcher.off", "block.track_switcher.off"])
     .keywords(&["reel", "streams", "audio track", "subtitle track"]),
@@ -521,7 +534,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show/Hide Notes in Window",
         "Show notes on what a shortcut changed, like the volume, over each block in the \
          window, and those opened in it, or not. Notes on what's wrong still show.",
-        |workspace, _, cx| switch_panel(Switch::Toggle, Some(panels::notes), workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::Toggle, Some(panels::notes), player_window, cx),
     )
     .tells(&[
         "window.notes.on",
@@ -537,7 +550,7 @@ pub const COMMANDS: &[Spec] = &[
         "Show Notes in Window",
         "Show notes on what a shortcut changed, like the volume, over each block in the \
          window, and those opened in it.",
-        |workspace, _, cx| switch_panel(Switch::On, Some(panels::notes), workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::On, Some(panels::notes), player_window, cx),
     )
     .tells(&["window.notes.on", "block.notes.on"])
     .keywords(&["osd", "on-screen display", "volume", "messages"]),
@@ -546,7 +559,7 @@ pub const COMMANDS: &[Spec] = &[
         "Hide Notes in Window",
         "Hide notes on what a shortcut changed over each block in the window, and those \
          opened in it. Notes on what's wrong still show.",
-        |workspace, _, cx| switch_panel(Switch::Off, Some(panels::notes), workspace, cx),
+        |player_window, _, cx| switch_panel(Switch::Off, Some(panels::notes), player_window, cx),
     )
     .tells(&["window.notes.off", "block.notes.off"])
     .keywords(&["osd", "on-screen display", "volume", "messages"]),
@@ -786,9 +799,9 @@ fn here(target: &Target, cx: &App) -> Result<Target, Error> {
 /// Show the palette listing `listing` over the window `here` names, and
 /// bring it to the front.
 fn show(listing: Listing, here: &Target, cx: &mut App) -> Outcome {
-    target::in_window(here, cx, |workspace, window, cx| {
+    target::in_window(here, cx, |player_window, window, cx| {
         window.activate_window();
-        workspace.show_palette(listing, window, cx);
+        player_window.show_palette(listing, window, cx);
         done()
     })
 }
@@ -827,19 +840,24 @@ fn inspect(_: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, at, _) = place(target, cx)?;
     let front =
         target::front_window(cx).is_some_and(|front| AnyWindowHandle::from(front) == window);
-    target::in_window(target, cx, |workspace, window, cx| {
-        Ok(Value::Object(workspace.inspect(at + 1, front, window, cx)))
+    target::in_window(target, cx, |player_window, window, cx| {
+        Ok(Value::Object(player_window.inspect(
+            at + 1,
+            front,
+            window,
+            cx,
+        )))
     })
 }
 
 /// Open an empty player window, in front.
 fn new_window(_: Args, cx: &mut App) -> Outcome {
-    let window = Workspace::open_window(WINDOW_SIZE, cx)
+    let window = PlayerWindow::open_window(WINDOW_SIZE, cx)
         .map_err(|err| Error::failed(format!("can't open a window: {err:#}")))?;
     let id = window
-        .update(cx, |workspace, window, _| {
+        .update(cx, |player_window, window, _| {
             window.activate_window();
-            workspace.id()
+            player_window.id()
         })
         .map_err(|_| Error::failed("the window has closed"))?;
     Ok(json!({"window": id.to_string()}))
@@ -960,22 +978,24 @@ pub fn show_on_display(id: u32) -> Run {
     Run::with("window.show_on_display", json!({"display": id}))
 }
 
-/// Show the panel `panel` picks over the video in `workspace`, and so in
+/// Show the panel `panel` picks over the video in `player_window`, and so in
 /// its blocks, or hide it, as `switch` says; with none, every panel.
 fn switch_panel(
     switch: Switch,
     panel: Option<Panel>,
-    workspace: &mut Workspace,
-    cx: &mut Context<Workspace>,
+    player_window: &mut PlayerWindow,
+    cx: &mut Context<PlayerWindow>,
 ) {
-    let shown = workspace.over_video().switched(panel, |on| switch.turn(on));
-    workspace.set_over_video(shown, cx);
+    let shown = player_window
+        .over_video()
+        .switched(panel, |on| switch.turn(on));
+    player_window.set_over_video(shown, cx);
 }
 
 /// Whether the window `target` names, or the one in front, shows the panel
 /// `panel` reads.
 fn shown_in_window(target: &Target, cx: &mut App, panel: fn(OverVideo) -> bool) -> Outcome {
-    target::in_window(target, cx, |workspace, _, _| {
-        Ok(json!(panel(workspace.over_video())))
+    target::in_window(target, cx, |player_window, _, _| {
+        Ok(json!(panel(player_window.over_video())))
     })
 }

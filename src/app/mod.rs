@@ -43,12 +43,12 @@ use crate::api::{self, Invocation};
 use crate::cast::{self, AppPairings, Casting, Pairings, Protocol};
 use crate::files::{self, Folder};
 use crate::media::{Source, picture};
+use crate::player_window::PlayerWindowHandle;
+use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
 use crate::progress::{self, Progress};
 use crate::settings::Settings;
 use crate::ui::theme::{UiFont, pick_ui_font, refresh_system_colors};
 use crate::ui::{blackout, displays};
-use crate::workspace::WorkspaceHandle;
-use crate::workspace::{Workspace, follow_over_video_settings, save_place_on_quit};
 
 /// How often quitting looks whether the devices cast to have stopped.
 const STOP_POLL: Duration = Duration::from_millis(5);
@@ -70,12 +70,14 @@ pub fn run(
     blackout::watch(cx);
     displays::watch(cx);
 
-    let window = Workspace::open_first_window(cx).expect("opening the first window");
+    let window = PlayerWindow::open_first_window(cx).expect("opening the first window");
     save_place_on_quit(cx);
 
     if !sources.is_empty() {
         window
-            .update(cx, |workspace, _, cx| workspace.open_sources(sources, cx))
+            .update(cx, |player_window, _, cx| {
+                player_window.open_sources(sources, cx)
+            })
             .ok();
     }
     open_from_system(cx, opened);
@@ -88,7 +90,7 @@ pub fn run(
     keep_progress(cx);
     stop_casts_on_quit(cx);
 
-    // Closing the last workspace window quits, even if the settings window is
+    // Closing the last player window quits, even if the settings window is
     // still open.
     cx.on_window_closed(|cx| {
         if api::front_window(cx).is_none() {
@@ -149,7 +151,7 @@ fn keep_progress(cx: &mut App) {
         let notes: Vec<progress::Note> = cx
             .windows()
             .into_iter()
-            .filter_map(WorkspaceHandle::of)
+            .filter_map(PlayerWindowHandle::of)
             .filter_map(|window| window.read(cx).ok().map(|w| w.progress(cx)))
             .flatten()
             .collect();
@@ -195,7 +197,7 @@ pub(crate) fn stop_all_casts(cx: &mut App) -> Vec<std::thread::JoinHandle<()>> {
     let mut stopping: Vec<_> = cx
         .windows()
         .into_iter()
-        .filter_map(WorkspaceHandle::of)
+        .filter_map(PlayerWindowHandle::of)
         .filter_map(|window| window.update(cx, |w, _, cx| w.stop_casts(cx)).ok())
         .flatten()
         .collect();
@@ -204,7 +206,7 @@ pub(crate) fn stop_all_casts(cx: &mut App) -> Vec<std::thread::JoinHandle<()>> {
 }
 
 /// Open what the system sends, files from Finder and links, in the
-/// workspace window in front (`app.open`).
+/// player window in front (`app.open`).
 fn open_from_system(cx: &mut App, mut opened: UnboundedReceiver<Vec<String>>) {
     cx.spawn(async move |cx| {
         while let Some(urls) = opened.next().await {

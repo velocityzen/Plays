@@ -169,10 +169,10 @@ fn app_open_answers_once_its_blocks_are_made_after_their_events(cx: &mut gpui::T
         (opened, heard, none.unwrap())
     });
     let (id, blocks) = window
-        .read_with(&cx, |workspace, cx| {
-            let blocks = workspace.players().into_iter();
+        .read_with(&cx, |player_window, cx| {
+            let blocks = player_window.players().into_iter();
             let blocks: Vec<String> = blocks.map(|view| view.read(cx).id().to_string()).collect();
-            (workspace.id().to_string(), blocks)
+            (player_window.id().to_string(), blocks)
         })
         .unwrap();
     assert_eq!(blocks.len(), 2);

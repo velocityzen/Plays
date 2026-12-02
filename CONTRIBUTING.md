@@ -273,9 +273,9 @@ mod tests;
 - Both are Hegel's (`hegeltest`). It keeps a failure in the crate's
   `.hegel/`, which isn't committed: a unit test of the fix, or a
   `#[hegel::explicit_test_case]`, keeps it.
-- Window tests are `workspace`'s, in `src/workspace/tests/`, a file
-  per feature; one named for a workspace code file, such as `screensaver`,
-  is that file's tests (`workspace::screensaver::tests`).
+- Window tests are `player_window`'s, in `src/player_window/tests/`, a
+  file per feature; one named for a code file there, such as
+  `screensaver`, is that file's tests (`player_window::screensaver::tests`).
 
 ### What's tested where
 
@@ -288,7 +288,7 @@ mod tests;
 - `src/player/tests/`: a block's controls, console, notes, playlist, delays, speed,
   skipping, framing, screenshots and their PQ and HLG math
 - `src/ui/blackout/tests/`: blacking out the other displays
-- `src/workspace/tests/`: whole windows, a file per feature
+- `src/player_window/tests/`: whole windows, a file per feature
 - `src/ui/settings/tests/`: Settings' panes, settings as commands, About
 - `src/ui/palette/tests/`: the command palette, Go to…, Change Shortcut
 - `src/app/tests/`: menus, the keymap, windows, audio devices, speakers, Bluetooth, updates

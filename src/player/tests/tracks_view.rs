@@ -17,13 +17,15 @@ fn menu(cx: &mut VisualTestContext) {
 fn bitmap_subtitles_showing_have_a_row_for_their_forced_events_alone(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![forced_media()], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![forced_media()], cx)
         })
         .unwrap();
     let block = |cx: &mut VisualTestContext| -> Option<Entity<Block>> {
         window
-            .read_with(cx, |workspace, _| workspace.players().first().cloned())
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
             .unwrap()
     };
     let alone = testing::wait_until(&mut cx, |cx| {

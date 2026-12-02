@@ -10,9 +10,9 @@ fn the_number_and_tab_keys_go_from_window_to_window_wherever_they_are_pressed() 
     bindings.extend(window_numbers());
     let keymap = Keymap::new(bindings);
     let root = KeyContext::new_with_defaults();
-    let mut workspace = KeyContext::default();
-    workspace.add("Workspace");
-    let in_a_player = [root.clone(), workspace];
+    let mut player_window = KeyContext::default();
+    player_window.add("PlayerWindow");
+    let in_a_player = [root.clone(), player_window];
     let in_settings = [root.clone(), KeyContext::parse("Settings").unwrap()];
     let recording = [root, KeyContext::parse("Settings Recording").unwrap()];
     // An empty player window sets none.

@@ -31,9 +31,9 @@ use crate::cast::AppPairings;
 use crate::cast::target::{Error as PairingError, Pairing};
 use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
+use crate::player_window::PlayerWindowHandle;
 use crate::settings::{AudioDevice, AudioOutputSettings, Settings};
 use crate::ui::pairing::StartPairing;
-use crate::workspace::WorkspaceHandle;
 
 /// How often a device that isn't connected is looked for.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
@@ -567,8 +567,8 @@ impl AudioEngine {
     fn ask_for_pin(device: AudioDevice, devices: Arc<Devices>, cx: &mut App) {
         let id = device.id.clone();
         let start: StartPairing = Arc::new(move || devices.pair(&id));
-        api::in_window_later(Target::default(), cx, move |workspace, _, cx| {
-            workspace.pair_output(device, start, cx);
+        api::in_window_later(Target::default(), cx, move |player_window, _, cx| {
+            player_window.pair_output(device, start, cx);
         });
     }
 
@@ -603,8 +603,8 @@ impl AudioEngine {
             Settings::update(cx, true, |settings| settings.audio_output.device = None);
         }
         let windows = cx.windows().into_iter();
-        for window in windows.filter_map(WorkspaceHandle::of) {
-            let _ = window.update(cx, |workspace, _, cx| workspace.unpick(id, cx));
+        for window in windows.filter_map(PlayerWindowHandle::of) {
+            let _ = window.update(cx, |player_window, _, cx| player_window.unpick(id, cx));
         }
     }
 

@@ -24,11 +24,11 @@ use crate::api;
 use crate::media::Source;
 use crate::media::tracks::TrackKind;
 use crate::player::Block;
+use crate::player_window::PlayerWindowHandle;
+use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::settings::{FloatOnTop, Settings};
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
-use crate::workspace::WorkspaceHandle;
-use crate::workspace::{TOOLBAR_SPACE, Workspace};
 
 /// How long a whole scenario may take.
 const SCENARIO_WAIT: Duration = Duration::from_secs(60);
@@ -41,7 +41,7 @@ const SETTLED: Duration = Duration::from_millis(500);
 const WATCH: Duration = Duration::from_secs(2);
 /// The fixtures play at 25 frames a second, and a window drawing shows
 /// each. One that doesn't, as when it is covered, moves on about 5 a
-/// second (`Workspace`'s background ticks).
+/// second (`PlayerWindow`'s background ticks).
 const MIN_FPS: f64 = 15.0;
 /// How far apart two frame times may be and still be the same frame.
 const SAME_FRAME: f64 = 0.001;
@@ -595,11 +595,11 @@ async fn windows(cx: &mut AsyncApp) -> Result<(), String> {
     open(cx, &["clip.mp4"]).await?;
     settle(cx).await?;
     let first = cx
-        .update(|cx| workspace(cx))
+        .update(|cx| in_front(cx))
         .map_err(|_| "the app went away")??
         .window_id();
     let second = cx
-        .update(|cx| Workspace::open_window(WINDOW_SIZE, cx))
+        .update(|cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
         .map_err(|_| "the app went away")?
         .map_err(|err| format!("can't open a second window: {err:#}"))?
         .window_id();
@@ -808,7 +808,7 @@ fn is_on_top(cx: &mut App, find: Find) -> bool {
 
 /// The player window.
 fn player_window(cx: &App) -> Option<AnyWindowHandle> {
-    workspace(cx).ok().map(AnyWindowHandle::from)
+    in_front(cx).ok().map(AnyWindowHandle::from)
 }
 
 /// The Settings window.
@@ -829,8 +829,10 @@ async fn open_paths(cx: &mut AsyncApp, files: Vec<PathBuf>) -> Result<(), String
     let count = files.len();
     let sources = files.into_iter().map(Source::from_arg).collect();
     cx.update(|cx| {
-        workspace(cx)?
-            .update(cx, |workspace, _, cx| workspace.open_sources(sources, cx))
+        in_front(cx)?
+            .update(cx, |player_window, _, cx| {
+                player_window.open_sources(sources, cx)
+            })
             .map_err(|_| "the window went away".to_string())
     })
     .map_err(|_| "the app went away")??;
@@ -861,7 +863,7 @@ async fn open_paths(cx: &mut AsyncApp, files: Vec<PathBuf>) -> Result<(), String
 /// then check that gpui lays it out at that size; its size.
 async fn settle(cx: &mut AsyncApp) -> Result<Size<Pixels>, String> {
     wait_for(cx, "the window to fit its files", |cx| {
-        workspace(cx).is_ok_and(|window| window.read(cx).is_ok_and(|w| !w.is_fitting()))
+        in_front(cx).is_ok_and(|window| window.read(cx).is_ok_and(|w| !w.is_fitting()))
     })
     .await?;
     let deadline = Instant::now() + WAIT;
@@ -893,7 +895,7 @@ async fn settle(cx: &mut AsyncApp) -> Result<Size<Pixels>, String> {
 /// The window's size as the system has it, and as gpui lays it out.
 fn sizes(cx: &mut AsyncApp) -> Result<(Size<Pixels>, Size<Pixels>), String> {
     cx.update(|cx| {
-        workspace(cx)?
+        in_front(cx)?
             .update(cx, |_, window, _| {
                 (window.bounds().size, window.viewport_size())
             })
@@ -1027,23 +1029,23 @@ fn with_player<R>(
     .map_err(|_| "the app went away".to_string())?
 }
 
-fn workspace(cx: &App) -> Result<WorkspaceHandle, String> {
+fn in_front(cx: &App) -> Result<PlayerWindowHandle, String> {
     api::front_window(cx).ok_or_else(|| "no window".to_string())
 }
 
 /// The window's blocks' players, in order.
 fn players(cx: &App) -> Vec<Entity<Block>> {
-    workspace(cx)
+    in_front(cx)
         .ok()
         .and_then(|window| window.read(cx).ok())
-        .map_or(Vec::new(), |workspace| workspace.players())
+        .map_or(Vec::new(), |player_window| player_window.players())
 }
 
 /// Press `key` in the window, as typed on the keyboard. Through the
 /// window, not its root view, which the key's action may update.
 fn press(cx: &mut AsyncApp, key: &str) -> Result<(), String> {
     let window = cx
-        .update(|cx| workspace(cx))
+        .update(|cx| in_front(cx))
         .map_err(|_| "the app went away")??;
     press_in(cx, window.into(), key)
 }

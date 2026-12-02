@@ -24,11 +24,11 @@ use crate::files;
 use crate::media::output::DeviceInfo;
 use crate::player::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::player::speed::{SPEEDS, speed_text};
+use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::settings::{AudioDevice, Settings};
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::theme::motion::DISPLAYS_POLL;
-use crate::workspace::WorkspaceHandle;
 
 /// Set the menu bar as things are now.
 pub(super) fn set_menus(cx: &mut App) {
@@ -518,14 +518,14 @@ impl MenuState {
         let (front, casting, follows, has_audio, chapters, blocks) = window
             .and_then(|handle| {
                 handle
-                    .update(cx, |workspace, window, cx| {
+                    .update(cx, |player_window, window, cx| {
                         (
                             displays::of(window, cx),
-                            workspace.active_casting(cx),
-                            workspace.display_sound().cloned(),
-                            workspace.active_has_audio(cx),
-                            workspace.active_chapters(cx).0,
-                            workspace.block_count(),
+                            player_window.active_casting(cx),
+                            player_window.display_sound().cloned(),
+                            player_window.active_has_audio(cx),
+                            player_window.active_chapters(cx).0,
+                            player_window.block_count(),
                         )
                     })
                     .ok()
@@ -536,11 +536,11 @@ impl MenuState {
             .enumerate()
             .filter(|(_, other)| window.is_none_or(|front| front.window_id() != other.window_id()))
             .filter_map(|(at, other)| {
-                let workspace = WorkspaceHandle::of(other)?.read(cx).ok()?;
-                let title = workspace
+                let player_window = PlayerWindowHandle::of(other)?.read(cx).ok()?;
+                let title = player_window
                     .label()
                     .map_or_else(|| format!("Window {}", at + 1), str::to_owned);
-                Some((workspace.id().to_string(), title))
+                Some((player_window.id().to_string(), title))
             })
             .collect();
         let (devices, speakers) = Casting::devices_for(cx, has_audio)

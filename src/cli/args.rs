@@ -171,7 +171,7 @@ pub enum Command {
                             plays completions nushell | save -f \
                             ($nu.user-autoload-dirs | first | path join plays.nu)\n  \
                             lua:  plays completions lua > plays.lua, beside the \
-                            scripts, or in a folder .luarc.json's workspace.library \
+                            scripts, or in a folder .luarc.json's player_window.library \
                             lists")]
     Completions { shell: Shell },
 }

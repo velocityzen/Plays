@@ -17,11 +17,11 @@ use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::files::{self, Folder};
 use crate::media::output::DeviceInfo;
+use crate::player_window::PlayerWindow;
+use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
-use crate::workspace::WorkspaceHandle;
 
 /// Commands not run here, and why. They say they tell nothing.
 const NOT_RUN: [(&str, &str); 3] = [
@@ -501,9 +501,9 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
 }
 
 /// Open `files` in a new player window, and wait for them to open.
-fn new_window(files: &[&str], cx: &mut TestAppContext) -> WorkspaceHandle {
+fn new_window(files: &[&str], cx: &mut TestAppContext) -> PlayerWindowHandle {
     let window = cx
-        .update(|cx| Workspace::open_window(WINDOW_SIZE, cx))
+        .update(|cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
         .unwrap();
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
@@ -526,7 +526,7 @@ fn world(settings: &Settings, device: &str, cx: &mut TestAppContext) -> World {
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     let back = back
-        .read_with(cx, |workspace, _| workspace.id().to_string())
+        .read_with(cx, |player_window, _| player_window.id().to_string())
         .unwrap();
     World {
         back,
@@ -540,8 +540,8 @@ fn all_open(cx: &mut TestAppContext) -> bool {
         let windows = cx.windows();
         windows
             .into_iter()
-            .filter_map(WorkspaceHandle::of)
-            .filter_map(|window| window.read(cx).ok().map(Workspace::players))
+            .filter_map(PlayerWindowHandle::of)
+            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
             .flatten()
             .all(|player| {
                 let player = player.read(cx).player();
@@ -556,8 +556,8 @@ fn all_moved(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| {
         cx.windows()
             .into_iter()
-            .filter_map(WorkspaceHandle::of)
-            .filter_map(|window| window.read(cx).ok().map(Workspace::players))
+            .filter_map(PlayerWindowHandle::of)
+            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
             .flatten()
             .all(|player| {
                 let player = player.read(cx);

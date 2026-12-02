@@ -6,10 +6,10 @@ use gpui::{Bounds, TestAppContext, VisualTestContext};
 use super::*;
 use crate::api::Invocation;
 use crate::cast::fake::FakeTarget;
+use crate::player_window::PlayerWindow;
+use crate::player_window::PlayerWindowHandle;
 use crate::ui::testing::{self, OPEN_WAIT};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::workspace::Workspace;
-use crate::workspace::WorkspaceHandle;
 
 /// Each action item's name and whether it is checked.
 fn listed(menu: &Menu) -> Vec<(String, bool)> {
@@ -94,8 +94,8 @@ fn lists_the_displays_as_last_looked_at(cx: &mut TestAppContext) {
 fn the_chapters_menu_follows_the_block_in_front(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx)
         })
         .unwrap();
     let known = testing::wait_until(&mut cx, |cx| {
@@ -463,25 +463,25 @@ fn the_menus_know_the_blocks_in_front_and_the_other_windows(cx: &mut TestAppCont
     let (first, mut cx) = testing::start(cx);
     let now = |cx: &VisualTestContext| TestAppContext::update(cx, MenuState::now);
     let open = |cx: &mut VisualTestContext| {
-        TestAppContext::update(cx, |cx| Workspace::open_window(WINDOW_SIZE, cx)).unwrap()
+        TestAppContext::update(cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap()
     };
-    let name = |window: WorkspaceHandle, cx: &VisualTestContext| {
+    let name = |window: PlayerWindowHandle, cx: &VisualTestContext| {
         window
-            .read_with(cx, |workspace, _| workspace.id().to_string())
+            .read_with(cx, |player_window, _| player_window.id().to_string())
             .unwrap()
     };
     let second = open(&mut cx);
     let third = open(&mut cx);
     first
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![testing::fixture("clip.mp4")], cx);
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip.mp4")], cx);
         })
         .unwrap();
     cx.run_until_parked();
 
     let state = now(&cx);
     assert_eq!(state.blocks, 1, "the window in front's");
-    let others = |names: [(WorkspaceHandle, &str); 2], cx: &VisualTestContext| {
+    let others = |names: [(PlayerWindowHandle, &str); 2], cx: &VisualTestContext| {
         names.map(|(window, title)| (name(window, cx), title.to_owned()))
     };
     let expected = others([(second, "Window 2"), (third, "Window 3")], &cx);
@@ -491,8 +491,8 @@ fn the_menus_know_the_blocks_in_front_and_the_other_windows(cx: &mut TestAppCont
     );
 
     second
-        .update(&mut cx, |workspace, window, cx| {
-            workspace.set_label("Stage", window, cx)
+        .update(&mut cx, |player_window, window, cx| {
+            player_window.set_label("Stage", window, cx)
         })
         .unwrap()
         .unwrap();
@@ -511,7 +511,7 @@ fn the_menus_number_the_windows_as_they_open_and_close(cx: &mut TestAppContext) 
         })
     };
     let open = |cx: &mut VisualTestContext| {
-        TestAppContext::update(cx, |cx| Workspace::open_window(WINDOW_SIZE, cx)).unwrap()
+        TestAppContext::update(cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap()
     };
 
     open(&mut cx);
@@ -527,9 +527,9 @@ fn the_menus_number_the_windows_as_they_open_and_close(cx: &mut TestAppContext) 
 fn the_menus_follow_the_picture_of_the_block_in_front_at_once(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
+        .update(&mut cx, |player_window, _, cx| {
             let files = ["clip.mp4", "clip-ip.mkv"].map(testing::fixture);
-            workspace.open_paths(files.into(), cx)
+            player_window.open_paths(files.into(), cx)
         })
         .unwrap();
     let start = Instant::now();
@@ -543,8 +543,8 @@ fn the_menus_follow_the_picture_of_the_block_in_front_at_once(cx: &mut TestAppCo
         let known = testing::wait_until(&mut cx, |cx| {
             let mut known = false;
             window
-                .update(cx, |workspace, _, cx| {
-                    workspace.with_active(cx, |view, _| known = view.player().is_known())
+                .update(cx, |player_window, _, cx| {
+                    player_window.with_active(cx, |view, _| known = view.player().is_known())
                 })
                 .unwrap();
             known
@@ -889,8 +889,8 @@ fn lists_the_devices_with_video_and_checks_the_one_cast_to(cx: &mut TestAppConte
     fake.add("Kitchen", Shows::Sound);
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![testing::fixture("clip.mp4")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
         })
         .unwrap();
     let start = Instant::now();
@@ -909,8 +909,8 @@ fn lists_the_devices_with_video_and_checks_the_one_cast_to(cx: &mut TestAppConte
     assert_eq!(menu(&mut cx), [("Living Room".into(), false)]);
 
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.with_active(cx, |view, cx| view.cast_to(Some(tv.clone()), cx))
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.with_active(cx, |view, cx| view.cast_to(Some(tv.clone()), cx))
         })
         .unwrap();
     assert_eq!(menu(&mut cx), [("Living Room".into(), true)]);
@@ -925,16 +925,16 @@ fn open_with_devices(cx: &mut TestAppContext, file: &str) -> VisualTestContext {
     fake.add("Kitchen", Shows::Sound);
     cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![testing::fixture(file)], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture(file)], cx)
         })
         .unwrap();
     let start = Instant::now();
     let known = |cx: &mut VisualTestContext| {
         let mut known = false;
         window
-            .update(cx, |workspace, _, cx| {
-                workspace.with_active(cx, |view, _| known = view.player().is_known())
+            .update(cx, |player_window, _, cx| {
+                player_window.with_active(cx, |view, _| known = view.player().is_known())
             })
             .unwrap();
         known
@@ -994,10 +994,10 @@ fn audio_checks_the_speakers_the_window_in_front_follows(cx: &mut TestAppContext
 
     // Its sound cast to a speaker: as the block's menu says, not those.
     let kitchen = TestAppContext::update(&cx, MenuState::now).speakers[0].clone();
-    let window = WorkspaceHandle::of(cx.windows()[0]).unwrap();
+    let window = PlayerWindowHandle::of(cx.windows()[0]).unwrap();
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.with_active(cx, |view, cx| view.cast_to(Some(kitchen), cx))
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.with_active(cx, |view, cx| view.cast_to(Some(kitchen), cx))
         })
         .unwrap();
     cx.run_until_parked();
@@ -1059,8 +1059,8 @@ fn invocation(action: &dyn gpui::Action) -> api::Invocation {
 fn every_item_runs_a_command_titled_as_it_is(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx)
         })
         .unwrap();
     let known = testing::wait_until(&mut cx, |cx| {
@@ -1136,8 +1136,8 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
     assert!(enabled("app.quit", &mut cx));
 
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![testing::fixture("clip.mp4")], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
         })
         .unwrap();
     let opened = testing::wait_until(&mut cx, |cx| enabled("block.playback.play_pause", cx));

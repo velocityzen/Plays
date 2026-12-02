@@ -26,7 +26,7 @@ use super::theme::gallery::{
 };
 use super::theme::layout::TRAFFIC_LIGHTS;
 use super::theme::text::TextStyle;
-use crate::workspace::float_with_players;
+use crate::player_window::float_with_players;
 
 /// Every size, in the order each row shows them.
 const SIZES: [(ComponentSize, &str); 3] = [

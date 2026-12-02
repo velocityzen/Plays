@@ -12,9 +12,9 @@ use crate::media::tests::made::{kept, made_in};
 use crate::player::osd::Osd;
 use crate::player::playlist::Playlist;
 use crate::player::skip::{After, COUNTDOWN};
+use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
-use crate::workspace::WorkspaceHandle;
 
 /// `from`, copied as `name` in the media made for the tests, and again
 /// once it's made another way.
@@ -49,14 +49,18 @@ fn comes_to(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> b
 
 /// The block `window` opens `path` in, paused, once it's open and its
 /// folder looked through.
-fn opened(window: WorkspaceHandle, path: &Path, cx: &mut VisualTestContext) -> Entity<Block> {
+fn opened(window: PlayerWindowHandle, path: &Path, cx: &mut VisualTestContext) -> Entity<Block> {
     let paths = vec![path.to_owned()];
     window
-        .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
         .unwrap();
     let block = |cx: &TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.players().first().cloned())
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
             .unwrap()
     };
     let ready = testing::wait_until(cx, |cx| {
@@ -263,18 +267,22 @@ fn long_sound() -> Option<PathBuf> {
 /// The block `window` opens `first` in, paused at its start, `then` after
 /// it in its playlist.
 fn opened_before(
-    window: WorkspaceHandle,
+    window: PlayerWindowHandle,
     first: &Path,
     then: &Path,
     cx: &mut VisualTestContext,
 ) -> Entity<Block> {
     let paths = vec![first.to_owned()];
     window
-        .update(cx, |workspace, _, cx| workspace.open_paths(paths, cx))
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
         .unwrap();
     let block = |cx: &TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.players().first().cloned())
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
             .unwrap()
     };
     let ready = testing::wait_until(cx, |cx| block(cx).is_some());
@@ -557,13 +565,15 @@ fn a_file_without_a_playlist_goes_on_to_its_next_episode_as_settings_say(cx: &mu
     let (first, _) = testing::episodes();
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_paths(vec![first], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![first], cx)
         })
         .unwrap();
     let block = |cx: &TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.players().first().cloned())
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
             .unwrap()
     };
     assert!(testing::wait_until(&mut cx, |cx| block(cx).is_some()));

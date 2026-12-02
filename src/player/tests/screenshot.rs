@@ -265,13 +265,13 @@ fn a_live_stream_is_screenshotted_as_it_shows(cx: &mut TestAppContext) {
     let addr = http::serve(served.clone(), None);
     let source = Source::parse_url(&format!("http://{addr}/live.m3u8")).unwrap();
     window
-        .update(&mut cx, |workspace, _, cx| {
-            workspace.open_sources(vec![source], cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_sources(vec![source], cx)
         })
         .unwrap();
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |workspace, _| workspace.players())
+            .read_with(cx, |player_window, _| player_window.players())
             .unwrap()
     };
     assert!(

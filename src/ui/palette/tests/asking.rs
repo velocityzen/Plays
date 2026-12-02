@@ -102,7 +102,7 @@ fn the_speeds_are_listed_as_the_menu_lists_them_the_one_playing_picked(
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-subs.mkv"]);
     let block = window
-        .read_with(&cx, |workspace, _| workspace.players()[0].clone())
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
     block.update(&mut cx, |view, cx| view.set_speed(1.5, cx));
     let here = aimed_at(window, &cx);
