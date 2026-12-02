@@ -27,11 +27,20 @@ enum Light {
     DolbyVision,
 }
 
+/// What a scaler is made for: frames of a format, size and colours, made
+/// into `light`'s at `output`'s size. A frame of other ones needs another.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Key {
+    format: Pixel,
+    size: (u32, u32),
+    colors: Colors,
+    light: Light,
+    output: (u32, u32),
+}
+
 pub(in crate::media) struct Scaler {
     context: scaling::Context,
-    key: (Pixel, u32, u32, Light),
-    width: u32,
-    height: u32,
+    key: Key,
     output: frame::Video,
     /// For HDR frames, Dolby Vision's included (always PQ).
     tone_mapper: Option<hdr::ToneMapper>,
@@ -64,14 +73,20 @@ pub(in crate::media) fn convert_pixels(
         (None, Some(transfer)) => Light::Hdr(transfer),
         (None, None) => Light::Sdr,
     };
-    let key = (frame.format(), frame.width(), frame.height(), light);
-    if scaler.as_ref().is_none_or(|s| s.key != key) {
-        let (width, height) = output_size(
+    let key = Key {
+        format: frame.format(),
+        size: (frame.width(), frame.height()),
+        colors: Colors::of_frame(frame),
+        light,
+        output: output_size(
             frame.width(),
             frame.height(),
             frame.aspect_ratio(),
             max_short_side,
-        );
+        ),
+    };
+    let (width, height) = key.output;
+    if scaler.as_ref().is_none_or(|s| s.key != key) {
         let (format, tone_mapper) = match light {
             Light::Sdr => (Pixel::BGRA, None),
             Light::Hdr(transfer) => (Pixel::RGB48LE, Some(hdr::ToneMapper::new(transfer))),
@@ -81,9 +96,9 @@ pub(in crate::media) fn convert_pixels(
             ),
         };
         let mut context = scaling::Context::get(
-            key.0,
-            key.1,
-            key.2,
+            key.format,
+            frame.width(),
+            frame.height(),
             format,
             width,
             height,
@@ -98,15 +113,12 @@ pub(in crate::media) fn convert_pixels(
         *scaler = Some(Scaler {
             context,
             key,
-            width,
-            height,
             output: frame::Video::empty(),
             tone_mapper,
         });
     }
     let scaler = scaler.as_mut().expect("scaler was just created");
     let gamma = picture::gamma(light != Light::Sdr);
-    let (width, height) = (scaler.width, scaler.height);
     let Some(mapper) = &mut scaler.tone_mapper else {
         // SDR is scaled straight into the picture's own pixels.
         let mut pixels = scale_to_bgra(&mut scaler.context, frame, width, height)?;

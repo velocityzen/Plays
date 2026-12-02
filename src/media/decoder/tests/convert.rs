@@ -194,3 +194,53 @@ fn stretches_frames_by_their_pixels_shape_only_so_far() {
         (17736, 7482)
     );
 }
+
+#[test]
+fn a_frame_whose_pixels_change_shape_is_converted_to_its_own() {
+    ffmpeg::init().unwrap();
+    // PAL at 4:3, then at 16:9, with the one scaler.
+    let mut scaler = None;
+    let shaped = |sar| {
+        let mut frame = pattern(720, 576);
+        set_aspect(&mut frame, Some(sar));
+        frame
+    };
+    let (narrow, wide) = (shaped(Rational::new(16, 15)), shaped(Rational::new(64, 45)));
+    let first = convert_pixels(&mut scaler, None, &narrow).unwrap();
+    let then = convert_pixels(&mut scaler, None, &wide).unwrap();
+    assert_eq!((first.0, first.1), (768, 576));
+    assert_eq!((then.0, then.1), (1024, 576));
+    assert!(
+        then == convert_pixels(&mut None, None, &wide).unwrap(),
+        "converted as the frame before it was"
+    );
+}
+
+#[test]
+fn a_frame_whose_range_or_matrix_changes_is_converted_with_its_own() {
+    ffmpeg::init().unwrap();
+    let tagged = |space, range| {
+        let mut frame = pattern(64, 36);
+        frame.set_color_space(space);
+        frame.set_color_range(range);
+        frame
+    };
+    let frames = [
+        tagged(color::Space::BT709, color::Range::MPEG),
+        tagged(color::Space::BT709, color::Range::JPEG),
+        tagged(color::Space::BT470BG, color::Range::JPEG),
+        tagged(color::Space::BT709, color::Range::MPEG),
+    ];
+    let mut scaler = None;
+    let mut last: Option<Vec<u8>> = None;
+    for frame in &frames {
+        let pixels = convert_pixels(&mut scaler, None, frame).unwrap().2;
+        let own = convert_pixels(&mut None, None, frame).unwrap().2;
+        assert!(pixels == own, "converted as the frame before it was");
+        assert!(
+            last.as_ref() != Some(&pixels),
+            "the same as the frame before"
+        );
+        last = Some(pixels);
+    }
+}
