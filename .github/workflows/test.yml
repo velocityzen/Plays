@@ -48,7 +48,7 @@ jobs:
           sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
             libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
             libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libx11-xcb-dev libxcb1-dev ffmpeg
+            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers ffmpeg
       - name: FFmpeg
         run: script/build-ffmpeg
       - name: Clippy

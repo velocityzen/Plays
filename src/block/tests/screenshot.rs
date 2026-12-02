@@ -168,6 +168,10 @@ fn inked(picture: &Canvas, rows: std::ops::Range<usize>) -> usize {
 
 #[test]
 fn a_screenshots_subtitles_show_where_the_player_shows_them() {
+    if let Err(err) = gpui::OffscreenRenderer::new() {
+        skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+        return;
+    }
     // Upright: the bitmap high across the middle, the text at the bottom,
     // nothing between.
     let upright = subtitled((640, 360), 0);

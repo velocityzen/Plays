@@ -1106,6 +1106,10 @@ fn ink(pixels: &[[f32; 3]], width: usize) -> (f32, [usize; 4]) {
 #[cfg(not(target_os = "windows"))]
 #[test]
 fn subtitles_drawn_with_no_window_are_what_the_rasterizer_draws() {
+    if let Err(err) = gpui::OffscreenRenderer::new() {
+        skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+        return;
+    }
     let grey = f32::from(crate::render::testing::GREY) / 65535.0;
     let lines: [(&[(i32, &str)], bool); 5] = [
         (&[(0, "Plain words, two rows of them\\Nhere")], false),

@@ -200,6 +200,8 @@ script/check                        # all a change passes before a commit
   `lvp_icd.*.json` (`cargo test -p stream-server vulkan`). lavapipe imports
   them only where there's a `/dev/udmabuf`, which Apple's `container`
   hasn't; where nothing does, they're skipped, saying so.
+- Tests drawing subtitles off screen need a GPU, lavapipe's will do
+  (`mesa-vulkan-drivers`); where there's none, they're skipped, saying so.
 - Wayland's blackout covers are checked on the compositor
   `WAYLAND_DISPLAY` names, where it has layer-shell and two outputs or
   more: headless Sway, `WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2`;
