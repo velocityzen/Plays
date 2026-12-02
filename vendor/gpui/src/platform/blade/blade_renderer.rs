@@ -64,6 +64,7 @@ struct ShaderQuadsData {
     // Plays: see `ClipShape`.
     b_clip_shapes: gpu::BufferPiece,
     b_clip_edges: gpu::BufferPiece,
+    b_clip_bands: gpu::BufferPiece,
 }
 
 #[derive(blade_macros::ShaderData)]
@@ -110,6 +111,7 @@ struct ShaderMonoSpritesData {
     // Plays: see `ClipShape` and `Projection`.
     b_clip_shapes: gpu::BufferPiece,
     b_clip_edges: gpu::BufferPiece,
+    b_clip_bands: gpu::BufferPiece,
     b_projections: gpu::BufferPiece,
 }
 
@@ -122,6 +124,7 @@ struct ShaderPolySpritesData {
     // Plays: see `ClipShape` and `Projection`.
     b_clip_shapes: gpu::BufferPiece,
     b_clip_edges: gpu::BufferPiece,
+    b_clip_bands: gpu::BufferPiece,
     b_projections: gpu::BufferPiece,
 }
 
@@ -215,6 +218,7 @@ struct ShaderBlurLayData {
     t_blur_source: gpu::TextureView,
     b_clip_shapes: gpu::BufferPiece,
     b_clip_edges: gpu::BufferPiece,
+    b_clip_bands: gpu::BufferPiece,
 }
 
 /// Plays: what a shape's pass grows, as in shaders.wgsl: its region of the
@@ -1510,8 +1514,14 @@ impl BladeRenderer {
             [] => &one_edge[..],
             edges => edges,
         };
+        let one_band = [0u32];
+        let clip_bands = match scene.clip_bands.as_slice() {
+            [] => &one_band[..],
+            bands => bands,
+        };
         let b_clip_shapes = unsafe { self.instance_belt.alloc_typed(clip_shapes, &self.gpu) };
         let b_clip_edges = unsafe { self.instance_belt.alloc_typed(clip_edges, &self.gpu) };
+        let b_clip_bands = unsafe { self.instance_belt.alloc_typed(clip_bands, &self.gpu) };
         // And the projections sprites are drawn through.
         let one_projection = [ProjectionMatrix::default()];
         let projections = match scene.projections.as_slice() {
@@ -1554,6 +1564,7 @@ impl BladeRenderer {
                             b_quads: instance_buf,
                             b_clip_shapes,
                             b_clip_edges,
+                            b_clip_bands,
                         },
                     );
                     encoder.draw(0, 4, 0, quads.len() as u32);
@@ -1676,6 +1687,7 @@ impl BladeRenderer {
                             b_mono_sprites: instance_buf,
                             b_clip_shapes,
                             b_clip_edges,
+                            b_clip_bands,
                             b_projections,
                         },
                     );
@@ -1700,6 +1712,7 @@ impl BladeRenderer {
                             b_poly_sprites: instance_buf,
                             b_clip_shapes,
                             b_clip_edges,
+                            b_clip_bands,
                             b_projections,
                         },
                     );
@@ -1866,6 +1879,7 @@ impl BladeRenderer {
                                 t_blur_source: blurred,
                                 b_clip_shapes,
                                 b_clip_edges,
+                                b_clip_bands,
                             },
                         );
                         encoder.draw(0, 4, 0, 1);

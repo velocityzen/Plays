@@ -22,7 +22,8 @@ float4 distance_from_clip_rect_transformed(float2 unit_vertex, Bounds_ScaledPixe
                                Bounds_ScaledPixels clip_bounds, TransformationMatrix transformation);
 float clip_shape_alpha(float2 position, uint shape,
                        constant ClipShape *clip_shapes,
-                       constant ClipEdge *clip_edges);
+                       constant ClipEdge *clip_edges,
+                       constant uint *clip_bands);
 float clip_edge_right_of(ClipEdge edge, float right, float y);
 float4 premultiplied(float4 color);
 struct Projected {
@@ -119,11 +120,12 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
 // Plays: what a quad draws, unmultiplied.
 float4 quad_color(QuadFragmentInput input, constant Quad *quads,
                   constant ClipShape *clip_shapes,
-                  constant ClipEdge *clip_edges) {
+                  constant ClipEdge *clip_edges,
+                  constant uint *clip_bands) {
   Quad quad = quads[input.quad_id];
   // Plays: how much of it its clip shape lets show.
   float shown = clip_shape_alpha(input.position.xy, quad.clip_shape,
-                                 clip_shapes, clip_edges);
+                                 clip_shapes, clip_edges, clip_bands);
   float4 background_color = fill_color(quad.background, input.position.xy, quad.bounds,
     input.background_solid, input.background_color0, input.background_color1);
 
@@ -435,8 +437,10 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
                               constant ClipShape *clip_shapes
                               [[buffer(QuadInputIndex_ClipShapes)]],
                               constant ClipEdge *clip_edges
-                              [[buffer(QuadInputIndex_ClipEdges)]]) {
-  return quad_color(input, quads, clip_shapes, clip_edges);
+                              [[buffer(QuadInputIndex_ClipEdges)]],
+                              constant uint *clip_bands
+                              [[buffer(QuadInputIndex_ClipBands)]]) {
+  return quad_color(input, quads, clip_shapes, clip_edges, clip_bands);
 }
 
 // Plays: as one shape (see `BlurLayer` in scene.rs), premultiplied, as
@@ -447,8 +451,10 @@ fragment float4 quad_most_fragment(QuadFragmentInput input [[stage_in]],
                               constant ClipShape *clip_shapes
                               [[buffer(QuadInputIndex_ClipShapes)]],
                               constant ClipEdge *clip_edges
-                              [[buffer(QuadInputIndex_ClipEdges)]]) {
-  return premultiplied(quad_color(input, quads, clip_shapes, clip_edges));
+                              [[buffer(QuadInputIndex_ClipEdges)]],
+                              constant uint *clip_bands
+                              [[buffer(QuadInputIndex_ClipBands)]]) {
+  return premultiplied(quad_color(input, quads, clip_shapes, clip_edges, clip_bands));
 }
 
 // Returns the dash velocity of a corner given the dash velocity of the two
@@ -797,7 +803,8 @@ vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
 // Plays: what a glyph draws, unmultiplied.
 float4 monochrome_sprite_color(MonochromeSpriteFragmentInput input,
     constant MonochromeSprite *sprites, texture2d<float> atlas_texture,
-    constant ClipShape *clip_shapes, constant ClipEdge *clip_edges) {
+    constant ClipShape *clip_shapes, constant ClipEdge *clip_edges,
+    constant uint *clip_bands) {
   if (any(input.clip_distance < float4(0.0))) {
     return float4(0.0);
   }
@@ -809,7 +816,7 @@ float4 monochrome_sprite_color(MonochromeSpriteFragmentInput input,
   float4 color = input.color;
   // Plays: as much of it as its clip shape lets show.
   color.a *= sample.a * clip_shape_alpha(input.position.xy, input.clip_shape,
-                                         clip_shapes, clip_edges);
+                                         clip_shapes, clip_edges, clip_bands);
   return color;
 }
 
@@ -818,8 +825,9 @@ fragment float4 monochrome_sprite_fragment(
     constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
     constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
-    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
-  return monochrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges);
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]],
+    constant uint *clip_bands [[buffer(SpriteInputIndex_ClipBands)]]) {
+  return monochrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges, clip_bands);
 }
 
 // Plays: as one shape (see `BlurLayer` in scene.rs), premultiplied, as
@@ -829,8 +837,9 @@ fragment float4 monochrome_sprite_most_fragment(
     constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
     constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
-    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
-  return premultiplied(monochrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges));
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]],
+    constant uint *clip_bands [[buffer(SpriteInputIndex_ClipBands)]]) {
+  return premultiplied(monochrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges, clip_bands));
 }
 
 struct PolychromeSpriteVertexOutput {
@@ -889,7 +898,8 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
 // Plays: what an image draws, unmultiplied.
 float4 polychrome_sprite_color(PolychromeSpriteFragmentInput input,
     constant PolychromeSprite *sprites, texture2d<float> atlas_texture,
-    constant ClipShape *clip_shapes, constant ClipEdge *clip_edges) {
+    constant ClipShape *clip_shapes, constant ClipEdge *clip_edges,
+    constant uint *clip_bands) {
   PolychromeSprite sprite = sprites[input.sprite_id];
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
@@ -910,7 +920,7 @@ float4 polychrome_sprite_color(PolychromeSpriteFragmentInput input,
   }
   color.a *= sprite.opacity * saturate(0.5 - distance) *
              clip_shape_alpha(input.position.xy, sprite.clip_shape,
-                              clip_shapes, clip_edges);
+                              clip_shapes, clip_edges, clip_bands);
   return color;
 }
 
@@ -919,8 +929,9 @@ fragment float4 polychrome_sprite_fragment(
     constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
     constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
-    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
-  return polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges);
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]],
+    constant uint *clip_bands [[buffer(SpriteInputIndex_ClipBands)]]) {
+  return polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges, clip_bands);
 }
 
 // Plays: as one shape (see `BlurLayer` in scene.rs), premultiplied, as
@@ -930,8 +941,9 @@ fragment float4 polychrome_sprite_most_fragment(
     constant PolychromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]],
     constant ClipShape *clip_shapes [[buffer(SpriteInputIndex_ClipShapes)]],
-    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]]) {
-  return premultiplied(polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges));
+    constant ClipEdge *clip_edges [[buffer(SpriteInputIndex_ClipEdges)]],
+    constant uint *clip_bands [[buffer(SpriteInputIndex_ClipBands)]]) {
+  return premultiplied(polychrome_sprite_color(input, sprites, atlas_texture, clip_shapes, clip_edges, clip_bands));
 }
 
 struct PathRasterizationVertexOutput {
@@ -1991,7 +2003,8 @@ fragment float4 backdrop_fragment(
 // don't. See `ClipShape`.
 float clip_shape_alpha(float2 position, uint shape,
                        constant ClipShape *clip_shapes,
-                       constant ClipEdge *clip_edges) {
+                       constant ClipEdge *clip_edges,
+                       constant uint *clip_bands) {
   float2 corner = floor(position);
   float shown = 1.0;
   // It and each it's within, out to the outermost, each numbered lower.
@@ -2002,9 +2015,13 @@ float clip_shape_alpha(float2 position, uint shape,
     float2 end = origin + float2(clip.bounds.size.width, clip.bounds.size.height);
     float covered = 0.0;
     if (all(corner + 1.0 > origin) && all(corner < end)) {
+      // The edges its band crosses, the others covering none of its row.
+      uint band = (uint)(corner.y - floor(origin.y)) / clip.rows;
+      uint first = clip_bands[clip.bands + band];
+      uint last = clip_bands[clip.bands + band + 1];
       float sum = 0.0;
-      for (uint i = clip.start; i < clip.start + clip.count; i++) {
-        sum += clip_edge_right_of(clip_edges[i], corner.x + 1.0, corner.y);
+      for (uint i = first; i < last; i++) {
+        sum += clip_edge_right_of(clip_edges[clip_bands[i]], corner.x + 1.0, corner.y);
       }
       covered = min(abs(sum), 1.0);
     }
@@ -2174,10 +2191,11 @@ fragment float4 blur_lay_fragment(
     constant BlurLayParams *params [[buffer(BlurLayInputIndex_Params)]],
     texture2d<float> blurred [[texture(BlurLayInputIndex_Source)]],
     constant ClipShape *clip_shapes [[buffer(BlurLayInputIndex_ClipShapes)]],
-    constant ClipEdge *clip_edges [[buffer(BlurLayInputIndex_ClipEdges)]]) {
+    constant ClipEdge *clip_edges [[buffer(BlurLayInputIndex_ClipEdges)]],
+    constant uint *clip_bands [[buffer(BlurLayInputIndex_ClipBands)]]) {
   float4 color = blurred.read(uint2(input.position.xy));
   float shown = clip_shape_alpha(input.position.xy, params->clip_shape,
-                                 clip_shapes, clip_edges);
+                                 clip_shapes, clip_edges, clip_bands);
   return float4(color.rgb, min(color.a, 1.0)) * shown;
 }
 

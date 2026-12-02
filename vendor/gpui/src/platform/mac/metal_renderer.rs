@@ -734,23 +734,24 @@ impl MetalRenderer {
         // projections sprites are drawn through, for the whole frame.
         let shapes = write_instances(&scene.clip_shapes, instance_buffer, &mut instance_offset);
         let edges = write_instances(&scene.clip_edges, instance_buffer, &mut instance_offset);
+        let bands = write_instances(&scene.clip_bands, instance_buffer, &mut instance_offset);
         let projections =
             write_instances(&scene.projections, instance_buffer, &mut instance_offset);
-        let clip_shapes =
-            shapes
-                .zip(edges)
-                .zip(projections)
-                .map(|((shapes, edges), projections)| ClipShapesAt {
-                    shapes,
-                    edges,
-                    projections,
-                });
+        let clip_shapes = shapes.zip(edges).zip(bands).zip(projections).map(
+            |(((shapes, edges), bands), projections)| ClipShapesAt {
+                shapes,
+                edges,
+                bands,
+                projections,
+            },
+        );
         let Some(clip_shapes) = clip_shapes else {
             command_encoder.end_encoding();
             anyhow::bail!(
-                "scene too large: {} clip shapes, {} clip edges, {} projections",
+                "scene too large: {} clip shapes, {} clip edges, {} in their bands, {} projections",
                 scene.clip_shapes.len(),
                 scene.clip_edges.len(),
+                scene.clip_bands.len(),
                 scene.projections.len(),
             );
         };
@@ -1228,6 +1229,7 @@ impl MetalRenderer {
             (
                 QuadInputIndex::ClipShapes as u64,
                 QuadInputIndex::ClipEdges as u64,
+                QuadInputIndex::ClipBands as u64,
             ),
         );
 
@@ -1477,6 +1479,7 @@ impl MetalRenderer {
             (
                 SpriteInputIndex::ClipShapes as u64,
                 SpriteInputIndex::ClipEdges as u64,
+                SpriteInputIndex::ClipBands as u64,
             ),
         );
         command_encoder.set_vertex_buffer(
@@ -1558,6 +1561,7 @@ impl MetalRenderer {
             (
                 SpriteInputIndex::ClipShapes as u64,
                 SpriteInputIndex::ClipEdges as u64,
+                SpriteInputIndex::ClipBands as u64,
             ),
         );
         command_encoder.set_vertex_buffer(
@@ -1954,6 +1958,7 @@ impl MetalRenderer {
             (
                 BlurLayInputIndex::ClipShapes as u64,
                 BlurLayInputIndex::ClipEdges as u64,
+                BlurLayInputIndex::ClipBands as u64,
             ),
         );
         command_encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 6);
@@ -2422,13 +2427,14 @@ fn align_offset(offset: &mut usize) {
     *offset = (*offset).div_ceil(256) * 256;
 }
 
-/// Plays: where in the instance buffer a frame's clip shapes and their
-/// edges are, which its quads and sprites read, and the projections its
-/// sprites are drawn through.
+/// Plays: where in the instance buffer a frame's clip shapes, their edges
+/// and their bands are, which its quads and sprites read, and the
+/// projections its sprites are drawn through.
 #[derive(Clone, Copy)]
 struct ClipShapesAt {
     shapes: u64,
     edges: u64,
+    bands: u64,
     projections: u64,
 }
 
@@ -2456,17 +2462,18 @@ fn write_instances<T: Copy + Default>(
     Some(at as u64)
 }
 
-/// Plays: bind a frame's clip shapes and their edges, at `shapes` and
-/// `edges`, for a fragment shader.
+/// Plays: bind a frame's clip shapes, their edges and their bands, at
+/// `shapes`, `edges` and `bands`, for a fragment shader.
 fn bind_clip_shapes(
     command_encoder: &metal::RenderCommandEncoderRef,
     instance_buffer: &InstanceBuffer,
     at: ClipShapesAt,
-    (shapes, edges): (u64, u64),
+    (shapes, edges, bands): (u64, u64, u64),
 ) {
     let buffer = Some(&*instance_buffer.metal_buffer);
     command_encoder.set_fragment_buffer(shapes, buffer, at.shapes);
     command_encoder.set_fragment_buffer(edges, buffer, at.edges);
+    command_encoder.set_fragment_buffer(bands, buffer, at.bands);
 }
 
 #[repr(C)]
@@ -2484,6 +2491,7 @@ enum QuadInputIndex {
     /// Plays: see `ClipShape`.
     ClipShapes = 3,
     ClipEdges = 4,
+    ClipBands = 5,
 }
 
 /// Plays: see `Visualizer`.
@@ -2513,6 +2521,7 @@ enum SpriteInputIndex {
     ClipEdges = 6,
     /// Plays: see `Projection`.
     Projections = 7,
+    ClipBands = 8,
 }
 
 #[repr(C)]
@@ -2555,6 +2564,7 @@ enum BlurLayInputIndex {
     Source = 3,
     ClipShapes = 4,
     ClipEdges = 5,
+    ClipBands = 6,
 }
 
 /// Plays: a blur's kernel's weights, `BLUR_TAPS` and its middle, padded to

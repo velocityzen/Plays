@@ -51,6 +51,56 @@ fn gpus_clip_shapes_cover_pixels_as_screenshots_do() {
     }
 }
 
+/// A shape of many edges, many rows tall, starting partway down a pixel
+/// or at its top: the GPU goes by the edges each pixel's band of rows
+/// crosses, and covers each pixel as all of them do.
+#[test]
+fn gpus_many_edged_shapes_cover_pixels_as_screenshots_do() {
+    use gpui::{Background, DevicePixels, Hsla};
+
+    // A polygon from its top: its first corner straight above its middle.
+    let polygon = |[x, y]: [f32; 2], radius: f32, sides: usize, way: f32| -> Vec<[f32; 2]> {
+        (0..sides)
+            .map(|side| {
+                let angle = way * std::f32::consts::TAU * side as f32 / sides as f32
+                    - std::f32::consts::FRAC_PI_2;
+                [x + radius * angle.cos(), y + radius * angle.sin()]
+            })
+            .collect()
+    };
+    let quad = [(
+        bounds(0.0, 0.0, 40.0, 40.0),
+        Background::from(Hsla::white()),
+    )];
+    // Rings, of 61 sides around 37 the other way round: from 2.6 down to
+    // 36.8, and from 2 down to 37.
+    for (middle, radius) in [([20.3, 19.7], 17.1), ([20.5, 19.5], 17.5)] {
+        let mut edges = closed(&polygon(middle, radius, 61, 1.0));
+        edges.extend(closed(&polygon(middle, 7.2, 37, -1.0)));
+        let on_screen: Vec<_> = edges
+            .iter()
+            .map(|[from, to]| [point(px(from[0]), px(from[1])), point(px(to[0]), px(to[1]))])
+            .collect();
+        let pixels = gpui::render_offscreen_clipped(
+            size(DevicePixels(40), DevicePixels(40)),
+            &quad,
+            &[],
+            &[(&on_screen, false)],
+        );
+        let mut partly = 0;
+        for (at, [.., alpha]) in pixels.iter().enumerate() {
+            let (x, y) = ((at % 40) as f32, (at / 40) as f32);
+            let covered = crate::ass::coverage(&edges, x, y);
+            assert!(
+                (alpha - covered).abs() < 2e-3,
+                "{middle:?}: {x}, {y}: {alpha} not {covered}"
+            );
+            partly += usize::from(covered > 0.01 && covered < 0.99);
+        }
+        assert!(partly > 100, "{middle:?}: {partly} partly covered");
+    }
+}
+
 #[test]
 fn gpus_shapes_within_shapes_cover_pixels_as_much_as_both_do() {
     use gpui::{Background, DevicePixels, Hsla};

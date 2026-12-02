@@ -39,9 +39,11 @@ pub(crate) struct Scene {
     /// Plays: see `Visualizer`.
     pub(crate) visualizers: Vec<Visualizer>,
     /// Plays: the shapes this frame's quads and sprites are clipped to,
-    /// and their edges, each shape's in a run. See `ClipShape`.
+    /// their edges, each shape's in a run, and the edges each band of a
+    /// shape crosses. See `ClipShape`.
     pub(crate) clip_shapes: Vec<ClipShape>,
     pub(crate) clip_edges: Vec<ClipEdge>,
+    pub(crate) clip_bands: Vec<u32>,
     /// Plays: what this frame's sprites are drawn through. See
     /// `Projection`.
     pub(crate) projections: Vec<ProjectionMatrix>,
@@ -67,6 +69,7 @@ impl Scene {
         self.visualizers.clear();
         self.clip_shapes.clear();
         self.clip_edges.clear();
+        self.clip_bands.clear();
         self.projections.clear();
         self.blurs.clear();
         self.blurring = None;
@@ -116,14 +119,57 @@ impl Scene {
         } else {
             Bounds::from_corners(min, max)
         };
+        let bands = self.push_clip_bands(start, bounds);
         self.clip_shapes.push(ClipShape {
             bounds,
             start: start as u32,
             count: count as u32,
             inverse: u32::from(inverse),
             outer,
+            bands,
+            rows: CLIP_BAND_ROWS,
         });
         self.clip_shapes.len() as u32
+    }
+
+    /// Plays: list the clip edges from `start` by the bands of `bounds`
+    /// they cross, as `ClipShape::bands` says: where they start in
+    /// `clip_bands`.
+    fn push_clip_bands(&mut self, start: usize, bounds: Bounds<ScaledPixels>) -> u32 {
+        let at = self.clip_bands.len();
+        let rows = CLIP_BAND_ROWS as f32;
+        let top = bounds.origin.y.0.floor();
+        let bottom = (bounds.origin.y + bounds.size.height).0.ceil();
+        let count = ((bottom - top) / rows).ceil() as usize;
+        // The bands an edge crosses, some of each: one at least, none
+        // being across.
+        let crossed = |edge: &ClipEdge| {
+            let (low, high) = (edge.from.y.0.min(edge.to.y.0), edge.from.y.0.max(edge.to.y.0));
+            let first = ((low - top) / rows).floor() as usize;
+            let last = ((high - top) / rows).ceil() as usize;
+            first..last.min(count)
+        };
+        let edges = &self.clip_edges[start..];
+        // Where each band's edges start, and the last's end.
+        let mut ends = vec![0; count + 1];
+        for edge in edges {
+            for band in crossed(edge) {
+                ends[band + 1] += 1;
+            }
+        }
+        ends[0] = (at + count + 1) as u32;
+        for band in 0..count {
+            ends[band + 1] += ends[band];
+        }
+        self.clip_bands.extend_from_slice(&ends);
+        self.clip_bands.resize(ends[count] as usize, 0);
+        for (index, edge) in edges.iter().enumerate() {
+            for band in crossed(edge) {
+                self.clip_bands[ends[band] as usize] = (start + index) as u32;
+                ends[band] += 1;
+            }
+        }
+        at as u32
     }
 
     /// Plays: `shape` of `prev_scene`, and those it's within, added again
@@ -636,6 +682,13 @@ impl Primitive {
 /// it, and their sum's size is no more than all of it, so what's covered
 /// twice the same way is covered once, and twice opposite ways not at all.
 /// `bounds` is around them, and nothing outside it is covered.
+///
+/// A pixel goes by the edges its band crosses alone, the others covering
+/// none of its row: `bands` is where they're listed in `Scene::clip_bands`,
+/// for each band of `rows` rows of pixels from the top of the row `bounds`
+/// starts in, where its edges start there and, after them all, where the
+/// last's end, then each band's edges, by where they are in
+/// `Scene::clip_edges`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub(crate) struct ClipShape {
@@ -644,7 +697,12 @@ pub(crate) struct ClipShape {
     pub count: u32,
     pub inverse: u32,
     pub outer: u32,
+    pub bands: u32,
+    pub rows: u32,
 }
+
+/// Plays: how many rows of pixels each band of a `ClipShape` is.
+const CLIP_BAND_ROWS: u32 = 4;
 
 /// Plays: an edge of a `ClipShape`, from one point to another.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

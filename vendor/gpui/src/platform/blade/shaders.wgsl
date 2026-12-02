@@ -2028,6 +2028,8 @@ struct ClipShape {
     count: u32,
     inverse: u32,
     outer: u32,
+    bands: u32,
+    rows: u32,
 }
 var<storage, read> b_clip_shapes: array<ClipShape>;
 
@@ -2037,6 +2039,9 @@ struct ClipEdge {
     p1: vec2<f32>,
 }
 var<storage, read> b_clip_edges: array<ClipEdge>;
+
+// Plays: see `ClipShape::bands`.
+var<storage, read> b_clip_bands: array<u32>;
 
 // Plays: how much of the pixel at `position` a clip shape lets show, its
 // `shape` numbered from 1 (0 for none, which lets it all show): as much of
@@ -2052,9 +2057,13 @@ fn clip_shape_alpha(position: vec2<f32>, shape: u32) -> f32 {
         let end = clip.bounds.origin + clip.bounds.size;
         var covered = 0.0;
         if (all(corner + 1.0 > clip.bounds.origin) && all(corner < end)) {
+            // The edges its band crosses, the others covering none of its row.
+            let band = u32(corner.y - floor(clip.bounds.origin.y)) / clip.rows;
+            let first = b_clip_bands[clip.bands + band];
+            let last = b_clip_bands[clip.bands + band + 1u];
             var sum = 0.0;
-            for (var i = clip.start; i < clip.start + clip.count; i++) {
-                sum += clip_edge_right_of(b_clip_edges[i], corner.x + 1.0, corner.y);
+            for (var i = first; i < last; i++) {
+                sum += clip_edge_right_of(b_clip_edges[b_clip_bands[i]], corner.x + 1.0, corner.y);
             }
             covered = min(abs(sum), 1.0);
         }

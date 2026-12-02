@@ -165,15 +165,17 @@ unclipped):
   Plays clips ASS lines to their vector `\clip`s and `\iclip`s with it,
   and fills their drawings with it.
 - The scene keeps the shapes (`ClipShape`: bounds, where its edges start,
-  how many, inverse, the one it's within) and their edges (`ClipEdge`),
-  level ones left out;
+  how many, inverse, the one it's within, where its bands are and how many
+  rows each is), their edges (`ClipEdge`), level ones left out, and the
+  edges each band of four rows of a shape crosses (`clip_bands`);
   `Quad`, `MonochromeSprite` and `PolychromeSprite` carry `clip_shape`,
   where a pad was, one past the shape's index, 0 for none. Replayed views
   take their shapes with them.
-- Both renderers write a frame's shapes and edges once, before its
+- Both renderers write a frame's shapes, edges and bands once, before its
   batches, and bind them to the quad and sprite shaders, whose
-  `clip_shape_alpha` sums each edge's signed share of the pixel
-  (`clip_edge_right_of`) within the shape's bounds, times the shape's
+  `clip_shape_alpha` sums the signed share of the pixel
+  (`clip_edge_right_of`) of each edge its band crosses, the others
+  covering none of its row, within the shape's bounds, times the shape's
   it's within, out to the outermost. The edges' coverage
   is found by how far down an edge a row is, not its slope, which an edge
   all but level overflows.
