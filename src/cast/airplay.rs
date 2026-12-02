@@ -538,7 +538,11 @@ impl Session for AirPlaySession {
     }
 
     fn status(&mut self) -> Result<Status, Error> {
-        if !self.finished {
+        if self.finished {
+            // Nothing to ask once it's played to the end, but whether it's
+            // gone since.
+            self.session()?;
+        } else {
             self.ask()?;
         }
         let (state, position) = match (self.finished, self.start_over) {

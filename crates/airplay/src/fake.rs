@@ -157,6 +157,9 @@ pub struct State {
     /// Whether it refuses a remote-control stream, as a TV told what to
     /// play with `/play` does.
     pub no_queue: bool,
+    /// Whether SETUP gives no event connection, though it takes a
+    /// remote-control stream after, where answers would come.
+    pub no_events: bool,
     /// What it answers `GET /info` with, before pairing too, as TVs with
     /// AirPlay built in do; none says nothing.
     pub info: Option<Dictionary>,
@@ -184,6 +187,8 @@ pub struct State {
     pub timing: Option<(u64, Vec<u8>)>,
     /// The status of the answer to what it said on the event connection.
     pub event_reply: Option<u16>,
+    /// How many commands it said there were answered.
+    pub said: usize,
     /// Whether it refuses feedback, as a receiver that has lost the session
     /// does.
     pub refuse_feedback: bool,
@@ -288,6 +293,7 @@ impl FakeReceiver {
                 asked: 0,
                 commands: Vec::new(),
                 no_queue: false,
+                no_events: false,
                 info: None,
                 never_ready: false,
                 refuse_playback_info: false,
@@ -300,6 +306,7 @@ impl FakeReceiver {
                 syncs: Vec::new(),
                 timing: None,
                 event_reply: None,
+                said: 0,
                 refuse_feedback: false,
                 refuse_record: false,
                 refuse_pairing: false,
@@ -730,7 +737,10 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>) -> Rep
         ask_the_time(shared, SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port));
     }
     let mut answer = Dictionary::new();
-    if let Some(secret) = secret {
+    let events = !shared.state().no_events;
+    if let Some(secret) = secret
+        && events
+    {
         let port = talk_back(shared, Keys::events(secret).swapped());
         answer.insert("eventPort".into(), int(port.into()));
     }
@@ -976,7 +986,9 @@ fn talk_back(shared: &Arc<Shared>, keys: Keys) -> u16 {
         while open && !shared.gone() {
             open = match to_say.recv_timeout(POLL) {
                 Ok(command) => events.say(Some(command)).is_some_and(|status| {
-                    shared.state().event_reply = Some(status);
+                    let mut state = shared.state();
+                    state.event_reply = Some(status);
+                    state.said += 1;
                     true
                 }),
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {

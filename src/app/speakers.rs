@@ -13,7 +13,7 @@ use std::thread;
 
 use airplay::{AudioStream, Browser, Found};
 use futures::StreamExt as _;
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::mpsc::Receiver;
 use gpui::App;
 use parking_lot::Mutex;
 
@@ -93,7 +93,7 @@ pub struct Speakers {
     /// Looking for them until dropped; tests have their fakes instead.
     browser: Option<Browser>,
     /// What the browser finds, until watched.
-    found: Mutex<Option<UnboundedReceiver<Found>>>,
+    found: Mutex<Option<Receiver<Found>>>,
     pairings: Arc<Pairings>,
     /// The receivers held for casts, once for each (`hold_receiver`).
     held: Mutex<Vec<String>>,

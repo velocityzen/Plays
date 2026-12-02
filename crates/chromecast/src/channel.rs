@@ -90,23 +90,36 @@ fn client_config() -> io::Result<Arc<ClientConfig>> {
     Ok(Arc::new(config))
 }
 
-/// Write what TLS has to send.
-fn flush(tls: &mut Connection, mut tcp: &TcpStream) -> io::Result<()> {
+/// What TLS has to send, as records.
+fn sealed(tls: &mut Connection) -> io::Result<Vec<u8>> {
+    let mut records = Vec::new();
     while tls.wants_write() {
-        tls.write_tls(&mut tcp)?;
+        tls.write_tls(&mut records)?;
     }
-    Ok(())
+    Ok(records)
+}
+
+/// Send what TLS has to, with `writing` held so records go in order, but
+/// not the TLS lock, so the reading half needn't wait on a device slow to
+/// take them.
+fn flush(tls: &Mutex<Connection>, writing: &Mutex<()>, mut tcp: &TcpStream) -> io::Result<()> {
+    let _writing = lock(writing);
+    let records = sealed(&mut lock(tls))?;
+    tcp.write_all(&records)
 }
 
 /// The writing half.
 pub(crate) struct Channel {
     tls: Arc<Mutex<Connection>>,
+    /// Held while records are sealed and sent, which keeps them in order.
+    writing: Arc<Mutex<()>>,
     tcp: TcpStream,
 }
 
 /// The reading half, for one thread.
 pub(crate) struct Incoming {
     tls: Arc<Mutex<Connection>>,
+    writing: Arc<Mutex<()>>,
     tcp: TcpStream,
     /// What's been read and not yet made into messages.
     plain: Vec<u8>,
@@ -132,12 +145,15 @@ impl Channel {
         }
         tcp.set_read_timeout(None)?;
         let tls = Arc::new(Mutex::new(tls));
+        let writing = Arc::default();
         let channel = Self {
             tls: Arc::clone(&tls),
+            writing: Arc::clone(&writing),
             tcp: tcp.try_clone()?,
         };
         let incoming = Incoming {
             tls,
+            writing,
             tcp,
             plain: Vec::new(),
             closed: false,
@@ -148,9 +164,15 @@ impl Channel {
     /// Send a message; if the device won't take it in time, the
     /// connection is closed, which ends the reading half.
     pub fn send(&self, message: &CastMessage) -> io::Result<()> {
-        let mut tls = lock(&self.tls);
-        tls.writer().write_all(&message.frame())?;
-        let flushed = flush(&mut tls, &self.tcp);
+        // Taken first, so the message is sealed and sent in its place, and
+        // what's sent is said to have gone or not.
+        let _writing = lock(&self.writing);
+        let records = {
+            let mut tls = lock(&self.tls);
+            tls.writer().write_all(&message.frame())?;
+            sealed(&mut tls)?
+        };
+        let flushed = (&self.tcp).write_all(&records);
         if flushed.is_err() {
             let _ = self.tcp.shutdown(Shutdown::Both);
         }
@@ -159,9 +181,8 @@ impl Channel {
 
     /// Say goodbye and close the connection, which ends the reading half.
     pub fn close(&self) {
-        let mut tls = lock(&self.tls);
-        tls.send_close_notify();
-        let _ = flush(&mut tls, &self.tcp);
+        lock(&self.tls).send_close_notify();
+        let _ = flush(&self.tls, &self.writing, &self.tcp);
         let _ = self.tcp.shutdown(Shutdown::Both);
     }
 }
@@ -210,7 +231,13 @@ impl Incoming {
                     break;
                 }
             }
-            flush(&mut tls, &self.tcp)?;
+            // What TLS answers itself, rarely anything, sent without the
+            // lock, behind what's being written.
+            let answers = tls.wants_write();
+            drop(tls);
+            if answers {
+                flush(&self.tls, &self.writing, &self.tcp)?;
+            }
         }
     }
 }

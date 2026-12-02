@@ -625,6 +625,40 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
         "ten polls in {:?}",
         start.elapsed()
     );
+    // What it's doing, without events for it, every third poll so often.
+    let (polls, states) = {
+        let state = fake.state();
+        let states = state.received("GetTransportInfo").len();
+        (state.received("GetPositionInfo").len(), states)
+    };
+    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 30));
+    let (polls, states) = {
+        let state = fake.state();
+        (
+            state.received("GetPositionInfo").len() - polls,
+            state.received("GetTransportInfo").len() - states,
+        )
+    };
+    assert!(
+        (polls / 3..=polls / 3 + 1).contains(&states),
+        "{states} of {polls}"
+    );
+    // Each poll at the usual rate.
+    session.poll_every(None);
+    let (polls, states) = {
+        let state = fake.state();
+        let states = state.received("GetTransportInfo").len();
+        (state.received("GetPositionInfo").len(), states)
+    };
+    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 4));
+    let state = fake.state();
+    let states = state.received("GetTransportInfo").len() - states;
+    let polls = state.received("GetPositionInfo").len() - polls;
+    assert!(
+        (polls - 1..=polls + 1).contains(&states),
+        "{states} of {polls}"
+    );
+    drop(state);
     drop(session);
 }
 

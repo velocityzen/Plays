@@ -495,6 +495,30 @@ fn a_tv_that_forgot_this_computer_asks_for_its_pin_again(cx: &mut TestAppContext
     );
 }
 
+/// A TV that ends the session once it's played to the end, as one turned
+/// off does, ends the cast, though nothing's asked of it then.
+#[gpui::test]
+fn a_tv_gone_after_playing_to_the_end_ends_the_cast(cx: &mut TestAppContext) {
+    let tv = tv();
+    let (window, mut cx) = start(cx, &tv, "clip.mp4", true);
+    paired_before(&mut cx, &tv);
+    let view = block(window, &cx);
+    cast(&mut cx, &tv);
+    wait(&mut cx, "the block to say where it plays", |cx| {
+        shows(cx, "play-here")
+    });
+    tv.state().playback = Dictionary::new();
+    wait(&mut cx, "the bar to show the end", |cx| {
+        view.read_with(cx, |view, _| (view.position() - 2.0).abs() < 1e-9)
+    });
+    assert!(view.read_with(&cx, |view, _| view.casting().is_some()));
+
+    tv.end_session();
+    wait(&mut cx, "the cast to end", |cx| {
+        view.read_with(cx, |view, _| view.casting().is_none())
+    });
+}
+
 /// A TV that can't play what it was told to says so in what it's doing:
 /// the cast ends saying it can't, rather than loading for good, and it's
 /// stopped.

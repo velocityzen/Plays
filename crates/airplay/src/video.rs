@@ -101,7 +101,14 @@ impl VideoSession {
         control.setup(sender)?;
         let uri = control.uri();
         control.exchange(Request::rtsp("RECORD", uri))?;
-        let way = remote_control(&control, sender)?;
+        // Its answers to what's asked on the stream come on the event
+        // connection: without one, it's told with `/play`.
+        let way = if control.hears() {
+            remote_control(&control, sender)?
+        } else {
+            log::debug!("airplay: no event connection; told with /play");
+            Way::Play
+        };
         Ok((
             Self {
                 control,
@@ -289,6 +296,10 @@ impl VideoSession {
     fn ask_queue(&mut self) -> Result<Dictionary> {
         self.asked += 1;
         let id = self.asked;
+        let unasked = self.control.forget_answers();
+        if unasked > 0 {
+            log::debug!("airplay: {unasked} answers to nothing asked, let go");
+        }
         self.command(
             "playbackInfo",
             [

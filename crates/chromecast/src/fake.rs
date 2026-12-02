@@ -76,6 +76,9 @@ pub struct State {
     pub refuse_load: bool,
     /// Whether it answers nothing, as a device that has hung.
     pub silent: bool,
+    /// What was loaded before the last LOAD, which it says went idle once
+    /// that's answered: before it answers the next command.
+    went_idle: Option<u64>,
     /// PONGs it had from senders.
     pub pongs: usize,
     launched: u64,
@@ -211,6 +214,7 @@ impl FakeDevice {
                 playing: None,
                 refuse_load: false,
                 silent: false,
+                went_idle: None,
                 pongs: 0,
                 launched: 0,
                 media_sessions: 0,
@@ -461,7 +465,24 @@ fn answer(shared: &Shared, channel: &Channel, message: &CastMessage) {
             reply(RECEIVER, state.receiver_status(request));
         }
         (MEDIA, command) if to_the_app => {
+            let before = state.playing.as_ref().map(|playing| playing.media_session);
+            // What was loaded before goes idle, said after the LOAD's
+            // answer, as a device may.
+            if let Some(idle) = state.went_idle.take() {
+                let status = json!({
+                    "mediaSessionId": idle,
+                    "playerState": "IDLE",
+                    "idleReason": "INTERRUPTED",
+                });
+                reply(
+                    MEDIA,
+                    json!({"type": "MEDIA_STATUS", "requestId": 0, "status": [status]}),
+                );
+            }
             let answer = media(&mut state, command, &payload);
+            if command == "LOAD" && kind(&answer) == "MEDIA_STATUS" {
+                state.went_idle = before;
+            }
             reply(MEDIA, answer);
         }
         _ => {}

@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -30,6 +30,10 @@ const FEEDBACK: Duration = Duration::from_secs(2);
 /// How often threads waiting on the network look up to see if they are to
 /// stop.
 const POLL: Duration = Duration::from_millis(100);
+/// The most of the receiver's answers kept for whoever asks. One command
+/// asks at a time, so any more are to commands given up on, or that
+/// nobody asked, each up to a message long.
+const MOST_ANSWERS: usize = 4;
 
 /// Who is sending, as receivers show it.
 #[derive(Clone, Debug)]
@@ -103,7 +107,7 @@ pub(crate) struct Control {
     /// The receiver's answers to commands that ask, from the event thread,
     /// which takes `answer_to`.
     answers: Receiver<Dictionary>,
-    answer_to: Option<mpsc::Sender<Dictionary>>,
+    answer_to: Option<SyncSender<Dictionary>>,
 }
 
 impl Control {
@@ -127,7 +131,7 @@ impl Control {
         let timing = UdpSocket::bind((connection.local, 0))?;
         let timing_port = timing.local_addr()?.port();
         let (events, receiver) = unbounded();
-        let (answer_to, answers) = mpsc::channel();
+        let (answer_to, answers) = mpsc::sync_channel(MOST_ANSWERS);
         let control = Self {
             remote: connection.remote,
             control_stream: connection.tcp().and_then(|tcp| tcp.try_clone().ok()),
@@ -152,6 +156,12 @@ impl Control {
 
     pub fn connection(&self) -> MutexGuard<'_, Connection> {
         lock(&self.connection)
+    }
+
+    /// Whether the receiver talks back on an event connection, where it
+    /// answers what's asked on a remote-control stream.
+    pub fn hears(&self) -> bool {
+        self.event_stream.is_some()
     }
 
     /// Whether the receiver went away or ended the session, as far as the
@@ -209,6 +219,9 @@ impl Control {
         if let Some(port) = unsigned(answer.get("eventPort")).filter(|port| *port != 0) {
             self.listen_for_events(port as u16)?;
         }
+        // Without an event connection nothing answers: what asks is told
+        // so at once, rather than waiting for an answer.
+        self.answer_to = None;
         self.keep_alive(|| Request::rtsp("POST", "/feedback"))
     }
 
@@ -247,6 +260,12 @@ impl Control {
             answer_events(Sealed::new(stream, keys), &listening);
         })?);
         Ok(())
+    }
+
+    /// Let go of the answers kept, to commands given up on or that nobody
+    /// asked: before a command that asks, so its answer has room. How many.
+    pub fn forget_answers(&self) -> usize {
+        self.answers.try_iter().count()
     }
 
     /// The receiver's answer, on the event connection, to the command that
@@ -416,7 +435,7 @@ struct Listening<'a> {
     stop: &'a AtomicBool,
     gone: &'a AtomicBool,
     events: &'a UnboundedSender<Event>,
-    answers: Option<&'a mpsc::Sender<Dictionary>>,
+    answers: Option<&'a SyncSender<Dictionary>>,
 }
 
 /// Answer what the receiver sends on the event connection, until it
@@ -427,8 +446,9 @@ fn answer_events(mut stream: Sealed<TcpStream>, listening: &Listening<'_>) {
     while let Ok(Some(request)) = reader.read(&mut stream) {
         match command_in(&request.body) {
             Some(command) if command.get("kind").and_then(Value::as_string) == Some("response") => {
+                // Past the most kept, nobody asked for it: let go.
                 if let Some(answers) = listening.answers {
-                    let _ = answers.send(command);
+                    let _ = answers.try_send(command);
                 }
             }
             Some(command)

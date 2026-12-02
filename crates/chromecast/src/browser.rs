@@ -1,6 +1,6 @@
 //! Finding devices: mDNS for `_googlecast._tcp`.
 
-use futures_channel::mpsc::UnboundedReceiver;
+use futures_channel::mpsc::Receiver;
 use network::mdns::{self, Protocol};
 
 use crate::device::{Device, Record};
@@ -38,7 +38,7 @@ pub struct Browser(mdns::Browser<Cast>);
 
 impl Browser {
     /// Start looking; what's found comes over the channel too.
-    pub fn start() -> Result<(Self, UnboundedReceiver<Found>)> {
+    pub fn start() -> Result<(Self, Receiver<Found>)> {
         let (browser, found) = mdns::Browser::start().map_err(|err| match err {
             mdns::Error::Mdns(err) => Error::protocol(err.to_string()),
             mdns::Error::Io(err) => Error::Io(err),

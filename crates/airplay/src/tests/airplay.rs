@@ -304,6 +304,42 @@ fn an_answer_to_another_command_isnt_taken_for_this_ones() {
     session.stop();
 }
 
+/// Answers nobody asked for, however many it sends, are kept a few at
+/// most, and none stands in the way of the answer to what's asked next.
+#[test]
+fn answers_nobody_asked_for_are_kept_a_few_at_most() {
+    let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
+    let credentials = pair(&fake);
+    let unasked = |count| {
+        let said = fake.state().said;
+        for _ in 0..count {
+            let mut late = plist::Dictionary::new();
+            late.insert("kind".into(), "response".into());
+            late.insert("messageID".into(), plist::Value::Integer(99.into()));
+            fake.say(late);
+        }
+        assert!(fake.wait_for(|state| state.said == said + count));
+    };
+    let (mut control, _events) =
+        crate::session::Control::connect(&fake.device(), Some(&credentials)).unwrap();
+    control.setup(&sender()).unwrap();
+    unasked(50);
+    assert_eq!(control.forget_answers(), 4);
+    control.stop();
+
+    let (mut session, _events) =
+        VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
+    session
+        .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+        .unwrap();
+    unasked(50);
+    assert_eq!(
+        session.playback_info().unwrap().state,
+        PlaybackState::Playing
+    );
+    session.stop();
+}
+
 #[test]
 fn a_tv_without_the_queue_is_told_with_play_and_driven_while_it_plays() {
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
@@ -369,6 +405,50 @@ fn a_tv_without_the_queue_is_told_with_play_and_driven_while_it_plays() {
             .iter()
             .any(|request| request.method == "TEARDOWN")
     );
+}
+
+/// A TV whose SETUP gives no event connection, where answers to what's
+/// asked on the stream would come, is told with `/play`, and nothing
+/// waits for an answer.
+#[test]
+fn a_tv_without_an_event_connection_is_told_with_play() {
+    let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
+    fake.state().no_events = true;
+    let credentials = pair(&fake);
+    let (mut control, _events) =
+        crate::session::Control::connect(&fake.device(), Some(&credentials)).unwrap();
+    control.setup(&sender()).unwrap();
+    assert!(!control.hears());
+    let asked = Instant::now();
+    assert!(control.answer(1).is_err());
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        asked.elapsed()
+    );
+    control.stop();
+
+    let (mut session, _events) =
+        VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
+    session
+        .play("http://192.0.2.1:8080/stream/master.m3u8", 0.0, true)
+        .unwrap();
+    let asked = Instant::now();
+    assert_eq!(
+        session.playback_info().unwrap().state,
+        PlaybackState::Playing
+    );
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        asked.elapsed()
+    );
+    {
+        let state = fake.state();
+        assert!(state.commands.is_empty());
+        assert_eq!(state.requests("POST", "/play").len(), 1);
+    }
+    session.stop();
 }
 
 #[test]

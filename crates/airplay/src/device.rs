@@ -81,7 +81,9 @@ pub struct Device {
     pub codecs: Vec<u8>,
     /// The audio encryptions it takes (`et`): 0 none, 1 RSA, others.
     pub encryptions: Vec<u8>,
-    /// Its long-term public key, which pairing confirms.
+    /// The long-term public key it says it has (`pk`), as anyone on the
+    /// network could say it: nothing goes by it. Pairing keeps the key it
+    /// proves it has, in its credentials, and verifying goes by that.
     pub public_key: Option<[u8; 32]>,
 }
 

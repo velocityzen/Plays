@@ -73,12 +73,21 @@ fn a_record_at_loopback_is_left_out() {
     );
 }
 
+/// `record`, at an address of its own for `n`.
+fn record_at(n: usize, id: &str, name: &str) -> Record {
+    let address = IpAddr::from([10, 0, (n / 256) as u8, (n % 256) as u8]);
+    Record {
+        addresses: vec![address],
+        ..record(id, name)
+    }
+}
+
 #[test]
 fn records_past_the_most_kept_are_left_out() {
     let mut directory = Directory::<Named>::default();
     for n in 0..MOST_KEPT {
         let name = n.to_string();
-        directory.resolved(FIRST, format!("{name}.1"), record(&name, &name));
+        directory.resolved(FIRST, format!("{name}.1"), record_at(n, &name, &name));
     }
     assert_eq!(directory.devices().len(), MOST_KEPT);
     assert_eq!(
@@ -88,12 +97,50 @@ fn records_past_the_most_kept_are_left_out() {
     assert_eq!(directory.devices().len(), MOST_KEPT);
     // One kept is resolved again as ever, and another type has room.
     assert_eq!(
-        directory.resolved(FIRST, "0.1".into(), record("0", "Renamed")),
+        directory.resolved(FIRST, "0.1".into(), record_at(0, "0", "Renamed")),
         [Found::Changed("Renamed".into())]
     );
     assert_eq!(
         directory.resolved(SECOND, "new.2".into(), record("new", "New")),
         [Found::Added("New".into())]
+    );
+}
+
+#[test]
+fn records_at_one_address_past_the_most_there_are_left_out() {
+    let mut directory = Directory::<Named>::default();
+    for n in 0..MOST_AT_ONE {
+        let name = n.to_string();
+        let found = directory.resolved(FIRST, format!("{name}.1"), record(&name, &name));
+        assert_eq!(found, [Found::Added(name)]);
+    }
+    // One more there isn't kept, at another of its addresses either, nor
+    // with others.
+    let mut more = record("more", "More");
+    assert_eq!(directory.resolved(FIRST, "more.1".into(), more.clone()), []);
+    more.addresses.remove(0);
+    assert_eq!(directory.resolved(FIRST, "more.1".into(), more.clone()), []);
+    more.addresses.push("192.168.1.21".parse().unwrap());
+    assert_eq!(directory.resolved(FIRST, "more.1".into(), more), []);
+    assert_eq!(directory.devices().len(), MOST_AT_ONE);
+    // One kept there is resolved again as ever; one elsewhere, another
+    // type, and one there once another's gone are kept.
+    assert_eq!(
+        directory.resolved(FIRST, "0.1".into(), record("0", "Renamed")),
+        [Found::Changed("Renamed".into())]
+    );
+    assert_eq!(
+        directory.resolved(FIRST, "other.1".into(), record_at(1, "other", "Other")),
+        [Found::Added("Other".into())]
+    );
+    assert_eq!(
+        directory.resolved(SECOND, "more.2".into(), record("more", "More")),
+        [Found::Added("More".into())]
+    );
+    directory.removed(FIRST, "1.1");
+    assert_eq!(
+        directory.resolved(FIRST, "again.1".into(), record("again", "Again")),
+        [Found::Added("Again".into())]
     );
 }
 
@@ -219,4 +266,25 @@ fn a_device_s_records_at_new_addresses_are_still_its_own() {
         [Found::Changed("New".into())]
     );
     assert_eq!(directory.devices(), ["New", "B"]);
+}
+
+/// What's found and isn't read waits a few at most, the rest let go.
+#[test]
+fn news_of_what_was_found_waits_to_be_read_a_few_at_most() {
+    let directory = Mutex::new(Directory::<Named>::default());
+    for n in 0..100 {
+        let name = n.to_string();
+        lock(&directory).resolved(FIRST, format!("{name}.1"), record_at(n, &name, &name));
+    }
+    let gone = (0..100).map(|n| ServiceEvent::ServiceRemoved(String::new(), format!("{n}.1")));
+    let (mut sender, mut found) = news();
+    watch(gone, FIRST, &directory, &mut sender);
+    assert!(lock(&directory).devices().is_empty());
+    let mut waiting = Vec::new();
+    while let Ok(news) = found.try_recv() {
+        waiting.push(news);
+    }
+    // As many as it waits for, and one for the sender.
+    assert_eq!(waiting.len(), MOST_WAITING + 1);
+    assert_eq!(waiting[0], Found::Removed("0".into()));
 }

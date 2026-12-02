@@ -3,7 +3,7 @@
 //! by request id; a thread of the session's reads everything the device
 //! says, keeps the heartbeat, and tells what happens over a channel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -46,6 +46,8 @@ const TICK: Duration = Duration::from_millis(20);
 const ANSWER: Duration = Duration::from_secs(10);
 const LAUNCH: Duration = Duration::from_secs(20);
 const LOAD: Duration = Duration::from_secs(30);
+/// How many of what was loaded before are known to have been ours.
+const MOST_BEFORE: usize = 8;
 
 /// How a LOAD plays.
 #[derive(Clone, PartialEq, Debug)]
@@ -98,6 +100,9 @@ struct State {
     transport: Option<String>,
     /// What's loaded, as the device numbers it.
     media_session: Option<u64>,
+    /// What was loaded before, the last few: what's said of them since,
+    /// as each going idle once the next is loaded, is of no matter.
+    before: VecDeque<u64>,
     /// The request id of a LOAD under way.
     loading: Option<u32>,
     volume: Option<Volume>,
@@ -243,9 +248,17 @@ impl Inner {
             if state.loading.is_some() {
                 // Ours once the LOAD's answer says so; until then, whatever
                 // it says is about what was before.
-                if state.loading.map(u64::from) == request {
-                    state.media_session = Some(status.media_session);
+                if state.loading.map(u64::from) == request
+                    && let Some(old) = state.media_session.replace(status.media_session)
+                    && old != status.media_session
+                {
+                    if state.before.len() == MOST_BEFORE {
+                        state.before.pop_front();
+                    }
+                    state.before.push_back(old);
                 }
+            } else if state.before.contains(&status.media_session) {
+                continue;
             } else if let Some(ours) = state.media_session {
                 let replaced = status.media_session != ours
                     || status.state == PlayerState::Idle(Some(IdleReason::Interrupted));

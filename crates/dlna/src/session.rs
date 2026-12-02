@@ -36,6 +36,10 @@ const POLL_ANSWER: Duration = Duration::from_millis(500);
 const GONE_AFTER: u32 = 3;
 /// Without events for the volume, how many polls go between asking it.
 const VOLUME_EVERY: u32 = 5;
+/// Polled more often than `POLL`, as for a picture following its sound,
+/// how many polls go between asking what it's doing, without events for
+/// it; where it is is asked each time. Each is a connection of its own.
+const STATE_EVERY: u32 = 3;
 /// How long a subscription is asked for, and how long one lasts that
 /// doesn't say.
 const SUBSCRIBE_FOR: &str = "Second-300";
@@ -353,7 +357,10 @@ impl Inner {
     /// somewhere or while it was, may be where it was.
     fn poll(&self, polls: u32) -> Result<Option<Ended>> {
         let mark = self.mark();
-        let state = if self.evented(Evented::AvTransport) {
+        let often = self.poll_every.load(Ordering::Relaxed) < POLL.as_millis() as u64;
+        let state = if self.evented(Evented::AvTransport)
+            || (often && !polls.is_multiple_of(STATE_EVERY))
+        {
             None
         } else {
             let state = self.transport_state(POLL_ANSWER)?;
