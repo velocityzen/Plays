@@ -38,7 +38,7 @@ flowchart TB
             palette["Command palette<br/>src/palette"]
         end
         pip["Picture in Picture<br/>src/pip, macOS"]
-        displays["Displays<br/>src/displays, blackout"]
+        screens["Screens<br/>src/screens, blackout"]
         ui["Components, theme, frame<br/>src/ui, naming no feature"]
     end
 
@@ -74,7 +74,7 @@ flowchart TB
     player_window --> blocks
     player_window --> palette
     palette -->|"runs"| api
-    player_window --> displays
+    player_window --> screens
     windows --> ui
     settings --> ui
     blocks --> player
@@ -164,7 +164,7 @@ Inside `src/`:
 | `block/` | A block: what it plays and how, and how it's drawn |
 | `palette/` | The command palette and Go to… |
 | `pip/` | Picture in Picture (macOS) |
-| `displays/` | Displays, and blacking out the others |
+| `screens/` | Screens, and blacking out the others |
 | `ui/` | Generic: components, the theme, the text field, Markdown, the window's frame |
 | `cast/` | Casting blocks to TVs and speakers |
 | `settings.rs`, `settings/` | Settings, in `plays/settings.json`, and the Settings window |
@@ -316,9 +316,9 @@ flowchart LR
 - `src/app/bluetooth.rs` (macOS): paired devices, connected when picked
 - `src/player_window/sound.rs`: a block's own output device, if it picks
   one; a window sent to a TV plays its other blocks through its speakers,
-  and one dragged from a display's speakers to another display through
-  that one's, or never or always, as Settings say for each display
-  (`display_speakers`)
+  and one dragged from a screen's speakers to another screen through
+  that one's, or never or always, as Settings say for each screen
+  (`screen_speakers`)
 - `src/block/cast.rs`, `cast_view.rs`: casting a block, and its menu:
   where its picture and its sound play
 
@@ -418,7 +418,7 @@ flowchart TB
         direction TB
         subgraph player_window ["PlayerWindow × N, a window, a PlayerWindowView drawing it: src/player_window"]
             direction TB
-            wstate["blocks, active, maximized,<br/>sheets, place, display_sound"]
+            wstate["blocks, active, maximized,<br/>sheets, place, screen_sound"]
             subgraph block ["Block × N, one per file, a BlockView drawing it: src/block"]
                 direction TB
                 bstate["layout, sound, picked tracks,<br/>playlist, label"]
@@ -553,7 +553,7 @@ flowchart TB
   then Dolby Vision reshaped to HDR10, gamma bent and subtitles laid over
   in one Metal pass (`compose.rs`); `src/block/pip.rs` pumps a block's
   frames to it on a timer of its own
-- `src/displays/`: the displays a window can go to and where new ones
+- `src/screens/`: the screens a window can go to and where new ones
   open; `blackout/` covers the others while one is full screen
 - `src/palette/`: command palette and Go to…; what it lists, finds and
   asks for is plain (`Palette`, `commands`, `places`, `asking`), reading
@@ -833,7 +833,7 @@ Apple's protocol is unpublished, so an update can break it.
 
 - `vendor/gpui`: gpui 0.2.2, through `[patch.crates-io]` in `Cargo.toml`,
   for HDR, GPU video conversion on Linux, pictures turned and cropped,
-  backdrops, visualizers, floating windows, displays and full screen, and
+  backdrops, visualizers, floating windows, screens and full screen, and
   tests
 - Every change is marked "Plays" and listed in `vendor/gpui/PLAYS.md`
 - `script/gpui-fork diff` shows every change from crates.io's 0.2.2;

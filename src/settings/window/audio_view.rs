@@ -1,6 +1,6 @@
 //! Audio: the volume of everything, the output it plays through, whether
-//! a window sent to a display plays through its speakers, and each
-//! display's say, and the languages to play files' audio in.
+//! a window sent to a screen plays through its speakers, and each
+//! screen's say, and the languages to play files' audio in.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
@@ -11,9 +11,9 @@ use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::api::commands::output;
 use crate::app::{AudioEngine, Route};
-use crate::displays;
-use crate::player_window::display_speakers;
-use crate::settings::{AudioDevice, DisplaySpeakers, Settings, fields};
+use crate::player_window::screen_speakers;
+use crate::screens;
+use crate::settings::{AudioDevice, ScreenSpeakers, Settings, fields};
 use crate::ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
 use crate::ui::theme::Theme;
 use crate::ui::theme::settings::{
@@ -86,21 +86,21 @@ impl Pane for AudioPane {
                 .child(AudioEngine::device_description(cx)),
         ));
         rows.push(row(
-            "Play on the display's speakers",
+            "Play on the screen's speakers",
             Some(
-                "A window Output Device puts full screen on another display, such as a \
+                "A window Output Device puts full screen on another screen, such as a \
                  TV, plays through its speakers until it comes back. One dragged to \
-                 another display takes its sound from one display's speakers to the \
+                 another screen takes its sound from one screen's speakers to the \
                  other's, a laptop's own among them. Not one with an output of its own. \
-                 Each display below goes by this, or never, or always, from any output."
+                 Each screen below goes by this, or never, or always, from any output."
                     .into(),
             ),
-            Switch::new("sound-follows-display", s.sound_follows_display)
-                .on_toggle(|&on, _, cx| set("sound_follows_display", on, cx)),
+            Switch::new("sound-follows-screen", s.sound_follows_screen)
+                .on_toggle(|&on, _, cx| set("sound_follows_screen", on, cx)),
         ));
         vec![
             group(None, rows),
-            group(Some("Each display's speakers"), display_rows(s, cx)),
+            group(Some("Each screen's speakers"), screen_rows(s, cx)),
             languages_group(view, List::Audio, s, theme, cx),
         ]
     }
@@ -110,23 +110,23 @@ impl Pane for AudioPane {
     }
 }
 
-/// A row for each display connected, and each one set otherwise that
+/// A row for each screen connected, and each one set otherwise that
 /// isn't, picking what a window moved there does with its sound; Same as
-/// the App, picked as it plays through a display's speakers, picks Never.
-fn display_rows(s: &Settings, cx: &App) -> Vec<AnyElement> {
+/// the App, picked as it plays through a screen's speakers, picks Never.
+fn screen_rows(s: &Settings, cx: &App) -> Vec<AnyElement> {
     let mut listed: Vec<(String, String)> = Vec::new();
-    for display in displays::connected(cx) {
-        if listed.iter().any(|(name, _)| *name == display.name) {
+    for screen in screens::connected(cx) {
+        if listed.iter().any(|(name, _)| *name == screen.name) {
             continue;
         }
-        let hint = match display_speakers(&display, cx) {
+        let hint = match screen_speakers(&screen, cx) {
             Some(speakers) => format!("Its speakers: {speakers}."),
             None => "No speakers of its own.".to_owned(),
         };
-        listed.push((display.name, hint));
+        listed.push((screen.name, hint));
     }
-    for (name, &choice) in &s.display_speakers {
-        if choice != DisplaySpeakers::Default && !listed.iter().any(|(listed, _)| listed == name) {
+    for (name, &choice) in &s.screen_speakers {
+        if choice != ScreenSpeakers::Default && !listed.iter().any(|(listed, _)| listed == name) {
             listed.push((name.clone(), "Not connected.".to_owned()));
         }
     }
@@ -134,18 +134,18 @@ fn display_rows(s: &Settings, cx: &App) -> Vec<AnyElement> {
         .into_iter()
         .enumerate()
         .map(|(ix, (name, hint))| {
-            let picked = s.speakers_of_display(&name);
-            let choices = s.display_speakers.clone();
-            let display = name.clone();
-            let pick = Segmented::new(("display-speakers", ix), &fields::DISPLAY_SPEAKERS, picked)
+            let picked = s.speakers_of_screen(&name);
+            let choices = s.screen_speakers.clone();
+            let screen = name.clone();
+            let pick = Segmented::new(("screen-speakers", ix), &fields::SCREEN_SPEAKERS, picked)
                 .on_select(move |&choice, _, cx| {
                     let mut choices = choices.clone();
-                    if choice == DisplaySpeakers::Default {
-                        choices.remove(&display);
+                    if choice == ScreenSpeakers::Default {
+                        choices.remove(&screen);
                     } else {
-                        choices.insert(display.clone(), choice);
+                        choices.insert(screen.clone(), choice);
                     }
-                    set("display_speakers", choices, cx);
+                    set("screen_speakers", choices, cx);
                 });
             row(name, Some(hint.into()), pick)
         })

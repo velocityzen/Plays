@@ -444,14 +444,14 @@ pub mod motion {
     /// How far into a chapter going to the one before goes back to its
     /// start instead.
     pub const CHAPTER_RESTART: f64 = 2.0;
-    /// How often Black out other displays looks at what to cover.
+    /// How often Black out other screens looks at what to cover.
     pub const BLACKOUT_POLL: Duration = Duration::from_millis(100);
-    /// How long a covered display shows after the mouse moved or clicked
+    /// How long a covered screen shows after the mouse moved or clicked
     /// on it, as it rests there.
     pub const BLACKOUT_PEEK: Duration = Duration::from_secs(3);
-    /// How often the displays, and the block in front's cast, are looked at:
-    /// nothing tells when a display connects, as an AirPlay display does.
-    pub const DISPLAYS_POLL: Duration = Duration::from_secs(1);
+    /// How often the screens, and the block in front's cast, are looked at:
+    /// nothing tells when a screen connects, as an AirPlay screen does.
+    pub const SCREENS_POLL: Duration = Duration::from_secs(1);
 }
 
 /// Windows and how blocks fill them.

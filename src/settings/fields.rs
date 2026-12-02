@@ -13,8 +13,8 @@ use serde_json::{Map, Value};
 use crate::media::tracks;
 
 use super::{
-    ControlsVisibility, DisplaySpeakers, FloatOnTop, FullScreen, GAMMA_RANGE, JPEG_QUALITY_RANGE,
-    MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE,
+    ControlsVisibility, FloatOnTop, FullScreen, GAMMA_RANGE, JPEG_QUALITY_RANGE, MaxResolution,
+    PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers,
     ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles, SubtitleArea, SubtitleEdge,
     SubtitleWeight, ThemeMode, VideoFit, Visualizer,
 };
@@ -49,7 +49,7 @@ pub const FLOATING: [(FloatOnTop, &str); 3] = [
 
 pub const FULL_SCREENS: [(FullScreen, &str); 2] = [
     (FullScreen::OwnSpace, "Own Space"),
-    (FullScreen::OverDisplay, "Over the display"),
+    (FullScreen::OverScreen, "Over the screen"),
 ];
 
 pub const SEVERAL_FILES: [(SeveralFiles, &str); 2] = [
@@ -115,11 +115,11 @@ pub const FORMATS: [(ScreenshotFormat, &str); 2] = [
 pub const HDRS: [(ScreenshotHdr, &str); 2] =
     [(ScreenshotHdr::Sdr, "SDR"), (ScreenshotHdr::Keep, "HDR")];
 
-/// What a window moved to a display does with its sound there.
-pub const DISPLAY_SPEAKERS: [(DisplaySpeakers, &str); 3] = [
-    (DisplaySpeakers::Default, "Default"),
-    (DisplaySpeakers::Never, "Never"),
-    (DisplaySpeakers::Always, "Always"),
+/// What a window moved to a screen does with its sound there.
+pub const SCREEN_SPEAKERS: [(ScreenSpeakers, &str); 3] = [
+    (ScreenSpeakers::Default, "Default"),
+    (ScreenSpeakers::Never, "Never"),
+    (ScreenSpeakers::Always, "Always"),
 ];
 
 /// Those choices, as the file keeps them.
@@ -141,8 +141,8 @@ pub enum Kind {
     Folder,
     /// An output, `{id, name}`, or none for the system's default.
     Output,
-    /// A choice for each display, by its name: default, never or always.
-    Displays,
+    /// A choice for each screen, by its name: default, never or always.
+    Screens,
     /// The shortcuts changed, by command.
     Keys,
     /// Languages, first first, each by its name or code: kept by its code.
@@ -159,7 +159,7 @@ impl Kind {
             Self::Font => "font",
             Self::Folder => "folder",
             Self::Output => "output",
-            Self::Displays => "displays",
+            Self::Screens => "screens",
             Self::Keys => "keys",
             Self::Languages => "languages",
         }
@@ -273,16 +273,16 @@ const FIELDS: &[Field] = &[
         Kind::Toggle,
     ),
     Field::new(
-        "sound_follows_display",
-        "Play on the display's speakers",
+        "sound_follows_screen",
+        "Play on the screen's speakers",
         "Audio",
         Kind::Toggle,
     ),
     Field::new(
-        "display_speakers",
-        "Each display's speakers",
+        "screen_speakers",
+        "Each screen's speakers",
         "Audio",
-        Kind::Displays,
+        Kind::Screens,
     ),
     Field::new(
         "languages.audio",
@@ -475,8 +475,8 @@ const FIELDS: &[Field] = &[
         Kind::Choice(|| choices(&FULL_SCREENS)),
     ),
     Field::new(
-        "black_out_displays",
-        "Black out other displays",
+        "black_out_screens",
+        "Black out other screens",
         "Appearance",
         Kind::Toggle,
     ),
@@ -596,14 +596,14 @@ pub fn with(
         Kind::Output if !(value.is_null() || value.is_object()) => {
             return takes("an output, {id, name}, or null for the system's default");
         }
-        Kind::Displays
-            if !value.as_object().is_some_and(|displays| {
+        Kind::Screens
+            if !value.as_object().is_some_and(|screens| {
                 let choice =
                     |choice: &Value| choice.as_str().is_some_and(|c| SPEAKERS.contains(&c));
-                displays.values().all(choice)
+                screens.values().all(choice)
             }) =>
         {
-            return takes("a choice for each display, by its name: default, never or always");
+            return takes("a choice for each screen, by its name: default, never or always");
         }
         Kind::Keys if !value.is_object() => return takes("the shortcuts changed, by command"),
         Kind::Languages => match languages(&value) {
@@ -612,7 +612,7 @@ pub fn with(
                 return takes("a list of languages by name or code, like [\"English\", \"fr\"]");
             }
         },
-        Kind::Toggle | Kind::Output | Kind::Displays | Kind::Keys => {}
+        Kind::Toggle | Kind::Output | Kind::Screens | Kind::Keys => {}
     }
     let mut json = serde_json::to_value(settings).map_err(|err| err.to_string())?;
     put(&mut json, key, value);

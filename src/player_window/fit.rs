@@ -194,13 +194,13 @@ mod screen {
         if let Some(room) = super::os::room(window) {
             return room;
         }
-        let display = window
+        let screen = window
             .display(cx)
-            .map_or_else(|| window.bounds().size, |display| display.bounds().size);
+            .map_or_else(|| window.bounds().size, |screen| screen.bounds().size);
         // Room for the panels and docks a desktop has.
         size(
-            display.width - SCREEN_MARGIN.width,
-            display.height - SCREEN_MARGIN.height,
+            screen.width - SCREEN_MARGIN.width,
+            screen.height - SCREEN_MARGIN.height,
         )
     }
 

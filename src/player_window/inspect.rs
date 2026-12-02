@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use super::PlayerWindow;
 use crate::api::events::WindowSeen;
 use crate::block::Block;
-use crate::displays;
+use crate::screens;
 
 impl PlayerWindow {
     /// What `window.ls` says of it: its id, label and title, its `number`
@@ -25,7 +25,7 @@ impl PlayerWindow {
     }
 
     /// All `window.inspect` says of it: its summary; where it is, in
-    /// points, and on which display; whether it's full screen and floats
+    /// points, and on which screen; whether it's full screen and floats
     /// on top; the panels over the video it shows in blocks opened in it;
     /// and its blocks, as `block.ls` says.
     pub fn inspect(
@@ -47,7 +47,7 @@ impl PlayerWindow {
                     "height": f32::from(bounds.size.height),
                 }),
             ),
-            ("display".into(), json!(displays::of(window, cx))),
+            ("screen".into(), json!(screens::of(window, cx))),
             ("full_screen".into(), json!(window.is_fullscreen())),
             ("on_top".into(), json!(self.on_top)),
             ("visible".into(), json!(self.over_video.visible())),

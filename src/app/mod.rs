@@ -42,12 +42,12 @@ pub(crate) use windows::{
 
 use crate::api::{self, Invocation};
 use crate::cast::{self, AppPairings, Casting, Pairings, Protocol};
-use crate::displays::{self, blackout};
 use crate::files::{self, Folder};
 use crate::media::{Source, picture};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
 use crate::progress::{self, Progress};
+use crate::screens::{self, blackout};
 use crate::settings::Settings;
 use crate::ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 
@@ -69,7 +69,7 @@ pub fn run(
     awake::watch(cx);
     updates::start(cx);
     blackout::watch(cx);
-    displays::watch(cx);
+    screens::watch(cx);
 
     let window = PlayerWindow::open_first_window(cx).expect("opening the first window");
     save_place_on_quit(cx);

@@ -72,21 +72,21 @@ fn the_plays_menu_installs_the_command_line_tool_after_settings(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn lists_the_displays_as_last_looked_at(cx: &mut TestAppContext) {
+fn lists_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
     let (_, cx) = testing::start(cx);
     // Looked at every second, not each time the menus are made: asking
     // is slow on X11.
     TestAppContext::update(&cx, |cx| {
-        let mut seen = displays::list(cx);
-        seen.push(display(7, "Projector"));
-        displays::remember(seen, cx);
+        let mut seen = screens::list(cx);
+        seen.push(screen(7, "Projector"));
+        screens::remember(seen, cx);
     });
     let state = TestAppContext::update(&cx, MenuState::now);
     assert_eq!(
-        state.displays.last().map(|display| display.name.as_str()),
+        state.screens.last().map(|screen| screen.name.as_str()),
         Some("Projector"),
         "{:?}",
-        state.displays
+        state.screens
     );
 }
 
@@ -613,8 +613,8 @@ fn checks_the_output_picked() {
     );
 }
 
-fn display(id: u32, name: &str) -> DisplayInfo {
-    DisplayInfo {
+fn screen(id: u32, name: &str) -> Screen {
+    Screen {
         id,
         name: name.into(),
         bounds: Bounds::default(),
@@ -676,9 +676,9 @@ fn lists_the_speakers_after_the_outputs_and_checks_the_one_cast_to_instead() {
 }
 
 #[test]
-fn a_speaker_cast_to_leaves_the_picture_on_its_display() {
+fn a_speaker_cast_to_leaves_the_picture_on_its_screen() {
     let outputs = MenuState {
-        displays: vec![display(1, "Built-in Display")],
+        screens: vec![screen(1, "Built-in Display")],
         front: Some(1),
         devices: vec![tv("t", "Living Room")],
         speakers: vec![speaker("k", "Kitchen")],
@@ -686,7 +686,7 @@ fn a_speaker_cast_to_leaves_the_picture_on_its_display() {
         ..MenuState::default()
     };
     assert_eq!(
-        listed(&display_menu(&outputs)),
+        listed(&screen_menu(&outputs)),
         [
             ("Built-in Display".into(), true),
             ("Living Room".into(), false),
@@ -695,14 +695,14 @@ fn a_speaker_cast_to_leaves_the_picture_on_its_display() {
 }
 
 #[test]
-fn checks_the_display_the_window_in_front_is_on() {
+fn checks_the_screen_the_window_in_front_is_on() {
     let outputs = MenuState {
-        displays: vec![display(1, "Built-in Display"), display(7, "Beamer")],
+        screens: vec![screen(1, "Built-in Display"), screen(7, "Beamer")],
         front: Some(7),
         ..MenuState::default()
     };
     assert_eq!(
-        listed(&display_menu(&outputs)),
+        listed(&screen_menu(&outputs)),
         [("Built-in Display".into(), false), ("Beamer".into(), true),]
     );
 }
@@ -710,13 +710,13 @@ fn checks_the_display_the_window_in_front_is_on() {
 #[test]
 fn checks_the_device_the_block_in_front_casts_to_instead() {
     let mut outputs = MenuState {
-        displays: vec![display(1, "Built-in Display")],
+        screens: vec![screen(1, "Built-in Display")],
         front: Some(1),
         devices: vec![tv("a", "Bedroom"), tv("b", "Living Room")],
         ..MenuState::default()
     };
     assert_eq!(
-        listed(&display_menu(&outputs)),
+        listed(&screen_menu(&outputs)),
         [
             ("Built-in Display".into(), true),
             ("Bedroom".into(), false),
@@ -725,7 +725,7 @@ fn checks_the_device_the_block_in_front_casts_to_instead() {
     );
     outputs.casting = Some(tv("b", "Living Room"));
     assert_eq!(
-        listed(&display_menu(&outputs)),
+        listed(&screen_menu(&outputs)),
         [
             ("Built-in Display".into(), false),
             ("Bedroom".into(), false),
@@ -735,7 +735,7 @@ fn checks_the_device_the_block_in_front_casts_to_instead() {
     // Still cast to while it isn't found.
     outputs.devices.pop();
     assert_eq!(
-        listed(&display_menu(&outputs)).last().cloned(),
+        listed(&screen_menu(&outputs)).last().cloned(),
         Some(("Living Room".into(), true))
     );
 }
@@ -776,14 +776,14 @@ fn a_device_found_by_two_protocols_shows_as_two() {
         ],
         "this computer's own output keeps its name"
     );
-    // A TV with two, beside a display of that name.
+    // A TV with two, beside a screen of that name.
     let outputs = MenuState {
-        displays: vec![display(1, "Living Room")],
+        screens: vec![screen(1, "Living Room")],
         devices: vec![tv("a", "Living Room"), dlna("b", "Living Room")],
         ..MenuState::default()
     };
     assert_eq!(
-        listed(&display_menu(&outputs)),
+        listed(&screen_menu(&outputs)),
         [
             ("Living Room".into(), false),
             ("Living Room (Fake)".into(), false),
@@ -795,12 +795,12 @@ fn a_device_found_by_two_protocols_shows_as_two() {
         ..outputs
     };
     assert_eq!(
-        listed(&display_menu(&outputs)),
+        listed(&screen_menu(&outputs)),
         [
             ("Living Room".into(), false),
             ("Living Room (Fake)".into(), false),
         ],
-        "told apart from the display too"
+        "told apart from the screen too"
     );
 }
 
@@ -857,13 +857,13 @@ fn checks_the_output_the_block_in_front_plays_through() {
         "listed while it is away"
     );
 
-    // The speakers its window follows, a display's, saying so.
+    // The speakers its window follows, a screen's, saying so.
     assert_eq!(
         listed(&block_output_menu(&devices, None, Some(&own))),
         [
             ("Same as the App".into(), false),
             ("Speakers".into(), false),
-            ("TV (Follows the Display)".into(), true),
+            ("TV (Follows the Screen)".into(), true),
         ]
     );
     let speakers = AudioDevice {
@@ -898,12 +898,12 @@ fn lists_the_devices_with_video_and_checks_the_one_cast_to(cx: &mut TestAppConte
         assert!(start.elapsed() < OPEN_WAIT, "clip.mp4 didn't open");
         std::thread::sleep(Duration::from_millis(5));
     }
-    // The devices, after the displays.
+    // The devices, after the screens.
     let menu = |cx: &mut VisualTestContext| {
         let outputs = TestAppContext::update(cx, MenuState::now);
-        listed(&display_menu(&outputs))
+        listed(&screen_menu(&outputs))
             .into_iter()
-            .skip(outputs.displays.len())
+            .skip(outputs.screens.len())
             .collect::<Vec<_>>()
     };
     assert_eq!(menu(&mut cx), [("Living Room".into(), false)]);
@@ -980,16 +980,16 @@ fn audio_checks_the_speakers_the_window_in_front_follows(cx: &mut TestAppContext
     // A TV whose HDMI output is named after it.
     let tv = u32::from(cx.add_display(gpui::size(gpui::px(1920.), gpui::px(1080.))));
     let name = cx.update(|_, cx| {
-        let display = displays::list(cx).into_iter().find(|d| d.id == tv);
-        display.expect("a display").name
+        let screen = screens::list(cx).into_iter().find(|d| d.id == tv);
+        screen.expect("a screen").name
     });
     let devices = vec![device("desk", "Desk"), device("hdmi", &name)];
     cx.update(|_, cx| AudioEngine::set_devices(devices, cx));
-    cx.dispatch_action(crate::api::commands::window::show_on_display(tv));
+    cx.dispatch_action(crate::api::commands::window::show_on_screen(tv));
     cx.run_until_parked();
     assert_eq!(
         block_outputs(&mut cx),
-        [format!("{name} (Follows the Display)")]
+        [format!("{name} (Follows the Screen)")]
     );
 
     // Its sound cast to a speaker: as the block's menu says, not those.
@@ -1106,7 +1106,7 @@ fn every_item_runs_a_command_titled_as_it_is(cx: &mut TestAppContext) {
         "block.video.set_crop",
         "output.set_device",
         "output.set_block_device",
-        "window.show_on_display",
+        "window.show_on_screen",
     ] {
         assert!(commands.contains(command), "no item runs {command}");
     }

@@ -80,9 +80,9 @@ impl GalleryView {
         }
     }
 
-    /// Bring the gallery to the front, opening it on `display` if it isn't
+    /// Bring the gallery to the front, opening it on `screen` if it isn't
     /// open. Whether it opened.
-    pub fn open_window(display: Option<DisplayId>, cx: &mut App) -> bool {
+    pub fn open_window(screen: Option<DisplayId>, cx: &mut App) -> bool {
         if let Some(handle) = cx.try_global::<GalleryWindow>().map(|open| open.0)
             && handle
                 .update(cx, |_, window, _| window.activate_window())
@@ -94,11 +94,11 @@ impl GalleryView {
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    display,
+                    screen,
                     WINDOW_SIZE,
                     cx,
                 ))),
-                display_id: display,
+                display_id: screen,
                 titlebar: Some(TitlebarOptions {
                     title: Some("Component Gallery".into()),
                     appears_transparent: mac,

@@ -2,15 +2,15 @@
 //! its own, picked from its menu or Audio → Block Output Device, which it
 //! takes along to another window.
 //!
-//! A window Output Device puts full screen on another display plays
-//! through that display's speakers, such as a TV's, until it comes back,
-//! as Settings → Audio says: the output named after the display, as macOS
+//! A window Output Device puts full screen on another screen plays
+//! through that screen's speakers, such as a TV's, until it comes back,
+//! as Settings → Audio says: the output named after the screen, as macOS
 //! names an HDMI or DisplayPort output. Not its blocks with an output of
 //! their own, picked before or while there. A window moved to another
-//! display otherwise, dragged there, takes its sound along from one
-//! display's speakers to the other's, a laptop's own its screen's; not
+//! screen otherwise, dragged there, takes its sound along from one
+//! screen's speakers to the other's, a laptop's own its screen's; not
 //! from headphones, Bluetooth or AirPlay. Settings → Audio may say Never
-//! for a display, as an output named after it can have no speakers behind
+//! for a screen, as an output named after it can have no speakers behind
 //! it, which Same as the App picked there says too; or Always, from
 //! anything.
 
@@ -21,20 +21,20 @@ use gpui::{App, Context, Entity, EntityId, Window};
 use super::{PlayerWindow, PlayerWindowHandle};
 use crate::app::{AudioEngine, Route, refresh_menus};
 use crate::block::Block;
-use crate::displays::{self, DisplayInfo};
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
-use crate::settings::{AudioDevice, DisplaySpeakers, Settings};
+use crate::screens::{self, Screen};
+use crate::settings::{AudioDevice, ScreenSpeakers, Settings};
 
 impl PlayerWindow {
-    /// The speakers it plays through, sent to their display, if any.
-    pub fn display_sound(&self) -> Option<&AudioDevice> {
-        self.display_sound.as_ref().map(|(device, _)| device)
+    /// The speakers it plays through, sent to their screen, if any.
+    pub fn screen_sound(&self) -> Option<&AudioDevice> {
+        self.screen_sound.as_ref().map(|(device, _)| device)
     }
 
     /// The mixer its blocks without a device of their own play into.
     pub(super) fn mixer(&self, cx: &App) -> Option<Arc<Mixer>> {
-        match &self.display_sound {
+        match &self.screen_sound {
             Some((_, mixer)) => Some(mixer.clone()),
             None => AudioEngine::mixer(cx),
         }
@@ -59,7 +59,7 @@ impl PlayerWindow {
         let old = view.read(cx).sound_device().cloned();
         let ids = (old.as_ref(), device.as_ref());
         if ids.0.map(|old| &old.id) == ids.1.map(|device| &device.id) {
-            // Same as the App, picked as the window follows a display's
+            // Same as the App, picked as the window follows a screen's
             // speakers.
             if device.is_none() {
                 self.unfollow(cx);
@@ -74,8 +74,8 @@ impl PlayerWindow {
             Some((device, mixer)) => (Some(mixer), Some(device)),
             None => (self.mixer(cx), None),
         };
-        let display = self.display_sound().cloned();
-        view.update(cx, |view, _| view.play_into(mixer, device, display));
+        let screen = self.screen_sound().cloned();
+        view.update(cx, |view, _| view.play_into(mixer, device, screen));
         // Once the block has left it.
         if let Some(old) = old {
             AudioEngine::let_go(&old, cx);
@@ -86,26 +86,26 @@ impl PlayerWindow {
     }
 
     /// Same as the App, picked for one of its blocks as it follows a
-    /// display's speakers: the display is set to Never, and every window
+    /// screen's speakers: the screen is set to Never, and every window
     /// following them plays through the app's output, this one too.
     fn unfollow(&mut self, cx: &mut Context<Self>) {
-        let Some(followed) = self.display_sound().cloned() else {
+        let Some(followed) = self.screen_sound().cloned() else {
             return;
         };
         let devices = AudioEngine::devices(cx);
-        let theirs: Vec<String> = displays::connected(cx)
+        let theirs: Vec<String> = screens::connected(cx)
             .into_iter()
-            .filter(|display| {
-                speakers(display, devices).is_some_and(|device| device.id == followed.id)
+            .filter(|screen| {
+                speakers(screen, devices).is_some_and(|device| device.id == followed.id)
             })
-            .map(|display| display.name)
+            .map(|screen| screen.name)
             .collect();
         if !theirs.is_empty() {
             Settings::update(cx, true, |settings| {
-                for display in theirs {
+                for screen in theirs {
                     settings
-                        .display_speakers
-                        .insert(display, DisplaySpeakers::Never);
+                        .screen_speakers
+                        .insert(screen, ScreenSpeakers::Never);
                 }
             });
         }
@@ -114,60 +114,58 @@ impl PlayerWindow {
             let windows = cx.windows().into_iter();
             for window in windows.filter_map(PlayerWindowHandle::of) {
                 let _ = window.update(cx, |player_window, _, cx| {
-                    let follows = player_window.display_sound();
+                    let follows = player_window.screen_sound();
                     if follows.is_some_and(|device| device.id == followed.id) {
-                        player_window.play_through_display(None, cx);
+                        player_window.play_through_screen(None, cx);
                     }
                 });
             }
         });
     }
 
-    /// Output Device is sending the window to display `id`: play through
-    /// its speakers as Settings say for it; following another display's
+    /// Output Device is sending the window to screen `id`: play through
+    /// its speakers as Settings say for it; following another screen's
     /// speakers already, through the app's output where it doesn't.
-    pub(super) fn follow_display(&mut self, id: u32, cx: &mut Context<Self>) {
+    pub(super) fn follow_screen(&mut self, id: u32, cx: &mut Context<Self>) {
         if self.home.is_none() {
             return;
         }
         let settings = cx.global::<Settings>();
         let devices = AudioEngine::devices(cx);
-        let display = displays::connected(cx)
+        let screen = screens::connected(cx)
             .into_iter()
-            .find(|display| display.id == id);
-        let speakers = display
-            .and_then(
-                |display| match settings.speakers_of_display(&display.name) {
-                    DisplaySpeakers::Never => None,
-                    // A laptop's own too.
-                    DisplaySpeakers::Always => speakers(&display, devices),
-                    DisplaySpeakers::Default => settings
-                        .sound_follows_display
-                        .then(|| speakers_of(&display.name, devices))
-                        .flatten(),
-                },
-            )
+            .find(|screen| screen.id == id);
+        let speakers = screen
+            .and_then(|screen| match settings.speakers_of_screen(&screen.name) {
+                ScreenSpeakers::Never => None,
+                // A laptop's own too.
+                ScreenSpeakers::Always => speakers(&screen, devices),
+                ScreenSpeakers::Default => settings
+                    .sound_follows_screen
+                    .then(|| speakers_of(&screen.name, devices))
+                    .flatten(),
+            })
             .map(|device| AudioDevice {
                 id: device.id.clone(),
                 name: device.name.clone(),
             });
-        if speakers.is_some() || self.display_sound.is_some() {
-            self.play_through_display(speakers, cx);
+        if speakers.is_some() || self.screen_sound.is_some() {
+            self.play_through_screen(speakers, cx);
         }
     }
 
-    /// Note the display the window is on as it moves, unless Output Device
+    /// Note the screen the window is on as it moves, unless Output Device
     /// sent it away, so coming back is no move. One moved to another, as
-    /// dragged, plays through that display's speakers as Settings say for
+    /// dragged, plays through that screen's speakers as Settings say for
     /// it: by default, unless they say not to, when it plays through a
-    /// display's speakers now (its own, the app's output, or another's);
+    /// screen's speakers now (its own, the app's output, or another's);
     /// through the app's output where it doesn't.
-    pub(super) fn note_display(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn note_screen(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.home.is_some() {
             return;
         }
-        let now = displays::of(window, cx);
-        let was = std::mem::replace(&mut self.on_display, now);
+        let now = screens::of(window, cx);
+        let was = std::mem::replace(&mut self.on_screen, now);
         let (Some(was), Some(now)) = (was, now) else {
             return;
         };
@@ -175,50 +173,50 @@ impl PlayerWindow {
             return;
         }
         let settings = cx.global::<Settings>();
-        let connected = displays::connected(cx);
+        let connected = screens::connected(cx);
         let devices = AudioEngine::devices(cx);
         let app = app_output(cx);
-        let display = connected.iter().find(|display| display.id == now);
-        let choice = display.map(|display| settings.speakers_of_display(&display.name));
+        let screen = connected.iter().find(|screen| screen.id == now);
+        let choice = screen.map(|screen| settings.speakers_of_screen(&screen.name));
         let follows = match choice.unwrap_or_default() {
-            DisplaySpeakers::Never => false,
-            DisplaySpeakers::Always => true,
-            DisplaySpeakers::Default => {
+            ScreenSpeakers::Never => false,
+            ScreenSpeakers::Always => true,
+            ScreenSpeakers::Default => {
                 let playing = self
-                    .display_sound()
+                    .screen_sound()
                     .map(|device| device.id.clone())
                     .or_else(|| app.clone());
-                let from_speakers = connected.iter().any(|display| {
-                    speakers(display, devices)
+                let from_speakers = connected.iter().any(|screen| {
+                    speakers(screen, devices)
                         .is_some_and(|device| Some(&device.id) == playing.as_ref())
                 });
-                settings.sound_follows_display && from_speakers
+                settings.sound_follows_screen && from_speakers
             }
         };
-        let to = display
+        let to = screen
             .filter(|_| follows)
-            .and_then(|display| speakers(display, devices))
+            .and_then(|screen| speakers(screen, devices))
             .filter(|device| Some(&device.id) != app.as_ref())
             .map(|device| AudioDevice {
                 id: device.id.clone(),
                 name: device.name.clone(),
             });
-        self.play_through_display(to, cx);
+        self.play_through_screen(to, cx);
     }
 
     /// Play its blocks without a device of their own through `device`, a
-    /// display's speakers, or with `None` through the app's output.
-    pub(super) fn play_through_display(
+    /// screen's speakers, or with `None` through the app's output.
+    pub(super) fn play_through_screen(
         &mut self,
         device: Option<AudioDevice>,
         cx: &mut Context<Self>,
     ) {
         let id = |device: Option<&AudioDevice>| device.map(|device| device.id.clone());
-        if id(self.display_sound()) == id(device.as_ref()) {
+        if id(self.screen_sound()) == id(device.as_ref()) {
             return;
         }
-        let old = self.display_sound.take();
-        self.display_sound = device.and_then(|device| {
+        let old = self.screen_sound.take();
+        self.screen_sound = device.and_then(|device| {
             let mixer = AudioEngine::device_mixer(&device, cx)?;
             Some((device, mixer))
         });
@@ -237,13 +235,13 @@ impl PlayerWindow {
     pub(super) fn play_here(&self, view: &Entity<Block>, cx: &mut App) {
         if view.read(cx).sound_device().is_none() {
             let mixer = self.mixer(cx);
-            let display = self.display_sound().cloned();
-            view.update(cx, |view, _| view.play_into(mixer, None, display));
+            let screen = self.screen_sound().cloned();
+            view.update(cx, |view, _| view.play_into(mixer, None, screen));
         }
     }
 
     /// What picked output `id` no longer does: its blocks playing through
-    /// it play as the others do, and following a display's speakers that
+    /// it play as the others do, and following a screen's speakers that
     /// are it, they play through the app's output.
     pub fn unpick(&mut self, id: &str, cx: &mut Context<Self>) {
         let picked: Vec<EntityId> = self
@@ -258,8 +256,8 @@ impl PlayerWindow {
         for block in picked {
             self.set_block_sound(block, None, cx);
         }
-        if self.display_sound().is_some_and(|device| device.id == id) {
-            self.play_through_display(None, cx);
+        if self.screen_sound().is_some_and(|device| device.id == id) {
+            self.play_through_screen(None, cx);
         }
     }
 
@@ -276,7 +274,7 @@ impl PlayerWindow {
         for block in &self.blocks {
             Self::let_go_of_block_sound(block, cx);
         }
-        if let Some((device, _)) = self.display_sound.take() {
+        if let Some((device, _)) = self.screen_sound.take() {
             AudioEngine::let_go(&device, cx);
         }
     }
@@ -296,7 +294,7 @@ fn has_words(words: &[String], part: &[String]) -> bool {
 }
 
 /// The output the app plays through: the device it plays through, by its
-/// name, as a display's speakers are found, and so the system's default
+/// name, as a screen's speakers are found, and so the system's default
 /// too; else the one it was asked for while it isn't playing yet.
 fn app_output(cx: &App) -> Option<String> {
     match AudioEngine::route(cx) {
@@ -312,38 +310,38 @@ fn app_output(cx: &App) -> Option<String> {
     }
 }
 
-/// The name of the output that is `display`'s speakers, if any.
-pub fn display_speakers(display: &DisplayInfo, cx: &App) -> Option<String> {
-    speakers(display, AudioEngine::devices(cx)).map(|device| device.name.clone())
+/// The name of the output that is `screen`'s speakers, if any.
+pub fn screen_speakers(screen: &Screen, cx: &App) -> Option<String> {
+    speakers(screen, AudioEngine::devices(cx)).map(|device| device.name.clone())
 }
 
-/// The output that is `display`'s speakers: the one named after it
+/// The output that is `screen`'s speakers: the one named after it
 /// (`speakers_of`), or a laptop's own for its screen.
-fn speakers<'a>(display: &DisplayInfo, devices: &'a [DeviceInfo]) -> Option<&'a DeviceInfo> {
-    speakers_of(&display.name, devices).or_else(|| {
-        display
+fn speakers<'a>(screen: &Screen, devices: &'a [DeviceInfo]) -> Option<&'a DeviceInfo> {
+    speakers_of(&screen.name, devices).or_else(|| {
+        screen
             .built_in
             .then(|| devices.iter().find(|device| device.built_in_speakers))
             .flatten()
     })
 }
 
-/// The output that is display `name`'s speakers: the one named as it is,
-/// or else the only one whose name has the display's in it, or is in the
-/// display's, word for word ("LG TV" for "LG TV SSCR2", "Studio Display
+/// The output that is screen `name`'s speakers: the one named as it is,
+/// or else the only one whose name has the screen's in it, or is in the
+/// screen's, word for word ("LG TV" for "LG TV SSCR2", "Studio Display
 /// Speakers" for "Studio Display").
 fn speakers_of<'a>(name: &str, devices: &'a [DeviceInfo]) -> Option<&'a DeviceInfo> {
-    let display = words(name);
-    if display.is_empty() {
+    let screen = words(name);
+    if screen.is_empty() {
         return None;
     }
-    let named = |device: &&DeviceInfo| words(&device.name) == display;
+    let named = |device: &&DeviceInfo| words(&device.name) == screen;
     if let Some(device) = devices.iter().find(named) {
         return Some(device);
     }
     let mut alike = devices.iter().filter(|device| {
         let device = words(&device.name);
-        has_words(&device, &display) || has_words(&display, &device)
+        has_words(&device, &screen) || has_words(&screen, &device)
     });
     match (alike.next(), alike.next()) {
         (Some(device), None) => Some(device),

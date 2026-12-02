@@ -1,7 +1,7 @@
 //! What the palette asks for before running a command that takes
 //! arguments: each it needs, and each it can do without that there's a
 //! choice of. A choice is picked from a list, such as a block's audio
-//! tracks, the displays or a setting's values, read from the queries the
+//! tracks, the screens or a setting's values, read from the queries the
 //! command line reads too; anything else is typed, such as a time to seek
 //! to, as 1:23:45.
 
@@ -185,7 +185,7 @@ fn asked_as(id: &'static str) -> &'static str {
 }
 
 /// The choices of `arg` of `spec`, and what the field says: a block's
-/// tracks, the displays, and so on; for one of a set of words, those.
+/// tracks, the screens, and so on; for one of a set of words, those.
 fn choices(
     spec: &Spec,
     arg: &Arg,
@@ -202,7 +202,7 @@ fn choices(
         ("block.playback.set_speed", "speed") => ("Speed", speeds(spec, on)),
         ("block.playback.play_file", "path") => ("File", folder_files(on)),
         ("window.move", "position") => ("Where", window_places(on)),
-        ("window.show_on_display", "display") => ("Display", displays(on)),
+        ("window.show_on_screen", "screen") => ("Screen", screens(on)),
         ("block.move", "position") => ("Where", block_places(on)),
         ("block.move_to_window", "window") => ("Window", other_windows(on)),
         ("cast.to" | "cast.pair", "device") => ("Device", devices(on)),
@@ -344,19 +344,18 @@ fn other_windows(on: &mut On) -> Vec<Choice> {
         .collect()
 }
 
-/// The displays, the one the window is on picked.
-fn displays(on: &mut On) -> Vec<Choice> {
-    let shown_on = on.query("window.inspect")["display"].as_u64();
-    let displays = on.query("display.ls");
-    displays
+/// The screens, the one the window is on picked.
+fn screens(on: &mut On) -> Vec<Choice> {
+    let shown_on = on.query("window.inspect")["screen"].as_u64();
+    let screens = on.query("screen.ls");
+    screens
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|display| {
-            let id = display["id"].as_u64()?;
-            let name =
-                text(&display["name"]).map_or_else(|| format!("Display {id}"), str::to_owned);
-            Some(Choice::new(name, json!({ "display": id })).current(shown_on == Some(id)))
+        .filter_map(|screen| {
+            let id = screen["id"].as_u64()?;
+            let name = text(&screen["name"]).map_or_else(|| format!("Screen {id}"), str::to_owned);
+            Some(Choice::new(name, json!({ "screen": id })).current(shown_on == Some(id)))
         })
         .collect()
 }
@@ -414,12 +413,12 @@ fn outputs(command: &str, none: &str, on: &mut On) -> Vec<Choice> {
 }
 
 /// Every setting, as Settings calls it, by its pane; with the shortcuts and
-/// each display's speakers, which can't be typed here but can be read and
+/// each screen's speakers, which can't be typed here but can be read and
 /// put back, if `keys`.
 fn settings(keys: bool, lookup: &dyn Lookup) -> Vec<Choice> {
     fields::all(&lookup.protocols())
         .into_iter()
-        .filter(|field| keys || !matches!(field.kind, fields::Kind::Keys | fields::Kind::Displays))
+        .filter(|field| keys || !matches!(field.kind, fields::Kind::Keys | fields::Kind::Screens))
         .map(|field| {
             Choice::new(field.title.to_string(), json!({ "key": field.key }))
                 .detail(Some(field.pane))
@@ -480,7 +479,7 @@ fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>>
         }
         fields::Kind::Number { .. }
         | fields::Kind::Folder
-        | fields::Kind::Displays
+        | fields::Kind::Screens
         | fields::Kind::Keys
         | fields::Kind::Languages => return None,
     };

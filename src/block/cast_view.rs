@@ -1,5 +1,5 @@
 //! The cast button's menu, which says where a block plays. Play Video On:
-//! the displays, with more than one, to put the window full screen on, as
+//! the screens, with more than one, to put the window full screen on, as
 //! Video → Output Device does on macOS, and the devices that show video.
 //! Play Audio On: with more than one audio output, those the block can
 //! play its sound through instead of the app's, as Audio → Block Output
@@ -18,9 +18,9 @@ use super::controls_view::BlockControlsView;
 use crate::api::commands::{cast, output, window as windows};
 use crate::app::{AudioEngine, airplay_id, output_kind};
 use crate::cast::{Casting, Device, Phase, Shows};
-use crate::displays::{self, DisplayInfo};
 use crate::media::decoder::MediaInfo;
 use crate::media::output::DeviceInfo;
+use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Settings};
 use crate::ui::components::{Button, Icon, MenuRow, Panel, Popover};
 use crate::ui::theme::Theme;
@@ -29,8 +29,8 @@ use crate::ui::theme::text::TextStyle;
 
 /// What a Bluetooth output says it is.
 const BLUETOOTH: &str = "Bluetooth";
-/// What the speakers of the display a block's window follows say.
-const FOLLOWS_DISPLAY: &str = "Follows the display";
+/// What the speakers of the screen a block's window follows say.
+const FOLLOWS_SCREEN: &str = "Follows the screen";
 
 impl BlockView {
     /// Close the menu, and cast to `device` (`cast.to`), or play here again
@@ -94,7 +94,7 @@ impl BlockView {
 }
 
 impl BlockControlsView {
-    /// The cast button, while there are displays, devices or outputs to
+    /// The cast button, while there are screens, devices or outputs to
     /// play the block on, and the menu of them it opens. It's lit while the
     /// block plays elsewhere (`plays_elsewhere`).
     pub(super) fn render_cast_button(
@@ -149,7 +149,7 @@ fn choices(block: &Block, info: Option<&MediaInfo>, window: &Window, cx: &App) -
         .enumerate()
         .partition(|(_, device)| has_video && device.shows == Shows::Video);
     let mut screens = if has_video {
-        displays::connected(cx)
+        screens::connected(cx)
     } else {
         Vec::new()
     };
@@ -157,7 +157,7 @@ fn choices(block: &Block, info: Option<&MediaInfo>, window: &Window, cx: &App) -
         screens.clear();
     }
     let here = (!screens.is_empty())
-        .then(|| displays::of(window, cx))
+        .then(|| screens::of(window, cx))
         .flatten();
     let outputs = AudioEngine::devices(cx);
     let outputs = if has_audio && (outputs.len() > 1 || block.sound.is_some()) {
@@ -208,15 +208,15 @@ fn render_cast_menu(
         .into_any_element()
 }
 
-/// This computer, or each display (`screens`) with the window's
+/// This computer, or each screen (`screens`) with the window's
 /// (`here`) checked, and the devices that show the picture (`devices`),
-/// the one it's cast to checked. Picking a display puts the window full
-/// screen there (`window.show_on_display`), or plays the block here
+/// the one it's cast to checked. Picking a screen puts the window full
+/// screen there (`window.show_on_screen`), or plays the block here
 /// again while it casts, if the window is on it; Wayland may keep it on
-/// its own display, which the menu says.
+/// its own screen, which the menu says.
 fn render_video_on(
     block: &Block,
-    screens: Vec<DisplayInfo>,
+    screens: Vec<Screen>,
     here: Option<u32>,
     devices: Vec<(usize, Device)>,
     theme: &Theme,
@@ -235,10 +235,10 @@ fn render_video_on(
         };
         rows.push(row.mx_1().into_any_element());
     }
-    let wayland = !screens.is_empty() && displays::placed_by_compositor();
+    let wayland = !screens.is_empty() && screens::placed_by_compositor();
     for (i, screen) in screens.into_iter().enumerate() {
         let row = MenuRow::new(
-            ElementId::Name(format!("display-{i}").into()),
+            ElementId::Name(format!("screen-{i}").into()),
             screen.name.clone(),
         )
         .checked(picture.is_none() && here == Some(screen.id))
@@ -246,7 +246,7 @@ fn render_video_on(
         .mx_1()
         .on_click(cx.listener(move |this, _, window, cx| {
             this.controls.cast_open = false;
-            window.dispatch_action(Box::new(windows::show_on_display(screen.id)), cx);
+            window.dispatch_action(Box::new(windows::show_on_screen(screen.id)), cx);
             cx.notify();
         }));
         rows.push(row.into_any_element());
@@ -271,7 +271,7 @@ fn render_video_on(
 
 /// The app's output, saying which it is, then `outputs`, its own
 /// checked, and listed too while it isn't connected, or else the
-/// display's speakers its window follows; then the devices
+/// screen's speakers its window follows; then the devices
 /// that play its sound alone (`devices`). The one it's cast to is
 /// checked instead, its picture with it or not, and listed while it
 /// isn't an output. Picking an output plays the block here, through it
@@ -284,10 +284,10 @@ fn render_audio_on(
 ) -> Vec<AnyElement> {
     let casting = block.casting().cloned();
     let own = block.sound.clone().filter(|_| casting.is_none());
-    let display = (block.display_sound.clone()).filter(|_| casting.is_none() && own.is_none());
+    let screen = (block.screen_sound.clone()).filter(|_| casting.is_none() && own.is_none());
     let app = cx.global::<Settings>().audio_output.device.as_ref();
     let app = app.map_or_else(|| "System Default".to_owned(), |app| app.name.clone());
-    let same = casting.is_none() && own.is_none() && display.is_none();
+    let same = casting.is_none() && own.is_none() && screen.is_none();
     let mut rows = vec![sound_row(
         MenuRow::new("sound-app", output::SAME_AS_APP).detail(
             div()
@@ -308,23 +308,21 @@ fn render_audio_on(
             .as_ref()
             .is_some_and(|cast| is_cast_to(&output.id, cast));
         cast_listed |= cast_here;
-        let follows = display
-            .as_ref()
-            .is_some_and(|display| display.id == output.id);
+        let follows = screen.as_ref().is_some_and(|screen| screen.id == output.id);
         let checked = cast_here || follows || own.as_ref().is_some_and(|own| own.id == output.id);
         let mut row = MenuRow::new(
             ElementId::Name(format!("sound-{i}").into()),
             output.name.clone(),
         );
         // As the devices say theirs: a speaker also cast to, with DLNA
-        // say, is told apart. The display's speakers its window follows
+        // say, is told apart. The screen's speakers its window follows
         // say so instead.
         if follows {
             row = row.detail(
                 div()
                     .debug_selector(move || format!("sound-{i}-follows"))
                     .text_xs()
-                    .child(FOLLOWS_DISPLAY),
+                    .child(FOLLOWS_SCREEN),
             );
         } else if let Some(kind) = says(&output) {
             row = row.detail(
@@ -363,10 +361,10 @@ fn render_audio_on(
 
 /// What a block's menu lists.
 struct Choices {
-    /// The displays to put the window full screen on, while there are two
+    /// The screens to put the window full screen on, while there are two
     /// or more and the block has a picture.
-    screens: Vec<DisplayInfo>,
-    /// The display the window is on, while they're listed.
+    screens: Vec<Screen>,
+    /// The screen the window is on, while they're listed.
     here: Option<u32>,
     /// The devices that show its picture, and play its sound with it,
     /// numbered among all it can be cast to.

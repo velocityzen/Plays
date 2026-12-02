@@ -1,32 +1,32 @@
-//! `display`: the displays connected, which windows show on.
+//! `screen`: the screens connected, which windows show on.
 
 use gpui::App;
 use serde_json::{Value, json};
 
 use crate::api::registry::{Scope, Spec};
-use crate::displays;
+use crate::screens;
 
 pub const COMMANDS: &[Spec] = &[Spec::query(
-    "display.ls",
-    "List Displays",
-    "List the displays connected, in the system's order.",
+    "screen.ls",
+    "List Screens",
+    "List the screens connected, in the system's order.",
     Scope::App,
-    "[{id, name, bounds: {x, y, width, height}}]: each display's id, as \
-     window.show_on_display and window.inspect have it, its name, and where it is, in \
+    "[{id, name, bounds: {x, y, width, height}}]: each screen's id, as \
+     window.show_on_screen and window.inspect have it, its name, and where it is, in \
      points.",
     |_, _, cx| Ok(listing(cx)),
 )
 .keywords(&["list", "ls", "screens", "monitors"])];
 
-/// What `display.ls` says of each display.
+/// What `screen.ls` says of each screen.
 fn listing(cx: &App) -> Value {
-    displays::connected(cx)
+    screens::connected(cx)
         .iter()
-        .map(|display| {
-            let bounds = display.bounds;
+        .map(|screen| {
+            let bounds = screen.bounds;
             json!({
-                "id": display.id,
-                "name": display.name,
+                "id": screen.id,
+                "name": screen.name,
                 "bounds": {
                     "x": f32::from(bounds.origin.x),
                     "y": f32::from(bounds.origin.y),

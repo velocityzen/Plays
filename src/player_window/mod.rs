@@ -5,7 +5,6 @@
 pub mod all;
 mod blocks;
 mod command_palette;
-mod display;
 mod empty_view;
 mod fit;
 mod focus;
@@ -22,6 +21,7 @@ mod place;
 #[allow(clippy::module_inception)]
 mod player_window;
 mod player_window_view;
+mod screen;
 mod screensaver;
 mod sound;
 #[cfg(test)]
@@ -45,7 +45,7 @@ pub use place::forget_settings_place;
 pub use place::{note_settings_place, save_place_on_quit, save_settings_place, settings_place};
 pub use player_window::{PlayerWindow, PlayerWindowEvent};
 pub use player_window_view::PlayerWindowView;
-pub use sound::display_speakers;
+pub use sound::screen_speakers;
 
 /// A window's title, until it's given a label.
 const TITLE: &str = "Plays";

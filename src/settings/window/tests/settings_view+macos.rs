@@ -23,10 +23,10 @@ fn picking_how_windows_go_full_screen_sets_it(cx: &mut TestAppContext) {
         "macOS's own, unless asked"
     );
 
-    click(&mut settings, "full-screen-Over the display");
+    click(&mut settings, "full-screen-Over the screen");
     assert_eq!(
         picked(&mut settings, &mut cx),
-        (FullScreen::OverDisplay, FullscreenStyle::OverDisplay),
+        (FullScreen::OverScreen, FullscreenStyle::OverDisplay),
         "and the player window goes full screen that way"
     );
     click(&mut settings, "full-screen-Own Space");

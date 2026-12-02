@@ -83,8 +83,8 @@ end
 ---@field block plays.block
 ---@field cast plays.cast
 ---@field cli plays.cli
----@field display plays.display
 ---@field output plays.output
+---@field screen plays.screen
 ---@field window plays.window
 plays = {}
 
@@ -394,7 +394,7 @@ function plays.exec.start(argv, options) end
 ---| "window.float_on_top_while_playing.toggle" # Float on Top While Playing
 ---| "window.float_on_top_while_playing.on" # Start Floating on Top While Playing
 ---| "window.float_on_top_while_playing.off" # Stop Floating on Top While Playing
----| "window.show_on_display" # Show on Display
+---| "window.show_on_screen" # Show on Screen
 ---| "window.ui.toggle" # Show/Hide All in Window
 ---| "window.ui.on" # Show All in Window
 ---| "window.ui.off" # Hide All in Window
@@ -643,7 +643,7 @@ function plays.exec.start(argv, options) end
 ---| "output.ls" # List Outputs
 ---| "output.set_device" # Output Device
 ---| "output.set_block_device" # Block Output Device
----| "display.ls" # List Displays
+---| "screen.ls" # List Screens
 ---| "app.settings.open" # Settings…
 ---| "app.settings.ls" # List Settings
 ---| "app.settings.get" # Get Setting
@@ -1163,7 +1163,7 @@ do
   ---**List Settings**
   ---
   ---List every setting: its key, what Settings calls it and the pane it's on, what it takes, and its value.
-  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default}], in the order Settings has them: kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, displays (a choice for each, by its name: default, never or always), keys or languages (a list, by name or code, kept by code).
+  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default}], in the order Settings has them: kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, screens (a choice for each, by its name: default, never or always), keys or languages (a list, by name or code, kept by code).
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -2503,18 +2503,6 @@ do
 end
 
 do
-  ---@class plays.display
-  local node = {}
-
-  ---**List Displays**
-  ---
-  ---List the displays connected, in the system's order.
-  ---@return plays.display.ls.Item[]? result [{id, name, bounds: {x, y, width, height}}]: each display's id, as window.show_on_display and window.inspect have it, its name, and where it is, in points.
-  ---@return string? why Why not, if it failed.
-  function node.ls() end
-end
-
-do
   ---@class plays.output
   local node = {}
 
@@ -2540,6 +2528,18 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_block_device(args) end
+end
+
+do
+  ---@class plays.screen
+  local node = {}
+
+  ---**List Screens**
+  ---
+  ---List the screens connected, in the system's order.
+  ---@return plays.screen.ls.Item[]? result [{id, name, bounds: {x, y, width, height}}]: each screen's id, as window.show_on_screen and window.inspect have it, its name, and where it is, in points.
+  ---@return string? why Why not, if it failed.
+  function node.ls() end
 end
 
 do
@@ -2571,7 +2571,7 @@ do
   ---
   ---Say all about the window: where it is, how it shows and its blocks.
   ---@param args? plays.OnWindow
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, display, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the display it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -2682,13 +2682,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.match_video_size(args) end
 
-  ---**Show on Display**
+  ---**Show on Screen**
   ---
-  ---Show the window full screen on a display, coming back where it was once it leaves full screen there.
-  ---@param args plays.window.show_on_display.Args
+  ---Show the window full screen on a screen, coming back where it was once it leaves full screen there.
+  ---@param args plays.window.show_on_screen.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
-  function node.show_on_display(args) end
+  function node.show_on_screen(args) end
 
   ---**Show Panels in Window**
   ---
@@ -5167,7 +5167,7 @@ do
   ---**Inspect Window**
   ---
   ---Say all about the window: where it is, how it shows and its blocks.
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, display, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the display it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -5235,13 +5235,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.match_video_size() end
 
-  ---**Show on Display**
+  ---**Show on Screen**
   ---
-  ---Show the window full screen on a display, coming back where it was once it leaves full screen there.
-  ---@param args plays.Window.show_on_display.Args
+  ---Show the window full screen on a screen, coming back where it was once it leaves full screen there.
+  ---@param args plays.Window.show_on_screen.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
-  function node.show_on_display(args) end
+  function node.show_on_screen(args) end
 
   ---**Show Panels in Window**
   ---
@@ -5312,7 +5312,7 @@ end
 ---@field front any
 ---@field blocks plays.block.ls.Item[]
 ---@field bounds plays.window.inspect.Result.bounds
----@field display any
+---@field screen any
 ---@field full_screen any
 ---@field on_top any
 ---@field visible any
@@ -5435,16 +5435,16 @@ end
 ---@field device? plays.output.ls.Result.device
 ---@field route any
 
----@class plays.display.ls.Item.bounds
+---@class plays.screen.ls.Item.bounds
 ---@field x any
 ---@field y any
 ---@field width any
 ---@field height any
 
----@class plays.display.ls.Item
+---@class plays.screen.ls.Item
 ---@field id any
 ---@field name any
----@field bounds plays.display.ls.Item.bounds
+---@field bounds plays.screen.ls.Item.bounds
 
 ---@class plays.app.settings.ls.Item
 ---@field key any
@@ -5478,10 +5478,10 @@ end
 
 ---@class plays.window.move.Args: plays.Window.move.Args, plays.OnWindow
 
----@class plays.Window.show_on_display.Args
----@field display integer The display's id. At least 0.
+---@class plays.Window.show_on_screen.Args
+---@field screen integer The screen's id. At least 0.
 
----@class plays.window.show_on_display.Args: plays.Window.show_on_display.Args, plays.OnWindow
+---@class plays.window.show_on_screen.Args: plays.Window.show_on_screen.Args, plays.OnWindow
 
 ---@class plays.Window.set_ui.Args
 ---@field visible ("controls"|"top_bar"|"track_switcher"|"notes")[] The panels to show; those not named hide.

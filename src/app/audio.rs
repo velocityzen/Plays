@@ -384,7 +384,7 @@ impl Devices {
 }
 
 /// The output of a device blocks play through instead of the app's: one
-/// picked for them, or the speakers of the display their window was sent
+/// picked for them, or the speakers of the screen their window was sent
 /// to.
 struct DeviceOutput {
     device: AudioDevice,
@@ -596,7 +596,7 @@ impl AudioEngine {
     /// silent, as when it wanted its PIN and the sheet asking for it closed
     /// without pairing, or it was forgotten: the app's output goes back to
     /// the system's default, and a block's, or a window's following a
-    /// display, to the app's output.
+    /// screen, to the app's output.
     pub fn unpick(id: &str, cx: &mut App) {
         let picked = |pick: Option<&AudioDevice>| pick.is_some_and(|pick| pick.id == id);
         if picked(cx.global::<Settings>().audio_output.device.as_ref()) {
@@ -678,7 +678,7 @@ impl AudioEngine {
     }
 
     /// The mixer of `device`'s output, for a block, or a window following a
-    /// display, to play through instead of the app's: the one played
+    /// screen, to play through instead of the app's: the one played
     /// through already, or a new one. It lets go of it (`let_go`) once it
     /// doesn't.
     pub fn device_mixer(device: &AudioDevice, cx: &mut App) -> Option<Arc<Mixer>> {

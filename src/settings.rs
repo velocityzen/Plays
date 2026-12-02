@@ -22,8 +22,15 @@ pub mod fields;
 pub mod window;
 
 /// Which Plays' settings a file holds, written in it as `version`. Files
-/// from before there was one are the first.
-pub const VERSION: u64 = 1;
+/// from before there was one are the first; the second calls screens what
+/// the first called displays (`RENAMED`).
+pub const VERSION: u64 = 2;
+/// The keys the first version had, and what they're called now.
+const RENAMED: [(&str, &str); 3] = [
+    ("sound_follows_display", "sound_follows_screen"),
+    ("display_speakers", "screen_speakers"),
+    ("black_out_displays", "black_out_screens"),
+];
 /// The settings' file, in the app's folder.
 const FILE: &str = "settings.json";
 
@@ -246,15 +253,17 @@ pub enum FullScreen {
     /// In a Space of their own, as macOS has it.
     #[default]
     OwnSpace,
-    /// Over their display, leaving the other displays as they are.
-    OverDisplay,
+    /// Over their screen, leaving the other screens as they are; the first
+    /// settings' version had it `over_display`.
+    #[serde(alias = "over_display")]
+    OverScreen,
 }
 
 impl FullScreen {
     pub fn style(self) -> gpui::FullscreenStyle {
         match self {
             Self::OwnSpace => gpui::FullscreenStyle::OwnSpace,
-            Self::OverDisplay => gpui::FullscreenStyle::OverDisplay,
+            Self::OverScreen => gpui::FullscreenStyle::OverDisplay,
         }
     }
 }
@@ -384,12 +393,12 @@ impl CastingSettings {
     }
 }
 
-/// Whether a window moved to a display plays through its speakers
-/// (`Settings::display_speakers`).
+/// Whether a window moved to a screen plays through its speakers
+/// (`Settings::screen_speakers`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum DisplaySpeakers {
-    /// As `Settings::sound_follows_display` says.
+pub enum ScreenSpeakers {
+    /// As `Settings::sound_follows_screen` says.
     #[default]
     Default,
     /// Never: it plays as the app does there.
@@ -405,16 +414,16 @@ pub struct Settings {
     /// Volume applied on top of every player's own volume.
     pub master_volume: f32,
     pub audio_output: AudioOutputSettings,
-    /// A window Output Device puts full screen on another display plays
-    /// through that display's speakers while it is there, and one dragged
-    /// to another display takes its sound from one display's speakers to
+    /// A window Output Device puts full screen on another screen plays
+    /// through that screen's speakers while it is there, and one dragged
+    /// to another screen takes its sound from one screen's speakers to
     /// the other's, unless it plays through an output picked for it.
-    pub sound_follows_display: bool,
-    /// What a window moved to each display, by its name, does with its
-    /// sound; one not here as `sound_follows_display` says. An output named
-    /// after a display can have no speakers behind it, as a monitor's over
+    pub sound_follows_screen: bool,
+    /// What a window moved to each screen, by its name, does with its
+    /// sound; one not here as `sound_follows_screen` says. An output named
+    /// after a screen can have no speakers behind it, as a monitor's over
     /// HDMI, which macOS can't tell from a TV's.
-    pub display_speakers: BTreeMap<String, DisplaySpeakers>,
+    pub screen_speakers: BTreeMap<String, ScreenSpeakers>,
     pub music_mode: MusicMode,
     pub casting: CastingSettings,
     /// Volume new players start at.
@@ -448,8 +457,8 @@ pub struct Settings {
     pub over_video: OverVideo,
     pub float_on_top: FloatOnTop,
     pub full_screen: FullScreen,
-    /// Cover the other displays in black while a window is full screen.
-    pub black_out_displays: bool,
+    /// Cover the other screens in black while a window is full screen.
+    pub black_out_screens: bool,
     /// An empty window left alone in front for `screensaver_minutes` fades
     /// its buttons out and bounces its logo off its edges.
     pub screensaver: bool,
@@ -479,8 +488,8 @@ impl Default for Settings {
             theme: ThemeMode::System,
             master_volume: 1.0,
             audio_output: AudioOutputSettings::default(),
-            sound_follows_display: true,
-            display_speakers: BTreeMap::new(),
+            sound_follows_screen: true,
+            screen_speakers: BTreeMap::new(),
             music_mode: MusicMode::default(),
             casting: CastingSettings::default(),
             default_volume: 0.8,
@@ -504,7 +513,7 @@ impl Default for Settings {
             over_video: OverVideo::default(),
             float_on_top: FloatOnTop::Off,
             full_screen: FullScreen::OwnSpace,
-            black_out_displays: false,
+            black_out_screens: false,
             screensaver: true,
             screensaver_minutes: 5,
             sdr_gamma: 1.0,
@@ -521,10 +530,10 @@ impl Default for Settings {
 impl Global for Settings {}
 
 impl Settings {
-    /// Whether a window moved to the display named `display` plays through
+    /// Whether a window moved to the screen named `screen` plays through
     /// its speakers.
-    pub fn speakers_of_display(&self, display: &str) -> DisplaySpeakers {
-        let choice = self.display_speakers.get(display);
+    pub fn speakers_of_screen(&self, screen: &str) -> ScreenSpeakers {
+        let choice = self.screen_speakers.get(screen);
         choice.copied().unwrap_or_default()
     }
 
@@ -574,6 +583,7 @@ impl Settings {
                 if let Some(version) = version.filter(|version| *version > VERSION) {
                     wrong.push(format!("it's from a later Plays (version {version})"));
                 }
+                renamed(&mut fields);
                 let (settings, unread) = leniently(fields);
                 wrong.extend(unread.iter().map(|at| format!("{at} can't be read")));
                 settings
@@ -637,6 +647,7 @@ impl Settings {
         let (Value::Object(mut fields), Some(known)) = (value, known.as_object()) else {
             anyhow::bail!("It isn't a Plays settings file.");
         };
+        renamed(&mut fields);
         if !fields.keys().any(|key| known.contains_key(key)) {
             anyhow::bail!("It isn't a Plays settings file.");
         }
@@ -687,6 +698,16 @@ impl Settings {
         match self.columns {
             0 => (count as f64).sqrt().ceil().max(1.0) as usize,
             n => n as usize,
+        }
+    }
+}
+
+/// `fields` with the keys of the first version called as they are now
+/// (`RENAMED`), unless the new one is there too.
+fn renamed(fields: &mut Map<String, Value>) {
+    for (old, new) in RENAMED {
+        if let Some(value) = fields.remove(old) {
+            fields.entry(new).or_insert(value);
         }
     }
 }

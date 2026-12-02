@@ -86,14 +86,14 @@ GPU-accelerated UI framework.
 - Audio and subtitle delay
 - The languages and delays picked in a file go on to the next
 
-### Displays and sound
+### Screens and sound
 
-- Full screen on any display, the others blacked out if you like
-- macOS full screen in a Space of its own, or just over the display
+- Full screen on any screen, the others blacked out if you like
+- macOS full screen in a Space of its own, or just over the screen
 - An output device for the app, and for each block
 - A window sent to a TV plays through the TV's speakers, and one dragged
-  from a display with speakers to another through the other's; or never,
-  or always, as picked for each display
+  from a screen with speakers to another through the other's; or never,
+  or always, as picked for each screen
 - AirPlay speakers as outputs, on macOS and Linux
 - Bluetooth headphones connected when picked (macOS)
 
@@ -204,7 +204,7 @@ nix profile install github:velocityzen/Plays
 - **Settings** are in `~/Library/Application Support/plays/settings.json`
   on macOS and `~/.config/plays/settings.json` on Linux.
 - **An AirPlay TV or projector**: connect it from Control Center → Screen
-  Mirroring as a separate display, then pick it in Video → Output Device.
+  Mirroring as a separate screen, then pick it in Video → Output Device.
   To have it play the file itself, cast to it.
 - **Live streams**: a screenshot is the picture as it plays, at the size
   it plays at.
@@ -285,7 +285,7 @@ don't allow is in [docs/failures.md](docs/failures.md).
 - On Linux, frames decoded on the GPU are copied back to memory to be
   drawn. Lower Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound: ALSA names a TV's HDMI
-  output after the sound card, which Plays doesn't match to the display.
+  output after the sound card, which Plays doesn't match to the screen.
 - Casting re-encodes video only with a hardware encoder.
 - Cast text subtitles not drawn in go only to the third of the picture
   they're placed in, but WebVTT, TTML, MP4 timed text and CEA-708 cues,

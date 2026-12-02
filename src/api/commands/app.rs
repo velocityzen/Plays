@@ -602,12 +602,12 @@ fn copy(text: String, cx: &mut App) -> String {
     text
 }
 
-/// The component gallery, opened on the display in use, floating as the
+/// The component gallery, opened on the screen in use, floating as the
 /// player windows do.
 #[cfg(debug_assertions)]
 fn show_components(cx: &mut App) {
-    let display = crate::displays::in_use(cx);
-    if crate::ui::gallery::GalleryView::open_window(display, cx) {
+    let screen = crate::screens::in_use(cx);
+    if crate::ui::gallery::GalleryView::open_window(screen, cx) {
         crate::player_window::float_with_players(cx);
     }
 }

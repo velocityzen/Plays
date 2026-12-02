@@ -21,10 +21,10 @@ use crate::api::Id;
 use crate::app::{AudioEngine, FocusHistory, note_front, refresh_menus};
 use crate::block::Block;
 use crate::cast::{self, Casting};
-use crate::displays;
 use crate::media::{Mixer, picture};
 use crate::palette::PaletteView;
 use crate::progress;
+use crate::screens;
 use crate::settings::{AudioDevice, OverVideo, Settings};
 use crate::ui::APP_ID;
 use crate::ui::components::name_sheet::NameSheet;
@@ -82,20 +82,20 @@ pub struct PlayerWindow {
     /// The panels its blocks show over their videos, as those opened in it
     /// start out.
     pub(super) over_video: OverVideo,
-    /// The display it is moving to, full screen, once out of full screen
+    /// The screen it is moving to, full screen, once out of full screen
     /// where it is.
     pub(super) moving_to: Option<u32>,
     /// Where it is, out of full screen.
     pub(super) place: Option<Place>,
     /// Where it was before Output Device put it full screen elsewhere.
     pub(super) home: Option<Home>,
-    /// The display it was on as it last moved, but while Output Device had
-    /// it away, its sound following it from there (`note_display`).
-    pub(super) on_display: Option<u32>,
-    /// The speakers of the display Output Device sent it to, which its
+    /// The screen it was on as it last moved, but while Output Device had
+    /// it away, its sound following it from there (`note_screen`).
+    pub(super) on_screen: Option<u32>,
+    /// The speakers of the screen Output Device sent it to, which its
     /// blocks without an output of their own play through instead of the
     /// app's, and that output's mixer.
-    pub(super) display_sound: Option<(AudioDevice, Arc<Mixer>)>,
+    pub(super) screen_sound: Option<(AudioDevice, Arc<Mixer>)>,
     _settings_subscription: Subscription,
     /// Blocks show a cast button while there are devices to cast to.
     _casting_subscription: Subscription,
@@ -106,27 +106,27 @@ pub struct PlayerWindow {
 impl EventEmitter<PlayerWindowEvent> for PlayerWindow {}
 
 impl PlayerWindow {
-    /// Open an empty window of the given size, centered on the display in
-    /// use. On X11, where one display spans every monitor, the window
+    /// Open an empty window of the given size, centered on the screen in
+    /// use. On X11, where one screen spans every monitor, the window
     /// manager places it.
     pub fn open_window(window_size: Size<Pixels>, cx: &mut App) -> Result<PlayerWindowHandle> {
-        let display = displays::in_use(cx);
-        let bounds = Bounds::centered(display, window_size, cx);
-        Self::open(display, bounds, false, cx)
+        let screen = screens::in_use(cx);
+        let bounds = Bounds::centered(screen, window_size, cx);
+        Self::open(screen, bounds, false, cx)
     }
 
-    /// Open an empty window at `bounds` on `display`, relative to it (the
-    /// main display when `None`), and keep it there, X11 too.
+    /// Open an empty window at `bounds` on `screen`, relative to it (the
+    /// main screen when `None`), and keep it there, X11 too.
     pub(crate) fn open_window_at(
-        display: Option<DisplayId>,
+        screen: Option<DisplayId>,
         bounds: Bounds<Pixels>,
         cx: &mut App,
     ) -> Result<PlayerWindowHandle> {
-        Self::open(display, bounds, true, cx)
+        Self::open(screen, bounds, true, cx)
     }
 
     fn open(
-        display: Option<DisplayId>,
+        screen: Option<DisplayId>,
         bounds: Bounds<Pixels>,
         keep_position: bool,
         cx: &mut App,
@@ -134,7 +134,7 @@ impl PlayerWindow {
         let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id: display,
+                display_id: screen,
                 keep_position,
                 titlebar: Some(TitlebarOptions {
                     title: Some(TITLE.into()),
@@ -190,7 +190,7 @@ impl PlayerWindow {
         });
         let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
             this.note_place(window, cx);
-            this.note_display(window, cx);
+            this.note_screen(window, cx);
         });
         cx.on_release(|this, cx| {
             this.closed(cx);
@@ -225,8 +225,8 @@ impl PlayerWindow {
             moving_to: None,
             place: Place::of(window, cx),
             home: None,
-            on_display: displays::of(window, cx),
-            display_sound: None,
+            on_screen: screens::of(window, cx),
+            screen_sound: None,
             gamma: cx.global::<Settings>().gamma(),
             _settings_subscription: settings_subscription,
             _casting_subscription: casting_subscription,

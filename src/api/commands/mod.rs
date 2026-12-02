@@ -5,9 +5,9 @@ mod audio;
 pub mod block;
 pub mod cast;
 mod cli;
-mod display;
 pub mod output;
 pub mod playback;
+mod screen;
 pub mod settings;
 mod subtitles;
 pub mod video;
@@ -35,7 +35,7 @@ pub const ALL: [&[Spec]; 12] = [
     video::COMMANDS,
     cast::COMMANDS,
     output::COMMANDS,
-    display::COMMANDS,
+    screen::COMMANDS,
     settings::COMMANDS,
     cli::COMMANDS,
 ];

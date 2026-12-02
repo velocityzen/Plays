@@ -11,12 +11,12 @@ use crate::api::{self, Invocation};
 use crate::app::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
-use crate::displays::{self, DisplayInfo};
 use crate::files;
 use crate::media::Source;
 use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
+use crate::screens::{self, Screen};
 use crate::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -77,7 +77,7 @@ fn window_ls_and_inspect_say_what_each_window_is(cx: &mut TestAppContext) {
     );
 
     let bounds = cx.update(|window, _| window.bounds());
-    let display = cx.update(|window, cx| displays::of(window, cx));
+    let screen = cx.update(|window, cx| screens::of(window, cx));
     let blocks = query(&mut cx, Invocation::new("block.ls"));
     assert_eq!(
         query(&mut cx, Invocation::new("window.inspect")),
@@ -94,7 +94,7 @@ fn window_ls_and_inspect_say_what_each_window_is(cx: &mut TestAppContext) {
                 "width": f32::from(bounds.size.width),
                 "height": f32::from(bounds.size.height),
             },
-            "display": display,
+            "screen": screen,
             "full_screen": false,
             "on_top": false,
             "visible": ["controls", "top_bar", "track_switcher", "notes"],
@@ -415,9 +415,9 @@ fn block_inspect_says_its_chapters_and_its_end(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn output_display_and_cast_ls_list_whats_there(cx: &mut TestAppContext) {
+fn output_screen_and_cast_ls_list_whats_there(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    let display = |id: u32, name: &str, x: f32| DisplayInfo {
+    let screen = |id: u32, name: &str, x: f32| Screen {
         id,
         name: name.into(),
         bounds: Bounds::new(point(px(x), px(0.)), size(px(1920.), px(1080.))),
@@ -432,10 +432,7 @@ fn output_display_and_cast_ls_list_whats_there(cx: &mut TestAppContext) {
             device("airplay:00-00-5e-00-53-01", "Den"),
         ];
         AudioEngine::set_devices(outputs, cx);
-        displays::remember(
-            vec![display(1, "Studio", 0.), display(2, "Side", 1920.)],
-            cx,
-        );
+        screens::remember(vec![screen(1, "Studio", 0.), screen(2, "Side", 1920.)], cx);
         cx.set_global(Casting::local(vec![Arc::new(fake.clone())]));
     });
 
@@ -461,7 +458,7 @@ fn output_display_and_cast_ls_list_whats_there(cx: &mut TestAppContext) {
     );
 
     assert_eq!(
-        query(&mut cx, Invocation::new("display.ls")),
+        query(&mut cx, Invocation::new("screen.ls")),
         json!([
             {"id": 1, "name": "Studio", "bounds": {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0}},
             {"id": 2, "name": "Side", "bounds": {"x": 1920.0, "y": 0.0, "width": 1920.0, "height": 1080.0}},

@@ -197,7 +197,7 @@ raw-window-handle = "0.6"
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 # The mouse, and black windows over the other monitors, for Black out other
-# displays; the version gpui uses.
+# screens; the version gpui uses.
 x11rb = "0.13"
 # The same on Wayland: a black layer over each other output (wlr
 # layer-shell), scaled from a pixel (viewporter), and whether input has

@@ -8,8 +8,8 @@ README's [Limitations](../README.md#limitations).
 
 - Windows can't float on top or be placed: Wayland leaves both to the
   compositor.
-- Full screen on another display is up to the compositor.
-- Other displays are blacked out only where the compositor has wlr
+- Full screen on another screen is up to the compositor.
+- Other screens are blacked out only where the compositor has wlr
   layer-shell (Sway, KDE, Hyprland), not on GNOME.
 
 ## AirPlay

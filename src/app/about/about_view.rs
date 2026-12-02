@@ -12,8 +12,8 @@ use gpui::{
 };
 
 use super::about::{REPOSITORY, copyright, release_date, version};
-use crate::displays;
 use crate::player_window::float_with_players;
+use crate::screens;
 use crate::ui::APP_ID;
 use crate::ui::components::{Button, Sizable};
 use crate::ui::frame::{framed, title_bar};
@@ -52,7 +52,7 @@ impl Global for AboutWindow {}
 
 impl AboutView {
     /// Bring the About window to the front, opening it if it isn't open,
-    /// on the display in use (`displays::in_use`).
+    /// on the screen in use (`screens::in_use`).
     pub fn open_window(cx: &mut App) {
         if let Some(handle) = cx.try_global::<AboutWindow>().map(|open| open.0)
             && handle
@@ -62,15 +62,15 @@ impl AboutView {
             return;
         }
         let mac = cfg!(target_os = "macos");
-        let display = displays::in_use(cx);
+        let screen = screens::in_use(cx);
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    display,
+                    screen,
                     WINDOW_SIZE,
                     cx,
                 ))),
-                display_id: display,
+                display_id: screen,
                 titlebar: Some(TitlebarOptions {
                     title: Some("About Plays".into()),
                     appears_transparent: mac,

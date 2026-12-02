@@ -3,7 +3,7 @@
 //! and enabled when they can run, as the API says when the menu opens.
 //! Items show their commands' keys, so the keymap sets the menus again
 //! whenever it changes; so does each command run, the audio engine as
-//! outputs come and go, Settings as they change, the displays as they come
+//! outputs come and go, Settings as they change, the screens as they come
 //! and go or the window in front moves to another, the devices to cast to
 //! as they come and go or the block in front casts to one, the block in
 //! front's chapters as another is in front, and the files played lately
@@ -22,13 +22,13 @@ use crate::api::{self, Run, Target, front_window};
 use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::block::speed::{SPEEDS, speed_text};
 use crate::cast::{Casting, Device, Shows};
-use crate::displays::{self, DisplayInfo};
 use crate::files;
 use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
+use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Settings};
-use crate::ui::theme::motion::DISPLAYS_POLL;
+use crate::ui::theme::motion::SCREENS_POLL;
 
 /// Set the menu bar as things are now.
 pub(super) fn set_menus(cx: &mut App) {
@@ -238,7 +238,7 @@ fn playback_menu(state: &MenuState) -> Menu {
     }
 }
 
-/// The window and its display, and the block in front's picture.
+/// The window and its screen, and the block in front's picture.
 fn video_menu(state: &MenuState) -> Menu {
     let mut menu = items(
         &[
@@ -250,7 +250,7 @@ fn video_menu(state: &MenuState) -> Menu {
         ],
         state,
     );
-    menu.push(MenuItem::submenu(display_menu(state)));
+    menu.push(MenuItem::submenu(screen_menu(state)));
     menu.extend(items(
         &[
             "",
@@ -480,19 +480,19 @@ pub(super) fn watch_settings(cx: &mut App) {
 
 /// What the menus show that changes without them hearing of it: besides
 /// this computer's outputs, Video → Output Device and Audio → Output Device
-/// show the displays, the one the window in front is on, the devices that
+/// show the screens, the one the window in front is on, the devices that
 /// show video, the speakers, and the one the block in front casts to;
 /// Playback → Chapters lists the block in front's chapters; and what each
 /// command changes, for the window and block in front, checks its items.
 #[derive(Clone, Default, PartialEq, Debug)]
 struct MenuState {
-    displays: Vec<DisplayInfo>,
+    screens: Vec<Screen>,
     front: Option<u32>,
     devices: Vec<Device>,
     /// Those for the block in front: none when it has no sound.
     speakers: Vec<Device>,
     casting: Option<Device>,
-    /// The speakers of the display the window in front follows, if any.
+    /// The speakers of the screen the window in front follows, if any.
     follows: Option<AudioDevice>,
     /// The block in front's chapters, by name.
     chapters: Vec<String>,
@@ -520,9 +520,9 @@ impl MenuState {
                 handle
                     .update(cx, |player_window, window, cx| {
                         (
-                            displays::of(window, cx),
+                            screens::of(window, cx),
                             player_window.active_casting(cx),
-                            player_window.display_sound().cloned(),
+                            player_window.screen_sound().cloned(),
                             player_window.active_has_audio(cx),
                             player_window.active_chapters(cx).0,
                             player_window.block_count(),
@@ -556,7 +556,7 @@ impl MenuState {
         Self {
             // As last looked at: asking the system is slow on X11, and this
             // is made every second and as the mouse goes between blocks.
-            displays: displays::connected(cx),
+            screens: screens::connected(cx),
             front,
             devices,
             speakers,
@@ -587,13 +587,13 @@ impl MenuState {
     }
 }
 
-/// Set the menus again when a display or a device comes or goes, the
-/// window in front is on another display or follows other speakers, or
+/// Set the menus again when a screen or a device comes or goes, the
+/// window in front is on another screen or follows other speakers, or
 /// the block in front casts.
 pub(super) fn watch_outputs(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(DISPLAYS_POLL).await;
+            cx.background_executor().timer(SCREENS_POLL).await;
             if cx.update(refresh_outputs).is_err() {
                 break;
             }
@@ -700,22 +700,22 @@ fn title(command: &'static str) -> &'static str {
     api::find(command).map_or(command, |spec| spec.title)
 }
 
-/// Every display, the one the window in front is on checked, then the
+/// Every screen, the one the window in front is on checked, then the
 /// devices that show video, the one the block in front casts to checked
 /// instead (a speaker it casts to leaves its picture here). Picking a
-/// display shows the window there, full screen; picking a device casts the
+/// screen shows the window there, full screen; picking a device casts the
 /// block in front to it.
-fn display_menu(outputs: &MenuState) -> Menu {
+fn screen_menu(outputs: &MenuState) -> Menu {
     let casting = outputs
         .casting
         .as_ref()
         .filter(|device| device.shows == Shows::Video);
     let mut items: Vec<MenuItem> = outputs
-        .displays
+        .screens
         .iter()
-        .map(|display| {
-            MenuItem::action(display.name.clone(), window::show_on_display(display.id))
-                .checked(casting.is_none() && outputs.front == Some(display.id))
+        .map(|screen| {
+            MenuItem::action(screen.name.clone(), window::show_on_screen(screen.id))
+                .checked(casting.is_none() && outputs.front == Some(screen.id))
         })
         .collect();
     let mut devices = outputs.devices.clone();
@@ -728,7 +728,7 @@ fn display_menu(outputs: &MenuState) -> Menu {
     if !devices.is_empty() {
         items.push(MenuItem::separator());
     }
-    let names: Vec<&str> = (outputs.displays.iter().map(|display| display.name.as_str()))
+    let names: Vec<&str> = (outputs.screens.iter().map(|screen| screen.name.as_str()))
         .chain(devices.iter().map(|device| device.name.as_str()))
         .collect();
     let titles: Vec<String> = devices
@@ -749,7 +749,7 @@ fn display_menu(outputs: &MenuState) -> Menu {
 /// `names` (its own too): its name, with the protocol it's reached by,
 /// `kind`, after it where another item has the same name. So a device
 /// found by two protocols, as a speaker with AirPlay and DLNA, shows as
-/// two; displays and this computer's outputs, reached by none, keep their
+/// two; screens and this computer's outputs, reached by none, keep their
 /// names.
 fn told_apart(name: &str, kind: Option<&str>, names: &[&str]) -> String {
     let shared = names.iter().filter(|&&other| other == name).count() > 1;
@@ -846,7 +846,7 @@ fn block_output_menu(
         let followed = follows.is_some_and(|follows| follows.id == device.id);
         let checked = followed || own.is_some_and(|own| own.id == device.id);
         let title = if followed {
-            format!("{} (Follows the Display)", device.name)
+            format!("{} (Follows the Screen)", device.name)
         } else {
             told_apart(&device.name, output_kind(&device.id), &names)
         };

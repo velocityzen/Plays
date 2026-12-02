@@ -279,7 +279,7 @@ fn window_ways(plan: &Plan) -> Option<Vec<Way>> {
         "window.set_ui" => Plan::twice(plan.with(json!({"visible": []}))),
         "window.back" | "window.recent" => vec![way(vec![command("window.next")], vec![plan.it()])],
         "window.move" => Plan::twice(plan.with(json!({"position": 1}))),
-        "window.show_on_display" => Plan::twice(plan.with(json!({"display": 1}))),
+        "window.show_on_screen" => Plan::twice(plan.with(json!({"screen": 1}))),
         _ => return None,
     })
 }

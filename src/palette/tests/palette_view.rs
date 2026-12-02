@@ -422,8 +422,8 @@ fn a_setting_is_picked_then_its_value_as_settings_offers_them(cx: &mut TestAppCo
     let settings = listed(window, &cx);
     assert!(
         !settings.contains(&"Shortcuts".to_owned())
-            && !settings.contains(&"Each display's speakers".to_owned()),
-        "shortcuts and displays' choices aren't typed here"
+            && !settings.contains(&"Each screen's speakers".to_owned()),
+        "shortcuts and screens' choices aren't typed here"
     );
     type_in(&mut cx, "show file names");
     assert_eq!(
@@ -1022,7 +1022,7 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     let keys = labels(&keys);
     assert!(
         keys.contains(&"Shortcuts".to_owned())
-            && keys.contains(&"Each display's speakers".to_owned()),
+            && keys.contains(&"Each screen's speakers".to_owned()),
         "they can be put back"
     );
 }

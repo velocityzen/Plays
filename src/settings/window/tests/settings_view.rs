@@ -21,10 +21,10 @@ use crate::app::updates::{self, Found, Source};
 use crate::cast::fake::{FakeTarget, KIND};
 use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looking, Protocol, Shows, Target};
-use crate::displays;
 use crate::files::Folder;
 use crate::media::output::DeviceInfo;
 use crate::player_window::forget_settings_place;
+use crate::screens;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Settings, Visualizer, fields};
 use crate::testing::{self, click, open_about, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
@@ -59,7 +59,7 @@ fn settings_opens_where_it_was_left_this_launch_or_the_last(cx: &mut TestAppCont
     cx.update(|_, cx| cx.set_global(folder.clone()));
     let main = cx.update(|window, cx| window.display(cx).unwrap().bounds());
 
-    // The first time, in the middle of the display, at its own size.
+    // The first time, in the middle of the screen, at its own size.
     let mut settings = open_settings(&mut cx);
     let first = bounds_of(&mut settings);
     assert_eq!(first.size, SETTINGS_WINDOW_SIZE);
@@ -84,9 +84,9 @@ fn settings_opens_where_it_was_left_this_launch_or_the_last(cx: &mut TestAppCont
     assert_eq!(bounds_of(&mut settings), elsewhere, "the next launch");
     close(&mut settings);
 
-    // Left on a display since gone: in the middle of the one in use, at
+    // Left on a screen since gone: in the middle of the one in use, at
     // the size it had.
-    let gone = r#"{"display": 99, "name": "Gone", "x": 10, "y": 10, "width": 700, "height": 500}"#;
+    let gone = r#"{"screen": 99, "name": "Gone", "x": 10, "y": 10, "width": 700, "height": 500}"#;
     std::fs::write(folder.file("settings-window.json").unwrap(), gone).unwrap();
     cx.update(|_, cx| forget_settings_place(cx));
     let mut settings = open_settings(&mut cx);
@@ -108,19 +108,19 @@ fn settings_opens_where_it_was_left_this_launch_or_the_last(cx: &mut TestAppCont
     );
 }
 
-/// Where Settings is names its display as last looked at, not asking the
+/// Where Settings is names its screen as last looked at, not asking the
 /// system on every move.
 #[gpui::test]
-fn settings_names_its_display_as_last_looked_at(cx: &mut TestAppContext) {
+fn settings_names_its_screen_as_last_looked_at(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let folder = Folder::for_test("settings-window-named");
     cx.update(|_, cx| {
         cx.set_global(folder.clone());
-        let mut seen = displays::list(cx);
-        for display in &mut seen {
-            display.name = "Looked at".into();
+        let mut seen = screens::list(cx);
+        for screen in &mut seen {
+            screen.name = "Looked at".into();
         }
-        displays::remember(seen, cx);
+        screens::remember(seen, cx);
     });
     let mut settings = open_settings(&mut cx);
     drag_to(

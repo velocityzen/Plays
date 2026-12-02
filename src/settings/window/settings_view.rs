@@ -16,10 +16,10 @@ use gpui::{
 use super::{PANES, default_player, file_view, hotkeys_view, languages_view, subtitles_view};
 use crate::api::socket::NotListening;
 use crate::cast::Casting;
-use crate::displays;
 use crate::player_window::{
     float_with_players, note_settings_place, save_settings_place, settings_place,
 };
+use crate::screens;
 use crate::settings::Settings;
 use crate::ui::APP_ID;
 use crate::ui::components::Icon;
@@ -64,8 +64,8 @@ impl Global for SettingsWindow {}
 
 impl SettingsView {
     /// Bring the Settings window to the front, opening it if it isn't open:
-    /// where it was last, at its size, or centered on the display in use
-    /// (`displays::in_use`) the first time, or with its display gone.
+    /// where it was last, at its size, or centered on the screen in use
+    /// (`screens::in_use`) the first time, or with its screen gone.
     pub fn open_window(cx: &mut App) {
         if let Some(handle) = cx.try_global::<SettingsWindow>().map(|open| open.0)
             && handle
@@ -75,12 +75,12 @@ impl SettingsView {
             return;
         }
         let last = settings_place(cx);
-        let (display, bounds, kept) = match last.as_ref().and_then(|last| last.on_its_display(cx)) {
-            Some((display, bounds)) => (Some(display), bounds, true),
+        let (screen, bounds, kept) = match last.as_ref().and_then(|last| last.on_its_screen(cx)) {
+            Some((screen, bounds)) => (Some(screen), bounds, true),
             None => {
-                let display = displays::in_use(cx);
+                let screen = screens::in_use(cx);
                 let size = last.map_or(SETTINGS_WINDOW_SIZE, |last| last.bounds().size);
-                (display, Bounds::centered(display, size, cx), false)
+                (screen, Bounds::centered(screen, size, cx), false)
             }
         };
         // On macOS the sidebar runs up under the traffic lights, as in System
@@ -89,7 +89,7 @@ impl SettingsView {
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id: display,
+                display_id: screen,
                 keep_position: kept,
                 titlebar: Some(TitlebarOptions {
                     title: Some("Plays Settings".into()),

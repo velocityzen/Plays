@@ -17,7 +17,7 @@ impl Pane for VideoPane {
     }
 
     fn icon(&self) -> &'static str {
-        "display"
+        "screen"
     }
 
     fn color(&self) -> u32 {

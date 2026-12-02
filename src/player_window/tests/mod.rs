@@ -39,13 +39,13 @@ use super::place::Place;
 use super::player_window_view::{Fade, drop_glow_edges, faded};
 use super::{PlayerWindow, TOOLBAR_SPACE, toolbar_space};
 use crate::api::Run;
-use crate::api::commands::window::show_on_display;
+use crate::api::commands::window::show_on_screen;
 use crate::api::{self, Invocation};
 use crate::block::Block;
-use crate::displays::{self, blackout};
 use crate::media::tracks::TrackKind;
 use crate::pip::PipEvent;
 use crate::player_window::PlayerWindowHandle;
+use crate::screens::{self, blackout};
 use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, FullScreen, PanelLook, Settings};
 use crate::testing::{
@@ -765,21 +765,21 @@ fn picture_in_picture_going_back_brings_the_app_and_its_window_forward(cx: &mut 
     assert_eq!(cx.app_activations(), before + 1);
 }
 
-/// The display `window` is on.
-fn display_of(window: AnyWindowHandle, cx: &mut VisualTestContext) -> Option<u32> {
+/// The screen `window` is on.
+fn screen_of(window: AnyWindowHandle, cx: &mut VisualTestContext) -> Option<u32> {
     window
-        .update(cx, |_, window, cx| displays::of(window, cx))
+        .update(cx, |_, window, cx| screens::of(window, cx))
         .unwrap()
 }
 
 #[gpui::test]
-fn new_windows_open_on_the_display_in_use(cx: &mut TestAppContext) {
+fn new_windows_open_on_the_screen_in_use(cx: &mut TestAppContext) {
     let (first, mut cx) = testing::start(cx);
-    let main = display_of(first.into(), &mut cx);
+    let main = screen_of(first.into(), &mut cx);
     let second = cx.add_display(size(px(2560.), px(1440.)));
     assert_ne!(main, Some(u32::from(second)));
 
-    // A window on the second display, in front.
+    // A window on the second screen, in front.
     let there = cx
         .update(|_, cx| {
             let bounds = Bounds::centered(Some(second), WINDOW_SIZE, cx);
@@ -794,7 +794,7 @@ fn new_windows_open_on_the_display_in_use(cx: &mut TestAppContext) {
         .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
         .unwrap();
     assert_eq!(
-        display_of(next.into(), &mut cx),
+        screen_of(next.into(), &mut cx),
         Some(u32::from(second)),
         "a new window opens where the one in front is"
     );
@@ -807,12 +807,12 @@ fn new_windows_open_on_the_display_in_use(cx: &mut TestAppContext) {
         .find_map(|window| window.downcast::<SettingsView>())
         .expect("a Settings window");
     assert_eq!(
-        display_of(settings.into(), &mut cx),
+        screen_of(settings.into(), &mut cx),
         Some(u32::from(second)),
         "and Settings with it"
     );
 
-    // A block popped out goes beside its window, on its display.
+    // A block popped out goes beside its window, on its screen.
     open(there, &mut there_cx, &["clip.mp4", "tone.m4a"], false);
     let from = there_cx.update(|window, _| window.bounds());
     let before = there_cx.windows();
@@ -824,7 +824,7 @@ fn new_windows_open_on_the_display_in_use(cx: &mut TestAppContext) {
         .into_iter()
         .find(|window| !before.contains(window))
         .expect("a window for the block");
-    assert_eq!(display_of(popped, &mut there_cx), Some(u32::from(second)));
+    assert_eq!(screen_of(popped, &mut there_cx), Some(u32::from(second)));
     let bounds = popped
         .update(&mut there_cx, |_, window, _| window.bounds())
         .unwrap();
@@ -835,10 +835,10 @@ fn new_windows_open_on_the_display_in_use(cx: &mut TestAppContext) {
     );
 }
 
-/// A place on display `display`, by its id and name.
-fn place_on(display: u32, name: Option<&str>, at: (f32, f32), size: (f32, f32)) -> Place {
+/// A place on screen `screen`, by its id and name.
+fn place_on(screen: u32, name: Option<&str>, at: (f32, f32), size: (f32, f32)) -> Place {
     Place {
-        display,
+        screen,
         name: name.map(str::to_owned),
         x: at.0,
         y: at.1,
@@ -855,13 +855,13 @@ fn open_at(place: Option<Place>, cx: &mut VisualTestContext) -> (Option<u32>, Bo
     let mut window_cx = VisualTestContext::from_window(window.into(), cx);
     window_cx.update(|window, _| window.activate_window());
     window_cx.run_until_parked();
-    window_cx.update(|window, cx| (displays::of(window, cx), window.bounds()))
+    window_cx.update(|window, cx| (screens::of(window, cx), window.bounds()))
 }
 
 #[gpui::test]
 fn the_first_window_opens_where_the_last_one_closed(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
-    let main = cx.update(|window, cx| displays::of(window, cx));
+    let main = cx.update(|window, cx| screens::of(window, cx));
     let second = u32::from(cx.add_display(size(px(2560.), px(1440.))));
     let bounds = |x: f32, y: f32, width: f32, height: f32| {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
@@ -871,30 +871,30 @@ fn the_first_window_opens_where_the_last_one_closed(cx: &mut TestAppContext) {
     assert_eq!(
         open_at(Some(there), &mut cx),
         (Some(second), bounds(100., 200., 800., 600.)),
-        "on its display, at its place and size"
+        "on its screen, at its place and size"
     );
 
-    let renumbered = place_on(second + 7, Some("Display 2"), (100., 200.), (800., 600.));
+    let renumbered = place_on(second + 7, Some("Screen 2"), (100., 200.), (800., 600.));
     assert_eq!(
         open_at(Some(renumbered), &mut cx).0,
         Some(second),
-        "a display numbered anew is known by its name"
+        "a screen numbered anew is known by its name"
     );
 
     let off_the_edge = place_on(second, None, (2400., 1300.), (800., 600.));
     assert_eq!(
         open_at(Some(off_the_edge), &mut cx).1,
         bounds(1760., 840., 800., 600.),
-        "on the display, as far as it fits"
+        "on the screen, as far as it fits"
     );
 
-    // The window in front is on the second display now; the main one is
+    // The window in front is on the second screen now; the main one is
     // where the next goes when its own is gone.
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     let gone = place_on(second + 7, Some("Gone"), (100., 200.), (800., 600.));
-    let (display, at) = open_at(Some(gone), &mut cx);
-    assert_eq!(display, main, "where a new window opens, when it is gone");
+    let (screen, at) = open_at(Some(gone), &mut cx);
+    assert_eq!(screen, main, "where a new window opens, when it is gone");
     assert_eq!(at.size, size(px(800.), px(600.)), "at its size");
 }
 
@@ -903,8 +903,8 @@ fn the_window_in_front_or_closed_last_is_where_the_next_launch_opens(cx: &mut Te
     let (first, mut cx) = testing::start(cx);
     let second = u32::from(cx.add_display(size(px(2560.), px(1440.))));
     let last = |cx: &mut VisualTestContext| cx.update(|_, cx| PlayerWindow::last_place(cx));
-    let main = cx.update(|window, cx| displays::of(window, cx)).unwrap();
-    assert_eq!(last(&mut cx).map(|place| place.display), Some(main));
+    let main = cx.update(|window, cx| screens::of(window, cx)).unwrap();
+    assert_eq!(last(&mut cx).map(|place| place.screen), Some(main));
 
     let there = place_on(second, None, (100., 200.), (800., 600.));
     let window = cx
@@ -925,7 +925,7 @@ fn the_window_in_front_or_closed_last_is_where_the_next_launch_opens(cx: &mut Te
         .update(&mut cx, |_, window, _| window.activate_window())
         .unwrap();
     cx.run_until_parked();
-    assert_eq!(last(&mut cx).map(|place| place.display), Some(main));
+    assert_eq!(last(&mut cx).map(|place| place.screen), Some(main));
 
     there_cx.update(|window, _| window.remove_window());
     cx.run_until_parked();
@@ -933,16 +933,16 @@ fn the_window_in_front_or_closed_last_is_where_the_next_launch_opens(cx: &mut Te
         last(&mut cx),
         Some(place_on(
             second,
-            Some("Display 2"),
+            Some("Screen 2"),
             (100., 200.),
             (900., 700.)
         )),
-        "the window closed last, with its display's name"
+        "the window closed last, with its screen's name"
     );
 }
 
 #[gpui::test]
-fn leaving_full_screen_on_another_display_goes_back_where_it_was(cx: &mut TestAppContext) {
+fn leaving_full_screen_on_another_screen_goes_back_where_it_was(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
     let second = u32::from(cx.add_display(size(px(2560.), px(1440.))));
@@ -955,8 +955,8 @@ fn leaving_full_screen_on_another_display_goes_back_where_it_was(cx: &mut TestAp
     };
     let here = cx.update(|_, cx| PlayerWindow::last_place(cx));
 
-    cx.dispatch_action(show_on_display(second));
-    assert!(away(&mut cx), "full screen on the other display");
+    cx.dispatch_action(show_on_screen(second));
+    assert!(away(&mut cx), "full screen on the other screen");
     assert!(cx.update(|window, _| window.is_fullscreen()));
 
     cx.update(|window, _| window.toggle_fullscreen());
@@ -973,7 +973,7 @@ fn windows_go_full_screen_as_settings_say(cx: &mut TestAppContext) {
     };
     assert_eq!(style(&mut cx), FullscreenStyle::OwnSpace);
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.full_screen = FullScreen::OverDisplay));
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.full_screen = FullScreen::OverScreen));
     assert_eq!(style(&mut cx), FullscreenStyle::OverDisplay);
     let next = cx
         .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
@@ -985,7 +985,7 @@ fn windows_go_full_screen_as_settings_say(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn other_displays_black_out_while_a_window_is_full_screen(cx: &mut TestAppContext) {
+fn other_screens_black_out_while_a_window_is_full_screen(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let second = u32::from(cx.add_display(size(px(2560.), px(1440.))));
     // As the app does, outside any window's update.
@@ -997,7 +997,7 @@ fn other_displays_black_out_while_a_window_is_full_screen(cx: &mut TestAppContex
             blackout::covered(cx)
         })
         .iter()
-        .map(|screen| screen.display)
+        .map(|screen| screen.screen)
         .collect()
     };
     let full_screen =
@@ -1005,8 +1005,8 @@ fn other_displays_black_out_while_a_window_is_full_screen(cx: &mut TestAppContex
 
     full_screen(&mut cx);
     assert_eq!(covered(&mut cx), [0u32; 0], "not unless Settings say");
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_displays = true));
-    assert_eq!(covered(&mut cx), [second], "the other display");
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_screens = true));
+    assert_eq!(covered(&mut cx), [second], "the other screen");
 
     full_screen(&mut cx);
     assert_eq!(covered(&mut cx), [0u32; 0], "not out of full screen");
@@ -1039,7 +1039,7 @@ fn a_window_ticks_often_only_while_something_plays(cx: &mut TestAppContext) {
             player_window.moving_to = Some(1)
         })
         .unwrap();
-    assert!(busy(&mut cx), "on its way to another display");
+    assert!(busy(&mut cx), "on its way to another screen");
 }
 
 /// Black out looks at what to cover only while it's on: off, nothing wakes
@@ -1053,34 +1053,34 @@ fn black_out_looks_only_while_its_on(cx: &mut TestAppContext) {
         cx.update(|_, cx| blackout::watching(cx))
     };
     assert!(!watching(&mut cx));
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_displays = true));
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_screens = true));
     assert!(watching(&mut cx), "turned on");
     cx.executor().advance_clock(BLACKOUT_POLL * 3);
     assert!(watching(&mut cx));
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_displays = false));
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_screens = false));
     assert!(watching(&mut cx), "till it next looks");
     cx.executor().advance_clock(BLACKOUT_POLL);
     assert!(!watching(&mut cx), "turned off");
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_displays = true));
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_screens = true));
     assert!(watching(&mut cx), "and on again");
 }
 
 #[gpui::test]
-fn black_out_covers_the_displays_as_last_looked_at(cx: &mut TestAppContext) {
+fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     // Looked at every second rather than each time Black out looks, ten
     // times a second, as asking is slow on X11: it covers what was seen.
-    let projector = displays::DisplayInfo {
+    let projector = screens::Screen {
         id: 7,
         name: "Projector".into(),
         bounds: Bounds::new(point(px(3000.), px(0.)), size(px(1280.), px(720.))),
         built_in: false,
     };
     cx.update(|window, cx| {
-        let mut seen = displays::list(cx);
+        let mut seen = screens::list(cx);
         seen.push(projector.clone());
-        displays::remember(seen, cx);
-        Settings::update(cx, false, |s| s.black_out_displays = true);
+        screens::remember(seen, cx);
+        Settings::update(cx, false, |s| s.black_out_screens = true);
         window.toggle_fullscreen();
     });
     cx.run_until_parked();
@@ -1091,39 +1091,39 @@ fn black_out_covers_the_displays_as_last_looked_at(cx: &mut TestAppContext) {
     });
     assert_eq!(
         covered,
-        [blackout::Screen {
-            display: 7,
+        [blackout::Area {
+            screen: 7,
             bounds: projector.bounds,
         }]
     );
 }
 
 #[gpui::test]
-fn output_device_shows_the_window_full_screen_on_a_display(cx: &mut TestAppContext) {
+fn output_device_shows_the_window_full_screen_on_a_screen(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
     let here = cx
-        .update(|window, cx| displays::of(window, cx))
-        .expect("a display");
+        .update(|window, cx| screens::of(window, cx))
+        .expect("a screen");
     let full_screen = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         cx.update(|window, _| window.is_fullscreen())
     };
 
-    cx.dispatch_action(show_on_display(here));
-    assert!(full_screen(&mut cx), "full screen on the display it is on");
-    cx.dispatch_action(show_on_display(here));
+    cx.dispatch_action(show_on_screen(here));
+    assert!(full_screen(&mut cx), "full screen on the screen it is on");
+    cx.dispatch_action(show_on_screen(here));
     assert!(full_screen(&mut cx), "and still, picked again");
 
-    // Another display: out of full screen here, then in again there.
+    // Another screen: out of full screen here, then in again there.
     let second = u32::from(cx.add_display(size(px(2560.), px(1440.))));
-    cx.dispatch_action(show_on_display(second));
+    cx.dispatch_action(show_on_screen(second));
     assert!(full_screen(&mut cx), "full screen again after the move");
     let (moving, on) = (
         window
             .read_with(&cx, |player_window, _| player_window.moving_to)
             .unwrap(),
-        cx.update(|window, cx| displays::of(window, cx)),
+        cx.update(|window, cx| screens::of(window, cx)),
     );
     assert_eq!(moving, None, "the move is done");
     assert_eq!(on, Some(second));
@@ -1188,10 +1188,10 @@ fn a_file_opened_again_starts_where_it_was_left(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_display_gone_on_the_way_leaves_the_window_where_it_was(cx: &mut TestAppContext) {
+fn a_screen_gone_on_the_way_leaves_the_window_where_it_was(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
-    let here = cx.update(|window, cx| displays::of(window, cx));
+    let here = cx.update(|window, cx| screens::of(window, cx));
     let second = cx.add_display(size(px(2560.), px(1440.)));
     cx.update(|window, _| window.toggle_fullscreen());
     cx.run_until_parked();
@@ -1199,13 +1199,13 @@ fn a_display_gone_on_the_way_leaves_the_window_where_it_was(cx: &mut TestAppCont
     // Picked from a menu that still had it, once it was unplugged: out of
     // full screen here, with nowhere to go on to.
     cx.remove_display(second);
-    cx.dispatch_action(show_on_display(u32::from(second)));
+    cx.dispatch_action(show_on_screen(u32::from(second)));
     cx.run_until_parked();
 
     let (full_screen, on) =
-        cx.update(|window, cx| (window.is_fullscreen(), displays::of(window, cx)));
+        cx.update(|window, cx| (window.is_fullscreen(), screens::of(window, cx)));
     assert!(!full_screen, "out of full screen");
-    assert_eq!(on, here, "on its display");
+    assert_eq!(on, here, "on its screen");
     let (moving, away) = window
         .read_with(&cx, |player_window, _| {
             (player_window.moving_to, player_window.is_away())
@@ -1215,29 +1215,29 @@ fn a_display_gone_on_the_way_leaves_the_window_where_it_was(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn the_cast_menu_puts_the_window_full_screen_on_a_display(cx: &mut TestAppContext) {
+fn the_cast_menu_puts_the_window_full_screen_on_a_screen(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
     assert!(
         !shows(&mut cx, "cast"),
-        "nothing to pick, with one display and no devices"
+        "nothing to pick, with one screen and no devices"
     );
 
     let second = u32::from(cx.add_display(size(px(2560.), px(1440.))));
     click(&mut cx, "cast");
-    assert!(shows(&mut cx, "display-0") && shows(&mut cx, "display-1"));
+    assert!(shows(&mut cx, "screen-0") && shows(&mut cx, "screen-1"));
     assert!(
         !shows(&mut cx, "cast-here"),
-        "the displays stand for this computer"
+        "the screens stand for this computer"
     );
 
-    click(&mut cx, "display-1");
+    click(&mut cx, "screen-1");
     cx.run_until_parked();
     let (full_screen, on) =
-        cx.update(|window, cx| (window.is_fullscreen(), displays::of(window, cx)));
+        cx.update(|window, cx| (window.is_fullscreen(), screens::of(window, cx)));
     assert!(full_screen, "full screen");
-    assert_eq!(on, Some(second), "on the display picked");
-    assert!(!shows(&mut cx, "display-0"), "the menu closed");
+    assert_eq!(on, Some(second), "on the screen picked");
+    assert!(!shows(&mut cx, "screen-0"), "the menu closed");
 }
 
 #[gpui::test]

@@ -1,6 +1,6 @@
 use gpui::{App, Pixels, Size, Window};
 
-/// None: the display's size, less the desktop's panels and docks, is the
+/// None: the screen's size, less the desktop's panels and docks, is the
 /// room there is.
 pub fn room(_: &Window) -> Option<Size<Pixels>> {
     None

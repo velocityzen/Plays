@@ -4,16 +4,16 @@ use gpui::{point, px, size};
 
 use super::*;
 
-fn screen(display: u32, x: f32) -> Screen {
-    Screen {
-        display,
+fn screen(screen: u32, x: f32) -> Area {
+    Area {
+        screen,
         bounds: Bounds::new(point(px(x), px(0.)), size(px(1000.), px(800.))),
     }
 }
 
-fn on(display: u32, x: f32) -> Spot {
+fn on(screen: u32, x: f32) -> Spot {
     Spot {
-        display,
+        screen,
         at: Some(point(px(x), px(400.))),
     }
 }
@@ -21,31 +21,30 @@ fn on(display: u32, x: f32) -> Spot {
 #[test]
 fn covers_every_screen_but_those_full_screen_and_the_one_the_mouse_shows() {
     let screens = [screen(1, 0.), screen(2, 0.), screen(3, 0.)];
-    let displays = |covered: Vec<Screen>| -> Vec<u32> {
-        covered.iter().map(|screen| screen.display).collect()
-    };
+    let ids =
+        |covered: Vec<Area>| -> Vec<u32> { covered.iter().map(|screen| screen.screen).collect() };
     assert_eq!(
-        displays(to_cover(&screens, &[], None)),
+        ids(to_cover(&screens, &[], None)),
         [0u32; 0],
         "none full screen"
     );
-    assert_eq!(displays(to_cover(&screens, &[on(1, 500.)], None)), [2, 3]);
+    assert_eq!(ids(to_cover(&screens, &[on(1, 500.)], None)), [2, 3]);
     assert_eq!(
-        displays(to_cover(&screens, &[on(1, 500.), on(3, 500.)], None)),
+        ids(to_cover(&screens, &[on(1, 500.), on(3, 500.)], None)),
         [2],
         "full screen on two"
     );
     let mouse = Spot {
-        display: 2,
+        screen: 2,
         at: None,
     };
     assert_eq!(
-        displays(to_cover(&screens, &[on(1, 500.)], Some(mouse))),
+        ids(to_cover(&screens, &[on(1, 500.)], Some(mouse))),
         [3],
         "the mouse shows the one it is on"
     );
 
-    // X11: monitors side by side on one display.
+    // X11: monitors side by side on one screen.
     let monitors = [screen(0, 0.), screen(0, 1000.)];
     let covered = to_cover(&monitors, &[on(0, 1500.)], None);
     assert_eq!(covered, [screen(0, 0.)], "the monitor without it");
@@ -63,7 +62,7 @@ fn the_mouse_shows_a_screen_from_moving_or_clicking_until_it_rests() {
     let start = Instant::now();
     let mouse = |x: f64, busy: bool| Mouse {
         spot: Spot {
-            display: 2,
+            screen: 2,
             at: None,
         },
         at: (x, 0.),

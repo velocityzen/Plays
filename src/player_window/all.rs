@@ -1,5 +1,5 @@
 //! What the commands for many blocks do: to every block in a window, or in
-//! every player window, so a block popped out onto another display stays
+//! every player window, so a block popped out onto another screen stays
 //! with the others, whether it plays here or on a device it casts to.
 
 use gpui::{App, Context, Entity, Window, WindowId};
@@ -16,7 +16,7 @@ impl PlayerWindow {
     }
 
     /// Whether it ticks often: something in it plays, or it's on its way
-    /// to another display.
+    /// to another screen.
     pub(super) fn busy(&self, cx: &App) -> bool {
         self.any_playing(cx) || self.moving_to.is_some()
     }

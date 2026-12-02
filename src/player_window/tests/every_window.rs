@@ -1,5 +1,5 @@
 //! The "all" commands, run in one window, reach every block in every
-//! window, so a block popped out onto another display stays with the
+//! window, so a block popped out onto another screen stays with the
 //! others. Closing all is a window's own, as are Play and Pause Window.
 
 use gpui::{Entity, TestAppContext, VisualTestContext};

@@ -1,9 +1,9 @@
 //! Where windows are: the first window of a launch opens where the last
-//! one closed was, on its display and at its size, and Settings where it
-//! was last, this launch or one before; a display the system numbered anew
+//! one closed was, on its screen and at its size, and Settings where it
+//! was last, this launch or one before; a screen the system numbered anew
 //! is known by its name. A window Output Device put full screen on another
-//! display comes back where it was once out of full screen, unless its
-//! display has gone. Wayland places windows itself, whatever is asked.
+//! screen comes back where it was once out of full screen, unless its
+//! screen has gone. Wayland places windows itself, whatever is asked.
 
 use std::fs;
 
@@ -12,19 +12,21 @@ use gpui::{App, Bounds, Context, DisplayId, Global, Pixels, Window, point, px, s
 use serde::{Deserialize, Serialize};
 
 use super::{PlayerWindow, PlayerWindowHandle};
-use crate::displays::{self, DisplayInfo};
 use crate::files::{self, Folder};
+use crate::screens::{self, Screen};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
-/// Where a window was: its display, and its bounds there.
+/// Where a window was: its screen, and its bounds there.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Place {
-    /// The display's id, as gpui has it: on macOS, its `CGDirectDisplayID`.
-    pub display: u32,
-    /// The display's name, to know it by when its id has changed.
+    /// The screen's id, as gpui has it: on macOS, its `CGDirectDisplayID`.
+    /// Saved as `display` by Plays 0.3 and before.
+    #[serde(alias = "display")]
+    pub screen: u32,
+    /// The screen's name, to know it by when its id has changed.
     #[serde(default)]
     pub name: Option<String>,
-    /// The window's bounds, relative to the display.
+    /// The window's bounds, relative to the screen.
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -34,10 +36,10 @@ pub struct Place {
 impl Place {
     /// Where `window` is, out of full screen.
     pub(crate) fn of(window: &Window, cx: &App) -> Option<Self> {
-        let display = displays::of(window, cx)?;
+        let screen = screens::of(window, cx)?;
         let bounds = window.window_bounds().get_bounds();
         Some(Self {
-            display,
+            screen,
             name: None,
             x: bounds.origin.x.into(),
             y: bounds.origin.y.into(),
@@ -53,35 +55,35 @@ impl Place {
         )
     }
 
-    /// Where a window opens at this place: on its display, or the one with
-    /// its name, as much of it as fits; `None` with that display gone.
-    pub(crate) fn on_its_display(&self, cx: &App) -> Option<(DisplayId, Bounds<Pixels>)> {
-        let id = self.find(&displays::list(cx))?;
-        let display = cx
+    /// Where a window opens at this place: on its screen, or the one with
+    /// its name, as much of it as fits; `None` with that screen gone.
+    pub(crate) fn on_its_screen(&self, cx: &App) -> Option<(DisplayId, Bounds<Pixels>)> {
+        let id = self.find(&screens::list(cx))?;
+        let screen = cx
             .displays()
             .into_iter()
-            .find(|display| u32::from(display.id()) == id)?;
-        let bounds = displays::inside(self.bounds(), display.bounds());
-        Some((display.id(), bounds))
+            .find(|screen| u32::from(screen.id()) == id)?;
+        let bounds = screens::inside(self.bounds(), screen.bounds());
+        Some((screen.id(), bounds))
     }
 
-    /// Its display among those connected: the one with its id, or else the
+    /// Its screen among those connected: the one with its id, or else the
     /// only one with its name.
-    pub fn find(&self, connected: &[DisplayInfo]) -> Option<u32> {
-        if connected.iter().any(|display| display.id == self.display) {
-            return Some(self.display);
+    pub fn find(&self, connected: &[Screen]) -> Option<u32> {
+        if connected.iter().any(|screen| screen.id == self.screen) {
+            return Some(self.screen);
         }
         let name = self.name.as_deref()?;
-        let mut named = connected.iter().filter(|display| display.name == name);
+        let mut named = connected.iter().filter(|screen| screen.name == name);
         match (named.next(), named.next()) {
-            (Some(display), None) => Some(display.id),
+            (Some(screen), None) => Some(screen.id),
             _ => None,
         }
     }
 }
 
 /// Where a window was before Output Device put it full screen on another
-/// display.
+/// screen.
 pub(super) struct Home {
     place: Place,
     /// It has been full screen there since, so leaving full screen is the
@@ -127,18 +129,18 @@ fn save(file: &str, place: &Place, cx: &App) {
     }
 }
 
-/// `place` with its display's name, to know the display by when the
-/// system numbers it anew: as last looked at (`displays::connected`), as
+/// `place` with its screen's name, to know the screen by when the
+/// system numbers it anew: as last looked at (`screens::connected`), as
 /// asking the system on every move is slow on X11.
 fn named(place: Place, cx: &App) -> Place {
-    let name = displays::connected(cx)
+    let name = screens::connected(cx)
         .into_iter()
-        .find(|display| display.id == place.display)
-        .map(|display| display.name);
+        .find(|screen| screen.id == place.screen)
+        .map(|screen| screen.name);
     Place { name, ..place }
 }
 
-/// Keep `place` as the last, with its display's name, and save it.
+/// Keep `place` as the last, with its screen's name, and save it.
 fn keep(place: Place, cx: &mut App) {
     let place = named(place, cx);
     save(PLAYER_FILE, &place, cx);
@@ -195,14 +197,14 @@ pub fn save_place_on_quit(cx: &mut App) {
 
 impl PlayerWindow {
     /// Open the first window of a launch where the last one closed was
-    /// (`load`), or as a new window opens when there's none or its display
+    /// (`load`), or as a new window opens when there's none or its screen
     /// is gone, at its size.
     pub fn open_first_window(cx: &mut App) -> Result<PlayerWindowHandle> {
         Self::open_window_where(load(PLAYER_FILE, cx), cx)
     }
 
-    /// Open a window at `place`, on its display and as much of it as fits;
-    /// centered on the display in use, at its size, when its display is
+    /// Open a window at `place`, on its screen and as much of it as fits;
+    /// centered on the screen in use, at its size, when its screen is
     /// gone; or as a new window opens, without one.
     pub(crate) fn open_window_where(
         place: Option<Place>,
@@ -211,14 +213,14 @@ impl PlayerWindow {
         let Some(place) = place else {
             return Self::open_window(WINDOW_SIZE, cx);
         };
-        match place.on_its_display(cx) {
-            Some((display, bounds)) => Self::open_window_at(Some(display), bounds, cx),
+        match place.on_its_screen(cx) {
+            Some((screen, bounds)) => Self::open_window_at(Some(screen), bounds, cx),
             None => Self::open_window(place.bounds().size, cx),
         }
     }
 
     /// Note where the window is, unless it is away full screen on another
-    /// display; while it is in front, that is where the next launch opens.
+    /// screen; while it is in front, that is where the next launch opens.
     pub(super) fn note_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.home.is_some() {
             return;
@@ -241,7 +243,7 @@ impl PlayerWindow {
         }
     }
 
-    /// Output Device is moving the window to another display: remember
+    /// Output Device is moving the window to another screen: remember
     /// where it was, unless it is away already.
     pub(super) fn leave_home(&mut self) {
         if self.home.is_none() {
@@ -258,7 +260,7 @@ impl PlayerWindow {
         cx.try_global::<LastPlace>().and_then(|last| last.0.clone())
     }
 
-    /// Whether the window is away full screen on another display.
+    /// Whether the window is away full screen on another screen.
     #[cfg(test)]
     pub(super) fn is_away(&self) -> bool {
         self.home.is_some()
@@ -267,8 +269,8 @@ impl PlayerWindow {
     /// Follow the window in and out of full screen once Output Device moved
     /// it: in full screen, it has been shown there; moved again, it hasn't
     /// yet; out of full screen after it was, it goes back where it was, on
-    /// its display or one of its name, as much of it as fits, and its sound
-    /// to what it played through before. With that display gone, it stays
+    /// its screen or one of its name, as much of it as fits, and its sound
+    /// to what it played through before. With that screen gone, it stays
     /// where the system put it. Runs on every render and tick, after
     /// `finish_moving`.
     pub(super) fn come_home(&mut self, window: &mut Window, moved: bool, cx: &mut Context<Self>) {
@@ -283,20 +285,20 @@ impl PlayerWindow {
             let Some(Home { place, .. }) = self.home.take() else {
                 return;
             };
-            self.play_through_display(None, cx);
-            let display = place
-                .find(&displays::list(cx))
-                .and_then(|id| cx.find_display(displays::find(id, cx)?));
-            if let Some(display) = display {
-                let id = u32::from(display.id());
-                displays::put(
+            self.play_through_screen(None, cx);
+            let screen = place
+                .find(&screens::list(cx))
+                .and_then(|id| cx.find_display(screens::find(id, cx)?));
+            if let Some(screen) = screen {
+                let id = u32::from(screen.id());
+                screens::put(
                     window,
                     id,
-                    displays::inside(place.bounds(), display.bounds()),
+                    screens::inside(place.bounds(), screen.bounds()),
                     cx,
                 );
                 self.place = Some(Place {
-                    display: id,
+                    screen: id,
                     ..place
                 });
             }

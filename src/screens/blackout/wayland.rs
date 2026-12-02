@@ -3,7 +3,7 @@
 //! keyboard. On a connection of its own, made on a thread of its own the
 //! first time there is something to cover, and again, less often each
 //! time, while it can't be, or once it's lost; none where the compositor
-//! has no layer-shell, as GNOME hasn't. gpui counts each output as a display, at its place and
+//! has no layer-shell, as GNOME hasn't. gpui counts each output as a screen, at its place and
 //! size, which is how a screen's output is found.
 //!
 //! A cover sees the mouse only while it's over it, and no app is told
@@ -47,7 +47,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
 };
 
-use super::{Mouse, Screen, Spot};
+use super::{Area, Mouse, Spot};
 use crate::ui::theme::motion::BLACKOUT_POLL;
 
 /// The wait to connect again after the first try that failed, doubled
@@ -76,7 +76,7 @@ impl Covers {
             self.connect();
         }
         if !self.wayland.as_mut()?.dispatch() {
-            log::warn!("Black out other displays: the Wayland connection was lost");
+            log::warn!("Black out other screens: the Wayland connection was lost");
             self.wayland = None;
             self.failed();
         }
@@ -108,7 +108,7 @@ impl Covers {
         match started {
             Ok(_) => self.connecting = Some(connecting),
             Err(err) => {
-                log::warn!("Black out other displays: can't connect: {err}");
+                log::warn!("Black out other screens: can't connect: {err}");
                 self.failed();
             }
         }
@@ -133,21 +133,21 @@ impl Covers {
         self.wayland()
     }
 
-    /// The display the mouse was last seen on, over a cover. Asked only
+    /// The screen the mouse was last seen on, over a cover. Asked only
     /// while a window is full screen.
     pub fn mouse(&mut self) -> Option<Mouse> {
         let state = &mut self.wayland()?.state;
         state.hear_rest();
-        state.sight.mouse(|display| {
+        state.sight.mouse(|screen| {
             state
                 .covers
                 .iter()
-                .any(|cover| cover.screen.display == display)
+                .any(|cover| cover.screen.screen == screen)
         })
     }
 
     /// Cover `covers`, and nothing else.
-    pub fn show(&mut self, covers: &[Screen]) {
+    pub fn show(&mut self, covers: &[Area]) {
         if let Some(wayland) = self.wayland() {
             wayland.state.show(covers);
             wayland.queue.flush().ok();
@@ -168,7 +168,7 @@ impl Covers {
         }
     }
 
-    /// The outputs, each a display, as gpui has them.
+    /// The outputs, each a screen, as gpui has them.
     #[cfg(test)]
     pub fn outputs(&mut self) -> Option<Vec<Bounds<Pixels>>> {
         let state = &self.connected()?.state;
@@ -181,7 +181,7 @@ impl Covers {
         )
     }
 
-    /// Each cover's display and the size the compositor gave it, once
+    /// Each cover's screen and the size the compositor gave it, once
     /// it has answered everything asked.
     #[cfg(test)]
     pub fn covered(&mut self) -> Option<Vec<(u32, Option<Size>)>> {
@@ -191,7 +191,7 @@ impl Covers {
         Some(
             covers
                 .iter()
-                .map(|cover| (cover.screen.display, cover.size))
+                .map(|cover| (cover.screen.screen, cover.size))
                 .collect(),
         )
     }
@@ -286,7 +286,7 @@ impl Kit {
     fn bind(globals: &GlobalList, qh: &QueueHandle<State>) -> Option<Kit> {
         let Ok(layers) = globals.bind::<ZwlrLayerShellV1, _, _>(qh, 1..=4, ()) else {
             log::info!(
-                "Black out other displays: the compositor has no layer-shell, so nothing covers them"
+                "Black out other screens: the compositor has no layer-shell, so nothing covers them"
             );
             return None;
         };
@@ -346,7 +346,7 @@ struct Output {
 }
 
 struct Cover {
-    screen: Screen,
+    screen: Area,
     /// Its output's global name.
     output: u32,
     surface: WlSurface,
@@ -401,7 +401,7 @@ impl State {
         }
     }
 
-    fn show(&mut self, covers: &[Screen]) {
+    fn show(&mut self, covers: &[Area]) {
         let outputs: Vec<_> = self
             .outputs
             .iter()
@@ -428,7 +428,7 @@ impl State {
 
     /// Put a black layer over `output`, which shows once the compositor
     /// says how big it is.
-    fn cover(&mut self, output: u32, screen: Screen) {
+    fn cover(&mut self, output: u32, screen: Area) {
         let Some(on) = self.outputs.iter().find(|on| on.global == output) else {
             return;
         };
@@ -476,7 +476,7 @@ impl State {
 /// has an output's. Outputs at the same bounds, as mirrors are, are
 /// covered only when as many screens there are to be: else one of them
 /// shows a window full screen.
-pub fn outputs_of(covers: &[Screen], outputs: &[(u32, Bounds<Pixels>)]) -> Vec<(u32, Screen)> {
+pub fn outputs_of(covers: &[Area], outputs: &[(u32, Bounds<Pixels>)]) -> Vec<(u32, Area)> {
     let mut found = Vec::new();
     for (nth, (output, bounds)) in outputs.iter().enumerate() {
         let screens: Vec<_> = covers
@@ -518,7 +518,7 @@ pub fn bounds(
 pub struct Sight {
     /// The screen of the cover it was last over, and where it last moved
     /// on one.
-    seen: Option<(Screen, (f64, f64))>,
+    seen: Option<(Area, (f64, f64))>,
     buttons: u32,
     stirring: bool,
 }
@@ -526,7 +526,7 @@ pub struct Sight {
 impl Sight {
     /// Over `screen`'s cover, `at` on it. A cover put up under it isn't
     /// the mouse moving, so where it was stays.
-    pub fn entered(&mut self, screen: Screen, at: (f64, f64)) {
+    pub fn entered(&mut self, screen: Area, at: (f64, f64)) {
         let at = self
             .seen
             .take()
@@ -557,24 +557,24 @@ impl Sight {
         self.stirring = !rested;
     }
 
-    /// The display it was last seen on. It's in use with a button down;
-    /// or, once its display's cover is gone, while input hasn't rested.
+    /// The screen it was last seen on. It's in use with a button down;
+    /// or, once its screen's cover is gone, while input hasn't rested.
     pub fn mouse(&self, covered: impl Fn(u32) -> bool) -> Option<Mouse> {
         let (screen, at) = self.seen.as_ref()?;
         Some(Mouse {
-            // Each output is a display of its own.
+            // Each output is a screen of its own.
             spot: Spot {
-                display: screen.display,
+                screen: screen.screen,
                 at: None,
             },
             at: *at,
-            busy: self.buttons > 0 || (self.stirring && !covered(screen.display)),
+            busy: self.buttons > 0 || (self.stirring && !covered(screen.screen)),
         })
     }
 }
 
 /// `at` on `screen`'s cover, on the whole desktop.
-fn on(screen: &Screen, (x, y): (f64, f64)) -> (f64, f64) {
+fn on(screen: &Area, (x, y): (f64, f64)) -> (f64, f64) {
     let origin = screen.bounds.origin;
     (
         f64::from(f32::from(origin.x)) + x,

@@ -1,13 +1,13 @@
-//! Settings → Appearance → Black out other displays: while a player window
-//! is full screen, every other display is covered in black, for
+//! Settings → Appearance → Black out other screens: while a player window
+//! is full screen, every other screen is covered in black, for
 //! projectors, TVs and dark rooms. The covers go as soon as full screen
-//! ends or another app is in front. Moving the mouse on a covered display,
+//! ends or another app is in front. Moving the mouse on a covered screen,
 //! or clicking it, brings it back until the mouse has rested a moment.
 //!
 //! The covers are plain black windows of the system's own rather than
 //! gpui's, as nothing is drawn in them and they must never take the focus:
 //! on macOS above the menu bar and Dock, on every Space; on X11 one per
-//! monitor, which gpui counts as a display, that the window manager leaves
+//! monitor, which gpui counts as a screen, that the window manager leaves
 //! alone; on Wayland, which lets no app place windows, a layer over each
 //! output, where the compositor has layer-shell (Sway, KDE, Hyprland; not
 //! GNOME).
@@ -23,31 +23,31 @@ use std::time::Instant;
 
 use gpui::{App, Bounds, Global, Pixels, Point};
 
-use crate::displays;
 use crate::player_window::PlayerWindowHandle;
+use crate::screens;
 use crate::settings::Settings;
 use crate::ui::theme::motion::{BLACKOUT_PEEK, BLACKOUT_POLL};
 
-/// What a cover can go over: a display.
+/// What a cover can go over: a screen.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Screen {
-    /// The display it is on, as gpui numbers them.
-    pub display: u32,
-    /// Where it is on the display, as gpui has bounds there.
+pub struct Area {
+    /// The screen it is on, as gpui numbers them.
+    pub screen: u32,
+    /// Where it is on the screen, as gpui has bounds there.
     pub bounds: Bounds<Pixels>,
 }
 
-/// Somewhere on a display: at a point, where that is known.
+/// Somewhere on a screen: at a point, where that is known.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Spot {
-    pub display: u32,
+    pub screen: u32,
     pub at: Option<Point<Pixels>>,
 }
 
-impl Screen {
+impl Area {
     /// Whether `spot` is on it.
     fn has(&self, spot: &Spot) -> bool {
-        self.display == spot.display && spot.at.is_none_or(|at| self.has_point(at))
+        self.screen == spot.screen && spot.at.is_none_or(|at| self.has_point(at))
     }
 
     /// Whether `at` is on it. A screen has its left and top edges, and
@@ -61,7 +61,7 @@ impl Screen {
 
 /// The screens to cover: every one but those with a window full screen on
 /// them, and the one the mouse is showing; none while no window is.
-pub fn to_cover(screens: &[Screen], full_screen: &[Spot], shown: Option<Spot>) -> Vec<Screen> {
+pub fn to_cover(screens: &[Area], full_screen: &[Spot], shown: Option<Spot>) -> Vec<Area> {
     if full_screen.is_empty() {
         return Vec::new();
     }
@@ -78,7 +78,7 @@ pub fn to_cover(screens: &[Screen], full_screen: &[Spot], shown: Option<Spot>) -
 /// Where the mouse is, as the system says.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Mouse {
-    /// The display it is on, and where, as gpui has it.
+    /// The screen it is on, and where, as gpui has it.
     pub spot: Spot,
     /// Where it is on the whole desktop, in the system's own terms, to tell
     /// it moved.
@@ -113,7 +113,7 @@ impl Peek {
 /// The covers up, and how to put them up.
 #[derive(Default)]
 struct Blackout {
-    covered: Vec<Screen>,
+    covered: Vec<Area>,
     peek: Peek,
     native: Native,
     /// Something looks, every `BLACKOUT_POLL`, at what to cover.
@@ -132,7 +132,7 @@ pub fn watch(cx: &mut App) {
 /// Start looking, when the setting is on and nothing looks yet. Turned
 /// off, it looks once more, to take the covers away, and stops.
 fn start_watching(cx: &mut App) {
-    if !cx.global::<Settings>().black_out_displays || cx.default_global::<Blackout>().watching {
+    if !cx.global::<Settings>().black_out_screens || cx.default_global::<Blackout>().watching {
         return;
     }
     cx.global_mut::<Blackout>().watching = true;
@@ -141,7 +141,7 @@ fn start_watching(cx: &mut App) {
             cx.background_executor().timer(BLACKOUT_POLL).await;
             let on = cx.update(|cx| {
                 update(cx);
-                let on = cx.global::<Settings>().black_out_displays;
+                let on = cx.global::<Settings>().black_out_screens;
                 cx.global_mut::<Blackout>().watching = on;
                 on
             });
@@ -163,15 +163,15 @@ pub fn watching(cx: &App) -> bool {
 /// Cover the screens to cover now, and only those.
 pub fn update(cx: &mut App) {
     let (full_screen, scale) =
-        if cx.global::<Settings>().black_out_displays && cx.active_window().is_some() {
+        if cx.global::<Settings>().black_out_screens && cx.active_window().is_some() {
             full_screen(cx)
         } else {
             (Vec::new(), 1.)
         };
-    let displays = if full_screen.is_empty() {
+    let screens = if full_screen.is_empty() {
         Vec::new()
     } else {
-        displays(cx)
+        screens(cx)
     };
     let blackout = cx.default_global::<Blackout>();
     let wanted = if full_screen.is_empty() {
@@ -181,8 +181,8 @@ pub fn update(cx: &mut App) {
     } else {
         let shown = blackout
             .peek
-            .showing(blackout.native.mouse(&displays, scale), Instant::now());
-        to_cover(&displays, &full_screen, shown)
+            .showing(blackout.native.mouse(&screens, scale), Instant::now());
+        to_cover(&screens, &full_screen, shown)
     };
     if wanted != blackout.covered {
         blackout.native.show(&wanted, scale);
@@ -192,7 +192,7 @@ pub fn update(cx: &mut App) {
 
 /// The screens covered now.
 #[cfg(test)]
-pub fn covered(cx: &App) -> Vec<Screen> {
+pub fn covered(cx: &App) -> Vec<Area> {
     cx.try_global::<Blackout>()
         .map(|blackout| blackout.covered.clone())
         .unwrap_or_default()
@@ -214,7 +214,7 @@ fn full_screen(cx: &mut App) -> (Vec<Spot>, f32) {
                     }
                     scale = window.scale_factor();
                     Some(Spot {
-                        display: displays::of(window, cx)?,
+                        screen: screens::of(window, cx)?,
                         at: Some(window.bounds().center()),
                     })
                 })
@@ -225,15 +225,15 @@ fn full_screen(cx: &mut App) -> (Vec<Spot>, f32) {
     (spots, scale)
 }
 
-/// The displays, each a screen to cover, as last looked at
-/// (`displays::connected`): asking the system ten times a second is too
+/// The screens, each one a cover can go over, as last looked at
+/// (`screens::connected`): asking the system ten times a second is too
 /// slow on X11.
-fn displays(cx: &App) -> Vec<Screen> {
-    displays::connected(cx)
+fn screens(cx: &App) -> Vec<Area> {
+    screens::connected(cx)
         .into_iter()
-        .map(|display| Screen {
-            display: display.id,
-            bounds: display.bounds,
+        .map(|screen| Area {
+            screen: screen.id,
+            bounds: screen.bounds,
         })
         .collect()
 }
@@ -251,16 +251,16 @@ struct Native {
 
 #[cfg(all(target_os = "linux", not(test)))]
 impl Native {
-    fn mouse(&mut self, screens: &[Screen], scale: f32) -> Option<Mouse> {
-        if displays::placed_by_compositor() {
+    fn mouse(&mut self, screens: &[Area], scale: f32) -> Option<Mouse> {
+        if screens::placed_by_compositor() {
             self.wayland.mouse()
         } else {
             self.x11.mouse(screens, scale)
         }
     }
 
-    fn show(&mut self, covers: &[Screen], scale: f32) {
-        if displays::placed_by_compositor() {
+    fn show(&mut self, covers: &[Area], scale: f32) {
+        if screens::placed_by_compositor() {
             self.wayland.show(covers);
         } else {
             self.x11.show(covers, scale);
@@ -280,11 +280,11 @@ struct Native;
 
 #[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
 impl Native {
-    fn mouse(&mut self, _: &[Screen], _: f32) -> Option<Mouse> {
+    fn mouse(&mut self, _: &[Area], _: f32) -> Option<Mouse> {
         None
     }
 
-    fn show(&mut self, _: &[Screen], _: f32) {}
+    fn show(&mut self, _: &[Area], _: f32) {}
 
     fn forget(&mut self) {}
 }

@@ -1,6 +1,6 @@
 //! `window`: player windows: opening one, or files into one, naming one,
 //! going from one to another and back, numbering them, closing one or the
-//! others, full screen and the display it's on, and floating them on top.
+//! others, full screen and the screen it's on, and floating them on top.
 
 use gpui::{AnyWindowHandle, App, Context, Window};
 use serde::Deserialize;
@@ -37,8 +37,8 @@ pub const COMMANDS: &[Spec] = &[
         "Say all about the window: where it is, how it shows and its blocks.",
         Scope::Window,
         "{id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, \
-         display, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls \
-         lists them, where it is in points, the id of the display it's on, whether it's \
+         screen, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls \
+         lists them, where it is in points, the id of the screen it's on, whether it's \
          full screen and floats on top, and the panels over the video it shows in blocks \
          opened in it, of controls, top_bar, track_switcher and notes.",
         inspect,
@@ -347,18 +347,18 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["pin", "always on top", "above"]),
     Spec::window_with(
-        "window.show_on_display",
-        "Show on Display",
-        "Show the window full screen on a display, coming back where it was once it \
+        "window.show_on_screen",
+        "Show on Screen",
+        "Show the window full screen on a screen, coming back where it was once it \
          leaves full screen there.",
         &[Arg::required(
-            "display",
+            "screen",
             Kind::Integer { min: 0 },
-            "The display's id.",
+            "The screen's id.",
         )],
         |args, player_window, window, cx| {
-            let OnDisplay { display } = args.read()?;
-            player_window.show_on_display(display, window, cx);
+            let OnScreen { screen } = args.read()?;
+            player_window.show_on_screen(screen, window, cx);
             done()
         },
     )
@@ -807,8 +807,8 @@ fn show(listing: Listing, here: &Target, cx: &mut App) -> Outcome {
 }
 
 #[derive(Deserialize)]
-struct OnDisplay {
-    display: u32,
+struct OnScreen {
+    screen: u32,
 }
 
 #[derive(Deserialize)]
@@ -973,9 +973,9 @@ pub fn move_to(number: usize) -> Run {
     Run::with("window.move", json!({"position": number}))
 }
 
-/// Show the window in front full screen on the display `id`.
-pub fn show_on_display(id: u32) -> Run {
-    Run::with("window.show_on_display", json!({"display": id}))
+/// Show the window in front full screen on the screen `id`.
+pub fn show_on_screen(id: u32) -> Run {
+    Run::with("window.show_on_screen", json!({"screen": id}))
 }
 
 /// Show the panel `panel` picks over the video in `player_window`, and so in

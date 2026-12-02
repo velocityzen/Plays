@@ -3,7 +3,7 @@
 
 use gpui::{App, Bounds, Pixels, Window};
 
-/// Only macOS says which display has the mouse.
+/// Only macOS says which screen has the mouse.
 pub fn with_mouse() -> Option<u32> {
     None
 }
@@ -13,7 +13,7 @@ pub fn names() -> Vec<(u32, String)> {
     Vec::new()
 }
 
-/// No: only macOS says which display is the computer's own.
+/// No: only macOS says which screen is the computer's own.
 pub fn is_built_in(_: u32) -> bool {
     false
 }
@@ -21,7 +21,7 @@ pub fn is_built_in(_: u32) -> bool {
 /// Nothing: gpui moves a window going full screen.
 pub fn move_to(_: &Window, _: u32, _: &App) {}
 
-/// `window` at `bounds`: a display's bounds and a window's are both the
+/// `window` at `bounds`: a screen's bounds and a window's are both the
 /// screen's on X11.
 pub fn put(window: &Window, _: u32, bounds: Bounds<Pixels>, _: &App) {
     window.set_frame(bounds);

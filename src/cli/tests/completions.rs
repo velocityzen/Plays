@@ -272,7 +272,7 @@ fn fish_completes_commands_ids_setting_keys_and_shells_and_still_files() {
     // Lua scripts, and folders to find them in; then nor them nor ids.
     scripts_beside(&scratch);
     let scripts = |line| offers(line).unwrap();
-    assert_eq!(scripts("plays do sc"), ["scripts/"]);
+    assert_eq!(scripts("plays do scri"), ["scripts/"]);
     assert_eq!(scripts("plays do see"), ["seek.lua"]);
     assert_eq!(scripts("plays do scripts/"), ["scripts/next.lua"]);
     let all = scripts("plays do ");
@@ -403,7 +403,7 @@ fn nushell_completes_commands_ids_setting_keys_shells_and_files() {
     // Lua scripts, and folders to find them in.
     scripts_beside(&scratch);
     let scripts = |line| offers(line).unwrap();
-    assert_eq!(scripts("plays do sc"), ["scripts/"]);
+    assert_eq!(scripts("plays do scri"), ["scripts/"]);
     assert_eq!(scripts("plays do see"), ["seek.lua"]);
     assert_eq!(scripts("plays do scripts/"), ["scripts/next.lua"]);
     let all = scripts("plays do ");

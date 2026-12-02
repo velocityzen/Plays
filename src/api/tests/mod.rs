@@ -38,7 +38,7 @@ const NAMESPACES: [&str; 20] = [
     "app.video",
     "cast",
     "output",
-    "display",
+    "screen",
     "app.settings",
     "cli",
 ];
@@ -115,7 +115,7 @@ fn queries_say_what_they_hand_back_and_take_no_keys() {
             "block.inspect",
             "cast.ls",
             "output.ls",
-            "display.ls",
+            "screen.ls",
             "app.settings.ls",
             "app.settings.get",
             "app.settings.keymap",
@@ -207,7 +207,7 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
     };
     let sent = [
         window::focus(3),
-        window::show_on_display(2),
+        window::show_on_screen(2),
         playback::go_to_chapter(2),
         video::set_aspect_ratio(Some(ASPECT_RATIOS[1])),
         video::set_aspect_ratio(None),

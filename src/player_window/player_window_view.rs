@@ -172,7 +172,7 @@ impl PlayerWindowView {
 }
 
 /// How often a window ticks (`keep_ticking`) while something in it plays
-/// or it's on its way to another display, and while not.
+/// or it's on its way to another screen, and while not.
 const TICK_BUSY: Duration = Duration::from_millis(200);
 const TICK_IDLE: Duration = Duration::from_secs(1);
 

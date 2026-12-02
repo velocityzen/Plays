@@ -40,7 +40,7 @@ fn a_window_opens_beside_the_one_it_came_from() {
     assert_eq!(
         low.origin.y,
         px(680.),
-        "up from the bottom, to stay on the display"
+        "up from the bottom, to stay on the screen"
     );
 
     let wide = beside(at(100., 100., 800.), size(px(2400.), px(400.)), room);

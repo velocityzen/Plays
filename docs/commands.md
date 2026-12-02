@@ -14,7 +14,7 @@ Every command Plays has and every event it tells, by what they're about, as `pla
 - [Windows](#windows): [commands](#window-commands), [events](#window-events)
 - [Casting](#casting): [commands](#casting-commands), [events](#casting-events)
 - [Audio output](#audio-output): [commands](#audio-output-commands), [events](#audio-output-events)
-- [Displays](#displays): [commands](#display-commands)
+- [Screens](#screens): [commands](#screen-commands)
 - [Settings](#settings): [commands](#settings-commands), [events](#settings-events)
 - [App](#app): [commands](#app-commands), [events](#app-events)
 - [Command line](#command-line): [commands](#command-line-commands)
@@ -3054,7 +3054,7 @@ Keys go to another block in a window, or to none.
 
 - Acts on a player window.
 - Arguments: none.
-- Returns: {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, display, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the display it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+- Returns: {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
 - Events: none.
 
 #### New Window
@@ -3305,13 +3305,13 @@ Keys go to another block in a window, or to none.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff).
 
-#### Show on Display
+#### Show on Screen
 
-`window.show_on_display`: Show the window full screen on a display, coming back where it was once it leaves full screen there.
+`window.show_on_screen`: Show the window full screen on a screen, coming back where it was once it leaves full screen there.
 
 - Acts on a player window.
 - Arguments:
-  - `display` (a whole number, at least 0): The display's id.
+  - `screen` (a whole number, at least 0): The screen's id.
 - Returns: nothing.
 - Events: [`window.full_screen.on`](#windowfull_screenon).
 
@@ -3372,7 +3372,7 @@ A window went full screen.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`window.full_screen.toggle`](#full-screen), [`window.full_screen.on`](#windowfull_screenon), [`window.show_on_display`](#show-on-display), [`block.zoom`](#maximize-block), or the window's own full screen button.
+- Caused by: [`window.full_screen.toggle`](#full-screen), [`window.full_screen.on`](#windowfull_screenon), [`window.show_on_screen`](#show-on-screen), [`block.zoom`](#maximize-block), or the window's own full screen button.
 
 #### window.full_screen.off
 
@@ -3556,17 +3556,17 @@ The app's sound goes elsewhere.
   - `route`: Where it goes now, as `output.ls` says.
 - Caused by: [`output.set_device`](#output-device), or the system's own output changing.
 
-## Displays
+## Screens
 
-### Display commands
+### Screen commands
 
-#### List Displays
+#### List Screens
 
-`display.ls`: List the displays connected, in the system's order.
+`screen.ls`: List the screens connected, in the system's order.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{id, name, bounds: {x, y, width, height}}]: each display's id, as window.show_on_display and window.inspect have it, its name, and where it is, in points.
+- Returns: [{id, name, bounds: {x, y, width, height}}]: each screen's id, as window.show_on_screen and window.inspect have it, its name, and where it is, in points.
 - Events: none.
 
 ## Settings
@@ -3589,7 +3589,7 @@ The app's sound goes elsewhere.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{key, title, pane, kind, value, default}], in the order Settings has them: kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, displays (a choice for each, by its name: default, never or always), keys or languages (a list, by name or code, kept by code).
+- Returns: [{key, title, pane, kind, value, default}], in the order Settings has them: kind is toggle, choice (with choices: [{value, label}]), number (with min and max), font, folder, output, screens (a choice for each, by its name: default, never or always), keys or languages (a list, by name or code, kept by code).
 - Events: none.
 
 #### Get Setting

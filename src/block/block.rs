@@ -87,12 +87,12 @@ pub struct Block {
     /// Picture in Picture, as the view drawing it says.
     pub(super) picture_in_picture: PictureInPicture,
     /// The output it plays through of its own, picked for it, instead of
-    /// its window's: the app's, or a display's speakers. It takes it along
+    /// its window's: the app's, or a screen's speakers. It takes it along
     /// to another window.
     pub(super) sound: Option<AudioDevice>,
-    /// The speakers of the display its window follows, which it plays
+    /// The speakers of the screen its window follows, which it plays
     /// through unless it has an output of its own.
-    pub(super) display_sound: Option<AudioDevice>,
+    pub(super) screen_sound: Option<AudioDevice>,
 }
 
 impl EventEmitter<BlockEvent> for Block {}
@@ -224,7 +224,7 @@ impl Block {
             console: None,
             picture_in_picture: PictureInPicture::Closed,
             sound: None,
-            display_sound: None,
+            screen_sound: None,
         }
     }
 
@@ -531,16 +531,16 @@ impl Block {
     }
 
     /// Play into `mixer` from now on: that of `device`, its own output, or
-    /// with `None` its window's; `display`, the speakers its window
+    /// with `None` its window's; `screen`, the speakers its window
     /// follows, if any.
     pub fn play_into(
         &mut self,
         mixer: Option<Arc<Mixer>>,
         device: Option<AudioDevice>,
-        display: Option<AudioDevice>,
+        screen: Option<AudioDevice>,
     ) {
         self.playback.set_mixer(mixer);
-        self.display_sound = display;
+        self.screen_sound = screen;
         self.sound = device;
     }
 

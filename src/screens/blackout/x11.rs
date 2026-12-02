@@ -11,8 +11,8 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
-use super::{Mouse, Screen, Spot};
-use crate::displays;
+use super::{Area, Mouse, Spot};
+use crate::screens;
 
 /// Buttons 1 to 5 down, in a pointer's state.
 const BUTTONS: u16 = 0x1f00;
@@ -40,20 +40,20 @@ impl Covers {
     }
 
     /// Where the mouse is, and whether a button is down.
-    pub fn mouse(&mut self, screens: &[Screen], scale: f32) -> Option<Mouse> {
+    pub fn mouse(&mut self, screens: &[Area], scale: f32) -> Option<Mouse> {
         let x = self.x()?;
         let pointer = x.connection.query_pointer(x.root).ok()?.reply().ok()?;
         let (left, top) = (f32::from(pointer.root_x), f32::from(pointer.root_y));
         let at = point(px(left / scale), px(top / scale));
-        // The monitor it is on, each a display.
-        let display = screens
+        // The monitor it is on, each a screen.
+        let screen = screens
             .iter()
             .find(|screen| screen.has_point(at))
             .or(screens.first())?
-            .display;
+            .screen;
         Some(Mouse {
             spot: Spot {
-                display,
+                screen,
                 at: Some(at),
             },
             at: (left.into(), top.into()),
@@ -62,7 +62,7 @@ impl Covers {
     }
 
     /// Cover `covers`, and nothing else.
-    pub fn show(&mut self, covers: &[Screen], scale: f32) {
+    pub fn show(&mut self, covers: &[Area], scale: f32) {
         self.x();
         let Some(x) = &self.x else {
             return;
@@ -107,7 +107,7 @@ impl Covers {
 }
 
 fn connect() -> Option<X> {
-    if displays::placed_by_compositor() {
+    if screens::placed_by_compositor() {
         return None;
     }
     let (connection, screen) = x11rb::connect(None).ok()?;

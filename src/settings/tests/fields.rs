@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
-use crate::settings::{AudioDevice, DisplaySpeakers, Rgb, SeveralFiles, Visualizer};
+use crate::settings::{AudioDevice, Rgb, ScreenSpeakers, SeveralFiles, Visualizer};
 
 /// The keys of the values in `value` at `at`, going into each object
 /// that has something in it.
@@ -225,21 +225,21 @@ fn turns_the_rest_away_saying_what_it_takes() {
 }
 
 #[test]
-fn takes_a_choice_for_each_display_by_its_name() {
+fn takes_a_choice_for_each_screen_by_its_name() {
     let settings = Settings::default();
-    let field = find("display_speakers", &[]).unwrap();
+    let field = find("screen_speakers", &[]).unwrap();
     let set = |value: Value| with(&settings, &field, value, &[]);
-    let displays = set(json!({
+    let screens = set(json!({
         "DELL P2715Q": "never",
         "LG TV": "always",
         "Studio Display": "default",
     }))
     .unwrap();
-    let picked = |name: &str| displays.speakers_of_display(name);
-    assert_eq!(picked("DELL P2715Q"), DisplaySpeakers::Never);
-    assert_eq!(picked("LG TV"), DisplaySpeakers::Always);
-    assert_eq!(picked("Studio Display"), DisplaySpeakers::Default);
-    assert_eq!(picked("Projector"), DisplaySpeakers::Default, "one not set");
+    let picked = |name: &str| screens.speakers_of_screen(name);
+    assert_eq!(picked("DELL P2715Q"), ScreenSpeakers::Never);
+    assert_eq!(picked("LG TV"), ScreenSpeakers::Always);
+    assert_eq!(picked("Studio Display"), ScreenSpeakers::Default);
+    assert_eq!(picked("Projector"), ScreenSpeakers::Default, "one not set");
     for wrong in [
         json!(["DELL P2715Q"]),
         json!({"DELL P2715Q": "off"}),
@@ -248,7 +248,7 @@ fn takes_a_choice_for_each_display_by_its_name() {
         assert_eq!(
             set(wrong.clone()).err().as_deref(),
             Some(
-                "display_speakers is a choice for each display, by its name: default, never or always"
+                "screen_speakers is a choice for each screen, by its name: default, never or always"
             ),
             "{wrong}"
         );

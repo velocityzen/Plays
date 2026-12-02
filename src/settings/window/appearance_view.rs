@@ -159,27 +159,27 @@ fn screensaver_rows(s: &Settings) -> Vec<AnyElement> {
     [switch].into_iter().chain(after).collect()
 }
 
-/// The other displays in black while a window is full screen.
+/// The other screens in black while a window is full screen.
 fn black_out_row(s: &Settings) -> AnyElement {
     row(
-        "Black out other displays",
+        "Black out other screens",
         Some(
             "While a window is full screen. Moving the mouse onto one, or \
              clicking it, shows it until the mouse rests there."
                 .into(),
         ),
-        Switch::new("black-out", s.black_out_displays)
-            .on_toggle(|&on, _, cx| set("black_out_displays", on, cx)),
+        Switch::new("black-out", s.black_out_screens)
+            .on_toggle(|&on, _, cx| set("black_out_screens", on, cx)),
     )
 }
 
-/// Full screen in a Space of its own, as macOS has it, or over the display
+/// Full screen in a Space of its own, as macOS has it, or over the screen
 /// the window is on.
 fn full_screen_row(s: &Settings) -> AnyElement {
     row(
         "Full screen",
         Some(
-            "Over the display leaves the other displays as they are, and goes in \
+            "Over the screen leaves the other screens as they are, and goes in \
              and out at once."
                 .into(),
         ),

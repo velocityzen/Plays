@@ -11,8 +11,8 @@ use crate::api::{self, Invocation};
 use crate::app::{Awake, refresh_menus};
 use crate::block::Block;
 use crate::cast::Device;
-use crate::displays;
 use crate::progress::{self, Note};
+use crate::screens;
 use crate::settings::Settings;
 use crate::ui::theme::layout::{
     AUDIO_WINDOW_SIZE, VIDEO_WINDOW_SIZE, WINDOW_MIN_SIZE, WINDOW_SIZE,
@@ -83,7 +83,7 @@ impl PlayerWindow {
 
     /// Move the block `id` to a new window, sized for it, where it keeps
     /// playing through what this one plays through: beside this one, on
-    /// its display. The window, or why none opened.
+    /// its screen. The window, or why none opened.
     pub fn move_to_new_window(
         &mut self,
         id: EntityId,
@@ -94,11 +94,11 @@ impl PlayerWindow {
             return Ok(None);
         };
         let window_size = window_size_for(block.read(cx));
-        let here = window.display(cx).map(|display| (display, window.bounds()));
+        let here = window.display(cx).map(|screen| (screen, window.bounds()));
         let opened = match here {
-            Some((display, from)) => {
-                let bounds = displays::beside(from, window_size, display.bounds());
-                Self::open_window_at(Some(display.id()), bounds, cx)
+            Some((screen, from)) => {
+                let bounds = screens::beside(from, window_size, screen.bounds());
+                Self::open_window_at(Some(screen.id()), bounds, cx)
             }
             None => Self::open_window(window_size, cx),
         };

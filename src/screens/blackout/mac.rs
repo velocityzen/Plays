@@ -10,8 +10,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSRect;
 
-use super::{Mouse, Screen, Spot};
-use crate::displays::os::{contains, number};
+use super::{Area, Mouse, Spot};
+use crate::screens::os::{contains, number};
 
 /// Above the menu bar (24) and the Dock (20): `NSStatusWindowLevel`.
 const LEVEL: NSWindowLevel = 25;
@@ -22,17 +22,17 @@ pub struct Covers {
 }
 
 impl Covers {
-    /// The display with the mouse, where on the desktop it is, and whether
+    /// The screen with the mouse, where on the desktop it is, and whether
     /// a button is down.
-    pub fn mouse(&mut self, _: &[Screen], _: f32) -> Option<Mouse> {
+    pub fn mouse(&mut self, _: &[Area], _: f32) -> Option<Mouse> {
         let mtm = MainThreadMarker::new()?;
         let at = NSEvent::mouseLocation();
         let buttons = NSEvent::pressedMouseButtons();
-        let display = screens(mtm)
+        let screen = screens(mtm)
             .into_iter()
             .find_map(|(id, frame)| contains(frame, at).then_some(id))?;
         Some(Mouse {
-            spot: Spot { display, at: None },
+            spot: Spot { screen, at: None },
             at: (at.x, at.y),
             busy: buttons != 0,
         })
@@ -42,7 +42,7 @@ impl Covers {
     pub fn forget(&mut self) {}
 
     /// Cover `covers`, and nothing else.
-    pub fn show(&mut self, covers: &[Screen], _: f32) {
+    pub fn show(&mut self, covers: &[Area], _: f32) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -58,7 +58,7 @@ impl Covers {
             | NSWindowCollectionBehavior::FullScreenAuxiliary;
         let screens = screens(mtm);
         for cover in covers {
-            let Some(&(_, frame)) = screens.iter().find(|(id, _)| *id == cover.display) else {
+            let Some(&(_, frame)) = screens.iter().find(|(id, _)| *id == cover.screen) else {
                 continue;
             };
             // SAFETY: made on the main thread, and kept by `Covers` rather

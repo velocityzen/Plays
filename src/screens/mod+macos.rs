@@ -27,7 +27,7 @@ pub(crate) fn contains(frame: NSRect, point: NSPoint) -> bool {
 /// Each screen's `CGDirectDisplayID` and its name, asked on the main
 /// thread only, where gpui runs the app. Tests run on threads of their
 /// own, many at once, and AppKit asked from them at once breaks its
-/// heap; their displays aren't the screens anyway.
+/// heap; their screens aren't the system's anyway.
 pub fn names() -> Vec<(u32, String)> {
     let Some(mtm) = MainThreadMarker::new() else {
         return Vec::new();
@@ -40,14 +40,14 @@ pub fn names() -> Vec<(u32, String)> {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGDisplayIsBuiltin(display: u32) -> u32;
+    fn CGDisplayIsBuiltin(screen: u32) -> u32;
 }
 
-/// Whether display `id` is the Mac's own, asked on the main thread only,
-/// as `names` is: tests' displays aren't the screens, though their ids
+/// Whether screen `id` is the Mac's own, asked on the main thread only,
+/// as `names` is: tests' screens aren't the system's, though their ids
 /// may be a screen's.
 pub fn is_built_in(id: u32) -> bool {
-    // SAFETY: Core Graphics answers for any id, one of no display with 0.
+    // SAFETY: Core Graphics answers for any id, one of no screen with 0.
     MainThreadMarker::new().is_some() && unsafe { CGDisplayIsBuiltin(id) } != 0
 }
 
@@ -71,7 +71,7 @@ fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
     unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }?.window()
 }
 
-/// The NSScreen of display `id`.
+/// The NSScreen of screen `id`.
 fn screen(id: u32) -> Option<Retained<NSScreen>> {
     let mtm = MainThreadMarker::new()?;
     NSScreen::screens(mtm)
@@ -102,11 +102,11 @@ pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>, cx: &App) {
     };
     // AppKit's frames start at the bottom left of the main screen; gpui's
     // bounds at the top left of their own.
-    let display = screen.frame();
+    let frame = screen.frame();
     let size = NSSize::new(f64::from(bounds.size.width), f64::from(bounds.size.height));
     let at = NSPoint::new(
-        display.origin.x + f64::from(bounds.origin.x),
-        display.origin.y + display.size.height - f64::from(bounds.origin.y) - size.height,
+        frame.origin.x + f64::from(bounds.origin.x),
+        frame.origin.y + frame.size.height - f64::from(bounds.origin.y) - size.height,
     );
     set_frame(ns_window, NSRect::new(at, size), cx);
 }
@@ -114,7 +114,7 @@ pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>, cx: &App) {
 /// Give `ns_window` `frame` once Plays is done with what it's doing, as
 /// gpui toggles full screen: AppKit says the window moved as it moves it,
 /// which gpui doesn't hear while Plays runs, and would take it to be on the
-/// display it left.
+/// screen it left.
 fn set_frame(ns_window: Retained<NSWindow>, frame: NSRect, cx: &App) {
     // Kept until its frame is set, on the main thread, where foreground
     // tasks run.

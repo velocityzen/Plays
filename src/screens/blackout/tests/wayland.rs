@@ -9,8 +9,8 @@ fn at(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
-fn screen(display: u32, bounds: Bounds<Pixels>) -> Screen {
-    Screen { display, bounds }
+fn screen(screen: u32, bounds: Bounds<Pixels>) -> Area {
+    Area { screen, bounds }
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn each_screen_is_covered_on_the_output_at_its_bounds() {
         "a screen at no output's bounds"
     );
 
-    // Two outputs mirroring one place: each a display of its own.
+    // Two outputs mirroring one place: each a screen of its own.
     let mirrored = [(31, left), (32, left), (33, right)];
     assert_eq!(
         outputs_of(&[screen(2, left), screen(3, right)], &mirrored),
@@ -68,10 +68,10 @@ fn each_screen_is_covered_on_the_output_at_its_bounds() {
 }
 
 #[test]
-fn the_mouse_is_on_the_display_whose_cover_it_was_last_over() {
+fn the_mouse_is_on_the_screen_whose_cover_it_was_last_over() {
     let right = screen(2, at(1920., 0., 1920., 1080.));
     let far = screen(3, at(3840., 0., 1280., 1024.));
-    let covered = |display: u32| display != 2;
+    let covered = |screen: u32| screen != 2;
     let mut sight = Sight::default();
     assert_eq!(sight.mouse(covered), None, "not seen yet");
 
@@ -80,7 +80,7 @@ fn the_mouse_is_on_the_display_whose_cover_it_was_last_over() {
     assert_eq!(
         mouse.spot,
         Spot {
-            display: 2,
+            screen: 2,
             at: None
         }
     );
@@ -92,7 +92,7 @@ fn the_mouse_is_on_the_display_whose_cover_it_was_last_over() {
 
     sight.entered(far.clone(), (100., 100.));
     let mouse = sight.mouse(covered).unwrap();
-    assert_eq!(mouse.spot.display, 3);
+    assert_eq!(mouse.spot.screen, 3);
     assert_eq!(
         mouse.at,
         (1935., 20.),
@@ -107,12 +107,12 @@ fn the_mouse_is_on_the_display_whose_cover_it_was_last_over() {
     sight.rested(false);
     assert!(
         !sight.mouse(covered).unwrap().busy,
-        "input on its display's cover is the cover's to see"
+        "input on its screen's cover is the cover's to see"
     );
     sight.entered(right, (0., 0.));
     assert!(
         sight.mouse(covered).unwrap().busy,
-        "its display's cover gone, input that hasn't rested"
+        "its screen's cover gone, input that hasn't rested"
     );
     sight.rested(true);
     assert!(!sight.mouse(covered).unwrap().busy, "rested");
@@ -136,7 +136,7 @@ fn globals_here() -> Option<Vec<String>> {
 /// where it has layer-shell and two outputs or more, as headless Sway has
 /// with `WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2`; else none, and
 /// why.
-fn live_screens(covers: &mut Covers) -> Option<Vec<Screen>> {
+fn live_screens(covers: &mut Covers) -> Option<Vec<Area>> {
     let Some(globals) = globals_here() else {
         skip(
             Need::Wayland,
@@ -158,7 +158,7 @@ fn live_screens(covers: &mut Covers) -> Option<Vec<Screen>> {
     Some(
         (0u32..)
             .zip(&outputs)
-            .map(|(display, bounds)| screen(display, *bounds))
+            .map(|(id, bounds)| screen(id, *bounds))
             .collect(),
     )
 }
@@ -170,7 +170,7 @@ fn covers_go_over_the_outputs_of_the_screens_to_cover_and_only_those() {
     let Some(screens) = live_screens(&mut covers) else {
         return;
     };
-    let sized = |screen: &Screen| {
+    let sized = |screen: &Area| {
         let size = screen.bounds.size;
         Some((f32::from(size.width) as u32, f32::from(size.height) as u32))
     };
@@ -180,7 +180,7 @@ fn covers_go_over_the_outputs_of_the_screens_to_cover_and_only_those() {
     let covered = covers.covered().unwrap();
     let expected: Vec<_> = screens[1..]
         .iter()
-        .map(|screen| (screen.display, sized(screen)))
+        .map(|screen| (screen.screen, sized(screen)))
         .collect();
     assert_eq!(covered, expected, "each the size of its output");
     looks(&mut covers, &screens, &all_but_first);
@@ -188,10 +188,10 @@ fn covers_go_over_the_outputs_of_the_screens_to_cover_and_only_those() {
     // Those up stay up, once each, and the one added joins them.
     covers.show(&screens);
     let mut covered = covers.covered().unwrap();
-    covered.sort_by_key(|(display, _)| *display);
+    covered.sort_by_key(|(screen, _)| *screen);
     let all: Vec<_> = screens
         .iter()
-        .map(|screen| (screen.display, sized(screen)))
+        .map(|screen| (screen.screen, sized(screen)))
         .collect();
     assert_eq!(covered, all, "every one, once");
     looks(&mut covers, &screens, &vec![true; screens.len()]);
@@ -214,7 +214,7 @@ fn covers_go_over_the_outputs_of_the_screens_to_cover_and_only_those() {
 /// Check `screens` look covered, black, where `black` says, and as they
 /// were otherwise, as grim screenshots Sway's outputs, once Sway has
 /// drawn what's asked; not where there's no grim or swaymsg.
-fn looks(covers: &mut Covers, screens: &[Screen], black: &[bool]) {
+fn looks(covers: &mut Covers, screens: &[Area], black: &[bool]) {
     let mut seen = None;
     for _ in 0..40 {
         covers.covered().unwrap();
@@ -236,9 +236,9 @@ fn looks(covers: &mut Covers, screens: &[Screen], black: &[bool]) {
 /// Whether Sway shows black in the middle of each of `screens`, as grim
 /// screenshots the output of its size, the only one that size (an output
 /// says nothing of where it is); none where it can't.
-fn black_over(screens: &[Screen]) -> Option<Vec<bool>> {
+fn black_over(screens: &[Area]) -> Option<Vec<bool>> {
     let outputs = sways_outputs()?;
-    let black = |screen: &Screen| {
+    let black = |screen: &Area| {
         let alike: Vec<_> = outputs
             .iter()
             .filter(|(_, bounds)| bounds.size == screen.bounds.size)
@@ -343,9 +343,9 @@ fn an_output_unplugged_takes_its_cover_with_it() {
     assert_eq!(
         covered
             .iter()
-            .map(|&(display, _)| display)
+            .map(|&(screen, _)| screen)
             .collect::<Vec<_>>(),
-        [kept.display],
+        [kept.screen],
         "its cover gone, the other's kept"
     );
     assert_eq!(covers.outputs().unwrap(), outputs, "and the output");
@@ -363,7 +363,7 @@ fn a_cover_sees_the_mouse_moved_or_pressed_over_it_till_nothing_is_full_screen()
         return;
     };
     let other = &screens[1];
-    let middle = |screen: &Screen| {
+    let middle = |screen: &Area| {
         let center = screen.bounds.center();
         (f32::from(center.x) as u32, f32::from(center.y) as u32)
     };
@@ -379,7 +379,7 @@ fn a_cover_sees_the_mouse_moved_or_pressed_over_it_till_nothing_is_full_screen()
 
     hand.to((x, y));
     let first = seen(&mut covers).expect("seen over a cover");
-    assert_eq!(first.spot.display, other.display);
+    assert_eq!(first.spot.screen, other.screen);
     hand.to((x + 5, y));
     let moved = seen(&mut covers).unwrap();
     assert_ne!(moved.at, first.at, "moved");
@@ -391,11 +391,11 @@ fn a_cover_sees_the_mouse_moved_or_pressed_over_it_till_nothing_is_full_screen()
         "let go, over its cover, which sees it move"
     );
 
-    // Its cover taken away, as the mouse shows its display.
+    // Its cover taken away, as the mouse shows its screen.
     covers.show(&screens[2..]);
     hand.to((x + 10, y));
     let peeking = seen(&mut covers).expect("seen there still, with no covers");
-    assert_eq!(peeking.spot.display, other.display);
+    assert_eq!(peeking.spot.screen, other.screen);
     assert!(peeking.busy, "input that hasn't rested");
     std::thread::sleep(BLACKOUT_POLL * 3);
     assert!(!seen(&mut covers).unwrap().busy, "rested");
@@ -424,7 +424,7 @@ struct Bare;
 const LEFT: u32 = 0x110;
 
 impl Hand {
-    fn new(screens: &[Screen]) -> Option<Hand> {
+    fn new(screens: &[Area]) -> Option<Hand> {
         let connection = Connection::connect_to_env().ok()?;
         let (globals, mut queue) = registry_queue_init::<Bare>(&connection).ok()?;
         let qh = queue.handle();
