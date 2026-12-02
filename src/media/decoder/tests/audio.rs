@@ -9,7 +9,7 @@ use crate::ui::testing::fixture;
 
 /// A decoder of `tone.m4a`'s sound, resampling to 48 kHz into a source of
 /// its own.
-fn decoder() -> (AudioDecoder, Arc<AudioSource>) {
+pub(super) fn decoder() -> (AudioDecoder, Arc<AudioSource>) {
     let input = ffmpeg_safe::input_file(&fixture("tone.m4a")).unwrap();
     let stream = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Audio).unwrap());
     let source = Arc::new(AudioSource::new(
@@ -30,7 +30,7 @@ fn silence(samples: usize, rate: u32) -> frame::Audio {
     frame
 }
 
-fn session(shared: &Shared) -> Session<'_> {
+pub(super) fn session(shared: &Shared) -> Session<'_> {
     let serial = shared.serial();
     shared.reset_queues(serial);
     Session {
@@ -45,7 +45,7 @@ fn session(shared: &Shared) -> Session<'_> {
 }
 
 /// How many frames of sound `source` has queued.
-fn queued(source: &AudioSource) -> usize {
+pub(super) fn queued(source: &AudioSource) -> usize {
     let queue = source.queue.lock();
     let samples: usize = queue.chunks.iter().map(|chunk| chunk.samples.len()).sum();
     samples / SOURCE_CHANNELS

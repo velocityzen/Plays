@@ -239,3 +239,7 @@ impl AudioDecoder {
 #[cfg(test)]
 #[path = "tests/audio.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/audio_properties.rs"]
+mod properties;
