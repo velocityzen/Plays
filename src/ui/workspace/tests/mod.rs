@@ -41,10 +41,10 @@ use crate::api::Run;
 use crate::api::commands::window::show_on_display;
 use crate::api::{self, Invocation};
 use crate::media::tracks::TrackKind;
+use crate::player::PlayerView;
 use crate::settings::{FloatOnTop, FullScreen, PanelLook, Settings};
 use crate::ui::components::ComponentSize;
 use crate::ui::pip::PipEvent;
-use crate::ui::player::PlayerView;
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{
     self, OPEN_WAIT, click, double_click, find, fixture, hover, press, shows, wait_until,

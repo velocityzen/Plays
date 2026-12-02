@@ -22,9 +22,9 @@ use super::Workspace;
 use crate::app::{AudioEngine, Route, refresh_menus};
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
+use crate::player::PlayerView;
 use crate::settings::{AudioDevice, DisplaySpeakers, Settings};
 use crate::ui::displays::{self, DisplayInfo};
-use crate::ui::player::PlayerView;
 
 impl Workspace {
     /// The speakers it plays through, sent to their display, if any.

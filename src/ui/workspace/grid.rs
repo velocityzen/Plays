@@ -6,8 +6,8 @@ use gpui::{App, Context, EntityId, Hsla, div};
 use serde_json::json;
 
 use super::{Block, Workspace};
+use crate::player::DraggedBlock;
 use crate::settings::Settings;
-use crate::ui::player::DraggedBlock;
 use crate::ui::theme::layout::BLOCK_GAP;
 
 impl Workspace {

@@ -8,6 +8,7 @@ mod cli;
 mod files;
 mod hotkeys;
 mod media;
+mod player;
 mod progress;
 mod recents;
 mod settings;

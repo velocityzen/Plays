@@ -9,9 +9,9 @@ use crate::api::{self, Invocation, Target};
 use crate::media::Source;
 use crate::media::chapters::{Chapter, Part};
 use crate::media::tests::made::{kept, made_in};
-use crate::ui::player::osd::Osd;
-use crate::ui::player::playlist::Playlist;
-use crate::ui::player::skip::COUNTDOWN;
+use crate::player::osd::Osd;
+use crate::player::playlist::Playlist;
+use crate::player::skip::COUNTDOWN;
 use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
 

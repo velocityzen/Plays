@@ -18,10 +18,10 @@ use crate::api::commands::settings::protocols;
 use crate::api::{self, Invocation, Source, Spec, Target};
 use crate::files;
 use crate::media::tracks;
+use crate::player::format_time;
+use crate::player::speed::{SPEEDS, speed_text};
 use crate::settings::Settings;
 use crate::settings::fields::{self, Field};
-use crate::ui::player::format_time;
-use crate::ui::player::speed::{SPEEDS, speed_text};
 use crate::ui::sentence::capitalized;
 use crate::ui::settings::installed_fonts;
 

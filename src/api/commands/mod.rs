@@ -21,7 +21,7 @@ use super::Error;
 use super::events::EventKind;
 use super::registry::{Args, Outcome, Spec};
 use crate::media::tracks::TrackKind;
-use crate::ui::player::PlayerView;
+use crate::player::PlayerView;
 use crate::ui::workspace::all::Players;
 
 /// Every namespace's commands.

@@ -10,9 +10,9 @@ use super::{Block, TOOLBAR_SPACE, Workspace};
 use crate::api::{self, Invocation};
 use crate::app::{Awake, refresh_menus};
 use crate::cast::Device;
+use crate::player::{BlockLayout, PlayerEvent, PlayerView};
 use crate::progress::{self, Note};
 use crate::ui::displays;
-use crate::ui::player::{BlockLayout, PlayerEvent, PlayerView};
 use crate::ui::theme::layout::{
     AUDIO_WINDOW_SIZE, VIDEO_WINDOW_SIZE, WINDOW_MIN_SIZE, WINDOW_SIZE,
 };

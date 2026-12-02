@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::{open, players};
 use crate::api::{self, Error, Invocation, Target};
+use crate::player::PlayerView;
 use crate::settings::Settings;
-use crate::ui::player::PlayerView;
 use crate::ui::testing::{self, click, fixture, hover, press, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;

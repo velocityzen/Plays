@@ -11,8 +11,8 @@ use crate::api::events::EventKind;
 use crate::api::registry::{Spec, on_mac};
 use crate::api::target;
 use crate::media::tracks::TrackKind;
+use crate::player::PlayerView;
 use crate::settings::{SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle};
-use crate::ui::player::PlayerView;
 
 /// How far the delay commands move the subtitles.
 const DELAY_STEP: f64 = 0.1;

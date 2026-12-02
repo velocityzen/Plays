@@ -22,11 +22,11 @@ use crate::api::{self, Run, Target, front_window};
 use crate::cast::{Casting, Device, Shows};
 use crate::files;
 use crate::media::output::DeviceInfo;
+use crate::player::speed::{SPEEDS, speed_text};
 use crate::recents;
 use crate::settings::{AudioDevice, Settings};
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use crate::ui::player::speed::{SPEEDS, speed_text};
 use crate::ui::theme::motion::DISPLAYS_POLL;
 use crate::ui::workspace::Workspace;
 

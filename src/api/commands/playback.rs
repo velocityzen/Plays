@@ -15,8 +15,8 @@ use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
+use crate::player::PlayerView;
 use crate::settings::Settings;
-use crate::ui::player::PlayerView;
 use crate::ui::workspace::all::{self, Players};
 
 pub const COMMANDS: &[Spec] = &[

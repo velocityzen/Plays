@@ -7,7 +7,7 @@ use gpui::{App, Context, Entity, Window, WindowHandle, WindowId};
 use super::Workspace;
 use crate::app::player_windows;
 use crate::media::tracks::TrackKind;
-use crate::ui::player::PlayerView;
+use crate::player::PlayerView;
 
 impl Workspace {
     /// Whether a block in this window plays.

@@ -6,8 +6,8 @@ use serde_json::{Map, Value, json};
 
 use super::Workspace;
 use crate::api::events::WindowSeen;
+use crate::player::PlayerView;
 use crate::ui::displays;
-use crate::ui::player::PlayerView;
 
 impl Workspace {
     /// What `window.ls` says of it: its id, label and title, its `number`

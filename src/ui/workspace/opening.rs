@@ -15,10 +15,10 @@ use crate::api::Id;
 use crate::media::Source;
 use crate::media::playlist_file;
 use crate::media::source::{kind_of, media_in};
+use crate::player::PlayerView;
 use crate::recents;
 use crate::settings::{Settings, SeveralFiles};
 use crate::ui::open_url::{OpenUrlDialog, OpenUrlEvent};
-use crate::ui::player::PlayerView;
 
 /// How what's opened plays, where not as Settings say.
 #[derive(Clone, Copy, Debug, Default)]

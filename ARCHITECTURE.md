@@ -34,7 +34,7 @@ flowchart TB
         settings["Settings window<br/>src/ui/settings"]
         subgraph windows ["Windows"]
             workspace["Workspace<br/>src/ui/workspace: toolbar,<br/>grid, fitting, placing, sound"]
-            blocks["Blocks (src/ui/player)<br/>picture, subtitles, controls, console"]
+            blocks["Blocks (src/player)<br/>picture, subtitles, controls, console"]
         end
         pip["Picture in Picture<br/>src/ui/pip, macOS"]
     end
@@ -264,7 +264,7 @@ GPU takes, a surface (`picture+macos.rs`) or planes (`picture+linux.rs`):
   the CPU (ETSI GS CCM 001), at the master's peak
 - `src/media/picture.rs`: the forms, and the gamma every player shares
 - `src/media/orientation.rs`: the eight turns and mirrors
-- `src/ui/player/graveyard.rs`: replaced frames, kept a few display frames
+- `src/player/graveyard.rs`: replaced frames, kept a few display frames
   in case the GPU still reads them, then released (`Window::drop_image`)
 - HDR tone mapping: on macOS, gpui's shader under the EDR headroom; on
   Linux, the GPU, or the CPU for Dolby Vision
@@ -303,7 +303,7 @@ flowchart LR
   and one dragged from a display's speakers to another display through
   that one's, or never or always, as Settings say for each display
   (`display_speakers`)
-- `src/ui/player/cast.rs`: a block's menu: where its picture and its sound
+- `src/player/cast.rs`: a block's menu: where its picture and its sound
   play
 
 ## Subtitles
@@ -403,7 +403,7 @@ flowchart TB
         subgraph workspace ["Workspace × N, a window: src/ui/workspace"]
             direction TB
             wstate["blocks, active, maximized,<br/>sheets, place, display_sound"]
-            subgraph block ["Block × N, a PlayerView per file: src/ui/player"]
+            subgraph block ["Block × N, a PlayerView per file: src/player"]
                 direction TB
                 bstate["layout, sound, picked tracks,<br/>playlist, label"]
                 playback["Playback"] --> player["Player<br/>src/media/player.rs"]
@@ -501,17 +501,17 @@ flowchart TB
   tracks, picture adjustments and delays; both saved with `write_soon`
 - `src/ui/workspace/`: a window, a file per part: opening, blocks, grid,
   focus, fitting, placing, full screen, sound, the empty window
-- `src/ui/player/`: a block, a file per part; `playback.rs` holds its
+- `src/player/`: a block, a file per part; `playback.rs` holds its
   `Player` and the device it casts to, and every command goes through it
-- `src/ui/player/mod.rs`: `BlockLayout`, where the window says each block is
-- `src/ui/player/failed.rs`: a block whose drawing panics says why and stops
-- `src/ui/player/sound.rs`: a sound file's title, artist, album and quality
-- `src/ui/player/skip.rs`: Skip, decided from plain values: Skip Intro,
+- `src/player/mod.rs`: `BlockLayout`, where the window says each block is
+- `src/player/failed.rs`: a block whose drawing panics says why and stops
+- `src/player/sound.rs`: a sound file's title, artist, album and quality
+- `src/player/skip.rs`: Skip, decided from plain values: Skip Intro,
   Skip Credits or Next Episode, counting down to the next file over a
   video's last seconds, and whether a file plays on once it ends
-- `src/ui/player/skip/button.rs`: Skip's button, its countdown ring, and
+- `src/player/skip/button.rs`: Skip's button, its countdown ring, and
   what pressing them does
-- `src/ui/player/visualizer.rs`: what's drawn behind a sound file, a gpui
+- `src/player/visualizer.rs`: what's drawn behind a sound file, a gpui
   shader
 - `src/ui/pip/` (macOS): frames to an `AVSampleBufferDisplayLayer` that
   `AVPictureInPictureController` shows, pumped on a timer of its own,
@@ -606,7 +606,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    block["Block<br/>src/ui/player/playback.rs"] -->|"play, pause, seek,<br/>volume, tracks"| link["Link<br/>a thread of its own"]
+    block["Block<br/>src/player/playback.rs"] -->|"play, pause, seek,<br/>volume, tracks"| link["Link<br/>a thread of its own"]
     link -->|"what the device does"| block
     casting["Casting<br/>asks the targets every second"] --> target["Target<br/>each protocol Settings have on"]
     target -->|"finds"| device(["TV or speaker"])

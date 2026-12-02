@@ -12,8 +12,8 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
+use crate::player::PlayerView;
 use crate::settings::{OverVideo, Panel};
-use crate::ui::player::PlayerView;
 use crate::ui::workspace::{Toward, block_label_taken};
 
 pub const COMMANDS: &[Spec] = &[

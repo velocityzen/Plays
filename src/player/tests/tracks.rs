@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::api::{self, Invocation};
 use crate::media::tests::forced_media;
-use crate::ui::player::PlayerView;
+use crate::player::PlayerView;
 use crate::ui::testing::{self, checked, click, hover, shows};
 
 /// The menu of tracks, opened over `block`.

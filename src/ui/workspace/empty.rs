@@ -14,8 +14,8 @@ use serde_json::Value;
 use super::screensaver::{measure, note_home, note_room};
 use super::{CONTENT_GROUP, Workspace, toolbar_space};
 use crate::assets::LOGO;
+use crate::player::move_window_once_dragged;
 use crate::ui::components::Button;
-use crate::ui::player::move_window_once_dragged;
 use crate::ui::theme::Theme;
 use crate::ui::theme::layout::{
     EMPTY_GAP, EMPTY_WIDTH, LOGO_DROP_OPACITY, LOGO_MAX, LOGO_OPACITY, LOGO_SCALE,

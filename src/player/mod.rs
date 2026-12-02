@@ -43,10 +43,6 @@ pub use drag::{DraggedBlock, move_window_once_dragged};
 pub use graveyard::Graveyard;
 pub use osd::update_note;
 
-use super::components::Panel;
-use super::framing::{Adjustments, Framing};
-use super::theme::Theme;
-use super::theme::motion::LEVEL_FALLOFF;
 use crate::api::events::cues;
 use crate::api::{self, Id, Invocation, Run};
 use crate::media::decoder::MediaInfo;
@@ -58,6 +54,10 @@ use crate::recents;
 use crate::settings::{
     AudioDevice, ControlsVisibility, OverVideo, Settings, SubtitleStyle, VideoFit,
 };
+use crate::ui::components::Panel;
+use crate::ui::framing::{Adjustments, Framing};
+use crate::ui::theme::Theme;
+use crate::ui::theme::motion::LEVEL_FALLOFF;
 use osd::Osd;
 use playback::Playback;
 use playlist::Playlist;

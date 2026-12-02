@@ -12,8 +12,8 @@ use crate::api::registry::{Args, Outcome, Spec, on_mac};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::media::tracks::TrackKind;
+use crate::player::PlayerView;
 use crate::ui::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use crate::ui::player::PlayerView;
 use crate::ui::workspace::all::Players;
 
 pub const COMMANDS: &[Spec] = &[

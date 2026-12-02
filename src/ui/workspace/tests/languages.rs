@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use super::open;
 use crate::api::{self, Invocation};
 use crate::media::picking::Picked;
+use crate::player::PlayerView;
 use crate::settings::Settings;
-use crate::ui::player::PlayerView;
 use crate::ui::testing::{self, fixture};
 use crate::ui::workspace::Workspace;
 

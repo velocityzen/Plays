@@ -9,7 +9,7 @@ use super::args::{self, Arg};
 use super::commands;
 use super::target::Target;
 use super::{Error, Source};
-use crate::ui::player::PlayerView;
+use crate::player::PlayerView;
 use crate::ui::workspace::Workspace;
 use crate::ui::workspace::all::Players;
 

@@ -44,7 +44,6 @@ use super::frame::framed;
 use super::name_sheet::NameSheet;
 use super::open_url::{OpenUrlDialog, OpenUrlEvent, UrlForm};
 use super::palette::Palette;
-use super::player::{Graveyard, PlayerView, update_note};
 use super::theme::layout::{DROP_GLOW, TOOLBAR_HEIGHT, TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
 use super::theme::motion::DROP_GLOW_FADE;
 use super::theme::player::NOTE_TOP;
@@ -54,6 +53,7 @@ use crate::app::updates;
 use crate::app::{AudioEngine, FocusHistory, note_front, refresh_menus};
 use crate::cast::{self, Casting};
 use crate::media::{Mixer, picture};
+use crate::player::{Graveyard, PlayerView, update_note};
 use crate::progress;
 use crate::settings::{AudioDevice, OverVideo, Settings};
 

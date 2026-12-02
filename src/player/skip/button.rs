@@ -15,10 +15,10 @@ use gpui::{
 };
 
 use super::{After, Skip, State, ring, seconds};
+use crate::player::PlayerView;
+use crate::player::osd::note_button;
 use crate::settings::Settings;
 use crate::ui::components::{Button, ComponentSize, Icon, Panel};
-use crate::ui::player::PlayerView;
-use crate::ui::player::osd::note_button;
 use crate::ui::theme::player::{CONTROLS_INSET, COUNTDOWN_RING_WIDTH, COUNTDOWN_SECONDS};
 use crate::ui::theme::{controls, overlay, panel};
 
@@ -70,7 +70,7 @@ impl PlayerView {
     }
 
     /// Play the next episode, as `after` finds it.
-    pub(in crate::ui::player) fn open_next_episode(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::player) fn open_next_episode(&mut self, cx: &mut Context<Self>) {
         if self.playlist.is_some() {
             self.open_neighbor(1, cx);
         } else if let Some(next) = self.next_episode().map(ToOwned::to_owned) {
@@ -97,7 +97,7 @@ impl PlayerView {
 
     /// Skip's button, as `skip` is, with the countdown before it while it
     /// counts down. Presses on it don't reach the picture under it.
-    pub(in crate::ui::player) fn render_skip(&self, skip: Skip, cx: &mut Context<Self>) -> Div {
+    pub(in crate::player) fn render_skip(&self, skip: Skip, cx: &mut Context<Self>) -> Div {
         let countdown = match skip {
             Skip::Next {
                 countdown: Some(left),

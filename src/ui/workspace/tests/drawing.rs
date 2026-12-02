@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{drawn_in, open};
 use crate::files::test_folder;
-use crate::ui::player::PlayerView;
+use crate::player::PlayerView;
 use crate::ui::testing::{self, errors_logged, find, fixture, keep_errors, painted, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;

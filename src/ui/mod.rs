@@ -18,7 +18,6 @@ pub mod open_url;
 pub mod pairing;
 pub mod palette;
 pub mod pip;
-pub mod player;
 pub mod screenshot;
 pub mod sentence;
 pub mod settings;

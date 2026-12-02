@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::registry::{self, Scope};
 use super::*;
-use crate::ui::player::PlayerView;
+use crate::player::PlayerView;
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;

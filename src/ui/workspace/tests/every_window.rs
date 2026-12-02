@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use super::{open, times, wait_for_frames};
 use crate::api::{self, Error, Invocation};
+use crate::player::PlayerView;
 use crate::settings::Settings;
-use crate::ui::player::PlayerView;
 use crate::ui::testing::{self, click, press, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::workspace::Workspace;
