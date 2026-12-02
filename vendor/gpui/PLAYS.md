@@ -21,8 +21,10 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   PQ or HLG to light, converts BT.2020 or P3 to sRGB primaries, and tone maps
   it under the screen's current EDR headroom (`NSScreen
   maximumExtendedDynamicRangeColorComponentValue`), read every frame.
-  HDR reference white (203 nits) lands on SDR white. 8-bit surfaces are drawn
-  as before.
+  HDR reference white (203 nits) lands on SDR white. PQ is decoded as
+  Plays' `crates/hdr` decodes it, here and in `shaders.wgsl`: `1 − p` worked
+  out apart, which keeps f32's bits of a bright signal's light. 8-bit
+  surfaces are drawn as before.
 - 10-bit surfaces that carry a `PlaysDolbyVision` attachment (a `CFData`
   that Plays sets) are Dolby Vision profile 5, drawn by a third shader,
   `surface_dovi_fragment`. The attachment holds the frame's reshaping curves

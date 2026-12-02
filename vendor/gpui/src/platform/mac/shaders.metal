@@ -1148,14 +1148,23 @@ constant float HLG_GAMMA = 1.2;
 // Brightness below this share of the headroom is left alone.
 constant float TONE_KNEE = 0.75;
 
+// e^x − 1 for x in −0.21..=0, which Metal has no function for: its series
+// to x⁶, within 1.5e-8 of it there.
+float3 expm1_near_zero(float3 x) {
+  return x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0)))));
+}
+
+// As Plays' crates/hdr: 1 − the signal's m2th root worked out apart, as
+// taking c1 and c3 times it from numbers near them leaves f32 a few bits
+// of a bright signal's light. No signal below c1^m2 (7.3e-7) has any.
 float3 pq_to_nits(float3 signal) {
   const float m1 = 2610.0 / 16384.0;
   const float m2 = 2523.0 / 4096.0 * 128.0;
   const float c1 = 3424.0 / 4096.0;
   const float c2 = 2413.0 / 4096.0 * 32.0;
   const float c3 = 2392.0 / 4096.0 * 32.0;
-  float3 p = pow(signal, 1.0 / m2);
-  return 10000.0 * pow(max(p - c1, 0.0) / (c2 - c3 * p), 1.0 / m1);
+  float3 q = -expm1_near_zero(log(max(signal, 1e-7)) / m2);
+  return 10000.0 * pow(max((1.0 - c1) - q, 0.0) / ((c2 - c3) + c3 * q), 1.0 / m1);
 }
 
 float3 hlg_to_nits(float3 signal) {

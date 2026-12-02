@@ -1632,14 +1632,23 @@ const YUV_HLG_PEAK_NITS: f32 = 1000.0;
 const YUV_HLG_GAMMA: f32 = 1.2;
 const YUV_TONE_KNEE: f32 = 0.75;
 
+// e^x − 1 for x in −0.21..=0, which WGSL has no function for: its series
+// to x⁶, within 1.5e-8 of it there.
+fn yuv_expm1_near_zero(x: vec3<f32>) -> vec3<f32> {
+    return x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0)))));
+}
+
+// As Plays' crates/hdr: 1 − the signal's m2th root worked out apart, as
+// taking c1 and c3 times it from numbers near them leaves f32 a few bits
+// of a bright signal's light. No signal below c1^m2 (7.3e-7) has any.
 fn yuv_pq_to_nits(signal: vec3<f32>) -> vec3<f32> {
     let m1 = 2610.0 / 16384.0;
     let m2 = 2523.0 / 4096.0 * 128.0;
     let c1 = 3424.0 / 4096.0;
     let c2 = 2413.0 / 4096.0 * 32.0;
     let c3 = 2392.0 / 4096.0 * 32.0;
-    let p = pow(signal, vec3<f32>(1.0 / m2));
-    return 10000.0 * pow(max(p - c1, vec3<f32>(0.0)) / (c2 - c3 * p), vec3<f32>(1.0 / m1));
+    let q = -yuv_expm1_near_zero(log(max(signal, vec3<f32>(1e-7))) / m2);
+    return 10000.0 * pow(max((1.0 - c1) - q, vec3<f32>(0.0)) / ((c2 - c3) + c3 * q), vec3<f32>(1.0 / m1));
 }
 
 fn yuv_hlg_to_nits(signal: vec3<f32>) -> vec3<f32> {

@@ -1,3 +1,6 @@
+use hegel::TestCase;
+use hegel::generators as gs;
+
 use super::*;
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
@@ -67,6 +70,26 @@ fn pq(nits: f64) -> f64 {
     let (c1, c2, c3) = (f64::from(PQ_C1), f64::from(PQ_C2), f64::from(PQ_C3));
     let y = (nits / 10000.0).powf(m1);
     ((c1 + c2 * y) / (1.0 + c3 * y)).powf(m2)
+}
+
+/// PQ's light for `signal`, in doubles, as ST 2084 writes it.
+fn light(signal: f64) -> f64 {
+    let (m1, m2) = (f64::from(PQ_M1), f64::from(PQ_M2));
+    let (c1, c2, c3) = (f64::from(PQ_C1), f64::from(PQ_C2), f64::from(PQ_C3));
+    let p = signal.powf(1.0 / m2);
+    10000.0 * ((p - c1).max(0.0) / (c2 - c3 * p)).powf(1.0 / m1)
+}
+
+/// Within three millionths of its light, or of a thousandth of a nit
+/// below that: as written in ST 2084 it's 59 millionths out near the peak.
+#[hegel::test]
+fn pq_decodes_any_signal_within_a_few_millionths_of_its_light(tc: TestCase) {
+    let signal = tc.draw(gs::floats::<f32>().min_value(0.0).max_value(1.0));
+    let (nits, exact) = (f64::from(pq_to_nits(signal)), light(f64::from(signal)));
+    assert!(
+        (nits - exact).abs() <= exact.max(1e-3) * 3e-6,
+        "{signal}: {nits} nits, not {exact}"
+    );
 }
 
 #[test]

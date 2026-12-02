@@ -18,9 +18,16 @@ const BT709_TO_BT2020: [[f32; 3]; 3] = [
 ];
 
 /// PQ's EOTF: a signal in 0..=1 to nits.
+///
+/// With `p` the signal's `m2`th root, ST 2084 takes `c1` from `p` and `c3`
+/// times `p` from `c2`, nearly equal when the signal is bright, which
+/// leaves f32 a few bits of its light: up to 59 millionths out. So `1 − p`
+/// is worked out apart (`q`), and as `1 − c1` and `c2 − c3` are exact, the
+/// light is within three millionths.
 pub fn pq_to_nits(signal: f32) -> f32 {
-    let p = signal.clamp(0.0, 1.0).powf(1.0 / PQ_M2);
-    PQ_PEAK_NITS * ((p - PQ_C1).max(0.0) / (PQ_C2 - PQ_C3 * p)).powf(1.0 / PQ_M1)
+    let q = -(signal.clamp(0.0, 1.0).ln() / PQ_M2).exp_m1();
+    let light = ((1.0 - PQ_C1) - q).max(0.0) / ((PQ_C2 - PQ_C3) + PQ_C3 * q);
+    PQ_PEAK_NITS * light.powf(1.0 / PQ_M1)
 }
 
 /// PQ's inverse EOTF: nits to a signal in 0..=1.

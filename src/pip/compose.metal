@@ -61,9 +61,18 @@ constant float3x3 BT709_TO_BT2020 =
                        float3(0.069097, 0.919540, 0.011362),
                        float3(0.016391, 0.088013, 0.895595)));
 
+// e^x − 1 for x in −0.21..=0, which Metal has no function for: its series
+// to x⁶, within 1.5e-8 of it there.
+float expm1_near_zero(float x) {
+  return x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0)))));
+}
+
+// As the hdr crate's: 1 − the signal's m2th root worked out apart, as
+// taking c1 and c3 times it from numbers near them leaves f32 a few bits
+// of a bright signal's light. No signal below c1^m2 (7.3e-7) has any.
 float pq_to_nits(float signal) {
-  float p = pow(saturate(signal), 1.0 / PQ_M2);
-  return 10000.0 * pow(max(p - PQ_C1, 0.0) / (PQ_C2 - PQ_C3 * p), 1.0 / PQ_M1);
+  float q = -expm1_near_zero(log(max(saturate(signal), 1e-7)) / PQ_M2);
+  return 10000.0 * pow(max((1.0 - PQ_C1) - q, 0.0) / ((PQ_C2 - PQ_C3) + PQ_C3 * q), 1.0 / PQ_M1);
 }
 
 float nits_to_pq(float nits) {

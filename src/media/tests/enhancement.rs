@@ -669,7 +669,7 @@ fn takes_its_rpu_from_a_frames_side_data() {
     assert!(Composer::of(&video).is_none());
     attach_rpu(&mut video, &header, &mapping, &color, None);
     let composer = Composer::of(&video).unwrap();
-    assert_eq!(composer.peak_nits, Some(3999.685));
+    assert_eq!(composer.peak_nits, Some(3999.692));
     // Its shot's brightest, about 1,000 nits, lowers it.
     let mut shot = frame(Pixel::YUV420P10LE, (2, 2), |_, _, _| 512);
     let level1 = sys::DmLevel1 {
@@ -709,7 +709,7 @@ fn a_frames_composing_is_the_last_ones_where_its_rpu_says_the_same() {
     let composer = composing.of(&other).unwrap();
     assert_ne!(tables(composer), made);
     assert_eq!(composer.residuals, Composer::of(&other).unwrap().residuals);
-    assert_eq!(composer.peak_nits, Some(3999.685));
+    assert_eq!(composer.peak_nits, Some(3999.692));
     // None without an RPU, nor one it can't compose.
     assert!(
         composing
@@ -967,7 +967,7 @@ fn ffmpeg_reads_a_written_rpu_with_the_frame_it_comes_with() {
             (0, 398, -398)
         );
     }
-    assert_eq!(composer.peak_nits, Some(3999.685));
+    assert_eq!(composer.peak_nits, Some(3999.692));
 }
 
 #[test]

@@ -48,9 +48,11 @@ Measured with MM-685 and MM-686.
 
 ## light, worked out
 
+`pq_to_nits` measured with MM-805, which works out `1 − p` apart.
+
 | | Allocations | Bytes | Time | Per value |
 |-|-:|-:|-:|-:|
-| `pq_to_nits` | 0 | 0 B | 26.7 µs | 6.95 ns |
+| `pq_to_nits` | 0 | 0 B | 24.3 µs | 6.33 ns |
 | `nits_to_pq` | 0 | 0 B | 26.5 µs | 6.91 ns |
 | `hlg_to_scene` | 0 | 0 B | 4.96 µs | 1.29 ns |
 | `scene_to_hlg` | 0 | 0 B | 6.33 µs | 1.65 ns |
@@ -98,7 +100,7 @@ its loop and after.
 | `TvMapper::reshaped_row` | 1564 | 893 | 54 | 6 | 0 | try_map 1, memcpy 1 |
 | `TvMapper::reshaped_hdr10_row` | 1365 | 862 | 46 | 18 | 0 | try_map 1, memcpy 1 |
 | `Reshaping::lms_signal` | 352 | 127 | 54 | 0 | 0 | none |
-| `pq_to_nits in a loop` | 351 | 45 | 17 | 2 | 0 | powf 10 |
+| `pq_to_nits in a loop` | 244 | 6 | 17 | 2 | 0 | logf 1, expm1f 1, powf 1 |
 | `nits_to_pq in a loop` | 350 | 45 | 17 | 4 | 0 | powf 10 |
 | `hlg_to_scene in a loop` | 331 | 37 | 18 | 6 | 0 | expf 5 |
 | `srgb_encode in a loop` | 239 | 5 | 9 | 0 | 0 | powf 1 |

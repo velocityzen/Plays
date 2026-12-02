@@ -499,6 +499,51 @@ fn any_frame_is_made_as_its_steps_make_it_within_a_code(tc: TestCase) {
 }
 
 #[test]
+fn a_blue_at_bt2020s_edge_is_reshaped_as_on_the_cpu() {
+    // Its green is what's left of its light's thousands of nits taken
+    // from each other: PQ's light as ST 2084 writes it was a few bits out
+    // in f32, which put the GPU's luma 14 codes from the CPU's (MM-805).
+    let format = kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+    let Layout::Planes16(ycc) = layout(format, false) else {
+        unreachable!("biplanar")
+    };
+    let planes = Planes {
+        width: 2,
+        height: 2,
+        luma: vec![960 << 6; 4],
+        chroma: vec![[309 << 6, 195 << 6]],
+    };
+    let reshaping = ::hdr::testing::reshaping();
+    let made = GPU.with(|(_, composer)| {
+        let mut buffers = (Buffers::default(), Buffers::default());
+        let from = planes.buffer(&mut buffers.0, format);
+        let into = buffers.1.get(format, 2, 2).unwrap();
+        let work = Work {
+            reshaping: Some(&reshaping),
+            gamma: 1.0,
+            transfer: Some(Transfer::Pq),
+            subtitles: None,
+            orientation: Orientation::UPRIGHT,
+        };
+        composer
+            .compose(&from, &into, Layout::Planes16(ycc), &work)
+            .unwrap();
+        Planes::of(&into, format)
+    });
+    let unit = 1.0 / 65536.0;
+    let model = model(
+        &planes,
+        &ycc,
+        unit,
+        Some(&reshaping),
+        1.0,
+        Some(Transfer::Pq),
+        None,
+    );
+    within_a_code(&made, &model, &ycc).unwrap();
+}
+
+#[test]
 fn a_frame_turns_each_plane_as_it_shows() {
     // 3 × 2, every sample its own: turned a quarter clockwise, 2 × 3.
     let format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
