@@ -127,7 +127,22 @@ in
       ];
     };
 
+    # UTM's shared clipboard: SPICE's daemon, and its agent in each desktop
+    # session, which carries the clipboard. A GNOME session skips the agent's
+    # autostart entry (X-systemd-skip), so it starts with the session here,
+    # reaching a Wayland desktop through XWayland.
     services.spice-vdagentd.enable = lib.mkIf cfg.utm true;
+    systemd.user.services.spice-vdagent = lib.mkIf cfg.utm {
+      description = "SPICE agent, sharing the clipboard with UTM";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" ];
+      serviceConfig = {
+        ExecStart = "${pkgs.spice-vdagent}/bin/spice-vdagent -x";
+        Restart = "on-failure";
+        RestartSec = 2;
+      };
+    };
     services.qemuGuest.enable = lib.mkIf cfg.utm true;
   };
 }
