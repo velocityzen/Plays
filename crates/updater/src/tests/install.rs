@@ -54,10 +54,37 @@ fn on_linux_the_install_is_the_binary_or_its_appimage() {
         found(Os::Linux, "/opt/plays/plays", &[]),
         Ok("/opt/plays/plays".into())
     );
-    let appimage = [("APPIMAGE", "/home/me/Apps/Plays.AppImage")];
+    let appimage = [
+        ("APPIMAGE", "/home/me/Apps/Plays.AppImage"),
+        ("APPDIR", "/tmp/.mount_PlaysAb"),
+    ];
     assert_eq!(
         found(Os::Linux, "/tmp/.mount_PlaysAb/usr/bin/plays", &appimage),
         Ok("/home/me/Apps/Plays.AppImage".into())
+    );
+}
+
+#[test]
+fn on_linux_an_appimage_plays_was_started_from_isnt_its_install() {
+    let other = [
+        ("APPIMAGE", "/home/me/Apps/Editor.AppImage"),
+        ("APPDIR", "/tmp/.mount_EditorXy"),
+    ];
+    for env in [&other[..], &other[..1], &[other[0], ("APPDIR", "")]] {
+        assert_eq!(
+            found(Os::Linux, "/home/me/.local/bin/plays", env),
+            Ok("/home/me/.local/bin/plays".into()),
+            "{env:?}"
+        );
+    }
+    // A mount whose name only starts like the one Plays runs from.
+    assert_eq!(
+        found(Os::Linux, "/tmp/.mount_EditorXyz/usr/bin/plays", &other),
+        Ok("/tmp/.mount_EditorXyz/usr/bin/plays".into())
+    );
+    assert_eq!(
+        found(Os::Linux, "/usr/bin/plays", &other),
+        Err(NotInstalled::Managed("a package manager"))
     );
 }
 

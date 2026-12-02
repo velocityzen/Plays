@@ -1,6 +1,6 @@
 //! Where the app is installed, found from its running executable: the app
 //! bundle on macOS, the executable itself elsewhere (or the AppImage it
-//! runs from); and swapping an update in for it, by rename, beside it.
+//! runs from, mounted); and swapping an update in for it, by rename, beside it.
 //!
 //! Not where the app isn't its own to update: built in a Cargo `target`
 //! folder, installed by a package manager or store, or run by macOS from
@@ -81,15 +81,22 @@ impl Install {
                 if env("SNAP").is_some() {
                     return Err(NotInstalled::Managed("Snap"));
                 }
-                if let Some(appimage) = env("APPIMAGE") {
-                    PathBuf::from(appimage)
-                } else if ["/usr/", "/nix/", "/gnu/"]
+                if ["/usr/", "/nix/", "/gnu/"]
                     .iter()
                     .any(|root| text.starts_with(root))
                 {
                     return Err(NotInstalled::Managed("a package manager"));
-                } else {
-                    exe.to_owned()
+                }
+                // An AppImage's runtime passes these on to all it starts,
+                // so they're the app's own only when it runs from the
+                // AppImage's mount.
+                match (env("APPIMAGE"), env("APPDIR")) {
+                    (Some(appimage), Some(mount))
+                        if Path::new(&mount).is_absolute() && exe.starts_with(&mount) =>
+                    {
+                        PathBuf::from(appimage)
+                    }
+                    _ => exe.to_owned(),
                 }
             }
             Os::Windows => {
