@@ -8,7 +8,7 @@ use super::{open, players};
 use crate::ui::testing::{
     self, click, double_click, drag, drag_by, drag_from, find, fixture, shows, wait_until,
 };
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// How many times each block's picture has moved the window.
 fn window_moves(window: WindowHandle<Workspace>, cx: &VisualTestContext) -> Vec<usize> {

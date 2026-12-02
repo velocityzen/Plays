@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::App;
 
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// How often what plays is looked at.
 const POLL: Duration = Duration::from_secs(1);

@@ -20,7 +20,7 @@ use crate::media::output::DeviceInfo;
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// Commands not run here, and why. They say they tell nothing.
 const NOT_RUN: [(&str, &str); 3] = [

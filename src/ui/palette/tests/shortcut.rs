@@ -14,7 +14,7 @@ use crate::ui::palette::tests::{
 use crate::ui::palette::{COMMAND, Palette};
 use crate::ui::settings::SettingsView;
 use crate::ui::testing::{self, press, shows};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// `command`'s keys, as saved.
 fn keys(cx: &mut VisualTestContext, command: &str) -> Vec<String> {

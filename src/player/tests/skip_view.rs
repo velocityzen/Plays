@@ -14,7 +14,7 @@ use crate::player::playlist::Playlist;
 use crate::player::skip::{After, COUNTDOWN};
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// `from`, copied as `name` in the media made for the tests, and again
 /// once it's made another way.

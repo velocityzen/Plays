@@ -20,7 +20,7 @@ use crate::ui::about::{self, AboutView};
 use crate::ui::sentence::capitalized;
 use crate::ui::settings::{ABOUT, DEFAULT_PLAYER, SettingsView, ffmpeg_version};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::{Opening, Workspace};
+use crate::workspace::{Opening, Workspace};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(

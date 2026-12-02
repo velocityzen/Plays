@@ -11,7 +11,7 @@ use super::open;
 use crate::api::events::{self, CUE, Event, Scope, cues};
 use crate::api::{self, Error, Invocation};
 use crate::ui::testing;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// The app's clock, a step on, as `events`' tests move it.
 const STEP: Duration = Duration::from_millis(100);

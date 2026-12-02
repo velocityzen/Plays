@@ -14,7 +14,7 @@ use crate::media::source::media_in;
 use crate::player::Block;
 use crate::settings::{Settings, SeveralFiles};
 use crate::ui::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// The app's clock, a step on: the window ticks its blocks, which go on to
 /// the next file once one has played to its end.
@@ -54,7 +54,7 @@ fn in_turn(cx: &mut VisualTestContext) {
 
 /// Open `paths` in `window` at once, and wait until the one block they
 /// open in plays its first.
-pub(in crate::ui::workspace) fn open_in_turn(
+pub(in crate::workspace) fn open_in_turn(
     window: WindowHandle<Workspace>,
     cx: &mut VisualTestContext,
     paths: Vec<PathBuf>,
@@ -78,7 +78,7 @@ pub(in crate::ui::workspace) fn open_in_turn(
 }
 
 /// Wait until `block` has opened what it plays now, and plays it.
-pub(in crate::ui::workspace) fn plays(block: &Entity<Block>, cx: &mut VisualTestContext) {
+pub(in crate::workspace) fn plays(block: &Entity<Block>, cx: &mut VisualTestContext) {
     let playing = wait_until(cx, |cx| {
         block.read_with(cx, |view, _| {
             let player = view.player();
@@ -90,7 +90,7 @@ pub(in crate::ui::workspace) fn plays(block: &Entity<Block>, cx: &mut VisualTest
 
 /// The name of the file `block` plays, and where that is in its
 /// playlist, as its header says.
-pub(in crate::ui::workspace) fn at(
+pub(in crate::workspace) fn at(
     block: &Entity<Block>,
     cx: &VisualTestContext,
 ) -> (String, Option<String>) {
@@ -104,16 +104,13 @@ pub(in crate::ui::workspace) fn at(
     })
 }
 
-pub(in crate::ui::workspace) fn playing(
-    name: &str,
-    counter: Option<&str>,
-) -> (String, Option<String>) {
+pub(in crate::workspace) fn playing(name: &str, counter: Option<&str>) -> (String, Option<String>) {
     (name.to_owned(), counter.map(str::to_owned))
 }
 
 /// Play the file before (`-1`) or after (`1`) in `block` instead, as
 /// Previous File and Next File do; what it notes, if that's nowhere.
-pub(in crate::ui::workspace) fn step(
+pub(in crate::workspace) fn step(
     block: &Entity<Block>,
     cx: &mut VisualTestContext,
     direction: i32,

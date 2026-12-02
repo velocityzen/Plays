@@ -17,7 +17,7 @@ use crate::cast::{Casting, Shows};
 use crate::media::output::DeviceInfo;
 use crate::ui::testing::{self, click, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 fn listen(cx: &mut VisualTestContext, scope: Scope, positions: bool) -> UnboundedReceiver<Event> {
     TestAppContext::update(cx, |cx| events::listen(scope, positions, cx))

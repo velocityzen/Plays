@@ -15,7 +15,7 @@ use crate::cast::{Casting, Shows};
 use crate::media::tracks::TrackKind;
 use crate::settings::{Rgb, Settings, SubtitleEdge};
 use crate::ui::testing::{self, click, press, shows};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 const MEDIA: &str = "urn:x-cast:com.google.cast.media";
 const RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";

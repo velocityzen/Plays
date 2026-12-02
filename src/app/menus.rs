@@ -28,7 +28,7 @@ use crate::recents;
 use crate::settings::{AudioDevice, Settings};
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::theme::motion::DISPLAYS_POLL;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// Set the menu bar as things are now.
 pub(super) fn set_menus(cx: &mut App) {

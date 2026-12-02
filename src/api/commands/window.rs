@@ -17,7 +17,7 @@ use crate::recents;
 use crate::settings::{FloatOnTop, OverVideo, Panel, Settings};
 use crate::ui::palette::{self, Listing};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(

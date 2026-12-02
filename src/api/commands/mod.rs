@@ -22,7 +22,7 @@ use super::events::EventKind;
 use super::registry::{Args, Outcome, Spec};
 use crate::media::tracks::TrackKind;
 use crate::player::Block;
-use crate::ui::workspace::all::Players;
+use crate::workspace::all::Players;
 
 /// Every namespace's commands.
 pub const ALL: [&[Spec]; 12] = [

@@ -17,7 +17,7 @@ use crate::media::output::DeviceInfo;
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// What `invocation` hands back, run as a deferred command is.
 fn query(cx: &mut VisualTestContext, invocation: Invocation) -> Value {

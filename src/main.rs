@@ -15,6 +15,7 @@ mod settings;
 #[cfg(test)]
 mod testing;
 mod ui;
+mod workspace;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

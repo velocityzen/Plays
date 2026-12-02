@@ -10,8 +10,8 @@ use super::commands;
 use super::target::Target;
 use super::{Error, Source};
 use crate::player::Block;
-use crate::ui::workspace::Workspace;
-use crate::ui::workspace::all::Players;
+use crate::workspace::Workspace;
+use crate::workspace::all::Players;
 
 /// What a command hands back, or why it didn't run.
 pub type Outcome = Result<Value, Error>;

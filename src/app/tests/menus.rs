@@ -8,7 +8,7 @@ use crate::api::Invocation;
 use crate::cast::fake::FakeTarget;
 use crate::ui::testing::{self, OPEN_WAIT};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// Each action item's name and whether it is checked.
 fn listed(menu: &Menu) -> Vec<(String, bool)> {

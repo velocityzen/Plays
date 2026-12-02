@@ -20,7 +20,7 @@ use crate::api::socket::tests::{serving, socket, talk};
 use crate::files::permissions_hold_here;
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 #[cfg(target_os = "macos")]
 #[path = "cli+macos.rs"]

@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use super::{Error, Scope};
 use crate::app::{last_front, player_windows};
 use crate::player::Block;
-use crate::ui::workspace::Workspace;
-use crate::ui::workspace::all::Players;
+use crate::workspace::Workspace;
+use crate::workspace::all::Players;
 
 /// A window's or a block's id: given once, and never to another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

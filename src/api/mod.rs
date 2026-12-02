@@ -35,7 +35,7 @@ pub use error::Error;
 pub use registry::{Reach, Scope, Spec, all, by_id, find};
 pub use target::{Id, Target, front_window, read_block};
 
-use crate::ui::workspace::{self, Workspace};
+use crate::workspace::{self, Workspace};
 
 /// What keys, menu items and the controls that send actions send: run
 /// this. One action for every command, so a command needs nothing more

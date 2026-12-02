@@ -33,7 +33,7 @@ flowchart TB
         api["API<br/>src/api: every command, by name"]
         settings["Settings window<br/>src/ui/settings"]
         subgraph windows ["Windows"]
-            workspace["Workspace<br/>src/ui/workspace: toolbar,<br/>grid, fitting, placing, sound"]
+            workspace["Workspace<br/>src/workspace: toolbar,<br/>grid, fitting, placing, sound"]
             blocks["Blocks (src/player)<br/>picture, subtitles, controls, console"]
         end
         pip["Picture in Picture<br/>src/ui/pip, macOS"]
@@ -298,7 +298,7 @@ flowchart LR
   sharing `Pairings` with casting; `OpenError::NeedsPin`; one a block is
   cast to is held (`Held`), not played through until the cast ends
 - `src/app/bluetooth.rs` (macOS): paired devices, connected when picked
-- `src/ui/workspace/sound.rs`: a block's own output device, if it picks
+- `src/workspace/sound.rs`: a block's own output device, if it picks
   one; a window sent to a TV plays its other blocks through its speakers,
   and one dragged from a display's speakers to another display through
   that one's, or never or always, as Settings say for each display
@@ -400,7 +400,7 @@ flowchart TB
 
     subgraph windows ["Windows"]
         direction TB
-        subgraph workspace ["Workspace × N, a window: src/ui/workspace"]
+        subgraph workspace ["Workspace × N, a window: src/workspace"]
             direction TB
             wstate["blocks, active, maximized,<br/>sheets, place, display_sound"]
             subgraph block ["Block × N, one per file, a BlockView drawing it: src/player"]
@@ -456,7 +456,7 @@ flowchart TB
   (`playback.rs`: `block.playback`, `window.playback`, `app.playback`),
   each a list of `Spec`s: id (`block.playback.loop.toggle`), arguments,
   keys, state, the events it `tells`; a window's and every window's
-  commands for blocks get their `Players` (`src/ui/workspace/all.rs`)
+  commands for blocks get their `Players` (`src/workspace/all.rs`)
 - `src/api/registry.rs`, `args.rs`, `target.rs`: find the command, check
   its arguments, find the window and block named, else the one in front
 - `api::run` runs an `Invocation`, answering JSON or an `Error`; keys and
@@ -499,7 +499,7 @@ flowchart TB
   still waiting as the app quits
 - `src/recents.rs`, `src/progress.rs`: recent files; each file's place,
   tracks, picture adjustments and delays; both saved with `write_soon`
-- `src/ui/workspace/`: a window, a file per part: opening, blocks, grid,
+- `src/workspace/`: a window, a file per part: opening, blocks, grid,
   focus, fitting, placing, full screen, sound, the empty window
 - `src/player/`: a block, a file per part; `playback.rs` holds its
   `Player` and the device it casts to, and every command goes through it
@@ -664,7 +664,7 @@ sequenceDiagram
   by model, other TVs H.264, video of another shape fitted to the screen
   `/info` lists, as they stretch it; speakers are outputs, not cast to
 - `src/cast/pairings.rs`: AirPlay credentials, owner-only (`AppPairings`)
-- `src/ui/pairing.rs`, `src/ui/workspace/pairing.rs`: the PIN sheet
+- `src/ui/pairing.rs`, `src/workspace/pairing.rs`: the PIN sheet
 - `src/cast/fake.rs`: a protocol for tests
 
 ## The stream server

@@ -6,7 +6,7 @@ use gpui::{
 use super::*;
 use crate::settings::{PanelLook, Settings};
 use crate::ui::testing::{self, find, fixture};
-use crate::ui::workspace::{TOOLBAR_SPACE, Workspace};
+use crate::workspace::{TOOLBAR_SPACE, Workspace};
 
 /// A block playing a clip, its console showing.
 fn console_on(

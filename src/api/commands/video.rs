@@ -14,7 +14,7 @@ use crate::api::{Error, Run};
 use crate::media::tracks::TrackKind;
 use crate::player::Block;
 use crate::player::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use crate::ui::workspace::all::Players;
+use crate::workspace::all::Players;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(

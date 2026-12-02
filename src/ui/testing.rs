@@ -22,7 +22,7 @@ use crate::player::{Block, BlockView};
 use crate::ui::about::AboutView;
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// How long a file in `tests/fixtures` may take to open, or to start
 /// playing.

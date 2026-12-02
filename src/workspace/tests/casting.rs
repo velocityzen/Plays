@@ -25,7 +25,7 @@ use crate::ui::pip::{self, PipEvent};
 use crate::ui::testing::view_of;
 use crate::ui::testing::{self, OPEN_WAIT, click, find, hover, painted, press, shows};
 use crate::ui::theme::motion::CAST_POLL;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 #[cfg(target_os = "macos")]
 #[path = "casting+macos.rs"]

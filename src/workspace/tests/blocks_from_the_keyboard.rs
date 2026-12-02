@@ -6,7 +6,7 @@ use gpui::{EntityId, Modifiers, TestAppContext, VisualTestContext, WindowHandle}
 
 use super::{open, players, zoom};
 use crate::ui::testing::{self, find, hover, press, shows};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 const LEFT: &str = "secondary-alt-left";
 const RIGHT: &str = "secondary-alt-right";

@@ -33,7 +33,7 @@ use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
 use crate::settings::{AudioDevice, AudioOutputSettings, Settings};
 use crate::ui::pairing::StartPairing;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// How often a device that isn't connected is looked for.
 const LOOK_EVERY: Duration = Duration::from_secs(2);

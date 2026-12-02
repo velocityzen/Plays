@@ -7,7 +7,7 @@ use super::*;
 use crate::app;
 use crate::ui::gallery::GalleryView;
 use crate::ui::testing::{self, click, find, open_about, open_settings, painted, shows};
-use crate::ui::workspace::TOOLBAR_SPACE;
+use crate::workspace::TOOLBAR_SPACE;
 
 /// Every handle, as the window's frame puts them: the sides, then the
 /// corners over their ends.

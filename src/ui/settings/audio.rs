@@ -18,7 +18,7 @@ use crate::ui::theme::settings::{
     AUDIO_COLOR, DEVICE_BUTTON_WIDTH, DEVICE_MENU_MAX_HEIGHT, DEVICE_MENU_TOP, DEVICE_MENU_WIDTH,
     OUTPUT_MAX_WIDTH,
 };
-use crate::ui::workspace::display_speakers;
+use crate::workspace::display_speakers;
 
 pub(super) struct AudioPane;
 

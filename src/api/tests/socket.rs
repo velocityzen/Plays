@@ -31,7 +31,7 @@ use crate::files::{self, permissions_hold_here};
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// A socket of a test's own, in a folder not made yet, and removed as the
 /// test ends, pass or fail. Short: a socket's path has room for about a

@@ -15,7 +15,7 @@ use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
 use crate::files;
 use crate::settings::OverVideo;
 use crate::ui::testing::{self, fixture, wait_until};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 const SCRIPTS: &str = include_str!("../../../../docs/lua.md");
 const EVENTS: &str = include_str!("../../../../docs/lua-events.md");

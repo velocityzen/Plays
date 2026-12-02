@@ -6,7 +6,7 @@ use gpui::TestAppContext;
 use super::*;
 use crate::files::test_folder;
 use crate::ui::testing::{self, fixture};
-use crate::ui::workspace::tests::playlist::{at, open_in_turn, playing, plays, step};
+use crate::workspace::tests::playlist::{at, open_in_turn, playing, plays, step};
 
 fn file(name: &str) -> Source {
     Source::File(PathBuf::from(name))

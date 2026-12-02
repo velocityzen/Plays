@@ -11,7 +11,7 @@ use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::testing::{self, click, fixture, hover, press, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// Run `invocation` as a deferred command does, outside any window's
 /// update, and what it hands back.

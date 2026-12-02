@@ -46,12 +46,12 @@ use super::theme::settings::{
 };
 use super::theme::text::TextStyle;
 use super::theme::{Theme, radius};
-use super::workspace::{
-    float_with_players, note_settings_place, save_settings_place, settings_place,
-};
 use crate::api::socket::NotListening;
 use crate::cast::Casting;
 use crate::settings::Settings;
+use crate::workspace::{
+    float_with_players, note_settings_place, save_settings_place, settings_place,
+};
 
 /// A pane of the Settings window, and its entry in the sidebar.
 trait Pane {

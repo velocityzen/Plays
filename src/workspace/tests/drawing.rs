@@ -14,7 +14,7 @@ use crate::player::Block;
 use crate::ui::testing::view_of;
 use crate::ui::testing::{self, errors_logged, find, fixture, keep_errors, painted, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 fn blocks(window: WindowHandle<Workspace>, cx: &impl AppContext) -> Vec<Entity<Block>> {
     window

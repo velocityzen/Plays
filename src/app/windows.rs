@@ -11,7 +11,7 @@ use gpui::{AnyWindowHandle, App, Global};
 use super::history::FocusHistory;
 use super::menus;
 use crate::api;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// The player windows, in the order ⌘1 to ⌘9 count them: the order they
 /// opened, unless one was moved. Closed ones are left out as the list is

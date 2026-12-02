@@ -19,7 +19,7 @@ use crate::ui::testing::view_of;
 use crate::ui::testing::{self, OPEN_WAIT, click, hover, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::theme::motion::MOUSE_IDLE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// Run `command` as a deferred command does, outside any window's update.
 fn run(cx: &mut VisualTestContext, command: &str) -> Result<Value, Error> {

@@ -20,7 +20,7 @@ use crate::cast::{AppPairings, Casting, Pairings};
 use crate::media::output::DeviceInfo;
 use crate::media::tracks::TrackKind;
 use crate::ui::testing::{self, click, press, shows};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 const PIN: &str = "4321";
 

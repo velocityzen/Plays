@@ -28,7 +28,7 @@ use crate::ui::displays;
 use crate::ui::testing::{self, click, open_about, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
 use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};
-use crate::ui::workspace::forget_settings_place;
+use crate::workspace::forget_settings_place;
 
 #[cfg(target_os = "macos")]
 #[path = "mod+macos.rs"]

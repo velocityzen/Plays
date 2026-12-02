@@ -38,16 +38,6 @@ use gpui::{
 pub use opening::Opening;
 use serde_json::json;
 
-use super::APP_ID;
-use super::displays;
-use super::frame::framed;
-use super::name_sheet::NameSheet;
-use super::open_url::{OpenUrlDialog, OpenUrlEvent, UrlForm};
-use super::palette::Palette;
-use super::theme::layout::{DROP_GLOW, TOOLBAR_HEIGHT, TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
-use super::theme::motion::DROP_GLOW_FADE;
-use super::theme::player::NOTE_TOP;
-use super::theme::{self, Theme};
 use crate::api::Id;
 use crate::app::updates;
 use crate::app::{AudioEngine, FocusHistory, note_front, refresh_menus};
@@ -56,6 +46,16 @@ use crate::media::{Mixer, picture};
 use crate::player::{Block, BlockView, Graveyard, update_note};
 use crate::progress;
 use crate::settings::{AudioDevice, OverVideo, Settings};
+use crate::ui::APP_ID;
+use crate::ui::displays;
+use crate::ui::frame::framed;
+use crate::ui::name_sheet::NameSheet;
+use crate::ui::open_url::{OpenUrlDialog, OpenUrlEvent, UrlForm};
+use crate::ui::palette::Palette;
+use crate::ui::theme::layout::{DROP_GLOW, TOOLBAR_HEIGHT, TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
+use crate::ui::theme::motion::DROP_GLOW_FADE;
+use crate::ui::theme::player::NOTE_TOP;
+use crate::ui::theme::{self, Theme};
 
 pub use focus::Toward;
 pub use naming::block_label_taken;

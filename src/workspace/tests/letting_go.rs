@@ -9,7 +9,7 @@ use crate::api::{self, Invocation};
 use crate::app::AudioEngine;
 use crate::player::{Block, BlockView};
 use crate::ui::testing;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// The block `at` in `window` and what draws it, held weakly, as no one
 /// else should hold them.

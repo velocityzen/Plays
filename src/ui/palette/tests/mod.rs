@@ -16,7 +16,7 @@ use crate::settings::Settings;
 use crate::ui::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::palette::{CHECK_WIDTH, FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// Open the palette over the window in front with its keys.
 pub(super) fn open_palette(cx: &mut VisualTestContext) {

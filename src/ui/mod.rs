@@ -24,8 +24,7 @@ mod system_colors;
 pub mod testing;
 pub mod text_input;
 pub mod theme;
-mod traffic_lights;
-pub mod workspace;
+pub mod traffic_lights;
 
 /// The windows' app_id on Wayland and WM_CLASS on X11, by which Linux
 /// finds their desktop file, `resources/linux/plays.desktop`, and its icon.

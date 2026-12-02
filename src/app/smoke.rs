@@ -29,7 +29,7 @@ use crate::player::Block;
 use crate::settings::{FloatOnTop, Settings};
 use crate::ui::settings::SettingsView;
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
-use crate::ui::workspace::{TOOLBAR_SPACE, Workspace};
+use crate::workspace::{TOOLBAR_SPACE, Workspace};
 
 /// How long a whole scenario may take.
 const SCENARIO_WAIT: Duration = Duration::from_secs(60);

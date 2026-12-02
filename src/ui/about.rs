@@ -18,7 +18,7 @@ use super::theme::Theme;
 use super::theme::about::{ICON, ICON_BOTTOM, ICON_GLYPH, ICON_RADIUS, ICON_TOP, WINDOW_SIZE};
 use super::theme::layout::TRAFFIC_LIGHTS;
 use super::theme::text::TextStyle;
-use super::workspace::float_with_players;
+use crate::workspace::float_with_players;
 
 #[cfg(target_os = "macos")]
 #[path = "about+macos.rs"]

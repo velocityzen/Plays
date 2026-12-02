@@ -14,7 +14,7 @@ use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
 use crate::player::Block;
 use crate::settings::{OverVideo, Panel};
-use crate::ui::workspace::{Toward, block_label_taken};
+use crate::workspace::{Toward, block_label_taken};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(

@@ -26,7 +26,7 @@ use gpui::{App, Bounds, Global, Pixels, Point};
 use crate::settings::Settings;
 use crate::ui::displays;
 use crate::ui::theme::motion::{BLACKOUT_PEEK, BLACKOUT_POLL};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// What a cover can go over: a display.
 #[derive(Clone, PartialEq, Debug)]

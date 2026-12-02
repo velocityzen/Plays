@@ -46,8 +46,8 @@ use crate::media::{Source, picture};
 use crate::progress::{self, Progress};
 use crate::settings::Settings;
 use crate::ui::theme::{UiFont, pick_ui_font, refresh_system_colors};
-use crate::ui::workspace::{Workspace, follow_over_video_settings, save_place_on_quit};
 use crate::ui::{blackout, displays};
+use crate::workspace::{Workspace, follow_over_video_settings, save_place_on_quit};
 
 /// How often quitting looks whether the devices cast to have stopped.
 const STOP_POLL: Duration = Duration::from_millis(5);

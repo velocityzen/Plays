@@ -11,7 +11,7 @@ use crate::media::picking::Picked;
 use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::testing::{self, fixture};
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// clip-languages.mkv's English and German audio tracks.
 const ENGLISH_AUDIO: usize = 1;

@@ -13,7 +13,7 @@ use crate::ui::palette::tests::{
 use crate::ui::palette::{GO_TO, Palette, search};
 use crate::ui::testing::{self, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// Open Go to… over the window in front with its keys.
 fn open_go_to(cx: &mut VisualTestContext) {

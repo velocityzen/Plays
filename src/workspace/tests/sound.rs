@@ -20,8 +20,8 @@ use crate::settings::{AudioDevice, DisplaySpeakers, Settings};
 use crate::ui::displays::{self, DisplayInfo};
 use crate::ui::testing::{self, checked, click, find, fixture, hover, painted, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
-use crate::ui::workspace::tests::open;
+use crate::workspace::Workspace;
+use crate::workspace::tests::open;
 
 /// Every block's mixer in `window`, and the device each plays through: its
 /// own, or the speakers of the display the window was sent to.

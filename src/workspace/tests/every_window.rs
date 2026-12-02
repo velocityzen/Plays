@@ -11,7 +11,7 @@ use crate::player::Block;
 use crate::settings::Settings;
 use crate::ui::testing::{self, click, press, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
-use crate::ui::workspace::Workspace;
+use crate::workspace::Workspace;
 
 /// A window in front with `clip.mp4`, and another behind it with
 /// `clip-ip.mkv`, two seconds each at 25 frames a second; both paused,
