@@ -176,6 +176,14 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/sign-macos.yml
+    # The macos-signing environment's, passed by name for its signing jobs
+    # alone to read; without them they'd be empty there.
+    secrets:
+      DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+      DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+      NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
 
   # Packed once it's signed, notarized and stapled: an update is the app
   # as it ships, and the DMG is downloaded the first time.

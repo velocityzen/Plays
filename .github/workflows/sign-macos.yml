@@ -16,7 +16,19 @@
 name: Sign macOS
 
 on:
+  # A caller passes the environment's secrets by name, or they're empty here.
   workflow_call:
+    secrets:
+      DEVELOPER_ID_P12:
+        required: true
+      DEVELOPER_ID_P12_PASSWORD:
+        required: true
+      NOTARY_KEY:
+        required: true
+      NOTARY_KEY_ID:
+        required: true
+      NOTARY_ISSUER:
+        required: true
   workflow_dispatch:
 
 permissions: {}
