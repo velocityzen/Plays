@@ -197,15 +197,16 @@ mkdir ($nu.user-autoload-dirs | first); plays completions nushell | save -f ($nu
 What Plays could do and doesn't yet. What platforms, devices and protocols
 don't allow is in [docs/failures.md](docs/failures.md).
 
-- HDR goes brighter than SDR white only on macOS, and is tone mapped by
-  its scenes' peaks, not by HDR10+'s curves or Dolby Vision's trims.
+- On Linux, HDR is tone mapped to SDR: Plays doesn't send HDR to an HDR
+  screen there yet.
+- Tone mapping doesn't use HDR10+'s per-scene curves or Dolby Vision's
+  trims.
 - On Linux, frames decoded on the GPU are copied back to be drawn: lower
   Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound.
 - Casting re-encodes video only with a hardware encoder.
-- Cast text subtitles not drawn into the video go only to the third of
-  the picture they're in, except WebVTT, TTML, MP4 timed text and CEA-708
-  cues, which keep their boxes.
+- Cast as text, SubRip, SAMI and CEA-608 subtitles lose their exact
+  places, keeping only the third of the picture and the side they're on.
 - Repackaged, Dolby Vision keeps its own signalling only in HLS of
   fragmented MP4; else it goes as HDR10 or HLG.
 - AirPlay speakers with a password, and several speakers as a group,
