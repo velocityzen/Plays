@@ -447,12 +447,16 @@ fn a_file_played_to_its_end_is_told_ended_not_paused(cx: &mut TestAppContext) {
     let duration = run(&mut cx, Invocation::new("block.inspect"))["duration"]
         .as_f64()
         .unwrap();
+    // Half a second from its end, in its last chapter, and looked at each
+    // step: a busy machine takes a while to start it, and a look that
+    // finds it ended, not playing, tells only that.
     run(
         &mut cx,
-        Invocation::new("block.playback.seek").with_args(json!({"time": duration - 0.2})),
+        Invocation::new("block.playback.seek").with_args(json!({"time": duration - 0.5})),
     );
     run(&mut cx, Invocation::new("block.playback.play_pause"));
     let ended = play_until(&mut cx, |cx| {
+        look(cx);
         let inspected =
             TestAppContext::update(cx, |cx| api::run(Invocation::new("block.inspect"), cx));
         inspected.unwrap()["ended"] == json!(true)
