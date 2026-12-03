@@ -215,26 +215,27 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     plays(&mut cx, &path, &["-b", "2", "do", "block.playback.pause"]);
     assert_eq!(returned(&mut cx, &path, playing), json!([true, false]));
 
-    // The second plays, once the script listens: the first pauses.
+    // The second plays, once the script listens, as slow as the machine is
+    // to start it: the first pauses.
     let solo = folder.script(EVENTS, "solo.lua");
-    let ran = plays_while(
-        &mut cx,
-        &path,
-        &["do", "--for", "1.5", &solo],
-        |cx, time| {
-            if time == 10 {
-                plays(cx, &path, &["-b", "2", "do", "block.playback.play"]);
-            }
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(20));
-        },
-    );
+    let ran = plays_while(&mut cx, &path, &["do", "--for", "5", &solo], |cx, time| {
+        if time == 0 {
+            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
+            assert!(listens, "it listens");
+            plays(cx, &path, &["-b", "2", "do", "block.playback.play"]);
+        }
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    });
     assert_eq!(
         (ran.status, ran.err.as_str()),
         (0, "listening: 1 handler; Ctrl-C to stop\n"),
         "{ran:?}"
     );
     assert_eq!(returned(&mut cx, &path, playing), json!([false, true]));
+    // Gone, so the next one's listening is its own.
+    let gone = wait_until(&mut cx, |cx| cx.update(api::events::listeners) == 0);
+    assert!(gone, "it stopped listening");
 
     let opened = folder.script(EVENTS, "opened.lua");
     let log = folder.path("opened.log");
@@ -242,9 +243,11 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
     let ran = plays_while(
         &mut cx,
         &path,
-        &["do", "--for", "1.5", &opened, &to],
+        &["do", "--for", "5", &opened, &to],
         |cx, time| {
-            if time == 10 {
+            if time == 0 {
+                let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
+                assert!(listens, "it listens");
                 plays(cx, &path, &["open", "tests/fixtures/tone.m4a"]);
             }
             cx.executor().advance_clock(Duration::from_millis(100));

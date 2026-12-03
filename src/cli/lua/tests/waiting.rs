@@ -269,6 +269,8 @@ fn a_wait_for_a_cue_ends_as_its_block_closes_unless_it_waits_for_more(cx: &mut T
         ("{cue, 'window.label_changed'}", "timeout"),
     ] {
         playing_the_clip(&mut cx, &path, window);
+        let gone = wait_until(&mut cx, |cx| cx.update(api::events::listeners) == 0);
+        assert!(gone, "the last wait stopped listening");
         let code = format!(
             r#"
             local cue = "block." .. plays.block_id .. ".position@100s"
@@ -281,7 +283,10 @@ fn a_wait_for_a_cue_ends_as_its_block_closes_unless_it_waits_for_more(cx: &mut T
             &path,
             &["--json", "do", "-e", &code],
             |cx, time| {
-                if time == 10 {
+                // Closed once it waits, as slow as the machine is to start it.
+                if time == 0 {
+                    let waits = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
+                    assert!(waits, "it waits");
                     plays(cx, &path, &["do", "block.close"]);
                 }
                 cx.run_until_parked();
