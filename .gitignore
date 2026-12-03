@@ -7,3 +7,4 @@
 # FFmpeg and its sources (script/build-ffmpeg)
 /build
 /dist
+*.secrets
