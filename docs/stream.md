@@ -135,9 +135,8 @@ Samples too big to commit, in `ignore/`:
 
 - HEVC Main 10 HLG, 4K60, Dolby Vision 8.4, AAC (MOV)
 - HEVC 4K Dolby Vision 7 FEL: Matroska; MP4 with AC-3 5.1; DTS 5.1
-- HEVC Dolby Vision 8.1, 3840×2014: repackaged as it is for an Apple TV
-  4K, every frame decoding in AVFoundation, AVPlayer's HLS stopping at its
-  first frame as without Dolby Vision
+- HEVC Dolby Vision 8.1, 3840×2014, no sound: repackaged as it is for an
+  Apple TV 4K, and as HDR10 alone, AVPlayer playing both
 - HEVC Dolby Vision 20 (MV-HEVC), 24 fps: its first view, on VideoToolbox,
   given the base layer alone; cast as an Apple TV 4K gets it, HDR10 at 4K
   made twice as fast as it plays, AVPlayer playing it, and fitted to SDR,
