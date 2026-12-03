@@ -332,7 +332,7 @@ HDR10 and Dolby Vision profile 5.
 
 ## Working on Plays
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): how Plays works, with diagrams of
-  its parts, the media pipeline and casting.
-- [CONTRIBUTING.md](CONTRIBUTING.md): building it on macOS and Linux, the
-  macOS app bundle, licenses, tests and smoke runs.
+- [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of its parts and of
+  playback, its folders, and how things are named.
+- [CONTRIBUTING.md](CONTRIBUTING.md): building it on macOS and Linux,
+  tests, smoke runs and conventions.
