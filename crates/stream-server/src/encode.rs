@@ -774,3 +774,7 @@ impl AudioEncoder {
 #[cfg(test)]
 #[path = "tests/encode.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "tests/encode_hardware.rs"]
+mod hardware;

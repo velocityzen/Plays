@@ -1,6 +1,6 @@
 //! Tests that can't run on a machine for what it lacks, as files left out
 //! of the repository or a hardware encoder: each says so, and is listed
-//! in the file `PLAYS_SKIPPED` names, for `script/check` to sum up; or,
+//! in the file `PLAYS_SKIPPED` names, for `script/skipped` to sum up; or,
 //! where `PLAYS_REQUIRE` names what it needs, as
 //! `PLAYS_REQUIRE=assets,encoder` on a machine that should have them, it
 //! fails.

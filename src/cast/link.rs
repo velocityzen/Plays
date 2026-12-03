@@ -802,3 +802,7 @@ fn coalesce(commands: Vec<Command>) -> Vec<Command> {
 #[cfg(test)]
 #[path = "tests/link.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/link_hardware.rs"]
+mod hardware;

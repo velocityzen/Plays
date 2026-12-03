@@ -538,3 +538,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/paint_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "tests/paint_hardware.rs"]
+mod hardware;

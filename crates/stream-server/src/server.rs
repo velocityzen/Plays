@@ -1063,3 +1063,7 @@ fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
 #[cfg(test)]
 #[path = "tests/server.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/server_samples.rs"]
+mod samples;

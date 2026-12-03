@@ -1,11 +1,8 @@
 use std::io::Cursor;
 
-use ffmpeg::format::stream::Disposition;
 use subtitles::testing::mp4_box;
 
 use super::*;
-use crate::media::source::Source;
-use crate::testing::ignored;
 
 /// The first bytes of a JPEG, a PNG and a BMP.
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF\0";
@@ -176,36 +173,4 @@ fn ffmpegs_mp4_format_is_mp4() {
 fn a_picture_that_doesnt_decode_is_an_error() {
     assert!(decode(codec::Id::MJPEG, JPEG, None).is_err());
     assert!(decode(codec::Id::PNG, PNG, None).is_err());
-}
-
-/// An M4A whose JPEG cover, 500 by 500, is tagged as of type 0.
-fn sound_tagged_with_a_jpeg_typed_0() -> Option<std::path::PathBuf> {
-    ignored("01 Рэп больше не кал.m4a")
-}
-
-#[test]
-fn an_m4as_cover_that_ffmpeg_passes_over_is_read_and_decoded() {
-    let Some(path) = sound_tagged_with_a_jpeg_typed_0() else {
-        return;
-    };
-    // FFmpeg makes no stream of it.
-    let input = super::super::open_input(&Source::File(path.clone()), None, || false).unwrap();
-    assert!(is_mp4(input.format().name()));
-    assert!(
-        input
-            .streams()
-            .all(|stream| !stream.disposition().contains(Disposition::ATTACHED_PIC))
-    );
-
-    let (codec, picture) = read(&mut File::open(&path).unwrap()).unwrap();
-    assert_eq!((codec, picture.len()), (codec::Id::MJPEG, 162_792));
-    let size = |cover: Arc<RenderImage>| {
-        let size = cover.size(0);
-        (size.width.0, size.height.0)
-    };
-    let cover = open(&path, None).unwrap().unwrap();
-    assert_eq!(size(cover), (500, 500));
-    // Scaled down as video is.
-    let cover = open(&path, Some(100)).unwrap().unwrap();
-    assert_eq!(size(cover), (100, 100));
 }

@@ -1,8 +1,9 @@
 # Clippy and the workspace's tests on macOS and Linux, of the commit run
 # on. The Release workflow runs it before it builds anything, so a commit
 # whose tests fail on either isn't released; or run it by hand (Actions →
-# Tests). Tests whose needs a runner lacks (a hardware encoder, a font)
-# skip, saying so.
+# Tests). Tests needing hardware or files put in ignore/, in their code
+# files' `hardware` and `samples` modules, are left out, said how many;
+# the rest whose needs a runner lacks (a font, a shell) skip, summed up.
 name: Tests
 
 on:
@@ -54,4 +55,12 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Tests
-        run: cargo test --workspace --locked --no-fail-fast
+        run: |
+          PLAYS_SKIPPED="$RUNNER_TEMP/skipped" \
+            cargo test --workspace --locked --no-fail-fast -- --skip hardware:: --skip samples::
+      - name: What the tests left out and skipped
+        if: always()
+        run: |
+          left=$(cargo test --workspace --locked -q -- --list 2>/dev/null | grep -cE "(hardware|samples)::.*: test$" || true)
+          echo "== left out $left tests needing hardware or files in ignore/"
+          script/skipped "$RUNNER_TEMP/skipped"

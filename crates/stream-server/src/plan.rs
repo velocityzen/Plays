@@ -818,3 +818,7 @@ fn video_bit_rate(width: u32, height: u32, frame_rate: Option<f64>, codec: Video
 #[cfg(test)]
 #[path = "tests/plan.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/plan_hardware.rs"]
+mod hardware;

@@ -155,3 +155,7 @@ pub fn arc(bounds: Bounds<Pixels>, part: f32) -> Option<Path<Pixels>> {
 #[cfg(test)]
 #[path = "tests/skip_view.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/skip_view_samples.rs"]
+mod samples;

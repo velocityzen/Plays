@@ -6,6 +6,7 @@ mod blocks_from_the_keyboard;
 mod casting;
 mod casting_to_airplay;
 mod casting_to_chromecast;
+mod casting_to_chromecast_hardware;
 mod casting_to_dlna;
 mod commands;
 mod controls;

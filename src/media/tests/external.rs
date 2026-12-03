@@ -1,9 +1,7 @@
 use super::*;
 use subtitles::testing::{pgs, webvtt_mkv, webvtt_mp4};
-use subtitles::{Placement, Text};
 
 use crate::media::subtitles::tests::cue_of;
-use crate::testing::sample;
 
 fn naming(middle: &str) -> Naming {
     Naming::parse(middle)
@@ -252,7 +250,7 @@ fn a_vobsub_indexs_languages_are_tracks_of_their_own() {
 }
 
 /// The cues of stream `stream` of the file at `path`, played with `video`.
-fn cues_in(path: &Path, stream: usize, video: &Video) -> Vec<Cue> {
+pub(super) fn cues_in(path: &Path, stream: usize, video: &Video) -> Vec<Cue> {
     let (mut decoder, mut file) =
         SubtitleFile::open((path, stream), 0, video, &AtomicBool::new(false)).unwrap();
     let mut cues = Vec::new();
@@ -264,7 +262,7 @@ fn cues_in(path: &Path, stream: usize, video: &Video) -> Vec<Cue> {
 
 /// The texts of the cues in stream `stream` of the file at `path`, played
 /// with `video`, and when each starts.
-fn played(path: &Path, stream: usize, video: &Video) -> Vec<(f64, String)> {
+pub(super) fn played(path: &Path, stream: usize, video: &Video) -> Vec<(f64, String)> {
     let cues = cues_in(path, stream, video);
     let texts = cues.iter().flat_map(|cue| {
         let texts = cue.content.iter().flat_map(|content| &content.texts);
@@ -275,7 +273,7 @@ fn played(path: &Path, stream: usize, video: &Video) -> Vec<(f64, String)> {
 
 /// When each cue starts, in whole milliseconds, and how many pictures it
 /// shows.
-fn pictures(cues: &[Cue]) -> Vec<(i64, usize)> {
+pub(super) fn pictures(cues: &[Cue]) -> Vec<(i64, usize)> {
     cues.iter()
         .map(|cue| {
             let shown = cue
@@ -351,252 +349,6 @@ fn a_text_files_line_of_no_length_shows_nothing_a_matroska_blocks_till_the_next(
             (2.0, Some(3.0), "Hello".to_owned())
         ]
     );
-}
-
-#[test]
-fn ffmpegs_picture_samples_show_what_ffmpeg_decodes_of_them() {
-    let video = Video::default();
-    let shown = |name, stream| sample(name).map(|path| pictures(&cues_in(&path, stream, &video)));
-    // A display set of two objects, a segment a packet.
-    if let Some(shown) = shown("pgs_sub.sup", 0) {
-        assert_eq!(shown, [(67, 2)]);
-    }
-    if let Some(shown) = shown("supsample.mkv", 1) {
-        assert_eq!(shown, [(1001, 1), (9009, 0)]);
-    }
-    // HD DVD's subpictures, which FFmpeg reads as PGS and can't decode.
-    if let Some(shown) = shown("Subpictures_20.sup", 0) {
-        assert_eq!(shown, []);
-    }
-    // Some subpictures' packets out of time order, one a picture's halves.
-    if let Some(shown) = shown("vobsub.idx", 0) {
-        assert_eq!(shown.len(), 43, "{shown:?}");
-        assert!(shown.iter().all(|&(_, pictures)| pictures == 1));
-        assert_eq!(
-            shown[..6],
-            [
-                (132_499, 1),
-                (147_355, 1),
-                (180_797, 1),
-                (183_433, 1),
-                (185_910, 1),
-                (188_663, 1)
-            ]
-        );
-    }
-    if let Some(shown) = shown("dvbsubtest_filter.ts", 2) {
-        let mut counts = [0; 3];
-        for (_, pictures) in shown {
-            counts[pictures] += 1;
-        }
-        assert_eq!(counts, [10, 6, 30], "of none, one and two pictures");
-    }
-}
-
-/// Lines played: each when it starts, in milliseconds, and its text.
-type Lines = &'static [(i64, &'static str)];
-
-/// FFmpeg's text samples: how many lines each plays, and some of them.
-const TEXT_SAMPLES: [(&str, usize, Lines); 11] = [
-    (
-        "MovText_capability_tester.mp4",
-        3,
-        &[
-            (970, "- Test 1.\n- Test 2."),
-            (3050, "Test 3."),
-            (5850, "- Test 4.\n- Test 5."),
-        ],
-    ),
-    (
-        "WebVTT_capability_tester.vtt",
-        15,
-        &[
-            (11_000, "We are in New York City\nRandom line added"),
-            (
-                30_500,
-                "Didn't we talk about\nenough in that conversation? {I'm not an ASS comment}",
-            ),
-            (50_000, "This event and the following\none have CLRF"),
-            (3_540_123, "Obiwan Kenobi"),
-        ],
-    ),
-    (
-        "WebVTT_extended_tester.vtt",
-        12,
-        &[
-            (
-                38_000,
-                "I want to 愛(あい) love you\nThat's not proper English!",
-            ),
-            (3_300_000, "Transcrit par Célestes™"),
-        ],
-    ),
-    (
-        "1ededcbd7b.ass",
-        8,
-        &[(12_740, "i"), (1_432_820, "Wing Fling Hazard!")],
-    ),
-    (
-        "a9-misc.ssa",
-        35,
-        &[
-            (2420, "All Japan Boys Soccer Tournament Opens!"),
-            (67_600, "Naifu no sasatta haato ga uzuku"),
-            (1_547_980, "Or sadness"),
-        ],
-    ),
-    (
-        "SAMI_capability_tester.smi",
-        9,
-        &[
-            (0, "Pres. John F. Kennedy"),
-            (73_000, "End of:\nPresident John F. Kennedy Speech"),
-        ],
-    ),
-    // Its last two clear, as FFmpeg reads them.
-    (
-        "sami-div.smi",
-        4,
-        &[
-            (2000, "Narrator: This is a simple caption file"),
-            (4000, "that uses DIV markup."),
-            (
-                6000,
-                "Everything is probably centered although we try some alignment.",
-            ),
-            (8000, "This caption should be right aligned"),
-        ],
-    ),
-    // Its second, which FFmpeg turns away, clears.
-    (
-        "sami-table.smi",
-        4,
-        &[
-            (2000, "Narrator:\nThis is a simple caption file"),
-            (
-                6000,
-                "Everything is probably centered\nalthough we try some alignment.",
-            ),
-            (8000, "This caption should be\nright aligned"),
-            (
-                10_000,
-                "♪ and this caption should be\nsurrounded by musical notes. ♪",
-            ),
-        ],
-    ),
-    // Its two lines of no length show nothing.
-    (
-        "SubRip_capability_tester.srt",
-        35,
-        &[
-            (20_501, "This text should be in the normal position..."),
-            (31_501, "First text"),
-            (33_500, "Second, it shouldn't overlap first"),
-        ],
-    ),
-    // Out of order, and a byte that isn't UTF-8 left out, as FFmpeg
-    // leaves it.
-    (
-        "badsyntax.srt",
-        10,
-        &[
-            (1000, "<<<<<< Antes <<<<<<\nEla é hum..."),
-            (
-                290_430,
-                "<<flash gordon\npisode 4\nsaison 1>\nwww.SeriesSub.com>",
-            ),
-            (7_860_738, "<<< ÓÍÀÊÑ ÒÈÉÌ < 2015 > UNACS TEAM >>>"),
-        ],
-    ),
-    (
-        "MicroDVD_capability_tester.sub",
-        10,
-        &[
-            (40_000, "foo\nbar\nbla"),
-            (56_000, "back to"),
-            (60_000, "the future"),
-            (192_000, "...to the end of the presentation"),
-        ],
-    ),
-];
-
-#[test]
-fn ffmpegs_text_samples_play_their_lines_in_time_order() {
-    for (name, count, lines) in TEXT_SAMPLES {
-        let Some(path) = sample(name) else {
-            continue;
-        };
-        let played: Vec<_> = played(&path, 0, &Video::default())
-            .into_iter()
-            .map(|(start, text)| ((start * 1000.0).round() as i64, text))
-            .collect();
-        assert_eq!(played.len(), count, "{name}: {played:?}");
-        assert!(
-            played.is_sorted_by_key(|(start, _)| *start),
-            "{name}: {played:?}"
-        );
-        for &(at, text) in lines {
-            let line = (at, text.to_owned());
-            assert!(played.contains(&line), "{name}: {line:?} in {played:?}");
-        }
-    }
-}
-
-#[test]
-fn ffmpegs_text_samples_keep_how_their_lines_look() {
-    let texts = |name, at: f64| {
-        let path = sample(name)?;
-        let cues = cues_in(&path, 0, &Video::default());
-        let shown = cues.into_iter().filter(|cue| (cue.start - at).abs() < 1e-3);
-        let texts = shown.flat_map(|cue| cue.content.into_iter().flat_map(|c| c.texts.clone()));
-        Some(texts.collect::<Vec<_>>())
-    };
-    let colours = |text: &Text| {
-        let spans = text.spans.iter().map(|span| span.color);
-        spans.collect::<Vec<_>>()
-    };
-    if let Some([text]) = texts("SubRip_capability_tester.srt", 1.5).as_deref() {
-        let colours = colours(text);
-        for colour in [0x00_00FF, 0xFF_0000, 0x00_0000] {
-            assert!(colours.contains(&Some(colour)), "{colours:?}");
-        }
-        assert_eq!(text.fonts, [Arc::from("Webdings")]);
-    }
-    // Its lines of no length, at 0 and 4.5 s.
-    for at in [0.0, 4.5] {
-        if let Some(texts) = texts("SubRip_capability_tester.srt", at) {
-            assert!(texts.is_empty(), "at {at}: {texts:?}");
-        }
-    }
-    if let Some(placed) = texts("SubRip_capability_tester.srt", 22.501) {
-        let placed: Vec<_> = placed.iter().map(|text| text.placement).collect();
-        assert_eq!(
-            placed,
-            [Placement::Top, Placement::Middle, Placement::Bottom]
-        );
-    }
-    if let Some([text]) = texts("WebVTT_capability_tester.vtt", 30.5).as_deref() {
-        let looks: Vec<_> = text
-            .spans
-            .iter()
-            .map(|span| (span.len, span.bold, span.italic))
-            .collect();
-        assert_eq!(
-            &looks[1..4],
-            [(5, true, false), (5, true, true), (7, true, false)]
-        );
-    }
-    if let Some([text]) = texts("WebVTT_capability_tester.vtt", 30.0).as_deref() {
-        assert!(text.cue_box.is_some(), "placed by its settings");
-    }
-    // Its karaoke, a syllable a span.
-    if let Some([text]) = texts("a9-misc.ssa", 67.6).as_deref() {
-        assert_eq!(text.spans.len(), 15);
-        assert!(text.styled.is_some());
-    }
-    if let Some([text]) = texts("MicroDVD_capability_tester.sub", 52.0).as_deref() {
-        assert!(text.spans[0].italic && text.spans[0].bold && text.spans[0].underline);
-    }
 }
 
 #[test]

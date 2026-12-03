@@ -166,3 +166,7 @@ fn give(
 #[cfg(test)]
 #[path = "tests/captions.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "tests/captions_samples.rs"]
+mod samples;

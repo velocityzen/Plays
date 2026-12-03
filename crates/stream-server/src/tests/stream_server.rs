@@ -15,7 +15,6 @@ use ffmpeg_next as ffmpeg;
 
 use crate::encode::Colors;
 use crate::http;
-use crate::testing::encodes_here;
 use crate::{
     AudioCodec, AudioPlan, CastRequest, Container, Delivery, Error, MediaInfo, Pick, Profile,
     Segments, Server, Source, SubtitleSource, VideoCodec, VideoPlan,
@@ -26,9 +25,9 @@ use crate::{
 mod macos;
 
 /// This computer, as a device: on no port in particular.
-const LOCALHOST: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+pub(super) const LOCALHOST: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
-fn fixture(name: &str) -> PathBuf {
+pub(super) fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name)
@@ -48,11 +47,11 @@ pub(crate) fn ignored(name: &str) -> Option<PathBuf> {
 }
 
 /// A server with one-second segments, so the two-second fixtures have two.
-fn server() -> Server {
+pub(super) fn server() -> Server {
     Server::start_with(LOCALHOST, 1.0).expect("the server starts")
 }
 
-fn cast(server: &Server, name: &str, profile: Profile) -> crate::Cast {
+pub(super) fn cast(server: &Server, name: &str, profile: Profile) -> crate::Cast {
     server
         .add(
             CastRequest::new(Source::File(fixture(name)), profile),
@@ -62,7 +61,7 @@ fn cast(server: &Server, name: &str, profile: Profile) -> crate::Cast {
 }
 
 /// A device that plays HLS of this kind and nothing as a file.
-fn hls(segments: Segments) -> Profile {
+pub(super) fn hls(segments: Segments) -> Profile {
     Profile {
         files: Vec::new(),
         hls: Some(segments),
@@ -70,21 +69,21 @@ fn hls(segments: Segments) -> Profile {
     }
 }
 
-struct Reply {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
+pub(super) struct Reply {
+    pub(super) status: u16,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) body: Vec<u8>,
 }
 
 impl Reply {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(super) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
 
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         String::from_utf8(self.body.clone()).expect("text")
     }
 }
@@ -138,12 +137,12 @@ fn request(method: &str, url: &str, headers: &[(&str, &str)]) -> Reply {
     }
 }
 
-fn get(url: &str) -> Reply {
+pub(super) fn get(url: &str) -> Reply {
     request("GET", url, &[])
 }
 
 /// `url` with its last part replaced by `name`.
-fn sibling(url: &str, name: &str) -> String {
+pub(super) fn sibling(url: &str, name: &str) -> String {
     format!("{}{name}", &url[..=url.rfind('/').unwrap()])
 }
 
@@ -163,7 +162,7 @@ impl Probed {
 }
 
 /// `bytes` in a file of their own, to read back.
-fn written(bytes: &[u8], extension: &str) -> PathBuf {
+pub(super) fn written(bytes: &[u8], extension: &str) -> PathBuf {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
         "stream-server-{}-{}.{extension}",
@@ -538,8 +537,8 @@ fn plans_the_least_work_that_plays() {
     assert!(quiet.plan().audio.is_none());
     assert_eq!(quiet.plan().delivery, Delivery::Hls(Segments::Ts));
 
-    // A device without H.264 needs the hardware encoder: there is one on
-    // every Mac, and none in the Linux test container.
+    // A device without H.264 needs a hardware encoder: re-encoded where
+    // one for HEVC opens here, refused where none does.
     let hevc = Profile {
         video: vec![VideoCodec::Hevc],
         ..Profile::default()
@@ -548,19 +547,20 @@ fn plans_the_least_work_that_plays() {
         CastRequest::new(Source::File(fixture("clip.mp4")), hevc),
         LOCALHOST,
     );
-    if cfg!(target_os = "macos") {
-        let cast = result.expect("VideoToolbox encodes HEVC");
-        assert!(matches!(
-            cast.plan().video,
-            Some(VideoPlan::Encode {
-                to: VideoCodec::Hevc,
-                encoder: "hevc_videotoolbox",
-                ..
-            })
-        ));
-        assert_eq!(cast.plan().describe(), "re-encoded to HEVC");
-    } else {
-        assert!(matches!(result, Err(Error::NoEncoder)), "{result:?}");
+    match crate::encode::video_encoder(VideoCodec::Hevc, 1280, 720, false) {
+        Some(here) => {
+            let cast = result.expect("the encoder here encodes HEVC");
+            assert!(matches!(
+                cast.plan().video,
+                Some(VideoPlan::Encode {
+                    to: VideoCodec::Hevc,
+                    encoder,
+                    ..
+                }) if encoder == here
+            ));
+            assert_eq!(cast.plan().describe(), "re-encoded to HEVC");
+        }
+        None => assert!(matches!(result, Err(Error::NoEncoder)), "{result:?}"),
     }
 
     let nothing = Profile {
@@ -880,135 +880,6 @@ fn reads_colors_ffmpeg_has_no_names_for_as_unknown() {
             Some(AVCOL_SPC_BT2020_NCL)
         )
     );
-}
-
-/// The first picture of `cast`'s first segment of `kind`, decoded.
-fn first_frame(cast: &crate::Cast, kind: Segments) -> ffmpeg::frame::Video {
-    let name = format!("0.{}", crate::playlist::extension(kind));
-    let segment = get(&sibling(&cast.url(), &name));
-    assert_eq!(segment.status, 200);
-    let (mut bytes, extension) = match kind {
-        Segments::Fmp4 => (get(&sibling(&cast.url(), "init.mp4")).body, "mp4"),
-        Segments::Ts => (Vec::new(), "ts"),
-    };
-    bytes.extend(segment.body);
-    let path = written(&bytes, extension);
-    let mut input = ffmpeg_safe::input_file(&path).expect("the segment opens");
-    let stream = input.streams().best(Type::Video).expect("video");
-    let index = stream.index();
-    let mut decoder = ffmpeg::codec::Context::from_parameters(stream.parameters())
-        .unwrap()
-        .decoder()
-        .video()
-        .unwrap();
-    let mut frame = ffmpeg::frame::Video::empty();
-    let decoded = input
-        .packets()
-        .filter(|(stream, _)| stream.index() == index)
-        .any(|(_, packet)| {
-            decoder.send_packet(&packet).unwrap();
-            decoder.receive_frame(&mut frame).is_ok()
-        });
-    drop(input);
-    let _ = fs::remove_file(&path);
-    assert!(decoded, "a frame");
-    frame
-}
-
-/// Dolby Vision in IPT, profile 20 here, shows green and purple without
-/// its RPU, so a device it's repackaged for gets it reshaped: HDR10 for an
-/// Apple TV 4K, which shows that, its master playlist saying PQ, SDR for
-/// one that doesn't. The picture's left half is a skin tone, redder than
-/// it is blue, and its right half green; their IPT taken for YCbCr would
-/// be green and magenta.
-#[test]
-fn reshapes_dolby_visions_ipt_for_a_device() {
-    use crate::Hdr;
-    use ffmpeg_safe::Tags;
-    if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
-        return;
-    }
-    let server = server();
-    let apple_tv = Profile {
-        video: vec![VideoCodec::H264, VideoCodec::Hevc],
-        max_bit_depth: 10,
-        hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
-        ..hls(Segments::Fmp4)
-    };
-    for (profile, kind, hdr) in [
-        (apple_tv, Segments::Fmp4, Some(Hdr::Hdr10)),
-        (hls(Segments::Ts), Segments::Ts, None),
-    ] {
-        let cast = cast(&server, "clip-dv-ipt.mp4", profile);
-        let plan = &cast.plan().video;
-        assert!(
-            matches!(plan, Some(VideoPlan::Encode { hdr: planned, .. }) if *planned == hdr),
-            "{plan:?}"
-        );
-        let master = get(&cast.url()).text();
-        assert_eq!(
-            master.contains(",VIDEO-RANGE=PQ,"),
-            hdr.is_some(),
-            "{master}"
-        );
-        let frame = first_frame(&cast, kind);
-        let tags = Tags::of_frame(&frame);
-        if hdr.is_some() {
-            assert_eq!(
-                tags,
-                Tags {
-                    primaries: ffi::AVColorPrimaries::AVCOL_PRI_BT2020 as u32,
-                    transfer: ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084 as u32,
-                    space: ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL as u32,
-                    range: ffi::AVColorRange::AVCOL_RANGE_MPEG as u32,
-                }
-            );
-        } else {
-            assert_eq!(tags, crate::hdr::tests::sdr_tags());
-        }
-        // Luma (0 to 1), and blue and red differences (-0.5 to 0.5),
-        // mid-way down at `x`.
-        let sample = |x: usize| {
-            let y = frame.height() as usize / 2;
-            [(0, x, y), (1, x / 2, y / 2), (2, x / 2, y / 2)].map(|(plane, x, y)| {
-                let (data, stride) = ffmpeg_safe::plane(&frame, plane).unwrap();
-                let at = stride * y;
-                let (offset, range) = match plane {
-                    0 => (64.0, 876.0),
-                    _ => (512.0, 896.0),
-                };
-                if hdr.is_some() {
-                    let data = &data[at + 2 * x..];
-                    (f64::from(u16::from_le_bytes([data[0], data[1]])) - offset) / range
-                } else {
-                    (f64::from(data[at + x]) - offset / 4.0) / (range / 4.0)
-                }
-            })
-        };
-        // Worked out apart from this code, from the colors the halves were
-        // made of, BT.709's (60, 40, 30) and (0, 50, 0) nits: through
-        // BT.2087, ST 2084 and BT.2020's matrix for HDR10, through BT.1886
-        // and BT.709's matrix for SDR, below where the curve rolls off.
-        // SDR's 8 bits, at this size, take more of a step, more on some
-        // machines: GitHub's virtual Mac's H.264 encoder is 7 codes off,
-        // where BT.601's matrix would be 16, and IPT green and magenta.
-        let (halves, close) = if hdr.is_some() {
-            (
-                [[0.4265, -0.0157, 0.012], [0.3967, -0.0839, -0.0382]],
-                0.005,
-            )
-        } else {
-            ([[0.524, -0.0394, 0.0494], [0.3989, -0.215, -0.2533]], 0.04)
-        };
-        let width = frame.width() as usize;
-        for (x, want) in [width / 4, width * 3 / 4].into_iter().zip(halves) {
-            let got = sample(x);
-            assert!(
-                want.iter().zip(got).all(|(a, b)| (a - b).abs() < close),
-                "{hdr:?} at {x}: want {want:?}, got {got:?}"
-            );
-        }
-    }
 }
 
 /// A read failing partway through a file, as a network share's might: the
@@ -1518,42 +1389,10 @@ fn serves_subtitles_from_a_track_with_hls() {
 }
 
 /// A cast of the fixture with DVD subtitles, with its subtitles or none.
-fn dvd_cast(server: &Server, profile: Profile, subtitles: bool) -> crate::Cast {
+pub(super) fn dvd_cast(server: &Server, profile: Profile, subtitles: bool) -> crate::Cast {
     let mut request = CastRequest::new(Source::File(fixture("clip-dvdsub.mkv")), profile);
     request.subtitles = subtitles.then_some(SubtitleSource::Track(2));
     server.add(request, LOCALHOST).expect("the fixture casts")
-}
-
-#[test]
-fn re_encodes_video_it_would_copy_to_draw_bitmap_subtitles_in() {
-    if !encodes_here(VideoCodec::H264, false) {
-        return;
-    }
-    let server = server();
-    for profile in [Profile::default(), hls(Segments::Ts)] {
-        let drawn = dvd_cast(&server, profile.clone(), true);
-        assert_eq!(drawn.plan().delivery, Delivery::Hls(Segments::Ts));
-        assert!(matches!(drawn.plan().video, Some(VideoPlan::Encode { .. })));
-        assert_eq!(drawn.plan().subtitles, Some(SubtitleSource::Track(2)));
-        assert_eq!(
-            drawn.draws(Some(&SubtitleSource::Track(2))),
-            Some(SubtitleSource::Track(2))
-        );
-        assert_eq!(drawn.draws(None), None);
-        // Bitmap subtitles have no text to serve beside it.
-        assert_eq!(drawn.webvtt_url(), None);
-        assert_eq!(get(&sibling(&drawn.url(), "subs.vtt")).status, 404);
-
-        // Without them it's copied, and served again with them.
-        let plain = dvd_cast(&server, profile, false);
-        assert!(matches!(plain.plan().video, Some(VideoPlan::Copy { .. })));
-        assert_eq!(plain.plan().subtitles, None);
-        assert_eq!(
-            plain.draws(Some(&SubtitleSource::Track(2))),
-            Some(SubtitleSource::Track(2))
-        );
-        assert_eq!(plain.draws(None), None);
-    }
 }
 
 #[test]
@@ -1572,104 +1411,35 @@ fn sends_the_file_without_bitmap_subtitles_to_a_device_that_takes_only_files() {
     assert_eq!(cast.plan().describe(), "as is");
 }
 
-/// Whether an HEVC sample, each of its NAL units after a four-byte length,
-/// has Dolby Vision's RPU: NAL unit type 62.
-fn carries_rpu(sample: &[u8]) -> bool {
-    let mut rest = sample;
-    while rest.len() > 4 {
-        let length = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-        if (rest[4] >> 1) & 0x3f == 62 {
-            return true;
-        }
-        rest = rest.get(4 + length..).unwrap_or_default();
-    }
-    false
-}
-
-/// Dolby Vision repackaged for an Apple TV 4K keeps its signalling, as the
-/// master playlist names it, PQ: profile 5 as `dvh1`, its base layer
-/// showing nothing alone, and 8.1 as the HDR10 it's on, `hvc1`, with Dolby
-/// Vision beside it, each with its configuration in the init segment, its
-/// parameter sets there too where the file has them in its samples alone,
-/// and every sample's RPU. For one that doesn't show 8, 8.1 goes as HDR10
-/// alone, with no configuration. Six-second segments, as these samples'
-/// keyframes are up to ten seconds apart.
-#[test]
-fn repackages_dolby_vision_as_it_is_for_a_device_that_shows_its_profile() {
-    use crate::Hdr;
-    let server = Server::start_with(LOCALHOST, 6.0).expect("the server starts");
-    let apple_tv = |profiles: &[u8]| Profile {
-        video: vec![VideoCodec::H264, VideoCodec::Hevc],
-        max_size: Some(crate::UHD),
-        max_bit_depth: 10,
-        hdr: vec![Hdr::Hdr10, Hdr::Hlg, Hdr::DolbyVision],
-        dolby_vision: Some(profiles.to_vec()),
-        ..hls(Segments::Fmp4)
+/// The first picture of `cast`'s first segment of `kind`, decoded.
+pub(super) fn first_frame(cast: &crate::Cast, kind: Segments) -> ffmpeg::frame::Video {
+    let name = format!("0.{}", crate::playlist::extension(kind));
+    let segment = get(&sibling(&cast.url(), &name));
+    assert_eq!(segment.status, 200);
+    let (mut bytes, extension) = match kind {
+        Segments::Fmp4 => (get(&sibling(&cast.url(), "init.mp4")).body, "mp4"),
+        Segments::Ts => (Vec::new(), "ts"),
     };
-    let p5 = "Mystery Box Dolby Vision Profile 5.mp4";
-    let p8 = "DV8_TEST.mp4";
-    for (name, shows, tag, named, profile) in [
-        (p5, &[5, 8][..], *b"dvh1", "CODECS=\"dvh1.05.09,", Some(5)),
-        (
-            p8,
-            &[5, 8],
-            *b"hvc1",
-            "SUPPLEMENTAL-CODECS=\"dvh1.08.06/db1p\"",
-            Some(8),
-        ),
-        (p8, &[5], *b"hvc1", "CODECS=\"hvc1.", None),
-    ] {
-        let Some(path) = ignored(name) else {
-            continue;
-        };
-        let cast = server
-            .add(
-                CastRequest::new(Source::File(path), apple_tv(shows)),
-                LOCALHOST,
-            )
-            .expect("it casts");
-        let kept = profile.is_some();
-        assert!(
-            matches!(cast.plan().video, Some(VideoPlan::Copy { dolby_vision, .. }) if dolby_vision == kept),
-            "{name}: {:?}",
-            cast.plan().video
-        );
-        let master = get(&cast.url()).text();
-        assert!(master.contains(named), "{name}: {master}");
-        assert_eq!(master.contains("SUPPLEMENTAL-CODECS"), kept && name == p8);
-        assert!(master.contains(",VIDEO-RANGE=PQ,"), "{name}: {master}");
-
-        // The init segment is written with the first.
-        let first = get(&sibling(&cast.url(), "0.m4s")).body;
-        let mut bytes = get(&sibling(&cast.url(), "init.mp4")).body;
-        bytes.extend(first);
-        let written = written(&bytes, "mp4");
-        let mut input = ffmpeg_safe::input_file(&written).expect("the segment opens");
-        let stream = input.streams().best(Type::Video).expect("video");
-        let index = stream.index();
-        let parameters = stream.parameters();
-        // SAFETY: the parameters belong to an open stream.
-        let read_tag = unsafe { (*parameters.as_ptr()).codec_tag };
-        assert_eq!(read_tag.to_le_bytes(), tag, "{name}");
-        // Its parameter sets in the record, as the tag says, not only in
-        // the samples as the file has them.
-        let record = ffmpeg_safe::extradata(&parameters);
-        assert!(!crate::hvcc::lacks_parameter_sets(record), "{name}");
-        assert_eq!(
-            ffmpeg_safe::DolbyVision::of(&parameters).map(|dv| dv.profile),
-            profile,
-            "{name}"
-        );
-        let samples: Vec<bool> = input
-            .packets()
-            .filter(|(stream, _)| stream.index() == index)
-            .map(|(_, packet)| packet.data().is_some_and(carries_rpu))
-            .collect();
-        drop(input);
-        let _ = fs::remove_file(&written);
-        assert!(
-            !samples.is_empty() && samples.iter().all(|&rpu| rpu),
-            "{name}"
-        );
-    }
+    bytes.extend(segment.body);
+    let path = written(&bytes, extension);
+    let mut input = ffmpeg_safe::input_file(&path).expect("the segment opens");
+    let stream = input.streams().best(Type::Video).expect("video");
+    let index = stream.index();
+    let mut decoder = ffmpeg::codec::Context::from_parameters(stream.parameters())
+        .unwrap()
+        .decoder()
+        .video()
+        .unwrap();
+    let mut frame = ffmpeg::frame::Video::empty();
+    let decoded = input
+        .packets()
+        .filter(|(stream, _)| stream.index() == index)
+        .any(|(_, packet)| {
+            decoder.send_packet(&packet).unwrap();
+            decoder.receive_frame(&mut frame).is_ok()
+        });
+    drop(input);
+    let _ = fs::remove_file(&path);
+    assert!(decoded, "a frame");
+    frame
 }

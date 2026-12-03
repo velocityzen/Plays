@@ -773,3 +773,7 @@ delegate_noop!(State: ExtIdleNotifierV1);
 #[cfg(test)]
 #[path = "tests/wayland.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/wayland_hardware.rs"]
+mod hardware;

@@ -697,5 +697,5 @@ fn groups((across, down): (u32, u32)) -> [u32; 3] {
 }
 
 #[cfg(test)]
-#[path = "tests/vulkan.rs"]
-mod tests;
+#[path = "tests/vulkan_hardware.rs"]
+mod hardware;

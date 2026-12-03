@@ -1,16 +1,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gpui::{Background, Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::api::{self, Invocation, Target};
 use crate::block::osd::Osd;
 use crate::block::playlist::Playlist;
-use crate::block::skip::{After, COUNTDOWN};
+use crate::block::skip::After;
 use crate::media::Source;
-use crate::media::chapters::{Chapter, Part};
+use crate::media::chapters::Part;
 use crate::media::tests::made::{kept, made_in};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::Settings;
@@ -41,7 +41,7 @@ fn numbered() -> (PathBuf, PathBuf, PathBuf) {
 }
 
 /// Whether `block` comes to play `path`.
-fn comes_to(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> bool {
+pub(super) fn comes_to(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> bool {
     testing::wait_until(cx, |cx| {
         block.read_with(cx, |view, _| view.file() == Some(path))
     })
@@ -49,7 +49,11 @@ fn comes_to(block: &Entity<Block>, path: &Path, cx: &mut VisualTestContext) -> b
 
 /// The block `window` opens `path` in, paused, once it's open and its
 /// folder looked through.
-fn opened(window: PlayerWindowHandle, path: &Path, cx: &mut VisualTestContext) -> Entity<Block> {
+pub(super) fn opened(
+    window: PlayerWindowHandle,
+    path: &Path,
+    cx: &mut VisualTestContext,
+) -> Entity<Block> {
     let paths = vec![path.to_owned()];
     window
         .update(cx, |player_window, _, cx| {
@@ -81,7 +85,11 @@ fn opened(window: PlayerWindowHandle, path: &Path, cx: &mut VisualTestContext) -
 }
 
 /// What skipping `block` does once it's at `time`.
-fn skip_at(block: &Entity<Block>, time: f64, cx: &mut VisualTestContext) -> Option<Skip> {
+pub(super) fn skip_at(
+    block: &Entity<Block>,
+    time: f64,
+    cx: &mut VisualTestContext,
+) -> Option<Skip> {
     block.update(cx, |view, cx| {
         view.seek(time);
         cx.notify();
@@ -164,40 +172,6 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn skipping_plays_the_next_file_while_next_episode_shows(cx: &mut TestAppContext) {
-    let Some(long) = testing::long_video() else {
-        return;
-    };
-    let next = testing::fixture("clip.mp4");
-    let (window, mut cx) = testing::start(cx);
-    let block = opened(window, &long, &mut cx);
-    let playlist = Playlist::new(vec![Source::File(long.clone()), Source::File(next.clone())]);
-    block.update(&mut cx, |view, _| view.playlist = playlist);
-    let duration = block.read_with(&cx, |view, _| view.duration().expect("its length"));
-
-    assert_eq!(
-        skip_at(&block, duration - 30., &mut cx),
-        None,
-        "no chapters"
-    );
-    assert!(
-        matches!(
-            skip_at(&block, duration - 10., &mut cx),
-            Some(Skip::Next { countdown: Some(_) })
-        ),
-        "as its countdown to it shows"
-    );
-    block.update(&mut cx, |view, cx| view.stay(cx));
-    assert_eq!(
-        skip_at(&block, duration - 10., &mut cx),
-        Some(Skip::Next { countdown: None }),
-        "and the button, once going on is called off"
-    );
-    block.update(&mut cx, |view, cx| view.skip(cx));
-    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
-}
-
-#[gpui::test]
 fn the_next_episode_is_the_one_numbered_one_more_not_the_next_by_name(cx: &mut TestAppContext) {
     let (first, _, two) = numbered();
     let (window, mut cx) = testing::start(cx);
@@ -259,14 +233,9 @@ fn credits_a_last_episode_ends_with_are_left_to_play(cx: &mut TestAppContext) {
     assert!(!testing::shows(&mut cx, "skip"));
 }
 
-/// A sound file over a minute long, where it's been put in `ignore/`.
-fn long_sound() -> Option<PathBuf> {
-    testing::ignored("01 Рэп больше не кал.m4a")
-}
-
 /// The block `window` opens `first` in, paused at its start, `then` after
 /// it in its playlist.
-fn opened_before(
+pub(super) fn opened_before(
     window: PlayerWindowHandle,
     first: &Path,
     then: &Path,
@@ -310,7 +279,7 @@ fn known(block: &Entity<Block>, cx: &mut VisualTestContext) {
 }
 
 /// `block`, paused, `left` seconds before its end, as it shows there.
-fn before_the_end(block: &Entity<Block>, left: f64, cx: &mut VisualTestContext) {
+pub(super) fn before_the_end(block: &Entity<Block>, left: f64, cx: &mut VisualTestContext) {
     known(block, cx);
     let time = block.update(cx, |view, cx| {
         let time = view.duration().expect("its length") - left;
@@ -327,7 +296,7 @@ fn before_the_end(block: &Entity<Block>, left: f64, cx: &mut VisualTestContext) 
 
 /// Play `block` from just before its end, ticking it as its window does,
 /// till it has played out, and on a while: whether it played out.
-fn play_out(block: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn play_out(block: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     block.update(cx, |view, cx| {
         let duration = view.duration().expect("its length");
         view.seek_to(duration - 0.2, cx);
@@ -344,182 +313,8 @@ fn play_out(block: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     ended
 }
 
-fn file(block: &Entity<Block>, cx: &VisualTestContext) -> PathBuf {
+pub(super) fn file(block: &Entity<Block>, cx: &VisualTestContext) -> PathBuf {
     block.read_with(cx, |view, _| view.file().expect("a file").to_owned())
-}
-
-/// What's drawn within `area`: the text, and the paths, with their colors.
-fn drawn_in(
-    area: Bounds<Pixels>,
-    cx: &mut VisualTestContext,
-) -> (Vec<String>, Vec<(Bounds<Pixels>, Background)>) {
-    let within = |bounds: &Bounds<Pixels>| area.contains(&bounds.center());
-    let text = testing::painted(cx)
-        .into_iter()
-        .filter(|(_, bounds)| within(bounds))
-        .map(|(text, _)| text.to_string())
-        .collect();
-    let paths = cx
-        .update(|window, _| window.painted_paths())
-        .into_iter()
-        .filter(|(bounds, _)| within(bounds))
-        .collect();
-    (text, paths)
-}
-
-#[gpui::test]
-fn a_video_counts_down_to_the_next_file_which_its_cross_calls_off(cx: &mut TestAppContext) {
-    let Some(long) = testing::long_video() else {
-        return;
-    };
-    let next = fixture("clip.mp4");
-    let (window, mut cx) = testing::start(cx);
-    let block = opened_before(window, &long, &next, &mut cx);
-
-    before_the_end(&block, COUNTDOWN + 0.5, &mut cx);
-    assert!(!testing::shows(&mut cx, "skip-note"), "not yet");
-
-    // A quarter of the way through it: 3.75 s left, 4 shown.
-    before_the_end(&block, COUNTDOWN / 4., &mut cx);
-    assert!(matches!(
-        block.read_with(&cx, |view, cx| view.skip_now(cx)),
-        Some(Skip::Next { countdown: Some(_) })
-    ));
-    let countdown = testing::find(&mut cx, "skip-countdown");
-    let note = testing::find(&mut cx, "skip-note");
-    assert!(note.contains(&countdown.center()), "on its note");
-    assert!(
-        countdown.right() + px(8.) <= testing::find(&mut cx, "skip").left(),
-        "before its button, as far apart as buttons are"
-    );
-    let (text, paths) = drawn_in(countdown, &mut cx);
-    assert_eq!(text, ["4"]);
-    assert!(!testing::shows(&mut cx, "skip-stay"));
-    // All the way round, faint, and a quarter of the way clockwise from
-    // its top, bright: the top right of the ring.
-    let [(round, faint), (quarter, bright)] = <[_; 2]>::try_from(paths).unwrap();
-    assert_eq!(
-        (faint, bright),
-        (overlay::track().into(), overlay::text().into())
-    );
-    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
-    assert!(near(round.left(), countdown.left()) && near(round.right(), countdown.right()));
-    assert!(near(round.top(), countdown.top()) && near(round.bottom(), countdown.bottom()));
-    let middle = countdown.center();
-    assert!(
-        near(quarter.top(), countdown.top()) && near(quarter.right(), countdown.right()),
-        "{quarter:?} from the top round to the right of {countdown:?}"
-    );
-    assert!(quarter.left() > middle.x - px(0.5) && quarter.bottom() < middle.y + px(0.5));
-
-    // Hovered, a cross in place of the seconds.
-    testing::hover(&mut cx, "skip-countdown");
-    assert!(testing::shows(&mut cx, "skip-stay"));
-    assert!(drawn_in(countdown, &mut cx).0.is_empty());
-    // Clicked, it calls going on off: the button stays, to the end.
-    testing::click(&mut cx, "skip-countdown");
-    assert!(block.read_with(&cx, |view, _| view.stays()));
-    assert!(!testing::shows(&mut cx, "skip-countdown"));
-    assert!(play_out(&block, &mut cx), "it plays out");
-    assert_eq!(file(&block, &cx), long, "and stays");
-    assert!(testing::shows(&mut cx, "skip"));
-
-    // The button plays the next by hand, which counts down again.
-    testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
-    assert!(!block.read_with(&cx, |view, _| view.stays()));
-}
-
-#[gpui::test]
-fn the_next_episode_button_plays_it_while_counting_down(cx: &mut TestAppContext) {
-    let Some(long) = testing::long_video() else {
-        return;
-    };
-    let next = fixture("clip.mp4");
-    let (window, mut cx) = testing::start(cx);
-    let block = opened_before(window, &long, &next, &mut cx);
-    before_the_end(&block, 10., &mut cx);
-    testing::click(&mut cx, "skip");
-    assert!(comes_to(&block, &next, &mut cx));
-}
-
-#[gpui::test]
-fn the_countdown_shows_in_place_of_skip_credits_and_skipping_follows_it(cx: &mut TestAppContext) {
-    let Some(long) = testing::long_video() else {
-        return;
-    };
-    let next = fixture("clip.mp4");
-    let (window, mut cx) = testing::start(cx);
-    let block = opened_before(window, &long, &next, &mut cx);
-    // Credits from 25 s before its end to 5 s before it, a scene after.
-    let duration = block.read_with(&cx, |view, _| view.duration().expect("its length"));
-    let chapter = |start: f64, end: f64, title: &str| Chapter {
-        start,
-        end,
-        title: Some(title.into()),
-    };
-    block.read_with(&cx, |view, _| {
-        view.player().set_chapters(vec![
-            chapter(0., duration - 25., "Story"),
-            chapter(duration - 25., duration - 5., "Credits"),
-            chapter(duration - 5., duration, "Scene"),
-        ]);
-    });
-    let skip_now = |cx: &VisualTestContext| block.read_with(cx, |view, cx| view.skip_now(cx));
-
-    // In the credits, before the countdown: Skip Credits.
-    before_the_end(&block, 20., &mut cx);
-    assert!(
-        matches!(skip_now(&cx), Some(Skip::Past(Part::Credits, to)) if to == duration - 5.),
-        "{:?}",
-        skip_now(&cx)
-    );
-    assert!(testing::shows(&mut cx, "skip"));
-    assert!(!testing::shows(&mut cx, "skip-countdown"));
-
-    // Still in them, counting down: Next Episode in its place, and
-    // skipping plays the next file, not the scene after them.
-    before_the_end(&block, 10., &mut cx);
-    assert!(testing::shows(&mut cx, "skip-countdown"));
-    assert!(matches!(
-        skip_now(&cx),
-        Some(Skip::Next { countdown: Some(_) })
-    ));
-    block.update(&mut cx, |view, cx| view.skip(cx));
-    assert!(comes_to(&block, &next, &mut cx), "the next file plays");
-}
-
-#[gpui::test]
-fn a_video_with_nothing_next_counts_nothing_down(cx: &mut TestAppContext) {
-    let Some(long) = testing::long_video() else {
-        return;
-    };
-    let (window, mut cx) = testing::start(cx);
-    let block = opened_before(window, &fixture("clip.mp4"), &long, &mut cx);
-    block.update(&mut cx, |view, cx| view.open_next_episode(cx));
-    assert!(comes_to(&block, &long, &mut cx));
-    before_the_end(&block, 5., &mut cx);
-    assert_eq!(
-        block.read_with(&cx, |view, cx| view.skip_now(cx)),
-        None,
-        "last in its playlist"
-    );
-    assert!(!testing::shows(&mut cx, "skip-note"));
-}
-
-#[gpui::test]
-fn a_sound_file_counts_nothing_down(cx: &mut TestAppContext) {
-    let (Some(sound), Some(long)) = (long_sound(), testing::long_video()) else {
-        return;
-    };
-    let (window, mut cx) = testing::start(cx);
-    let block = opened_before(window, &sound, &long, &mut cx);
-    before_the_end(&block, 5., &mut cx);
-    assert_eq!(
-        block.read_with(&cx, |view, cx| view.skip_state(cx).after),
-        After::GoesOn
-    );
-    assert_eq!(block.read_with(&cx, |view, cx| view.skip_now(cx)), None);
 }
 
 #[gpui::test]

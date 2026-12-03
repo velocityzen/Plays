@@ -48,6 +48,14 @@ mod vulkan;
 #[path = "tests/stream_server.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "tests/stream_server_hardware.rs"]
+mod hardware;
+
+#[cfg(test)]
+#[path = "tests/stream_server_samples.rs"]
+mod samples;
+
 use std::fmt;
 
 pub use adjust::Adjustments;

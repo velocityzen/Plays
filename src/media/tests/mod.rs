@@ -2154,7 +2154,7 @@ fn sound_in(dir: &str, own: Option<&str>) -> PathBuf {
 
 /// A picture of `size`, `dir/name` in `plays-tests`, in the format its
 /// extension says.
-fn picture_in(dir: &str, name: &str, size: &str) -> PathBuf {
+pub(super) fn picture_in(dir: &str, name: &str, size: &str) -> PathBuf {
     media(
         &format!("{dir}/{name}"),
         &[
@@ -2169,7 +2169,7 @@ fn picture_in(dir: &str, name: &str, size: &str) -> PathBuf {
 }
 
 /// The size of the cover `player` shows, once it shows one.
-fn cover_size(player: &mut Player) -> Option<(i32, i32)> {
+pub(super) fn cover_size(player: &mut Player) -> Option<(i32, i32)> {
     wait_until(Duration::from_secs(5), || {
         player.tick();
         player.cover().is_some()
@@ -2219,23 +2219,6 @@ fn sound_with_a_cover_of_its_own_shows_that_one() {
         options(false, false),
     );
     assert_eq!(cover_size(&mut player), Some((2400, 1600)));
-}
-
-#[test]
-fn sound_shows_a_cover_ffmpeg_passes_over_in_its_tags_before_the_one_beside_it() {
-    // Its JPEG, 500 by 500, tagged as of type 0, which FFmpeg passes over.
-    let Some(tagged) = crate::testing::ignored("01 Рэп больше не кал.m4a") else {
-        return;
-    };
-    let beside = picture_in("cover-tag", "cover.png", "64x48");
-    let path = beside.with_file_name("song.m4a");
-    std::fs::copy(tagged, &path).unwrap();
-    let mut player = Player::open(
-        Source::File(path),
-        Some(Mixer::detached(48_000)),
-        options(false, false),
-    );
-    assert_eq!(cover_size(&mut player), Some((500, 500)));
 }
 
 #[test]

@@ -209,3 +209,7 @@ fn holds_room_for(target: &frame::Video, source: &frame::Video) -> bool {
 #[cfg(test)]
 #[path = "tests/hwaccel.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/hwaccel_hardware.rs"]
+mod hardware;

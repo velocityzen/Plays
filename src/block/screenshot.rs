@@ -462,3 +462,7 @@ fn bilinear<const N: usize>(
 #[cfg(test)]
 #[path = "tests/screenshot.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/screenshot_hardware.rs"]
+mod hardware;

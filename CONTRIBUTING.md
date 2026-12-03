@@ -184,6 +184,7 @@ script/install-linux
 cargo test                          # Plays
 cargo test --workspace              # Plays and the crates in crates/
 cargo test -- --skip media::tests   # without the engine tests
+cargo test --workspace -- --skip hardware:: --skip samples::  # as CI runs them
 script/check                        # all a change passes before a commit
 ```
 
@@ -196,6 +197,9 @@ script/check                        # all a change passes before a commit
   them instead, naming needs split by commas, or `all`: `assets`,
   `encoder`, `fonts`, `gpu`, `wayland`, `shell`, `unprivileged`
   (`crates/skipped`).
+- CI leaves out the tests needing a GPU, a hardware encoder, Wayland or
+  files in `ignore/` (`hardware` and `samples` modules), saying how many,
+  and sums up the rest that skip (`script/skipped`).
 
 - The engine tests make clips with the `ffmpeg` command line tool, with
   libx264, libx265, libsvtav1, libvpx, libopus and libmp3lame
@@ -285,6 +289,11 @@ mod tests;
 - Property tests are in `tests/<file>_properties.rs`, declared as
   `mod properties`; a helper both use is `pub(super)` in the unit tests.
 - Fuzz tests are in `tests/<file>_fuzz.rs`, declared as `mod fuzz`.
+- Tests needing a GPU, a hardware encoder or Wayland are in
+  `tests/<file>_hardware.rs`, declared as `mod hardware`; those needing
+  files in `ignore/` in `tests/<file>_samples.rs`, as `mod samples`. A
+  window test's are a feature file of their own
+  (`casting_to_chromecast_hardware.rs`).
 - Both are Hegel's (`hegeltest`). It keeps a failure in the crate's
   `.hegel/`, which isn't committed: a unit test of the fix, or a
   `#[hegel::explicit_test_case]`, keeps it.

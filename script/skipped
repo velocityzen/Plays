@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The tests a run skipped for what the machine lacks, from the file
+# PLAYS_SKIPPED named (crates/skipped): how many, by what each needs, then
+# each reason and how many say it. Nothing where none skipped.
+#
+#     script/skipped FILE
+set -euo pipefail
+if [ $# -ne 1 ]; then
+    echo "usage: script/skipped FILE" >&2
+    exit 2
+fi
+list=$1
+[ -s "$list" ] || exit 0
+tests=$(cut -f3 "$list" | sort -u | wc -l | tr -d ' ')
+echo "== skipped $tests tests, for what this machine lacks" \
+    "(PLAYS_REQUIRE=<needs> fails them):"
+sort -u "$list" | awk -F'\t' '
+    $1 != need { if (need != "") flush(); need = $1 }
+    { count[$2]++; if (!($3 in tests)) { tests[$3]; total++ } }
+    function flush(   why) {
+        printf "  %d %s\n", total, need
+        for (why in count) printf "      %d: %s\n", count[why], why
+        delete count; delete tests; total = 0
+    }
+    END { if (need != "") flush() }'
