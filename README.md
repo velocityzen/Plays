@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/windows.webp" width="1000" height="286" alt="Two Plays windows: one playing The General (1926), the other six videos at once">
+  <img src="docs/images/icon.png" width="128" height="128" alt="Plays">
 </p>
 
-# Plays <img src="docs/images/icon.png" align="right" width="96" height="96" alt="">
+# Plays
 
 A video and audio player for macOS and Linux that plays many files at once,
 side by side, each in a block of its own. Built with
@@ -17,6 +17,10 @@ GPU-accelerated UI framework.
 - [Working on Plays](#working-on-plays)
 
 ## Features
+
+<p align="center">
+  <img src="docs/images/windows.webp" width="1000" height="286" alt="Two Plays windows: one playing The General (1926), the other six videos at once">
+</p>
 
 ### Playback
 
