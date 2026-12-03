@@ -638,7 +638,12 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
         let states = state.received("GetTransportInfo").len();
         (state.received("GetPositionInfo").len(), states)
     };
-    assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 30));
+    // Thirty take three times as long as ten did on this machine, given
+    // twice that, as GitHub's virtual M1 took more than two seconds.
+    let thirty = (polled * 6).max(Duration::from_secs(2));
+    assert!(fake.wait_up_to(thirty, |state| {
+        state.received("GetPositionInfo").len() >= polls + 30
+    }));
     let (polls, states) = {
         let state = fake.state();
         (

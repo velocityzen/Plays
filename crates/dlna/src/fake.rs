@@ -350,7 +350,12 @@ impl FakeRenderer {
 
     /// Wait up to two seconds for `ready` to hold.
     pub fn wait_for(&self, ready: impl Fn(&State) -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        self.wait_up_to(Duration::from_secs(2), ready)
+    }
+
+    /// Wait up to `wait` for `ready` to hold.
+    pub fn wait_up_to(&self, wait: Duration, ready: impl Fn(&State) -> bool) -> bool {
+        let deadline = Instant::now() + wait;
         while Instant::now() < deadline {
             if ready(&self.state()) {
                 return true;
