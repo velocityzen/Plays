@@ -474,6 +474,44 @@ fn how_a_file_plays_is_told_once_it_has_opened() {
 }
 
 #[test]
+fn a_block_seen_ended_before_it_stops_is_told_ended_alone() {
+    let t = Id::next();
+    let playing = BlockSeen {
+        playing: true,
+        position: 9.9,
+        ..opened(block(t))
+    };
+    // Its end looked at before the player has stopped.
+    let ending = BlockSeen {
+        ended: true,
+        position: 10.0,
+        ..playing.clone()
+    };
+    assert_eq!(
+        said(&block_changes(&playing, &ending)),
+        [("block.playback.ended", at(1.0, 10.0, 250))]
+    );
+    let stopped = BlockSeen {
+        playing: false,
+        ..ending.clone()
+    };
+    assert!(
+        block_changes(&ending, &stopped).is_empty(),
+        "its stopping is the end, not a pause"
+    );
+    // Played again before it stopped, it's told playing, as it is after.
+    let again = BlockSeen {
+        ended: false,
+        position: 0.0,
+        ..ending.clone()
+    };
+    assert_eq!(
+        said(&block_changes(&ending, &again)),
+        [("block.playback.playing", at(0.0, 0.0, 0))]
+    );
+}
+
+#[test]
 fn muting_and_subtitles_are_told_turning_on_and_off() {
     let here = opened(block(Id::next()));
     let mut on = BlockSeen {

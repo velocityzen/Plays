@@ -438,10 +438,15 @@ fn playing_changes(
     if old.seeks != block.seeks {
         tell("block.playback.seeked", block.playhead(block.sought));
     }
+    // Ended, it doesn't play, though a look may find it ended before the
+    // player stops itself, as a busy machine's may: its stopping then is
+    // the end already told, not a pause.
+    let was_playing = old.playing && !old.ended;
+    let playing = block.playing && !block.ended;
     if block.ended && !old.ended {
         tell("block.playback.ended", block.playhead(block.position));
-    } else if old.playing != block.playing {
-        let kind = if block.playing {
+    } else if was_playing != playing {
+        let kind = if playing {
             "block.playback.playing"
         } else {
             "block.playback.paused"

@@ -515,12 +515,9 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
     wait(&mut cx, "the TV to be asked where it is", |_| {
         asked(&tv, "GetPositionInfo") > polls
     });
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    assert_eq!(
-        view.read_with(&cx, |view, _| view.position()),
-        1.0,
-        "the bar where the TV's to go"
-    );
+    wait(&mut cx, "the bar to be where the TV's to go", |cx| {
+        view.read_with(cx, |view, _| view.position()) == 1.0
+    });
     assert_eq!(tv.state().position, 0.0, "it refused");
 
     tv.state().refuse.clear();
