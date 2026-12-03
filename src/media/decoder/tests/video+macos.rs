@@ -3,7 +3,8 @@ use super::*;
 #[test]
 fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
     use crate::media::decoder::base_layer::tests::macos::two_layer_media;
-    use crate::media::{still, tests::first_frame};
+    use crate::media::still;
+    use crate::media::tests::{block_differences, first_frame};
 
     let path = two_layer_media();
     let (stream, packets) = video(&path);
@@ -22,31 +23,21 @@ fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
     assert!(decoder.base.is_none());
     assert_eq!(shown(&mut decoder, &packets), (tenths(10), None));
 
-    // The same picture either way.
+    // The same picture either way, as `surfaces_match_software_colors`
+    // compares them.
     let [gpu, cpu] =
         [true, false].map(|hardware| still::shown(&first_frame(&path, hardware), false).unwrap());
     assert_eq!((gpu.width, gpu.height), (cpu.width, cpu.height));
-    let apart = gpu
-        .pixels
-        .iter()
-        .zip(&cpu.pixels)
-        .flat_map(|(a, b)| {
-            a.iter()
-                .zip(b)
-                .map(|(a, b)| f64::from(a.abs_diff(*b)) / 257.0)
-        })
-        .sum::<f64>()
-        / (gpu.pixels.len() * 3) as f64;
-    let lean = [0, 1, 2].map(|c| {
-        gpu.pixels
-            .iter()
-            .zip(&cpu.pixels)
-            .map(|(a, b)| (f64::from(a[c]) - f64::from(b[c])) / 257.0)
-            .sum::<f64>()
-            / gpu.pixels.len() as f64
-    });
+    let (width, height) = (gpu.width as usize, gpu.height as usize);
+    let (gpu, cpu) = (&gpu.pixels, &cpu.pixels);
+    let (mean, p90) = block_differences(
+        width,
+        height,
+        |x, y, c| f64::from(gpu[y * width + x][c]) / 257.0,
+        |x, y, c| f64::from(cpu[y * width + x][c]) / 257.0,
+    );
     assert!(
-        apart < 2.0,
-        "{apart:.2} levels apart on average, leaning {lean:.2?}"
+        mean < 1.5 && p90 < 3.0,
+        "{mean:.2} levels apart on average, {p90:.2} at the 90th percentile"
     );
 }

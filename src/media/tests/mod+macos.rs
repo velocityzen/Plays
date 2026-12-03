@@ -47,11 +47,11 @@ fn surfaces_match_software_colors() {
         assert_eq!(bgra.len(), width * height * 4, "{name}: sizes differ");
         let software = |x: usize, y: usize, c: usize| f64::from(bgra[(y * width + x) * 4 + 2 - c]);
 
-        // Compare 8x8 block averages. VideoToolbox resamples chroma a little
-        // differently from swscale while converting, which shows along sharp
-        // color edges (the timecode, the thin rainbow line), so judge the bulk
-        // of the picture. Done right, 90% of blocks are within about a level;
-        // a wrong matrix puts that at 20 levels or more.
+        // Compare 8x8 block averages away from sharp color edges (the
+        // timecode, the thin rainbow line), where VideoToolbox resamples
+        // chroma differently from swscale. Done right, 90% of blocks are
+        // within about a level; a wrong matrix puts that at 24 levels, a
+        // wrong range at 19.
         let shown = |x: usize, y: usize, c: usize| surface.get(x, y, c);
         let (mean, p90) = block_differences(width, height, shown, software);
         if !(mean < 1.5 && p90 < 3.0) {
@@ -275,7 +275,7 @@ fn shown_alike(
         save_still(still, &out_dir.join(format!("{name}-{what}.png")));
     }
     for (what, still, most) in [("the GPU", &gpu, 2.0), ("a screenshot", &screenshot, 1.0)] {
-        let (mean, p90) = block_differences(width, height, channel(&software), channel(still));
+        let (mean, p90) = block_differences(width, height, channel(still), channel(&software));
         assert!(
             mean < most && p90 < 2.0 * most,
             "{name}: {what} and software are {mean:.2} apart, {p90:.2} at the 90th percentile"
@@ -339,7 +339,7 @@ fn dolby_vision_profile_7_shows_both_layers() {
             &kept().join(format!("profile-7-{name}-base-layer.png")),
         );
         let (mean, p90) =
-            block_differences(width, height, channel(&software), channel(&base_layer));
+            block_differences(width, height, channel(&base_layer), channel(&software));
         eprintln!(
             "{name}: composed and the base layer alone are {mean:.2} apart, {p90:.2} at the 90th percentile"
         );
@@ -424,17 +424,38 @@ fn save_still(still: &crate::media::still::Still, png: &std::path::Path) {
 
 /// How far apart two pictures of `width` by `height` are, by the averages
 /// of 8x8 blocks of each channel (0-255) of `a` and `b`: the mean
-/// difference, and the 90th percentile.
+/// difference, and the 90th percentile. Only blocks where `b`, the one
+/// trusted, is flat to within `FLAT` levels two pixels around are judged:
+/// along sharp edges each converter resamples chroma its own way, a few
+/// levels apart, some Macs' VideoToolbox more than others, while a wrong
+/// matrix or range shows as much elsewhere.
 pub(in crate::media) fn block_differences(
     width: usize,
     height: usize,
     a: impl Fn(usize, usize, usize) -> f64,
     b: impl Fn(usize, usize, usize) -> f64,
 ) -> (f64, f64) {
-    let mut diffs = Vec::new();
+    const FLAT: f64 = 32.0;
+    let flat = |xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+        (0..3).all(|c| {
+            let (mut low, mut high) = (f64::MAX, f64::MIN);
+            for y in ys.start.saturating_sub(2)..(ys.end + 2).min(height) {
+                for x in xs.start.saturating_sub(2)..(xs.end + 2).min(width) {
+                    let level = b(x, y, c);
+                    (low, high) = (low.min(level), high.max(level));
+                }
+            }
+            high - low <= FLAT
+        })
+    };
+    let (mut diffs, mut blocks) = (Vec::new(), 0);
     for by in (0..height).step_by(8) {
         for bx in (0..width).step_by(8) {
             let (ys, xs) = (by..(by + 8).min(height), bx..(bx + 8).min(width));
+            blocks += 1;
+            if !flat(xs.clone(), ys.clone()) {
+                continue;
+            }
             let n = (ys.len() * xs.len()) as f64;
             for c in 0..3 {
                 let (mut sum_a, mut sum_b) = (0.0, 0.0);
@@ -448,6 +469,11 @@ pub(in crate::media) fn block_differences(
             }
         }
     }
+    assert!(
+        diffs.len() * 4 >= blocks * 3,
+        "only {} of {blocks} blocks flat enough to judge",
+        diffs.len() / 3
+    );
     diffs.sort_by(f64::total_cmp);
     let mean = diffs.iter().sum::<f64>() / diffs.len() as f64;
     let p90 = diffs[diffs.len() * 9 / 10];

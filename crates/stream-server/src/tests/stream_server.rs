@@ -989,14 +989,16 @@ fn reshapes_dolby_visions_ipt_for_a_device() {
         // made of, BT.709's (60, 40, 30) and (0, 50, 0) nits: through
         // BT.2087, ST 2084 and BT.2020's matrix for HDR10, through BT.1886
         // and BT.709's matrix for SDR, below where the curve rolls off.
-        // SDR's 8 bits, at this size, take more of a step.
+        // SDR's 8 bits, at this size, take more of a step, more on some
+        // machines: GitHub's virtual Mac's H.264 encoder is 7 codes off,
+        // where BT.601's matrix would be 16, and IPT green and magenta.
         let (halves, close) = if hdr.is_some() {
             (
                 [[0.4265, -0.0157, 0.012], [0.3967, -0.0839, -0.0382]],
                 0.005,
             )
         } else {
-            ([[0.524, -0.0394, 0.0494], [0.3989, -0.215, -0.2533]], 0.03)
+            ([[0.524, -0.0394, 0.0494], [0.3989, -0.215, -0.2533]], 0.04)
         };
         let width = frame.width() as usize;
         for (x, want) in [width / 4, width * 3 / 4].into_iter().zip(halves) {
