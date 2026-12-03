@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::api;
+use crate::api::events::cues;
 use crate::api::socket::tests::serving;
 use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
 use crate::testing::wait_until;
@@ -229,6 +230,11 @@ fn a_wait_for_where_a_file_is_hears_positions(cx: &mut TestAppContext) {
 fn a_wait_for_a_cue_hears_its_block_reach_it_once(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("lua-wait-cue", cx);
     playing_the_clip(&mut cx, &path, window);
+    let id = window
+        .read_with(&cx, |player_window, cx| {
+            player_window.players()[0].read(cx).id()
+        })
+        .unwrap();
     let ran = plays_while(
         &mut cx,
         &path,
@@ -237,6 +243,7 @@ fn a_wait_for_a_cue_hears_its_block_reach_it_once(cx: &mut TestAppContext) {
             "do",
             "-e",
             r#"
+            plays.block.playback.pause{}
             plays.block.playback.seek{time = 0}
             local cue = "block." .. plays.block_id .. ".position@25f"
             local heard = plays.wait(cue, nil, 10)
@@ -247,7 +254,17 @@ fn a_wait_for_a_cue_hears_its_block_reach_it_once(cx: &mut TestAppContext) {
               again = again == nil and why, missing = missing, wrong = wrong}
             "#,
         ],
-        |cx, _| step(cx),
+        |cx, time| {
+            // Played once it waits for its cue, so paused and sought first,
+            // as slow as the machine is to start it.
+            if time == 0 {
+                let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+                assert!(set, "it set its cue");
+                let played = plays(cx, &path, &["do", "block.playback.play"]);
+                assert_eq!(played.status, 0, "{played:?}");
+            }
+            step(cx);
+        },
     );
     assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
     let heard = ran.json();

@@ -995,6 +995,10 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
             assert!(listens, "it listens");
             plays(cx, &path, &["open", "tests/fixtures/clip.mp4"]);
             playing(cx, true);
+            // Paused as soon as it plays: a busy machine may otherwise
+            // play the clip's two seconds to the end first.
+            plays(cx, &path, &["do", "block.playback.pause"]);
+            playing(cx, false);
             for command in [
                 &["do", "block.audio.volume_down"][..],
                 &["do", "block.audio.volume_up"],
@@ -1003,8 +1007,6 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
                 assert_eq!(plays(cx, &path, command).status, 0, "{command:?}");
                 cx.update(api::events::look);
             }
-            plays(cx, &path, &["do", "block.playback.play_pause"]);
-            playing(cx, false);
         },
     );
     assert_eq!(ran.status, 0, "{ran:?}");
@@ -1031,14 +1033,14 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
         [
             "block.playback.opened",
             "block.playback.playing",
+            "block.playback.pause",
+            "block.playback.paused",
             "block.audio.volume_down",
             "block.audio.volume_changed",
             "block.audio.volume_up",
             "block.audio.volume_changed",
             "block.audio.set_volume",
             "block.audio.volume_changed",
-            "block.playback.play_pause",
-            "block.playback.paused",
         ],
         "{heard:#?}"
     );
@@ -1304,17 +1306,30 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
         .unwrap();
     let block = id.to_string();
     let cue = format!("block.{block}.position@1s");
-    let from_the_start = ["-b", &block, "do", "block.playback.seek", "time=0"];
+    // Played from its start once the client listens, as slow as the
+    // machine is to start it, which may have played the clip to its end.
+    let from_the_start = |cx: &mut TestAppContext, time: usize| {
+        if time == 0 {
+            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
+            assert!(listens, "it listens");
+            plays(
+                cx,
+                &path,
+                &["-b", &block, "do", "block.playback.seek", "time=0"],
+            );
+            plays(cx, &path, &["-b", &block, "do", "block.playback.play"]);
+        }
+        step(cx);
+    };
 
     // Among a window's events, though the block is another's: a window of
     // its own, where nothing else happens.
     plays(&mut cx, &path, &["window", "new"]);
-    plays(&mut cx, &path, &from_the_start);
     let ran = plays_while(
         &mut cx,
         &path,
         &["--json", "-w", "2", "events", "--cue", &cue, "--count", "1"],
-        |cx, _| step(cx),
+        from_the_start,
     );
     assert_eq!(ran.status, 0, "{ran:?}");
     let heard = ran.json();
@@ -1322,12 +1337,13 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
     assert_eq!(heard["payload"]["block_id"], json!(block));
     assert!(heard["payload"]["time"].as_f64().unwrap() >= 1.0, "{ran:?}");
 
-    plays(&mut cx, &path, &from_the_start);
+    let gone = wait_until(&mut cx, |cx| cx.update(api::events::listeners) == 0);
+    assert!(gone, "the last client stopped listening");
     let ran = plays_while(
         &mut cx,
         &path,
         &["wait", &cue, "--timeout", "10"],
-        |cx, _| step(cx),
+        from_the_start,
     );
     assert_eq!(ran.status, 0, "{ran:?}");
     assert!(ran.out.starts_with(&format!("{cue} window_id=")), "{ran:?}");

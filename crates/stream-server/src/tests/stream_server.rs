@@ -15,6 +15,7 @@ use ffmpeg_next as ffmpeg;
 
 use crate::encode::Colors;
 use crate::http;
+use crate::testing::eventually;
 use crate::{
     AudioCodec, AudioPlan, CastRequest, Container, Delivery, Error, MediaInfo, Pick, Profile,
     Segments, Server, Source, SubtitleSource, VideoCodec, VideoPlan,
@@ -1147,7 +1148,11 @@ fn serves_a_file_that_never_says_how_long_it_is_as_the_device_plays_it() {
     let playlist = sibling(&cast.url(), "video.m3u8");
     assert!(get(&playlist).text().contains("#EXT-X-MEDIA-SEQUENCE:0"));
     // A device slow to ask for the first segment finds the file still
-    // waiting at its start, not played through without it.
+    // waiting at its start, not played through without it: three made,
+    // however long they take, then no more.
+    assert!(eventually(
+        || segment_names(&get(&playlist).text()).len() >= 3
+    ));
     std::thread::sleep(std::time::Duration::from_millis(300));
     let listed = get(&playlist).text();
     assert_eq!(segment_names(&listed), ["0.ts", "1.ts", "2.ts"], "{listed}");

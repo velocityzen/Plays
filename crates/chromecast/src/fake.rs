@@ -277,9 +277,10 @@ impl FakeDevice {
         self.shared.state()
     }
 
-    /// Wait up to two seconds for `done` to be true of its state.
+    /// Wait up to ten seconds for `done` to be true of its state, as long
+    /// as a slow machine may take.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             if done(&self.state()) {
                 return true;

@@ -7,11 +7,14 @@
 //! - HDR converted for a device: a frame's rows (`HdrRows`)
 //!
 //! And for tests that re-encode, whether they can here (`encodes_here`);
-//! and for tests that make media, the `ffmpeg` tool (`ffmpeg`).
+//! for tests that make media, the `ffmpeg` tool (`ffmpeg`); and for tests
+//! waiting on what a slow machine takes its time over, `eventually`.
 
 use std::process::Command;
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
 use ffmpeg::ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
@@ -49,6 +52,18 @@ pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
         );
     }
     here
+}
+
+/// Wait up to ten seconds for `done`, as long as a slow machine may take.
+pub fn eventually(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        if Instant::now() > deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    true
 }
 
 /// The `ffmpeg` tool, reading no keys: given the terminal, as `status()`

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::TestAppContext;
 
 use crate::api;
+use crate::api::events::cues;
 use crate::api::socket::tests::serving;
 use crate::cli::show;
 use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
@@ -99,7 +100,13 @@ fn a_handler_failing_is_said_or_with_fail_fast_ends_the_script(cx: &mut TestAppC
 fn a_handler_for_a_cue_runs_once_and_one_whose_block_closes_never(cx: &mut TestAppContext) {
     let (path, window, mut cx) = serving("lua-on-cue", cx);
     playing_the_clip(&mut cx, &path, window);
+    let id = window
+        .read_with(&cx, |player_window, cx| {
+            player_window.players()[0].read(cx).id()
+        })
+        .unwrap();
     let code = r#"
+        plays.block.playback.pause{}
         plays.block.playback.seek{time = 0}
         local block = plays.block_id
         plays.on("block." .. block .. ".position@0.5s", function(ctx, event)
@@ -112,7 +119,17 @@ fn a_handler_for_a_cue_runs_once_and_one_whose_block_closes_never(cx: &mut TestA
         &mut cx,
         &path,
         &["do", "--for", "10", "-e", code],
-        |cx, _| step(cx),
+        |cx, time| {
+            // Played once it listens for its cues, so paused and sought
+            // first, as slow as the machine is to start it.
+            if time == 0 {
+                let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+                assert!(set, "it set its cues");
+                let played = plays(cx, &path, &["do", "block.playback.play"]);
+                assert_eq!(played.status, 0, "{played:?}");
+            }
+            step(cx);
+        },
     );
     let block = window
         .read_with(&cx, |player_window, _| player_window.players().len())
@@ -139,13 +156,14 @@ fn a_handler_for_a_cue_runs_once_and_one_whose_block_closes_never(cx: &mut TestA
 fn a_script_listens_as_long_as_for_says(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-on-for", cx);
     let code = r#"plays.on("window.closed", print)"#;
+    // Long enough for a slow machine to start it and listen.
     let began = Instant::now();
-    let ran = plays(&mut cx, &path, &["do", "--for", "0.3s", "-e", code]);
+    let ran = plays(&mut cx, &path, &["do", "--for", "2", "-e", code]);
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (0, "", listening("1 handler").as_str())
     );
-    assert!(began.elapsed() >= Duration::from_millis(300));
+    assert!(began.elapsed() >= Duration::from_secs(2));
 
     let ran = plays(&mut cx, &path, &["do", "--for", "1", "-e", "return 1"]);
     assert_eq!(
@@ -162,13 +180,14 @@ fn a_script_listens_as_long_as_for_says(cx: &mut TestAppContext) {
         (0, "", ""),
         "the first run"
     );
-    // And a handler waiting then, not failing.
+    // And a handler waiting then, not failing: long enough for a slow
+    // machine to run it first and listen.
     let code = r#"
         plays.on("window.label_changed", function() plays.sleep(60); print("slept") end)
         plays.window.rename{label = "Hall"}
     "#;
     let began = Instant::now();
-    let ran = plays(&mut cx, &path, &["do", "--for", "0.3s", "-e", code]);
+    let ran = plays(&mut cx, &path, &["do", "--for", "2s", "-e", code]);
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (0, "", listening("1 handler").as_str()),

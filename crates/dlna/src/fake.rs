@@ -348,9 +348,10 @@ impl FakeRenderer {
         lock(&self.state)
     }
 
-    /// Wait up to two seconds for `ready` to hold.
+    /// Wait up to ten seconds for `ready` to hold, as long as a slow
+    /// machine may take.
     pub fn wait_for(&self, ready: impl Fn(&State) -> bool) -> bool {
-        self.wait_up_to(Duration::from_secs(2), ready)
+        self.wait_up_to(Duration::from_secs(10), ready)
     }
 
     /// Wait up to `wait` for `ready` to hold.

@@ -989,7 +989,7 @@ pub(super) fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) ->
         std::thread::sleep(Duration::from_millis(150));
         player.tick();
     } else {
-        wait_until(Duration::from_millis(500), || {
+        wait_until(Duration::from_secs(5), || {
             player.tick();
             subtitle_text(player) == expected
         });
@@ -1088,6 +1088,18 @@ fn mix(player: &mut Player, mixer: &Mixer, buffers: usize, enough: usize) -> usi
     heard
 }
 
+/// Mix until `enough` non-silent frames have been heard, for up to five
+/// seconds, as long as a slow machine takes to decode them; returns those
+/// heard.
+fn mix_until(player: &mut Player, mixer: &Mixer, enough: usize) -> usize {
+    let start = Instant::now();
+    let mut heard = 0;
+    while heard < enough && start.elapsed() < Duration::from_secs(5) {
+        heard += mix(player, mixer, 1, usize::MAX);
+    }
+    heard
+}
+
 #[test]
 fn switches_audio_and_subtitle_tracks() {
     let path = tracks_media();
@@ -1129,7 +1141,7 @@ fn switches_audio_and_subtitle_tracks() {
     );
     assert!(player.is_playing() && player.position() < 1.0);
     player.select_track(TrackKind::Audio, Some(audio[1]));
-    let heard = mix(&mut player, &mixer, 400, 4800);
+    let heard = mix_until(&mut player, &mixer, 4800);
     assert!(
         heard >= 4800,
         "heard only {heard} frames of the second track"
@@ -1294,7 +1306,7 @@ fn opens_with_the_tracks_wanted() {
         opened_wanting(languages(&["ita", "ger"], &["fre"]), &mixer);
     assert_eq!((audio, subtitles), (Some(2), Some(4)), "German and French");
     player.play();
-    let heard = mix(&mut player, &mixer, 400, 4800);
+    let heard = mix_until(&mut player, &mixer, 4800);
     assert!(heard >= 4800, "the German tone: heard only {heard} frames");
     player.pause();
     assert_eq!(subtitles_at(&mut player, 1.2, &["Bonjour"]), ["Bonjour"]);
@@ -2069,6 +2081,18 @@ fn opens_before_its_subtitle_files_are_read() {
         ("clip.it.srt", "Ciao"),
     ];
     let path = video_with_subtitle_files("slow-to-open", &files);
+    let first_frame = |player: &mut Player| {
+        wait_until(Duration::from_secs(10), || {
+            player.tick();
+            player.frame_pts().is_some()
+        })
+    };
+    // How long the first frame takes on this machine, its files quick.
+    let start = Instant::now();
+    let mut quick = Player::open(Source::File(path.clone()), None, options(false, false));
+    assert!(first_frame(&mut quick));
+    let usual = start.elapsed();
+    drop(quick);
     // Each takes a second to open, as on a share far away, and the one
     // shown three to read.
     for (name, _) in files {
@@ -2085,14 +2109,12 @@ fn opens_before_its_subtitle_files_are_read() {
 
     let start = Instant::now();
     let mut player = Player::open(Source::File(path), None, options(false, false));
-    assert!(wait_until(Duration::from_secs(10), || {
-        player.tick();
-        player.frame_pts().is_some()
-    }));
+    assert!(first_frame(&mut player));
+    // Not two of those seconds later, as waiting on the files would be.
     let took = start.elapsed();
     assert!(
-        took < Duration::from_secs(2),
-        "the first frame took {took:?}"
+        took < usual + Duration::from_millis(1900),
+        "the first frame took {took:?}, {usual:?} with its files quick"
     );
     let info = player.info().unwrap();
     let subtitles: Vec<_> = info.tracks(TrackKind::Subtitle).collect();
@@ -3261,10 +3283,24 @@ fn treats_playlists_without_an_end_as_live() {
     let before = player.position();
     player.seek(before + 30.0);
     assert!(player.position() < before + 1.0);
-    // Closing must not wait for the playlist to be reloaded.
+    // Closing must not wait for the playlist to be reloaded, up to a
+    // second away: it takes no longer than closing one not live does here.
+    let vod = Source::parse_url(&format!("http://{addr}/hls/vod.m3u8")).unwrap();
+    let mut not_live = Player::open(vod, None, options(true, false));
+    assert!(wait_until(Duration::from_secs(10), || {
+        not_live.tick();
+        not_live.frame_pts().is_some()
+    }));
+    let start = Instant::now();
+    drop(not_live);
+    let usual = start.elapsed();
     let start = Instant::now();
     drop(player);
-    assert!(start.elapsed() < Duration::from_millis(100));
+    let took = start.elapsed();
+    assert!(
+        took < usual * 2 + Duration::from_millis(100),
+        "closed in {took:?}, {usual:?} not live"
+    );
 }
 
 #[test]

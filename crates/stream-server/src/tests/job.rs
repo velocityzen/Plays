@@ -5,6 +5,7 @@ use super::*;
 use crate::CastRequest;
 use crate::plan::plan;
 use crate::profile::{AudioCodec, Profile};
+use crate::testing::eventually;
 
 /// The tone, re-encoded to AC-3, in segments a tenth of a second long:
 /// ten of them.
@@ -213,9 +214,19 @@ fn a_job_cuts_segments_as_a_scan_finds_where_they_end() {
         let made = Mutex::default();
         thread::scope(|scope| {
             let job = scope.spawn(|| made_from(&media, &cuts, from, &made));
+            // Those whose ends are found, however long they take, then no
+            // more till the scan finds more.
+            assert!(
+                eventually(|| numbers(&made).len() >= 2 - from),
+                "from {from}"
+            );
             thread::sleep(Duration::from_millis(300));
             assert_eq!(numbers(&made), (from..2).collect::<Vec<_>>(), "from {from}");
             cuts.found_as(first(5), false);
+            assert!(
+                eventually(|| numbers(&made).len() >= 4 - from),
+                "from {from}"
+            );
             thread::sleep(Duration::from_millis(300));
             assert_eq!(numbers(&made), (from..4).collect::<Vec<_>>(), "from {from}");
             cuts.found_as(whole.clone(), true);
@@ -243,10 +254,11 @@ fn a_job_waiting_on_a_scan_stops() {
                     true
                 })
             });
-            thread::sleep(Duration::from_millis(300));
-            assert!(!job.is_finished(), "from {from}: waits");
             // The first's end known, the third not found.
             let made_first: &[usize] = if from == 0 { &[0] } else { &[] };
+            assert!(eventually(|| lock(&made).len() >= made_first.len()));
+            thread::sleep(Duration::from_millis(300));
+            assert!(!job.is_finished(), "from {from}: waits");
             assert_eq!(*lock(&made), made_first, "from {from}");
             stop.store(true, Ordering::Relaxed);
             let stopped = Instant::now();
@@ -289,24 +301,26 @@ fn its_playlists_are_made_once() {
     );
 }
 
-/// The segments kept once the job has stopped for now, and where the
-/// job started.
+/// The segments kept once the job has stopped for now, as far ahead of
+/// the one asked for as it goes, or at the end, and where the job started.
 fn settled(vod: &Vod) -> (Vec<usize>, Option<usize>) {
-    let mut last = None;
-    for _ in 0..200 {
+    let mut now = None;
+    let stopped = eventually(|| {
         let state = lock(&vod.state);
-        let now = (
-            state.segments.keys().copied().collect::<Vec<_>>(),
-            state.job.as_ref().map(|job| (job.from, job.next)),
-        );
-        drop(state);
-        if last.as_ref() == Some(&now) {
-            return (now.0, now.1.map(|(from, _)| from));
+        let waits = state
+            .job
+            .as_ref()
+            .is_none_or(|job| job.next > state.wanted + AHEAD);
+        if waits {
+            now = Some((
+                state.segments.keys().copied().collect(),
+                state.job.as_ref().map(|job| job.from),
+            ));
         }
-        last = Some(now);
-        thread::sleep(Duration::from_millis(20));
-    }
-    panic!("the job never settled");
+        waits
+    });
+    assert!(stopped, "the job never settled");
+    now.unwrap()
 }
 
 fn packet(output: usize, dts: i64, duration: i64) -> Out {

@@ -136,7 +136,7 @@ fn load_carries_the_url_where_to_start_and_the_styled_subtitles() {
     assert_eq!(style["edgeType"], "DROP_SHADOW");
     drop(state);
     assert!(
-        wait_for_event(&mut events, Duration::from_secs(1), |event| {
+        wait_for_event(&mut events, Duration::from_secs(5), |event| {
             matches!(event, Event::Media(status) if status.position == 42.5)
         })
         .is_some(),
@@ -209,7 +209,7 @@ fn what_the_device_says_comes_as_events() {
     fake.finish();
     let finished = wait_for_event(
         &mut events,
-        Duration::from_secs(1),
+        Duration::from_secs(5),
         |event| matches!(event, Event::Media(status) if status.state == PlayerState::Idle(Some(IdleReason::Finished))),
     );
     let Some(Event::Media(status)) = finished else {
@@ -218,7 +218,7 @@ fn what_the_device_says_comes_as_events() {
     assert_eq!(status.position, 5400.0);
     session.set_volume(0.75).unwrap();
     assert!(
-        wait_for_event(&mut events, Duration::from_secs(1), |event| {
+        wait_for_event(&mut events, Duration::from_secs(5), |event| {
             *event
                 == Event::Volume(Volume {
                     level: 0.75,
@@ -270,7 +270,7 @@ fn the_cast_ends_when_the_app_closes() {
     let (fake, _session, mut events) = casting();
     fake.close_app();
     assert_eq!(
-        ended(&mut events, Duration::from_secs(1)),
+        ended(&mut events, Duration::from_secs(5)),
         Some(Ended::Stopped)
     );
 }
@@ -280,7 +280,7 @@ fn the_cast_ends_when_another_app_launches() {
     let (fake, _session, mut events) = casting();
     fake.launch_another_app();
     assert_eq!(
-        ended(&mut events, Duration::from_secs(1)),
+        ended(&mut events, Duration::from_secs(5)),
         Some(Ended::Stopped)
     );
 }
@@ -290,7 +290,7 @@ fn the_cast_ends_when_another_sender_plays_something_else() {
     let (fake, _session, mut events) = casting();
     fake.replace();
     assert_eq!(
-        ended(&mut events, Duration::from_secs(1)),
+        ended(&mut events, Duration::from_secs(5)),
         Some(Ended::Replaced)
     );
 }

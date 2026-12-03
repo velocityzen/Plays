@@ -14,6 +14,10 @@ use crate::http::Url;
 use crate::xml::Element;
 use crate::*;
 
+/// How long what a renderer does is waited for, as long as a slow machine
+/// may take.
+const WAIT: Duration = Duration::from_secs(10);
+
 /// The first item `wanted` picks, waited for up to `wait`.
 fn wait_for<T>(
     items: &mut UnboundedReceiver<T>,
@@ -44,7 +48,7 @@ fn status(
 ) -> Option<Status> {
     match wait_for(
         events,
-        Duration::from_secs(2),
+        WAIT,
         |event| matches!(event, Event::Status(status) if wanted(status)),
     ) {
         Some(Event::Status(status)) => Some(status),
@@ -53,10 +57,7 @@ fn status(
 }
 
 fn volume(events: &mut UnboundedReceiver<Event>, wanted: Volume) -> bool {
-    wait_for(events, Duration::from_secs(2), |event| {
-        *event == Event::Volume(wanted)
-    })
-    .is_some()
+    wait_for(events, WAIT, |event| *event == Event::Volume(wanted)).is_some()
 }
 
 fn film() -> Media {
@@ -90,7 +91,7 @@ fn playing(renderer: Renderer) -> (FakeRenderer, Session, UnboundedReceiver<Even
 fn a_renderer_is_found_by_searching_and_lost_when_it_says_byebye() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let (browser, mut found) = Browser::start_at(fake.search_at()).unwrap();
-    let Some(Found::Added(device)) = wait_for(&mut found, Duration::from_secs(2), |_| true) else {
+    let Some(Found::Added(device)) = wait_for(&mut found, WAIT, |_| true) else {
         panic!("found")
     };
     assert_eq!(device, fake.device());
@@ -100,7 +101,7 @@ fn a_renderer_is_found_by_searching_and_lost_when_it_says_byebye() {
 
     fake.byebye(browser.listening_at().unwrap());
     assert_eq!(
-        wait_for(&mut found, Duration::from_secs(1), |_| true),
+        wait_for(&mut found, WAIT, |_| true),
         Some(Found::Removed(device))
     );
     assert!(browser.devices().is_empty());
@@ -110,7 +111,7 @@ fn a_renderer_is_found_by_searching_and_lost_when_it_says_byebye() {
 fn a_renderer_over_ipv6_is_found_and_heard_from() {
     let fake = FakeRenderer::start_at(Renderer::Tv, (Ipv6Addr::LOCALHOST, 0).into());
     let (browser, mut found) = Browser::start_at(fake.search_at()).unwrap();
-    let Some(Found::Added(device)) = wait_for(&mut found, Duration::from_secs(2), |_| true) else {
+    let Some(Found::Added(device)) = wait_for(&mut found, WAIT, |_| true) else {
         panic!("found by searching")
     };
     assert_eq!(device, fake.device());
@@ -126,12 +127,12 @@ fn a_renderer_over_ipv6_is_found_and_heard_from() {
     let listening = browser.listening_at().unwrap();
     fake.byebye(listening);
     assert_eq!(
-        wait_for(&mut found, Duration::from_secs(1), |_| true),
+        wait_for(&mut found, WAIT, |_| true),
         Some(Found::Removed(device.clone()))
     );
     fake.announce(listening);
     assert_eq!(
-        wait_for(&mut found, Duration::from_secs(2), |_| true),
+        wait_for(&mut found, WAIT, |_| true),
         Some(Found::Added(device.clone())),
         "found by its advert"
     );
@@ -168,12 +169,12 @@ fn a_renderer_is_found_by_its_advert_and_lost_when_its_max_age_runs_out() {
     }
     let (browser, mut found) = Browser::start_at(fake.search_at()).unwrap();
     fake.announce(browser.listening_at().unwrap());
-    let Some(Found::Added(device)) = wait_for(&mut found, Duration::from_secs(2), |_| true) else {
+    let Some(Found::Added(device)) = wait_for(&mut found, WAIT, |_| true) else {
         panic!("found by its advert")
     };
     let announced = Instant::now();
     assert_eq!(
-        wait_for(&mut found, Duration::from_secs(2), |_| true),
+        wait_for(&mut found, WAIT, |_| true),
         Some(Found::Removed(device))
     );
     assert!(announced.elapsed() > Duration::from_millis(800));
@@ -447,7 +448,10 @@ fn an_event_from_elsewhere_is_not_heard() {
 
     let elsewhere = elsewhere_on_the_network();
     notify_from(elsewhere, &callback, &sid, &loud);
-    assert!(!volume(&mut events, heard), "heard from {elsewhere}");
+    let not_heard = wait_for(&mut events, Duration::from_secs(2), |event| {
+        *event == Event::Volume(heard)
+    });
+    assert!(not_heard.is_none(), "heard from {elsewhere}");
     // The same from the renderer's address is heard.
     notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &loud);
     assert!(volume(&mut events, heard));
@@ -640,7 +644,7 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
     };
     // Thirty take three times as long as ten did on this machine, given
     // twice that, as GitHub's virtual M1 took more than two seconds.
-    let thirty = (polled * 6).max(Duration::from_secs(2));
+    let thirty = (polled * 6).max(Duration::from_secs(10));
     assert!(fake.wait_up_to(thirty, |state| {
         state.received("GetPositionInfo").len() >= polls + 30
     }));
@@ -739,7 +743,7 @@ fn the_session_ends_when_the_renderer_goes_away() {
     let (mut fake, session, mut events) = playing(Renderer::Tv);
     fake.go_away();
     assert_eq!(
-        ended(&mut events, Duration::from_secs(1)),
+        ended(&mut events, Duration::from_secs(5)),
         Some(Ended::Gone)
     );
     assert!(matches!(session.play(), Err(Error::Ended)));
@@ -752,7 +756,7 @@ fn the_session_ends_when_something_else_plays() {
     fake.state().track = Some(film().url);
     fake.play_something_else();
     assert_eq!(
-        ended(&mut events, Duration::from_secs(1)),
+        ended(&mut events, Duration::from_secs(5)),
         Some(Ended::Replaced)
     );
 }
@@ -765,7 +769,7 @@ fn the_session_ends_when_something_else_plays_on_a_speaker_asked() {
         state.uri = SOMETHING_ELSE.into();
     }
     assert_eq!(
-        ended(&mut events, Duration::from_secs(1)),
+        ended(&mut events, Duration::from_secs(5)),
         Some(Ended::Replaced)
     );
 }

@@ -1229,6 +1229,17 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
             .unwrap()
     });
     assert!(opened);
+    // Paused at its start while the cue is set, as a busy machine may
+    // otherwise play past it first, and played once it's set.
+    let run = |cx: &mut VisualTestContext, invocation| {
+        let ran = TestAppContext::update(cx, |cx| api::run(invocation, cx));
+        assert!(ran.is_ok(), "{ran:?}");
+    };
+    run(&mut cx, Invocation::new("block.playback.pause"));
+    run(
+        &mut cx,
+        Invocation::new("block.playback.seek").with_args(json!({"time": 0})),
+    );
     let block = window
         .read_with(&cx, |player_window, cx| {
             player_window.players()[0].read(cx).id()
@@ -1254,6 +1265,7 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
         },
     );
     assert_eq!(set.unwrap()["block"], json!(block));
+    run(&mut cx, Invocation::new("block.playback.play"));
     for _ in 0..100 {
         if hearing.is_finished() {
             break;
