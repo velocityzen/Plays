@@ -203,7 +203,9 @@ don't allow is in [docs/failures.md](docs/failures.md).
   Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound.
 - Casting re-encodes video only with a hardware encoder.
-- Cast text subtitles not drawn into the video keep only rough places.
+- Cast text subtitles not drawn into the video go only to the third of
+  the picture they're in, except WebVTT, TTML, MP4 timed text and CEA-708
+  cues, which keep their boxes.
 - Repackaged, Dolby Vision keeps its own signalling only in HLS of
   fragmented MP4; else it goes as HDR10 or HLG.
 - AirPlay speakers with a password, and several speakers as a group,
