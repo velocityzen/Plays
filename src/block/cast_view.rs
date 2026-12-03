@@ -111,6 +111,7 @@ impl BlockControlsView {
         }
         let button = Button::icon("cast", "cast")
             .overlay()
+            .tooltip("Play On")
             .selected(block.plays_elsewhere(cx))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.controls.cast_open = !this.controls.cast_open;

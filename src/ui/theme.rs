@@ -432,6 +432,9 @@ pub mod panel {
     pub const OVERLAY_PADDING: [Pixels; 3] = [px(8.), px(12.), px(16.)];
     /// Above and below a note's line; across, it has its size's padding.
     pub const NOTE_PADDING_Y: Pixels = px(4.);
+    /// Either side of a tooltip's line: a small note's padding is less than
+    /// its pill's rounding, which would crowd the text into the curve.
+    pub const TOOLTIP_PADDING_X: Pixels = px(14.);
     /// Between notes shown at once: the one that an update is ready, and
     /// one on what a shortcut did.
     pub const NOTES_GAP: Pixels = px(8.);

@@ -4,7 +4,7 @@ use gpui::{
     transparent_black, white,
 };
 
-use super::{ClickHandler, ComponentSize, ControlFrame, Icon, Sizable};
+use super::{ClickHandler, ComponentSize, ControlFrame, Icon, Sizable, Tooltip};
 use crate::ui::theme::controls::{
     BUTTON_ICON, DISABLED, FILLED_ACTIVE, FILLED_HOVER, HEIGHT, SECONDARY, TINT, TINT_ACTIVE,
     TINT_HOVER, WIDE_PADDING,
@@ -44,8 +44,9 @@ pub enum IconSide {
 /// A button: a label with an icon on either side if it has one, and
 /// optionally its keyboard shortcut after the label; or just an icon
 /// ([`Button::icon`]). It can show as selected (pressed in, or on) and as
-/// disabled. Size and place it like a `div`; styles set on it win over its
-/// own. A label too long for a width set on it is cut short.
+/// disabled, and say what it does while the mouse rests on it
+/// ([`Button::tooltip`]). Size and place it like a `div`; styles set on it
+/// win over its own. A label too long for a width set on it is cut short.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -60,6 +61,7 @@ pub struct Button {
     overlay: bool,
     selected: bool,
     disabled: bool,
+    tooltip: Option<Tooltip>,
     on_click: Option<ClickHandler>,
     style: StyleRefinement,
 }
@@ -93,6 +95,7 @@ impl Button {
             overlay: false,
             selected: false,
             disabled: false,
+            tooltip: None,
             on_click: None,
             style: StyleRefinement::default(),
         }
@@ -173,6 +176,12 @@ impl Button {
     /// Dimmed, and clicks do nothing.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// What it does, said while the mouse rests on it, though disabled.
+    pub fn tooltip(mut self, tooltip: impl Into<Tooltip>) -> Self {
+        self.tooltip = Some(tooltip.into());
         self
     }
 
@@ -315,6 +324,7 @@ impl RenderOnce for Button {
             overlay,
             selected,
             disabled,
+            tooltip,
             on_click,
             style,
         } = self;
@@ -374,6 +384,9 @@ impl RenderOnce for Button {
             .children(shortcut)
             .children(after)
             .children(mark)
+            .when_some(tooltip, |this, tooltip| {
+                this.tooltip(move |_, cx| tooltip.view(cx))
+            })
             .map(|this| {
                 if disabled {
                     return this.opacity(DISABLED);
@@ -392,3 +405,7 @@ impl RenderOnce for Button {
         button
     }
 }
+
+#[cfg(test)]
+#[path = "tests/button.rs"]
+mod tests;

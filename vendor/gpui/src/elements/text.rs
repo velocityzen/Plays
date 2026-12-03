@@ -926,6 +926,8 @@ impl Element for InteractiveText {
                         build_tooltip,
                         check_is_hovered,
                         check_is_hovered_during_prepaint,
+                        // Plays: placed by the mouse, as a run of text can wrap.
+                        None,
                         window,
                     );
                 }

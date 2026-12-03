@@ -76,7 +76,7 @@ pub const COMMANDS: &[Spec] = &[
     .needs_target(),
     Spec::custom(
         "block.close",
-        "Close File",
+        "Close Block",
         "Close the block's file. The window stays, empty after the last.",
         Scope::Block,
         close,

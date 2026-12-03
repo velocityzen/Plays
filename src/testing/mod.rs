@@ -243,6 +243,23 @@ pub fn painted(cx: &mut VisualTestContext) -> Vec<(SharedString, Bounds<Pixels>)
     cx.update(|window, _| window.painted_text())
 }
 
+/// What the tooltip of the element tagged `selector` says, a line each,
+/// once the mouse has rested on it as long as gpui waits to show one;
+/// nothing if it has none.
+pub fn tooltip(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {
+    hover(cx, selector);
+    cx.executor().advance_clock(Duration::from_millis(1100));
+    cx.run_until_parked();
+    let Some(tooltip) = shows(cx, "tooltip").then(|| find(cx, "tooltip")) else {
+        return Vec::new();
+    };
+    painted(cx)
+        .into_iter()
+        .filter(|(_, at)| tooltip.contains(&at.center()))
+        .map(|(text, _)| text.to_string())
+        .collect()
+}
+
 /// Whether the menu row tagged `selector` is checked: drawn with a ✓.
 pub fn checked(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     let row = find(cx, selector);

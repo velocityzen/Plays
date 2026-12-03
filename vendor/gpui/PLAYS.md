@@ -625,6 +625,16 @@ stopped short by its border's width. `Styled::overflow_clip_content_box`
 padding, as CSS's `overflow-clip-margin: content-box`, so what scrolls
 doesn't show in the padding.
 
+`src/elements/div.rs`: a tooltip shows once the mouse has rested a second
+(`TOOLTIP_SHOW_DELAY`), not half of one, so none shows as the mouse passes
+over a row of buttons. A div's tooltip is placed by the div, not the
+mouse, wherever on it the mouse is: `register_tooltip_mouse_handlers`
+takes the div's bounds, which `AnyTooltip::anchor` (`src/app.rs`) carries,
+and `src/window.rs` centers it `TOOLTIP_GAP` (8 px) under them, or over
+them with no room under them, and as far inside the window's sides
+(`anchored_tooltip_bounds`). Text's tooltips (`src/elements/text.rs`) have
+no anchor, and go by the mouse, as before.
+
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.
 

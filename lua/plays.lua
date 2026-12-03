@@ -414,7 +414,7 @@ function plays.exec.start(argv, options) end
 ---| "block.ls" # List Blocks
 ---| "block.inspect" # Inspect Block
 ---| "block.focus" # Go to Block
----| "block.close" # Close File
+---| "block.close" # Close Block
 ---| "block.close_all" # Close All Files
 ---| "block.close_others" # Close Other Files
 ---| "block.focus.left" # Focus Block to the Left
@@ -1506,7 +1506,7 @@ do
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
-  ---**Close File**
+  ---**Close Block**
   ---
   ---Close the block's file. The window stays, empty after the last.
   ---@param args? plays.OnBlock
@@ -4244,7 +4244,7 @@ do
   ---@return string? why Why not, if it failed.
   function node.focus() end
 
-  ---**Close File**
+  ---**Close Block**
   ---
   ---Close the block's file. The window stays, empty after the last.
   ---@return true? ok

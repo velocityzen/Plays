@@ -19,10 +19,11 @@ use crate::media::decoder::MediaInfo;
 use crate::media::player::LIVE_NEAR;
 use crate::settings::Settings;
 use crate::ui::components::{
-    Badge, Button, ComponentSize, Panel, Popover, Sizable, Slide, Slider, SliderEvent,
+    Badge, Button, ComponentSize, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
 };
 use crate::ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
 use crate::ui::theme::{Theme, controls, overlay, panel};
+use crate::{api, hotkeys};
 
 /// The controls' panel is small: it is short, and has buttons close to its
 /// corners.
@@ -360,6 +361,7 @@ impl BlockControlsView {
                 this.child(
                     Button::icon("loop", "loop")
                         .overlay()
+                        .tooltip(command_tooltip("block.playback.loop.toggle", cx))
                         .icon_color(overlay::text_muted())
                         .selected(looping)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -371,6 +373,7 @@ impl BlockControlsView {
                 this.child(
                     Button::icon("mute", volume_icon)
                         .overlay()
+                        .tooltip(command_tooltip("block.audio.mute.toggle", cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send("block.audio.mute.toggle", Value::Null, cx);
                         })),
@@ -379,9 +382,11 @@ impl BlockControlsView {
             .when(shows(Control::Volume), |this| {
                 this.child(
                     div()
+                        .id("volume-area")
                         .w(VOLUME_WIDTH)
                         .pr_1()
                         .debug_selector(|| "volume".into())
+                        .tooltip(|_, cx| Tooltip::new("Volume").view(cx))
                         .child(
                             Slider::new(
                                 "volume",
@@ -410,6 +415,7 @@ impl BlockControlsView {
         let subtitles_on = info.subtitle_track.is_some();
         let button = Button::icon("tracks", "subtitles")
             .overlay()
+            .tooltip("Tracks")
             .selected(subtitles_on)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.controls.tracks_open = !this.controls.tracks_open;
@@ -426,6 +432,14 @@ impl BlockControlsView {
                 cx.notify();
             }))
     }
+}
+
+/// What a control that runs `command` says while the mouse rests on it:
+/// the command's title, and its first key as Settings have it.
+pub(super) fn command_tooltip(command: &'static str, cx: &App) -> Tooltip {
+    let title = api::find(command).map_or(command, |spec| spec.title);
+    let keys = cx.global::<Settings>().hotkeys.keys(command);
+    Tooltip::new(title).keys(keys.first().map(|key| hotkeys::display(key)))
 }
 
 /// The name of the chapter at each point along the seek bar, from 0 to
@@ -463,6 +477,7 @@ fn render_transport(
             this.child(
                 Button::icon("previous", "previous")
                     .overlay()
+                    .tooltip(command_tooltip("block.playback.previous_file", cx))
                     .disabled(!block.has_beside(-1))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.send("block.playback.previous_file", Value::Null, cx);
@@ -473,6 +488,7 @@ fn render_transport(
             this.child(
                 Button::icon("skip-back", "skip-back")
                     .overlay()
+                    .tooltip(command_tooltip("block.playback.seek_backward", cx))
                     .disabled(fixed)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.send("block.playback.seek_backward", Value::Null, cx);
@@ -482,6 +498,7 @@ fn render_transport(
         .child(
             Button::icon("play", play_icon)
                 .overlay()
+                .tooltip(command_tooltip("block.playback.play_pause", cx))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.send("block.playback.play_pause", Value::Null, cx);
                 })),
@@ -490,6 +507,7 @@ fn render_transport(
             this.child(
                 Button::icon("skip-forward", "skip-forward")
                     .overlay()
+                    .tooltip(command_tooltip("block.playback.seek_forward", cx))
                     .disabled(fixed)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.send("block.playback.seek_forward", Value::Null, cx);
@@ -500,6 +518,7 @@ fn render_transport(
             this.child(
                 Button::icon("next", "next")
                     .overlay()
+                    .tooltip(command_tooltip("block.playback.next_file", cx))
                     .disabled(!block.has_beside(1))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.send("block.playback.next_file", Value::Null, cx);

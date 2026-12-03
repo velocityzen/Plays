@@ -2757,7 +2757,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 - Returns: nothing.
 - Events: [`window.active_changed`](#windowactive_changed), [`block.active_changed`](#blockactive_changed).
 
-#### Close File
+#### Close Block
 
 `block.close`: Close the block's file. The window stays, empty after the last.
 
@@ -3012,7 +3012,7 @@ A block closed, and the file in it.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.quit`](#appquit), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), [`block.close`](#close-file), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), or Plays quitting.
+- Caused by: [`app.quit`](#appquit), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), or Plays quitting.
 
 #### block.label_changed
 
@@ -3033,7 +3033,7 @@ Keys go to another block in a window, or to none.
   - `window_id`, `window_title`: its window's.
   - `block_id`: The block's id; none if keys go to none.
   - `block_title`: Its title, as its header shows it; none without a block.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-file), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block or the mouse going to one.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block or the mouse going to one.
 
 ## Windows
 
@@ -3424,7 +3424,7 @@ Blocks came into a window, went, or changed places, or one filled it or stopped 
   - `window_id`, `window_title`: its window's.
   - `blocks`: The ids of its blocks, in the order its grid shows them.
   - `maximized`: The id of the block filling it; none if none does.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.close`](#close-file), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.move.left`](#move-block-left), [`block.move.right`](#move-block-right), [`block.move.up`](#move-block-up), [`block.move.down`](#move-block-down), [`block.zoom`](#maximize-block), [`block.move`](#move-block-to), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or files dropped on a window or picked when `window.open_files` or `window.open_url` asks.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.move.left`](#move-block-left), [`block.move.right`](#move-block-right), [`block.move.up`](#move-block-up), [`block.move.down`](#move-block-down), [`block.zoom`](#maximize-block), [`block.move`](#move-block-to), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or files dropped on a window or picked when `window.open_files` or `window.open_url` asks.
 
 ## Casting
 

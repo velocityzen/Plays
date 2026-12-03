@@ -60,6 +60,31 @@ pub use prompts::*;
 
 pub(crate) const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1536.), px(864.));
 
+/// Plays: how far a tooltip keeps from the element it's for, under or over
+/// it, and from the window's sides.
+const TOOLTIP_GAP: Pixels = px(8.);
+
+/// Plays: where a tooltip of `size` goes for the element at `anchor`:
+/// centered under it, or over it where there's no room under it but is
+/// over it, kept `TOOLTIP_GAP` from it and inside the window across.
+fn anchored_tooltip_bounds(
+    anchor: Bounds<Pixels>,
+    size: Size<Pixels>,
+    window: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let below = anchor.bottom() + TOOLTIP_GAP;
+    let above = anchor.top() - TOOLTIP_GAP - size.height;
+    let y = if below + size.height > window.bottom() && above >= window.top() {
+        above
+    } else {
+        below
+    };
+    let x = anchor.center().x - size.width / 2.;
+    let most = window.right() - TOOLTIP_GAP - size.width;
+    let x = cmp::max(window.left() + TOOLTIP_GAP, cmp::min(x, most));
+    Bounds::new(point(x, y), size)
+}
+
 /// Represents the two different phases when dispatching events.
 #[derive(Default, Copy, Clone, Debug, Eq, PartialEq)]
 pub enum DispatchPhase {
@@ -2168,6 +2193,12 @@ impl Window {
                         tooltip_bounds.origin.y - tooltip_bounds.bottom() - window_bounds.bottom(),
                     );
                 }
+            }
+
+            // Plays: by the element it's for, where it says which, rather
+            // than by the mouse.
+            if let Some(anchor) = tooltip_request.tooltip.anchor {
+                tooltip_bounds = anchored_tooltip_bounds(anchor, tooltip_size, window_bounds);
             }
 
             // It's possible for an element to have an active tooltip while not being painted (e.g.

@@ -24,6 +24,7 @@ mod popover;
 mod segmented;
 mod slider;
 mod switch;
+mod tooltip;
 
 pub use badge::Badge;
 #[allow(unused_imports, reason = "for picking a variant or side at run time")]
@@ -38,6 +39,7 @@ pub use popover::Popover;
 pub use segmented::Segmented;
 pub use slider::{Slide, Slider, SliderEvent};
 pub use switch::Switch;
+pub use tooltip::Tooltip;
 
 use gpui::{App, ClickEvent, Styled, Window};
 

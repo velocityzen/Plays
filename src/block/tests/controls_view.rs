@@ -4,6 +4,7 @@ use super::{
     Chapter, Control, PRIORITY, behind_label, by_priority, clearance, fitting, height, row_width,
     time_label,
 };
+use crate::settings::Settings;
 use crate::testing::{self, fixture, shows};
 use crate::ui::components::ComponentSize;
 use crate::ui::theme::controls::HEIGHT;
@@ -194,4 +195,55 @@ fn a_narrow_block_shows_the_controls_wanted_most(cx: &mut TestAppContext) {
     assert_eq!(shown(&mut cx), ["play"], "play alone");
     cx.simulate_resize(size(px(900.), px(600.)));
     assert_eq!(shown(&mut cx).len(), 10, "and back");
+}
+
+#[gpui::test]
+fn each_control_says_what_it_does_and_its_keys_as_settings_have_them(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    cx.simulate_resize(size(px(900.), px(600.)));
+    assert_eq!(shown(&mut cx).len(), 10, "all");
+
+    let secondary = |key: &str| {
+        if cfg!(target_os = "macos") {
+            format!("⌘{key}")
+        } else {
+            format!("Ctrl+{key}")
+        }
+    };
+    let says = |cx: &mut VisualTestContext, control| testing::tooltip(cx, control);
+    assert_eq!(says(&mut cx, "play"), ["Play/Pause", "Space"]);
+    assert_eq!(says(&mut cx, "skip-back"), ["Seek Backward", "←"]);
+    assert_eq!(says(&mut cx, "skip-forward"), ["Seek Forward", "→"]);
+    assert_eq!(
+        says(&mut cx, "previous"),
+        ["Previous File", &secondary("←")],
+        "though there's none to go to"
+    );
+    assert_eq!(says(&mut cx, "next"), ["Next File", &secondary("→")]);
+    assert_eq!(says(&mut cx, "mute"), ["Mute/Unmute", &secondary("/")]);
+    let shift_l = if cfg!(target_os = "macos") {
+        "⇧⌘L"
+    } else {
+        "Ctrl+Shift+L"
+    };
+    assert_eq!(says(&mut cx, "loop"), ["Loop", shift_l]);
+    assert_eq!(says(&mut cx, "tracks"), ["Tracks"]);
+    assert_eq!(says(&mut cx, "volume"), ["Volume"]);
+
+    cx.update(|_, cx| {
+        Settings::update(cx, false, |settings| {
+            let hotkeys = &mut settings.hotkeys;
+            hotkeys.remove("block.playback.play_pause", "space");
+            hotkeys.remove("block.playback.play_pause", "p");
+            hotkeys.add("block.playback.play_pause", "k");
+        });
+    });
+    assert_eq!(says(&mut cx, "play"), ["Play/Pause", "K"], "changed");
 }

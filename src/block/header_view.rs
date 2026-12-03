@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::block::Block;
 use super::block_view::{BlockLayout, BlockView, Reveal};
+use super::controls_view::command_tooltip;
 use crate::media::decoder::MediaInfo;
 use crate::pip;
 use crate::ui::components::Button;
@@ -42,6 +43,14 @@ impl BlockHeaderView {
         } else {
             layout.maximized
         };
+        // Maximized or full screen, it says it puts the block back, which
+        // the same keys do.
+        let zoom = command_tooltip("block.zoom", cx);
+        let zoom = if expanded {
+            zoom.text("Restore Block")
+        } else {
+            zoom
+        };
         // Full screen hides the traffic lights.
         let under_traffic_lights =
             cfg!(target_os = "macos") && layout.top_left && !window.is_fullscreen();
@@ -73,17 +82,22 @@ impl BlockHeaderView {
             .when(
                 pip::supported() && block.player().frame().is_some() && !block.casts_picture(),
                 |this| {
-                    this.child(Button::icon("pip", "pip").overlay().selected(pip).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.send("block.picture_in_picture.toggle", Value::Null, cx);
-                        }),
-                    ))
+                    this.child(
+                        Button::icon("pip", "pip")
+                            .overlay()
+                            .selected(pip)
+                            .tooltip(command_tooltip("block.picture_in_picture.toggle", cx))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.send("block.picture_in_picture.toggle", Value::Null, cx);
+                            })),
+                    )
                 },
             )
             .when(!layout.alone, |this| {
                 this.child(
                     Button::icon("pop-out", "pop-out")
                         .overlay()
+                        .tooltip(command_tooltip("block.move_to_new_window", cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send("block.move_to_new_window", Value::Null, cx);
                         })),
@@ -92,6 +106,7 @@ impl BlockHeaderView {
             .child(
                 Button::icon("maximize", if expanded { "minimize" } else { "maximize" })
                     .overlay()
+                    .tooltip(zoom)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.send("block.zoom", Value::Null, cx);
                     })),
@@ -99,6 +114,7 @@ impl BlockHeaderView {
             .child(
                 Button::icon("close", "close")
                     .overlay()
+                    .tooltip(command_tooltip("block.close", cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.send("block.close", Value::Null, cx);
                     })),
@@ -159,3 +175,7 @@ fn details(info: &MediaInfo) -> String {
     parts.extend(info.audio_codec.clone());
     parts.join(" · ")
 }
+
+#[cfg(test)]
+#[path = "tests/header_view.rs"]
+mod tests;
