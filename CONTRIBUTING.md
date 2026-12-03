@@ -110,11 +110,15 @@ script/bundle-macos
   orange-yellow unless `--release` says it's a release, makes each
   format's document icon from `resources/file-types`, and signs the bundle
   ad hoc
-- `script/sign-macos APP` signs it with the Developer ID and the hardened
-  runtime, notarizes it and staples the ticket, as a release's is
-  (`sign-macos.yml`): the keychain's Developer ID Application identity,
-  and `NOTARY_PROFILE`, a profile `xcrun notarytool store-credentials`
-  saved
+- `script/sign-macos APP|DMG` signs it, or a DMG of it, with the
+  Developer ID, the app with the hardened runtime, notarizes it and
+  staples the ticket, as a release's are (`sign-macos.yml`): the
+  keychain's Developer ID Application identity, and `NOTARY_PROFILE`, a
+  profile `xcrun notarytool store-credentials` saved
+- A release's DMG is made with [dmgs](https://github.com/velocityzen/dmgs):
+  `dmgs create Plays.app resources/macos/dmg-background.tiff --icon-size
+  128`, the background a 640×400 TIFF at 1x and 2x, whose size is the
+  window's
 - Finder offers it under Open With once it's in `/Applications` or has
   been opened once
 
@@ -150,11 +154,10 @@ script/install-linux
 - On GitHub: a tag (the version) pushed releases its commit for every OS,
   or Actions → Release, run by hand with the tag and the OS, or all; it
   builds only once clippy and the tests pass on macOS and Linux (Actions →
-  Tests runs them alone), the macOS app signed and notarized in the
-  `macos-signing` environment, which only main and version tags can use
-  (Actions → Sign macOS signs main's without releasing); its notes are
-  `release.md`; `script/release
-  VERSION` sets the version, commits it with the notes, runs
+  Tests runs them alone), the macOS app and its DMG signed and notarized
+  in the `macos-signing` environment, which only main and version tags
+  can use (Actions → Sign macOS signs main's without releasing); its
+  notes are `release.md`; `script/release VERSION` sets the version, commits it with the notes, runs
   `script/check` on that commit, tags it and pushes once you say so;
   `script/feed add VERSION` signs the feed here and pushes it to `gh-pages`
 - `script/try-updates [FILE…]`: the debug build updates a stand-in from a

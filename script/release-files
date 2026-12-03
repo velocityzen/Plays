@@ -2,16 +2,18 @@
 # Make a release's files for one platform in OUT, at the version in
 # Cargo.toml:
 #
-#   script/release-files macos-aarch64 target/release/Plays.app dist
+#   script/release-files macos-aarch64 Plays.app dist Plays.dmg
+#   script/release-files linux-x86_64 target/release/plays dist
 #
 # - Plays-VERSION-PLATFORM.update: the whole update of the install at
 #   INSTALL, an app bundle or a binary
 # - Plays-FROM-to-VERSION-PLATFORM.update: a delta to it from each of the
 #   latest earlier releases on GitHub with a whole update for PLATFORM,
 #   DELTAS of them (3 if unset)
-# - Plays-VERSION-PLATFORM.zip (an app) or .tar.gz (Linux's binary): the
-#   install, as it's downloaded the first time; the binary in a folder of
-#   its name, with the installer, the desktop file and the icons
+# - Plays-VERSION-PLATFORM.dmg (an app) or .tar.gz (Linux's binary): the
+#   install, as it's downloaded the first time; for an app, DMG, a DMG of
+#   it signed as it is (.github/workflows/sign-macos.yml); the binary in a
+#   folder of its name, with the installer, the desktop file and the icons
 #   (resources/linux), for ./install to put them in place
 #
 # The release workflow (.github/workflows/release.yml) runs it for each
@@ -20,13 +22,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if [ $# -ne 3 ]; then
-    echo "usage: script/release-files PLATFORM INSTALL OUT" >&2
+# An app comes with its DMG; a binary is packed here.
+if ! { [ $# -eq 4 ] && [ -d "$2" ] && [ -f "$4" ]; } &&
+    ! { [ $# -eq 3 ] && [ -f "$2" ]; }; then
+    echo "usage: script/release-files PLATFORM APP OUT DMG" >&2
+    echo "       script/release-files PLATFORM BINARY OUT" >&2
     exit 2
 fi
 platform=$1
 install=$2
 out=$3
+dmg=${4:-}
 deltas=${DELTAS:-3}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 
@@ -69,8 +75,8 @@ for from in $earlier; do
 done
 
 download=Plays-$version-$platform
-if [ -d "$install" ]; then
-    ditto -c -k --keepParent "$install" "$out/$download.zip"
+if [ -n "$dmg" ]; then
+    cp "$dmg" "$out/$download.dmg"
 else
     folder=$work/$download
     mkdir "$folder"

@@ -1,23 +1,33 @@
 #!/usr/bin/env bash
-# Sign Plays.app with a Developer ID and the hardened runtime, notarize it
-# and staple the ticket, as a release ships it, then check Gatekeeper
-# takes it:
+# Sign Plays.app with a Developer ID and the hardened runtime, or a DMG of
+# it with the Developer ID, notarize it and staple the ticket, as a release
+# ships them, then check Gatekeeper takes it:
 #
 #   script/sign-macos target/release/Plays.app
+#   script/sign-macos Plays.dmg
 #
-# The identity is the keychain's "Developer ID Application" one, or
-# SIGN_IDENTITY, from SIGN_KEYCHAIN if set. notarytool's credentials are
-# NOTARY_PROFILE, a profile `xcrun notarytool store-credentials` saved in
-# the keychain, or else an App Store Connect API key: NOTARY_KEY (the .p8
-# file), NOTARY_KEY_ID and NOTARY_ISSUER. The Sign macOS workflow
-# (.github/workflows/sign-macos.yml) runs it for a release.
+# A DMG's app is to be signed and stapled first. The identity is the keychain's
+# "Developer ID Application" one, or SIGN_IDENTITY, from SIGN_KEYCHAIN if
+# set. notarytool's credentials are NOTARY_PROFILE, a profile `xcrun
+# notarytool store-credentials` saved in the keychain, or else an App Store
+# Connect API key: NOTARY_KEY (the .p8 file), NOTARY_KEY_ID and
+# NOTARY_ISSUER. The Sign macOS workflow (.github/workflows/sign-macos.yml)
+# runs it for a release.
 set -euo pipefail
 
-if [ $# -ne 1 ] || [ ! -d "$1" ]; then
-    echo "usage: script/sign-macos APP" >&2
+usage() {
+    echo "usage: script/sign-macos APP|DMG" >&2
     exit 2
+}
+if [ $# -ne 1 ]; then
+    usage
 fi
-app=$1
+target=${1%/}
+case $target in
+*.app) [ -d "$target" ] || usage ;;
+*.dmg) [ -f "$target" ] || usage ;;
+*) usage ;;
+esac
 identity=${SIGN_IDENTITY:-Developer ID Application}
 keychain=()
 if [ -n "${SIGN_KEYCHAIN:-}" ]; then
@@ -32,14 +42,23 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# The bundle as a whole, its one executable with it; the hardened runtime
-# needs no exceptions, as Plays makes no code as it runs and loads no
-# library it isn't built with. A secure timestamp, for notarizing.
-codesign --force --options runtime --timestamp --sign "$identity" ${keychain[@]+"${keychain[@]}"} "$app"
-codesign --verify --strict --deep --verbose=2 "$app"
+if [ "${target##*.}" = app ]; then
+    # The bundle as a whole, its one executable with it; the hardened
+    # runtime needs no exceptions, as Plays makes no code as it runs and
+    # loads no library it isn't built with. A secure timestamp, for
+    # notarizing.
+    codesign --force --options runtime --timestamp --sign "$identity" \
+        ${keychain[@]+"${keychain[@]}"} "$target"
+    codesign --verify --strict --deep --verbose=2 "$target"
+    ditto -c -k --keepParent "$target" "$work/Plays.zip"
+    submitted=$work/Plays.zip
+else
+    codesign --force --timestamp --sign "$identity" ${keychain[@]+"${keychain[@]}"} "$target"
+    codesign --verify --strict --verbose=2 "$target"
+    submitted=$target
+fi
 
-ditto -c -k --keepParent "$app" "$work/Plays.zip"
-xcrun notarytool submit "$work/Plays.zip" "${notary[@]}" --wait \
+xcrun notarytool submit "$submitted" "${notary[@]}" --wait \
     --output-format json >"$work/submitted.json"
 id=$(plutil -extract id raw "$work/submitted.json")
 status=$(plutil -extract status raw "$work/submitted.json")
@@ -50,8 +69,12 @@ if [ "$status" != Accepted ]; then
 fi
 echo "Notarized ($id)"
 
-# The ticket in the bundle, for a Mac that can't reach Apple the first
-# time it opens it.
-xcrun stapler staple "$app"
-xcrun stapler validate "$app"
-spctl --assess --type execute --verbose=2 "$app"
+# The ticket in it, for a Mac that can't reach Apple the first time it
+# opens it.
+xcrun stapler staple "$target"
+xcrun stapler validate "$target"
+if [ "${target##*.}" = app ]; then
+    spctl --assess --type execute --verbose=2 "$target"
+else
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$target"
+fi

@@ -2,8 +2,8 @@
 # (Actions → Release → Run workflow, on the commit to release), it takes the
 # tag and the OS the release is for, or all, as a fix for one OS is. Either
 # runs the tests on macOS and Linux (test.yml), then builds each of the
-# OS's platforms, the macOS app signed with the Developer ID, notarized
-# and stapled (sign-macos.yml, whose signing job alone has the
+# OS's platforms, the macOS app and its DMG signed with the Developer ID,
+# notarized and stapled (sign-macos.yml, whose signing jobs alone have the
 # certificate), makes their update files (script/release-files) and
 # publishes a GitHub release of them, its notes the committed release.md.
 # No key for the feed is here: the feed that points Plays at the release
@@ -178,7 +178,7 @@ jobs:
     uses: ./.github/workflows/sign-macos.yml
 
   # Packed once it's signed, notarized and stapled: an update is the app
-  # as it ships.
+  # as it ships, and the DMG is downloaded the first time.
   macos-files:
     name: macos-aarch64 update files
     needs: sign-macos
@@ -193,15 +193,17 @@ jobs:
         run: rustup toolchain install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: signed-app
+          pattern: signed-*
           path: ${{ runner.temp }}/signed
+          merge-multiple: true
       - name: Update files
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           ditto -x -k "$RUNNER_TEMP/signed/Plays.zip" "$RUNNER_TEMP/app"
-          script/release-files macos-aarch64 "$RUNNER_TEMP/app/Plays.app" dist
+          script/release-files macos-aarch64 "$RUNNER_TEMP/app/Plays.app" dist \
+            "$RUNNER_TEMP/signed/Plays.dmg"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: files-macos-aarch64

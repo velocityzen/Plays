@@ -141,10 +141,9 @@ FFmpeg built in. Plays updates itself from then on.
 
 ### macOS
 
-`Plays-VERSION-macos-aarch64.zip`, for Apple silicon: unzip it and open
-Plays.app, which offers to move itself to Applications. It isn't
-notarized yet: the first time, macOS asks you to allow it in System
-Settings → Privacy & Security → **Open Anyway**.
+`Plays-VERSION-macos-aarch64.dmg`, for Apple silicon: open it and drag
+Plays to Applications. It's signed with a Developer ID and notarized by
+Apple.
 
 Finder then offers it under **Open With**, and its Dock icon takes
 dropped files. Settings → Default Player makes it the default for the
