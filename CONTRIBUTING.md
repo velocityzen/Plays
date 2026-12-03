@@ -110,6 +110,11 @@ script/bundle-macos
   orange-yellow unless `--release` says it's a release, makes each
   format's document icon from `resources/file-types`, and signs the bundle
   ad hoc
+- `script/sign-macos APP` signs it with the Developer ID and the hardened
+  runtime, notarizes it and staples the ticket, as a release's is
+  (`sign-macos.yml`): the keychain's Developer ID Application identity,
+  and `NOTARY_PROFILE`, a profile `xcrun notarytool store-credentials`
+  saved
 - Finder offers it under Open With once it's in `/Applications` or has
   been opened once
 
@@ -145,7 +150,10 @@ script/install-linux
 - On GitHub: a tag (the version) pushed releases its commit for every OS,
   or Actions → Release, run by hand with the tag and the OS, or all; it
   builds only once clippy and the tests pass on macOS and Linux (Actions →
-  Tests runs them alone); its notes are `release.md`; `script/release
+  Tests runs them alone), the macOS app signed and notarized in the
+  `macos-signing` environment, which only main and version tags can use
+  (Actions → Sign macOS signs main's without releasing); its notes are
+  `release.md`; `script/release
   VERSION` sets the version, commits it with the notes, runs
   `script/check` on that commit, tags it and pushes once you say so;
   `script/feed add VERSION` signs the feed here and pushes it to `gh-pages`

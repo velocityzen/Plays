@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Sign Plays.app with a Developer ID and the hardened runtime, notarize it
+# and staple the ticket, as a release ships it, then check Gatekeeper
+# takes it:
+#
+#   script/sign-macos target/release/Plays.app
+#
+# The identity is the keychain's "Developer ID Application" one, or
+# SIGN_IDENTITY, from SIGN_KEYCHAIN if set. notarytool's credentials are
+# NOTARY_PROFILE, a profile `xcrun notarytool store-credentials` saved in
+# the keychain, or else an App Store Connect API key: NOTARY_KEY (the .p8
+# file), NOTARY_KEY_ID and NOTARY_ISSUER. The Sign macOS workflow
+# (.github/workflows/sign-macos.yml) runs it for a release.
+set -euo pipefail
+
+if [ $# -ne 1 ] || [ ! -d "$1" ]; then
+    echo "usage: script/sign-macos APP" >&2
+    exit 2
+fi
+app=$1
+identity=${SIGN_IDENTITY:-Developer ID Application}
+keychain=()
+if [ -n "${SIGN_KEYCHAIN:-}" ]; then
+    keychain=(--keychain "$SIGN_KEYCHAIN")
+fi
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+    notary=(--keychain-profile "$NOTARY_PROFILE")
+else
+    notary=(--key "${NOTARY_KEY:?NOTARY_PROFILE or NOTARY_KEY, NOTARY_KEY_ID and NOTARY_ISSUER}"
+        --key-id "${NOTARY_KEY_ID:?}" --issuer "${NOTARY_ISSUER:?}")
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The bundle as a whole, its one executable with it; the hardened runtime
+# needs no exceptions, as Plays makes no code as it runs and loads no
+# library it isn't built with. A secure timestamp, for notarizing.
+codesign --force --options runtime --timestamp --sign "$identity" "${keychain[@]}" "$app"
+codesign --verify --strict --deep --verbose=2 "$app"
+
+ditto -c -k --keepParent "$app" "$work/Plays.zip"
+xcrun notarytool submit "$work/Plays.zip" "${notary[@]}" --wait \
+    --output-format json >"$work/submitted.json"
+id=$(plutil -extract id raw "$work/submitted.json")
+status=$(plutil -extract status raw "$work/submitted.json")
+if [ "$status" != Accepted ]; then
+    echo "notarizing $id: $status" >&2
+    xcrun notarytool log "$id" "${notary[@]}" >&2 || true
+    exit 1
+fi
+echo "Notarized ($id)"
+
+# The ticket in the bundle, for a Mac that can't reach Apple the first
+# time it opens it.
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+spctl --assess --type execute --verbose=2 "$app"

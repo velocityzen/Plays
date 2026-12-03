@@ -2,10 +2,12 @@
 # (Actions → Release → Run workflow, on the commit to release), it takes the
 # tag and the OS the release is for, or all, as a fix for one OS is. Either
 # runs the tests on macOS and Linux (test.yml), then builds each of the
-# OS's platforms, makes their update files (script/release-files) and
+# OS's platforms, the macOS app signed with the Developer ID, notarized
+# and stapled (sign-macos.yml, whose signing job alone has the
+# certificate), makes their update files (script/release-files) and
 # publishes a GitHub release of them, its notes the committed release.md.
-# No key is here: the feed that points Plays at the release is signed and
-# pushed with script/feed add VERSION.
+# No key for the feed is here: the feed that points Plays at the release
+# is signed and pushed with script/feed add VERSION.
 name: Release
 
 on:
@@ -30,12 +32,12 @@ concurrency:
   group: release
 
 env:
-  # Every platform Plays is released for, and how it's built.
+  # The Linux platforms Plays is released for, each built here; macOS's,
+  # macos-aarch64, is built and signed by sign-macos.yml.
   PLATFORMS: >-
     [
-      {"os": "macos", "platform": "macos-aarch64", "runner": "macos-26", "install": "target/release/Plays.app"},
-      {"os": "linux", "platform": "linux-x86_64", "runner": "ubuntu-24.04", "install": "target/release/plays"},
-      {"os": "linux", "platform": "linux-aarch64", "runner": "ubuntu-24.04-arm", "install": "target/release/plays"}
+      {"os": "linux", "platform": "linux-x86_64", "runner": "ubuntu-24.04"},
+      {"os": "linux", "platform": "linux-aarch64", "runner": "ubuntu-24.04-arm"}
     ]
 
 jobs:
@@ -46,6 +48,8 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.release.outputs.matrix }}
+      linux: ${{ steps.release.outputs.linux }}
+      macos: ${{ steps.release.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,11 +109,20 @@ jobs:
             exit 1
           fi
           matrix=$(jq -c --arg os "$OS" '{include: map(select($os == "all" or .os == $os))}' <<<"$PLATFORMS")
-          if [ "$(jq '.include | length' <<<"$matrix")" -eq 0 ]; then
+          linux=$(jq '.include | length > 0' <<<"$matrix")
+          macos=false
+          if [ "$OS" = all ] || [ "$OS" = macos ]; then
+            macos=true
+          fi
+          if [ "$linux" = false ] && [ "$macos" = false ]; then
             echo "::error::there's no platform for $OS"
             exit 1
           fi
-          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
+          {
+            echo "matrix=$matrix"
+            echo "linux=$linux"
+            echo "macos=$macos"
+          } >>"$GITHUB_OUTPUT"
 
   # Clippy and the tests, on macOS and Linux: nothing is built or released
   # from a commit that fails them.
@@ -123,6 +136,7 @@ jobs:
   build:
     name: ${{ matrix.platform }}
     needs: [check, test]
+    if: needs.check.outputs.linux == 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -134,41 +148,71 @@ jobs:
           persist-credentials: false
       - name: Rust, as rust-toolchain.toml names it
         run: rustup toolchain install
-      - name: What FFmpeg is built with (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ninja pkgconf
-      - name: What Plays is built with (Linux)
-        if: runner.os == 'Linux'
+      - name: What Plays is built with
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
             libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
             libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb1-dev
-      # bundle-macos compiles the icon with Xcode 26's actool, a release's
-      # as it is.
-      - name: Build (macOS)
-        if: runner.os == 'macOS'
-        run: script/bundle-macos --release
-      - name: Build (Linux)
-        if: runner.os == 'Linux'
+      - name: Build
         run: script/build-ffmpeg && cargo build --release --locked
       - name: Update files
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PLATFORM: ${{ matrix.platform }}
-          INSTALL: ${{ matrix.install }}
-        run: script/release-files "$PLATFORM" "$INSTALL" dist
+        run: script/release-files "$PLATFORM" target/release/plays dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: files-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
 
+  sign-macos:
+    name: macos-aarch64
+    needs: [check, test]
+    if: needs.check.outputs.macos == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sign-macos.yml
+
+  # Packed once it's signed, notarized and stapled: an update is the app
+  # as it ships.
+  macos-files:
+    name: macos-aarch64 update files
+    needs: sign-macos
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-app
+          path: ${{ runner.temp }}/signed
+      - name: Update files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ditto -x -k "$RUNNER_TEMP/signed/Plays.zip" "$RUNNER_TEMP/app"
+          script/release-files macos-aarch64 "$RUNNER_TEMP/app/Plays.app" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-macos-aarch64
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: Publish
-    needs: build
+    needs: [build, macos-files]
+    # The OS not released has its jobs skipped.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     permissions:
       # To tag the commit, make the release and upload its files.

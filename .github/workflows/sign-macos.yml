@@ -1,0 +1,103 @@
+# Plays.app for macOS as a release ships it: built, then signed with the
+# Developer ID and the hardened runtime, notarized and stapled
+# (script/sign-macos). The Release workflow calls it; run by hand (Actions
+# → Sign macOS → Run workflow) on main, it signs main's app without
+# releasing, its signed-app artifact to download and open as a release's
+# would be.
+#
+# The build runs Cargo, so third-party build scripts, with no secrets. The
+# signing job, in the macos-signing environment, which only main and
+# version tags can use, builds nothing: it has the certificate (a .p12,
+# DEVELOPER_ID_P12 in base64, and DEVELOPER_ID_P12_PASSWORD) and the App
+# Store Connect API key notarytool takes (NOTARY_KEY, the .p8's text,
+# NOTARY_KEY_ID and NOTARY_ISSUER).
+name: Sign macOS
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      - name: What FFmpeg is built with
+        run: brew install ninja pkgconf
+      # bundle-macos compiles the icon with Xcode 26's actool, a release's
+      # as it is, and signs the app ad hoc.
+      - name: Build
+        run: script/bundle-macos --release
+      # Zipped, as an artifact keeps no permissions or links.
+      - name: The app, zipped
+        run: ditto -c -k --keepParent target/release/Plays.app Plays.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-app
+          path: Plays.zip
+          if-no-files-found: error
+
+  sign:
+    name: Sign and notarize
+    needs: build
+    runs-on: macos-26
+    environment: macos-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-app
+          path: ${{ runner.temp }}/unsigned
+      # The certificate in a keychain of its own, for codesign alone, and
+      # the API key in a file only this user reads.
+      - name: The certificate and the API key
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
+        run: |
+          umask 077
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          password=$(openssl rand -base64 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$P12" | base64 --decode >"$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          printf '%s\n' "$NOTARY_KEY_TEXT" >"$RUNNER_TEMP/notary.p8"
+      - name: Sign, notarize and staple
+        env:
+          SIGN_KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
+          NOTARY_KEY: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          ditto -x -k "$RUNNER_TEMP/unsigned/Plays.zip" "$RUNNER_TEMP/app"
+          script/sign-macos "$RUNNER_TEMP/app/Plays.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/app/Plays.app" Plays.zip
+      - name: The keychain and the key, gone
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-app
+          path: Plays.zip
+          if-no-files-found: error
