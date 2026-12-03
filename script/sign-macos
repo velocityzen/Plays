@@ -35,7 +35,7 @@ trap 'rm -rf "$work"' EXIT
 # The bundle as a whole, its one executable with it; the hardened runtime
 # needs no exceptions, as Plays makes no code as it runs and loads no
 # library it isn't built with. A secure timestamp, for notarizing.
-codesign --force --options runtime --timestamp --sign "$identity" "${keychain[@]}" "$app"
+codesign --force --options runtime --timestamp --sign "$identity" ${keychain[@]+"${keychain[@]}"} "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
 
 ditto -c -k --keepParent "$app" "$work/Plays.zip"
