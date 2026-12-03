@@ -1,3 +1,11 @@
+<p align="center">
+  <img src="docs/images/icon.png" width="128" height="128" alt="Plays">
+</p>
+
+<p align="center">
+  <img src="docs/images/windows.webp" width="1000" height="286" alt="Two Plays windows: one playing The General (1926), the other six videos at once">
+</p>
+
 # Plays
 
 A video and audio player for macOS and Linux that plays many files at once,
