@@ -356,7 +356,9 @@ fn how_a_file_plays_is_told_for_its_controls_and_commands(cx: &mut TestAppContex
     click(&mut cx, "play");
     look(&mut cx);
     assert_eq!(kinds(&mut heard), ["block.playback.playing"]);
-    run(&mut cx, Invocation::new("block.playback.play_pause"));
+    // Paused, not toggled: a busy machine may have played the clip's two
+    // seconds to the end by now, which a toggle would play again.
+    run(&mut cx, Invocation::new("block.playback.pause"));
     kinds(&mut heard);
 
     run(
