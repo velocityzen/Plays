@@ -20,7 +20,7 @@ use super::commands::{Entry, State};
 use super::invocation;
 use super::lookup::Lookup;
 use super::palette::{Line, Listing, Palette, Pick};
-use super::places::Place;
+use super::places::{self, Place};
 use crate::api::commands::settings::protocols;
 use crate::api::{self, Invocation, Spec, Target};
 use crate::hotkeys;
@@ -28,7 +28,7 @@ use crate::recents;
 use crate::settings::Settings;
 use crate::settings::fields;
 use crate::settings::window::installed_fonts;
-use crate::ui::components::{Icon, Panel};
+use crate::ui::components::{Button, ComponentSize, Icon, Panel, Sizable};
 use crate::ui::text_input::{Edited, TextInput};
 use crate::ui::theme::controls;
 use crate::ui::theme::menu;
@@ -191,6 +191,15 @@ impl PaletteView {
     pub(super) fn show_line(&self, line: usize, strategy: ScrollStrategy, cx: &mut Context<Self>) {
         self.scroll.scroll_to_item(line, strategy);
         cx.notify();
+    }
+
+    /// Forget the files played lately, as File → Open Recent → Clear
+    /// Recent Files does, and list the rest.
+    fn clear_recent(&mut self, cx: &mut Context<Self>) {
+        api::dispatch(Invocation::new("app.clear_recent_files"), cx);
+        let query = self.input.read(cx).text().to_owned();
+        let line = self.palette.forget_recent(&query);
+        self.show_line(line, ScrollStrategy::Top, cx);
     }
 
     /// List what's typed finds, the best picked.
@@ -500,7 +509,7 @@ impl PaletteView {
                 cx.processor(move |this, range: Range<usize>, _, cx| {
                     range
                         .map(|line| match this.palette.lines[line] {
-                            Line::Heading(heading) => this.render_heading(heading, &theme),
+                            Line::Heading(heading) => this.render_heading(heading, &theme, cx),
                             Line::Row(row) => this.render_row(row, &theme, cx),
                         })
                         .collect::<Vec<_>>()
@@ -537,7 +546,29 @@ impl PaletteView {
         div().px(INSET).child(line).into_any_element()
     }
 
-    fn render_heading(&self, heading: &'static str, theme: &Theme) -> AnyElement {
+    /// A heading; Go to…'s over the files played lately has Clear at its
+    /// end, to forget them.
+    fn render_heading(
+        &self,
+        heading: &'static str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let clears = !self.lists_commands() && heading == places::Kind::Recent.heading();
+        // A small ghost button, its pill showing while hovered, centered on
+        // the heading's text and taking no room above or below it, so the
+        // heading sits where the others do; its pill ends where a row's
+        // does, its label where a row's keys do.
+        let clear = clears.then(|| {
+            let small = ComponentSize::Small;
+            Button::new("palette-clear-recent", "Clear")
+                .ghost()
+                .with_size(small)
+                .text_color(theme.text_muted)
+                .my(-small.pick(controls::HEIGHT) / 2.)
+                .mr(-small.pick(controls::PADDING))
+                .on_click(cx.listener(|this, _, _, cx| this.clear_recent(cx)))
+        });
         Self::inset(
             Self::line()
                 .debug_selector(move || format!("palette-heading-{heading}"))
@@ -546,7 +577,15 @@ impl PaletteView {
                 .text_label()
                 .text_color(theme.text_muted)
                 .child(div().flex_none().w(menu::CHECK_WIDTH[1]))
-                .child(heading),
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(heading)
+                        .children(clear),
+                ),
         )
     }
 

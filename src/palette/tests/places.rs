@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Pixels, TestAppContext, VisualTestContext, px};
 use serde_json::json;
 
 use super::Kind;
@@ -11,13 +11,15 @@ use crate::files;
 use crate::palette::lookup::tests::{Told, window};
 use crate::palette::palette::Palette;
 use crate::palette::palette_view::tests::{
-    aimed_at, clear, open, open_palette, painted, palette, press_and_wait, ran, read, type_in,
+    aimed_at, clear, open, open_palette, painted, painted_in, palette, press_and_wait, ran, read,
+    type_in,
 };
 use crate::palette::{GO_TO, search};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::testing::{self, fixture, press, shows, wait_until};
+use crate::ui::theme::controls;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// Open Go to… over the window in front with its keys.
@@ -371,6 +373,63 @@ fn it_and_the_command_palette_take_each_others_place(cx: &mut TestAppContext) {
     );
     open_go_to(&mut cx);
     assert!(!read(window, &cx, Palette::lists_commands), "and back");
+}
+
+#[gpui::test]
+fn clear_by_recent_forgets_the_files_played_and_keeps_it_open(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"]);
+    open_go_to(&mut cx);
+    assert_eq!(
+        of(&places(window, &cx), Kind::Recent),
+        ["clip-subs.mkv", "clip.mp4"]
+    );
+    // Up from the first row goes round to the last, and up to its heading.
+    for _ in 0..3 {
+        if shows(&mut cx, "palette-heading-Recent") {
+            break;
+        }
+        press_and_wait(&mut cx, "up");
+    }
+    let heading = testing::find(&mut cx, "palette-heading-Recent");
+    let button = testing::find(&mut cx, "palette-clear-recent");
+    assert!(
+        button.left() > heading.center().x,
+        "on the right of its heading"
+    );
+    assert_eq!(
+        button.right(),
+        heading.right(),
+        "its pill ends where a row does"
+    );
+    assert_eq!(button.size.height, controls::HEIGHT[0], "a small button");
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
+    let title = painted_in(&mut cx, "Recent", "palette-heading-Recent".into());
+    let label = painted_in(&mut cx, "Clear", "palette-clear-recent".into());
+    assert!(
+        near(label.center().y, title.center().y),
+        "its label in line with the heading's: {label:?}, {title:?}"
+    );
+    assert!(
+        near(heading.bottom() - title.bottom(), px(4.)),
+        "the heading where the others are, its pill taking no room: {title:?} in {heading:?}"
+    );
+
+    testing::click(&mut cx, "palette-clear-recent");
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| recents::FILES.list(cx)).is_empty());
+    assert!(palette(window, &cx).is_some(), "it stays open");
+    let listed = places(window, &cx);
+    assert!(of(&listed, Kind::Recent).is_empty());
+    assert_eq!(of(&listed, Kind::Block), ["clip.mp4", "clip-subs.mkv"]);
+    assert!(!shows(&mut cx, "palette-heading-Recent"));
+    assert!(!shows(&mut cx, "palette-clear-recent"));
+
+    // The commands run lately are the command palette's to keep.
+    cx.update(|_, cx| recents::COMMANDS.note("app.about", cx));
+    open_palette(&mut cx);
+    assert!(shows(&mut cx, "palette-heading-Recent"));
+    assert!(!shows(&mut cx, "palette-clear-recent"));
 }
 
 #[gpui::test]

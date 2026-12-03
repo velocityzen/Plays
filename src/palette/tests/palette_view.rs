@@ -738,7 +738,11 @@ fn in_a_short_window_it_ends_short_of_the_bottom_and_its_list_scrolls(cx: &mut T
 }
 
 /// Where `text` is drawn in the element tagged `selector`.
-fn painted_in(cx: &mut VisualTestContext, text: &str, selector: String) -> Bounds<Pixels> {
+pub(in crate::palette) fn painted_in(
+    cx: &mut VisualTestContext,
+    text: &str,
+    selector: String,
+) -> Bounds<Pixels> {
     let within = testing::find(cx, Box::leak(selector.into_boxed_str()));
     testing::painted(cx)
         .into_iter()

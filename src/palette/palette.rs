@@ -187,6 +187,16 @@ impl Palette {
         }
     }
 
+    /// Forget the files played lately that it lists, as they've been
+    /// cleared, and list what `query` finds of the rest; the line to bring
+    /// into view.
+    pub fn forget_recent(&mut self, query: &str) -> usize {
+        if let Listing::Places(listed) = &mut self.listing {
+            listed.retain(|place| place.kind != places::Kind::Recent);
+        }
+        self.filter(query)
+    }
+
     /// List what `query` finds, the best picked, or with nothing typed
     /// the choice that's picked now; the line to bring into view.
     pub fn filter(&mut self, query: &str) -> usize {
