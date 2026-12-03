@@ -73,9 +73,17 @@ jobs:
           NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
         run: |
           umask 077
-          printf '%s\n' "$NOTARY_KEY_TEXT" >"$RUNNER_TEMP/notary.p8"
+          # The .p8's text, or the .p8 in base64, as one line keeps it whole
+          # however it's set.
+          if grep -q 'BEGIN PRIVATE KEY' <<<"$NOTARY_KEY_TEXT"; then
+            printf '%s\n' "$NOTARY_KEY_TEXT" >"$RUNNER_TEMP/notary.p8"
+          else
+            printf '%s' "$NOTARY_KEY_TEXT" | base64 --decode >"$RUNNER_TEMP/notary.p8" 2>/dev/null || true
+          fi
           if ! openssl pkey -in "$RUNNER_TEMP/notary.p8" -noout 2>/dev/null; then
-            echo "::error::NOTARY_KEY isn't the .p8's text: gh secret set NOTARY_KEY --env macos-signing < AuthKey_KEYID.p8"
+            lines=$(printf '%s' "$NOTARY_KEY_TEXT" | wc -l | tr -d ' ')
+            ends=$(grep -c -e 'BEGIN PRIVATE KEY' -e 'END PRIVATE KEY' <<<"$NOTARY_KEY_TEXT" || true)
+            echo "::error::NOTARY_KEY, of $((lines + 1)) lines, $ends of them a key's first or last, isn't a .p8: base64 -i AuthKey_KEYID.p8 | gh secret set NOTARY_KEY --env macos-signing"
             exit 1
           fi
           keychain=$RUNNER_TEMP/signing.keychain-db
