@@ -399,6 +399,15 @@ fn a_gap_in_the_sound_plays_as_silence_and_the_picture_plays_through_it() {
 fn a_seek_into_a_gap_in_the_sound_plays_on_from_there() {
     let (mut player, mixer) = opened(with_a_sound_gap());
     player.seek(0.7);
+    // Its clock held till it lands, reading on to where the sound comes
+    // back, as long as the machine takes to: it plays on once it has.
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            player.tick();
+            !player.is_buffering()
+        }),
+        "it lands"
+    );
     let (shown, _) = play_for(&mut player, &mixer, 0.7);
     assert!(
         showed(&shown, 0.9, 1.4),
