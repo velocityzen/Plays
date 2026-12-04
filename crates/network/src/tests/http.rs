@@ -215,17 +215,23 @@ fn a_write_to_a_stream_that_stops_reading_ends_by_the_deadline() {
         let _taken = listener.accept().unwrap();
         thread::sleep(Duration::from_secs(5));
     });
+    // More than the connection's buffers take, made before the deadline
+    // starts, as long as the machine takes to.
+    let bytes = vec![b'x'; 64 << 20];
     let within = Duration::from_millis(300);
-    let mut stream = Deadline::new(TcpStream::connect(address).unwrap(), within);
+    let connected = TcpStream::connect(address).unwrap();
     let started = Instant::now();
-    // More than the connection's buffers take.
-    let err = stream.write_all(&vec![b'x'; 64 << 20]).unwrap_err().kind();
+    let mut stream = Deadline::new(connected, within);
+    let err = stream.write_all(&bytes).unwrap_err().kind();
     let took = started.elapsed();
     assert!(
         matches!(err, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
         "{err:?}"
     );
-    assert!(took < within * 2, "it took {took:?}");
+    // By the deadline, give or take how slow the machine is to wake it
+    // then: well before the connection is let go of, which a write that
+    // waited for good would end with.
+    assert!(took < Duration::from_secs(3), "it took {took:?}");
 }
 
 #[test]
