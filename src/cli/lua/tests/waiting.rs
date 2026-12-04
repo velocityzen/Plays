@@ -286,8 +286,11 @@ fn a_wait_for_a_cue_ends_as_its_block_closes_unless_it_waits_for_more(cx: &mut T
         ("{cue, 'window.label_changed'}", "timeout"),
     ] {
         playing_the_clip(&mut cx, &path, window);
-        let gone = wait_until(&mut cx, |cx| cx.update(api::events::listeners) == 0);
-        assert!(gone, "the last wait stopped listening");
+        let id = window
+            .read_with(&cx, |player_window, cx| {
+                player_window.players()[0].read(cx).id()
+            })
+            .unwrap();
         let code = format!(
             r#"
             local cue = "block." .. plays.block_id .. ".position@100s"
@@ -300,10 +303,12 @@ fn a_wait_for_a_cue_ends_as_its_block_closes_unless_it_waits_for_more(cx: &mut T
             &path,
             &["--json", "do", "-e", &code],
             |cx, time| {
-                // Closed once it waits, as slow as the machine is to start it.
+                // Closed once its cue is set, as slow as the machine is to
+                // set it: it listens first, so closed as it listens, the
+                // cue's block may be gone.
                 if time == 0 {
-                    let waits = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
-                    assert!(waits, "it waits");
+                    let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+                    assert!(set, "it set its cue");
                     plays(cx, &path, &["do", "block.close"]);
                 }
                 cx.run_until_parked();
