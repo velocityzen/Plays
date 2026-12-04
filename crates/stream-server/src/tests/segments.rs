@@ -287,28 +287,46 @@ fn the_longest_at_first_is_found_as_far_as_a_scan_reads_or_too_long() {
     assert!(longest > 5.0, "{longest}");
 
     // A scan still reading, its segments five seconds long: as far as
-    // it's read, the one it's in, and one too long.
-    let at_first = |cuts: &Cuts, read: f64| {
+    // it's read, the one it's in, and one too long. What it finds within
+    // `wait`, as late as the machine has it look; none while it waits for
+    // more of the scan.
+    let at_first = |cuts: &Cuts, read: f64, wait: Duration| {
         lock(&cuts.found).read = read;
         let cancel = AtomicBool::new(false);
         thread::scope(|scope| {
             let looking = scope.spawn(|| cuts.longest_at_first(&cancel));
-            thread::sleep(Duration::from_millis(100));
+            let start = Instant::now();
+            while !looking.is_finished() && start.elapsed() < wait {
+                thread::sleep(Duration::from_millis(5));
+            }
             let finished = looking.is_finished();
             cancel.store(true, Ordering::Relaxed);
             let longest = looking.join().unwrap();
             finished.then_some(longest)
         })
     };
+    let (waits, finds) = (Duration::from_millis(100), Duration::from_secs(10));
     let starts: Vec<f64> = (0..10).map(|n| f64::from(n) * 5.0).collect();
     let cuts = growing(&starts);
-    assert_eq!(at_first(&cuts, 49.0), None, "read too little of the file");
-    assert_eq!(at_first(&cuts, 50.0), Some(5.0), "read far enough");
+    assert_eq!(
+        at_first(&cuts, 49.0, waits),
+        None,
+        "read too little of the file"
+    );
+    assert_eq!(at_first(&cuts, 50.0, finds), Some(5.0), "read far enough");
     let cuts = growing(&[0.0, 5.0]);
-    assert_eq!(at_first(&cuts, 30.0), None, "the one it's in long enough");
-    assert_eq!(at_first(&cuts, 31.0), Some(26.0), "then too long");
+    assert_eq!(
+        at_first(&cuts, 30.0, waits),
+        None,
+        "the one it's in long enough"
+    );
+    assert_eq!(at_first(&cuts, 31.0, finds), Some(26.0), "then too long");
     let cuts = growing(&[0.0, 30.0]);
-    assert_eq!(at_first(&cuts, 31.0), Some(30.0), "one found too long");
+    assert_eq!(
+        at_first(&cuts, 31.0, finds),
+        Some(30.0),
+        "one found too long"
+    );
 
     let cancel = AtomicBool::new(true);
     let cuts = growing(&[0.0]);
