@@ -89,3 +89,19 @@ fn gamma_keeps_black_and_white() {
     assert!(gamma_table(1.5)[128] > 150);
     assert!(gamma_table(0.67)[128] < 100);
 }
+
+/// A thread converting as a look of its own says sees that, and only for
+/// as long: another sees every player's.
+#[test]
+fn a_thread_looks_as_its_own_look_says_while_it_does() {
+    let own = Look {
+        gamma: [1.25, 0.8],
+        video_tone_mapping: true,
+    };
+    let seen = looking(own, || {
+        let elsewhere = thread::spawn(|| OWN_LOOK.get()).join().unwrap();
+        ([gamma(false), gamma(true)], video_tone_mapping(), elsewhere)
+    });
+    assert_eq!(seen, ([1.25, 0.8], true, None));
+    assert_eq!(OWN_LOOK.get(), None);
+}

@@ -55,7 +55,7 @@ pub fn info(out: &mut dyn Write, err: &mut dyn Write, json: bool, paths: &[OsStr
 
 /// FFmpeg, set up once as the app sets it up, saying nothing of its own:
 /// what can't be read is said here.
-fn ready() {
+pub(super) fn ready() {
     static FFMPEG: Once = Once::new();
     FFMPEG.call_once(|| {
         ffmpeg_safe::init().ok();

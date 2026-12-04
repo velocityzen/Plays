@@ -958,6 +958,26 @@ fn add_subtitle_files(found: Option<Vec<Track>>, tracks: &mut Vec<Track>, decode
     }
 }
 
+/// The video stream of `input` that plays: FFmpeg's best, else its first,
+/// but never Dolby Vision's enhancement layer, which plays with its base
+/// layer. It may be a picture attached to the file, its cover.
+pub(in crate::media) fn best_video(
+    input: &ffmpeg::format::context::Input,
+) -> Option<ffmpeg::format::stream::Stream<'_>> {
+    let shown = |stream: &ffmpeg::format::stream::Stream| {
+        !DolbyVision::of(&stream.parameters()).is_some_and(DolbyVision::is_layer_only)
+    };
+    input
+        .streams()
+        .best(media::Type::Video)
+        .filter(shown)
+        .or_else(|| {
+            input
+                .streams()
+                .find(|s| s.parameters().medium() == media::Type::Video && shown(s))
+        })
+}
+
 /// Play the best video stream, or keep it as the cover when it is a
 /// picture attached to the file, which is returned.
 fn open_best_video(
@@ -967,20 +987,7 @@ fn open_best_video(
     source: &Source,
 ) -> Option<VideoDecoder> {
     let mut cover: Option<VideoDecoder> = None;
-    // Dolby Vision's enhancement layer plays with its base layer.
-    let shown = |stream: &ffmpeg::format::stream::Stream| {
-        !DolbyVision::of(&stream.parameters()).is_some_and(DolbyVision::is_layer_only)
-    };
-    let best = input
-        .streams()
-        .best(media::Type::Video)
-        .filter(shown)
-        .or_else(|| {
-            input
-                .streams()
-                .find(|s| s.parameters().medium() == media::Type::Video && shown(s))
-        });
-    if let Some(stream) = best {
+    if let Some(stream) = best_video(input) {
         let is_cover = stream.disposition().contains(Disposition::ATTACHED_PIC);
         let hardware = options.hardware && !is_cover;
         let info = &decoders.streams[stream.index()];

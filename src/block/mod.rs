@@ -28,7 +28,7 @@ mod osd_view;
 mod pip;
 mod playback;
 mod playlist;
-mod screenshot;
+pub mod screenshot;
 mod skip;
 mod skip_view;
 mod sound;

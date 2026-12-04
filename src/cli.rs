@@ -10,8 +10,9 @@
 //! time, and 130 stopped with Ctrl-C, which nothing here catches.
 //!
 //! `plays do` runs a Lua script too (`lua`), in this process, a client of
-//! the Plays running as the command line is. `plays info` asks no Plays:
-//! it reads files with FFmpeg here (`info`).
+//! the Plays running as the command line is. `plays info` and `plays
+//! screenshot` ask no Plays: they read files with FFmpeg here (`info`,
+//! `screenshot`).
 //!
 //! `plays FILE…`, with no subcommand, isn't the command line's: it's
 //! Plays started with files, which hands them to the one running.
@@ -22,6 +23,7 @@ mod events;
 mod info;
 mod lua;
 mod reference;
+mod screenshot;
 mod show;
 mod windows;
 
@@ -266,6 +268,23 @@ impl Session<'_> {
             Command::Block(block) => windows::block(self, block),
             Command::Open { paths, new_window } => self.open(&paths, new_window),
             Command::Info { paths } => info::info(self.out, self.err, self.options.json, &paths),
+            Command::Screenshot {
+                path,
+                at,
+                output,
+                tone_mapping,
+                hdr,
+                sdr,
+            } => {
+                let asked = screenshot::Asked {
+                    path,
+                    at,
+                    output,
+                    tone_mapping,
+                    keep_hdr: (hdr || sdr).then_some(hdr),
+                };
+                screenshot::screenshot(self.out, self.err, self.options.json, asked)
+            }
             Command::Events {
                 positions,
                 count,

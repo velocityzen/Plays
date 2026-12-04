@@ -1,6 +1,7 @@
 //! Decoded pictures in the forms gpui can draw, and the gamma and tone
 //! mapping every picture is shown with.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -74,7 +75,34 @@ pub fn set_gamma(sdr: f32, hdr: f32) {
 
 /// The gamma for HDR video, or for SDR video.
 pub fn gamma(hdr: bool) -> f32 {
+    if let Some(look) = OWN_LOOK.get() {
+        return look.gamma[usize::from(hdr)];
+    }
     f32::from_bits(GAMMA[usize::from(hdr)].load(Ordering::Relaxed))
+}
+
+/// How pictures are converted: the gamma of SDR and of HDR video, and
+/// whether HDR is tone mapped by its video's own curves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub gamma: [f32; 2],
+    pub video_tone_mapping: bool,
+}
+
+thread_local! {
+    /// The look pictures converted on this thread take, rather than every
+    /// player's, while `looking` says.
+    static OWN_LOOK: Cell<Option<Look>> = const { Cell::new(None) };
+}
+
+/// Run `convert` with the pictures it converts on this thread as `look`
+/// says, whatever every player's are: for screenshots taken from the
+/// command line, which sets no player's.
+pub fn looking<T>(look: Look, convert: impl FnOnce() -> T) -> T {
+    let before = OWN_LOOK.replace(Some(look));
+    let converted = convert();
+    OWN_LOOK.set(before);
+    converted
 }
 
 /// Whether HDR is tone mapped by the curves its video gives for each scene
@@ -91,6 +119,9 @@ pub fn set_video_tone_mapping(on: bool) {
 
 /// Whether HDR is tone mapped by its video's own curves.
 pub fn video_tone_mapping() -> bool {
+    if let Some(look) = OWN_LOOK.get() {
+        return look.video_tone_mapping;
+    }
     VIDEO_TONE_MAPPING.load(Ordering::Relaxed)
 }
 

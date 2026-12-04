@@ -186,6 +186,24 @@ pub fn take(request: Request) -> Result<PathBuf> {
     save(&request.folder, &name, settings.format.extension(), &bytes)
 }
 
+/// `still` as a file in the format `settings` asks for, turned as its file
+/// says, `orientation`: a screenshot without subtitles, as `plays
+/// screenshot` takes one.
+pub fn encoded(
+    still: Still,
+    orientation: Orientation,
+    settings: &ScreenshotSettings,
+) -> Result<Vec<u8>> {
+    let canvas = Canvas::from(still);
+    let framing = Framing::new(
+        (canvas.width as u32, canvas.height as u32),
+        orientation,
+        &Adjustments::default(),
+    )
+    .context("the picture has no size")?;
+    canvas.framed(&framing).encode(settings)
+}
+
 impl Subtitles {
     /// What shows, as the player paints it on a picture `width` × `height`
     /// shown as `framing` says, drawn by gpui's renderer: row by row, each
@@ -251,7 +269,7 @@ pub fn file_name(media: &str, position: f64) -> String {
 
 /// Write `bytes` to `name.extension` in `folder`, or `name 2.extension`
 /// and so on if that is taken, never replacing a file.
-fn save(folder: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf> {
+pub fn save(folder: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf> {
     fs::create_dir_all(folder)
         .with_context(|| format!("can't make the folder {}", folder.display()))?;
     for n in 1.. {

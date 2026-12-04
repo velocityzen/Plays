@@ -2,9 +2,12 @@
 //! the options every one takes.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
+
+use crate::media::still::At;
 
 /// Plays from a terminal.
 #[derive(Debug, Parser)]
@@ -119,6 +122,35 @@ pub enum Command {
         #[arg(required = true, value_name = "FILE|URL", value_hint = ValueHint::AnyPath)]
         paths: Vec<OsString>,
     },
+    /// Save a frame of a video as a screenshot, read and converted here
+    /// without Plays, as Plays saves them: at the video's full size, turned
+    /// as it shows, HDR tone mapped for an SDR screen. Prints the file
+    /// written.
+    Screenshot {
+        #[arg(value_name = "FILE|URL", value_hint = ValueHint::AnyPath)]
+        path: OsString,
+        /// The frame at a time from the start, 90, 90.5s, 1:30 or 1:02:03.5;
+        /// or a frame by its number from 0, 2000f. The first by default.
+        #[arg(long, value_name = "TIME|FRAME", value_parser = still_at)]
+        at: Option<At>,
+        /// The file to write, PNG or JPEG as it's named, .png or .jpg; or a
+        /// folder to write it in, named as Plays names screenshots, never
+        /// replacing one. The current folder by default.
+        #[arg(short, long, value_name = "PATH", value_hint = ValueHint::AnyPath)]
+        output: Option<PathBuf>,
+        /// Tone map HDR by Plays' own curve, or by the video's own, Dolby
+        /// Vision's or HDR10+'s, where it has them. As Settings → Video says
+        /// by default.
+        #[arg(long, value_name = "WHOSE")]
+        tone_mapping: Option<ToneMapping>,
+        /// Keep HDR as it is, in a 16-bit PNG.
+        #[arg(long)]
+        hdr: bool,
+        /// Tone map HDR for an SDR screen, where Settings → Screenshots keeps
+        /// it.
+        #[arg(long, conflicts_with = "hdr")]
+        sdr: bool,
+    },
     /// Print what changes, as it does: everything, the app's, its windows'
     /// and their blocks', or the window's named (-w).
     Events {
@@ -174,6 +206,15 @@ pub enum Command {
                             scripts, or in a folder .luarc.json's player_window.library \
                             lists")]
     Completions { shell: Shell },
+}
+
+/// Whose curve HDR is tone mapped by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ToneMapping {
+    /// Plays' own.
+    Plays,
+    /// The video's own, Dolby Vision's or HDR10+'s, where it has them.
+    Video,
 }
 
 /// The shells `completions` writes for.
@@ -279,6 +320,53 @@ pub enum Settings {
     Set { key: String, value: String },
 }
 
+/// Where in a video `given` says: a frame by its number, 2000f; or a time,
+/// as `clock` reads it, an s after it or not.
+pub fn still_at(given: &str) -> Result<At, String> {
+    let wrong =
+        || "a time, as 90, 90.5s, 1:30 or 1:02:03.5; or a frame by its number, as 2000f".to_owned();
+    if let Some(frame) = given.strip_suffix('f') {
+        return whole(frame).map(At::Frame).ok_or_else(wrong);
+    }
+    clock(given.strip_suffix('s').unwrap_or(given))
+        .map(At::Time)
+        .ok_or_else(wrong)
+}
+
+/// The seconds `given` says: 90 or 90.5; minutes and seconds, 1:30; or
+/// hours, minutes and seconds, 1:02:03.5. Only seconds have a fraction,
+/// and after the first, each is under 60.
+fn clock(given: &str) -> Option<f64> {
+    let parts: Vec<&str> = given.split(':').collect();
+    let (last, before) = parts.split_last()?;
+    if before.len() > 2 {
+        return None;
+    }
+    let (seconds, fraction) = last.split_once('.').unwrap_or((last, "0"));
+    whole(seconds)?;
+    whole(fraction)?;
+    let seconds: f64 = last.parse().ok()?;
+    if !before.is_empty() && seconds >= 60.0 {
+        return None;
+    }
+    let mut minutes = 0;
+    for (index, part) in before.iter().enumerate() {
+        let part = whole(part)?;
+        if index > 0 && part >= 60 {
+            return None;
+        }
+        minutes = minutes * 60 + part;
+    }
+    Some(minutes as f64 * 60.0 + seconds)
+}
+
+/// The whole number `digits` says, if it's only digits.
+fn whole(digits: &str) -> Option<u64> {
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| digits.parse().ok())
+        .flatten()
+}
+
 /// How long `given` says: seconds, as 90 or 90s; minutes, 10m; or hours,
 /// 1.5h.
 pub fn lasting(given: &str) -> Result<Duration, String> {
@@ -294,3 +382,7 @@ pub fn lasting(given: &str) -> Result<Duration, String> {
         .and_then(|number| Duration::try_from_secs_f64(number * unit).ok())
         .ok_or_else(|| "seconds, as 90 or 90s; minutes, 10m; or hours, 1.5h".into())
 }
+
+#[cfg(test)]
+#[path = "tests/args.rs"]
+mod tests;

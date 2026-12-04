@@ -14,9 +14,10 @@ use ffmpeg::{Packet, Rational, codec, frame};
 use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 
+use super::Orientation;
 use super::decoder::layers::{self, Found, Layers};
 use super::decoder::{
-    convert_pixels, open_input, open_video, output_size, set_aspect, set_colorspace,
+    best_video, convert_pixels, open_input, open_video, output_size, set_aspect, set_colorspace,
 };
 use super::dovi::{self, Reshaping};
 use super::enhancement::Composer;
@@ -47,6 +48,63 @@ pub struct Still {
     /// How the samples encode light: `None` for sRGB, otherwise BT.2020
     /// with this transfer.
     pub hdr: Option<Transfer>,
+}
+
+/// Where in a file a still is taken.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum At {
+    /// Seconds from where it starts playing.
+    Time(f64),
+    /// A frame, by its number from 0.
+    Frame(u64),
+}
+
+/// A frame of a file, found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Located {
+    /// The video track that plays, by stream index.
+    pub stream: usize,
+    /// When the frame shows: in the stream's time base, and in seconds
+    /// from where the file starts playing.
+    pub timestamp: i64,
+    pub position: f64,
+    /// How the file says to turn its pictures.
+    pub orientation: Orientation,
+}
+
+/// Where the frame `at` is in `source`'s video, the track the player
+/// plays, at the positions it shows: from where the file starts playing,
+/// the earlier of its video and sound where both say; a frame at its
+/// number over the video's frame rate.
+pub fn locate(source: &Source, at: At) -> Result<Located> {
+    let input = open_input(source, None, || false)?;
+    let video = best_video(&input).with_context(|| format!("{source} has no video"))?;
+    let starts = |stream: &ffmpeg::format::stream::Stream| {
+        (stream.start_time() != i64::MIN)
+            .then(|| stream.start_time() as f64 * f64::from(stream.time_base()))
+    };
+    let sound = input.streams().best(ffmpeg::media::Type::Audio);
+    let start = match (starts(&video), sound.as_ref().map(starts)) {
+        (Some(video), None) => video,
+        (Some(video), Some(Some(sound))) => video.min(sound),
+        _ => 0.0,
+    };
+    let position = match at {
+        At::Time(time) => time,
+        At::Frame(frame) => {
+            let rate = ffmpeg_safe::frame_rate(&video).with_context(|| {
+                format!("{source}'s video doesn't say its frame rate: give a time")
+            })?;
+            frame as f64 / f64::from(rate)
+        }
+    };
+    let time_base = f64::from(video.time_base());
+    Ok(Located {
+        stream: video.index(),
+        timestamp: ((start + position) / time_base).round() as i64,
+        position,
+        orientation: Orientation::of(&video.parameters()),
+    })
 }
 
 /// The frame of `stream` at `timestamp` (in the stream's time base), at
