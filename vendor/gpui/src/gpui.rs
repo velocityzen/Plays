@@ -50,6 +50,8 @@ mod view;
 mod window;
 // Plays: video frames the Linux renderer converts itself.
 mod yuv_frame;
+// Plays: HDR10+'s curves, which HDR video's shaders follow.
+mod scene_curve;
 
 #[cfg(doc)]
 pub mod _ownership_and_data_flow;
@@ -98,6 +100,7 @@ pub use path_builder::*;
 pub use platform::*;
 pub use refineable::*;
 pub use scene::*;
+pub use scene_curve::*;
 pub use shared_string::*;
 pub use shared_uri::*;
 pub use smol::Timer;

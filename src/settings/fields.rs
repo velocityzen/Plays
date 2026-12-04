@@ -311,6 +311,12 @@ const FIELDS: &[Field] = &[
     Field::new("sdr_gamma", "SDR gamma", "Video", range(&GAMMA_RANGE)),
     Field::new("hdr_gamma", "HDR gamma", "Video", range(&GAMMA_RANGE)),
     Field::new(
+        "video_tone_mapping",
+        "Video's own tone mapping",
+        "Video",
+        Kind::Toggle,
+    ),
+    Field::new(
         "max_resolution",
         "Resolution limit",
         "Video",

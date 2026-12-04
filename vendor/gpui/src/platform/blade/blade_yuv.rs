@@ -2,7 +2,7 @@
 //! uploaded once for each frame while it is on screen, and the parameters
 //! `fs_yuv` converts them with.
 
-use crate::{PaintSurface, YuvFrame, YuvLayout, YuvTransfer};
+use crate::{PaintSurface, SCENE_CURVE_FLOATS, YuvFrame, YuvLayout, YuvTransfer};
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
@@ -10,6 +10,9 @@ use collections::FxHashMap;
 use std::sync::Arc;
 
 use super::blade_renderer::PodBounds;
+
+/// HDR reference white (BT.2408), in nits: SDR white.
+const REFERENCE_WHITE_NITS: f32 = 203.;
 
 /// Matches `YuvParams` in shaders.wgsl.
 #[repr(C)]
@@ -29,6 +32,9 @@ pub(super) struct YuvParams {
     /// 0 when it isn't known.
     peak_nits: f32,
     _padding: [f32; 3],
+    /// HDR10+'s curve for the scene fitted under SDR white, its degree 0
+    /// without one (`SceneCurve::shader_params`).
+    scene_curve: [[f32; 4]; SCENE_CURVE_FLOATS / 4],
 }
 
 impl YuvParams {
@@ -59,6 +65,13 @@ impl YuvParams {
             chroma_siting: [color.chroma_siting[0], color.chroma_siting[1], 0., 0.],
             peak_nits: color.peak_nits.unwrap_or(0.),
             _padding: [0.; 3],
+            scene_curve: bytemuck::cast(surface.scene_curve.map_or(
+                [0.; SCENE_CURVE_FLOATS],
+                |curve| {
+                    // Reference white is SDR white, the swapchain's top.
+                    curve.shader_params(REFERENCE_WHITE_NITS)
+                },
+            )),
         }
     }
 }

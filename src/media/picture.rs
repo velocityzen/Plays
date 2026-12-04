@@ -1,7 +1,7 @@
-//! Decoded pictures in the forms gpui can draw, and the gamma every picture
-//! is shown with.
+//! Decoded pictures in the forms gpui can draw, and the gamma and tone
+//! mapping every picture is shown with.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 
@@ -75,6 +75,22 @@ pub fn set_gamma(sdr: f32, hdr: f32) {
 /// The gamma for HDR video, or for SDR video.
 pub fn gamma(hdr: bool) -> f32 {
     f32::from_bits(GAMMA[usize::from(hdr)].load(Ordering::Relaxed))
+}
+
+/// Whether HDR is tone mapped by the curves its video gives for each scene
+/// (HDR10+'s), where it gives them, the same for every player.
+static VIDEO_TONE_MAPPING: AtomicBool = AtomicBool::new(false);
+
+/// Tone map HDR by its video's own curves, or by Plays' own. Decoders do
+/// so for every picture they convert from then on; surfaces and planes
+/// carry it to the GPU when drawn.
+pub fn set_video_tone_mapping(on: bool) {
+    VIDEO_TONE_MAPPING.store(on, Ordering::Relaxed);
+}
+
+/// Whether HDR is tone mapped by its video's own curves.
+pub fn video_tone_mapping() -> bool {
+    VIDEO_TONE_MAPPING.load(Ordering::Relaxed)
 }
 
 /// Gamma bends an encoded signal (`hdr::apply_gamma`).

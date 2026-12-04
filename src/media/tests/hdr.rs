@@ -28,3 +28,43 @@ fn runs_over_rows_with_padding() {
     assert_eq!(&out[..4], &[0, 0, 0, 255]);
     assert!(out[out.len() - 4] > 230);
 }
+
+/// A curve as `ignore/DVprofile10.mkv`'s HDR10+ gives it: made for 500
+/// nits, for a scene of 5,638.
+fn sample_curve() -> SceneCurve {
+    let anchors = [172, 372, 552, 727, 815, 842, 872, 906, 935].map(|a| a as f32 / 1023.0);
+    SceneCurve::new(500.0, 5638.2, [40.0 / 4095.0, 76.0 / 4095.0], &anchors).unwrap()
+}
+
+#[test]
+fn a_scene_curve_attached_is_found_again_while_video_tone_mapping_is_on() {
+    let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
+    frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
+    let curve = sample_curve();
+    attach_scene_curve(&mut frame, &curve).unwrap();
+    // No other test's frames carry a curve, so none sees it on.
+    picture::set_video_tone_mapping(true);
+    let found = scene_curve(&frame);
+    picture::set_video_tone_mapping(false);
+    assert_eq!(found.map(|found| found.count), Some(curve.count));
+    assert_eq!(scene_curve(&frame), None, "off");
+}
+
+#[test]
+fn gpui_takes_a_curve_back_from_its_bytes() {
+    let curve = gpui_curve(&sample_curve());
+    assert_eq!(gpui::SceneCurve::from_bytes(&curve.to_bytes()), Some(curve));
+    assert_eq!(gpui::SceneCurve::from_bytes(&curve.to_bytes()[4..]), None);
+    let none = gpui::SceneCurve {
+        anchor_count: 0,
+        ..curve
+    };
+    assert_eq!(gpui::SceneCurve::from_bytes(&none.to_bytes()), None);
+}
+
+#[test]
+fn gpui_leaves_a_scene_that_fits_to_its_own_tone_mapping() {
+    let curve = sample_curve();
+    let params = gpui_curve(&curve).shader_params(curve.peak);
+    assert_eq!(params, [0.0; gpui::SCENE_CURVE_FLOATS]);
+}

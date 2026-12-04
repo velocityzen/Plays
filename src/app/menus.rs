@@ -276,6 +276,8 @@ fn video_menu(state: &MenuState) -> Menu {
             "",
             "block.video.reset_picture",
             "",
+            "block.video.tone_mapping.toggle",
+            "",
             "block.video.take_screenshot",
             "",
             "block.console.toggle",

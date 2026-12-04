@@ -1917,6 +1917,9 @@ pub(crate) struct PaintSurface {
     /// Plays: the gamma the frame is drawn with (see PLAYS.md).
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub gamma: f32,
+    /// Plays: HDR10+'s curve for the frame's scene, if it's drawn by it.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pub scene_curve: Option<crate::SceneCurve>,
     /// Plays: the part of the surface shown, and turned or mirrored how.
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
     pub content: ContentTransform,

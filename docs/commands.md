@@ -1787,6 +1787,34 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: none.
 
+#### Video's Own Tone Mapping
+
+`block.video.tone_mapping.toggle`: Fit every file's HDR10+ to the screen by the curves made for each scene, or by Plays' own.
+
+- Acts on a block.
+- Keys: H
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged).
+
+#### Use Video's Own Tone Mapping
+
+`block.video.tone_mapping.on`: Fit every file's HDR10+ to the screen by the curves made for each scene.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged).
+
+#### Use Plays' Tone Mapping
+
+`block.video.tone_mapping.off`: Fit every file's HDR to the screen by Plays' own curve.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged).
+
 ### Video in a window
 
 #### Next Video Track in Window
@@ -3659,7 +3687,7 @@ Settings changed.
 - Heard by those listening to the app's events.
 - Payload:
   - `keys`: The keys of those that changed, as `app.settings.get` takes them.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`app.controls.off`](#appcontrolsoff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`app.top_bar.off`](#apptop_baroff), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`app.track_switcher.off`](#apptrack_switcheroff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`app.notes.off`](#appnotesoff), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#windowfloat_on_topon), [`window.float_on_top.off`](#windowfloat_on_topoff), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#windowfloat_on_top_while_playingon), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`app.controls.off`](#appcontrolsoff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`app.top_bar.off`](#apptop_baroff), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`app.track_switcher.off`](#apptrack_switcheroff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`app.notes.off`](#appnotesoff), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#windowfloat_on_topon), [`window.float_on_top.off`](#windowfloat_on_topoff), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#windowfloat_on_top_while_playingon), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`block.video.tone_mapping.toggle`](#videos-own-tone-mapping), [`block.video.tone_mapping.on`](#use-videos-own-tone-mapping), [`block.video.tone_mapping.off`](#use-plays-tone-mapping), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 

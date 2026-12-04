@@ -11,10 +11,12 @@
 //! x86_64, built for SSE2's four, a row is built for AVX2's eight too, and
 //! runs so where the CPU has them.
 
+use crate::curve::CurveTable;
 use crate::light::bt2020_luma;
 use crate::tables::{nearest, unit};
 use crate::{
-    KNEE, REFERENCE_WHITE_NITS, Reshaping, TV_GAMMA, Tables, Transfer, bt2020_to_bt709, srgb_encode,
+    KNEE, REFERENCE_WHITE_NITS, Reshaping, SceneCurve, TV_GAMMA, Tables, Transfer, bt2020_to_bt709,
+    srgb_encode,
 };
 
 /// Steps in the encoding tables, enough that dark tones don't band.
@@ -39,6 +41,8 @@ pub struct ToneMapper {
     gamma: f32,
     /// The brightest pictures get, relative to SDR white, if it's known.
     peak: Option<f32>,
+    /// HDR10+'s curve for the scene, which fits pictures if given.
+    curve: Curve,
 }
 
 impl ToneMapper {
@@ -49,6 +53,7 @@ impl ToneMapper {
             encode: Self::encode_table(1.0),
             gamma: 1.0,
             peak: None,
+            curve: Curve::default(),
         }
     }
 
@@ -70,6 +75,12 @@ impl ToneMapper {
     /// (`peak_nits`), if it's known.
     pub fn set_peak(&mut self, nits: Option<f32>) {
         self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
+    }
+
+    /// Fit pictures from now on by HDR10+'s curve for their scene, if
+    /// given, rather than to their peak.
+    pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
+        self.curve.set(curve);
     }
 
     /// Apply `gamma` (see `apply_gamma`) to pictures from now on. For an
@@ -143,6 +154,8 @@ pub struct TvMapper {
     encode: Box<[u16; ENCODE_STEPS + 1]>,
     /// The brightest pictures get, relative to SDR white, if it's known.
     peak: Option<f32>,
+    /// HDR10+'s curve for the scene, which fits pictures if given.
+    curve: Curve,
 }
 
 impl Default for TvMapper {
@@ -157,6 +170,7 @@ impl TvMapper {
             tables: Tables::get(),
             encode: encode_table(|light| (light.powf(1.0 / TV_GAMMA) * 65535.0).round() as u16),
             peak: None,
+            curve: Curve::default(),
         }
     }
 
@@ -164,6 +178,12 @@ impl TvMapper {
     /// (`peak_nits`), if it's known.
     pub fn set_peak(&mut self, nits: Option<f32>) {
         self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
+    }
+
+    /// Fit pictures from now on by HDR10+'s curve for their scene, if
+    /// given, rather than to their peak.
+    pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
+        self.curve.set(curve);
     }
 
     /// A row of RGB48LE pixels in PQ or HLG (`transfer`), nonlinear BT.2020
@@ -201,6 +221,24 @@ impl TvMapper {
             reshaping,
         };
         run_blocks(planes, out, &reshaped, &Pq(self.tables));
+    }
+}
+
+/// HDR10+'s curve for the scene a mapper fits pictures by, and its table
+/// under SDR white, made again only when the curve changes.
+#[derive(Default)]
+struct Curve {
+    curve: Option<SceneCurve>,
+    /// None where there's no curve, or the scene fits under SDR white.
+    table: Option<CurveTable>,
+}
+
+impl Curve {
+    fn set(&mut self, curve: Option<&SceneCurve>) {
+        if self.curve.as_ref() != curve {
+            self.curve = curve.copied();
+            self.table = curve.and_then(|curve| CurveTable::new(curve, 1.0));
+        }
     }
 }
 
@@ -334,7 +372,7 @@ impl Encoding for Srgb<'_> {
 
     #[inline(always)]
     fn encode(&self, light: &Block, out: &mut [[u8; 4]; BLOCK]) {
-        let steps = fitted(light, self.0.peak);
+        let steps = fitted(light, self.0.peak, self.0.curve.table.as_ref());
         for (i, out) in out.iter_mut().enumerate() {
             let byte = |c: usize| self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize];
             *out = [byte(2), byte(1), byte(0), 255];
@@ -351,7 +389,7 @@ impl Encoding for Bt1886<'_> {
 
     #[inline(always)]
     fn encode(&self, light: &Block, out: &mut [[u8; 6]; BLOCK]) {
-        let steps = fitted(light, self.0.peak);
+        let steps = fitted(light, self.0.peak, self.0.curve.table.as_ref());
         for (i, out) in out.iter_mut().enumerate() {
             let sample = |c: usize| {
                 self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize].to_le_bytes()
@@ -389,10 +427,14 @@ impl Encoding for Pq<'_> {
 }
 
 /// Linear BT.2020 light, relative to SDR white, fitted to SDR: in BT.709,
-/// under SDR white by the tone curve (`tone_map`) to the video's `peak`,
-/// as each channel's step in an encoding table.
+/// under SDR white by HDR10+'s `curve` for the scene, if given, or by the
+/// tone curve (`tone_map`) to the video's `peak`, as each channel's step in
+/// an encoding table.
 #[inline(always)]
-fn fitted(light: &Block, peak: Option<f32>) -> [[i32; BLOCK]; 3] {
+fn fitted(light: &Block, peak: Option<f32>, curve: Option<&CurveTable>) -> [[i32; BLOCK]; 3] {
+    if let Some(curve) = curve {
+        return curved(light, curve);
+    }
     match peak {
         Some(peak) => {
             // How many rooms past the knee the peak is: one if it fits.
@@ -417,6 +459,26 @@ fn eased(light: &Block, eased: impl Fn(f32) -> f32) -> [[i32; BLOCK]; 3] {
         let past = (brightest - KNEE) * (1.0 / ROOM);
         let scale = if brightest > KNEE {
             (KNEE + ROOM * eased(past)) / brightest
+        } else {
+            1.0
+        };
+        for (steps, c) in steps.iter_mut().zip(rgb) {
+            steps[i] = nearest(unit(c * scale) * ENCODE_STEPS as f32);
+        }
+    }
+    steps
+}
+
+/// As `fitted`, by HDR10+'s curve for the scene: the brightest channel
+/// looked up in its table, the others scaled with it.
+#[inline(always)]
+fn curved(light: &Block, curve: &CurveTable) -> [[i32; BLOCK]; 3] {
+    let mut steps = [[0i32; BLOCK]; 3];
+    for i in 0..BLOCK {
+        let rgb = bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]);
+        let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
+        let scale = if brightest > 0.0 {
+            curve.tone(brightest) / brightest
         } else {
             1.0
         };

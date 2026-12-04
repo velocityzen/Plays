@@ -1543,6 +1543,11 @@ struct YuvParams {
     chroma_siting: vec4<f32>,
     // The brightest the video gets, in nits; 0 when it isn't known.
     peak_nits: f32,
+    // HDR10+'s curve for the scene fitted under SDR white, as gpui's
+    // SceneCurve::shader_params: its degree, 0 without one; the scene's
+    // peak relative to SDR white; its knee's x and y; then its control
+    // points after black, the last 1.
+    scene_curve: array<vec4<f32>, 5>,
 }
 
 var<uniform> yuv_params: YuvParams;
@@ -1678,6 +1683,51 @@ fn yuv_tone_map(rgb: vec3<f32>, peak: f32) -> vec3<f32> {
     return rgb * ((YUV_TONE_KNEE + room * eased) / brightest);
 }
 
+// The scene curve's float `i`.
+fn yuv_scene_curve_at(i: i32) -> f32 {
+    return yuv_params.scene_curve[i / 4][i % 4];
+}
+
+// Light relative to SDR white by HDR10+'s curve for the scene, as a part of
+// the screen's peak: a straight line to the knee, then the Bézier curve in
+// Bernstein's form, each term from the one before, from whichever end it's
+// nearer (as Plays' crates/hdr works it out).
+fn yuv_scene_curve(light: f32) -> f32 {
+    let x = saturate(light / yuv_scene_curve_at(1));
+    let knee_x = yuv_scene_curve_at(2);
+    let knee_y = yuv_scene_curve_at(3);
+    if (x <= knee_x && knee_x > 0.0) {
+        return x * knee_y / knee_x;
+    }
+    let t = (x - knee_x) / (1.0 - knee_x);
+    let degree = i32(yuv_scene_curve_at(0));
+    let from_end = t > 0.5;
+    let near = select(t, 1.0 - t, from_end);
+    let ratio = near / (1.0 - near);
+    var term = pow(1.0 - near, f32(degree));
+    var sum = 0.0;
+    for (var p = 0; p <= degree; p++) {
+        let i = select(p, degree - p, from_end);
+        // Control point i: black, then the curve's floats from the fifth.
+        var point = 0.0;
+        if (i > 0) {
+            point = yuv_scene_curve_at(3 + i);
+        }
+        sum += term * point;
+        term *= f32(degree - p) / f32(p + 1) * ratio;
+    }
+    return knee_y + (1.0 - knee_y) * sum;
+}
+
+// As yuv_tone_map, by HDR10+'s curve for the scene.
+fn yuv_scene_tone_map(rgb: vec3<f32>) -> vec3<f32> {
+    let brightest = max(rgb.r, max(rgb.g, rgb.b));
+    if (brightest <= 0.0) {
+        return rgb;
+    }
+    return rgb * (yuv_scene_curve(brightest) / brightest);
+}
+
 fn yuv_srgb_encode(linear: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(linear, vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * linear, linear <= vec3<f32>(0.0031308));
 }
@@ -1709,8 +1759,13 @@ fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
             light = yuv_hlg_to_nits(signal) / YUV_REFERENCE_WHITE_NITS;
         }
         let rgb = (yuv_params.to_srgb_primaries * vec4<f32>(light, 0.0)).rgb;
-        let peak = yuv_params.peak_nits / YUV_REFERENCE_WHITE_NITS;
-        encoded = yuv_srgb_encode(saturate(yuv_tone_map(rgb, peak)));
+        var fitted: vec3<f32>;
+        if (yuv_scene_curve_at(0) > 0.0) {
+            fitted = yuv_scene_tone_map(rgb);
+        } else {
+            fitted = yuv_tone_map(rgb, yuv_params.peak_nits / YUV_REFERENCE_WHITE_NITS);
+        }
+        encoded = yuv_srgb_encode(saturate(fitted));
     }
     return blend_color(vec4<f32>(yuv_apply_gamma(encoded, yuv_params.gamma), 1.0),
         window_shown(input.position.xy));

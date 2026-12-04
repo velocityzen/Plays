@@ -612,6 +612,9 @@ function plays.exec.start(argv, options) end
 ---| "block.video.set_crop" # Crop
 ---| "block.video.reset_picture" # Reset Picture
 ---| "block.video.take_screenshot" # Take Screenshot
+---| "block.video.tone_mapping.toggle" # Video's Own Tone Mapping
+---| "block.video.tone_mapping.on" # Use Video's Own Tone Mapping
+---| "block.video.tone_mapping.off" # Use Plays' Tone Mapping
 ---| "window.video.next_track" # Next Video Track in Window
 ---| "window.video.select_track" # Pick Video Track in Window
 ---| "window.video.rotate_right" # Rotate Right in Window
@@ -2355,6 +2358,7 @@ end
 
 do
   ---@class plays.block.video
+  ---@field tone_mapping plays.block.video.tone_mapping
   local node = {}
 
   ---**Next Video Track**
@@ -2452,6 +2456,35 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot(args) end
+end
+
+do
+  ---@class plays.block.video.tone_mapping
+  local node = {}
+
+  ---**Video's Own Tone Mapping**
+  ---
+  ---Fit every file's HDR10+ to the screen by the curves made for each scene, or by Plays' own.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Use Video's Own Tone Mapping**
+  ---
+  ---Fit every file's HDR10+ to the screen by the curves made for each scene.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Use Plays' Tone Mapping**
+  ---
+  ---Fit every file's HDR to the screen by Plays' own curve.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
 end
 
 do
@@ -4073,6 +4106,7 @@ end
 
 do
   ---@class plays.Block.video
+  ---@field tone_mapping plays.Block.video.tone_mapping
   local node = {}
 
   ---**Next Video Track**
@@ -4161,6 +4195,32 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
+end
+
+do
+  ---@class plays.Block.video.tone_mapping
+  local node = {}
+
+  ---**Video's Own Tone Mapping**
+  ---
+  ---Fit every file's HDR10+ to the screen by the curves made for each scene, or by Plays' own.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Use Video's Own Tone Mapping**
+  ---
+  ---Fit every file's HDR10+ to the screen by the curves made for each scene.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Use Plays' Tone Mapping**
+  ---
+  ---Fit every file's HDR to the screen by Plays' own curve.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
 end
 
 do

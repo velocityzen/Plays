@@ -3774,14 +3774,16 @@ impl Window {
     }
 
     /// Plays: paint a video frame's planes, converted to RGB with `gamma`
-    /// as they are drawn (see PLAYS.md), showing the part of it `content`
-    /// picks, turned or mirrored as it says, in `bounds`.
+    /// as they are drawn (see PLAYS.md), HDR tone mapped by HDR10+'s
+    /// `scene_curve` if given, showing the part of it `content` picks,
+    /// turned or mirrored as it says, in `bounds`.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub fn paint_yuv_frame(
         &mut self,
         bounds: Bounds<Pixels>,
         frame: crate::YuvFrame,
         gamma: f32,
+        scene_curve: Option<crate::SceneCurve>,
         content: ContentTransform,
     ) {
         use crate::PaintSurface;
@@ -3797,6 +3799,7 @@ impl Window {
             content_mask,
             frame,
             gamma,
+            scene_curve,
             content,
         });
     }

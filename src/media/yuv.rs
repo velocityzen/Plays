@@ -25,6 +25,8 @@ pub struct YuvPicture {
     pub hdr: bool,
     /// How its samples are coded, its range as the planes have it.
     pub colors: Colors,
+    /// HDR10+'s curve for its scene, if it gives one.
+    pub scene_curve: Option<hdr::SceneCurve>,
 }
 
 impl YuvPicture {
@@ -55,6 +57,9 @@ impl YuvPicture {
         let mut frame = still::frame_of(format, self.size(), &planes, self.colors)?;
         if let Some(nits) = self.frame.color().peak_nits {
             hdr::attach_peak(&mut frame, nits)?;
+        }
+        if let Some(curve) = &self.scene_curve {
+            hdr::attach_scene_curve(&mut frame, curve)?;
         }
         Ok(frame)
     }
@@ -248,6 +253,7 @@ fn planes(
             space,
             ..colors
         },
+        scene_curve: hdr::SceneCurve::of(tags),
     })
 }
 

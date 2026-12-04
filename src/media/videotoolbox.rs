@@ -38,8 +38,9 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_video::buffer::{
-    CVBufferHasAttachment, CVBufferPropagateAttachments, CVBufferSetAttachment, TCVBuffer,
-    kCVAttachmentMode_ShouldNotPropagate, kCVAttachmentMode_ShouldPropagate,
+    CVBufferHasAttachment, CVBufferPropagateAttachments, CVBufferRemoveAttachment,
+    CVBufferSetAttachment, TCVBuffer, kCVAttachmentMode_ShouldNotPropagate,
+    kCVAttachmentMode_ShouldPropagate,
 };
 use core_video::image_buffer::{
     CVImageBufferColorPrimaries, CVImageBufferKeys, CVImageBufferTransferFunction,
@@ -76,6 +77,10 @@ pub(super) const GAMMA_ATTACHMENT: &str = "PlaysGamma";
 /// surface's video gets, in nits (`hdr::peak_nits`), which vendor/gpui tone
 /// maps to. Matches `PEAK_ATTACHMENT` in its metal_renderer.rs.
 pub const PEAK_ATTACHMENT: &str = "PlaysPeak";
+/// The pixel buffer attachment (a `CFData` of `gpui::SceneCurve::to_bytes`)
+/// with HDR10+'s curve for an HDR surface's scene, which vendor/gpui tone
+/// maps by. Matches `SCENE_CURVE_ATTACHMENT` in its metal_renderer.rs.
+pub const SCENE_CURVE_ATTACHMENT: &str = "PlaysSceneCurve";
 
 type VTPixelTransferSessionRef = *mut c_void;
 
@@ -114,14 +119,17 @@ pub struct Surface {
     reshaping: Option<Arc<Reshaping>>,
     /// The brightest its video gets, in nits, if anything says.
     peak_nits: Option<f32>,
+    /// HDR10+'s curve for its scene, if it gives one.
+    scene_curve: Option<hdr::SceneCurve>,
 }
 
 // SAFETY: CoreVideo buffers are reference counted thread-safely, and nothing
 // writes to the pixels once they're decoded, uploaded or transferred, nor
-// to their attachments, set as they're made, before they're shared. The one
-// written later is the gamma, by `for_drawing` alone, only when the gamma
-// changed since it was made: on the main thread as it paints, which stops
-// while Picture in Picture hands the buffer to AVKit.
+// to their attachments, set as they're made, before they're shared. Those
+// written later are the gamma and HDR10+'s curve, by `for_drawing` alone,
+// only when the setting changed since it was made: on the main thread as
+// it paints, which stops while Picture in Picture hands the buffer to
+// AVKit.
 unsafe impl Send for Surface {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for Surface {}
@@ -159,12 +167,19 @@ impl Surface {
     }
 
     /// The buffer to draw now, with the current gamma for its kind of video
-    /// attached: as it was made, else set again as it's drawn, so a change
+    /// attached, and HDR10+'s curve for its scene while HDR is tone mapped
+    /// by it: as it was made, else set again as it's drawn, so a change
     /// shows on every surface at once, paused ones included.
     pub fn for_drawing(&self) -> CVPixelBuffer {
         let gamma = self.gamma();
         if attached_gamma(&self.buffer) != Some(gamma) {
             tag_gamma(&self.buffer, gamma);
+        }
+        if let Some(curve) = &self.scene_curve {
+            let on = picture::video_tone_mapping();
+            if has_scene_curve(&self.buffer) != on {
+                tag_scene_curve(&self.buffer, on.then_some(curve));
+            }
         }
         self.buffer.clone()
     }
@@ -239,6 +254,9 @@ impl Surface {
         let mut frame = frame?;
         if let Some(nits) = self.peak_nits {
             hdr::attach_peak(&mut frame, nits)?;
+        }
+        if let Some(curve) = &self.scene_curve {
+            hdr::attach_scene_curve(&mut frame, curve)?;
         }
         Ok(frame)
     }
@@ -519,6 +537,13 @@ impl Converter {
         if let Some(nits) = peak_nits {
             tag_peak(&destination, nits);
         }
+        let scene_curve = reshaping
+            .is_none()
+            .then(|| hdr::SceneCurve::of(frame))
+            .flatten();
+        if let Some(curve) = scene_curve.filter(|_| picture::video_tone_mapping()) {
+            tag_scene_curve(&destination, Some(&curve));
+        }
         tag_gamma(&destination, picture::gamma(hdr));
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Ok(Surface {
@@ -528,6 +553,7 @@ impl Converter {
             transfer,
             reshaping: reshaping.map(Arc::new),
             peak_nits,
+            scene_curve,
         })
     }
 
@@ -780,6 +806,37 @@ fn tag_peak(destination: &CVPixelBuffer, nits: f32) {
             destination.as_concrete_TypeRef(),
             key.as_concrete_TypeRef(),
             peak.as_CFTypeRef(),
+            kCVAttachmentMode_ShouldNotPropagate,
+        );
+    }
+}
+
+/// Whether `buffer` carries HDR10+'s curve for its scene.
+fn has_scene_curve(buffer: &CVPixelBuffer) -> bool {
+    let key = CFString::from_static_string(SCENE_CURVE_ATTACHMENT);
+    // SAFETY: the buffer is valid.
+    unsafe { CVBufferHasAttachment(buffer.as_concrete_TypeRef(), key.as_concrete_TypeRef()) != 0 }
+}
+
+/// Give an HDR surface HDR10+'s curve for its scene, for gpui to tone map
+/// by, or take it away: as it's made, or as it's drawn on the main thread,
+/// where gpui reads it, once the setting changed.
+fn tag_scene_curve(destination: &CVPixelBuffer, curve: Option<&hdr::SceneCurve>) {
+    let buffer = destination.as_concrete_TypeRef();
+    let key = CFString::from_static_string(SCENE_CURVE_ATTACHMENT);
+    let Some(curve) = curve else {
+        // SAFETY: the buffer is valid, and read elsewhere only as `Surface`
+        // says.
+        unsafe { CVBufferRemoveAttachment(buffer, key.as_concrete_TypeRef()) };
+        return;
+    };
+    let bytes = CFData::from_buffer(&hdr::gpui_curve(curve).to_bytes());
+    // SAFETY: as above.
+    unsafe {
+        CVBufferSetAttachment(
+            buffer,
+            key.as_concrete_TypeRef(),
+            bytes.as_CFTypeRef(),
             kCVAttachmentMode_ShouldNotPropagate,
         );
     }

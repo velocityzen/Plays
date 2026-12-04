@@ -11,7 +11,7 @@ use ffmpeg::{ffi, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::sys;
 
-pub use ::hdr::{ToneMapper, Transfer, encode, peak_nits, sdr_to_hdr};
+pub use ::hdr::{SceneCurve, ToneMapper, Transfer, encode, peak_nits, sdr_to_hdr};
 
 /// For the tests.
 #[cfg(test)]
@@ -23,7 +23,33 @@ pub use ::hdr::{
     srgb_encode,
 };
 
-use super::picture::bgra_rows;
+use super::picture::{self, bgra_rows};
+
+/// HDR10+'s curve for `frame`'s scene, if it gives one and HDR is tone
+/// mapped by its video's own curves (`picture::video_tone_mapping`).
+pub fn scene_curve(frame: &frame::Video) -> Option<SceneCurve> {
+    picture::video_tone_mapping()
+        .then(|| SceneCurve::of(frame))
+        .flatten()
+}
+
+/// `curve` as gpui takes it, to fit to the screen as it draws.
+pub fn gpui_curve(curve: &SceneCurve) -> gpui::SceneCurve {
+    gpui::SceneCurve {
+        target_nits: curve.target,
+        peak_nits: curve.peak,
+        knee: curve.knee,
+        anchors: curve.anchors,
+        anchor_count: curve.count,
+    }
+}
+
+/// Give a frame read back from the GPU HDR10+'s curve for its scene, for
+/// `SceneCurve::of` to find again.
+pub fn attach_scene_curve(frame: &mut frame::Video, curve: &SceneCurve) -> Result<()> {
+    ensure!(curve.attach(frame), "no memory for a frame's HDR10+");
+    Ok(())
+}
 
 /// Give a frame read back from the GPU the peak its video showed with, as
 /// its MaxCLL, for `peak_nits` to find again.
@@ -68,3 +94,7 @@ pub fn tone_mapped(
 #[cfg(test)]
 #[path = "tests/hdr.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/hdr_properties.rs"]
+mod properties;

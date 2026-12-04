@@ -197,7 +197,7 @@ pub mod sys {
     }
 
     /// `AVDynamicHDRPlus`, HDR10+'s (SMPTE ST 2094-40) metadata of a
-    /// frame, as far as its windows' parameters.
+    /// frame, as far as the display its curves were made for.
     #[repr(C)]
     pub struct DynamicHdrPlus {
         pub itu_t_t35_country_code: u8,
@@ -205,6 +205,8 @@ pub mod sys {
         /// How many of `params` it gives, the first the whole picture.
         pub num_windows: u8,
         pub params: [HdrPlusParams; 3],
+        /// The peak of the display its curves were made for, in nits.
+        pub targeted_system_display_maximum_luminance: AVRational,
     }
 
     /// `AVHDRPlusColorTransformParams`: a window's brightness and the curve

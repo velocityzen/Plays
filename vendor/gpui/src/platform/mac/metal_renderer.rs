@@ -2,8 +2,9 @@ use super::metal_atlas::MetalAtlas;
 use crate::{
     AtlasTextureId, BACKDROP_LEVELS, Backdrop, Background, BlurLayer, Bounds, ContentMask,
     ContentTransform, DevicePixels, MonochromeSprite, PaintSurface, Path, PlatformAtlas, Point,
-    PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Surface, Underline,
-    Visualizer, backdrop_level_region, backdrop_level_size, point, size,
+    PolychromeSprite, PrimitiveBatch, Quad, SCENE_CURVE_FLOATS, ScaledPixels, Scene, SceneCurve,
+    Shadow, Size, Surface, Underline, Visualizer, backdrop_level_region, backdrop_level_size,
+    point, size,
 };
 use anyhow::Result;
 use block::ConcreteBlock;
@@ -82,6 +83,10 @@ const GAMMA_ATTACHMENT: &str = "PlaysGamma";
 /// surface's video gets, in nits, which tone mapping reaches the headroom
 /// at; unknown without it. Plays sets it.
 const PEAK_ATTACHMENT: &str = "PlaysPeak";
+/// Plays: the pixel buffer attachment (`CFData`) with HDR10+'s curve for an
+/// HDR surface's scene, as `SceneCurve::to_bytes`, which tone mapping
+/// follows; its own curve without it. Plays sets it.
+const SCENE_CURVE_ATTACHMENT: &str = "PlaysSceneCurve";
 
 pub type Context = Arc<Mutex<InstanceBufferPool>>;
 pub type Renderer = MetalRenderer;
@@ -2714,7 +2719,13 @@ fn is_hdr(buffer: &CVPixelBuffer) -> bool {
 /// takes as it is. Checked against the size of `DoviParams`, the one thing
 /// that can be checked here.
 fn dolby_vision_params(buffer: &CVPixelBuffer) -> Option<CFData> {
-    let key = CFString::from_static_string(DOLBY_VISION_ATTACHMENT);
+    attached_data(buffer, DOLBY_VISION_ATTACHMENT)
+        .filter(|data| data.len() == DOVI_PARAMS_SIZE as isize)
+}
+
+/// Plays: the bytes Plays attached to a surface as `key`.
+fn attached_data(buffer: &CVPixelBuffer, key: &'static str) -> Option<CFData> {
+    let key = CFString::from_static_string(key);
     let value = unsafe {
         CVBufferGetAttachment(
             buffer.as_concrete_TypeRef(),
@@ -2725,8 +2736,7 @@ fn dolby_vision_params(buffer: &CVPixelBuffer) -> Option<CFData> {
     if value.is_null() {
         return None;
     }
-    let data = unsafe { CFData::wrap_under_get_rule(value as CFDataRef) };
-    (data.len() == DOVI_PARAMS_SIZE as isize).then_some(data)
+    Some(unsafe { CFData::wrap_under_get_rule(value as CFDataRef) })
 }
 
 /// Plays: the gamma a surface is drawn with, which Plays attaches to it.
@@ -2769,9 +2779,14 @@ struct HdrSurfaceParams {
     to_srgb_primaries: [[f32; 4]; 4],
     /// 1 for PQ, 2 for HLG, 0 for anything else (taken as BT.1886 SDR).
     transfer: u32,
+    /// The screen's EDR headroom, bent by the surface's gamma: what tone
+    /// mapping fits light under, which gamma then takes to the screen's.
     edr_headroom: f32,
     /// The brightest the video gets, in nits; 0 when it isn't known.
     peak_nits: f32,
+    /// HDR10+'s curve for the scene fitted under the headroom, its degree 0
+    /// without one (`SceneCurve::shader_params`).
+    scene_curve: [f32; SCENE_CURVE_FLOATS],
     _padding: f32,
 }
 
@@ -2796,6 +2811,12 @@ impl HdrSurfaceParams {
         };
         let full_range =
             buffer.get_pixel_format() == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
+        let headroom = bent_headroom(edr_headroom, surface_gamma(buffer));
+        let scene_curve = attached_data(buffer, SCENE_CURVE_ATTACHMENT)
+            .and_then(|data| SceneCurve::from_bytes(&data))
+            .map_or([0.; SCENE_CURVE_FLOATS], |curve| {
+                curve.shader_params(headroom * REFERENCE_WHITE_NITS)
+            });
         let identity = [
             [1., 0., 0., 0.],
             [0., 1., 0., 0.],
@@ -2814,11 +2835,27 @@ impl HdrSurfaceParams {
                 Some(18) => 2,
                 _ => 0,
             },
-            edr_headroom,
+            edr_headroom: headroom,
             peak_nits: attached_number(buffer, PEAK_ATTACHMENT).unwrap_or(0.),
+            scene_curve,
             _padding: 0.,
         }
     }
+}
+
+/// Plays: HDR reference white (BT.2408), in nits, shown as SDR white.
+const REFERENCE_WHITE_NITS: f32 = 203.;
+
+/// Plays: the headroom HDR is tone mapped under, for `gamma`, which bends
+/// the encoded signal (`signal^(1/gamma)`), to take it to the screen's
+/// `headroom`: that headroom encoded as extended sRGB, to the power of
+/// gamma, and decoded again.
+fn bent_headroom(headroom: f32, gamma: f32) -> f32 {
+    if gamma == 1. {
+        return headroom;
+    }
+    let encoded = (1.055 * headroom.powf(1. / 2.4) - 0.055).powf(gamma);
+    ((encoded + 0.055) / 1.055).powf(2.4)
 }
 
 /// Plays: linear BT.2020 RGB to linear sRGB RGB, as matrix columns.

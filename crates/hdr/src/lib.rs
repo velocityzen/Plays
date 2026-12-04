@@ -3,7 +3,7 @@
 //! - PQ (HDR10) and HLG both ways, BT.2020's and BT.709's primaries, sRGB
 //!   (`light`), and by table (`tables`)
 //! - brightness fitted under a screen's headroom, by the video's peak or
-//!   its scene's (`tone`)
+//!   its scene's (`tone`), or by HDR10+'s curve for the scene (`curve`)
 //! - Dolby Vision's IPT reshaped by its RPU (`dovi`)
 //! - pictures fitted to an SDR screen, a row of BGRA at a time, or to an
 //!   SDR TV, or Dolby Vision's reshaped into HDR10, a row of RGB48 at a time
@@ -13,6 +13,7 @@
 //! nits (ITU-R BT.2408) lands there. vendor/gpui's shaders do the same on
 //! the GPU with the constants here, which tests read back out of them.
 
+mod curve;
 mod dovi;
 mod light;
 mod mapper;
@@ -30,6 +31,7 @@ use ffmpeg_next::frame;
 use ffmpeg_next::util::color::TransferCharacteristic;
 use ffmpeg_safe::Colors;
 
+pub use curve::{Fitted, MOST_ANCHORS, SceneCurve};
 pub use dovi::{Reshaping, ShaderParams, mastered_peak, rpu_peak};
 pub use light::{
     bt709_to_bt2020, bt2020_to_bt709, encode, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,

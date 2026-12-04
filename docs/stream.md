@@ -55,7 +55,7 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 - Dolby Vision profile 20: IPT tagged IPT-C2 and PQ, reshaped, decoded on
   the GPU and in software
 - Tone mapping and PQ/HLG palettes, in code
-- HDR10+'s scene peaks, in code
+- HDR10+'s scene peaks and curves, in code
 
 ## Audio
 
@@ -119,7 +119,8 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
   screen of a device that stretches it (AirPlay TVs of other makes)
 - MPEG-TS from a time (DLNA), with SubRip
 - HDR10 and HLG for a device not given them, 8-bit or 10-bit: fitted to
-  SDR in BT.709; Dolby Vision as its base layer, HDR10 or HLG
+  SDR in BT.709, HDR10 by HDR10+'s curves where asked; Dolby Vision as its
+  base layer, HDR10 or HLG
 - Dolby Vision in IPT (profiles 5, 10.0 and 20), never sent repackaged
   without its signalling: reshaped by its RPU into HDR10, or fitted to SDR
 - Dolby Vision 5, 8.1 and 8.4 repackaged as they are in fragmented MP4:

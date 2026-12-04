@@ -751,6 +751,9 @@ fn video_work(
             if let Some(picture) = fitted {
                 encoder.fit(*picture);
             }
+            if media.plan.scene_curves {
+                encoder.follow_scene_curves();
+            }
             let out = OutStream {
                 parameters: encoder.parameters(),
                 time_base: encoder.time_base(),

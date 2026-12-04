@@ -222,17 +222,18 @@ impl Block {
             return Changes::default();
         }
         let player = self.playback.local();
+        let settings = cx.global::<Settings>();
         Changes {
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
-            adjustments: info.and_then(|info| {
-                picture_adjustments(&self.adjustments, info, cx.global::<Settings>())
-            }),
+            adjustments: info
+                .and_then(|info| picture_adjustments(&self.adjustments, info, settings)),
+            scene_curves: settings.video_tone_mapping,
         }
     }
 
     /// Have a device playing the picture do what the block now does to
-    /// it: its delays, adjustments and gamma.
+    /// it: its delays, adjustments, gamma and tone mapping.
     pub(super) fn send_cast_changes(&mut self, cx: &App) {
         let info = self.playback.local().info();
         let changes = self.cast_changes(info.as_deref(), false, cx);

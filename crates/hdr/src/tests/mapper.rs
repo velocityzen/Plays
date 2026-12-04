@@ -2,7 +2,7 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
-use crate::{nits_to_pq, pq_to_nits, testing};
+use crate::{MOST_ANCHORS, nits_to_pq, pq_to_nits, testing};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -246,13 +246,53 @@ fn peak(tc: &TestCase) -> Option<f32> {
     })
 }
 
+/// HDR10+'s curve for a scene, if there is one: any it could give, its
+/// anchors rising.
+fn scene_curve(tc: &TestCase) -> Option<SceneCurve> {
+    tc.draw(gs::booleans()).then(|| {
+        let nits = || {
+            tc.draw(
+                gs::floats::<f32>()
+                    .min_value(REFERENCE_WHITE_NITS)
+                    .max_value(crate::PQ_PEAK_NITS),
+            )
+        };
+        let unit = || tc.draw(gs::floats::<f32>().min_value(0.0).max_value(1.0));
+        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(MOST_ANCHORS));
+        let mut anchors: Vec<f32> = (0..count).map(|_| unit()).collect();
+        anchors.sort_by(f32::total_cmp);
+        let knee = [
+            tc.draw(gs::floats::<f32>().min_value(0.0).max_value(0.9)),
+            unit(),
+        ];
+        SceneCurve::new(nits(), nits(), knee, &anchors).unwrap()
+    })
+}
+
+/// Light worked out exactly, in BT.709, fitted under SDR white by HDR10+'s
+/// `curve` for its scene, where there's one and the scene doesn't fit, or
+/// else to the video's `peak`.
+fn fitted_by(light: [f32; 3], peak: Option<f32>, curve: Option<&SceneCurve>) -> [f32; 3] {
+    let Some(table) = curve.and_then(|curve| CurveTable::new(curve, 1.0)) else {
+        let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
+        return crate::tone_map(crate::bt2020_to_bt709(light), 1.0, peak);
+    };
+    let rgb = crate::bt2020_to_bt709(light);
+    let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
+    if brightest <= 0.0 {
+        return rgb;
+    }
+    rgb.map(|c| c * table.tone(brightest) / brightest)
+}
+
 #[hegel::test]
 fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
-    let (transfer, peak) = (transfer(&tc), peak(&tc));
+    let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
     let gamma = tc.draw(gs::floats::<f32>().min_value(0.5).max_value(2.0));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = ToneMapper::new(transfer);
     mapper.set_peak(peak);
+    mapper.set_curve(curve.as_ref());
     mapper.set_gamma(gamma);
     let rgb48: Vec<u8> = pixels
         .iter()
@@ -268,10 +308,15 @@ fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
             Transfer::Pq => signal.map(pq_to_nits),
             Transfer::Hlg => crate::hlg_scene_to_nits(signal.map(crate::hlg_to_scene)),
         };
-        let light = tone_mapped(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak);
+        let [r, g, b] = fitted_by(
+            nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+            peak,
+            curve.as_ref(),
+        );
+        let light = [b, g, r];
         assert!(
             encodes(&mapper, light, out),
-            "{transfer:?} {rgb:?} of {peak:?} at gamma {gamma}: {out:?}, not {light:?}"
+            "{transfer:?} {rgb:?} of {peak:?}, {curve:?} at gamma {gamma}: {out:?}, not {light:?}"
         );
     }
     assert_eq!(&bgra[pixels.len() * 4..], &[7; 4]);
@@ -353,10 +398,11 @@ fn rgb48(pixels: &[[u16; 3]]) -> Vec<u8> {
 
 #[hegel::test]
 fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
-    let (transfer, peak) = (transfer(&tc), peak(&tc));
+    let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = TvMapper::new();
     mapper.set_peak(peak);
+    mapper.set_curve(curve.as_ref());
     let mut row = rgb48(&pixels);
     // Half a pixel over, which stays as it was.
     row.extend([7; 3]);
@@ -367,10 +413,14 @@ fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
             Transfer::Pq => signal.map(pq_to_nits),
             Transfer::Hlg => crate::hlg_scene_to_nits(signal.map(crate::hlg_to_scene)),
         };
-        let light = tv_tone_mapped(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak);
+        let light = fitted_by(
+            nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+            peak,
+            curve.as_ref(),
+        );
         assert!(
             tv_encodes(&mapper, light, out, 1e-6),
-            "{transfer:?} {rgb:?} of {peak:?}: {out:?}, not {light:?}"
+            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}: {out:?}, not {light:?}"
         );
     }
     assert_eq!(&row[pixels.len() * 6..], &[7; 3]);

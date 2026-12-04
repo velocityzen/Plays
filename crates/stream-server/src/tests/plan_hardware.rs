@@ -665,6 +665,38 @@ fn keeps_hdr_in_a_re_encoding_only_as_the_device_shows_it() {
     assert_eq!(kept(&profile_10_0, Profile::default()), (false, None));
 }
 
+/// HDR10 fitted to SDR follows HDR10+'s curves where the request asks;
+/// HDR kept, and HLG or IPT fitted, have none to follow.
+#[test]
+fn follows_hdr10_plus_curves_only_where_hdr10_is_fitted_to_sdr() {
+    if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
+        return;
+    }
+    let device = |hdr: &[Hdr]| Profile {
+        files: Vec::new(),
+        hls: Some(Segments::Fmp4),
+        video: vec![VideoCodec::H264, VideoCodec::Hevc],
+        max_bit_depth: 10,
+        hdr: hdr.to_vec(),
+        ..Profile::default()
+    };
+    let follows = |media: &MediaInfo, hdr: &[Hdr], asked| {
+        let request = CastRequest {
+            scene_curves: asked,
+            ..CastRequest::new(Source::File("film.mkv".into()), device(hdr))
+        };
+        plan(media, &request).unwrap().scene_curves
+    };
+    let hdr10 = hdr_media(VideoCodec::Hevc, Hdr::Hdr10, Some(Hdr::Hdr10), false);
+    assert!(follows(&hdr10, &[], true));
+    assert!(!follows(&hdr10, &[], false), "not asked");
+    assert!(!follows(&hdr10, &[Hdr::Hdr10], true), "kept");
+    let hlg = hdr_media(VideoCodec::Hevc, Hdr::Hlg, Some(Hdr::Hlg), false);
+    assert!(!follows(&hlg, &[], true), "HLG");
+    let ipt = hdr_media(VideoCodec::Hevc, Hdr::DolbyVision, None, true);
+    assert!(!follows(&ipt, &[], true), "IPT");
+}
+
 /// Repackaged, Dolby Vision loses its signalling, and a device shows its
 /// base layer: copied where that's HDR10 the device shows, IPT re-encoded,
 /// as without its RPU it's green and purple. A file the device plays as it

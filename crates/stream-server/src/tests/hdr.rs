@@ -192,6 +192,28 @@ fn fits_a_scene_by_its_hdr10_plus_peak() {
     assert!(video < scene, "{video} {scene}");
 }
 
+/// HDR10 whose HDR10+ gives a curve for its scene follows it where the
+/// cast asks, rather than the tone curve to its peak: here a straight line
+/// to the scene's peak, far under the curve.
+#[test]
+fn fits_a_scene_by_its_hdr10_plus_curve_where_asked() {
+    let mut frame = grey_at(600.0);
+    let curve = ::hdr::SceneCurve::new(500.0, 4000.0, [0.0, 0.0], &[0.5]).unwrap();
+    assert!(curve.attach(&mut frame));
+    let mut to = frame::Video::new(Pixel::P010LE, 32, 16);
+    let mut converter = Converter {
+        scene_curves: true,
+        ..Converter::default()
+    };
+    converter
+        .run(&frame, Conversion::ToSdr(Transfer::Pq), &mut to)
+        .unwrap();
+    let light = shown(luma(&to));
+    assert!((light - 600.0 / 4000.0).abs() < 0.01, "{light}");
+    let by_peak = shown(luma(&fitted(&frame, Pixel::P010LE)));
+    assert!(by_peak > 0.9, "{by_peak}");
+}
+
 /// HLG's half signal is a twelfth of its peak's scene light, shown on a
 /// 1000-nit display as about 51 nits, a quarter of SDR's white.
 #[test]

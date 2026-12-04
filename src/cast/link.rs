@@ -52,6 +52,9 @@ pub struct Changes {
     pub subtitle_delay: f64,
     /// What is done to the picture, where the video can be re-encoded.
     pub adjustments: Option<Adjustments>,
+    /// HDR10 fitted to SDR, where it's re-encoded so, follows HDR10+'s
+    /// curve for each scene.
+    pub scene_curves: bool,
 }
 
 impl Changes {
@@ -61,6 +64,7 @@ impl Changes {
             audio_delay: self.audio_delay,
             subtitle_delay: self.subtitle_delay,
             adjustments: self.adjustments,
+            scene_curves: self.scene_curves,
             ..request
         }
     }
@@ -681,7 +685,9 @@ impl Worker {
         let served = self.cast.plan();
         request.subtitle_delay == self.cast.request().subtitle_delay
             && self.cast.planned(request).is_some_and(|plan| {
-                plan.audio_delay == served.audio_delay && plan.adjustments == served.adjustments
+                plan.audio_delay == served.audio_delay
+                    && plan.adjustments == served.adjustments
+                    && plan.scene_curves == served.scene_curves
             })
     }
 

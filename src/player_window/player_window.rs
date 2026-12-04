@@ -58,6 +58,9 @@ pub struct PlayerWindow {
     pub(super) blocks: Vec<Entity<Block>>,
     /// Gamma for SDR and HDR video, as last applied to the blocks.
     pub(super) gamma: [f32; 2],
+    /// Whether HDR is tone mapped by its video's own curves, as last
+    /// applied to the blocks.
+    pub(super) video_tone_mapping: bool,
     pub(super) maximized: Option<EntityId>,
     /// The block the mouse was last over, or clicked, or the keys went to,
     /// which shortcuts go to.
@@ -155,15 +158,18 @@ impl PlayerWindow {
     }
 
     /// Settings changed: how it goes full screen, the volume, and its
-    /// blocks' pictures for the gamma.
+    /// blocks' pictures for the gamma and tone mapping.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         window.set_fullscreen_style(settings.full_screen.style());
         let (volume, gamma) = (settings.master_volume(), settings.gamma());
+        let tone_mapping = settings.video_tone_mapping;
         AudioEngine::set_master_volume(volume, cx);
-        if gamma != self.gamma {
+        if gamma != self.gamma || tone_mapping != self.video_tone_mapping {
             self.gamma = gamma;
+            self.video_tone_mapping = tone_mapping;
             picture::set_gamma(gamma[0], gamma[1]);
+            picture::set_video_tone_mapping(tone_mapping);
             for block in &self.blocks {
                 block.update(cx, |block, cx| block.picture_settings_changed(cx));
             }
@@ -228,6 +234,7 @@ impl PlayerWindow {
             on_screen: screens::of(window, cx),
             screen_sound: None,
             gamma: cx.global::<Settings>().gamma(),
+            video_tone_mapping: cx.global::<Settings>().video_tone_mapping,
             _settings_subscription: settings_subscription,
             _casting_subscription: casting_subscription,
             _activation_subscription: activation_subscription,

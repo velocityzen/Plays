@@ -2,11 +2,11 @@
 //! cropped, and a screenshot of it; and every block's in a window, or in
 //! every window.
 
-use gpui::App;
+use gpui::{App, Context};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{done, select_track, select_tracks};
+use super::{Switch, done, select_track, select_tracks};
 use crate::api::args::{Arg, Kind};
 use crate::api::registry::{Args, Outcome, Spec, on_mac};
 use crate::api::target;
@@ -15,6 +15,7 @@ use crate::block::Block;
 use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;
+use crate::settings::Settings;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
@@ -140,6 +141,33 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["capture", "image", "frame", "snapshot"])
     .setting("take_screenshot")
     .keys(&["s"]),
+    Spec::block(
+        "block.video.tone_mapping.toggle",
+        "Video's Own Tone Mapping",
+        "Fit every file's HDR10+ to the screen by the curves made for each scene, or by Plays' own.",
+        |player, _, cx| turn_tone_mapping(Switch::Toggle, player, cx),
+    )
+    .tells(&["app.settings.changed"])
+    .keywords(TONE_MAPPING)
+    .setting("toggle_video_tone_mapping")
+    .keys(&["h"])
+    .state(|_, cx| Ok(json!(cx.global::<Settings>().video_tone_mapping))),
+    Spec::block(
+        "block.video.tone_mapping.on",
+        "Use Video's Own Tone Mapping",
+        "Fit every file's HDR10+ to the screen by the curves made for each scene.",
+        |player, _, cx| turn_tone_mapping(Switch::On, player, cx),
+    )
+    .tells(&["app.settings.changed"])
+    .keywords(TONE_MAPPING),
+    Spec::block(
+        "block.video.tone_mapping.off",
+        "Use Plays' Tone Mapping",
+        "Fit every file's HDR to the screen by Plays' own curve.",
+        |player, _, cx| turn_tone_mapping(Switch::Off, player, cx),
+    )
+    .tells(&["app.settings.changed"])
+    .keywords(TONE_MAPPING),
     Spec::blocks(
         "window.video.next_track",
         "Next Video Track in Window",
@@ -319,6 +347,21 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["every", "all", "capture", "image", "frame", "snapshot"]),
 ];
+
+const TONE_MAPPING: &[&str] = &["hdr", "hdr10+", "curves", "brightness", "metadata"];
+
+/// Turn every file's tone mapping by HDR10+'s curves on or off, and say so
+/// on `player`.
+fn turn_tone_mapping(switch: Switch, player: &mut Block, cx: &mut Context<Block>) {
+    let on = switch.turn(cx.global::<Settings>().video_tone_mapping);
+    Settings::update(cx, true, |settings| settings.video_tone_mapping = on);
+    let note = if on {
+        "Video's own tone mapping"
+    } else {
+        "Plays' tone mapping"
+    };
+    player.note_change(note, cx);
+}
 
 /// A video track to show.
 const TRACK: &[Arg] = &[Arg::required(

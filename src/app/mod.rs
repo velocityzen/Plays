@@ -113,6 +113,7 @@ fn set_up(
 ) {
     let [sdr_gamma, hdr_gamma] = settings.gamma();
     picture::set_gamma(sdr_gamma, hdr_gamma);
+    picture::set_video_tone_mapping(settings.video_tone_mapping);
     cx.set_global(settings);
     let folder = Folder::of(cx);
     cx.set_global(Progress::load(&folder));

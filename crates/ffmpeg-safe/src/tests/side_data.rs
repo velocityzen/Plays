@@ -99,7 +99,14 @@ fn mirrors_ffmpegs_layout() {
     assert_eq!(size_of::<sys::HdrPlusParams>(), 428);
     assert_eq!(offset_of!(sys::DynamicHdrPlus, num_windows), 2);
     assert_eq!(offset_of!(sys::DynamicHdrPlus, params), 4);
-    assert_eq!(size_of::<sys::DynamicHdrPlus>(), 1288);
+    assert_eq!(
+        offset_of!(
+            sys::DynamicHdrPlus,
+            targeted_system_display_maximum_luminance
+        ),
+        1288
+    );
+    assert_eq!(size_of::<sys::DynamicHdrPlus>(), 1296);
 }
 
 // FFmpeg's own, which the bindings don't cover.
@@ -166,6 +173,8 @@ fn hdr10_plus_is_read_as_ffmpeg_parses_it() {
     }
     let read = frame::<sys::DynamicHdrPlus>(&video).expect("HDR10+");
     assert_eq!((read.application_version, read.num_windows), (1, 1));
+    let target = read.targeted_system_display_maximum_luminance;
+    assert_eq!((target.num, target.den), (400, 1));
     let window = &read.params[0];
     assert_eq!(
         window.maxscl.map(|scl| (scl.num, scl.den)),

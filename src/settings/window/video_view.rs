@@ -57,6 +57,16 @@ impl Pane for VideoPane {
                         Some("The same for HDR10, HLG and Dolby Vision video.".into()),
                         gamma_slider(view, "hdr-gamma", "hdr_gamma", hdr_gamma),
                     ),
+                    row(
+                        "Video's own tone mapping",
+                        Some(
+                            "Fit HDR10+ to a dimmer screen by the curves made for each \
+                             scene, rather than Plays' own. For every open video."
+                                .into(),
+                        ),
+                        Switch::new("video-tone-mapping", s.video_tone_mapping)
+                            .on_toggle(|&on, _, cx| set("video_tone_mapping", on, cx)),
+                    ),
                 ],
             ),
             group(

@@ -8,7 +8,8 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 
 ## What changed
 
-`src/platform/mac/metal_renderer.rs` and `src/platform/mac/shaders.metal`:
+`src/platform/mac/metal_renderer.rs`, `src/platform/mac/shaders.metal` and
+`src/scene_curve.rs`:
 
 - The window's `CAMetalLayer` draws in `RGBA16Float` in the extended sRGB
   color space, instead of `BGRA8Unorm`. Values from 0 to 1 mean the same as
@@ -34,10 +35,17 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 - An HDR surface's `PlaysPeak` attachment (a `CFNumber`, nits) is the
   brightest its video gets: tone mapping reaches the headroom there.
   Without it, it eases toward the headroom.
+- An HDR surface's `PlaysSceneCurve` attachment (a `CFData` of 20
+  native-endian `f32`s, as `SceneCurve::to_bytes` makes them) is HDR10+'s
+  curve for the scene (`src/scene_curve.rs`). Fitted to the screen's peak
+  as ST 2094-40's Annex B says (`SceneCurve::shader_params`), it tone maps
+  in place of the shader's own curve wherever the scene is brighter than
+  the screen.
 - Every surface is drawn with the gamma in its `PlaysGamma` attachment (a
   `CFNumber`, 1 without it), which Plays sets as it draws. It bends the
   encoded signal between black and SDR white, `signal^(1/gamma)`; for HDR,
-  tone mapping leaves room so highlights still end under the headroom.
+  tone mapping leaves room so highlights still end under the headroom:
+  `bent_headroom` works that room out before the shader gets it.
 - The layer asks for EDR (`wantsExtendedDynamicRangeContent`) only while HDR
   surfaces are on screen, and for 120 frames after, since EDR costs power.
 
@@ -361,8 +369,8 @@ them (`src/platform/mac/text_system.rs`, `src/text_system.rs`):
   handed over, by a hash of them, and says how many were new
 
 Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
-`src/window.rs`, `src/platform/blade/blade_yuv.rs`, `blade_renderer.rs`
-and `shaders.wgsl`):
+`src/scene_curve.rs`, `src/window.rs`, `src/platform/blade/blade_yuv.rs`,
+`blade_renderer.rs` and `shaders.wgsl`):
 
 - A `YuvFrame` holds a frame's 4:2:0 planes as the decoder left them: Y,
   then Cb and Cr apart (`yuv420p`) or interleaved (`nv12`, `p010`), 8 or
@@ -388,7 +396,9 @@ and `shaders.wgsl`):
   with the even columns for most video, rather than between them), applies
   the matrix, then for HDR decodes PQ or HLG to light, converts BT.2020 to
   sRGB primaries, tone maps it to SDR with reference white (203 nits) on
-  SDR white and its peak at the top, and encodes it as sRGB, with the same
+  SDR white and its peak at the top, or by the HDR10+ curve
+  `Window::paint_yuv_frame` was given (`YuvParams::scene_curve`), and
+  encodes it as sRGB, with the same
   math and constants as Plays' `crates/hdr`. Last comes the gamma,
   `signal^(1/gamma)`. The swapchain isn't sRGB, so the encoded values are
   written as they are.

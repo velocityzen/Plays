@@ -154,6 +154,7 @@ fn unindexed() -> (Media, Timeline) {
         subtitles: None,
         audio_delay: 0.0,
         adjustments: None,
+        scene_curves: false,
     };
     let cuts = crate::segments::cuts(&mut input, &info, &plan, 2.0, &source);
     let mut known = cuts.known();

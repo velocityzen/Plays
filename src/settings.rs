@@ -467,6 +467,9 @@ pub struct Settings {
     pub sdr_gamma: f32,
     /// Gamma for HDR video (Dolby Vision included).
     pub hdr_gamma: f32,
+    /// Tone map HDR by the curves its video gives for each scene (HDR10+'s),
+    /// where it gives them, rather than by Plays' own curve to its peak.
+    pub video_tone_mapping: bool,
     pub subtitles: SubtitleStyle,
     pub screenshots: ScreenshotSettings,
     pub hotkeys: Hotkeys,
@@ -518,6 +521,7 @@ impl Default for Settings {
             screensaver_minutes: 5,
             sdr_gamma: 1.0,
             hdr_gamma: 1.0,
+            video_tone_mapping: false,
             subtitles: SubtitleStyle::default(),
             screenshots: ScreenshotSettings::default(),
             hotkeys: Hotkeys::default(),

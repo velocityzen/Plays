@@ -1135,9 +1135,15 @@ struct HdrSurfaceParams {
   float4x4 ycbcr_to_rgb;
   float4x4 to_srgb_primaries;
   uint transfer;
+  // The screen's EDR headroom, bent by the surface's gamma.
   float edr_headroom;
   // The brightest the video gets, in nits; 0 when it isn't known.
   float peak_nits;
+  // HDR10+'s curve for the scene fitted under the headroom, as gpui's
+  // SceneCurve::shader_params: its degree, 0 without one; the scene's peak
+  // relative to SDR white; its knee's x and y; then its control points
+  // after black, the last 1.
+  float scene_curve[20];
 };
 
 // HDR reference white (BT.2408) is shown as SDR white.
@@ -1204,6 +1210,43 @@ float3 tone_map(float3 rgb, float headroom, float peak) {
   return rgb * (tone_curve(brightest, headroom, peak) / brightest);
 }
 
+// Light relative to SDR white by HDR10+'s curve for the scene, as a part of
+// the headroom: a straight line to the knee, then the Bézier curve in
+// Bernstein's form, each term from the one before, from whichever end it's
+// nearer (as Plays' crates/hdr works it out).
+float scene_curve(float light, constant float *curve) {
+  float x = saturate(light / curve[1]);
+  float knee_x = curve[2];
+  float knee_y = curve[3];
+  if (x <= knee_x && knee_x > 0.0) {
+    return x * knee_y / knee_x;
+  }
+  float t = (x - knee_x) / (1.0 - knee_x);
+  int degree = int(curve[0]);
+  bool from_end = t > 0.5;
+  float near = from_end ? 1.0 - t : t;
+  float ratio = near / (1.0 - near);
+  float term = pow(1.0 - near, float(degree));
+  float sum = 0.0;
+  for (int p = 0; p <= degree; p++) {
+    int i = from_end ? degree - p : p;
+    // Control point i: black, then the curve's floats from the fifth.
+    float point = i > 0 ? curve[3 + i] : 0.0;
+    sum += term * point;
+    term *= float(degree - p) / float(p + 1) * ratio;
+  }
+  return knee_y + (1.0 - knee_y) * sum;
+}
+
+// As tone_map, by HDR10+'s curve for the scene.
+float3 scene_tone_map(float3 rgb, float headroom, constant float *curve) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  return rgb * (scene_curve(brightest, curve) * headroom / brightest);
+}
+
 // sRGB's curve, extended past 1 and mirrored below 0 as extended sRGB is.
 float3 srgb_encode_extended(float3 linear) {
   float3 magnitude = abs(linear);
@@ -1218,11 +1261,11 @@ float4 hdr_output(float3 light, constant HdrSurfaceParams *params, float gamma) 
   float3 rgb = (params->to_srgb_primaries * float4(light, 0.0)).rgb;
   // Tone map under the headroom that gamma then bends to the screen's own.
   float headroom = params->edr_headroom;
-  if (gamma != 1.0) {
-    float encoded = pow(srgb_encode_extended(float3(headroom)).r, gamma);
-    headroom = pow((encoded + 0.055) / 1.055, 2.4);
+  if (params->scene_curve[0] > 0.0) {
+    rgb = scene_tone_map(rgb, headroom, params->scene_curve);
+  } else {
+    rgb = tone_map(rgb, headroom, params->peak_nits / REFERENCE_WHITE_NITS);
   }
-  rgb = tone_map(rgb, headroom, params->peak_nits / REFERENCE_WHITE_NITS);
   // Colors outside sRGB stay negative, which extended sRGB shows on wide
   // gamut screens.
   return float4(apply_gamma(srgb_encode_extended(rgb), gamma), 1.0);
