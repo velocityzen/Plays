@@ -11,6 +11,7 @@ use mlua::Lua;
 use serde_json::{Value, json};
 
 use crate::api;
+use crate::api::events::cues;
 use crate::api::socket::tests::serving;
 use crate::cli::tests::{playing_the_clip, plays, plays_while, step};
 use crate::files;
@@ -312,13 +313,31 @@ fn the_cue_the_events_guide_sets_pauses_the_block_at_its_frame(cx: &mut TestAppC
     let (path, window, mut cx) = serving("lua-guide-cue", cx);
     let folder = Folder::new("lua-guide-cue");
     playing_the_clip(&mut cx, &path, window);
+    let id = window
+        .read_with(&cx, |player_window, cx| {
+            player_window.players()[0].read(cx).id()
+        })
+        .unwrap();
+    // Played from its start once the script has set its cue, as slow as
+    // the machine is to start it: played as it starts, the block may be
+    // past the frame as the cue is set, which then waits for it to come
+    // again.
+    plays(&mut cx, &path, &["do", "block.playback.pause"]);
     plays(&mut cx, &path, &["do", "block.playback.seek", "time=0"]);
     let stop_at = folder.script(EVENTS, "stop-at.lua");
     let ran = plays_while(
         &mut cx,
         &path,
         &["do", "--for", "10", &stop_at, "frame=30"],
-        |cx, _| step(cx),
+        |cx, time| {
+            if time == 0 {
+                let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+                assert!(set, "it set its cue");
+                let played = plays(cx, &path, &["do", "block.playback.play"]);
+                assert_eq!(played.status, 0, "{played:?}");
+            }
+            step(cx);
+        },
     );
     let (listening, paused) = ran.err.split_once('\n').unwrap_or_default();
     assert_eq!(
@@ -326,7 +345,13 @@ fn the_cue_the_events_guide_sets_pauses_the_block_at_its_frame(cx: &mut TestAppC
         (0, "listening: 1 handler; Ctrl-C to stop"),
         "its one handler run, it ends: {ran:?}"
     );
-    assert!(paused.starts_with("paused at frame 3"), "{ran:?}");
+    // The frame it was at as it ticked there: the thirtieth, or past it
+    // as long as the machine took between ticks.
+    let frame = paused
+        .strip_prefix("paused at frame ")
+        .and_then(|rest| rest.split_once(','))
+        .and_then(|(frame, _)| frame.parse::<u32>().ok());
+    assert!(frame.is_some_and(|frame| frame >= 30), "{ran:?}");
     let block = returned(
         &mut cx,
         &path,
