@@ -6,6 +6,7 @@ use gpui::{EntityId, Modifiers, TestAppContext, VisualTestContext};
 
 use super::{open, players, zoom};
 use crate::player_window::PlayerWindowHandle;
+use crate::settings::Settings;
 use crate::testing::{self, find, hover, press, shows};
 
 const LEFT: &str = "secondary-alt-left";
@@ -151,6 +152,9 @@ fn the_ring_goes_once_the_mouse_moves_or_clicks(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_block_moves_about_the_grid_staying_in_front(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
+    // The tone is a second long: it plays on as long as the test does, so
+    // what plays is as moving left it, as slow as the machine is.
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.loop_by_default = true));
     // Two rows, the last one short:
     // a b
     // c
