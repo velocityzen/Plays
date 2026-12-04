@@ -493,13 +493,19 @@ fn a_stream_stopped_while_its_device_takes_nothing_closes_what_makes_it() {
     let (media, _) = tone_in(None);
     let media = Arc::new(media);
     // A device that takes nothing: no room for what's made.
-    let (sender, _receiver) = sync_channel(0);
+    let (sender, receiver) = sync_channel(0);
     let stop = Arc::new(AtomicBool::new(false));
     let streaming = thread::spawn({
         let stop = Arc::clone(&stop);
         move || make_stream(&media, 0.0, &stop, &sender).is_ok()
     });
-    thread::sleep(Duration::from_millis(200));
+    // Stopped once it's made something, as slow as the machine is to
+    // open what makes it, and then takes nothing more: stopped before, it
+    // would have been stopped opening it, not sending.
+    assert!(
+        receiver.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "it makes something"
+    );
     stop.store(true, Ordering::Relaxed);
     let stopped = Instant::now();
     while !streaming.is_finished() {
