@@ -470,7 +470,7 @@ pub struct Settings {
     pub hdr_gamma: f32,
     /// How blocks tone map HDR at first, every open one too as it changes:
     /// by the video's own curves, where it has them, else BT.2390's; or by
-    /// one of Plays'. H and Shift+H change it in each.
+    /// one of Plays'. B and Shift+B change it in each.
     pub tone_mapping: Tone,
     pub subtitles: SubtitleStyle,
     pub screenshots: ScreenshotSettings,

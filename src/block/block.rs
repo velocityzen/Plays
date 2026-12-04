@@ -196,7 +196,7 @@ impl Block {
         let settings = cx.global::<Settings>();
         let wanted = wanted(&source, cx);
         let picked = wanted.picked;
-        // As Settings start blocks; H and Shift+H change it from there.
+        // As Settings start blocks; B and Shift+B change it from there.
         let tone = SharedTone::default();
         tone.set(settings.tone_mapping);
         let playback = Playback::open(

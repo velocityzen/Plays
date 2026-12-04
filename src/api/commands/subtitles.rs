@@ -163,7 +163,7 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["app.settings.changed"])
     .keywords(&["captions", "position", "lower"])
     .setting("subtitles_down")
-    .keys(&["shift-r", "t"]),
+    .keys(&["f"]),
     Spec::block(
         "block.subtitles.earlier",
         "Subtitles Earlier",

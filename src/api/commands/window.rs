@@ -246,7 +246,7 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["window.full_screen.on", "window.full_screen.off"])
     .keywords(&["enter", "exit", "maximize"])
     .setting("full_screen")
-    .keys(on_mac(&["ctrl-cmd-f", "f"], &["f11", "f"]))
+    .keys(on_mac(&["ctrl-cmd-f", "\\"], &["f11", "\\"]))
     .state(|target, cx| {
         target::in_window(target, cx, |_, window, _| Ok(json!(window.is_fullscreen())))
     }),

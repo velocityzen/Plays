@@ -169,7 +169,7 @@ fn a_blocks_tone_is_named_as_commands_and_settings_name_it() {
 
 /// H goes from a video's own curves through each of Plays' and back to
 /// them; where it has none, its own is BT.2390's, which isn't gone through
-/// twice; Shift+H goes the other way; SDR isn't tone mapped.
+/// twice; Shift+B goes the other way; SDR isn't tone mapped.
 #[test]
 fn h_goes_round_the_videos_own_and_plays_curves_and_shift_h_back() {
     let reinhard = Tone::Curve(ToneCurve::Reinhard);

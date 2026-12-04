@@ -63,7 +63,7 @@ impl Pane for VideoPane {
                         Some(
                             "How HDR fits the screen in every video at first. Video follows \
                              the video's own curves, Dolby Vision's or HDR10+'s, and BT.2390 \
-                             where it has none. H and Shift+H go through them in each video."
+                             where it has none. B and Shift+B go through them in each video."
                                 .into(),
                         ),
                         Segmented::new("tone-mapping", &fields::TONE_MAPPINGS, s.tone_mapping)

@@ -121,7 +121,7 @@ fn curve_of_bits(bits: u8) -> Option<ToneCurve> {
 }
 
 /// How a block tone maps HDR: as Settings say at first (`tone_mapping`),
-/// then as H and Shift+H pick.
+/// then as B and Shift+B pick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
     /// By its video's own curves (Dolby Vision's for each shot, else

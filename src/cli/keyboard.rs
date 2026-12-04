@@ -346,7 +346,9 @@ fn pages() -> Result<Vec<(String, String)>, String> {
 
 /// Text that goes in a table's cell, as itself.
 fn cell(text: &str) -> String {
-    text.replace('|', "\\|").replace('`', "\\`")
+    text.replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('`', "\\`")
 }
 
 /// Write the page and its drawings into `folder`, and print where.

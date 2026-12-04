@@ -22,19 +22,16 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 | ⇧W | [Previous Audio Track](commands.md#previous-audio-track) |
 | E | [Audio Later](commands.md#audio-later) |
 | R | [Move Subtitles Up](commands.md#move-subtitles-up) |
-| ⇧R | [Move Subtitles Down](commands.md#move-subtitles-down) |
-| T | [Move Subtitles Down](commands.md#move-subtitles-down) |
 | P | [Play/Pause](commands.md#playpause) |
 | [ | [Slower](commands.md#slower) |
 | ] | [Faster](commands.md#faster) |
+| \\ | [Full Screen](commands.md#full-screen) |
 | ⇞ | [Previous Chapter](commands.md#previous-chapter) |
 | A | [Subtitles Earlier](commands.md#subtitles-earlier) |
 | S | [Next Subtitles](commands.md#next-subtitles) |
 | ⇧S | [Previous Subtitles](commands.md#previous-subtitles) |
 | D | [Subtitles Later](commands.md#subtitles-later) |
-| F | [Full Screen](commands.md#full-screen) |
-| H | [Next Tone Mapping](commands.md#next-tone-mapping) |
-| ⇧H | [Previous Tone Mapping](commands.md#previous-tone-mapping) |
+| F | [Move Subtitles Down](commands.md#move-subtitles-down) |
 | J | [Sync All to This Block](commands.md#sync-all-to-this-block) |
 | L | [Loop](commands.md#loop) |
 | ⇟ | [Next Chapter](commands.md#next-chapter) |
@@ -45,6 +42,8 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 | ⇧C | [Previous Crop](commands.md#previous-crop) |
 | V | [Next Video Track](commands.md#next-video-track) |
 | ⇧V | [Previous Video Track](commands.md#previous-video-track) |
+| B | [Next Tone Mapping](commands.md#next-tone-mapping) |
+| ⇧B | [Previous Tone Mapping](commands.md#previous-tone-mapping) |
 | M | [Mute/Unmute](commands.md#muteunmute) |
 | ⇧M | [Mute/Unmute in Every Window](commands.md#muteunmute-in-every-window) |
 | , | [Previous Frame](commands.md#previous-frame) |

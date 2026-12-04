@@ -18,6 +18,7 @@ fn the_command_reference_is_current() {
     let play = "#### Play/Pause\n\n`block.playback.play_pause`: ";
     assert!(kept.contains(play), "each command under its title");
     assert!(kept.contains("- Keys: Space, P\n"));
+    assert!(kept.contains("- Keys: ⌃⌘F, \\\\\n"), "\\ escaped");
     assert!(
         kept.contains("  - `time` (a number, at least 0): "),
         "arguments"

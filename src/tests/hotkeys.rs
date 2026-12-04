@@ -71,6 +71,12 @@ fn every_command_that_takes_keys_has_its_own_and_they_dont_clash() {
     }
     assert_eq!(hotkeys.keys("block.playback.play_pause"), ["space", "p"]);
     assert_eq!(command_for(&hotkeys, "="), Some("block.subtitles.bigger"));
+    assert_eq!(
+        command_for(&hotkeys, "\\"),
+        Some("window.full_screen.toggle")
+    );
+    assert_eq!(command_for(&hotkeys, "r"), Some("block.subtitles.up"));
+    assert_eq!(command_for(&hotkeys, "f"), Some("block.subtitles.down"));
     // Each choice a letter on, Shift and it back.
     for (letter, next, previous) in [
         (
@@ -87,7 +93,7 @@ fn every_command_that_takes_keys_has_its_own_and_they_dont_clash() {
         ),
         ("c", "block.video.next_crop", "block.video.previous_crop"),
         (
-            "h",
+            "b",
             "block.video.next_tone_mapping",
             "block.video.previous_tone_mapping",
         ),
@@ -397,6 +403,31 @@ fn saves_only_changed_keys_so_new_defaults_arrive() {
     }
     // Keys changed from those are kept.
     assert_eq!(read.keys("block.subtitles.later"), ["x", "y"]);
+
+    // And one saved before full screen moved to \, F moved the subtitles
+    // down and B picked the tone mapping.
+    let read: Hotkeys = serde_json::from_value(json!({
+        "full_screen": if cfg!(target_os = "macos") {
+            ["ctrl-cmd-f", "f"]
+        } else {
+            ["f11", "f"]
+        },
+        "subtitles_down": ["shift-r", "t"],
+        "next_tone_mapping": ["h"],
+        "previous_tone_mapping": ["shift-h", "g"],
+    }))
+    .unwrap();
+    for command in [
+        "window.full_screen.toggle",
+        "block.subtitles.down",
+        "block.video.next_tone_mapping",
+    ] {
+        assert_eq!(read.keys(command), today.keys(command), "{command}");
+    }
+    assert_eq!(
+        read.keys("block.video.previous_tone_mapping"),
+        ["shift-h", "g"]
+    );
 }
 
 #[test]

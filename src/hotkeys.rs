@@ -65,6 +65,12 @@ const EARLIER_DEFAULTS: &[(&str, &[&str])] = &[
     ("block.audio.later", &["ctrl-="]),
     ("block.playback.sync_all", &["shift-s"]),
     ("block.playback.loop.toggle", &["secondary-shift-l"]),
+    // Before full screen moved to \ and F moved the subtitles down.
+    ("window.full_screen.toggle", &["ctrl-cmd-f", "f"]),
+    ("window.full_screen.toggle", &["f11", "f"]),
+    ("block.subtitles.down", &["shift-r", "t"]),
+    ("block.video.next_tone_mapping", &["h"]),
+    ("block.video.previous_tone_mapping", &["shift-h"]),
 ];
 
 /// The keys of every command that takes them, by its id.

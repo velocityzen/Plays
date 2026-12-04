@@ -1368,7 +1368,7 @@ A block was unmuted.
 `block.subtitles.down`: Show every file's subtitles lower down.
 
 - Acts on a block.
-- Keys: ⇧R, T
+- Keys: F
 - Arguments: none.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged).
@@ -1878,7 +1878,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 `block.video.next_tone_mapping`: Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.
 
 - Acts on a block.
-- Keys: H
+- Keys: B
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -1888,7 +1888,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 `block.video.previous_tone_mapping`: Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.
 
 - Acts on a block.
-- Keys: ⇧H
+- Keys: ⇧B
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -3443,7 +3443,7 @@ Keys go to another block in a window, or to none.
 `window.full_screen.toggle`: Show the window full screen, or as it was again.
 
 - Acts on a player window.
-- Keys: ⌃⌘F, F
+- Keys: ⌃⌘F, \\
 - Arguments: none.
 - Returns: nothing.
 - Events: [`window.full_screen.on`](#windowfull_screenon), [`window.full_screen.off`](#windowfull_screenoff).

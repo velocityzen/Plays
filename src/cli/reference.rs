@@ -384,7 +384,8 @@ fn command(text: &mut String, spec: &Spec, anchors: &Anchors) {
     .ok();
     writeln!(text, "- Acts on {}.", acts_on(spec.scope)).ok();
     if !spec.keys.is_empty() {
-        writeln!(text, "- Keys: {}", keys(spec)).ok();
+        // A backslash escaped, as one ending a line breaks it there.
+        writeln!(text, "- Keys: {}", keys(spec).replace('\\', "\\\\")).ok();
     }
     if spec.args.is_empty() {
         text.push_str("- Arguments: none.\n");

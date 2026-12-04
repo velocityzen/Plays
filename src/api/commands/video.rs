@@ -174,7 +174,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(TONE_MAPPING)
     .setting("next_tone_mapping")
-    .keys(&["h"]),
+    .keys(&["b"]),
     Spec::block(
         "block.video.previous_tone_mapping",
         "Previous Tone Mapping",
@@ -183,7 +183,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(TONE_MAPPING)
     .setting("previous_tone_mapping")
-    .keys(&["shift-h"]),
+    .keys(&["shift-b"]),
     Spec::block_with(
         "block.video.set_tone_mapping",
         "Tone Mapping",

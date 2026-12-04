@@ -44,6 +44,13 @@ fn a_letter_says_what_it_does_alone_and_with_shift() {
 }
 
 #[test]
+fn a_backslash_is_escaped_in_its_row() {
+    let page = page();
+    assert!(page.contains("| \\\\ | [Full Screen](commands.md#full-screen) |"));
+    assert_eq!(cell("a|`\\"), "a\\|\\`\\\\");
+}
+
+#[test]
 fn a_key_typed_with_shift_is_on_the_key_its_typed_with() {
     let bindings = bindings().unwrap();
     let console: Vec<(&str, bool)> = bindings
