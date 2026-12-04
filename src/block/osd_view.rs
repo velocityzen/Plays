@@ -146,13 +146,12 @@ fn render_reel(reel: &Reel, shown: Duration) -> AnyElement {
     };
     let rows = rows.iter().filter_map(|&row| {
         let distance = row as f32 + from * (1.0 - rolled);
-        let opacity = reel_opacity(distance, count);
+        let opacity = reel_opacity(distance, count, reel.ends);
         if opacity <= 0.0 {
             return None;
         }
-        let at = (reel.at as isize + row).rem_euclid(count as isize) as usize;
         Some(
-            reel_row(("reel", (row + 2) as usize), &reel.rows[at], row == 0)
+            reel_row(("reel", (row + 2) as usize), reel.row(row)?, row == 0)
                 .overlay()
                 .absolute()
                 .left_0()
@@ -197,11 +196,12 @@ fn reel_row(id: impl Into<gpui::ElementId>, row: &ReelRow, checked: bool) -> Men
 
 /// How bright a row on the reel is `distance` rows from the middle (below
 /// is positive): full there, faded a row away, gone half a row further.
-/// With two tracks the one above is the one below, so only that shows.
-fn reel_opacity(distance: f32, count: usize) -> f32 {
+/// Going round two, the one above is the one below, so only that shows;
+/// a reel with `ends` shows what's either side.
+fn reel_opacity(distance: f32, count: usize, ends: bool) -> f32 {
     let neighbor = match count {
         0 | 1 => 0.0,
-        2 if distance < 0.0 => 0.0,
+        2 if !ends && distance < 0.0 => 0.0,
         _ => REEL_FADED,
     };
     let away = distance.abs();

@@ -1,6 +1,6 @@
 //! A block's notes on what a shortcut did: a line of text, or a reel of
-//! what it goes through, tracks or tone mappings, rolling to the one
-//! picked, as its view shows them for a moment (`osd_view`).
+//! what it goes through, tracks, speeds, shapes or tone mappings, rolling
+//! to the one picked, as its view shows them for a moment (`osd_view`).
 
 use std::time::Instant;
 
@@ -12,7 +12,8 @@ use super::tracks::TrackChoice;
 /// The note over a block on what a shortcut did.
 pub(super) enum Osd {
     Text(SharedString),
-    /// A track or tone mapping picked with a shortcut.
+    /// One of several picked with a shortcut: a track, a speed, an aspect
+    /// ratio, a crop or a tone mapping.
     Reel(Reel),
 }
 
@@ -27,6 +28,52 @@ pub(super) struct Reel {
     /// Which way it rolls to it: up a row from the one before, down a row
     /// from the one after, or not at all, picked from a menu.
     pub(super) roll: Roll,
+    /// Whether it stops at its first and last rows, as speeds do, rather
+    /// than going round from the last to the first.
+    pub(super) ends: bool,
+}
+
+impl Reel {
+    /// What a shortcut goes round, from the last to the first.
+    pub(super) fn round(rows: Vec<ReelRow>, at: usize, roll: Roll) -> Self {
+        Self {
+            rows,
+            at,
+            roll,
+            ends: false,
+        }
+    }
+
+    /// What a shortcut goes along, stopping at either end.
+    pub(super) fn ended(rows: Vec<ReelRow>, at: usize, roll: Roll) -> Self {
+        Self {
+            ends: true,
+            ..Self::round(rows, at, roll)
+        }
+    }
+
+    /// The row `offset` rows after the one picked (before it, if less than
+    /// 0), going round; none past either end of a reel that has them.
+    pub(super) fn row(&self, offset: isize) -> Option<&ReelRow> {
+        let count = self.rows.len() as isize;
+        let at = self.at as isize + offset;
+        let at = if self.ends {
+            at
+        } else {
+            at.rem_euclid(count.max(1))
+        };
+        usize::try_from(at).ok().and_then(|at| self.rows.get(at))
+    }
+}
+
+impl ReelRow {
+    /// A row with a name alone.
+    pub(super) fn named(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            detail: None,
+        }
+    }
 }
 
 /// A row on a reel: a name, and what more there is to say of it.
@@ -53,6 +100,13 @@ pub(super) enum Roll {
     Still,
 }
 
+impl Roll {
+    /// To the one before (`back`), or to the one after.
+    pub(super) fn going(back: bool) -> Self {
+        if back { Self::Back } else { Self::Forward }
+    }
+}
+
 impl Block {
     /// Show a note on what's wrong, or why a shortcut did nothing: these
     /// show with notes hidden too.
@@ -71,8 +125,8 @@ impl Block {
         }
     }
 
-    /// Roll the reel to the track or tone mapping a shortcut picked, unless
-    /// the block has the track switcher hidden.
+    /// Roll the reel to what a shortcut picked, unless the block has the
+    /// switcher hidden.
     pub(super) fn roll_reel(&mut self, reel: Reel, cx: &mut Context<Self>) {
         if self.over_video().track_switcher {
             self.osd = Some((Osd::Reel(reel), Instant::now()));
@@ -95,3 +149,7 @@ impl Block {
         matches!(self.osd, Some((Osd::Reel(_), _)))
     }
 }
+
+#[cfg(test)]
+#[path = "tests/osd.rs"]
+mod tests;

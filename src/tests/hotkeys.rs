@@ -70,10 +70,34 @@ fn every_command_that_takes_keys_has_its_own_and_they_dont_clash() {
         }
     }
     assert_eq!(hotkeys.keys("block.playback.play_pause"), ["space", "p"]);
-    assert_eq!(
-        command_for(&hotkeys, "shift-g"),
-        Some("block.subtitles.bigger")
-    );
+    assert_eq!(command_for(&hotkeys, "="), Some("block.subtitles.bigger"));
+    // Each choice a letter on, Shift and it back.
+    for (letter, next, previous) in [
+        (
+            "s",
+            "block.subtitles.next_track",
+            "block.subtitles.previous_track",
+        ),
+        ("w", "block.audio.next_track", "block.audio.previous_track"),
+        ("v", "block.video.next_track", "block.video.previous_track"),
+        (
+            "x",
+            "block.video.next_aspect_ratio",
+            "block.video.previous_aspect_ratio",
+        ),
+        ("c", "block.video.next_crop", "block.video.previous_crop"),
+        (
+            "h",
+            "block.video.next_tone_mapping",
+            "block.video.previous_tone_mapping",
+        ),
+    ] {
+        assert_eq!(command_for(&hotkeys, letter), Some(next));
+        assert_eq!(
+            command_for(&hotkeys, &format!("shift-{letter}")),
+            Some(previous)
+        );
+    }
 }
 
 #[test]
@@ -102,10 +126,10 @@ fn binds_each_key_where_its_command_works() {
     assert_eq!(run("space", &typing), None);
     assert_eq!(run("space", &elsewhere), None);
     assert_eq!(
-        run("secondary-shift-l", &player).as_deref(),
+        run("l", &player).as_deref(),
         Some("block.playback.loop.toggle")
     );
-    assert_eq!(run("secondary-shift-l", &typing), None);
+    assert_eq!(run("l", &typing), None);
     assert_eq!(run("space", &empty), None);
     // ⌘W: the file in front in a player window with files; else, typing
     // in one too, the window in front.
@@ -131,7 +155,7 @@ fn binds_each_key_where_its_command_works() {
     }
     assert_eq!(run("secondary-o", &recording), None);
     // None of them while the palette records a key over a player window.
-    for key in ["space", "secondary-shift-l", "secondary-w", "secondary-o"] {
+    for key in ["space", "l", "secondary-w", "secondary-o"] {
         assert_eq!(run(key, &palette_recording), None, "{key}");
     }
 
@@ -211,7 +235,7 @@ fn a_key_moves_only_among_commands_that_work_where_it_does() {
 #[test]
 fn reads_and_writes_the_settings_file() {
     let mut hotkeys = Hotkeys::default();
-    hotkeys.add("block.audio.mute.toggle", "shift-x");
+    hotkeys.add("block.audio.mute.toggle", "shift-y");
     hotkeys.remove("block.playback.play_pause", "p");
     hotkeys.add("window.open_files", "secondary-shift-k");
     let saved = serde_json::to_value(&hotkeys).unwrap();
@@ -343,6 +367,36 @@ fn saves_only_changed_keys_so_new_defaults_arrive() {
         ["alt-right", ".", ">"]
     );
     assert_eq!(read.keys("block.playback.previous_frame"), [","]);
+
+    // A file saved with the keys before each choice was a letter on and
+    // Shift and it back gets today's.
+    let read: Hotkeys = serde_json::from_value(json!({
+        "next_subtitle_track": [if cfg!(target_os = "macos") {
+            "ctrl-cmd-s"
+        } else {
+            "ctrl-alt-s"
+        }],
+        "take_screenshot": ["s"],
+        "toggle_subtitles": ["v"],
+        "audio_earlier": ["ctrl--"],
+        "loop": ["secondary-shift-l"],
+        "sync_all": ["shift-s"],
+        "subtitles_later": ["x", "y"],
+    }))
+    .unwrap();
+    let today = Hotkeys::default();
+    for command in [
+        "block.subtitles.next_track",
+        "block.video.take_screenshot",
+        "block.subtitles.toggle",
+        "block.audio.earlier",
+        "block.playback.loop.toggle",
+        "block.playback.sync_all",
+    ] {
+        assert_eq!(read.keys(command), today.keys(command), "{command}");
+    }
+    // Keys changed from those are kept.
+    assert_eq!(read.keys("block.subtitles.later"), ["x", "y"]);
 }
 
 #[test]

@@ -359,9 +359,9 @@ function plays.exec.start(argv, options) end
 ---| "app.top_bar.toggle" # Show/Hide Top Bar in Every Window
 ---| "app.top_bar.on" # Show Top Bar in Every Window
 ---| "app.top_bar.off" # Hide Top Bar in Every Window
----| "app.track_switcher.toggle" # Show/Hide Track Switcher in Every Window
----| "app.track_switcher.on" # Show Track Switcher in Every Window
----| "app.track_switcher.off" # Hide Track Switcher in Every Window
+---| "app.track_switcher.toggle" # Show/Hide Switcher in Every Window
+---| "app.track_switcher.on" # Show Switcher in Every Window
+---| "app.track_switcher.off" # Hide Switcher in Every Window
 ---| "app.notes.toggle" # Show/Hide Notes in Every Window
 ---| "app.notes.on" # Show Notes in Every Window
 ---| "app.notes.off" # Hide Notes in Every Window
@@ -405,9 +405,9 @@ function plays.exec.start(argv, options) end
 ---| "window.top_bar.toggle" # Show/Hide Top Bar in Window
 ---| "window.top_bar.on" # Show Top Bar in Window
 ---| "window.top_bar.off" # Hide Top Bar in Window
----| "window.track_switcher.toggle" # Show/Hide Track Switcher in Window
----| "window.track_switcher.on" # Show Track Switcher in Window
----| "window.track_switcher.off" # Hide Track Switcher in Window
+---| "window.track_switcher.toggle" # Show/Hide Switcher in Window
+---| "window.track_switcher.on" # Show Switcher in Window
+---| "window.track_switcher.off" # Hide Switcher in Window
 ---| "window.notes.toggle" # Show/Hide Notes in Window
 ---| "window.notes.on" # Show Notes in Window
 ---| "window.notes.off" # Hide Notes in Window
@@ -449,9 +449,9 @@ function plays.exec.start(argv, options) end
 ---| "block.top_bar.toggle" # Show/Hide Top Bar
 ---| "block.top_bar.on" # Show Top Bar
 ---| "block.top_bar.off" # Hide Top Bar
----| "block.track_switcher.toggle" # Show/Hide Track Switcher
----| "block.track_switcher.on" # Show Track Switcher
----| "block.track_switcher.off" # Hide Track Switcher
+---| "block.track_switcher.toggle" # Show/Hide Switcher
+---| "block.track_switcher.on" # Show Switcher
+---| "block.track_switcher.off" # Hide Switcher
 ---| "block.notes.toggle" # Show/Hide Notes
 ---| "block.notes.on" # Show Notes
 ---| "block.notes.off" # Hide Notes
@@ -537,6 +537,7 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.mute.on" # Mute
 ---| "block.audio.mute.off" # Unmute
 ---| "block.audio.next_track" # Next Audio Track
+---| "block.audio.previous_track" # Previous Audio Track
 ---| "block.audio.select_track" # Pick Audio Track
 ---| "block.audio.earlier" # Audio Earlier
 ---| "block.audio.later" # Audio Later
@@ -548,6 +549,7 @@ function plays.exec.start(argv, options) end
 ---| "window.audio.mute.on" # Mute in Window
 ---| "window.audio.mute.off" # Unmute in Window
 ---| "window.audio.next_track" # Next Audio Track in Window
+---| "window.audio.previous_track" # Previous Audio Track in Window
 ---| "window.audio.select_track" # Pick Audio Track in Window
 ---| "window.audio.earlier" # Audio Earlier in Window
 ---| "window.audio.later" # Audio Later in Window
@@ -559,11 +561,13 @@ function plays.exec.start(argv, options) end
 ---| "app.audio.mute.on" # Mute in Every Window
 ---| "app.audio.mute.off" # Unmute in Every Window
 ---| "app.audio.next_track" # Next Audio Track in Every Window
+---| "app.audio.previous_track" # Previous Audio Track in Every Window
 ---| "app.audio.select_track" # Pick Audio Track in Every Window
 ---| "app.audio.earlier" # Audio Earlier in Every Window
 ---| "app.audio.later" # Audio Later in Every Window
 ---| "app.audio.reset_delay" # Reset Audio Delay in Every Window
 ---| "block.subtitles.next_track" # Next Subtitles
+---| "block.subtitles.previous_track" # Previous Subtitles
 ---| "block.subtitles.select_track" # Pick Subtitles
 ---| "block.subtitles.toggle" # Show/Hide Subtitles
 ---| "block.subtitles.on" # Show Subtitles
@@ -579,6 +583,7 @@ function plays.exec.start(argv, options) end
 ---| "block.subtitles.later" # Subtitles Later
 ---| "block.subtitles.reset_delay" # Reset Subtitle Delay
 ---| "window.subtitles.next_track" # Next Subtitles in Window
+---| "window.subtitles.previous_track" # Previous Subtitles in Window
 ---| "window.subtitles.select_track" # Pick Subtitles in Window
 ---| "window.subtitles.toggle" # Show/Hide Subtitles in Window
 ---| "window.subtitles.on" # Show Subtitles in Window
@@ -590,6 +595,7 @@ function plays.exec.start(argv, options) end
 ---| "window.subtitles.later" # Subtitles Later in Window
 ---| "window.subtitles.reset_delay" # Reset Subtitle Delay in Window
 ---| "app.subtitles.next_track" # Next Subtitles in Every Window
+---| "app.subtitles.previous_track" # Previous Subtitles in Every Window
 ---| "app.subtitles.select_track" # Pick Subtitles in Every Window
 ---| "app.subtitles.toggle" # Show/Hide Subtitles in Every Window
 ---| "app.subtitles.on" # Show Subtitles in Every Window
@@ -601,14 +607,17 @@ function plays.exec.start(argv, options) end
 ---| "app.subtitles.later" # Subtitles Later in Every Window
 ---| "app.subtitles.reset_delay" # Reset Subtitle Delay in Every Window
 ---| "block.video.next_track" # Next Video Track
+---| "block.video.previous_track" # Previous Video Track
 ---| "block.video.select_track" # Pick Video Track
 ---| "block.video.rotate_right" # Rotate Right
 ---| "block.video.rotate_left" # Rotate Left
 ---| "block.video.flip_horizontally" # Flip Horizontally
 ---| "block.video.flip_vertically" # Flip Vertically
 ---| "block.video.next_aspect_ratio" # Next Aspect Ratio
+---| "block.video.previous_aspect_ratio" # Previous Aspect Ratio
 ---| "block.video.set_aspect_ratio" # Aspect Ratio
 ---| "block.video.next_crop" # Next Crop
+---| "block.video.previous_crop" # Previous Crop
 ---| "block.video.set_crop" # Crop
 ---| "block.video.reset_picture" # Reset Picture
 ---| "block.video.take_screenshot" # Take Screenshot
@@ -616,14 +625,17 @@ function plays.exec.start(argv, options) end
 ---| "block.video.previous_tone_mapping" # Previous Tone Mapping
 ---| "block.video.set_tone_mapping" # Tone Mapping
 ---| "window.video.next_track" # Next Video Track in Window
+---| "window.video.previous_track" # Previous Video Track in Window
 ---| "window.video.select_track" # Pick Video Track in Window
 ---| "window.video.rotate_right" # Rotate Right in Window
 ---| "window.video.rotate_left" # Rotate Left in Window
 ---| "window.video.flip_horizontally" # Flip Horizontally in Window
 ---| "window.video.flip_vertically" # Flip Vertically in Window
 ---| "window.video.next_aspect_ratio" # Next Aspect Ratio in Window
+---| "window.video.previous_aspect_ratio" # Previous Aspect Ratio in Window
 ---| "window.video.set_aspect_ratio" # Aspect Ratio in Window
 ---| "window.video.next_crop" # Next Crop in Window
+---| "window.video.previous_crop" # Previous Crop in Window
 ---| "window.video.set_crop" # Crop in Window
 ---| "window.video.reset_picture" # Reset Picture in Window
 ---| "window.video.take_screenshot" # Take Screenshot in Window
@@ -631,14 +643,17 @@ function plays.exec.start(argv, options) end
 ---| "window.video.previous_tone_mapping" # Previous Tone Mapping in Window
 ---| "window.video.set_tone_mapping" # Tone Mapping in Window
 ---| "app.video.next_track" # Next Video Track in Every Window
+---| "app.video.previous_track" # Previous Video Track in Every Window
 ---| "app.video.select_track" # Pick Video Track in Every Window
 ---| "app.video.rotate_right" # Rotate Right in Every Window
 ---| "app.video.rotate_left" # Rotate Left in Every Window
 ---| "app.video.flip_horizontally" # Flip Horizontally in Every Window
 ---| "app.video.flip_vertically" # Flip Vertically in Every Window
 ---| "app.video.next_aspect_ratio" # Next Aspect Ratio in Every Window
+---| "app.video.previous_aspect_ratio" # Previous Aspect Ratio in Every Window
 ---| "app.video.set_aspect_ratio" # Aspect Ratio in Every Window
 ---| "app.video.next_crop" # Next Crop in Every Window
+---| "app.video.previous_crop" # Previous Crop in Every Window
 ---| "app.video.set_crop" # Crop in Every Window
 ---| "app.video.reset_picture" # Reset Picture in Every Window
 ---| "app.video.take_screenshot" # Take Screenshot in Every Window
@@ -673,8 +688,8 @@ function plays.exec.start(argv, options) end
 ---| "app.controls.off" # The seek bar and buttons at the bottom of every block, as Settings have them, hid.
 ---| "app.top_bar.on" # The file's name and buttons at the top of every block, as Settings have them, showed.
 ---| "app.top_bar.off" # The file's name and buttons at the top of every block, as Settings have them, hid.
----| "app.track_switcher.on" # Every block, as Settings have it, shows the reel of tracks as a shortcut rolls to one.
----| "app.track_switcher.off" # Every block, as Settings have it, switches tracks without the reel.
+---| "app.track_switcher.on" # Every block, as Settings have it, shows the reel as a shortcut rolls to what it picks.
+---| "app.track_switcher.off" # Every block, as Settings have it, picks without the reel.
 ---| "app.notes.on" # Every block, as Settings have it, shows notes on what a shortcut changed.
 ---| "app.notes.off" # Every block, as Settings have it, shows no notes on what a shortcut changed.
 ---| "app.quit" # Plays is quitting: told last, after each window still open is told closing.
@@ -694,8 +709,8 @@ function plays.exec.start(argv, options) end
 ---| "window.controls.off" # The seek bar and buttons at the bottom of a window's blocks, and those opened in it, hid.
 ---| "window.top_bar.on" # The file's name and buttons at the top of a window's blocks, and those opened in it, showed.
 ---| "window.top_bar.off" # The file's name and buttons at the top of a window's blocks, and those opened in it, hid.
----| "window.track_switcher.on" # A window's blocks, and those opened in it, show the reel of tracks as a shortcut rolls to one.
----| "window.track_switcher.off" # A window's blocks, and those opened in it, switch tracks without the reel.
+---| "window.track_switcher.on" # A window's blocks, and those opened in it, show the reel as a shortcut rolls to what it picks.
+---| "window.track_switcher.off" # A window's blocks, and those opened in it, pick without the reel.
 ---| "window.notes.on" # A window's blocks, and those opened in it, show notes on what a shortcut changed.
 ---| "window.notes.off" # A window's blocks, and those opened in it, show no notes on what a shortcut changed.
 ---| "window.layout_changed" # Blocks came into a window, went, or changed places, or one filled it or stopped filling it.
@@ -714,8 +729,8 @@ function plays.exec.start(argv, options) end
 ---| "block.controls.off" # The seek bar and buttons at the bottom of a block hid.
 ---| "block.top_bar.on" # The file's name and buttons at the top of a block showed.
 ---| "block.top_bar.off" # The file's name and buttons at the top of a block hid.
----| "block.track_switcher.on" # A block shows the reel of tracks as a shortcut rolls to one.
----| "block.track_switcher.off" # A block switches tracks without the reel.
+---| "block.track_switcher.on" # A block shows the reel as a shortcut rolls to what it picks.
+---| "block.track_switcher.off" # A block picks without the reel.
 ---| "block.notes.on" # A block shows notes on what a shortcut changed.
 ---| "block.notes.off" # A block shows no notes on what a shortcut changed; notes on what's wrong still show.
 ---| "block.playback.loop.on" # A block's file is set to play again from the start at its end.
@@ -873,6 +888,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
+
+  ---**Previous Audio Track in Every Window**
+  ---
+  ---Play the audio track before this one of every file in every window, the last before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
 
   ---**Pick Audio Track in Every Window**
   ---
@@ -1234,6 +1256,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
+  ---**Previous Subtitles in Every Window**
+  ---
+  ---Show the subtitles before these of every file in every window, the last after none.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
+
   ---**Pick Subtitles in Every Window**
   ---
   ---Show subtitles of every file in every window that has them, or none.
@@ -1341,23 +1370,23 @@ do
   ---@class plays.app.track_switcher
   local node = {}
 
-  ---**Show/Hide Track Switcher in Every Window**
+  ---**Show/Hide Switcher in Every Window**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over every block in every window, and those opened later, or switch without it, as Settings → Appearance does.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over every block in every window, and those opened later, or pick without it, as Settings → Appearance does.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
-  ---**Show Track Switcher in Every Window**
+  ---**Show Switcher in Every Window**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over every block in every window, and those opened later, as Settings → Appearance does.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over every block in every window, and those opened later, as Settings → Appearance does.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
-  ---**Hide Track Switcher in Every Window**
+  ---**Hide Switcher in Every Window**
   ---
-  ---Switch tracks without the reel in every block in every window, and those opened later, as Settings → Appearance does.
+  ---Pick without the reel in every block in every window, and those opened later, as Settings → Appearance does.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -1399,6 +1428,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
+
+  ---**Previous Video Track in Every Window**
+  ---
+  ---Show the video track before this one of every file in every window, the last before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
 
   ---**Pick Video Track in Every Window**
   ---
@@ -1443,6 +1479,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_aspect_ratio() end
 
+  ---**Previous Aspect Ratio in Every Window**
+  ---
+  ---Show the picture of every file in every window at the aspect ratio before its own, as the file is before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_aspect_ratio() end
+
   ---**Aspect Ratio in Every Window**
   ---
   ---Show the picture of every file in every window at an aspect ratio, or as the file is.
@@ -1457,6 +1500,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_crop() end
+
+  ---**Previous Crop in Every Window**
+  ---
+  ---Crop the picture of every file in every window to the shape before its own, not at all before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_crop() end
 
   ---**Crop in Every Window**
   ---
@@ -1670,6 +1720,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track(args) end
+
+  ---**Previous Audio Track**
+  ---
+  ---Play the file's audio track before this one, the last before the first.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track(args) end
 
   ---**Pick Audio Track**
   ---
@@ -2179,6 +2237,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_track(args) end
 
+  ---**Previous Subtitles**
+  ---
+  ---Show the file's subtitles before these, the last after none.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track(args) end
+
   ---**Pick Subtitles**
   ---
   ---Show one of the file's subtitles, or none.
@@ -2330,25 +2396,25 @@ do
   ---@class plays.block.track_switcher
   local node = {}
 
-  ---**Show/Hide Track Switcher**
+  ---**Show/Hide Switcher**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over the block, or switch without it.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, or pick without it.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle(args) end
 
-  ---**Show Track Switcher**
+  ---**Show Switcher**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over the block, unless it shows already.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, unless it shows already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on(args) end
 
-  ---**Hide Track Switcher**
+  ---**Hide Switcher**
   ---
-  ---Switch tracks over the block without the reel, unless it's hidden already.
+  ---Pick without the reel over the block, unless it's hidden already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2395,6 +2461,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track(args) end
+
+  ---**Previous Video Track**
+  ---
+  ---Show the file's video track before this one, the last before the first.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track(args) end
 
   ---**Pick Video Track**
   ---
@@ -2444,6 +2518,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_aspect_ratio(args) end
 
+  ---**Previous Aspect Ratio**
+  ---
+  ---Show the picture at the aspect ratio before this one, as the file is before the first.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_aspect_ratio(args) end
+
   ---**Aspect Ratio**
   ---
   ---Show the picture at an aspect ratio, or as the file is.
@@ -2459,6 +2541,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_crop(args) end
+
+  ---**Previous Crop**
+  ---
+  ---Crop the picture to the shape before this one, not at all before the first.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_crop(args) end
 
   ---**Crop**
   ---
@@ -2790,6 +2880,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track(args) end
+
+  ---**Previous Audio Track in Window**
+  ---
+  ---Play the audio track before this one of every file in the window, the last before the first.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track(args) end
 
   ---**Pick Audio Track in Window**
   ---
@@ -3225,6 +3323,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_track(args) end
 
+  ---**Previous Subtitles in Window**
+  ---
+  ---Show the subtitles before these of every file in the window, the last after none.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track(args) end
+
   ---**Pick Subtitles in Window**
   ---
   ---Show subtitles of every file in the window that has them, or none.
@@ -3344,25 +3450,25 @@ do
   ---@class plays.window.track_switcher
   local node = {}
 
-  ---**Show/Hide Track Switcher in Window**
+  ---**Show/Hide Switcher in Window**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over each block in the window, and those opened in it, or switch without it.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it, or pick without it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle(args) end
 
-  ---**Show Track Switcher in Window**
+  ---**Show Switcher in Window**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over each block in the window, and those opened in it.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on(args) end
 
-  ---**Hide Track Switcher in Window**
+  ---**Hide Switcher in Window**
   ---
-  ---Switch tracks without the reel in each block in the window, and those opened in it.
+  ---Pick without the reel in each block in the window, and those opened in it.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3409,6 +3515,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track(args) end
+
+  ---**Previous Video Track in Window**
+  ---
+  ---Show the video track before this one of every file in the window, the last before the first.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track(args) end
 
   ---**Pick Video Track in Window**
   ---
@@ -3458,6 +3572,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_aspect_ratio(args) end
 
+  ---**Previous Aspect Ratio in Window**
+  ---
+  ---Show the picture of every file in the window at the aspect ratio before its own, as the file is before the first.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_aspect_ratio(args) end
+
   ---**Aspect Ratio in Window**
   ---
   ---Show the picture of every file in the window at an aspect ratio, or as the file is.
@@ -3473,6 +3595,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_crop(args) end
+
+  ---**Previous Crop in Window**
+  ---
+  ---Crop the picture of every file in the window to the shape before its own, not at all before the first.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_crop(args) end
 
   ---**Crop in Window**
   ---
@@ -3556,6 +3686,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
+
+  ---**Previous Audio Track**
+  ---
+  ---Play the file's audio track before this one, the last before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
 
   ---**Pick Audio Track**
   ---
@@ -3967,6 +4104,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
+  ---**Previous Subtitles**
+  ---
+  ---Show the file's subtitles before these, the last after none.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
+
   ---**Pick Subtitles**
   ---
   ---Show one of the file's subtitles, or none.
@@ -4102,23 +4246,23 @@ do
   ---@class plays.Block.track_switcher
   local node = {}
 
-  ---**Show/Hide Track Switcher**
+  ---**Show/Hide Switcher**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over the block, or switch without it.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, or pick without it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
-  ---**Show Track Switcher**
+  ---**Show Switcher**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over the block, unless it shows already.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, unless it shows already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
-  ---**Hide Track Switcher**
+  ---**Hide Switcher**
   ---
-  ---Switch tracks over the block without the reel, unless it's hidden already.
+  ---Pick without the reel over the block, unless it's hidden already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -4160,6 +4304,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
+
+  ---**Previous Video Track**
+  ---
+  ---Show the file's video track before this one, the last before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
 
   ---**Pick Video Track**
   ---
@@ -4204,6 +4355,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_aspect_ratio() end
 
+  ---**Previous Aspect Ratio**
+  ---
+  ---Show the picture at the aspect ratio before this one, as the file is before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_aspect_ratio() end
+
   ---**Aspect Ratio**
   ---
   ---Show the picture at an aspect ratio, or as the file is.
@@ -4218,6 +4376,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_crop() end
+
+  ---**Previous Crop**
+  ---
+  ---Crop the picture to the shape before this one, not at all before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_crop() end
 
   ---**Crop**
   ---
@@ -4508,6 +4673,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
+
+  ---**Previous Audio Track in Window**
+  ---
+  ---Play the audio track before this one of every file in the window, the last before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
 
   ---**Pick Audio Track in Window**
   ---
@@ -4969,6 +5141,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_track() end
 
+  ---**Previous Subtitles in Window**
+  ---
+  ---Show the subtitles before these of every file in the window, the last after none.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
+
   ---**Pick Subtitles in Window**
   ---
   ---Show subtitles of every file in the window that has them, or none.
@@ -5076,23 +5255,23 @@ do
   ---@class plays.Window.track_switcher
   local node = {}
 
-  ---**Show/Hide Track Switcher in Window**
+  ---**Show/Hide Switcher in Window**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over each block in the window, and those opened in it, or switch without it.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it, or pick without it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
-  ---**Show Track Switcher in Window**
+  ---**Show Switcher in Window**
   ---
-  ---Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over each block in the window, and those opened in it.
+  ---Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
-  ---**Hide Track Switcher in Window**
+  ---**Hide Switcher in Window**
   ---
-  ---Switch tracks without the reel in each block in the window, and those opened in it.
+  ---Pick without the reel in each block in the window, and those opened in it.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -5134,6 +5313,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_track() end
+
+  ---**Previous Video Track in Window**
+  ---
+  ---Show the video track before this one of every file in the window, the last before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_track() end
 
   ---**Pick Video Track in Window**
   ---
@@ -5178,6 +5364,13 @@ do
   ---@return string? why Why not, if it failed.
   function node.next_aspect_ratio() end
 
+  ---**Previous Aspect Ratio in Window**
+  ---
+  ---Show the picture of every file in the window at the aspect ratio before its own, as the file is before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_aspect_ratio() end
+
   ---**Aspect Ratio in Window**
   ---
   ---Show the picture of every file in the window at an aspect ratio, or as the file is.
@@ -5192,6 +5385,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.next_crop() end
+
+  ---**Previous Crop in Window**
+  ---
+  ---Crop the picture of every file in the window to the shape before its own, not at all before the first.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_crop() end
 
   ---**Crop in Window**
   ---
@@ -5839,10 +6039,10 @@ end
 ---The file's name and buttons at the top of every block, as Settings have them, hid.
 ---@class plays.Event.app.top_bar.off
 
----Every block, as Settings have it, shows the reel of tracks as a shortcut rolls to one.
+---Every block, as Settings have it, shows the reel as a shortcut rolls to what it picks.
 ---@class plays.Event.app.track_switcher.on
 
----Every block, as Settings have it, switches tracks without the reel.
+---Every block, as Settings have it, picks without the reel.
 ---@class plays.Event.app.track_switcher.off
 
 ---Every block, as Settings have it, shows notes on what a shortcut changed.
@@ -5928,12 +6128,12 @@ end
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window's blocks, and those opened in it, show the reel of tracks as a shortcut rolls to one.
+---A window's blocks, and those opened in it, show the reel as a shortcut rolls to what it picks.
 ---@class plays.Event.window.track_switcher.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----A window's blocks, and those opened in it, switch tracks without the reel.
+---A window's blocks, and those opened in it, pick without the reel.
 ---@class plays.Event.window.track_switcher.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
@@ -6064,14 +6264,14 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block shows the reel of tracks as a shortcut rolls to one.
+---A block shows the reel as a shortcut rolls to what it picks.
 ---@class plays.Event.block.track_switcher.on
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 
----A block switches tracks without the reel.
+---A block picks without the reel.
 ---@class plays.Event.block.track_switcher.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.

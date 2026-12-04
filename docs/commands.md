@@ -214,7 +214,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 `block.playback.loop.toggle`: Play the file again from the start at its end, or stop at its end.
 
 - Acts on a block.
-- Keys: ⇧⌘L
+- Keys: L
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.playback.loop.on`](#blockplaybackloopon), [`block.playback.loop.off`](#blockplaybackloopoff).
@@ -282,7 +282,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 `block.playback.sync_all`: Bring every file in every window to where the block is, playing or paused as it is.
 
 - Acts on a block.
-- Keys: ⇧S
+- Keys: J
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.playback.seeked`](#blockplaybackseeked), [`block.playback.playing`](#blockplaybackplaying), [`block.playback.paused`](#blockplaybackpaused).
@@ -863,7 +863,7 @@ Another of a file's tracks plays, or none of its kind.
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
   - `kind`: The track's: video, audio or subtitles.
   - `track`: The one playing, from 1 among its kind's, as the tracks menu lists them; none for none.
-- Caused by: [`block.audio.next_track`](#next-audio-track), [`block.audio.select_track`](#pick-audio-track), [`window.audio.next_track`](#next-audio-track-in-window), [`window.audio.select_track`](#pick-audio-track-in-window), [`app.audio.next_track`](#next-audio-track-in-every-window), [`app.audio.select_track`](#pick-audio-track-in-every-window), [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), [`app.subtitles.on`](#show-subtitles-in-every-window), [`app.subtitles.off`](#hide-subtitles-in-every-window), [`block.video.next_track`](#next-video-track), [`block.video.select_track`](#pick-video-track), [`window.video.next_track`](#next-video-track-in-window), [`window.video.select_track`](#pick-video-track-in-window), [`app.video.next_track`](#next-video-track-in-every-window), or [`app.video.select_track`](#pick-video-track-in-every-window).
+- Caused by: [`block.audio.next_track`](#next-audio-track), [`block.audio.previous_track`](#previous-audio-track), [`block.audio.select_track`](#pick-audio-track), [`window.audio.next_track`](#next-audio-track-in-window), [`window.audio.previous_track`](#previous-audio-track-in-window), [`window.audio.select_track`](#pick-audio-track-in-window), [`app.audio.next_track`](#next-audio-track-in-every-window), [`app.audio.previous_track`](#previous-audio-track-in-every-window), [`app.audio.select_track`](#pick-audio-track-in-every-window), [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), [`app.subtitles.on`](#show-subtitles-in-every-window), [`app.subtitles.off`](#hide-subtitles-in-every-window), [`block.video.next_track`](#next-video-track), [`block.video.previous_track`](#previous-video-track), [`block.video.select_track`](#pick-video-track), [`window.video.next_track`](#next-video-track-in-window), [`window.video.previous_track`](#previous-video-track-in-window), [`window.video.select_track`](#pick-video-track-in-window), [`app.video.next_track`](#next-video-track-in-every-window), [`app.video.previous_track`](#previous-video-track-in-every-window), or [`app.video.select_track`](#pick-video-track-in-every-window).
 
 ## Audio
 
@@ -932,7 +932,17 @@ Another of a file's tracks plays, or none of its kind.
 `block.audio.next_track`: Play the file's next audio track, the first after the last.
 
 - Acts on a block.
-- Keys: ⌃⌘A
+- Keys: W
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
+
+#### Previous Audio Track
+
+`block.audio.previous_track`: Play the file's audio track before this one, the last before the first.
+
+- Acts on a block.
+- Keys: ⇧W
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
@@ -952,7 +962,7 @@ Another of a file's tracks plays, or none of its kind.
 `block.audio.earlier`: Play the block's sound a little earlier than its picture.
 
 - Acts on a block.
-- Keys: ⌃-
+- Keys: Q
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -962,7 +972,7 @@ Another of a file's tracks plays, or none of its kind.
 `block.audio.later`: Play the block's sound a little later than its picture.
 
 - Acts on a block.
-- Keys: ⌃=
+- Keys: E
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -1037,6 +1047,15 @@ Another of a file's tracks plays, or none of its kind.
 #### Next Audio Track in Window
 
 `window.audio.next_track`: Play the next audio track of every file in the window, the first after the last.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
+
+#### Previous Audio Track in Window
+
+`window.audio.previous_track`: Play the audio track before this one of every file in the window, the last before the first.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1149,6 +1168,15 @@ Another of a file's tracks plays, or none of its kind.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
+#### Previous Audio Track in Every Window
+
+`app.audio.previous_track`: Play the audio track before this one of every file in every window, the last before the first.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
+
 #### Pick Audio Track in Every Window
 
 `app.audio.select_track`: Play an audio track of every file in every window that has it.
@@ -1225,7 +1253,17 @@ A block was unmuted.
 `block.subtitles.next_track`: Show the file's next subtitles, and none after the last.
 
 - Acts on a block.
-- Keys: ⌃⌘S
+- Keys: S
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
+
+#### Previous Subtitles
+
+`block.subtitles.previous_track`: Show the file's subtitles before these, the last after none.
+
+- Acts on a block.
+- Keys: ⇧S
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
@@ -1245,7 +1283,7 @@ A block was unmuted.
 `block.subtitles.toggle`: Hide the subtitles showing, or show the ones hidden.
 
 - Acts on a block.
-- Keys: V
+- Keys: ⌘S
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff), [`block.playback.track_changed`](#blockplaybacktrack_changed).
@@ -1300,7 +1338,7 @@ A block was unmuted.
 `block.subtitles.bigger`: Make every file's subtitles bigger.
 
 - Acts on a block.
-- Keys: ⇧G
+- Keys: =
 - Arguments: none.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged).
@@ -1310,7 +1348,7 @@ A block was unmuted.
 `block.subtitles.smaller`: Make every file's subtitles smaller.
 
 - Acts on a block.
-- Keys: ⇧F
+- Keys: -
 - Arguments: none.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged).
@@ -1340,7 +1378,7 @@ A block was unmuted.
 `block.subtitles.earlier`: Show the block's subtitles a little earlier.
 
 - Acts on a block.
-- Keys: Z
+- Keys: A
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -1350,7 +1388,7 @@ A block was unmuted.
 `block.subtitles.later`: Show the block's subtitles a little later.
 
 - Acts on a block.
-- Keys: X
+- Keys: D
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -1370,6 +1408,15 @@ A block was unmuted.
 #### Next Subtitles in Window
 
 `window.subtitles.next_track`: Show the next subtitles of every file in the window, and none after the last.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
+
+#### Previous Subtitles in Window
+
+`window.subtitles.previous_track`: Show the subtitles before these of every file in the window, the last after none.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1478,6 +1525,15 @@ A block was unmuted.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
 
+#### Previous Subtitles in Every Window
+
+`app.subtitles.previous_track`: Show the subtitles before these of every file in every window, the last after none.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
+
 #### Pick Subtitles in Every Window
 
 `app.subtitles.select_track`: Show subtitles of every file in every window that has them, or none.
@@ -1578,7 +1634,7 @@ A block's subtitles show: a subtitle track was picked where none was.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.on`](#show-subtitles-in-every-window).
+- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.on`](#show-subtitles-in-every-window).
 
 #### block.subtitles.off
 
@@ -1587,7 +1643,7 @@ A block's subtitles hid: no subtitle track is picked now.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.off`](#hide-subtitles-in-every-window).
+- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.off`](#hide-subtitles-in-every-window).
 
 #### block.subtitles.forced.on
 
@@ -1672,7 +1728,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 `block.video.next_track`: Show the file's next video track, the first after the last.
 
 - Acts on a block.
-- Keys: ⌃⌘V
+- Keys: V
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
+
+#### Previous Video Track
+
+`block.video.previous_track`: Show the file's video track before this one, the last before the first.
+
+- Acts on a block.
+- Keys: ⇧V
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
@@ -1732,7 +1798,17 @@ A block's subtitles show all their events, where they showed their forced ones a
 `block.video.next_aspect_ratio`: Show the picture at the next aspect ratio, then as the file is.
 
 - Acts on a block.
-- Keys: A
+- Keys: X
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Aspect Ratio
+
+`block.video.previous_aspect_ratio`: Show the picture at the aspect ratio before this one, as the file is before the first.
+
+- Acts on a block.
+- Keys: ⇧X
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -1753,6 +1829,16 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 - Acts on a block.
 - Keys: C
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Crop
+
+`block.video.previous_crop`: Crop the picture to the shape before this one, not at all before the first.
+
+- Acts on a block.
+- Keys: ⇧C
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -1782,7 +1868,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 `block.video.take_screenshot`: Save the frame showing as a file, and say where it went.
 
 - Acts on a block.
-- Keys: S
+- Keys: Z
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
@@ -1822,6 +1908,15 @@ A block's subtitles show all their events, where they showed their forced ones a
 #### Next Video Track in Window
 
 `window.video.next_track`: Show the next video track of every file in the window, the first after the last.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
+
+#### Previous Video Track in Window
+
+`window.video.previous_track`: Show the video track before this one of every file in the window, the last before the first.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1883,6 +1978,15 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: none.
 
+#### Previous Aspect Ratio in Window
+
+`window.video.previous_aspect_ratio`: Show the picture of every file in the window at the aspect ratio before its own, as the file is before the first.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
 #### Aspect Ratio in Window
 
 `window.video.set_aspect_ratio`: Show the picture of every file in the window at an aspect ratio, or as the file is.
@@ -1896,6 +2000,15 @@ A block's subtitles show all their events, where they showed their forced ones a
 #### Next Crop in Window
 
 `window.video.next_crop`: Crop the picture of every file in the window to its next shape, then not at all.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Crop in Window
+
+`window.video.previous_crop`: Crop the picture of every file in the window to the shape before its own, not at all before the first.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -1969,6 +2082,15 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
+#### Previous Video Track in Every Window
+
+`app.video.previous_track`: Show the video track before this one of every file in every window, the last before the first.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
+
 #### Pick Video Track in Every Window
 
 `app.video.select_track`: Show a video track of every file in every window that has it.
@@ -2024,6 +2146,15 @@ A block's subtitles show all their events, where they showed their forced ones a
 - Returns: nothing.
 - Events: none.
 
+#### Previous Aspect Ratio in Every Window
+
+`app.video.previous_aspect_ratio`: Show the picture of every file in every window at the aspect ratio before its own, as the file is before the first.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
 #### Aspect Ratio in Every Window
 
 `app.video.set_aspect_ratio`: Show the picture of every file in every window at an aspect ratio, or as the file is.
@@ -2037,6 +2168,15 @@ A block's subtitles show all their events, where they showed their forced ones a
 #### Next Crop in Every Window
 
 `app.video.next_crop`: Crop the picture of every file in every window to its next shape, then not at all.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Previous Crop in Every Window
+
+`app.video.previous_crop`: Crop the picture of every file in every window to the shape before its own, not at all before the first.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2222,27 +2362,27 @@ What a block's file is and how it plays hid.
 - Returns: nothing.
 - Events: [`block.top_bar.off`](#blocktop_baroff).
 
-#### Show/Hide Track Switcher
+#### Show/Hide Switcher
 
-`block.track_switcher.toggle`: Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over the block, or switch without it.
+`block.track_switcher.toggle`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, or pick without it.
 
 - Acts on a block.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.track_switcher.on`](#blocktrack_switcheron), [`block.track_switcher.off`](#blocktrack_switcheroff).
 
-#### Show Track Switcher
+#### Show Switcher
 
-`block.track_switcher.on`: Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over the block, unless it shows already.
+`block.track_switcher.on`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over the block, unless it shows already.
 
 - Acts on a block.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.track_switcher.on`](#blocktrack_switcheron).
 
-#### Hide Track Switcher
+#### Hide Switcher
 
-`block.track_switcher.off`: Switch tracks over the block without the reel, unless it's hidden already.
+`block.track_switcher.off`: Pick without the reel over the block, unless it's hidden already.
 
 - Acts on a block.
 - Arguments: none.
@@ -2359,27 +2499,27 @@ What a block's file is and how it plays hid.
 - Returns: nothing.
 - Events: [`window.top_bar.off`](#windowtop_baroff), [`block.top_bar.off`](#blocktop_baroff).
 
-#### Show/Hide Track Switcher in Window
+#### Show/Hide Switcher in Window
 
-`window.track_switcher.toggle`: Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over each block in the window, and those opened in it, or switch without it.
+`window.track_switcher.toggle`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it, or pick without it.
 
 - Acts on a player window.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`window.track_switcher.on`](#windowtrack_switcheron), [`window.track_switcher.off`](#windowtrack_switcheroff), [`block.track_switcher.on`](#blocktrack_switcheron), [`block.track_switcher.off`](#blocktrack_switcheroff).
 
-#### Show Track Switcher in Window
+#### Show Switcher in Window
 
-`window.track_switcher.on`: Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over each block in the window, and those opened in it.
+`window.track_switcher.on`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over each block in the window, and those opened in it.
 
 - Acts on a player window.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`window.track_switcher.on`](#windowtrack_switcheron), [`block.track_switcher.on`](#blocktrack_switcheron).
 
-#### Hide Track Switcher in Window
+#### Hide Switcher in Window
 
-`window.track_switcher.off`: Switch tracks without the reel in each block in the window, and those opened in it.
+`window.track_switcher.off`: Pick without the reel in each block in the window, and those opened in it.
 
 - Acts on a player window.
 - Arguments: none.
@@ -2496,27 +2636,27 @@ What a block's file is and how it plays hid.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged), [`app.top_bar.off`](#apptop_baroff), [`window.top_bar.off`](#windowtop_baroff), [`block.top_bar.off`](#blocktop_baroff).
 
-#### Show/Hide Track Switcher in Every Window
+#### Show/Hide Switcher in Every Window
 
-`app.track_switcher.toggle`: Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over every block in every window, and those opened later, or switch without it, as Settings → Appearance does.
+`app.track_switcher.toggle`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over every block in every window, and those opened later, or pick without it, as Settings → Appearance does.
 
 - Acts on the app.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged), [`app.track_switcher.on`](#apptrack_switcheron), [`app.track_switcher.off`](#apptrack_switcheroff), [`window.track_switcher.on`](#windowtrack_switcheron), [`window.track_switcher.off`](#windowtrack_switcheroff), [`block.track_switcher.on`](#blocktrack_switcheron), [`block.track_switcher.off`](#blocktrack_switcheroff).
 
-#### Show Track Switcher in Every Window
+#### Show Switcher in Every Window
 
-`app.track_switcher.on`: Show the reel of tracks a shortcut rolls to the audio, video or subtitles picked, over every block in every window, and those opened later, as Settings → Appearance does.
+`app.track_switcher.on`: Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked, over every block in every window, and those opened later, as Settings → Appearance does.
 
 - Acts on the app.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged), [`app.track_switcher.on`](#apptrack_switcheron), [`window.track_switcher.on`](#windowtrack_switcheron), [`block.track_switcher.on`](#blocktrack_switcheron).
 
-#### Hide Track Switcher in Every Window
+#### Hide Switcher in Every Window
 
-`app.track_switcher.off`: Switch tracks without the reel in every block in every window, and those opened later, as Settings → Appearance does.
+`app.track_switcher.off`: Pick without the reel in every block in every window, and those opened later, as Settings → Appearance does.
 
 - Acts on the app.
 - Arguments: none.
@@ -2602,19 +2742,19 @@ The file's name and buttons at the top of every block, as Settings have them, hi
 
 #### app.track_switcher.on
 
-Every block, as Settings have it, shows the reel of tracks as a shortcut rolls to one.
+Every block, as Settings have it, shows the reel as a shortcut rolls to what it picks.
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.track_switcher.off
 
-Every block, as Settings have it, switches tracks without the reel.
+Every block, as Settings have it, picks without the reel.
 
 - Heard by those listening to the app's events.
 - Payload: none.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### app.notes.on
 
@@ -2688,21 +2828,21 @@ The file's name and buttons at the top of a window's blocks, and those opened in
 
 #### window.track_switcher.on
 
-A window's blocks, and those opened in it, show the reel of tracks as a shortcut rolls to one.
+A window's blocks, and those opened in it, show the reel as a shortcut rolls to what it picks.
 
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.track_switcher.toggle`](#showhide-track-switcher-in-window), [`window.track_switcher.on`](#windowtrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#windowtrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.track_switcher.off
 
-A window's blocks, and those opened in it, switch tracks without the reel.
+A window's blocks, and those opened in it, pick without the reel.
 
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-track-switcher-in-window), [`window.track_switcher.off`](#windowtrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#windowtrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### window.notes.on
 
@@ -2778,21 +2918,21 @@ The file's name and buttons at the top of a block hid.
 
 #### block.track_switcher.on
 
-A block shows the reel of tracks as a shortcut rolls to one.
+A block shows the reel as a shortcut rolls to what it picks.
 
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.track_switcher.toggle`](#showhide-track-switcher-in-window), [`window.track_switcher.on`](#windowtrack_switcheron), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#blockuion), [`block.track_switcher.toggle`](#showhide-track-switcher), [`block.track_switcher.on`](#blocktrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.on`](#windowuion), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.on`](#windowtrack_switcheron), [`block.ui.toggle`](#showhide-all), [`block.ui.on`](#blockuion), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.on`](#blocktrack_switcheron), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.track_switcher.off
 
-A block switches tracks without the reel.
+A block picks without the reel.
 
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-track-switcher-in-window), [`window.track_switcher.off`](#windowtrack_switcheroff), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#blockuioff), [`block.set_ui`](#show-panels), [`block.track_switcher.toggle`](#showhide-track-switcher), [`block.track_switcher.off`](#blocktrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.off`](#appuioff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.off`](#apptrack_switcheroff), [`window.ui.toggle`](#showhide-all-in-window), [`window.ui.off`](#windowuioff), [`window.set_ui`](#show-panels-in-window), [`window.track_switcher.toggle`](#showhide-switcher-in-window), [`window.track_switcher.off`](#windowtrack_switcheroff), [`block.ui.toggle`](#showhide-all), [`block.ui.off`](#blockuioff), [`block.set_ui`](#show-panels), [`block.track_switcher.toggle`](#showhide-switcher), [`block.track_switcher.off`](#blocktrack_switcheroff), or Settings turning a panel over the video on or off, importing a settings file or resetting every setting.
 
 #### block.notes.on
 
@@ -3745,7 +3885,7 @@ Settings changed.
 - Heard by those listening to the app's events.
 - Payload:
   - `keys`: The keys of those that changed, as `app.settings.get` takes them.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`app.controls.off`](#appcontrolsoff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`app.top_bar.off`](#apptop_baroff), [`app.track_switcher.toggle`](#showhide-track-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`app.track_switcher.off`](#apptrack_switcheroff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`app.notes.off`](#appnotesoff), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#windowfloat_on_topon), [`window.float_on_top.off`](#windowfloat_on_topoff), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#windowfloat_on_top_while_playingon), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`app.controls.off`](#appcontrolsoff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`app.top_bar.off`](#apptop_baroff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`app.track_switcher.off`](#apptrack_switcheroff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`app.notes.off`](#appnotesoff), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#windowfloat_on_topon), [`window.float_on_top.off`](#windowfloat_on_topoff), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#windowfloat_on_top_while_playingon), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 

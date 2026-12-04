@@ -44,7 +44,7 @@ fn heard_here(id: &str, kind: &str) -> bool {
 }
 
 /// Events commands tell that can't be heard here, and why.
-const NOT_HEARD: [(&str, &str, &str); 11] = [
+const NOT_HEARD: [(&str, &str, &str); 14] = [
     (
         "block.picture_in_picture.toggle",
         "block.picture_in_picture.on",
@@ -71,6 +71,11 @@ const NOT_HEARD: [(&str, &str, &str); 11] = [
         NO_TWO_VIDEO_TRACKS,
     ),
     (
+        "block.video.previous_track",
+        "block.playback.track_changed",
+        NO_TWO_VIDEO_TRACKS,
+    ),
+    (
         "block.video.select_track",
         "block.playback.track_changed",
         NO_TWO_VIDEO_TRACKS,
@@ -81,12 +86,22 @@ const NOT_HEARD: [(&str, &str, &str); 11] = [
         NO_TWO_VIDEO_TRACKS,
     ),
     (
+        "window.video.previous_track",
+        "block.playback.track_changed",
+        NO_TWO_VIDEO_TRACKS,
+    ),
+    (
         "window.video.select_track",
         "block.playback.track_changed",
         NO_TWO_VIDEO_TRACKS,
     ),
     (
         "app.video.next_track",
+        "block.playback.track_changed",
+        NO_TWO_VIDEO_TRACKS,
+    ),
+    (
+        "app.video.previous_track",
         "block.playback.track_changed",
         NO_TWO_VIDEO_TRACKS,
     ),
@@ -442,10 +457,14 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
             Vec::new(),
             vec![plan.with(json!({"number": 2})), plan.with(json!({}))],
         )],
-        // The first, the second, then none after the last.
+        // The first, the second, then none after the last; the last, the
+        // one before, then none before the first.
         "block.subtitles.next_track"
         | "window.subtitles.next_track"
-        | "app.subtitles.next_track" => {
+        | "app.subtitles.next_track"
+        | "block.subtitles.previous_track"
+        | "window.subtitles.previous_track"
+        | "app.subtitles.previous_track" => {
             vec![way(Vec::new(), vec![plan.it(), plan.it(), plan.it()])]
         }
         "block.video.select_track" | "window.video.select_track" | "app.video.select_track" => {

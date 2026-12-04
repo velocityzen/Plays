@@ -48,3 +48,27 @@ fn the_tone_reel_says_where_a_video_has_no_curves_of_its_own() {
 fn sdr_has_no_tone_reel() {
     assert!(tone_reel(Tone::Own, Offered::Sdr, Roll::Still).is_none());
 }
+
+/// X and C roll a reel of what they go round: as the file is, then each
+/// shape, saying which it is.
+#[test]
+fn the_shape_reels_list_none_then_each_shape() {
+    let reel = ratio_reel(Shape::Aspect, Some(ASPECT_RATIOS[3]), Roll::Forward);
+    assert_eq!(
+        labels(&reel),
+        [
+            "Aspect as the file is",
+            "Aspect 1:1",
+            "Aspect 4:3",
+            "Aspect 16:10",
+            "Aspect 16:9",
+            "Aspect 1.85:1",
+            "Aspect 2.35:1"
+        ]
+    );
+    assert_eq!((reel.at, reel.roll, reel.ends), (4, Roll::Forward, false));
+    let reel = ratio_reel(Shape::Crop, None, Roll::Back);
+    assert_eq!(labels(&reel)[..2], ["No crop", "Crop 1:1"]);
+    assert_eq!(reel.rows.len(), CROPS.len() + 1);
+    assert_eq!((reel.at, reel.roll), (0, Roll::Back));
+}

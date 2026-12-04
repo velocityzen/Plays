@@ -199,6 +199,16 @@ impl Block {
     /// Play the next track of a kind, after the last one going back to the
     /// first (and, for subtitles, to none), and roll the reel to it.
     pub fn next_track(&mut self, kind: TrackKind, cx: &mut Context<Self>) {
+        self.step_track(kind, false, cx);
+    }
+
+    /// Play the track of a kind before this one, before the first going
+    /// to the last (and, for subtitles, from none), and roll the reel to it.
+    pub fn previous_track(&mut self, kind: TrackKind, cx: &mut Context<Self>) {
+        self.step_track(kind, true, cx);
+    }
+
+    fn step_track(&mut self, kind: TrackKind, back: bool, cx: &mut Context<Self>) {
         let Some(info) = self.playback.local().info() else {
             return;
         };
@@ -213,23 +223,19 @@ impl Block {
             return;
         }
         let selected = info.selected(kind);
-        let at = choices
-            .iter()
-            .position(|choice| choice.index == selected)
-            .map_or(0, |at| (at + 1) % choices.len());
+        let count = choices.len();
+        let at = match choices.iter().position(|choice| choice.index == selected) {
+            Some(at) if back => (at + count - 1) % count,
+            Some(at) => (at + 1) % count,
+            None if back => count - 1,
+            None => 0,
+        };
         self.select_track(kind, choices[at].index, cx);
         if kind == TrackKind::Subtitle {
             self.hidden_subtitles = None;
         }
         let rows = choices.iter().map(Into::into).collect();
-        self.roll_reel(
-            Reel {
-                rows,
-                at,
-                roll: Roll::Forward,
-            },
-            cx,
-        );
+        self.roll_reel(Reel::round(rows, at, Roll::going(back)), cx);
     }
 
     /// Play track `number` (from 1) of a kind, as the tracks menu numbers

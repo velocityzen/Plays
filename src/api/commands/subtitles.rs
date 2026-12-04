@@ -8,7 +8,7 @@ use serde_json::json;
 use super::{Switch, select_track, select_tracks};
 use crate::api::args::{Arg, Kind};
 use crate::api::events::EventKind;
-use crate::api::registry::{Spec, on_mac};
+use crate::api::registry::Spec;
 use crate::api::target;
 use crate::block::Block;
 use crate::media::tracks::TrackKind;
@@ -35,7 +35,20 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["captions", "language", "track"])
     .setting("next_subtitle_track")
-    .keys(on_mac(&["ctrl-cmd-s"], &["ctrl-alt-s"])),
+    .keys(&["s"]),
+    Spec::block(
+        "block.subtitles.previous_track",
+        "Previous Subtitles",
+        "Show the file's subtitles before these, the last after none.",
+        |player, _, cx| player.previous_track(TrackKind::Subtitle, cx),
+    )
+    .tells(&[
+        "block.playback.track_changed",
+        "block.subtitles.on",
+        "block.subtitles.off",
+    ])
+    .keywords(&["captions", "language", "track"])
+    .keys(&["shift-s"]),
     Spec::block_with(
         "block.subtitles.select_track",
         "Pick Subtitles",
@@ -62,7 +75,7 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["captions", "off", "on"])
     .setting("toggle_subtitles")
-    .keys(&["v"])
+    .keys(&["secondary-s"])
     .state(|target, cx| {
         target::read_block(target, cx, |player, _| json!(player.shows_subtitles()))
     }),
@@ -120,7 +133,7 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["app.settings.changed"])
     .keywords(&["captions", "size", "larger", "font"])
     .setting("bigger_subtitles")
-    .keys(&["shift-g"]),
+    .keys(&["="]),
     Spec::block(
         "block.subtitles.smaller",
         "Smaller Subtitles",
@@ -130,7 +143,7 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["app.settings.changed"])
     .keywords(&["captions", "size", "font"])
     .setting("smaller_subtitles")
-    .keys(&["shift-f"]),
+    .keys(&["-"]),
     Spec::block(
         "block.subtitles.up",
         "Move Subtitles Up",
@@ -159,7 +172,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["captions", "delay", "sync", "offset"])
     .setting("subtitles_earlier")
-    .keys(&["z"]),
+    .keys(&["a"]),
     Spec::block(
         "block.subtitles.later",
         "Subtitles Later",
@@ -168,7 +181,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["captions", "delay", "sync", "offset"])
     .setting("subtitles_later")
-    .keys(&["x"]),
+    .keys(&["d"]),
     Spec::block(
         "block.subtitles.reset_delay",
         "Reset Subtitle Delay",
@@ -183,6 +196,22 @@ pub const COMMANDS: &[Spec] = &[
         "Next Subtitles in Window",
         "Show the next subtitles of every file in the window, and none after the last.",
         |players, cx| players.each(cx, |player, cx| player.next_track(TrackKind::Subtitle, cx)),
+    )
+    .tells(&[
+        "block.playback.track_changed",
+        "block.subtitles.on",
+        "block.subtitles.off",
+    ])
+    .keywords(&["every", "all", "captions", "language", "track"]),
+    Spec::blocks(
+        "window.subtitles.previous_track",
+        "Previous Subtitles in Window",
+        "Show the subtitles before these of every file in the window, the last after none.",
+        |players, cx| {
+            players.each(cx, |player, cx| {
+                player.previous_track(TrackKind::Subtitle, cx)
+            })
+        },
     )
     .tells(&[
         "block.playback.track_changed",
@@ -287,6 +316,22 @@ pub const COMMANDS: &[Spec] = &[
         "Next Subtitles in Every Window",
         "Show the next subtitles of every file in every window, and none after the last.",
         |players, cx| players.each(cx, |player, cx| player.next_track(TrackKind::Subtitle, cx)),
+    )
+    .tells(&[
+        "block.playback.track_changed",
+        "block.subtitles.on",
+        "block.subtitles.off",
+    ])
+    .keywords(&["every", "all", "captions", "language", "track"]),
+    Spec::every_block(
+        "app.subtitles.previous_track",
+        "Previous Subtitles in Every Window",
+        "Show the subtitles before these of every file in every window, the last after none.",
+        |players, cx| {
+            players.each(cx, |player, cx| {
+                player.previous_track(TrackKind::Subtitle, cx)
+            })
+        },
     )
     .tells(&[
         "block.playback.track_changed",

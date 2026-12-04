@@ -349,7 +349,7 @@ fn sync_all_puts_every_block_where_the_one_in_front_is_and_steps_them_together(
     }
 
     click(&mut cx, "block-0");
-    press(&mut cx, "shift-s");
+    press(&mut cx, "j");
     wait_for_frames(window, &mut cx, 1.2);
 
     press(&mut cx, "alt-shift-right");
@@ -365,7 +365,7 @@ fn sync_all_puts_every_block_where_the_one_in_front_is_and_steps_them_together(
         view.play();
     });
     click(&mut cx, "block-1");
-    press(&mut cx, "shift-s");
+    press(&mut cx, "j");
     let [(first, _, first_playing), (second, _, second_playing)] = times(window, &cx)[..] else {
         panic!("two blocks");
     };

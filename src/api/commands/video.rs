@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::{done, select_track, select_tracks};
 use crate::api::args::{Arg, Kind};
-use crate::api::registry::{Args, Outcome, Spec, on_mac};
+use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::block::Block;
@@ -27,7 +27,16 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["block.playback.track_changed"])
     .keywords(&["angle", "stream"])
     .setting("next_video_track")
-    .keys(on_mac(&["ctrl-cmd-v"], &["ctrl-alt-v"])),
+    .keys(&["v"]),
+    Spec::block(
+        "block.video.previous_track",
+        "Previous Video Track",
+        "Show the file's video track before this one, the last before the first.",
+        |player, _, cx| player.previous_track(TrackKind::Video, cx),
+    )
+    .tells(&["block.playback.track_changed"])
+    .keywords(&["angle", "stream"])
+    .keys(&["shift-v"]),
     Spec::block_with(
         "block.video.select_track",
         "Pick Video Track",
@@ -81,7 +90,15 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["shape", "stretch"])
     .setting("next_aspect_ratio")
-    .keys(&["a"]),
+    .keys(&["x"]),
+    Spec::block(
+        "block.video.previous_aspect_ratio",
+        "Previous Aspect Ratio",
+        "Show the picture at the aspect ratio before this one, as the file is before the first.",
+        |player, _, cx| player.previous_aspect_ratio(cx),
+    )
+    .keywords(&["shape", "stretch"])
+    .keys(&["shift-x"]),
     Spec::block_with(
         "block.video.set_aspect_ratio",
         "Aspect Ratio",
@@ -107,6 +124,14 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["cut", "black bars", "zoom"])
     .setting("next_crop")
     .keys(&["c"]),
+    Spec::block(
+        "block.video.previous_crop",
+        "Previous Crop",
+        "Crop the picture to the shape before this one, not at all before the first.",
+        |player, _, cx| player.previous_crop(cx),
+    )
+    .keywords(&["cut", "black bars", "zoom"])
+    .keys(&["shift-c"]),
     Spec::block_with(
         "block.video.set_crop",
         "Crop",
@@ -140,7 +165,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["capture", "image", "frame", "snapshot"])
     .setting("take_screenshot")
-    .keys(&["s"]),
+    .keys(&["z"]),
     Spec::block(
         "block.video.next_tone_mapping",
         "Next Tone Mapping",
@@ -178,6 +203,14 @@ pub const COMMANDS: &[Spec] = &[
         "Next Video Track in Window",
         "Show the next video track of every file in the window, the first after the last.",
         |players, cx| players.each(cx, |player, cx| player.next_track(TrackKind::Video, cx)),
+    )
+    .tells(&["block.playback.track_changed"])
+    .keywords(&["every", "all", "angle", "stream"]),
+    Spec::blocks(
+        "window.video.previous_track",
+        "Previous Video Track in Window",
+        "Show the video track before this one of every file in the window, the last before the first.",
+        |players, cx| players.each(cx, |player, cx| player.previous_track(TrackKind::Video, cx)),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["every", "all", "angle", "stream"]),
@@ -225,6 +258,13 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.each(cx, Block::next_aspect_ratio),
     )
     .keywords(&["every", "all", "shape", "stretch"]),
+    Spec::blocks(
+        "window.video.previous_aspect_ratio",
+        "Previous Aspect Ratio in Window",
+        "Show the picture of every file in the window at the aspect ratio before its own, as the file is before the first.",
+        |players, cx| players.each(cx, Block::previous_aspect_ratio),
+    )
+    .keywords(&["every", "all", "shape", "stretch"]),
     Spec::blocks_with(
         "window.video.set_aspect_ratio",
         "Aspect Ratio in Window",
@@ -238,6 +278,13 @@ pub const COMMANDS: &[Spec] = &[
         "Next Crop in Window",
         "Crop the picture of every file in the window to its next shape, then not at all.",
         |players, cx| players.each(cx, Block::next_crop),
+    )
+    .keywords(&["every", "all", "cut", "black bars", "zoom"]),
+    Spec::blocks(
+        "window.video.previous_crop",
+        "Previous Crop in Window",
+        "Crop the picture of every file in the window to the shape before its own, not at all before the first.",
+        |players, cx| players.each(cx, Block::previous_crop),
     )
     .keywords(&["every", "all", "cut", "black bars", "zoom"]),
     Spec::blocks_with(
@@ -292,6 +339,14 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["every", "all", "angle", "stream"]),
+    Spec::every_block(
+        "app.video.previous_track",
+        "Previous Video Track in Every Window",
+        "Show the video track before this one of every file in every window, the last before the first.",
+        |players, cx| players.each(cx, |player, cx| player.previous_track(TrackKind::Video, cx)),
+    )
+    .tells(&["block.playback.track_changed"])
+    .keywords(&["every", "all", "angle", "stream"]),
     Spec::every_block_with(
         "app.video.select_track",
         "Pick Video Track in Every Window",
@@ -336,6 +391,13 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.each(cx, Block::next_aspect_ratio),
     )
     .keywords(&["every", "all", "shape", "stretch"]),
+    Spec::every_block(
+        "app.video.previous_aspect_ratio",
+        "Previous Aspect Ratio in Every Window",
+        "Show the picture of every file in every window at the aspect ratio before its own, as the file is before the first.",
+        |players, cx| players.each(cx, Block::previous_aspect_ratio),
+    )
+    .keywords(&["every", "all", "shape", "stretch"]),
     Spec::every_block_with(
         "app.video.set_aspect_ratio",
         "Aspect Ratio in Every Window",
@@ -349,6 +411,13 @@ pub const COMMANDS: &[Spec] = &[
         "Next Crop in Every Window",
         "Crop the picture of every file in every window to its next shape, then not at all.",
         |players, cx| players.each(cx, Block::next_crop),
+    )
+    .keywords(&["every", "all", "cut", "black bars", "zoom"]),
+    Spec::every_block(
+        "app.video.previous_crop",
+        "Previous Crop in Every Window",
+        "Crop the picture of every file in every window to the shape before its own, not at all before the first.",
+        |players, cx| players.each(cx, Block::previous_crop),
     )
     .keywords(&["every", "all", "cut", "black bars", "zoom"]),
     Spec::every_block_with(

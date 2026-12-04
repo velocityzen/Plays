@@ -256,7 +256,7 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["block.playback.loop.on", "block.playback.loop.off"])
     .keywords(&["repeat"])
     .setting("loop")
-    .keys(&["secondary-shift-l"])
+    .keys(&["l"])
     .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.is_looping()))),
     Spec::block(
         "block.playback.loop.on",
@@ -339,7 +339,7 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["every", "align", "same time"])
     .setting("sync_all")
-    .keys(&["shift-s"]),
+    .keys(&["j"]),
     Spec::blocks(
         "window.playback.play_pause",
         "Play/Pause in Window",

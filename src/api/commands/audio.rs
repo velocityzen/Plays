@@ -9,7 +9,7 @@ use super::{Switch, done, select_track, select_tracks};
 use crate::api::Error;
 use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
-use crate::api::registry::{Args, Outcome, Spec, on_mac};
+use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;
@@ -90,7 +90,16 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["block.playback.track_changed"])
     .keywords(&["language", "dub", "commentary"])
     .setting("next_audio_track")
-    .keys(on_mac(&["ctrl-cmd-a"], &["ctrl-alt-a"])),
+    .keys(&["w"]),
+    Spec::block(
+        "block.audio.previous_track",
+        "Previous Audio Track",
+        "Play the file's audio track before this one, the last before the first.",
+        |player, _, cx| player.previous_track(TrackKind::Audio, cx),
+    )
+    .tells(&["block.playback.track_changed"])
+    .keywords(&["language", "dub", "commentary"])
+    .keys(&["shift-w"]),
     Spec::block_with(
         "block.audio.select_track",
         "Pick Audio Track",
@@ -108,7 +117,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["delay", "sync", "offset", "lip sync"])
     .setting("audio_earlier")
-    .keys(&["ctrl--"]),
+    .keys(&["q"]),
     Spec::block(
         "block.audio.later",
         "Audio Later",
@@ -117,7 +126,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["delay", "sync", "offset", "lip sync"])
     .setting("audio_later")
-    .keys(&["ctrl-="]),
+    .keys(&["e"]),
     Spec::block(
         "block.audio.reset_delay",
         "Reset Audio Delay",
@@ -181,6 +190,14 @@ pub const COMMANDS: &[Spec] = &[
         "Next Audio Track in Window",
         "Play the next audio track of every file in the window, the first after the last.",
         |players, cx| players.each(cx, |player, cx| player.next_track(TrackKind::Audio, cx)),
+    )
+    .tells(&["block.playback.track_changed"])
+    .keywords(&["every", "all", "language", "dub", "commentary"]),
+    Spec::blocks(
+        "window.audio.previous_track",
+        "Previous Audio Track in Window",
+        "Play the audio track before this one of every file in the window, the last before the first.",
+        |players, cx| players.each(cx, |player, cx| player.previous_track(TrackKind::Audio, cx)),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["every", "all", "language", "dub", "commentary"]),
@@ -276,6 +293,14 @@ pub const COMMANDS: &[Spec] = &[
         "Next Audio Track in Every Window",
         "Play the next audio track of every file in every window, the first after the last.",
         |players, cx| players.each(cx, |player, cx| player.next_track(TrackKind::Audio, cx)),
+    )
+    .tells(&["block.playback.track_changed"])
+    .keywords(&["every", "all", "language", "dub", "commentary"]),
+    Spec::every_block(
+        "app.audio.previous_track",
+        "Previous Audio Track in Every Window",
+        "Play the audio track before this one of every file in every window, the last before the first.",
+        |players, cx| players.each(cx, |player, cx| player.previous_track(TrackKind::Audio, cx)),
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["every", "all", "language", "dub", "commentary"]),

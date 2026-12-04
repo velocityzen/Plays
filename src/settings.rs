@@ -82,8 +82,8 @@ pub struct OverVideo {
     pub controls: bool,
     /// The file's name and the buttons at the top.
     pub top_bar: bool,
-    /// The reel of tracks a shortcut rolls to the audio, video or
-    /// subtitles picked.
+    /// The switcher: the reel a shortcut rolls to the track, speed, aspect
+    /// ratio, crop or tone mapping picked.
     pub track_switcher: bool,
     /// What a shortcut changed, like the volume.
     pub notes: bool,

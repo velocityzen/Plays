@@ -9,7 +9,8 @@ use crate::testing::{find, painted};
 
 #[test]
 fn fades_the_reel_away_from_the_middle() {
-    let opacity = |distance, count| (reel_opacity(distance, count) * 100.0).round() / 100.0;
+    let rounded = |opacity: f32| (opacity * 100.0).round() / 100.0;
+    let opacity = |distance, count| rounded(reel_opacity(distance, count, false));
     assert_eq!(opacity(0.0, 5), 1.0);
     assert_eq!(opacity(-1.0, 5), REEL_FADED);
     assert_eq!(opacity(1.0, 5), REEL_FADED);
@@ -21,6 +22,8 @@ fn fades_the_reel_away_from_the_middle() {
     assert_eq!(opacity(-1.0, 2), 0.0);
     assert_eq!(opacity(0.0, 1), 1.0);
     assert_eq!(opacity(1.0, 1), 0.0);
+    // Two with ends: the other one shows above too.
+    assert_eq!(rounded(reel_opacity(-1.0, 2, true)), REEL_FADED);
 }
 
 /// A block `width` wide showing `reel`, rolled to its row.
@@ -54,11 +57,7 @@ fn reel_over(
     rows: Vec<ReelRow>,
 ) -> (Bounds<Pixels>, Vec<String>) {
     cx.update(app::set_up_for_tests);
-    let reel = Reel {
-        rows,
-        at: 1,
-        roll: Roll::Still,
-    };
+    let reel = Reel::round(rows, 1, Roll::Still);
     let (_, cx) = cx.add_window_view(|_, _| ReelOver { width, reel });
     cx.run_until_parked();
     let bounds = find(cx, "reel");

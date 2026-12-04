@@ -1,6 +1,6 @@
 //! The panels over the video, each shown or hidden in a block, in each
 //! block in a window, or in every window as Settings → Appearance has them:
-//! hidden bars aren't drawn, and hidden notes and the track switcher leave
+//! hidden bars aren't drawn, and hidden notes and the switcher leave
 //! unsaid what a shortcut changed, but not what's wrong.
 
 use std::fs;
@@ -475,6 +475,13 @@ fn hidden_notes_and_switcher_leave_changes_unsaid_but_not_whats_wrong(cx: &mut T
         !reels(block, &mut cx) && noted(block, &mut cx).is_none(),
         "unshown"
     );
+    for command in REELS {
+        on(block, command, &mut cx);
+        assert!(
+            !reels(block, &mut cx) && noted(block, &mut cx).is_none(),
+            "{command}: unshown"
+        );
+    }
     on(block, "block.playback.next_chapter", &mut cx);
     assert_eq!(
         noted(block, &mut cx).as_deref(),
@@ -492,9 +499,20 @@ fn hidden_notes_and_switcher_leave_changes_unsaid_but_not_whats_wrong(cx: &mut T
     on(chapters, "block.playback.next_chapter", &mut cx);
     assert!(noted(chapters, &mut cx).is_some(), "the chapter");
     run(&mut cx, "app.track_switcher.toggle").unwrap();
-    on(block, "block.subtitles.next_track", &mut cx);
-    assert!(reels(block, &mut cx));
+    for command in ["block.subtitles.next_track"].into_iter().chain(REELS) {
+        on(block, "block.playback.next_chapter", &mut cx);
+        on(block, command, &mut cx);
+        assert!(reels(block, &mut cx), "{command}");
+    }
 }
+
+/// What rolls the switcher's reel, other than the tracks.
+const REELS: [&str; 4] = [
+    "block.playback.faster",
+    "block.playback.slower",
+    "block.video.next_aspect_ratio",
+    "block.video.previous_crop",
+];
 
 #[gpui::test]
 fn a_screenshot_saved_is_unsaid_with_notes_hidden_but_one_failed_is_not(cx: &mut TestAppContext) {

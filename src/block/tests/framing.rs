@@ -150,10 +150,20 @@ fn fits_or_covers() {
 }
 
 #[test]
-fn cycles_through_ratios() {
-    assert_eq!(next_ratio(None, &CROPS), Some(CROPS[0]));
-    assert_eq!(next_ratio(Some(CROPS[0]), &CROPS), Some(CROPS[1]));
-    assert_eq!(next_ratio(Some(CROPS[4]), &CROPS), None);
+fn goes_round_the_ratios_either_way_through_none() {
+    let next = |ratio| step_ratio(ratio, &CROPS, false);
+    let back = |ratio| step_ratio(ratio, &CROPS, true);
+    assert_eq!(next(None), Some(CROPS[0]));
+    assert_eq!(next(Some(CROPS[0])), Some(CROPS[1]));
+    assert_eq!(next(Some(CROPS[4])), None);
+    assert_eq!(back(None), Some(CROPS[4]));
+    assert_eq!(back(Some(CROPS[1])), Some(CROPS[0]));
+    assert_eq!(back(Some(CROPS[0])), None);
+    // One not among them is taken as none.
+    let odd = ratio("5:4", 1.25);
+    assert_eq!(next(Some(odd)), Some(CROPS[0]));
+    assert_eq!(ratio_place(Some(odd), &CROPS), 0);
+    assert_eq!(ratio_place(Some(CROPS[2]), &CROPS), 3);
 }
 
 #[test]

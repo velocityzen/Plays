@@ -66,7 +66,7 @@ fn syncing_and_stepping_all_reach_the_blocks_in_every_window(cx: &mut TestAppCon
     let (front, back, mut cx) = two_windows(cx);
 
     click(&mut cx, "block-0");
-    press(&mut cx, "shift-s");
+    press(&mut cx, "j");
     wait_for_frames(front, &mut cx, 1.2);
     wait_for_frames(back, &mut cx, 1.2);
 

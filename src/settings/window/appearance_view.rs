@@ -109,8 +109,8 @@ fn over_video_rows(s: &Settings) -> Vec<AnyElement> {
             shown.top_bar,
         ),
         (
-            "Track switcher",
-            "The reel a shortcut rolls to the audio, video or subtitles picked.",
+            "Switcher",
+            "The reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked.",
             "over_video.track_switcher",
             shown.track_switcher,
         ),

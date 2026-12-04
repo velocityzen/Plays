@@ -429,7 +429,7 @@ impl GalleryView {
                     menu(size, id, true)
                 })),
                 over_video(row("Note", theme, &|size, _| {
-                    Panel::note("Speed 1.5×").with_size(size).into_any_element()
+                    Panel::note("Volume 80%").with_size(size).into_any_element()
                 })),
                 row("Card", theme, &|size, _| {
                     Card::new()

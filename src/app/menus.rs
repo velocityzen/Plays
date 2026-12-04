@@ -257,6 +257,7 @@ fn video_menu(state: &MenuState) -> Menu {
         &[
             "",
             "block.video.next_track",
+            "block.video.previous_track",
             "",
             "block.video.rotate_right",
             "block.video.rotate_left",
@@ -333,6 +334,7 @@ fn audio_menu(outputs: Menu, block_outputs: Menu, state: &MenuState) -> Menu {
             "block.audio.mute.toggle",
             "",
             "block.audio.next_track",
+            "block.audio.previous_track",
             "",
             "block.audio.earlier",
             "block.audio.later",
@@ -360,6 +362,7 @@ fn subtitles_menu(state: &MenuState) -> Menu {
             &[
                 "block.subtitles.toggle",
                 "block.subtitles.next_track",
+                "block.subtitles.previous_track",
                 "",
                 "block.subtitles.bigger",
                 "block.subtitles.smaller",
@@ -647,7 +650,7 @@ fn chapter_menu(chapters: &[String], chapter: &Value) -> Option<Menu> {
 }
 
 /// The aspect ratios, the block in front's, `aspect` (by name, null as the
-/// file is), checked.
+/// file is), checked; then Next and Previous Aspect Ratio.
 fn aspect_menu(aspect: &Value, state: &MenuState) -> Menu {
     Menu {
         name: title("block.video.set_aspect_ratio").into(),
@@ -658,7 +661,14 @@ fn aspect_menu(aspect: &Value, state: &MenuState) -> Menu {
                 MenuItem::action(name, video::set_aspect_ratio(ratio))
                     .checked(*aspect == named(ratio))
             })
-            .chain(items(&["", "block.video.next_aspect_ratio"], state))
+            .chain(items(
+                &[
+                    "",
+                    "block.video.next_aspect_ratio",
+                    "block.video.previous_aspect_ratio",
+                ],
+                state,
+            ))
             .collect(),
     }
 }
@@ -718,7 +728,7 @@ fn speed_menu(speed: &Value, state: &MenuState) -> Menu {
 }
 
 /// The crops, the block in front's, `crop` (by name, null for none),
-/// checked.
+/// checked; then Next and Previous Crop.
 fn crop_menu(crop: &Value, state: &MenuState) -> Menu {
     Menu {
         name: title("block.video.set_crop").into(),
@@ -728,7 +738,10 @@ fn crop_menu(crop: &Value, state: &MenuState) -> Menu {
             .map(|(ratio, name)| {
                 MenuItem::action(name, video::set_crop(ratio)).checked(*crop == named(ratio))
             })
-            .chain(items(&["", "block.video.next_crop"], state))
+            .chain(items(
+                &["", "block.video.next_crop", "block.video.previous_crop"],
+                state,
+            ))
             .collect(),
     }
 }

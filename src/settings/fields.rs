@@ -474,7 +474,7 @@ const FIELDS: &[Field] = &[
     ),
     Field::new(
         "over_video.track_switcher",
-        "Show the track switcher",
+        "Show the switcher",
         "Appearance",
         Kind::Toggle,
     ),

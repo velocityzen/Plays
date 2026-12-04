@@ -44,13 +44,21 @@ pub const CROPS: [Ratio; 5] = [
     ratio("2.39:1", 2.39),
 ];
 
-/// The one after `current` in `ratios`, then none (as the file is), then
-/// the first again.
-pub fn next_ratio(current: Option<Ratio>, ratios: &[Ratio]) -> Option<Ratio> {
-    match current.and_then(|c| ratios.iter().position(|r| *r == c)) {
-        Some(i) => ratios.get(i + 1).copied(),
-        None => ratios.first().copied(),
-    }
+/// The one after `current` in `ratios` (`back`, the one before it), going
+/// round through none (as the file is) between the last and the first.
+pub fn step_ratio(current: Option<Ratio>, ratios: &[Ratio], back: bool) -> Option<Ratio> {
+    let count = ratios.len() + 1;
+    let at = ratio_place(current, ratios);
+    let at = (if back { at + count - 1 } else { at + 1 }) % count;
+    at.checked_sub(1).map(|at| ratios[at])
+}
+
+/// Where `current` is among none and then `ratios`: 0 for none, or for one
+/// not among them.
+pub fn ratio_place(current: Option<Ratio>, ratios: &[Ratio]) -> usize {
+    current
+        .and_then(|current| ratios.iter().position(|ratio| *ratio == current))
+        .map_or(0, |at| at + 1)
 }
 
 /// What the viewer changed about a block's picture.

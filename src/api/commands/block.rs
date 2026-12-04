@@ -463,32 +463,32 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["header", "title", "buttons"]),
     Spec::block(
         "block.track_switcher.toggle",
-        "Show/Hide Track Switcher",
-        "Show the reel of tracks a shortcut rolls to the audio, video or subtitles \
-         picked, over the block, or switch without it.",
+        "Show/Hide Switcher",
+        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
+         mapping picked, over the block, or pick without it.",
         |player, _, cx| switch_panel(Switch::Toggle, Some(panels::track_switcher), player, cx),
     )
     .tells(&["block.track_switcher.on", "block.track_switcher.off"])
-    .keywords(&["hide", "reel", "streams", "audio track", "subtitle track"])
+    .keywords(&["hide", "reel", "track switcher", "tracks", "speed", "crop"])
     .setting("block.toggle_track_switcher")
     .state(|target, cx| shown_in_block(target, cx, |shown| shown.track_switcher)),
     Spec::block(
         "block.track_switcher.on",
-        "Show Track Switcher",
-        "Show the reel of tracks a shortcut rolls to the audio, video or subtitles \
-         picked, over the block, unless it shows already.",
+        "Show Switcher",
+        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
+         mapping picked, over the block, unless it shows already.",
         |player, _, cx| switch_panel(Switch::On, Some(panels::track_switcher), player, cx),
     )
     .tells(&["block.track_switcher.on"])
-    .keywords(&["reel", "streams", "audio track", "subtitle track"]),
+    .keywords(&["reel", "track switcher", "tracks", "speed", "crop"]),
     Spec::block(
         "block.track_switcher.off",
-        "Hide Track Switcher",
-        "Switch tracks over the block without the reel, unless it's hidden already.",
+        "Hide Switcher",
+        "Pick without the reel over the block, unless it's hidden already.",
         |player, _, cx| switch_panel(Switch::Off, Some(panels::track_switcher), player, cx),
     )
     .tells(&["block.track_switcher.off"])
-    .keywords(&["reel", "streams", "audio track", "subtitle track"]),
+    .keywords(&["reel", "track switcher", "tracks", "speed", "crop"]),
     Spec::block(
         "block.notes.toggle",
         "Show/Hide Notes",
@@ -641,13 +641,13 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[super::PANELS_SET]),
     EventKind::block(
         "block.track_switcher.on",
-        "A block shows the reel of tracks as a shortcut rolls to one.",
+        "A block shows the reel as a shortcut rolls to what it picks.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::block(
         "block.track_switcher.off",
-        "A block switches tracks without the reel.",
+        "A block picks without the reel.",
         &[],
     )
     .causes(&[super::PANELS_SET]),

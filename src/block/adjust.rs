@@ -1,13 +1,14 @@
 //! What the picture shortcuts and menu items do to a block: turning and
 //! flipping it, another aspect ratio, a crop, and back to as the file is;
-//! and how its HDR is tone mapped.
+//! and how its HDR is tone mapped. Aspect ratios, crops and tone mappings
+//! roll a reel of them.
 
 use gpui::Context;
 
 use super::block::Block;
 use super::osd::{Reel, ReelRow, Roll};
 use crate::app::refresh_menus;
-use crate::block::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, next_ratio};
+use crate::block::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use crate::media::hdr::ToneMapping;
 use crate::media::picture::{Offered, Tone};
 
@@ -19,70 +20,103 @@ impl Block {
         } else {
             "Rotated left"
         };
-        self.adjust(note, cx, |a| {
+        self.adjust_noting(note, cx, |a| {
             a.orientation = a.orientation.rotated(quarter_turns)
         });
     }
 
     /// Mirror the picture as it shows, left to right.
     pub fn flip_horizontally(&mut self, cx: &mut Context<Self>) {
-        self.adjust("Flipped horizontally", cx, |a| {
+        self.adjust_noting("Flipped horizontally", cx, |a| {
             a.orientation = a.orientation.flipped_horizontally();
         });
     }
 
     /// Mirror the picture as it shows, upside down.
     pub fn flip_vertically(&mut self, cx: &mut Context<Self>) {
-        self.adjust("Flipped vertically", cx, |a| {
+        self.adjust_noting("Flipped vertically", cx, |a| {
             a.orientation = a.orientation.flipped_vertically();
         });
     }
 
+    /// Show the picture at `aspect`, or as the file is, and the reel at it.
     pub fn set_aspect_ratio(&mut self, aspect: Option<Ratio>, cx: &mut Context<Self>) {
-        let note = match aspect {
-            Some(aspect) => format!("Aspect ratio {}", aspect.name),
-            None => "Aspect ratio as the file is".to_owned(),
-        };
-        self.adjust(note, cx, |a| a.aspect = aspect);
+        self.reshape(Shape::Aspect, aspect, Roll::Still, cx);
+    }
+
+    /// Show the picture at the next aspect ratio (`back`, the one before),
+    /// as the file is between the last and the first, rolling the reel.
+    pub fn step_aspect_ratio(&mut self, back: bool, cx: &mut Context<Self>) {
+        let aspect = step_ratio(self.adjustments.aspect, &ASPECT_RATIOS, back);
+        self.reshape(Shape::Aspect, aspect, Roll::going(back), cx);
     }
 
     pub fn next_aspect_ratio(&mut self, cx: &mut Context<Self>) {
-        self.set_aspect_ratio(next_ratio(self.adjustments.aspect, &ASPECT_RATIOS), cx);
+        self.step_aspect_ratio(false, cx);
     }
 
+    pub fn previous_aspect_ratio(&mut self, cx: &mut Context<Self>) {
+        self.step_aspect_ratio(true, cx);
+    }
+
+    /// Crop the picture to `crop`, or not at all, and show the reel at it.
     pub fn set_crop(&mut self, crop: Option<Ratio>, cx: &mut Context<Self>) {
-        let note = match crop {
-            Some(crop) => format!("Crop {}", crop.name),
-            None => "No crop".to_owned(),
-        };
-        self.adjust(note, cx, |a| a.crop = crop);
+        self.reshape(Shape::Crop, crop, Roll::Still, cx);
+    }
+
+    /// Crop the picture to the next shape (`back`, the one before), not at
+    /// all between the last and the first, rolling the reel.
+    pub fn step_crop(&mut self, back: bool, cx: &mut Context<Self>) {
+        let crop = step_ratio(self.adjustments.crop, &CROPS, back);
+        self.reshape(Shape::Crop, crop, Roll::going(back), cx);
     }
 
     pub fn next_crop(&mut self, cx: &mut Context<Self>) {
-        self.set_crop(next_ratio(self.adjustments.crop, &CROPS), cx);
+        self.step_crop(false, cx);
+    }
+
+    pub fn previous_crop(&mut self, cx: &mut Context<Self>) {
+        self.step_crop(true, cx);
+    }
+
+    fn reshape(&mut self, shape: Shape, ratio: Option<Ratio>, roll: Roll, cx: &mut Context<Self>) {
+        let changed = self.adjust(cx, |a| match shape {
+            Shape::Aspect => a.aspect = ratio,
+            Shape::Crop => a.crop = ratio,
+        });
+        if changed {
+            self.roll_reel(ratio_reel(shape, ratio, roll), cx);
+        }
     }
 
     /// Back to the picture as the file has it.
     pub fn reset_picture(&mut self, cx: &mut Context<Self>) {
-        self.adjust("Picture reset", cx, |a| *a = Adjustments::default());
+        self.adjust_noting("Picture reset", cx, |a| *a = Adjustments::default());
     }
 
     /// Change the adjustments and say how, if the block shows a video.
-    fn adjust(
+    fn adjust_noting(
         &mut self,
         note: impl Into<gpui::SharedString>,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Adjustments),
     ) {
+        if self.adjust(cx, change) {
+            self.note_change(note, cx);
+        }
+    }
+
+    /// Change the adjustments, if the block shows a video: whether it does.
+    fn adjust(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Adjustments)) -> bool {
         if !self.playback.local().has_video() {
             self.note("No video", cx);
-            return;
+            return false;
         }
         change(&mut self.adjustments);
         self.send_cast_changes(cx);
-        self.note_change(note, cx);
         // Video → Aspect Ratio and Crop check what it is now.
         refresh_menus(cx);
+        true
     }
 
     /// How it is turned, shaped and cropped.
@@ -105,10 +139,7 @@ impl Block {
     /// the video has none, its own is BT.2390's. The reel rolls to it.
     pub fn step_tone_mapping(&mut self, back: bool, cx: &mut Context<Self>) {
         match self.tone().step(self.tone.offered(), back) {
-            Some(tone) => {
-                let roll = if back { Roll::Back } else { Roll::Forward };
-                self.set_tone_rolling(tone, roll, cx);
-            }
+            Some(tone) => self.set_tone_rolling(tone, Roll::going(back), cx),
             None => self.note("No HDR video", cx),
         }
     }
@@ -148,12 +179,33 @@ fn tone_reel(tone: Tone, offered: Offered, roll: Roll) -> Option<Reel> {
     let at = tone.place(&cycle)?;
     let rows = cycle
         .iter()
-        .map(|tone| ReelRow {
-            label: tone.label(offered),
-            detail: None,
-        })
+        .map(|tone| ReelRow::named(tone.label(offered)))
         .collect();
-    Some(Reel { rows, at, roll })
+    Some(Reel::round(rows, at, roll))
+}
+
+/// What the picture's shape is changed by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    Aspect,
+    Crop,
+}
+
+/// The reel of what X goes through for the aspect ratio, or C for the
+/// crop, at `ratio`, rolling `roll`: as the file is, then each shape.
+fn ratio_reel(shape: Shape, ratio: Option<Ratio>, roll: Roll) -> Reel {
+    let (none, named, ratios) = match shape {
+        Shape::Aspect => ("Aspect as the file is", "Aspect", &ASPECT_RATIOS[..]),
+        Shape::Crop => ("No crop", "Crop", &CROPS[..]),
+    };
+    let rows = std::iter::once(ReelRow::named(none))
+        .chain(
+            ratios
+                .iter()
+                .map(|ratio| ReelRow::named(format!("{named} {}", ratio.name))),
+        )
+        .collect();
+    Reel::round(rows, ratio_place(ratio, ratios), roll)
 }
 
 #[cfg(test)]

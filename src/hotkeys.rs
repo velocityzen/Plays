@@ -47,6 +47,24 @@ pub fn commands() -> impl Iterator<Item = &'static Spec> {
 const EARLIER_DEFAULTS: &[(&str, &[&str])] = &[
     ("block.playback.next_frame", &["alt-right", "."]),
     ("block.playback.previous_frame", &["alt-left", ","]),
+    // Before every choice was a letter forward and Shift and it back.
+    ("block.subtitles.next_track", &["ctrl-cmd-s"]),
+    ("block.subtitles.next_track", &["ctrl-alt-s"]),
+    ("block.audio.next_track", &["ctrl-cmd-a"]),
+    ("block.audio.next_track", &["ctrl-alt-a"]),
+    ("block.video.next_track", &["ctrl-cmd-v"]),
+    ("block.video.next_track", &["ctrl-alt-v"]),
+    ("block.video.next_aspect_ratio", &["a"]),
+    ("block.video.take_screenshot", &["s"]),
+    ("block.subtitles.toggle", &["v"]),
+    ("block.subtitles.bigger", &["shift-g"]),
+    ("block.subtitles.smaller", &["shift-f"]),
+    ("block.subtitles.earlier", &["z"]),
+    ("block.subtitles.later", &["x"]),
+    ("block.audio.earlier", &["ctrl--"]),
+    ("block.audio.later", &["ctrl-="]),
+    ("block.playback.sync_all", &["shift-s"]),
+    ("block.playback.loop.toggle", &["secondary-shift-l"]),
 ];
 
 /// The keys of every command that takes them, by its id.

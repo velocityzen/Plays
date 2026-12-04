@@ -930,7 +930,7 @@ fn hotkeys_lists_every_command_that_takes_keys_and_records_any_key(cx: &mut Test
     click(&mut settings, "pane-Hotkeys");
     // Tall enough to show them all.
     let at = bounds_of(&mut settings).origin;
-    drag_to(&mut settings, Bounds::new(at, size(px(900.), px(13_000.))));
+    drag_to(&mut settings, Bounds::new(at, size(px(900.), px(15_000.))));
     let add = |command: &str| -> &'static str {
         Box::leak(format!("hotkey-add-{command}").into_boxed_str())
     };

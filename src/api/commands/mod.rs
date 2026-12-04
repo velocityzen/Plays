@@ -123,7 +123,8 @@ mod panels {
         &mut shown.top_bar
     }
 
-    /// The reel of tracks a shortcut rolls to.
+    /// The reel a shortcut rolls to what it picks: a track, a speed, an
+    /// aspect ratio, a crop or a tone mapping.
     pub fn track_switcher(shown: &mut OverVideo) -> &mut bool {
         &mut shown.track_switcher
     }

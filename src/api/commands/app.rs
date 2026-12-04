@@ -300,9 +300,9 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["header", "title", "buttons"]),
     Spec::app(
         "app.track_switcher.toggle",
-        "Show/Hide Track Switcher in Every Window",
-        "Show the reel of tracks a shortcut rolls to the audio, video or subtitles \
-         picked, over every block in every window, and those opened later, or switch \
+        "Show/Hide Switcher in Every Window",
+        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
+         mapping picked, over every block in every window, and those opened later, or pick \
          without it, as Settings → Appearance does.",
         |cx| switch_panel(Switch::Toggle, Some(panels::track_switcher), cx),
     )
@@ -315,14 +315,14 @@ pub const COMMANDS: &[Spec] = &[
         "block.track_switcher.on",
         "block.track_switcher.off",
     ])
-    .keywords(&["hide", "reel", "streams", "audio track", "subtitle track"])
+    .keywords(&["hide", "reel", "track switcher", "tracks", "speed", "crop"])
     .setting("app.toggle_track_switcher")
     .state(|_, cx| Ok(json!(cx.global::<Settings>().over_video.track_switcher))),
     Spec::app(
         "app.track_switcher.on",
-        "Show Track Switcher in Every Window",
-        "Show the reel of tracks a shortcut rolls to the audio, video or subtitles \
-         picked, over every block in every window, and those opened later, as \
+        "Show Switcher in Every Window",
+        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
+         mapping picked, over every block in every window, and those opened later, as \
          Settings → Appearance does.",
         |cx| switch_panel(Switch::On, Some(panels::track_switcher), cx),
     )
@@ -332,12 +332,12 @@ pub const COMMANDS: &[Spec] = &[
         "window.track_switcher.on",
         "block.track_switcher.on",
     ])
-    .keywords(&["reel", "streams", "audio track", "subtitle track"]),
+    .keywords(&["reel", "track switcher", "tracks", "speed", "crop"]),
     Spec::app(
         "app.track_switcher.off",
-        "Hide Track Switcher in Every Window",
-        "Switch tracks without the reel in every block in every window, and those \
-         opened later, as Settings → Appearance does.",
+        "Hide Switcher in Every Window",
+        "Pick without the reel in every block in every window, and those opened \
+         later, as Settings → Appearance does.",
         |cx| switch_panel(Switch::Off, Some(panels::track_switcher), cx),
     )
     .tells(&[
@@ -346,7 +346,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.track_switcher.off",
         "block.track_switcher.off",
     ])
-    .keywords(&["reel", "streams", "audio track", "subtitle track"]),
+    .keywords(&["reel", "track switcher", "tracks", "speed", "crop"]),
     Spec::app(
         "app.notes.toggle",
         "Show/Hide Notes in Every Window",
@@ -566,13 +566,13 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.track_switcher.on",
-        "Every block, as Settings have it, shows the reel of tracks as a shortcut rolls to one.",
+        "Every block, as Settings have it, shows the reel as a shortcut rolls to what it picks.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::app(
         "app.track_switcher.off",
-        "Every block, as Settings have it, switches tracks without the reel.",
+        "Every block, as Settings have it, picks without the reel.",
         &[],
     )
     .causes(&[super::PANELS_SET]),

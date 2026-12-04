@@ -485,9 +485,9 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["header", "title", "buttons"]),
     Spec::window(
         "window.track_switcher.toggle",
-        "Show/Hide Track Switcher in Window",
-        "Show the reel of tracks a shortcut rolls to the audio, video or subtitles \
-         picked, over each block in the window, and those opened in it, or switch \
+        "Show/Hide Switcher in Window",
+        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
+         mapping picked, over each block in the window, and those opened in it, or pick \
          without it.",
         |player_window, _, cx| {
             switch_panel(
@@ -504,31 +504,30 @@ pub const COMMANDS: &[Spec] = &[
         "block.track_switcher.on",
         "block.track_switcher.off",
     ])
-    .keywords(&["hide", "reel", "streams", "audio track", "subtitle track"])
+    .keywords(&["hide", "reel", "track switcher", "tracks", "speed", "crop"])
     .setting("window.toggle_track_switcher")
     .state(|target, cx| shown_in_window(target, cx, |shown| shown.track_switcher)),
     Spec::window(
         "window.track_switcher.on",
-        "Show Track Switcher in Window",
-        "Show the reel of tracks a shortcut rolls to the audio, video or subtitles \
-         picked, over each block in the window, and those opened in it.",
+        "Show Switcher in Window",
+        "Show the reel a shortcut rolls to the track, speed, aspect ratio, crop or tone \
+         mapping picked, over each block in the window, and those opened in it.",
         |player_window, _, cx| {
             switch_panel(Switch::On, Some(panels::track_switcher), player_window, cx)
         },
     )
     .tells(&["window.track_switcher.on", "block.track_switcher.on"])
-    .keywords(&["reel", "streams", "audio track", "subtitle track"]),
+    .keywords(&["reel", "track switcher", "tracks", "speed", "crop"]),
     Spec::window(
         "window.track_switcher.off",
-        "Hide Track Switcher in Window",
-        "Switch tracks without the reel in each block in the window, and those opened \
-         in it.",
+        "Hide Switcher in Window",
+        "Pick without the reel in each block in the window, and those opened in it.",
         |player_window, _, cx| {
             switch_panel(Switch::Off, Some(panels::track_switcher), player_window, cx)
         },
     )
     .tells(&["window.track_switcher.off", "block.track_switcher.off"])
-    .keywords(&["reel", "streams", "audio track", "subtitle track"]),
+    .keywords(&["reel", "track switcher", "tracks", "speed", "crop"]),
     Spec::window(
         "window.notes.toggle",
         "Show/Hide Notes in Window",
@@ -728,13 +727,13 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.track_switcher.on",
-        "A window's blocks, and those opened in it, show the reel of tracks as a shortcut rolls to one.",
+        "A window's blocks, and those opened in it, show the reel as a shortcut rolls to what it picks.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.track_switcher.off",
-        "A window's blocks, and those opened in it, switch tracks without the reel.",
+        "A window's blocks, and those opened in it, pick without the reel.",
         &[],
     )
     .causes(&[super::PANELS_SET]),
