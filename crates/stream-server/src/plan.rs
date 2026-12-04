@@ -113,9 +113,9 @@ pub struct Plan {
     pub audio_delay: f64,
     /// What's done to the picture as it's re-encoded.
     pub adjustments: Option<Adjustments>,
-    /// HDR10 fitted to SDR as it's re-encoded follows HDR10+'s curve for
-    /// each scene, as the request asks: false where it's not so fitted.
-    pub scene_curves: bool,
+    /// PQ fitted to SDR as it's re-encoded follows the video's own tone
+    /// mapping, as the request asks: false where it's not so fitted.
+    pub video_tone_mapping: bool,
 }
 
 impl Plan {
@@ -359,7 +359,7 @@ fn planned(
                 }),
                 audio_delay: 0.0,
                 adjustments: None,
-                scene_curves: false,
+                video_tone_mapping: false,
             });
         }
     }
@@ -402,14 +402,15 @@ fn planned(
             .transpose()?,
         audio_delay: if delayed { request.audio_delay } else { 0.0 },
         adjustments: adjusted(video.as_ref(), adjustments),
-        scene_curves: request.scene_curves && fits_hdr10(media, video.as_ref()),
+        video_tone_mapping: request.video_tone_mapping && fits_pq(media, video.as_ref()),
         video,
     })
 }
 
-/// Whether `video` is HDR10 re-encoded fitted to SDR, as HDR10+'s curves
-/// fit it.
-fn fits_hdr10(media: &MediaInfo, video: Option<&VideoPlan>) -> bool {
+/// Whether `video` is PQ re-encoded fitted to SDR, as HDR10+'s curves and
+/// Dolby Vision's fit it: HDR10, Dolby Vision's HDR10 base layer, or its
+/// IPT reshaped.
+fn fits_pq(media: &MediaInfo, video: Option<&VideoPlan>) -> bool {
     let Some(VideoPlan::Encode {
         stream, hdr: None, ..
     }) = video
@@ -418,7 +419,7 @@ fn fits_hdr10(media: &MediaInfo, video: Option<&VideoPlan>) -> bool {
     };
     media
         .video(*stream)
-        .is_some_and(|info| info.base_hdr == Some(Hdr::Hdr10))
+        .is_some_and(|info| info.ipt || info.base_hdr == Some(Hdr::Hdr10))
 }
 
 /// What's done to `info`'s picture where it's re-encoded: what `requested`

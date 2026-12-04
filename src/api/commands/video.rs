@@ -144,7 +144,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.video.tone_mapping.toggle",
         "Video's Own Tone Mapping",
-        "Fit every file's HDR10+ to the screen by the curves made for each scene, or by Plays' own.",
+        "Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, or by Plays' own.",
         |player, _, cx| turn_tone_mapping(Switch::Toggle, player, cx),
     )
     .tells(&["app.settings.changed"])
@@ -155,7 +155,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.video.tone_mapping.on",
         "Use Video's Own Tone Mapping",
-        "Fit every file's HDR10+ to the screen by the curves made for each scene.",
+        "Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, with Dolby Vision's trims.",
         |player, _, cx| turn_tone_mapping(Switch::On, player, cx),
     )
     .tells(&["app.settings.changed"])
@@ -348,10 +348,18 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["every", "all", "capture", "image", "frame", "snapshot"]),
 ];
 
-const TONE_MAPPING: &[&str] = &["hdr", "hdr10+", "curves", "brightness", "metadata"];
+const TONE_MAPPING: &[&str] = &[
+    "hdr",
+    "hdr10+",
+    "dolby vision",
+    "curves",
+    "trims",
+    "brightness",
+    "metadata",
+];
 
-/// Turn every file's tone mapping by HDR10+'s curves on or off, and say so
-/// on `player`.
+/// Turn every file's tone mapping by its video's own curves on or off, and
+/// say so on `player`.
 fn turn_tone_mapping(switch: Switch, player: &mut Block, cx: &mut Context<Block>) {
     let on = switch.turn(cx.global::<Settings>().video_tone_mapping);
     Settings::update(cx, true, |settings| settings.video_tone_mapping = on);

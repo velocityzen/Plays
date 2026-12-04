@@ -112,3 +112,26 @@ fn the_shaders_have_the_same_constants() {
         assert_eq!(dotted(hlg, "dot(scene, "), BT2020_LUMA, "{prefix}luma");
     }
 }
+
+#[test]
+fn the_shaders_follow_a_shots_curve_with_the_same_constants() {
+    // Each shader: where it codes nits as PQ, and where it follows a
+    // shot's curve.
+    for (shader, encode, shot) in [
+        (METAL, "float nits_to_pq(", "float3 shot_tone_map("),
+        (WGSL, "fn yuv_nits_to_pq(", "fn yuv_shot_tone_map("),
+    ] {
+        let encode = body(shader, encode);
+        let coefficients = [("m1", PQ_M1), ("m2", PQ_M2), ("c1", PQ_C1)];
+        for (name, want) in coefficients
+            .into_iter()
+            .chain([("c2", PQ_C2), ("c3", PQ_C3)])
+        {
+            assert_eq!(value(encode, name), want, "{shot}: PQ's {name}");
+        }
+        assert!(encode.contains(&format!("nits / {PQ_PEAK_NITS:.1})")));
+        let shot = body(shader, shot);
+        assert!(shot.contains(&format!("nits / {GRADED_WHITE_NITS:.1} / brightest")));
+        assert_eq!(dotted(shot, "dot(fitted, "), shot::BT709_LUMA, "{shot}");
+    }
+}

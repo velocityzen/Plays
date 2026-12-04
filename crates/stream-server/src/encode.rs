@@ -204,8 +204,8 @@ pub(crate) struct VideoEncoder {
     reshapes: bool,
     /// HDR frames' conversion, made for the first of them.
     converter: Option<Box<hdr::Converter>>,
-    /// HDR10 fitted to SDR follows HDR10+'s curve for each scene.
-    scene_curves: bool,
+    /// HDR fitted to SDR follows the video's own tone mapping.
+    video_tone_mapping: bool,
     /// Whether that conversion failed, after which frames are only scaled.
     conversion_failed: bool,
     /// The last frame encoded, to scale the next into once the encoder's
@@ -305,7 +305,7 @@ impl VideoEncoder {
             keeps_colors: settings.colors.is_some(),
             reshapes: settings.reshapes,
             converter: None,
-            scene_curves: false,
+            video_tone_mapping: false,
             conversion_failed: false,
             spare: None,
             upload,
@@ -344,10 +344,11 @@ impl VideoEncoder {
         self.layer = Layer::over(picture);
     }
 
-    /// Fit HDR10 to SDR by HDR10+'s curve for each scene, where it gives
-    /// one, rather than by the tone curve to its peak.
-    pub fn follow_scene_curves(&mut self) {
-        self.scene_curves = true;
+    /// Fit HDR to SDR by the video's own tone mapping, where it gives it,
+    /// rather than by the tone curve to its peak: Dolby Vision's curve for
+    /// each shot, with its trims, else HDR10+'s for each scene.
+    pub fn follow_video_tone_mapping(&mut self) {
+        self.video_tone_mapping = true;
     }
 
     /// A decoded frame at the encoder's size and in its format, NV12 or
@@ -422,7 +423,7 @@ impl VideoEncoder {
     ) -> Option<frame::Video> {
         let mut frame = reused(self.spare.take(), self.format, width, height);
         let converter = self.converter.get_or_insert_with(Box::default);
-        converter.scene_curves = self.scene_curves;
+        converter.video_tone_mapping = self.video_tone_mapping;
         if let Err(err) = converter.run(decoded, conversion, &mut frame) {
             log::warn!("HDR video can't be converted, so it's only scaled: {err}");
             self.converter = None;

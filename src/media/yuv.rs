@@ -4,6 +4,8 @@
 //! resolution limit or its pixels aren't square, rather than converting
 //! every pixel to RGB and tone mapping HDR as `decoder::convert` does.
 
+use std::sync::Arc;
+
 use anyhow::{Context as _, Result};
 use ffmpeg::frame;
 use ffmpeg::software::scaling;
@@ -27,6 +29,9 @@ pub struct YuvPicture {
     pub colors: Colors,
     /// HDR10+'s curve for its scene, if it gives one.
     pub scene_curve: Option<hdr::SceneCurve>,
+    /// Dolby Vision's curve for its shot, if its RPU gives one: shared, as
+    /// it's big for a picture cloned to be drawn.
+    pub shot_curve: Option<Arc<hdr::ShotCurve>>,
 }
 
 impl YuvPicture {
@@ -60,6 +65,9 @@ impl YuvPicture {
         }
         if let Some(curve) = &self.scene_curve {
             hdr::attach_scene_curve(&mut frame, curve)?;
+        }
+        if let Some(curve) = &self.shot_curve {
+            hdr::attach_shot_curve(&mut frame, curve)?;
         }
         Ok(frame)
     }
@@ -254,6 +262,7 @@ fn planes(
             ..colors
         },
         scene_curve: hdr::SceneCurve::of(tags),
+        shot_curve: hdr::ShotCurve::of(tags).map(Arc::new),
     })
 }
 

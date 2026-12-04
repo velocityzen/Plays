@@ -2,7 +2,10 @@
 //! uploaded once for each frame while it is on screen, and the parameters
 //! `fs_yuv` converts them with.
 
-use crate::{PaintSurface, SCENE_CURVE_FLOATS, YuvFrame, YuvLayout, YuvTransfer};
+use crate::{
+    GRADED_WHITE_NITS, PaintSurface, SCENE_CURVE_FLOATS, SHOT_CURVE_PARAMS, YuvFrame, YuvLayout,
+    YuvTransfer,
+};
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
@@ -35,6 +38,9 @@ pub(super) struct YuvParams {
     /// HDR10+'s curve for the scene fitted under SDR white, its degree 0
     /// without one (`SceneCurve::shader_params`).
     scene_curve: [[f32; 4]; SCENE_CURVE_FLOATS / 4],
+    /// Dolby Vision's curve for the shot fitted to an SDR screen, its
+    /// first float 0 without one (`ShotCurve::shader_params`).
+    shot_curve: [[f32; 4]; SHOT_CURVE_PARAMS / 4],
 }
 
 impl YuvParams {
@@ -70,6 +76,13 @@ impl YuvParams {
                 |curve| {
                     // Reference white is SDR white, the swapchain's top.
                     curve.shader_params(REFERENCE_WHITE_NITS)
+                },
+            )),
+            shot_curve: bytemuck::cast(surface.shot_curve.map_or(
+                [0.; SHOT_CURVE_PARAMS],
+                |curve| {
+                    // The swapchain's top is SDR white, Dolby's 100 nits.
+                    curve.shader_params(GRADED_WHITE_NITS)
                 },
             )),
         }

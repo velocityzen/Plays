@@ -140,6 +140,7 @@ pub(in crate::media) fn convert_pixels(
     });
     let curve = reshaping.is_none().then(|| hdr::scene_curve(frame));
     mapper.set_curve(curve.flatten().as_ref());
+    mapper.set_shot_curve(hdr::shot_curve(frame).as_ref());
     scaler.context.run(frame, &mut scaler.output)?;
     let output = &scaler.output;
     let plane = |index| ffmpeg_safe::plane(output, index).context("a scaled plane is missing");

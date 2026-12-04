@@ -8,8 +8,8 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 
 ## What changed
 
-`src/platform/mac/metal_renderer.rs`, `src/platform/mac/shaders.metal` and
-`src/scene_curve.rs`:
+`src/platform/mac/metal_renderer.rs`, `src/platform/mac/shaders.metal`,
+`src/scene_curve.rs` and `src/shot_curve.rs`:
 
 - The window's `CAMetalLayer` draws in `RGBA16Float` in the extended sRGB
   color space, instead of `BGRA8Unorm`. Values from 0 to 1 mean the same as
@@ -41,6 +41,13 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   as ST 2094-40's Annex B says (`SceneCurve::shader_params`), it tone maps
   in place of the shader's own curve wherever the scene is brighter than
   the screen.
+- An HDR surface's `PlaysShotCurve` attachment (a `CFData` of 53
+  native-endian `f32`s, as `ShotCurve::to_bytes` makes them) is Dolby
+  Vision's curve for the shot and the colorist's trims for displays
+  (`src/shot_curve.rs`). Fitted to the screen's peak, its SDR white taken
+  as Dolby's 100 nits (`ShotCurve::shader_params`), it tone maps in place
+  of HDR10+'s curve and the shader's own: the brightest channel's PQ
+  signal through ST 2094-10's curve, the trims, then saturation.
 - Every surface is drawn with the gamma in its `PlaysGamma` attachment (a
   `CFNumber`, 1 without it), which Plays sets as it draws. It bends the
   encoded signal between black and SDR white, `signal^(1/gamma)`; for HDR,
@@ -369,8 +376,8 @@ them (`src/platform/mac/text_system.rs`, `src/text_system.rs`):
   handed over, by a hash of them, and says how many were new
 
 Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
-`src/scene_curve.rs`, `src/window.rs`, `src/platform/blade/blade_yuv.rs`,
-`blade_renderer.rs` and `shaders.wgsl`):
+`src/scene_curve.rs`, `src/shot_curve.rs`, `src/window.rs`,
+`src/platform/blade/blade_yuv.rs`, `blade_renderer.rs` and `shaders.wgsl`):
 
 - A `YuvFrame` holds a frame's 4:2:0 planes as the decoder left them: Y,
   then Cb and Cr apart (`yuv420p`) or interleaved (`nv12`, `p010`), 8 or
@@ -396,9 +403,9 @@ Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
   with the even columns for most video, rather than between them), applies
   the matrix, then for HDR decodes PQ or HLG to light, converts BT.2020 to
   sRGB primaries, tone maps it to SDR with reference white (203 nits) on
-  SDR white and its peak at the top, or by the HDR10+ curve
-  `Window::paint_yuv_frame` was given (`YuvParams::scene_curve`), and
-  encodes it as sRGB, with the same
+  SDR white and its peak at the top, or by the Dolby Vision or HDR10+
+  curve `Window::paint_yuv_frame` was given (`YuvParams::shot_curve`, then
+  `YuvParams::scene_curve`), and encodes it as sRGB, with the same
   math and constants as Plays' `crates/hdr`. Last comes the gamma,
   `signal^(1/gamma)`. The swapchain isn't sRGB, so the encoded values are
   written as they are.

@@ -2464,7 +2464,7 @@ do
 
   ---**Video's Own Tone Mapping**
   ---
-  ---Fit every file's HDR10+ to the screen by the curves made for each scene, or by Plays' own.
+  ---Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, or by Plays' own.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2472,7 +2472,7 @@ do
 
   ---**Use Video's Own Tone Mapping**
   ---
-  ---Fit every file's HDR10+ to the screen by the curves made for each scene.
+  ---Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, with Dolby Vision's trims.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4203,14 +4203,14 @@ do
 
   ---**Video's Own Tone Mapping**
   ---
-  ---Fit every file's HDR10+ to the screen by the curves made for each scene, or by Plays' own.
+  ---Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, or by Plays' own.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Use Video's Own Tone Mapping**
   ---
-  ---Fit every file's HDR10+ to the screen by the curves made for each scene.
+  ---Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, with Dolby Vision's trims.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end

@@ -14,7 +14,7 @@ use std::ptr::NonNull;
 
 #[cfg(test)]
 pub(crate) use ::hdr::TV_GAMMA;
-use ::hdr::{Reshaping, SceneCurve, Transfer, TvMapper, peak_nits};
+use ::hdr::{Reshaping, SceneCurve, ShotCurve, Transfer, TvMapper, peak_nits};
 use ffmpeg::format::Pixel;
 use ffmpeg::util::color;
 use ffmpeg::{ffi, frame};
@@ -94,9 +94,10 @@ pub(crate) struct Converter {
     from_rgb: Option<Scaler>,
     /// Converts the rows.
     mapper: TvMapper,
-    /// HDR fitted to SDR follows HDR10+'s curve for each scene, where it
-    /// gives one.
-    pub(crate) scene_curves: bool,
+    /// HDR fitted to SDR follows the video's own tone mapping, where it
+    /// gives it: Dolby Vision's curve for each shot, else HDR10+'s for each
+    /// scene.
+    pub(crate) video_tone_mapping: bool,
     /// Dolby Vision's samples, reshaped into `rgb`.
     planes: frame::Video,
     rgb: frame::Video,
@@ -111,7 +112,7 @@ impl Default for Converter {
             to_work: None,
             from_rgb: None,
             mapper: TvMapper::new(),
-            scene_curves: false,
+            video_tone_mapping: false,
             planes: frame::Video::empty(),
             rgb: frame::Video::empty(),
         }
@@ -137,11 +138,17 @@ impl Converter {
         if (self.rgb.width(), self.rgb.height()) != (width, height) {
             self.rgb = frame::Video::new(Pixel::RGB48LE, width, height);
         }
-        let curve = match conversion {
-            Conversion::ToSdr(_) if self.scene_curves => SceneCurve::of(from),
-            _ => None,
+        let fitted = matches!(
+            conversion,
+            Conversion::ToSdr(_) | Conversion::Reshaped { hdr10: false, .. }
+        );
+        let (scene, shot) = if fitted && self.video_tone_mapping {
+            (SceneCurve::of(from), ShotCurve::of(from))
+        } else {
+            (None, None)
         };
-        self.mapper.set_curve(curve.as_ref());
+        self.mapper.set_curve(scene.as_ref());
+        self.mapper.set_shot_curve(shot.as_ref());
         let peak = match conversion {
             Conversion::ToSdr(transfer) => {
                 // From its matrix, in the range the frame says, to RGB in

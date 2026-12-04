@@ -7,7 +7,7 @@ use ffmpeg_next as ffmpeg;
 
 use super::{Still, dolby_vision, from_bgra, of_frame};
 use crate::media::dovi::Reshaping;
-use crate::media::hdr::{ToneMapper, Transfer, tone_mapped};
+use crate::media::hdr::{self, ToneMapper, Transfer, tone_mapped};
 use crate::media::picture::{Frame, gamma};
 
 /// The picture in `frame`'s surface, as `shown` says.
@@ -20,7 +20,8 @@ pub fn shown(frame: &Frame, keep_hdr: bool) -> Result<Still> {
 }
 
 /// Dolby Vision read back as decoded, its reshaping apart: kept, or tone
-/// mapped for an SDR screen as a player shows it.
+/// mapped for an SDR screen as a player shows it, by its own curve for the
+/// shot where it's shown so.
 pub(super) fn reshaped(
     frame: &frame::Video,
     reshaping: &Reshaping,
@@ -33,6 +34,7 @@ pub(super) fn reshaped(
     let mut mapper = ToneMapper::new(Transfer::Pq);
     mapper.set_gamma(gamma(true));
     mapper.set_peak(reshaping.peak_nits());
+    mapper.set_shot_curve(hdr::shot_curve(frame).as_ref());
     let rgb48: Vec<u8> = kept
         .pixels
         .iter()

@@ -1144,6 +1144,11 @@ struct HdrSurfaceParams {
   // relative to SDR white; its knee's x and y; then its control points
   // after black, the last 1.
   float scene_curve[20];
+  // Dolby Vision's curve for the shot fitted under the headroom, as gpui's
+  // ShotCurve::shader_params: 1, 0 without one; the shot's darkest and
+  // brightest PQ signals; the curve's coefficients; the screen's black and
+  // peak signals; the trims; the screen's peak relative to SDR white.
+  float shot_curve[16];
 };
 
 // HDR reference white (BT.2408) is shown as SDR white.
@@ -1247,6 +1252,51 @@ float3 scene_tone_map(float3 rgb, float headroom, constant float *curve) {
   return rgb * (scene_curve(brightest, curve) * headroom / brightest);
 }
 
+// PQ's inverse EOTF: nits to a signal in 0..=1.
+float nits_to_pq(float nits) {
+  const float m1 = 2610.0 / 16384.0;
+  const float m2 = 2523.0 / 4096.0 * 128.0;
+  const float c1 = 3424.0 / 4096.0;
+  const float c2 = 2413.0 / 4096.0 * 32.0;
+  const float c3 = 2392.0 / 4096.0 * 32.0;
+  float y = pow(saturate(nits / 10000.0), m1);
+  return pow((c1 + c2 * y) / (1.0 + c3 * y), m2);
+}
+
+// Light relative to SDR white by Dolby Vision's curve for the shot and its
+// trims, as Plays' crates/hdr/src/shot.rs: the brightest channel's PQ
+// signal through the curve, then the trims between the screen's black and
+// peak, the others scaled with it; then the colors' saturation (SMPTE ST
+// 2094-10's equation 9). Relative to the screen's SDR white, which Dolby
+// grades at 100 nits, so up to the headroom.
+float3 shot_tone_map(float3 rgb, constant float *shot) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  float low = shot[1];
+  float x = clamp(nits_to_pq(brightest * REFERENCE_WHITE_NITS), low, shot[2]);
+  float u = x - low;
+  float black = shot[6];
+  float peak = shot[7];
+  float range = peak - black;
+  float y = clamp((shot[3] + shot[4] * u) / (1.0 + shot[5] * u), black, peak);
+  float trimmed = pow(saturate(shot[8] * (y - black) / range + shot[9]), shot[10]);
+  float nits = pq_to_nits(float3(black + trimmed * range)).x;
+  float3 fitted = rgb * (nits / 100.0 / brightest);
+  float gain = shot[12];
+  if (gain == 0.0) {
+    return fitted;
+  }
+  float luminance = dot(fitted, float3(0.2126, 0.7152, 0.0722));
+  if (luminance <= 0.0) {
+    return fitted;
+  }
+  float3 ratio = (1.0 + shot[11]) * fitted / luminance;
+  float3 saturated = min(fitted * pow(max(ratio, 1e-30), gain), shot[13]);
+  return select(fitted, saturated, ratio > 0.0);
+}
+
 // sRGB's curve, extended past 1 and mirrored below 0 as extended sRGB is.
 float3 srgb_encode_extended(float3 linear) {
   float3 magnitude = abs(linear);
@@ -1261,7 +1311,9 @@ float4 hdr_output(float3 light, constant HdrSurfaceParams *params, float gamma) 
   float3 rgb = (params->to_srgb_primaries * float4(light, 0.0)).rgb;
   // Tone map under the headroom that gamma then bends to the screen's own.
   float headroom = params->edr_headroom;
-  if (params->scene_curve[0] > 0.0) {
+  if (params->shot_curve[0] > 0.0) {
+    rgb = shot_tone_map(rgb, params->shot_curve);
+  } else if (params->scene_curve[0] > 0.0) {
     rgb = scene_tone_map(rgb, headroom, params->scene_curve);
   } else {
     rgb = tone_map(rgb, headroom, params->peak_nits / REFERENCE_WHITE_NITS);

@@ -11,7 +11,7 @@ use ffmpeg::{ffi, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::sys;
 
-pub use ::hdr::{SceneCurve, ToneMapper, Transfer, encode, peak_nits, sdr_to_hdr};
+pub use ::hdr::{SceneCurve, ShotCurve, ToneMapper, Transfer, encode, peak_nits, sdr_to_hdr};
 
 /// For the tests.
 #[cfg(test)]
@@ -48,6 +48,45 @@ pub fn gpui_curve(curve: &SceneCurve) -> gpui::SceneCurve {
 /// `SceneCurve::of` to find again.
 pub fn attach_scene_curve(frame: &mut frame::Video, curve: &SceneCurve) -> Result<()> {
     ensure!(curve.attach(frame), "no memory for a frame's HDR10+");
+    Ok(())
+}
+
+/// Dolby Vision's curve for `frame`'s shot, if its RPU gives one and HDR
+/// is tone mapped by its video's own curves (`picture::video_tone_mapping`).
+pub fn shot_curve(frame: &frame::Video) -> Option<ShotCurve> {
+    picture::video_tone_mapping()
+        .then(|| ShotCurve::of(frame))
+        .flatten()
+}
+
+// gpui fits a shot's curve as the `hdr` crate does, with as many trims.
+const _: () = assert!(
+    ::hdr::MOST_TRIMS == gpui::SHOT_CURVE_TRIMS
+        && ::hdr::SHOT_PARAMS == gpui::SHOT_CURVE_PARAMS
+        && ::hdr::GRADED_WHITE_NITS == gpui::GRADED_WHITE_NITS
+);
+
+/// `curve` as gpui takes it, to fit to the screen as it draws.
+pub fn gpui_shot_curve(curve: &ShotCurve) -> gpui::ShotCurve {
+    let mut trims = [[0.0; 6]; gpui::SHOT_CURVE_TRIMS];
+    for (into, trim) in trims.iter_mut().zip(curve.trims()) {
+        *into = trim.values();
+    }
+    gpui::ShotCurve {
+        shot: curve.signals(),
+        mastered: curve.mastered_signal(),
+        trims,
+        trim_count: curve.trims().len(),
+    }
+}
+
+/// Give a frame read back from the GPU Dolby Vision's curve for its shot,
+/// for `ShotCurve::of` to find again.
+pub fn attach_shot_curve(frame: &mut frame::Video, curve: &ShotCurve) -> Result<()> {
+    ensure!(
+        curve.attach(frame),
+        "no memory for a frame's Dolby Vision RPU"
+    );
     Ok(())
 }
 

@@ -78,7 +78,8 @@ pub fn gamma(hdr: bool) -> f32 {
 }
 
 /// Whether HDR is tone mapped by the curves its video gives for each scene
-/// (HDR10+'s), where it gives them, the same for every player.
+/// (Dolby Vision's with its trims, else HDR10+'s), where it gives them, the
+/// same for every player.
 static VIDEO_TONE_MAPPING: AtomicBool = AtomicBool::new(false);
 
 /// Tone map HDR by its video's own curves, or by Plays' own. Decoders do

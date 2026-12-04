@@ -60,8 +60,9 @@ impl Pane for VideoPane {
                     row(
                         "Video's own tone mapping",
                         Some(
-                            "Fit HDR10+ to a dimmer screen by the curves made for each \
-                             scene, rather than Plays' own. For every open video."
+                            "Fit HDR10+ and Dolby Vision to the screen by the curves \
+                             made for each scene, with Dolby Vision's trims, rather than \
+                             Plays' own. For every open video."
                                 .into(),
                         ),
                         Switch::new("video-tone-mapping", s.video_tone_mapping)

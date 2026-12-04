@@ -68,3 +68,43 @@ fn gpui_leaves_a_scene_that_fits_to_its_own_tone_mapping() {
     let params = gpui_curve(&curve).shader_params(curve.peak);
     assert_eq!(params, [0.0; gpui::SCENE_CURVE_FLOATS]);
 }
+
+/// A curve as `ignore/Mystery Box Dolby Vision Profile 5.mp4`'s RPU gives
+/// it for its first shot: mastered at 1,000 nits, trimmed for 100.
+fn sample_shot() -> ShotCurve {
+    let trim = ::hdr::Trim {
+        target: 2081,
+        codes: [2310, 2048, 2363, 993, 2089],
+    };
+    ShotCurve::new([12, 1716, 3026], [2048; 3], 3079, &[trim])
+}
+
+#[test]
+fn a_shot_curve_attached_is_found_again_while_video_tone_mapping_is_on() {
+    let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
+    frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
+    let curve = sample_shot();
+    attach_shot_curve(&mut frame, &curve).unwrap();
+    // No other test's frames carry a curve, so none sees it on.
+    picture::set_video_tone_mapping(true);
+    let found = shot_curve(&frame);
+    picture::set_video_tone_mapping(false);
+    assert_eq!(found, Some(curve));
+    assert_eq!(shot_curve(&frame), None, "off");
+}
+
+#[test]
+fn gpui_takes_a_shot_curve_back_from_its_bytes() {
+    let curve = gpui_shot_curve(&sample_shot());
+    let bytes = curve.to_bytes();
+    assert_eq!(gpui::ShotCurve::from_bytes(&bytes), Some(curve));
+    assert_eq!(gpui::ShotCurve::from_bytes(&bytes[4..]), None);
+    let too_many = gpui::ShotCurve {
+        trim_count: gpui::SHOT_CURVE_TRIMS + 1,
+        ..curve
+    };
+    assert_eq!(gpui::ShotCurve::from_bytes(&too_many.to_bytes()), None);
+    let mut not_a_number = bytes;
+    not_a_number[..4].copy_from_slice(&f32::NAN.to_ne_bytes());
+    assert_eq!(gpui::ShotCurve::from_bytes(&not_a_number), None);
+}

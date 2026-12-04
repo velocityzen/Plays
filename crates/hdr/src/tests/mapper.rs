@@ -2,7 +2,8 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
-use crate::{MOST_ANCHORS, nits_to_pq, pq_to_nits, testing};
+use crate::shot::ShotTable;
+use crate::{MOST_ANCHORS, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -207,20 +208,12 @@ fn gamma_bends_highlights_toward_white_and_keeps_the_sign() {
     assert_eq!(apply_gamma(0.5, 1.0), 0.5);
 }
 
-/// Light worked out exactly, tone mapped in BT.709 as blue, green, red:
-/// what a row encodes.
-fn tone_mapped(light: [f32; 3], peak: Option<f32>) -> [f32; 3] {
-    let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
-    let [r, g, b] = crate::tone_map(crate::bt2020_to_bt709(light), 1.0, peak);
-    [b, g, r]
-}
-
 /// Whether `bgra` is `light` encoded by `mapper`'s table, within a
-/// thousandth of the light (and a millionth of SDR white) and a byte.
-fn encodes(mapper: &ToneMapper, light: [f32; 3], bgra: &[u8]) -> bool {
+/// thousandth of the light, `slack` of SDR white, and a byte.
+fn encodes(mapper: &ToneMapper, light: [f32; 3], bgra: &[u8], slack: f32) -> bool {
     let at = |c: f32| ((c.clamp(0.0, 1.0) * ENCODE_STEPS as f32 + 0.5) as usize).min(ENCODE_STEPS);
     let near = |c: f32, got: u8| {
-        let bytes = &mapper.encode[at(c * 0.999 - 1e-6)..=at(c * 1.001 + 1e-6)];
+        let bytes = &mapper.encode[at(c * 0.999 - slack)..=at(c * 1.001 + slack)];
         let (low, high) = (bytes.iter().min().unwrap(), bytes.iter().max().unwrap());
         (low.saturating_sub(1)..=high.saturating_add(1)).contains(&got)
     };
@@ -269,10 +262,49 @@ fn scene_curve(tc: &TestCase) -> Option<SceneCurve> {
     })
 }
 
-/// Light worked out exactly, in BT.709, fitted under SDR white by HDR10+'s
-/// `curve` for its scene, where there's one and the scene doesn't fit, or
-/// else to the video's `peak`.
-fn fitted_by(light: [f32; 3], peak: Option<f32>, curve: Option<&SceneCurve>) -> [f32; 3] {
+/// Maybe Dolby Vision's curve for a shot as videos have them, with up to
+/// two trims: its darkest near black, and trims that don't lift black,
+/// which would show the tables' error in the faintest light's color.
+fn shot_curve(tc: &TestCase) -> Option<ShotCurve> {
+    tc.draw(gs::booleans()).then(|| {
+        let code = |max: u16| tc.draw(gs::integers::<u16>().min_value(0).max_value(max));
+        let mut level1 = [code(64), code(4095), code(4095)];
+        level1.sort_unstable();
+        let count = tc.draw(gs::integers::<usize>().min_value(0).max_value(2));
+        let trims: Vec<Trim> = (0..count)
+            .map(|_| Trim {
+                target: code(4095),
+                codes: [code(4095), code(2048), code(4095), code(4095), code(4095)],
+            })
+            .collect();
+        ShotCurve::new(level1, [2048; 3], code(4095), &trims)
+    })
+}
+
+/// Light a shot's curve gives the faintest light as at least, its screen's
+/// black at most a little lifted and saturated: what the tables' error
+/// there may come to.
+const SHOT_BLACK: f32 = 1e-3;
+
+/// The slack in SDR white a row's light has: a millionth, or `SHOT_BLACK`
+/// by a shot's curve.
+fn slack(shot: &Option<ShotCurve>) -> f32 {
+    if shot.is_some() { SHOT_BLACK } else { 1e-6 }
+}
+
+/// Light worked out exactly, in BT.709: by Dolby Vision's `shot` curve,
+/// where there's one, as its table has it; else fitted under SDR white by
+/// HDR10+'s `curve` for its scene, where there's one and the scene doesn't
+/// fit, or else to the video's `peak`.
+fn fitted_by(
+    light: [f32; 3],
+    peak: Option<f32>,
+    curve: Option<&SceneCurve>,
+    shot: Option<&ShotCurve>,
+) -> [f32; 3] {
+    if let Some(shot) = shot {
+        return ShotTable::new(shot).tone(crate::bt2020_to_bt709(light));
+    }
     let Some(table) = curve.and_then(|curve| CurveTable::new(curve, 1.0)) else {
         let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
         return crate::tone_map(crate::bt2020_to_bt709(light), 1.0, peak);
@@ -288,11 +320,13 @@ fn fitted_by(light: [f32; 3], peak: Option<f32>, curve: Option<&SceneCurve>) -> 
 #[hegel::test]
 fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
     let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
+    let shot = shot_curve(&tc);
     let gamma = tc.draw(gs::floats::<f32>().min_value(0.5).max_value(2.0));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = ToneMapper::new(transfer);
     mapper.set_peak(peak);
     mapper.set_curve(curve.as_ref());
+    mapper.set_shot_curve(shot.as_ref());
     mapper.set_gamma(gamma);
     let rgb48: Vec<u8> = pixels
         .iter()
@@ -312,11 +346,13 @@ fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
             nits.map(|nits| nits / REFERENCE_WHITE_NITS),
             peak,
             curve.as_ref(),
+            shot.as_ref(),
         );
         let light = [b, g, r];
         assert!(
-            encodes(&mapper, light, out),
-            "{transfer:?} {rgb:?} of {peak:?}, {curve:?} at gamma {gamma}: {out:?}, not {light:?}"
+            encodes(&mapper, light, out, slack(&shot)),
+            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?} at gamma {gamma}: {out:?}, \
+             not {light:?}"
         );
     }
     assert_eq!(&bgra[pixels.len() * 4..], &[7; 4]);
@@ -329,10 +365,11 @@ fn a_reshaped_row_comes_out_as_its_curves_work_out(tc: TestCase) {
     } else {
         testing::streamed_reshaping()
     };
-    let peak = peak(&tc);
+    let (peak, shot) = (peak(&tc), shot_curve(&tc));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = ToneMapper::new(Transfer::Pq);
     mapper.set_peak(peak);
+    mapper.set_shot_curve(shot.as_ref());
     let plane = |c: usize| -> Vec<u8> { pixels.iter().flat_map(|p| p[c].to_le_bytes()).collect() };
     let planes = [plane(0), plane(1), plane(2)];
     let mut bgra = vec![7; (pixels.len() + 1) * 4];
@@ -340,10 +377,16 @@ fn a_reshaped_row_comes_out_as_its_curves_work_out(tc: TestCase) {
     for (&codes, out) in pixels.iter().zip(bgra.chunks(4)) {
         let samples = codes.map(|c| f32::from(c) / 65536.0);
         let nits = reshaping.lms_to_rgb(reshaping.lms_signal(samples).map(pq_to_nits));
-        let light = tone_mapped(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak);
+        let [r, g, b] = fitted_by(
+            nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+            peak,
+            None,
+            shot.as_ref(),
+        );
+        let light = [b, g, r];
         assert!(
-            encodes(&mapper, light, out),
-            "{codes:?} of {peak:?}: {out:?}, not {light:?}"
+            encodes(&mapper, light, out, slack(&shot)),
+            "{codes:?} of {peak:?}, {shot:?}: {out:?}, not {light:?}"
         );
     }
     assert_eq!(&bgra[pixels.len() * 4..], &[7; 4]);
@@ -361,13 +404,6 @@ fn codes_light_for_a_tv_by_bt1886() {
         (f32::from(grey) - exact).abs() <= 2.0,
         "{grey}, not {exact}"
     );
-}
-
-/// Light worked out exactly, tone mapped in BT.709: what a TV's row
-/// encodes.
-fn tv_tone_mapped(light: [f32; 3], peak: Option<f32>) -> [f32; 3] {
-    let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
-    crate::tone_map(crate::bt2020_to_bt709(light), 1.0, peak)
 }
 
 /// Whether `rgb48` is `light` encoded by `mapper`'s table, within a
@@ -399,10 +435,12 @@ fn rgb48(pixels: &[[u16; 3]]) -> Vec<u8> {
 #[hegel::test]
 fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
     let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
+    let shot = shot_curve(&tc);
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = TvMapper::new();
     mapper.set_peak(peak);
     mapper.set_curve(curve.as_ref());
+    mapper.set_shot_curve(shot.as_ref());
     let mut row = rgb48(&pixels);
     // Half a pixel over, which stays as it was.
     row.extend([7; 3]);
@@ -417,10 +455,11 @@ fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
             nits.map(|nits| nits / REFERENCE_WHITE_NITS),
             peak,
             curve.as_ref(),
+            shot.as_ref(),
         );
         assert!(
-            tv_encodes(&mapper, light, out, 1e-6),
-            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}: {out:?}, not {light:?}"
+            tv_encodes(&mapper, light, out, slack(&shot).max(1e-6)),
+            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}: {out:?}, not {light:?}"
         );
     }
     assert_eq!(&row[pixels.len() * 6..], &[7; 3]);
@@ -450,20 +489,26 @@ fn reshaped_nits(reshaping: &Reshaping, codes: [u16; 3]) -> [f32; 3] {
 /// steps are steep there.
 #[hegel::test]
 fn a_reshaped_tv_row_comes_out_as_its_curves_work_out(tc: TestCase) {
-    let peak = peak(&tc);
+    let (peak, shot) = (peak(&tc), shot_curve(&tc));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let (reshaping, planes) = reshaped_planes(&tc, &pixels);
     let mut mapper = TvMapper::new();
     mapper.set_peak(peak);
+    mapper.set_shot_curve(shot.as_ref());
     // A pixel more than there are, which stays as it was.
     let mut row = vec![7; (pixels.len() + 1) * 6];
     mapper.reshaped_row(&reshaping, planes.each_ref().map(Vec::as_slice), &mut row);
     for (&codes, out) in pixels.iter().zip(row.chunks(6)) {
         let nits = reshaped_nits(&reshaping, codes);
-        let light = tv_tone_mapped(nits.map(|nits| nits / REFERENCE_WHITE_NITS), peak);
+        let light = fitted_by(
+            nits.map(|nits| nits / REFERENCE_WHITE_NITS),
+            peak,
+            None,
+            shot.as_ref(),
+        );
         assert!(
-            tv_encodes(&mapper, light, out, 3e-4),
-            "{codes:?} of {peak:?}: {out:?}, not {light:?}"
+            tv_encodes(&mapper, light, out, slack(&shot).max(3e-4)),
+            "{codes:?} of {peak:?}, {shot:?}: {out:?}, not {light:?}"
         );
     }
     assert_eq!(&row[pixels.len() * 6..], &[7; 6]);

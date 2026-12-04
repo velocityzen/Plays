@@ -76,23 +76,24 @@ pub mod sys {
     /// `AV_DOVI_MAX_EXT_BLOCKS`.
     pub const MAX_EXT_BLOCKS: usize = 32;
 
-    /// `AVDOVIDmData`, as far as level 1's part of its union.
+    /// `AVDOVIDmData` holding level `T`'s part of its union, or the start
+    /// of it.
     #[repr(C)]
-    pub struct DmData {
+    pub struct DmData<T> {
         pub level: u8,
         /// Where the union starts: after `level`, placed as the rationals
         /// of its other levels must be.
         union_at: [AVRational; 0],
-        pub l1: DmLevel1,
+        pub value: T,
     }
 
-    impl DmData {
-        /// An extension block of level 1.
-        pub const fn level1(l1: DmLevel1) -> Self {
+    impl<T: super::Level> DmData<T> {
+        /// An extension block of `T`'s level.
+        pub const fn new(value: T) -> Self {
             Self {
-                level: 1,
+                level: T::LEVEL,
                 union_at: [],
-                l1,
+                value,
             }
         }
     }
@@ -105,6 +106,60 @@ pub mod sys {
         pub min_pq: u16,
         pub max_pq: u16,
         pub avg_pq: u16,
+    }
+
+    /// `AVDOVIDmLevel2`: how a shot is trimmed for a display whose peak
+    /// is `target_max_pq`, a 12-bit PQ code. Each trim is a 12-bit code,
+    /// 2048 leaving it as it is.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DmLevel2 {
+        pub target_max_pq: u16,
+        pub trim_slope: u16,
+        pub trim_offset: u16,
+        pub trim_power: u16,
+        pub trim_chroma_weight: u16,
+        pub trim_saturation_gain: u16,
+        pub ms_weight: i16,
+    }
+
+    /// `AVDOVIDmLevel3`: what to add to level 1's darkest, brightest and
+    /// average, as 12-bit codes, 2048 adding nothing.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DmLevel3 {
+        pub min_pq_offset: u16,
+        pub max_pq_offset: u16,
+        pub avg_pq_offset: u16,
+    }
+
+    /// `AVDOVIDmLevel8`: level 2's trims for the display numbered
+    /// `target_display_index`, and more.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DmLevel8 {
+        pub target_display_index: u8,
+        pub trim_slope: u16,
+        pub trim_offset: u16,
+        pub trim_power: u16,
+        pub trim_chroma_weight: u16,
+        pub trim_saturation_gain: u16,
+        pub ms_weight: u16,
+        pub target_mid_contrast: u16,
+        pub clip_trim: u16,
+        pub saturation_vector_field: [u8; 6],
+        pub hue_vector_field: [u8; 6],
+    }
+
+    /// `AVDOVIDmLevel10`, as far as its primaries: the display numbered
+    /// `target_display_index`, its black and peak as 12-bit PQ codes.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DmLevel10 {
+        pub target_display_index: u8,
+        pub target_max_pq: u16,
+        pub target_min_pq: u16,
+        pub target_primary_index: u8,
     }
 
     /// `AVDOVIRpuDataHeader`.
@@ -300,6 +355,39 @@ unsafe impl Framed for sys::DynamicHdrPlus {
     const KIND: ffi::AVFrameSideDataType = ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS;
 }
 
+/// A level of Dolby Vision's display management metadata, as FFmpeg keeps
+/// an extension block of it.
+///
+/// # Safety
+///
+/// An extension block of level `LEVEL` must hold a `Self` in its union, or
+/// begin it with one, and any bytes must make one: it holds only numbers.
+pub unsafe trait Level {
+    const LEVEL: u8;
+}
+
+// SAFETY: each is the union's member of its level, or its start, and all
+// numbers.
+unsafe impl Level for sys::DmLevel1 {
+    const LEVEL: u8 = 1;
+}
+// SAFETY: as above.
+unsafe impl Level for sys::DmLevel2 {
+    const LEVEL: u8 = 2;
+}
+// SAFETY: as above.
+unsafe impl Level for sys::DmLevel3 {
+    const LEVEL: u8 = 3;
+}
+// SAFETY: as above.
+unsafe impl Level for sys::DmLevel8 {
+    const LEVEL: u8 = 8;
+}
+// SAFETY: as above.
+unsafe impl Level for sys::DmLevel10 {
+    const LEVEL: u8 = 10;
+}
+
 /// `parameters`' side data of `kind`, or null.
 fn coded_side(
     parameters: &codec::Parameters,
@@ -444,6 +532,34 @@ pub struct Rpu<'a> {
     /// Its shot's brightness, the first extension block of level 1, if it
     /// has one.
     pub level1: Option<&'a sys::DmLevel1>,
+    /// Its side data, and where in it its extension blocks are.
+    bytes: &'a [u8],
+    metadata: &'a sys::DoviMetadata,
+}
+
+impl<'a> Rpu<'a> {
+    /// Its extension blocks of `T`'s level, in order: those within its side
+    /// data, of as many as it counts, up to the most an RPU has.
+    pub fn blocks<T: Level + 'a>(&self) -> impl Iterator<Item = &'a T> + use<'a, T> {
+        let (bytes, metadata) = (self.bytes, self.metadata);
+        let count = usize::try_from(metadata.num_ext_blocks).unwrap_or(0);
+        (0..count.min(sys::MAX_EXT_BLOCKS)).filter_map(move |index| {
+            let offset = metadata
+                .ext_block_size
+                .checked_mul(index)?
+                .checked_add(metadata.ext_block_offset)?;
+            // SAFETY: the side data stays as it is while the frame is
+            // borrowed, and any bytes make a block of `T`, as `Level`
+            // says.
+            let block = unsafe { part::<sys::DmData<T>>(bytes.as_ptr(), bytes.len(), offset)? };
+            (block.level == T::LEVEL).then_some(&block.value)
+        })
+    }
+
+    /// Its first extension block of `T`'s level.
+    pub fn block<T: Level + 'a>(&self) -> Option<&'a T> {
+        self.blocks().next()
+    }
 }
 
 /// `frame`'s Dolby Vision RPU, if it has one each of whose parts is within
@@ -457,26 +573,21 @@ pub fn rpu(frame: &frame::Video) -> Option<Rpu<'_>> {
             frame.as_ptr(),
             ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA,
         );
-        if side.is_null() {
+        if side.is_null() || (*side).data.is_null() {
             return None;
         }
         let (data, size) = ((*side).data.cast_const(), (*side).size);
         let metadata = part::<sys::DoviMetadata>(data, size, 0)?;
-        let blocks = usize::try_from(metadata.num_ext_blocks).unwrap_or(0);
-        let level1 = (0..blocks.min(sys::MAX_EXT_BLOCKS)).find_map(|index| {
-            let offset = metadata
-                .ext_block_size
-                .checked_mul(index)?
-                .checked_add(metadata.ext_block_offset)?;
-            let block = part::<sys::DmData>(data, size, offset)?;
-            (block.level == 1).then_some(&block.l1)
-        });
-        Some(Rpu {
+        let mut rpu = Rpu {
             header: part(data, size, metadata.header_offset)?,
             mapping: part(data, size, metadata.mapping_offset)?,
             color: part(data, size, metadata.color_offset)?,
-            level1,
-        })
+            level1: None,
+            bytes: std::slice::from_raw_parts(data, size),
+            metadata,
+        };
+        rpu.level1 = rpu.block();
+        Some(rpu)
     }
 }
 

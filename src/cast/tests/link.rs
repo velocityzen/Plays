@@ -275,7 +275,7 @@ fn leaves_media_it_cant_change_as_it_is() {
             turns: 1,
             ..Adjustments::default()
         }),
-        scene_curves: false,
+        video_tone_mapping: false,
     };
     worker.apply(changes(asked)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
@@ -291,18 +291,18 @@ fn leaves_media_it_cant_change_as_it_is() {
     assert_eq!(worker.request.adjustments, asked.adjustments);
 }
 
-/// Media with no HDR10 fitted to SDR has no curves to follow: asked to
-/// follow HDR10+'s, it's left as it is, what was asked kept.
+/// Media with no PQ fitted to SDR has no curves to follow: asked to follow
+/// the video's own tone mapping, it's left as it is, what was asked kept.
 #[test]
-fn leaves_media_without_hdr10_to_fit_as_it_is_for_scene_curves() {
+fn leaves_media_without_pq_to_fit_as_it_is_for_its_own_tone_mapping() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
     let (mut worker, _) = worker(&fake, &device);
     let asked = Changes {
-        scene_curves: true,
+        video_tone_mapping: true,
         ..Changes::default()
     };
     worker.apply(changes(asked)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
-    assert!(worker.request.scene_curves);
+    assert!(worker.request.video_tone_mapping);
 }

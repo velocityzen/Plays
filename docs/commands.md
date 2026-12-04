@@ -1789,7 +1789,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Video's Own Tone Mapping
 
-`block.video.tone_mapping.toggle`: Fit every file's HDR10+ to the screen by the curves made for each scene, or by Plays' own.
+`block.video.tone_mapping.toggle`: Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, or by Plays' own.
 
 - Acts on a block.
 - Keys: H
@@ -1799,7 +1799,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Use Video's Own Tone Mapping
 
-`block.video.tone_mapping.on`: Fit every file's HDR10+ to the screen by the curves made for each scene.
+`block.video.tone_mapping.on`: Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, with Dolby Vision's trims.
 
 - Acts on a block.
 - Arguments: none.

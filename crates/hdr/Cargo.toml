@@ -32,6 +32,9 @@ ffmpeg-link = { path = "../ffmpeg-link" }
 divan = { version = "0.1", default-features = false }
 # The property tests.
 hegeltest = "0.54"
+# Tests that can't run here said, listed and, where required, failed: the
+# samples in `ignore/` they read where they've been put.
+skipped = { path = "../skipped" }
 
 # The benchmarks, one for each part of the crate: `cargo bench -p hdr
 # --features testing`; BENCHMARKS.md has their numbers.

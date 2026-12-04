@@ -57,10 +57,11 @@ pub struct CastRequest {
     /// What's done to the picture, where the video can be re-encoded for
     /// it.
     pub adjustments: Option<Adjustments>,
-    /// HDR10 fitted to SDR as it's re-encoded follows HDR10+'s curve for
-    /// each scene, where it gives one, rather than the tone curve to its
-    /// peak.
-    pub scene_curves: bool,
+    /// PQ fitted to SDR as it's re-encoded follows the video's own tone
+    /// mapping, where it gives it, rather than the tone curve to its peak:
+    /// Dolby Vision's curve for each shot, with its trims, else HDR10+'s
+    /// for each scene.
+    pub video_tone_mapping: bool,
     /// How text subtitles are drawn into the video, where they are: where
     /// it's re-encoded, and re-encoding it for them where the device can't
     /// show them as here, or always, if it says so. Without it, they're
@@ -81,7 +82,7 @@ impl CastRequest {
             audio_delay: 0.0,
             subtitle_delay: 0.0,
             adjustments: None,
-            scene_curves: false,
+            video_tone_mapping: false,
             text: None,
         }
     }

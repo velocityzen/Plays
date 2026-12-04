@@ -3108,6 +3108,7 @@ dependencies = [
  "ffmpeg-next",
  "ffmpeg-safe",
  "hegeltest",
+ "skipped",
 ]
 
 [[package]]

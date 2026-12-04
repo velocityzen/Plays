@@ -35,3 +35,35 @@ fn gpui_fits_a_scenes_curve_as_the_hdr_crate_does(tc: TestCase) {
         fitted.points[1..=fitted.degree]
     );
 }
+
+fn code(tc: &TestCase) -> u16 {
+    tc.draw(gs::integers::<u16>().min_value(0).max_value(4095))
+}
+
+/// gpui's shaders are given what the `hdr` crate fits a shot's curve to:
+/// the same numbers, to the bit, for any curve an RPU could give and any
+/// screen, from a dim one to PQ's peak.
+#[hegel::test]
+fn gpui_fits_a_shots_curve_as_the_hdr_crate_does(tc: TestCase) {
+    let count = tc.draw(
+        gs::integers::<usize>()
+            .min_value(0)
+            .max_value(gpui::SHOT_CURVE_TRIMS + 2),
+    );
+    let trims: Vec<::hdr::Trim> = (0..count)
+        .map(|_| ::hdr::Trim {
+            target: code(&tc),
+            codes: std::array::from_fn(|_| code(&tc)),
+        })
+        .collect();
+    let curve = ShotCurve::new(
+        std::array::from_fn(|_| code(&tc)),
+        std::array::from_fn(|_| code(&tc)),
+        code(&tc),
+        &trims,
+    );
+    let display = tc.draw(gs::floats::<f32>().min_value(1.0).max_value(10_000.0));
+    let gpui = gpui_shot_curve(&curve).shader_params(display);
+    let hdr = curve.fitted(display).params();
+    assert_eq!(gpui.map(f32::to_bits), hdr.map(f32::to_bits), "{curve:?}");
+}

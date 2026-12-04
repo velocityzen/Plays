@@ -56,7 +56,8 @@ GPU-accelerated UI framework.
 
 - HDR10, HDR10+, HLG and Dolby Vision: brighter than SDR white on macOS,
   tone mapped elsewhere
-- HDR10+ tone mapped by its own curve for each scene, or by Plays'
+- HDR10+ and Dolby Vision tone mapped by their own curves for each scene,
+  Dolby Vision's trims too, or by Plays'
 - Rotate, flip, aspect ratio and crop
 - Gamma for SDR and for HDR
 - Fit or fill
@@ -200,7 +201,8 @@ don't allow is in [docs/failures.md](docs/failures.md).
 
 - On Linux, HDR is tone mapped to SDR: Plays doesn't send HDR to an HDR
   screen there yet.
-- Tone mapping doesn't use Dolby Vision's trims.
+- Dolby Vision's tone mapping leaves out its tone detail, and level 8's
+  mid-contrast, clip and color vector trims.
 - On Linux, frames decoded on the GPU are copied back to be drawn: lower
   Settings → Video → Resolution limit for many large videos.
 - On Linux, a window sent to a TV keeps its sound.

@@ -60,13 +60,6 @@ fn mirrors_ffmpegs_layout() {
     assert_eq!(offset_of!(sys::ColorMetadata, source_diagonal), 192);
     assert_eq!(size_of::<sys::ColorMetadata>(), 196);
     // And libavutil/hdr_dynamic_metadata.h.
-    assert_eq!(offset_of!(sys::DoviMetadata, ext_block_offset), 24);
-    assert_eq!(offset_of!(sys::DoviMetadata, ext_block_size), 32);
-    assert_eq!(offset_of!(sys::DoviMetadata, num_ext_blocks), 40);
-    assert_eq!(size_of::<sys::DoviMetadata>(), 48);
-    assert_eq!(offset_of!(sys::DmData, l1), 4);
-    assert_eq!(offset_of!(sys::DmLevel1, max_pq), 2);
-    assert_eq!(offset_of!(sys::DmLevel1, avg_pq), 4);
     assert_eq!(offset_of!(sys::HdrPlusPercentile, percentile), 4);
     assert_eq!(size_of::<sys::HdrPlusPercentile>(), 12);
     assert_eq!(offset_of!(sys::HdrPlusParams, center_of_ellipse_x), 32);
@@ -109,6 +102,30 @@ fn mirrors_ffmpegs_layout() {
     assert_eq!(size_of::<sys::DynamicHdrPlus>(), 1296);
 }
 
+/// An RPU's extension blocks, as libavutil/dovi_meta.h lays them out.
+#[test]
+fn mirrors_ffmpegs_dolby_vision_extension_blocks() {
+    assert_eq!(offset_of!(sys::DoviMetadata, ext_block_offset), 24);
+    assert_eq!(offset_of!(sys::DoviMetadata, ext_block_size), 32);
+    assert_eq!(offset_of!(sys::DoviMetadata, num_ext_blocks), 40);
+    assert_eq!(size_of::<sys::DoviMetadata>(), 48);
+    assert_eq!(offset_of!(sys::DmData<sys::DmLevel1>, value), 4);
+    assert_eq!(offset_of!(sys::DmData<sys::DmLevel8>, value), 4);
+    assert_eq!(offset_of!(sys::DmLevel1, max_pq), 2);
+    assert_eq!(offset_of!(sys::DmLevel1, avg_pq), 4);
+    assert_eq!(offset_of!(sys::DmLevel2, ms_weight), 12);
+    assert_eq!(size_of::<sys::DmLevel2>(), 14);
+    assert_eq!(offset_of!(sys::DmLevel3, avg_pq_offset), 4);
+    assert_eq!(offset_of!(sys::DmLevel8, trim_slope), 2);
+    assert_eq!(offset_of!(sys::DmLevel8, clip_trim), 16);
+    assert_eq!(offset_of!(sys::DmLevel8, saturation_vector_field), 18);
+    assert_eq!(offset_of!(sys::DmLevel8, hue_vector_field), 24);
+    assert_eq!(size_of::<sys::DmLevel8>(), 30);
+    assert_eq!(offset_of!(sys::DmLevel10, target_max_pq), 2);
+    assert_eq!(offset_of!(sys::DmLevel10, target_min_pq), 4);
+    assert_eq!(offset_of!(sys::DmLevel10, target_primary_index), 6);
+}
+
 // FFmpeg's own, which the bindings don't cover.
 unsafe extern "C" {
     fn av_dynamic_hdr_plus_create_side_data(frame: *mut ffi::AVFrame) -> *mut sys::DynamicHdrPlus;
@@ -118,7 +135,7 @@ unsafe extern "C" {
         size: usize,
     ) -> c_int;
     fn av_dovi_metadata_alloc(size: *mut usize) -> *mut sys::DoviMetadata;
-    fn av_dovi_find_level(metadata: *const sys::DoviMetadata, level: u8) -> *mut sys::DmData;
+    fn av_dovi_find_level(metadata: *const sys::DoviMetadata, level: u8) -> *mut u8;
 }
 
 /// `fields`, each a value of so many bits, packed from the top bit of the
@@ -198,8 +215,8 @@ fn rpu_with_blocks(blocks: &[(u8, sys::DmLevel1)]) -> (Vec<u8>, usize) {
         (*metadata).num_ext_blocks = blocks.len() as c_int;
         for (index, &(level, l1)) in blocks.iter().enumerate() {
             let offset = (*metadata).ext_block_offset + (*metadata).ext_block_size * index;
-            let block = metadata.cast::<u8>().add(offset).cast::<sys::DmData>();
-            block.write(sys::DmData::level1(l1));
+            let block = metadata.cast::<u8>().add(offset).cast::<sys::DmData<_>>();
+            block.write(sys::DmData::new(l1));
             (*block).level = level;
         }
         let found = av_dovi_find_level(metadata, 1);
@@ -238,11 +255,98 @@ fn an_rpus_level_1_is_its_first_block_of_level_1_where_ffmpeg_finds_it() {
     let read = rpu(&frame).expect("an RPU");
     assert_eq!(read.level1, Some(&shot));
     let at = ptr::from_ref(read.level1.unwrap()) as usize - rpu_start(&frame);
-    assert_eq!(at, found + offset_of!(sys::DmData, l1));
+    assert_eq!(at, found + offset_of!(sys::DmData<sys::DmLevel1>, value));
 
     let (none, found) = rpu_with_blocks(&[(2, shot)]);
     assert_eq!(found, 0, "FFmpeg finds none");
     assert_eq!(rpu(&rpu_frame(&none)).expect("an RPU").level1, None);
+}
+
+#[test]
+fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
+    let trims = |target_max_pq, trim_slope| sys::DmLevel2 {
+        target_max_pq,
+        trim_slope,
+        trim_offset: 2049,
+        trim_power: 2050,
+        trim_chroma_weight: 2051,
+        trim_saturation_gain: 2052,
+        ms_weight: -1,
+    };
+    let offsets = sys::DmLevel3 {
+        min_pq_offset: 2000,
+        max_pq_offset: 2100,
+        avg_pq_offset: 1434,
+    };
+    let display = sys::DmLevel8 {
+        target_display_index: 1,
+        trim_slope: 2216,
+        trim_offset: 2048,
+        trim_power: 2828,
+        trim_chroma_weight: 2048,
+        trim_saturation_gain: 2048,
+        ms_weight: 2048,
+        target_mid_contrast: 2664,
+        clip_trim: 2048,
+        saturation_vector_field: [1, 2, 3, 4, 5, 6],
+        hue_vector_field: [7, 8, 9, 10, 11, 12],
+    };
+    let target = sys::DmLevel10 {
+        target_display_index: 255,
+        target_max_pq: 2547,
+        target_min_pq: 62,
+        target_primary_index: 2,
+    };
+    let mut size = 0;
+    // SAFETY: as in `rpu_with_blocks`; each block is written within its
+    // place, which FFmpeg makes as big as its union.
+    let (bytes, found) = unsafe {
+        let metadata = av_dovi_metadata_alloc(&raw mut size);
+        assert!(!metadata.is_null());
+        let block = |index: usize| {
+            let offset = (*metadata).ext_block_offset + (*metadata).ext_block_size * index;
+            metadata.cast::<u8>().add(offset)
+        };
+        block(0)
+            .cast::<sys::DmData<_>>()
+            .write(sys::DmData::new(trims(2081, 2602)));
+        block(1)
+            .cast::<sys::DmData<_>>()
+            .write(sys::DmData::new(display));
+        block(2)
+            .cast::<sys::DmData<_>>()
+            .write(sys::DmData::new(offsets));
+        block(3)
+            .cast::<sys::DmData<_>>()
+            .write(sys::DmData::new(trims(2851, 2256)));
+        block(4)
+            .cast::<sys::DmData<_>>()
+            .write(sys::DmData::new(target));
+        (*metadata).num_ext_blocks = 5;
+        let at = |level| av_dovi_find_level(metadata, level) as usize - metadata as usize;
+        let found = [at(2), at(3), at(8), at(10)];
+        let bytes = std::slice::from_raw_parts(metadata.cast::<u8>(), size).to_vec();
+        ffi::av_free(metadata.cast());
+        (bytes, found)
+    };
+    let frame = rpu_frame(&bytes);
+    let read = rpu(&frame).expect("an RPU");
+    assert_eq!(read.level1, None);
+    let levels2: Vec<_> = read.blocks::<sys::DmLevel2>().copied().collect();
+    assert_eq!(levels2, [trims(2081, 2602), trims(2851, 2256)]);
+    assert_eq!(read.block::<sys::DmLevel3>(), Some(&offsets));
+    assert_eq!(read.block::<sys::DmLevel8>(), Some(&display));
+    assert_eq!(read.block::<sys::DmLevel10>(), Some(&target));
+    // Each read where FFmpeg finds the first block of its level, after the
+    // block's level.
+    let block = |value: *const u8| value as usize - rpu_start(&frame) - 4;
+    let first = [
+        block(ptr::from_ref(read.block::<sys::DmLevel2>().unwrap()).cast()),
+        block(ptr::from_ref(read.block::<sys::DmLevel3>().unwrap()).cast()),
+        block(ptr::from_ref(read.block::<sys::DmLevel8>().unwrap()).cast()),
+        block(ptr::from_ref(read.block::<sys::DmLevel10>().unwrap()).cast()),
+    ];
+    assert_eq!(first, found);
 }
 
 #[test]
@@ -256,7 +360,7 @@ fn an_rpus_blocks_are_read_as_far_as_its_side_data_and_their_count_go() {
     let (offset, size) = blocks_placed(&bytes);
     let level1 = |bytes: &[u8]| rpu(&rpu_frame(bytes)).map(|rpu| rpu.level1.copied());
     // Cut short within its second block, and just after.
-    let second = offset + size + size_of::<sys::DmData>();
+    let second = offset + size + size_of::<sys::DmData<sys::DmLevel1>>();
     assert_eq!(level1(&bytes[..second - 1]), Some(None));
     assert_eq!(level1(&bytes[..second]), Some(Some(shot)));
     let counted = |count: c_int| {

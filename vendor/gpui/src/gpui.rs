@@ -52,6 +52,8 @@ mod window;
 mod yuv_frame;
 // Plays: HDR10+'s curves, which HDR video's shaders follow.
 mod scene_curve;
+// Plays: Dolby Vision's curves and trims, which HDR video's shaders follow.
+mod shot_curve;
 
 #[cfg(doc)]
 pub mod _ownership_and_data_flow;
@@ -101,6 +103,7 @@ pub use platform::*;
 pub use refineable::*;
 pub use scene::*;
 pub use scene_curve::*;
+pub use shot_curve::*;
 pub use shared_string::*;
 pub use shared_uri::*;
 pub use smol::Timer;

@@ -1,5 +1,8 @@
-use ::hdr::testing::{NEUTRAL, attach_hdr10, attach_hdr10_plus, attach_rpu, profile5};
+use ::hdr::testing::{
+    Block, NEUTRAL, attach_hdr10, attach_hdr10_plus, attach_rpu_blocks, level2, profile5,
+};
 use ::hdr::{PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2};
+use ::hdr::{ShotCurve, Trim};
 
 use super::*;
 
@@ -202,7 +205,7 @@ fn fits_a_scene_by_its_hdr10_plus_curve_where_asked() {
     assert!(curve.attach(&mut frame));
     let mut to = frame::Video::new(Pixel::P010LE, 32, 16);
     let mut converter = Converter {
-        scene_curves: true,
+        video_tone_mapping: true,
         ..Converter::default()
     };
     converter
@@ -212,6 +215,67 @@ fn fits_a_scene_by_its_hdr10_plus_curve_where_asked() {
     assert!((light - 600.0 / 4000.0).abs() < 0.01, "{light}");
     let by_peak = shown(luma(&fitted(&frame, Pixel::P010LE)));
     assert!(by_peak > 0.9, "{by_peak}");
+}
+
+/// A shot of Dolby Vision mastered at 1000 nits, averaging 100, with its
+/// colorist's trims for a 100-nit display darkening it: slope 0.8, power
+/// 1.1.
+fn darkened_shot() -> ([u16; 3], Trim) {
+    let trim = Trim {
+        target: 2081,
+        codes: [1229, 2048, 2458, 2048, 2048],
+    };
+    ([0, 2081, 3079], trim)
+}
+
+/// Dolby Vision fitted to SDR follows its curve for the shot, trimmed as
+/// its colorist trimmed it for a 100-nit display, where the cast asks:
+/// HDR10's base layer and IPT reshaped alike. Not asked, it's fitted by the
+/// tone curve to its peak, as before.
+#[test]
+fn fits_dolby_vision_by_its_shots_curve_and_trims_where_asked() {
+    let (level1, trim) = darkened_shot();
+    let curve = ShotCurve::new(level1, [2048; 3], 3079, &[trim]);
+    let run = |from: &frame::Video, conversion, asked| {
+        let mut to = frame::Video::new(Pixel::P010LE, 32, 16);
+        let mut converter = Converter {
+            video_tone_mapping: asked,
+            ..Converter::default()
+        };
+        converter.run(from, conversion, &mut to).unwrap();
+        shown(luma(&to))
+    };
+
+    let mut hdr10 = grey_at(600.0);
+    assert!(curve.attach(&mut hdr10));
+    let want = f64::from(curve.fitted(100.0).light((600.0 / 203.0) as f32));
+    let pq = Conversion::ToSdr(Transfer::Pq);
+    let (followed, not) = (run(&hdr10, pq, true), run(&hdr10, pq, false));
+    assert!((followed - want).abs() < 0.02, "{followed} {want}");
+    assert!(not - followed > 0.2, "{not} {followed}");
+
+    let neutral = (NEUTRAL * 1024.0).round() as u16;
+    let [min_pq, avg_pq, max_pq] = level1;
+    let ipt = rpu_frame_with(
+        [833, neutral, neutral],
+        &[
+            Block::L1(ffmpeg_safe::sys::DmLevel1 {
+                min_pq,
+                max_pq,
+                avg_pq,
+            }),
+            level2(trim.target, trim.codes),
+        ],
+    );
+    let reshaping = Reshaping::of(&ipt).unwrap();
+    let reshaped = Conversion::Reshaped {
+        reshaping: &reshaping,
+        hdr10: false,
+    };
+    let want = f64::from(curve.fitted(100.0).light(1.0));
+    let (followed, not) = (run(&ipt, reshaped, true), run(&ipt, reshaped, false));
+    assert!((followed - want).abs() < 0.02, "{followed} {want}");
+    assert!(not - followed > 0.2, "{not} {followed}");
 }
 
 /// HLG's half signal is a twelfth of its peak's scene light, shown on a
@@ -250,6 +314,11 @@ fn reads_hdr_by_its_transfer_in_any_matrix_but_ipt() {
 /// of one color all over: its luma and chroma `codes`, with `profile5`'s
 /// RPU as side data.
 pub(crate) fn rpu_frame(codes: [u16; 3]) -> frame::Video {
+    rpu_frame_with(codes, &[])
+}
+
+/// As `rpu_frame`, its RPU with these extension blocks.
+fn rpu_frame_with(codes: [u16; 3], blocks: &[Block]) -> frame::Video {
     let (header, mapping, color) = profile5();
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 64, 32);
     frame.set_color_range(color::Range::JPEG);
@@ -265,7 +334,7 @@ pub(crate) fn rpu_frame(codes: [u16; 3]) -> frame::Video {
             }
         }
     }
-    attach_rpu(&mut frame, &header, &mapping, &color, None);
+    attach_rpu_blocks(&mut frame, &header, &mapping, &color, blocks);
     frame
 }
 

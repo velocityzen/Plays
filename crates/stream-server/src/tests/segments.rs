@@ -32,7 +32,7 @@ fn sound() -> Plan {
         subtitles: None,
         audio_delay: 0.0,
         adjustments: None,
-        scene_curves: false,
+        video_tone_mapping: false,
     }
 }
 

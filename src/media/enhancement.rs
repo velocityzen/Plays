@@ -355,8 +355,10 @@ impl Composer {
 
     /// Give the composed frame the base layer's timing and an HDR10
     /// frame's tags and peak, without the RPU, which it has been composed
-    /// by.
+    /// by, but for Dolby Vision's curve for its shot, which it may still
+    /// be tone mapped by: an RPU of that alone (`ShotCurve::attach`).
     fn tag(&self, base: &frame::Video, out: &mut frame::Video) -> Result<()> {
+        let shot_curve = hdr::ShotCurve::of(base);
         // SAFETY: both frames are valid; the composed one's side data is
         // freed before the base layer's is copied over, so none is kept
         // from a frame before.
@@ -391,6 +393,9 @@ impl Composer {
                 }
             }
             hdr::attach_peak(out, nits)?;
+        }
+        if let Some(curve) = &shot_curve {
+            hdr::attach_shot_curve(out, curve)?;
         }
         Ok(())
     }

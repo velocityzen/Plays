@@ -13,10 +13,11 @@
 
 use crate::curve::CurveTable;
 use crate::light::bt2020_luma;
+use crate::shot::ShotTable;
 use crate::tables::{nearest, unit};
 use crate::{
-    KNEE, REFERENCE_WHITE_NITS, Reshaping, SceneCurve, TV_GAMMA, Tables, Transfer, bt2020_to_bt709,
-    srgb_encode,
+    KNEE, REFERENCE_WHITE_NITS, Reshaping, SceneCurve, ShotCurve, TV_GAMMA, Tables, Transfer,
+    bt2020_to_bt709, srgb_encode,
 };
 
 /// Steps in the encoding tables, enough that dark tones don't band.
@@ -43,6 +44,9 @@ pub struct ToneMapper {
     peak: Option<f32>,
     /// HDR10+'s curve for the scene, which fits pictures if given.
     curve: Curve,
+    /// Dolby Vision's curve for the shot, which fits pictures if given,
+    /// before HDR10+'s.
+    shot: Shot,
 }
 
 impl ToneMapper {
@@ -54,6 +58,7 @@ impl ToneMapper {
             gamma: 1.0,
             peak: None,
             curve: Curve::default(),
+            shot: Shot::default(),
         }
     }
 
@@ -81,6 +86,13 @@ impl ToneMapper {
     /// given, rather than to their peak.
     pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
         self.curve.set(curve);
+    }
+
+    /// Fit pictures from now on by Dolby Vision's curve for their shot and
+    /// its trims for an SDR screen, if given, rather than HDR10+'s or to
+    /// their peak.
+    pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
+        self.shot.set(curve);
     }
 
     /// Apply `gamma` (see `apply_gamma`) to pictures from now on. For an
@@ -156,6 +168,9 @@ pub struct TvMapper {
     peak: Option<f32>,
     /// HDR10+'s curve for the scene, which fits pictures if given.
     curve: Curve,
+    /// Dolby Vision's curve for the shot, which fits pictures if given,
+    /// before HDR10+'s.
+    shot: Shot,
 }
 
 impl Default for TvMapper {
@@ -171,6 +186,7 @@ impl TvMapper {
             encode: encode_table(|light| (light.powf(1.0 / TV_GAMMA) * 65535.0).round() as u16),
             peak: None,
             curve: Curve::default(),
+            shot: Shot::default(),
         }
     }
 
@@ -184,6 +200,13 @@ impl TvMapper {
     /// given, rather than to their peak.
     pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
         self.curve.set(curve);
+    }
+
+    /// Fit pictures from now on by Dolby Vision's curve for their shot and
+    /// its trims for an SDR TV, if given, rather than HDR10+'s or to their
+    /// peak.
+    pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
+        self.shot.set(curve);
     }
 
     /// A row of RGB48LE pixels in PQ or HLG (`transfer`), nonlinear BT.2020
@@ -238,6 +261,23 @@ impl Curve {
         if self.curve.as_ref() != curve {
             self.curve = curve.copied();
             self.table = curve.and_then(|curve| CurveTable::new(curve, 1.0));
+        }
+    }
+}
+
+/// Dolby Vision's curve for the shot a mapper fits pictures by, and its
+/// table for an SDR screen, made again only when the curve changes.
+#[derive(Default)]
+struct Shot {
+    curve: Option<ShotCurve>,
+    table: Option<ShotTable>,
+}
+
+impl Shot {
+    fn set(&mut self, curve: Option<&ShotCurve>) {
+        if self.curve.as_ref() != curve {
+            self.curve = curve.copied();
+            self.table = curve.map(ShotTable::new);
         }
     }
 }
@@ -372,7 +412,7 @@ impl Encoding for Srgb<'_> {
 
     #[inline(always)]
     fn encode(&self, light: &Block, out: &mut [[u8; 4]; BLOCK]) {
-        let steps = fitted(light, self.0.peak, self.0.curve.table.as_ref());
+        let steps = fitted(light, self.0.peak, &self.0.curve, &self.0.shot);
         for (i, out) in out.iter_mut().enumerate() {
             let byte = |c: usize| self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize];
             *out = [byte(2), byte(1), byte(0), 255];
@@ -389,7 +429,7 @@ impl Encoding for Bt1886<'_> {
 
     #[inline(always)]
     fn encode(&self, light: &Block, out: &mut [[u8; 6]; BLOCK]) {
-        let steps = fitted(light, self.0.peak, self.0.curve.table.as_ref());
+        let steps = fitted(light, self.0.peak, &self.0.curve, &self.0.shot);
         for (i, out) in out.iter_mut().enumerate() {
             let sample = |c: usize| {
                 self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize].to_le_bytes()
@@ -427,12 +467,16 @@ impl Encoding for Pq<'_> {
 }
 
 /// Linear BT.2020 light, relative to SDR white, fitted to SDR: in BT.709,
-/// under SDR white by HDR10+'s `curve` for the scene, if given, or by the
-/// tone curve (`tone_map`) to the video's `peak`, as each channel's step in
-/// an encoding table.
+/// by Dolby Vision's `shot` curve, if given, else under SDR white by
+/// HDR10+'s `curve` for the scene, if given, or by the tone curve
+/// (`tone_map`) to the video's `peak`, as each channel's step in an
+/// encoding table.
 #[inline(always)]
-fn fitted(light: &Block, peak: Option<f32>, curve: Option<&CurveTable>) -> [[i32; BLOCK]; 3] {
-    if let Some(curve) = curve {
+fn fitted(light: &Block, peak: Option<f32>, curve: &Curve, shot: &Shot) -> [[i32; BLOCK]; 3] {
+    if let Some(shot) = &shot.table {
+        return shot_curved(light, shot);
+    }
+    if let Some(curve) = &curve.table {
         return curved(light, curve);
     }
     match peak {
@@ -484,6 +528,19 @@ fn curved(light: &Block, curve: &CurveTable) -> [[i32; BLOCK]; 3] {
         };
         for (steps, c) in steps.iter_mut().zip(rgb) {
             steps[i] = nearest(unit(c * scale) * ENCODE_STEPS as f32);
+        }
+    }
+    steps
+}
+
+/// As `fitted`, by Dolby Vision's curve for the shot and its trims.
+#[inline(always)]
+fn shot_curved(light: &Block, shot: &ShotTable) -> [[i32; BLOCK]; 3] {
+    let mut steps = [[0i32; BLOCK]; 3];
+    for i in 0..BLOCK {
+        let rgb = shot.tone(bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]));
+        for (steps, c) in steps.iter_mut().zip(rgb) {
+            steps[i] = nearest(unit(c) * ENCODE_STEPS as f32);
         }
     }
     steps

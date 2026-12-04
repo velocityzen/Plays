@@ -81,6 +81,10 @@ pub const PEAK_ATTACHMENT: &str = "PlaysPeak";
 /// with HDR10+'s curve for an HDR surface's scene, which vendor/gpui tone
 /// maps by. Matches `SCENE_CURVE_ATTACHMENT` in its metal_renderer.rs.
 pub const SCENE_CURVE_ATTACHMENT: &str = "PlaysSceneCurve";
+/// The pixel buffer attachment (a `CFData` of `gpui::ShotCurve::to_bytes`)
+/// with Dolby Vision's curve for an HDR surface's shot, which vendor/gpui
+/// tone maps by. Matches `SHOT_CURVE_ATTACHMENT` in its metal_renderer.rs.
+pub const SHOT_CURVE_ATTACHMENT: &str = "PlaysShotCurve";
 
 type VTPixelTransferSessionRef = *mut c_void;
 
@@ -121,12 +125,15 @@ pub struct Surface {
     peak_nits: Option<f32>,
     /// HDR10+'s curve for its scene, if it gives one.
     scene_curve: Option<hdr::SceneCurve>,
+    /// Dolby Vision's curve for its shot, if its RPU gives one: shared, as
+    /// it's big for a surface cloned to be drawn.
+    shot_curve: Option<Arc<hdr::ShotCurve>>,
 }
 
 // SAFETY: CoreVideo buffers are reference counted thread-safely, and nothing
 // writes to the pixels once they're decoded, uploaded or transferred, nor
 // to their attachments, set as they're made, before they're shared. Those
-// written later are the gamma and HDR10+'s curve, by `for_drawing` alone,
+// written later are the gamma and the video's own curves, by `for_drawing` alone,
 // only when the setting changed since it was made: on the main thread as
 // it paints, which stops while Picture in Picture hands the buffer to
 // AVKit.
@@ -167,19 +174,25 @@ impl Surface {
     }
 
     /// The buffer to draw now, with the current gamma for its kind of video
-    /// attached, and HDR10+'s curve for its scene while HDR is tone mapped
-    /// by it: as it was made, else set again as it's drawn, so a change
-    /// shows on every surface at once, paused ones included.
+    /// attached, and HDR10+'s curve for its scene and Dolby Vision's for its
+    /// shot while HDR is tone mapped by them: as it was made, else set
+    /// again as it's drawn, so a change shows on every surface at once,
+    /// paused ones included.
     pub fn for_drawing(&self) -> CVPixelBuffer {
         let gamma = self.gamma();
         if attached_gamma(&self.buffer) != Some(gamma) {
             tag_gamma(&self.buffer, gamma);
         }
-        if let Some(curve) = &self.scene_curve {
-            let on = picture::video_tone_mapping();
-            if has_scene_curve(&self.buffer) != on {
-                tag_scene_curve(&self.buffer, on.then_some(curve));
-            }
+        let on = picture::video_tone_mapping();
+        if let Some(curve) = &self.scene_curve
+            && has_attachment(&self.buffer, SCENE_CURVE_ATTACHMENT) != on
+        {
+            tag_scene_curve(&self.buffer, on.then_some(curve));
+        }
+        if let Some(curve) = self.shot_curve.as_deref()
+            && has_attachment(&self.buffer, SHOT_CURVE_ATTACHMENT) != on
+        {
+            tag_shot_curve(&self.buffer, on.then_some(curve));
         }
         self.buffer.clone()
     }
@@ -257,6 +270,9 @@ impl Surface {
         }
         if let Some(curve) = &self.scene_curve {
             hdr::attach_scene_curve(&mut frame, curve)?;
+        }
+        if let Some(curve) = &self.shot_curve {
+            hdr::attach_shot_curve(&mut frame, curve)?;
         }
         Ok(frame)
     }
@@ -544,6 +560,11 @@ impl Converter {
         if let Some(curve) = scene_curve.filter(|_| picture::video_tone_mapping()) {
             tag_scene_curve(&destination, Some(&curve));
         }
+        // Dolby Vision's, reshaped or on HDR10, rather than HDR10+'s.
+        let shot_curve = hdr::ShotCurve::of(frame);
+        if let Some(curve) = shot_curve.filter(|_| picture::video_tone_mapping()) {
+            tag_shot_curve(&destination, Some(&curve));
+        }
         tag_gamma(&destination, picture::gamma(hdr));
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Ok(Surface {
@@ -554,6 +575,7 @@ impl Converter {
             reshaping: reshaping.map(Arc::new),
             peak_nits,
             scene_curve,
+            shot_curve: shot_curve.map(Arc::new),
         })
     }
 
@@ -811,9 +833,9 @@ fn tag_peak(destination: &CVPixelBuffer, nits: f32) {
     }
 }
 
-/// Whether `buffer` carries HDR10+'s curve for its scene.
-fn has_scene_curve(buffer: &CVPixelBuffer) -> bool {
-    let key = CFString::from_static_string(SCENE_CURVE_ATTACHMENT);
+/// Whether `buffer` carries the attachment `key`.
+fn has_attachment(buffer: &CVPixelBuffer, key: &'static str) -> bool {
+    let key = CFString::from_static_string(key);
     // SAFETY: the buffer is valid.
     unsafe { CVBufferHasAttachment(buffer.as_concrete_TypeRef(), key.as_concrete_TypeRef()) != 0 }
 }
@@ -822,15 +844,35 @@ fn has_scene_curve(buffer: &CVPixelBuffer) -> bool {
 /// by, or take it away: as it's made, or as it's drawn on the main thread,
 /// where gpui reads it, once the setting changed.
 fn tag_scene_curve(destination: &CVPixelBuffer, curve: Option<&hdr::SceneCurve>) {
+    let bytes = curve.map(|curve| hdr::gpui_curve(curve).to_bytes());
+    tag_data(
+        destination,
+        SCENE_CURVE_ATTACHMENT,
+        bytes.as_ref().map(|b| &b[..]),
+    );
+}
+
+/// As `tag_scene_curve`, Dolby Vision's curve for its shot.
+fn tag_shot_curve(destination: &CVPixelBuffer, curve: Option<&hdr::ShotCurve>) {
+    let bytes = curve.map(|curve| hdr::gpui_shot_curve(curve).to_bytes());
+    tag_data(
+        destination,
+        SHOT_CURVE_ATTACHMENT,
+        bytes.as_ref().map(|b| &b[..]),
+    );
+}
+
+/// Give a surface `bytes` as its attachment `key`, or take it away.
+fn tag_data(destination: &CVPixelBuffer, key: &'static str, bytes: Option<&[u8]>) {
     let buffer = destination.as_concrete_TypeRef();
-    let key = CFString::from_static_string(SCENE_CURVE_ATTACHMENT);
-    let Some(curve) = curve else {
+    let key = CFString::from_static_string(key);
+    let Some(bytes) = bytes else {
         // SAFETY: the buffer is valid, and read elsewhere only as `Surface`
         // says.
         unsafe { CVBufferRemoveAttachment(buffer, key.as_concrete_TypeRef()) };
         return;
     };
-    let bytes = CFData::from_buffer(&hdr::gpui_curve(curve).to_bytes());
+    let bytes = CFData::from_buffer(bytes);
     // SAFETY: as above.
     unsafe {
         CVBufferSetAttachment(

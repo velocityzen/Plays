@@ -5,6 +5,7 @@ use ffmpeg_next::{ffi, frame};
 use ffmpeg_safe::sys;
 
 use crate::Reshaping;
+pub use crate::shot::Block;
 
 fn rational(num: i32, den: i32) -> ffi::AVRational {
     ffi::AVRational { num, den }
@@ -103,41 +104,36 @@ pub fn attach_rpu(
     color: &sys::ColorMetadata,
     level1: Option<sys::DmLevel1>,
 ) {
-    let after = |offset: usize, len: usize| (offset + len).next_multiple_of(8);
-    let header_offset = after(0, size_of::<sys::DoviMetadata>());
-    let mapping_offset = after(header_offset, size_of::<sys::RpuDataHeader>());
-    let color_offset = after(mapping_offset, size_of::<sys::DataMapping>());
-    let ext_block_offset = after(color_offset, size_of::<sys::ColorMetadata>());
-    let ext_block_size = size_of::<sys::DmData>();
-    let len = ext_block_offset + ext_block_size * usize::from(level1.is_some());
-    // SAFETY: FFmpeg makes side data `len` bytes long, aligned for any
-    // struct, and each goes within it at a multiple of 8, copied from one
-    // of its own type.
-    unsafe {
-        let side = ffi::av_frame_new_side_data(
-            frame.as_mut_ptr(),
-            ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA,
-            len,
-        );
-        assert!(!side.is_null());
-        let data = (*side).data;
-        data.cast::<sys::DoviMetadata>().write(sys::DoviMetadata {
-            header_offset,
-            mapping_offset,
-            color_offset,
-            ext_block_offset,
-            ext_block_size,
-            num_ext_blocks: level1.is_some().into(),
-        });
-        std::ptr::copy_nonoverlapping(header, data.add(header_offset).cast(), 1);
-        std::ptr::copy_nonoverlapping(mapping, data.add(mapping_offset).cast(), 1);
-        std::ptr::copy_nonoverlapping(color, data.add(color_offset).cast(), 1);
-        if let Some(level1) = level1 {
-            data.add(ext_block_offset)
-                .cast::<sys::DmData>()
-                .write(sys::DmData::level1(level1));
-        }
-    }
+    let blocks: Vec<_> = level1.map(Block::L1).into_iter().collect();
+    attach_rpu_blocks(frame, header, mapping, color, &blocks);
+}
+
+/// Level 2's trims for a display whose peak is `target_max_pq`, each given
+/// as `(slope, offset, power, chroma weight, saturation gain)`.
+pub fn level2(target_max_pq: u16, [slope, offset, power, chroma, saturation]: [u16; 5]) -> Block {
+    Block::L2(sys::DmLevel2 {
+        target_max_pq,
+        trim_slope: slope,
+        trim_offset: offset,
+        trim_power: power,
+        trim_chroma_weight: chroma,
+        trim_saturation_gain: saturation,
+        ms_weight: -1,
+    })
+}
+
+/// Give `frame` an RPU of these parts and extension blocks, in order, as
+/// FFmpeg's side data has it.
+pub fn attach_rpu_blocks(
+    frame: &mut frame::Video,
+    header: &sys::RpuDataHeader,
+    mapping: &sys::DataMapping,
+    color: &sys::ColorMetadata,
+    blocks: &[Block],
+) {
+    assert!(crate::shot::attach_rpu(
+        frame, header, mapping, color, blocks
+    ));
 }
 
 /// Give `frame` HDR10+ of one window, the whole picture, whose brightest

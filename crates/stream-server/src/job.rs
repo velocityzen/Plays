@@ -751,8 +751,8 @@ fn video_work(
             if let Some(picture) = fitted {
                 encoder.fit(*picture);
             }
-            if media.plan.scene_curves {
-                encoder.follow_scene_curves();
+            if media.plan.video_tone_mapping {
+                encoder.follow_video_tone_mapping();
             }
             let out = OutStream {
                 parameters: encoder.parameters(),
