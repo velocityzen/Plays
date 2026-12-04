@@ -319,6 +319,17 @@ fn past_the_last(id: &str) -> String {
         .expect("an id ends with one digit")
 }
 
+/// The shortest end of `id`, from two characters to all but the first,
+/// that names its block and no other: one with a hex letter in it, as
+/// decimal digits alone are taken for a position, that `other`, the other
+/// block's id, doesn't end with. None if it has none, as an id with no hex
+/// letter past its first character hasn't.
+fn end_of<'a>(id: &'a str, other: &str) -> Option<&'a str> {
+    (2..id.len())
+        .map(|len| &id[id.len() - len..])
+        .find(|end| end.bytes().any(|byte| byte.is_ascii_alphabetic()) && !other.ends_with(end))
+}
+
 fn looping(player: &Entity<Block>, cx: &mut VisualTestContext) -> bool {
     TestAppContext::update(cx, |cx| player.read(cx).player().is_looping())
 }
@@ -363,6 +374,7 @@ fn a_command_aimed_at_a_block_acts_on_it_not_on_the_one_in_front(cx: &mut TestAp
     let [first, second] = <[_; 2]>::try_from(open(front, &["clip.mp4", "clip-ip.mkv"], &mut cx))
         .ok()
         .unwrap();
+    let first_id = id(&first, &mut cx);
     let second_id = id(&second, &mut cx);
     let toggle_loop = || Invocation::new("block.playback.loop.toggle");
 
@@ -376,8 +388,12 @@ fn a_command_aimed_at_a_block_acts_on_it_not_on_the_one_in_front(cx: &mut TestAp
     // By position, in grid order.
     run_now(toggle_loop().on_block("2"), &mut cx).unwrap();
     assert!(!looping(&second, &mut cx));
-    // By the end of its id.
-    run_now(toggle_loop().on_block(&second_id[2..]), &mut cx).unwrap();
+    // By the end of its id. An id with no hex letter past its first
+    // character has no end that isn't taken for a position, so this step
+    // is skipped for one, naming it by its whole id again to leave it
+    // looping as the steps after want.
+    let end = end_of(&second_id, &first_id).unwrap_or(&second_id);
+    run_now(toggle_loop().on_block(end), &mut cx).unwrap();
     assert!(looping(&second, &mut cx));
     assert!(!looping(&first, &mut cx));
     // Named by neither, the one keys go to: the first.
