@@ -612,9 +612,9 @@ function plays.exec.start(argv, options) end
 ---| "block.video.set_crop" # Crop
 ---| "block.video.reset_picture" # Reset Picture
 ---| "block.video.take_screenshot" # Take Screenshot
----| "block.video.tone_mapping.toggle" # Video's Own Tone Mapping
----| "block.video.tone_mapping.on" # Use Video's Own Tone Mapping
----| "block.video.tone_mapping.off" # Use Plays' Tone Mapping
+---| "block.video.next_tone_mapping" # Next Tone Mapping
+---| "block.video.previous_tone_mapping" # Previous Tone Mapping
+---| "block.video.set_tone_mapping" # Tone Mapping
 ---| "window.video.next_track" # Next Video Track in Window
 ---| "window.video.select_track" # Pick Video Track in Window
 ---| "window.video.rotate_right" # Rotate Right in Window
@@ -627,6 +627,9 @@ function plays.exec.start(argv, options) end
 ---| "window.video.set_crop" # Crop in Window
 ---| "window.video.reset_picture" # Reset Picture in Window
 ---| "window.video.take_screenshot" # Take Screenshot in Window
+---| "window.video.next_tone_mapping" # Next Tone Mapping in Window
+---| "window.video.previous_tone_mapping" # Previous Tone Mapping in Window
+---| "window.video.set_tone_mapping" # Tone Mapping in Window
 ---| "app.video.next_track" # Next Video Track in Every Window
 ---| "app.video.select_track" # Pick Video Track in Every Window
 ---| "app.video.rotate_right" # Rotate Right in Every Window
@@ -639,6 +642,9 @@ function plays.exec.start(argv, options) end
 ---| "app.video.set_crop" # Crop in Every Window
 ---| "app.video.reset_picture" # Reset Picture in Every Window
 ---| "app.video.take_screenshot" # Take Screenshot in Every Window
+---| "app.video.next_tone_mapping" # Next Tone Mapping in Every Window
+---| "app.video.previous_tone_mapping" # Previous Tone Mapping in Every Window
+---| "app.video.set_tone_mapping" # Tone Mapping in Every Window
 ---| "cast.ls" # List Devices
 ---| "cast.to" # Play On
 ---| "cast.stop" # Play Here
@@ -1473,6 +1479,28 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
+
+  ---**Next Tone Mapping in Every Window**
+  ---
+  ---Fit the HDR of every file in every window to the screen by its next curve.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_tone_mapping() end
+
+  ---**Previous Tone Mapping in Every Window**
+  ---
+  ---Fit the HDR of every file in every window to the screen by its curve before.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_tone_mapping() end
+
+  ---**Tone Mapping in Every Window**
+  ---
+  ---Fit the HDR of every file in every window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---@param args plays.app.video.set_tone_mapping.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_tone_mapping(args) end
 end
 
 do
@@ -2358,7 +2386,6 @@ end
 
 do
   ---@class plays.block.video
-  ---@field tone_mapping plays.block.video.tone_mapping
   local node = {}
 
   ---**Next Video Track**
@@ -2456,35 +2483,30 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot(args) end
-end
 
-do
-  ---@class plays.block.video.tone_mapping
-  local node = {}
-
-  ---**Video's Own Tone Mapping**
+  ---**Next Tone Mapping**
   ---
-  ---Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, or by Plays' own.
+  ---Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
-  function node.toggle(args) end
+  function node.next_tone_mapping(args) end
 
-  ---**Use Video's Own Tone Mapping**
+  ---**Previous Tone Mapping**
   ---
-  ---Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, with Dolby Vision's trims.
+  ---Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
-  function node.on(args) end
+  function node.previous_tone_mapping(args) end
 
-  ---**Use Plays' Tone Mapping**
+  ---**Tone Mapping**
   ---
-  ---Fit every file's HDR to the screen by Plays' own curve.
-  ---@param args? plays.OnBlock
+  ---Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.
+  ---@param args plays.block.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
-  function node.off(args) end
+  function node.set_tone_mapping(args) end
 end
 
 do
@@ -3475,6 +3497,30 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot(args) end
+
+  ---**Next Tone Mapping in Window**
+  ---
+  ---Fit the HDR of every file in the window to the screen by its next curve.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_tone_mapping(args) end
+
+  ---**Previous Tone Mapping in Window**
+  ---
+  ---Fit the HDR of every file in the window to the screen by its curve before.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_tone_mapping(args) end
+
+  ---**Tone Mapping in Window**
+  ---
+  ---Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---@param args plays.window.video.set_tone_mapping.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_tone_mapping(args) end
 end
 
 do
@@ -4106,7 +4152,6 @@ end
 
 do
   ---@class plays.Block.video
-  ---@field tone_mapping plays.Block.video.tone_mapping
   local node = {}
 
   ---**Next Video Track**
@@ -4195,32 +4240,28 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
-end
 
-do
-  ---@class plays.Block.video.tone_mapping
-  local node = {}
-
-  ---**Video's Own Tone Mapping**
+  ---**Next Tone Mapping**
   ---
-  ---Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, or by Plays' own.
+  ---Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
-  function node.toggle() end
+  function node.next_tone_mapping() end
 
-  ---**Use Video's Own Tone Mapping**
+  ---**Previous Tone Mapping**
   ---
-  ---Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, with Dolby Vision's trims.
+  ---Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
-  function node.on() end
+  function node.previous_tone_mapping() end
 
-  ---**Use Plays' Tone Mapping**
+  ---**Tone Mapping**
   ---
-  ---Fit every file's HDR to the screen by Plays' own curve.
+  ---Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.
+  ---@param args plays.Block.video.set_tone_mapping.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
-  function node.off() end
+  function node.set_tone_mapping(args) end
 end
 
 do
@@ -5173,6 +5214,28 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.take_screenshot() end
+
+  ---**Next Tone Mapping in Window**
+  ---
+  ---Fit the HDR of every file in the window to the screen by its next curve.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.next_tone_mapping() end
+
+  ---**Previous Tone Mapping in Window**
+  ---
+  ---Fit the HDR of every file in the window to the screen by its curve before.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.previous_tone_mapping() end
+
+  ---**Tone Mapping in Window**
+  ---
+  ---Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.
+  ---@param args plays.Window.video.set_tone_mapping.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_tone_mapping(args) end
 end
 
 do
@@ -5674,6 +5737,11 @@ end
 
 ---@class plays.block.video.set_crop.Args: plays.Block.video.set_crop.Args, plays.OnBlock
 
+---@class plays.Block.video.set_tone_mapping.Args
+---@field curve "video"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+
+---@class plays.block.video.set_tone_mapping.Args: plays.Block.video.set_tone_mapping.Args, plays.OnBlock
+
 ---@class plays.Window.video.select_track.Args
 ---@field number integer Which, from 1, as the tracks menu lists them. At least 1.
 
@@ -5689,6 +5757,11 @@ end
 
 ---@class plays.window.video.set_crop.Args: plays.Window.video.set_crop.Args, plays.OnWindow
 
+---@class plays.Window.video.set_tone_mapping.Args
+---@field curve "video"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
+
+---@class plays.window.video.set_tone_mapping.Args: plays.Window.video.set_tone_mapping.Args, plays.OnWindow
+
 ---@class plays.app.video.select_track.Args
 ---@field number integer Which, from 1, as the tracks menu lists them. At least 1.
 
@@ -5697,6 +5770,9 @@ end
 
 ---@class plays.app.video.set_crop.Args
 ---@field crop? "1:1"|"4:3"|"16:9"|"1.85:1"|"2.39:1" The shape; none for no crop.
+
+---@class plays.app.video.set_tone_mapping.Args
+---@field curve "video"|"bt2390"|"dolby-static"|"dolby-static-203"|"reinhard" `video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.
 
 ---@class plays.Block.cast.to.Args
 ---@field device string The device's id.

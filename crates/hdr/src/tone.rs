@@ -1,5 +1,5 @@
 //! Brightness fitted under what a screen can show, its headroom over SDR
-//! white: everything below three quarters of it left alone, the rest
+//! white: everything below half of it left alone, the rest
 //! rolled off smoothly toward it, so nothing clips. How far goes by the
 //! video's peak, where its metadata says what that is (`peak_nits`), its
 //! scene's where HDR10+ says: up to it, the highlights spread over the room
@@ -18,7 +18,13 @@ use crate::{HLG_PEAK_NITS, KNEE, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Transfer};
 /// toward the headroom without reaching it. The slope is 1 on both sides of
 /// the knee, so there is no visible seam.
 pub fn tone_curve(x: f32, headroom: f32, peak: Option<f32>) -> f32 {
-    let knee = KNEE * headroom;
+    reinhard(x, KNEE, headroom, peak)
+}
+
+/// As `tone_curve`, its knee at `share` of the headroom rather than three
+/// quarters.
+pub fn reinhard(x: f32, share: f32, headroom: f32, peak: Option<f32>) -> f32 {
+    let knee = share * headroom;
     if x <= knee {
         return x;
     }

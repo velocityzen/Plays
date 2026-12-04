@@ -18,7 +18,7 @@ pub const SHOT_CURVE_PARAMS: usize = 16;
 pub const GRADED_WHITE_NITS: f32 = 100.;
 
 /// A screen's black, in nits.
-const BLACK_NITS: f64 = 0.005;
+pub(crate) const BLACK_NITS: f64 = 0.005;
 
 /// A 12-bit PQ code's step, the least the curve's anchors are apart.
 const STEP: f64 = 1. / 4095.;
@@ -103,8 +103,17 @@ impl ShotCurve {
     /// how far past the darkest a signal is; the screen's black and peak
     /// signals; the trims for the screen (slope, offset, power, chroma
     /// weight, saturation gain); the screen's peak relative to its SDR
-    /// white; then 0s.
+    /// white; that white, Dolby's 100 nits; then a 0.
     pub fn shader_params(&self, display_nits: f32) -> [f32; SHOT_CURVE_PARAMS] {
+        self.shader_params_under(display_nits, GRADED_WHITE_NITS)
+    }
+
+    /// As `shader_params`, for a screen whose SDR white is `white_nits`.
+    pub(crate) fn shader_params_under(
+        &self,
+        display_nits: f32,
+        white_nits: f32,
+    ) -> [f32; SHOT_CURVE_PARAMS] {
         let [low, mid, high] = self.shot.map(f64::from);
         let black = pq_signal(BLACK_NITS);
         let peak = pq_signal(f64::from(display_nits)).max(black + 4. * STEP);
@@ -140,7 +149,8 @@ impl ShotCurve {
             peak as f32,
         ]);
         params[8..13].copy_from_slice(&trims);
-        params[13] = (pq_nits(peak) / f64::from(GRADED_WHITE_NITS)) as f32;
+        params[13] = (pq_nits(peak) / f64::from(white_nits)) as f32;
+        params[14] = white_nits;
         params
     }
 }
@@ -185,7 +195,7 @@ fn trims_at(trims: &[[f32; 6]], mastered: f64, target: f64) -> [f32; 5] {
 }
 
 /// PQ's inverse EOTF in f64: nits to a signal in 0..=1.
-fn pq_signal(nits: f64) -> f64 {
+pub(crate) fn pq_signal(nits: f64) -> f64 {
     let [m1, m2, c1, c2, c3] = [PQ_M1, PQ_M2, PQ_C1, PQ_C2, PQ_C3].map(f64::from);
     let y = (nits / f64::from(PQ_PEAK_NITS)).clamp(0., 1.).powf(m1);
     ((c1 + c2 * y) / (1. + c3 * y)).powf(m2)

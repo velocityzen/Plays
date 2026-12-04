@@ -105,10 +105,11 @@ fn what_cant_be_done_is_said() {
     assert!(missing.err.contains("missing.mkv"), "{}", missing.err);
 }
 
-/// Dolby Vision's own curve and trims for its shot, or Plays' own curve,
-/// as asked: Plays' by default, as Settings has it.
+/// Dolby Vision's own curve and trims for its shot, or each of Plays'
+/// curves, as asked, each its own picture: its own by default, as a block
+/// has it at first.
 #[test]
-fn hdr_is_tone_mapped_by_plays_curve_or_the_videos_own_as_asked() {
+fn hdr_is_tone_mapped_by_the_videos_own_curves_or_each_of_plays_as_asked() {
     let Some(file) = ignored("Mystery Box Dolby Vision Profile 5.mp4") else {
         return;
     };
@@ -122,9 +123,21 @@ fn hdr_is_tone_mapped_by_plays_curve_or_the_videos_own_as_asked() {
         assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
         image::open(out).unwrap().to_rgb8()
     };
-    let plays = take("plays", &["--tone-mapping", "plays"]);
-    let video = take("video", &["--tone-mapping", "video"]);
-    let default = take("default", &[]);
-    assert_ne!(plays, video);
-    assert_eq!(default, plays);
+    let curves = [
+        "video",
+        "bt2390",
+        "dolby-static",
+        "dolby-static-203",
+        "reinhard",
+    ];
+    let taken: Vec<_> = curves
+        .iter()
+        .map(|curve| take(curve, &["--tone-mapping", curve]))
+        .collect();
+    for (at, picture) in taken.iter().enumerate() {
+        for (other, by) in taken[at + 1..].iter().zip(&curves[at + 1..]) {
+            assert!(picture != other, "{} and {by} alike", curves[at]);
+        }
+    }
+    assert!(take("default", &[]) == taken[0], "not the video's own");
 }

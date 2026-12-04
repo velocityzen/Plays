@@ -3,8 +3,8 @@
 //! `fs_yuv` converts them with.
 
 use crate::{
-    GRADED_WHITE_NITS, PaintSurface, SCENE_CURVE_FLOATS, SHOT_CURVE_PARAMS, YuvFrame, YuvLayout,
-    YuvTransfer,
+    GRADED_WHITE_NITS, PaintSurface, SCENE_CURVE_FLOATS, SHOT_CURVE_PARAMS, TONE_CURVE_PARAMS,
+    YuvFrame, YuvLayout, YuvTransfer,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -41,6 +41,9 @@ pub(super) struct YuvParams {
     /// Dolby Vision's curve for the shot fitted to an SDR screen, its
     /// first float 0 without one (`ShotCurve::shader_params`).
     shot_curve: [[f32; 4]; SHOT_CURVE_PARAMS / 4],
+    /// Plays' curve fitted to an SDR screen, which tone maps by neither
+    /// (`ToneCurve::shader_params`).
+    tone_curve: [[f32; 4]; TONE_CURVE_PARAMS / 4],
 }
 
 impl YuvParams {
@@ -85,6 +88,8 @@ impl YuvParams {
                     curve.shader_params(GRADED_WHITE_NITS)
                 },
             )),
+            // Under the swapchain's top, SDR white.
+            tone_curve: bytemuck::cast(surface.tone_curve.shader_params(1., color.peak_nits)),
         }
     }
 }

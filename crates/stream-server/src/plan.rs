@@ -14,6 +14,8 @@
 //! re-encoded fitted to it, with black around it, where it can be. A sound
 //! delay has the media sent other than as it is, where it can be.
 
+use ::hdr::ToneMapping;
+
 use crate::Error;
 use crate::adjust::Adjustments;
 use crate::encode;
@@ -113,9 +115,10 @@ pub struct Plan {
     pub audio_delay: f64,
     /// What's done to the picture as it's re-encoded.
     pub adjustments: Option<Adjustments>,
-    /// PQ fitted to SDR as it's re-encoded follows the video's own tone
-    /// mapping, as the request asks: false where it's not so fitted.
-    pub video_tone_mapping: bool,
+    /// How HDR is fitted to SDR as it's re-encoded, as the request asks:
+    /// by the video's own curves only where PQ is so fitted; as by default
+    /// where nothing is.
+    pub tone: ToneMapping,
 }
 
 impl Plan {
@@ -359,7 +362,7 @@ fn planned(
                 }),
                 audio_delay: 0.0,
                 adjustments: None,
-                video_tone_mapping: false,
+                tone: ToneMapping::default(),
             });
         }
     }
@@ -402,24 +405,33 @@ fn planned(
             .transpose()?,
         audio_delay: if delayed { request.audio_delay } else { 0.0 },
         adjustments: adjusted(video.as_ref(), adjustments),
-        video_tone_mapping: request.video_tone_mapping && fits_pq(media, video.as_ref()),
+        tone: fitted_tone(media, video.as_ref(), request.tone),
         video,
     })
 }
 
-/// Whether `video` is PQ re-encoded fitted to SDR, as HDR10+'s curves and
-/// Dolby Vision's fit it: HDR10, Dolby Vision's HDR10 base layer, or its
-/// IPT reshaped.
-fn fits_pq(media: &MediaInfo, video: Option<&VideoPlan>) -> bool {
+/// How `video` is fitted to SDR as `asked`: where it's HDR re-encoded to
+/// SDR, by one of Plays' curves, and by the video's own only where it's PQ,
+/// as HDR10+'s curves and Dolby Vision's fit it (HDR10, Dolby Vision's
+/// HDR10 base layer, or its IPT reshaped); as by default where nothing is
+/// fitted, so that asking otherwise changes nothing.
+fn fitted_tone(media: &MediaInfo, video: Option<&VideoPlan>, asked: ToneMapping) -> ToneMapping {
     let Some(VideoPlan::Encode {
         stream, hdr: None, ..
     }) = video
     else {
-        return false;
+        return ToneMapping::default();
     };
-    media
-        .video(*stream)
-        .is_some_and(|info| info.ipt || info.base_hdr == Some(Hdr::Hdr10))
+    let Some(info) = media.video(*stream) else {
+        return ToneMapping::default();
+    };
+    if !info.ipt && info.base_hdr.is_none() {
+        return ToneMapping::default();
+    }
+    ToneMapping {
+        own: asked.own && (info.ipt || info.base_hdr == Some(Hdr::Hdr10)),
+        curve: asked.curve,
+    }
 }
 
 /// What's done to `info`'s picture where it's re-encoded: what `requested`

@@ -3,8 +3,9 @@
 //! - PQ (HDR10) and HLG both ways, BT.2020's and BT.709's primaries, sRGB
 //!   (`light`), and by table (`tables`)
 //! - brightness fitted under a screen's headroom, by the video's peak or
-//!   its scene's (`tone`), by HDR10+'s curve for the scene (`curve`), or
-//!   by Dolby Vision's for the shot and its trims (`shot`)
+//!   its scene's (`tone`), by HDR10+'s curve for the scene (`curve`), by
+//!   Dolby Vision's for the shot and its trims (`shot`), or by one of
+//!   Plays' own curves (`profile`)
 //! - Dolby Vision's IPT reshaped by its RPU (`dovi`)
 //! - pictures fitted to an SDR screen, a row of BGRA at a time, or to an
 //!   SDR TV, or Dolby Vision's reshaped into HDR10, a row of RGB48 at a time
@@ -18,6 +19,7 @@ mod curve;
 mod dovi;
 mod light;
 mod mapper;
+mod profile;
 mod shot;
 mod tables;
 mod tone;
@@ -40,9 +42,12 @@ pub use light::{
     nits_to_pq, pq_to_nits, scene_to_hlg, sdr_to_hdr, srgb_decode, srgb_encode,
 };
 pub use mapper::{ToneMapper, TvMapper, apply_gamma};
+pub use profile::{Bt2390, Fit, TONE_PARAMS, ToneCurve, ToneMapping, UNKNOWN_PEAK_NITS};
 pub use shot::{GRADED_WHITE_NITS, MOST_TRIMS, SHOT_PARAMS, ShotCurve, ShotFit, Trim, fit};
 pub use tables::Tables;
-pub use tone::{hdr10_plus_peak, peak_nits, plausible_peak, scene_peak, tone_curve, tone_map};
+pub use tone::{
+    hdr10_plus_peak, peak_nits, plausible_peak, reinhard, scene_peak, tone_curve, tone_map,
+};
 
 /// HDR reference white (BT.2408), shown as SDR white.
 pub const REFERENCE_WHITE_NITS: f32 = 203.0;
@@ -52,8 +57,9 @@ pub const HLG_PEAK_NITS: f32 = 1000.0;
 pub const HLG_GAMMA: f32 = 1.2;
 /// The power a TV decodes SDR with (BT.1886).
 pub const TV_GAMMA: f32 = 2.4;
-/// Brightness below this share of the headroom is left alone.
-pub const KNEE: f32 = 0.75;
+/// Brightness below this share of the headroom is left alone by Reinhard's
+/// curve.
+pub const KNEE: f32 = 0.5;
 /// PQ's peak, which no video is mastered over.
 pub const PQ_PEAK_NITS: f32 = 10000.0;
 

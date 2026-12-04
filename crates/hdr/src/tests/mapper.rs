@@ -15,14 +15,15 @@ fn maps_hdr_greys_to_sdr() {
     for transfer in [Transfer::Pq, Transfer::Hlg] {
         let mapper = ToneMapper::new(transfer);
         assert_eq!(mapper.pixel([0; 3]), [0, 0, 0, 255]);
-        // Reference white comes out just under SDR white...
+        // Reference white comes out under SDR white, Reinhard's knee being
+        // at half of it...
         let white = match transfer {
             Transfer::Pq => 0.5806,
             Transfer::Hlg => 0.75,
         };
         let [b, g, r, _] = mapper.pixel([code(white); 3]);
         assert!(
-            r == g && g == b && (235..=250).contains(&r),
+            r == g && g == b && (228..=238).contains(&r),
             "{transfer:?}: {r}"
         );
         // ...and the brightest highlights just under the top, not clipped
@@ -39,12 +40,12 @@ fn maps_hdr_greys_to_sdr() {
 fn highlights_stay_apart_up_to_a_known_peak() {
     let code = |signal: f32| (signal * 65535.0).round() as u16;
     let cases = [
-        (None, 0.649_86, 255, "390 nits, unknown peak"),
-        (Some(1000.0), 0.580_69, 240, "reference white"),
-        (Some(1000.0), 0.649_86, 250, "390 nits"),
-        (Some(1000.0), 0.696_29, 253, "600 nits"),
+        (None, 0.649_86, 252, "390 nits, unknown peak"),
+        (Some(1000.0), 0.580_69, 225, "reference white"),
+        (Some(1000.0), 0.649_86, 241, "390 nits"),
+        (Some(1000.0), 0.696_29, 248, "600 nits"),
         (Some(1000.0), 0.751_83, 255, "1,000 nits, the peak"),
-        (Some(4000.0), 0.751_83, 253, "1,000 nits, under the peak"),
+        (Some(4000.0), 0.751_83, 250, "1,000 nits, under the peak"),
         (Some(4000.0), 0.902_57, 255, "4,000 nits, the peak"),
         (Some(300.0), 0.621_86, 255, "300 nits, a dim master's peak"),
     ];
@@ -76,8 +77,8 @@ fn applies_gamma_after_tone_mapping() {
 /// Signals and the sRGB bytes they must come out as, worked out apart
 /// from this code from the standards: ST 2084 for PQ, BT.2100 for HLG
 /// with its OOTF on a 1000-nit display, BT.2087's matrix from BT.2020 to
-/// BT.709, sRGB's encoding, and Plays' own tone curve above 0.75 of SDR
-/// white. A byte either way is rounding.
+/// BT.709, sRGB's encoding, and Reinhard's curve above half of SDR white.
+/// A byte either way is rounding.
 #[test]
 fn lands_known_signals_on_known_srgb() {
     let cases: &[(Transfer, [f32; 3], [u8; 3], &str)] = &[
@@ -87,14 +88,14 @@ fn lands_known_signals_on_known_srgb() {
         (
             Transfer::Pq,
             [0.5806; 3],
-            [244; 3],
+            [233; 3],
             "reference white, eased",
         ),
-        (Transfer::Pq, [0.65; 3], [255; 3], "390 nits, white"),
+        (Transfer::Pq, [0.65; 3], [252; 3], "390 nits, nearly white"),
         (Transfer::Hlg, [0.25; 3], [61; 3], "10 nits"),
         (Transfer::Hlg, [0.5; 3], [137; 3], "51 nits"),
-        (Transfer::Hlg, [0.75; 3], [244; 3], "reference white, eased"),
-        (Transfer::Hlg, [0.9; 3], [255; 3], "522 nits, white"),
+        (Transfer::Hlg, [0.75; 3], [233; 3], "reference white, eased"),
+        (Transfer::Hlg, [0.9; 3], [254; 3], "522 nits, nearly white"),
         (
             Transfer::Pq,
             [0.46207, 0.27135, 0.17665],
@@ -130,7 +131,7 @@ fn known_signals_with_gamma() {
     let cases = [
         (Transfer::Pq, 0.4, 1.5, 147),
         (Transfer::Pq, 0.4, 0.8, 90),
-        (Transfer::Pq, 0.5806, 1.5, 248),
+        (Transfer::Pq, 0.5806, 1.5, 240),
         (Transfer::Hlg, 0.5, 1.5, 168),
         (Transfer::Hlg, 0.5, 0.8, 117),
     ];
@@ -196,8 +197,8 @@ fn reshapes_a_row_through_pq() {
     assert!(bgra[..3].iter().all(|&c| c <= 1), "{bgra:?}");
     assert_eq!(a, 255);
     assert!(r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1, "{bgra:?}");
-    // Reference white comes out just under SDR white, as for HDR10.
-    assert!((235..=250).contains(&g), "{bgra:?}");
+    // Reference white comes out under SDR white, as for HDR10.
+    assert!((228..=238).contains(&g), "{bgra:?}");
 }
 
 #[test]
@@ -281,33 +282,60 @@ fn shot_curve(tc: &TestCase) -> Option<ShotCurve> {
     })
 }
 
+/// One of Plays' curves.
+fn tone_curve(tc: &TestCase) -> ToneCurve {
+    ToneCurve::ALL[tc.draw(
+        gs::integers::<usize>()
+            .min_value(0)
+            .max_value(ToneCurve::ALL.len() - 1),
+    )]
+}
+
 /// Light a shot's curve gives the faintest light as at least, its screen's
 /// black at most a little lifted and saturated: what the tables' error
-/// there may come to.
+/// there may come to; as much, a table of Plays' curve.
 const SHOT_BLACK: f32 = 1e-3;
 
 /// The slack in SDR white a row's light has: a millionth, or `SHOT_BLACK`
-/// by a shot's curve.
-fn slack(shot: &Option<ShotCurve>) -> f32 {
-    if shot.is_some() { SHOT_BLACK } else { 1e-6 }
+/// by a shot's curve or a table of Plays'.
+fn slack(shot: &Option<ShotCurve>, plays: ToneCurve) -> f32 {
+    let tabled = !matches!(plays.fitted(1.0, None), Fit::Reinhard(_));
+    if shot.is_some() || tabled {
+        SHOT_BLACK
+    } else {
+        1e-6
+    }
 }
 
 /// Light worked out exactly, in BT.709: by Dolby Vision's `shot` curve,
 /// where there's one, as its table has it; else fitted under SDR white by
 /// HDR10+'s `curve` for its scene, where there's one and the scene doesn't
-/// fit, or else to the video's `peak`.
+/// fit, or else by Plays' curve `plays` to the video's `peak`.
 fn fitted_by(
     light: [f32; 3],
     peak: Option<f32>,
     curve: Option<&SceneCurve>,
     shot: Option<&ShotCurve>,
+    plays: ToneCurve,
 ) -> [f32; 3] {
     if let Some(shot) = shot {
         return ShotTable::new(shot).tone(crate::bt2020_to_bt709(light));
     }
     let Some(table) = curve.and_then(|curve| CurveTable::new(curve, 1.0)) else {
-        let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
-        return crate::tone_map(crate::bt2020_to_bt709(light), 1.0, peak);
+        let rgb = crate::bt2020_to_bt709(light);
+        let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
+        if brightest <= 0.0 {
+            return rgb;
+        }
+        let fitted = match plays.fitted(1.0, peak) {
+            Fit::Reinhard(knee) => {
+                let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
+                crate::reinhard(brightest, knee, 1.0, peak)
+            }
+            Fit::Bt2390(fit) => fit.light(brightest),
+            Fit::Shot(fit) => fit.light(brightest),
+        };
+        return rgb.map(|c| c * fitted / brightest);
     };
     let rgb = crate::bt2020_to_bt709(light);
     let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
@@ -320,11 +348,18 @@ fn fitted_by(
 #[hegel::test]
 fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
     let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
-    let shot = shot_curve(&tc);
+    let (shot, plays) = (shot_curve(&tc), tone_curve(&tc));
     let gamma = tc.draw(gs::floats::<f32>().min_value(0.5).max_value(2.0));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = ToneMapper::new(transfer);
-    mapper.set_peak(peak);
+    // In either order, its peak and Plays' curve.
+    if tc.draw(gs::booleans()) {
+        mapper.set_peak(peak);
+        mapper.set_tone_curve(plays);
+    } else {
+        mapper.set_tone_curve(plays);
+        mapper.set_peak(peak);
+    }
     mapper.set_curve(curve.as_ref());
     mapper.set_shot_curve(shot.as_ref());
     mapper.set_gamma(gamma);
@@ -347,12 +382,13 @@ fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
             peak,
             curve.as_ref(),
             shot.as_ref(),
+            plays,
         );
         let light = [b, g, r];
         assert!(
-            encodes(&mapper, light, out, slack(&shot)),
-            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?} at gamma {gamma}: {out:?}, \
-             not {light:?}"
+            encodes(&mapper, light, out, slack(&shot, plays)),
+            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {plays:?} at gamma {gamma}: \
+             {out:?}, not {light:?}"
         );
     }
     assert_eq!(&bgra[pixels.len() * 4..], &[7; 4]);
@@ -382,10 +418,11 @@ fn a_reshaped_row_comes_out_as_its_curves_work_out(tc: TestCase) {
             peak,
             None,
             shot.as_ref(),
+            ToneCurve::Reinhard,
         );
         let light = [b, g, r];
         assert!(
-            encodes(&mapper, light, out, slack(&shot)),
+            encodes(&mapper, light, out, slack(&shot, ToneCurve::Reinhard)),
             "{codes:?} of {peak:?}, {shot:?}: {out:?}, not {light:?}"
         );
     }
@@ -435,9 +472,10 @@ fn rgb48(pixels: &[[u16; 3]]) -> Vec<u8> {
 #[hegel::test]
 fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
     let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
-    let shot = shot_curve(&tc);
+    let (shot, plays) = (shot_curve(&tc), tone_curve(&tc));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = TvMapper::new();
+    mapper.set_tone_curve(plays);
     mapper.set_peak(peak);
     mapper.set_curve(curve.as_ref());
     mapper.set_shot_curve(shot.as_ref());
@@ -456,10 +494,12 @@ fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
             peak,
             curve.as_ref(),
             shot.as_ref(),
+            plays,
         );
         assert!(
-            tv_encodes(&mapper, light, out, slack(&shot).max(1e-6)),
-            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}: {out:?}, not {light:?}"
+            tv_encodes(&mapper, light, out, slack(&shot, plays)),
+            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {plays:?}: {out:?}, \
+             not {light:?}"
         );
     }
     assert_eq!(&row[pixels.len() * 6..], &[7; 3]);
@@ -505,9 +545,15 @@ fn a_reshaped_tv_row_comes_out_as_its_curves_work_out(tc: TestCase) {
             peak,
             None,
             shot.as_ref(),
+            ToneCurve::Reinhard,
         );
         assert!(
-            tv_encodes(&mapper, light, out, slack(&shot).max(3e-4)),
+            tv_encodes(
+                &mapper,
+                light,
+                out,
+                slack(&shot, ToneCurve::Reinhard).max(3e-4)
+            ),
             "{codes:?} of {peak:?}, {shot:?}: {out:?}, not {light:?}"
         );
     }

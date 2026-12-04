@@ -4,7 +4,7 @@ use gpui::{App, ClipboardItem, Context};
 
 use super::block::Block;
 use super::block::format_time;
-use super::osd::TrackReel;
+use super::osd::{Reel, Roll};
 use super::tracks::{shows_forced, track_choices};
 use crate::app::refresh_menus;
 use crate::media::chapters::{self, Chapter};
@@ -221,7 +221,15 @@ impl Block {
         if kind == TrackKind::Subtitle {
             self.hidden_subtitles = None;
         }
-        self.roll_reel(TrackReel { choices, at }, cx);
+        let rows = choices.iter().map(Into::into).collect();
+        self.roll_reel(
+            Reel {
+                rows,
+                at,
+                roll: Roll::Forward,
+            },
+            cx,
+        );
     }
 
     /// Play track `number` (from 1) of a kind, as the tracks menu numbers

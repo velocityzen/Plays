@@ -452,8 +452,11 @@ pub mod motion {
 
     /// How long a note on what a shortcut did shows.
     pub const OSD_DURATION: Duration = Duration::from_millis(1200);
+    /// How long a reel of tracks or tone mappings shows, long enough to
+    /// read the one picked and those either side of it.
+    pub const REEL_DURATION: Duration = Duration::from_millis(2500);
     /// How long a quick change takes: a note fading out at the end of
-    /// `OSD_DURATION`, the track reel rolling to the track picked, the glow
+    /// `OSD_DURATION`, a reel rolling to the one picked, the glow
     /// in from a window's edges fading all the way in as files are dragged
     /// over it, or out as they leave.
     pub const QUICK: Duration = Duration::from_millis(200);

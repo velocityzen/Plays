@@ -112,8 +112,8 @@ fn shown(luma: f64) -> f64 {
     luma.max(0.0).powf(f64::from(TV_GAMMA))
 }
 
-/// HDR's reference white is SDR's white, nearly: just under it, as the
-/// curve rolls off above three quarters of it. Its codes taken for
+/// HDR's reference white is SDR's white, nearly: a little under it, as
+/// BT.2390 rolls off light near the screen's peak. Its codes taken for
 /// BT.709's, as they were, show a dim grey.
 #[test]
 fn shows_hdr_reference_white_nearly_as_sdr_white() {
@@ -132,8 +132,8 @@ fn shows_hdr_reference_white_nearly_as_sdr_white() {
         for white in [&pq_white, &hlg_white] {
             let fitted = fitted(white, format);
             let light = shown(luma(&fitted));
-            assert!((0.8..0.95).contains(&light), "{format:?}: {light}");
-            assert!(shown(luma(&fitted)) > 3.0 * shown(0.58), "{format:?}");
+            assert!((0.75..0.95).contains(&light), "{format:?}: {light}");
+            assert!(shown(luma(&fitted)) > 2.5 * shown(0.58), "{format:?}");
             // Grey stays grey.
             let (data, stride) = ffmpeg_safe::plane(&fitted, 1).unwrap();
             let chroma = data[stride * 4 + 8];
@@ -196,25 +196,29 @@ fn fits_a_scene_by_its_hdr10_plus_peak() {
 }
 
 /// HDR10 whose HDR10+ gives a curve for its scene follows it where the
-/// cast asks, rather than the tone curve to its peak: here a straight line
-/// to the scene's peak, far under the curve.
+/// cast asks, rather than Plays' curve to its peak: here a straight line
+/// to the scene's peak, far under Plays'.
 #[test]
 fn fits_a_scene_by_its_hdr10_plus_curve_where_asked() {
     let mut frame = grey_at(600.0);
     let curve = ::hdr::SceneCurve::new(500.0, 4000.0, [0.0, 0.0], &[0.5]).unwrap();
     assert!(curve.attach(&mut frame));
-    let mut to = frame::Video::new(Pixel::P010LE, 32, 16);
-    let mut converter = Converter {
-        video_tone_mapping: true,
-        ..Converter::default()
+    let run = |own| {
+        let mut to = frame::Video::new(Pixel::P010LE, 32, 16);
+        let mut converter = Converter::default();
+        converter.set_tone(::hdr::ToneMapping {
+            own,
+            curve: ::hdr::ToneCurve::default(),
+        });
+        converter
+            .run(&frame, Conversion::ToSdr(Transfer::Pq), &mut to)
+            .unwrap();
+        shown(luma(&to))
     };
-    converter
-        .run(&frame, Conversion::ToSdr(Transfer::Pq), &mut to)
-        .unwrap();
-    let light = shown(luma(&to));
+    let light = run(true);
     assert!((light - 600.0 / 4000.0).abs() < 0.01, "{light}");
-    let by_peak = shown(luma(&fitted(&frame, Pixel::P010LE)));
-    assert!(by_peak > 0.9, "{by_peak}");
+    let by_peak = run(false);
+    assert!(by_peak > 0.8, "{by_peak}");
 }
 
 /// A shot of Dolby Vision mastered at 1000 nits, averaging 100, with its
@@ -230,7 +234,7 @@ fn darkened_shot() -> ([u16; 3], Trim) {
 
 /// Dolby Vision fitted to SDR follows its curve for the shot, trimmed as
 /// its colorist trimmed it for a 100-nit display, where the cast asks:
-/// HDR10's base layer and IPT reshaped alike. Not asked, it's fitted by the
+/// HDR10's base layer and IPT reshaped alike. Not asked, it's fitted by
 /// tone curve to its peak, as before.
 #[test]
 fn fits_dolby_vision_by_its_shots_curve_and_trims_where_asked() {
@@ -238,10 +242,11 @@ fn fits_dolby_vision_by_its_shots_curve_and_trims_where_asked() {
     let curve = ShotCurve::new(level1, [2048; 3], 3079, &[trim]);
     let run = |from: &frame::Video, conversion, asked| {
         let mut to = frame::Video::new(Pixel::P010LE, 32, 16);
-        let mut converter = Converter {
-            video_tone_mapping: asked,
-            ..Converter::default()
-        };
+        let mut converter = Converter::default();
+        converter.set_tone(::hdr::ToneMapping {
+            own: asked,
+            curve: ::hdr::ToneCurve::default(),
+        });
         converter.run(from, conversion, &mut to).unwrap();
         shown(luma(&to))
     };
@@ -424,6 +429,7 @@ fn converts_each_row_from_its_own_to_its_last_pixel() {
     let (width, height) = (13, 5);
     let reshaping = ::hdr::testing::reshaping();
     let mut mapper = TvMapper::new();
+    mapper.set_tone_curve(::hdr::ToneCurve::default());
     mapper.set_peak(Some(1000.0));
     for conversion in [
         Conversion::ToSdr(Transfer::Pq),

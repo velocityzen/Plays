@@ -357,7 +357,7 @@ fn a_fitted_curves_params_are_its_parts_in_order() {
     assert_eq!(params[6..8], fitted.target);
     assert_eq!(params[8..13], fitted.trims);
     assert!(close(params[13], 4.0, 1e-3), "{}", params[13]);
-    assert_eq!(params[14..], [0.0; 2]);
+    assert_eq!(params[14..], [GRADED_WHITE_NITS, 0.0]);
 }
 
 /// The first picture of `name`, a sample put in `ignore/`, decoded in

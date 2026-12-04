@@ -119,6 +119,7 @@ pub(in crate::media) fn convert_pixels(
     }
     let scaler = scaler.as_mut().expect("scaler was just created");
     let gamma = picture::gamma(light != Light::Sdr);
+    picture::offer(hdr::offered(frame, reshaping.is_some()));
     let Some(mapper) = &mut scaler.tone_mapper else {
         // SDR is scaled straight into the picture's own pixels.
         let mut pixels = scale_to_bgra(&mut scaler.context, frame, width, height)?;
@@ -141,6 +142,7 @@ pub(in crate::media) fn convert_pixels(
     let curve = reshaping.is_none().then(|| hdr::scene_curve(frame));
     mapper.set_curve(curve.flatten().as_ref());
     mapper.set_shot_curve(hdr::shot_curve(frame).as_ref());
+    mapper.set_tone_curve(picture::tone_mapping().curve);
     scaler.context.run(frame, &mut scaler.output)?;
     let output = &scaler.output;
     let plane = |index| ffmpeg_safe::plane(output, index).context("a scaled plane is missing");

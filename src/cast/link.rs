@@ -16,6 +16,7 @@ use stream_server::{
 };
 
 use super::target::{Device, Error, FOLLOW_POLL, Load, Session, State, Status, Subtitles, Target};
+use crate::media::hdr::ToneMapping;
 use crate::media::text_encoding;
 use crate::settings::SubtitleStyle;
 
@@ -52,10 +53,10 @@ pub struct Changes {
     pub subtitle_delay: f64,
     /// What is done to the picture, where the video can be re-encoded.
     pub adjustments: Option<Adjustments>,
-    /// PQ fitted to SDR, where it's re-encoded so, follows the video's own
-    /// tone mapping: Dolby Vision's curve for each shot, else HDR10+'s for
-    /// each scene.
-    pub video_tone_mapping: bool,
+    /// How HDR is fitted to SDR, where it's re-encoded so: by the video's
+    /// own curves, where it gives them and this says (Dolby Vision's for
+    /// each shot, else HDR10+'s for each scene), else by one of Plays'.
+    pub tone: ToneMapping,
 }
 
 impl Changes {
@@ -65,7 +66,7 @@ impl Changes {
             audio_delay: self.audio_delay,
             subtitle_delay: self.subtitle_delay,
             adjustments: self.adjustments,
-            video_tone_mapping: self.video_tone_mapping,
+            tone: self.tone,
             ..request
         }
     }
@@ -688,7 +689,7 @@ impl Worker {
             && self.cast.planned(request).is_some_and(|plan| {
                 plan.audio_delay == served.audio_delay
                     && plan.adjustments == served.adjustments
-                    && plan.video_tone_mapping == served.video_tone_mapping
+                    && plan.tone == served.tone
             })
     }
 

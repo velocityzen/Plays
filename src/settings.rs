@@ -16,6 +16,7 @@ pub use subtitles::{
 
 use crate::files::{self, Folder};
 use crate::hotkeys::Hotkeys;
+use crate::media::picture::Tone;
 pub use crate::ui::theme::{PanelLook, ThemeMode};
 
 pub mod fields;
@@ -467,10 +468,10 @@ pub struct Settings {
     pub sdr_gamma: f32,
     /// Gamma for HDR video (Dolby Vision included).
     pub hdr_gamma: f32,
-    /// Tone map HDR by the curves its video gives for each scene, where it
-    /// gives them (Dolby Vision's with its trims, else HDR10+'s), rather
-    /// than by Plays' own curve to its peak.
-    pub video_tone_mapping: bool,
+    /// How blocks tone map HDR at first, every open one too as it changes:
+    /// by the video's own curves, where it has them, else BT.2390's; or by
+    /// one of Plays'. H and Shift+H change it in each.
+    pub tone_mapping: Tone,
     pub subtitles: SubtitleStyle,
     pub screenshots: ScreenshotSettings,
     pub hotkeys: Hotkeys,
@@ -522,7 +523,7 @@ impl Default for Settings {
             screensaver_minutes: 5,
             sdr_gamma: 1.0,
             hdr_gamma: 1.0,
-            video_tone_mapping: false,
+            tone_mapping: Tone::Own,
             subtitles: SubtitleStyle::default(),
             screenshots: ScreenshotSettings::default(),
             hotkeys: Hotkeys::default(),

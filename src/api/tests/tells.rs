@@ -451,6 +451,9 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.video.select_track" | "window.video.select_track" | "app.video.select_track" => {
             Plan::twice(plan.with(json!({"number": 1})))
         }
+        "block.video.set_tone_mapping"
+        | "window.video.set_tone_mapping"
+        | "app.video.set_tone_mapping" => Plan::twice(plan.with(json!({"curve": "reinhard"}))),
         "cast.to" | "cast.pair" => Plan::twice(plan.with(device())),
         "cast.stop" => vec![way(
             vec![command("cast.to").with_args(device())],

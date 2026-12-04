@@ -3108,6 +3108,8 @@ dependencies = [
  "ffmpeg-next",
  "ffmpeg-safe",
  "hegeltest",
+ "serde",
+ "serde_json",
  "skipped",
 ]
 

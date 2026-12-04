@@ -36,18 +36,31 @@ fn sample_curve() -> SceneCurve {
     SceneCurve::new(500.0, 5638.2, [40.0 / 4095.0, 76.0 / 4095.0], &anchors).unwrap()
 }
 
+/// As a block not following its video's own curves converts pictures.
+fn not_following<T>(convert: impl FnOnce() -> T) -> T {
+    let tone = ToneMapping {
+        own: false,
+        curve: ToneCurve::Reinhard,
+    };
+    picture::looking(
+        picture::Look {
+            gamma: [1.0; 2],
+            tone,
+        },
+        convert,
+    )
+}
+
 #[test]
-fn a_scene_curve_attached_is_found_again_while_video_tone_mapping_is_on() {
+fn a_scene_curve_attached_is_found_again_while_its_followed() {
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
     frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
     let curve = sample_curve();
     attach_scene_curve(&mut frame, &curve).unwrap();
-    // No other test's frames carry a curve, so none sees it on.
-    picture::set_video_tone_mapping(true);
     let found = scene_curve(&frame);
-    picture::set_video_tone_mapping(false);
     assert_eq!(found.map(|found| found.count), Some(curve.count));
-    assert_eq!(scene_curve(&frame), None, "off");
+    assert_eq!(not_following(|| scene_curve(&frame)), None, "off");
+    assert_eq!(offered(&frame, false), picture::Offered::Hdr10Plus);
 }
 
 #[test]
@@ -80,17 +93,43 @@ fn sample_shot() -> ShotCurve {
 }
 
 #[test]
-fn a_shot_curve_attached_is_found_again_while_video_tone_mapping_is_on() {
+fn a_shot_curve_attached_is_found_again_while_its_followed() {
     let mut frame = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
     frame.set_color_transfer_characteristic(TransferCharacteristic::SMPTE2084);
+    assert_eq!(offered(&frame, false), picture::Offered::Hdr);
+    assert_eq!(offered(&frame, true), picture::Offered::Hdr);
     let curve = sample_shot();
     attach_shot_curve(&mut frame, &curve).unwrap();
-    // No other test's frames carry a curve, so none sees it on.
-    picture::set_video_tone_mapping(true);
-    let found = shot_curve(&frame);
-    picture::set_video_tone_mapping(false);
-    assert_eq!(found, Some(curve));
-    assert_eq!(shot_curve(&frame), None, "off");
+    assert_eq!(shot_curve(&frame), Some(curve));
+    assert_eq!(not_following(|| shot_curve(&frame)), None, "off");
+    assert_eq!(offered(&frame, false), picture::Offered::DolbyVision);
+}
+
+#[test]
+fn sdr_offers_nothing_to_tone_map() {
+    let frame = frame::Video::new(Pixel::YUV420P, 2, 2);
+    assert_eq!(offered(&frame, false), picture::Offered::Sdr);
+}
+
+#[test]
+fn gpui_numbers_each_of_plays_curves_apart() {
+    let numbers: Vec<u8> = ToneCurve::ALL
+        .map(|curve| gpui_tone_curve(curve).number())
+        .to_vec();
+    for (curve, &number) in ToneCurve::ALL.iter().zip(&numbers) {
+        assert!(number > 0, "a pixel buffer's number is above 0");
+        assert_eq!(
+            gpui::ToneCurve::from_number(number),
+            Some(gpui_tone_curve(*curve))
+        );
+    }
+    let mut apart = numbers.clone();
+    apart.dedup();
+    assert_eq!(apart, numbers);
+    assert_eq!(
+        gpui_tone_curve(ToneCurve::default()),
+        gpui::ToneCurve::default()
+    );
 }
 
 #[test]

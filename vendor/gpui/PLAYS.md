@@ -9,7 +9,7 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 ## What changed
 
 `src/platform/mac/metal_renderer.rs`, `src/platform/mac/shaders.metal`,
-`src/scene_curve.rs` and `src/shot_curve.rs`:
+`src/scene_curve.rs`, `src/shot_curve.rs` and `src/tone_curve.rs`:
 
 - The window's `CAMetalLayer` draws in `RGBA16Float` in the extended sRGB
   color space, instead of `BGRA8Unorm`. Values from 0 to 1 mean the same as
@@ -34,7 +34,18 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   them, then tone maps like `surface_hdr_fragment`.
 - An HDR surface's `PlaysPeak` attachment (a `CFNumber`, nits) is the
   brightest its video gets: tone mapping reaches the headroom there.
-  Without it, it eases toward the headroom.
+  Without it, BT.2390's and ST 2094-10's curves take 1,000 nits, and
+  Reinhard's eases toward the headroom.
+- An HDR surface's `PlaysToneCurve` attachment (a `CFNumber`,
+  `ToneCurve::number`) picks which of Plays' curves (`src/tone_curve.rs`)
+  tone maps where no curve of the video's own does: 1, the default without
+  it, BT.2390's EETF in PQ, reference white SDR white; 2 and 3, ST 2094-10's
+  with no shot's metadata, through black, the screen's middle and the
+  video's peak, SDR white 100 nits or 203; 4, Reinhard's from half the
+  headroom. `ToneCurve::shader_params` fits it to
+  the screen as Plays' `crates/hdr` does (`HdrSurfaceParams::tone_curve`),
+  its first float saying which: ST 2094-10's are a shot's parameters,
+  followed as a shot's curve is.
 - An HDR surface's `PlaysSceneCurve` attachment (a `CFData` of 20
   native-endian `f32`s, as `SceneCurve::to_bytes` makes them) is HDR10+'s
   curve for the scene (`src/scene_curve.rs`). Fitted to the screen's peak
@@ -45,9 +56,10 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   native-endian `f32`s, as `ShotCurve::to_bytes` makes them) is Dolby
   Vision's curve for the shot and the colorist's trims for displays
   (`src/shot_curve.rs`). Fitted to the screen's peak, its SDR white taken
-  as Dolby's 100 nits (`ShotCurve::shader_params`), it tone maps in place
-  of HDR10+'s curve and the shader's own: the brightest channel's PQ
-  signal through ST 2094-10's curve, the trims, then saturation.
+  as Dolby's 100 nits, the parameters' fifteenth float
+  (`ShotCurve::shader_params`), it tone maps in place of HDR10+'s curve
+  and Plays' own: the brightest channel's PQ signal through ST 2094-10's
+  curve, the trims, then saturation.
 - Every surface is drawn with the gamma in its `PlaysGamma` attachment (a
   `CFNumber`, 1 without it), which Plays sets as it draws. It bends the
   encoded signal between black and SDR white, `signal^(1/gamma)`; for HDR,
@@ -386,9 +398,9 @@ Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
   the one from the video's primaries to sRGB's, the transfer (SDR, PQ or
   HLG), its peak if known, and where its chroma samples sit. Each frame
   gets an id.
-- `Window::paint_yuv_frame` paints one, with a gamma and a
-  `ContentTransform`; on Linux `PaintSurface` carries the frame and gamma
-  instead of a `CVPixelBuffer`.
+- `Window::paint_yuv_frame` paints one, with a gamma, the video's own
+  curves to follow, one of Plays' `ToneCurve`s and a `ContentTransform`; on
+  Linux `PaintSurface` carries them instead of a `CVPixelBuffer`.
 - Before the frame's render pass, the blade renderer copies each frame not
   yet on the GPU into textures of its own (`YuvTextures`), once per frame
   id, from an upload belt in a transfer pass. A frame not drawn in a frame
@@ -402,10 +414,11 @@ Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
 - `fs_yuv` samples chroma where the frame says its samples sit (in line
   with the even columns for most video, rather than between them), applies
   the matrix, then for HDR decodes PQ or HLG to light, converts BT.2020 to
-  sRGB primaries, tone maps it to SDR with reference white (203 nits) on
-  SDR white and its peak at the top, or by the Dolby Vision or HDR10+
-  curve `Window::paint_yuv_frame` was given (`YuvParams::shot_curve`, then
-  `YuvParams::scene_curve`), and encodes it as sRGB, with the same
+  sRGB primaries, tone maps it to SDR by the Dolby Vision or HDR10+ curve
+  `Window::paint_yuv_frame` was given (`YuvParams::shot_curve`, then
+  `YuvParams::scene_curve`), else by its `ToneCurve` fitted with the
+  screen's peak at SDR white (`YuvParams::tone_curve`), and encodes it as
+  sRGB, with the same
   math and constants as Plays' `crates/hdr`. Last comes the gamma,
   `signal^(1/gamma)`. The swapchain isn't sRGB, so the encoded values are
   written as they are.

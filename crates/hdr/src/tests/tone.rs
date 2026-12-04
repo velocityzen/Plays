@@ -53,15 +53,15 @@ fn tone_curve_is_smooth_and_bounded() {
 fn a_known_peak_lands_where_its_curve_goes() {
     let nits = |nits: f32| nits / REFERENCE_WHITE_NITS;
     let cases = [
-        (nits(406.0), 1.0, Some(nits(1000.0)), 0.962_066),
+        (nits(406.0), 1.0, Some(nits(1000.0)), 0.889_356),
         (nits(1000.0), 1.0, Some(nits(1000.0)), 1.0),
         (nits(2000.0), 1.0, Some(nits(1000.0)), 1.0),
-        (nits(812.0), 4.0, Some(nits(1000.0)), 3.634_775),
+        (nits(812.0), 4.0, Some(nits(1000.0)), 3.467_175),
         (nits(1000.0), 4.0, Some(nits(1000.0)), 4.0),
         (nits(2030.0), 4.0, Some(nits(1000.0)), 4.0),
-        (nits(812.0), 4.0, Some(nits(4000.0)), 3.501_792),
-        (nits(1000.0), 4.0, Some(nits(4000.0)), 3.662_793),
-        (nits(2030.0), 4.0, Some(nits(4000.0)), 3.896_95),
+        (nits(812.0), 4.0, Some(nits(4000.0)), 3.012_761),
+        (nits(1000.0), 4.0, Some(nits(4000.0)), 3.210_181),
+        (nits(2030.0), 4.0, Some(nits(4000.0)), 3.681_673),
         // One that fits is left alone.
         (nits(700.0), 4.0, Some(nits(800.0)), nits(700.0)),
         (0.9, 1.0, Some(0.95), 0.9),
@@ -71,9 +71,9 @@ fn a_known_peak_lands_where_its_curve_goes() {
         assert!(close(y, expected, 1e-5), "{x} under {headroom}: {y}");
     }
     // Without a peak, it nears the headroom, short of it.
-    assert!(tone_curve(nits(1000.0), 4.0, None) < 3.86);
+    assert!(tone_curve(nits(1000.0), 4.0, None) < 3.6);
     let unknown = tone_curve(2.0, 1.0, None);
-    assert!(unknown < 1.0 && unknown > 0.99, "{unknown}");
+    assert!(unknown < 1.0 && unknown > 0.97, "{unknown}");
 }
 
 #[test]

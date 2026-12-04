@@ -13,10 +13,11 @@
 
 use crate::curve::CurveTable;
 use crate::light::bt2020_luma;
+use crate::profile::{Fit, LightTable};
 use crate::shot::ShotTable;
 use crate::tables::{nearest, unit};
 use crate::{
-    KNEE, REFERENCE_WHITE_NITS, Reshaping, SceneCurve, ShotCurve, TV_GAMMA, Tables, Transfer,
+    REFERENCE_WHITE_NITS, Reshaping, SceneCurve, ShotCurve, TV_GAMMA, Tables, ToneCurve, Transfer,
     bt2020_to_bt709, srgb_encode,
 };
 
@@ -28,9 +29,6 @@ const BLOCK: usize = 8;
 
 /// A block of pixels' light (or signals), each channel's apart.
 type Block = [[f32; BLOCK]; 3];
-
-/// Above the knee, to SDR white: the room the tone curve has.
-const ROOM: f32 = 1.0 - KNEE;
 
 /// Turns HDR pictures, as nonlinear BT.2020 RGB48 from swscale, into 8-bit
 /// BGRA for an SDR screen.
@@ -47,6 +45,8 @@ pub struct ToneMapper {
     /// Dolby Vision's curve for the shot, which fits pictures if given,
     /// before HDR10+'s.
     shot: Shot,
+    /// Plays' curve, which fits pictures by neither.
+    plays: Plays,
 }
 
 impl ToneMapper {
@@ -59,6 +59,7 @@ impl ToneMapper {
             peak: None,
             curve: Curve::default(),
             shot: Shot::default(),
+            plays: Plays::default(),
         }
     }
 
@@ -80,19 +81,26 @@ impl ToneMapper {
     /// (`peak_nits`), if it's known.
     pub fn set_peak(&mut self, nits: Option<f32>) {
         self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
+        self.plays.set(self.plays.curve, nits);
     }
 
     /// Fit pictures from now on by HDR10+'s curve for their scene, if
-    /// given, rather than to their peak.
+    /// given, rather than by Plays' curve.
     pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
         self.curve.set(curve);
     }
 
     /// Fit pictures from now on by Dolby Vision's curve for their shot and
-    /// its trims for an SDR screen, if given, rather than HDR10+'s or to
-    /// their peak.
+    /// its trims for an SDR screen, if given, rather than HDR10+'s or
+    /// Plays' curve.
     pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
         self.shot.set(curve);
+    }
+
+    /// Fit pictures from now on by `curve` where neither of their video's
+    /// own curves does: Reinhard's to their peak at first.
+    pub fn set_tone_curve(&mut self, curve: ToneCurve) {
+        self.plays.set(curve, self.plays.peak);
     }
 
     /// Apply `gamma` (see `apply_gamma`) to pictures from now on. For an
@@ -171,6 +179,8 @@ pub struct TvMapper {
     /// Dolby Vision's curve for the shot, which fits pictures if given,
     /// before HDR10+'s.
     shot: Shot,
+    /// Plays' curve, which fits pictures by neither.
+    plays: Plays,
 }
 
 impl Default for TvMapper {
@@ -187,6 +197,7 @@ impl TvMapper {
             peak: None,
             curve: Curve::default(),
             shot: Shot::default(),
+            plays: Plays::default(),
         }
     }
 
@@ -194,19 +205,26 @@ impl TvMapper {
     /// (`peak_nits`), if it's known.
     pub fn set_peak(&mut self, nits: Option<f32>) {
         self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
+        self.plays.set(self.plays.curve, nits);
     }
 
     /// Fit pictures from now on by HDR10+'s curve for their scene, if
-    /// given, rather than to their peak.
+    /// given, rather than by Plays' curve.
     pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
         self.curve.set(curve);
     }
 
     /// Fit pictures from now on by Dolby Vision's curve for their shot and
-    /// its trims for an SDR TV, if given, rather than HDR10+'s or to their
-    /// peak.
+    /// its trims for an SDR TV, if given, rather than HDR10+'s or Plays'
+    /// curve.
     pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
         self.shot.set(curve);
+    }
+
+    /// Fit pictures from now on by `curve` where neither of their video's
+    /// own curves does: Reinhard's to their peak at first.
+    pub fn set_tone_curve(&mut self, curve: ToneCurve) {
+        self.plays.set(curve, self.plays.peak);
     }
 
     /// A row of RGB48LE pixels in PQ or HLG (`transfer`), nonlinear BT.2020
@@ -278,6 +296,49 @@ impl Shot {
         if self.curve.as_ref() != curve {
             self.curve = curve.copied();
             self.table = curve.map(ShotTable::new);
+        }
+    }
+}
+
+/// Plays' curve a mapper fits pictures by, where neither of their video's
+/// own does: Reinhard's past its knee, else looked up in a table for an
+/// SDR screen, made again only when the curve or the video's peak changes.
+struct Plays {
+    curve: ToneCurve,
+    /// The video's peak, in nits, if it's known.
+    peak: Option<f32>,
+    /// Reinhard's knee: a share of SDR white.
+    knee: f32,
+    table: Option<LightTable>,
+}
+
+impl Default for Plays {
+    fn default() -> Self {
+        Self {
+            curve: ToneCurve::Reinhard,
+            peak: None,
+            knee: crate::KNEE,
+            table: None,
+        }
+    }
+}
+
+impl Plays {
+    fn set(&mut self, curve: ToneCurve, peak: Option<f32>) {
+        let table_changed = self.table.is_some() && peak != self.peak;
+        if curve == self.curve && !table_changed {
+            self.peak = peak;
+            return;
+        }
+        self.curve = curve;
+        self.peak = peak;
+        match curve.fitted(1.0, peak) {
+            Fit::Reinhard(knee) => {
+                self.knee = knee;
+                self.table = None;
+            }
+            Fit::Bt2390(fit) => self.table = Some(LightTable::new(|light| fit.light(light))),
+            Fit::Shot(fit) => self.table = Some(LightTable::new(|light| fit.light(light))),
         }
     }
 }
@@ -412,7 +473,13 @@ impl Encoding for Srgb<'_> {
 
     #[inline(always)]
     fn encode(&self, light: &Block, out: &mut [[u8; 4]; BLOCK]) {
-        let steps = fitted(light, self.0.peak, &self.0.curve, &self.0.shot);
+        let steps = fitted(
+            light,
+            self.0.peak,
+            &self.0.curve,
+            &self.0.shot,
+            &self.0.plays,
+        );
         for (i, out) in out.iter_mut().enumerate() {
             let byte = |c: usize| self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize];
             *out = [byte(2), byte(1), byte(0), 255];
@@ -429,7 +496,13 @@ impl Encoding for Bt1886<'_> {
 
     #[inline(always)]
     fn encode(&self, light: &Block, out: &mut [[u8; 6]; BLOCK]) {
-        let steps = fitted(light, self.0.peak, &self.0.curve, &self.0.shot);
+        let steps = fitted(
+            light,
+            self.0.peak,
+            &self.0.curve,
+            &self.0.shot,
+            &self.0.plays,
+        );
         for (i, out) in out.iter_mut().enumerate() {
             let sample = |c: usize| {
                 self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize].to_le_bytes()
@@ -468,41 +541,74 @@ impl Encoding for Pq<'_> {
 
 /// Linear BT.2020 light, relative to SDR white, fitted to SDR: in BT.709,
 /// by Dolby Vision's `shot` curve, if given, else under SDR white by
-/// HDR10+'s `curve` for the scene, if given, or by the tone curve
-/// (`tone_map`) to the video's `peak`, as each channel's step in an
-/// encoding table.
+/// HDR10+'s `curve` for the scene, if given, or by Plays' curve: looked
+/// up in its table, or Reinhard's (`reinhard`) to the video's `peak`; as
+/// each channel's step in an encoding table.
 #[inline(always)]
-fn fitted(light: &Block, peak: Option<f32>, curve: &Curve, shot: &Shot) -> [[i32; BLOCK]; 3] {
+fn fitted(
+    light: &Block,
+    peak: Option<f32>,
+    curve: &Curve,
+    shot: &Shot,
+    plays: &Plays,
+) -> [[i32; BLOCK]; 3] {
     if let Some(shot) = &shot.table {
         return shot_curved(light, shot);
     }
     if let Some(curve) = &curve.table {
         return curved(light, curve);
     }
+    if let Some(table) = &plays.table {
+        return looked_up(light, table);
+    }
+    let knee = plays.knee;
+    let room = 1.0 - knee;
     match peak {
         Some(peak) => {
             // How many rooms past the knee the peak is: one if it fits.
-            let white = ((peak - KNEE) / ROOM).max(1.0);
+            let white = ((peak - knee) / room).max(1.0);
             let over = 1.0 / (white * white);
-            eased(light, |past| {
+            eased(light, knee, |past| {
                 (past * (1.0 + past * over) / (1.0 + past)).min(1.0)
             })
         }
-        None => eased(light, |past| 1.0 - exp_neg(past)),
+        None => eased(light, knee, |past| 1.0 - exp_neg(past)),
     }
 }
 
-/// As `fitted`, the tone curve eased past the knee by `eased`, of how many
-/// rooms past it a pixel is (see `tone_curve`).
+/// As `fitted`, Reinhard's curve eased past `knee` by `eased`, of how many
+/// rooms past it a pixel is (see `reinhard`).
 #[inline(always)]
-fn eased(light: &Block, eased: impl Fn(f32) -> f32) -> [[i32; BLOCK]; 3] {
+fn eased(light: &Block, knee: f32, eased: impl Fn(f32) -> f32) -> [[i32; BLOCK]; 3] {
+    let room = 1.0 - knee;
+    let per_room = 1.0 / room;
     let mut steps = [[0i32; BLOCK]; 3];
     for i in 0..BLOCK {
         let rgb = bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]);
         let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
-        let past = (brightest - KNEE) * (1.0 / ROOM);
-        let scale = if brightest > KNEE {
-            (KNEE + ROOM * eased(past)) / brightest
+        let past = (brightest - knee) * per_room;
+        let scale = if brightest > knee {
+            (knee + room * eased(past)) / brightest
+        } else {
+            1.0
+        };
+        for (steps, c) in steps.iter_mut().zip(rgb) {
+            steps[i] = nearest(unit(c * scale) * ENCODE_STEPS as f32);
+        }
+    }
+    steps
+}
+
+/// As `fitted`, by Plays' curve: the brightest channel looked up in its
+/// table, the others scaled with it.
+#[inline(always)]
+fn looked_up(light: &Block, table: &LightTable) -> [[i32; BLOCK]; 3] {
+    let mut steps = [[0i32; BLOCK]; 3];
+    for i in 0..BLOCK {
+        let rgb = bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]);
+        let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
+        let scale = if brightest > 0.0 {
+            table.tone(brightest) / brightest
         } else {
             1.0
         };

@@ -24,7 +24,9 @@ use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::block::speed::{SPEEDS, speed_text};
 use crate::cast::{Casting, Device, Shows};
 use crate::files;
+use crate::media::hdr::ToneCurve;
 use crate::media::output::DeviceInfo;
+use crate::media::picture::Tone;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
@@ -271,12 +273,13 @@ fn video_menu(state: &MenuState) -> Menu {
         )),
         MenuItem::submenu(crop_menu(state.state("block.video.set_crop"), state)),
     ]);
+    menu.extend(items(&["", "block.video.reset_picture", ""], state));
+    menu.push(MenuItem::submenu(tone_menu(
+        state.state("block.video.set_tone_mapping"),
+        state,
+    )));
     menu.extend(items(
         &[
-            "",
-            "block.video.reset_picture",
-            "",
-            "block.video.tone_mapping.toggle",
             "",
             "block.video.take_screenshot",
             "",
@@ -656,6 +659,36 @@ fn aspect_menu(aspect: &Value, state: &MenuState) -> Menu {
                     .checked(*aspect == named(ratio))
             })
             .chain(items(&["", "block.video.next_aspect_ratio"], state))
+            .collect(),
+    }
+}
+
+/// The ways to tone map HDR, the block in front's, `tone` (by key),
+/// checked: the video's own curves, then Plays'; then Next and Previous
+/// Tone Mapping.
+fn tone_menu(tone: &Value, state: &MenuState) -> Menu {
+    Menu {
+        name: title("block.video.set_tone_mapping").into(),
+        items: Tone::all()
+            .map(|each| {
+                let name = match each {
+                    Tone::Own => "Video",
+                    Tone::Curve(ToneCurve::Bt2390) => "BT.2390",
+                    Tone::Curve(ToneCurve::DolbyStatic) => "Dolby Static",
+                    Tone::Curve(ToneCurve::DolbyStatic203) => "Dolby Static, 203 Nits",
+                    Tone::Curve(ToneCurve::Reinhard) => "Reinhard",
+                };
+                MenuItem::action(name, video::set_tone_mapping(each))
+                    .checked(tone.as_str() == Some(each.key()))
+            })
+            .chain(items(
+                &[
+                    "",
+                    "block.video.next_tone_mapping",
+                    "block.video.previous_tone_mapping",
+                ],
+                state,
+            ))
             .collect(),
     }
 }

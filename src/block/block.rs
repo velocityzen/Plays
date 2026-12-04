@@ -18,6 +18,7 @@ use crate::api::{self, Id, Invocation, Run};
 use crate::block::framing::{Adjustments, Framing};
 use crate::media::decoder::MediaInfo;
 use crate::media::picking::{Carried, Picked, Wanted};
+use crate::media::picture::SharedTone;
 use crate::media::player::Tick;
 use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 use crate::progress::{self, Kept, Note};
@@ -82,6 +83,9 @@ pub struct Block {
     carried: Carried,
     /// How the picture is turned, reshaped and cropped.
     pub(super) adjustments: Adjustments,
+    /// How HDR is tone mapped, from one file to the next, shared with the
+    /// players that convert its pictures.
+    pub(super) tone: SharedTone,
     /// The console, while it shows: what keeps it up to date.
     pub(super) console: Option<Task<()>>,
     /// Picture in Picture, as the view drawing it says.
@@ -192,6 +196,9 @@ impl Block {
         let settings = cx.global::<Settings>();
         let wanted = wanted(&source, cx);
         let picked = wanted.picked;
+        // As Settings start blocks; H and Shift+H change it from there.
+        let tone = SharedTone::default();
+        tone.set(settings.tone_mapping);
         let playback = Playback::open(
             source,
             mixer,
@@ -203,6 +210,7 @@ impl Block {
                 hardware_decoding: settings.hardware_decoding,
                 live_recording: settings.live_recording(),
                 wanted,
+                tone: tone.clone(),
             },
         );
         Self {
@@ -221,6 +229,7 @@ impl Block {
             picked,
             carried: Carried::default(),
             adjustments: Adjustments::default(),
+            tone,
             console: None,
             picture_in_picture: PictureInPicture::Closed,
             sound: None,
@@ -409,6 +418,7 @@ impl Block {
             hardware_decoding: settings.hardware_decoding,
             live_recording: settings.live_recording(),
             wanted,
+            tone: self.tone.clone(),
         };
         let muted = player.is_muted();
         let pictures = self.playback.take_pictures();

@@ -27,8 +27,8 @@ use subtitles::render::{Places, paint_cues, picture_painter};
 
 use super::block::Block;
 use super::framing::{Adjustments, Framing};
-use crate::media::hdr::{self, Transfer};
-use crate::media::picture::rows;
+use crate::media::hdr::{self, ToneMapping, Transfer};
+use crate::media::picture::{self, Look, rows};
 use crate::media::still::{self, Still};
 use crate::media::{Orientation, Picture, Source};
 use crate::settings::{ScreenshotFormat, ScreenshotSettings, Settings, SubtitleStyle};
@@ -76,6 +76,7 @@ impl Block {
             position,
             orientation: info.orientation,
             adjustments: self.adjustments,
+            tone: self.tone_mapping(),
             subtitles: Subtitles {
                 cues,
                 style: settings.subtitles.clone(),
@@ -121,6 +122,8 @@ pub struct Request {
     /// How the file says to turn the picture, and how it was adjusted.
     pub orientation: Orientation,
     pub adjustments: Adjustments,
+    /// How HDR is tone mapped, as the block does.
+    pub tone: ToneMapping,
     pub subtitles: Subtitles,
     pub settings: ScreenshotSettings,
     pub folder: PathBuf,
@@ -151,8 +154,17 @@ pub enum Frame {
     Shown(Picture),
 }
 
-/// Decode the frame, draw it as it shows and save it. The file written.
+/// Decode the frame, draw it as it shows, HDR tone mapped as the block
+/// does, and save it. The file written.
 pub fn take(request: Request) -> Result<PathBuf> {
+    let look = Look {
+        gamma: [picture::gamma(false), picture::gamma(true)],
+        tone: request.tone,
+    };
+    picture::looking(look, || drawn_and_saved(&request))
+}
+
+fn drawn_and_saved(request: &Request) -> Result<PathBuf> {
     let settings = &request.settings;
     let still = match &request.frame {
         &Frame::Decoded {

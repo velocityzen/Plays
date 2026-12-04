@@ -94,7 +94,6 @@ fn the_shaders_have_the_same_constants() {
         assert_eq!(own("REFERENCE_WHITE_NITS"), REFERENCE_WHITE_NITS);
         assert_eq!(own("HLG_PEAK_NITS"), HLG_PEAK_NITS);
         assert_eq!(own("HLG_GAMMA"), HLG_GAMMA);
-        assert_eq!(own("TONE_KNEE"), KNEE);
 
         let pq = body(shader, pq);
         let coefficients = [("m1", PQ_M1), ("m2", PQ_M2), ("c1", PQ_C1)];
@@ -115,11 +114,24 @@ fn the_shaders_have_the_same_constants() {
 
 #[test]
 fn the_shaders_follow_a_shots_curve_with_the_same_constants() {
-    // Each shader: where it codes nits as PQ, and where it follows a
-    // shot's curve.
-    for (shader, encode, shot) in [
-        (METAL, "float nits_to_pq(", "float3 shot_tone_map("),
-        (WGSL, "fn yuv_nits_to_pq(", "fn yuv_shot_tone_map("),
+    // Each shader: where it codes nits as PQ, where it follows a shot's
+    // curve and BT.2390's, and how each reads its SDR white in nits from
+    // its parameters (`ShotFit::params`, `Bt2390::params`).
+    for (shader, encode, shot, bt2390, [shot_white, bt2390_white]) in [
+        (
+            METAL,
+            "float nits_to_pq(",
+            "float3 shot_tone_map(",
+            "float3 bt2390_tone_map(",
+            ["shot[14]", "curve[5]"],
+        ),
+        (
+            WGSL,
+            "fn yuv_nits_to_pq(",
+            "fn yuv_shot_tone_map(",
+            "fn yuv_bt2390_tone_map(",
+            ["yuv_param(shot, 14)", "yuv_param(curve, 5)"],
+        ),
     ] {
         let encode = body(shader, encode);
         let coefficients = [("m1", PQ_M1), ("m2", PQ_M2), ("c1", PQ_C1)];
@@ -131,7 +143,9 @@ fn the_shaders_follow_a_shots_curve_with_the_same_constants() {
         }
         assert!(encode.contains(&format!("nits / {PQ_PEAK_NITS:.1})")));
         let shot = body(shader, shot);
-        assert!(shot.contains(&format!("nits / {GRADED_WHITE_NITS:.1} / brightest")));
+        assert!(shot.contains(&format!("nits / {shot_white} / brightest")));
         assert_eq!(dotted(shot, "dot(fitted, "), shot::BT709_LUMA, "{shot}");
+        let bt2390 = body(shader, bt2390);
+        assert!(bt2390.contains(&format!("nits / {bt2390_white} / brightest")));
     }
 }

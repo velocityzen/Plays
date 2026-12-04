@@ -57,7 +57,8 @@ GPU-accelerated UI framework.
 - HDR10, HDR10+, HLG and Dolby Vision: brighter than SDR white on macOS,
   tone mapped elsewhere
 - HDR10+ and Dolby Vision tone mapped by their own curves for each scene,
-  Dolby Vision's trims too, or by Plays'
+  Dolby Vision's trims too; or by Plays' BT.2390, Dolby static or Reinhard
+  curves, each block its own, picked with H and Shift+H
 - Rotate, flip, aspect ratio and crop
 - Gamma for SDR and for HDR
 - Fit or fill

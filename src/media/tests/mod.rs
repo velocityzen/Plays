@@ -39,6 +39,7 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         hardware_decoding: false,
         live_recording: crate::settings::Settings::default().live_recording(),
         wanted: Wanted::default(),
+        tone: crate::media::picture::SharedTone::default(),
     }
 }
 
@@ -3486,7 +3487,8 @@ fn hdr_stills_keep_their_signal() {
     assert_eq!(sdr.hdr, None);
     assert_eq!(hdr.hdr, Some(Transfer::Pq));
     assert_eq!((hdr.width, hdr.height), (sdr.width, sdr.height));
-    let mapper = ToneMapper::new(Transfer::Pq);
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    mapper.set_tone_curve(crate::media::picture::tone_mapping().curve);
     let mut worst = 0;
     for (kept, shown) in hdr.pixels.iter().zip(&sdr.pixels).step_by(97) {
         let light = kept.map(|s| pq_to_nits(f32::from(s) / 65535.0) / REFERENCE_WHITE_NITS);

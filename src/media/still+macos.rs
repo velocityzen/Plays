@@ -8,7 +8,7 @@ use ffmpeg_next as ffmpeg;
 use super::{Still, dolby_vision, from_bgra, of_frame};
 use crate::media::dovi::Reshaping;
 use crate::media::hdr::{self, ToneMapper, Transfer, tone_mapped};
-use crate::media::picture::{Frame, gamma};
+use crate::media::picture::{self, Frame, gamma};
 
 /// The picture in `frame`'s surface, as `shown` says.
 pub fn shown(frame: &Frame, keep_hdr: bool) -> Result<Still> {
@@ -35,6 +35,7 @@ pub(super) fn reshaped(
     mapper.set_gamma(gamma(true));
     mapper.set_peak(reshaping.peak_nits());
     mapper.set_shot_curve(hdr::shot_curve(frame).as_ref());
+    mapper.set_tone_curve(picture::tone_mapping().curve);
     let rgb48: Vec<u8> = kept
         .pixels
         .iter()

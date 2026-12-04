@@ -5,6 +5,7 @@ use stream_server::Profile;
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
+use crate::media::hdr::{ToneCurve, ToneMapping};
 use crate::testing::fixture;
 
 #[test]
@@ -275,7 +276,7 @@ fn leaves_media_it_cant_change_as_it_is() {
             turns: 1,
             ..Adjustments::default()
         }),
-        video_tone_mapping: false,
+        tone: ToneMapping::default(),
     };
     worker.apply(changes(asked)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
@@ -291,18 +292,21 @@ fn leaves_media_it_cant_change_as_it_is() {
     assert_eq!(worker.request.adjustments, asked.adjustments);
 }
 
-/// Media with no PQ fitted to SDR has no curves to follow: asked to follow
-/// the video's own tone mapping, it's left as it is, what was asked kept.
+/// Media with no HDR fitted to SDR has nothing to tone map: asked to by
+/// another curve, it's left as it is, what was asked kept.
 #[test]
-fn leaves_media_without_pq_to_fit_as_it_is_for_its_own_tone_mapping() {
+fn leaves_media_without_hdr_to_fit_as_it_is_for_another_tone_curve() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
     let (mut worker, _) = worker(&fake, &device);
     let asked = Changes {
-        video_tone_mapping: true,
+        tone: ToneMapping {
+            own: false,
+            curve: ToneCurve::Reinhard,
+        },
         ..Changes::default()
     };
     worker.apply(changes(asked)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
-    assert!(worker.request.video_tone_mapping);
+    assert_eq!(worker.request.tone, asked.tone);
 }

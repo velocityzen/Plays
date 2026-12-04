@@ -10,6 +10,8 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::media::hdr::ToneCurve;
+use crate::media::picture::Tone;
 use crate::media::tracks;
 
 use super::{
@@ -81,6 +83,15 @@ pub const FITS: [(VideoFit, &str); 2] = [(VideoFit::Contain, "Fit"), (VideoFit::
 
 pub const VISUALIZERS: [(Visualizer, &str); 2] =
     [(Visualizer::None, "None"), (Visualizer::Speaker, "Speaker")];
+
+/// Plays' tone curves, by short names.
+pub const TONE_MAPPINGS: [(Tone, &str); 5] = [
+    (Tone::Own, "Video"),
+    (Tone::Curve(ToneCurve::Bt2390), "BT.2390"),
+    (Tone::Curve(ToneCurve::DolbyStatic), "Dolby"),
+    (Tone::Curve(ToneCurve::DolbyStatic203), "Dolby 203"),
+    (Tone::Curve(ToneCurve::Reinhard), "Reinhard"),
+];
 
 pub const RESOLUTIONS: [(MaxResolution, &str); 5] = [
     (MaxResolution::Original, "Full"),
@@ -311,10 +322,10 @@ const FIELDS: &[Field] = &[
     Field::new("sdr_gamma", "SDR gamma", "Video", range(&GAMMA_RANGE)),
     Field::new("hdr_gamma", "HDR gamma", "Video", range(&GAMMA_RANGE)),
     Field::new(
-        "video_tone_mapping",
-        "Video's own tone mapping",
+        "tone_mapping",
+        "Tone mapping",
         "Video",
-        Kind::Toggle,
+        Kind::Choice(|| choices(&TONE_MAPPINGS)),
     ),
     Field::new(
         "max_resolution",

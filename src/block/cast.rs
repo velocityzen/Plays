@@ -228,7 +228,7 @@ impl Block {
             subtitle_delay: player.subtitle_delay(),
             adjustments: info
                 .and_then(|info| picture_adjustments(&self.adjustments, info, settings)),
-            video_tone_mapping: settings.video_tone_mapping,
+            tone: self.tone_mapping(),
         }
     }
 

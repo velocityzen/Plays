@@ -26,3 +26,13 @@ fn a_still_is_at_nothing_else() {
         assert!(still_at(given).is_err(), "{given}");
     }
 }
+
+/// `--tone-mapping` names each way a block tone maps as its commands do.
+#[test]
+fn tone_mapping_is_named_as_commands_name_it() {
+    for tone in Tone::all() {
+        let named = ToneMapping::from_str(tone.key(), false).map(ToneMapping::tone);
+        assert_eq!(named, Ok(tone), "{}", tone.key());
+    }
+    assert_eq!(ToneMapping::value_variants().len(), Tone::all().count());
+}

@@ -1,4 +1,5 @@
-//! Video: how the picture fills its block, its gamma, and decoding.
+//! Video: how the picture fills its block, its gamma and tone mapping, and
+//! decoding.
 
 use gpui::{AnyElement, Context, Window};
 
@@ -58,15 +59,15 @@ impl Pane for VideoPane {
                         gamma_slider(view, "hdr-gamma", "hdr_gamma", hdr_gamma),
                     ),
                     row(
-                        "Video's own tone mapping",
+                        "Tone mapping",
                         Some(
-                            "Fit HDR10+ and Dolby Vision to the screen by the curves \
-                             made for each scene, with Dolby Vision's trims, rather than \
-                             Plays' own. For every open video."
+                            "How HDR fits the screen in every video at first. Video follows \
+                             the video's own curves, Dolby Vision's or HDR10+'s, and BT.2390 \
+                             where it has none. H and Shift+H go through them in each video."
                                 .into(),
                         ),
-                        Switch::new("video-tone-mapping", s.video_tone_mapping)
-                            .on_toggle(|&on, _, cx| set("video_tone_mapping", on, cx)),
+                        Segmented::new("tone-mapping", &fields::TONE_MAPPINGS, s.tone_mapping)
+                            .on_select(|&v, _, cx| set("tone_mapping", v, cx)),
                     ),
                 ],
             ),

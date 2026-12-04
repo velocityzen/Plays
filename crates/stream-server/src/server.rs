@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use ::hdr::ToneMapping;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use socket2::{Domain, Protocol, Socket, Type};
@@ -57,11 +58,11 @@ pub struct CastRequest {
     /// What's done to the picture, where the video can be re-encoded for
     /// it.
     pub adjustments: Option<Adjustments>,
-    /// PQ fitted to SDR as it's re-encoded follows the video's own tone
-    /// mapping, where it gives it, rather than the tone curve to its peak:
-    /// Dolby Vision's curve for each shot, with its trims, else HDR10+'s
-    /// for each scene.
-    pub video_tone_mapping: bool,
+    /// How HDR is fitted to SDR as it's re-encoded: by the video's own
+    /// curves, where it gives them and this says (Dolby Vision's for each
+    /// shot, with its trims, else HDR10+'s for each scene), else by one of
+    /// Plays' curves.
+    pub tone: ToneMapping,
     /// How text subtitles are drawn into the video, where they are: where
     /// it's re-encoded, and re-encoding it for them where the device can't
     /// show them as here, or always, if it says so. Without it, they're
@@ -82,7 +83,7 @@ impl CastRequest {
             audio_delay: 0.0,
             subtitle_delay: 0.0,
             adjustments: None,
-            video_tone_mapping: false,
+            tone: ToneMapping::default(),
             text: None,
         }
     }

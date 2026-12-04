@@ -25,7 +25,7 @@ pub const GRADED_WHITE_NITS: f32 = 100.0;
 pub const SHOT_PARAMS: usize = 16;
 
 /// A screen's black, in nits.
-const BLACK_NITS: f64 = 0.005;
+pub(crate) const BLACK_NITS: f64 = 0.005;
 
 /// BT.709's luma weights of R, G and B, which saturation is measured
 /// against.
@@ -273,6 +273,8 @@ pub struct ShotFit {
     pub trims: [f32; 5],
     /// The screen's peak relative to its SDR white.
     pub peak_light: f32,
+    /// The screen's SDR white, in nits.
+    pub white: f32,
 }
 
 impl ShotFit {
@@ -293,16 +295,17 @@ impl ShotFit {
     }
 
     /// Light relative to SDR white, as the shaders have it (203 nits),
-    /// fitted to the screen relative to its SDR white (100 nits), before
-    /// saturation.
+    /// fitted to the screen relative to its SDR white (Dolby's 100 nits, as
+    /// `fit` fits it), before saturation.
     pub fn light(&self, light: f32) -> f32 {
         let x = crate::nits_to_pq(light * REFERENCE_WHITE_NITS);
-        pq_to_nits(self.signal(x)) / GRADED_WHITE_NITS
+        pq_to_nits(self.signal(x)) / self.white
     }
 
     /// For the shaders: 1; the shot's darkest and brightest signals; the
     /// curve's coefficients; the screen's black and peak signals; the
-    /// trims; the screen's peak relative to its SDR white; then 0s.
+    /// trims; the screen's peak relative to its SDR white; that white, in
+    /// nits; then a 0.
     pub fn params(&self) -> [f32; SHOT_PARAMS] {
         let mut params = [0.0; SHOT_PARAMS];
         params[0] = 1.0;
@@ -311,6 +314,7 @@ impl ShotFit {
         params[6..8].copy_from_slice(&self.target);
         params[8..13].copy_from_slice(&self.trims);
         params[13] = self.peak_light;
+        params[14] = self.white;
         params
     }
 }
@@ -318,8 +322,20 @@ impl ShotFit {
 /// A shot of `shot`'s darkest, average and brightest PQ signals, mastered
 /// at a peak of `mastered`, with `trims` (each its display's peak signal,
 /// then its values, the dimmest first), fitted to a screen whose peak is
-/// `display` nits. In f64 from the f32s given, as vendor/gpui fits it.
+/// `display` nits, its SDR white Dolby's 100. In f64 from the f32s given, as
+/// vendor/gpui fits it.
 pub fn fit(shot: [f32; 3], mastered: f32, trims: &[[f32; 6]], display: f32) -> ShotFit {
+    fit_under(shot, mastered, trims, display, GRADED_WHITE_NITS)
+}
+
+/// As `fit`, to a screen whose SDR white is `white` nits.
+pub(crate) fn fit_under(
+    shot: [f32; 3],
+    mastered: f32,
+    trims: &[[f32; 6]],
+    display: f32,
+    white: f32,
+) -> ShotFit {
     let [low, mid, high] = shot.map(f64::from);
     let black = pq_signal(BLACK_NITS);
     let peak = pq_signal(f64::from(display)).max(black + 4.0 * STEP);
@@ -346,7 +362,8 @@ pub fn fit(shot: [f32; 3], mastered: f32, trims: &[[f32; 6]], display: f32) -> S
         coefficients: [y1 as f32, c2 as f32, c3 as f32],
         target: [black as f32, peak as f32],
         trims: trims_at(trims, f64::from(mastered), peak),
-        peak_light: (pq_nits(peak) / f64::from(GRADED_WHITE_NITS)) as f32,
+        peak_light: (pq_nits(peak) / f64::from(white)) as f32,
+        white,
     }
 }
 
@@ -390,7 +407,7 @@ fn trims_at(trims: &[[f32; 6]], mastered: f64, target: f64) -> [f32; 5] {
 }
 
 /// PQ's inverse EOTF in f64: nits to a signal in 0..=1.
-fn pq_signal(nits: f64) -> f64 {
+pub(crate) fn pq_signal(nits: f64) -> f64 {
     let [m1, m2, c1, c2, c3] = [PQ_M1, PQ_M2, PQ_C1, PQ_C2, PQ_C3].map(f64::from);
     let y = (nits / f64::from(PQ_PEAK_NITS)).clamp(0.0, 1.0).powf(m1);
     ((c1 + c2 * y) / (1.0 + c3 * y)).powf(m2)

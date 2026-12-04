@@ -1,7 +1,7 @@
 //! `plays screenshot`: a frame of a video saved as Plays saves screenshots,
 //! read and converted with FFmpeg in this process, as `plays info` reads,
 //! without asking Plays. Settings give what the command line doesn't: the
-//! format, the gamma, whose tone mapping, whether HDR is kept.
+//! format, the gamma, the tone curve, whether HDR is kept.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -51,13 +51,13 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
             "HDR is kept only in a PNG: name a .png file, or add --sdr".into(),
         ));
     }
+    // As Settings start a block, unless asked.
+    let tone = asked
+        .tone_mapping
+        .map_or(settings.tone_mapping, ToneMapping::tone);
     let look = Look {
         gamma: settings.gamma(),
-        video_tone_mapping: asked
-            .tone_mapping
-            .map_or(settings.video_tone_mapping, |whose| {
-                whose == ToneMapping::Video
-            }),
+        tone: tone.mapping(),
     };
     let source = Source::from_arg(PathBuf::from(&asked.path));
     let mut shots = settings.screenshots;

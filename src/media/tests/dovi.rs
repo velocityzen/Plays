@@ -69,8 +69,8 @@ fn renders_planes_through_the_tone_mapper() {
     };
     assert_eq!(a, 255);
     assert!(r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1, "{out:?}");
-    // Reference white comes out just under SDR white, as for HDR10.
-    assert!((235..=250).contains(&g), "{out:?}");
+    // Reference white comes out under SDR white, as for HDR10.
+    assert!((228..=238).contains(&g), "{out:?}");
     assert!((pq_to_nits(white) - REFERENCE_WHITE_NITS).abs() < 1.0);
 }
 
@@ -107,8 +107,8 @@ fn renders_a_known_frame() {
     let frame: [([u16; 3], [u8; 3]); 8] = [
         // Black.
         ([0, 464, 464], [0, 0, 0]),
-        // Reference white, just under SDR white as for HDR10.
-        ([833, 464, 464], [245, 244, 243]),
+        // Reference white, under SDR white as for HDR10.
+        ([833, 464, 464], [234, 233, 232]),
         // Grey at 20 nits.
         ([366, 464, 464], [89, 89, 88]),
         // A skin tone, BT.709 (60, 40, 30) nits.
@@ -120,7 +120,7 @@ fn renders_a_known_frame() {
         // BT.709 blue at 20 nits.
         ([214, 418, 304], [0, 0, 88]),
         // Yellow at 400 nits, well over SDR white.
-        ([866, 423, 632], [255, 255, 0]),
+        ([866, 423, 632], [252, 252, 0]),
     ];
     let codes: Vec<_> = frame.iter().map(|(codes, _)| *codes).collect();
     let rendered = render_codes(&codes, 4);

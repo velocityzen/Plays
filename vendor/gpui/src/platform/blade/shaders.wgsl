@@ -1551,9 +1551,14 @@ struct YuvParams {
     // Dolby Vision's curve for the shot fitted to SDR white, as gpui's
     // ShotCurve::shader_params: 1, 0 without one; the shot's darkest and
     // brightest PQ signals; the curve's coefficients; the screen's black
-    // and peak signals; the trims; the screen's peak relative to SDR
-    // white.
+    // and peak signals; the trims; the screen's peak relative to its SDR
+    // white; that white in nits.
     shot_curve: array<vec4<f32>, 4>,
+    // Plays' curve fitted to SDR white, which tone maps by neither, as
+    // gpui's ToneCurve::shader_params: 1 for Reinhard's, then its knee; 2
+    // for BT.2390's, then its parameters; 3 for ST 2094-10's, then the
+    // rest of a shot's.
+    tone_curve: array<vec4<f32>, 4>,
 }
 
 var<uniform> yuv_params: YuvParams;
@@ -1641,7 +1646,6 @@ fn yuv_apply_gamma(signal: vec3<f32>, gamma: f32) -> vec3<f32> {
 const YUV_REFERENCE_WHITE_NITS: f32 = 203.0;
 const YUV_HLG_PEAK_NITS: f32 = 1000.0;
 const YUV_HLG_GAMMA: f32 = 1.2;
-const YUV_TONE_KNEE: f32 = 0.75;
 
 // e^x − 1 for x in −0.21..=0, which WGSL has no function for: its series
 // to x⁶, within 1.5e-8 of it there.
@@ -1671,22 +1675,22 @@ fn yuv_hlg_to_nits(signal: vec3<f32>) -> vec3<f32> {
     return YUV_HLG_PEAK_NITS * pow(max(luma, 0.0), YUV_HLG_GAMMA - 1.0) * scene;
 }
 
-// The brightest channel is rolled off toward SDR white past the knee,
-// reaching it at the video's peak (relative to SDR white) if that's known
-// (above 0), and the others scale with it.
-fn yuv_tone_map(rgb: vec3<f32>, peak: f32) -> vec3<f32> {
+// Reinhard's: the brightest channel is rolled off toward SDR white past
+// the knee, reaching it at the video's peak (relative to SDR white) if
+// that's known (above 0), and the others scale with it.
+fn yuv_tone_map(rgb: vec3<f32>, knee: f32, peak: f32) -> vec3<f32> {
     let brightest = max(rgb.r, max(rgb.g, rgb.b));
-    if (brightest <= YUV_TONE_KNEE) {
+    if (brightest <= knee) {
         return rgb;
     }
-    let room = 1.0 - YUV_TONE_KNEE;
-    let past = (brightest - YUV_TONE_KNEE) / room;
+    let room = 1.0 - knee;
+    let past = (brightest - knee) / room;
     var eased = 1.0 - exp(-past);
     if (peak > 0.0) {
-        let white = max((peak - YUV_TONE_KNEE) / room, 1.0);
+        let white = max((peak - knee) / room, 1.0);
         eased = min(past * (1.0 + past / (white * white)) / (1.0 + past), 1.0);
     }
-    return rgb * ((YUV_TONE_KNEE + room * eased) / brightest);
+    return rgb * ((knee + room * eased) / brightest);
 }
 
 // The scene curve's float `i`.
@@ -1745,33 +1749,34 @@ fn yuv_nits_to_pq(nits: f32) -> f32 {
     return pow((c1 + c2 * y) / (1.0 + c3 * y), m2);
 }
 
-// The shot curve's float `i`.
-fn yuv_shot_curve_at(i: i32) -> f32 {
-    return yuv_params.shot_curve[i / 4][i % 4];
+// Float `i` of sixteen parameters.
+fn yuv_param(params: array<vec4<f32>, 4>, i: i32) -> f32 {
+    var values = params;
+    return values[i / 4][i % 4];
 }
 
 // Light relative to SDR white by Dolby Vision's curve for the shot and its
-// trims, as Plays' crates/hdr/src/shot.rs: the brightest channel's PQ
-// signal through the curve, then the trims between the screen's black and
-// peak, the others scaled with it; then the colors' saturation (SMPTE ST
-// 2094-10's equation 9). Relative to the screen's SDR white, which Dolby
-// grades at 100 nits.
-fn yuv_shot_tone_map(rgb: vec3<f32>) -> vec3<f32> {
+// trims, `shot`, as Plays' crates/hdr/src/shot.rs: the brightest channel's
+// PQ signal through the curve, then the trims between the screen's black
+// and peak, the others scaled with it; then the colors' saturation (SMPTE
+// ST 2094-10's equation 9). Relative to the screen's SDR white, which
+// Dolby grades at 100 nits.
+fn yuv_shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 4>) -> vec3<f32> {
     let brightest = max(rgb.r, max(rgb.g, rgb.b));
     if (brightest <= 0.0) {
         return rgb;
     }
-    let low = yuv_shot_curve_at(1);
-    let x = clamp(yuv_nits_to_pq(brightest * YUV_REFERENCE_WHITE_NITS), low, yuv_shot_curve_at(2));
+    let low = yuv_param(shot, 1);
+    let x = clamp(yuv_nits_to_pq(brightest * YUV_REFERENCE_WHITE_NITS), low, yuv_param(shot, 2));
     let u = x - low;
-    let black = yuv_shot_curve_at(6);
-    let peak = yuv_shot_curve_at(7);
+    let black = yuv_param(shot, 6);
+    let peak = yuv_param(shot, 7);
     let range = peak - black;
-    let y = clamp((yuv_shot_curve_at(3) + yuv_shot_curve_at(4) * u) / (1.0 + yuv_shot_curve_at(5) * u), black, peak);
-    let trimmed = pow(saturate(yuv_shot_curve_at(8) * (y - black) / range + yuv_shot_curve_at(9)), yuv_shot_curve_at(10));
+    let y = clamp((yuv_param(shot, 3) + yuv_param(shot, 4) * u) / (1.0 + yuv_param(shot, 5) * u), black, peak);
+    let trimmed = pow(saturate(yuv_param(shot, 8) * (y - black) / range + yuv_param(shot, 9)), yuv_param(shot, 10));
     let nits = yuv_pq_to_nits(vec3<f32>(black + trimmed * range)).x;
-    let fitted = rgb * (nits / 100.0 / brightest);
-    let gain = yuv_shot_curve_at(12);
+    let fitted = rgb * (nits / yuv_param(shot, 14) / brightest);
+    let gain = yuv_param(shot, 12);
     if (gain == 0.0) {
         return fitted;
     }
@@ -1779,9 +1784,39 @@ fn yuv_shot_tone_map(rgb: vec3<f32>) -> vec3<f32> {
     if (luminance <= 0.0) {
         return fitted;
     }
-    let ratio = (1.0 + yuv_shot_curve_at(11)) * fitted / luminance;
-    let saturated = min(fitted * pow(max(ratio, vec3<f32>(1e-30)), vec3<f32>(gain)), vec3<f32>(yuv_shot_curve_at(13)));
+    let ratio = (1.0 + yuv_param(shot, 11)) * fitted / luminance;
+    let saturated = min(fitted * pow(max(ratio, vec3<f32>(1e-30)), vec3<f32>(gain)), vec3<f32>(yuv_param(shot, 13)));
     return select(fitted, saturated, ratio > vec3<f32>(0.0));
+}
+
+// Light relative to SDR white by BT.2390's EETF, `curve`, as Plays'
+// crates/hdr/src/profile.rs: the brightest channel's PQ signal, relative to
+// the video's peak's, left alone up to the knee, then Hermite's spline to
+// the screen's peak, black raised to the screen's; the others scaled with
+// it.
+fn yuv_bt2390_tone_map(rgb: vec3<f32>, curve: array<vec4<f32>, 4>) -> vec3<f32> {
+    let brightest = max(rgb.r, max(rgb.g, rgb.b));
+    if (brightest <= 0.0) {
+        return rgb;
+    }
+    let peak = yuv_param(curve, 1);
+    let black = yuv_param(curve, 2);
+    let top = yuv_param(curve, 3);
+    let knee = yuv_param(curve, 4);
+    let e1 = yuv_nits_to_pq(brightest * YUV_REFERENCE_WHITE_NITS) / peak;
+    var e2 = top;
+    if (e1 < knee) {
+        e2 = e1;
+    } else if (e1 < 1.0) {
+        let t = (e1 - knee) / (1.0 - knee);
+        let t2 = t * t;
+        let t3 = t2 * t;
+        e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) + (-2.0 * t3 + 3.0 * t2) * top;
+    }
+    e2 = min(e2, top);
+    let e3 = e2 + black * pow(max(1.0 - e2, 0.0), 4.0);
+    let nits = yuv_pq_to_nits(vec3<f32>(e3 * peak)).x;
+    return rgb * (nits / yuv_param(curve, 5) / brightest);
 }
 
 fn yuv_srgb_encode(linear: vec3<f32>) -> vec3<f32> {
@@ -1816,12 +1851,17 @@ fn fs_yuv(input: YuvVarying) -> @location(0) vec4<f32> {
         }
         let rgb = (yuv_params.to_srgb_primaries * vec4<f32>(light, 0.0)).rgb;
         var fitted: vec3<f32>;
-        if (yuv_shot_curve_at(0) > 0.0) {
-            fitted = yuv_shot_tone_map(rgb);
+        let tone = yuv_params.tone_curve[0].x;
+        if (yuv_params.shot_curve[0].x > 0.0) {
+            fitted = yuv_shot_tone_map(rgb, yuv_params.shot_curve);
         } else if (yuv_scene_curve_at(0) > 0.0) {
             fitted = yuv_scene_tone_map(rgb);
+        } else if (tone == 3.0) {
+            fitted = yuv_shot_tone_map(rgb, yuv_params.tone_curve);
+        } else if (tone == 2.0) {
+            fitted = yuv_bt2390_tone_map(rgb, yuv_params.tone_curve);
         } else {
-            fitted = yuv_tone_map(rgb, yuv_params.peak_nits / YUV_REFERENCE_WHITE_NITS);
+            fitted = yuv_tone_map(rgb, yuv_params.tone_curve[0].y, yuv_params.peak_nits / YUV_REFERENCE_WHITE_NITS);
         }
         encoded = yuv_srgb_encode(saturate(fitted));
     }

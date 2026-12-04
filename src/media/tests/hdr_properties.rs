@@ -67,3 +67,20 @@ fn gpui_fits_a_shots_curve_as_the_hdr_crate_does(tc: TestCase) {
     let hdr = curve.fitted(display).params();
     assert_eq!(gpui.map(f32::to_bits), hdr.map(f32::to_bits), "{curve:?}");
 }
+
+/// gpui's shaders are given what the `hdr` crate fits Plays' curves to: the
+/// same numbers, to the bit, for any of them, any headroom macOS gives and
+/// any video's peak, or none.
+#[hegel::test]
+fn gpui_fits_plays_curves_as_the_hdr_crate_does(tc: TestCase) {
+    let curve = ToneCurve::ALL[tc.draw(
+        gs::integers::<usize>()
+            .min_value(0)
+            .max_value(ToneCurve::ALL.len() - 1),
+    )];
+    let headroom = tc.draw(gs::floats::<f32>().min_value(1.0).max_value(16.0));
+    let peak = tc.draw(gs::booleans()).then(|| nits(&tc));
+    let gpui = gpui_tone_curve(curve).shader_params(headroom, peak);
+    let hdr = curve.params(headroom, peak);
+    assert_eq!(gpui.map(f32::to_bits), hdr.map(f32::to_bits), "{curve:?}");
+}

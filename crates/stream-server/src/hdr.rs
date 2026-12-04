@@ -14,7 +14,7 @@ use std::ptr::NonNull;
 
 #[cfg(test)]
 pub(crate) use ::hdr::TV_GAMMA;
-use ::hdr::{Reshaping, SceneCurve, ShotCurve, Transfer, TvMapper, peak_nits};
+use ::hdr::{Reshaping, SceneCurve, ShotCurve, ToneMapping, Transfer, TvMapper, peak_nits};
 use ffmpeg::format::Pixel;
 use ffmpeg::util::color;
 use ffmpeg::{ffi, frame};
@@ -94,10 +94,10 @@ pub(crate) struct Converter {
     from_rgb: Option<Scaler>,
     /// Converts the rows.
     mapper: TvMapper,
-    /// HDR fitted to SDR follows the video's own tone mapping, where it
-    /// gives it: Dolby Vision's curve for each shot, else HDR10+'s for each
-    /// scene.
-    pub(crate) video_tone_mapping: bool,
+    /// How HDR is fitted to SDR: by the video's own curves, where it gives
+    /// them and this says (Dolby Vision's for each shot, else HDR10+'s for
+    /// each scene), else by one of Plays'.
+    tone: ToneMapping,
     /// Dolby Vision's samples, reshaped into `rgb`.
     planes: frame::Video,
     rgb: frame::Video,
@@ -107,19 +107,29 @@ pub(crate) struct Converter {
 unsafe impl Send for Converter {}
 
 impl Default for Converter {
+    /// Fitting HDR to SDR by the video's own curves, else by Plays' first,
+    /// till `set_tone` says otherwise.
     fn default() -> Self {
-        Self {
+        let mut converter = Self {
             to_work: None,
             from_rgb: None,
             mapper: TvMapper::new(),
-            video_tone_mapping: false,
+            tone: ToneMapping::default(),
             planes: frame::Video::empty(),
             rgb: frame::Video::empty(),
-        }
+        };
+        converter.set_tone(ToneMapping::default());
+        converter
     }
 }
 
 impl Converter {
+    /// Fit HDR to SDR as `tone` says from the next frame on.
+    pub(crate) fn set_tone(&mut self, tone: ToneMapping) {
+        self.tone = tone;
+        self.mapper.set_tone_curve(tone.curve);
+    }
+
     /// `from` converted as `conversion` says into `to`, at its size and in
     /// its format, which it's tagged in: BT.709 for SDR, BT.2020 and PQ for
     /// HDR10.
@@ -142,7 +152,7 @@ impl Converter {
             conversion,
             Conversion::ToSdr(_) | Conversion::Reshaped { hdr10: false, .. }
         );
-        let (scene, shot) = if fitted && self.video_tone_mapping {
+        let (scene, shot) = if fitted && self.tone.own {
             (SceneCurve::of(from), ShotCurve::of(from))
         } else {
             (None, None)

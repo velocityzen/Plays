@@ -1924,6 +1924,10 @@ pub(crate) struct PaintSurface {
     /// it, before HDR10+'s.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub shot_curve: Option<crate::ShotCurve>,
+    /// Plays: Plays' curve, which the frame is drawn by where neither of
+    /// those draws it.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pub tone_curve: crate::ToneCurve,
     /// Plays: the part of the surface shown, and turned or mirrored how.
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
     pub content: ContentTransform,

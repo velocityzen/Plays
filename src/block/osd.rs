@@ -1,6 +1,6 @@
-//! A block's notes on what a shortcut did: a line of text, or the reel of
-//! tracks rolling to the one picked, as its view shows them for a moment
-//! (`osd_view`).
+//! A block's notes on what a shortcut did: a line of text, or a reel of
+//! what it goes through, tracks or tone mappings, rolling to the one
+//! picked, as its view shows them for a moment (`osd_view`).
 
 use std::time::Instant;
 
@@ -12,17 +12,45 @@ use super::tracks::TrackChoice;
 /// The note over a block on what a shortcut did.
 pub(super) enum Osd {
     Text(SharedString),
-    /// A track picked with a shortcut.
-    Reel(TrackReel),
+    /// A track or tone mapping picked with a shortcut.
+    Reel(Reel),
 }
 
-/// The tracks of a kind on a reel, like a slot machine's: the one picked
-/// in the middle, the ones before and after it faded above and below.
-pub(super) struct TrackReel {
-    /// In the order shortcuts go through them.
-    pub(super) choices: Vec<TrackChoice>,
+/// What a shortcut goes through, on a reel like a slot machine's: the one
+/// picked in the middle, the ones before and after it faded above and
+/// below.
+pub(super) struct Reel {
+    /// In the order the shortcut goes through them.
+    pub(super) rows: Vec<ReelRow>,
     /// The one picked.
     pub(super) at: usize,
+    /// Which way it rolls to it: up a row from the one before, down a row
+    /// from the one after, or not at all, picked from a menu.
+    pub(super) roll: Roll,
+}
+
+/// A row on a reel: a name, and what more there is to say of it.
+pub(super) struct ReelRow {
+    pub(super) label: String,
+    pub(super) detail: Option<String>,
+}
+
+impl From<&TrackChoice> for ReelRow {
+    fn from(choice: &TrackChoice) -> Self {
+        Self {
+            label: choice.label.clone(),
+            detail: choice.detail.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Roll {
+    /// Up a row, from the one before.
+    Forward,
+    /// Down a row, from the one after.
+    Back,
+    Still,
 }
 
 impl Block {
@@ -43,9 +71,9 @@ impl Block {
         }
     }
 
-    /// Roll the reel to the track a shortcut picked, unless the block has
-    /// the track switcher hidden.
-    pub(super) fn roll_reel(&mut self, reel: TrackReel, cx: &mut Context<Self>) {
+    /// Roll the reel to the track or tone mapping a shortcut picked, unless
+    /// the block has the track switcher hidden.
+    pub(super) fn roll_reel(&mut self, reel: Reel, cx: &mut Context<Self>) {
         if self.over_video().track_switcher {
             self.osd = Some((Osd::Reel(reel), Instant::now()));
         }
@@ -61,7 +89,7 @@ impl Block {
         }
     }
 
-    /// Whether the reel of tracks shows.
+    /// Whether a reel shows.
     #[cfg(test)]
     pub fn reels(&self) -> bool {
         matches!(self.osd, Some((Osd::Reel(_), _)))

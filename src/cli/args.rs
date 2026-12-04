@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 
+use crate::media::hdr::ToneCurve;
+use crate::media::picture::Tone;
 use crate::media::still::At;
 
 /// Plays from a terminal.
@@ -138,10 +140,11 @@ pub enum Command {
         /// replacing one. The current folder by default.
         #[arg(short, long, value_name = "PATH", value_hint = ValueHint::AnyPath)]
         output: Option<PathBuf>,
-        /// Tone map HDR by Plays' own curve, or by the video's own, Dolby
-        /// Vision's or HDR10+'s, where it has them. As Settings → Video says
+        /// Tone map HDR by the video's own curves, Dolby Vision's or
+        /// HDR10+'s, where it has them, else by BT.2390's; or by one of
+        /// Plays' curves. As Settings → Video's tone mapping starts a block
         /// by default.
-        #[arg(long, value_name = "WHOSE")]
+        #[arg(long, value_name = "CURVE")]
         tone_mapping: Option<ToneMapping>,
         /// Keep HDR as it is, in a 16-bit PNG.
         #[arg(long)]
@@ -208,13 +211,35 @@ pub enum Command {
     Completions { shell: Shell },
 }
 
-/// Whose curve HDR is tone mapped by.
+/// Which curve HDR is tone mapped by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ToneMapping {
-    /// Plays' own.
-    Plays,
-    /// The video's own, Dolby Vision's or HDR10+'s, where it has them.
+    /// The video's own, Dolby Vision's or HDR10+'s, where it has them;
+    /// else BT.2390's.
     Video,
+    /// ITU-R BT.2390's.
+    Bt2390,
+    /// SMPTE ST 2094-10's, Dolby Vision's without its metadata, with 100
+    /// nits SDR white.
+    DolbyStatic,
+    /// As dolby-static, with 203 nits SDR white.
+    #[value(name = "dolby-static-203")]
+    DolbyStatic203,
+    /// Reinhard's, from half of the screen's light.
+    Reinhard,
+}
+
+impl ToneMapping {
+    /// As a block tone maps.
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Video => Tone::Own,
+            Self::Bt2390 => Tone::Curve(ToneCurve::Bt2390),
+            Self::DolbyStatic => Tone::Curve(ToneCurve::DolbyStatic),
+            Self::DolbyStatic203 => Tone::Curve(ToneCurve::DolbyStatic203),
+            Self::Reinhard => Tone::Curve(ToneCurve::Reinhard),
+        }
+    }
 }
 
 /// The shells `completions` writes for.

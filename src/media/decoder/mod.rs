@@ -67,6 +67,7 @@ use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::external::{self, Reading, SubtitleFile};
 use super::orientation::Orientation;
 use super::picking::{Showing, Wanted};
+use super::picture::SharedTone;
 use super::source::Source;
 use super::subtitles::SubtitleDecoder;
 use super::tracks::{Track, TrackKind};
@@ -207,18 +208,22 @@ pub struct DecodeOptions {
     pub live_recording: u64,
 }
 
+/// Decode `source` on a thread of its own, converting its pictures as its
+/// block's `tone` says.
 pub fn spawn(
     source: Source,
     shared: Arc<Shared>,
     options: DecodeOptions,
     wanted: Wanted,
     commands: Receiver<Command>,
+    tone: SharedTone,
 ) {
     let name = source.name();
     let told = shared.clone();
     let spawned = thread::Builder::new()
         .name(format!("decode {name}"))
         .spawn(move || {
+            tone.follow();
             guarded(&shared, &source, || {
                 run(&source, &shared, options, &wanted, &commands)
             });

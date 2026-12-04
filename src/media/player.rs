@@ -10,7 +10,7 @@ use subtitles::Showing;
 use super::audio::Mixer;
 use super::decoder::{self, Command, DecodeOptions, MediaInfo, SeekMode, Shared, VideoFrame};
 use super::picking::Wanted;
-use super::picture::Picture;
+use super::picture::{Picture, SharedTone};
 use super::source::Source;
 use super::tempo::{MAX_SPEED, MIN_SPEED};
 use super::tracks::TrackKind;
@@ -40,6 +40,9 @@ pub struct PlayerOptions {
     pub live_recording: u64,
     /// The audio and subtitles to play as it opens.
     pub wanted: Wanted,
+    /// How its block tone maps HDR, which its pictures are converted by;
+    /// told what they are.
+    pub tone: SharedTone,
 }
 
 /// What the view needs to do after advancing the player.
@@ -212,6 +215,7 @@ impl Player {
         let name = source.name();
         let network = source.is_network();
         let (commands, receiver) = mpsc::channel();
+        options.tone.forget_offered();
         decoder::spawn(
             source.clone(),
             shared.clone(),
@@ -222,6 +226,7 @@ impl Player {
             },
             options.wanted,
             receiver,
+            options.tone,
         );
         Self {
             source,

@@ -1,11 +1,12 @@
 //! Decoded pictures in the forms gpui can draw, and the gamma and tone
 //! mapping every picture is shown with.
 
-use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 
+use ::hdr::{ToneCurve, ToneMapping};
 use gpui::{ImageId, RenderImage};
 use rayon::prelude::*;
 
@@ -81,18 +82,21 @@ pub fn gamma(hdr: bool) -> f32 {
     f32::from_bits(GAMMA[usize::from(hdr)].load(Ordering::Relaxed))
 }
 
-/// How pictures are converted: the gamma of SDR and of HDR video, and
-/// whether HDR is tone mapped by its video's own curves.
+/// How pictures are converted: the gamma of SDR and of HDR video, and how
+/// HDR is tone mapped.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub gamma: [f32; 2],
-    pub video_tone_mapping: bool,
+    pub tone: ToneMapping,
 }
 
 thread_local! {
     /// The look pictures converted on this thread take, rather than every
     /// player's, while `looking` says.
     static OWN_LOOK: Cell<Option<Look>> = const { Cell::new(None) };
+    /// The tone mapping of the block whose pictures this thread converts,
+    /// a player's decoder thread (`SharedTone::follow`).
+    static PLAYER_TONE: RefCell<Option<SharedTone>> = const { RefCell::new(None) };
 }
 
 /// Run `convert` with the pictures it converts on this thread as `look`
@@ -105,24 +109,225 @@ pub fn looking<T>(look: Look, convert: impl FnOnce() -> T) -> T {
     converted
 }
 
-/// Whether HDR is tone mapped by the curves its video gives for each scene
-/// (Dolby Vision's with its trims, else HDR10+'s), where it gives them, the
-/// same for every player.
-static VIDEO_TONE_MAPPING: AtomicBool = AtomicBool::new(false);
-
-/// Tone map HDR by its video's own curves, or by Plays' own. Decoders do
-/// so for every picture they convert from then on; surfaces and planes
-/// carry it to the GPU when drawn.
-pub fn set_video_tone_mapping(on: bool) {
-    VIDEO_TONE_MAPPING.store(on, Ordering::Relaxed);
+fn curve_bits(curve: ToneCurve) -> u8 {
+    ToneCurve::ALL
+        .iter()
+        .position(|&each| each == curve)
+        .unwrap_or(0) as u8
 }
 
-/// Whether HDR is tone mapped by its video's own curves.
-pub fn video_tone_mapping() -> bool {
-    if let Some(look) = OWN_LOOK.get() {
-        return look.video_tone_mapping;
+fn curve_of_bits(bits: u8) -> Option<ToneCurve> {
+    ToneCurve::ALL.get(usize::from(bits)).copied()
+}
+
+/// How a block tone maps HDR: as Settings say at first (`tone_mapping`),
+/// then as H and Shift+H pick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    /// By its video's own curves (Dolby Vision's for each shot, else
+    /// HDR10+'s for each scene), where it gives them, else by BT.2390's.
+    #[default]
+    Own,
+    /// By one of Plays' curves.
+    Curve(ToneCurve),
+}
+
+impl Tone {
+    /// How it fits pictures now.
+    pub fn mapping(self) -> ToneMapping {
+        match self {
+            Self::Own => ToneMapping::default(),
+            Self::Curve(curve) => ToneMapping { own: false, curve },
+        }
     }
-    VIDEO_TONE_MAPPING.load(Ordering::Relaxed)
+
+    /// The video's own, or a curve's key (`ToneCurve::key`), as commands
+    /// and settings name it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Own => "video",
+            Self::Curve(curve) => curve.key(),
+        }
+    }
+
+    /// The one `key` names.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "video" => Some(Self::Own),
+            key => ToneCurve::from_key(key).map(Self::Curve),
+        }
+    }
+
+    /// Every one, the video's own first, then Plays' curves in turn.
+    pub fn all() -> impl Iterator<Item = Self> {
+        std::iter::once(Self::Own).chain(ToneCurve::ALL.map(Self::Curve))
+    }
+
+    /// The ones H goes through for pictures `offered` as they are, in
+    /// turn: the video's own, then Plays' curves, but BT.2390's where the
+    /// video's own is BT.2390's, as it has none. None for SDR, which isn't
+    /// tone mapped.
+    pub fn cycle(offered: Offered) -> Vec<Self> {
+        if !offered.is_hdr() {
+            return Vec::new();
+        }
+        let own = offered.own_curves().is_some();
+        Self::all()
+            .filter(|&tone| own || tone != Self::Curve(ToneCurve::default()))
+            .collect()
+    }
+
+    /// Where it is in `cycle`: BT.2390's where the video's own is, as the
+    /// video has none.
+    pub fn place(self, cycle: &[Self]) -> Option<usize> {
+        let found = |tone: Self| cycle.iter().position(|&each| each == tone);
+        found(self).or_else(|| {
+            (self == Self::Curve(ToneCurve::default()))
+                .then(|| found(Self::Own))
+                .flatten()
+        })
+    }
+
+    /// The one after it (`back`, before it) for pictures `offered` as they
+    /// are, round `cycle`'s ends. None for SDR.
+    pub fn step(self, offered: Offered, back: bool) -> Option<Self> {
+        let cycle = Self::cycle(offered);
+        let count = cycle.len();
+        let at = self.place(&cycle)?;
+        let to = (if back { at + count - 1 } else { at + 1 }) % count;
+        Some(cycle[to])
+    }
+
+    /// Its name, as the reel says it, for pictures `offered` as they are:
+    /// a curve's, or the video's, with whose its own curves are, or that it
+    /// has none and BT.2390's fit it.
+    pub fn label(self, offered: Offered) -> String {
+        match (self, offered.own_curves()) {
+            (Self::Curve(curve), _) => curve.name().to_owned(),
+            (Self::Own, Some(whose)) => format!("Video ({whose})"),
+            (Self::Own, None) => format!("Video (none, so {})", ToneCurve::default().name()),
+        }
+    }
+
+    fn bits(self) -> u8 {
+        match self {
+            Self::Own => 0,
+            Self::Curve(curve) => curve_bits(curve) + 1,
+        }
+    }
+
+    fn of_bits(bits: u8) -> Self {
+        bits.checked_sub(1)
+            .and_then(curve_of_bits)
+            .map_or(Self::Own, Self::Curve)
+    }
+}
+
+impl serde::Serialize for Tone {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.key())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Tone {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        Self::from_key(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("no tone mapping {key:?}")))
+    }
+}
+
+/// What the pictures a player converts lately are: SDR, or HDR, and which
+/// of their video's own curves they come with, if any.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Offered {
+    #[default]
+    Sdr = 0,
+    Hdr = 1,
+    /// HDR10+'s curves for each scene.
+    Hdr10Plus = 2,
+    /// Dolby Vision's curves for each shot.
+    DolbyVision = 3,
+}
+
+impl Offered {
+    /// Whether it's HDR, which is tone mapped.
+    pub fn is_hdr(self) -> bool {
+        self != Self::Sdr
+    }
+
+    /// Whose own curves they come with, as the reel says it, if any.
+    pub fn own_curves(self) -> Option<&'static str> {
+        match self {
+            Self::Hdr10Plus => Some("HDR10+"),
+            Self::DolbyVision => Some("Dolby Vision"),
+            Self::Sdr | Self::Hdr => None,
+        }
+    }
+
+    fn of_bits(bits: u8) -> Self {
+        match bits {
+            1 => Self::Hdr,
+            2 => Self::Hdr10Plus,
+            3 => Self::DolbyVision,
+            _ => Self::Sdr,
+        }
+    }
+}
+
+/// A block's tone mapping, shared with its players' decoder threads, which
+/// convert pictures by it; and what they find those pictures are.
+#[derive(Clone, Default)]
+pub struct SharedTone(Arc<[AtomicU8; 2]>);
+
+impl SharedTone {
+    pub fn get(&self) -> Tone {
+        Tone::of_bits(self.0[0].load(Ordering::Relaxed))
+    }
+
+    pub fn set(&self, tone: Tone) {
+        self.0[0].store(tone.bits(), Ordering::Relaxed);
+    }
+
+    /// What the pictures converted lately are (`offer`).
+    pub fn offered(&self) -> Offered {
+        Offered::of_bits(self.0[1].load(Ordering::Relaxed))
+    }
+
+    /// Forget what they were, for another file.
+    pub fn forget_offered(&self) {
+        self.0[1].store(Offered::Sdr as u8, Ordering::Relaxed);
+    }
+
+    /// Convert pictures on this thread by it from now on: a player's
+    /// decoder thread.
+    pub fn follow(&self) {
+        PLAYER_TONE.set(Some(self.clone()));
+    }
+}
+
+/// How HDR is tone mapped as it's converted on this thread: as `looking`
+/// says; else as the block whose decoder thread it is says (`SharedTone`);
+/// else by its video's own curves, where it gives them, else by BT.2390's.
+pub fn tone_mapping() -> ToneMapping {
+    if let Some(look) = OWN_LOOK.get() {
+        return look.tone;
+    }
+    PLAYER_TONE
+        .with_borrow(|tone| tone.as_ref().map(SharedTone::get))
+        .unwrap_or_default()
+        .mapping()
+}
+
+/// Tell the block whose decoder thread this is, if it is one, what the
+/// picture it's converting is (`SharedTone::offered`).
+pub fn offer(offered: Offered) {
+    PLAYER_TONE.with_borrow(|tone| {
+        if let Some(tone) = tone {
+            tone.0[1].store(offered as u8, Ordering::Relaxed);
+        }
+    });
 }
 
 /// Gamma bends an encoded signal (`hdr::apply_gamma`).

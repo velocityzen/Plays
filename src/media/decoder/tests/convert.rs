@@ -82,6 +82,7 @@ fn grey_hdr10(luma: u16) -> frame::Video {
 fn grey_mapped(luma: u16, peak: Option<f32>) -> [u8; 4] {
     let mut mapper = hdr::ToneMapper::new(hdr::Transfer::Pq);
     mapper.set_gamma(picture::gamma(true));
+    mapper.set_tone_curve(picture::tone_mapping().curve);
     mapper.set_peak(peak);
     let light = mapper.pq_light(f32::from(luma - 64) / 876.0);
     mapper.output([light; 3])
@@ -95,13 +96,13 @@ fn apart(a: [u8; 4], b: [u8; 4]) -> u8 {
 /// HDR10 comes out tone mapped to the peak its metadata says.
 #[test]
 fn hdr10_is_tone_mapped_to_its_peak() {
-    // About 300 nits, in a video that peaks at 1,000: where the curve
-    // fitted to it and the one not are furthest apart.
+    // About 300 nits, in a video that peaks at 4,000, not the 1,000 taken
+    // where nothing says.
     let luma = 610;
     let mut frame = grey_hdr10(luma);
-    hdr::attach_peak(&mut frame, 1000.0).unwrap();
+    hdr::attach_peak(&mut frame, 4000.0).unwrap();
     let (_, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
-    let (fitted, unfitted) = (grey_mapped(luma, Some(1000.0)), grey_mapped(luma, None));
+    let (fitted, unfitted) = (grey_mapped(luma, Some(4000.0)), grey_mapped(luma, None));
     assert!(apart(fitted, unfitted) > 3, "{fitted:?} and {unfitted:?}");
     for &pixel in pixels.as_chunks::<4>().0 {
         assert!(apart(pixel, fitted) <= 1, "{pixel:?}, not {fitted:?}");
@@ -137,14 +138,16 @@ fn hdr10_plus_is_tone_mapped_to_its_scenes_peak() {
 fn dolby_vision_is_tone_mapped_to_its_mastering_display() {
     use crate::media::dovi::tests::rpu_frame;
 
-    // A bright IPT color all over, mastered at 1,000 nits.
+    // A bright IPT color all over, mastered at 4,000 nits: more than the
+    // 1,000 nits taken for a peak nothing says.
     let codes = [922, 461, 461];
-    let frame = rpu_frame((16, 16), codes, 3079);
+    let frame = rpu_frame((16, 16), codes, 3696);
     let reshaping = dovi::reshaping(&frame).unwrap();
     let (_, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
     let mapped = |peak| {
         let mut mapper = hdr::ToneMapper::new(hdr::Transfer::Pq);
         mapper.set_gamma(picture::gamma(true));
+        mapper.set_tone_curve(picture::tone_mapping().curve);
         mapper.set_peak(peak);
         let samples = codes.map(|code| f32::from(code << 6) / 65536.0);
         let lms = reshaping.lms_signal(samples).map(|s| mapper.pq_light(s));

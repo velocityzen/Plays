@@ -1,14 +1,30 @@
 use gpui::{Bounds, ContentTransform, Pixels, Window};
 
-use crate::media::hdr::{gpui_curve, gpui_shot_curve};
-use crate::media::picture::{Frame, gamma, video_tone_mapping};
+use crate::media::hdr::{ToneMapping, gpui_curve, gpui_shot_curve, gpui_tone_curve};
+use crate::media::picture::{Frame, gamma};
 
 /// `frame` drawn at `shown`, its planes converted on the GPU with the gamma
-/// for SDR or HDR, tone mapped by Dolby Vision's curve for its shot, else
-/// HDR10+'s for its scene, while HDR is tone mapped by them.
-pub fn paint(window: &mut Window, shown: Bounds<Pixels>, frame: Frame, content: ContentTransform) {
-    let on = video_tone_mapping();
+/// for SDR or HDR, tone mapped as `tone` says: by Dolby Vision's curve for
+/// its shot, else HDR10+'s for its scene, while it follows them, else by
+/// Plays' curve.
+pub fn paint(
+    window: &mut Window,
+    shown: Bounds<Pixels>,
+    frame: Frame,
+    tone: ToneMapping,
+    content: ContentTransform,
+) {
+    let on = tone.own;
     let scene = frame.scene_curve.filter(|_| on).map(|c| gpui_curve(&c));
     let shot = frame.shot_curve.filter(|_| on).map(|c| gpui_shot_curve(&c));
-    window.paint_yuv_frame(shown, frame.frame, gamma(frame.hdr), scene, shot, content);
+    let curve = gpui_tone_curve(tone.curve);
+    window.paint_yuv_frame(
+        shown,
+        frame.frame,
+        gamma(frame.hdr),
+        scene,
+        shot,
+        curve,
+        content,
+    );
 }

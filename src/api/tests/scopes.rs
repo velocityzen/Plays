@@ -52,18 +52,6 @@ const ONLY: &[(&str, &str)] = &[
         "block.subtitles.down",
         "how subtitles look is a setting every file's follow: it acts on every window",
     ),
-    (
-        "block.video.tone_mapping.toggle",
-        "how HDR is tone mapped is a setting every file's follow: it acts on every window",
-    ),
-    (
-        "block.video.tone_mapping.on",
-        "how HDR is tone mapped is a setting every file's follow: it acts on every window",
-    ),
-    (
-        "block.video.tone_mapping.off",
-        "how HDR is tone mapped is a setting every file's follow: it acts on every window",
-    ),
 ];
 
 /// Every feature's commands: by feature, then scope, then name within the

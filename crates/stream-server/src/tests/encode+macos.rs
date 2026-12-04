@@ -96,7 +96,7 @@ fn reshapes_dolby_visions_ipt_into_hdr10_or_sdr() {
         let mut sdr = video_encoder(ten_bit, None, true);
         let fitted = sdr.scale(&white).unwrap();
         let light = luma(&fitted).powf(f64::from(TV_GAMMA));
-        assert!((0.8..0.95).contains(&light), "{ten_bit}: {light}");
+        assert!((0.75..0.95).contains(&light), "{ten_bit}: {light}");
         assert_eq!(Tags::of_frame(&fitted), sdr_tags());
     }
     // Not reshaped, its chroma stays IPT's, which YCbCr shows green.

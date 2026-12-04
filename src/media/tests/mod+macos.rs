@@ -1,4 +1,5 @@
 use super::*;
+use crate::media::hdr::ToneMapping;
 
 /// Hardware-decoded frames stay on the GPU and are drawn by gpui's surface
 /// shader, which always converts with the BT.601 matrix from full-range NV12.
@@ -104,18 +105,18 @@ fn a_surface_is_tagged_with_its_gamma_only_when_that_changed() {
     let gamma = picture::gamma(false);
     let drawn = (Some(gamma), kCVAttachmentMode_ShouldNotPropagate);
 
-    surface.for_drawing();
+    surface.for_drawing(ToneMapping::default());
     assert_eq!(tagged(), drawn);
 
     // Already its gamma, though set another way: left as it is.
     tag(gamma);
-    surface.for_drawing();
+    surface.for_drawing(ToneMapping::default());
     let kept = (Some(gamma), kCVAttachmentMode_ShouldPropagate);
     assert_eq!(tagged(), kept, "set again");
 
     // Another: set to its own.
     tag(gamma + 1.);
-    surface.for_drawing();
+    surface.for_drawing(ToneMapping::default());
     assert_eq!(tagged(), drawn);
 }
 

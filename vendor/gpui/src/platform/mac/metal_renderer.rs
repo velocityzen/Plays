@@ -4,7 +4,8 @@ use crate::{
     ContentTransform, DevicePixels, GRADED_WHITE_NITS, MonochromeSprite, PaintSurface, Path,
     PlatformAtlas, Point, PolychromeSprite, PrimitiveBatch, Quad, SCENE_CURVE_FLOATS,
     SHOT_CURVE_PARAMS, ScaledPixels, Scene, SceneCurve, Shadow, ShotCurve, Size, Surface,
-    Underline, Visualizer, backdrop_level_region, backdrop_level_size, point, size,
+    TONE_CURVE_PARAMS, ToneCurve, Underline, Visualizer, backdrop_level_region,
+    backdrop_level_size, point, size,
 };
 use anyhow::Result;
 use block::ConcreteBlock;
@@ -91,6 +92,10 @@ const SCENE_CURVE_ATTACHMENT: &str = "PlaysSceneCurve";
 /// for an HDR surface's shot and its trims, as `ShotCurve::to_bytes`, which
 /// tone mapping follows before HDR10+'s. Plays sets it.
 const SHOT_CURVE_ATTACHMENT: &str = "PlaysShotCurve";
+/// Plays: the pixel buffer attachment (`CFNumber`) with which of Plays'
+/// curves tone maps an HDR surface where neither of its video's own does,
+/// as `ToneCurve::number`; BT.2390 without it. Plays sets it.
+const TONE_CURVE_ATTACHMENT: &str = "PlaysToneCurve";
 
 pub type Context = Arc<Mutex<InstanceBufferPool>>;
 pub type Renderer = MetalRenderer;
@@ -2794,6 +2799,9 @@ struct HdrSurfaceParams {
     /// Dolby Vision's curve for the shot fitted under the headroom, its
     /// first float 0 without one (`ShotCurve::shader_params`).
     shot_curve: [f32; SHOT_CURVE_PARAMS],
+    /// Plays' curve fitted under the headroom, which tone maps by neither
+    /// (`ToneCurve::shader_params`).
+    tone_curve: [f32; TONE_CURVE_PARAMS],
     _padding: f32,
 }
 
@@ -2830,6 +2838,11 @@ impl HdrSurfaceParams {
             .map_or([0.; SHOT_CURVE_PARAMS], |curve| {
                 curve.shader_params(headroom * GRADED_WHITE_NITS)
             });
+        let peak_nits = attached_number(buffer, PEAK_ATTACHMENT);
+        let tone_curve = attached_number(buffer, TONE_CURVE_ATTACHMENT)
+            .and_then(|number| ToneCurve::from_number(number as u8))
+            .unwrap_or_default()
+            .shader_params(headroom, peak_nits);
         let identity = [
             [1., 0., 0., 0.],
             [0., 1., 0., 0.],
@@ -2849,9 +2862,10 @@ impl HdrSurfaceParams {
                 _ => 0,
             },
             edr_headroom: headroom,
-            peak_nits: attached_number(buffer, PEAK_ATTACHMENT).unwrap_or(0.),
+            peak_nits: peak_nits.unwrap_or(0.),
             scene_curve,
             shot_curve,
+            tone_curve,
             _padding: 0.,
         }
     }

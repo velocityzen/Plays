@@ -19,6 +19,7 @@ use super::visualizer::speaker;
 use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
+use crate::media::hdr::ToneMapping;
 use crate::settings::{MusicMode, Settings, Visualizer};
 use crate::ui::components::{ComponentSize, Icon};
 use crate::ui::theme::panel;
@@ -78,7 +79,8 @@ impl BlockView {
                 .into_any_element();
         }
         if let Some(frame) = player.frame() {
-            return picture(frame, framing, cover, self.picture_bounds.clone());
+            let tone = block.tone_mapping();
+            return picture(frame, framing, cover, tone, self.picture_bounds.clone());
         }
         match player.info() {
             Some(info) if !info.has_video => {
@@ -224,11 +226,13 @@ fn square<E: Styled>(mut element: E) -> E {
 }
 
 /// The frame, framed as `framing` says (as it is without), fitted in the
-/// block or covering it. Where it goes is kept in `drawn_at`.
+/// block or covering it, HDR tone mapped as `tone` says. Where it goes is
+/// kept in `drawn_at`.
 fn picture(
     frame: Picture,
     framing: Option<Framing>,
     cover: bool,
+    tone: ToneMapping,
     drawn_at: Rc<Cell<Option<Bounds<Pixels>>>>,
 ) -> AnyElement {
     canvas(
@@ -245,7 +249,7 @@ fn picture(
                     let _ = window
                         .paint_image_with_content(shown, corners, 0., image, 0, false, content);
                 }
-                Picture::Frame(frame) => os::paint(window, shown, frame, content),
+                Picture::Frame(frame) => os::paint(window, shown, frame, tone, content),
             }
         },
     )

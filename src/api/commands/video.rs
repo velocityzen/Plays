@@ -1,21 +1,21 @@
-//! `video`: a block's picture: its track, how it's turned, shaped and
+//! `video`: a block's picture: its track, how it's turned, shaped,
 //! cropped, and a screenshot of it; and every block's in a window, or in
 //! every window.
 
-use gpui::{App, Context};
+use gpui::App;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Switch, done, select_track, select_tracks};
+use super::{done, select_track, select_tracks};
 use crate::api::args::{Arg, Kind};
 use crate::api::registry::{Args, Outcome, Spec, on_mac};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::block::Block;
 use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use crate::media::picture::Tone;
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;
-use crate::settings::Settings;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
@@ -142,32 +142,37 @@ pub const COMMANDS: &[Spec] = &[
     .setting("take_screenshot")
     .keys(&["s"]),
     Spec::block(
-        "block.video.tone_mapping.toggle",
-        "Video's Own Tone Mapping",
-        "Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, or by Plays' own.",
-        |player, _, cx| turn_tone_mapping(Switch::Toggle, player, cx),
+        "block.video.next_tone_mapping",
+        "Next Tone Mapping",
+        "Fit HDR to the screen by the next curve: the video's own, then each of Plays' in turn.",
+        |player, _, cx| player.next_tone_mapping(cx),
     )
-    .tells(&["app.settings.changed"])
     .keywords(TONE_MAPPING)
-    .setting("toggle_video_tone_mapping")
-    .keys(&["h"])
-    .state(|_, cx| Ok(json!(cx.global::<Settings>().video_tone_mapping))),
+    .setting("next_tone_mapping")
+    .keys(&["h"]),
     Spec::block(
-        "block.video.tone_mapping.on",
-        "Use Video's Own Tone Mapping",
-        "Fit every file's HDR10+ and Dolby Vision to the screen by the curves made for each scene, with Dolby Vision's trims.",
-        |player, _, cx| turn_tone_mapping(Switch::On, player, cx),
+        "block.video.previous_tone_mapping",
+        "Previous Tone Mapping",
+        "Fit HDR to the screen by the curve before: Plays' in turn back to the video's own.",
+        |player, _, cx| player.previous_tone_mapping(cx),
     )
-    .tells(&["app.settings.changed"])
-    .keywords(TONE_MAPPING),
-    Spec::block(
-        "block.video.tone_mapping.off",
-        "Use Plays' Tone Mapping",
-        "Fit every file's HDR to the screen by Plays' own curve.",
-        |player, _, cx| turn_tone_mapping(Switch::Off, player, cx),
+    .keywords(TONE_MAPPING)
+    .setting("previous_tone_mapping")
+    .keys(&["shift-h"]),
+    Spec::block_with(
+        "block.video.set_tone_mapping",
+        "Tone Mapping",
+        "Fit HDR to the screen by the video's own curves, where it has them, or by one of Plays'.",
+        TONE,
+        |args, player, _, cx| {
+            player.set_tone(tone(args)?, cx);
+            done()
+        },
     )
-    .tells(&["app.settings.changed"])
-    .keywords(TONE_MAPPING),
+    .keywords(TONE_MAPPING)
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.tone().key()))
+    }),
     Spec::blocks(
         "window.video.next_track",
         "Next Video Track in Window",
@@ -257,6 +262,28 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.each_in_window(cx, Block::take_screenshot),
     )
     .keywords(&["every", "all", "capture", "image", "frame", "snapshot"]),
+    Spec::blocks(
+        "window.video.next_tone_mapping",
+        "Next Tone Mapping in Window",
+        "Fit the HDR of every file in the window to the screen by its next curve.",
+        |players, cx| players.each(cx, Block::next_tone_mapping),
+    )
+    .keywords(EVERY_TONE_MAPPING),
+    Spec::blocks(
+        "window.video.previous_tone_mapping",
+        "Previous Tone Mapping in Window",
+        "Fit the HDR of every file in the window to the screen by its curve before.",
+        |players, cx| players.each(cx, Block::previous_tone_mapping),
+    )
+    .keywords(EVERY_TONE_MAPPING),
+    Spec::blocks_with(
+        "window.video.set_tone_mapping",
+        "Tone Mapping in Window",
+        "Fit the HDR of every file in the window to the screen by its video's own curves, where it has them, or by one of Plays'.",
+        TONE,
+        set_tone_of_each,
+    )
+    .keywords(EVERY_TONE_MAPPING),
     Spec::every_block(
         "app.video.next_track",
         "Next Video Track in Every Window",
@@ -346,30 +373,53 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.each_in_window(cx, Block::take_screenshot),
     )
     .keywords(&["every", "all", "capture", "image", "frame", "snapshot"]),
+    Spec::every_block(
+        "app.video.next_tone_mapping",
+        "Next Tone Mapping in Every Window",
+        "Fit the HDR of every file in every window to the screen by its next curve.",
+        |players, cx| players.each(cx, Block::next_tone_mapping),
+    )
+    .keywords(EVERY_TONE_MAPPING),
+    Spec::every_block(
+        "app.video.previous_tone_mapping",
+        "Previous Tone Mapping in Every Window",
+        "Fit the HDR of every file in every window to the screen by its curve before.",
+        |players, cx| players.each(cx, Block::previous_tone_mapping),
+    )
+    .keywords(EVERY_TONE_MAPPING),
+    Spec::every_block_with(
+        "app.video.set_tone_mapping",
+        "Tone Mapping in Every Window",
+        "Fit the HDR of every file in every window to the screen by its video's own curves, where it has them, or by one of Plays'.",
+        TONE,
+        set_tone_of_each,
+    )
+    .keywords(EVERY_TONE_MAPPING),
 ];
 
 const TONE_MAPPING: &[&str] = &[
     "hdr",
     "hdr10+",
     "dolby vision",
-    "curves",
-    "trims",
+    "curve",
+    "bt.2390",
+    "reinhard",
     "brightness",
     "metadata",
 ];
 
-/// Turn every file's tone mapping by its video's own curves on or off, and
-/// say so on `player`.
-fn turn_tone_mapping(switch: Switch, player: &mut Block, cx: &mut Context<Block>) {
-    let on = switch.turn(cx.global::<Settings>().video_tone_mapping);
-    Settings::update(cx, true, |settings| settings.video_tone_mapping = on);
-    let note = if on {
-        "Video's own tone mapping"
-    } else {
-        "Plays' tone mapping"
-    };
-    player.note_change(note, cx);
-}
+const EVERY_TONE_MAPPING: &[&str] = &[
+    "every",
+    "all",
+    "hdr",
+    "hdr10+",
+    "dolby vision",
+    "curve",
+    "bt.2390",
+    "reinhard",
+    "brightness",
+    "metadata",
+];
 
 /// A video track to show.
 const TRACK: &[Arg] = &[Arg::required(
@@ -392,6 +442,13 @@ const CROP: &[Arg] = &[Arg::optional(
     "The shape; none for no crop.",
 )];
 
+/// How to tone map HDR.
+const TONE: &[Arg] = &[Arg::required(
+    "curve",
+    Kind::Choice(|| Tone::all().map(Tone::key).collect()),
+    "`video` for the video's own curves, where it has them, else BT.2390's; or one of Plays' curves.",
+)];
+
 #[derive(Deserialize)]
 struct Aspect {
     ratio: Option<String>,
@@ -400,6 +457,11 @@ struct Aspect {
 #[derive(Deserialize)]
 struct Crop {
     crop: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ToneArgs {
+    curve: String,
 }
 
 /// The aspect ratio `args` name; none for the file's own.
@@ -428,6 +490,19 @@ fn set_crop_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
     done()
 }
 
+/// How `args` say to tone map, checked already to be a way.
+fn tone(args: Args) -> Result<Tone, Error> {
+    let ToneArgs { curve } = args.read()?;
+    Ok(Tone::from_key(&curve).unwrap_or_default())
+}
+
+/// Tone map each as `args` say.
+fn set_tone_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+    let tone = tone(args)?;
+    players.each(cx, |player, cx| player.set_tone(tone, cx));
+    done()
+}
+
 fn names(ratios: &[Ratio]) -> Vec<&'static str> {
     ratios.iter().map(|ratio| ratio.name).collect()
 }
@@ -452,4 +527,9 @@ pub fn set_crop(crop: Option<Ratio>) -> Run {
         "block.video.set_crop",
         json!({"crop": crop.map(|crop| crop.name)}),
     )
+}
+
+/// Tone map the block in front as `tone` says.
+pub fn set_tone_mapping(tone: Tone) -> Run {
+    Run::with("block.video.set_tone_mapping", json!({"curve": tone.key()}))
 }

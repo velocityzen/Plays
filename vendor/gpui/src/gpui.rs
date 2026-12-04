@@ -54,6 +54,8 @@ mod yuv_frame;
 mod scene_curve;
 // Plays: Dolby Vision's curves and trims, which HDR video's shaders follow.
 mod shot_curve;
+// Plays: Plays' own tone curves, which HDR video's shaders follow.
+mod tone_curve;
 
 #[cfg(doc)]
 pub mod _ownership_and_data_flow;
@@ -104,6 +106,7 @@ pub use refineable::*;
 pub use scene::*;
 pub use scene_curve::*;
 pub use shot_curve::*;
+pub use tone_curve::*;
 pub use shared_string::*;
 pub use shared_uri::*;
 pub use smol::Timer;

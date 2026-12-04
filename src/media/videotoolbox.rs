@@ -85,6 +85,11 @@ pub const SCENE_CURVE_ATTACHMENT: &str = "PlaysSceneCurve";
 /// with Dolby Vision's curve for an HDR surface's shot, which vendor/gpui
 /// tone maps by. Matches `SHOT_CURVE_ATTACHMENT` in its metal_renderer.rs.
 pub const SHOT_CURVE_ATTACHMENT: &str = "PlaysShotCurve";
+/// The pixel buffer attachment (a `CFNumber` of `gpui::ToneCurve::number`)
+/// with which of Plays' curves vendor/gpui tone maps an HDR surface by
+/// where neither of its video's own does. Matches `TONE_CURVE_ATTACHMENT`
+/// in its metal_renderer.rs.
+pub const TONE_CURVE_ATTACHMENT: &str = "PlaysToneCurve";
 
 type VTPixelTransferSessionRef = *mut c_void;
 
@@ -133,10 +138,10 @@ pub struct Surface {
 // SAFETY: CoreVideo buffers are reference counted thread-safely, and nothing
 // writes to the pixels once they're decoded, uploaded or transferred, nor
 // to their attachments, set as they're made, before they're shared. Those
-// written later are the gamma and the video's own curves, by `for_drawing` alone,
-// only when the setting changed since it was made: on the main thread as
-// it paints, which stops while Picture in Picture hands the buffer to
-// AVKit.
+// written later are the gamma, the video's own curves and Plays' curve, by
+// `for_drawing` alone, only when they changed since it was made: on the
+// main thread as it paints, which stops while Picture in Picture hands the
+// buffer to AVKit.
 unsafe impl Send for Surface {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for Surface {}
@@ -174,16 +179,19 @@ impl Surface {
     }
 
     /// The buffer to draw now, with the current gamma for its kind of video
-    /// attached, and HDR10+'s curve for its scene and Dolby Vision's for its
-    /// shot while HDR is tone mapped by them: as it was made, else set
-    /// again as it's drawn, so a change shows on every surface at once,
-    /// paused ones included.
-    pub fn for_drawing(&self) -> CVPixelBuffer {
+    /// attached, HDR10+'s curve for its scene and Dolby Vision's for its
+    /// shot while `tone` follows them, and the curve of Plays' it gives: as
+    /// it was made, else set again as it's drawn, so a change shows at
+    /// once, paused surfaces included.
+    pub fn for_drawing(&self, tone: hdr::ToneMapping) -> CVPixelBuffer {
         let gamma = self.gamma();
         if attached_gamma(&self.buffer) != Some(gamma) {
             tag_gamma(&self.buffer, gamma);
         }
-        let on = picture::video_tone_mapping();
+        if self.hdr && attached_tone_curve(&self.buffer) != Some(tone.curve) {
+            tag_tone_curve(&self.buffer, tone.curve);
+        }
+        let on = tone.own;
         if let Some(curve) = &self.scene_curve
             && has_attachment(&self.buffer, SCENE_CURVE_ATTACHMENT) != on
         {
@@ -557,14 +565,27 @@ impl Converter {
             .is_none()
             .then(|| hdr::SceneCurve::of(frame))
             .flatten();
-        if let Some(curve) = scene_curve.filter(|_| picture::video_tone_mapping()) {
+        let tone = picture::tone_mapping();
+        if let Some(curve) = scene_curve.filter(|_| tone.own) {
             tag_scene_curve(&destination, Some(&curve));
         }
         // Dolby Vision's, reshaped or on HDR10, rather than HDR10+'s.
         let shot_curve = hdr::ShotCurve::of(frame);
-        if let Some(curve) = shot_curve.filter(|_| picture::video_tone_mapping()) {
+        if let Some(curve) = shot_curve.filter(|_| tone.own) {
             tag_shot_curve(&destination, Some(&curve));
         }
+        if hdr {
+            tag_tone_curve(&destination, tone.curve);
+        }
+        picture::offer(if shot_curve.is_some() {
+            picture::Offered::DolbyVision
+        } else if scene_curve.is_some() {
+            picture::Offered::Hdr10Plus
+        } else if hdr {
+            picture::Offered::Hdr
+        } else {
+            picture::Offered::Sdr
+        });
         tag_gamma(&destination, picture::gamma(hdr));
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Ok(Surface {
@@ -813,6 +834,38 @@ fn tag_gamma(destination: &CVPixelBuffer, gamma: f32) {
             destination.as_concrete_TypeRef(),
             key.as_concrete_TypeRef(),
             gamma.as_CFTypeRef(),
+            kCVAttachmentMode_ShouldNotPropagate,
+        );
+    }
+}
+
+/// The curve of Plays' an HDR surface is tone mapped by where its video's
+/// own aren't, if it's tagged with one.
+fn attached_tone_curve(buffer: &CVPixelBuffer) -> Option<hdr::ToneCurve> {
+    let key = CFString::from_static_string(TONE_CURVE_ATTACHMENT);
+    let number = buffer
+        .as_buffer()
+        .get_attachment(&key, None)
+        .and_then(|value| value.downcast::<CFNumber>())
+        .and_then(|number| number.to_i32())?;
+    hdr::ToneCurve::ALL
+        .into_iter()
+        .find(|&curve| i32::from(hdr::gpui_tone_curve(curve).number()) == number)
+}
+
+/// Give an HDR surface the curve of Plays' gpui tone maps it by where its
+/// video's own don't: as it's made, or as it's drawn on the main thread,
+/// where gpui reads it, once it changed.
+fn tag_tone_curve(destination: &CVPixelBuffer, curve: hdr::ToneCurve) {
+    let key = CFString::from_static_string(TONE_CURVE_ATTACHMENT);
+    let number = CFNumber::from(i32::from(hdr::gpui_tone_curve(curve).number()));
+    // SAFETY: the buffer is valid, and read elsewhere only as `Surface`
+    // says.
+    unsafe {
+        CVBufferSetAttachment(
+            destination.as_concrete_TypeRef(),
+            key.as_concrete_TypeRef(),
+            number.as_CFTypeRef(),
             kCVAttachmentMode_ShouldNotPropagate,
         );
     }

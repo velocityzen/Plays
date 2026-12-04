@@ -1147,8 +1147,14 @@ struct HdrSurfaceParams {
   // Dolby Vision's curve for the shot fitted under the headroom, as gpui's
   // ShotCurve::shader_params: 1, 0 without one; the shot's darkest and
   // brightest PQ signals; the curve's coefficients; the screen's black and
-  // peak signals; the trims; the screen's peak relative to SDR white.
+  // peak signals; the trims; the screen's peak relative to its SDR white;
+  // that white in nits.
   float shot_curve[16];
+  // Plays' curve fitted under the headroom, which tone maps by neither, as
+  // gpui's ToneCurve::shader_params: 1 for Reinhard's, then its knee; 2 for
+  // BT.2390's, then its parameters; 3 for ST 2094-10's, then the rest of a
+  // shot's.
+  float tone_curve[16];
 };
 
 // HDR reference white (BT.2408) is shown as SDR white.
@@ -1156,8 +1162,6 @@ constant float REFERENCE_WHITE_NITS = 203.0;
 // HLG is rendered for BT.2100's nominal 1000-nit display, gamma 1.2.
 constant float HLG_PEAK_NITS = 1000.0;
 constant float HLG_GAMMA = 1.2;
-// Brightness below this share of the headroom is left alone.
-constant float TONE_KNEE = 0.75;
 
 // e^x − 1 for x in −0.21..=0, which Metal has no function for: its series
 // to x⁶, within 1.5e-8 of it there.
@@ -1188,11 +1192,11 @@ float3 hlg_to_nits(float3 signal) {
   return HLG_PEAK_NITS * pow(max(luma, 0.0), HLG_GAMMA - 1.0) * scene;
 }
 
-// Unchanged up to the knee, then rolled off: reaching the headroom at the
-// video's peak (relative to SDR white) if that's known (above 0), easing
-// toward it if not.
-float tone_curve(float x, float headroom, float peak) {
-  float knee = TONE_KNEE * headroom;
+// Reinhard's: unchanged up to the knee, `share` of the headroom, then
+// rolled off: reaching the headroom at the video's peak (relative to SDR
+// white) if that's known (above 0), easing toward it if not.
+float reinhard(float x, float share, float headroom, float peak) {
+  float knee = share * headroom;
   if (x <= knee) {
     return x;
   }
@@ -1207,12 +1211,12 @@ float tone_curve(float x, float headroom, float peak) {
 
 // The brightest channel follows the curve and the others scale with it,
 // which keeps the hue.
-float3 tone_map(float3 rgb, float headroom, float peak) {
+float3 tone_map(float3 rgb, float share, float headroom, float peak) {
   float brightest = max(rgb.r, max(rgb.g, rgb.b));
   if (brightest <= 0.0) {
     return rgb;
   }
-  return rgb * (tone_curve(brightest, headroom, peak) / brightest);
+  return rgb * (reinhard(brightest, share, headroom, peak) / brightest);
 }
 
 // Light relative to SDR white by HDR10+'s curve for the scene, as a part of
@@ -1283,7 +1287,7 @@ float3 shot_tone_map(float3 rgb, constant float *shot) {
   float y = clamp((shot[3] + shot[4] * u) / (1.0 + shot[5] * u), black, peak);
   float trimmed = pow(saturate(shot[8] * (y - black) / range + shot[9]), shot[10]);
   float nits = pq_to_nits(float3(black + trimmed * range)).x;
-  float3 fitted = rgb * (nits / 100.0 / brightest);
+  float3 fitted = rgb * (nits / shot[14] / brightest);
   float gain = shot[12];
   if (gain == 0.0) {
     return fitted;
@@ -1295,6 +1299,36 @@ float3 shot_tone_map(float3 rgb, constant float *shot) {
   float3 ratio = (1.0 + shot[11]) * fitted / luminance;
   float3 saturated = min(fitted * pow(max(ratio, 1e-30), gain), shot[13]);
   return select(fitted, saturated, ratio > 0.0);
+}
+
+// Light relative to SDR white by BT.2390's EETF, as Plays' crates/hdr/src/
+// profile.rs: the brightest channel's PQ signal, relative to the video's
+// peak's, left alone up to the knee, then Hermite's spline to the screen's
+// peak, black raised to the screen's; the others scaled with it.
+float3 bt2390_tone_map(float3 rgb, constant float *curve) {
+  float brightest = max(rgb.r, max(rgb.g, rgb.b));
+  if (brightest <= 0.0) {
+    return rgb;
+  }
+  float peak = curve[1];
+  float black = curve[2];
+  float top = curve[3];
+  float knee = curve[4];
+  float e1 = nits_to_pq(brightest * REFERENCE_WHITE_NITS) / peak;
+  float e2 = top;
+  if (e1 < knee) {
+    e2 = e1;
+  } else if (e1 < 1.0) {
+    float t = (e1 - knee) / (1.0 - knee);
+    float t2 = t * t;
+    float t3 = t2 * t;
+    e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) +
+         (-2.0 * t3 + 3.0 * t2) * top;
+  }
+  e2 = min(e2, top);
+  float e3 = e2 + black * pow(max(1.0 - e2, 0.0), 4.0);
+  float nits = pq_to_nits(float3(e3 * peak)).x;
+  return rgb * (nits / curve[5] / brightest);
 }
 
 // sRGB's curve, extended past 1 and mirrored below 0 as extended sRGB is.
@@ -1315,8 +1349,12 @@ float4 hdr_output(float3 light, constant HdrSurfaceParams *params, float gamma) 
     rgb = shot_tone_map(rgb, params->shot_curve);
   } else if (params->scene_curve[0] > 0.0) {
     rgb = scene_tone_map(rgb, headroom, params->scene_curve);
+  } else if (params->tone_curve[0] == 3.0) {
+    rgb = shot_tone_map(rgb, params->tone_curve);
+  } else if (params->tone_curve[0] == 2.0) {
+    rgb = bt2390_tone_map(rgb, params->tone_curve);
   } else {
-    rgb = tone_map(rgb, headroom, params->peak_nits / REFERENCE_WHITE_NITS);
+    rgb = tone_map(rgb, params->tone_curve[1], headroom, params->peak_nits / REFERENCE_WHITE_NITS);
   }
   // Colors outside sRGB stay negative, which extended sRGB shows on wide
   // gamut screens.

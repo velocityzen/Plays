@@ -11,7 +11,10 @@ use ffmpeg::{ffi, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::sys;
 
-pub use ::hdr::{SceneCurve, ShotCurve, ToneMapper, Transfer, encode, peak_nits, sdr_to_hdr};
+pub use ::hdr::{
+    SceneCurve, ShotCurve, ToneCurve, ToneMapper, ToneMapping, Transfer, encode, peak_nits,
+    sdr_to_hdr,
+};
 
 /// For the tests.
 #[cfg(test)]
@@ -26,9 +29,10 @@ pub use ::hdr::{
 use super::picture::{self, bgra_rows};
 
 /// HDR10+'s curve for `frame`'s scene, if it gives one and HDR is tone
-/// mapped by its video's own curves (`picture::video_tone_mapping`).
+/// mapped by its video's own curves (`picture::tone_mapping`).
 pub fn scene_curve(frame: &frame::Video) -> Option<SceneCurve> {
-    picture::video_tone_mapping()
+    picture::tone_mapping()
+        .own
         .then(|| SceneCurve::of(frame))
         .flatten()
 }
@@ -52,19 +56,48 @@ pub fn attach_scene_curve(frame: &mut frame::Video, curve: &SceneCurve) -> Resul
 }
 
 /// Dolby Vision's curve for `frame`'s shot, if its RPU gives one and HDR
-/// is tone mapped by its video's own curves (`picture::video_tone_mapping`).
+/// is tone mapped by its video's own curves (`picture::tone_mapping`).
 pub fn shot_curve(frame: &frame::Video) -> Option<ShotCurve> {
-    picture::video_tone_mapping()
+    picture::tone_mapping()
+        .own
         .then(|| ShotCurve::of(frame))
         .flatten()
 }
 
-// gpui fits a shot's curve as the `hdr` crate does, with as many trims.
+/// What `frame` is, as `picture::offer` tells its block: SDR, or HDR, and
+/// which of its video's own curves it comes with: Dolby Vision's, else
+/// HDR10+'s.
+pub fn offered(frame: &frame::Video, dolby_vision: bool) -> picture::Offered {
+    use picture::Offered;
+    if ShotCurve::of(frame).is_some() {
+        Offered::DolbyVision
+    } else if !dolby_vision && SceneCurve::of(frame).is_some() {
+        Offered::Hdr10Plus
+    } else if dolby_vision || Transfer::of(frame).is_some() {
+        Offered::Hdr
+    } else {
+        Offered::Sdr
+    }
+}
+
+// gpui fits a shot's curve as the `hdr` crate does, with as many trims,
+// and Plays' curves as many floats.
 const _: () = assert!(
     ::hdr::MOST_TRIMS == gpui::SHOT_CURVE_TRIMS
         && ::hdr::SHOT_PARAMS == gpui::SHOT_CURVE_PARAMS
         && ::hdr::GRADED_WHITE_NITS == gpui::GRADED_WHITE_NITS
+        && ::hdr::TONE_PARAMS == gpui::TONE_CURVE_PARAMS
 );
+
+/// `curve` as gpui takes it.
+pub fn gpui_tone_curve(curve: ToneCurve) -> gpui::ToneCurve {
+    match curve {
+        ToneCurve::Bt2390 => gpui::ToneCurve::Bt2390,
+        ToneCurve::DolbyStatic => gpui::ToneCurve::DolbyStatic,
+        ToneCurve::DolbyStatic203 => gpui::ToneCurve::DolbyStatic203,
+        ToneCurve::Reinhard => gpui::ToneCurve::Reinhard,
+    }
+}
 
 /// `curve` as gpui takes it, to fit to the screen as it draws.
 pub fn gpui_shot_curve(curve: &ShotCurve) -> gpui::ShotCurve {

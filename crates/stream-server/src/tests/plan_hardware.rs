@@ -3,6 +3,7 @@
 use super::tests::{hdr_media, with_pictures};
 use super::*;
 use crate::testing::encodes_here;
+use ::hdr::ToneCurve;
 
 #[test]
 fn re_encodes_video_for_bitmap_subtitles_where_it_can() {
@@ -665,11 +666,12 @@ fn keeps_hdr_in_a_re_encoding_only_as_the_device_shows_it() {
     assert_eq!(kept(&profile_10_0, Profile::default()), (false, None));
 }
 
-/// PQ fitted to SDR follows the video's own tone mapping where the request
-/// asks: HDR10, and Dolby Vision's IPT; HDR kept, and HLG fitted, have none
-/// to follow.
+/// HDR fitted to SDR is by the curve the request asks; and by the video's
+/// own where it asks, but only PQ's: HDR10, and Dolby Vision's IPT. HLG
+/// fitted has none to follow, and HDR kept nothing to fit, which is as by
+/// default whatever's asked.
 #[test]
-fn follows_the_videos_tone_mapping_only_where_pq_is_fitted_to_sdr() {
+fn fits_hdr_by_the_curve_asked_and_its_own_only_where_pq_is_fitted_to_sdr() {
     if !(encodes_here(VideoCodec::H264, false) && encodes_here(VideoCodec::Hevc, true)) {
         return;
     }
@@ -681,22 +683,37 @@ fn follows_the_videos_tone_mapping_only_where_pq_is_fitted_to_sdr() {
         hdr: hdr.to_vec(),
         ..Profile::default()
     };
-    let follows = |media: &MediaInfo, hdr: &[Hdr], asked| {
+    let fitted = |media: &MediaInfo, hdr: &[Hdr], own| {
         let request = CastRequest {
-            video_tone_mapping: asked,
+            tone: ToneMapping {
+                own,
+                curve: ToneCurve::Reinhard,
+            },
             ..CastRequest::new(Source::File("film.mkv".into()), device(hdr))
         };
-        plan(media, &request).unwrap().video_tone_mapping
+        plan(media, &request).unwrap().tone
+    };
+    let by = |own| ToneMapping {
+        own,
+        curve: ToneCurve::Reinhard,
     };
     let hdr10 = hdr_media(VideoCodec::Hevc, Hdr::Hdr10, Some(Hdr::Hdr10), false);
-    assert!(follows(&hdr10, &[], true));
-    assert!(!follows(&hdr10, &[], false), "not asked");
-    assert!(!follows(&hdr10, &[Hdr::Hdr10], true), "kept");
+    assert_eq!(fitted(&hdr10, &[], true), by(true));
+    assert_eq!(fitted(&hdr10, &[], false), by(false), "not asked");
+    assert_eq!(
+        fitted(&hdr10, &[Hdr::Hdr10], true),
+        ToneMapping::default(),
+        "kept"
+    );
     let hlg = hdr_media(VideoCodec::Hevc, Hdr::Hlg, Some(Hdr::Hlg), false);
-    assert!(!follows(&hlg, &[], true), "HLG");
+    assert_eq!(fitted(&hlg, &[], true), by(false), "HLG");
     let ipt = hdr_media(VideoCodec::Hevc, Hdr::DolbyVision, None, true);
-    assert!(follows(&ipt, &[], true), "IPT");
-    assert!(!follows(&ipt, &[Hdr::Hdr10], true), "reshaped into HDR10");
+    assert_eq!(fitted(&ipt, &[], true), by(true), "IPT");
+    assert_eq!(
+        fitted(&ipt, &[Hdr::Hdr10], false),
+        ToneMapping::default(),
+        "reshaped into HDR10"
+    );
 }
 
 /// Repackaged, Dolby Vision loses its signalling, and a device shows its

@@ -16,7 +16,7 @@ use gpui::{YuvColor, YuvFrame, YuvLayout, YuvTransfer};
 
 use super::decoder::output_size;
 use super::details::matrix;
-use super::{dovi, hdr, still};
+use super::{dovi, hdr, picture, still};
 use ffmpeg_safe::Colors;
 
 /// A frame's planes and the size it shows at.
@@ -128,6 +128,7 @@ impl YuvConverter {
             return None;
         }
         samples(frame.format())?;
+        picture::offer(hdr::offered(frame, false));
         let size = output_size(
             frame.width(),
             frame.height(),

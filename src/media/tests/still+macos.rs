@@ -130,6 +130,7 @@ fn dolby_vision_read_back_is_reshaped_and_kept_or_tone_mapped() {
     assert_eq!(shows.hdr, None);
     let mut mapper = ToneMapper::new(Transfer::Pq);
     mapper.set_gamma(crate::media::picture::gamma(true));
+    mapper.set_tone_curve(crate::media::picture::tone_mapping().curve);
     // To the peak of the display it was mastered on.
     mapper.set_peak(reshaping.peak_nits());
     let [b, g, r, _] = mapper.output(light.map(|nits| nits / REFERENCE_WHITE_NITS));

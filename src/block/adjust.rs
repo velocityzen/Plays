@@ -1,11 +1,15 @@
 //! What the picture shortcuts and menu items do to a block: turning and
-//! flipping it, another aspect ratio, a crop, and back to as the file is.
+//! flipping it, another aspect ratio, a crop, and back to as the file is;
+//! and how its HDR is tone mapped.
 
 use gpui::Context;
 
 use super::block::Block;
+use super::osd::{Reel, ReelRow, Roll};
 use crate::app::refresh_menus;
 use crate::block::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, next_ratio};
+use crate::media::hdr::ToneMapping;
+use crate::media::picture::{Offered, Tone};
 
 impl Block {
     /// A quarter turn clockwise (`1`) or the other way (`-1`).
@@ -85,4 +89,73 @@ impl Block {
     pub fn adjustments(&self) -> Adjustments {
         self.adjustments
     }
+
+    /// How it tone maps HDR, as picked: kept from file to file.
+    pub fn tone(&self) -> Tone {
+        self.tone.get()
+    }
+
+    /// How it fits HDR to the screen now.
+    pub fn tone_mapping(&self) -> ToneMapping {
+        self.tone().mapping()
+    }
+
+    /// Tone map HDR by the next curve (`back`, the one before): from the
+    /// video's own to each of Plays' in turn, then back to its own; where
+    /// the video has none, its own is BT.2390's. The reel rolls to it.
+    pub fn step_tone_mapping(&mut self, back: bool, cx: &mut Context<Self>) {
+        match self.tone().step(self.tone.offered(), back) {
+            Some(tone) => {
+                let roll = if back { Roll::Back } else { Roll::Forward };
+                self.set_tone_rolling(tone, roll, cx);
+            }
+            None => self.note("No HDR video", cx),
+        }
+    }
+
+    pub fn next_tone_mapping(&mut self, cx: &mut Context<Self>) {
+        self.step_tone_mapping(false, cx);
+    }
+
+    pub fn previous_tone_mapping(&mut self, cx: &mut Context<Self>) {
+        self.step_tone_mapping(true, cx);
+    }
+
+    /// Tone map HDR as `tone` says, and show the reel at it.
+    pub fn set_tone(&mut self, tone: Tone, cx: &mut Context<Self>) {
+        self.set_tone_rolling(tone, Roll::Still, cx);
+    }
+
+    /// Tone map HDR as Settings now start blocks on, without a reel.
+    pub fn set_tone_quietly(&mut self, tone: Tone, cx: &mut Context<Self>) {
+        self.tone.set(tone);
+        self.picture_settings_changed(cx);
+        refresh_menus(cx);
+    }
+
+    fn set_tone_rolling(&mut self, tone: Tone, roll: Roll, cx: &mut Context<Self>) {
+        self.set_tone_quietly(tone, cx);
+        if let Some(reel) = tone_reel(tone, self.tone.offered(), roll) {
+            self.roll_reel(reel, cx);
+        }
+    }
 }
+
+/// The reel of what H goes through for pictures `offered` as they are, at
+/// `tone`, rolling `roll`; none for SDR, which isn't tone mapped.
+fn tone_reel(tone: Tone, offered: Offered, roll: Roll) -> Option<Reel> {
+    let cycle = Tone::cycle(offered);
+    let at = tone.place(&cycle)?;
+    let rows = cycle
+        .iter()
+        .map(|tone| ReelRow {
+            label: tone.label(offered),
+            detail: None,
+        })
+        .collect();
+    Some(Reel { rows, at, roll })
+}
+
+#[cfg(test)]
+#[path = "tests/adjust.rs"]
+mod tests;
