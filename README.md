@@ -95,7 +95,8 @@ GPU-accelerated UI framework.
 
 - Screenshots at full resolution, HDR as 16-bit PNG
 - A console: format, streams, decoder, dropped frames, A/V offset
-- Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts you can change
+- Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts you can change:
+  [docs/keyboard.md](docs/keyboard.md)
 - The `plays` command line
 - Settings in a JSON file you can export, import and reset
 - Plays as the default player
@@ -181,7 +182,8 @@ plays actions flip                              # commands with flip in id or ti
   name, 4 no Plays to ask, 5 command line control off, 6 no answer in
   time.
 - [docs/commands.md](docs/commands.md): every command and event;
-  [docs/lua.md](docs/lua.md): Lua scripts; [lua/](lua): examples.
+  [docs/keyboard.md](docs/keyboard.md): every key; [docs/lua.md](docs/lua.md):
+  Lua scripts; [lua/](lua): examples.
 
 Completions:
 

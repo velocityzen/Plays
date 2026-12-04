@@ -90,11 +90,15 @@ pub enum Command {
     Actions {
         /// An id, a namespace or a word, in any case: block.video.flip_vertically,
         /// video or flip.
-        #[arg(conflicts_with = "markdown")]
+        #[arg(conflicts_with_all = ["markdown", "keyboard"])]
         search: Option<String>,
         /// Write the command reference, in Markdown.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "keyboard")]
         markdown: bool,
+        /// Draw the keys commands start out with on a keyboard, and list them:
+        /// DIR/keyboard.md, its drawings in DIR/keyboard/.
+        #[arg(long, value_name = "DIR")]
+        keyboard: Option<PathBuf>,
     },
     /// List, describe and call the API's commands, with JSON arguments.
     #[command(subcommand)]

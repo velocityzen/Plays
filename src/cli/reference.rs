@@ -88,7 +88,7 @@ const SCOPES: [(&str, &str); 3] = [
 
 /// The function a command's or an event's id is of, as `FUNCTIONS` titles
 /// it: as the menus have them.
-fn function(id: &str) -> &'static str {
+pub(super) fn function(id: &str) -> &'static str {
     let parts: Vec<&str> = id.split('.').collect();
     // A feature's, as `playback` is in `window.playback.play`; not a
     // command's own name, as `close` is in `block.close`.
@@ -241,11 +241,7 @@ fn functions(anchors: &mut Anchors) -> Vec<Function> {
 /// keys, arguments, what they return and the events they cause; and its
 /// events, with who hears them, their payload, and what causes them.
 pub fn reference() -> String {
-    let mut anchors = Anchors::default();
-    for heading in ["Commands and events", "Contents", "Commands", "Events"] {
-        anchors.next(heading);
-    }
-    let functions = functions(&mut anchors);
+    let (anchors, functions) = anchored();
     let mut text = String::from(
         "# Commands and events\n\n\
          Every command Plays has and every event it tells, by what they're about, as \
@@ -308,9 +304,24 @@ pub fn reference() -> String {
     text
 }
 
+/// The reference's functions, and the anchors of its headings.
+fn anchored() -> (Anchors, Vec<Function>) {
+    let mut anchors = Anchors::default();
+    for heading in ["Commands and events", "Contents", "Commands", "Events"] {
+        anchors.next(heading);
+    }
+    let functions = functions(&mut anchors);
+    (anchors, functions)
+}
+
+/// The anchor of each command's heading in the reference, by id.
+pub(super) fn command_anchors() -> HashMap<&'static str, String> {
+    anchored().0.of
+}
+
 /// The commands the reference has: those for working on Plays itself are
 /// in debug builds only.
-fn commands() -> impl Iterator<Item = &'static Spec> {
+pub(super) fn commands() -> impl Iterator<Item = &'static Spec> {
     api::all().filter(|spec| !spec.developer)
 }
 

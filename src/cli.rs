@@ -21,6 +21,7 @@ mod args;
 mod completions;
 mod events;
 mod info;
+mod keyboard;
 mod lua;
 mod reference;
 mod screenshot;
@@ -257,10 +258,15 @@ impl Session<'_> {
                 };
                 self.run_do(command, args, eval, json_args.as_deref(), listening, check)
             }
+            Command::Actions {
+                keyboard: Some(folder),
+                ..
+            } => keyboard::write(self.out, &folder),
             Command::Actions { markdown: true, .. } => reference::markdown(self.out),
             Command::Actions {
                 search,
                 markdown: false,
+                keyboard: None,
             } => reference::actions(self.out, self.options.json, search.as_deref()),
             Command::Api(api) => self.api(api),
             Command::Ls => windows::ls(self),

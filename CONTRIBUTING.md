@@ -206,7 +206,8 @@ new ones down.
 - Each test is checked to fail when what it covers breaks. Expected values
   for color math are worked out apart from Plays' code.
 - After changing a command or an event:
-  `cargo run -- actions --markdown > docs/commands.md` and
+  `cargo run -- actions --markdown > docs/commands.md`,
+  `cargo run -- actions --keyboard docs` and
   `cargo run -- completions lua > lua/plays.lua`.
 - After changing the formats in `crates/file-types`: `script/file-types`
   (needs a Fira font).

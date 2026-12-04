@@ -1,0 +1,214 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1048" height="532" viewBox="0 0 1048 532" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>With ⌘, and with ⇧⌘</title>
+<style>.board{fill:#f3f4f6}.cap{stroke:#9ca3af;stroke-width:0.75}.free{fill:#ffffff}.held{fill:#374151}.playback{fill:#dbeafe}.audio{fill:#dcfce7}.subtitles{fill:#fef9c3}.video{fill:#fce7f3}.interface{fill:#ede9fe}.blocks{fill:#ffedd5}.windows{fill:#ccfbf1}.other{fill:#e5e7eb}text{fill:#111827}.legend{font-size:12px;font-weight:600}.label{font-size:9.5px}.shifted{fill:#4b5563}.held-text{fill:#f9fafb}.note{font-size:11px}@media (prefers-color-scheme:dark){.board{fill:#111827}.cap{stroke:#4b5563}.free{fill:#1f2937}.held{fill:#e5e7eb}.playback{fill:#1e3a5f}.audio{fill:#14532d}.subtitles{fill:#713f12}.video{fill:#831843}.interface{fill:#4c1d95}.blocks{fill:#7c2d12}.windows{fill:#134e4a}.other{fill:#374151}text{fill:#f3f4f6}.shifted{fill:#d1d5db}.held-text{fill:#111827}}</style>
+<rect class="board" width="1048" height="532" rx="10"/>
+<rect class="cap free" x="12" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="18" y="27">esc</text>
+<rect class="cap free" x="108" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="114" y="27">F1</text>
+<rect class="cap free" x="172" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="178" y="27">F2</text>
+<rect class="cap free" x="236" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="242" y="27">F3</text>
+<rect class="cap free" x="300" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="306" y="27">F4</text>
+<rect class="cap free" x="380" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="386" y="27">F5</text>
+<rect class="cap free" x="444" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="450" y="27">F6</text>
+<rect class="cap free" x="508" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="514" y="27">F7</text>
+<rect class="cap free" x="572" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="578" y="27">F8</text>
+<rect class="cap free" x="652" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="658" y="27">F9</text>
+<rect class="cap free" x="716" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="722" y="27">F10</text>
+<rect class="cap free" x="780" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="786" y="27">F11</text>
+<rect class="cap free" x="844" y="12" width="60" height="76" rx="6"/>
+<text class="legend" x="850" y="27">F12</text>
+<rect class="cap free" x="12" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="18" y="107">`</text>
+<rect class="cap free" x="76" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="82" y="107">1</text>
+<rect class="cap free" x="140" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="146" y="107">2</text>
+<rect class="cap free" x="204" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="210" y="107">3</text>
+<rect class="cap free" x="268" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="274" y="107">4</text>
+<rect class="cap free" x="332" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="338" y="107">5</text>
+<rect class="cap free" x="396" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="402" y="107">6</text>
+<rect class="cap free" x="460" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="466" y="107">7</text>
+<rect class="cap free" x="524" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="530" y="107">8</text>
+<rect class="cap free" x="588" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="594" y="107">9</text>
+<rect class="cap video" x="652" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="658" y="107">0</text>
+<text class="label" x="658" y="120">Reset</text>
+<text class="label" x="658" y="130.5">Picture</text>
+<rect class="cap free" x="716" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="722" y="107">-</text>
+<rect class="cap free" x="780" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="786" y="107">=</text>
+<rect class="cap free" x="844" y="92" width="124" height="76" rx="6"/>
+<text class="legend" x="850" y="107">⌫</text>
+<rect class="cap free" x="972" y="92" width="60" height="76" rx="6"/>
+<text class="legend" x="978" y="107">home</text>
+<rect class="cap free" x="12" y="172" width="92" height="76" rx="6"/>
+<text class="legend" x="18" y="187">⇥</text>
+<rect class="cap other" x="108" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="114" y="187">Q</text>
+<text class="label" x="114" y="200">Quit Plays</text>
+<rect class="cap blocks" x="172" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="178" y="187">W</text>
+<text class="label" x="178" y="200">Close</text>
+<text class="label" x="178" y="210.5">Block</text>
+<text class="label" x="178" y="221">Close…</text>
+<text class="label shifted" x="178" y="231.5">⇧ Close</text>
+<text class="label shifted" x="178" y="242">All Files</text>
+<rect class="cap free" x="236" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="242" y="187">E</text>
+<rect class="cap video" x="300" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="306" y="187">R</text>
+<text class="label" x="306" y="200">Rotate</text>
+<text class="label" x="306" y="210.5">Right</text>
+<rect class="cap free" x="364" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="370" y="187">T</text>
+<rect class="cap free" x="428" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="434" y="187">Y</text>
+<rect class="cap free" x="492" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="498" y="187">U</text>
+<rect class="cap free" x="556" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="562" y="187">I</text>
+<rect class="cap windows" x="620" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="626" y="187">O</text>
+<text class="label" x="626" y="200">Open…</text>
+<text class="label shifted" x="626" y="210.5">⇧ Open</text>
+<text class="label shifted" x="626" y="221">URL…</text>
+<rect class="cap windows" x="684" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="690" y="187">P</text>
+<text class="label" x="690" y="200">Go to…</text>
+<text class="label shifted" x="690" y="210.5" textLength="51" lengthAdjust="spacingAndGlyphs">⇧ Command</text>
+<text class="label shifted" x="690" y="221">Palette…</text>
+<rect class="cap blocks" x="748" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="754" y="187">[</text>
+<text class="label" x="754" y="200">Focus</text>
+<text class="label" x="754" y="210.5">Previous</text>
+<text class="label" x="754" y="221">Block</text>
+<rect class="cap blocks" x="812" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="818" y="187">]</text>
+<text class="label" x="818" y="200">Focus Next</text>
+<text class="label" x="818" y="210.5">Block</text>
+<rect class="cap free" x="876" y="172" width="92" height="76" rx="6"/>
+<text class="legend" x="882" y="187">\</text>
+<rect class="cap free" x="972" y="172" width="60" height="76" rx="6"/>
+<text class="legend" x="978" y="187">pg up</text>
+<rect class="cap free" x="12" y="252" width="108" height="76" rx="6"/>
+<text class="legend" x="18" y="267">⇪</text>
+<rect class="cap free" x="124" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="130" y="267">A</text>
+<rect class="cap subtitles" x="188" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="194" y="267">S</text>
+<text class="label" x="194" y="280">Show/Hide</text>
+<text class="label" x="194" y="290.5">Subtitles</text>
+<rect class="cap free" x="252" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="258" y="267">D</text>
+<rect class="cap free" x="316" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="322" y="267">F</text>
+<rect class="cap free" x="380" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="386" y="267">G</text>
+<rect class="cap video" x="444" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="450" y="267">H</text>
+<text class="label shifted" x="450" y="280">⇧ Flip</text>
+<text class="label shifted" x="450" y="290.5" textLength="51" lengthAdjust="spacingAndGlyphs">Horizontally</text>
+<rect class="cap free" x="508" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="514" y="267">J</text>
+<rect class="cap free" x="572" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="578" y="267">K</text>
+<rect class="cap video" x="636" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="642" y="267">L</text>
+<text class="label" x="642" y="280">Rotate Left</text>
+<rect class="cap free" x="700" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="706" y="267">;</text>
+<rect class="cap windows" x="764" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="770" y="267">'</text>
+<text class="label" x="770" y="280">Go to</text>
+<text class="label" x="770" y="290.5">Recent</text>
+<text class="label" x="770" y="301">Window</text>
+<rect class="cap blocks" x="828" y="252" width="140" height="76" rx="6"/>
+<text class="legend" x="834" y="267">↩</text>
+<text class="label shifted" x="834" y="280">⇧ Maximize Block</text>
+<rect class="cap free" x="972" y="252" width="60" height="76" rx="6"/>
+<text class="legend" x="978" y="267">pg dn</text>
+<rect class="cap free" x="12" y="332" width="140" height="76" rx="6"/>
+<text class="legend" x="18" y="347">⇧</text>
+<rect class="cap free" x="156" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="162" y="347">Z</text>
+<rect class="cap free" x="220" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="226" y="347">X</text>
+<rect class="cap free" x="284" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="290" y="347">C</text>
+<rect class="cap video" x="348" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="354" y="347">V</text>
+<text class="label shifted" x="354" y="360">⇧ Flip</text>
+<text class="label shifted" x="354" y="370.5">Vertically</text>
+<rect class="cap free" x="412" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="418" y="347">B</text>
+<rect class="cap windows" x="476" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="482" y="347">N</text>
+<text class="label" x="482" y="360">New</text>
+<text class="label" x="482" y="370.5">Window</text>
+<rect class="cap free" x="540" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="546" y="347">M</text>
+<rect class="cap other" x="604" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="610" y="347">,</text>
+<text class="label" x="610" y="360">Settings…</text>
+<rect class="cap free" x="668" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="674" y="347">.</text>
+<rect class="cap audio" x="732" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="738" y="347">/</text>
+<text class="label" x="738" y="360">Mute/</text>
+<text class="label" x="738" y="370.5">Unmute</text>
+<rect class="cap free" x="796" y="332" width="108" height="76" rx="6"/>
+<text class="legend" x="802" y="347">⇧</text>
+<rect class="cap free" x="908" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="914" y="347">↑</text>
+<rect class="cap free" x="972" y="332" width="60" height="76" rx="6"/>
+<text class="legend" x="978" y="347">end</text>
+<rect class="cap free" x="12" y="412" width="60" height="76" rx="6"/>
+<text class="legend" x="18" y="427">fn</text>
+<rect class="cap free" x="76" y="412" width="60" height="76" rx="6"/>
+<text class="legend" x="82" y="427">⌃</text>
+<rect class="cap free" x="140" y="412" width="76" height="76" rx="6"/>
+<text class="legend" x="146" y="427">⌥</text>
+<rect class="cap held" x="220" y="412" width="92" height="76" rx="6"/>
+<text class="legend held-text" x="226" y="427">⌘</text>
+<rect class="cap free" x="316" y="412" width="332" height="76" rx="6"/>
+<rect class="cap held" x="652" y="412" width="92" height="76" rx="6"/>
+<text class="legend held-text" x="658" y="427">⌘</text>
+<rect class="cap free" x="748" y="412" width="92" height="76" rx="6"/>
+<text class="legend" x="754" y="427">⌥</text>
+<rect class="cap playback" x="844" y="412" width="60" height="76" rx="6"/>
+<text class="legend" x="850" y="427">←</text>
+<text class="label" x="850" y="440">Previous</text>
+<text class="label" x="850" y="450.5">File</text>
+<rect class="cap free" x="908" y="412" width="60" height="76" rx="6"/>
+<text class="legend" x="914" y="427">↓</text>
+<rect class="cap playback" x="972" y="412" width="60" height="76" rx="6"/>
+<text class="legend" x="978" y="427">→</text>
+<text class="label" x="978" y="440">Next File</text>
+<rect class="cap playback" x="16" y="501" width="14" height="14" rx="3"/><text class="note" x="36" y="512">Playback</text>
+<rect class="cap audio" x="103.95999" y="501" width="14" height="14" rx="3"/><text class="note" x="123.95999" y="512">Audio</text>
+<rect class="cap subtitles" x="173.43999" y="501" width="14" height="14" rx="3"/><text class="note" x="193.43999" y="512">Subtitles</text>
+<rect class="cap video" x="259.63998" y="501" width="14" height="14" rx="3"/><text class="note" x="279.63998" y="512">Video</text>
+<rect class="cap blocks" x="329.12" y="501" width="14" height="14" rx="3"/><text class="note" x="349.12" y="512">Blocks</text>
+<rect class="cap windows" x="404.76" y="501" width="14" height="14" rx="3"/><text class="note" x="424.76" y="512">Windows</text>
+<rect class="cap other" x="491.84003" y="501" width="14" height="14" rx="3"/><text class="note" x="511.84003" y="512">App and Settings</text>
+<text class="note shifted" x="1032" y="512" text-anchor="end">⇧ with Shift too</text>
+</svg>
