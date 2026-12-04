@@ -71,32 +71,12 @@ pub const KEYSTROKE_PARSE_EXPECTED_MESSAGE: &str = "Expected a sequence of modif
     followed by a key, separated by `-`.";
 
 impl Keystroke {
-    /// When matching a key we cannot know whether the user intended to type
-    /// the key_char or the key itself. On some non-US keyboards keys we use in our
-    /// bindings are behind option (for example `$` is typed `alt-ç` on a Czech keyboard),
-    /// and on some keyboards the IME handler converts a sequence of keys into a
-    /// specific character (for example `"` is typed as `" space` on a brazilian keyboard).
-    ///
-    /// This method assumes that `self` was typed and `target' is in the keymap, and checks
-    /// both possibilities for self against the target.
+    /// Whether `self`, typed, is `target`, in the keymap. On macOS and Linux
+    /// a key matches by its key alone, which for one without cmd or ctrl
+    /// is where it is on the keyboard, never by the character it types: with
+    /// the Russian layout on, the US `` ` `` key types `]`, and would
+    /// otherwise match `]` too (Plays).
     pub fn should_match(&self, target: &KeybindingKeystroke) -> bool {
-        #[cfg(not(target_os = "windows"))]
-        if let Some(key_char) = self
-            .key_char
-            .as_ref()
-            .filter(|key_char| key_char != &&self.key)
-        {
-            let ime_modifiers = Modifiers {
-                control: self.modifiers.control,
-                platform: self.modifiers.platform,
-                ..Default::default()
-            };
-
-            if &target.inner.key == key_char && target.inner.modifiers == ime_modifiers {
-                return true;
-            }
-        }
-
         #[cfg(target_os = "windows")]
         if let Some(key_char) = self
             .key_char

@@ -2,7 +2,9 @@
 //! takes keys starts out with its own (`api::Spec::keys`); the settings
 //! file keeps those changed. Keys are stored as gpui keystrokes, such as
 //! `cmd-shift-l`, and bound to the command's `Run`, where the command's
-//! keys work (`api::Reach`).
+//! keys work (`api::Reach`). A key without ⌘ or Ctrl is named by where it
+//! is on the keyboard, as the US layout names it, whatever layout is on,
+//! never by what it types (gpui's `us_key`).
 
 use std::collections::BTreeMap;
 

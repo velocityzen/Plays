@@ -107,6 +107,20 @@ fn every_command_that_takes_keys_has_its_own_and_they_dont_clash() {
 }
 
 #[test]
+fn a_key_runs_what_its_place_is_for_not_what_it_types() {
+    let keymap = Keymap::new(Hotkeys::default().bindings());
+    let player = [KeyContext::new_with_defaults(), context("PlayerWindow")];
+    let run = |key: &str| bound(&keymap, key, &player);
+    // With the Russian layout on, the US ` and ~ type ] and [, which are
+    // Faster and Slower's.
+    assert_eq!(run("`->]").as_deref(), Some("block.console.toggle"));
+    assert_eq!(run("~->[").as_deref(), Some("block.console.toggle"));
+    // Its S types ы, and its / a full stop, Next Frame's.
+    assert_eq!(run("s->ы").as_deref(), Some("block.subtitles.next_track"));
+    assert_eq!(run("/->."), None);
+}
+
+#[test]
 fn binds_each_key_where_its_command_works() {
     let keymap = Keymap::new(Hotkeys::default().bindings());
     let root = KeyContext::new_with_defaults();

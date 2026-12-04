@@ -435,6 +435,18 @@ dispatch one action, which carries the command to run, and a globally
 handled action is otherwise always available; the validator asks Plays'
 API whether that command can run now.
 
+`src/platform/keystroke.rs`, `src/platform/mac/events.rs` and
+`src/platform/linux/platform.rs`: a key without cmd or ctrl (super on
+Linux) is named by where it is on the keyboard, as the US layout names it
+(`us_key`), whatever layout is on, and a keystroke matches a binding by
+that key alone, not also by the character it types (`key_char`, still
+what text input gets). With the Russian layout on, the US `` ` `` key types
+`]`, and matched a `]` binding too. Keys with cmd or ctrl are read as
+before: on macOS through a non-Latin layout's cmd layer, on Linux through
+the US table where the layout types something not ASCII. Linux's table,
+`guess_ascii` before, now has the digits, `-` and `=`, and shift with `,`
+and `.` the right way round.
+
 `src/keymap/context.rs`: a binding's context that holds of an empty
 context, such as `!Recording`, holds in a window that sets no context, as
 a binding without one does; before, any context failed there. Plays binds

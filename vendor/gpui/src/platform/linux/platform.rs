@@ -849,8 +849,35 @@ pub(super) fn log_cursor_icon_warning(message: impl std::fmt::Display) {
 }
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
-fn guess_ascii(keycode: Keycode, shift: bool) -> Option<char> {
+/// Plays: the key at `keycode` as the US layout types it, with `shift`
+/// or without: the letters, digits and symbols, which other layouts move
+/// about. (Shift and `,` was `>`, and shift and `.` was `<`.)
+pub(crate) fn us_key(keycode: Keycode, shift: bool) -> Option<char> {
     let c = match (keycode.raw(), shift) {
+        (10, false) => '1',
+        (10, true) => '!',
+        (11, false) => '2',
+        (11, true) => '@',
+        (12, false) => '3',
+        (12, true) => '#',
+        (13, false) => '4',
+        (13, true) => '$',
+        (14, false) => '5',
+        (14, true) => '%',
+        (15, false) => '6',
+        (15, true) => '^',
+        (16, false) => '7',
+        (16, true) => '&',
+        (17, false) => '8',
+        (17, true) => '*',
+        (18, false) => '9',
+        (18, true) => '(',
+        (19, false) => '0',
+        (19, true) => ')',
+        (20, false) => '-',
+        (20, true) => '_',
+        (21, false) => '=',
+        (21, true) => '+',
         (24, _) => 'q',
         (25, _) => 'w',
         (26, _) => 'e',
@@ -890,9 +917,9 @@ fn guess_ascii(keycode: Keycode, shift: bool) -> Option<char> {
         (57, _) => 'n',
         (58, _) => 'm',
         (59, false) => ',',
-        (59, true) => '>',
+        (59, true) => '<',
         (60, false) => '.',
-        (60, true) => '<',
+        (60, true) => '>',
         (61, false) => '/',
         (61, true) => '?',
 
@@ -1000,12 +1027,19 @@ impl crate::Keystroke {
                     } else {
                         name
                     }
-                } else if let Some(key_en) = guess_ascii(keycode, modifiers.shift) {
+                } else if let Some(key_en) = us_key(keycode, modifiers.shift) {
                     String::from(key_en)
                 } else {
                     name
                 }
             }
+        };
+        // Plays: a key without ctrl or super is named by where it is on
+        // the keyboard, as the US layout names it, whatever layout is on;
+        // what it types is still its key_char.
+        let key = match us_key(keycode, modifiers.shift) {
+            Some(us) if !modifiers.control && !modifiers.platform => us.to_string(),
+            _ => key,
         };
 
         if modifiers.shift {
@@ -1136,6 +1170,44 @@ mod tests {
             zero,
             Point::new(px(5.0), px(5.1))
         ),);
+    }
+
+    // Plays
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    #[test]
+    fn each_key_is_named_as_the_us_layout_types_it() {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let keymap = xkb::Keymap::new_from_names(
+            &context,
+            "",
+            "",
+            "us",
+            "",
+            None,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .expect("xkb has the US layout");
+        let mut named = 0;
+        for code in 8..256 {
+            let keycode = Keycode::new(code);
+            for (level, shift) in [(0, false), (1, true)] {
+                let Some(key) = us_key(keycode, shift) else {
+                    continue;
+                };
+                let syms = keymap.key_get_syms_by_level(keycode, 0, level);
+                let typed = char::from_u32(xkb::keysym_to_utf32(syms[0])).unwrap();
+                // A letter is named lower case, shift or not.
+                let typed = if shift && key.is_ascii_lowercase() {
+                    typed.to_ascii_lowercase()
+                } else {
+                    typed
+                };
+                assert_eq!(key, typed, "key {code}, shift {shift}");
+                named += 1;
+            }
+        }
+        // The letters, the digits and the eleven symbols' keys, each twice.
+        assert_eq!(named, 2 * (26 + 10 + 11));
     }
 
     // Plays
