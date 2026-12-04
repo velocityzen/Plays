@@ -366,6 +366,10 @@ fn a_block_is_maximized_and_moved_about_its_grid(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_block_moves_to_another_window_or_one_of_its_own_and_plays_on(cx: &mut TestAppContext) {
     let (first, mut cx) = testing::start(cx);
+    // The tone is a second long, the clip two: they play on as long as the
+    // test does, so what stops them is moving them, as slow as the machine
+    // is.
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.loop_by_default = true));
     open(first, &mut cx, &["clip.mp4", "tone.m4a"], true);
     let [a, b] = &blocks(first, &cx)[..] else {
         panic!("two blocks");
