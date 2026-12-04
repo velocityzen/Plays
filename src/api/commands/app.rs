@@ -186,8 +186,7 @@ pub const COMMANDS: &[Spec] = &[
         |cx| switch_panel(Switch::Toggle, None, cx),
     )
     .tells(TELLS_ALL)
-    .keywords(&["hide", "interface", "ui", "panels", "clean"])
-    .setting("app.toggle_ui"),
+    .keywords(&["hide", "interface", "ui", "panels", "clean"]),
     Spec::app(
         "app.ui.on",
         "Show All in Every Window",
@@ -221,7 +220,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.controls.off",
     ])
     .keywords(&["hide", "player controls", "seek bar", "bottom bar"])
-    .setting("app.toggle_controls")
     .state(|_, cx| Ok(json!(cx.global::<Settings>().over_video.controls))),
     Spec::app(
         "app.controls.on",
@@ -268,7 +266,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.top_bar.off",
     ])
     .keywords(&["hide", "header", "title", "buttons"])
-    .setting("app.toggle_top_bar")
     .state(|_, cx| Ok(json!(cx.global::<Settings>().over_video.top_bar))),
     Spec::app(
         "app.top_bar.on",
@@ -316,7 +313,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.track_switcher.off",
     ])
     .keywords(&["hide", "reel", "track switcher", "tracks", "speed", "crop"])
-    .setting("app.toggle_track_switcher")
     .state(|_, cx| Ok(json!(cx.global::<Settings>().over_video.track_switcher))),
     Spec::app(
         "app.track_switcher.on",
@@ -365,7 +361,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.notes.off",
     ])
     .keywords(&["hide", "osd", "on-screen display", "volume", "messages"])
-    .setting("app.toggle_notes")
     .state(|_, cx| Ok(json!(cx.global::<Settings>().over_video.notes))),
     Spec::app(
         "app.notes.on",

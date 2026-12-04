@@ -22,7 +22,7 @@ fn a_bad_value_costs_only_itself() {
             "master_volume": 0.5,
             "theme": "purple",
             "subtitles": { "color": "red", "size": 1.5 },
-            "hotkeys": { "play_pause": 7, "loop": ["alt-l"] }
+            "hotkeys": { "block.playback.play_pause": 7, "block.playback.loop.toggle": ["alt-l"] }
         }"#;
     let path = file("bad-value", text);
     let settings = Settings::load_from(&path);
@@ -45,7 +45,14 @@ fn a_bad_value_costs_only_itself() {
     };
     let (_, mut unread) = leniently::<Settings>(fields);
     unread.sort();
-    assert_eq!(unread, ["hotkeys.play_pause", "subtitles.color", "theme"]);
+    assert_eq!(
+        unread,
+        [
+            "hotkeys.block.playback.play_pause",
+            "subtitles.color",
+            "theme"
+        ]
+    );
 }
 
 #[test]
@@ -163,36 +170,6 @@ fn imports_take_what_they_can_read() {
     assert_eq!(imported.theme, default.theme);
     assert_eq!(imported.subtitles.color, default.subtitles.color);
     assert_eq!(imported.subtitles.size, 1.5);
-}
-
-/// A file of the first version, which called screens displays, loads and
-/// imports as it was, but where the new key is there too.
-#[test]
-fn the_first_versions_displays_are_screens() {
-    let text = r#"{
-            "version": 1,
-            "sound_follows_display": false,
-            "display_speakers": { "LG TV": "always" },
-            "black_out_displays": true,
-            "black_out_screens": false,
-            "full_screen": "over_display"
-        }"#;
-    let path = file("first-version", text);
-    for settings in [Settings::load_from(&path), Settings::import(text).unwrap()] {
-        assert!(!settings.sound_follows_screen);
-        assert_eq!(
-            settings.screen_speakers,
-            BTreeMap::from([("LG TV".to_owned(), ScreenSpeakers::Always)])
-        );
-        assert!(!settings.black_out_screens, "the new key's");
-        assert_eq!(settings.full_screen, FullScreen::OverScreen);
-    }
-    assert_eq!(kept_aside(&path), None);
-    let json = Settings::load_from(&path).to_json();
-    assert!(
-        json.contains("\"over_screen\"") && !json.contains("display"),
-        "{json}"
-    );
 }
 
 #[test]

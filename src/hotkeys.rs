@@ -44,37 +44,6 @@ pub fn commands() -> impl Iterator<Item = &'static Spec> {
     api::all().filter(|spec| spec.takes_keys())
 }
 
-/// Keys commands started out with before they had the ones they have now.
-/// A settings file that still has them gets today's instead.
-const EARLIER_DEFAULTS: &[(&str, &[&str])] = &[
-    ("block.playback.next_frame", &["alt-right", "."]),
-    ("block.playback.previous_frame", &["alt-left", ","]),
-    // Before every choice was a letter forward and Shift and it back.
-    ("block.subtitles.next_track", &["ctrl-cmd-s"]),
-    ("block.subtitles.next_track", &["ctrl-alt-s"]),
-    ("block.audio.next_track", &["ctrl-cmd-a"]),
-    ("block.audio.next_track", &["ctrl-alt-a"]),
-    ("block.video.next_track", &["ctrl-cmd-v"]),
-    ("block.video.next_track", &["ctrl-alt-v"]),
-    ("block.video.next_aspect_ratio", &["a"]),
-    ("block.video.take_screenshot", &["s"]),
-    ("block.subtitles.toggle", &["v"]),
-    ("block.subtitles.bigger", &["shift-g"]),
-    ("block.subtitles.smaller", &["shift-f"]),
-    ("block.subtitles.earlier", &["z"]),
-    ("block.subtitles.later", &["x"]),
-    ("block.audio.earlier", &["ctrl--"]),
-    ("block.audio.later", &["ctrl-="]),
-    ("block.playback.sync_all", &["shift-s"]),
-    ("block.playback.loop.toggle", &["secondary-shift-l"]),
-    // Before full screen moved to \ and F moved the subtitles down.
-    ("window.full_screen.toggle", &["ctrl-cmd-f", "f"]),
-    ("window.full_screen.toggle", &["f11", "f"]),
-    ("block.subtitles.down", &["shift-r", "t"]),
-    ("block.video.next_tone_mapping", &["h"]),
-    ("block.video.previous_tone_mapping", &["shift-h"]),
-];
-
 /// The keys of every command that takes them, by its id.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hotkeys(BTreeMap<&'static str, Vec<String>>);
@@ -175,50 +144,34 @@ impl Hotkeys {
 }
 
 /// Only the commands whose keys were changed, so the others get new
-/// defaults as they come; each under its name in the settings file.
+/// defaults as they come; each under its id.
 impl Serialize for Hotkeys {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let map: BTreeMap<&str, &Vec<String>> = commands()
             .filter_map(|spec| Some((spec, self.0.get(spec.id)?)))
             .filter(|(spec, keys)| **keys != default_keys(spec))
-            .map(|(spec, keys)| (spec.setting_name(), keys))
+            .map(|(spec, keys)| (spec.id, keys))
             .collect();
         map.serialize(serializer)
     }
 }
 
 /// Commands the file doesn't mention keep their defaults, so new ones get
-/// theirs, as do ones it gives keys they no longer start out with; ones it
-/// names that no longer exist, and keys that aren't, are left out. A
-/// command is named by its name in the settings file, or by its id.
+/// theirs; the keys it gives others are theirs as saved. Ones it names that
+/// no longer exist, and keys that aren't, are left out.
 impl<'de> Deserialize<'de> for Hotkeys {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let map = BTreeMap::<String, Vec<String>>::deserialize(deserializer)?;
         let mut hotkeys = Self::default();
         for (name, keys) in map {
-            let named = commands().find(|spec| spec.setting_name() == name || spec.id == name);
+            let named = commands().find(|spec| spec.id == name);
             if let Some(spec) = named {
-                let keys: Vec<String> = keys.iter().filter_map(|k| normalize(k)).collect();
-                if !is_earlier_default(spec.id, &keys) {
-                    hotkeys.0.insert(spec.id, keys);
-                }
+                let keys = keys.iter().filter_map(|k| normalize(k)).collect();
+                hotkeys.0.insert(spec.id, keys);
             }
         }
         Ok(hotkeys)
     }
-}
-
-fn is_earlier_default(command: &str, keys: &[String]) -> bool {
-    EARLIER_DEFAULTS
-        .iter()
-        .filter(|(earlier, _)| *earlier == command)
-        .any(|(_, defaults)| {
-            defaults.len() == keys.len()
-                && defaults
-                    .iter()
-                    .zip(keys)
-                    .all(|(default, key)| normalize(default).as_ref() == Some(key))
-        })
 }
 
 /// Whether `key` is one `command` starts out with.

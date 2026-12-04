@@ -245,7 +245,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["window.full_screen.on", "window.full_screen.off"])
     .keywords(&["enter", "exit", "maximize"])
-    .setting("full_screen")
     .keys(on_mac(&["ctrl-cmd-f", "\\"], &["f11", "\\"]))
     .state(|target, cx| {
         target::in_window(target, cx, |_, window, _| Ok(json!(window.is_fullscreen())))
@@ -265,7 +264,6 @@ pub const COMMANDS: &[Spec] = &[
         |_, window, _| switch_full_screen(Switch::Off, window),
     )
     .tells(&["window.full_screen.off"])
-    .setting("exit_full_screen")
     .keys(&["escape"]),
     Spec::window(
         "window.match_video_size",
@@ -275,7 +273,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, window, cx| player_window.match_video_size(window, cx),
     )
     .keywords(&["fit", "resize", "actual size"])
-    .setting("match_video_size")
     .keys(&["secondary-alt-0"]),
     Spec::app(
         "window.float_on_top.toggle",
@@ -289,7 +286,6 @@ pub const COMMANDS: &[Spec] = &[
         "window.float_on_top.off",
     ])
     .keywords(&["pin", "always on top", "above"])
-    .setting("float_on_top")
     .state(|_, cx| Ok(json!(floats(FloatOnTop::Always, cx)))),
     Spec::app(
         "window.float_on_top.on",
@@ -320,7 +316,6 @@ pub const COMMANDS: &[Spec] = &[
         "window.float_on_top_while_playing.off",
     ])
     .keywords(&["pin", "always on top", "above"])
-    .setting("float_on_top_while_playing")
     .state(|_, cx| Ok(json!(floats(FloatOnTop::WhilePlaying, cx)))),
     Spec::app(
         "window.float_on_top_while_playing.on",
@@ -372,8 +367,7 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| switch_panel(Switch::Toggle, None, player_window, cx),
     )
     .tells(TELLS_ALL)
-    .keywords(&["hide", "interface", "ui", "panels", "clean"])
-    .setting("window.toggle_ui"),
+    .keywords(&["hide", "interface", "ui", "panels", "clean"]),
     Spec::window(
         "window.ui.on",
         "Show All in Window",
@@ -427,7 +421,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.controls.off",
     ])
     .keywords(&["hide", "player controls", "seek bar", "bottom bar"])
-    .setting("window.toggle_controls")
     .state(|target, cx| shown_in_window(target, cx, |shown| shown.controls)),
     Spec::window(
         "window.controls.on",
@@ -463,7 +456,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.top_bar.off",
     ])
     .keywords(&["hide", "header", "title", "buttons"])
-    .setting("window.toggle_top_bar")
     .state(|target, cx| shown_in_window(target, cx, |shown| shown.top_bar)),
     Spec::window(
         "window.top_bar.on",
@@ -505,7 +497,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.track_switcher.off",
     ])
     .keywords(&["hide", "reel", "track switcher", "tracks", "speed", "crop"])
-    .setting("window.toggle_track_switcher")
     .state(|target, cx| shown_in_window(target, cx, |shown| shown.track_switcher)),
     Spec::window(
         "window.track_switcher.on",
@@ -542,7 +533,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.notes.off",
     ])
     .keywords(&["hide", "osd", "on-screen display", "volume", "messages"])
-    .setting("window.toggle_notes")
     .state(|target, cx| shown_in_window(target, cx, |shown| shown.notes)),
     Spec::window(
         "window.notes.on",

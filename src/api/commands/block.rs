@@ -127,7 +127,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.focus_block(Toward::Left, cx),
     )
     .tells(&["block.active_changed"])
-    .setting("focus_left")
     .keys(&["secondary-alt-left"]),
     Spec::window(
         "block.focus.right",
@@ -136,7 +135,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.focus_block(Toward::Right, cx),
     )
     .tells(&["block.active_changed"])
-    .setting("focus_right")
     .keys(&["secondary-alt-right"]),
     Spec::window(
         "block.focus.up",
@@ -145,7 +143,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.focus_block(Toward::Up, cx),
     )
     .tells(&["block.active_changed"])
-    .setting("focus_up")
     .keys(&["secondary-alt-up"]),
     Spec::window(
         "block.focus.down",
@@ -154,7 +151,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.focus_block(Toward::Down, cx),
     )
     .tells(&["block.active_changed"])
-    .setting("focus_down")
     .keys(&["secondary-alt-down"]),
     Spec::window(
         "block.focus.previous",
@@ -163,7 +159,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.focus_block(Toward::Previous, cx),
     )
     .tells(&["block.active_changed"])
-    .setting("focus_previous_block")
     .keys(&["secondary-["]),
     Spec::window(
         "block.focus.next",
@@ -172,7 +167,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.focus_block(Toward::Next, cx),
     )
     .tells(&["block.active_changed"])
-    .setting("focus_next_block")
     .keys(&["secondary-]"]),
     Spec::window(
         "block.back",
@@ -199,7 +193,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.move_front_block(Toward::Left, cx),
     )
     .tells(&["window.layout_changed"])
-    .setting("move_block_left")
     .keys(&["secondary-alt-shift-left"]),
     Spec::window(
         "block.move.right",
@@ -208,7 +201,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.move_front_block(Toward::Right, cx),
     )
     .tells(&["window.layout_changed"])
-    .setting("move_block_right")
     .keys(&["secondary-alt-shift-right"]),
     Spec::window(
         "block.move.up",
@@ -217,7 +209,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.move_front_block(Toward::Up, cx),
     )
     .tells(&["window.layout_changed"])
-    .setting("move_block_up")
     .keys(&["secondary-alt-shift-up"]),
     Spec::window(
         "block.move.down",
@@ -226,7 +217,6 @@ pub const COMMANDS: &[Spec] = &[
         |player_window, _, cx| player_window.move_front_block(Toward::Down, cx),
     )
     .tells(&["window.layout_changed"])
-    .setting("move_block_down")
     .keys(&["secondary-alt-shift-down"]),
     Spec::custom(
         "block.zoom",
@@ -338,7 +328,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.picture_in_picture.off",
     ])
     .keywords(&["pip", "float", "mini player"])
-    .setting("picture_in_picture")
     .keys(on_mac(&["ctrl-cmd-p"], &[]))
     // macOS's.
     .only_if(|| cfg!(target_os = "macos")),
@@ -369,8 +358,7 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| switch_panel(Switch::Toggle, None, player, cx),
     )
     .tells(TELLS_ALL)
-    .keywords(&["hide", "interface", "ui", "panels", "clean"])
-    .setting("block.toggle_ui"),
+    .keywords(&["hide", "interface", "ui", "panels", "clean"]),
     Spec::block(
         "block.ui.on",
         "Show All",
@@ -415,7 +403,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.controls.on", "block.controls.off"])
     .keywords(&["hide", "player controls", "seek bar", "bottom bar"])
-    .setting("block.toggle_controls")
     .state(|target, cx| shown_in_block(target, cx, |shown| shown.controls)),
     Spec::block(
         "block.controls.on",
@@ -442,7 +429,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.top_bar.on", "block.top_bar.off"])
     .keywords(&["hide", "header", "title", "buttons"])
-    .setting("block.toggle_top_bar")
     .state(|target, cx| shown_in_block(target, cx, |shown| shown.top_bar)),
     Spec::block(
         "block.top_bar.on",
@@ -470,7 +456,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.track_switcher.on", "block.track_switcher.off"])
     .keywords(&["hide", "reel", "track switcher", "tracks", "speed", "crop"])
-    .setting("block.toggle_track_switcher")
     .state(|target, cx| shown_in_block(target, cx, |shown| shown.track_switcher)),
     Spec::block(
         "block.track_switcher.on",
@@ -498,7 +483,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.notes.on", "block.notes.off"])
     .keywords(&["hide", "osd", "on-screen display", "volume", "messages"])
-    .setting("block.toggle_notes")
     .state(|target, cx| shown_in_block(target, cx, |shown| shown.notes)),
     Spec::block(
         "block.notes.on",
@@ -526,7 +510,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.console.on", "block.console.off"])
     .keywords(&["info", "stats", "codec", "debug"])
-    .setting("console")
     .keys(&["~", "`"])
     .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.shows_console()))),
     Spec::block(

@@ -50,12 +50,3 @@ fn a_place_saves_and_loads_as_it_was() {
     assert_eq!(serde_json::from_str::<Place>(&text).unwrap(), saved);
     assert_eq!(saved.bounds().origin, point(px(10.), px(20.)));
 }
-
-/// Plays 0.3 saved a place's screen as its display.
-#[test]
-fn a_place_saved_with_its_display_loads() {
-    let text = r#"{"display": 5, "name": "Studio", "x": 10, "y": 20, "width": 800, "height": 600}"#;
-    let loaded = serde_json::from_str::<Place>(text).unwrap();
-    assert_eq!(loaded.screen, 5);
-    assert_eq!(loaded.name.as_deref(), Some("Studio"));
-}

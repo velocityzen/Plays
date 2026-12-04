@@ -28,7 +28,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.playing", "block.playback.paused"])
     .keywords(&["play", "pause", "resume", "stop"])
-    .setting("play_pause")
     .keys(&["space", "p"]),
     Spec::block(
         "block.playback.play",
@@ -40,8 +39,7 @@ pub const COMMANDS: &[Spec] = &[
         },
     )
     .tells(&["block.playback.playing"])
-    .keywords(&["resume", "start", "unpause"])
-    .setting("playback.play"),
+    .keywords(&["resume", "start", "unpause"]),
     Spec::block(
         "block.playback.pause",
         "Pause",
@@ -52,8 +50,7 @@ pub const COMMANDS: &[Spec] = &[
         },
     )
     .tells(&["block.playback.paused"])
-    .keywords(&["stop", "hold"])
-    .setting("playback.pause"),
+    .keywords(&["stop", "hold"]),
     Spec::block_with(
         "block.playback.seek",
         "Seek To",
@@ -86,7 +83,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.chapter_changed",
     ])
     .keywords(&["skip", "forward", "jump"])
-    .setting("seek_forward")
     .keys(&["right"]),
     Spec::block(
         "block.playback.seek_backward",
@@ -99,7 +95,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["skip", "back", "rewind", "jump"])
-    .setting("seek_backward")
     .keys(&["left"]),
     Spec::block(
         "block.playback.next_frame",
@@ -109,7 +104,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["step"])
-    .setting("next_frame")
     .keys(&["alt-right", ".", ">"]),
     Spec::block(
         "block.playback.previous_frame",
@@ -119,7 +113,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.paused", "block.playback.seeked"])
     .keywords(&["step", "back"])
-    .setting("previous_frame")
     .keys(&["alt-left", ",", "<"]),
     Spec::block(
         "block.playback.next_chapter",
@@ -129,7 +122,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["skip"])
-    .setting("next_chapter")
     .keys(&["pagedown"]),
     Spec::block(
         "block.playback.previous_chapter",
@@ -139,7 +131,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["back"])
-    .setting("previous_chapter")
     .keys(&["pageup"]),
     Spec::block(
         "block.playback.skip",
@@ -200,7 +191,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
     .keywords(&["beginning", "rewind"])
-    .setting("restart")
     .keys(&["home"]),
     Spec::block(
         "block.playback.go_live",
@@ -209,7 +199,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.go_live(cx),
     )
     .keywords(&["live", "edge", "now", "stream", "catch up"])
-    .setting("go_live")
     .keys(&["end"]),
     Spec::block(
         "block.playback.previous_file",
@@ -220,7 +209,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["folder", "episode", "back"])
-    .setting("previous_file")
     .keys(&["secondary-left"]),
     Spec::block(
         "block.playback.next_file",
@@ -231,7 +219,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.opened", "block.playback.playing"])
     .keywords(&["folder", "episode", "skip"])
-    .setting("next_file")
     .keys(&["secondary-right"]),
     Spec::block_with(
         "block.playback.play_file",
@@ -255,7 +242,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.loop.on", "block.playback.loop.off"])
     .keywords(&["repeat"])
-    .setting("loop")
     .keys(&["l"])
     .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.is_looping()))),
     Spec::block(
@@ -265,8 +251,7 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.turn_loop(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.playback.loop.on"])
-    .keywords(&["repeat", "loop"])
-    .setting("playback.loop.on"),
+    .keywords(&["repeat", "loop"]),
     Spec::block(
         "block.playback.loop.off",
         "Stop Looping",
@@ -274,8 +259,7 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.turn_loop(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.playback.loop.off"])
-    .keywords(&["repeat", "loop", "once"])
-    .setting("playback.loop.off"),
+    .keywords(&["repeat", "loop", "once"]),
     Spec::block(
         "block.playback.faster",
         "Faster",
@@ -284,7 +268,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "fast", "rate", "tempo"])
-    .setting("faster")
     .keys(&["]"]),
     Spec::block(
         "block.playback.slower",
@@ -294,7 +277,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "slow", "rate", "tempo"])
-    .setting("slower")
     .keys(&["["]),
     Spec::block(
         "block.playback.normal_speed",
@@ -304,7 +286,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.speed_changed"])
     .keywords(&["speed", "reset", "rate", "tempo"])
-    .setting("normal_speed")
     .keys(&["backspace"]),
     Spec::block_with(
         "block.playback.set_speed",
@@ -338,7 +319,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.paused",
     ])
     .keywords(&["every", "align", "same time"])
-    .setting("sync_all")
     .keys(&["j"]),
     Spec::blocks(
         "window.playback.play_pause",
@@ -358,8 +338,7 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.set_playing(true, cx),
     )
     .tells(&["block.playback.playing"])
-    .keywords(&["every", "all", "resume"])
-    .setting("playback.play_window"),
+    .keywords(&["every", "all", "resume"]),
     Spec::blocks(
         "window.playback.pause",
         "Pause in Window",
@@ -367,8 +346,7 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.set_playing(false, cx),
     )
     .tells(&["block.playback.paused"])
-    .keywords(&["every", "all", "stop"])
-    .setting("playback.pause_window"),
+    .keywords(&["every", "all", "stop"]),
     Spec::blocks_with(
         "window.playback.seek",
         "Seek To in Window",
@@ -590,7 +568,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.paused",
     ])
     .keywords(&["every", "all", "play", "pause"])
-    .setting("play_pause_all")
     .keys(&["shift-space"]),
     Spec::every_block(
         "app.playback.play",
@@ -599,8 +576,7 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.set_playing(true, cx),
     )
     .tells(&["block.playback.playing"])
-    .keywords(&["every", "all", "resume"])
-    .setting("playback.play_all"),
+    .keywords(&["every", "all", "resume"]),
     Spec::every_block(
         "app.playback.pause",
         "Pause in Every Window",
@@ -608,8 +584,7 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.set_playing(false, cx),
     )
     .tells(&["block.playback.paused"])
-    .keywords(&["every", "all", "stop"])
-    .setting("playback.pause_all"),
+    .keywords(&["every", "all", "stop"]),
     Spec::every_block_with(
         "app.playback.seek",
         "Seek To in Every Window",
@@ -638,7 +613,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.chapter_changed",
     ])
     .keywords(&["every", "all", "skip", "jump"])
-    .setting("seek_forward_all")
     .keys(&["shift-right"]),
     Spec::every_block(
         "app.playback.seek_backward",
@@ -654,7 +628,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.chapter_changed",
     ])
     .keywords(&["every", "all", "rewind", "jump"])
-    .setting("seek_backward_all")
     .keys(&["shift-left"]),
     Spec::every_block(
         "app.playback.next_frame",
@@ -667,7 +640,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.seeked",
     ])
     .keywords(&["every", "all", "step"])
-    .setting("next_frame_all")
     .keys(&["alt-shift-right"]),
     Spec::every_block(
         "app.playback.previous_frame",
@@ -680,7 +652,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.seeked",
     ])
     .keywords(&["every", "all", "step", "back"])
-    .setting("previous_frame_all")
     .keys(&["alt-shift-left"]),
     Spec::every_block(
         "app.playback.next_chapter",
@@ -727,7 +698,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.chapter_changed",
     ])
     .keywords(&["every", "all", "beginning", "rewind"])
-    .setting("restart_all")
     .keys(&["shift-home"]),
     Spec::every_block(
         "app.playback.go_live",
@@ -736,7 +706,6 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.each(cx, Block::go_live),
     )
     .keywords(&["every", "all", "live", "edge", "now", "stream"])
-    .setting("go_live_all")
     .keys(&["shift-end"]),
     Spec::every_block(
         "app.playback.previous_file",

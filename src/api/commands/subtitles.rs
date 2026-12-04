@@ -34,7 +34,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.subtitles.off",
     ])
     .keywords(&["captions", "language", "track"])
-    .setting("next_subtitle_track")
     .keys(&["s"]),
     Spec::block(
         "block.subtitles.previous_track",
@@ -74,7 +73,6 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.track_changed",
     ])
     .keywords(&["captions", "off", "on"])
-    .setting("toggle_subtitles")
     .keys(&["secondary-s"])
     .state(|target, cx| {
         target::read_block(target, cx, |player, _| json!(player.shows_subtitles()))
@@ -86,8 +84,7 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.turn_subtitles(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.subtitles.on", "block.playback.track_changed"])
-    .keywords(&["captions", "on"])
-    .setting("subtitles.on"),
+    .keywords(&["captions", "on"]),
     Spec::block(
         "block.subtitles.off",
         "Hide Subtitles",
@@ -95,8 +92,7 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.turn_subtitles(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.subtitles.off", "block.playback.track_changed"])
-    .keywords(&["captions", "off", "none"])
-    .setting("subtitles.off"),
+    .keywords(&["captions", "off", "none"]),
     Spec::block(
         "block.subtitles.forced.toggle",
         "Forced Subtitles Only",
@@ -132,7 +128,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["app.settings.changed"])
     .keywords(&["captions", "size", "larger", "font"])
-    .setting("bigger_subtitles")
     .keys(&["="]),
     Spec::block(
         "block.subtitles.smaller",
@@ -142,7 +137,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["app.settings.changed"])
     .keywords(&["captions", "size", "font"])
-    .setting("smaller_subtitles")
     .keys(&["-"]),
     Spec::block(
         "block.subtitles.up",
@@ -152,7 +146,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["app.settings.changed"])
     .keywords(&["captions", "position", "raise"])
-    .setting("subtitles_up")
     .keys(&["r"]),
     Spec::block(
         "block.subtitles.down",
@@ -162,7 +155,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["app.settings.changed"])
     .keywords(&["captions", "position", "lower"])
-    .setting("subtitles_down")
     .keys(&["f"]),
     Spec::block(
         "block.subtitles.earlier",
@@ -171,7 +163,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.shift_subtitles(-DELAY_STEP, cx),
     )
     .keywords(&["captions", "delay", "sync", "offset"])
-    .setting("subtitles_earlier")
     .keys(&["a"]),
     Spec::block(
         "block.subtitles.later",
@@ -180,7 +171,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.shift_subtitles(DELAY_STEP, cx),
     )
     .keywords(&["captions", "delay", "sync", "offset"])
-    .setting("subtitles_later")
     .keys(&["d"]),
     Spec::block(
         "block.subtitles.reset_delay",
@@ -189,7 +179,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.set_subtitle_delay(0.0, cx),
     )
     .keywords(&["captions", "sync", "offset"])
-    .setting("reset_subtitle_delay")
     .keys(&["shift-backspace"]),
     Spec::blocks(
         "window.subtitles.next_track",

@@ -20,8 +20,6 @@ use crate::ui::theme::layout::WINDOW_SIZE;
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Place {
     /// The screen's id, as gpui has it: on macOS, its `CGDirectDisplayID`.
-    /// Saved as `display` by Plays 0.3 and before.
-    #[serde(alias = "display")]
     pub screen: u32,
     /// The screen's name, to know it by when its id has changed.
     #[serde(default)]

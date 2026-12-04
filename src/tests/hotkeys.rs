@@ -259,27 +259,36 @@ fn reads_and_writes_the_settings_file() {
     hotkeys.remove("block.playback.play_pause", "p");
     hotkeys.add("window.open_files", "secondary-shift-k");
     let saved = serde_json::to_value(&hotkeys).unwrap();
-    // Under the names they had before commands had ids, so files saved
-    // then keep them; others under their ids.
+    // Under their commands' ids.
     let names: Vec<&str> = saved
         .as_object()
         .unwrap()
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(names, ["mute", "play_pause", "window.open_files"]);
-    assert_eq!(saved["play_pause"], json!(["space"]));
+    assert_eq!(
+        names,
+        [
+            "block.audio.mute.toggle",
+            "block.playback.play_pause",
+            "window.open_files"
+        ]
+    );
+    assert_eq!(saved["block.playback.play_pause"], json!(["space"]));
     assert_eq!(serde_json::from_value::<Hotkeys>(saved).unwrap(), hotkeys);
 
-    // Missing commands keep their defaults; unknown ones and bad keys go;
-    // a command may be named by its id.
+    // Missing commands keep their defaults; unknown ones, names that
+    // aren't ids, and bad keys go.
     let read: Hotkeys = serde_json::from_str(
-        r#"{"play_pause": ["k", "bad key"], "dance": ["d"], "loop": ["alt-l"],
-            "block.playback.restart": ["shift-k"]}"#,
+        r#"{"block.playback.play_pause": ["k", "bad key"], "dance": ["d"],
+            "loop": ["alt-l"], "block.playback.restart": ["shift-k"]}"#,
     )
     .unwrap();
     assert_eq!(read.keys("block.playback.play_pause"), ["k"]);
-    assert_eq!(read.keys("block.playback.loop.toggle"), ["alt-l"]);
+    assert_eq!(
+        read.keys("block.playback.loop.toggle"),
+        Hotkeys::default().keys("block.playback.loop.toggle")
+    );
     assert_eq!(read.keys("block.playback.restart"), ["shift-k"]);
     assert_eq!(
         read.keys("block.audio.mute.toggle"),
@@ -289,158 +298,27 @@ fn reads_and_writes_the_settings_file() {
 }
 
 #[test]
-fn every_name_saved_before_commands_had_ids_still_names_one() {
-    let earlier = [
-        "play_pause",
-        "seek_forward",
-        "seek_backward",
-        "next_frame",
-        "previous_frame",
-        "next_chapter",
-        "previous_chapter",
-        "restart",
-        "previous_file",
-        "next_file",
-        "loop",
-        "volume_up",
-        "volume_down",
-        "mute",
-        "next_audio_track",
-        "audio_earlier",
-        "audio_later",
-        "reset_audio_delay",
-        "next_subtitle_track",
-        "toggle_subtitles",
-        "bigger_subtitles",
-        "smaller_subtitles",
-        "subtitles_up",
-        "subtitles_down",
-        "subtitles_earlier",
-        "subtitles_later",
-        "reset_subtitle_delay",
-        "next_video_track",
-        "rotate_right",
-        "rotate_left",
-        "flip_horizontally",
-        "flip_vertically",
-        "next_aspect_ratio",
-        "next_crop",
-        "reset_picture",
-        "take_screenshot",
-        "full_screen",
-        "exit_full_screen",
-        "match_video_size",
-        "picture_in_picture",
-        "float_on_top",
-        "float_on_top_while_playing",
-        "console",
-        "focus_left",
-        "focus_right",
-        "focus_up",
-        "focus_down",
-        "focus_previous_block",
-        "focus_next_block",
-        "move_block_left",
-        "move_block_right",
-        "move_block_up",
-        "move_block_down",
-        "play_pause_all",
-        "seek_forward_all",
-        "seek_backward_all",
-        "next_frame_all",
-        "previous_frame_all",
-        "restart_all",
-        "sync_all",
-        "volume_up_all",
-        "volume_down_all",
-        "mute_all",
-    ];
-    // Picture in picture is macOS's alone.
-    let here = earlier
-        .into_iter()
-        .filter(|&name| cfg!(target_os = "macos") || name != "picture_in_picture");
-    for name in here {
-        let read: Hotkeys = serde_json::from_value(json!({ name: ["f13"] })).unwrap();
-        let named = read
-            .0
-            .values()
-            .filter(|keys| keys.contains(&"f13".to_owned()));
-        assert_eq!(named.count(), 1, "{name}");
-    }
-}
-
-#[test]
 fn saves_only_changed_keys_so_new_defaults_arrive() {
     assert_eq!(serde_json::to_string(&Hotkeys::default()).unwrap(), "{}");
     let mut hotkeys = Hotkeys::default();
     hotkeys.remove("block.playback.restart", "home");
     assert_eq!(
         serde_json::to_string(&hotkeys).unwrap(),
-        r#"{"restart":[]}"#
+        r#"{"block.playback.restart":[]}"#
     );
-    // A file saved with every command, before `<` and `>` stepped frames.
-    let read: Hotkeys =
-        serde_json::from_str(r#"{"next_frame": ["alt-right", "."], "previous_frame": [","]}"#)
-            .unwrap();
-    assert_eq!(
-        read.keys("block.playback.next_frame"),
-        ["alt-right", ".", ">"]
-    );
-    assert_eq!(read.keys("block.playback.previous_frame"), [","]);
-
-    // A file saved with the keys before each choice was a letter on and
-    // Shift and it back gets today's.
+    // A file's keys are read as it saved them, keys a command started out
+    // with before too; those it doesn't mention are today's.
     let read: Hotkeys = serde_json::from_value(json!({
-        "next_subtitle_track": [if cfg!(target_os = "macos") {
-            "ctrl-cmd-s"
-        } else {
-            "ctrl-alt-s"
-        }],
-        "take_screenshot": ["s"],
-        "toggle_subtitles": ["v"],
-        "audio_earlier": ["ctrl--"],
-        "loop": ["secondary-shift-l"],
-        "sync_all": ["shift-s"],
-        "subtitles_later": ["x", "y"],
+        "block.playback.next_frame": ["alt-right", "."],
+        "block.video.take_screenshot": ["s"],
     }))
     .unwrap();
+    assert_eq!(read.keys("block.playback.next_frame"), ["alt-right", "."]);
+    assert_eq!(read.keys("block.video.take_screenshot"), ["s"]);
     let today = Hotkeys::default();
-    for command in [
-        "block.subtitles.next_track",
-        "block.video.take_screenshot",
-        "block.subtitles.toggle",
-        "block.audio.earlier",
-        "block.playback.loop.toggle",
-        "block.playback.sync_all",
-    ] {
-        assert_eq!(read.keys(command), today.keys(command), "{command}");
-    }
-    // Keys changed from those are kept.
-    assert_eq!(read.keys("block.subtitles.later"), ["x", "y"]);
-
-    // And one saved before full screen moved to \, F moved the subtitles
-    // down and B picked the tone mapping.
-    let read: Hotkeys = serde_json::from_value(json!({
-        "full_screen": if cfg!(target_os = "macos") {
-            ["ctrl-cmd-f", "f"]
-        } else {
-            ["f11", "f"]
-        },
-        "subtitles_down": ["shift-r", "t"],
-        "next_tone_mapping": ["h"],
-        "previous_tone_mapping": ["shift-h", "g"],
-    }))
-    .unwrap();
-    for command in [
-        "window.full_screen.toggle",
-        "block.subtitles.down",
-        "block.video.next_tone_mapping",
-    ] {
-        assert_eq!(read.keys(command), today.keys(command), "{command}");
-    }
     assert_eq!(
-        read.keys("block.video.previous_tone_mapping"),
-        ["shift-h", "g"]
+        read.keys("block.playback.previous_frame"),
+        today.keys("block.playback.previous_frame")
     );
 }
 

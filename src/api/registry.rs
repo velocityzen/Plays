@@ -122,9 +122,6 @@ pub struct Spec {
     /// The keys it starts out with: `secondary` is ⌘ on macOS and Ctrl
     /// elsewhere. Settings can change them.
     pub keys: &'static [&'static str],
-    /// The name the settings file keeps its keys under, if not its id:
-    /// that of the shortcut it was before commands had ids.
-    pub setting: Option<&'static str>,
     pub reach: Reach,
     /// Whether it must be told what to act on, as it does nothing to what's
     /// in front; such a command takes no keys of its own.
@@ -165,7 +162,6 @@ impl Spec {
             scope,
             args: &[],
             keys: &[],
-            setting: None,
             // The app's work anywhere; a window's or block's where there are
             // files, but not while typing.
             reach: match scope {
@@ -368,11 +364,6 @@ impl Spec {
         self
     }
 
-    pub const fn setting(mut self, setting: &'static str) -> Self {
-        self.setting = Some(setting);
-        self
-    }
-
     pub const fn reach(mut self, reach: Reach) -> Self {
         self.reach = reach;
         self
@@ -425,11 +416,6 @@ impl Spec {
         !self.query && self.args.is_empty() && !self.needs_target && (self.available)()
     }
 
-    /// The name the settings file keeps its keys under.
-    pub fn setting_name(&self) -> &'static str {
-        self.setting.unwrap_or(self.id)
-    }
-
     /// Whether `target` names what it can act on: nothing, for the app's
     /// and every block's; no block, for a window's.
     pub fn check_target(&self, target: &Target) -> Result<(), Error> {
@@ -456,7 +442,6 @@ impl Spec {
             "namespace": self.namespace(),
             "scope": self.scope.name(),
             "keys": self.keys,
-            "setting": self.takes_keys().then(|| self.setting_name()),
             "args": self.args.iter().map(Arg::describe).collect::<Vec<_>>(),
             "state": self.state.is_some(),
             "returns": self.returns,

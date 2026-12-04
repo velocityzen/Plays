@@ -22,16 +22,9 @@ pub use crate::ui::theme::{PanelLook, ThemeMode};
 pub mod fields;
 pub mod window;
 
-/// Which Plays' settings a file holds, written in it as `version`. Files
-/// from before there was one are the first; the second calls screens what
-/// the first called displays (`RENAMED`).
+/// Which Plays' settings a file holds, written in it as `version`, so a
+/// file from a later Plays isn't saved over by this one.
 pub const VERSION: u64 = 2;
-/// The keys the first version had, and what they're called now.
-const RENAMED: [(&str, &str); 3] = [
-    ("sound_follows_display", "sound_follows_screen"),
-    ("display_speakers", "screen_speakers"),
-    ("black_out_displays", "black_out_screens"),
-];
 /// The settings' file, in the app's folder.
 const FILE: &str = "settings.json";
 
@@ -254,9 +247,7 @@ pub enum FullScreen {
     /// In a Space of their own, as macOS has it.
     #[default]
     OwnSpace,
-    /// Over their screen, leaving the other screens as they are; the first
-    /// settings' version had it `over_display`.
-    #[serde(alias = "over_display")]
+    /// Over their screen, leaving the other screens as they are.
     OverScreen,
 }
 
@@ -589,7 +580,6 @@ impl Settings {
                 if let Some(version) = version.filter(|version| *version > VERSION) {
                     wrong.push(format!("it's from a later Plays (version {version})"));
                 }
-                renamed(&mut fields);
                 let (settings, unread) = leniently(fields);
                 wrong.extend(unread.iter().map(|at| format!("{at} can't be read")));
                 settings
@@ -653,7 +643,6 @@ impl Settings {
         let (Value::Object(mut fields), Some(known)) = (value, known.as_object()) else {
             anyhow::bail!("It isn't a Plays settings file.");
         };
-        renamed(&mut fields);
         if !fields.keys().any(|key| known.contains_key(key)) {
             anyhow::bail!("It isn't a Plays settings file.");
         }
@@ -704,16 +693,6 @@ impl Settings {
         match self.columns {
             0 => (count as f64).sqrt().ceil().max(1.0) as usize,
             n => n as usize,
-        }
-    }
-}
-
-/// `fields` with the keys of the first version called as they are now
-/// (`RENAMED`), unless the new one is there too.
-fn renamed(fields: &mut Map<String, Value>) {
-    for (old, new) in RENAMED {
-        if let Some(value) = fields.remove(old) {
-            fields.entry(new).or_insert(value);
         }
     }
 }

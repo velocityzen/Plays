@@ -26,7 +26,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["angle", "stream"])
-    .setting("next_video_track")
     .keys(&["v"]),
     Spec::block(
         "block.video.previous_track",
@@ -53,7 +52,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.rotate(1, cx),
     )
     .keywords(&["turn", "clockwise", "orientation"])
-    .setting("rotate_right")
     .keys(&["secondary-r"]),
     Spec::block(
         "block.video.rotate_left",
@@ -62,7 +60,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.rotate(-1, cx),
     )
     .keywords(&["turn", "counterclockwise", "orientation"])
-    .setting("rotate_left")
     .keys(&["secondary-l"]),
     Spec::block(
         "block.video.flip_horizontally",
@@ -71,7 +68,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.flip_horizontally(cx),
     )
     .keywords(&["mirror"])
-    .setting("flip_horizontally")
     .keys(&["secondary-shift-h"]),
     Spec::block(
         "block.video.flip_vertically",
@@ -80,7 +76,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.flip_vertically(cx),
     )
     .keywords(&["mirror", "upside down"])
-    .setting("flip_vertically")
     .keys(&["secondary-shift-v"]),
     Spec::block(
         "block.video.next_aspect_ratio",
@@ -89,7 +84,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.next_aspect_ratio(cx),
     )
     .keywords(&["shape", "stretch"])
-    .setting("next_aspect_ratio")
     .keys(&["x"]),
     Spec::block(
         "block.video.previous_aspect_ratio",
@@ -122,7 +116,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.next_crop(cx),
     )
     .keywords(&["cut", "black bars", "zoom"])
-    .setting("next_crop")
     .keys(&["c"]),
     Spec::block(
         "block.video.previous_crop",
@@ -155,7 +148,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.reset_picture(cx),
     )
     .keywords(&["undo", "original"])
-    .setting("reset_picture")
     .keys(&["secondary-0"]),
     Spec::block(
         "block.video.take_screenshot",
@@ -164,7 +156,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, window, cx| player.take_screenshot(window, cx),
     )
     .keywords(&["capture", "image", "frame", "snapshot"])
-    .setting("take_screenshot")
     .keys(&["z"]),
     Spec::block(
         "block.video.next_tone_mapping",
@@ -173,7 +164,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.next_tone_mapping(cx),
     )
     .keywords(TONE_MAPPING)
-    .setting("next_tone_mapping")
     .keys(&["b"]),
     Spec::block(
         "block.video.previous_tone_mapping",
@@ -182,7 +172,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.previous_tone_mapping(cx),
     )
     .keywords(TONE_MAPPING)
-    .setting("previous_tone_mapping")
     .keys(&["shift-b"]),
     Spec::block_with(
         "block.video.set_tone_mapping",

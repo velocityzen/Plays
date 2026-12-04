@@ -28,7 +28,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.volume_changed"])
     .keywords(&["louder", "sound"])
-    .setting("volume_up")
     .keys(&["up"]),
     Spec::block(
         "block.audio.volume_down",
@@ -38,7 +37,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.volume_changed"])
     .keywords(&["quieter", "softer", "sound"])
-    .setting("volume_down")
     .keys(&["down"]),
     Spec::block_with(
         "block.audio.set_volume",
@@ -60,7 +58,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.mute.on", "block.audio.mute.off"])
     .keywords(&["silence", "sound"])
-    .setting("mute")
     .keys(&["secondary-/", "m"])
     .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.is_muted()))),
     Spec::block(
@@ -70,8 +67,7 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.turn_mute(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.audio.mute.on"])
-    .keywords(&["silence", "sound"])
-    .setting("audio.mute.on"),
+    .keywords(&["silence", "sound"]),
     Spec::block(
         "block.audio.mute.off",
         "Unmute",
@@ -79,8 +75,7 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.turn_mute(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.audio.mute.off"])
-    .keywords(&["sound", "hear"])
-    .setting("audio.mute.off"),
+    .keywords(&["sound", "hear"]),
     Spec::block(
         "block.audio.next_track",
         "Next Audio Track",
@@ -89,7 +84,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["language", "dub", "commentary"])
-    .setting("next_audio_track")
     .keys(&["w"]),
     Spec::block(
         "block.audio.previous_track",
@@ -116,7 +110,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.shift_audio(-DELAY_STEP, cx),
     )
     .keywords(&["delay", "sync", "offset", "lip sync"])
-    .setting("audio_earlier")
     .keys(&["q"]),
     Spec::block(
         "block.audio.later",
@@ -125,7 +118,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.shift_audio(DELAY_STEP, cx),
     )
     .keywords(&["delay", "sync", "offset", "lip sync"])
-    .setting("audio_later")
     .keys(&["e"]),
     Spec::block(
         "block.audio.reset_delay",
@@ -134,7 +126,6 @@ pub const COMMANDS: &[Spec] = &[
         |player, _, cx| player.set_audio_delay(0.0, cx),
     )
     .keywords(&["sync", "offset"])
-    .setting("reset_audio_delay")
     .keys(&["ctrl-backspace"]),
     Spec::blocks(
         "window.audio.volume_up",
@@ -239,7 +230,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.volume_changed"])
     .keywords(&["every", "all", "louder", "sound"])
-    .setting("volume_up_all")
     .keys(&["shift-up"]),
     Spec::every_block(
         "app.audio.volume_down",
@@ -249,7 +239,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.volume_changed"])
     .keywords(&["every", "all", "quieter", "softer", "sound"])
-    .setting("volume_down_all")
     .keys(&["shift-down"]),
     Spec::every_block_with(
         "app.audio.set_volume",
@@ -268,7 +257,6 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.mute.on", "block.audio.mute.off"])
     .keywords(&["every", "all", "silence", "sound"])
-    .setting("mute_all")
     .keys(&["shift-m"]),
     Spec::every_block(
         "app.audio.mute.on",
@@ -277,8 +265,7 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.turn_mute(|on| Switch::On.turn(on), cx),
     )
     .tells(&["block.audio.mute.on"])
-    .keywords(&["every", "all", "silence", "sound"])
-    .setting("audio.mute_all.on"),
+    .keywords(&["every", "all", "silence", "sound"]),
     Spec::every_block(
         "app.audio.mute.off",
         "Unmute in Every Window",
@@ -286,8 +273,7 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.turn_mute(|on| Switch::Off.turn(on), cx),
     )
     .tells(&["block.audio.mute.off"])
-    .keywords(&["every", "all", "sound", "hear"])
-    .setting("audio.mute_all.off"),
+    .keywords(&["every", "all", "sound", "hear"]),
     Spec::every_block(
         "app.audio.next_track",
         "Next Audio Track in Every Window",

@@ -74,15 +74,8 @@ fn every_command_has_an_id_of_its_own_a_title_and_a_description() {
         assert_eq!(names.len(), spec.args.len(), "{id}'s arguments");
         assert_eq!(find(id).map(|found| found.id), Some(id));
     }
-    // Each command that takes keys is saved under a name of its own, and
-    // its keys are keys.
-    let mut settings = HashSet::new();
+    // Each command that takes keys has keys that are keys.
     for spec in registry::all().filter(|spec| spec.takes_keys()) {
-        assert!(
-            settings.insert(spec.setting_name()),
-            "{} twice",
-            spec.setting_name()
-        );
         for key in spec.keys {
             assert!(
                 crate::hotkeys::normalize(key).is_some(),
@@ -134,7 +127,6 @@ fn queries_say_what_they_hand_back_and_take_no_keys() {
     let described = ls.describe();
     assert_eq!(described["query"], true);
     assert_eq!(described["returns"], json!(ls.returns));
-    assert_eq!(described["setting"], json!(null), "no keys to save");
     let new = find("window.new").unwrap().describe();
     assert_eq!(new["returns"], "{window}: the new window's id.");
     assert_eq!(new["query"], false);
@@ -153,7 +145,6 @@ fn describes_each_command() {
             "namespace": "block.playback",
             "scope": "block",
             "keys": [],
-            "setting": null,
             "args": [{
                 "name": "number",
                 "type": "integer",
@@ -170,10 +161,6 @@ fn describes_each_command() {
     );
     let play = find("block.playback.play_pause").unwrap().describe();
     assert_eq!(play["keys"], json!(["space", "p"]));
-    assert_eq!(
-        play["setting"], "play_pause",
-        "its name in the settings file"
-    );
     assert_eq!(play["state"], false);
     let all = find("app.playback.play").unwrap().describe();
     assert_eq!(all["scope"], "every_block");
