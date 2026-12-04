@@ -1,8 +1,55 @@
-# Plays — what's new since 0.5.0
+# Plays — what's new since 0.4.1
+
+## ✨ New features
+
+### HDR
+- **HDR fitted by the video's own curves**: HDR10+ is fitted to your screen by the curve made for each scene, and Dolby Vision by each shot's curve with its colorist's trims, so bright scenes keep the look they were graded for. A video with neither uses BT.2390. This works on macOS and Linux, in screenshots, and in casts to SDR TVs.
+- **Pick how each video fits HDR**: B and Shift+B go through Video (its own curves), BT.2390, Dolby, Dolby 203 and Reinhard for the block in front, each one kept from file to file. Video → Tone Mapping lists them, and Settings → Video → Tone mapping sets the one every block starts with.
+
+### Shortcuts
+- **Every list is a letter forward and Shift and the letter back**: S for subtitles, W for the audio track, V for the video track, X for the aspect ratio, C for the crop and B for tone mapping. Each rolls the Switcher, a reel over the video that shows what you picked between the choices either side.
+- **] and [ roll the speeds on the Switcher too**, stopping at 0.25× and 4×.
+- **Paired keys sit side by side**: A and D move the subtitles earlier and later, Q and E the audio, R and F the subtitles up and down, and = and − make them bigger and smaller.
+- **Tooltips on a block's buttons**: rest the mouse on a button for a second to see what it does and its key.
+- **A keyboard map**: [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws every shortcut on a Mac keyboard, the keys alone and with each set of modifiers, and lists them.
+
+### Command line
+- **`plays screenshot FILE`** saves a frame of a video without opening Plays: `--at 1:30` for a time or `--at 2000f` for a frame, `-o` for a file or folder, and `--tone-mapping`, `--hdr` or `--sdr` to set the HDR handling for that screenshot instead of using Settings.
+
+## 🔧 Improvements
+- **Aspect ratio, crop and speed show on the Switcher** wherever they change, from a key, a menu or a script, rather than as a note.
+- **The Switcher stays longer and fits its names**: it shows for 2.5 seconds rather than 1.2, as wide as its longest name, so names aren't cut short where there's room.
+- **Go back through a list from the menus**: Previous Video Track, Previous Audio Track, Previous Subtitles, Previous Aspect Ratio and Previous Crop sit beside their Next items.
+- **Go to… can clear its recent files** with the Clear button beside its Recent heading.
+- **Settings → Appearance → Track switcher is now Switcher**, as it shows every list, not only tracks.
+- **Close File is now Close Block**, like the block's other commands.
 
 ## 🐛 Fixes
 - **Shortcuts follow the keys, not the layout**: a shortcut without ⌘ or Ctrl is the key in its place on the keyboard, as [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws it, whatever layout is on. With the Russian layout, `~` sped the video up instead of showing the console, and on Linux the key in `/`'s place stepped a frame. ⌘ and Ctrl shortcuts work as before, as in other apps.
 
+## ⚠️ Shortcuts that moved
+Shortcuts you changed go back to their defaults, as Settings now keeps them by each command's id: set them again in Settings → Hotkeys.
+
+| Command | Was | Now |
+|---|---|---|
+| Next subtitles | ⌃⌘S | S |
+| Next audio track | ⌃⌘A | W |
+| Next video track | ⌃⌘V | V |
+| Next aspect ratio | A | X |
+| Show/Hide Subtitles | V | ⌘S |
+| Subtitles earlier / later | Z / X | A / D |
+| Audio earlier / later | ⌃− / ⌃= | Q / E |
+| Subtitles bigger / smaller | ⇧G / ⇧F | = / − |
+| Move Subtitles Down | ⇧R, T | F |
+| Take Screenshot | S | Z |
+| Sync All to This Block | ⇧S | J |
+| Loop | ⇧⌘L | L |
+| Full Screen | F | \ (⌃⌘F still works) |
+
+On Linux, Ctrl+Alt+S, Ctrl+Alt+A and Ctrl+Alt+V became S, W and V, Show/Hide Subtitles is Ctrl+S, and F11 still turns on full screen.
+
 ## ⚠️ Worth knowing
-- **Shortcuts you changed go back to their defaults** once, since Settings now keeps them by each command's id. Set them again in Settings → Hotkeys.
 - From Plays 0.3 or earlier, the screen settings (sound following the screen, each screen's speakers, black out, full screen over the screen) and saved window positions are no longer read; the rest of its settings are.
+
+## For scripts
+- New commands: `previous_track` for video, audio and subtitles; `previous_aspect_ratio` and `previous_crop`; and `set_tone_mapping`, `next_tone_mapping` and `previous_tone_mapping`, for a block, a window or every one.
