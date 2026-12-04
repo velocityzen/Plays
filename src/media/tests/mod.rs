@@ -176,6 +176,32 @@ pub(super) fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> b
     false
 }
 
+/// The times of the first `count` frames `player` shows as it plays, each
+/// looked at by `check` as it's shown: paused on it meanwhile, so however
+/// long the machine takes to look, the next frame isn't due yet and none is
+/// passed over. Fewer if it doesn't show that many in thirty seconds, which
+/// the looking counts towards.
+fn each_frame_shown(
+    player: &mut Player,
+    count: usize,
+    mut check: impl FnMut(&Player, f64),
+) -> Vec<f64> {
+    let mut shown = Vec::new();
+    wait_until(Duration::from_secs(30), || {
+        player.tick();
+        if let Some(pts) = player.frame_pts()
+            && shown.last() != Some(&pts)
+        {
+            player.pause();
+            check(player, pts);
+            shown.push(pts);
+            player.play();
+        }
+        shown.len() == count
+    });
+    shown
+}
+
 #[test]
 fn opens_and_seeks_video_accurately() {
     let path = media(
@@ -2822,19 +2848,8 @@ fn plays_a_dolby_vision_enhancement_layer_with_its_base_layer() {
     drop(input);
 
     let mut player = Player::open(Source::File(path.clone()), None, options(true, false));
-    let mut shown = Vec::new();
-    assert!(
-        wait_until(Duration::from_secs(10), || {
-            player.tick();
-            if let Some(pts) = player.frame_pts()
-                && shown.last() != Some(&pts)
-            {
-                shown.push(pts);
-            }
-            shown.len() == 10
-        }),
-        "{shown:?}"
-    );
+    let shown = each_frame_shown(&mut player, 10, |_, _| {});
+    assert_eq!(shown.len(), 10, "{shown:?}");
     let info = player.info().unwrap();
     assert_eq!(info.tracks(TrackKind::Video).count(), 1);
     player.seek(0.5);
@@ -2922,20 +2937,10 @@ fn plays_dolby_vision_profile_7_composed() {
                     ..options(true, false)
                 },
             );
-            let mut shown = Vec::new();
-            assert!(
-                wait_until(Duration::from_secs(10), || {
-                    player.tick();
-                    if let Some(pts) = player.frame_pts()
-                        && shown.last() != Some(&pts)
-                    {
-                        assert!(composed(&player), "{what}: the frame at {pts}");
-                        shown.push(pts);
-                    }
-                    shown.len() == 10
-                }),
-                "{what}: {shown:?}"
-            );
+            let shown = each_frame_shown(&mut player, 10, |player, pts| {
+                assert!(composed(player), "{what}: the frame at {pts}");
+            });
+            assert_eq!(shown.len(), 10, "{what}: {shown:?}");
             #[cfg(target_os = "macos")]
             macos::keeps_the_masters_peak(&player, &what);
             player.seek(0.5);
@@ -2976,20 +2981,10 @@ fn plays_a_base_layer_whose_enhancement_layer_is_missing() {
         let still = super::still::shown(&player.frame().unwrap(), true).unwrap();
         (green(&still) - plain).abs() < 0.05
     };
-    let mut shown = Vec::new();
-    assert!(
-        wait_until(Duration::from_secs(10), || {
-            player.tick();
-            if let Some(pts) = player.frame_pts()
-                && shown.last() != Some(&pts)
-            {
-                assert!(as_it_is(&player), "the frame at {pts}");
-                shown.push(pts);
-            }
-            shown.len() == 10
-        }),
-        "{shown:?}"
-    );
+    let shown = each_frame_shown(&mut player, 10, |player, pts| {
+        assert!(as_it_is(player), "the frame at {pts}");
+    });
+    assert_eq!(shown.len(), 10, "{shown:?}");
     player.seek(0.5);
     assert!(wait_until(Duration::from_secs(5), || {
         player.tick();
