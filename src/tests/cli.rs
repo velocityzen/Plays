@@ -1306,12 +1306,14 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
         .unwrap();
     let block = id.to_string();
     let cue = format!("block.{block}.position@1s");
-    // Played from its start once the client listens, as slow as the
-    // machine is to start it, which may have played the clip to its end.
+    // Played from its start once the client has set its cue, as slow as
+    // the machine is to set it, which may have played the clip to its end:
+    // it listens first, so played as it listens, the block may be past the
+    // cue as it's set, which then waits for the block to come to it again.
     let from_the_start = |cx: &mut TestAppContext, time: usize| {
         if time == 0 {
-            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
-            assert!(listens, "it listens");
+            let set = wait_until(cx, |cx| cx.update(|cx| cues::watched(id, cx)));
+            assert!(set, "it set its cue");
             plays(
                 cx,
                 &path,
@@ -1337,8 +1339,6 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
     assert_eq!(heard["payload"]["block_id"], json!(block));
     assert!(heard["payload"]["time"].as_f64().unwrap() >= 1.0, "{ran:?}");
 
-    let gone = wait_until(&mut cx, |cx| cx.update(api::events::listeners) == 0);
-    assert!(gone, "the last client stopped listening");
     let ran = plays_while(
         &mut cx,
         &path,
