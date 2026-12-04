@@ -1,4 +1,5 @@
 use std::net::{Ipv4Addr, TcpListener};
+use std::sync::mpsc;
 use std::thread;
 
 use super::*;
@@ -238,10 +239,15 @@ fn a_write_to_a_stream_that_stops_reading_ends_by_the_deadline() {
 fn a_deadline_started_again_counts_from_then() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
+    let (timed_out, told) = mpsc::channel();
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream.write_all(b"RTSP/1.0 200 OK\r\n\r\n").unwrap();
-        thread::sleep(Duration::from_millis(300));
+        // The second once the client's read of it has run out of time, as
+        // late as the machine has it start and time out: sent a while
+        // after the first, it could come before the client starts its
+        // deadline.
+        told.recv().unwrap();
         stream.write_all(b"RTSP/1.0 200 OK\r\n\r\n").unwrap();
         stream
     });
@@ -254,6 +260,7 @@ fn a_deadline_started_again_counts_from_then() {
         matches!(late, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
         "{late:?}"
     );
+    timed_out.send(()).unwrap();
     let _server = server.join().unwrap();
     stream.start(Duration::from_secs(2));
     assert!(
