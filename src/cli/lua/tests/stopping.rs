@@ -8,8 +8,10 @@ use std::time::Duration;
 use gpui::TestAppContext;
 use serde_json::{Value, json};
 
+use crate::api;
 use crate::api::socket::tests::serving;
 use crate::cli::tests::{plays, plays_while};
+use crate::testing::wait_until;
 
 /// Renames the window "Stopped" and says so, as the script ends.
 const ON_STOP: &str = r#"
@@ -126,7 +128,11 @@ fn the_function_doesnt_run_as_plays_goes(cx: &mut TestAppContext) {
     let (path, _, mut cx) = serving("lua-on-stop-quit", cx);
     let code = format!("{ON_STOP}\nplays.on('window.label_changed', function() end)");
     let ran = plays_while(&mut cx, &path, &["do", "-e", &code], |cx, time| {
-        if time == 10 {
+        // Gone once it listens, as slow as the machine is to start it: gone
+        // before, it would never have heard Plays go.
+        if time == 0 {
+            let listens = wait_until(cx, |cx| cx.update(api::events::listeners) == 1);
+            assert!(listens, "it listens");
             cx.quit();
         }
         cx.run_until_parked();
