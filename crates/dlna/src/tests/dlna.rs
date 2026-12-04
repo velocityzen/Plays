@@ -618,23 +618,32 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
 
     // Asked now, whatever the wait it was in, then as often as asked: here
     // five times as often, for a picture following its sound. However long
-    // a poll takes here, ten take less time by at least half the waits
-    // that saves.
+    // a poll takes here, they're closer together by at least half the wait
+    // that saves: the middle of ten's nine gaps, which a stall or two of
+    // the machine's, lengthening one, doesn't move.
     let ten_polls = || {
         let (polls, start) = (asked(&fake), Instant::now());
         assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() >= polls + 10));
-        start.elapsed()
+        let took = start.elapsed();
+        let state = fake.state();
+        let at: Vec<Instant> = state.received("GetPositionInfo")[polls..polls + 10]
+            .iter()
+            .map(|call| call.at)
+            .collect();
+        let mut gaps: Vec<Duration> = at.windows(2).map(|two| two[1] - two[0]).collect();
+        gaps.sort();
+        (gaps[gaps.len() / 2], took)
     };
-    let usually = ten_polls();
+    let (usually, _) = ten_polls();
     let polls = asked(&fake);
     session.poll_every(Some(Duration::from_secs(60)));
     assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
     let often = Duration::from_millis(10);
     session.poll_every(Some(often));
-    let polled = ten_polls();
+    let (apart, polled) = ten_polls();
     assert!(
-        polled + (crate::session::POLL - often) * 5 < usually,
-        "ten polls in {polled:?}, {usually:?} usually"
+        apart + (crate::session::POLL - often) / 2 < usually,
+        "polls {apart:?} apart, {usually:?} usually"
     );
     // What it's doing, without events for it, every third poll so often.
     let (polls, states) = {
@@ -655,8 +664,10 @@ fn a_position_is_heard_when_it_first_comes_and_polls_can_come_often() {
             state.received("GetTransportInfo").len() - states,
         )
     };
+    // A third, either way, and a poll either side that its counts were
+    // taken in the middle of, between what it's doing and where it is.
     assert!(
-        (polls / 3..=polls / 3 + 1).contains(&states),
+        (polls / 3 - 1..=polls / 3 + 2).contains(&states),
         "{states} of {polls}"
     );
     // Each poll at the usual rate.
