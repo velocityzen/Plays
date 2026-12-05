@@ -242,3 +242,25 @@ fn each_control_says_what_it_does_and_its_keys_as_settings_have_them(cx: &mut Te
     });
     assert_eq!(says(&mut cx, "play"), ["Play/Pause", "K"], "changed");
 }
+
+#[gpui::test]
+fn the_tracks_button_says_nothing_over_its_menu(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    let view = (window.view())
+        .read_with(&cx, |view, _| view.views()[0].clone())
+        .unwrap();
+    testing::says_nothing_over_its_menu(&mut cx, "tracks", "track-0", &["Tracks"], |cx, open| {
+        view.update(cx, |view, cx| {
+            view.controls.tracks_open = open;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    });
+}

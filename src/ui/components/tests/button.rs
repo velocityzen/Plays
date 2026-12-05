@@ -115,6 +115,27 @@ fn its_tooltip_says_what_it_does_under_it_once_the_mouse_rests_on_it(cx: &mut Te
 }
 
 #[gpui::test]
+fn a_click_before_its_tooltip_shows_keeps_it_from_showing(cx: &mut TestAppContext) {
+    let cx = open(cx);
+    let button = find(cx, "loop");
+    move_to(cx, button.center());
+    wait(cx, 500);
+    cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    wait(cx, 1100);
+    assert!(!shows(cx, "tooltip"), "not once it would have");
+
+    move_to(cx, button.center() + point(px(2.), px(0.)));
+    wait(cx, 1100);
+    assert_eq!(
+        tooltip_lines(cx),
+        ["Loop", "⇧⌘L"],
+        "once the mouse rests again"
+    );
+}
+
+#[gpui::test]
 fn a_disabled_button_says_what_it_would_do(cx: &mut TestAppContext) {
     let cx = open(cx);
     let button = find(cx, "next");

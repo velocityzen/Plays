@@ -742,7 +742,9 @@ takes the div's bounds, which `AnyTooltip::anchor` (`src/app.rs`) carries,
 and `src/window.rs` centers it `TOOLTIP_GAP` (8 px) under them, or over
 them with no room under them, and as far inside the window's sides
 (`anchored_tooltip_bounds`). Text's tooltips (`src/elements/text.rs`) have
-no anchor, and go by the mouse, as before.
+no anchor, and go by the mouse, as before. A click keeps a tooltip still
+waiting from showing, as it takes one away
+(`clear_active_tooltip_if_not_hoverable`).
 
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.

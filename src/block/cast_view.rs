@@ -111,7 +111,8 @@ impl BlockControlsView {
         }
         let button = Button::icon("cast", "cast")
             .overlay()
-            .tooltip("Play On")
+            // Not over its menu.
+            .when(!self.cast_open, |button| button.tooltip("Play On"))
             .selected(block.plays_elsewhere(cx))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.controls.cast_open = !this.controls.cast_open;
@@ -462,3 +463,7 @@ fn heading(text: &'static str, theme: &Theme) -> Div {
         .text_color(theme.text_muted)
         .child(text)
 }
+
+#[cfg(test)]
+#[path = "tests/cast_view.rs"]
+mod tests;

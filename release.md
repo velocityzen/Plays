@@ -17,7 +17,7 @@
 - **] and [ roll the speeds on the Switcher too**, stopping at 0.25× and 4×.
 - **H shows the video and nothing else**: Video Only hides every panel and note over the video and the window's own buttons, the traffic lights on macOS and the toolbar and window buttons on Linux, whatever the mouse does, till H is pressed again, which brings back what showed before. On Linux, the window gets shorter by the toolbar's height meanwhile, so the video still fills it, and grows back after, unless it's maximized, tiled or full screen. Interface → Video Only and the command palette have it too. With a see-through video, only the video shows.
 - **Paired keys sit side by side**: A and D move the subtitles earlier and later, Q and E the audio, R and F the subtitles up and down, and = and − make them bigger and smaller.
-- **Tooltips on a block's buttons**: rest the mouse on a button for a second to see what it does and its key.
+- **Tooltips on a block's buttons**: rest the mouse on a button for a second to see what it does and its key. A click takes it away, and it never shows over the button's open menu.
 - **A keyboard map**: [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws every shortcut on a Mac keyboard, the keys alone and with each set of modifiers, and lists them.
 
 ### Command line

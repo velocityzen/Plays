@@ -415,7 +415,8 @@ impl BlockControlsView {
         let subtitles_on = info.subtitle_track.is_some();
         let button = Button::icon("tracks", "subtitles")
             .overlay()
-            .tooltip("Tracks")
+            // Not over its menu.
+            .when(!self.tracks_open, |button| button.tooltip("Tracks"))
             .selected(subtitles_on)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.controls.tracks_open = !this.controls.tracks_open;

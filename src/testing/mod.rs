@@ -266,6 +266,46 @@ pub fn tooltip(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String
         .collect()
 }
 
+/// That the button tagged `button` says `says` but not over the menu it
+/// opens, which shows `row`, however the menu opens: clicked before its
+/// tooltip shows, which then never does, nor as the mouse rests on it
+/// under the menu; or opened by `open` (`false` closes it) while its
+/// tooltip shows, which takes it away till the menu closes.
+pub fn says_nothing_over_its_menu(
+    cx: &mut VisualTestContext,
+    button: &'static str,
+    row: &'static str,
+    says: &[&str],
+    open: impl Fn(&mut VisualTestContext, bool),
+) {
+    let wait = |cx: &mut VisualTestContext, ms| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    hover(cx, button);
+    wait(cx, 500);
+    let at = find(cx, button).center();
+    cx.simulate_click(at, Modifiers::none());
+    assert!(shows(cx, row), "{button}'s menu opens");
+    wait(cx, 1100);
+    assert!(
+        !shows(cx, "tooltip"),
+        "{button}: not once it would have shown"
+    );
+    cx.simulate_mouse_move(at + point(px(2.), px(0.)), None, Modifiers::none());
+    wait(cx, 1100);
+    assert!(!shows(cx, "tooltip"), "{button}: nor as the mouse rests");
+
+    open(cx, false);
+    assert_eq!(tooltip(cx, button), says, "{button}: closed, it says");
+    open(cx, true);
+    assert!(shows(cx, row));
+    assert!(!shows(cx, "tooltip"), "{button}: gone as its menu opens");
+    open(cx, false);
+    cx.simulate_mouse_move(at + point(px(2.), px(0.)), None, Modifiers::none());
+    assert_eq!(tooltip(cx, button), says, "{button}: back once it closes");
+}
+
 /// Whether the menu row tagged `selector` is checked: drawn with a ✓.
 pub fn checked(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     let row = find(cx, selector);
