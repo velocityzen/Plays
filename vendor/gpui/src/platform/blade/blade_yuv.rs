@@ -3,8 +3,8 @@
 //! `fs_yuv` converts them with.
 
 use crate::{
-    GRADED_WHITE_NITS, PaintSurface, SCENE_CURVE_FLOATS, SHOT_CURVE_PARAMS, TONE_CURVE_PARAMS,
-    YuvFrame, YuvLayout, YuvTransfer,
+    GRADED_WHITE_NITS, PaintSurface, RAW_PARAMS_SIZE, SCENE_CURVE_FLOATS, SHOT_CURVE_PARAMS,
+    TONE_CURVE_PARAMS, YuvFrame, YuvLayout, YuvTransfer,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -44,6 +44,8 @@ pub(super) struct YuvParams {
     /// Plays' curve fitted to an SDR screen, which tone maps by neither
     /// (`ToneCurve::shader_params`).
     tone_curve: [[f32; 4]; TONE_CURVE_PARAMS / 4],
+    /// How a mosaic develops (`YuvFrame::raw`); none for other frames.
+    raw: [[u32; 4]; RAW_PARAMS_SIZE / 16],
 }
 
 impl YuvParams {
@@ -90,6 +92,9 @@ impl YuvParams {
             )),
             // Under the swapchain's top, SDR white.
             tone_curve: bytemuck::cast(surface.tone_curve.shader_params(1., color.peak_nits)),
+            raw: frame.raw().map_or([[0; 4]; RAW_PARAMS_SIZE / 16], |raw| {
+                bytemuck::cast::<[u8; RAW_PARAMS_SIZE], _>(*raw)
+            }),
         }
     }
 }
@@ -102,7 +107,8 @@ struct PlaneTexture {
     size: (u32, u32),
 }
 
-/// A frame's planes on the GPU, and whether it was drawn this frame.
+/// A frame's planes on the GPU, and whether it was drawn this frame. A
+/// mosaic's are its samples and the picture they develop into.
 struct Uploaded {
     planes: Vec<PlaneTexture>,
     drawn: bool,
@@ -116,6 +122,10 @@ pub(super) struct YuvTextures {
     /// Textures no frame on screen uses any more, to use again.
     spare: Vec<PlaneTexture>,
 }
+
+/// What a mosaic's picture is developed into: its light, relative to SDR
+/// white.
+pub(super) const DEVELOPED_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba16Float;
 
 /// How a plane's samples go in a texture: 8-bit ones as they are, 16-bit
 /// ones as their two bytes in two channels (blade has no 16-bit unorm
@@ -144,20 +154,31 @@ impl YuvTextures {
     }
 
     /// Upload the frames in `surfaces` that aren't yet, with copies on
-    /// `encoder` before the frame's render pass.
-    pub(super) fn prepare(&mut self, surfaces: &[PaintSurface], encoder: &mut gpu::CommandEncoder) {
+    /// `encoder` before the frame's render pass; hand back the ProRes RAW
+    /// frames among them, to develop before it.
+    pub(super) fn prepare(
+        &mut self,
+        surfaces: &[PaintSurface],
+        encoder: &mut gpu::CommandEncoder,
+    ) -> Vec<u64> {
         for uploaded in self.frames.values_mut() {
             uploaded.drawn = false;
         }
         let mut created = Vec::new();
         let mut copies = Vec::new();
+        let mut developing = Vec::new();
         for surface in surfaces {
             let frame = &surface.frame;
             if let Some(uploaded) = self.frames.get_mut(&frame.id()) {
                 uploaded.drawn = true;
                 continue;
             }
-            let planes = self.upload(frame, &mut created, &mut copies);
+            let mut planes = self.upload(frame, &mut created, &mut copies);
+            if let Some(raw) = frame.raw() {
+                let (_, size) = crate::yuv_frame::raw_frame(raw);
+                planes.push(self.texture(DEVELOPED_FORMAT, size, &mut created));
+                developing.push(frame.id());
+            }
             self.frames.insert(
                 frame.id(),
                 Uploaded {
@@ -170,7 +191,7 @@ impl YuvTextures {
             encoder.init_texture(texture);
         }
         if copies.is_empty() {
-            return;
+            return developing;
         }
         let mut transfers = encoder.transfer("video frames");
         for (data, bytes_per_row, texture, (width, height)) in copies {
@@ -190,6 +211,7 @@ impl YuvTextures {
                 },
             );
         }
+        developing
     }
 
     /// Textures holding `frame`'s planes, once the `copies` are made.
@@ -239,7 +261,11 @@ impl YuvTextures {
             mip_level_count: 1,
             sample_count: 1,
             dimension: gpu::TextureDimension::D2,
-            usage: gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE,
+            usage: if format == DEVELOPED_FORMAT {
+                gpu::TextureUsage::TARGET | gpu::TextureUsage::RESOURCE
+            } else {
+                gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE
+            },
             external: None,
         });
         let view = self.gpu.create_texture_view(
@@ -261,7 +287,7 @@ impl YuvTextures {
     }
 
     /// The views of frame `id`'s Y, Cb and Cr planes; Cb and Cr are the same
-    /// when they are interleaved in one.
+    /// when they are interleaved in one, and a mosaic's picture.
     pub(super) fn views(&self, id: u64) -> Option<[gpu::TextureView; 3]> {
         let planes = &self.frames.get(&id)?.planes;
         let view = |index: usize| planes[index.min(planes.len() - 1)].view;

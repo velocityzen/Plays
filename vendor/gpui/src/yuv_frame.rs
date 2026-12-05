@@ -16,6 +16,33 @@ pub enum YuvLayout {
     Planar,
     /// Y, then Cb and Cr interleaved in one plane (`nv12`, `p010`).
     SemiPlanar,
+    /// ProRes RAW's Bayer mosaic, red's sample at its top left: one plane
+    /// of 16-bit samples, which the renderer develops as it draws it, as
+    /// its parameters say (`YuvFrame::mosaic`).
+    Mosaic,
+}
+
+/// How many bytes a mosaic's parameters are (`YuvFrame::mosaic`): Plays'
+/// `raw::Development` packed, as shaders.wgsl's `YuvParams` and
+/// shaders.metal's `RawParams` have it, 32-bit words: the camera's matrix
+/// (three rows of four), each color's scale and black, each color's sensor
+/// white and the camera's peak, the picture's left, top, width and height
+/// in the mosaic, and the mosaic's width and height, then the frame's id,
+/// low word first.
+pub const RAW_PARAMS_SIZE: usize = 16 * 7;
+
+/// What a renderer reads of a mosaic's parameters, laid out as
+/// `RAW_PARAMS_SIZE` says: the frame's id, which it's developed once by,
+/// and the size of the picture it develops into.
+pub(crate) fn raw_frame(params: &[u8]) -> (u64, (u32, u32)) {
+    let word = |at: usize| {
+        params
+            .get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map_or(0, u32::from_le_bytes)
+    };
+    let id = u64::from(word(104)) | u64::from(word(108)) << 32;
+    (id, (word(88), word(92)))
 }
 
 /// How a frame's samples encode light.
@@ -65,6 +92,8 @@ struct YuvFrameData {
     wide: bool,
     planes: Vec<Vec<u8>>,
     color: YuvColor,
+    /// How a mosaic develops.
+    raw: Option<[u8; RAW_PARAMS_SIZE]>,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -81,6 +110,42 @@ impl YuvFrame {
         planes: Vec<Vec<u8>>,
         color: YuvColor,
     ) -> Result<Self> {
+        ensure!(layout != YuvLayout::Mosaic, "a mosaic is made by `mosaic`");
+        Self::made(width, height, layout, wide, planes, color, None)
+    }
+
+    /// A ProRes RAW frame `width` x `height` samples, as its Bayer mosaic,
+    /// red's at its top left: its 16-bit `samples`, row after row, which
+    /// the renderer develops as `raw` says, into light `color` takes as
+    /// PQ's.
+    pub fn mosaic(
+        width: u32,
+        height: u32,
+        samples: Vec<u8>,
+        raw: [u8; RAW_PARAMS_SIZE],
+        color: YuvColor,
+    ) -> Result<Self> {
+        let planes = vec![samples];
+        Self::made(
+            width,
+            height,
+            YuvLayout::Mosaic,
+            true,
+            planes,
+            color,
+            Some(raw),
+        )
+    }
+
+    fn made(
+        width: u32,
+        height: u32,
+        layout: YuvLayout,
+        wide: bool,
+        planes: Vec<Vec<u8>>,
+        color: YuvColor,
+        raw: Option<[u8; RAW_PARAMS_SIZE]>,
+    ) -> Result<Self> {
         ensure!(width > 0 && height > 0, "a frame has no samples");
         let frame = YuvFrameData {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
@@ -90,6 +155,7 @@ impl YuvFrame {
             wide,
             planes,
             color,
+            raw,
         };
         let expected = frame.plane_sizes();
         ensure!(
@@ -140,6 +206,11 @@ impl YuvFrame {
         &self.0.planes
     }
 
+    /// How a mosaic develops; none for other frames.
+    pub fn raw(&self) -> Option<&[u8; RAW_PARAMS_SIZE]> {
+        self.0.raw.as_ref()
+    }
+
     /// Each plane's width and height in samples, and how many samples each
     /// position holds (2 for interleaved Cb and Cr).
     pub fn plane_sizes(&self) -> Vec<(u32, u32, u32)> {
@@ -158,6 +229,7 @@ impl YuvFrameData {
         match self.layout {
             YuvLayout::Planar => vec![luma, (cw, ch, 1), (cw, ch, 1)],
             YuvLayout::SemiPlanar => vec![luma, (cw, ch, 2)],
+            YuvLayout::Mosaic => vec![luma],
         }
     }
 }
@@ -185,5 +257,19 @@ mod tests {
         assert!(YuvFrame::new(4, 2, YuvLayout::SemiPlanar, false, short, COLOR).is_err());
         let other = YuvFrame::new(1, 1, YuvLayout::Planar, false, vec![vec![0]; 3], COLOR).unwrap();
         assert_ne!(frame.id(), other.id());
+        assert_eq!(frame.raw(), None);
+    }
+
+    #[test]
+    fn a_mosaic_is_one_plane_of_16_bit_samples_and_how_it_develops() {
+        let raw = [7; RAW_PARAMS_SIZE];
+        let mosaic = YuvFrame::mosaic(4, 2, vec![0; 4 * 2 * 2], raw, COLOR).unwrap();
+        assert_eq!(mosaic.layout(), YuvLayout::Mosaic);
+        assert!(mosaic.is_wide());
+        assert_eq!(mosaic.plane_sizes(), [(4, 2, 1)]);
+        assert_eq!(mosaic.raw(), Some(&raw));
+        assert!(YuvFrame::mosaic(4, 2, vec![0; 4 * 2], raw, COLOR).is_err());
+        let planes = vec![vec![0; 4 * 2 * 2]];
+        assert!(YuvFrame::new(4, 2, YuvLayout::Mosaic, true, planes, COLOR).is_err());
     }
 }

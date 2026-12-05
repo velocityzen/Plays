@@ -32,7 +32,7 @@ use core_video::{
     pixel_buffer::{
         CVPixelBuffer, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
         kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
-        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_OneComponent16,
     },
 };
 use foreign_types::{ForeignType, ForeignTypeRef};
@@ -77,6 +77,10 @@ const EDR_LINGER_FRAMES: u32 = 120;
 /// Plays: the pixel buffer attachment (`CFData`) that holds a Dolby Vision
 /// frame's reshaping, as `DoviParams` in shaders.metal. Plays sets it.
 const DOLBY_VISION_ATTACHMENT: &str = "PlaysDolbyVision";
+/// Plays: the pixel buffer attachment (`CFData`) that makes a 16-bit
+/// one-plane buffer ProRes RAW's mosaic, with how to develop it, as
+/// `RawParams` in shaders.metal. Plays sets it.
+const RAW_ATTACHMENT: &str = "PlaysRaw";
 /// Plays: the pixel buffer attachment (`CFNumber`) with the gamma to draw a
 /// surface with; 1 without it. Plays sets it.
 const GAMMA_ATTACHMENT: &str = "PlaysGamma";
@@ -171,6 +175,14 @@ pub(crate) struct MetalRenderer {
     surfaces_pipeline_state: metal::RenderPipelineState,
     hdr_surfaces_pipeline_state: metal::RenderPipelineState,
     dovi_surfaces_pipeline_state: metal::RenderPipelineState,
+    /// Plays: ProRes RAW's pictures, as `raw_develop` develops them.
+    raw_surfaces_pipeline_state: metal::RenderPipelineState,
+    /// Plays: develops ProRes RAW's mosaics, once a frame.
+    raw_develop_pipeline_state: metal::ComputePipelineState,
+    /// Plays: the ProRes RAW frames last drawn, developed.
+    developed: Vec<Developed>,
+    /// Plays: how many mosaics it has developed, for tests.
+    mosaics_developed: usize,
     /// Plays: halves what's under backdrops, a level at a time.
     backdrop_pass_pipeline_state: metal::RenderPipelineState,
     /// Plays: draws backdrops from those levels.
@@ -446,6 +458,22 @@ impl MetalRenderer {
             DRAWABLE_FORMAT,
             alpha,
         );
+        let raw_surfaces_pipeline_state = build_pipeline_state(
+            &device,
+            &library,
+            "raw_surfaces",
+            "surface_vertex",
+            "surface_raw_fragment",
+            DRAWABLE_FORMAT,
+            alpha,
+        );
+        let raw_develop_pipeline_state = device
+            .new_compute_pipeline_state_with_function(
+                &library
+                    .get_function("raw_develop", None)
+                    .expect("error locating raw_develop"),
+            )
+            .expect("could not create raw_develop's pipeline state");
 
         let backdrop_pass_pipeline_state = build_backdrop_pass_pipeline_state(&device, &library);
         let backdrops_pipeline_state = build_pipeline_state(
@@ -492,6 +520,10 @@ impl MetalRenderer {
             surfaces_pipeline_state,
             hdr_surfaces_pipeline_state,
             dovi_surfaces_pipeline_state,
+            raw_surfaces_pipeline_state,
+            raw_develop_pipeline_state,
+            developed: Vec::new(),
+            mosaics_developed: 0,
             backdrop_pass_pipeline_state,
             backdrops_pipeline_state,
             visualizers_pipeline_state,
@@ -732,6 +764,7 @@ impl MetalRenderer {
         target: &metal::TextureRef,
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
+        self.develop_mosaics(scene);
         let command_queue = self.command_queue.clone();
         let command_buffer = command_queue.new_command_buffer();
         let opaque = self.layer.as_ref().is_some_and(|layer| layer.is_opaque());
@@ -1626,6 +1659,85 @@ impl MetalRenderer {
         true
     }
 
+    /// Plays: develop the ProRes RAW frames `scene` draws that aren't yet,
+    /// each into a texture, in a command buffer of their own ahead of the
+    /// frame's, and forget those it doesn't, their textures used again.
+    fn develop_mosaics(&mut self, scene: &Scene) {
+        for developed in &mut self.developed {
+            developed.drawn = false;
+        }
+        let mut developing: Vec<(u64, (u32, u32), CFData, &CVPixelBuffer)> = Vec::new();
+        for surface in &scene.surfaces {
+            let Some(raw) = raw_params(&surface.image_buffer) else {
+                continue;
+            };
+            let (id, size) = crate::yuv_frame::raw_frame(raw.bytes());
+            if let Some(developed) = self.developed.iter_mut().find(|d| d.id == id) {
+                developed.drawn = true;
+            } else if size.0 > 0 && size.1 > 0 && !developing.iter().any(|(other, ..)| *other == id)
+            {
+                developing.push((id, size, raw, &surface.image_buffer));
+            }
+        }
+        if !developing.is_empty() {
+            let command_buffer = self.command_queue.new_command_buffer();
+            let encoder = command_buffer.new_compute_command_encoder();
+            encoder.set_compute_pipeline_state(&self.raw_develop_pipeline_state);
+            let mut mosaics = Vec::new();
+            for (id, size, raw, buffer) in developing {
+                // The texture of a frame no longer drawn, or a new one.
+                let index = match (self.developed.iter())
+                    .position(|developed| !developed.drawn && developed.size == size)
+                {
+                    Some(index) => index,
+                    None => {
+                        let texture = developed_texture(&self.device, size);
+                        self.developed.push(Developed {
+                            id,
+                            size,
+                            texture,
+                            drawn: true,
+                        });
+                        self.developed.len() - 1
+                    }
+                };
+                let developed = &mut self.developed[index];
+                developed.id = id;
+                developed.drawn = true;
+                let mosaic = self
+                    .core_video_texture_cache
+                    .create_texture_from_image(
+                        buffer.as_concrete_TypeRef(),
+                        None,
+                        MTLPixelFormat::R16Unorm,
+                        buffer.get_width(),
+                        buffer.get_height(),
+                        0,
+                    )
+                    .unwrap();
+                encoder.set_texture(0, unsafe {
+                    let texture = CVMetalTextureGetTexture(mosaic.as_concrete_TypeRef());
+                    Some(metal::TextureRef::from_ptr(texture as *mut _))
+                });
+                encoder.set_texture(1, Some(&developed.texture));
+                let bytes = raw.bytes();
+                encoder.set_bytes(0, bytes.len() as u64, bytes.as_ptr() as *const _);
+                let each = metal::MTLSize::new(16, 16, 1);
+                let groups = metal::MTLSize::new(
+                    u64::from(size.0.div_ceil(16)),
+                    u64::from(size.1.div_ceil(16)),
+                    1,
+                );
+                encoder.dispatch_thread_groups(groups, each);
+                mosaics.push(mosaic);
+                self.mosaics_developed += 1;
+            }
+            encoder.end_encoding();
+            command_buffer.commit();
+        }
+        self.developed.retain(|developed| developed.drawn);
+    }
+
     fn draw_surfaces(
         &mut self,
         surfaces: &[PaintSurface],
@@ -1651,7 +1763,19 @@ impl MetalRenderer {
                 DevicePixels::from(surface.image_buffer.get_height() as i32),
             );
 
-            // Plays: 10-bit surfaces are HDR video (see PLAYS.md).
+            // Plays: 10-bit surfaces are HDR video (see PLAYS.md), as is
+            // ProRes RAW's mosaic, drawn as `develop_mosaics` developed it.
+            let raw = raw_params(&surface.image_buffer);
+            let developed = match &raw {
+                Some(raw) => {
+                    let (id, _) = crate::yuv_frame::raw_frame(raw.bytes());
+                    match self.developed.iter().find(|developed| developed.id == id) {
+                        Some(developed) => Some(developed.texture.clone()),
+                        None => continue,
+                    }
+                }
+                None => None,
+            };
             let hdr = is_hdr(&surface.image_buffer);
             if !hdr {
                 assert_eq!(
@@ -1666,7 +1790,9 @@ impl MetalRenderer {
             };
             if hdr {
                 let dovi = dolby_vision_params(&surface.image_buffer);
-                command_encoder.set_render_pipeline_state(if dovi.is_some() {
+                command_encoder.set_render_pipeline_state(if raw.is_some() {
+                    &self.raw_surfaces_pipeline_state
+                } else if dovi.is_some() {
                     &self.dovi_surfaces_pipeline_state
                 } else {
                     &self.hdr_surfaces_pipeline_state
@@ -1695,28 +1821,40 @@ impl MetalRenderer {
                 &gamma as *const f32 as *const _,
             );
 
-            let y_texture = self
-                .core_video_texture_cache
-                .create_texture_from_image(
-                    surface.image_buffer.as_concrete_TypeRef(),
-                    None,
-                    y_format,
-                    surface.image_buffer.get_width_of_plane(0),
-                    surface.image_buffer.get_height_of_plane(0),
-                    0,
-                )
-                .unwrap();
-            let cb_cr_texture = self
-                .core_video_texture_cache
-                .create_texture_from_image(
-                    surface.image_buffer.as_concrete_TypeRef(),
-                    None,
-                    cb_cr_format,
-                    surface.image_buffer.get_width_of_plane(1),
-                    surface.image_buffer.get_height_of_plane(1),
-                    1,
-                )
-                .unwrap();
+            // Plays: the mosaic's picture is drawn as it was developed.
+            let buffer = &surface.image_buffer;
+            let planes = if developed.is_some() {
+                Vec::new()
+            } else {
+                vec![
+                    (
+                        y_format,
+                        buffer.get_width_of_plane(0),
+                        buffer.get_height_of_plane(0),
+                    ),
+                    (
+                        cb_cr_format,
+                        buffer.get_width_of_plane(1),
+                        buffer.get_height_of_plane(1),
+                    ),
+                ]
+            };
+            let textures: Vec<_> = planes
+                .into_iter()
+                .enumerate()
+                .map(|(plane, (format, width, height))| {
+                    self.core_video_texture_cache
+                        .create_texture_from_image(
+                            buffer.as_concrete_TypeRef(),
+                            None,
+                            format,
+                            width,
+                            height,
+                            plane,
+                        )
+                        .unwrap()
+                })
+                .collect();
 
             align_offset(instance_offset);
             let next_offset = *instance_offset + mem::size_of::<Surface>();
@@ -1734,15 +1872,19 @@ impl MetalRenderer {
                 mem::size_of_val(&texture_size) as u64,
                 &texture_size as *const Size<DevicePixels> as *const _,
             );
-            // let y_texture = y_texture.get_texture().unwrap().
-            command_encoder.set_fragment_texture(SurfaceInputIndex::YTexture as u64, unsafe {
-                let texture = CVMetalTextureGetTexture(y_texture.as_concrete_TypeRef());
-                Some(metal::TextureRef::from_ptr(texture as *mut _))
-            });
-            command_encoder.set_fragment_texture(SurfaceInputIndex::CbCrTexture as u64, unsafe {
-                let texture = CVMetalTextureGetTexture(cb_cr_texture.as_concrete_TypeRef());
-                Some(metal::TextureRef::from_ptr(texture as *mut _))
-            });
+            for (index, texture) in [SurfaceInputIndex::YTexture, SurfaceInputIndex::CbCrTexture]
+                .into_iter()
+                .zip(&textures)
+            {
+                command_encoder.set_fragment_texture(index as u64, unsafe {
+                    let texture = CVMetalTextureGetTexture(texture.as_concrete_TypeRef());
+                    Some(metal::TextureRef::from_ptr(texture as *mut _))
+                });
+            }
+            if let Some(developed) = &developed {
+                command_encoder
+                    .set_fragment_texture(SurfaceInputIndex::YTexture as u64, Some(developed));
+            }
 
             unsafe {
                 let buffer_contents = (instance_buffer.metal_buffer.contents() as *mut u8)
@@ -2719,6 +2861,28 @@ impl ShapePipelineStates {
     }
 }
 
+/// Plays: a ProRes RAW frame, developed into a texture of its picture's
+/// linear light, relative to SDR white.
+struct Developed {
+    /// The frame's, as its parameters say.
+    id: u64,
+    size: (u32, u32),
+    texture: metal::Texture,
+    /// Whether the frame being drawn draws it.
+    drawn: bool,
+}
+
+/// Plays: a texture for a ProRes RAW picture of `size` to develop into.
+fn developed_texture(device: &metal::Device, size: (u32, u32)) -> metal::Texture {
+    let descriptor = metal::TextureDescriptor::new();
+    descriptor.set_width(u64::from(size.0));
+    descriptor.set_height(u64::from(size.1));
+    descriptor.set_pixel_format(MTLPixelFormat::RGBA16Float);
+    descriptor.set_storage_mode(metal::MTLStorageMode::Private);
+    descriptor.set_usage(metal::MTLTextureUsage::ShaderRead | metal::MTLTextureUsage::ShaderWrite);
+    device.new_texture(&descriptor)
+}
+
 #[repr(C)]
 enum SurfaceInputIndex {
     Vertices = 0,
@@ -2732,11 +2896,24 @@ enum SurfaceInputIndex {
     Gamma = 8,
 }
 
-/// Plays: whether a surface is HDR video, which comes as 10-bit YCbCr.
+/// Plays: whether a surface is HDR video, which comes as 10-bit YCbCr, or
+/// as ProRes RAW's mosaic.
 fn is_hdr(buffer: &CVPixelBuffer) -> bool {
     let format = buffer.get_pixel_format();
     format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
         || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+        || raw_params(buffer).is_some()
+}
+
+/// Plays: how to develop a surface that's ProRes RAW's mosaic, which
+/// `raw_develop` takes as it is: one plane of 16-bit samples, and
+/// parameters of `RawParams`' size, the things that can be checked here.
+fn raw_params(buffer: &CVPixelBuffer) -> Option<CFData> {
+    if buffer.get_pixel_format() != kCVPixelFormatType_OneComponent16 || buffer.is_planar() {
+        return None;
+    }
+    attached_data(buffer, RAW_ATTACHMENT)
+        .filter(|data| data.len() == crate::RAW_PARAMS_SIZE as isize)
 }
 
 /// Plays: a Dolby Vision surface's reshaping, which `surface_dovi_fragment`
@@ -3222,7 +3399,75 @@ pub fn render_offscreen(
         ));
     }
     scene.finish();
+    read_back(&mut renderer, &scene, size)
+}
 
+/// Plays: draws surfaces as windows draw video, with the renderer windows
+/// use but off screen, on a screen of a given EDR headroom, at a scale of
+/// 1, frame after frame, and reads back the pixels each made as
+/// `render_offscreen` does.
+#[cfg(any(test, feature = "test-support"))]
+pub struct OffscreenSurfaces {
+    renderer: MetalRenderer,
+    size: Size<DevicePixels>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl OffscreenSurfaces {
+    /// To draw `size` pixels on a screen whose EDR headroom is
+    /// `edr_headroom`.
+    pub fn new(size: Size<DevicePixels>, edr_headroom: f32) -> Self {
+        let mut renderer = MetalRenderer::new(Arc::new(Mutex::new(InstanceBufferPool::default())));
+        renderer.edr_headroom = edr_headroom;
+        Self { renderer, size }
+    }
+
+    /// `surfaces` (each its bounds and pixel buffer) drawn, the pixels read
+    /// back.
+    pub fn draw(&mut self, surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer)]) -> Vec<[f32; 4]> {
+        let viewport = Bounds::new(
+            point(crate::px(0.), crate::px(0.)),
+            self.size.map(|v| crate::px(v.0 as f32)),
+        );
+        let content_mask = ContentMask { bounds: viewport };
+        let mut scene = Scene::default();
+        for (bounds, image_buffer) in surfaces {
+            scene.insert_primitive(PaintSurface {
+                order: 0,
+                bounds: bounds.scale(1.),
+                content_mask: content_mask.scale(1.),
+                image_buffer: image_buffer.clone(),
+                content: ContentTransform::IDENTITY,
+            });
+        }
+        scene.finish();
+        read_back(&mut self.renderer, &scene, self.size)
+    }
+
+    /// How many ProRes RAW frames it has developed.
+    pub fn developed(&self) -> usize {
+        self.renderer.mosaics_developed
+    }
+}
+
+/// Plays: draws `surfaces` as `OffscreenSurfaces` does, once.
+#[cfg(any(test, feature = "test-support"))]
+pub fn render_offscreen_surfaces(
+    size: Size<DevicePixels>,
+    surfaces: &[(Bounds<crate::Pixels>, CVPixelBuffer)],
+    edr_headroom: f32,
+) -> Vec<[f32; 4]> {
+    OffscreenSurfaces::new(size, edr_headroom).draw(surfaces)
+}
+
+/// Plays: `scene` drawn by `renderer` off screen, its `size` pixels read
+/// back row by row as the drawable has them, unmultiplied.
+#[cfg(any(test, feature = "test-support"))]
+fn read_back(
+    renderer: &mut MetalRenderer,
+    scene: &Scene,
+    size: Size<DevicePixels>,
+) -> Vec<[f32; 4]> {
     let descriptor = metal::TextureDescriptor::new();
     descriptor.set_width(size.width.0 as u64);
     descriptor.set_height(size.height.0 as u64);
@@ -3236,7 +3481,7 @@ pub fn render_offscreen(
         .lock()
         .acquire(&renderer.device);
     let command_buffer = renderer
-        .draw_primitives(&scene, &mut instance_buffer, &target, size)
+        .draw_primitives(scene, &mut instance_buffer, &target, size)
         .expect("the scene fits");
     let blit = command_buffer.new_blit_command_encoder();
     blit.synchronize_resource(&target);

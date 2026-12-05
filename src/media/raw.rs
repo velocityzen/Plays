@@ -14,8 +14,10 @@ use ffmpeg::util::color;
 use ffmpeg::{ffi, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::sys;
+use gpui::RAW_PARAMS_SIZE;
 use rayon::prelude::*;
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ::hdr::{BT2020_LUMA, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Tables};
 
@@ -150,6 +152,133 @@ impl Development {
     pub fn peak_nits(&self) -> f32 {
         self.brightest * PQ_PEAK_NITS
     }
+
+    /// How the GPU develops `window` of a `width` x `height` mosaic as
+    /// this does: the gpui fork's `RawParams`, packed, with the frame's
+    /// `id`.
+    fn gpu_params(
+        &self,
+        window: &Window,
+        (width, height): (usize, usize),
+        id: u64,
+    ) -> [u8; RAW_PARAMS_SIZE] {
+        let [red, green, blue] = self.scales;
+        let [red_clip, green_clip, blue_clip] = self.clips;
+        let floats = [
+            self.matrix[0],
+            self.matrix[1],
+            self.matrix[2],
+            [red, green, blue],
+            [red_clip, green_clip, blue_clip],
+        ];
+        let lasts = [0.0, 0.0, 0.0, self.black, self.brightest];
+        let words = floats
+            .into_iter()
+            .zip(lasts)
+            .flat_map(|([a, b, c], last)| [a, b, c, last].map(f32::to_bits))
+            .chain(
+                [
+                    window.left,
+                    window.top,
+                    window.width,
+                    window.height,
+                    width,
+                    height,
+                ]
+                .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+                .into_iter()
+                .chain([id as u32, (id >> 32) as u32]),
+            );
+        let mut params = [0; RAW_PARAMS_SIZE];
+        for (into, word) in params.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *into = word.to_le_bytes();
+        }
+        params
+    }
+}
+
+/// A frame of ProRes RAW as the GPU develops it, from its mosaic.
+#[derive(Clone, Copy, Debug)]
+pub struct ForGpu {
+    /// How, as the gpui fork's `RawParams` has it, with an id of its own,
+    /// unique in the process, by which it's developed once, however often
+    /// it's drawn.
+    pub params: [u8; RAW_PARAMS_SIZE],
+    /// The size its crop leaves, which it develops into.
+    pub size: (u32, u32),
+    /// The brightest the camera gets, in nits: its MaxCLL.
+    pub peak_nits: f32,
+    /// What it develops into, as developing it on the CPU does.
+    pub developed: Developed,
+}
+
+impl ForGpu {
+    /// `frame`'s, if it's ProRes RAW's mosaic in memory and its crop
+    /// leaves some.
+    pub fn of(frame: &frame::Video) -> Option<Self> {
+        if frame.format() != Pixel::BAYER_RGGB16LE {
+            return None;
+        }
+        let development = Development::of(frame)?;
+        let window = Window::of(frame)?;
+        let mosaic = (frame.width() as usize, frame.height() as usize);
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        Some(Self {
+            params: development.gpu_params(&window, mosaic, id),
+            size: (
+                u32::try_from(window.width).ok()?,
+                u32::try_from(window.height).ok()?,
+            ),
+            peak_nits: development.peak_nits(),
+            developed: Developed::by(frame, &development)?,
+        })
+    }
+}
+
+/// A frame of ProRes RAW whose mosaic the GPU develops as it draws it, kept
+/// as it was decoded, to develop on the CPU for a screenshot.
+pub struct Kept {
+    frame: frame::Video,
+    /// The size its crop leaves, which it develops into.
+    pub size: (u32, u32),
+}
+
+impl Kept {
+    /// `frame`, which develops as `raw` says, its pictures not copied.
+    pub fn of(frame: &frame::Video, raw: &ForGpu) -> Result<Self> {
+        Ok(Self {
+            frame: reference(frame)?,
+            size: raw.size,
+        })
+    }
+
+    /// Its picture, developed on the CPU, as the GPU develops it.
+    pub fn developed(&self) -> Result<frame::Video> {
+        let mut frame = reference(&self.frame)?;
+        Developer::default().develop(&mut frame)?;
+        Ok(frame)
+    }
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kept")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Another reference to `frame`'s pictures, which aren't copied.
+fn reference(frame: &frame::Video) -> Result<frame::Video> {
+    let mut copy = frame::Video::empty();
+    // SAFETY: both frames are valid, and the new one is blank.
+    let referenced = unsafe { ffi::av_frame_ref(copy.as_mut_ptr(), frame.as_ptr()) };
+    ensure!(
+        referenced >= 0,
+        "no memory for another reference to a frame"
+    );
+    Ok(copy)
 }
 
 /// `rational` as a number, if it's one.
@@ -650,8 +779,14 @@ fn with_hue(color: [f32; 3], hue: [f32; 3]) -> [f32; 3] {
     let length = |[r, g, b]: [f32; 3]| (r * r + g * g + b * b).sqrt();
     let (bright, from) = (mean(color), mean(hue));
     let direction = hue.map(|c| c - from);
+    // Rounding its mean leaves it a little along grey, which isn't a hue:
+    // a grey's, magnified, would make it brighter or darker.
+    let grey = mean(direction);
+    let direction = direction.map(|d| d - grey);
     let along = length(direction);
-    if along <= f32::EPSILON {
+    // Within what rounding its mean can leave, it's grey.
+    let most = hue.iter().fold(0.0_f32, |most, c| most.max(c.abs()));
+    if along <= 4.0 * f32::EPSILON * most {
         return [bright; 3];
     }
     let mut colorful = length(color.map(|c| c - bright)) / along;
@@ -696,4 +831,4 @@ fn demosaic(rows: [&[f32]; 5], x: usize, site: Site, read: impl Fn(f32) -> f32) 
 
 #[cfg(test)]
 #[path = "tests/raw.rs"]
-mod tests;
+pub(crate) mod tests;

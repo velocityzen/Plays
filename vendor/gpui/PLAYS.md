@@ -32,6 +32,25 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   and matrices exactly as the shader's `DoviParams`, passed with
   `set_fragment_bytes`. The shader turns the samples into BT.2020 light with
   them, then tone maps like `surface_hdr_fragment`.
+- A one-plane 16-bit surface (`OneComponent16`) that carries a `PlaysRaw`
+  attachment (a `CFData` of `RAW_PARAMS_SIZE`, 112 bytes, that Plays sets)
+  is ProRes RAW's Bayer mosaic, red's sample at its top left, and counts
+  as HDR. The kernel `raw_develop` develops it as Plays' `src/media/raw.rs`
+  does, by the attachment's parameters, exactly as the shader's
+  `RawParams`: the camera's matrix to BT.2020's light, each color's scale
+  and sensor white, the sensor's black, the camera's peak, the picture's
+  crop, the mosaic's size and the frame's id. Each pixel is above black,
+  white balanced, clipped at each color's sensor white, demosaiced by
+  Malvar, He and Cutler's filters, a highlight past white rebuilt with its
+  hue. It runs once a frame, in a command buffer ahead of the frame's,
+  into an RGBA16Float texture of the picture's light kept by the frame's
+  id while it's drawn (`develop_mosaics`), and the texture of a frame no
+  longer drawn is used for the next. `surface_raw_fragment` samples it
+  and tone maps like `surface_hdr_fragment`.
+  `gpui::OffscreenSurfaces` (test support) draws surfaces off screen, on
+  a screen of a given EDR headroom, frame after frame, reads the pixels
+  back and says how many mosaics it developed;
+  `gpui::render_offscreen_surfaces` draws once.
 - An HDR surface's `PlaysPeak` attachment (a `CFNumber`, nits) is the
   brightest its video gets: tone mapping reaches the headroom there.
   Without it, BT.2390's and ST 2094-10's curves take 1,000 nits, and
@@ -444,6 +463,17 @@ Video frames as Y'CbCr planes on Linux (`src/yuv_frame.rs`, `src/scene.rs`,
   math and constants as Plays' `crates/hdr`. Last comes the gamma,
   `signal^(1/gamma)`. The swapchain isn't sRGB, so the encoded values are
   written as they are.
+- `YuvFrame::mosaic` (`YuvLayout::Mosaic`) holds ProRes RAW's Bayer
+  mosaic: one plane of 16-bit samples, uploaded as the others are, and the
+  same `RAW_PARAMS_SIZE` bytes of parameters as Metal's `PlaysRaw`, which
+  go in `YuvParams::raw_*`. Once it's uploaded, `fs_raw_develop` develops
+  it as Metal's `raw_develop` does, reading each sample's two bytes with
+  `textureLoad`, into an Rgba16Float texture kept with its planes
+  (`develop_mosaics`); `fs_yuv_raw` samples that, then fits and encodes
+  the light as `fs_yuv` does (`yuv_hdr_encoded`).
+  `gpui::render_offscreen_frames` (test support) draws frames off screen
+  with the blade renderer and reads the pixels back, or says why there's
+  no GPU to.
 
 `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`: a menu
 item for an action can be `checked(true)`, which macOS shows with a check

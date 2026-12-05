@@ -330,3 +330,66 @@ pub fn render_offscreen_holed(
         holes,
     )
 }
+
+/// Plays: draws surfaces as a window draws video, frame after frame, with
+/// the renderer windows use but off screen. On Metal.
+#[cfg(target_os = "macos")]
+pub use crate::platform::metal_renderer::OffscreenSurfaces;
+
+/// Plays: draws `surfaces` (each its bounds and pixel buffer) as a window
+/// draws video, on a screen whose EDR headroom is `edr_headroom` (1 for
+/// SDR), with the renderer windows use but off screen, at a scale of 1, and
+/// reads back the `size` pixels it made as `render_offscreen` does. On
+/// Metal, for now.
+#[cfg(target_os = "macos")]
+pub fn render_offscreen_surfaces(
+    size: crate::Size<crate::DevicePixels>,
+    surfaces: &[(
+        crate::Bounds<crate::Pixels>,
+        core_video::pixel_buffer::CVPixelBuffer,
+    )],
+    edr_headroom: f32,
+) -> Vec<[f32; 4]> {
+    crate::platform::metal_renderer::render_offscreen_surfaces(size, surfaces, edr_headroom)
+}
+
+/// Plays: draws `frames` (each its bounds and frame) as a window draws
+/// video, each with `gamma` and fitted to SDR white by `tone_curve` where
+/// it's HDR, with the renderer windows use but off screen, at a scale of
+/// 1, and reads back the `size` pixels it made, row by row, as RGBA; or
+/// why there's no GPU to draw with. On Blade.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub fn render_offscreen_frames(
+    size: crate::Size<crate::DevicePixels>,
+    frames: &[(crate::Bounds<crate::Pixels>, crate::YuvFrame)],
+    gamma: f32,
+    tone_curve: crate::ToneCurve,
+) -> anyhow::Result<Vec<[f32; 4]>> {
+    use crate::{ContentMask, ContentTransform, PaintSurface, point, px};
+
+    let mut offscreen = crate::platform::PlatformOffscreen::new()?;
+    let viewport = crate::Bounds::new(point(px(0.), px(0.)), size.map(|v| px(v.0 as f32)));
+    let content_mask = ContentMask { bounds: viewport }.scale(1.);
+    let mut scene = crate::Scene::default();
+    for (bounds, frame) in frames {
+        scene.insert_primitive(PaintSurface {
+            order: 0,
+            bounds: bounds.scale(1.),
+            content_mask: content_mask.clone(),
+            frame: frame.clone(),
+            gamma,
+            scene_curve: None,
+            shot_curve: None,
+            tone_curve,
+            content: ContentTransform::IDENTITY,
+        });
+    }
+    scene.finish();
+    offscreen.render(&scene, size)?;
+    let mut halves = Vec::new();
+    offscreen.read(&mut halves);
+    Ok(halves
+        .chunks_exact(4)
+        .map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3]].map(crate::offscreen::half_to_f32))
+        .collect())
+}

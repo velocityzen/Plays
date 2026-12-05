@@ -50,7 +50,7 @@ use core_video::pixel_buffer::{
     CVPixelBuffer, CVPixelBufferGetPixelFormatType, CVPixelBufferKeys, CVPixelBufferRef,
     kCVPixelBufferLock_ReadOnly, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
     kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
-    kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+    kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_OneComponent16,
 };
 use core_video::pixel_buffer_pool::CVPixelBufferPool;
 use ffmpeg::ffi;
@@ -63,6 +63,7 @@ use rayon::prelude::*;
 
 use super::dovi::{self, Reshaping};
 use super::hdr::{self, Transfer};
+use super::raw::{self, ForGpu};
 use super::{picture, still};
 use ffmpeg_safe::Colors;
 
@@ -77,6 +78,10 @@ pub(super) const GAMMA_ATTACHMENT: &str = "PlaysGamma";
 /// surface's video gets, in nits (`hdr::peak_nits`), which vendor/gpui tone
 /// maps to. Matches `PEAK_ATTACHMENT` in its metal_renderer.rs.
 pub const PEAK_ATTACHMENT: &str = "PlaysPeak";
+/// The pixel buffer attachment (`CFData`) that makes a 16-bit one-plane
+/// buffer ProRes RAW's mosaic, with how gpui develops it (`ForGpu`'s
+/// params). Matches `RAW_ATTACHMENT` in its metal_renderer.rs.
+pub const RAW_ATTACHMENT: &str = "PlaysRaw";
 /// The pixel buffer attachment (a `CFData` of `gpui::SceneCurve::to_bytes`)
 /// with HDR10+'s curve for an HDR surface's scene, which vendor/gpui tone
 /// maps by. Matches `SCENE_CURVE_ATTACHMENT` in its metal_renderer.rs.
@@ -133,6 +138,10 @@ pub struct Surface {
     /// Dolby Vision's curve for its shot, if its RPU gives one: shared, as
     /// it's big for a surface cloned to be drawn.
     shot_curve: Option<Arc<hdr::ShotCurve>>,
+    /// ProRes RAW's frame, if the buffer is its mosaic, which gpui
+    /// develops as it draws it, kept to develop on the CPU for a
+    /// screenshot.
+    raw: Option<Arc<raw::Kept>>,
 }
 
 // SAFETY: CoreVideo buffers are reference counted thread-safely, and nothing
@@ -153,8 +162,12 @@ impl Surface {
         self.id
     }
 
-    /// Its width and height in pixels.
+    /// Its width and height in pixels: as developed, for ProRes RAW's
+    /// mosaic.
     pub fn size(&self) -> (u32, u32) {
+        if let Some(raw) = &self.raw {
+            return raw.size;
+        }
         (
             self.buffer.get_width() as u32,
             self.buffer.get_height() as u32,
@@ -162,9 +175,15 @@ impl Surface {
     }
 
     /// The buffer as it is, tagged with its colors: for Picture in
-    /// Picture, and to read back in tests.
+    /// Picture, and to read back in tests. ProRes RAW's mosaic, which only
+    /// gpui develops, for one of its frames.
     pub fn buffer(&self) -> &CVPixelBuffer {
         &self.buffer
+    }
+
+    /// Whether it's ProRes RAW's mosaic, which only gpui develops.
+    pub fn is_raw(&self) -> bool {
+        self.raw.is_some()
     }
 
     /// The frame's reshaping, if it is Dolby Vision: only gpui's own
@@ -209,6 +228,10 @@ impl Surface {
     /// colors they're drawn in: for a screenshot of what shows. Dolby
     /// Vision's are as decoded, for its reshaping.
     pub fn read(&self) -> Result<frame::Video> {
+        // ProRes RAW's, developed on the CPU, as the GPU develops it.
+        if let Some(raw) = &self.raw {
+            return raw.developed();
+        }
         let colors = |range, space, primaries, transfer| Colors {
             range,
             space,
@@ -284,6 +307,84 @@ impl Surface {
         }
         Ok(frame)
     }
+}
+
+/// Hands ProRes RAW's mosaics to gpui, which develops them as it draws
+/// them. One per decoder.
+#[derive(Default)]
+pub struct Mosaics {
+    /// Buffers for mosaics of one size.
+    pool: Option<((u32, u32), CVPixelBufferPool)>,
+}
+
+impl Mosaics {
+    /// `frame`'s mosaic as a surface gpui develops as `raw` says, its
+    /// samples copied as they are.
+    pub fn upload(&mut self, frame: &frame::Video, raw: &ForGpu) -> Result<Surface> {
+        let (width, height) = (frame.width(), frame.height());
+        let (data, stride) = ffmpeg_safe::plane(frame, 0).context("ProRes RAW has no pictures")?;
+        let row = 2 * width as usize;
+        ensure!(
+            stride >= row && data.len() >= stride * (height as usize - 1) + row,
+            "ProRes RAW's mosaic is short"
+        );
+        if self
+            .pool
+            .as_ref()
+            .is_none_or(|(size, _)| *size != (width, height))
+        {
+            let pool = pixel_buffer_pool(width, height, kCVPixelFormatType_OneComponent16)?;
+            self.pool = Some(((width, height), pool));
+        }
+        let (_, pool) = self.pool.as_ref().expect("made above");
+        let buffer = pool
+            .create_pixel_buffer()
+            .map_err(|status| anyhow!("couldn't get a pixel buffer (error {status})"))?;
+        let status = buffer.lock_base_address(0);
+        ensure!(status == 0, "couldn't lock a pixel buffer (error {status})");
+        // SAFETY: locked, its memory's address is read.
+        let into = unsafe { buffer.get_base_address() }.cast::<u8>();
+        let into_stride = buffer.get_bytes_per_row();
+        let written = if into.is_null() || into_stride < row {
+            Err(anyhow!("a pixel buffer has no memory for the mosaic"))
+        } else {
+            // SAFETY: locked, the buffer is its rows times the bytes a row,
+            // each at least a row of the mosaic, which nothing else reads
+            // or writes yet; the frame's rows are checked above.
+            unsafe {
+                for y in 0..height as usize {
+                    ptr::copy_nonoverlapping(
+                        data[y * stride..].as_ptr(),
+                        into.add(y * into_stride),
+                        row,
+                    );
+                }
+            }
+            Ok(())
+        };
+        buffer.unlock_base_address(0);
+        written?;
+        tag_raw(&buffer, &raw.params);
+        tag_peak(&buffer, raw.peak_nits);
+        tag_gamma(&buffer, picture::gamma(true));
+        Ok(Surface {
+            buffer,
+            id: next_id(),
+            hdr: true,
+            transfer: None,
+            reshaping: None,
+            peak_nits: Some(raw.peak_nits),
+            scene_curve: None,
+            shot_curve: None,
+            raw: Some(Arc::new(raw::Kept::of(frame, raw)?)),
+        })
+    }
+}
+
+/// A new surface's id, unique for the life of the process.
+fn next_id() -> u64 {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Converts VideoToolbox frames into surfaces, or frames decoded in
@@ -587,16 +688,16 @@ impl Converter {
             picture::Offered::Sdr
         });
         tag_gamma(&destination, picture::gamma(hdr));
-        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Ok(Surface {
             buffer: destination,
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            id: next_id(),
             hdr,
             transfer,
             reshaping: reshaping.map(Arc::new),
             peak_nits,
             scene_curve,
             shot_curve: shot_curve.map(Arc::new),
+            raw: None,
         })
     }
 
@@ -866,6 +967,21 @@ fn tag_tone_curve(destination: &CVPixelBuffer, curve: hdr::ToneCurve) {
             destination.as_concrete_TypeRef(),
             key.as_concrete_TypeRef(),
             number.as_CFTypeRef(),
+            kCVAttachmentMode_ShouldNotPropagate,
+        );
+    }
+}
+
+/// Make a surface ProRes RAW's mosaic, which gpui develops by `params`.
+fn tag_raw(destination: &CVPixelBuffer, params: &[u8; gpui::RAW_PARAMS_SIZE]) {
+    let key = CFString::from_static_string(RAW_ATTACHMENT);
+    let params = CFData::from_buffer(params);
+    // SAFETY: the buffer is valid, and nothing reads it yet.
+    unsafe {
+        CVBufferSetAttachment(
+            destination.as_concrete_TypeRef(),
+            key.as_concrete_TypeRef(),
+            params.as_CFTypeRef(),
             kCVAttachmentMode_ShouldNotPropagate,
         );
     }

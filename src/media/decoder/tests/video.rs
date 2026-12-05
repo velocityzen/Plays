@@ -305,15 +305,7 @@ fn prores_raw_says_what_it_develops_into_once_a_frame_has() {
     else {
         return;
     };
-    // Its first frame.
-    let mut input = ffmpeg_safe::input_file(&path).unwrap();
-    let stream = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
-    let packets: Vec<Packet> = input
-        .packets()
-        .filter(|(s, _)| s.index() == stream.index)
-        .map(|(_, packet)| packet)
-        .take(1)
-        .collect();
+    let (stream, packets) = first_frame(&path);
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     let shared = Shared::new(None, 1.0);
     shared.set_info(MediaInfo {
@@ -339,4 +331,57 @@ fn prores_raw_says_what_it_develops_into_once_a_frame_has() {
         full_range: false,
     };
     assert_eq!(details().ycbcr, Some(ycbcr));
+}
+
+/// `path`'s video stream, and the packet of its first frame.
+fn first_frame(path: &std::path::Path) -> (StreamInfo, Vec<Packet>) {
+    let mut input = ffmpeg_safe::input_file(path).unwrap();
+    let stream = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
+    let packets = input
+        .packets()
+        .filter(|(s, _)| s.index() == stream.index)
+        .map(|(_, packet)| packet)
+        .take(1)
+        .collect();
+    (stream, packets)
+}
+
+#[test]
+fn prores_raw_develops_on_the_gpu_with_hardware_decoding_on() {
+    use crate::media::details::VideoDetails;
+    let Some(path) = crate::testing::ignored("prores/Filmplusgear-ProRes-RAW-testfiles-6.mov")
+    else {
+        return;
+    };
+    let (stream, packets) = first_frame(&path);
+    for hardware in [true, false] {
+        let mut decoder = VideoDecoder::new(&stream, None, hardware).unwrap();
+        let shared = Shared::new(None, 1.0);
+        shared.set_info(MediaInfo {
+            video_details: Some(VideoDetails::of(&decoder.decoder)),
+            ..MediaInfo::default()
+        });
+        let session = session(&shared);
+        for packet in &packets {
+            decoder.decode(packet, &session);
+        }
+        decoder.finish(&session);
+        let frames = shared.frames().unwrap();
+        assert_eq!(frames.len(), 1);
+        // Its mosaic handed over to develop as it's drawn, or developed.
+        let Picture::Frame(frame) = &frames[0].picture else {
+            panic!("a frame for the GPU");
+        };
+        #[cfg(target_os = "macos")]
+        let mosaic = frame.is_raw();
+        #[cfg(not(target_os = "macos"))]
+        let mosaic = frame.raw.is_some();
+        assert_eq!(mosaic, hardware, "hardware decoding {hardware}");
+        assert_eq!(frame.size(), (4096, 2160));
+        drop(frames);
+        let info = shared.info().unwrap();
+        assert_eq!(info.video_size, Some((4096, 2160)));
+        let developed = info.video_details.clone().unwrap().developed.unwrap();
+        assert_eq!((developed.width, developed.height), (4096, 2160));
+    }
 }

@@ -257,3 +257,212 @@ fn an_hdr_buffer_as_drawn_is_its_own_surface() {
     let copied = converter.convert_buffer(&sdr, raw, 16, 16).unwrap();
     assert_ne!(copied.buffer().as_concrete_TypeRef(), raw);
 }
+
+/// How many times brighter than SDR white the screen `drawn` draws on can
+/// show: more than any picture here gets, in sRGB's primaries too, so none
+/// is tone mapped.
+const HEADROOM: f32 = 64.0;
+
+/// `surface` drawn alone at `width` x `height`, as a window draws it, on a
+/// screen with room for its every highlight, by Reinhard's curve, which
+/// leaves light under its knee as it is: its light by pixel, in BT.2020's
+/// primaries, SDR white 1.
+fn drawn(surface: &Surface, size: (u32, u32)) -> Vec<[f32; 3]> {
+    drawn_by(&mut drawing(size), &[surface], size)
+}
+
+/// Drawing `width` x `height` pixels as `drawn` does, frame after frame.
+fn drawing((width, height): (u32, u32)) -> gpui::OffscreenSurfaces {
+    use gpui::{DevicePixels, size};
+
+    let at = size(DevicePixels(width as i32), DevicePixels(height as i32));
+    gpui::OffscreenSurfaces::new(at, HEADROOM)
+}
+
+/// `surfaces` drawn by `drawing` side by side, each at `width` x
+/// `height`, as `drawn` draws one.
+fn drawn_by(
+    drawing: &mut gpui::OffscreenSurfaces,
+    surfaces: &[&Surface],
+    (width, height): (u32, u32),
+) -> Vec<[f32; 3]> {
+    use gpui::{Bounds, point, px, size};
+
+    // BT.2087's BT.709 to BT.2020, as drawing takes BT.2020 to sRGB's.
+    const BT709_TO_BT2020: [[f32; 3]; 3] = [
+        [0.6274, 0.3293, 0.0433],
+        [0.0691, 0.9195, 0.0114],
+        [0.0164, 0.0880, 0.8956],
+    ];
+    let drawn: Vec<_> = (surfaces.iter().enumerate())
+        .map(|(at, surface)| {
+            let bounds = Bounds::new(
+                point(px((at as u32 * width) as f32), px(0.)),
+                size(px(width as f32), px(height as f32)),
+            );
+            let buffer = surface.for_drawing(hdr::ToneMapping {
+                own: false,
+                curve: hdr::ToneCurve::Reinhard,
+            });
+            (bounds, buffer)
+        })
+        .collect();
+    let gamma = picture::gamma(true);
+    // Undoing the gamma it's drawn with, then extended sRGB's curve.
+    let light = |drawn: f32| {
+        let encoded = drawn.abs().powf(gamma);
+        let linear = if encoded <= 0.04045 {
+            encoded / 12.92
+        } else {
+            ((encoded + 0.055) / 1.055).powf(2.4)
+        };
+        linear.copysign(drawn)
+    };
+    drawing
+        .draw(&drawn)
+        .into_iter()
+        .map(|[r, g, b, _]| {
+            let rgb = [r, g, b].map(light);
+            BT709_TO_BT2020.map(|row| (0..3).map(|at| row[at] * rgb[at]).sum())
+        })
+        .collect()
+}
+
+/// ProRes RAW's `frame`, its mosaic handed to the GPU to develop.
+fn on_the_gpu(frame: &frame::Video) -> Surface {
+    let raw = ForGpu::of(frame).expect("ProRes RAW");
+    let mosaic = Mosaics::default().upload(frame, &raw).unwrap();
+    assert!(mosaic.is_raw());
+    assert_eq!(mosaic.size(), raw.size);
+    mosaic
+}
+
+/// ProRes RAW's `frame` as the CPU develops it, before 4:2:0 shares each
+/// pair of rows' colors, so each pixel's own, as the GPU's are: its light
+/// by pixel, in BT.2020's primaries, SDR white 1.
+fn on_the_cpu(frame: &frame::Video) -> Vec<[f32; 3]> {
+    use crate::media::hdr::{REFERENCE_WHITE_NITS, pq_to_nits};
+    use crate::media::raw::tests::developed_signals;
+
+    developed_signals(frame)
+        .into_iter()
+        .map(|signal| signal.map(|signal| pq_to_nits(signal) / REFERENCE_WHITE_NITS))
+        .collect()
+}
+
+/// Assert each of `gpu`'s pixels, `width` a row, is as light as `cpu`'s:
+/// no color more than a hundredth of the brightest color of either apart,
+/// nor of a tenth of SDR white.
+fn assert_alike(gpu: &[[f32; 3]], cpu: &[[f32; 3]], width: usize, what: &str) {
+    assert_eq!(gpu.len(), cpu.len(), "{what}");
+    for (at, (&on_gpu, &on_cpu)) in gpu.iter().zip(cpu).enumerate() {
+        let brightest = on_gpu.into_iter().chain(on_cpu).fold(0.1, f32::max);
+        let apart = (0..3)
+            .map(|c| (on_gpu[c] - on_cpu[c]).abs())
+            .fold(0.0, f32::max);
+        assert!(
+            apart < 0.01 * brightest,
+            "{what}, at ({}, {}): {on_gpu:?} on the GPU, {on_cpu:?} on the CPU",
+            at % width,
+            at / width
+        );
+    }
+}
+
+#[test]
+fn the_gpu_develops_prores_raw_as_the_cpu_does() {
+    use crate::media::raw::tests::{DEVELOPED, developing};
+
+    let (width, height) = (DEVELOPED.0 as usize, DEVELOPED.1 as usize);
+    for (what, frame) in developing() {
+        let mosaic = on_the_gpu(&frame);
+        let cpu = on_the_cpu(&frame);
+        assert_eq!(cpu.len(), width * height, "{what}");
+        let gpu = drawn(&mosaic, DEVELOPED);
+        assert_alike(&gpu, &cpu, width, what);
+
+        // Twice its size, each pixel between those around, mixed as a
+        // texture's linear filter mixes them, those past the edge the
+        // edge's.
+        let twice = drawn(&mosaic, (2 * DEVELOPED.0, 2 * DEVELOPED.1));
+        let mixed = crate::media::raw::tests::at_twice_the_size(&cpu, width, height);
+        assert_alike(
+            &twice,
+            &mixed,
+            2 * width,
+            &format!("{what}, at twice its size"),
+        );
+    }
+}
+
+#[test]
+fn a_prores_raw_surface_reads_back_developed_on_the_cpu() {
+    use crate::media::raw::tests::{DEVELOPED, developed, developing, samples};
+
+    // For a screenshot, as the GPU develops it.
+    let (_, frame) = developing().remove(0);
+    let read = on_the_gpu(&frame).read().unwrap();
+    let cpu = developed(&frame);
+    assert_eq!(read.format(), cpu.format());
+    assert_eq!((read.width(), read.height()), DEVELOPED);
+    assert_eq!(samples(&read), samples(&cpu));
+}
+
+#[test]
+fn a_prores_raw_frame_develops_once_however_often_its_drawn() {
+    use crate::media::raw::tests::{DEVELOPED, developing};
+
+    let width = DEVELOPED.0 as usize;
+    let mut frames = developing().into_iter();
+    let (_, first) = frames.next().unwrap();
+    let (what, next) = frames.find(|(what, _)| *what == "red past white").unwrap();
+    let mut screen = drawing(DEVELOPED);
+    let mut mosaics = Mosaics::default();
+    let mosaic = mosaics
+        .upload(&first, &ForGpu::of(&first).unwrap())
+        .unwrap();
+    for _ in 0..3 {
+        let gpu = drawn_by(&mut screen, &[&mosaic], DEVELOPED);
+        assert_alike(&gpu, &on_the_cpu(&first), width, "the first frame");
+    }
+    assert_eq!(screen.developed(), 1);
+
+    // The next frame, often in the buffer the first was in, developed in
+    // turn.
+    drop(mosaic);
+    let mosaic = mosaics.upload(&next, &ForGpu::of(&next).unwrap()).unwrap();
+    let gpu = drawn_by(&mut screen, &[&mosaic], DEVELOPED);
+    assert_alike(&gpu, &on_the_cpu(&next), width, what);
+    assert_eq!(screen.developed(), 2);
+
+    // Two at once, side by side, each developed into a picture of its own.
+    let (other, third) = frames.next().unwrap();
+    let beside = mosaics
+        .upload(&third, &ForGpu::of(&third).unwrap())
+        .unwrap();
+    let mut wide = drawing((2 * DEVELOPED.0, DEVELOPED.1));
+    let both = drawn_by(&mut wide, &[&mosaic, &beside], DEVELOPED);
+    let half = |at: usize| -> Vec<[f32; 3]> {
+        (both.chunks(2 * width))
+            .flat_map(|row| &row[at * width..][..width])
+            .copied()
+            .collect()
+    };
+    assert_alike(&half(0), &on_the_cpu(&next), width, what);
+    assert_alike(&half(1), &on_the_cpu(&third), width, other);
+    assert_eq!(wide.developed(), 2);
+}
+
+#[test]
+fn the_gpu_develops_the_prores_raw_sample_as_the_cpu_does() {
+    use crate::media::tests::decoded_first_frame;
+
+    let Some(path) = crate::testing::ignored("prores/Filmplusgear-ProRes-RAW-testfiles-6.mov")
+    else {
+        return;
+    };
+    let frame = decoded_first_frame(&path);
+    let mosaic = on_the_gpu(&frame);
+    let gpu = drawn(&mosaic, (4096, 2160));
+    assert_alike(&gpu, &on_the_cpu(&frame), 4096, "the sample");
+}

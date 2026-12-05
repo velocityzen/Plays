@@ -152,7 +152,7 @@ pub(in crate::media) fn converted_first_frame(path: &std::path::Path) -> (usize,
 }
 
 /// The first frame of `path`, decoded in software.
-fn decoded_first_frame(path: &std::path::Path) -> ffmpeg_next::frame::Video {
+pub(in crate::media) fn decoded_first_frame(path: &std::path::Path) -> ffmpeg_next::frame::Video {
     ffmpeg_next::init().unwrap();
     let input = ffmpeg_safe::input_file(path).unwrap();
     let stream = input

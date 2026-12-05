@@ -30,7 +30,7 @@ pub mod tempo;
 pub(crate) mod tests;
 pub mod tracks;
 #[cfg(target_os = "macos")]
-mod videotoolbox;
+pub(crate) mod videotoolbox;
 // Its math is tested on macOS too, where frames are surfaces instead.
 #[cfg(any(not(target_os = "macos"), test))]
 pub mod yuv;

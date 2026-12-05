@@ -10,6 +10,13 @@ const WHITE: u16 = 61568;
 const RED: f64 = 2.0;
 const BLUE: f64 = 4.0;
 const GAIN: f64 = 4.0;
+/// `mosaic`'s levels.
+const LEVELS: Levels = Levels {
+    black: BLACK,
+    white: WHITE,
+    red: RED,
+    blue: BLUE,
+};
 
 /// BT.2020's linear RGB to CIE 1931 XYZ: a camera's matrix that makes its
 /// RGB BT.2020's.
@@ -17,6 +24,13 @@ const BT2020_TO_XYZ: [[f64; 3]; 3] = [
     [0.636_958_048, 0.144_616_904, 0.168_880_975],
     [0.262_700_212, 0.677_998_072, 0.059_301_716],
     [0.0, 0.028_072_693, 1.060_985_058],
+];
+
+/// BT.709's RGB to CIE 1931 XYZ, as a camera's matrix.
+const BT709_TO_XYZ: [[f64; 3]; 3] = [
+    [0.412_390_8, 0.357_584_3, 0.180_480_8],
+    [0.212_639_0, 0.715_168_7, 0.072_192_3],
+    [0.019_330_8, 0.119_194_8, 0.950_532_2],
 ];
 
 /// A `size` mosaic of RGGB samples, cropped by `crop` (left, right, top,
@@ -35,27 +49,47 @@ fn mosaic_of(
     camera: [[f64; 3]; 3],
     light: impl Fn(usize, usize) -> [f64; 3],
 ) -> frame::Video {
-    let mut frame = frame::Video::new(Pixel::BAYER_RGGB16LE, size.0, size.1);
     let range = f64::from(WHITE - BLACK);
+    coded(size, crop, LEVELS, camera, |x, y| {
+        let [red, green, blue] = light(x, y);
+        let part = match Site::of(x, y) {
+            Site::Red => red / RED,
+            Site::GreenByRed | Site::GreenByBlue => green,
+            Site::Blue => blue / BLUE,
+        };
+        (f64::from(BLACK) + part * range).round() as u16
+    })
+}
+
+/// A sensor's black and white, as 16-bit codes, and red's and blue's white
+/// balance.
+#[derive(Clone, Copy)]
+struct Levels {
+    black: u16,
+    white: u16,
+    red: f64,
+    blue: f64,
+}
+
+/// A `size` mosaic of RGGB samples, cropped by `crop` (left, right, top,
+/// bottom), each sample's code `code`'s, with ProRes RAW's parameters: the
+/// sensor's `levels`, and `camera`'s matrix to XYZ.
+fn coded(
+    size: (u32, u32),
+    crop: [usize; 4],
+    levels: Levels,
+    camera: [[f64; 3]; 3],
+    code: impl Fn(usize, usize) -> u16,
+) -> frame::Video {
+    let mut frame = frame::Video::new(Pixel::BAYER_RGGB16LE, size.0, size.1);
     let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, 0).unwrap();
     for (y, row) in data.chunks_mut(stride).enumerate() {
         for (x, sample) in row.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-            let [red, green, blue] = light(x, y);
-            let part = match Site::of(x, y) {
-                Site::Red => red / RED,
-                Site::GreenByRed | Site::GreenByBlue => green,
-                Site::Blue => blue / BLUE,
-            };
-            *sample = ((f64::from(BLACK) + part * range).round() as u16).to_le_bytes();
+            *sample = code(x, y).to_le_bytes();
         }
     }
     set_crop(&mut frame, crop);
-    set_params(
-        &mut frame,
-        sys::RAW_COLOR_PARAMS_PRORES_RAW,
-        [BLACK, WHITE],
-        camera,
-    );
+    set_params(&mut frame, sys::RAW_COLOR_PARAMS_PRORES_RAW, levels, camera);
     frame.set_pts(Some(42));
     frame
 }
@@ -71,10 +105,9 @@ fn set_crop(frame: &mut frame::Video, [left, right, top, bottom]: [usize; 4]) {
     }
 }
 
-/// Give `frame` RAW parameters of `kind`, its sensor's black and white
-/// `levels`, `mosaic`'s white balance and gain, and `camera`'s matrix to
-/// XYZ.
-fn set_params(frame: &mut frame::Video, kind: u32, levels: [u16; 2], camera: [[f64; 3]; 3]) {
+/// Give `frame` RAW parameters of `kind`, its sensor's `levels`, `mosaic`'s
+/// gain, and `camera`'s matrix to XYZ.
+fn set_params(frame: &mut frame::Video, kind: u32, levels: Levels, camera: [[f64; 3]; 3]) {
     // Up to 21, to eight places.
     let q = |value: f64| ffi::AVRational {
         num: (value * 1e8).round() as i32,
@@ -88,23 +121,23 @@ fn set_params(frame: &mut frame::Video, kind: u32, levels: [u16; 2], camera: [[f
         assert!(!params.is_null());
         (*params).type_ = kind;
         (*params).black_level = ffi::AVRational {
-            num: levels[0].into(),
+            num: levels.black.into(),
             den: 65535,
         };
         (*params).white_level = ffi::AVRational {
-            num: levels[1].into(),
+            num: levels.white.into(),
             den: 65535,
         };
         let prores = &mut (*params).codec;
-        prores.wb_red = q(RED);
-        prores.wb_blue = q(BLUE);
+        prores.wb_red = q(levels.red);
+        prores.wb_blue = q(levels.blue);
         prores.color_matrix = camera.map(|row| row.map(q));
         prores.gain = q(GAIN);
     }
 }
 
 /// `frame`'s 10-bit samples, plane by plane, row by row.
-fn samples(frame: &frame::Video) -> [Vec<Vec<u16>>; 3] {
+pub(crate) fn samples(frame: &frame::Video) -> [Vec<Vec<u16>>; 3] {
     let (width, height) = (frame.width() as usize, frame.height() as usize);
     std::array::from_fn(|index| {
         let (columns, rows) = if index == 0 {
@@ -153,7 +186,7 @@ fn assert_all(frame: &frame::Video, codes: [u16; 3]) {
     }
 }
 
-fn developed(raw: &frame::Video) -> frame::Video {
+pub(crate) fn developed(raw: &frame::Video) -> frame::Video {
     let development = Development::of(raw).expect("ProRes RAW's parameters");
     let mut into = frame::Video::empty();
     develop(raw, &development, &mut into).unwrap();
@@ -350,7 +383,7 @@ fn a_frame_not_raw_is_left_as_it_is() {
     assert_eq!(frame.format(), Pixel::YUV420P);
     // Another RAW codec's parameters aren't ProRes RAW's.
     let mut other = frame::Video::new(Pixel::BAYER_RGGB16LE, 4, 4);
-    set_params(&mut other, 2, [BLACK, WHITE], BT2020_TO_XYZ);
+    set_params(&mut other, 2, LEVELS, BT2020_TO_XYZ);
     assert_eq!(developer.develop(&mut other).unwrap(), None);
     assert_eq!(other.format(), Pixel::BAYER_RGGB16LE);
 }
@@ -395,10 +428,14 @@ fn reads_prores_raws_parameters_where_they_make_sense() {
     assert_eq!(Development::of(&bright).unwrap().peak_nits(), 10_000.0);
     // No white above black.
     let mut flat = frame::Video::new(Pixel::BAYER_RGGB16LE, 4, 4);
+    let flat_levels = Levels {
+        black: WHITE,
+        ..LEVELS
+    };
     set_params(
         &mut flat,
         sys::RAW_COLOR_PARAMS_PRORES_RAW,
-        [WHITE, WHITE],
+        flat_levels,
         BT2020_TO_XYZ,
     );
     assert!(Development::of(&flat).is_none());
@@ -550,12 +587,6 @@ fn demosaics_by_malvar_he_and_cutlers_filters() {
 
 #[test]
 fn a_cameras_colors_become_bt2020s() {
-    // BT.709's RGB to XYZ, as a camera's matrix.
-    const BT709_TO_XYZ: [[f64; 3]; 3] = [
-        [0.412_390_8, 0.357_584_3, 0.180_480_8],
-        [0.212_639_0, 0.715_168_7, 0.072_192_3],
-        [0.019_330_8, 0.119_194_8, 0.950_532_2],
-    ];
     // BT.2087's BT.709 to BT.2020.
     const BT709_TO_BT2020: [[f32; 3]; 3] = [
         [0.6274, 0.3293, 0.0433],
@@ -772,13 +803,186 @@ fn a_hue_given_a_color_keeps_it_within_white_as_bright_as_it_was(tc: hegel::Test
         (mean(given) - bright).abs() < 1e-5,
         "{given:?}, not {bright} bright"
     );
-    // Away from grey, as the hue is, if at all.
-    let away = given.map(|c| c - bright);
-    let toward = hue.map(|c| c - mean(hue));
-    let length = |v: [f32; 3]| v.iter().map(|c| c * c).sum::<f32>().sqrt();
-    if length(away) > 1e-4 {
-        let along = (0..3).map(|c| away[c] * toward[c]).sum::<f32>();
+    // Away from grey, as the hue is, if at all, where the hue is more
+    // than rounding away from grey: measured in f64, whose squares of the
+    // least hue aren't too small to keep.
+    let away = given.map(|c| f64::from(c - bright));
+    let toward = hue.map(|c| f64::from(c - mean(hue)));
+    let length = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let most = f64::from(hue.into_iter().fold(0.0, f32::max));
+    if length(away) > 1e-4 && length(toward) > 1e-3 * most {
+        let along = (0..3).map(|c| away[c] * toward[c]).sum::<f64>();
         let cosine = along / (length(away) * length(toward));
         assert!(cosine > 0.999, "{given:?} isn't {hue:?}'s hue");
+    }
+}
+
+#[test]
+fn a_hue_within_rounding_of_grey_is_grey() {
+    // Its mean rounded, it's a little yellow: blue isn't made yellow.
+    let given = with_hue([0.0, 0.0, 1.0], [1.0, 1.0, 0.9999995]);
+    assert_eq!(given, [1.0 / 3.0; 3]);
+
+    // Where a mosaic's hue is so, a pixel clipped pink is grey, not
+    // yellow.
+    let raw = near_grey([0; 4]);
+    let signals = developed_signals(&raw);
+    let width = DEVELOPING.0 as usize;
+    for at in [4 * width + 4, 8 * width + 12, 60 * width + 88] {
+        let [r, g, b] = signals[at];
+        assert!(r == g && g == b, "{at}: {:?}", signals[at]);
+    }
+}
+
+/// A number from 0 to 1 for `x`, `y` and `salt`, as good as random.
+fn speckle(x: usize, y: usize, salt: u64) -> f64 {
+    let mut n = (x as u64) << 32 ^ (y as u64) << 8 ^ salt;
+    n = (n ^ (n >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
+    n = (n ^ (n >> 33)).wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    ((n ^ (n >> 33)) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// The size of `developing`'s mosaics, their rows padded as FFmpeg pads
+/// them, and of the pictures they develop into.
+pub(crate) const DEVELOPING: (u32, u32) = (94, 64);
+pub(crate) const DEVELOPED: (u32, u32) = (90, 62);
+
+/// ProRes RAW's frames for the GPU to develop as the CPU does, each named:
+/// `DEVELOPING`'s size, cropped to `DEVELOPED`'s from three columns and a
+/// row in, so the mosaic's colors aren't where the picture's first pixel
+/// is, and its left isn't its top.
+pub(crate) fn developing() -> Vec<(&'static str, frame::Video)> {
+    /// A scene's light at a point across and down it, each from 0 to 1.
+    type Scene = dyn Fn(f64, f64) -> [f64; 3];
+
+    let (across, down) = (f64::from(DEVELOPING.0), f64::from(DEVELOPING.1));
+    let frames: [(&str, [[f64; 3]; 3], &Scene); 4] = [
+        ("within white", BT2020_TO_XYZ, &|x, y| {
+            [0.05 + 0.9 * x, 0.1 + 0.8 * y, 0.9 - 0.8 * x * y]
+        }),
+        ("a camera's own colors", BT709_TO_XYZ, &|x, y| {
+            [0.6 - 0.5 * y, 0.2 + 0.3 * x * x, 0.1 + 0.4 * y]
+        }),
+        ("red past white", BT2020_TO_XYZ, &|x, y| {
+            [1.1 + 0.8 * x, 0.3 + 0.4 * y, 0.2]
+        }),
+        ("red and blue clipped", BT2020_TO_XYZ, &|x, _| {
+            [RED, 0.4 + 0.4 * x, BLUE]
+        }),
+    ];
+    let crop = [3, 1, 1, 1];
+    let mut made: Vec<_> = frames
+        .into_iter()
+        .map(|(what, camera, light)| {
+            let light = |x: usize, y: usize| light(x as f64 / across, y as f64 / down);
+            (what, mosaic_of(DEVELOPING, crop, camera, light))
+        })
+        .collect();
+    // Each sample its own, under white, past it, or clipped: what the
+    // filters read, and where highlights are rebuilt, changing from one to
+    // the next.
+    let most = [RED, 1.0, BLUE];
+    let speckled = mosaic_of(DEVELOPING, crop, BT2020_TO_XYZ, |x, y| {
+        std::array::from_fn(|c| {
+            let part = speckle(x, y, c as u64);
+            if part > 0.8 { most[c] } else { part * most[c] }
+        })
+    });
+    made.push(("speckled highlights", speckled));
+    made.push(("a hue within rounding of grey", near_grey(crop)));
+    made
+}
+
+/// Where a lone red sample's past white, among red at white, green under
+/// it and blue past it, green reads past white, so it's taken as clipped,
+/// and blue exactly 2⁻²¹ under red, its code and balance making each sum
+/// exact: a hue within rounding of grey, at every fourth red sample of
+/// every fourth row, in a mosaic cropped by `crop`.
+fn near_grey(crop: [usize; 4]) -> frame::Video {
+    let levels = Levels {
+        black: 0,
+        white: 1 << 15,
+        red: 2.0,
+        blue: 885.0 / 64.0,
+    };
+    coded(DEVELOPING, crop, levels, BT2020_TO_XYZ, |x, y| {
+        match Site::of(x, y) {
+            // 29/16 of white.
+            Site::Red if x.is_multiple_of(4) && y.is_multiple_of(4) => 29 << 10,
+            Site::Red => 1 << 14,
+            // 5/8 of white.
+            Site::GreenByRed | Site::GreenByBlue => 5 << 12,
+            // 1.203125 of white, less 2⁻²¹.
+            Site::Blue => 2851,
+        }
+    })
+}
+
+/// `light`, a `width` x `height` picture's by pixel, at twice its size,
+/// each pixel between those around, mixed as a texture's linear filter
+/// mixes them, those past the edge the edge's.
+pub(crate) fn at_twice_the_size(light: &[[f32; 3]], width: usize, height: usize) -> Vec<[f32; 3]> {
+    let at = |x: isize, y: isize| {
+        let (x, y) = (
+            x.clamp(0, width as isize - 1),
+            y.clamp(0, height as isize - 1),
+        );
+        light[y as usize * width + x as usize]
+    };
+    // Its center, back in the picture's pixels: a quarter on from one,
+    // three quarters from the next.
+    let part = |at: usize| if at.is_multiple_of(2) { 0.75 } else { 0.25 };
+    (0..2 * height)
+        .flat_map(|y| (0..2 * width).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let (left, top) = (
+                (x as isize - 1).div_euclid(2),
+                (y as isize - 1).div_euclid(2),
+            );
+            let (dx, dy) = (part(x), part(y));
+            std::array::from_fn(|c| {
+                let row = |y| at(left, y)[c] * (1.0 - dx) + at(left + 1, y)[c] * dx;
+                row(top) * (1.0 - dy) + row(top + 1) * dy
+            })
+        })
+        .collect()
+}
+
+/// The PQ R'G'B' of each pixel ProRes RAW's `raw` develops into, row by
+/// row, before 4:2:0 shares each pair of rows' colors.
+pub(crate) fn developed_signals(raw: &frame::Video) -> Vec<[f32; 3]> {
+    let development = Development::of(raw).expect("ProRes RAW's parameters");
+    let window = Window::of(raw).expect("a picture");
+    let (data, stride) = ffmpeg_safe::plane(raw, 0).unwrap();
+    let mosaic = Mosaic {
+        data,
+        stride,
+        width: raw.width() as usize,
+        height: raw.height() as usize,
+    };
+    let mut rows = Rows::new(window.width);
+    let mut signals = Vec::with_capacity(window.width * window.height);
+    for pair in 0..window.height.div_ceil(2) {
+        rows.develop(&mosaic, &window, &development, pair);
+        for row in &rows.signals[..rows.count] {
+            signals.extend_from_slice(row);
+        }
+    }
+    signals
+}
+
+#[test]
+fn a_grey_hue_leaves_a_color_grey_as_bright_as_it_was() {
+    // A highlight the sensor clipped in every color but the brightest, its
+    // samples clipped at white colorful still: grey, whatever rounding
+    // the hue's mean does.
+    let color = [0.953, 1.047, 1.0];
+    let bright = color.iter().sum::<f32>() / 3.0;
+    for step in 0..1000 {
+        let grey = 1.0 + step as f32 * 0.003_17;
+        let given = with_hue(color, [grey; 3]);
+        for c in given {
+            assert!((c - bright).abs() < 1e-6, "{given:?} for {grey}");
+        }
     }
 }

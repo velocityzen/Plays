@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use ffmpeg::format::Pixel;
 use ffmpeg::{Discard, Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::Colors;
@@ -22,7 +23,7 @@ use crate::media::enhancement::Composing;
 use crate::media::hwaccel;
 use crate::media::orientation::Orientation;
 use crate::media::picture::Picture;
-use crate::media::raw::{Developed, Developer};
+use crate::media::raw::{Developed, Developer, ForGpu};
 
 #[cfg(target_os = "macos")]
 #[path = "video+macos.rs"]
@@ -66,6 +67,9 @@ pub(super) struct VideoDecoder {
     decoded: frame::Video,
     /// Develops ProRes RAW's frames into pictures to show.
     developer: Developer,
+    /// Whether ProRes RAW is developed on the GPU as it's drawn, where it
+    /// can be, as hardware decoding is on: else on the CPU.
+    develops_on_gpu: bool,
     /// Whether developing has failed, said once.
     undeveloped: bool,
     /// What ProRes RAW's frames develop into, as last reported.
@@ -237,6 +241,7 @@ impl VideoDecoder {
         hardware: bool,
     ) -> Result<Self> {
         let parameters = stream.parameters.clone();
+        let develops_on_gpu = hardware;
         let base = hardware.then(|| BaseLayer::of(&parameters)).flatten();
         let (decoder, hardware) = open_video(
             base.as_ref()
@@ -269,6 +274,7 @@ impl VideoDecoder {
             },
             decoded: frame::Video::empty(),
             developer: Developer::default(),
+            develops_on_gpu,
             undeveloped: false,
             developed: None,
             hardware,
@@ -489,13 +495,14 @@ impl VideoDecoder {
         session.shared.update_info(|info| info.hardware = shown);
     }
 
-    /// Say the size the first picture shows at where it isn't the one its
-    /// stream gives: ProRes RAW's, cropped as it's developed.
-    fn report_size(&mut self, session: &Session) {
+    /// Say the size the first picture shows at, `width` x `height` as it's
+    /// drawn, where it isn't the one its stream gives: ProRes RAW's,
+    /// cropped as it's developed.
+    fn report_size(&mut self, (width, height): (u32, u32), session: &Session) {
         if std::mem::replace(&mut self.sized, true) {
             return;
         }
-        let size = self.shown_size(self.decoded.width(), self.decoded.height());
+        let size = self.shown_size(width, height);
         if size != self.display_size() {
             session
                 .shared
@@ -592,9 +599,17 @@ impl VideoDecoder {
                     continue;
                 }
             }
-            // ProRes RAW is developed once it's to be shown, its pictures
-            // in memory then.
-            let on_gpu = match self.developer.develop(&mut self.decoded) {
+            // ProRes RAW is developed once it's to be shown: on the GPU as
+            // it's drawn, where it can be, its mosaic handed over as it is,
+            // else on the CPU, its pictures in memory then.
+            let for_gpu = (self.develops_on_gpu && self.pictures.show.frames.develops_raw())
+                .then(|| ForGpu::of(&self.decoded))
+                .flatten();
+            let developed = match &for_gpu {
+                Some(raw) => Ok(Some(raw.developed)),
+                None => self.developer.develop(&mut self.decoded),
+            };
+            let on_gpu = match developed {
                 Ok(developed) => {
                     self.report_developed(developed, session);
                     on_gpu && developed.is_none()
@@ -606,7 +621,10 @@ impl VideoDecoder {
                     continue;
                 }
             };
-            self.report_size(session);
+            let size = for_gpu.map_or((self.decoded.width(), self.decoded.height()), |raw| {
+                raw.size
+            });
+            self.report_size(size, session);
             if self.layers.is_some()
                 && let Some(frame) = reference(&self.decoded)
             {
@@ -750,6 +768,11 @@ impl Show {
             && let Some(frame) = self.frames.in_memory(frame, self.max_short_side, session)
         {
             return Some(Picture::Frame(frame));
+        }
+        // ProRes RAW's mosaic the GPU failed to take; the next is
+        // developed on the CPU.
+        if frame.format() == Pixel::BAYER_RGGB16LE {
+            return None;
         }
         convert(&mut self.scaler, self.max_short_side, frame)
             .inspect_err(|err| log::warn!("video conversion failed: {err:#}"))

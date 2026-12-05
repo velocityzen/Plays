@@ -1,11 +1,13 @@
 //! macOS draws frames decoded on the GPU, and HDR ones in memory, as
-//! surfaces.
+//! surfaces, ProRes RAW's mosaics among them, which gpui develops as it
+//! draws them.
 
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
 
 use super::{Session, output_size};
 use crate::media::picture::Frame;
+use crate::media::raw::ForGpu;
 use crate::media::{dovi, hdr, videotoolbox};
 
 /// Turns frames into surfaces, each converter made on first use.
@@ -17,9 +19,18 @@ pub(super) struct Frames {
     /// For HDR frames in memory, to show as bright; as `surfaces`, `Err`
     /// once that failed.
     uploads: Option<Result<videotoolbox::Converter, ()>>,
+    /// For ProRes RAW's mosaics, to develop on the GPU; `Err` once that
+    /// failed, after which they're developed on the CPU.
+    mosaics: Option<Result<videotoolbox::Mosaics, ()>>,
 }
 
 impl Frames {
+    /// Whether ProRes RAW's mosaics are handed to the GPU to develop: till
+    /// that fails.
+    pub fn develops_raw(&self) -> bool {
+        !matches!(self.mosaics, Some(Err(())))
+    }
+
     /// A hardware frame converted without it leaving the GPU. `None` if
     /// that isn't possible, in which case it never is again for this video.
     pub fn on_gpu(
@@ -62,6 +73,21 @@ impl Frames {
         max_short_side: Option<u32>,
         session: &Session,
     ) -> Option<Frame> {
+        if let Some(raw) = ForGpu::of(frame) {
+            let mosaics = self
+                .mosaics
+                .get_or_insert(Ok(videotoolbox::Mosaics::default()));
+            let made = mosaics.as_mut().ok()?.upload(frame, &raw);
+            return made
+                .inspect_err(|err| {
+                    log::warn!(
+                        "{}: {err:#}; developing ProRes RAW on the CPU",
+                        session.name
+                    );
+                    self.mosaics = Some(Err(()));
+                })
+                .ok();
+        }
         if hdr::Transfer::of(frame).is_none() && dovi::reshaping(frame).is_none() {
             return None;
         }

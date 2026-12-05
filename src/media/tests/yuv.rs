@@ -200,3 +200,118 @@ fn an_hdr_pictures_peak_goes_with_it_and_comes_back_read() {
     let picture = converter.convert(&sdr, None).unwrap().unwrap();
     assert_eq!(picture.frame.color().peak_nits, None);
 }
+
+#[test]
+fn prores_raw_is_handed_over_as_its_mosaic_and_read_back_developed() {
+    use crate::media::raw::tests::{DEVELOPED, DEVELOPING, developed, developing};
+
+    let (_, frame) = developing().remove(0);
+    let raw = ForGpu::of(&frame).unwrap();
+    let picture = mosaic(&frame, &raw).unwrap();
+    // Its samples as they are, its size as it develops.
+    assert_eq!(picture.frame.layout(), YuvLayout::Mosaic);
+    assert_eq!(picture.frame.size(), DEVELOPING);
+    assert_eq!(picture.size(), DEVELOPED);
+    let (data, stride) = ffmpeg_safe::plane(&frame, 0).unwrap();
+    let row = 2 * DEVELOPING.0 as usize;
+    assert!(stride > row, "padded rows, the padding not handed over");
+    let rows: Vec<u8> = data
+        .chunks(stride)
+        .take(DEVELOPING.1 as usize)
+        .flat_map(|samples| &samples[..row])
+        .copied()
+        .collect();
+    assert_eq!(picture.frame.planes(), [rows]);
+    // Developed as it says, into light as PQ's, up to the camera's peak.
+    assert_eq!(picture.frame.raw(), Some(&raw.params));
+    let color = picture.frame.color();
+    assert_eq!(color.transfer, YuvTransfer::Pq);
+    assert_eq!(color.to_srgb_primaries, BT2020_TO_SRGB);
+    assert_eq!(color.peak_nits, Some(raw.peak_nits));
+    assert!(picture.hdr);
+    // Read back for a screenshot, developed on the CPU.
+    let read = picture.read().unwrap();
+    let cpu = developed(&frame);
+    assert_eq!(read.format(), cpu.format());
+    assert_eq!((read.width(), read.height()), DEVELOPED);
+    // 10-bit 4:2:0, each row's samples compared, not what pads it.
+    let (width, height) = (DEVELOPED.0 as usize, DEVELOPED.1 as usize);
+    for (plane, (row, rows)) in [
+        (width, height),
+        (width / 2, height / 2),
+        (width / 2, height / 2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rows_of = |frame| {
+            let (bytes, stride) = ffmpeg_safe::plane(frame, plane).unwrap();
+            (0..rows)
+                .map(|at| bytes[at * stride..][..row * 2].to_vec())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows_of(&read), rows_of(&cpu), "plane {plane}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[test]
+fn the_gpu_develops_prores_raw_as_the_cpu_does() {
+    use gpui::{Bounds, DevicePixels, point, px, size};
+
+    use crate::media::hdr::{
+        REFERENCE_WHITE_NITS, ToneCurve, ToneMapper, Transfer, gpui_tone_curve, pq_to_nits,
+    };
+    use crate::media::raw::tests::{DEVELOPED, at_twice_the_size, developed_signals, developing};
+
+    let gamma = picture::gamma(true);
+    // Reinhard's curve, the same on the GPU and the CPU.
+    let curve = ToneCurve::Reinhard;
+    let (width, height) = (DEVELOPED.0 as usize, DEVELOPED.1 as usize);
+    for (what, frame) in developing() {
+        let raw = ForGpu::of(&frame).unwrap();
+        let picture = mosaic(&frame, &raw).unwrap();
+        let mut mapper = ToneMapper::new(Transfer::Pq);
+        mapper.set_peak(Some(raw.peak_nits));
+        mapper.set_tone_curve(curve);
+        mapper.set_gamma(gamma);
+        let light: Vec<[f32; 3]> = developed_signals(&frame)
+            .into_iter()
+            .map(|signal| signal.map(|signal| pq_to_nits(signal) / REFERENCE_WHITE_NITS))
+            .collect();
+        let twice = at_twice_the_size(&light, width, height);
+        for (scale, light) in [(1, light), (2, twice)] {
+            let (across, down) = (scale * DEVELOPED.0, scale * DEVELOPED.1);
+            let bounds = Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(across as f32), px(down as f32)),
+            );
+            let at = size(DevicePixels(across as i32), DevicePixels(down as i32));
+            let frames = [(bounds, picture.frame.clone())];
+            let drawn =
+                match gpui::render_offscreen_frames(at, &frames, gamma, gpui_tone_curve(curve)) {
+                    Ok(drawn) => drawn,
+                    Err(err) => {
+                        skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+                        return;
+                    }
+                };
+            for (at, (drawn, light)) in drawn.iter().zip(&light).enumerate() {
+                let [blue, green, red, _] = mapper.output(*light).map(f32::from);
+                let on_gpu = [drawn[0], drawn[1], drawn[2]].map(|c| c * 255.0);
+                let apart = [red, green, blue]
+                    .iter()
+                    .zip(on_gpu)
+                    .map(|(cpu, gpu)| (cpu - gpu).abs())
+                    .fold(0.0, f32::max);
+                assert!(
+                    apart <= 3.0,
+                    "{what} at {scale}×, at ({}, {}): {on_gpu:?} on the GPU, {:?} on the CPU",
+                    at % across as usize,
+                    at / across as usize,
+                    [red, green, blue]
+                );
+            }
+        }
+    }
+}

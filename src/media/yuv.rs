@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail, ensure};
 use ffmpeg::frame;
 use ffmpeg::software::scaling;
 use ffmpeg::util::format::Pixel;
@@ -16,6 +16,7 @@ use gpui::{YuvColor, YuvFrame, YuvLayout, YuvTransfer};
 
 use super::decoder::output_size;
 use super::details::matrix;
+use super::raw::{ForGpu, Kept};
 use super::{dovi, hdr, picture, still};
 use ffmpeg_safe::Colors;
 
@@ -32,22 +33,33 @@ pub struct YuvPicture {
     /// Dolby Vision's curve for its shot, if its RPU gives one: shared, as
     /// it's big for a picture cloned to be drawn.
     pub shot_curve: Option<Arc<hdr::ShotCurve>>,
+    /// ProRes RAW's frame, if its planes are its mosaic, which gpui
+    /// develops as it draws it, kept to develop on the CPU for a
+    /// screenshot.
+    pub raw: Option<Arc<Kept>>,
 }
 
 impl YuvPicture {
+    /// Its width and height in pixels: as developed, for ProRes RAW's
+    /// mosaic.
     pub fn size(&self) -> (u32, u32) {
-        self.frame.size()
+        self.raw.as_ref().map_or(self.frame.size(), |raw| raw.size)
     }
 
     /// Its planes in a frame tagged with its colors: for a screenshot of
-    /// what shows.
+    /// what shows. ProRes RAW's developed on the CPU, as the GPU develops
+    /// it.
     pub fn read(&self) -> Result<frame::Video> {
+        if let Some(raw) = &self.raw {
+            return raw.developed();
+        }
         let wide = self.frame.is_wide();
         let format = match (self.frame.layout(), wide) {
             (YuvLayout::Planar, false) => Pixel::YUV420P,
             (YuvLayout::SemiPlanar, false) => Pixel::NV12,
             (YuvLayout::Planar, true) => Pixel::YUV420P10LE,
             (YuvLayout::SemiPlanar, true) => Pixel::P010LE,
+            (YuvLayout::Mosaic, _) => bail!("a mosaic without ProRes RAW's frame"),
         };
         let sample_bytes = if wide { 2 } else { 1 };
         let planes: Vec<(&[u8], usize)> = self
@@ -204,6 +216,7 @@ fn planes(
     let sizes: &[(u32, u32, u32)] = match format.layout {
         YuvLayout::Planar => &[(width, height, 1), (cw, ch, 1), (cw, ch, 1)],
         YuvLayout::SemiPlanar => &[(width, height, 1), (cw, ch, 2)],
+        YuvLayout::Mosaic => bail!("a mosaic isn't Y'CbCr"),
     };
     let planes = sizes
         .iter()
@@ -264,6 +277,47 @@ fn planes(
         },
         scene_curve: hdr::SceneCurve::of(tags),
         shot_curve: hdr::ShotCurve::of(tags).map(Arc::new),
+        raw: None,
+    })
+}
+
+/// ProRes RAW's `frame` as its mosaic, which gpui develops as `raw` says
+/// as it draws it: its samples copied row by row, as they are, and the
+/// frame kept, its pictures not copied.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn mosaic(frame: &frame::Video, raw: &ForGpu) -> Result<YuvPicture> {
+    let (width, height) = (frame.width(), frame.height());
+    let row = 2 * width as usize;
+    let (data, stride) = ffmpeg_safe::plane(frame, 0).context("ProRes RAW has no pictures")?;
+    ensure!(
+        stride >= row && data.len() >= stride * (height as usize).saturating_sub(1) + row,
+        "ProRes RAW's mosaic is short"
+    );
+    let mut samples = Vec::with_capacity(row * height as usize);
+    for y in 0..height as usize {
+        samples.extend_from_slice(&data[y * stride..][..row]);
+    }
+    let color = YuvColor {
+        // It has no Y'CbCr: it develops into BT.2020's light.
+        ycbcr_to_rgb: [[0.; 4]; 4],
+        to_srgb_primaries: BT2020_TO_SRGB,
+        transfer: YuvTransfer::Pq,
+        peak_nits: Some(raw.peak_nits),
+        chroma_siting: [0.5, 1.],
+    };
+    Ok(YuvPicture {
+        frame: YuvFrame::mosaic(width, height, samples, raw.params, color)?,
+        hdr: true,
+        // As the picture it develops into is coded.
+        colors: Colors {
+            range: color::Range::MPEG,
+            space: color::Space::BT2020NCL,
+            primaries: color::Primaries::BT2020,
+            transfer: color::TransferCharacteristic::SMPTE2084,
+        },
+        scene_curve: None,
+        shot_curve: None,
+        raw: Some(Arc::new(Kept::of(frame, raw)?)),
     })
 }
 

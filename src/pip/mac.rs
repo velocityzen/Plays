@@ -86,8 +86,8 @@ use super::{PipEvent, Playback, Subtitles};
 use crate::block::framing::Framing;
 use crate::media::dovi::Reshaping;
 use crate::media::hdr::Transfer;
-use crate::media::picture::PictureId;
-use crate::media::{Orientation, Picture};
+use crate::media::picture::{Frame as Surface, PictureId};
+use crate::media::{Orientation, Picture, videotoolbox};
 
 /// The same, give or take rounding.
 fn close(a: CGRect, b: CGRect) -> bool {
@@ -396,6 +396,8 @@ pub struct Pip {
     shown: Option<(PictureId, Framing, u32, u64)>,
     /// BGRA buffers for converted frames.
     images: Buffers,
+    /// ProRes RAW's frames, developed on the CPU: AVKit shows no mosaic.
+    developing: Option<videotoolbox::Converter>,
     turning: Turning,
     /// `startPictureInPicture` was called.
     asked: bool,
@@ -467,6 +469,7 @@ impl Pip {
             format: None,
             shown: None,
             images: Buffers::default(),
+            developing: None,
             turning: Turning::Unknown,
             asked: false,
             video: None,
@@ -490,6 +493,13 @@ impl Pip {
         }
         self.shown = Some(shown);
         let (buffer, reshaping) = match picture {
+            Picture::Frame(surface) if surface.is_raw() => match self.develop(surface) {
+                Ok(buffer) => (buffer, None),
+                Err(err) => {
+                    log::warn!("Picture in Picture: {err:#}");
+                    return;
+                }
+            },
             Picture::Frame(surface) => (surface.buffer().clone(), surface.reshaping()),
             Picture::Image(image) => match self.copy_image(image) {
                 Ok(buffer) => (buffer, None),
@@ -633,6 +643,18 @@ impl Pip {
         CATransaction::setDisableActions(true);
         self.layer.setHidden(!visible);
         CATransaction::commit();
+    }
+
+    /// ProRes RAW's frame `surface` is the mosaic of, developed on the CPU,
+    /// as gpui develops it on the GPU.
+    fn develop(&mut self, surface: &Surface) -> Result<CVPixelBuffer> {
+        let frame = surface.read()?;
+        let converter = match &mut self.developing {
+            Some(converter) => converter,
+            None => self.developing.insert(videotoolbox::Converter::new()?),
+        };
+        let (width, height) = surface.size();
+        Ok(converter.upload(&frame, width, height)?.buffer().clone())
     }
 
     /// A BGRA buffer with `image`'s pixels, tagged as sRGB, as gpui shows it.
