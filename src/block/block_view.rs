@@ -363,7 +363,7 @@ pub(super) fn clearance(block: &Block) -> Pixels {
 }
 
 /// Whether the header and controls show: always while pinned, otherwise
-/// while the mouse is over the block.
+/// while the mouse is over the block, and not resting off them.
 pub(super) struct Reveal {
     pub(super) pinned: bool,
     pub(super) mouse_in_window: bool,
@@ -372,11 +372,18 @@ pub(super) struct Reveal {
 }
 
 impl Reveal {
+    /// Whether they may show before the block is drawn again: not with the
+    /// mouse resting off them or away, which moving it ends, laying the
+    /// block out again (`BlockView::set_layout`).
+    pub(super) fn can_show(&self) -> bool {
+        self.pinned || self.mouse_in_window
+    }
+
+    /// `el`, a bar drawn while it `can_show`: showing while pinned,
+    /// otherwise while the mouse is over the block.
     pub(super) fn apply(&self, el: Div) -> Div {
         if self.pinned {
             el
-        } else if !self.mouse_in_window {
-            el.opacity(0.)
         } else {
             el.opacity(0.)
                 .group_hover(self.group.clone(), |style| style.opacity(1.))
@@ -513,9 +520,10 @@ impl BlockView {
     }
 
     /// The header and the controls, those Settings has shown over the
-    /// video: one hidden isn't drawn.
+    /// video: one hidden isn't drawn, nor are they while they can't show,
+    /// each frame it plays; nor is the mouse on them meanwhile.
     fn render_bars(
-        &self,
+        &mut self,
         block: &Block,
         reveal: &Reveal,
         info: Option<&MediaInfo>,
@@ -523,6 +531,11 @@ impl BlockView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<Stateful<Div>> {
+        if !reveal.can_show() {
+            self.header.hovered = false;
+            self.controls.hovered = false;
+            return Vec::new();
+        }
         let (shown, show_titles) = (block.over_video(), cx.global::<Settings>().show_titles);
         let header = shown.top_bar.then(|| {
             self.header.render(
@@ -692,3 +705,7 @@ fn render_buffering() -> Div {
         .justify_center()
         .child(Panel::note("Buffering…").text_xs())
 }
+
+#[cfg(test)]
+#[path = "tests/block_view.rs"]
+mod tests;

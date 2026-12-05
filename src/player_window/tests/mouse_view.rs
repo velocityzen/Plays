@@ -8,6 +8,9 @@ use crate::ui::theme::motion::MOUSE_IDLE;
 /// How much the controls show: the opacity of the panel under the seek
 /// bar, none where it isn't drawn.
 fn controls_shown(cx: &mut VisualTestContext) -> f32 {
+    if !testing::shows(cx, "seek") {
+        return 0.;
+    }
     let seek = find(cx, "seek").center();
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
