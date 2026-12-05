@@ -364,8 +364,9 @@ pub const COMMANDS: &[Spec] = &[
         "window.video_only.toggle",
         "Video Only",
         "Show the window's video and nothing else: no panel over it, nor the window's own \
-         buttons, whatever they're set to show; or show them again.",
-        |player_window, _, cx| switch_video_only(Switch::Toggle, player_window, cx),
+         buttons, whatever they're set to show, nor a toolbar, its height taken off the window \
+         where it's free to resize; or show them again, and give that height back.",
+        |player_window, window, cx| switch_video_only(Switch::Toggle, player_window, window, cx),
     )
     .tells(&["window.video_only.on", "window.video_only.off"])
     .keywords(VIDEO_ONLY_WORDS)
@@ -379,8 +380,9 @@ pub const COMMANDS: &[Spec] = &[
         "window.video_only.on",
         "Show Video Only",
         "Show the window's video and nothing else, unless it does already: no panel over \
-         it, nor the window's own buttons, whatever they're set to show.",
-        |player_window, _, cx| switch_video_only(Switch::On, player_window, cx),
+         it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its \
+         height taken off the window where it's free to resize.",
+        |player_window, window, cx| switch_video_only(Switch::On, player_window, window, cx),
     )
     .tells(&["window.video_only.on"])
     .keywords(VIDEO_ONLY_WORDS),
@@ -388,8 +390,8 @@ pub const COMMANDS: &[Spec] = &[
         "window.video_only.off",
         "Show More Than Video",
         "Show the panels over the window's video and its own buttons as they're set to \
-         show again, after Video Only.",
-        |player_window, _, cx| switch_video_only(Switch::Off, player_window, cx),
+         show again, after Video Only, and a toolbar, giving back the height it took.",
+        |player_window, window, cx| switch_video_only(Switch::Off, player_window, window, cx),
     )
     .tells(&["window.video_only.off"])
     .keywords(VIDEO_ONLY_WORDS),
@@ -992,10 +994,11 @@ const FLOAT_SET: &str = "Settings → Appearance floating player windows on top,
 fn switch_video_only(
     switch: Switch,
     player_window: &mut PlayerWindow,
+    window: &mut Window,
     cx: &mut Context<PlayerWindow>,
 ) {
     let on = switch.turn(player_window.video_only());
-    player_window.set_video_only(on, cx);
+    player_window.set_video_only(on, window, cx);
 }
 
 /// Show `window` full screen, or as it was, as `switch` says.

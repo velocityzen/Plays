@@ -3543,7 +3543,7 @@ Keys go to another block in a window, or to none.
 
 #### Video Only
 
-`window.video_only.toggle`: Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show; or show them again.
+`window.video_only.toggle`: Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize; or show them again, and give that height back.
 
 - Acts on a player window.
 - Keys: H
@@ -3553,7 +3553,7 @@ Keys go to another block in a window, or to none.
 
 #### Show Video Only
 
-`window.video_only.on`: Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show.
+`window.video_only.on`: Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize.
 
 - Acts on a player window.
 - Arguments: none.
@@ -3562,7 +3562,7 @@ Keys go to another block in a window, or to none.
 
 #### Show More Than Video
 
-`window.video_only.off`: Show the panels over the window's video and its own buttons as they're set to show again, after Video Only.
+`window.video_only.off`: Show the panels over the window's video and its own buttons as they're set to show again, after Video Only, and a toolbar, giving back the height it took.
 
 - Acts on a player window.
 - Arguments: none.

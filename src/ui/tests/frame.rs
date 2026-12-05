@@ -531,8 +531,8 @@ fn a_window_showing_video_only_keeps_its_margin_and_handles_but_draws_no_frame(
     };
     let video_only = |on, cx: &mut VisualTestContext| {
         window
-            .update(cx, |player_window, _, cx| {
-                player_window.set_video_only(on, cx)
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
             })
             .unwrap();
         cx.run_until_parked();

@@ -137,8 +137,8 @@ fn showing_video_only_there_is_no_toolbar_nor_one_over_the_video_in_full_screen(
     let (window, mut cx) = testing::start(cx);
     let video_only = |on, cx: &mut VisualTestContext| {
         window
-            .update(cx, |player_window, _, cx| {
-                player_window.set_video_only(on, cx)
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
             })
             .unwrap();
         cx.run_until_parked();

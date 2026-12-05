@@ -152,8 +152,8 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     // Showing video only, it isn't there to press.
     let video_only = |on, cx: &mut VisualTestContext| {
         window
-            .update(cx, |player_window, _, cx| {
-                player_window.set_video_only(on, cx)
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
             })
             .unwrap();
         cx.run_until_parked();

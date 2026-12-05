@@ -88,6 +88,9 @@ pub struct PlayerWindow {
     /// It shows its video and nothing else: none of its panels, nor the
     /// window's own buttons and toolbar, whatever they're set to.
     pub(super) video_only: bool,
+    /// The height it shed, the toolbar's, as it showed its video only, to
+    /// take back after.
+    pub(super) toolbar_shed: Pixels,
     /// The screen it is moving to, full screen, once out of full screen
     /// where it is.
     pub(super) moving_to: Option<u32>,
@@ -236,6 +239,7 @@ impl PlayerWindow {
             refocus: false,
             over_video: cx.global::<Settings>().over_video,
             video_only: false,
+            toolbar_shed: Pixels::ZERO,
             on_top: false,
             moving_to: None,
             place: Place::of(window, cx),

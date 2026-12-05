@@ -141,10 +141,16 @@ impl PlayerWindow {
         let Some(grid) = grid_size(&cells, count, columns, room) else {
             return;
         };
-        let content = size(
-            grid.width.max(WINDOW_MIN_SIZE.width),
-            (grid.height + TOOLBAR_SPACE).max(WINDOW_MIN_SIZE.height),
-        );
+        // Showing video only, without the toolbar's height, to take back
+        // after.
+        let with_toolbar = (grid.height + TOOLBAR_SPACE).max(WINDOW_MIN_SIZE.height);
+        let height = if self.video_only {
+            grid.height.max(WINDOW_MIN_SIZE.height)
+        } else {
+            with_toolbar
+        };
+        self.toolbar_shed = with_toolbar - height;
+        let content = size(grid.width.max(WINDOW_MIN_SIZE.width), height);
         log::debug!("sizing the window for its videos: {content:?}");
         screen::set_content_size(window, content, cx);
     }

@@ -7,7 +7,9 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, TestAppContext, VisualTestContext, px};
+use gpui::{
+    Bounds, Decorations, Entity, Pixels, TestAppContext, Tiling, VisualTestContext, px, size,
+};
 use serde_json::{Value, json};
 
 use super::open;
@@ -16,11 +18,11 @@ use crate::block::Block;
 use crate::files::{self, Folder};
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindow;
-use crate::player_window::PlayerWindowHandle;
+use crate::player_window::{PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{OverVideo, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, OPEN_WAIT, click, hover, shows};
-use crate::ui::theme::layout::WINDOW_SIZE;
+use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::motion::MOUSE_IDLE;
 
 /// Run `command` as a deferred command does, outside any window's update.
@@ -784,4 +786,94 @@ fn video_only_shows_no_panel_nor_note_till_its_off_and_keeps_what_was_set(cx: &m
     assert!(noted_drawn(&mut cx), "a note again");
     let inspected = run_here(&mut cx, in_this("window.inspect"));
     assert_eq!(inspected["video_only"], json!(false));
+}
+
+#[gpui::test]
+fn video_only_sheds_the_toolbars_height_where_the_window_is_free_to_and_takes_it_back(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    let video_only = |on: bool, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let bounds = |cx: &mut VisualTestContext| cx.update(|window, _| window.bounds());
+    let shorter = |bounds: Bounds<Pixels>, by: Pixels| Bounds {
+        size: size(bounds.size.width, bounds.size.height - by),
+        ..bounds
+    };
+
+    // Free, it's shorter by the toolbar's height, its top where it was,
+    // and as it was after: from the commands too.
+    let was = bounds(&mut cx);
+    on_window(window, "window.video_only.on", &mut cx);
+    assert_eq!(bounds(&mut cx), shorter(was, TOOLBAR_SPACE));
+    on_window(window, "window.video_only.off", &mut cx);
+    assert_eq!(bounds(&mut cx), was);
+
+    // Resized meanwhile, the toolbar's height is added back all the same.
+    video_only(true, &mut cx);
+    let resized = size(px(900.), px(600.));
+    cx.simulate_resize(resized);
+    video_only(false, &mut cx);
+    let grown = size(resized.width, resized.height + TOOLBAR_SPACE);
+    assert_eq!(bounds(&mut cx).size, grown);
+
+    // No shorter than its least height, and given back just what it shed.
+    for above in [px(0.), px(10.)] {
+        let near = size(px(900.), WINDOW_MIN_SIZE.height + above);
+        cx.simulate_resize(near);
+        video_only(true, &mut cx);
+        let shed = TOOLBAR_SPACE.min(above);
+        assert_eq!(bounds(&mut cx).size.height, near.height - shed, "{above:?}");
+        video_only(false, &mut cx);
+        assert_eq!(bounds(&mut cx).size, near, "{above:?}");
+    }
+
+    // Maximized, full screen or tiled, its size isn't its own: left be.
+    let maximize = |cx: &mut VisualTestContext| cx.update(|window, _| window.zoom_window());
+    let full_screen =
+        |cx: &mut VisualTestContext| cx.update(|window, _| window.toggle_fullscreen());
+    let tiling = |tiling: Tiling| {
+        move |cx: &mut VisualTestContext| cx.simulate_decorations(Decorations::Client { tiling })
+    };
+    let left_half = Tiling {
+        top: true,
+        bottom: true,
+        left: true,
+        right: false,
+    };
+    let (tile, float) = (tiling(left_half), tiling(Tiling::default()));
+    float(&mut cx);
+    cx.simulate_resize(resized);
+    type Turn<'a> = &'a dyn Fn(&mut VisualTestContext);
+    let held: [(&str, Turn, Turn); 3] = [
+        ("maximized", &maximize, &maximize),
+        ("full screen", &full_screen, &full_screen),
+        ("tiled", &tile, &float),
+    ];
+    for (how, hold, free) in held {
+        let was = bounds(&mut cx);
+        hold(&mut cx);
+        video_only(true, &mut cx);
+        assert_eq!(bounds(&mut cx), was, "{how}");
+        video_only(false, &mut cx);
+        assert_eq!(bounds(&mut cx), was, "{how}, after");
+        free(&mut cx);
+        // Shed free, but held as it's turned off, it's left be.
+        video_only(true, &mut cx);
+        hold(&mut cx);
+        video_only(false, &mut cx);
+        assert_eq!(
+            bounds(&mut cx),
+            shorter(was, TOOLBAR_SPACE),
+            "{how} after shedding"
+        );
+        free(&mut cx);
+        cx.simulate_resize(was.size);
+    }
 }

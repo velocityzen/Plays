@@ -85,8 +85,8 @@ fn keys_go_from_block_to_block_across_the_grid_and_stop_at_its_edges(cx: &mut Te
     assert_eq!(ringed(&mut cx), Some(3), "a ring round the block gone to");
     let video_only = |on, cx: &mut VisualTestContext| {
         window
-            .update(cx, |player_window, _, cx| {
-                player_window.set_video_only(on, cx)
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
             })
             .unwrap();
         cx.run_until_parked();

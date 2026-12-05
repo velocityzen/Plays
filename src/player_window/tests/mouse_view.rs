@@ -93,8 +93,8 @@ fn showing_video_only_the_traffic_lights_stay_gone_as_the_mouse_moves(cx: &mut T
     };
     let video_only = |on, cx: &mut VisualTestContext| {
         window
-            .update(cx, |player_window, _, cx| {
-                player_window.set_video_only(on, cx)
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
             })
             .unwrap();
         cx.run_until_parked();

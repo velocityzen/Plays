@@ -76,3 +76,36 @@ fn a_framed_window_is_sized_with_its_margins(cx: &mut gpui::TestAppContext) {
         size(content.width + EDGE, content.height)
     );
 }
+
+#[gpui::test]
+fn showing_video_only_a_window_is_sized_without_the_toolbar_which_it_takes_back_after(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::VisualTestContext;
+
+    use crate::player_window::tests::open;
+    use crate::testing;
+
+    let (window, mut cx) = testing::start(cx);
+    let video_only = |on: bool, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let size_now = |cx: &mut VisualTestContext| cx.update(|window, _| window.bounds().size);
+    // Near its least height, it sheds less than the toolbar's as it's
+    // turned on; sized for its videos, all of it, which it takes back.
+    cx.simulate_resize(size(px(900.), WINDOW_MIN_SIZE.height + px(10.)));
+    video_only(true, &mut cx);
+    open(window, &mut cx, &["tone.m4a"], false);
+    cx.executor().advance_clock(FIT_POLL);
+    cx.run_until_parked();
+    let width = AUDIO_WINDOW_SIZE.width.max(WINDOW_MIN_SIZE.width);
+    assert_eq!(size_now(&mut cx), size(width, AUDIO_WINDOW_SIZE.height));
+    video_only(false, &mut cx);
+    let with_toolbar = AUDIO_WINDOW_SIZE.height + TOOLBAR_SPACE;
+    assert_eq!(size_now(&mut cx), size(width, with_toolbar));
+}

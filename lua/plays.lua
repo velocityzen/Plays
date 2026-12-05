@@ -3685,7 +3685,7 @@ do
 
   ---**Video Only**
   ---
-  ---Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show; or show them again.
+  ---Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize; or show them again, and give that height back.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3693,7 +3693,7 @@ do
 
   ---**Show Video Only**
   ---
-  ---Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show.
+  ---Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3701,7 +3701,7 @@ do
 
   ---**Show More Than Video**
   ---
-  ---Show the panels over the window's video and its own buttons as they're set to show again, after Video Only.
+  ---Show the panels over the window's video and its own buttons as they're set to show again, after Video Only, and a toolbar, giving back the height it took.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5499,21 +5499,21 @@ do
 
   ---**Video Only**
   ---
-  ---Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show; or show them again.
+  ---Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize; or show them again, and give that height back.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
 
   ---**Show Video Only**
   ---
-  ---Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show.
+  ---Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show, nor a toolbar, its height taken off the window where it's free to resize.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.on() end
 
   ---**Show More Than Video**
   ---
-  ---Show the panels over the window's video and its own buttons as they're set to show again, after Video Only.
+  ---Show the panels over the window's video and its own buttons as they're set to show again, after Video Only, and a toolbar, giving back the height it took.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
