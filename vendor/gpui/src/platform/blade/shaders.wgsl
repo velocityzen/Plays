@@ -1897,6 +1897,21 @@ const BACKDROP_GLOW_OUTSIDE: f32 = 0.6;
 const BACKDROP_IOR: f32 = 1.5;
 const BACKDROP_BEND_PEAK: f32 = 0.23126;
 
+// What's drawn, its alpha how much of the window it covers, all of it at
+// most.
+fn backdrop_covering(color: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(color.rgb, min(color.a, 1.0));
+}
+
+// What's drawn, its colors unmultiplied by its alpha: none where the
+// window is clear.
+fn backdrop_unmultiplied(color: vec4<f32>) -> vec3<f32> {
+    if (color.a > 0.0) {
+        return color.rgb / color.a;
+    }
+    return vec3<f32>(0.0);
+}
+
 // What a pass makes, in the viewport's pixels: `region` (origin, size),
 // and `texels`: a texel of the source, a texel of the level it makes, and
 // that level's size in texels. As `BackdropPassParams` in Rust.
@@ -1928,7 +1943,7 @@ fn vs_backdrop_pass(@builtin(vertex_index) vertex_id: u32) -> BackdropPassVaryin
 }
 
 fn backdrop_tap(point: vec2<f32>, to_uv: vec2<f32>) -> vec4<f32> {
-    return textureSampleLevel(t_backdrop_source, s_backdrop, point * to_uv, 0.0);
+    return backdrop_covering(textureSampleLevel(t_backdrop_source, s_backdrop, point * to_uv, 0.0));
 }
 
 // Halves the source with the 13 taps of Jimenez's "Next generation post
@@ -2025,7 +2040,7 @@ fn backdrop_level_sample(level: texture_2d<f32>, index: u32, point: vec2<f32>) -
 // The frame as it was before the backdrops, at `point`, sharp.
 fn backdrop_frame(point: vec2<f32>) -> vec4<f32> {
     let uv = point / vec2<f32>(textureDimensions(t_backdrop_frame, 0));
-    return textureSampleLevel(t_backdrop_frame, s_backdrop, uv, 0.0);
+    return backdrop_covering(textureSampleLevel(t_backdrop_frame, s_backdrop, uv, 0.0));
 }
 
 fn backdrop_level(index: u32, point: vec2<f32>) -> vec4<f32> {
@@ -2076,19 +2091,25 @@ fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
     let point = input.position.xy;
     let sdf = backdrop_sdf(point, backdrop);
     let coverage = saturate(0.5 - sdf);
-    let around = backdrop_level(BACKDROP_LAST_LEVEL, point).rgb;
-    let vivid = backdrop_vivid(around);
+    let around = backdrop_level(BACKDROP_LAST_LEVEL, point);
+    let vivid = backdrop_vivid(backdrop_unmultiplied(around));
+    // Where the window is clear, nothing glows.
+    let lit = around.a;
 
     var halo = 0.0;
     if (backdrop.halo > 0.0 && sdf > 0.0) {
         let t = sdf / backdrop.halo;
-        halo = backdrop.glow * BACKDROP_GLOW_OUTSIDE * exp(-4.0 * t * t) * (1.0 - coverage);
+        halo = backdrop.glow * BACKDROP_GLOW_OUTSIDE * exp(-4.0 * t * t) * (1.0 - coverage) * lit;
     }
     if (coverage <= 0.0 && halo <= 0.0) {
         return vec4<f32>(0.0);
     }
 
     var color = vec3<f32>(0.0);
+    // How much of the window under it is drawn, and how much of it shows:
+    // all of both where the window is drawn all over.
+    var drawn = 1.0;
+    var opaque = 1.0;
     if (coverage > 0.0) {
         // The band along the edge: 1 at the edge, down to 0 `edge` inside.
         var band = 0.0;
@@ -2118,16 +2139,19 @@ fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
         if (backdrop.refraction > 0.0) {
             lod = mix(lod, -1.0, band);
         }
-        var under: vec3<f32>;
+        var under: vec4<f32>;
         if (lod < 0.0) {
-            under = mix(backdrop_frame(seen).rgb, backdrop_level(0u, seen).rgb, lod + 1.0);
+            under = mix(backdrop_frame(seen), backdrop_level(0u, seen), lod + 1.0);
         } else {
             let below = u32(floor(lod));
             let above = min(below + 1u, BACKDROP_LAST_LEVEL);
-            under = mix(backdrop_level(below, seen).rgb, backdrop_level(above, seen).rgb,
+            under = mix(backdrop_level(below, seen), backdrop_level(above, seen),
                         lod - floor(lod));
         }
-        color = mix(under, around, backdrop.average);
+        under = mix(under, around, backdrop.average);
+        // How much of the window under it is drawn: none where it's clear.
+        drawn = under.a;
+        color = backdrop_unmultiplied(under);
         // Brighter than SDR white shows as white.
         color = min(color, vec3<f32>(1.0));
         let luma = dot(color, BACKDROP_LUMA);
@@ -2136,15 +2160,26 @@ fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
         let tint = hsla_to_rgba(backdrop.tint);
         color = mix(color, tint.rgb, tint.a);
         let band2 = band * band;
-        color += vivid * backdrop.glow * band2 * BACKDROP_GLOW_INSIDE;
+        var light = vivid * lit * backdrop.glow * band2 * BACKDROP_GLOW_INSIDE;
         // The rim of light, brightest where the edge faces the top left or
         // the bottom right.
         let facing = abs(dot(normal, vec2<f32>(-0.70710678, -0.70710678)));
         let rim = backdrop.rim * band2 * band2 * band2 * (0.3 + 0.7 * facing * facing);
-        color += mix(vec3<f32>(1.0), vivid, saturate(backdrop.glow)) * rim;
-        color = saturate(color);
+        light += mix(vec3<f32>(1.0), vivid * lit, saturate(backdrop.glow)) * rim;
+        color = saturate(color + light);
+        // Where the window under it is clear, what's behind the window shows
+        // through, sharp, darkened and tinted as what's drawn would be, with
+        // the light along the edge: so much of it shows through.
+        let through = saturate(backdrop.brightness * (1.0 - tint.a)) * (1.0 - drawn);
+        let clear = tint.rgb * tint.a + light;
+        let shown = 1.0 - through;
+        if (shown <= 0.0) {
+            return vec4<f32>(0.0);
+        }
+        color = saturate((color * drawn + clear * (1.0 - drawn)) / shown);
+        opaque = shown;
     }
-    let inside = coverage * backdrop.opacity;
+    let inside = coverage * backdrop.opacity * opaque;
     let outside = halo * backdrop.opacity * (1.0 - inside);
     let alpha = inside + outside;
     if (alpha <= 0.0) {

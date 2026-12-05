@@ -60,6 +60,7 @@ fn a_hole_clears_what_its_over_and_shows_what_is_drawn_on_it() {
         &[(rect(0., 0., 64., 32.), black().into())],
         &[(rect(16., 8., 32., 16.), Corners::all(px(4.)))],
         &[(rect(16., 8., 16., 16.), true)],
+        &[],
     );
     let at = |x: usize, y: usize| pixels[y * 64 + x];
     assert_eq!(at(4, 4), [0., 0., 0., 1.], "around the hole");

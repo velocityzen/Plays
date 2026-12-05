@@ -1389,8 +1389,11 @@ pub(crate) enum PrimitiveBatch<'a> {
 /// Plays: how an element's backdrop shows what is drawn under it, behind
 /// its own background and children: blurred, its colors and brightness
 /// changed, bent along the edge like glass, with a rim of light and a glow
-/// of the colors around it (see `Styled::backdrop`). Renderers that can't
-/// read back what they drew (Windows) leave it out.
+/// of the colors around it (see `Styled::backdrop`). Where the window
+/// under it is clear, as see-through, what's behind the window shows
+/// through it, sharp, as much as its brightness and tint let it, and
+/// nothing glows. Renderers that can't read back what they drew (Windows)
+/// leave it out.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BackdropStyle {
     /// How far what's under it is blurred, about the blur's radius. Even 0

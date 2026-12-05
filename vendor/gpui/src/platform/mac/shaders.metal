@@ -1910,6 +1910,19 @@ constant float BACKDROP_GLOW_OUTSIDE = 0.6;
 constant float BACKDROP_IOR = 1.5;
 constant float BACKDROP_BEND_PEAK = 0.23126;
 
+// What's drawn, its alpha how much of the window it covers: a window's
+// layer adds what's drawn over to its alpha (`AlphaBlend::Added`), past
+// all of it.
+float4 backdrop_covering(float4 color) {
+  return float4(color.rgb, min(color.a, 1.0));
+}
+
+// What's drawn, its colors unmultiplied by its alpha: none where the
+// window is clear.
+float3 backdrop_unmultiplied(float4 color) {
+  return color.a > 0.0 ? color.rgb / color.a : float3(0.0);
+}
+
 // What a pass makes, in the viewport's pixels: `region` (origin, size),
 // and `texels`: a texel of the source, a texel of the level it makes, and
 // that level's size in texels. As `BackdropPassParams` in Rust.
@@ -1940,7 +1953,7 @@ vertex BackdropPassVertexOutput backdrop_pass_vertex(
 
 float4 backdrop_tap(texture2d<float> source, float2 point, float2 to_uv) {
   constexpr sampler linear_clamp(filter::linear, address::clamp_to_edge);
-  return source.sample(linear_clamp, point * to_uv);
+  return backdrop_covering(source.sample(linear_clamp, point * to_uv));
 }
 
 // Halves the source with the 13 taps of Jimenez's "Next generation post
@@ -2019,7 +2032,8 @@ float4 backdrop_level_sample(texture2d<float> texture, uint index, float2 point)
 // The frame as it was before the backdrops, at `point`, sharp.
 float4 backdrop_frame(texture2d<float> frame, float2 point) {
   constexpr sampler linear_clamp(filter::linear, address::clamp_to_edge);
-  return frame.sample(linear_clamp, point / float2(frame.get_width(), frame.get_height()));
+  return backdrop_covering(
+      frame.sample(linear_clamp, point / float2(frame.get_width(), frame.get_height())));
 }
 
 float4 backdrop_level(uint index, float2 point, texture2d<float> level0,
@@ -2072,20 +2086,26 @@ fragment float4 backdrop_fragment(
   float2 point = input.position.xy;
   float sdf = backdrop_sdf(point, backdrop);
   float coverage = saturate(0.5 - sdf);
-  float3 around = backdrop_level(BACKDROP_LAST_LEVEL, point, level0, level1, level2,
-                                 level3, level4, level5).rgb;
-  float3 vivid = backdrop_vivid(around);
+  float4 around = backdrop_level(BACKDROP_LAST_LEVEL, point, level0, level1, level2,
+                                 level3, level4, level5);
+  float3 vivid = backdrop_vivid(backdrop_unmultiplied(around));
+  // Where the window is clear, nothing glows.
+  float lit = around.a;
 
   float halo = 0.0;
   if (backdrop.halo > 0.0 && sdf > 0.0) {
     float t = sdf / backdrop.halo;
-    halo = backdrop.glow * BACKDROP_GLOW_OUTSIDE * exp(-4.0 * t * t) * (1.0 - coverage);
+    halo = backdrop.glow * BACKDROP_GLOW_OUTSIDE * exp(-4.0 * t * t) * (1.0 - coverage) * lit;
   }
   if (coverage <= 0.0 && halo <= 0.0) {
     return float4(0.0);
   }
 
   float3 color = float3(0.0);
+  // How much of the window under it is drawn, and how much of it shows:
+  // all of both where the window is drawn all over.
+  float drawn = 1.0;
+  float opaque = 1.0;
   if (coverage > 0.0) {
     // The band along the edge: 1 at the edge, down to 0 `edge` inside.
     float band = backdrop.edge > 0.0 ? saturate(1.0 + sdf / backdrop.edge) : 0.0;
@@ -2111,20 +2131,23 @@ fragment float4 backdrop_fragment(
     if (backdrop.refraction > 0.0) {
       lod = mix(lod, -1.0, band);
     }
-    float3 under;
+    float4 under;
     if (lod < 0.0) {
-      under = mix(backdrop_frame(frame, seen).rgb,
-                  backdrop_level(0, seen, level0, level1, level2, level3, level4, level5).rgb,
+      under = mix(backdrop_frame(frame, seen),
+                  backdrop_level(0, seen, level0, level1, level2, level3, level4, level5),
                   lod + 1.0);
     } else {
       uint below = uint(floor(lod));
       uint above = min(below + 1, BACKDROP_LAST_LEVEL);
       under = mix(
-          backdrop_level(below, seen, level0, level1, level2, level3, level4, level5).rgb,
-          backdrop_level(above, seen, level0, level1, level2, level3, level4, level5).rgb,
+          backdrop_level(below, seen, level0, level1, level2, level3, level4, level5),
+          backdrop_level(above, seen, level0, level1, level2, level3, level4, level5),
           lod - floor(lod));
     }
-    color = mix(under, around, backdrop.average);
+    under = mix(under, around, backdrop.average);
+    // How much of the window under it is drawn: none where it's clear.
+    drawn = under.a;
+    color = backdrop_unmultiplied(under);
     // Brighter than SDR white (HDR video) shows as white.
     color = min(color, float3(1.0));
     float luma = dot(color, BACKDROP_LUMA);
@@ -2133,15 +2156,26 @@ fragment float4 backdrop_fragment(
     float4 tint = hsla_to_rgba(backdrop.tint);
     color = mix(color, tint.rgb, tint.a);
     float band2 = band * band;
-    color += vivid * backdrop.glow * band2 * BACKDROP_GLOW_INSIDE;
+    float3 light = vivid * lit * backdrop.glow * band2 * BACKDROP_GLOW_INSIDE;
     // The rim of light, brightest where the edge faces the top left or the
     // bottom right.
     float facing = abs(dot(normal, float2(-0.70710678, -0.70710678)));
     float rim = backdrop.rim * band2 * band2 * band2 * (0.3 + 0.7 * facing * facing);
-    color += mix(float3(1.0), vivid, saturate(backdrop.glow)) * rim;
-    color = saturate(color);
+    light += mix(float3(1.0), vivid * lit, saturate(backdrop.glow)) * rim;
+    color = saturate(color + light);
+    // Where the window under it is clear, what's behind the window shows
+    // through, sharp, darkened and tinted as what's drawn would be, with
+    // the light along the edge: so much of it shows through.
+    float through = saturate(backdrop.brightness * (1.0 - tint.a)) * (1.0 - drawn);
+    float3 clear = tint.rgb * tint.a + light;
+    float shown = 1.0 - through;
+    if (shown <= 0.0) {
+      return float4(0.0);
+    }
+    color = saturate((color * drawn + clear * (1.0 - drawn)) / shown);
+    opaque = shown;
   }
-  float inside = coverage * backdrop.opacity;
+  float inside = coverage * backdrop.opacity * opaque;
   float outside = halo * backdrop.opacity * (1.0 - inside);
   float alpha = inside + outside;
   if (alpha <= 0.0) {

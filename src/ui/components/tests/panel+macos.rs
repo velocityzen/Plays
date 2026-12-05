@@ -23,26 +23,72 @@ fn look(look: PanelLook) -> BackdropStyle {
     backdrop::for_look(look).expect("a backdrop")
 }
 
-/// Draw `under`, then the panel with `style` over it.
-fn draw(under: &[(Bounds<Pixels>, Background)], style: BackdropStyle) -> Picture {
-    let panel = (
+/// The panel, with `style`.
+fn panel(style: BackdropStyle) -> (Bounds<Pixels>, Corners<Pixels>, BackdropStyle) {
+    (
         rect(LEFT, TOP, 320., BOTTOM - TOP),
         Corners::all(px(16.)),
         style,
-    );
+    )
+}
+
+/// Draw `under`, then the panel with `style` over it.
+fn draw(under: &[(Bounds<Pixels>, Background)], style: BackdropStyle) -> Picture {
     Picture(gpui::render_offscreen(
         size(DevicePixels(WIDTH), DevicePixels(HEIGHT)),
         under,
         &[],
-        &[panel],
+        &[panel(style)],
     ))
+}
+
+/// Draw `under`, clear `holes` in it as see-through video does, then the
+/// panel with `style` over them: the window is clear where nothing's
+/// drawn, as a see-through one is.
+fn draw_holed(
+    under: &[(Bounds<Pixels>, Background)],
+    holes: &[Bounds<Pixels>],
+    style: BackdropStyle,
+) -> Picture {
+    let holes: Vec<_> = holes
+        .iter()
+        .map(|hole| (*hole, Corners::default()))
+        .collect();
+    Picture(gpui::render_offscreen_holed(
+        size(DevicePixels(WIDTH), DevicePixels(HEIGHT)),
+        under,
+        &holes,
+        &[],
+        &[panel(style)],
+    ))
+}
+
+/// The looks drawn with a backdrop.
+const BACKDROPS: [PanelLook; 4] = [
+    PanelLook::Frosted,
+    PanelLook::Glass,
+    PanelLook::Glow,
+    PanelLook::Tint,
+];
+
+/// How much of what's behind the window shows through a panel with
+/// `style` where the window under it is clear: as much as it darkens and
+/// tints what's drawn.
+fn through(style: BackdropStyle) -> f32 {
+    (style.brightness * (1. - style.tint.a)).clamp(0., 1.)
 }
 
 struct Picture(Vec<[f32; 4]>);
 
 impl Picture {
+    /// The pixel at `x`, `y`, as drawn: its colors multiplied by its
+    /// alpha.
+    fn pixel(&self, x: i32, y: i32) -> [f32; 4] {
+        self.0[(y * WIDTH + x) as usize]
+    }
+
     fn rgb(&self, x: i32, y: i32) -> [f32; 3] {
-        let [r, g, b, _] = self.0[(y * WIDTH + x) as usize];
+        let [r, g, b, _] = self.pixel(x, y);
         [r, g, b]
     }
 
@@ -160,5 +206,112 @@ fn glow_lights_up_around_it_with_the_colors_there() {
         (frosted.rgb(200, near)[0] - background).abs() < 0.01,
         "frosted has none: {}",
         frosted.rgb(200, near)[0]
+    );
+}
+
+#[test]
+fn over_a_clear_window_each_look_lets_what_is_behind_it_show_through_darkened() {
+    for panel_look in BACKDROPS {
+        let style = look(panel_look);
+        let picture = draw_holed(&[], &[], style);
+        let [r, g, b, a] = picture.pixel(200, MIDDLE);
+        let shown = 1. - through(style);
+        assert!(
+            (a - shown).abs() < 0.01,
+            "{panel_look:?} shows as much as it darkens: {a}, not {shown}"
+        );
+        assert!(
+            r.max(g).max(b) < 0.01,
+            "{panel_look:?} is its black tint: {r} {g} {b}"
+        );
+        assert_eq!(
+            picture.pixel(200, 40),
+            [0.; 4],
+            "{panel_look:?} leaves the window clear around it"
+        );
+        let [.., halo] = picture.pixel(200, BOTTOM as i32 + 6);
+        assert!(halo < 0.01, "{panel_look:?} has no dark halo: {halo}");
+    }
+
+    // A tint shows as itself, over what's behind the window.
+    let blue = BackdropStyle {
+        tint: hsla(2. / 3., 1., 0.5, 0.3),
+        ..look(PanelLook::Frosted)
+    };
+    let [r, g, b, a] = draw_holed(&[], &[], blue).pixel(200, MIDDLE);
+    let shown = 1. - through(blue);
+    assert!((a - shown).abs() < 0.01, "{a}, not {shown}");
+    assert!(
+        r.max(g) < 0.01 && (b - 0.3).abs() < 0.01,
+        "a third blue: {r} {g} {b}"
+    );
+
+    // Glass's rim still lights its edge.
+    let picture = draw_holed(&[], &[], look(PanelLook::Glass));
+    let (rim, middle) = (picture.luma(200, TOP as i32), picture.luma(200, MIDDLE));
+    assert!(rim > middle + 0.1, "a rim of light: {rim} over {middle}");
+}
+
+#[test]
+fn over_a_hole_in_the_window_a_panel_lets_what_is_behind_it_through_only_there() {
+    // White, a hole in its left half.
+    let white = [(rect(0., 0., 400., 240.), white().into())];
+    let hole = rect(0., 0., 200., 240.);
+    for panel_look in BACKDROPS {
+        let style = look(panel_look);
+        let picture = draw_holed(&white, &[hole], style);
+        let (clear, drawn) = (draw_holed(&[], &[], style), draw_holed(&white, &[], style));
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.02);
+        assert!(
+            near(picture.pixel(50, MIDDLE), clear.pixel(50, MIDDLE)),
+            "{panel_look:?} over the hole is as over a clear window: {:?} {:?}",
+            picture.pixel(50, MIDDLE),
+            clear.pixel(50, MIDDLE)
+        );
+        assert!(
+            near(picture.pixel(350, MIDDLE), drawn.pixel(350, MIDDLE)),
+            "{panel_look:?} away from it is as it was: {:?} {:?}",
+            picture.pixel(350, MIDDLE),
+            drawn.pixel(350, MIDDLE)
+        );
+        let alphas: Vec<f32> = (50..350).map(|x| picture.pixel(x, MIDDLE)[3]).collect();
+        assert!(
+            alphas.windows(2).all(|pair| pair[1] >= pair[0] - 0.005),
+            "{panel_look:?} shows more of itself the less clear the window: {alphas:?}"
+        );
+    }
+
+    // What's drawn by the hole isn't darkened by it: the white beside it,
+    // frosted into it or averaged with what's around, is as bright as far
+    // from it, only less of it covering. In the hole, where nothing is
+    // under the panel.
+    for panel_look in [PanelLook::Frosted, PanelLook::Tint] {
+        let style = look(panel_look);
+        let picture = draw_holed(&white, &[hole], style);
+        let [r, _, _, a] = picture.pixel(185, MIDDLE);
+        let drawn = 1. - (1. - a) / through(style);
+        assert!(
+            drawn > 0.2 && drawn < 0.9,
+            "{panel_look:?} partly drawn: {drawn}"
+        );
+        let far = picture.rgb(350, MIDDLE)[0];
+        assert!(
+            (r / drawn - far).abs() < 0.03,
+            "{panel_look:?} as bright: {} and {far}",
+            r / drawn
+        );
+    }
+}
+
+#[test]
+fn a_speck_of_color_by_a_clear_window_lights_glow_only_as_far_as_it_covers() {
+    // A red speck above the panel, the window clear all round it.
+    let speck = [(rect(196., 56., 8., 8.), hsla(0., 1., 0.5, 1.).into())];
+    let edge = TOP as i32 + 1;
+    let [r, g, b] = draw_holed(&speck, &[], look(PanelLook::Glow)).rgb(200, edge);
+    let [clear, ..] = draw_holed(&[], &[], look(PanelLook::Glow)).rgb(200, edge);
+    assert!(
+        (r - clear).abs() < 0.05,
+        "its edge barely red: {r} {g} {b}, {clear} with no speck"
     );
 }

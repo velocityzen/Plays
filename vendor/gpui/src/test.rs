@@ -303,19 +303,25 @@ pub fn render_offscreen_shaped(
 
 /// Plays: draws `quads` as `render_offscreen` does, then clears `holes`
 /// (each its bounds and corners) as `Window::paint_hole` does, then
-/// `sprites` as `render_offscreen_clipped` does. On Metal, for now.
+/// `sprites` as `render_offscreen_clipped` does, then `backdrops` as
+/// `render_offscreen` does. On Metal, for now.
 #[cfg(target_os = "macos")]
 pub fn render_offscreen_holed(
     size: crate::Size<crate::DevicePixels>,
     quads: &[(crate::Bounds<crate::Pixels>, crate::Background)],
     holes: &[(crate::Bounds<crate::Pixels>, crate::Corners<crate::Pixels>)],
     sprites: &[(crate::Bounds<crate::Pixels>, bool)],
+    backdrops: &[(
+        crate::Bounds<crate::Pixels>,
+        crate::Corners<crate::Pixels>,
+        crate::BackdropStyle,
+    )],
 ) -> Vec<[f32; 4]> {
     crate::platform::metal_renderer::render_offscreen(
         size,
         quads,
         &[],
-        &[],
+        backdrops,
         &[],
         sprites,
         None,
