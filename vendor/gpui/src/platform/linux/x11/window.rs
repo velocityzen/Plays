@@ -3,11 +3,12 @@ use x11rb::connection::RequestConnection;
 
 use crate::platform::blade::{BladeContext, BladeRenderer, BladeSurfaceConfig};
 use crate::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, DisplayId, ForegroundExecutor, GpuSpecs,
-    Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge,
-    ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowDecorations, WindowKind, WindowParams, X11ClientStatePtr, px, size,
+    AnyWindowHandle, BlurredRegion, Bounds, Decorations, DevicePixels, DisplayId,
+    ForegroundExecutor, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    ResizeEdge, ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowKind, WindowParams,
+    X11ClientStatePtr, px, size,
 };
 
 use blade_graphics as gpu;
@@ -83,6 +84,7 @@ x11rb::atom_manager! {
         _MOTIF_WM_HINTS,
         _GTK_SHOW_WINDOW_MENU,
         _GTK_FRAME_EXTENTS,
+        _KDE_NET_WM_BLUR_BEHIND_REGION,
         _GTK_EDGE_CONSTRAINTS,
         _NET_CLIENT_LIST_STACKING,
     }
@@ -267,6 +269,9 @@ pub struct X11WindowState {
     input_handler: Option<PlatformInputHandler>,
     appearance: WindowAppearance,
     background_appearance: WindowBackgroundAppearance,
+    // Plays: where KWin was last asked to blur what's behind it, in its
+    // pixels.
+    blurred_rects: Vec<[i32; 4]>,
     maximized_vertical: bool,
     maximized_horizontal: bool,
     hidden: bool,
@@ -713,6 +718,7 @@ impl X11WindowState {
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
+                blurred_rects: Vec::new(),
                 edge_constraints: None,
                 counter_id: sync_request_counter,
                 last_sync_counter: None,
@@ -1613,6 +1619,36 @@ impl PlatformWindow for X11Window {
 
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.callbacks.borrow_mut().appearance_changed = Some(callback);
+    }
+
+    fn set_blurred_regions(&self, regions: &[BlurredRegion]) {
+        let mut state = self.0.state.borrow_mut();
+        // Other window managers don't read it.
+        let rects = BlurredRegion::kwin_rects(regions, state.scale_factor);
+        if rects == state.blurred_rects {
+            return;
+        }
+        let atom = state.atoms._KDE_NET_WM_BLUR_BEHIND_REGION;
+        let asked = if rects.is_empty() {
+            self.0.xcb.delete_property(self.0.x_window, atom)
+        } else {
+            let values: Vec<u32> = (rects.iter().flatten())
+                .map(|&value| value.max(0) as u32)
+                .collect();
+            self.0.xcb.change_property32(
+                xproto::PropMode::REPLACE,
+                self.0.x_window,
+                atom,
+                xproto::AtomEnum::CARDINAL,
+                &values,
+            )
+        };
+        state.blurred_rects = rects;
+        check_reply(
+            || "X11 ChangeProperty for _KDE_NET_WM_BLUR_BEHIND_REGION failed.",
+            asked,
+        )
+        .log_err();
     }
 
     fn draw(&self, scene: &Scene) {

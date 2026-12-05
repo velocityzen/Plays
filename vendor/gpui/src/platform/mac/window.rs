@@ -1,6 +1,6 @@
 use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
 use crate::{
-    AnyWindowHandle, Bounds, Capslock, DisplayLink, ExternalPaths, FileDropEvent,
+    AnyWindowHandle, BlurredRegion, Bounds, Capslock, DisplayLink, ExternalPaths, FileDropEvent,
     ForegroundExecutor, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
@@ -437,6 +437,10 @@ struct MacWindowState {
     // Plays: the renderer left the last frame out, no drawable coming in
     // time: the next step presents it again.
     frame_left_out: bool,
+    // Plays: a view under `native_view` for each region where what's
+    // behind the window is blurred (`set_blurred_regions`), held by the
+    // content view.
+    blur_views: Vec<id>,
     move_tab_to_new_window_callback: Option<Box<dyn FnMut()>>,
     merge_all_windows_callback: Option<Box<dyn FnMut()>>,
     select_next_tab_callback: Option<Box<dyn FnMut()>>,
@@ -754,6 +758,7 @@ impl MacWindow {
                 covering: None,
                 leaving_fullscreen: false,
                 frame_left_out: false,
+                blur_views: Vec::new(),
                 move_tab_to_new_window_callback: None,
                 merge_all_windows_callback: None,
                 select_next_tab_callback: None,
@@ -1581,6 +1586,65 @@ impl PlatformWindow for MacWindow {
         }
         #[cfg(feature = "macos-blade")]
         this.renderer.draw(scene);
+    }
+
+    fn set_blurred_regions(&self, regions: &[BlurredRegion]) {
+        let mut this = self.0.lock();
+        unsafe {
+            let content_view = this.native_window.contentView();
+            let height = NSView::bounds(content_view).size.height;
+            // In step with the frame drawn next, not animated.
+            let _: () = msg_send![class!(CATransaction), begin];
+            let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
+            while this.blur_views.len() > regions.len() {
+                if let Some(view) = this.blur_views.pop() {
+                    NSView::removeFromSuperview(view);
+                }
+            }
+            for (at, region) in regions.iter().enumerate() {
+                let view = match this.blur_views.get(at) {
+                    Some(&view) => view,
+                    None => {
+                        // Colorless, as the window's whole blur is.
+                        let view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
+                        let view = NSView::initWithFrame_(
+                            view,
+                            NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.)),
+                        );
+                        view.setWantsLayer(YES);
+                        let _: () = msg_send![
+                            content_view,
+                            addSubview: view
+                            positioned: NSWindowOrderingMode::NSWindowBelow
+                            relativeTo: this.native_view.as_ptr()
+                        ];
+                        let _: () = msg_send![view, release];
+                        this.blur_views.push(view);
+                        view
+                    }
+                };
+                let (frame, radius, corners) = blurred_view_frame(region, height);
+                let _: () = msg_send![view, setFrame: frame];
+                let _: () = msg_send![view, setAlphaValue: f64::from(region.opacity)];
+                let layer: id = msg_send![view, layer];
+                if layer.is_null() {
+                    continue;
+                }
+                let _: () = msg_send![layer, setCornerRadius: radius];
+                let _: () = msg_send![layer, setMaskedCorners: corners];
+                let _: () = msg_send![layer, setMasksToBounds: YES];
+                let curves: BOOL = msg_send![layer, respondsToSelector: sel!(setCornerCurve:)];
+                if curves == YES {
+                    let curve = if region.corner_smoothing > 0. {
+                        "continuous"
+                    } else {
+                        "circular"
+                    };
+                    let _: () = msg_send![layer, setCornerCurve: ns_string(curve)];
+                }
+            }
+            let _: () = msg_send![class!(CATransaction), commit];
+        }
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
@@ -2797,6 +2861,42 @@ unsafe fn display_id_for_screen(screen: id) -> CGDirectDisplayID {
     }
 }
 
+/// Plays: where a view blurring what's behind the window in `region` goes
+/// in a content view `height` points tall, which counts up from its
+/// bottom; the radius its layer rounds corners by, the largest of
+/// `region`'s, at most half its shorter side; and which corners it rounds,
+/// as a `CACornerMask`: those `region` rounds.
+fn blurred_view_frame(region: &BlurredRegion, height: f64) -> (NSRect, f64, NSUInteger) {
+    let bounds = region.bounds;
+    let (width, tall) = (
+        f64::from(bounds.size.width.0),
+        f64::from(bounds.size.height.0),
+    );
+    let frame = NSRect::new(
+        NSPoint::new(
+            f64::from(bounds.origin.x.0),
+            height - f64::from(bounds.bottom().0),
+        ),
+        NSSize::new(width, tall),
+    );
+    let radii = &region.corner_radii;
+    // The layer's y goes up, as the view's does.
+    let corners = [
+        (radii.bottom_left, 1),
+        (radii.bottom_right, 2),
+        (radii.top_left, 4),
+        (radii.top_right, 8),
+    ];
+    let mask = (corners.iter())
+        .filter(|(radius, _)| radius.0 > 0.)
+        .fold(0, |mask, (_, corner)| mask | corner);
+    let radius = (corners.iter())
+        .map(|(radius, _)| f64::from(radius.0))
+        .fold(0., f64::max)
+        .min(width.min(tall) / 2.);
+    (frame, radius, mask)
+}
+
 extern "C" fn blurred_view_init_with_frame(this: &Object, _: Sel, frame: NSRect) -> id {
     unsafe {
         let view = msg_send![super(this, class!(NSVisualEffectView)), initWithFrame: frame];
@@ -2965,4 +3065,57 @@ fn floating_behavior(
         behavior |= NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenPrimary;
     }
     behavior
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Corners, point, px, size};
+
+    fn region(corner_radii: Corners<Pixels>) -> BlurredRegion {
+        BlurredRegion {
+            bounds: Bounds::new(point(px(20.), px(30.)), size(px(100.), px(50.))),
+            corner_radii,
+            corner_smoothing: 0.,
+            opacity: 1.,
+        }
+    }
+
+    #[test]
+    fn a_blurred_view_is_placed_from_the_bottom_with_its_rounded_corners_masked() {
+        let top = Corners {
+            top_left: px(6.),
+            top_right: px(8.),
+            ..Default::default()
+        };
+        let (frame, radius, mask) = blurred_view_frame(&region(top), 300.);
+        assert_eq!(
+            (
+                frame.origin.x,
+                frame.origin.y,
+                frame.size.width,
+                frame.size.height
+            ),
+            (20., 220., 100., 50.)
+        );
+        assert_eq!((radius, mask), (8., 12));
+        // Each corner alone, by Core Animation's bit for it, its y going up.
+        let alone = [
+            (|corners: &mut Corners<Pixels>| corners.bottom_left = px(4.)) as fn(&mut _),
+            |corners| corners.bottom_right = px(4.),
+            |corners| corners.top_left = px(4.),
+            |corners| corners.top_right = px(4.),
+        ];
+        for (round, bit) in alone.into_iter().zip([1, 2, 4, 8]) {
+            let mut corners = Corners::default();
+            round(&mut corners);
+            let (_, radius, mask) = blurred_view_frame(&region(corners), 300.);
+            assert_eq!((radius, mask), (4., bit));
+        }
+        // No more than half its shorter side.
+        let (_, radius, mask) = blurred_view_frame(&region(Corners::all(px(40.))), 300.);
+        assert_eq!((radius, mask), (25., 15));
+        let (_, radius, mask) = blurred_view_frame(&region(Corners::default()), 300.);
+        assert_eq!((radius, mask), (0., 0));
+    }
 }

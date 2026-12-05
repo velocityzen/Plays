@@ -329,6 +329,7 @@ pub mod backdrop {
         };
         let style = match look {
             PanelLook::Plain => return None,
+            // What's behind a see-through window frosted too.
             PanelLook::Frosted => BackdropStyle {
                 blur: px(24.),
                 saturation: 1.4,
@@ -336,6 +337,7 @@ pub mod backdrop {
                 tint: hsla(0., 0., 0., 0.15),
                 edge: px(10.),
                 rim: 0.12,
+                blur_behind: true,
                 ..Default::default()
             },
             PanelLook::Glass => glass,

@@ -20,3 +20,17 @@ fn glow_is_glass_whose_edge_glows() {
         glass
     );
 }
+
+#[test]
+fn frosted_panels_alone_have_whats_behind_a_see_through_window_blurred() {
+    let blurs_behind = |look| backdrop::for_look(look).is_some_and(|style| style.blur_behind);
+    assert!(blurs_behind(PanelLook::Frosted));
+    for look in [
+        PanelLook::Plain,
+        PanelLook::Glass,
+        PanelLook::Glow,
+        PanelLook::Tint,
+    ] {
+        assert!(!blurs_behind(look), "{look:?}");
+    }
+}

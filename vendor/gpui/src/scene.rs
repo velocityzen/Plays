@@ -1391,9 +1391,9 @@ pub(crate) enum PrimitiveBatch<'a> {
 /// changed, bent along the edge like glass, with a rim of light and a glow
 /// of the colors around it (see `Styled::backdrop`). Where the window
 /// under it is clear, as see-through, what's behind the window shows
-/// through it, sharp, as much as its brightness and tint let it, and
-/// nothing glows. Renderers that can't read back what they drew (Windows)
-/// leave it out.
+/// through it, as much as its brightness and tint let it, sharp unless it
+/// asks the system to blur it (`blur_behind`), and nothing glows.
+/// Renderers that can't read back what they drew (Windows) leave it out.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BackdropStyle {
     /// How far what's under it is blurred, about the blur's radius. Even 0
@@ -1425,6 +1425,11 @@ pub struct BackdropStyle {
     pub halo: Pixels,
     /// How far it covers what's under it.
     pub opacity: f32,
+    /// Whether what's behind the window, where it shows through, is
+    /// blurred by the system, where the system can: on macOS, and on Linux
+    /// under KWin (see `BlurredRegion`).
+    #[serde(default)]
+    pub blur_behind: bool,
 }
 
 impl Default for BackdropStyle {
@@ -1441,6 +1446,7 @@ impl Default for BackdropStyle {
             glow: 0.,
             halo: Pixels::ZERO,
             opacity: 1.,
+            blur_behind: false,
         }
     }
 }
@@ -1474,8 +1480,10 @@ pub(crate) struct Backdrop {
     pub glow: f32,
     pub halo: ScaledPixels,
     pub opacity: f32,
-    /// Keeps the size a multiple of 8, as WGSL lays the struct out.
-    pub pad2: u32,
+    /// 1 where what's behind the window is blurred under it, for the
+    /// platform (`Scene::blurred_regions`), which shaders don't read. It
+    /// keeps the size a multiple of 8, as WGSL lays the struct out.
+    pub blur_behind: u32,
 }
 
 impl From<Backdrop> for Primitive {
@@ -1517,7 +1525,7 @@ impl Backdrop {
             glow: style.glow,
             halo: halo.scale(scale_factor),
             opacity: style.opacity * opacity,
-            pad2: 0,
+            blur_behind: u32::from(style.blur_behind),
         }
     }
 
@@ -1559,6 +1567,137 @@ impl Backdrop {
             })
             .reduce(|region, bounds| region.union(&bounds))
             .filter(|region| !region.is_empty())
+    }
+}
+
+/// Plays: where the system blurs what's behind a see-through window, under
+/// a backdrop that asks it to (`BackdropStyle::blur_behind`), in the
+/// window's logical pixels: as much of its shape as shows. See
+/// `Scene::blurred_regions` and `PlatformWindow::set_blurred_regions`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlurredRegion {
+    /// Where it is.
+    pub bounds: Bounds<Pixels>,
+    /// Each corner's radius, none where a side by it is clipped.
+    pub corner_radii: Corners<Pixels>,
+    /// How far its corners are smoothed, as its backdrop's are.
+    pub corner_smoothing: f32,
+    /// How far it covers what's under it, as its backdrop does.
+    pub opacity: f32,
+}
+
+impl BlurredRegion {
+    /// Rectangles covering it, top to bottom, at `scale`, in whole pixels, its rounded
+    /// corners stepped a row of pixels at a time: left, top, width and
+    /// height of each, for a compositor that takes only rectangles, as
+    /// KWin's blur does.
+    pub fn rects(&self, scale: f32) -> Vec<[i32; 4]> {
+        let pixel = |at: Pixels| (at.0 * scale).round() as i32;
+        let (left, top) = (pixel(self.bounds.left()), pixel(self.bounds.top()));
+        let (right, bottom) = (pixel(self.bounds.right()), pixel(self.bounds.bottom()));
+        let (width, height) = (right - left, bottom - top);
+        if width <= 0 || height <= 0 {
+            return Vec::new();
+        }
+        let most = width.min(height) as f32 / 2.;
+        let radius = |radius: Pixels| (radius.0 * scale).clamp(0., most);
+        let radii = &self.corner_radii;
+        let [top_left, top_right, bottom_right, bottom_left] = [
+            radii.top_left,
+            radii.top_right,
+            radii.bottom_right,
+            radii.bottom_left,
+        ]
+        .map(radius);
+        // How far in from its side the `row`th row from a corner's edge
+        // starts, along the circle through its middle.
+        let inset = |radius: f32, row: i32| {
+            let up = radius - row as f32 - 0.5;
+            if up <= 0. {
+                0
+            } else {
+                (radius - (radius * radius - up * up).max(0.).sqrt()).round() as i32
+            }
+        };
+        let row = |y: i32, from: i32, (left_radius, right_radius): (f32, f32)| {
+            let (start, end) = (
+                left + inset(left_radius, from),
+                right - inset(right_radius, from),
+            );
+            [start, y, end - start, 1]
+        };
+        let top_rows = top_left.max(top_right).ceil() as i32;
+        let bottom_rows = (bottom_left.max(bottom_right).ceil() as i32).min(height - top_rows);
+        let mut rects: Vec<_> = (0..top_rows)
+            .map(|from| row(top + from, from, (top_left, top_right)))
+            .collect();
+        let middle = height - top_rows - bottom_rows;
+        if middle > 0 {
+            rects.push([left, top + top_rows, width, middle]);
+        }
+        rects.extend(
+            (0..bottom_rows)
+                .rev()
+                .map(|from| row(bottom - 1 - from, from, (bottom_left, bottom_right))),
+        );
+        rects
+    }
+
+    /// The rects of `regions` KWin blurs, at `scale`: its blur has no
+    /// strength, so a region fading in or out is blurred from halfway.
+    pub fn kwin_rects(regions: &[BlurredRegion], scale: f32) -> Vec<[i32; 4]> {
+        (regions.iter())
+            .filter(|region| region.opacity >= 0.5)
+            .flat_map(|region| region.rects(scale))
+            .collect()
+    }
+}
+
+impl Scene {
+    /// Plays: where this frame blurs what's behind the window, at
+    /// `scale_factor`, in the order its backdrops are drawn: each one's
+    /// shape that asks for it, within its content mask, unless none of it
+    /// shows or it's faded out.
+    pub fn blurred_regions(&self, scale_factor: f32) -> Vec<BlurredRegion> {
+        let unscaled = |at: ScaledPixels| Pixels(at.0 / scale_factor);
+        self.backdrops
+            .iter()
+            .filter(|backdrop| backdrop.blur_behind != 0 && backdrop.opacity > 0.)
+            .filter_map(|backdrop| {
+                let (shape, mask) = (backdrop.shape, backdrop.content_mask.bounds);
+                let shown = shape.intersect(&mask);
+                if shown.is_empty() {
+                    return None;
+                }
+                // Which sides of it show whole.
+                let left = mask.left() <= shape.left();
+                let right = mask.right() >= shape.right();
+                let top = mask.top() <= shape.top();
+                let bottom = mask.bottom() >= shape.bottom();
+                let radii = backdrop.corner_radii;
+                let corner = |whole: bool, radius: ScaledPixels| {
+                    if whole {
+                        unscaled(radius)
+                    } else {
+                        Pixels::ZERO
+                    }
+                };
+                Some(BlurredRegion {
+                    bounds: Bounds::new(
+                        point(unscaled(shown.origin.x), unscaled(shown.origin.y)),
+                        Size::new(unscaled(shown.size.width), unscaled(shown.size.height)),
+                    ),
+                    corner_radii: Corners {
+                        top_left: corner(top && left, radii.top_left),
+                        top_right: corner(top && right, radii.top_right),
+                        bottom_right: corner(bottom && right, radii.bottom_right),
+                        bottom_left: corner(bottom && left, radii.bottom_left),
+                    },
+                    corner_smoothing: backdrop.corner_smoothing,
+                    opacity: backdrop.opacity,
+                })
+            })
+            .collect()
     }
 }
 
@@ -2598,6 +2737,170 @@ mod tests {
         assert_eq!(
             kernels.iter().map(|kernel| kernel.taps).collect::<Vec<_>>(),
             [6, 3]
+        );
+    }
+
+    /// A backdrop of `bounds`, its corners rounded by 10, within `mask`,
+    /// asking or not for what's behind the window to be blurred, faded to
+    /// `opacity`, at twice the window's pixels.
+    fn behind(
+        bounds: Bounds<Pixels>,
+        mask: Bounds<Pixels>,
+        blur_behind: bool,
+        opacity: f32,
+    ) -> Backdrop {
+        let style = BackdropStyle {
+            blur_behind,
+            ..Default::default()
+        };
+        let mask = ContentMask { bounds: mask };
+        Backdrop::new(
+            bounds,
+            Corners::all(crate::px(10.)),
+            0.6,
+            style,
+            mask,
+            opacity,
+            2.,
+        )
+    }
+
+    fn at(left: f32, top: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(
+            point(crate::px(left), crate::px(top)),
+            crate::size(crate::px(width), crate::px(height)),
+        )
+    }
+
+    #[test]
+    fn backdrops_that_ask_blur_whats_behind_the_window_as_far_as_they_show() {
+        let window = at(0., 0., 400., 300.);
+        let panel = at(20., 30., 100., 50.);
+        let mut scene = Scene::default();
+        scene.backdrops = vec![
+            behind(panel, window, true, 1.),
+            // Not asking, or faded out.
+            behind(panel, window, false, 1.),
+            behind(panel, window, true, 0.),
+            // Clipped on its left and bottom, its corners there square,
+            // and on its top and right.
+            behind(panel, at(50., 0., 400., 60.), true, 0.5),
+            behind(panel, at(0., 40., 100., 400.), true, 1.),
+            // Clipped away.
+            behind(panel, at(200., 0., 10., 10.), true, 1.),
+        ];
+        let px = crate::px;
+        assert_eq!(
+            scene.blurred_regions(2.),
+            [
+                BlurredRegion {
+                    bounds: panel,
+                    corner_radii: Corners::all(px(10.)),
+                    corner_smoothing: 0.6,
+                    opacity: 1.,
+                },
+                BlurredRegion {
+                    bounds: at(50., 30., 70., 30.),
+                    corner_radii: Corners {
+                        top_left: px(0.),
+                        top_right: px(10.),
+                        bottom_right: px(0.),
+                        bottom_left: px(0.),
+                    },
+                    corner_smoothing: 0.6,
+                    opacity: 0.5,
+                },
+                BlurredRegion {
+                    bounds: at(20., 40., 80., 40.),
+                    corner_radii: Corners {
+                        top_left: px(0.),
+                        top_right: px(0.),
+                        bottom_right: px(0.),
+                        bottom_left: px(10.),
+                    },
+                    corner_smoothing: 0.6,
+                    opacity: 1.,
+                },
+            ]
+        );
+    }
+
+    fn region(bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>) -> BlurredRegion {
+        BlurredRegion {
+            bounds,
+            corner_radii,
+            corner_smoothing: 0.,
+            opacity: 1.,
+        }
+    }
+
+    #[test]
+    fn a_blurred_region_is_rects_stepping_round_its_corners() {
+        let px = crate::px;
+        let square = region(at(10., 20., 30., 20.), Corners::default());
+        assert_eq!(square.rects(2.), [[20, 40, 60, 40]]);
+        // Rounded by 4 at the top left: four rows each starting where the
+        // circle through its middle does, then the rest.
+        let corner = Corners {
+            top_left: px(4.),
+            ..Default::default()
+        };
+        assert_eq!(
+            region(at(10., 20., 30., 20.), corner).rects(1.),
+            [
+                [12, 20, 28, 1],
+                [11, 21, 29, 1],
+                [10, 22, 30, 1],
+                [10, 23, 30, 1],
+                [10, 24, 30, 16],
+            ]
+        );
+        // Every corner rounded, at most by half its shorter side: rows
+        // down it without a gap or overlap, as wide at the middle as it
+        // is, and about as much of it as a rounded rectangle covers.
+        for (radius, scale, tall) in [
+            (8., 1., 48.),
+            (8., 1.5, 48.),
+            (40., 1., 48.),
+            (40., 1., 47.),
+        ] {
+            let round = region(at(5., 5., 64., tall), Corners::all(px(radius)));
+            let rects = round.rects(scale);
+            let (width, height) = (64. * scale, tall * scale);
+            let mut y = (5. * scale).round() as i32;
+            for [_, top, _, tall] in &rects {
+                assert_eq!(*top, y, "{radius} at {scale}, {tall} tall");
+                y += tall;
+            }
+            assert_eq!(y, ((5. + tall) * scale).round() as i32);
+            let widest = rects.iter().map(|rect| rect[2]).max().unwrap();
+            assert_eq!(widest, width as i32);
+            let area: i32 = rects.iter().map(|rect| rect[2] * rect[3]).sum();
+            let r = (radius * scale).min(height / 2.);
+            let expected = width * height - (4. - std::f32::consts::PI) * r * r;
+            assert!(
+                (area as f32 - expected).abs() <= 2. * r,
+                "{radius} at {scale}, {tall} tall: {area}, not about {expected}"
+            );
+        }
+        // Nothing of nothing.
+        assert!(region(at(10., 10., 0., 5.), corner).rects(1.).is_empty());
+    }
+
+    #[test]
+    fn kwin_blurs_regions_at_least_half_opaque() {
+        let faded = |bounds, opacity| BlurredRegion {
+            opacity,
+            ..region(bounds, Corners::default())
+        };
+        let regions = [
+            faded(at(0., 0., 10., 10.), 1.),
+            faded(at(20., 0., 10., 10.), 0.49),
+            faded(at(40., 0., 10., 10.), 0.5),
+        ];
+        assert_eq!(
+            BlurredRegion::kwin_rects(&regions, 2.),
+            [[0, 0, 20, 20], [80, 0, 20, 20]]
         );
     }
 }

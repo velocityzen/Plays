@@ -25,11 +25,11 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 
 use crate::{
-    AnyWindowHandle, Bounds, Corners, Decorations, DisplayId, Globals, GpuSpecs, Modifiers, Output,
-    Pixels, PlatformDisplay, PlatformInput, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    ResizeEdge, ScaledPixels, Size, Tiling, WaylandClientStatePtr, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowDecorations,
-    WindowParams, px, size,
+    AnyWindowHandle, BlurredRegion, Bounds, Corners, Decorations, DisplayId, Globals, GpuSpecs,
+    Modifiers, Output, Pixels, PlatformDisplay, PlatformInput, Point, PromptButton, PromptLevel,
+    RequestFrameOptions, ResizeEdge, ScaledPixels, Size, Tiling, WaylandClientStatePtr,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
+    WindowDecorations, WindowParams, px, size,
 };
 use crate::{
     Capslock,
@@ -102,6 +102,8 @@ pub struct WaylandWindowState {
     input_handler: Option<PlatformInputHandler>,
     decorations: WindowDecorations,
     background_appearance: WindowBackgroundAppearance,
+    // Plays: where what's behind it is blurred, unless it's blurred whole.
+    blurred_regions: Vec<BlurredRegion>,
     fullscreen: bool,
     maximized: bool,
     tiling: Tiling,
@@ -178,6 +180,7 @@ impl WaylandWindowState {
             input_handler: None,
             decorations: WindowDecorations::Client,
             background_appearance: WindowBackgroundAppearance::Opaque,
+            blurred_regions: Vec::new(),
             fullscreen: false,
             maximized: false,
             tiling: Tiling::default(),
@@ -1048,6 +1051,12 @@ impl PlatformWindow for WaylandWindow {
         self.0.callbacks.borrow_mut().appearance_changed = Some(callback);
     }
 
+    fn set_blurred_regions(&self, regions: &[BlurredRegion]) {
+        let mut state = self.borrow_mut();
+        state.blurred_regions = regions.to_vec();
+        update_blur(&mut state);
+    }
+
     fn draw(&self, scene: &Scene) {
         let mut state = self.borrow_mut();
         // Plays: clipped to its corners as it's tiled now.
@@ -1174,23 +1183,41 @@ fn update_window(mut state: RefMut<WaylandWindowState>) {
         state.surface.set_opaque_region(None);
     }
 
-    if let Some(ref blur_manager) = state.globals.blur_manager {
-        if state.background_appearance == WindowBackgroundAppearance::Blurred {
-            if state.blur.is_none() {
-                let blur = blur_manager.create(&state.surface, &state.globals.qh, ());
-                state.blur = Some(blur);
-            }
-            state.blur.as_ref().unwrap().commit();
-        } else {
-            // It probably doesn't hurt to clear the blur for opaque windows
-            blur_manager.unset(&state.surface);
-            if let Some(b) = state.blur.take() {
-                b.release()
-            }
-        }
-    }
+    update_blur(&mut state);
 
     region.destroy();
+}
+
+/// Plays: KWin blurs what's behind the whole window if it's blurred, else
+/// where its backdrops ask for it (`set_blurred_regions`), else nowhere.
+fn update_blur(state: &mut WaylandWindowState) {
+    let Some(blur_manager) = state.globals.blur_manager.clone() else {
+        return;
+    };
+    let whole = state.background_appearance == WindowBackgroundAppearance::Blurred;
+    // In the surface's own coordinates, its logical pixels.
+    let rects = BlurredRegion::kwin_rects(&state.blurred_regions, 1.);
+    if !whole && rects.is_empty() {
+        // It probably doesn't hurt to clear the blur for opaque windows
+        blur_manager.unset(&state.surface);
+        if let Some(blur) = state.blur.take() {
+            blur.release()
+        }
+        return;
+    }
+    let blur = (state.blur)
+        .get_or_insert_with(|| blur_manager.create(&state.surface, &state.globals.qh, ()));
+    if whole {
+        blur.set_region(None);
+    } else {
+        let region = (state.globals.compositor).create_region(&state.globals.qh, ());
+        for [left, top, width, height] in rects {
+            region.add(left, top, width, height);
+        }
+        blur.set_region(Some(&region));
+        region.destroy();
+    }
+    blur.commit();
 }
 
 impl WindowDecorations {

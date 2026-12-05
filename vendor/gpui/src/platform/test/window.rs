@@ -49,6 +49,8 @@ pub(crate) struct TestWindowState {
     // it does.
     appearance: WindowAppearance,
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
+    // Plays: where it was last asked to blur what's behind it.
+    blurred_regions: Vec<crate::BlurredRegion>,
 }
 
 #[derive(Clone)]
@@ -106,6 +108,7 @@ impl TestWindow {
             minimized: false,
             appearance: WindowAppearance::Light,
             appearance_changed_callback: None,
+            blurred_regions: Vec::new(),
         })))
     }
 
@@ -124,6 +127,11 @@ impl TestWindow {
     /// Plays: how many times the app started moving the window.
     pub fn moves(&self) -> usize {
         self.0.lock().moves
+    }
+
+    /// Plays: where the window was last asked to blur what's behind it.
+    pub fn blurred_regions(&self) -> Vec<crate::BlurredRegion> {
+        self.0.lock().blurred_regions.clone()
     }
 
     /// Plays: whether the window was minimized.
@@ -426,6 +434,10 @@ impl PlatformWindow for TestWindow {
     }
 
     fn draw(&self, _scene: &crate::Scene) {}
+
+    fn set_blurred_regions(&self, regions: &[crate::BlurredRegion]) {
+        self.0.lock().blurred_regions = regions.to_vec();
+    }
 
     fn sprite_atlas(&self) -> sync::Arc<dyn crate::PlatformAtlas> {
         self.0.lock().sprite_atlas.clone()

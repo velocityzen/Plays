@@ -144,8 +144,8 @@ draws none):
   catches a `rim` of light, and with `glow` glows with the colors around,
   inside and `halo` pixels outside. `opacity` fades it, as does the
   element's. `Window::paint_backdrop` paints one directly, as a `Backdrop`
-  primitive (cbindgen writes the Metal header's copy; `pad2` keeps its size
-  a multiple of 8, as WGSL lays it out).
+  primitive (cbindgen writes the Metal header's copy; `blur_behind` keeps
+  its size a multiple of 8, as WGSL lays it out).
 - A backdrop's draw order is above everything drawn before it as far
   around as it reads (`Backdrop::reach`), not just under it, so all it
   shows is drawn first. Within one order, as in a layer, backdrops go
@@ -166,12 +166,22 @@ draws none):
   `backdrop_bend` is Snell's law through a quarter-circle bevel seen from
   above: what's just inside the edge shows magnified across it. A bevel
   that bends is polished, read from the sharp copy whatever the blur.
+- `blur_behind` has the system blur what's behind a see-through window
+  under it. After each draw, a `Transparent` window gathers them
+  (`Scene::blurred_regions`: each shape within its content mask, clipped
+  corners square) and passes them to `PlatformWindow::set_blurred_regions`
+  when they change. macOS puts a colorless `NSVisualEffectView` under the
+  content view for each, its layer's corners rounded; Wayland sets
+  `org_kde_kwin_blur`'s region and X11 `_KDE_NET_WM_BLUR_BEHIND_REGION` to
+  those at least half opaque, as rows stepping round their corners
+  (`BlurredRegion::rects`). Elsewhere nothing blurs.
 - Test support: `Window::painted_backdrops` lists the backdrops the last
-  frame drew, and `gpui::render_offscreen` (macOS) draws quads and
-  backdrops off screen with the Metal renderer and reads the pixels back.
+  frame drew, `VisualTestContext::blurred_regions` the regions last passed,
+  and `gpui::render_offscreen` (macOS) draws quads and backdrops off screen
+  with the Metal renderer and reads the pixels back.
   `Window::painted_backdrop_clips` lists each one's shape, where it draws,
-  halo and all, and what that's clipped to, so a test can tell nothing
-  cuts a panel's halo short.
+  halo and all, and what that's clipped to, so a test can tell nothing cuts
+  a panel's halo short.
 
 Visualizers (`src/scene.rs`, `src/window.rs`, `build.rs`, both renderers
 and their shaders; Windows draws none):

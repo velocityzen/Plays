@@ -1,15 +1,17 @@
-//! What a scrollable panel too short for what's in it scrolls, and how
-//! each look draws under it.
+//! What a scrollable panel too short for what's in it scrolls, how each
+//! look draws under it, and where a see-through window has what's behind
+//! it blurred.
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, Window, div,
-    point, px,
+    Context, Corners, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext,
+    Window, WindowBackgroundAppearance, div, point, px,
 };
 
-use super::Panel;
+use super::{ComponentSize, Panel};
 use crate::app;
 use crate::testing::find;
+use crate::ui::theme::{Look, PanelLook, radius};
 
 const ROWS: usize = 10;
 const ROW: Pixels = px(30.);
@@ -156,3 +158,80 @@ fn a_scrollable_panel_with_room_for_whats_in_it_stays_put(cx: &mut TestAppContex
 #[cfg(target_os = "macos")]
 #[path = "panel+macos.rs"]
 mod looks;
+
+/// A panel over the picture, in a window see-through or not.
+struct OverThePicture {
+    see_through: bool,
+}
+
+impl Render for OverThePicture {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        window.set_background_appearance(if self.see_through {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        });
+        div().size_full().p_8().child(
+            Panel::new()
+                .overlay()
+                .id("over")
+                .w(px(200.))
+                .h(px(80.))
+                .child("over the picture"),
+        )
+    }
+}
+
+#[gpui::test]
+fn a_frosted_panel_has_whats_behind_a_see_through_window_blurred_under_it(cx: &mut TestAppContext) {
+    cx.update(app::set_up_for_tests);
+    let (view, cx) = cx.add_window_view(|_, _| OverThePicture { see_through: true });
+    cx.run_until_parked();
+    let panel = find(cx, "over");
+    let regions = cx.blurred_regions();
+    assert_eq!(regions.len(), 1, "{regions:?}");
+    let region = &regions[0];
+    assert_eq!(region.bounds, panel);
+    let corner = ComponentSize::default().pick(radius::OVERLAY);
+    assert_eq!(region.corner_radii, Corners::all(corner));
+    assert!(region.corner_smoothing > 0., "a superellipse's corners");
+    assert_eq!(region.opacity, 1.);
+    let asking = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.painted_backdrops())
+            .iter()
+            .map(|(_, style)| style.blur_behind)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(asking(cx), [true]);
+
+    // Nowhere in an opaque window, nor under another look.
+    view.update(cx, |over, cx| {
+        over.see_through = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.blurred_regions(), []);
+    view.update(cx, |over, cx| {
+        over.see_through = true;
+        cx.notify();
+    });
+    cx.update(|_, cx| {
+        Look {
+            panels: PanelLook::Glass,
+            ..Look::get(cx)
+        }
+        .set(cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.blurred_regions(), []);
+    assert_eq!(asking(cx), [false]);
+    cx.update(|_, cx| {
+        Look {
+            panels: PanelLook::Frosted,
+            ..Look::get(cx)
+        }
+        .set(cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.blurred_regions(), regions);
+}
