@@ -67,9 +67,10 @@ fn every_curve_keeps_lights_order_and_fits_the_headroom(tc: TestCase) {
     );
     for (&x, &y) in all.iter().zip(&fitted) {
         // BT.2390's black, raised to the screen's, still lifts its peak a
-        // little, a bright video's on an SDR screen by a fifth of a percent.
+        // little, the more the brighter the video: on an SDR screen, a
+        // 1000-nit video's by 0.04%, and one at PQ's peak by 0.45%.
         assert!(
-            y <= headroom * (1.0 + 3e-3),
+            y <= headroom * (1.0 + 5e-3),
             "{curve:?}: {x} became {y}, over {headroom}"
         );
         assert!(y >= 0.0, "{curve:?}: {x} became {y}");
