@@ -242,12 +242,12 @@ fn reference(frame: &frame::Video) -> frame::Video {
 fn develops_into_the_same_pictures_once_theyre_let_go() {
     let mut developer = Developer::default();
     let mut frame = mosaic((8, 8), [0; 4], [0.25; 3]);
-    assert!(developer.develop(&mut frame).unwrap());
+    assert!(developer.develop(&mut frame).unwrap().is_some());
     let first = ffmpeg_safe::plane(&frame, 0).unwrap().0.as_ptr();
     // A reference still held keeps its pictures, which aren't written.
     let held = reference(&frame);
     frame = mosaic((8, 8), [0; 4], [0.0; 3]);
-    assert!(developer.develop(&mut frame).unwrap());
+    assert!(developer.develop(&mut frame).unwrap().is_some());
     assert_ne!(ffmpeg_safe::plane(&frame, 0).unwrap().0.as_ptr(), first);
     assert_all(&held, codes([white(); 3]));
     assert_all(&frame, codes([0.0; 3]));
@@ -257,13 +257,13 @@ fn develops_into_the_same_pictures_once_theyre_let_go() {
     let second = ffmpeg_safe::plane(&frame, 0).unwrap().0.as_ptr();
     frame = mosaic((8, 8), [0; 4], [0.25; 3]);
     said(&mut frame, true);
-    assert!(developer.develop(&mut frame).unwrap());
+    assert!(developer.develop(&mut frame).unwrap().is_some());
     assert_eq!(ffmpeg_safe::plane(&frame, 0).unwrap().0.as_ptr(), second);
     assert_all(&frame, codes([white(); 3]));
     assert_eq!(saying(&frame), (2, true), "its peak and the mosaic's");
     frame = mosaic((8, 8), [0; 4], [0.25; 3]);
     said(&mut frame, false);
-    assert!(developer.develop(&mut frame).unwrap());
+    assert!(developer.develop(&mut frame).unwrap().is_some());
     assert_eq!(ffmpeg_safe::plane(&frame, 0).unwrap().0.as_ptr(), second);
     assert_eq!(saying(&frame), (2, false), "the last mosaic's not kept");
 }
@@ -298,15 +298,60 @@ fn saying(frame: &frame::Video) -> (i32, bool) {
 }
 
 #[test]
+fn says_what_it_develops_into_cropped_with_the_cameras_peak() {
+    let raw = mosaic((12, 8), [2, 2, 2, 2], [0.25; 3]);
+    let expected = Developed {
+        width: 8,
+        height: 4,
+        pixel_format: "yuv420p10le",
+        bit_depth: 10,
+        matrix: "bt2020nc",
+        primaries: "bt2020",
+        transfer: "smpte2084",
+        range: "limited",
+        hdr: "HDR10",
+        max_cll: 812,
+    };
+    assert_eq!(Developed::of(&raw), Some(expected));
+    // As it develops, as the frame developed says.
+    let mut frame = reference(&raw);
+    let developed = Developer::default().develop(&mut frame).unwrap();
+    assert_eq!(developed, Some(expected));
+    assert_eq!(
+        frame.format().descriptor().unwrap().name(),
+        expected.pixel_format
+    );
+    let colors = ffmpeg_safe::Colors::of_frame(&frame);
+    let named = [
+        colors.space.name(),
+        colors.primaries.name(),
+        colors.transfer.name(),
+    ];
+    let said = [expected.matrix, expected.primaries, expected.transfer].map(Some);
+    assert_eq!(named, said);
+    assert_eq!(colors.range, color::Range::MPEG, "{}", expected.range);
+    let light = ffmpeg_safe::frame::<sys::ContentLightLevel>(&frame).unwrap();
+    assert_eq!(light.max_cll, expected.max_cll);
+    assert_eq!(frame.width(), expected.width);
+    assert_eq!(frame.height(), expected.height);
+    // Nothing for what isn't ProRes RAW, or is cropped away.
+    assert_eq!(Developed::of(&frame), None);
+    assert_eq!(
+        Developed::of(&mosaic((4, 4), [2, 2, 0, 0], [0.25; 3])),
+        None
+    );
+}
+
+#[test]
 fn a_frame_not_raw_is_left_as_it_is() {
     let mut developer = Developer::default();
     let mut frame = frame::Video::new(Pixel::YUV420P, 4, 4);
-    assert!(!developer.develop(&mut frame).unwrap());
+    assert_eq!(developer.develop(&mut frame).unwrap(), None);
     assert_eq!(frame.format(), Pixel::YUV420P);
     // Another RAW codec's parameters aren't ProRes RAW's.
     let mut other = frame::Video::new(Pixel::BAYER_RGGB16LE, 4, 4);
     set_params(&mut other, 2, [BLACK, WHITE], BT2020_TO_XYZ);
-    assert!(!developer.develop(&mut other).unwrap());
+    assert_eq!(developer.develop(&mut other).unwrap(), None);
     assert_eq!(other.format(), Pixel::BAYER_RGGB16LE);
 }
 

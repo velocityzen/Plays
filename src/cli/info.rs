@@ -235,6 +235,20 @@ fn video_parts(video: &VideoProbe) -> Vec<String> {
     if !light.is_empty() {
         parts.push(light.join(", "));
     }
+    if let Some(developed) = &video.developed {
+        parts.push(format!(
+            "developed as {}×{} {}, {}/{}/{}, {} range, {}, MaxCLL {} nits",
+            developed.width,
+            developed.height,
+            developed.pixel_format,
+            developed.matrix,
+            developed.primaries,
+            developed.transfer,
+            developed.range,
+            developed.hdr,
+            developed.max_cll
+        ));
+    }
     parts
 }
 

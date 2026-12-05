@@ -8,10 +8,11 @@ use std::ffi::c_int;
 use std::ptr;
 
 use anyhow::Result;
+use ffmpeg::format::context::Input;
 use ffmpeg::format::stream::{Disposition, Stream};
 use ffmpeg::util::color;
 use ffmpeg::util::format::Sample;
-use ffmpeg::{Rational, codec, ffi, media};
+use ffmpeg::{Rational, codec, ffi, frame, media};
 use ffmpeg_next as ffmpeg;
 use serde::Serialize;
 use subtitles::demuxed::Demuxed;
@@ -19,6 +20,7 @@ use subtitles::demuxed::Demuxed;
 use super::chapters::Chapter;
 use super::decoder;
 use super::orientation::Orientation;
+use super::raw::Developed;
 use super::source::Source;
 use super::subtitles::demuxed_of;
 use super::tracks::Track;
@@ -138,6 +140,8 @@ pub struct VideoProbe {
     pub mirrored: bool,
     /// For interlaced video, which field shows first: "top" or "bottom".
     pub first_field: Option<&'static str>,
+    /// What ProRes RAW's pictures develop into, as its first frame says.
+    pub developed: Option<Developed>,
 }
 
 /// What a stream's Dolby Vision configuration says.
@@ -191,7 +195,7 @@ pub struct SubtitleFile {
 impl Probe {
     /// What `source` holds, opened as Plays opens it.
     pub fn of(source: &Source) -> Result<Self> {
-        let input = decoder::open_input(source, None, || false)?;
+        let mut input = decoder::open_input(source, None, || false)?;
         let (size, subtitle_files) = match source {
             Source::File(path) => (
                 std::fs::metadata(path).ok().map(|file| file.len()),
@@ -202,7 +206,7 @@ impl Probe {
             ),
             Source::Url(_) => (None, Vec::new()),
         };
-        Ok(Self {
+        let mut probe = Self {
             source: source.to_string(),
             format: input.format().description().to_owned(),
             duration: (input.duration() > 0).then(|| input.duration() as f64 / AV_TIME_BASE),
@@ -215,8 +219,64 @@ impl Probe {
                 .collect(),
             chapters: decoder::chapters(&input, 0.0),
             subtitle_files,
-        })
+        };
+        for (index, developed) in developed(&mut input) {
+            let stream = probe
+                .streams
+                .iter_mut()
+                .find(|stream| stream.index == index);
+            if let Some(video) = stream.and_then(|stream| stream.video.as_mut()) {
+                video.developed = Some(developed);
+            }
+        }
+        Ok(probe)
     }
+}
+
+/// What each ProRes RAW stream of `input` develops into, by its index, as
+/// its first frame says: decoded, reading from where `input` is.
+fn developed(input: &mut Input) -> Vec<(usize, Developed)> {
+    let mut decoders: Vec<_> = input
+        .streams()
+        .filter(|stream| stream.parameters().id() == codec::Id::PRORES_RAW)
+        .filter_map(|stream| {
+            let (decoder, _) = decoder::open_video(&stream.parameters(), false).ok()?;
+            Some((stream.index(), decoder))
+        })
+        .collect();
+    let mut developed = Vec::new();
+    let mut frame = frame::Video::empty();
+    if decoders.is_empty() {
+        return developed;
+    }
+    for (stream, packet) in input.packets() {
+        let Some(at) = decoders
+            .iter()
+            .position(|(index, _)| *index == stream.index())
+        else {
+            continue;
+        };
+        let (index, decoder) = &mut decoders[at];
+        if decoder.send_packet(&packet).is_ok() {
+            if decoder.receive_frame(&mut frame).is_err() {
+                // Its first frame is still to come.
+                continue;
+            }
+            developed.extend(Developed::of(&frame).map(|developed| (*index, developed)));
+        }
+        // Read, or not to be decoded.
+        decoders.remove(at);
+        if decoders.is_empty() {
+            return developed;
+        }
+    }
+    // Those holding their first frame back till the end.
+    for (index, mut decoder) in decoders {
+        if decoder.send_eof().is_ok() && decoder.receive_frame(&mut frame).is_ok() {
+            developed.extend(Developed::of(&frame).map(|developed| (index, developed)));
+        }
+    }
+    developed
 }
 
 impl StreamProbe {
@@ -334,6 +394,7 @@ impl VideoProbe {
             rotation: u16::from(orientation.clockwise_turns()) * 90,
             mirrored: orientation.is_mirrored(),
             first_field: first_field(field_order),
+            developed: None,
         }
     }
 }

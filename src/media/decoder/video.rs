@@ -22,7 +22,7 @@ use crate::media::enhancement::Composing;
 use crate::media::hwaccel;
 use crate::media::orientation::Orientation;
 use crate::media::picture::Picture;
-use crate::media::raw::Developer;
+use crate::media::raw::{Developed, Developer};
 
 #[cfg(target_os = "macos")]
 #[path = "video+macos.rs"]
@@ -68,6 +68,8 @@ pub(super) struct VideoDecoder {
     developer: Developer,
     /// Whether developing has failed, said once.
     undeveloped: bool,
+    /// What ProRes RAW's frames develop into, as last reported.
+    developed: Option<Developed>,
     /// The hardware the decoder decodes on, if any.
     hardware: Option<Hardware>,
     /// Keeps the packets of HEVC of more than one layer to the base layer,
@@ -268,6 +270,7 @@ impl VideoDecoder {
             decoded: frame::Video::empty(),
             developer: Developer::default(),
             undeveloped: false,
+            developed: None,
             hardware,
             base,
             reported: None,
@@ -500,6 +503,20 @@ impl VideoDecoder {
         }
     }
 
+    /// Say what ProRes RAW's frames develop into, as it changes.
+    fn report_developed(&mut self, developed: Option<Developed>, session: &Session) {
+        let Some(developed) = developed else {
+            return;
+        };
+        if self.developed.replace(developed) != Some(developed) {
+            session.shared.update_info(|info| {
+                if let Some(video) = &mut info.video_details {
+                    video.develop_into(developed);
+                }
+            });
+        }
+    }
+
     /// Say whether the video's frames have alpha, as they change.
     fn report_alpha(&mut self, alpha: bool, session: &Session) {
         if self.reported_alpha.replace(alpha) != Some(alpha) {
@@ -578,7 +595,10 @@ impl VideoDecoder {
             // ProRes RAW is developed once it's to be shown, its pictures
             // in memory then.
             let on_gpu = match self.developer.develop(&mut self.decoded) {
-                Ok(developed) => on_gpu && !developed,
+                Ok(developed) => {
+                    self.report_developed(developed, session);
+                    on_gpu && developed.is_none()
+                }
                 Err(err) => {
                     if !std::mem::replace(&mut self.undeveloped, true) {
                         log::warn!("{}: {err:#}", session.name);

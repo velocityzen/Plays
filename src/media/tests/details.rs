@@ -37,6 +37,39 @@ fn hdr_is_pq_hlg_or_dolby_vision_whatever_its_transfer() {
 }
 
 #[test]
+fn prores_raw_developed_is_hdr_and_bt2020s_ycbcr_in_video_range() {
+    use crate::media::raw::Developed;
+    use subtitles::{Matrix, YCbCr};
+    // As its stream says it: a mosaic, linear.
+    let mut raw = VideoDetails {
+        transfer: Some("linear"),
+        ..VideoDetails::default()
+    };
+    assert!(!raw.hdr());
+    raw.develop_into(Developed {
+        width: 4096,
+        height: 2160,
+        pixel_format: "yuv420p10le",
+        bit_depth: 10,
+        matrix: "bt2020nc",
+        primaries: "bt2020",
+        transfer: "smpte2084",
+        range: "limited",
+        hdr: "HDR10",
+        max_cll: 2384,
+    });
+    assert!(raw.hdr());
+    assert_eq!(
+        raw.ycbcr,
+        Some(YCbCr {
+            matrix: Matrix::Bt2020,
+            full_range: false
+        })
+    );
+    assert_eq!(raw.developed.map(|developed| developed.max_cll), Some(2384));
+}
+
+#[test]
 fn pictures_are_encoded_as_they_say_or_as_their_height_suggests() {
     use subtitles::{Matrix, YCbCr};
     let colors = |space, range| Colors {

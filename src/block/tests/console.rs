@@ -68,6 +68,7 @@ fn shows_the_file_its_streams_and_how_they_play() {
             ycbcr: None,
             bit_rate: Some(2_300_000),
             dolby_vision: false,
+            developed: None,
         }),
         audio_details: Some(AudioDetails {
             profile: Some("LC".to_owned()),
@@ -131,4 +132,59 @@ fn hdr_and_live_streams_say_so() {
     assert!(rows.contains(&"Time: 0:12.0 · live".to_owned()));
     assert!(rows.contains(&"Downloaded: 1.2 s · buffering".to_owned()));
     assert!(rows.contains(&"Color: HDR PQ · bt2020".to_owned()));
+}
+
+#[test]
+fn prores_raw_says_how_its_stored_and_what_it_develops_into() {
+    let raw = VideoDetails {
+        coded_size: (4112, 2176),
+        pixel_format: Some("bayer_rggb16le"),
+        transfer: Some("linear"),
+        ..VideoDetails::default()
+    };
+    let rows = |video_details| {
+        let info = MediaInfo {
+            has_video: true,
+            video_codec: Some("prores_raw".to_owned()),
+            video_details: Some(video_details),
+            ..MediaInfo::default()
+        };
+        sections(&facts(&info))
+            .into_iter()
+            .flatten()
+            .map(|(label, value)| format!("{label}: {value}"))
+            .filter(|row| {
+                row.starts_with("Video") || row.starts_with("Color") || row.starts_with("Developed")
+            })
+            .collect::<Vec<_>>()
+    };
+    let stored = [
+        "Video: prores_raw · 4112×2176 · bayer_rggb16le",
+        "Color: linear",
+    ];
+    assert_eq!(rows(raw.clone()), stored, "till a frame's developed");
+    let developed = VideoDetails {
+        developed: Some(Developed {
+            width: 4096,
+            height: 2160,
+            pixel_format: "yuv420p10le",
+            bit_depth: 10,
+            matrix: "bt2020nc",
+            primaries: "bt2020",
+            transfer: "smpte2084",
+            range: "limited",
+            hdr: "HDR10",
+            max_cll: 2384,
+        }),
+        ..raw
+    };
+    assert_eq!(
+        rows(developed),
+        [
+            stored[0],
+            stored[1],
+            "Developed: 4096×2160 · yuv420p10le · HDR PQ · bt2020 · bt2020nc · video range · \
+             MaxCLL 2384 nits",
+        ]
+    );
 }

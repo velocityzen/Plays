@@ -8,6 +8,7 @@ use crate::cli::tests::command_line;
 use crate::media::chapters::Chapter;
 use crate::media::probe::tests::everything;
 use crate::media::probe::{AudioProbe, DolbyVision, SubtitleFile, SubtitleProbe};
+use crate::media::raw::Developed;
 use crate::media::tests::http;
 
 /// A stream of `kind`, numbered 0, that says nothing of itself.
@@ -55,6 +56,7 @@ fn pictures(width: u32, height: u32) -> VideoProbe {
         rotation: 0,
         mirrored: false,
         first_field: None,
+        developed: None,
     }
 }
 
@@ -469,6 +471,34 @@ fn hdr_pictures_say_their_dolby_vision_and_light() {
         ["HLG", "mastered at 0.1 nits", "MaxFALL 400 nits"]
     );
     assert_eq!(light(None, Some(2010), None), ["HLG", "MaxCLL 2010 nits"]);
+
+    // ProRes RAW, as it's stored, then what it develops into.
+    let raw = shown(VideoProbe {
+        pixel_format: Some("bayer_rggb16le".into()),
+        transfer: Some("linear"),
+        developed: Some(Developed {
+            width: 4096,
+            height: 2160,
+            pixel_format: "yuv420p10le",
+            bit_depth: 10,
+            matrix: "bt2020nc",
+            primaries: "bt2020",
+            transfer: "smpte2084",
+            range: "limited",
+            hdr: "HDR10",
+            max_cll: 2384,
+        }),
+        ..pictures(4112, 2176)
+    });
+    assert_eq!(
+        raw,
+        [
+            "bayer_rggb16le",
+            "linear",
+            "developed as 4096×2160 yuv420p10le, bt2020nc/bt2020/smpte2084, limited range, \
+             HDR10, MaxCLL 2384 nits"
+        ]
+    );
 }
 
 #[test]

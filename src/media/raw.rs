@@ -15,6 +15,7 @@ use ffmpeg::{ffi, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::sys;
 use rayon::prelude::*;
+use serde::Serialize;
 
 use ::hdr::{BT2020_LUMA, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Tables};
 
@@ -27,6 +28,58 @@ const XYZ_TO_BT2020: [[f64; 3]; 3] = [
     [-0.666_684_352, 1.616_481_237, 0.015_768_546],
     [0.017_639_857, -0.042_770_613, 0.942_103_121],
 ];
+
+/// What ProRes RAW is developed into: 10-bit 4:2:0 BT.2020 PQ, video
+/// range.
+const FORMAT: Pixel = Pixel::YUV420P10LE;
+const PRIMARIES: color::Primaries = color::Primaries::BT2020;
+const TRANSFER: color::TransferCharacteristic = color::TransferCharacteristic::SMPTE2084;
+const MATRIX: color::Space = color::Space::BT2020NCL;
+const RANGE: color::Range = color::Range::MPEG;
+
+/// The pictures a frame of ProRes RAW develops into, as `plays info` and
+/// the console say them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Developed {
+    /// Its size, cropped as its camera says.
+    pub width: u32,
+    pub height: u32,
+    pub pixel_format: &'static str,
+    pub bit_depth: u32,
+    /// The Y'CbCr matrix, primaries and transfer, as FFmpeg names them.
+    pub matrix: &'static str,
+    pub primaries: &'static str,
+    pub transfer: &'static str,
+    pub range: &'static str,
+    pub hdr: &'static str,
+    /// The camera's peak, in nits, as each frame's MaxCLL says.
+    pub max_cll: u32,
+}
+
+impl Developed {
+    /// What `frame`, if it's ProRes RAW and its numbers and crop make a
+    /// picture, develops into.
+    pub fn of(frame: &frame::Video) -> Option<Self> {
+        Self::by(frame, &Development::of(frame)?)
+    }
+
+    fn by(raw: &frame::Video, development: &Development) -> Option<Self> {
+        let window = Window::of(raw)?;
+        let name = |name: Option<&'static str>| name.unwrap_or_default();
+        Some(Self {
+            width: window.width as u32,
+            height: window.height as u32,
+            pixel_format: FORMAT.descriptor().map(|format| format.name())?,
+            bit_depth: 10,
+            matrix: name(MATRIX.name()),
+            primaries: name(PRIMARIES.name()),
+            transfer: name(TRANSFER.name()),
+            range: "limited",
+            hdr: "HDR10",
+            max_cll: development.peak_nits().round() as u32,
+        })
+    }
+}
 
 /// How a frame's sensor samples become light.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,10 +173,10 @@ impl Default for Developer {
 impl Developer {
     /// Make `frame`, if it's ProRes RAW, the picture it develops into: a
     /// reference to pictures this keeps, to write the next into once
-    /// they're let go of. Whether it was RAW.
-    pub fn develop(&mut self, frame: &mut frame::Video) -> Result<bool> {
+    /// they're let go of. What it developed into, if it was RAW.
+    pub fn develop(&mut self, frame: &mut frame::Video) -> Result<Option<Developed>> {
         let Some(development) = Development::of(frame) else {
-            return Ok(false);
+            return Ok(None);
         };
         let raw = if hwaccel::is_hardware_frame(frame) {
             hwaccel::download(frame, &mut self.downloaded)?;
@@ -132,6 +185,7 @@ impl Developer {
             &*frame
         };
         develop(raw, &development, &mut self.developed)?;
+        let developed = Developed::by(raw, &development);
         // SAFETY: both frames are valid; the one made blank takes another
         // reference to the developed pictures, and their properties.
         unsafe {
@@ -139,7 +193,7 @@ impl Developer {
             let referred = ffi::av_frame_ref(frame.as_mut_ptr(), self.developed.as_ptr());
             ensure!(referred >= 0, "no memory for a developed frame");
         }
-        Ok(true)
+        Ok(developed)
     }
 }
 
@@ -205,10 +259,9 @@ fn made_for(
     let (width, height) = (window.width as u32, window.height as u32);
     // SAFETY: the frame is valid; whether its buffers are its alone is read.
     let alone = unsafe { ffi::av_frame_is_writable(into.as_mut_ptr()) } > 0;
-    let fits =
-        into.format() == Pixel::YUV420P10LE && (into.width(), into.height()) == (width, height);
+    let fits = into.format() == FORMAT && (into.width(), into.height()) == (width, height);
     if !(alone && fits) {
-        *into = frame::Video::new(Pixel::YUV420P10LE, width, height);
+        *into = frame::Video::new(FORMAT, width, height);
     }
     // SAFETY: both frames are valid. What `into` said of the last frame is
     // dropped first, as copying properties adds side data to what's
@@ -237,10 +290,10 @@ fn made_for(
         // Each chroma sample is its 2×2 pixels' average.
         (*to).chroma_location = ffi::AVChromaLocation::AVCHROMA_LOC_CENTER;
     }
-    into.set_color_primaries(color::Primaries::BT2020);
-    into.set_color_transfer_characteristic(color::TransferCharacteristic::SMPTE2084);
-    into.set_color_space(color::Space::BT2020NCL);
-    into.set_color_range(color::Range::MPEG);
+    into.set_color_primaries(PRIMARIES);
+    into.set_color_transfer_characteristic(TRANSFER);
+    into.set_color_space(MATRIX);
+    into.set_color_range(RANGE);
     attach_peak(into, development.peak_nits())
 }
 

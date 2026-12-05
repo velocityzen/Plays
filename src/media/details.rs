@@ -10,6 +10,8 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{Colors, DolbyVision};
 use subtitles::{Matrix, YCbCr};
 
+use super::raw::Developed;
+
 /// The file or stream as a whole.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContainerDetails {
@@ -41,6 +43,8 @@ pub struct VideoDetails {
     /// Dolby Vision, which Plays reshapes into HDR whatever its transfer
     /// says: profile 5's says nothing.
     pub dolby_vision: bool,
+    /// What ProRes RAW's pictures develop into, once one has.
+    pub developed: Option<Developed>,
 }
 
 /// The audio stream playing.
@@ -95,12 +99,25 @@ impl VideoDetails {
             ycbcr: ycbcr(decoder.format(), colors, decoder.height()),
             bit_rate: positive(decoder.bit_rate() as i64),
             dolby_vision: DolbyVision::of(&codec::Parameters::from(decoder)).is_some(),
+            developed: None,
         }
     }
 
-    /// Whether Plays shows it as HDR: PQ or HLG, or Dolby Vision.
+    /// Its pictures develop into `developed`, Y'CbCr as they're shown.
+    pub(super) fn develop_into(&mut self, developed: Developed) {
+        self.developed = Some(developed);
+        self.ycbcr = Some(YCbCr {
+            matrix: Matrix::Bt2020,
+            full_range: false,
+        });
+    }
+
+    /// Whether Plays shows it as HDR: PQ or HLG, Dolby Vision, or ProRes
+    /// RAW developed.
     pub fn hdr(&self) -> bool {
-        self.dolby_vision || matches!(self.transfer, Some("smpte2084" | "arib-std-b67"))
+        self.dolby_vision
+            || self.developed.is_some()
+            || matches!(self.transfer, Some("smpte2084" | "arib-std-b67"))
     }
 }
 

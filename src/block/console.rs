@@ -9,6 +9,7 @@ use crate::media::decoder::MediaInfo;
 use crate::media::details::{AudioDetails, VideoDetails};
 use crate::media::picture::Frame;
 use crate::media::player::PlaybackStats;
+use crate::media::raw::Developed;
 use crate::media::{Picture, tracks::TrackKind};
 use crate::ui::theme::console::REFRESH;
 
@@ -139,26 +140,17 @@ fn video_rows(facts: &Facts, info: &MediaInfo, video: &VideoDetails) -> Vec<Row>
             .flatten(),
         ),
     ));
-    let light = match video.transfer {
-        Some("smpte2084") => Some("HDR PQ".to_owned()),
-        Some("arib-std-b67") => Some("HDR HLG".to_owned()),
-        other => other.map(str::to_owned),
-    };
-    let range = video
-        .full_range
-        .map(|full| if full { "full range" } else { "video range" }.to_owned());
-    let color = joined(
-        [
-            light,
-            video.primaries.map(str::to_owned),
-            video.matrix.map(str::to_owned),
-            range,
-        ]
-        .into_iter()
-        .flatten(),
-    );
+    let color = joined(colors(
+        video.transfer,
+        video.primaries,
+        video.matrix,
+        video.full_range,
+    ));
     if !color.is_empty() {
         rows.push(("Color", color));
+    }
+    if let Some(developed) = &video.developed {
+        rows.push(("Developed", developed_row(developed)));
     }
     let decoder = info.hardware.unwrap_or("software").to_owned();
     rows.push((
@@ -185,6 +177,48 @@ fn video_rows(facts: &Facts, info: &MediaInfo, video: &VideoDetails) -> Vec<Row>
         },
     ));
     rows
+}
+
+/// How pictures code light and color, as the console says it: their
+/// transfer, HDR's by its name, primaries, matrix and range.
+fn colors(
+    transfer: Option<&str>,
+    primaries: Option<&str>,
+    matrix: Option<&str>,
+    full_range: Option<bool>,
+) -> impl Iterator<Item = String> {
+    let light = match transfer {
+        Some("smpte2084") => Some("HDR PQ".to_owned()),
+        Some("arib-std-b67") => Some("HDR HLG".to_owned()),
+        other => other.map(str::to_owned),
+    };
+    let range = full_range.map(|full| if full { "full range" } else { "video range" }.to_owned());
+    [
+        light,
+        primaries.map(str::to_owned),
+        matrix.map(str::to_owned),
+        range,
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// What ProRes RAW develops into: its size, format, colors and peak.
+fn developed_row(developed: &Developed) -> String {
+    let size = format!("{}×{}", developed.width, developed.height);
+    let colors = colors(
+        Some(developed.transfer),
+        Some(developed.primaries),
+        Some(developed.matrix),
+        Some(developed.range == "full"),
+    );
+    let peak = format!("MaxCLL {} nits", developed.max_cll);
+    joined(
+        [size, developed.pixel_format.to_owned()]
+            .into_iter()
+            .chain(colors)
+            .chain([peak]),
+    )
 }
 
 /// The sound's format, what it is played as, and its delay.

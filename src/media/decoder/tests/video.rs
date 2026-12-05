@@ -296,3 +296,47 @@ fn frames_the_gpu_leaves_to_the_cpu_are_said_to_be_decoded_in_software() {
     assert_eq!(shown(&mut decoder, &packets), (tenths(10), None));
     assert_eq!(decoder.reported, Some(false));
 }
+
+#[test]
+fn prores_raw_says_what_it_develops_into_once_a_frame_has() {
+    use crate::media::details::VideoDetails;
+    use subtitles::{Matrix, YCbCr};
+    let Some(path) = crate::testing::ignored("prores/Filmplusgear-ProRes-RAW-testfiles-6.mov")
+    else {
+        return;
+    };
+    // Its first frame.
+    let mut input = ffmpeg_safe::input_file(&path).unwrap();
+    let stream = StreamInfo::of(&input.streams().best(ffmpeg::media::Type::Video).unwrap());
+    let packets: Vec<Packet> = input
+        .packets()
+        .filter(|(s, _)| s.index() == stream.index)
+        .map(|(_, packet)| packet)
+        .take(1)
+        .collect();
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo {
+        video_details: Some(VideoDetails::of(&decoder.decoder)),
+        ..MediaInfo::default()
+    });
+    let details = || shared.info().unwrap().video_details.clone().unwrap();
+    assert_eq!(details().developed, None);
+    assert!(!details().hdr(), "a mosaic, as it's stored");
+    let session = session(&shared);
+    for packet in &packets {
+        decoder.decode(packet, &session);
+    }
+    decoder.finish(&session);
+    let shown = shared.frames().unwrap().len();
+    assert_eq!(shown, 1);
+    let developed = details().developed.expect("said once a frame develops");
+    assert_eq!((developed.width, developed.height), (4096, 2160));
+    assert_eq!((developed.transfer, developed.max_cll), ("smpte2084", 2384));
+    assert!(details().hdr());
+    let ycbcr = YCbCr {
+        matrix: Matrix::Bt2020,
+        full_range: false,
+    };
+    assert_eq!(details().ycbcr, Some(ycbcr));
+}

@@ -4,7 +4,7 @@
 
 ### HDR
 - **HDR fitted by the video's own curves**: HDR10+ is fitted to your screen by the curve made for each scene, and Dolby Vision by each shot's curve with its colorist's trims, so bright scenes keep the look they were graded for. A video with neither uses BT.2390. This works on macOS and Linux, in screenshots, and in casts to SDR TVs.
-- **ProRes RAW plays developed, as HDR**: each frame is developed as the camera's settings in it say, its white balance, colors and exposure, and shows as HDR video, the scene's white at 203 nits and its highlights as bright as the camera kept them, tone mapped on an SDR screen as other HDR is. It shows cropped as its camera says, at 4096×2160 rather than the 4112×2176 it's stored at, and screenshots develop it too. Before, it showed undeveloped, as the sensor recorded it.
+- **ProRes RAW plays developed, as HDR**: each frame is developed as the camera's settings in it say, its white balance, colors and exposure, and shows as HDR video, the scene's white at 203 nits and its highlights as bright as the camera kept them, tone mapped on an SDR screen as other HDR is. It shows cropped as its camera says, at 4096×2160 rather than the 4112×2176 it's stored at, and screenshots develop it too. `plays info` and the console say both how it's stored and what it develops into: 10-bit 4:2:0 BT.2020 PQ, HDR10, the camera's peak its MaxCLL. Before, it showed undeveloped, as the sensor recorded it.
 - **Pick how each video fits HDR**: B and Shift+B go through Video (its own curves), BT.2390, Dolby, Dolby 203 and Reinhard for the block in front, each one kept from file to file. Video → Tone Mapping lists them, and Settings → Video → Tone mapping sets the one every block starts with.
 
 ### Video with alpha
