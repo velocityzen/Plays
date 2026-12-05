@@ -7,7 +7,7 @@
 - **Pick how each video fits HDR**: B and Shift+B go through Video (its own curves), BT.2390, Dolby, Dolby 203 and Reinhard for the block in front, each one kept from file to file. Video → Tone Mapping lists them, and Settings → Video → Tone mapping sets the one every block starts with.
 
 ### Video with alpha
-- **See-through video shows as it's meant to**: ProRes 4444 and other video with alpha shows over a grey checkerboard, as image editors show it, where its alpha was dropped before. Settings → Video → Transparency picks the checkerboard, a color, or See-through, which shows what's behind the window there.
+- **See-through video shows as it's meant to**: ProRes 4444 and other video with alpha shows over a grey checkerboard, as image editors show it, where its alpha was dropped before. Settings → Video → Transparency picks the checkerboard, a color, or See-through, which shows what's behind the window there and all around the picture, with no black bars.
 - **Screenshots keep the alpha**: a screenshot of video with alpha is a PNG with its alpha, even with JPEG picked in Settings, from the app and `plays screenshot`. A `.jpg` named with `-o` gets the picture over black.
 
 ### Shortcuts

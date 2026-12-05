@@ -1,10 +1,22 @@
 //! Video with alpha put in `ignore/`, drawn in a window.
 
-use gpui::{Hsla, TestAppContext, VisualTestContext, WindowBackgroundAppearance, rgb};
+use gpui::{
+    Background, Bounds, Hsla, Pixels, TestAppContext, VisualTestContext,
+    WindowBackgroundAppearance, black, rgb,
+};
 
 use crate::media::Source;
 use crate::settings::{Rgb, Settings, Transparency};
 use crate::testing;
+
+/// Where the window, as it last drew itself, filled black.
+fn black_fills(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+    let black = Background::from(black());
+    cx.update(|window, _| window.painted_quads())
+        .into_iter()
+        .filter_map(|(bounds, background)| (background == black).then_some(bounds))
+        .collect()
+}
 
 /// Draw the window as it is now, and again for what drawing it told it.
 fn draw(cx: &mut VisualTestContext) {
@@ -48,8 +60,14 @@ fn video_with_alpha_shows_over_a_checkerboard_a_color_or_whats_behind_the_window
         });
         (picture.expect("drawn"), scene, holes, appearance)
     };
-    let (_, scene, holes, appearance) = painted(&mut cx);
+    let (picture, scene, holes, appearance) = painted(&mut cx);
     assert!(scene.contains("Checkerboard("), "by default");
+    // Black around the picture, the block's and the window's.
+    let fills = black_fills(&mut cx);
+    assert!(
+        fills.iter().any(|fill| fill.contains(&picture.origin)),
+        "{fills:?}"
+    );
     assert_eq!(
         (holes, appearance),
         (vec![], WindowBackgroundAppearance::Opaque)
@@ -79,6 +97,8 @@ fn video_with_alpha_shows_over_a_checkerboard_a_color_or_whats_behind_the_window
     assert!(!scene.contains("Checkerboard("));
     assert_eq!(holes, [picture], "where the picture is");
     assert_eq!(appearance, WindowBackgroundAppearance::Transparent);
+    // Clear all round it, not black.
+    assert_eq!(black_fills(&mut cx), [], "around the picture");
 
     cx.update(|_, cx| Settings::update(cx, false, |s| s.transparency = Transparency::Checkerboard));
     let (_, _, holes, appearance) = painted(&mut cx);
@@ -86,4 +106,62 @@ fn video_with_alpha_shows_over_a_checkerboard_a_color_or_whats_behind_the_window
         (holes, appearance),
         (vec![], WindowBackgroundAppearance::Opaque)
     );
+    assert!(!black_fills(&mut cx).is_empty(), "black around it again");
+}
+
+#[gpui::test]
+fn a_block_beside_a_see_through_one_keeps_its_black(cx: &mut TestAppContext) {
+    let (Some(clear), Some(opaque)) = (
+        testing::ignored("prores/prores4444_with_transparency.mov"),
+        testing::ignored("prores/Sequence_1-Apple_ProRes_422.mov"),
+    ) else {
+        return;
+    };
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_sources(vec![Source::File(clear), Source::File(opaque)], cx)
+        })
+        .unwrap();
+    let players = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| player_window.players())
+            .unwrap()
+    };
+    assert!(testing::wait_until(&mut cx, |cx| players(cx).len() == 2));
+    let blocks: [_; 2] = players(&cx).try_into().expect("two blocks");
+    assert!(testing::wait_until(&mut cx, |cx| {
+        testing::all_started(window, 2, cx)
+            && blocks
+                .iter()
+                .all(|block| block.read_with(cx, |view, _| view.player().frame().is_some()))
+    }));
+    let views = blocks.map(|block| testing::view_of(window, &block, &cx));
+    let painted = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let pictures = views.clone().map(|view| {
+            view.read_with(cx, |view, _| view.picture_bounds.get())
+                .expect("drawn")
+        });
+        let appearance = cx.update(|window, _| window.background_appearance());
+        (pictures, black_fills(cx), appearance)
+    };
+    let under = |fills: &[Bounds<Pixels>], pictures: &[Bounds<Pixels>]| {
+        fills.iter().any(|fill| {
+            pictures
+                .iter()
+                .all(|picture| fill.contains(&picture.center()))
+        })
+    };
+
+    // Black between the blocks, the window's, over a checkerboard.
+    let ([clear, opaque], fills, appearance) = painted(&mut cx);
+    assert_eq!(appearance, WindowBackgroundAppearance::Opaque);
+    assert!(under(&fills, &[clear, opaque]), "the window: {fills:?}");
+
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.transparency = Transparency::SeeThrough));
+    let ([clear, opaque], fills, appearance) = painted(&mut cx);
+    assert_eq!(appearance, WindowBackgroundAppearance::Transparent);
+    assert!(under(&fills, &[opaque]), "the ordinary one: {fills:?}");
+    assert!(!under(&fills, &[clear]), "the see-through one: {fills:?}");
 }

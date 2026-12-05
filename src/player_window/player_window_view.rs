@@ -314,7 +314,11 @@ impl Render for PlayerWindowView {
         let root = div()
             .relative()
             .size_full()
-            .bg(if empty { theme.background } else { black() })
+            // Black between blocks, but clear while one shows what's
+            // behind the window.
+            .when(!self.see_through, |this| {
+                this.bg(if empty { theme.background } else { black() })
+            })
             .text_color(theme.text)
             .font_family(theme.font.clone())
             .capture_key_down(cx.listener(|this, _: &KeyDownEvent, _, cx| this.used(cx)))

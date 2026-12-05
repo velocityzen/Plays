@@ -484,13 +484,17 @@ impl BlockView {
                     cx.emit(BlockViewEvent::Activate);
                 }
             }))
-            .bg(
-                if !casting && (has_video || info.as_ref().is_some_and(|i| i.has_video)) {
-                    black()
-                } else {
-                    theme.block
-                },
-            )
+            // Black around a picture, but nothing at all around one that
+            // shows what's behind the window, so that all of it does.
+            .when(!self.see_through, |this| {
+                this.bg(
+                    if !casting && (has_video || info.as_ref().is_some_and(|i| i.has_video)) {
+                        black()
+                    } else {
+                        theme.block
+                    },
+                )
+            })
             .child(surface.child(match self.render_cast(block, &theme, cx) {
                 Some(cast) => cast,
                 None => self.render_content(block, &theme, framing, cover, cx),
