@@ -38,6 +38,9 @@ pub(crate) struct Scene {
     pub(crate) backdrops: Vec<Backdrop>,
     /// Plays: see `Visualizer`.
     pub(crate) visualizers: Vec<Visualizer>,
+    /// Plays: quads that clear what's under them (see
+    /// `Window::paint_hole`).
+    pub(crate) holes: Vec<Quad>,
     /// Plays: the shapes this frame's quads and sprites are clipped to,
     /// their edges, each shape's in a run, and the edges each band of a
     /// shape crosses. See `ClipShape`.
@@ -67,6 +70,7 @@ impl Scene {
         self.surfaces.clear();
         self.backdrops.clear();
         self.visualizers.clear();
+        self.holes.clear();
         self.clip_shapes.clear();
         self.clip_edges.clear();
         self.clip_bands.clear();
@@ -374,6 +378,7 @@ impl Scene {
         take(&mut self.surfaces, order, |surface| surface.order);
         take(&mut self.backdrops, order, |backdrop| backdrop.order);
         take(&mut self.visualizers, order, |visualizer| visualizer.order);
+        take(&mut self.holes, order, |hole| hole.order);
     }
 
     pub fn pop_layer(&mut self) {
@@ -461,6 +466,10 @@ impl Scene {
                 visualizer.order = order;
                 self.visualizers.push(visualizer.clone());
             }
+            Primitive::Hole(hole) => {
+                hole.order = order;
+                self.holes.push(hole.clone());
+            }
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
@@ -519,6 +528,7 @@ impl Scene {
         self.surfaces.sort_by_key(|surface| surface.order);
         self.backdrops.sort_by_key(|backdrop| backdrop.order);
         self.visualizers.sort_by_key(|visualizer| visualizer.order);
+        self.holes.sort_by_key(|hole| hole.order);
         self.blurs.sort_by_key(|blur| blur.order);
     }
 
@@ -558,6 +568,9 @@ impl Scene {
             visualizers: &self.visualizers,
             visualizers_start: 0,
             visualizers_iter: self.visualizers.iter().peekable(),
+            holes: &self.holes,
+            holes_start: 0,
+            holes_iter: self.holes.iter().peekable(),
             blurs: &self.blurs,
             blurs_at: 0,
             blurring: false,
@@ -581,6 +594,8 @@ pub(crate) enum PrimitiveKind {
     Shadow,
     /// Plays: under what's drawn on it in one layer.
     Visualizer,
+    /// Plays: what's drawn on it in one layer isn't cleared.
+    Hole,
     #[default]
     Quad,
     Path,
@@ -613,6 +628,8 @@ pub(crate) enum Primitive {
     Surface(PaintSurface),
     Backdrop(Backdrop),
     Visualizer(Visualizer),
+    /// Plays: see `Window::paint_hole`.
+    Hole(Quad),
 }
 
 impl Primitive {
@@ -627,6 +644,7 @@ impl Primitive {
             Primitive::Surface(surface) => &surface.bounds,
             Primitive::Backdrop(backdrop) => &backdrop.bounds,
             Primitive::Visualizer(visualizer) => &visualizer.bounds,
+            Primitive::Hole(hole) => &hole.bounds,
         }
     }
 
@@ -641,6 +659,7 @@ impl Primitive {
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::Backdrop(backdrop) => &backdrop.content_mask,
             Primitive::Visualizer(visualizer) => &visualizer.content_mask,
+            Primitive::Hole(hole) => &hole.content_mask,
         }
     }
 
@@ -665,7 +684,7 @@ impl Primitive {
     /// Plays: the `ClipShape` it's clipped to, if it can be.
     fn clip_shape_mut(&mut self) -> Option<&mut u32> {
         match self {
-            Primitive::Quad(quad) => Some(&mut quad.clip_shape),
+            Primitive::Quad(quad) | Primitive::Hole(quad) => Some(&mut quad.clip_shape),
             Primitive::MonochromeSprite(sprite) => Some(&mut sprite.clip_shape),
             Primitive::PolychromeSprite(sprite) => Some(&mut sprite.clip_shape),
             _ => None,
@@ -1062,6 +1081,9 @@ struct BatchIterator<'a> {
     visualizers: &'a [Visualizer],
     visualizers_start: usize,
     visualizers_iter: Peekable<slice::Iter<'a, Visualizer>>,
+    holes: &'a [Quad],
+    holes_start: usize,
+    holes_iter: Peekable<slice::Iter<'a, Quad>>,
     /// Plays: the blurs, the next one to start or end, whether it's
     /// started, and whether it's a shape being cut out.
     blurs: &'a [BlurLayer],
@@ -1105,6 +1127,7 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.visualizers_iter.peek().map(|v| v.order),
                 PrimitiveKind::Visualizer,
             ),
+            (self.holes_iter.peek().map(|h| h.order), PrimitiveKind::Hole),
         ];
         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
 
@@ -1306,6 +1329,20 @@ impl<'a> Iterator for BatchIterator<'a> {
                     &self.visualizers[visualizers_start..visualizers_end],
                 ))
             }
+            PrimitiveKind::Hole => {
+                let holes_start = self.holes_start;
+                let mut holes_end = holes_start + 1;
+                self.holes_iter.next();
+                while self
+                    .holes_iter
+                    .next_if(|hole| (hole.order, batch_kind) < max_order_and_kind)
+                    .is_some()
+                {
+                    holes_end += 1;
+                }
+                self.holes_start = holes_end;
+                Some(PrimitiveBatch::Holes(&self.holes[holes_start..holes_end]))
+            }
         }
     }
 }
@@ -1336,6 +1373,8 @@ pub(crate) enum PrimitiveBatch<'a> {
     Backdrops(&'a [Backdrop]),
     /// Plays: see `Visualizer`.
     Visualizers(&'a [Visualizer]),
+    /// Plays: see `Window::paint_hole`.
+    Holes(&'a [Quad]),
     /// Plays: what's batched up to its end, or a shape's cut, is drawn
     /// alone, to be blurred or made one shape (see `BlurLayer`).
     BlurStart(&'a BlurLayer),
@@ -2143,6 +2182,13 @@ mod tests {
                         .collect();
                     quads.join(" ")
                 }
+                PrimitiveBatch::Holes(holes) => {
+                    let holes: Vec<_> = holes
+                        .iter()
+                        .map(|hole| format!("hole {}", hole.corner_smoothing))
+                        .collect();
+                    holes.join(" ")
+                }
                 PrimitiveBatch::BlurStart(_) => "(".into(),
                 PrimitiveBatch::BlurCut(_) => "|".into(),
                 PrimitiveBatch::BlurEnd(_) => ")".into(),
@@ -2155,6 +2201,16 @@ mod tests {
         sigma: [2., 1.],
         passes: 1,
     };
+
+    #[test]
+    fn a_hole_is_batched_between_what_it_clears_and_whats_drawn_on_it() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(rect(0., 0., 100., 100.), all(), 1.));
+        scene.insert_primitive(Primitive::Hole(quad(rect(10., 10., 50., 50.), all(), 2.)));
+        scene.insert_primitive(quad(rect(20., 20., 30., 30.), all(), 3.));
+        scene.finish();
+        assert_eq!(batched(&scene), ["1", "hole 2", "3"]);
+    }
 
     #[test]
     fn a_blur_is_batched_alone_between_its_start_and_end() {

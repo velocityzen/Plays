@@ -690,6 +690,10 @@ pub mod player {
     /// The icon in a block whose video is in Picture in Picture, or that
     /// plays on another device.
     pub const PIP_ICON: Pixels = px(40.);
+    /// The checkerboard under see-through video: its squares' width, and
+    /// their two greys, the top left one's first.
+    pub const CHECKER_SQUARE: Pixels = px(8.);
+    pub const CHECKER_GREYS: [u32; 2] = [0x9a9a9a, 0x666666];
     /// The cast menu: room for "Same as the App" and the app's output
     /// beside it.
     pub const CAST_MENU_WIDTH: Pixels = px(280.);

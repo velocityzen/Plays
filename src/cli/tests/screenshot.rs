@@ -141,3 +141,36 @@ fn hdr_is_tone_mapped_by_the_videos_own_curves_or_each_of_plays_as_asked() {
     }
     assert!(take("default", &[]) == taken[0], "not the video's own");
 }
+
+#[test]
+fn video_with_alpha_is_saved_with_it_in_a_png_and_over_black_in_a_jpeg() {
+    let Some(file) = ignored("prores/prores4444_with_transparency.mov") else {
+        return;
+    };
+    let folder = folder("cli-screenshot-alpha");
+    let ran = screenshot(&file, &["-o", path(&folder)]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
+    let png = image::open(ran.out.trim_end()).unwrap();
+    assert!(png.color().has_alpha(), "{:?}", png.color());
+    let png = png.to_rgba8();
+    let alpha: Vec<u8> = png.pixels().map(|pixel| pixel[3]).collect();
+    assert!(alpha.contains(&0) && alpha.contains(&255));
+
+    let jpeg = folder.join("frame.jpg");
+    let ran = screenshot(&file, &["-o", path(&jpeg)]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
+    let jpeg = image::open(&jpeg).unwrap().to_rgb8();
+    // Where it's clear, black; where it's opaque, as in the PNG.
+    let clear = png.pixels().position(|pixel| pixel[3] == 0).unwrap();
+    let opaque = png.pixels().position(|pixel| pixel[3] == 255).unwrap();
+    let at = |at: usize| {
+        jpeg.get_pixel(at as u32 % jpeg.width(), at as u32 / jpeg.width())
+            .0
+    };
+    assert!(at(clear).iter().all(|&c| c < 8), "{:?}", at(clear));
+    let near = at(opaque)
+        .iter()
+        .zip(&png.pixels().nth(opaque).unwrap().0)
+        .all(|(&a, &b)| a.abs_diff(b) < 24);
+    assert!(near, "{:?}", at(opaque));
+}

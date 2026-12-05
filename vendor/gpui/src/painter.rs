@@ -380,13 +380,31 @@ pub(crate) struct Brush<'a> {
 }
 
 impl Brush<'_> {
+    /// Plays: see `Window::paint_hole`.
+    pub(crate) fn hole(self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>) {
+        let scale_factor = self.scale_factor;
+        self.scene
+            .insert_primitive(crate::scene::Primitive::Hole(Quad {
+                order: 0,
+                bounds: bounds.scale(scale_factor),
+                content_mask: self.content_mask.scale(scale_factor),
+                background: crate::black().opacity(self.opacity).into(),
+                border_color: Hsla::transparent_black(),
+                corner_radii: corner_radii.scale(scale_factor),
+                border_widths: Default::default(),
+                border_style: Default::default(),
+                corner_smoothing: 0.,
+                clip_shape: self.clip_shape,
+            }));
+    }
+
     pub(crate) fn quad(self, quad: PaintQuad) {
         let scale_factor = self.scale_factor;
         self.scene.insert_primitive(Quad {
             order: 0,
             bounds: quad.bounds.scale(scale_factor),
             content_mask: self.content_mask.scale(scale_factor),
-            background: quad.background.opacity(self.opacity),
+            background: quad.background.opacity(self.opacity).scale(scale_factor),
             border_color: quad.border_color.opacity(self.opacity),
             corner_radii: quad.corner_radii.scale(scale_factor),
             border_widths: quad.border_widths.scale(scale_factor),
@@ -853,6 +871,7 @@ fn described(scene: &Scene) -> String {
         "{:#?}",
         (
             &scene.quads,
+            &scene.holes,
             &scene.underlines,
             &scene.monochrome_sprites,
             &scene.polychrome_sprites,

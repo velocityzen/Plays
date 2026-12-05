@@ -45,6 +45,45 @@ pub fn bottom_up(frame: &frame::Video) -> bool {
     linesizes[..4].iter().any(|&linesize| linesize < 0)
 }
 
+/// Whether `frame`'s pixels say how opaque each is: its format has an
+/// alpha channel, or, for one kept on a hardware surface, the format its
+/// surfaces copy back to has. A palette's alpha doesn't count.
+pub fn has_alpha(frame: &frame::Video) -> bool {
+    alpha_depth(frame).is_some()
+}
+
+/// How many bits `frame` keeps each pixel's alpha in, where it has alpha
+/// (`has_alpha`).
+pub fn alpha_depth(frame: &frame::Video) -> Option<u8> {
+    // SAFETY: the frame is valid while borrowed. A hardware frame's frames
+    // context is an AVHWFramesContext, which the frame keeps alive. The
+    // format is read as the number it is, and made a pixel format only
+    // where FFmpeg has one by that number.
+    unsafe {
+        let raw = frame.as_ptr();
+        let format = if (*raw).hw_frames_ctx.is_null() {
+            (*raw).format
+        } else {
+            let frames = (*(*raw).hw_frames_ctx)
+                .data
+                .cast::<ffi::AVHWFramesContext>();
+            (*frames).sw_format as i32
+        };
+        if !(0..ffi::AVPixelFormat::AV_PIX_FMT_NB as i32).contains(&format) {
+            return None;
+        }
+        let format = std::mem::transmute::<i32, ffi::AVPixelFormat>(format);
+        let descriptor = ffi::av_pix_fmt_desc_get(format).as_ref()?;
+        let flags = |flag: i32| descriptor.flags & flag as u64 != 0;
+        if !flags(ffi::AV_PIX_FMT_FLAG_ALPHA) || flags(ffi::AV_PIX_FMT_FLAG_PAL) {
+            return None;
+        }
+        // Alpha is a format's last component.
+        let last = usize::from(descriptor.nb_components).checked_sub(1)?;
+        u8::try_from(descriptor.comp.get(last)?.depth).ok()
+    }
+}
+
 /// Plane `index`'s length in bytes, to the end of its last row's picture,
 /// and its stride.
 fn extent(frame: &frame::Video, index: usize) -> Option<(usize, usize)> {

@@ -1,7 +1,7 @@
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{ffi, frame};
 
-use super::{bottom_up, plane, plane_mut};
+use super::{alpha_depth, bottom_up, has_alpha, plane, plane_mut};
 
 /// The lengths and strides of `frame`'s first four planes.
 fn extents(frame: &frame::Video) -> [Option<(usize, usize)>; 4] {
@@ -130,4 +130,28 @@ fn writes_into_a_copy_of_pictures_another_frame_shares() {
     let (data, stride) = plane(&second, 0).unwrap();
     assert!(data.iter().all(|&byte| byte == 200));
     assert_eq!(data.len(), stride + 4);
+}
+
+#[test]
+fn has_alpha_where_the_format_keeps_it() {
+    let alpha = |format| has_alpha(&frame::Video::new(format, 4, 4));
+    // ProRes 4444's, QuickTime Animation's and PNG's.
+    assert!(alpha(Pixel::YUVA444P12LE));
+    assert!(alpha(Pixel::ARGB));
+    assert!(alpha(Pixel::RGBA));
+    assert!(alpha(Pixel::BGRA));
+    // Formats with none, or a byte that's only padding.
+    assert!(!alpha(Pixel::YUV422P10LE));
+    assert!(!alpha(Pixel::NV12));
+    assert!(!alpha(Pixel::BGRZ));
+    // A palette's alpha isn't a channel of the picture's.
+    assert!(!alpha(Pixel::PAL8));
+    // A frame with no format yet has none.
+    assert!(!has_alpha(&frame::Video::empty()));
+
+    let depth = |format| alpha_depth(&frame::Video::new(format, 4, 4));
+    assert_eq!(depth(Pixel::YUVA444P12LE), Some(12));
+    assert_eq!(depth(Pixel::YUVA444P10LE), Some(10));
+    assert_eq!(depth(Pixel::BGRA), Some(8));
+    assert_eq!(depth(Pixel::NV12), None);
 }

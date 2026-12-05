@@ -6,6 +6,10 @@
 - **HDR fitted by the video's own curves**: HDR10+ is fitted to your screen by the curve made for each scene, and Dolby Vision by each shot's curve with its colorist's trims, so bright scenes keep the look they were graded for. A video with neither uses BT.2390. This works on macOS and Linux, in screenshots, and in casts to SDR TVs.
 - **Pick how each video fits HDR**: B and Shift+B go through Video (its own curves), BT.2390, Dolby, Dolby 203 and Reinhard for the block in front, each one kept from file to file. Video → Tone Mapping lists them, and Settings → Video → Tone mapping sets the one every block starts with.
 
+### Video with alpha
+- **See-through video shows as it's meant to**: ProRes 4444 and other video with alpha shows over a grey checkerboard, as image editors show it, where its alpha was dropped before. Settings → Video → Transparency picks the checkerboard, a color, or See-through, which shows what's behind the window there.
+- **Screenshots keep the alpha**: a screenshot of video with alpha is a PNG with its alpha, even with JPEG picked in Settings, from the app and `plays screenshot`. A `.jpg` named with `-o` gets the picture over black.
+
 ### Shortcuts
 - **Every list is a letter forward and Shift and the letter back**: S for subtitles, W for the audio track, V for the video track, X for the aspect ratio, C for the crop and B for tone mapping. Each rolls the Switcher, a reel over the video that shows what you picked between the choices either side.
 - **] and [ roll the speeds on the Switcher too**, stopping at 0.25× and 4×.

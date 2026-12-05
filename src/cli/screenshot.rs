@@ -72,6 +72,11 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
         let frame = still::locate(&source, asked.at.unwrap_or(At::Time(0.0)))?;
         let still = still::grab(&source, None, frame.stream, frame.timestamp, keep_hdr)
             .with_context(|| source.to_string())?;
+        // A file is in the format it's named for; one named in a folder is
+        // a PNG for video with alpha, as the app saves it.
+        if let Destination::Folder(_) = into {
+            shots.format = shots.format_for(still.alpha.is_some());
+        }
         let bytes = encoded(still, frame.orientation, &shots)?;
         match into {
             Destination::File(path) => {
@@ -81,7 +86,7 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
             }
             Destination::Folder(folder) => {
                 let name = file_name(&source.name(), frame.position);
-                screenshot::save(&folder, &name, format.extension(), &bytes)
+                screenshot::save(&folder, &name, shots.format.extension(), &bytes)
             }
         }
     });

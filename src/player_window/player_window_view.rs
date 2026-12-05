@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     AnyView, AnyWindowHandle, App, Background, Context, Div, Entity, ExternalPaths, Hsla,
-    KeyDownEvent, StyleRefinement, Subscription, Window, black, div, linear_color_stop,
-    linear_gradient,
+    KeyDownEvent, StyleRefinement, Subscription, Window, WindowBackgroundAppearance, black, div,
+    linear_color_stop, linear_gradient,
 };
 use serde_json::{Value, json};
 
@@ -46,6 +46,9 @@ pub struct PlayerWindowView {
     pub(super) mouse: Mouse,
     /// Whether the traffic lights show, as last set.
     pub(super) traffic_lights_shown: bool,
+    /// Whether what's behind the window shows where a block clears it to,
+    /// as last set.
+    see_through: bool,
     /// How far the glow in from its edges is, as files are dragged over
     /// it.
     drop_glow: Fade,
@@ -91,8 +94,26 @@ impl PlayerWindowView {
             empty: EmptyView::new(url_form, cx.background_executor().now()),
             mouse: Mouse::new(window.viewport_size(), cx.background_executor().now()),
             traffic_lights_shown: true,
+            see_through: false,
             drop_glow: Fade::default(),
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// Let what's behind the window show through it, where a block clears
+    /// it to, while one does: it's opaque otherwise, which the system draws
+    /// faster.
+    fn update_see_through(&mut self, window: &mut Window, cx: &App) {
+        let empty = self.player_window.read(cx).blocks.is_empty();
+        let see_through =
+            !empty && (self.grid.slots.iter()).any(|slot| slot.view.read(cx).see_through());
+        if see_through != self.see_through {
+            self.see_through = see_through;
+            window.set_background_appearance(if see_through {
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Opaque
+            });
         }
     }
 
@@ -228,6 +249,7 @@ impl Render for PlayerWindowView {
         });
         self.tend_screensaver(window, cx);
         self.update_traffic_lights(window, cx);
+        self.update_see_through(window, cx);
         let theme = Theme::get(window, cx);
         let drop_highlight = theme.drop_highlight;
         let dropping = window.active_drag_value::<ExternalPaths>(cx).is_some();

@@ -137,6 +137,9 @@ pub struct MediaInfo {
     pub audio_codec: Option<String>,
     /// The hardware decoding API in use, once frames come out of it.
     pub hardware: Option<&'static str>,
+    /// Whether the video's pictures say how opaque each pixel is, once
+    /// frames come out: ProRes 4444's alpha, say.
+    pub alpha: bool,
     pub title: Option<String>,
     /// Who made it, as its tags say; for a song, the album it's on, and
     /// whose album that is.
@@ -690,6 +693,7 @@ impl Decoders {
                     info.video_codec = Some(decoder.codec_name());
                     info.video_details = Some(VideoDetails::of(&decoder.decoder));
                     info.hardware = None;
+                    info.alpha = false;
                 });
                 self.video = Some(decoder);
             }
@@ -1112,6 +1116,7 @@ fn media_info(
         video_codec: video.map(|v| v.codec_name()),
         audio_codec: audio.map(|a| a.codec_name()),
         hardware: None,
+        alpha: false,
         title: tag(c"title"),
         artist: tag(c"artist"),
         album: tag(c"album"),

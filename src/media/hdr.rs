@@ -163,6 +163,30 @@ pub fn tone_mapped(
     })
 }
 
+/// Convert a `width` x `height` RGBA64LE picture, `stride` bytes a row,
+/// into tightly packed BGRA as `tone_mapped` does, its alpha kept.
+pub fn tone_mapped_with_alpha(
+    mapper: &ToneMapper,
+    data: &[u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    bgra_rows(width, height, |y, out| {
+        let (pixels, _) = data[y * stride..][..width * 8].as_chunks::<8>();
+        let mut rgb48 = Vec::with_capacity(width * 6);
+        for pixel in pixels {
+            rgb48.extend_from_slice(&pixel[..6]);
+        }
+        mapper.row(&rgb48, out);
+        let (out, _) = out.as_chunks_mut::<4>();
+        for (out, pixel) in out.iter_mut().zip(pixels) {
+            let alpha = u32::from(u16::from_le_bytes([pixel[6], pixel[7]]));
+            out[3] = ((alpha * 255 + 32767) / 65535) as u8;
+        }
+    })
+}
+
 #[cfg(test)]
 #[path = "tests/hdr.rs"]
 mod tests;

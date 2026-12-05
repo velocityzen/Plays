@@ -26,7 +26,7 @@ use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::media::picture::PictureId;
-use crate::settings::{ControlsVisibility, Settings, SubtitleStyle, VideoFit};
+use crate::settings::{ControlsVisibility, Settings, SubtitleStyle, Transparency, VideoFit};
 use crate::ui::components::Panel;
 use crate::ui::theme::Theme;
 use crate::ui::theme::motion::{LEVEL_FALLOFF, OSD_DURATION};
@@ -39,6 +39,9 @@ pub enum BlockViewEvent {
     Activate,
     /// It was clicked: it's the block Go Back One Block comes back to.
     Pressed,
+    /// It started or stopped showing what's behind the window where its
+    /// video is see-through (`BlockView::see_through`).
+    SeeThrough,
 }
 
 /// Where a block is in its window, and where the mouse is, as the window
@@ -95,6 +98,9 @@ pub struct BlockView {
     /// Drawing it panicked, while the file it had opened then (counted by
     /// `Playback::openings`) is open: it shows why, and only that.
     pub(super) drawing_failed: Option<u64>,
+    /// It shows what's behind the window where its video is see-through,
+    /// as last drawn.
+    see_through: bool,
     /// How many times the picture has moved the window.
     #[cfg(test)]
     pub window_moves: usize,
@@ -149,6 +155,7 @@ impl BlockView {
             controls: BlockControlsView::default(),
             window_press: None,
             drawing_failed: None,
+            see_through: false,
             #[cfg(test)]
             window_moves: 0,
             #[cfg(test)]
@@ -400,6 +407,7 @@ impl BlockView {
             panic!("{why}");
         }
         self.take_tick(window, cx);
+        self.note_see_through(cx);
         // Bars hidden aren't drawn, so the mouse isn't over them, and no
         // menu is open from them.
         let shown = self.block.read(cx).over_video();
@@ -586,6 +594,29 @@ impl BlockView {
         };
         if tick.animate || self.level > 0.005 {
             window.request_animation_frame();
+        }
+    }
+
+    /// Whether it shows what's behind the window where its video is
+    /// see-through, as Settings can say: its window has to let it.
+    pub fn see_through(&self) -> bool {
+        self.see_through
+    }
+
+    /// Tell its window when it starts or stops showing what's behind it
+    /// where its video is see-through.
+    fn note_see_through(&mut self, cx: &mut Context<Self>) {
+        let block = self.block.read(cx);
+        let player = block.player();
+        let see_through = cx.global::<Settings>().transparency == Transparency::SeeThrough
+            && player.error().is_none()
+            && player.frame().is_some()
+            && player.info().is_some_and(|info| info.alpha)
+            && !block.casts_picture()
+            && !self.in_picture_in_picture();
+        if see_through != self.see_through {
+            self.see_through = see_through;
+            cx.emit(BlockViewEvent::SeeThrough);
         }
     }
 

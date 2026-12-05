@@ -1,11 +1,11 @@
-//! Video: how the picture fills its block, its gamma and tone mapping, and
-//! decoding.
+//! Video: how the picture fills its block, its gamma and tone mapping,
+//! what shows where it's see-through, and decoding.
 
 use gpui::{AnyElement, Context, Window};
 
-use super::form::{group, labeled_slider, row, set, slide};
+use super::form::{group, labeled_slider, row, set, slide, swatches};
 use super::{Pane, SettingsView};
-use crate::settings::{GAMMA_RANGE, Settings, fields};
+use crate::settings::{GAMMA_RANGE, Settings, TRANSPARENCY_COLORS, Transparency, fields};
 use crate::ui::components::{Segmented, Slider, Switch};
 use crate::ui::theme::Theme;
 use crate::ui::theme::settings::VIDEO_COLOR;
@@ -29,7 +29,7 @@ impl Pane for VideoPane {
         &self,
         view: &mut SettingsView,
         s: &Settings,
-        _: &Theme,
+        theme: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
@@ -69,7 +69,32 @@ impl Pane for VideoPane {
                         Segmented::new("tone-mapping", &fields::TONE_MAPPINGS, s.tone_mapping)
                             .on_select(|&v, _, cx| set("tone_mapping", v, cx)),
                     ),
-                ],
+                    row(
+                        "Transparency",
+                        Some(
+                            "What shows where video is see-through, as ProRes 4444 can be. \
+                             See-through shows what's behind the window."
+                                .into(),
+                        ),
+                        Segmented::new("transparency", &fields::TRANSPARENCIES, s.transparency)
+                            .on_select(|&v, _, cx| set("transparency", v, cx)),
+                    ),
+                ]
+                .into_iter()
+                .chain((s.transparency == Transparency::Color).then(|| {
+                    row(
+                        "Color",
+                        None,
+                        swatches(
+                            "transparency-color",
+                            "transparency_color",
+                            &TRANSPARENCY_COLORS,
+                            s.transparency_color,
+                            theme,
+                        ),
+                    )
+                }))
+                .collect(),
             ),
             group(
                 Some("Decoding"),

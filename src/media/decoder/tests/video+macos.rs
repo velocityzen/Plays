@@ -41,3 +41,22 @@ fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
         "{mean:.2} levels apart on average, {p90:.2} at the 90th percentile"
     );
 }
+
+/// HDR with alpha in memory is drawn converted on the CPU, which keeps its
+/// alpha, where without it is a surface, which wouldn't.
+#[test]
+fn hdr_with_alpha_in_memory_is_drawn_with_it_not_as_a_surface() {
+    use crate::media::tests::grey_hdr10_444;
+
+    let shared = Shared::new(None, 1.0);
+    let session = session(&shared);
+    let mut show = Show {
+        max_short_side: None,
+        scaler: None,
+        frames: os::Frames::default(),
+    };
+    let opaque = show.in_memory(&grey_hdr10_444(610, false), &session);
+    assert!(matches!(opaque, Some(Picture::Frame(_))), "a surface");
+    let clear = show.in_memory(&grey_hdr10_444(610, true), &session);
+    assert!(matches!(clear, Some(Picture::Image(_))), "converted");
+}

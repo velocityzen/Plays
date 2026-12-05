@@ -165,6 +165,43 @@ fn what_a_file_holds_is_shared_not_copied() {
     );
 }
 
+/// HDR10 in 12-bit 4:4:4, as ProRes 4444 has it, grey of `luma` as a
+/// 10-bit code all over; with `alpha`, its alpha, as 12-bit codes, 0 in
+/// its first column, 2048 in its second, and 4095 in the rest.
+pub(crate) fn grey_hdr10_444(luma: u16, alpha: bool) -> ffmpeg_next::frame::Video {
+    use ffmpeg_next::util::{color, format::Pixel};
+    ffmpeg_next::init().unwrap();
+    let format = if alpha {
+        Pixel::YUVA444P12LE
+    } else {
+        Pixel::YUV444P12LE
+    };
+    let mut frame = ffmpeg_next::frame::Video::new(format, 16, 16);
+    frame.set_color_space(color::Space::BT2020NCL);
+    frame.set_color_primaries(color::Primaries::BT2020);
+    frame.set_color_transfer_characteristic(color::TransferCharacteristic::SMPTE2084);
+    frame.set_color_range(color::Range::MPEG);
+    for (plane, code) in [(0, luma * 4), (1, 2048), (2, 2048)] {
+        for pair in ffmpeg_safe::plane_mut(&mut frame, plane)
+            .unwrap()
+            .0
+            .as_chunks_mut::<2>()
+            .0
+        {
+            *pair = code.to_le_bytes();
+        }
+    }
+    if alpha {
+        let (alpha, stride) = ffmpeg_safe::plane_mut(&mut frame, 3).unwrap();
+        for row in alpha.chunks_mut(stride) {
+            for (x, pair) in row.as_chunks_mut::<2>().0.iter_mut().take(16).enumerate() {
+                *pair = [0u16, 2048].get(x).copied().unwrap_or(4095).to_le_bytes();
+            }
+        }
+    }
+    frame
+}
+
 pub(super) fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
     while start.elapsed() < timeout {

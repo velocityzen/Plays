@@ -1569,6 +1569,23 @@ impl BladeRenderer {
                     );
                     encoder.draw(0, 4, 0, quads.len() as u32);
                 }
+                // Plays: quads that take away what's under them, as much as
+                // they cover it.
+                PrimitiveBatch::Holes(holes) => {
+                    let instance_buf = unsafe { self.instance_belt.alloc_typed(holes, &self.gpu) };
+                    let mut encoder = pass.with(&self.pipelines.shape_cut[0]);
+                    encoder.bind(
+                        0,
+                        &ShaderQuadsData {
+                            globals,
+                            b_quads: instance_buf,
+                            b_clip_shapes,
+                            b_clip_edges,
+                            b_clip_bands,
+                        },
+                    );
+                    encoder.draw(0, 4, 0, holes.len() as u32);
+                }
                 PrimitiveBatch::Visualizers(visualizers) => {
                     let instance_buf =
                         unsafe { self.instance_belt.alloc_typed(visualizers, &self.gpu) };

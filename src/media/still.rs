@@ -45,6 +45,9 @@ pub struct Still {
     pub height: u32,
     /// Red, green and blue, 16 bits each, row after row.
     pub pixels: Vec<[u16; 3]>,
+    /// How opaque each pixel is, 16 bits, its color not multiplied by it:
+    /// `None` for video without alpha.
+    pub alpha: Option<Vec<u16>>,
     /// How the samples encode light: `None` for sRGB, otherwise BT.2020
     /// with this transfer.
     pub hdr: Option<Transfer>,
@@ -191,20 +194,28 @@ fn in_memory(image: &RenderImage) -> Result<Still> {
         bgra.len() == width as usize * height as usize * 4,
         "the picture has the wrong size"
     );
-    Ok(from_bgra(width, height, bgra))
+    // A picture shown has alpha only where it isn't opaque.
+    let alpha = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[3] != u8::MAX);
+    Ok(from_bgra(width, height, bgra, alpha))
 }
 
-/// Tightly packed BGRA, as sRGB.
-fn from_bgra(width: u32, height: u32, bgra: &[u8]) -> Still {
+/// Tightly packed BGRA, as sRGB, with its alpha if `alpha`.
+fn from_bgra(width: u32, height: u32, bgra: &[u8], alpha: bool) -> Still {
     let (bgra, _) = bgra.as_chunks::<4>();
     let pixels = bgra
         .iter()
         .map(|&[b, g, r, _]| [r, g, b].map(|c| u16::from(c) * 257))
         .collect();
+    let alpha = alpha.then(|| bgra.iter().map(|pixel| u16::from(pixel[3]) * 257).collect());
     Still {
         width,
         height,
         pixels,
+        alpha,
         hdr: None,
     }
 }
@@ -428,26 +439,60 @@ fn find(
 /// As a player shows it on an SDR screen.
 fn sdr(frame: &frame::Video) -> Result<Still> {
     let (width, height, bgra) = convert_pixels(&mut None, None, frame)?;
-    Ok(from_bgra(width, height, &bgra))
+    Ok(from_bgra(
+        width,
+        height,
+        &bgra,
+        ffmpeg_safe::has_alpha(frame),
+    ))
 }
 
-/// HDR10 or HLG as it is: BT.2020 RGB, still PQ or HLG.
+/// HDR10 or HLG as it is: BT.2020 RGB, still PQ or HLG, with its alpha
+/// where it has it.
 fn hdr(frame: &frame::Video, transfer: Transfer) -> Result<Still> {
-    let (output, width, height) = scale(frame, Pixel::RGB48LE, true)?;
+    let depth = ffmpeg_safe::alpha_depth(frame);
+    let format = if depth.is_some() {
+        Pixel::RGBA64LE
+    } else {
+        Pixel::RGB48LE
+    };
+    let (output, width, height) = scale(frame, format, true)?;
     let (data, stride) = ffmpeg_safe::plane(&output, 0).context("the scaled picture has none")?;
+    let channels = if depth.is_some() { 4 } else { 3 };
+    let sample = |pixel: &[u8], i: usize| u16::from_le_bytes([pixel[2 * i], pixel[2 * i + 1]]);
+    let row =
+        |y: usize| data[y * stride..][..width as usize * channels * 2].chunks_exact(channels * 2);
     let pixels = rows(width as usize, height as usize, |y, out| {
-        let row = &data[y * stride..][..out.len() * 6];
-        let (row, _) = row.as_chunks::<6>();
-        for (pixel, out) in row.iter().zip(out) {
-            *out = [0, 1, 2].map(|i| u16::from_le_bytes([pixel[2 * i], pixel[2 * i + 1]]));
+        for (pixel, out) in row(y).zip(out) {
+            *out = [0, 1, 2].map(|i| sample(pixel, i));
         }
+    });
+    let alpha = depth.map(|depth| {
+        rows(width as usize, height as usize, |y, out| {
+            for (pixel, out) in row(y).zip(out) {
+                *out = stretched(sample(pixel, 3), depth);
+            }
+        })
     });
     Ok(Still {
         width,
         height,
         pixels,
+        alpha,
         hdr: Some(transfer),
     })
+}
+
+/// A `depth`-bit sample that swscale moved up into 16 bits, stretched to
+/// all 16: its bits repeated below it, so that the most opaque is 65535
+/// and not 65520, as 12-bit alpha would otherwise be.
+fn stretched(sample: u16, depth: u8) -> u16 {
+    let (mut stretched, mut bits) = (sample, u32::from(depth));
+    while (1..16).contains(&bits) {
+        stretched |= stretched >> bits;
+        bits *= 2;
+    }
+    stretched
 }
 
 /// Dolby Vision profile 5 or 20, reshaped into BT.2020 light and then PQ.
@@ -471,6 +516,7 @@ fn dolby_vision(frame: &frame::Video, reshaping: &Reshaping) -> Result<Still> {
         width,
         height,
         pixels,
+        alpha: None,
         hdr: Some(Transfer::Pq),
     })
 }

@@ -9,29 +9,27 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Corner, MouseDownEvent, Pixels, ScrollStrategy,
     SharedString, UniformListScrollHandle, Window, black, canvas, div, fill, linear_color_stop,
-    linear_gradient, point, px, rgb, size, transparent_black, uniform_list,
+    linear_gradient, point, px, rgb, size, uniform_list,
 };
 use subtitles::ass::parse_ass;
 use subtitles::{CueContent, Showing};
 
-use super::form::{group, percent_slider, range_slider, row, set};
+use super::form::{group, percent_slider, range_slider, row, set, swatches};
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::block::framing::{self, Adjustments, Framing};
 use crate::media::Orientation;
 use crate::settings::{
-    Rgb, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle,
-    fields,
+    SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle, fields,
 };
 use crate::ui::components::{
     Button, Card, ComponentSize, MenuRow, Panel, Popover, Segmented, Switch,
 };
-use crate::ui::theme::controls;
 use crate::ui::theme::menu;
 use crate::ui::theme::settings::{
     FONT_BUTTON_WIDTH, FONT_MENU_WIDTH, MENU_TOP, PREVIEW_PICTURE, PREVIEW_SIZE, PREVIEW_SKY,
-    PREVIEW_SUN, PREVIEW_SUN_CENTER, PREVIEW_SUN_SIZE, SUBTITLES_COLOR, SWATCH,
+    PREVIEW_SUN, PREVIEW_SUN_CENTER, PREVIEW_SUN_SIZE, SUBTITLES_COLOR,
 };
 use crate::ui::theme::{Theme, radius};
 
@@ -129,7 +127,13 @@ fn text_group(
             row(
                 "Color",
                 None,
-                swatches("subtitle-color", "subtitles.color", style.color, theme),
+                swatches(
+                    "subtitle-color",
+                    "subtitles.color",
+                    &SUBTITLE_COLORS,
+                    style.color,
+                    theme,
+                ),
             ),
         ],
     )
@@ -152,6 +156,7 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) ->
                 swatches(
                     "subtitle-edge-color",
                     "subtitles.edge_color",
+                    &SUBTITLE_COLORS,
                     style.edge_color,
                     theme,
                 ),
@@ -172,6 +177,7 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) ->
                 swatches(
                     "subtitle-background-color",
                     "subtitles.background",
+                    &SUBTITLE_COLORS,
                     style.background,
                     theme,
                 ),
@@ -209,45 +215,6 @@ fn position_group(view: &mut SettingsView, style: &SubtitleStyle) -> AnyElement 
             ),
         ],
     )
-}
-
-/// A row of colors to pick one from, for the subtitle style's color that
-/// `apply` sets.
-fn swatches(id: &'static str, key: &'static str, selected: Rgb, theme: &Theme) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .gap_1()
-        .children(
-            SUBTITLE_COLORS
-                .iter()
-                .enumerate()
-                .map(|(index, &(color, _))| {
-                    div()
-                        .id((id, index))
-                        .flex_none()
-                        .size(SWATCH)
-                        .p(controls::INNER_PADDING)
-                        .rounded_full()
-                        .border_2()
-                        .border_color(if color == selected {
-                            theme.accent
-                        } else {
-                            transparent_black()
-                        })
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .size_full()
-                                .rounded_full()
-                                .border_1()
-                                .border_color(theme.border)
-                                .bg(rgb(color.0)),
-                        )
-                        .on_click(move |_, _, cx| set(key, color, cx))
-                }),
-        )
-        .into_any_element()
 }
 
 /// The preview's cue, read once.

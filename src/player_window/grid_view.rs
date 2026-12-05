@@ -91,15 +91,17 @@ impl PlayerWindowView {
         let (graveyard, window) = (self.graveyard.clone(), self.window);
         let view = cx.new(|cx| BlockView::new(block.clone(), graveyard, window, cx));
         let id = block.entity_id();
-        let subscription = cx.subscribe(&view, move |this, _, event, cx| {
-            let activate = matches!(event, BlockViewEvent::Activate);
-            this.player_window.update(cx, |player_window, cx| {
-                if activate {
-                    player_window.activate(id, cx);
-                } else {
-                    player_window.note_front_block(id);
-                }
-            });
+        let subscription = cx.subscribe(&view, move |this, _, event, cx| match event {
+            BlockViewEvent::Activate => {
+                this.player_window
+                    .update(cx, |player_window, cx| player_window.activate(id, cx));
+            }
+            BlockViewEvent::Pressed => {
+                this.player_window
+                    .update(cx, |player_window, _| player_window.note_front_block(id));
+            }
+            // Whether the window lets what's behind it show changes.
+            BlockViewEvent::SeeThrough => cx.notify(),
         });
         Slot {
             block,

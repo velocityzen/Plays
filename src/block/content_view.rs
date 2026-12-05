@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ContentTransform, Corners, ObjectFit, Pixels, SharedString, canvas,
-    div, img, relative,
+    checkerboard, div, fill, img, relative, rgb,
 };
 
 use super::block::Block;
@@ -20,11 +20,12 @@ use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::media::hdr::ToneMapping;
-use crate::settings::{MusicMode, Settings, Visualizer};
+use crate::settings::{MusicMode, Rgb, Settings, Transparency, Visualizer};
 use crate::ui::components::{ComponentSize, Icon};
 use crate::ui::theme::panel;
 use crate::ui::theme::player::{
-    COVER_MIN_SIZE, ERROR_MAX_WIDTH, NO_COVER_ICON_SCALE, NO_COVER_SCALE, PIP_ICON,
+    CHECKER_GREYS, CHECKER_SQUARE, COVER_MIN_SIZE, ERROR_MAX_WIDTH, NO_COVER_ICON_SCALE,
+    NO_COVER_SCALE, PIP_ICON,
 };
 use crate::ui::theme::{Theme, radius};
 
@@ -80,7 +81,18 @@ impl BlockView {
         }
         if let Some(frame) = player.frame() {
             let tone = block.tone_mapping();
-            return picture(frame, framing, cover, tone, self.picture_bounds.clone());
+            let under = player
+                .info()
+                .is_some_and(|info| info.alpha)
+                .then(|| Under::of(cx.global::<Settings>()));
+            return picture(
+                frame,
+                framing,
+                cover,
+                tone,
+                under,
+                self.picture_bounds.clone(),
+            );
         }
         match player.info() {
             Some(info) if !info.has_video => {
@@ -225,14 +237,34 @@ fn square<E: Styled>(mut element: E) -> E {
     element
 }
 
+/// What a picture with alpha is drawn over, as Settings say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Under {
+    Checkerboard,
+    Color(Rgb),
+    /// Nothing: what's behind the window shows through it.
+    Nothing,
+}
+
+impl Under {
+    pub(super) fn of(settings: &Settings) -> Self {
+        match settings.transparency {
+            Transparency::Checkerboard => Self::Checkerboard,
+            Transparency::Color => Self::Color(settings.transparency_color),
+            Transparency::SeeThrough => Self::Nothing,
+        }
+    }
+}
+
 /// The frame, framed as `framing` says (as it is without), fitted in the
-/// block or covering it, HDR tone mapped as `tone` says. Where it goes is
-/// kept in `drawn_at`.
+/// block or covering it, HDR tone mapped as `tone` says, over what `under`
+/// says if it has alpha. Where it goes is kept in `drawn_at`.
 fn picture(
     frame: Picture,
     framing: Option<Framing>,
     cover: bool,
     tone: ToneMapping,
+    under: Option<Under>,
     drawn_at: Rc<Cell<Option<Bounds<Pixels>>>>,
 ) -> AnyElement {
     canvas(
@@ -242,7 +274,17 @@ fn picture(
                 Some(framing) => (framing.fit(bounds, cover), framing.content()),
                 None => (bounds, ContentTransform::IDENTITY),
             };
-            drawn_at.set(Some(bounds.intersect(&shown)));
+            let drawn = bounds.intersect(&shown);
+            drawn_at.set(Some(drawn));
+            match under {
+                Some(Under::Checkerboard) => {
+                    let [first, second] = CHECKER_GREYS.map(rgb);
+                    window.paint_quad(fill(drawn, checkerboard(first, second, CHECKER_SQUARE)));
+                }
+                Some(Under::Color(color)) => window.paint_quad(fill(drawn, rgb(color.0))),
+                Some(Under::Nothing) => window.paint_hole(drawn, Corners::default()),
+                None => {}
+            }
             match frame {
                 Picture::Image(image) => {
                     let corners = Corners::default();
@@ -256,3 +298,11 @@ fn picture(
     .size_full()
     .into_any_element()
 }
+
+#[cfg(test)]
+#[path = "tests/content_view.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "tests/content_view_samples.rs"]
+mod samples;

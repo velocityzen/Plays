@@ -1,3 +1,4 @@
+use crate::Pixels;
 use anyhow::{Context as _, bail};
 use schemars::{JsonSchema, json_schema};
 use serde::{
@@ -658,6 +659,8 @@ pub(crate) enum BackgroundTag {
     Solid = 0,
     LinearGradient = 1,
     PatternSlash = 2,
+    /// Plays: see `checkerboard`.
+    Checkerboard = 3,
 }
 
 /// A color space for color interpolation.
@@ -715,6 +718,15 @@ impl std::fmt::Debug for Background {
                     self.solid, self.gradient_angle_or_pattern_height
                 )
             }
+            BackgroundTag::Checkerboard => {
+                write!(
+                    f,
+                    "Checkerboard({:?}, {:?}, {})",
+                    self.colors[0].color,
+                    self.colors[1].color,
+                    self.gradient_angle_or_pattern_height
+                )
+            }
         }
     }
 }
@@ -743,6 +755,18 @@ pub fn pattern_slash(color: Hsla, width: f32, interval: f32) -> Background {
         tag: BackgroundTag::PatternSlash,
         solid: color,
         gradient_angle_or_pattern_height: height,
+        ..Default::default()
+    }
+}
+
+/// Plays: a checkerboard of squares `square` wide, `even` in its top left
+/// corner and every other square from it, `odd` in the rest, as what's
+/// see-through is shown over.
+pub fn checkerboard(even: impl Into<Hsla>, odd: impl Into<Hsla>, square: Pixels) -> Background {
+    Background {
+        tag: BackgroundTag::Checkerboard,
+        gradient_angle_or_pattern_height: square.0,
+        colors: [linear_color_stop(even, 0.), linear_color_stop(odd, 1.)],
         ..Default::default()
     }
 }
@@ -833,7 +857,19 @@ impl Background {
             BackgroundTag::Solid => self.solid.is_transparent(),
             BackgroundTag::LinearGradient => self.colors.iter().all(|c| c.color.is_transparent()),
             BackgroundTag::PatternSlash => self.solid.is_transparent(),
+            BackgroundTag::Checkerboard => self.colors.iter().all(|c| c.color.is_transparent()),
         }
+    }
+
+    /// Plays: the background as it's drawn `scale_factor` device pixels to
+    /// a pixel: a checkerboard's squares as wide in device pixels as they
+    /// are in pixels.
+    pub(crate) fn scale(&self, scale_factor: f32) -> Self {
+        let mut background = *self;
+        if background.tag == BackgroundTag::Checkerboard {
+            background.gradient_angle_or_pattern_height *= scale_factor;
+        }
+        background
     }
 }
 

@@ -69,6 +69,8 @@ pub(super) struct VideoDecoder {
     base: Option<BaseLayer>,
     /// Whether the last frame came from the hardware decoder, as last reported.
     reported: Option<bool>,
+    /// Whether the last frame had alpha, as last reported.
+    reported_alpha: Option<bool>,
     /// Dolby Vision profile 7's enhancement layer, decoded beside it.
     layers: Option<Layers>,
     /// Frames to show once their enhancement layer is decoded, in order.
@@ -224,6 +226,7 @@ impl VideoDecoder {
             hardware,
             base,
             reported: None,
+            reported_alpha: None,
             layers: None,
             waiting: VecDeque::new(),
             errors: 0,
@@ -429,6 +432,13 @@ impl VideoDecoder {
         session.shared.update_info(|info| info.hardware = shown);
     }
 
+    /// Say whether the video's frames have alpha, as they change.
+    fn report_alpha(&mut self, alpha: bool, session: &Session) {
+        if self.reported_alpha.replace(alpha) != Some(alpha) {
+            session.shared.update_info(|info| info.alpha = alpha);
+        }
+    }
+
     /// Take the frames the decoder has: whether that's all it has now, or
     /// all at the end, as against waiting for room.
     fn drain(&mut self, session: &Session) -> bool {
@@ -452,6 +462,7 @@ impl VideoDecoder {
             set_aspect(&mut self.decoded, self.aspect);
             let on_gpu = hwaccel::is_hardware_frame(&self.decoded);
             self.report(on_gpu, session);
+            self.report_alpha(ffmpeg_safe::has_alpha(&self.decoded), session);
 
             let timestamp = self.decoded.timestamp();
             let pts = timestamp
@@ -569,7 +580,8 @@ fn reference(frame: &frame::Video) -> Option<frame::Video> {
 }
 
 impl Pictures {
-    /// Make a decoded frame drawable.
+    /// Make a decoded frame drawable. One with alpha is copied back from
+    /// the GPU, as the surfaces drawn from there have none.
     fn picture(
         &mut self,
         frame: &frame::Video,
@@ -577,7 +589,10 @@ impl Pictures {
         session: &Session,
     ) -> Option<Picture> {
         let show = &mut self.show;
-        if on_gpu && let Some(frame) = show.frames.on_gpu(frame, show.max_short_side, session) {
+        if on_gpu
+            && !ffmpeg_safe::has_alpha(frame)
+            && let Some(frame) = show.frames.on_gpu(frame, show.max_short_side, session)
+        {
             return Some(Picture::Frame(frame));
         }
         // Frames left on the GPU are copied back to draw.
@@ -627,9 +642,12 @@ impl Pictures {
 }
 
 impl Show {
-    /// Make a frame in memory drawable.
+    /// Make a frame in memory drawable: one with alpha as BGRA, which
+    /// keeps it, where the GPU's forms don't.
     fn in_memory(&mut self, frame: &frame::Video, session: &Session) -> Option<Picture> {
-        if let Some(frame) = self.frames.in_memory(frame, self.max_short_side, session) {
+        if !ffmpeg_safe::has_alpha(frame)
+            && let Some(frame) = self.frames.in_memory(frame, self.max_short_side, session)
+        {
             return Some(Picture::Frame(frame));
         }
         convert(&mut self.scaler, self.max_short_side, frame)

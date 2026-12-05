@@ -37,6 +37,28 @@ pub enum VideoFit {
     Cover,
 }
 
+/// What shows where video is see-through, as ProRes 4444 can be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Transparency {
+    /// A grey checkerboard, as image editors show it.
+    Checkerboard,
+    /// `transparency_color`.
+    Color,
+    /// What's behind the window, the window see-through there.
+    SeeThrough,
+}
+
+/// The colors the transparency setting offers, with their names.
+pub const TRANSPARENCY_COLORS: [(Rgb, &str); 6] = [
+    (Rgb(0x000000), "Black"),
+    (Rgb(0x808080), "Grey"),
+    (Rgb(0xffffff), "White"),
+    (Rgb(0x00b140), "Green"),
+    (Rgb(0x0047bb), "Blue"),
+    (Rgb(0xff00ff), "Magenta"),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaxResolution {
@@ -324,6 +346,16 @@ impl ScreenshotSettings {
             .or_else(dirs::home_dir)
     }
 
+    /// The format a screenshot is saved in: PNG for video with `alpha`,
+    /// which keeps it, else the one picked.
+    pub fn format_for(&self, alpha: bool) -> ScreenshotFormat {
+        if alpha {
+            ScreenshotFormat::Png
+        } else {
+            self.format
+        }
+    }
+
     /// Whether HDR video is saved as HDR, which only PNG can be.
     pub fn keeps_hdr(&self) -> bool {
         self.hdr == ScreenshotHdr::Keep && self.format == ScreenshotFormat::Png
@@ -463,6 +495,10 @@ pub struct Settings {
     /// by the video's own curves, where it has them, else BT.2390's; or by
     /// one of Plays'. B and Shift+B change it in each.
     pub tone_mapping: Tone,
+    /// What shows where video is see-through.
+    pub transparency: Transparency,
+    /// What `Transparency::Color` shows.
+    pub transparency_color: Rgb,
     pub subtitles: SubtitleStyle,
     pub screenshots: ScreenshotSettings,
     pub hotkeys: Hotkeys,
@@ -515,6 +551,8 @@ impl Default for Settings {
             sdr_gamma: 1.0,
             hdr_gamma: 1.0,
             tone_mapping: Tone::Own,
+            transparency: Transparency::Checkerboard,
+            transparency_color: Rgb(0x000000),
             subtitles: SubtitleStyle::default(),
             screenshots: ScreenshotSettings::default(),
             hotkeys: Hotkeys::default(),

@@ -802,6 +802,21 @@ impl MetalRenderer {
                     viewport_size,
                     command_encoder,
                 ),
+                // Plays: quads that take away what's under them, as much as
+                // they cover it.
+                PrimitiveBatch::Holes(holes) => {
+                    let blending = mem::replace(&mut self.blending, Blending::Cut);
+                    let ok = self.draw_quads(
+                        holes,
+                        clip_shapes,
+                        instance_buffer,
+                        &mut instance_offset,
+                        viewport_size,
+                        command_encoder,
+                    );
+                    self.blending = blending;
+                    ok
+                }
                 PrimitiveBatch::Paths(paths) => {
                     command_encoder.end_encoding();
 
@@ -3095,6 +3110,7 @@ pub fn render_offscreen(
     projection: Option<crate::Projection>,
     blur: Option<crate::Blur>,
     shape: Option<([f32; 2], &[(Bounds<crate::Pixels>, crate::Background)])>,
+    holes: &[(Bounds<crate::Pixels>, crate::Corners<crate::Pixels>)],
 ) -> Vec<[f32; 4]> {
     let mut renderer = MetalRenderer::new(Arc::new(Mutex::new(InstanceBufferPool::default())));
     let viewport = Bounds::new(
@@ -3132,6 +3148,13 @@ pub fn render_offscreen(
     };
     for drawn in quads {
         scene.insert_primitive(quad(drawn));
+    }
+    for (bounds, corners) in holes {
+        scene.insert_primitive(crate::scene::Primitive::Hole(Quad {
+            background: crate::black().into(),
+            corner_radii: corners.scale(1.),
+            ..quad(&(*bounds, crate::Background::default()))
+        }));
     }
     let projected = projection.map_or(0, |projection| scene.push_projection(&projection));
     for (at, (bounds, image)) in sprites.iter().enumerate() {

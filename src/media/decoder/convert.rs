@@ -89,6 +89,10 @@ pub(in crate::media) fn convert_pixels(
     if scaler.as_ref().is_none_or(|s| s.key != key) {
         let (format, tone_mapper) = match light {
             Light::Sdr => (Pixel::BGRA, None),
+            // Alpha, where it has it, comes through beside the light.
+            Light::Hdr(transfer) if ffmpeg_safe::has_alpha(frame) => {
+                (Pixel::RGBA64LE, Some(hdr::ToneMapper::new(transfer)))
+            }
             Light::Hdr(transfer) => (Pixel::RGB48LE, Some(hdr::ToneMapper::new(transfer))),
             Light::DolbyVision => (
                 Pixel::YUV444P16LE,
@@ -156,7 +160,12 @@ pub(in crate::media) fn convert_pixels(
         ),
         None => {
             let (data, stride) = plane(0)?;
-            hdr::tone_mapped(mapper, data, stride, width as usize, height as usize)
+            let (width, height) = (width as usize, height as usize);
+            if output.format() == Pixel::RGBA64LE {
+                hdr::tone_mapped_with_alpha(mapper, data, stride, width, height)
+            } else {
+                hdr::tone_mapped(mapper, data, stride, width, height)
+            }
         }
     };
     Ok((width, height, pixels))

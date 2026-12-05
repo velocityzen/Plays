@@ -109,6 +109,23 @@ fn hdr10_is_tone_mapped_to_its_peak() {
     }
 }
 
+/// HDR with alpha comes out tone mapped as without, its alpha kept.
+#[test]
+fn hdr_with_alpha_is_tone_mapped_its_alpha_kept() {
+    let luma = 610;
+    let frame = crate::media::tests::grey_hdr10_444(luma, true);
+    let (width, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
+    let mapped = grey_mapped(luma, None);
+    for (at, &pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        assert!(apart(pixel, mapped) <= 1, "{pixel:?}, not {mapped:?}");
+        let alpha = [0, 128].get(at % width as usize).copied().unwrap_or(255);
+        assert!(
+            pixel[3].abs_diff(alpha) <= 1,
+            "{at}: {pixel:?}, not {alpha}"
+        );
+    }
+}
+
 /// HDR10+ comes out tone mapped as a video of its scene's peak would,
 /// under the whole video's.
 #[test]

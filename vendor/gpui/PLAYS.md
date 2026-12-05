@@ -2,7 +2,7 @@
 
 This is gpui 0.2.2 from crates.io, without its examples, with HDR video on
 macOS, video frames converted on the GPU on Linux, turned and cropped
-pictures, backdrops, visualizers, and a few small fixes. Plays uses it through `[patch.crates-io]` in its
+pictures, backdrops, visualizers, holes, and a few small fixes. Plays uses it through `[patch.crates-io]` in its
 Cargo.toml. Everything Plays changed is marked "Plays" in the code;
 `script/gpui-fork diff` shows it all, as a patch to crates.io's.
 
@@ -174,6 +174,28 @@ and their shaders; Windows draws none):
 - Test support: `Window::painted_visualizers` lists the visualizers the
   last frame drew, and `gpui::render_offscreen` draws them too, over its
   quads.
+
+Holes and checkerboards (`src/scene.rs`, `src/window.rs`, `src/painter.rs`,
+`src/color.rs`, `src/style.rs`, `src/test.rs`, both renderers and the
+quad shaders; Windows draws no holes):
+
+- `Window::paint_hole(bounds, corner_radii)` clears what's drawn under it,
+  as much as it covers each pixel, as a quad in the scene's `holes`
+  (`Primitive::Hole`, `PrimitiveKind::Hole`, after visualizers and before
+  quads in one draw order). The renderers draw them with the quad shaders
+  through the shape cut pipelines (`Blending::Cut`). In a window whose
+  background isn't opaque, what's behind it shows there, and through
+  what's drawn on it as far as that's see-through.
+- `Window::set_background_appearance` keeps what it was given, and
+  `Window::background_appearance` reads it back.
+- `checkerboard(even, odd, square)` is a `Background` (`BackgroundTag::
+  Checkerboard`) of squares `square` wide, `even` in the top left one:
+  `fill_color` (Metal, HLSL) and `gradient_color` (WGSL) pick each pixel's
+  color, the squares scaled to device pixels as a quad's painted
+  (`Background::scale`).
+- Test support: `Window::painted_holes` lists the holes the last frame
+  drew, `painted_scene` has them, and `gpui::render_offscreen_holed`
+  draws quads, then holes, then sprites.
 
 `over()` in the quad shaders (Metal, WGSL and HLSL) returns clear when both
 colors are clear. It divided by their combined alpha, so the corners of a

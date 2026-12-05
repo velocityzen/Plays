@@ -5,15 +5,18 @@
 use std::ops::RangeInclusive;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, SharedString};
+use gpui::{AnyElement, App, SharedString, div, rgb, transparent_black};
 
 use serde::Serialize;
 use serde_json::json;
 
 use super::SettingsView;
 use crate::api::{self, Invocation};
-use crate::settings::{Settings, fields};
+use crate::settings::{Rgb, Settings, fields};
 use crate::ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
+use crate::ui::theme::Theme;
+use crate::ui::theme::controls;
+use crate::ui::theme::settings::SWATCH;
 
 pub(super) fn update_settings(cx: &mut App, save: bool, change: impl FnOnce(&mut Settings)) {
     Settings::update(cx, save, change);
@@ -107,4 +110,44 @@ pub(super) fn range_slider(
 /// A slider with its value shown next to it.
 pub(super) fn labeled_slider(slider: Slider, value: String) -> AnyElement {
     LabeledSlider::new(slider, value).into_any_element()
+}
+
+/// A row of `colors` to pick one from, `selected` ringed, for the setting
+/// `key`.
+pub(super) fn swatches(
+    id: &'static str,
+    key: &'static str,
+    colors: &'static [(Rgb, &str)],
+    selected: Rgb,
+    theme: &Theme,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .gap_1()
+        .children(colors.iter().enumerate().map(|(index, &(color, _))| {
+            div()
+                .id((id, index))
+                .flex_none()
+                .size(SWATCH)
+                .p(controls::INNER_PADDING)
+                .rounded_full()
+                .border_2()
+                .border_color(if color == selected {
+                    theme.accent
+                } else {
+                    transparent_black()
+                })
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size_full()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(rgb(color.0)),
+                )
+                .on_click(move |_, _, cx| set(key, color, cx))
+        }))
+        .into_any_element()
 }

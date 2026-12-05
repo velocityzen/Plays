@@ -1787,6 +1787,10 @@ GradientColor prepare_fill_color(uint tag, uint color_space, Hsla solid,
   GradientColor out;
   if (tag == 0 || tag == 2) {
     out.solid = hsla_to_rgba(solid);
+  } else if (tag == 3) {
+    // Plays: a checkerboard's two colors, as they are.
+    out.color0 = hsla_to_rgba(color0);
+    out.color1 = hsla_to_rgba(color1);
   } else if (tag == 1) {
     out.color0 = hsla_to_rgba(color0);
     out.color1 = hsla_to_rgba(color1);
@@ -1876,6 +1880,13 @@ float4 fill_color(Background background,
         float distance = min(pattern, pattern_period - pattern) - pattern_period * (pattern_width / pattern_height) /  2.0f;
         color = solid_color;
         color.a *= saturate(0.5 - distance);
+        break;
+    }
+    case 3: {
+        // Plays: a checkerboard, the first color in the top left square.
+        float2 square = floor((position - float2(bounds.origin.x, bounds.origin.y))
+            / max(background.gradient_angle_or_pattern_height, 1.0));
+        color = fmod(abs(square.x + square.y), 2.0) < 0.5 ? color0 : color1;
         break;
     }
   }

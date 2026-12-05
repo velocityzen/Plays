@@ -18,7 +18,7 @@ use super::{
     ControlsVisibility, FloatOnTop, FullScreen, GAMMA_RANGE, JPEG_QUALITY_RANGE, MaxResolution,
     PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers,
     ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles, SubtitleArea, SubtitleEdge,
-    SubtitleWeight, ThemeMode, VideoFit, Visualizer,
+    SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, Transparency, VideoFit, Visualizer,
 };
 
 pub const THEMES: [(ThemeMode, &str); 3] = [
@@ -80,6 +80,12 @@ pub const LIVE_RECORDINGS: [(u32, &str); 6] = [
 ];
 
 pub const FITS: [(VideoFit, &str); 2] = [(VideoFit::Contain, "Fit"), (VideoFit::Cover, "Fill")];
+
+pub const TRANSPARENCIES: [(Transparency, &str); 3] = [
+    (Transparency::Checkerboard, "Checkerboard"),
+    (Transparency::Color, "Color"),
+    (Transparency::SeeThrough, "See-through"),
+];
 
 pub const VISUALIZERS: [(Visualizer, &str); 2] =
     [(Visualizer::None, "None"), (Visualizer::Speaker, "Speaker")];
@@ -326,6 +332,18 @@ const FIELDS: &[Field] = &[
         "Tone mapping",
         "Video",
         Kind::Choice(|| choices(&TONE_MAPPINGS)),
+    ),
+    Field::new(
+        "transparency",
+        "Transparency",
+        "Video",
+        Kind::Choice(|| choices(&TRANSPARENCIES)),
+    ),
+    Field::new(
+        "transparency_color",
+        "Transparency color",
+        "Video",
+        Kind::Choice(|| choices(&TRANSPARENCY_COLORS)),
     ),
     Field::new(
         "max_resolution",

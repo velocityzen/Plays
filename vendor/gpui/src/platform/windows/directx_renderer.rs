@@ -317,6 +317,7 @@ impl DirectXRenderer {
                 PrimitiveBatch::Backdrops(_) => Ok(()),
                 // Plays: nor visualizers.
                 PrimitiveBatch::Visualizers(_) => Ok(()),
+                PrimitiveBatch::Holes(_) => Ok(()),
                 // Plays: what's in a blur, or a shape, is drawn as it is.
                 PrimitiveBatch::BlurStart(_)
                 | PrimitiveBatch::BlurCut(_)

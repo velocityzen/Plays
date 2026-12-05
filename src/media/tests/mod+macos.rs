@@ -406,6 +406,7 @@ fn sdr_still(frame: &ffmpeg_next::frame::Video) -> crate::media::still::Still {
             .iter()
             .map(|&[b, g, r, _]| [r, g, b].map(|c| u16::from(c) * 257))
             .collect(),
+        alpha: None,
         hdr: None,
     }
 }

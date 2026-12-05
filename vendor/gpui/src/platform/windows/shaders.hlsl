@@ -45,6 +45,7 @@ struct Background {
     // 0u is Solid
     // 1u is LinearGradient
     // 2u is PatternSlash
+    // 3u is Checkerboard (Plays)
     uint tag;
     // 0u is sRGB linear color
     // 1u is Oklab color
@@ -310,6 +311,10 @@ GradientColor prepare_gradient_color(uint tag, uint color_space, Hsla solid, Lin
     GradientColor output;
     if (tag == 0 || tag == 2) {
         output.solid = hsla_to_rgba(solid);
+    } else if (tag == 3) {
+        // Plays: a checkerboard's two colors, as they are.
+        output.color0 = hsla_to_rgba(colors[0].color);
+        output.color1 = hsla_to_rgba(colors[1].color);
     } else if (tag == 1) {
         output.color0 = hsla_to_rgba(colors[0].color);
         output.color1 = hsla_to_rgba(colors[1].color);
@@ -399,6 +404,13 @@ float4 gradient_color(Background background,
             float distance = min(pattern, pattern_period - pattern) - pattern_period * (pattern_width / pattern_height) /  2.0f;
             color = solid_color;
             color.a *= saturate(0.5 - distance);
+            break;
+        }
+        case 3: {
+            // Plays: a checkerboard, the first color in the top left square.
+            float2 square = floor((position - bounds.origin)
+                / max(background.gradient_angle_or_pattern_height, 1.0));
+            color = fmod(abs(square.x + square.y), 2.0) < 0.5 ? color0 : color1;
             break;
         }
     }

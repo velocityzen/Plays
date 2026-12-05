@@ -930,6 +930,8 @@ pub struct Window {
     pub(crate) client_inset: Option<Pixels>,
     /// Plays: see `set_client_corner_radius`.
     client_corner_radius: Option<Pixels>,
+    /// Plays: see `background_appearance`.
+    background_appearance: WindowBackgroundAppearance,
     #[cfg(any(feature = "inspector", debug_assertions))]
     inspector: Option<Entity<Inspector>>,
 }
@@ -1290,6 +1292,7 @@ impl Window {
             prompt: None,
             client_inset: None,
             client_corner_radius: None,
+            background_appearance: window_background,
             image_cache_stack: Vec::new(),
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
@@ -1845,9 +1848,16 @@ impl Window {
     }
 
     /// Sets the window background appearance.
-    pub fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
+    pub fn set_background_appearance(&mut self, background_appearance: WindowBackgroundAppearance) {
+        self.background_appearance = background_appearance;
         self.platform_window
             .set_background_appearance(background_appearance);
+    }
+
+    /// Plays: the background appearance it opened with, or was given last
+    /// by [`Self::set_background_appearance`].
+    pub fn background_appearance(&self) -> WindowBackgroundAppearance {
+        self.background_appearance
     }
 
     /// Mark the window as dirty at the platform level.
@@ -3097,6 +3107,44 @@ impl Window {
         });
     }
 
+    /// Plays: clear `bounds`, rounded by `corner_radii`, to see through:
+    /// what's drawn under it is taken away, as much as it covers each pixel
+    /// (and the element's opacity), leaving it clear. In a window whose
+    /// background isn't opaque (`set_background_appearance`), what's behind
+    /// the window shows there, and through what's drawn on it as much as
+    /// that is see-through.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_hole(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>) {
+        self.invalidator.debug_assert_paint();
+        self.brush().hole(bounds, corner_radii);
+    }
+
+    /// Plays: the holes the window drew last, for tests: each one's
+    /// bounds.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_holes(&self) -> Vec<Bounds<Pixels>> {
+        let scale_factor = self.scale_factor();
+        self.rendered_frame
+            .scene
+            .holes
+            .iter()
+            .map(|hole| {
+                let bounds = hole.bounds;
+                Bounds::new(
+                    point(
+                        px(bounds.origin.x.0 / scale_factor),
+                        px(bounds.origin.y.0 / scale_factor),
+                    ),
+                    size(
+                        px(bounds.size.width.0 / scale_factor),
+                        px(bounds.size.height.0 / scale_factor),
+                    ),
+                )
+            })
+            .collect()
+    }
+
     /// Plays: the visualizers the window drew last, for tests: each one's
     /// bounds, shader and color, its opacity the element's times the
     /// color's.
@@ -3141,8 +3189,14 @@ impl Window {
     ) -> Vec<(Vec<[Point<Pixels>; 2]>, bool, usize, Option<usize>)> {
         let scale_factor = self.scale_factor();
         let scene = &self.rendered_frame.scene;
-        let glyphs = scene.monochrome_sprites.iter().map(|sprite| sprite.clip_shape);
-        let images = scene.polychrome_sprites.iter().map(|sprite| sprite.clip_shape);
+        let glyphs = scene
+            .monochrome_sprites
+            .iter()
+            .map(|sprite| sprite.clip_shape);
+        let images = scene
+            .polychrome_sprites
+            .iter()
+            .map(|sprite| sprite.clip_shape);
         let quads = scene.quads.iter().map(|quad| quad.clip_shape);
         let shapes = quads.chain(glyphs).chain(images);
         let mut clipped = vec![0; scene.clip_shapes.len()];

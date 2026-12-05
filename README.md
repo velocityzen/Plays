@@ -63,6 +63,8 @@ GPU-accelerated UI framework.
 - Rotate, flip, aspect ratio and crop
 - Gamma for SDR and for HDR
 - Fit or fill
+- Video with alpha (ProRes 4444, say) over a checkerboard, a color, or
+  what's behind the window
 
 ### Tracks and subtitles
 
@@ -94,7 +96,7 @@ GPU-accelerated UI framework.
 
 ### And
 
-- Screenshots at full resolution, HDR as 16-bit PNG
+- Screenshots at full resolution, HDR as 16-bit PNG, alpha kept in PNG
 - A console: format, streams, decoder, dropped frames, A/V offset
 - Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts you can change:
   [docs/keyboard.md](docs/keyboard.md)

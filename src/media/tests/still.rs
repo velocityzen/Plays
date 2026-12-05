@@ -152,6 +152,41 @@ fn hdr_planes_are_kept_or_tone_mapped() {
     assert_eq!(mapped.hdr, None, "tone mapped for an SDR screen");
 }
 
+/// Alpha moved up into 16 bits is stretched to all of them, whatever its
+/// depth.
+#[test]
+fn alpha_is_stretched_to_sixteen_bits() {
+    for depth in [4u8, 8, 10, 12, 16] {
+        let most = (u16::MAX >> (16 - depth)) << (16 - depth);
+        assert_eq!(stretched(most, depth), u16::MAX, "{depth} bits");
+        assert_eq!(stretched(0, depth), 0, "{depth} bits");
+    }
+    assert_eq!(stretched(2048 << 4, 12), 32776);
+}
+
+/// A still of HDR with alpha keeps it, HDR kept or tone mapped; one
+/// without has none.
+#[test]
+fn hdr_with_alpha_keeps_it_kept_or_tone_mapped() {
+    let frame = crate::media::tests::grey_hdr10_444(610, true);
+    for keep_hdr in [true, false] {
+        let still = of_frame(&frame, keep_hdr).unwrap();
+        assert_eq!(still.hdr, keep_hdr.then_some(Transfer::Pq));
+        let alpha = still.alpha.expect("alpha kept");
+        assert_eq!(alpha.len(), 16 * 16);
+        for row in alpha.chunks(16) {
+            assert_eq!([row[0], row[2], row[15]], [0, 65535, 65535], "{keep_hdr}");
+            let half = row[1];
+            assert!(half.abs_diff(32768) < 300, "{half}, keep_hdr: {keep_hdr}");
+        }
+    }
+
+    let opaque = crate::media::tests::grey_hdr10_444(610, false);
+    for keep_hdr in [true, false] {
+        assert_eq!(of_frame(&opaque, keep_hdr).unwrap().alpha, None);
+    }
+}
+
 /// A screenshot of Dolby Vision profile 7 is composed, its enhancement
 /// layer in a track of its own, in a time base of its own, or in the
 /// video's; and, with none there, it's of the base layer as it is.

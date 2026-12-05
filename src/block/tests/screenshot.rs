@@ -21,6 +21,7 @@ pub(super) fn canvas(
             .flat_map(|y| (0..width).map(move |x| (x, y)))
             .map(|(x, y)| pixel(x, y))
             .collect(),
+        alpha: None,
         hdr: None,
     }
 }
@@ -85,6 +86,31 @@ fn frames_the_picture_as_it_shows() {
 }
 
 #[test]
+fn framing_mixes_no_clear_pixels_color_into_its_neighbors() {
+    // Red, opaque, around green, clear, framed two pixels wide: each is a
+    // quarter of the way from red to the green, so red, three quarters
+    // opaque, not brown.
+    let mut picture = canvas(
+        3,
+        1,
+        |x, _| if x == 1 { [0, 65535, 0] } else { [65535, 0, 0] },
+    );
+    picture.alpha = Some(vec![65535, 0, 65535]);
+    let framing = Framing::new((2, 1), Orientation::UPRIGHT, &Adjustments::default()).unwrap();
+    let framed = picture.framed(&framing);
+    assert_eq!(framed.pixels, [[65535, 0, 0]; 2]);
+    assert_eq!(framed.alpha, Some(vec![49151; 2]));
+    // Nothing shows where nothing's opaque.
+    let mut clear = canvas(3, 1, |_, _| [65535; 3]);
+    clear.alpha = Some(vec![0; 3]);
+    let framed = clear.framed(&framing);
+    assert_eq!(
+        (framed.pixels, framed.alpha),
+        (vec![[0; 3]; 2], Some(vec![0; 2]))
+    );
+}
+
+#[test]
 fn subtitles_are_laid_over_the_picture_as_they_cover_it() {
     let half = 32768;
     let mut picture = canvas(3, 1, |_, _| [half; 3]);
@@ -103,6 +129,30 @@ fn subtitles_are_laid_over_the_picture_as_they_cover_it() {
     );
     assert_eq!(picture.pixels[1], [half; 3]);
     assert_eq!(picture.pixels[2], [65535; 3]);
+}
+
+#[test]
+fn subtitles_over_clear_video_make_it_as_opaque_as_they_are() {
+    let half = 32768;
+    let mut picture = canvas(3, 1, |_, _| [65535, 0, 0]);
+    // Clear, half opaque, clear.
+    picture.alpha = Some(vec![0, half, 0]);
+    // White covering half of the first two pixels, premultiplied; nothing.
+    picture.lay_over(&[[0.5; 4], [0.5; 4], [0.0; 4]]);
+    let alpha = picture.alpha.as_ref().unwrap();
+    // Over nothing, only the subtitle shows, half opaque.
+    assert_eq!(picture.pixels[0], [65535; 3]);
+    assert_eq!(alpha[0], half);
+    // Over red half opaque: three quarters opaque, white twice the red.
+    let [red, green, blue] = picture.pixels[1].map(|c| f32::from(c) / 65535.0);
+    assert!(
+        (red - 1.0).abs() < 1e-3 && (green - 2.0 / 3.0).abs() < 1e-3,
+        "{red} {green}"
+    );
+    assert_eq!(green, blue);
+    // Half of the rest of 32768 of 65535: 49151.5.
+    assert_eq!(alpha[1], 49152);
+    assert_eq!((picture.pixels[2], alpha[2]), ([65535, 0, 0], 0));
 }
 
 #[test]
@@ -181,6 +231,59 @@ fn encodes_png_and_jpeg() {
     let jpeg = picture.encode(&jpeg_settings).unwrap();
     let decoded = image::load_from_memory(&jpeg).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (16, 8));
+}
+
+#[test]
+fn encodes_alpha_in_png_and_lays_jpeg_over_black() {
+    // White, clear on the left, opaque on the right.
+    let mut picture = canvas(16, 8, |_, _| [65535; 3]);
+    picture.alpha = Some(
+        (0..16 * 8)
+            .map(|at| if at % 16 < 8 { 0 } else { 65535 })
+            .collect(),
+    );
+    let read = |bytes: Vec<u8>| {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        (reader.info().clone(), pixels)
+    };
+    let (info, pixels) = read(picture.encode(&ScreenshotSettings::default()).unwrap());
+    assert_eq!(
+        (info.color_type, info.bit_depth),
+        (png::ColorType::Rgba, png::BitDepth::Eight)
+    );
+    assert_eq!(&pixels[..4], &[255, 255, 255, 0]);
+    assert_eq!(&pixels[15 * 4..16 * 4], &[255; 4]);
+
+    picture.hdr = Some(Transfer::Pq);
+    let (info, pixels) = read(picture.encode(&ScreenshotSettings::default()).unwrap());
+    assert_eq!(
+        (info.color_type, info.bit_depth),
+        (png::ColorType::Rgba, png::BitDepth::Sixteen)
+    );
+    assert!(info.coding_independent_code_points.is_some());
+    assert_eq!(&pixels[..8], &[255, 255, 255, 255, 255, 255, 0, 0]);
+    assert_eq!(&pixels[15 * 8..16 * 8], &[255; 8]);
+
+    picture.hdr = None;
+    let jpeg_settings = ScreenshotSettings {
+        format: ScreenshotFormat::Jpeg,
+        ..ScreenshotSettings::default()
+    };
+    let jpeg = image::load_from_memory(&picture.encode(&jpeg_settings).unwrap())
+        .unwrap()
+        .to_rgb8();
+    assert!(
+        jpeg.get_pixel(1, 4).0.iter().all(|&c| c < 8),
+        "clear is black"
+    );
+    assert!(
+        jpeg.get_pixel(14, 4).0.iter().all(|&c| c > 247),
+        "opaque is white"
+    );
 }
 
 #[gpui::test]

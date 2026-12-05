@@ -29,6 +29,30 @@ fn runs_over_rows_with_padding() {
     assert!(out[out.len() - 4] > 230);
 }
 
+#[test]
+fn tone_mapping_keeps_alpha() {
+    let mapper = ToneMapper::new(Transfer::Pq);
+    let (width, height, stride) = (2, 70, 2 * 8 + 6);
+    let mut data = vec![0u8; stride * height];
+    // Each row's first pixel PQ reference white and clear, its second
+    // black and half opaque.
+    let white = ((0.5806f32 * 65535.0).round() as u16).to_le_bytes();
+    for y in 0..height {
+        let row = &mut data[y * stride..];
+        for i in 0..3 {
+            row[2 * i..][..2].copy_from_slice(&white);
+        }
+        row[14..16].copy_from_slice(&32768u16.to_le_bytes());
+    }
+    let out = tone_mapped_with_alpha(&mapper, &data, stride, width, height);
+    assert_eq!(out.len(), width * height * 4);
+    for pixel in out.as_chunks::<8>().0 {
+        assert!(pixel[..3].iter().all(|&c| c > 230), "{pixel:?}");
+        assert_eq!(pixel[3], 0);
+        assert_eq!(pixel[4..], [0, 0, 0, 128]);
+    }
+}
+
 /// A curve as `ignore/DVprofile10.mkv`'s HDR10+ gives it: made for 500
 /// nits, for a scene of 5,638.
 fn sample_curve() -> SceneCurve {
