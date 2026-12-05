@@ -130,11 +130,12 @@ fn a_block_beside_a_see_through_one_keeps_its_black(cx: &mut TestAppContext) {
     };
     assert!(testing::wait_until(&mut cx, |cx| players(cx).len() == 2));
     let blocks: [_; 2] = players(&cx).try_into().expect("two blocks");
+    // Each a frame or two long, one may end before the other starts.
     assert!(testing::wait_until(&mut cx, |cx| {
-        testing::all_started(window, 2, cx)
-            && blocks
-                .iter()
-                .all(|block| block.read_with(cx, |view, _| view.player().frame().is_some()))
+        testing::tick(window, cx);
+        blocks
+            .iter()
+            .all(|block| block.read_with(cx, |view, _| view.player().frame().is_some()))
     }));
     let views = blocks.map(|block| testing::view_of(window, &block, &cx));
     let painted = |cx: &mut VisualTestContext| {

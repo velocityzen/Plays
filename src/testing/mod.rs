@@ -194,6 +194,18 @@ fn draw(cx: &mut VisualTestContext) {
 /// the test platform does only when asked. One set to play starts once
 /// what it plays from is there.
 pub fn all_started(window: PlayerWindowHandle, count: usize, cx: &mut TestAppContext) -> bool {
+    tick(window, cx);
+    window
+        .read_with(cx, |player_window, cx| {
+            let players = player_window.players();
+            players.len() == count && players.iter().all(|block| block.read(cx).has_started())
+        })
+        .unwrap()
+}
+
+/// Tick every block in `window`, as the window does while it doesn't
+/// draw, which the test platform does only when asked.
+pub fn tick(window: PlayerWindowHandle, cx: &mut TestAppContext) {
     window
         .view()
         .update(cx, |view, _, cx| {
@@ -202,12 +214,6 @@ pub fn all_started(window: PlayerWindowHandle, count: usize, cx: &mut TestAppCon
             }
         })
         .unwrap();
-    window
-        .read_with(cx, |player_window, cx| {
-            let players = player_window.players();
-            players.len() == count && players.iter().all(|block| block.read(cx).has_started())
-        })
-        .unwrap()
 }
 
 /// What draws `block` in `window`.
