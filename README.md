@@ -15,6 +15,7 @@ GPU-accelerated UI framework.
 - [Command line](#command-line)
 - [Limitations](#limitations)
 - [Working on Plays](#working-on-plays)
+- [Sponsoring](#sponsoring)
 
 ## Features
 
@@ -246,3 +247,8 @@ not on that system (—):
   playback, its folders, and how things are named.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building it on macOS and Linux,
   tests, smoke runs and conventions.
+
+## Sponsoring
+
+If Plays is useful to you, you can
+[sponsor its development on GitHub](https://github.com/sponsors/velocityzen).
