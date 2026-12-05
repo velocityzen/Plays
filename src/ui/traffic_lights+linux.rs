@@ -1,4 +1,6 @@
+use std::time::Duration;
+
 use gpui::Window;
 
 /// Nothing: there are no traffic lights.
-pub fn set_visible(_: &Window, _: bool) {}
+pub fn set_visible(_: &Window, _: bool, _: Duration) {}

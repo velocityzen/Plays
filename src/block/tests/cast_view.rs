@@ -19,7 +19,7 @@ fn the_cast_button_says_nothing_over_its_menu(cx: &mut TestAppContext) {
         .unwrap();
     testing::says_nothing_over_its_menu(&mut cx, "cast", "screen-0", &["Play On"], |cx, open| {
         view.update(cx, |view, cx| {
-            view.controls.cast_open = open;
+            view.controls.cast_menu.set_open(open, cx);
             cx.notify();
         });
         cx.run_until_parked();

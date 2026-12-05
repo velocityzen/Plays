@@ -26,6 +26,7 @@ use crate::app::updates;
 use crate::block::{Block, BlockView};
 use crate::block::{Graveyard, update_note};
 use crate::settings::Settings;
+use crate::ui::fade::{Fade, Fades};
 use crate::ui::frame::{framed, handles_only};
 use crate::ui::theme::Theme;
 use crate::ui::theme::layout::DROP_GLOW;
@@ -261,7 +262,9 @@ impl Render for PlayerWindowView {
             self.toolbar.over_video = false;
         }
         let now = Instant::now();
-        self.drop_glow.show(dropping, now);
+        // Quick, both ways.
+        let fades = Fades::both(QUICK);
+        self.drop_glow.show(dropping, now, fades);
         let glow = self.drop_glow.at(now);
         if self.drop_glow.fading(now) {
             window.request_animation_frame();
@@ -380,56 +383,6 @@ fn drop_glow(color: Hsla) -> Div {
         .child(down().right_0().bg(right))
         .child(across().bottom_0().bg(bottom))
         .child(down().left_0().bg(left))
-}
-
-/// How far something is in, from 0 (gone) to 1, as it fades in or out
-/// over `QUICK`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Fade {
-    /// Whether it's fading in, or out.
-    shown: bool,
-    /// How far in it was as it set off that way, and when; none before it
-    /// first does.
-    from: f32,
-    since: Option<Instant>,
-}
-
-impl Fade {
-    /// How far in it is at `now`.
-    pub(super) fn at(&self, now: Instant) -> f32 {
-        let since = self
-            .since
-            .map_or(Duration::MAX, |since| now.saturating_duration_since(since));
-        faded(self.from, self.shown, since)
-    }
-
-    /// Fade in, or out, from as far as it's got at `now`.
-    pub(super) fn show(&mut self, shown: bool, now: Instant) {
-        if shown != self.shown {
-            *self = Self {
-                shown,
-                from: self.at(now),
-                since: Some(now),
-            };
-        }
-    }
-
-    /// Whether it's still on its way in or out at `now`.
-    pub(super) fn fading(&self, now: Instant) -> bool {
-        self.at(now) != if self.shown { 1. } else { 0. }
-    }
-}
-
-/// How far in something is that set off from `from` toward in (`shown`)
-/// or out `elapsed` ago: the whole way takes `QUICK`, and part of
-/// it that part.
-pub(super) fn faded(from: f32, shown: bool, elapsed: Duration) -> f32 {
-    let step = elapsed.as_secs_f32() / QUICK.as_secs_f32();
-    if shown {
-        (from + step).min(1.)
-    } else {
-        (from - step).max(0.)
-    }
 }
 
 #[cfg(test)]

@@ -309,7 +309,7 @@ fn a_block_plays_through_an_output_of_its_own(cx: &mut TestAppContext) {
 
     // A block popped out takes its device along.
     let before = cx.windows();
-    hover(&mut cx, "block-0");
+    hover(&mut cx, "block-1");
     click(&mut cx, "pop-out");
     cx.run_until_parked();
     let popped = cx

@@ -672,6 +672,35 @@ pub(crate) struct TooltipBounds {
     bounds: Bounds<Pixels>,
 }
 
+/// Plays: the tooltip last shown, fading in as it shows and out once it
+/// goes, where it was, as the app's `tooltip_fades` said as it set off.
+struct TooltipFade {
+    view: AnyView,
+    bounds: Bounds<Pixels>,
+    /// Whether it's fading in or out, from how far in it was as it set off
+    /// that way, and when, and how long all the way would take.
+    shown: bool,
+    from: f32,
+    since: Instant,
+    over: Duration,
+}
+
+impl TooltipFade {
+    /// How far in it is at `now`, from 0 (gone) to 1.
+    fn opacity(&self, now: Instant) -> f32 {
+        let step = if self.over.is_zero() {
+            1.
+        } else {
+            now.saturating_duration_since(self.since).as_secs_f32() / self.over.as_secs_f32()
+        };
+        if self.shown {
+            (self.from + step).min(1.)
+        } else {
+            (self.from - step).max(0.)
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct TooltipRequest {
     id: TooltipId,
@@ -903,6 +932,8 @@ pub struct Window {
     next_hitbox_id: HitboxId,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
+    /// Plays: the tooltip last shown, as it fades in or out.
+    tooltip_fade: Option<TooltipFade>,
     next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
@@ -1270,6 +1301,7 @@ impl Window {
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
+            tooltip_fade: None,
             dirty_views: FxHashSet::default(),
             focus_listeners: SubscriberSet::new(),
             focus_lost_listeners: SubscriberSet::new(),
@@ -2173,15 +2205,66 @@ impl Window {
             prompt_element.paint(self, cx);
         } else if let Some(mut drag_element) = active_drag_element {
             drag_element.paint(self, cx);
-        } else if let Some(mut tooltip_element) = tooltip_element {
-            tooltip_element.paint(self, cx);
+        } else if let Some((mut tooltip_element, opacity)) = tooltip_element {
+            self.with_element_opacity(Some(opacity), |window| tooltip_element.paint(window, cx));
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);
     }
 
-    fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
+    /// Plays: the tooltip showing, and how far in it is, fading in as it
+    /// shows; once it goes, it fades out where it was, taking nothing.
+    fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<(AnyElement, f32)> {
+        let (fades, now) = (cx.tooltip_fades, Instant::now());
+        let element = match self.prepaint_requested_tooltip(cx) {
+            Some((element, view, bounds)) => {
+                // Shown already, it carries on fading in; not, it sets off.
+                let (from, since, over) = match &self.tooltip_fade {
+                    Some(fade) if fade.shown => (fade.from, fade.since, fade.over),
+                    _ => (0., now, fades.0),
+                };
+                self.tooltip_fade = Some(TooltipFade {
+                    view,
+                    bounds,
+                    shown: true,
+                    from,
+                    since,
+                    over,
+                });
+                element
+            }
+            None => {
+                let fade = self.tooltip_fade.as_mut()?;
+                if fade.shown {
+                    fade.from = fade.opacity(now);
+                    fade.shown = false;
+                    fade.since = now;
+                    fade.over = fades.1;
+                }
+                if fade.opacity(now) == 0. {
+                    self.tooltip_fade = None;
+                    return None;
+                }
+                let (view, origin) = (fade.view.clone(), fade.bounds.origin);
+                let mut element = view.into_any();
+                element.layout_as_root(AvailableSpace::min_size(), self, cx);
+                self.with_absolute_element_offset(origin, |window| element.prepaint(window, cx));
+                element
+            }
+        };
+        let fade = self.tooltip_fade.as_ref()?;
+        let opacity = fade.opacity(now);
+        if opacity < 1. || !fade.shown {
+            self.on_next_frame(|window, _| window.refresh());
+        }
+        Some((element, opacity))
+    }
+
+    fn prepaint_requested_tooltip(
+        &mut self,
+        cx: &mut App,
+    ) -> Option<(AnyElement, AnyView, Bounds<Pixels>)> {
         // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
         for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
             let Some(Some(tooltip_request)) = self
@@ -2251,7 +2334,7 @@ impl Window {
                 id: tooltip_request.id,
                 bounds: tooltip_bounds,
             });
-            return Some(element);
+            return Some((element, tooltip_request.tooltip.view, tooltip_bounds));
         }
         None
     }

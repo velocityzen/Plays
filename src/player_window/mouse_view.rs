@@ -13,6 +13,7 @@ use gpui::{
 
 use super::{PlayerWindowView, TOOLBAR, toolbar_view};
 use crate::settings::{ControlsVisibility, Settings};
+use crate::ui::fade::Fades;
 use crate::ui::theme::motion::MOUSE_IDLE;
 use crate::ui::traffic_lights;
 
@@ -159,7 +160,9 @@ impl PlayerWindowView {
                 || !self.player_window.read(cx).any_playing(cx));
         if show != self.traffic_lights_shown {
             self.traffic_lights_shown = show;
-            traffic_lights::set_visible(window, show);
+            let fades = Fades::get(cx);
+            let over = if show { fades.fade_in } else { fades.fade_out };
+            traffic_lights::set_visible(window, show, over);
         }
     }
 }

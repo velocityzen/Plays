@@ -7,12 +7,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EventEmitter,
-    Hsla, MouseButton, MouseMoveEvent, Pixels, Point, SharedString, Stateful, Subscription, Window,
-    black, div,
+    AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
+    EventEmitter, HitboxBehavior, Hsla, MouseButton, MouseMoveEvent, Pixels, Point, Stateful,
+    Subscription, Window, black, canvas, div,
 };
 use subtitles::{CueContent, Showing};
 
@@ -30,6 +31,7 @@ use crate::settings::{
     ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency, VideoFit,
 };
 use crate::ui::components::Panel;
+use crate::ui::fade::{Fade, Fades};
 use crate::ui::theme::Theme;
 use crate::ui::theme::motion::{LEVEL_FALLOFF, OSD_DURATION};
 
@@ -98,6 +100,15 @@ pub struct BlockView {
     pub(super) layout: BlockLayout,
     pub(super) header: BlockHeaderView,
     pub(super) controls: BlockControlsView,
+    /// The mouse is over the block, as last drawn: the header and controls
+    /// show while it is (`watch_hover`).
+    pub(super) hovered: bool,
+    /// How far in the header and controls are, fading as they show and
+    /// hide.
+    bars: Fade,
+    /// How far in what's over the video is, fading out as its window shows
+    /// video only and in after.
+    overlays: Fade,
     /// Where the picture was pressed, while that may yet move the window.
     pub(super) window_press: Option<Point<Pixels>>,
     /// Drawing it panicked, while the file it had opened then (counted by
@@ -159,6 +170,9 @@ impl BlockView {
             },
             header: BlockHeaderView::default(),
             controls: BlockControlsView::default(),
+            hovered: false,
+            bars: Fade::default(),
+            overlays: Fade::new(true),
             window_press: None,
             drawing_failed: None,
             see_through: false,
@@ -199,12 +213,12 @@ impl BlockView {
                 }
                 self.drawn = None;
                 self.level = 0.0;
-                self.controls.tracks_open = false;
+                self.controls.tracks_menu.close_now();
                 cx.notify();
             }
             BlockEvent::PictureInPicture(false) => self.close_picture_in_picture(cx),
             BlockEvent::CastTo => {
-                self.controls.cast_open = false;
+                self.controls.cast_menu.set_open(false, cx);
                 cx.notify();
             }
             // It opens from the window the block is in, once the event is
@@ -371,39 +385,34 @@ impl BlockView {
     }
 
     /// How far up `block` its subtitles keep clear of, for the controls
-    /// while they show: none while they're hidden.
+    /// while they show, and as they fade out with all over the video:
+    /// none while they're hidden.
     pub(super) fn clearance(&self, block: &Block) -> Pixels {
         let live = block.player().info().is_some_and(|info| info.live);
-        controls_view::clearance(self.over_video(block).controls, live)
+        let shown = block.over_video().controls && self.overlays.at(Instant::now()) > 0.;
+        controls_view::clearance(shown, live)
     }
 }
 
 /// Whether the header and controls show: always while pinned, otherwise
-/// while the mouse is over the block, and not resting off them.
+/// while the mouse is over the block, and not resting off them; and how
+/// far in they are, fading as they show and hide.
 pub(super) struct Reveal {
     pub(super) pinned: bool,
     pub(super) mouse_in_window: bool,
-    /// The block's hover group.
-    pub(super) group: SharedString,
+    /// From 0 (gone) to 1.
+    pub(super) opacity: f32,
+    /// They're drawn: while they're in at all, or may come in before the
+    /// block is drawn again, with the mouse in the window and not resting
+    /// off them, which moving it ends, laying the block out again
+    /// (`BlockView::set_layout`); not once the window shows video only.
+    pub(super) drawn: bool,
 }
 
 impl Reveal {
-    /// Whether they may show before the block is drawn again: not with the
-    /// mouse resting off them or away, which moving it ends, laying the
-    /// block out again (`BlockView::set_layout`).
-    pub(super) fn can_show(&self) -> bool {
-        self.pinned || self.mouse_in_window
-    }
-
-    /// `el`, a bar drawn while it `can_show`: showing while pinned,
-    /// otherwise while the mouse is over the block.
+    /// `el`, a bar, as far in as they are.
     pub(super) fn apply(&self, el: Div) -> Div {
-        if self.pinned {
-            el
-        } else {
-            el.opacity(0.)
-                .group_hover(self.group.clone(), |style| style.opacity(1.))
-        }
+        el.opacity(self.opacity)
     }
 }
 
@@ -438,7 +447,7 @@ impl BlockView {
             self.header.hovered = false;
         }
         if !shown.controls {
-            self.controls.close();
+            self.controls.close(cx);
         }
 
         let entity = self.block.clone();
@@ -465,24 +474,19 @@ impl BlockView {
             && player.is_buffering()
             && player.is_network()
             && (has_video || info.as_ref().is_some_and(|i| !i.has_video));
-        let reveal = Reveal {
-            pinned,
-            mouse_in_window,
-            group: format!("block-{}", cx.entity_id()).into(),
-        };
+        let (reveal, overlays) = self.fade(pinned, mouse_in_window, window, cx);
 
         let bars = self.render_bars(block, &reveal, info.as_deref(), &theme, window, cx);
-        let osd = self.render_osd(block, window, cx);
+        let osd = self.render_osd(block, overlays, window, cx);
         let console = self.render_console(block);
         let skip = (block.skip_now(cx))
-            .filter(|_| !layout.video_only)
-            .map(|skip| self.render_skip(block, skip, cx));
+            .filter(|_| overlays > 0.)
+            .map(|skip| self.render_skip(block, skip, overlays, cx));
 
         let surface = self.render_surface(block, window, cx);
 
         div()
             .id("player")
-            .group(reveal.group.clone())
             .when(hide_pointer, |this| this.cursor(CursorStyle::None))
             .relative()
             .size_full()
@@ -500,6 +504,7 @@ impl BlockView {
                     cx.emit(BlockViewEvent::Activate);
                 }
             }))
+            .child(watch_hover(self.hovered, cx))
             // Black around a picture, but nothing at all around one that
             // shows what's behind the window, so that all of it does.
             .when(!self.see_through, |this| {
@@ -539,9 +544,39 @@ impl BlockView {
             })
     }
 
+    /// The bars fading in and out as they show and hide, `pinned` or with
+    /// the mouse over the block, and with them all over the video as its
+    /// window shows video only: how they show, and how far in all over the
+    /// video is. It asks for the next frame while either fades.
+    fn fade(
+        &mut self,
+        pinned: bool,
+        mouse_in_window: bool,
+        window: &Window,
+        cx: &App,
+    ) -> (Reveal, f32) {
+        let (now, fades) = (Instant::now(), Fades::get(cx));
+        self.overlays.show(!self.layout.video_only, now, fades);
+        self.bars
+            .show(pinned || (mouse_in_window && self.hovered), now, fades);
+        if self.overlays.fading(now) || self.bars.fading(now) {
+            window.request_animation_frame();
+        }
+        let overlays = self.overlays.at(now);
+        let opacity = self.bars.at(now) * overlays;
+        let reveal = Reveal {
+            pinned,
+            mouse_in_window,
+            opacity,
+            drawn: overlays > 0. && (opacity > 0. || mouse_in_window),
+        };
+        (reveal, overlays)
+    }
+
     /// The header and the controls, those Settings has shown over the
-    /// video: one hidden isn't drawn, nor are they while they can't show,
-    /// each frame it plays; nor is the mouse on them meanwhile.
+    /// video: one hidden isn't drawn, nor are they while they're gone, each
+    /// frame it plays; nor is the mouse on them meanwhile. Fading out as
+    /// the window shows video only, they're as they were.
     fn render_bars(
         &mut self,
         block: &Block,
@@ -551,12 +586,12 @@ impl BlockView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        if !reveal.can_show() {
+        if !reveal.drawn {
             self.header.hovered = false;
             self.controls.hovered = false;
             return Vec::new();
         }
-        let (shown, show_titles) = (self.over_video(block), cx.global::<Settings>().show_titles);
+        let (shown, show_titles) = (block.over_video(), cx.global::<Settings>().show_titles);
         let header = shown.top_bar.then(|| {
             self.header.render(
                 block,
@@ -701,6 +736,42 @@ impl BlockView {
             },
         )
     }
+}
+
+/// Keeps the view's `hovered` as the mouse is over the block, however it
+/// came to be or stopped being: over it as it moves, as the block is laid
+/// out again under it, and as a menu's backdrop comes over it or goes, as
+/// each frame is drawn. Under all the block draws, it fills it.
+fn watch_hover(hovered: bool, cx: &Context<BlockView>) -> impl IntoElement {
+    let view = cx.entity().downgrade();
+    let set = move |now: bool, cx: &mut App| {
+        view.update(cx, |view, cx| {
+            if view.hovered != now {
+                view.hovered = now;
+                cx.notify();
+            }
+        })
+        .ok();
+    };
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, cx| {
+            if hitbox.is_hovered(window) != hovered {
+                let set = set.clone();
+                let now = hitbox.is_hovered(window);
+                cx.defer(move |cx| set(now, cx));
+            }
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) != hovered {
+                    set(hitbox.is_hovered(window), cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// A ring round the block the keys went to, over everything in it.

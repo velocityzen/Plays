@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ use crate::media::Source;
 use crate::media::chapters::Part;
 use crate::media::tests::made::{kept, made_in};
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
+use crate::settings::{PanelLook, Settings};
 use crate::testing::{self, fixture};
 
 /// `from`, copied as `name` in the media made for the tests, and again
@@ -149,7 +150,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     testing::drag_by(&mut cx, "skip", point(px(-40.), px(-30.)));
     let view = testing::view_of(window, &block, &cx);
     assert_eq!(view.read_with(&cx, |view, _| view.window_moves), 0);
-    // Showing video only, it isn't there to press.
+    // Showing video only, it fades out, and then isn't there to press.
     let video_only = |on, cx: &mut VisualTestContext| {
         window
             .update(cx, |player_window, window, cx| {
@@ -158,6 +159,19 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
             .unwrap();
         cx.run_until_parked();
     };
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    testing::fade_over(&mut cx, testing::SLOWLY);
+    let shown = testing::find(&mut cx, "skip-note");
+    video_only(true, &mut cx);
+    assert_eq!(
+        testing::find(&mut cx, "skip-note"),
+        shown,
+        "above the controls as they fade out too"
+    );
+    let going = testing::opacity_at(&mut cx, shown.center());
+    assert!(going < 1. && going > 0.9, "{going}: fading out");
+    testing::fade_over(&mut cx, Duration::ZERO);
+    video_only(false, &mut cx);
     video_only(true, &mut cx);
     assert!(!testing::shows(&mut cx, "skip"), "showing video only");
     video_only(false, &mut cx);

@@ -28,7 +28,6 @@ mod windows;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::{
     AnyWindowHandle, AppContext, Background, Bounds, Entity, EntityId, ExternalPaths,
@@ -38,7 +37,7 @@ use gpui::{
 
 use super::fit::FIT_POLL;
 use super::place::Place;
-use super::player_window_view::{Fade, drop_glow_edges, faded};
+use super::player_window_view::drop_glow_edges;
 use super::{PlayerWindow, TOOLBAR_SPACE, toolbar_space};
 use crate::api::Run;
 use crate::api::commands::window::show_on_screen;
@@ -1583,36 +1582,6 @@ fn files_dragged_over_blocks_glow_in_from_the_edges_till_dragged_out(cx: &mut Te
     assert!(frame_once_faded(&mut cx));
     assert!(!lit_up(&mut cx), "gone once they're dragged out");
     assert_eq!(blocks(&mut cx), before);
-}
-
-/// The glow fades all the way in or out over `QUICK`, and, turned
-/// back partway, goes back at the same pace from where it got to.
-#[test]
-fn the_drop_glow_fades_in_and_out_at_one_pace() {
-    let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
-    let (half, quarter) = (QUICK / 2, QUICK / 4);
-    assert!(near(faded(0., true, half), 0.5));
-    assert_eq!(faded(0., true, QUICK * 2), 1.);
-    assert!(near(faded(1., false, quarter), 0.75));
-    assert_eq!(faded(0.5, false, QUICK), 0.);
-
-    let mut fade = Fade::default();
-    let start = Instant::now();
-    assert_eq!(fade.at(start), 0., "gone till shown");
-    assert!(!fade.fading(start));
-    fade.show(true, start);
-    assert!(fade.fading(start + quarter));
-    assert!(near(fade.at(start + half), 0.5));
-    fade.show(false, start + half);
-    assert!(
-        near(fade.at(start + half + quarter), 0.25),
-        "out from halfway"
-    );
-    assert_eq!(fade.at(start + QUICK), 0.);
-    assert!(!fade.fading(start + QUICK));
-    fade.show(true, start + QUICK);
-    assert_eq!(fade.at(start + QUICK * 2), 1.);
-    assert!(!fade.fading(start + QUICK * 2));
 }
 
 /// Files dragged over an empty window glow in from its edges too, as over

@@ -7,8 +7,9 @@ use crate::ui::theme::{overlay, panel};
 /// What a control does, said while the mouse rests on it: a note centered
 /// under the control (over it, with no room under it) with its name, and
 /// its keys after it, dimmer, if it has any. gpui shows it after the mouse
-/// has rested a second, keeps it inside the window, and takes it away (or
-/// keeps it from showing) on a click or a scroll; give it to a
+/// has rested a second, keeps it inside the window, fades it in and out as
+/// the app's `Fades` say, and takes it away (or keeps it from showing) on
+/// a click or a scroll; give it to a
 /// control with [`Button::tooltip`](super::Button::tooltip), or to
 /// anything with an id with [`Tooltip::view`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,3 +70,7 @@ impl Render for Tooltip {
         .id("tooltip")
     }
 }
+
+#[cfg(test)]
+#[path = "tests/tooltip.rs"]
+mod tests;

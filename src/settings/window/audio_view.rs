@@ -171,11 +171,11 @@ fn device_picker(
             .on_click(cx.listener(open_devices)),
     )
     .anchor(Corner::TopRight, point(DEVICE_BUTTON_WIDTH, MENU_TOP))
-    .when(view.device_menu, |this| {
-        this.menu(device_menu(s, theme, cx))
+    .when(view.device_menu.drawn(), |this| {
+        this.menu(device_menu(s, theme, cx), view.device_menu)
     })
     .on_dismiss(cx.listener(|view, _, _, cx| {
-        view.device_menu = false;
+        view.device_menu.set_open(false, cx);
         cx.notify();
     }))
     .into_any_element()
@@ -216,7 +216,7 @@ fn device_menu(s: &Settings, theme: &Theme, cx: &mut Context<SettingsView>) -> i
                 })
                 .mx_1()
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    view.device_menu = false;
+                    view.device_menu.set_open(false, cx);
                     // As the Audio menu picks it.
                     window.dispatch_action(Box::new(output::set_device(device.as_ref())), cx);
                     cx.notify();
@@ -241,7 +241,7 @@ fn open_devices(
     // Outputs come and go: list them again, and show them as they were
     // meanwhile.
     AudioEngine::list_devices(cx);
-    view.device_menu = true;
+    view.device_menu.set_open(true, cx);
     cx.notify();
 }
 

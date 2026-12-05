@@ -36,7 +36,7 @@ impl BlockView {
     /// Close the menu, and cast to `device` (`cast.to`), or play here again
     /// (`cast.stop`).
     fn send_cast(&mut self, device: Option<&Device>, cx: &mut Context<Self>) {
-        self.controls.cast_open = false;
+        self.controls.cast_menu.set_open(false, cx);
         cx.notify();
         self.send_run(cast::to(device), cx);
     }
@@ -112,12 +112,15 @@ impl BlockControlsView {
         let button = Button::icon("cast", "cast")
             .overlay()
             // Not over its menu.
-            .when(!self.cast_open, |button| button.tooltip("Play On"))
+            .when(!self.cast_menu.is_open(), |button| {
+                button.tooltip("Play On")
+            })
             .selected(block.plays_elsewhere(cx))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.controls.cast_open = !this.controls.cast_open;
+                let open = !this.controls.cast_menu.is_open();
+                this.controls.cast_menu.set_open(open, cx);
                 // As Linux doesn't say when outputs come and go.
-                if this.controls.cast_open {
+                if open {
                     AudioEngine::list_devices(cx);
                 }
                 cx.notify();
@@ -125,8 +128,8 @@ impl BlockControlsView {
         Some(
             Popover::new("cast-backdrop", button)
                 .anchor(Corner::BottomRight, TRACK_MENU_OFFSET)
-                .when(self.cast_open, |this| {
-                    this.menu(render_cast_menu(block, choices, theme, cx))
+                .when(self.cast_menu.drawn(), |this| {
+                    this.menu(render_cast_menu(block, choices, theme, cx), self.cast_menu)
                 })
                 .on_dismiss(cx.listener(close_cast_menu))
                 .into_any_element(),
@@ -247,7 +250,7 @@ fn render_video_on(
         .detail(div().text_xs().child("Full screen"))
         .mx_1()
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.controls.cast_open = false;
+            this.controls.cast_menu.set_open(false, cx);
             window.dispatch_action(Box::new(windows::show_on_screen(screen.id)), cx);
             cx.notify();
         }));
@@ -427,7 +430,7 @@ fn sound_row(
         return row.on_click(cx.listener(close_menu)).into_any_element();
     }
     row.on_click(cx.listener(move |view, _, _, cx| {
-        view.controls.cast_open = false;
+        view.controls.cast_menu.set_open(false, cx);
         if view.block.read(cx).casting().is_some() {
             view.send_run(cast::to(None), cx);
         }
@@ -439,7 +442,7 @@ fn sound_row(
 
 /// Clicks on what's picked already close the menu, and do nothing else.
 fn close_menu(view: &mut BlockView, _: &ClickEvent, _: &mut Window, cx: &mut Context<BlockView>) {
-    view.controls.cast_open = false;
+    view.controls.cast_menu.set_open(false, cx);
     cx.notify();
 }
 
@@ -450,7 +453,7 @@ fn close_cast_menu(
     _: &mut Window,
     cx: &mut Context<BlockView>,
 ) {
-    view.controls.cast_open = false;
+    view.controls.cast_menu.set_open(false, cx);
     cx.notify();
 }
 

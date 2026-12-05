@@ -746,6 +746,12 @@ no anchor, and go by the mouse, as before. A click keeps a tooltip still
 waiting from showing, as it takes one away
 (`clear_active_tooltip_if_not_hoverable`).
 
+`src/window.rs`, `src/app.rs`: a tooltip fades in as it shows, and out
+where it was once it goes, taking nothing meanwhile (`TooltipFade`), over
+the times `App::set_tooltip_fades` sets each way, from as far as it got
+and at the pace it set off at; with none set, it shows and goes at once,
+as before.
+
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.
 

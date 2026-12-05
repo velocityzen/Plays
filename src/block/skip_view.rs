@@ -23,8 +23,15 @@ use crate::ui::theme::{controls, overlay, panel};
 
 impl BlockView {
     /// Skip's button, as `skip` is, with the countdown before it while it
-    /// counts down. Presses on it don't reach the picture under it.
-    pub(super) fn render_skip(&self, block: &Block, skip: Skip, cx: &Context<Self>) -> Div {
+    /// counts down, `overlays` as far in as all over the video is. Presses
+    /// on it don't reach the picture under it.
+    pub(super) fn render_skip(
+        &self,
+        block: &Block,
+        skip: Skip,
+        overlays: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let countdown = match skip {
             Skip::Next {
                 countdown: Some(left),
@@ -40,6 +47,7 @@ impl BlockView {
             .absolute()
             .right(panel::INSET)
             .bottom(self.clearance(block) + panel::INSET)
+            .opacity(overlays)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Panel::note(

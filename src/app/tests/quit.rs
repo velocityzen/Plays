@@ -1,14 +1,28 @@
-//! What the app does as it quits.
+//! What the app does as it starts and quits.
 
 use std::fs;
 use std::path::Path;
 
 use gpui::TestAppContext;
 
-use super::keep_progress;
+use super::{AudioEngine, keep_progress, set_up};
 use crate::files::Folder;
 use crate::progress::{self, Note, Progress};
 use crate::settings::Settings;
+use crate::ui::fade::Fades;
+use crate::ui::theme::motion::{FADE_IN, FADE_OUT};
+
+/// Its panels, menus and tooltips fade in and out as it starts.
+#[gpui::test]
+fn the_app_fades_what_shows_and_hides(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        set_up(cx, Settings::default(), AudioEngine::start_silent, |_| {
+            Vec::new()
+        });
+        assert_eq!(Fades::get(cx), Fades::UI);
+        assert_eq!(cx.tooltip_fades(), (FADE_IN, FADE_OUT));
+    });
+}
 
 /// Places waiting to be written off the UI thread are written as the app
 /// quits, which won't wait for a thread.

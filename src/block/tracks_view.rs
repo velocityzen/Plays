@@ -55,7 +55,7 @@ impl BlockControlsView {
                     )
                     .mx_1()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.controls.tracks_open = false;
+                        this.controls.tracks_menu.set_open(false, cx);
                         cx.notify();
                         this.send(select_command(kind), json!({"number": number}), cx);
                     })),
@@ -92,7 +92,7 @@ fn forced_row(info: &MediaInfo, theme: &Theme, cx: &Context<BlockView>) -> Div {
                 .checked(info.forced_subtitles)
                 .mx_1()
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.controls.tracks_open = false;
+                    this.controls.tracks_menu.set_open(false, cx);
                     cx.notify();
                     this.send("block.subtitles.forced.toggle", Value::Null, cx);
                 })),

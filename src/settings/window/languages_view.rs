@@ -18,7 +18,9 @@ use super::form::{group, row, set};
 use super::languages::{List, added, down, moved, offered, removed, up};
 use crate::media::tracks::language_name;
 use crate::settings::Settings;
-use crate::ui::components::{Button, ComponentSize, Icon, MenuRow, Panel, Popover, Sizable as _};
+use crate::ui::components::{
+    Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable as _,
+};
 use crate::ui::text_input::{Edited, TextInput};
 use crate::ui::theme::menu;
 use crate::ui::theme::settings::{LANGUAGE_BUTTON_WIDTH, LANGUAGE_MENU_WIDTH, MENU_TOP};
@@ -40,6 +42,8 @@ pub fn bind_keys(cx: &mut App) {
 /// in its search narrows it.
 pub(super) struct Menu {
     list: List,
+    /// Open, or fading out as it closes.
+    shown: MenuFade,
     search: Entity<TextInput>,
     /// Shows what the search finds as it changes.
     _edited: Subscription,
@@ -51,17 +55,22 @@ impl Menu {
         let search = cx.new(|cx| TextInput::new("Search", cx));
         window.focus(&search.focus_handle(cx));
         let edited = cx.subscribe(&search, |_, _, _: &Edited, cx| cx.notify());
+        let mut shown = MenuFade::default();
+        shown.set_open(true, cx);
         Self {
             list,
+            shown,
             search,
             _edited: edited,
         }
     }
 }
 
-/// Shut the menu, the keys going back to the window.
+/// Shut the menu, the keys going back to the window, as it fades out.
 fn shut(view: &mut SettingsView, window: &mut Window, cx: &mut Context<SettingsView>) {
-    view.language_menu = None;
+    if let Some(menu) = &mut view.language_menu {
+        menu.shown.set_open(false, cx);
+    }
     window.focus(&view.focus_handle);
     cx.notify();
 }
@@ -245,7 +254,7 @@ fn add_language(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let id = list.id();
-    let menu = view.language_menu.as_ref().filter(|menu| menu.list == list);
+    let menu = (view.language_menu.as_ref()).filter(|menu| menu.list == list && menu.shown.drawn());
     Popover::new(
         SharedString::from(format!("{id}-backdrop")),
         Button::new(SharedString::from(format!("{id}-add")), "Add Language")
@@ -258,7 +267,7 @@ fn add_language(
     )
     .anchor(Corner::TopRight, point(LANGUAGE_BUTTON_WIDTH, MENU_TOP))
     .when_some(menu, |this, menu| {
-        this.menu(language_menu(menu, chosen, theme, cx))
+        this.menu(language_menu(menu, chosen, theme, cx), menu.shown)
     })
     .on_dismiss(cx.listener(|view, _, window, cx| shut(view, window, cx)))
     .into_any_element()

@@ -19,7 +19,8 @@ use crate::media::decoder::MediaInfo;
 use crate::media::player::LIVE_NEAR;
 use crate::settings::Settings;
 use crate::ui::components::{
-    Badge, Button, ComponentSize, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
+    Badge, Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent,
+    Tooltip,
 };
 use crate::ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
 use crate::ui::theme::{Theme, controls, overlay, panel};
@@ -182,10 +183,10 @@ pub struct BlockControlsView {
     /// How wide the row under the seek bar was as it was last drawn, for
     /// the controls it has room for.
     width: Rc<Cell<Option<Pixels>>>,
-    /// The audio and subtitle track menu is open.
-    pub(super) tracks_open: bool,
-    /// The menu of devices to cast to is open.
-    pub(super) cast_open: bool,
+    /// The audio and subtitle track menu, open or not.
+    pub(super) tracks_menu: MenuFade,
+    /// The menu of devices to cast to, open or not.
+    pub(super) cast_menu: MenuFade,
     /// The mouse is over them, which keeps them showing while it rests
     /// there.
     pub(super) hovered: bool,
@@ -193,17 +194,21 @@ pub struct BlockControlsView {
 
 impl BlockControlsView {
     /// Whether something on them is in use: a slider dragged, or a menu
-    /// open; they show wherever the mouse is meanwhile.
+    /// open, or still fading out; they show wherever the mouse is
+    /// meanwhile.
     pub(super) fn in_use(&self) -> bool {
-        self.seek_drag.get() || self.volume_drag.get() || self.tracks_open || self.cast_open
+        self.seek_drag.get()
+            || self.volume_drag.get()
+            || self.tracks_menu.drawn()
+            || self.cast_menu.drawn()
     }
 
     /// They're hidden: the mouse isn't over them, and no menu is open from
     /// them.
-    pub(super) fn close(&mut self) {
+    pub(super) fn close(&mut self, cx: &App) {
         self.hovered = false;
-        self.tracks_open = false;
-        self.cast_open = false;
+        self.tracks_menu.set_open(false, cx);
+        self.cast_menu.set_open(false, cx);
     }
 
     /// The controls of `block`.
@@ -416,20 +421,23 @@ impl BlockControlsView {
         let button = Button::icon("tracks", "subtitles")
             .overlay()
             // Not over its menu.
-            .when(!self.tracks_open, |button| button.tooltip("Tracks"))
+            .when(!self.tracks_menu.is_open(), |button| {
+                button.tooltip("Tracks")
+            })
             .selected(subtitles_on)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.controls.tracks_open = !this.controls.tracks_open;
+                let open = !this.controls.tracks_menu.is_open();
+                this.controls.tracks_menu.set_open(open, cx);
                 cx.notify();
             }));
         Popover::new("tracks-backdrop", button)
             .anchor(Corner::BottomRight, TRACK_MENU_OFFSET)
-            .when(self.tracks_open, |this| {
-                this.menu(self.render_tracks_menu(info, theme, cx))
+            .when(self.tracks_menu.drawn(), |this| {
+                this.menu(self.render_tracks_menu(info, theme, cx), self.tracks_menu)
             })
             .on_dismiss(cx.listener(|this, _, _, cx| {
                 // Clicks outside the menu close it, and do nothing else.
-                this.controls.tracks_open = false;
+                this.controls.tracks_menu.set_open(false, cx);
                 cx.notify();
             }))
     }

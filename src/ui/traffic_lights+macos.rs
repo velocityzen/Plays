@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use gpui::Window;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSAnimatablePropertyContainer, NSView, NSWindowButton};
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSView, NSWindowButton};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const BUTTONS: [NSWindowButton; 3] = [
@@ -9,7 +11,7 @@ const BUTTONS: [NSWindowButton; 3] = [
     NSWindowButton::ZoomButton,
 ];
 
-pub fn set_visible(window: &Window, visible: bool) {
+pub fn set_visible(window: &Window, visible: bool, over: Duration) {
     // gpui's own `Window::window_handle` returns something else.
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
@@ -24,10 +26,13 @@ pub fn set_visible(window: &Window, visible: bool) {
         return;
     };
     let alpha = if visible { 1.0 } else { 0.0 };
+    NSAnimationContext::beginGrouping();
+    NSAnimationContext::currentContext().setDuration(over.as_secs_f64());
     for kind in BUTTONS {
         if let Some(button) = ns_window.standardWindowButton(kind) {
             // Through the animator, the change fades in or out.
             button.animator().setAlphaValue(alpha);
         }
     }
+    NSAnimationContext::endGrouping();
 }

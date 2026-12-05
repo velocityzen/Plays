@@ -24,7 +24,7 @@ use crate::settings::{
     SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle, fields,
 };
 use crate::ui::components::{
-    Button, Card, ComponentSize, MenuRow, Panel, Popover, Segmented, Switch,
+    Button, Card, ComponentSize, MenuFade, MenuRow, Panel, Popover, Segmented, Switch,
 };
 use crate::ui::theme::menu;
 use crate::ui::theme::settings::{
@@ -38,7 +38,7 @@ pub(super) struct SubtitlesPane;
 /// The subtitle font menu.
 #[derive(Default)]
 pub(super) struct FontMenu {
-    open: bool,
+    open: MenuFade,
     /// The installed font families, listed the first time the menu opens.
     fonts: Rc<[SharedString]>,
     scroll: UniformListScrollHandle,
@@ -80,7 +80,7 @@ impl Pane for SubtitlesPane {
     }
 
     fn leave(&self, view: &mut SettingsView) {
-        view.font_menu.open = false;
+        view.font_menu.open.close_now();
         view.language_menu = None;
     }
 }
@@ -325,8 +325,8 @@ fn font_picker(
             .on_click(cx.listener(open_fonts)),
     )
     .anchor(Corner::TopRight, point(FONT_BUTTON_WIDTH, MENU_TOP))
-    .when(view.font_menu.open, |this| {
-        this.menu(font_menu(view, current, theme, cx))
+    .when(view.font_menu.open.drawn(), |this| {
+        this.menu(font_menu(view, current, theme, cx), view.font_menu.open)
     })
     .on_dismiss(cx.listener(close_fonts))
     .into_any_element()
@@ -356,7 +356,7 @@ fn font_menu(
                         .detail(div().font_family(sample).child("Aa"))
                         .mx_1()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.font_menu.open = false;
+                            this.font_menu.open.set_open(false, cx);
                             let font = family.as_ref().map_or_else(String::new, |f| f.to_string());
                             set("subtitles.font", font, cx);
                             cx.notify();
@@ -391,7 +391,7 @@ fn open_fonts(
             .map_or(0, |i| i + 1)
     };
     menu.scroll.scroll_to_item(ix, ScrollStrategy::Center);
-    menu.open = true;
+    menu.open.set_open(true, cx);
     cx.notify();
 }
 
@@ -401,7 +401,7 @@ fn close_fonts(
     _: &mut Window,
     cx: &mut Context<SettingsView>,
 ) {
-    view.font_menu.open = false;
+    view.font_menu.open.set_open(false, cx);
     cx.notify();
 }
 
@@ -438,3 +438,7 @@ pub fn installed_fonts(cx: &App) -> Vec<SharedString> {
     names.dedup();
     names.into_iter().map(SharedString::from).collect()
 }
+
+#[cfg(test)]
+#[path = "tests/subtitles_view.rs"]
+mod tests;

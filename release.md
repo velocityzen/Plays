@@ -24,6 +24,7 @@
 - **`plays screenshot FILE`** saves a frame of a video without opening Plays: `--at 1:30` for a time or `--at 2000f` for a frame, `-o` for a file or folder, and `--tone-mapping`, `--hdr` or `--sdr` to set the HDR handling for that screenshot instead of using Settings.
 
 ## 🔧 Improvements
+- **Panels, menus and tooltips fade in and out**: a block's header and controls fade in as the mouse comes over it and out as it goes or rests, the traffic lights with them; all over the video fades out as H shows the video only, and back after; menus fade as they open and close, and tooltips as they show and go. Each comes in 150 ms and goes in 300 ms, from as far as it got.
 - **Aspect ratio, crop and speed show on the Switcher** wherever they change, from a key, a menu or a script, rather than as a note.
 - **The Switcher stays longer and fits its names**: it shows for 2.5 seconds rather than 1.2, as wide as its longest name, so names aren't cut short where there's room.
 - **Go back through a list from the menus**: Previous Video Track, Previous Audio Track, Previous Subtitles, Previous Aspect Ratio and Previous Crop sit beside their Next items.

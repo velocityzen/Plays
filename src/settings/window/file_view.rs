@@ -26,7 +26,7 @@ pub(super) fn file_menu(
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let open = view.file_menu;
+    let open = view.file_menu.is_open();
     let row = div()
         .id("settings-file")
         .debug_selector(|| "settings-file".into())
@@ -46,7 +46,7 @@ pub(super) fn file_menu(
             }
         })
         .on_click(cx.listener(|view, _, _, cx| {
-            view.file_menu = true;
+            view.file_menu.set_open(true, cx);
             cx.notify();
         }))
         .child(Icon::new("file").color(rgb(FILE_COLOR).into()))
@@ -58,9 +58,11 @@ pub(super) fn file_menu(
         );
     Popover::new("settings-file-backdrop", row)
         .anchor(Corner::BottomLeft, point(px(0.), -menu::GAP))
-        .when(open, |this| this.menu(menu(theme, cx)))
+        .when(view.file_menu.drawn(), |this| {
+            this.menu(menu(theme, cx), view.file_menu)
+        })
         .on_dismiss(cx.listener(|view, _, _, cx| {
-            view.file_menu = false;
+            view.file_menu.set_open(false, cx);
             cx.notify();
         }))
         .into_any_element()
@@ -74,7 +76,7 @@ fn menu(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
         let row = MenuRow::new(item.id(), item.label())
             .mx_1()
             .on_click(cx.listener(move |view, _, window, cx| {
-                view.file_menu = false;
+                view.file_menu.set_open(false, cx);
                 match item {
                     Item::Show => {
                         if let Some(path) = &path {

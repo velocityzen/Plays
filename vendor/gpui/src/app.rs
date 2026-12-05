@@ -589,6 +589,9 @@ pub struct App {
     #[cfg(any(test, feature = "test-support", debug_assertions))]
     pub(crate) name: Option<&'static str>,
     quitting: bool,
+    /// Plays: how long a tooltip takes to fade in as it shows, and out as
+    /// it goes (`set_tooltip_fades`).
+    pub(crate) tooltip_fades: (Duration, Duration),
 }
 
 impl App {
@@ -662,6 +665,7 @@ impl App {
                 #[cfg(any(feature = "inspector", debug_assertions))]
                 inspector_element_registry: InspectorElementRegistry::default(),
                 quitting: false,
+                tooltip_fades: (Duration::ZERO, Duration::ZERO),
 
                 #[cfg(any(test, feature = "test-support", debug_assertions))]
                 name: None,
@@ -1870,6 +1874,17 @@ impl App {
             || self
                 .global_action_listeners
                 .contains_key(&action.as_any().type_id())
+    }
+
+    /// Plays: how long a tooltip takes to fade in as it shows, and out
+    /// once it goes, from as far as it got; none (at once) unless set.
+    pub fn set_tooltip_fades(&mut self, fade_in: Duration, fade_out: Duration) {
+        self.tooltip_fades = (fade_in, fade_out);
+    }
+
+    /// Plays: how long a tooltip takes to fade in, and out, as set.
+    pub fn tooltip_fades(&self) -> (Duration, Duration) {
+        self.tooltip_fades
     }
 
     /// Plays: say whether the menu bar's items can run now: `validate`

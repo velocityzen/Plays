@@ -29,6 +29,7 @@ use crate::media::tests::made::{made_from, media};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::window::SettingsView;
+use crate::ui::fade::Fades;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 /// How long a file in `tests/fixtures` may take to open, or to start
@@ -227,6 +228,34 @@ pub fn view_of(
         .read_with(cx, |view, _| view.view_of(block))
         .unwrap()
         .expect("the block is in the window")
+}
+
+/// So long that a fade is still well on its way some while after it sets
+/// off, and so short that it's done a moment later (`faded`).
+pub const SLOWLY: Duration = Duration::from_secs(60);
+pub const QUICKLY: Duration = Duration::from_millis(20);
+
+/// Fade the app's panels, menus and tooltips `over` that long each way,
+/// from the next time each sets off.
+pub fn fade_over(cx: &mut VisualTestContext, over: Duration) {
+    cx.update(|_, cx| Fades::both(over).set(cx));
+}
+
+/// Fades set off `QUICKLY` done.
+pub fn faded(cx: &mut VisualTestContext) {
+    std::thread::sleep(QUICKLY * 3);
+    draw(cx);
+}
+
+/// How far in what's drawn at `at` is: the opacity of the topmost backdrop
+/// painted there (a Glass panel's), 0 where none is.
+pub fn opacity_at(cx: &mut VisualTestContext, at: Point<Pixels>) -> f32 {
+    draw(cx);
+    cx.update(|window, _| window.painted_backdrops())
+        .into_iter()
+        .rev()
+        .find(|(bounds, _)| bounds.contains(&at))
+        .map_or(0., |(_, style)| style.opacity)
 }
 
 /// Where the element tagged `selector` is drawn.

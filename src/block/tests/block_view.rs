@@ -1,11 +1,18 @@
 //! What a block draws, in a window of the test's own.
 
+use std::time::Duration;
+
 use gpui::{
-    Modifiers, MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    Entity, Modifiers, MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 
 use crate::api::{self, Invocation};
-use crate::testing::{self, fixture, hover, shows};
+use crate::block::BlockView;
+use crate::player_window::PlayerWindowHandle;
+use crate::settings::{PanelLook, Settings};
+use crate::testing::{
+    self, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
+};
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::theme::motion::MOUSE_IDLE;
 
@@ -36,6 +43,305 @@ fn mouse_out(cx: &mut VisualTestContext) {
         modifiers: Modifiers::none(),
     });
     cx.run_until_parked();
+}
+
+/// A window playing clip.mp4, its panels Glass.
+fn playing(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it plays");
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    (window, cx)
+}
+
+/// How far in the controls are: their panel's opacity under the seek bar,
+/// none where it isn't drawn.
+fn controls_in(cx: &mut VisualTestContext) -> f32 {
+    if !shows(cx, "seek") {
+        return 0.;
+    }
+    let seek = find(cx, "seek").center();
+    opacity_at(cx, seek)
+}
+
+/// On its way: more than gone, but not yet much in (or not much gone).
+fn partway(opacity: f32) -> bool {
+    opacity > 0. && opacity < 0.1
+}
+
+#[gpui::test]
+fn a_playing_blocks_bars_fade_in_as_the_mouse_comes_and_out_as_it_goes(cx: &mut TestAppContext) {
+    let (_, mut cx) = playing(cx);
+    let middle = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
+    move_to(&mut cx, middle);
+    mouse_out(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "the mouse gone");
+
+    fade_over(&mut cx, SLOWLY);
+    move_to(&mut cx, middle);
+    let coming = controls_in(&mut cx);
+    assert!(partway(coming), "{coming}: on their way in");
+    assert_eq!(drawn(&mut cx), BARS, "both");
+    mouse_out(&mut cx);
+    let going = controls_in(&mut cx);
+    assert!(
+        partway(going) && going <= coming + 0.01,
+        "{going}: on their way out from about where they got, {coming}"
+    );
+
+    fade_over(&mut cx, QUICKLY);
+    move_to(&mut cx, middle);
+    faded(&mut cx);
+    assert_eq!(controls_in(&mut cx), 1., "all the way in");
+    mouse_out(&mut cx);
+    faded(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "gone once out");
+
+    move_to(&mut cx, middle);
+    faded(&mut cx);
+    fade_over(&mut cx, SLOWLY);
+    rest(&mut cx);
+    let resting = controls_in(&mut cx);
+    assert!(
+        partway(1. - resting),
+        "{resting}: on their way out as it rests"
+    );
+}
+
+#[gpui::test]
+fn showing_video_only_fades_all_over_the_video_out_and_back(cx: &mut TestAppContext) {
+    let (window, mut cx) = playing(cx);
+    let video_only = |on, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    // Paused, the bars show wherever the mouse is.
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let name = block.read_with(&cx, |block, _| block.id().to_string());
+    TestAppContext::update(&cx, |cx| {
+        api::run(Invocation::new("block.playback.pause").on_block(name), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(controls_in(&mut cx), 1.);
+
+    fade_over(&mut cx, SLOWLY);
+    video_only(true, &mut cx);
+    assert_eq!(drawn(&mut cx), BARS, "still drawn");
+    let going = controls_in(&mut cx);
+    assert!(partway(1. - going), "{going}: on their way out");
+    // A note shown meanwhile fades with them.
+    let name = block.read_with(&cx, |block, _| block.id().to_string());
+    TestAppContext::update(&cx, |cx| {
+        api::run(Invocation::new("block.audio.volume_up").on_block(name), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let noted = block
+        .read_with(&cx, |block, _| block.noted())
+        .expect("noted");
+    let note = (testing::painted(&mut cx).into_iter())
+        .find(|(text, _)| text.as_ref() == noted)
+        .map(|(_, at)| at.center())
+        .expect("the note drawn");
+    let note_in = opacity_at(&mut cx, note);
+    assert!(partway(1. - note_in), "{note_in}: the note too");
+
+    fade_over(&mut cx, QUICKLY);
+    video_only(false, &mut cx);
+    faded(&mut cx);
+    assert_eq!(controls_in(&mut cx), 1., "back from where they got");
+    video_only(true, &mut cx);
+    faded(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "gone once out");
+
+    fade_over(&mut cx, SLOWLY);
+    video_only(false, &mut cx);
+    let coming = controls_in(&mut cx);
+    assert!(partway(coming), "{coming}: on their way back");
+
+    // With no time to take, at once.
+    fade_over(&mut cx, Duration::ZERO);
+    video_only(true, &mut cx);
+    assert_eq!(drawn(&mut cx), NONE);
+}
+
+#[gpui::test]
+fn only_the_block_the_mouse_is_over_shows_its_bars(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    assert!(started, "both play");
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    let views = (window.view())
+        .read_with(&cx, |view, _| view.views())
+        .unwrap();
+    let hovered = |cx: &VisualTestContext| {
+        views
+            .iter()
+            .map(|view| view.read_with(cx, |view, _| view.hovered))
+            .collect::<Vec<_>>()
+    };
+    let blocks = [find(&mut cx, "block-0"), find(&mut cx, "block-1")];
+    let seek = find(&mut cx, "seek");
+    for (at, block) in blocks.iter().enumerate() {
+        move_to(&mut cx, block.center());
+        let over = (0..2).map(|i| i == at).collect::<Vec<_>>();
+        assert_eq!(hovered(&cx), over, "as the mouse moves, drawn again or not");
+        // The controls' panel, low in each block where the seek bar is.
+        let shown = blocks
+            .iter()
+            .map(|block| opacity_at(&mut cx, point(block.center().x, seek.center().y)))
+            .collect::<Vec<_>>();
+        let only = (0..2)
+            .map(|i| if i == at { 1. } else { 0. })
+            .collect::<Vec<_>>();
+        assert_eq!(shown, only, "block {at}'s alone");
+    }
+    // Between them, the mouse in the window, they're drawn, unseen.
+    move_to(
+        &mut cx,
+        point(
+            (blocks[0].right() + blocks[1].left()) / 2.,
+            blocks[0].center().y,
+        ),
+    );
+    assert_eq!(hovered(&cx), [false, false]);
+    assert_eq!(drawn(&mut cx), BARS, "drawn");
+    let seek = find(&mut cx, "seek").center();
+    assert_eq!(opacity_at(&mut cx, seek), 0., "unseen");
+    // Onto a block, off its buttons: it's hovered before it's drawn again,
+    // as one casting isn't for frames.
+    move_to(
+        &mut cx,
+        point(blocks[1].left() + px(8.), blocks[1].center().y),
+    );
+    assert_eq!(hovered(&cx), [false, true], "as the mouse comes");
+}
+
+#[gpui::test]
+fn a_new_file_takes_the_tracks_menu_away_at_once(cx: &mut TestAppContext) {
+    let (window, mut cx) = playing(cx);
+    move_to(
+        &mut cx,
+        point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.),
+    );
+    fade_over(&mut cx, QUICKLY);
+    testing::click(&mut cx, "tracks");
+    faded(&mut cx);
+    assert!(shows(&mut cx, "track-0"), "open");
+
+    fade_over(&mut cx, SLOWLY);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, cx| {
+        block.play_instead(fixture("clip.mp4"), cx)
+    });
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "the new file plays");
+    assert!(shows(&mut cx, "tracks"), "its controls");
+    assert!(!shows(&mut cx, "track-0"), "the old file's tracks gone");
+}
+
+#[gpui::test]
+fn a_playing_blocks_bars_stay_as_a_menu_over_it_closes(cx: &mut TestAppContext) {
+    let (_, mut cx) = playing(cx);
+    move_to(
+        &mut cx,
+        point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.),
+    );
+    testing::click(&mut cx, "tracks");
+    fade_over(&mut cx, SLOWLY);
+    // The mouse on the menu, which has the block, under it, unhovered.
+    testing::click(&mut cx, "track-0");
+    assert_eq!(controls_in(&mut cx), 1., "pinned while it fades out");
+
+    fade_over(&mut cx, Duration::ZERO);
+    testing::click(&mut cx, "tracks");
+    testing::click(&mut cx, "track-0");
+    assert!(!shows(&mut cx, "track-0"), "closed");
+    assert_eq!(
+        controls_in(&mut cx),
+        1.,
+        "the mouse over the block once the menu's gone, unmoved"
+    );
+}
+
+/// Whether `view` is drawn again for each of the next three frames its
+/// window asks for.
+fn drawn_for_frames(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> bool {
+    (0..3).all(|_| {
+        let before = view.read_with(cx, |view, _| view.renders);
+        cx.update(|window, cx| window.run_next_frame(cx));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| view.renders) > before
+    })
+}
+
+/// Draw the frames its window asks for till `view` isn't drawn for three
+/// running: whether it comes to rest.
+fn rests(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> bool {
+    let mut still = 0;
+    for _ in 0..500 {
+        let before = view.read_with(cx, |view, _| view.renders);
+        cx.update(|window, cx| window.run_next_frame(cx));
+        cx.run_until_parked();
+        still = if view.read_with(cx, |view, _| view.renders) == before {
+            still + 1
+        } else {
+            0
+        };
+        if still == 3 {
+            return true;
+        }
+    }
+    false
+}
+
+#[gpui::test]
+fn a_resting_block_is_drawn_for_each_frame_as_all_over_its_video_fades(cx: &mut TestAppContext) {
+    let (window, mut cx) = playing(cx);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let name = block.read_with(&cx, |block, _| block.id().to_string());
+    TestAppContext::update(&cx, |cx| {
+        api::run(Invocation::new("block.playback.pause").on_block(name), cx)
+    })
+    .unwrap();
+    let view = testing::view_of(window, &block, &cx);
+    assert!(rests(&view, &mut cx), "paused");
+    let video_only = |on, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, window, cx| {
+                player_window.set_video_only(on, window, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+
+    fade_over(&mut cx, SLOWLY);
+    video_only(true, &mut cx);
+    assert!(drawn_for_frames(&view, &mut cx), "fading out");
+    fade_over(&mut cx, QUICKLY);
+    video_only(false, &mut cx);
+    assert!(rests(&view, &mut cx), "once back");
 }
 
 #[gpui::test]

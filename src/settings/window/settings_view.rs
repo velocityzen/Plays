@@ -22,7 +22,7 @@ use crate::player_window::{
 use crate::screens;
 use crate::settings::Settings;
 use crate::ui::APP_ID;
-use crate::ui::components::Icon;
+use crate::ui::components::{Icon, MenuFade};
 use crate::ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
 use crate::ui::theme::settings::{
@@ -39,11 +39,11 @@ pub struct SettingsView {
     drags: HashMap<&'static str, Rc<Cell<bool>>>,
     pub(super) font_menu: subtitles_view::FontMenu,
     /// Whether the menu of audio outputs is open.
-    pub(super) device_menu: bool,
+    pub(super) device_menu: MenuFade,
     /// The menu of languages to add to a list, while it's open.
     pub(super) language_menu: Option<languages_view::Menu>,
     /// Whether the settings file's menu is open.
-    pub(super) file_menu: bool,
+    pub(super) file_menu: MenuFade,
     pub(super) default_player: default_player::State,
     pub(super) recording: hotkeys_view::Recording,
     pub(super) hotkeys_search: hotkeys_view::Search,
@@ -137,9 +137,9 @@ impl SettingsView {
             pane: 0,
             drags: HashMap::new(),
             font_menu: subtitles_view::FontMenu::default(),
-            device_menu: false,
+            device_menu: MenuFade::default(),
             language_menu: None,
-            file_menu: false,
+            file_menu: MenuFade::default(),
             default_player: default_player::State::default(),
             recording: hotkeys_view::Recording::default(),
             hotkeys_search: hotkeys_view::Search::new(cx),

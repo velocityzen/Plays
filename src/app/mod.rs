@@ -49,6 +49,7 @@ use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_
 use crate::progress::{self, Progress};
 use crate::screens::{self, blackout};
 use crate::settings::Settings;
+use crate::ui::fade::Fades;
 use crate::ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 
 /// How often quitting looks whether the devices cast to have stopped.
@@ -134,6 +135,7 @@ fn set_up(
     menus::watch_settings(cx);
     menus::watch_outputs(cx);
     follow_over_video_settings(cx);
+    Fades::UI.set(cx);
 }
 
 /// The theme looks as Settings → Appearance has it, now and whenever
@@ -152,13 +154,15 @@ fn follow_look(cx: &mut App) {
 }
 
 /// For `#[gpui::test]`s: the app as it starts, with default settings
-/// (never saved), silent audio, no devices to cast to, and without keeping
-/// the computer awake.
+/// (never saved), silent audio, no devices to cast to, nothing fading,
+/// and without keeping the computer awake.
 #[cfg(test)]
 pub fn set_up_for_tests(cx: &mut App) {
     set_up(cx, Settings::default(), AudioEngine::start_silent, |_| {
         Vec::new()
     });
+    // Shown and hidden at once, but in tests of fading, which set them.
+    Fades::NONE.set(cx);
 }
 
 /// Note where every open file is, and save it, every

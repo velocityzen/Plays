@@ -258,7 +258,7 @@ fn the_tracks_button_says_nothing_over_its_menu(cx: &mut TestAppContext) {
         .unwrap();
     testing::says_nothing_over_its_menu(&mut cx, "tracks", "track-0", &["Tracks"], |cx, open| {
         view.update(cx, |view, cx| {
-            view.controls.tracks_open = open;
+            view.controls.tracks_menu.set_open(open, cx);
             cx.notify();
         });
         cx.run_until_parked();
