@@ -45,6 +45,10 @@ pub(crate) struct TestWindowState {
     // minimized.
     moves: usize,
     minimized: bool,
+    // Plays: its look, light till a test changes it, and what's told when
+    // it does.
+    appearance: WindowAppearance,
+    appearance_changed_callback: Option<Box<dyn FnMut()>>,
 }
 
 #[derive(Clone)]
@@ -100,6 +104,8 @@ impl TestWindow {
             resized_from: Vec::new(),
             moves: 0,
             minimized: false,
+            appearance: WindowAppearance::Light,
+            appearance_changed_callback: None,
         })))
     }
 
@@ -136,6 +142,19 @@ impl TestWindow {
         drop(lock);
         callback();
         self.0.lock().moved_callback = Some(callback);
+    }
+
+    /// Plays: the system's look changed to `appearance`, as it does going
+    /// dark at sunset, and the window told so.
+    pub fn simulate_appearance(&self, appearance: WindowAppearance) {
+        let mut lock = self.0.lock();
+        lock.appearance = appearance;
+        let Some(mut callback) = lock.appearance_changed_callback.take() else {
+            return;
+        };
+        drop(lock);
+        callback();
+        self.0.lock().appearance_changed_callback = Some(callback);
     }
 
     pub fn simulate_resize(&mut self, size: Size<Pixels>) {
@@ -200,7 +219,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn appearance(&self) -> WindowAppearance {
-        WindowAppearance::Light
+        self.0.lock().appearance
     }
 
     fn display(&self) -> Option<std::rc::Rc<dyn crate::PlatformDisplay>> {
@@ -402,7 +421,9 @@ impl PlatformWindow for TestWindow {
         self.0.lock().hit_test_window_control_callback = Some(callback);
     }
 
-    fn on_appearance_changed(&self, _callback: Box<dyn FnMut()>) {}
+    fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
+        self.0.lock().appearance_changed_callback = Some(callback);
+    }
 
     fn draw(&self, _scene: &crate::Scene) {}
 

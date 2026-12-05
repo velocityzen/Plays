@@ -101,6 +101,9 @@ pub struct BlockView {
     /// What drawing it next panics with, for tests.
     #[cfg(test)]
     pub panic_while_drawing: Option<&'static str>,
+    /// How many times it's been rendered, for tests.
+    #[cfg(test)]
+    pub renders: usize,
     _block: [Subscription; 2],
 }
 
@@ -150,6 +153,8 @@ impl BlockView {
             window_moves: 0,
             #[cfg(test)]
             panic_while_drawing: None,
+            #[cfg(test)]
+            renders: 0,
             _block: [observed, heard],
         }
     }
@@ -374,6 +379,10 @@ impl Reveal {
 
 impl Render for BlockView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         self.render_unless_failing(window, cx)
     }
 }

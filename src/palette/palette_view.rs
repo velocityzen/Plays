@@ -138,6 +138,9 @@ pub struct PaletteView {
     /// that picked a command is handled.
     waiting: bool,
     pub(super) scroll: UniformListScrollHandle,
+    /// How many times it's been rendered, for tests.
+    #[cfg(test)]
+    pub renders: usize,
     _input_changed: Subscription,
 }
 
@@ -164,6 +167,8 @@ impl PaletteView {
             focus_handle: cx.focus_handle(),
             waiting: false,
             scroll: UniformListScrollHandle::new(),
+            #[cfg(test)]
+            renders: 0,
             _input_changed: input_changed,
         }
     }
@@ -719,6 +724,10 @@ fn runs(text: &str, at: &[usize]) -> Vec<Range<usize>> {
 
 impl Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let theme = Theme::get(window, cx);
         let palette = &self.palette;
         let asking = palette.asking.as_ref();

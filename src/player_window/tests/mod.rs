@@ -1414,10 +1414,41 @@ fn frame_once_faded(cx: &mut VisualTestContext) -> bool {
 }
 
 /// The frame the window asked for, as it draws it: whether it asked.
-fn next_frame(cx: &mut VisualTestContext) -> bool {
+pub(super) fn next_frame(cx: &mut VisualTestContext) -> bool {
     let asked = cx.update(|window, cx| window.run_next_frame(cx));
     cx.run_until_parked();
     asked
+}
+
+/// Draw the frames the window asks for till `block` stops being rendered
+/// for them, as its sound's speaker falls quiet: whether it did.
+pub(super) fn settle(
+    window: PlayerWindowHandle,
+    block: &Entity<Block>,
+    cx: &mut VisualTestContext,
+) -> bool {
+    let view = view_of(window, block, cx);
+    let rendered = |cx: &VisualTestContext| view.read_with(cx, |view, _| view.renders);
+    let mut still = 0;
+    for _ in 0..500 {
+        let before = rendered(cx);
+        next_frame(cx);
+        still = if rendered(cx) == before { still + 1 } else { 0 };
+        if still == 3 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Run `command` on `block`, as its shortcut does.
+pub(super) fn run_on_block(block: &Entity<Block>, command: &str, cx: &mut VisualTestContext) {
+    let name = block.read_with(cx, |block, _| block.id().to_string());
+    TestAppContext::update(cx, |cx| {
+        api::run(Invocation::new(command).on_block(name), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
 }
 
 /// Whether the window, as it last drew itself, lit up where what's

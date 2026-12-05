@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     AnyView, AnyWindowHandle, App, Background, Context, Div, Entity, ExternalPaths, Hsla,
-    KeyDownEvent, Subscription, Window, black, div, linear_color_stop, linear_gradient,
+    KeyDownEvent, StyleRefinement, Subscription, Window, black, div, linear_color_stop,
+    linear_gradient,
 };
 use serde_json::{Value, json};
 
@@ -65,6 +66,9 @@ impl PlayerWindowView {
                 this.on_player_window_event(event, window, cx);
             }),
             cx.observe_global::<Settings>(|this, _| this.screensaver_settings_changed()),
+            // Its blocks and sheets are drawn again only as they change, and
+            // the system's look changes their colors.
+            cx.observe_window_appearance(window, |_, window, _| window.refresh()),
             cx.observe_window_bounds(window, |this, window, cx| this.note_size(window, cx)),
             cx.subscribe_in(&url_form, window, |this, form, event, window, cx| {
                 if let OpenUrlEvent::Open(source) = event {
@@ -151,7 +155,8 @@ impl PlayerWindowView {
 
 impl PlayerWindowView {
     /// The sheets open over the window: Open URL, its name, the palette,
-    /// a TV's PIN.
+    /// a TV's PIN. Each covers the window, cached: drawn again only once it
+    /// changes, not each time a block plays a frame.
     fn sheets(&self, cx: &App) -> Vec<AnyView> {
         let player_window = self.player_window.read(cx);
         let open_url = player_window.open_url.as_ref().map(|(dialog, _)| dialog);
@@ -167,6 +172,15 @@ impl PlayerWindowView {
             .chain(naming.map(|view| view.clone().into()))
             .chain(palette.map(|view| view.clone().into()))
             .chain(pairing.map(|view| view.clone().into()))
+            .map(|sheet: AnyView| {
+                sheet.cached(
+                    StyleRefinement::default()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
+            })
             .collect()
     }
 }
@@ -386,3 +400,7 @@ pub(super) fn faded(from: f32, shown: bool, elapsed: Duration) -> f32 {
         (from - step).max(0.)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/player_window_view.rs"]
+mod tests;

@@ -3,7 +3,7 @@
 //! another takes its place.
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EntityId, Hsla, Subscription, div};
+use gpui::{AnyView, App, Context, Entity, EntityId, Hsla, StyleRefinement, Subscription, div};
 use serde_json::json;
 
 use super::PlayerWindowView;
@@ -34,6 +34,13 @@ impl GridView {
             .find(|slot| slot.block == *block)
             .map(|slot| slot.view.clone())
     }
+}
+
+/// A block's view as the grid draws it: cached, drawn again only once it
+/// changes (`notify`), it's moved or resized, or the whole window is
+/// (`refresh`), not each time another block plays a frame.
+fn cached(view: Entity<BlockView>) -> AnyView {
+    AnyView::from(view).cached(StyleRefinement::default().size_full())
 }
 
 impl PlayerWindowView {
@@ -153,7 +160,7 @@ impl PlayerWindowView {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .children(self.grid.view_of(block))
+                            .children(self.grid.view_of(block).map(cached))
                             // Over the block, where another dragged onto it
                             // goes.
                             .when(reorder, |cell| {
@@ -197,3 +204,7 @@ impl PlayerWindowView {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "tests/grid_view.rs"]
+mod tests;

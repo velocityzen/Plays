@@ -620,6 +620,11 @@ done); the test window has nowhere to move, where it panicked, and
 counts the moves asked of it (`VisualTestContext::moves`). Minimizing it,
 which panicked, marks it minimized (`VisualTestContext::is_minimized`).
 
+`src/platform/test/window.rs` and `src/app/test_context.rs`: a test
+window's look is light till a test changes it
+(`VisualTestContext::simulate_appearance`), and the window is told, as a
+system tells it; it was always light, and told nothing.
+
 `src/platform/mac/metal_renderer.rs` and `src/platform/mac/window.rs`: the
 renderer asks the layer for drawables on a thread of its own, and a frame
 waits for one at most 50 ms. With every drawable holding a frame the

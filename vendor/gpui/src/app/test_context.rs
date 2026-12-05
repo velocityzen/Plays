@@ -879,6 +879,12 @@ impl VisualTestContext {
         self.update(|window, _| window.refresh());
     }
 
+    /// Plays: the system's look changed to `appearance`, and the window
+    /// told so, as when it goes dark at sunset.
+    pub fn simulate_appearance(&self, appearance: crate::WindowAppearance) {
+        self.test_window(self.window).simulate_appearance(appearance);
+    }
+
     /// Plays: the edges the window was resized from, in order, as
     /// `Window::start_window_resize` asked.
     pub fn resized_from(&self) -> Vec<crate::ResizeEdge> {
