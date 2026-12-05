@@ -26,7 +26,7 @@ use crate::app::updates;
 use crate::block::{Block, BlockView};
 use crate::block::{Graveyard, update_note};
 use crate::settings::Settings;
-use crate::ui::frame::framed;
+use crate::ui::frame::{framed, handles_only};
 use crate::ui::theme::Theme;
 use crate::ui::theme::layout::DROP_GLOW;
 use crate::ui::theme::motion::QUICK;
@@ -255,6 +255,7 @@ impl Render for PlayerWindowView {
         let dropping = window.active_drag_value::<ExternalPaths>(cx).is_some();
         let entity = self.player_window.clone();
         let empty = entity.read(cx).blocks.is_empty();
+        let video_only = entity.read(cx).video_only;
         let full_screen = window.is_fullscreen();
         if !full_screen {
             self.toolbar.over_video = false;
@@ -294,7 +295,7 @@ impl Render for PlayerWindowView {
             .size_full()
             .flex()
             .flex_col()
-            .when(TOOLBAR && !full_screen, |this| {
+            .when(TOOLBAR && !full_screen && !video_only, |this| {
                 this.child(self.render_toolbar(window, cx, &theme))
             })
             .child(
@@ -324,7 +325,7 @@ impl Render for PlayerWindowView {
             .capture_key_down(cx.listener(|this, _: &KeyDownEvent, _, cx| this.used(cx)))
             .child(track_mouse(cx.entity().downgrade()))
             .child(main)
-            .when(self.toolbar.over_video, |this| {
+            .when(self.toolbar.over_video && !video_only, |this| {
                 this.child(self.render_toolbar_over_video(window, cx, &theme))
             })
             .when(glow > 0., |this| {
@@ -345,7 +346,11 @@ impl Render for PlayerWindowView {
                 )
             })
             .children(sheets);
-        framed(root, true, window, &theme)
+        if video_only {
+            handles_only(root, window)
+        } else {
+            framed(root, true, window, &theme)
+        }
     }
 }
 

@@ -129,3 +129,30 @@ fn in_full_screen_it_shows_over_the_video_while_the_mouse_is_at_the_top(cx: &mut
     assert!(shows(&mut cx, "open-url"), "over the blocks again");
     assert!(shows(&mut cx, "zoom-window"));
 }
+
+#[gpui::test]
+fn showing_video_only_there_is_no_toolbar_nor_one_over_the_video_in_full_screen(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    let video_only = |on, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.set_video_only(on, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let at_the_top = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(point(px(200.), px(0.)), None, Modifiers::none());
+        cx.run_until_parked();
+        shows(cx, "toolbar-over-video")
+    };
+    assert!(shows(&mut cx, "drag-area"));
+    video_only(true, &mut cx);
+    assert!(!shows(&mut cx, "drag-area"));
+    cx.update(|window, _| window.toggle_fullscreen());
+    assert!(!at_the_top(&mut cx), "nor in full screen");
+    video_only(false, &mut cx);
+    assert!(at_the_top(&mut cx), "back");
+}

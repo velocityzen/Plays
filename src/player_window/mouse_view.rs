@@ -142,10 +142,12 @@ impl PlayerWindowView {
     }
 
     /// Like the controls, the traffic lights fade out while something plays
-    /// and the mouse is away from the window or resting.
+    /// and the mouse is away from the window or resting; they're gone while
+    /// it shows video only.
     pub(super) fn update_traffic_lights(&mut self, window: &Window, cx: &Context<Self>) {
         // The screensaver hides them too.
-        let show = !self.empty.screensaver.bouncing()
+        let show = !self.player_window.read(cx).video_only
+            && !self.empty.screensaver.bouncing()
             && ((self.mouse.inside
                 && (!self.mouse.idle
                     || self

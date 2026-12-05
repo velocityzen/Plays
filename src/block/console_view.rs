@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{Div, div};
 
 use super::block::Block;
-use super::block_view::{BlockView, clearance};
+use super::block_view::BlockView;
 use super::console::{Facts, describe, sections};
 use crate::ui::components::Panel;
 use crate::ui::theme::console::{FONT, LABEL_WIDTH, MAX_WIDTH};
@@ -62,7 +62,7 @@ impl BlockView {
                 .top(panel::TOP)
                 .left(panel::INSET)
                 .right(panel::INSET)
-                .bottom(clearance(block) + panel::INSET)
+                .bottom(self.clearance(block) + panel::INSET)
                 .flex()
                 .items_start()
                 .child(

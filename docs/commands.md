@@ -3280,7 +3280,7 @@ Keys go to another block in a window, or to none.
 
 - Acts on a player window.
 - Arguments: none.
-- Returns: {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+- Returns: {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
 - Events: none.
 
 #### New Window
@@ -3541,6 +3541,34 @@ Keys go to another block in a window, or to none.
 - Returns: nothing.
 - Events: [`window.full_screen.on`](#windowfull_screenon).
 
+#### Video Only
+
+`window.video_only.toggle`: Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show; or show them again.
+
+- Acts on a player window.
+- Keys: H
+- Arguments: none.
+- Returns: nothing.
+- Events: [`window.video_only.on`](#windowvideo_onlyon), [`window.video_only.off`](#windowvideo_onlyoff).
+
+#### Show Video Only
+
+`window.video_only.on`: Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show.
+
+- Acts on a player window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`window.video_only.on`](#windowvideo_onlyon).
+
+#### Show More Than Video
+
+`window.video_only.off`: Show the panels over the window's video and its own buttons as they're set to show again, after Video Only.
+
+- Acts on a player window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`window.video_only.off`](#windowvideo_onlyoff).
+
 #### Show Panels in Window
 
 `window.set_ui`: Show the panels named over the video in each block in the window, and those opened in it, and hide the rest.
@@ -3590,6 +3618,24 @@ Another player window came to the front, or none is in front: its `window_id` an
 - Payload:
   - `window_id`, `window_title`: its window's.
 - Caused by: [`app.open`](#open-paths-or-urls), [`app.quit`](#appquit), [`window.new`](#new-window), [`window.close`](#close-window), [`window.focus`](#go-to-window), [`window.next`](#next-window), [`window.previous`](#previous-window), [`window.back`](#go-back-one-window), [`window.recent`](#go-to-recent-window), [`block.focus`](#go-to-block), or a click on another window.
+
+#### window.video_only.on
+
+A window began to show its video only, no panel over it nor its own buttons.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`: its window's.
+- Caused by: [`window.video_only.toggle`](#video-only), or [`window.video_only.on`](#windowvideo_onlyon).
+
+#### window.video_only.off
+
+A window showed its panels and its own buttons as they're set to again, after its video only.
+
+- Heard by those listening to its window's events.
+- Payload:
+  - `window_id`, `window_title`: its window's.
+- Caused by: [`window.video_only.toggle`](#video-only), or [`window.video_only.off`](#windowvideo_onlyoff).
 
 #### window.full_screen.on
 

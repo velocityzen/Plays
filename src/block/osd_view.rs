@@ -20,8 +20,11 @@ use crate::ui::theme::{menu, panel};
 
 impl BlockView {
     /// The note showing, below the header and fading as it ends; none once
-    /// it is over.
+    /// it is over, nor while its window shows video only.
     pub(super) fn render_osd(&self, block: &Block, window: &Window, cx: &App) -> Option<Div> {
+        if self.layout.video_only {
+            return None;
+        }
         let update = if self.layout.active && block.over_video().notes {
             updates::notice(cx)
         } else {

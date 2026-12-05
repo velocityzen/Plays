@@ -83,6 +83,18 @@ fn keys_go_from_block_to_block_across_the_grid_and_stop_at_its_edges(cx: &mut Te
     press(&mut cx, RIGHT);
     press(&mut cx, DOWN);
     assert_eq!(ringed(&mut cx), Some(3), "a ring round the block gone to");
+    let video_only = |on, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.set_video_only(on, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    video_only(true, &mut cx);
+    assert_eq!(ringed(&mut cx), None, "none showing video only");
+    video_only(false, &mut cx);
+    assert_eq!(ringed(&mut cx), Some(3));
     press(&mut cx, "m");
     assert_eq!(
         muted(window, &cx),

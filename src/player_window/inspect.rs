@@ -49,6 +49,7 @@ impl PlayerWindow {
             ),
             ("screen".into(), json!(screens::of(window, cx))),
             ("full_screen".into(), json!(window.is_fullscreen())),
+            ("video_only".into(), json!(self.video_only)),
             ("on_top".into(), json!(self.on_top)),
             ("visible".into(), json!(self.over_video.visible())),
             ("blocks".into(), Value::from(self.blocks_listed(cx))),
@@ -88,6 +89,7 @@ impl PlayerWindow {
             label: self.label.clone(),
             title: self.title().to_owned(),
             full_screen: window.is_fullscreen(),
+            video_only: self.video_only,
             over_video: self.over_video,
             blocks: self
                 .blocks

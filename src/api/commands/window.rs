@@ -37,10 +37,11 @@ pub const COMMANDS: &[Spec] = &[
         "Say all about the window: where it is, how it shows and its blocks.",
         Scope::Window,
         "{id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, \
-         screen, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls \
-         lists them, where it is in points, the id of the screen it's on, whether it's \
-         full screen and floats on top, and the panels over the video it shows in blocks \
-         opened in it, of controls, top_bar, track_switcher and notes.",
+         screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks \
+         as block.ls lists them, where it is in points, the id of the screen it's on, \
+         whether it's full screen, shows video only and floats on top, and the panels over \
+         the video it shows in blocks opened in it, of controls, top_bar, track_switcher \
+         and notes.",
         inspect,
     )
     .keywords(&["info", "details", "describe"]),
@@ -360,6 +361,39 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&["window.full_screen.on"])
     .keywords(&["screen", "monitor", "projector", "move"]),
     Spec::window(
+        "window.video_only.toggle",
+        "Video Only",
+        "Show the window's video and nothing else: no panel over it, nor the window's own \
+         buttons, whatever they're set to show; or show them again.",
+        |player_window, _, cx| switch_video_only(Switch::Toggle, player_window, cx),
+    )
+    .tells(&["window.video_only.on", "window.video_only.off"])
+    .keywords(VIDEO_ONLY_WORDS)
+    .keys(&["h"])
+    .state(|target, cx| {
+        target::in_window(target, cx, |player_window, _, _| {
+            Ok(json!(player_window.video_only()))
+        })
+    }),
+    Spec::window(
+        "window.video_only.on",
+        "Show Video Only",
+        "Show the window's video and nothing else, unless it does already: no panel over \
+         it, nor the window's own buttons, whatever they're set to show.",
+        |player_window, _, cx| switch_video_only(Switch::On, player_window, cx),
+    )
+    .tells(&["window.video_only.on"])
+    .keywords(VIDEO_ONLY_WORDS),
+    Spec::window(
+        "window.video_only.off",
+        "Show More Than Video",
+        "Show the panels over the window's video and its own buttons as they're set to \
+         show again, after Video Only.",
+        |player_window, _, cx| switch_video_only(Switch::Off, player_window, cx),
+    )
+    .tells(&["window.video_only.off"])
+    .keywords(VIDEO_ONLY_WORDS),
+    Spec::window(
         "window.ui.toggle",
         "Show/Hide All in Window",
         "Hide every panel over the video in each block in the window while the window \
@@ -554,6 +588,20 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["osd", "on-screen display", "volume", "messages"]),
 ];
 
+/// What Video Only is found by in the command palette.
+const VIDEO_ONLY_WORDS: &[&str] = &[
+    "hide",
+    "everything",
+    "clean",
+    "interface",
+    "ui",
+    "panels",
+    "traffic lights",
+    "title bar",
+    "window buttons",
+    "see-through",
+];
+
 /// What every panel over the video in a window showing or hiding tells.
 const TELLS_ALL: &[&str] = &[
     "window.ui.on",
@@ -647,6 +695,17 @@ pub const EVENTS: &[EventKind] = &[
         &[],
     )
     .causes(&["a click on another window"]),
+    EventKind::window(
+        "window.video_only.on",
+        "A window began to show its video only, no panel over it nor its own buttons.",
+        &[],
+    ),
+    EventKind::window(
+        "window.video_only.off",
+        "A window showed its panels and its own buttons as they're set to again, after \
+         its video only.",
+        &[],
+    ),
     EventKind::window("window.full_screen.on", "A window went full screen.", &[])
         .causes(&["the window's own full screen button"]),
     EventKind::window(
@@ -927,6 +986,17 @@ fn close(_: Args, target: &Target, cx: &mut App) -> Outcome {
 /// command: events' cause.
 const FLOAT_SET: &str = "Settings → Appearance floating player windows on top, importing a \
      settings file or resetting every setting";
+
+/// Show `player_window`'s video only, or what it's set to show again, as
+/// `switch` says.
+fn switch_video_only(
+    switch: Switch,
+    player_window: &mut PlayerWindow,
+    cx: &mut Context<PlayerWindow>,
+) {
+    let on = switch.turn(player_window.video_only());
+    player_window.set_video_only(on, cx);
+}
 
 /// Show `window` full screen, or as it was, as `switch` says.
 fn switch_full_screen(switch: Switch, window: &mut Window) {

@@ -50,6 +50,7 @@ GPU-accelerated UI framework.
 - Windows sized to their videos, reopening where they closed
 - Float on top, always or while playing
 - Controls that fade while playing; each panel can be hidden
+- Video only (`H`): no panel, nor the window's own buttons
 - Frosted, glass, glow, tint or plain overlays
 - Picture in Picture (macOS 12 and later)
 

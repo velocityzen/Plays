@@ -83,7 +83,7 @@ fn block_id(window: PlayerWindowHandle, cx: &VisualTestContext) -> Id {
 }
 
 #[gpui::test]
-fn a_block_opened_renamed_and_its_window_full_screen_are_told_once_in_order(
+fn a_block_opened_renamed_and_its_window_full_screen_and_video_only_are_told_once_in_order(
     cx: &mut TestAppContext,
 ) {
     let (window, mut cx) = testing::start(cx);
@@ -178,6 +178,12 @@ fn a_block_opened_renamed_and_its_window_full_screen_are_told_once_in_order(
         ["app.command_run", "window.full_screen.off"]
     );
     assert_eq!(kinds(&mut app), ["app.command_run"]);
+
+    // Video only, and back.
+    for told_now in ["window.video_only.on", "window.video_only.off"] {
+        run(&mut cx, Invocation::new("window.video_only.toggle"));
+        assert_eq!(kinds(&mut all), ["app.command_run", told_now]);
+    }
 }
 
 #[gpui::test]

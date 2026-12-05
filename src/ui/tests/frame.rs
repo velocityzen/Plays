@@ -506,3 +506,51 @@ fn what_runs_along_each_windows_top_leaves_its_buttons_room(cx: &mut TestAppCont
         assert_eq!(ends + BUTTONS_GAP, find(&mut window, first).left(), "{top}");
     }
 }
+
+#[gpui::test]
+fn a_window_showing_video_only_keeps_its_margin_and_handles_but_draws_no_frame(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    decorated(&mut cx, Tiling::default());
+    let inside = find(&mut cx, "framed-window");
+    let drawn = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let outlines = cx
+            .update(|window, _| window.painted_borders())
+            .into_iter()
+            .filter(|(bounds, ..)| *bounds == inside)
+            .count();
+        let shadows = cx.update(|window, _| window.painted_shadows()).len();
+        let buttons = BUTTONS
+            .into_iter()
+            .filter(|button| shows(cx, button))
+            .count();
+        (outlines, shadows, buttons)
+    };
+    let video_only = |on, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.set_video_only(on, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    assert_ne!(drawn(&mut cx), (0, 0, 0), "framed");
+
+    video_only(true, &mut cx);
+    assert_eq!(drawn(&mut cx), (0, 0, 0), "nothing of it drawn");
+    assert_eq!(
+        find(&mut cx, "framed-window"),
+        inside,
+        "in its margin still"
+    );
+    assert_eq!(shown(&mut cx), HANDLES, "which resizes it");
+    let left = find(&mut cx, name(ResizeEdge::Left)).center();
+    press(&mut cx, left);
+    assert_eq!(cx.resized_from(), [ResizeEdge::Left]);
+
+    video_only(false, &mut cx);
+    assert_ne!(drawn(&mut cx), (0, 0, 0), "framed again");
+}

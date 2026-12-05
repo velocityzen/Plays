@@ -35,6 +35,24 @@ pub fn framed(
     window: &mut Window,
     theme: &Theme,
 ) -> AnyElement {
+    frame(content, resizable, Some(theme), window)
+}
+
+/// `content` in its window's frame, as `framed` has it, but with nothing
+/// of it drawn: rounded, and in the margin that resizes the window, with
+/// no outline, shadow or buttons.
+pub fn handles_only(content: impl IntoElement, window: &mut Window) -> AnyElement {
+    frame(content, true, None, window)
+}
+
+/// `content` in its window's frame, which resizes the window if
+/// `resizable`, drawn in `theme`'s colors if any.
+fn frame(
+    content: impl IntoElement,
+    resizable: bool,
+    drawn: Option<&Theme>,
+    window: &mut Window,
+) -> AnyElement {
     let decorations = window.window_decorations();
     let Decorations::Client { tiling } = decorations else {
         return content.into_any_element();
@@ -53,11 +71,15 @@ pub fn framed(
         .rounded_tr(radii.top_right)
         .rounded_br(radii.bottom_right)
         .rounded_bl(radii.bottom_left)
-        .when(floating, |this| this.shadow(vec![shadow()]))
+        .when(floating && drawn.is_some(), |this| {
+            this.shadow(vec![shadow()])
+        })
         .child(content)
-        .child(outline(tiling, radii, theme.border))
-        .when(!full_screen, |this| {
-            this.child(buttons(resizable, false, theme))
+        .when_some(drawn, |this, theme| {
+            this.child(outline(tiling, radii, theme.border))
+                .when(!full_screen, |this| {
+                    this.child(buttons(resizable, false, theme))
+                })
         });
     div()
         .id("window-frame")

@@ -39,6 +39,8 @@ pub struct WindowSeen {
     /// What its title bar shows: its label, or else the app's name.
     pub title: String,
     pub full_screen: bool,
+    /// It shows its video and nothing else.
+    pub video_only: bool,
     /// The panels its blocks show over their videos, as those opened in it
     /// start out.
     pub over_video: OverVideo,
@@ -278,9 +280,11 @@ fn window_changes(
         ));
     }
     let full_screen = ["window.full_screen.on", "window.full_screen.off"];
+    let video_only = ["window.video_only.on", "window.video_only.off"];
     let panels = panels_switched(before.over_video, window.over_video, &WINDOW_PANELS);
     let switches = switched(before.full_screen, window.full_screen, full_screen)
         .into_iter()
+        .chain(switched(before.video_only, window.video_only, video_only))
         .chain(panels);
     events.extend(switches.map(|kind| Event::window(kind, window, json!({}))));
     let mut olds = Vec::with_capacity(window.blocks.len());

@@ -149,6 +149,18 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
     testing::drag_by(&mut cx, "skip", point(px(-40.), px(-30.)));
     let view = testing::view_of(window, &block, &cx);
     assert_eq!(view.read_with(&cx, |view, _| view.window_moves), 0);
+    // Showing video only, it isn't there to press.
+    let video_only = |on, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.set_video_only(on, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    video_only(true, &mut cx);
+    assert!(!testing::shows(&mut cx, "skip"), "showing video only");
+    video_only(false, &mut cx);
     skip_at(&block, 0.0, &mut cx);
     testing::click(&mut cx, "skip");
     let past = testing::wait_until(&mut cx, |cx| {

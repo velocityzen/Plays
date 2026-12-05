@@ -77,3 +77,32 @@ fn a_window_resized_shows_its_controls_until_it_rests(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(controls_shown(&mut cx), 0., "nor at the size it was");
 }
+
+#[gpui::test]
+fn showing_video_only_the_traffic_lights_stay_gone_as_the_mouse_moves(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    let shown_as_moved = |cx: &mut VisualTestContext, x: f32| {
+        cx.simulate_mouse_move(point(px(x), px(100.)), None, Modifiers::none());
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        window
+            .view()
+            .read_with(cx, |view, _| view.traffic_lights_shown)
+            .unwrap()
+    };
+    let video_only = |on, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.set_video_only(on, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    assert!(shown_as_moved(&mut cx, 200.), "paused, the mouse in");
+    video_only(true, &mut cx);
+    assert!(!shown_as_moved(&mut cx, 220.));
+    assert!(!shown_as_moved(&mut cx, 240.), "nor as it moves again");
+    video_only(false, &mut cx);
+    assert!(shown_as_moved(&mut cx, 260.), "back");
+}

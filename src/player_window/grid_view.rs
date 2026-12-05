@@ -54,6 +54,7 @@ impl PlayerWindowView {
         let maximized = player_window.maximized;
         let active = player_window.active_block().map(|block| block.entity_id());
         let keyboard_focus = player_window.keyboard_focus;
+        let video_only = player_window.video_only;
         let mut old = std::mem::take(&mut self.grid.slots);
         for block in blocks {
             let slot = match old.iter().position(|slot| slot.block == block) {
@@ -67,8 +68,9 @@ impl PlayerWindowView {
 
         let alone = shown == 1;
         let top_left = maximized.or_else(|| self.grid.slots.first().map(|s| s.block.entity_id()));
-        // A ring tells which block the keys went to, among others.
-        let ring = keyboard_focus && maximized.is_none() && !alone;
+        // A ring tells which block the keys went to, among others, but for
+        // video only.
+        let ring = keyboard_focus && maximized.is_none() && !alone && !video_only;
         for slot in &self.grid.slots[..shown] {
             let id = Some(slot.block.entity_id());
             let layout = BlockLayout {
@@ -80,6 +82,7 @@ impl PlayerWindowView {
                 mouse_in_window: self.mouse.inside,
                 mouse_idle: self.mouse.idle,
                 resizing: self.mouse.resizing,
+                video_only,
             };
             slot.view.update(cx, |view, cx| view.set_layout(layout, cx));
         }

@@ -26,7 +26,9 @@ use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::media::picture::PictureId;
-use crate::settings::{ControlsVisibility, Settings, SubtitleStyle, Transparency, VideoFit};
+use crate::settings::{
+    ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency, VideoFit,
+};
 use crate::ui::components::Panel;
 use crate::ui::theme::Theme;
 use crate::ui::theme::motion::{LEVEL_FALLOFF, OSD_DURATION};
@@ -69,6 +71,9 @@ pub struct BlockLayout {
     /// The window is being resized: the controls show wherever the mouse
     /// is, so they're seen fitting it, until it rests.
     pub resizing: bool,
+    /// Its window shows video only: no panel over it, nor notes, nor
+    /// Skip, whatever it's set to show.
+    pub video_only: bool,
 }
 
 pub struct BlockView {
@@ -150,6 +155,7 @@ impl BlockView {
                 mouse_in_window: true,
                 mouse_idle: false,
                 resizing: false,
+                video_only: false,
             },
             header: BlockHeaderView::default(),
             controls: BlockControlsView::default(),
@@ -351,15 +357,25 @@ impl BlockView {
     /// while they show: none while it has them hidden.
     #[cfg(test)]
     pub fn subtitle_clearance(&self, cx: &App) -> Pixels {
-        clearance(self.block.read(cx))
+        self.clearance(self.block.read(cx))
     }
-}
 
-/// How far up `block` its subtitles keep clear of, for the controls while
-/// they show: none while it has them hidden.
-pub(super) fn clearance(block: &Block) -> Pixels {
-    let live = block.player().info().is_some_and(|info| info.live);
-    controls_view::clearance(block.over_video().controls, live)
+    /// The panels `block` shows over its video: those it's set to, but
+    /// none while its window shows video only.
+    pub(super) fn over_video(&self, block: &Block) -> OverVideo {
+        if self.layout.video_only {
+            OverVideo::NONE
+        } else {
+            block.over_video()
+        }
+    }
+
+    /// How far up `block` its subtitles keep clear of, for the controls
+    /// while they show: none while they're hidden.
+    pub(super) fn clearance(&self, block: &Block) -> Pixels {
+        let live = block.player().info().is_some_and(|info| info.live);
+        controls_view::clearance(self.over_video(block).controls, live)
+    }
 }
 
 /// Whether the header and controls show: always while pinned, otherwise
@@ -417,7 +433,7 @@ impl BlockView {
         self.note_see_through(cx);
         // Bars hidden aren't drawn, so the mouse isn't over them, and no
         // menu is open from them.
-        let shown = self.block.read(cx).over_video();
+        let shown = self.over_video(self.block.read(cx));
         if !shown.top_bar {
             self.header.hovered = false;
         }
@@ -458,8 +474,8 @@ impl BlockView {
         let bars = self.render_bars(block, &reveal, info.as_deref(), &theme, window, cx);
         let osd = self.render_osd(block, window, cx);
         let console = self.render_console(block);
-        let skip = block
-            .skip_now(cx)
+        let skip = (block.skip_now(cx))
+            .filter(|_| !layout.video_only)
             .map(|skip| self.render_skip(block, skip, cx));
 
         let surface = self.render_surface(block, window, cx);
@@ -507,7 +523,7 @@ impl BlockView {
                         &reveal,
                         framing,
                         cover,
-                        clearance(block),
+                        self.clearance(block),
                         &theme,
                         subtitle_style,
                     ))
@@ -540,7 +556,7 @@ impl BlockView {
             self.controls.hovered = false;
             return Vec::new();
         }
-        let (shown, show_titles) = (block.over_video(), cx.global::<Settings>().show_titles);
+        let (shown, show_titles) = (self.over_video(block), cx.global::<Settings>().show_titles);
         let header = shown.top_bar.then(|| {
             self.header.render(
                 block,

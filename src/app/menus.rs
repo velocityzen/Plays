@@ -304,14 +304,16 @@ fn video_menu(state: &MenuState) -> Menu {
     }
 }
 
-/// The panels over the video, all at once or each: over the block in
-/// front, each block in the window in front, and every block in every
-/// window.
+/// The window in front showing video only, then the panels over the
+/// video, all at once or each: over the block in front, each block in the
+/// window in front, and every block in every window.
 fn interface_menu(state: &MenuState) -> Menu {
     Menu {
         name: "Interface".into(),
         items: items(
             &[
+                "window.video_only.toggle",
+                "",
                 "block.ui.toggle",
                 "block.controls.toggle",
                 "block.top_bar.toggle",

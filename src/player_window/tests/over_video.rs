@@ -1,7 +1,8 @@
 //! The panels over the video, each shown or hidden in a block, in each
 //! block in a window, or in every window as Settings → Appearance has them:
 //! hidden bars aren't drawn, and hidden notes and the switcher leave
-//! unsaid what a shortcut changed, but not what's wrong.
+//! unsaid what a shortcut changed, but not what's wrong. A window showing
+//! video only shows none of them.
 
 use std::fs;
 use std::time::{Duration, Instant};
@@ -705,4 +706,82 @@ fn set_ui_shows_just_the_panels_named_and_inspect_says_which(cx: &mut TestAppCon
         block: None,
     };
     assert_eq!(state("window.set_ui", target, &mut cx), json!([]));
+}
+
+#[gpui::test]
+fn video_only_shows_no_panel_nor_note_till_its_off_and_keeps_what_was_set(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip-subs.mkv"], false);
+    let block = block(window, &cx);
+    let view = view_of(window, &block, &cx);
+    let name = window
+        .read_with(&cx, |player_window, _| player_window.id().to_string())
+        .unwrap();
+    let in_this = |command: &str| Invocation::new(command).in_window(name.clone());
+    let run_here = |cx: &mut VisualTestContext, invocation: Invocation| {
+        let done = TestAppContext::update(cx, |cx| api::run(invocation, cx));
+        cx.run_until_parked();
+        done.unwrap()
+    };
+    let target = Target {
+        window: Some(name.clone()),
+        block: None,
+    };
+    let state = |cx: &mut VisualTestContext| {
+        TestAppContext::update(cx, |cx| api::state("window.video_only.toggle", &target, cx))
+            .unwrap()
+    };
+    let clearance =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.subtitle_clearance(cx));
+    // What's noted is drawn, where it's drawn at all.
+    let noted_drawn = |cx: &mut VisualTestContext| {
+        let noted = block.read_with(cx, |view, _| view.noted()).expect("noted");
+        testing::painted(cx)
+            .iter()
+            .any(|(text, _)| text.as_ref() == noted)
+    };
+    let bars = ["block-title", "maximize", "seek", "volume"];
+    // The block's top bar hidden of its own, which video only keeps.
+    on_block(&block, "block.top_bar.toggle", &mut cx);
+    let set = OverVideo {
+        top_bar: false,
+        ..OverVideo::default()
+    };
+    assert_eq!(state(&mut cx), json!(false));
+
+    run_here(&mut cx, in_this("window.video_only.toggle"));
+    assert_eq!(state(&mut cx), json!(true));
+    let inspected = run_here(&mut cx, in_this("window.inspect"));
+    assert_eq!(inspected["video_only"], json!(true));
+    hover(&mut cx, "block-0");
+    for bar in bars {
+        assert!(!shows(&mut cx, bar), "{bar}");
+    }
+    assert_eq!(clearance(&mut cx), px(0.), "no controls to keep clear of");
+    on_block(&block, "block.audio.volume_up", &mut cx);
+    assert!(!noted_drawn(&mut cx), "the note is unseen");
+    assert_eq!(in_block(&block, &cx), set, "the block's, kept");
+    assert_eq!(in_window(window, &cx), OverVideo::default(), "the window's");
+    // Shown or hidden meanwhile, as they'll show after.
+    on_block(&block, "block.top_bar.toggle", &mut cx);
+    assert!(!shows(&mut cx, "block-title"));
+
+    // On, and on again: as asked, not flipped.
+    for _ in 0..2 {
+        run_here(&mut cx, in_this("window.video_only.on"));
+        assert_eq!(state(&mut cx), json!(true));
+    }
+    for _ in 0..2 {
+        run_here(&mut cx, in_this("window.video_only.off"));
+        assert_eq!(state(&mut cx), json!(false));
+    }
+    hover(&mut cx, "block-0");
+    for bar in bars {
+        assert!(shows(&mut cx, bar), "{bar} again");
+    }
+    assert!(clearance(&mut cx) > px(0.));
+    on_block(&block, "block.audio.volume_up", &mut cx);
+    assert!(noted_drawn(&mut cx), "a note again");
+    let inspected = run_here(&mut cx, in_this("window.inspect"));
+    assert_eq!(inspected["video_only"], json!(false));
 }

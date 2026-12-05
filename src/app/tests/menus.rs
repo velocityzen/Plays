@@ -151,9 +151,10 @@ fn the_video_menu_sizes_the_window_for_its_videos() {
 }
 
 #[test]
-fn the_interface_menu_shows_or_hides_the_panels_in_the_block_its_window_and_every_window() {
+fn the_interface_menu_shows_video_only_or_each_panel_in_the_block_its_window_and_every_window() {
     let mut state = MenuState::default();
     for (command, on) in [
+        ("window.video_only.toggle", true),
         ("block.controls.toggle", true),
         ("block.top_bar.toggle", false),
         ("block.track_switcher.toggle", true),
@@ -172,11 +173,12 @@ fn the_interface_menu_shows_or_hides_the_panels_in_the_block_its_window_and_ever
         .filter(|(_, item)| matches!(item, MenuItem::Separator))
         .map(|(at, _)| at)
         .collect();
-    assert_eq!(separators, [5, 11], "one group each");
+    assert_eq!(separators, [1, 7, 13], "one group each");
     let panel = |name: &str, on| (name.to_owned(), on);
     assert_eq!(
         listed(&menu),
         [
+            panel("Video Only", true),
             panel("Show/Hide All", false),
             panel("Show/Hide Controls", true),
             panel("Show/Hide Top Bar", false),

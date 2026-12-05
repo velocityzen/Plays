@@ -85,6 +85,9 @@ pub struct PlayerWindow {
     /// The panels its blocks show over their videos, as those opened in it
     /// start out.
     pub(super) over_video: OverVideo,
+    /// It shows its video and nothing else: none of its panels, nor the
+    /// window's own buttons and toolbar, whatever they're set to.
+    pub(super) video_only: bool,
     /// The screen it is moving to, full screen, once out of full screen
     /// where it is.
     pub(super) moving_to: Option<u32>,
@@ -232,6 +235,7 @@ impl PlayerWindow {
             pairing: None,
             refocus: false,
             over_video: cx.global::<Settings>().over_video,
+            video_only: false,
             on_top: false,
             moving_to: None,
             place: Place::of(window, cx),

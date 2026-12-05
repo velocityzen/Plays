@@ -1,7 +1,8 @@
 //! The panels a window's blocks show over their videos: the window's own,
 //! which blocks opened in it start out with; each changed for every block
 //! in the window as the window's change, and for every window and block as
-//! Settings' do.
+//! Settings' do. Showing video only, a window shows none of them, nor its
+//! own buttons, whatever they're set to.
 
 use gpui::{App, Context};
 
@@ -13,6 +14,20 @@ impl PlayerWindow {
     /// start out.
     pub fn over_video(&self) -> OverVideo {
         self.over_video
+    }
+
+    /// Whether it shows its video and nothing else.
+    pub fn video_only(&self) -> bool {
+        self.video_only
+    }
+
+    /// Show its video and nothing else, or what it's set to again, as `on`
+    /// says.
+    pub fn set_video_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.video_only != on {
+            self.video_only = on;
+            cx.notify();
+        }
     }
 
     /// Show the panels `shown` has, and hide the others: those that changed

@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::block::Block;
-use super::block_view::{BlockView, clearance};
+use super::block_view::BlockView;
 use super::osd_view::note_button;
 use super::skip::{Skip, ring, seconds};
 use crate::ui::components::{Button, ComponentSize, Icon, Panel};
@@ -39,7 +39,7 @@ impl BlockView {
         div()
             .absolute()
             .right(panel::INSET)
-            .bottom(clearance(block) + panel::INSET)
+            .bottom(self.clearance(block) + panel::INSET)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Panel::note(

@@ -146,8 +146,9 @@
 <text class="label" x="322" y="301">Down</text>
 <rect class="cap free" x="380" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="386" y="267">G</text>
-<rect class="cap free" x="444" y="252" width="60" height="76" rx="6"/>
+<rect class="cap windows" x="444" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="450" y="267">H</text>
+<text class="label" x="450" y="280">Video Only</text>
 <rect class="cap playback" x="508" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="514" y="267">J</text>
 <text class="label" x="514" y="280">Sync All to</text>

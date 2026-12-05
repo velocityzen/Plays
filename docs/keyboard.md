@@ -32,6 +32,7 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 | ⇧S | [Previous Subtitles](commands.md#previous-subtitles) |
 | D | [Subtitles Later](commands.md#subtitles-later) |
 | F | [Move Subtitles Down](commands.md#move-subtitles-down) |
+| H | [Video Only](commands.md#video-only) |
 | J | [Sync All to This Block](commands.md#sync-all-to-this-block) |
 | L | [Loop](commands.md#loop) |
 | ⇟ | [Next Chapter](commands.md#next-chapter) |

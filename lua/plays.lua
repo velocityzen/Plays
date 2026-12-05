@@ -124,6 +124,8 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "window.closed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.closed?, string?
 ---@overload fun(event: "window.label_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.label_changed?, string?
 ---@overload fun(event: "window.active_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.active_changed?, string?
+---@overload fun(event: "window.video_only.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.video_only.on?, string?
+---@overload fun(event: "window.video_only.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.video_only.off?, string?
 ---@overload fun(event: "window.full_screen.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.full_screen.on?, string?
 ---@overload fun(event: "window.full_screen.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.full_screen.off?, string?
 ---@overload fun(event: "window.float_on_top.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.float_on_top.on?, string?
@@ -215,6 +217,8 @@ function plays.mark() end
 ---@overload fun(event: "window.closed", handler: fun(ctx: plays.Context, event: plays.Event.window.closed))
 ---@overload fun(event: "window.label_changed", handler: fun(ctx: plays.Context, event: plays.Event.window.label_changed))
 ---@overload fun(event: "window.active_changed", handler: fun(ctx: plays.Context, event: plays.Event.window.active_changed))
+---@overload fun(event: "window.video_only.on", handler: fun(ctx: plays.Context, event: plays.Event.window.video_only.on))
+---@overload fun(event: "window.video_only.off", handler: fun(ctx: plays.Context, event: plays.Event.window.video_only.off))
 ---@overload fun(event: "window.full_screen.on", handler: fun(ctx: plays.Context, event: plays.Event.window.full_screen.on))
 ---@overload fun(event: "window.full_screen.off", handler: fun(ctx: plays.Context, event: plays.Event.window.full_screen.off))
 ---@overload fun(event: "window.float_on_top.on", handler: fun(ctx: plays.Context, event: plays.Event.window.float_on_top.on))
@@ -397,6 +401,9 @@ function plays.exec.start(argv, options) end
 ---| "window.float_on_top_while_playing.on" # Start Floating on Top While Playing
 ---| "window.float_on_top_while_playing.off" # Stop Floating on Top While Playing
 ---| "window.show_on_screen" # Show on Screen
+---| "window.video_only.toggle" # Video Only
+---| "window.video_only.on" # Show Video Only
+---| "window.video_only.off" # Show More Than Video
 ---| "window.ui.toggle" # Show/Hide All in Window
 ---| "window.ui.on" # Show All in Window
 ---| "window.ui.off" # Hide All in Window
@@ -699,6 +706,8 @@ function plays.exec.start(argv, options) end
 ---| "window.closed" # A player window closed: told after each of its blocks is told closed.
 ---| "window.label_changed" # A window was labeled, or its label taken away.
 ---| "window.active_changed" # Another player window came to the front, or none is in front: its `window_id` and `window_title` are none then.
+---| "window.video_only.on" # A window began to show its video only, no panel over it nor its own buttons.
+---| "window.video_only.off" # A window showed its panels and its own buttons as they're set to again, after its video only.
 ---| "window.full_screen.on" # A window went full screen.
 ---| "window.full_screen.off" # A window came back from full screen.
 ---| "window.float_on_top.on" # Player windows began to float above other apps' windows.
@@ -2718,6 +2727,7 @@ do
   ---@field track_switcher plays.window.track_switcher
   ---@field ui plays.window.ui
   ---@field video plays.window.video
+  ---@field video_only plays.window.video_only
   ---@overload fun(name?: plays.WindowName): plays.Window?, string?
   local node = {}
 
@@ -2732,7 +2742,7 @@ do
   ---
   ---Say all about the window: where it is, how it shows and its blocks.
   ---@param args? plays.OnWindow
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -3667,6 +3677,35 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_tone_mapping(args) end
+end
+
+do
+  ---@class plays.window.video_only
+  local node = {}
+
+  ---**Video Only**
+  ---
+  ---Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show; or show them again.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Show Video Only**
+  ---
+  ---Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Show More Than Video**
+  ---
+  ---Show the panels over the window's video and its own buttons as they're set to show again, after Video Only.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
 end
 
 do
@@ -5455,6 +5494,32 @@ do
 end
 
 do
+  ---@class plays.Window.video_only
+  local node = {}
+
+  ---**Video Only**
+  ---
+  ---Show the window's video and nothing else: no panel over it, nor the window's own buttons, whatever they're set to show; or show them again.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Show Video Only**
+  ---
+  ---Show the window's video and nothing else, unless it does already: no panel over it, nor the window's own buttons, whatever they're set to show.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Show More Than Video**
+  ---
+  ---Show the panels over the window's video and its own buttons as they're set to show again, after Video Only.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+end
+
+do
   ---A window, held by its id, as `plays.window(name)` hands it back.
   ---@class plays.Window
   ---@field id string Its id.
@@ -5471,6 +5536,7 @@ do
   ---@field track_switcher plays.Window.track_switcher
   ---@field ui plays.Window.ui
   ---@field video plays.Window.video
+  ---@field video_only plays.Window.video_only
   local node = {}
 
   ---As `plays.wait`, for its events alone: by their names, as its commands are named, or in full.
@@ -5484,6 +5550,8 @@ do
   ---@overload fun(event: "closed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.closed?, string?
   ---@overload fun(event: "label_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.label_changed?, string?
   ---@overload fun(event: "active_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.active_changed?, string?
+  ---@overload fun(event: "video_only.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.video_only.on?, string?
+  ---@overload fun(event: "video_only.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.video_only.off?, string?
   ---@overload fun(event: "full_screen.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.full_screen.on?, string?
   ---@overload fun(event: "full_screen.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.full_screen.off?, string?
   ---@overload fun(event: "float_on_top.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.float_on_top.on?, string?
@@ -5506,7 +5574,7 @@ do
   ---**Inspect Window**
   ---
   ---Say all about the window: where it is, how it shows and its blocks.
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -5596,6 +5664,8 @@ end
 ---| "closed"
 ---| "label_changed"
 ---| "active_changed"
+---| "video_only.on"
+---| "video_only.off"
 ---| "full_screen.on"
 ---| "full_screen.off"
 ---| "float_on_top.on"
@@ -5653,6 +5723,7 @@ end
 ---@field bounds plays.window.inspect.Result.bounds
 ---@field screen any
 ---@field full_screen any
+---@field video_only any
 ---@field on_top any
 ---@field visible any
 
@@ -6089,6 +6160,16 @@ end
 
 ---Another player window came to the front, or none is in front: its `window_id` and `window_title` are none then.
 ---@class plays.Event.window.active_changed
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+
+---A window began to show its video only, no panel over it nor its own buttons.
+---@class plays.Event.window.video_only.on
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+
+---A window showed its panels and its own buttons as they're set to again, after its video only.
+---@class plays.Event.window.video_only.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 

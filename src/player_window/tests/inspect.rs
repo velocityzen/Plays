@@ -96,6 +96,7 @@ fn window_ls_and_inspect_say_what_each_window_is(cx: &mut TestAppContext) {
             },
             "screen": screen,
             "full_screen": false,
+            "video_only": false,
             "on_top": false,
             "visible": ["controls", "top_bar", "track_switcher", "notes"],
         })

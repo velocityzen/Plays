@@ -56,6 +56,7 @@ fn window(id: Id, blocks: Vec<BlockSeen>) -> WindowSeen {
         label: None,
         title: "Plays".into(),
         full_screen: false,
+        video_only: false,
         over_video: OverVideo::default(),
         active: blocks.first().map(|block| block.id),
         maximized: None,
@@ -173,7 +174,7 @@ fn windows_and_blocks_are_told_as_they_open_and_close_once_each() {
 }
 
 #[test]
-fn labels_full_screen_the_layout_and_the_block_keys_go_to_are_told_as_they_change() {
+fn labels_full_screen_video_only_the_layout_and_the_block_keys_go_to_are_told_as_they_change() {
     let (w, t, u) = (Id::next(), Id::next(), Id::next());
     let before = app(vec![window(w, vec![block(t), block(u)])]);
     let mut after = before.clone();
@@ -181,6 +182,7 @@ fn labels_full_screen_the_layout_and_the_block_keys_go_to_are_told_as_they_chang
     changed.label = Some("news".into());
     changed.title = "news".into();
     changed.full_screen = true;
+    changed.video_only = true;
     changed.blocks[1].label = Some("left".into());
     changed.blocks[1].title = "left".into();
     changed.blocks.swap(0, 1);
@@ -193,6 +195,7 @@ fn labels_full_screen_the_layout_and_the_block_keys_go_to_are_told_as_they_chang
         [
             ("window.label_changed", json!({"label": "news"})),
             ("window.full_screen.on", json!({})),
+            ("window.video_only.on", json!({})),
             (
                 "window.layout_changed",
                 json!({
@@ -213,11 +216,17 @@ fn labels_full_screen_the_layout_and_the_block_keys_go_to_are_told_as_they_chang
         "{events:?}"
     );
     assert_eq!(
-        events[3].payload["block_title"], "left",
+        events[4].payload["block_title"], "left",
         "the block keys go to"
     );
-    assert_eq!(events[4].payload["block_title"], "left");
+    assert_eq!(events[5].payload["block_title"], "left");
     assert!(changes(&after, &after).is_empty());
+    let back = changes(&after, &before);
+    let back = said(&back);
+    assert!(
+        back.contains(&("window.video_only.off", json!({}))),
+        "{back:?}"
+    );
 }
 
 #[test]
