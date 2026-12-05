@@ -350,6 +350,8 @@ function plays.exec.start(argv, options) end
 ---| "app.restart_to_update" # Restart to Update
 ---| "app.copy_version_info" # Copy Version Info
 ---| "app.copy_debug_info" # Copy Debug Info
+---| "app.sponsor" # Sponsor Plays
+---| "app.open_repository" # Plays on GitHub
 ---| "app.ui.toggle" # Show/Hide All in Every Window
 ---| "app.ui.on" # Show All in Every Window
 ---| "app.ui.off" # Hide All in Every Window
@@ -846,6 +848,20 @@ do
   ---@return any? result What it copied, a line for each thing.
   ---@return string? why Why not, if it failed.
   function node.copy_debug_info() end
+
+  ---**Sponsor Plays**
+  ---
+  ---Open Plays' GitHub Sponsors page in the browser, to support its making.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.sponsor() end
+
+  ---**Plays on GitHub**
+  ---
+  ---Open Plays' repository in the browser: its code, issues and releases.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.open_repository() end
 
   ---**Quit Plays**
   ---

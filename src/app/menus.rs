@@ -69,6 +69,7 @@ fn menus(cx: &mut App) -> Vec<Menu> {
         window_menu(&state),
         #[cfg(debug_assertions)]
         developer_menu(&state),
+        help_menu(&state),
     ]
 }
 
@@ -121,6 +122,15 @@ fn developer_menu(state: &MenuState) -> Menu {
     Menu {
         name: "Developer".into(),
         items: items(&["app.show_components"], state),
+    }
+}
+
+/// Sponsoring Plays, and its repository, each opened in the browser; last,
+/// as macOS has it.
+fn help_menu(state: &MenuState) -> Menu {
+    Menu {
+        name: "Help".into(),
+        items: items(&["app.sponsor", "app.open_repository"], state),
     }
 }
 

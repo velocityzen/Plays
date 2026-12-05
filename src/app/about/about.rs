@@ -1,5 +1,6 @@
 //! What About says of the app: its version, the day it was built, its
-//! repository and its copyright, as the build and `LICENSE` have them.
+//! repository and its copyright, as the build and `LICENSE` have them;
+//! and where it's sponsored, which Help → Sponsor Plays opens.
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -21,6 +22,10 @@ pub const LICENSE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/LIC
 
 /// The app's repository, `Cargo.toml`'s.
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+
+/// Where the app is sponsored: its GitHub Sponsors page, as
+/// `.github/FUNDING.yml` names it.
+pub const SPONSORS: &str = "https://github.com/sponsors/velocityzen";
 
 /// "Version 0.1.0".
 pub fn version() -> &'static str {

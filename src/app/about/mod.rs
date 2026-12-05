@@ -6,7 +6,5 @@
 mod about;
 mod about_view;
 
-#[cfg(test)]
-pub use about::REPOSITORY;
-pub use about::{LICENSE, copyright, release_date, version};
+pub use about::{LICENSE, REPOSITORY, SPONSORS, copyright, release_date, version};
 pub use about_view::{AboutView, repository_link};

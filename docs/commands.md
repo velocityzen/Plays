@@ -3994,6 +3994,24 @@ The keys that run commands changed.
 - Returns: What it copied, a line for each thing.
 - Events: none.
 
+#### Sponsor Plays
+
+`app.sponsor`: Open Plays' GitHub Sponsors page in the browser, to support its making.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
+#### Plays on GitHub
+
+`app.open_repository`: Open Plays' repository in the browser: its code, issues and releases.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
+
 #### Quit Plays
 
 `app.quit`: Quit, keeping where each file got to and stopping the devices cast to.

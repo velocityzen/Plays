@@ -211,6 +211,18 @@ fn the_interface_menu_comes_before_the_window_menu(cx: &mut TestAppContext) {
     assert_eq!(at("Interface").map(|at| at + 1), at("Window"), "{names:?}");
 }
 
+#[gpui::test]
+fn the_help_menu_comes_last_sponsoring_plays_and_opening_its_repository(cx: &mut TestAppContext) {
+    let (_, cx) = testing::start(cx);
+    let (last, items) = TestAppContext::update(&cx, |cx| {
+        let help = menus(cx).pop().unwrap();
+        (help.name.to_string(), listed(&help))
+    });
+    assert_eq!(last, "Help");
+    let names: Vec<String> = items.into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["Sponsor Plays", "Plays on GitHub"]);
+}
+
 #[test]
 fn the_window_menu_goes_to_the_next_window_or_the_one_before() {
     let menu = window_menu(&MenuState::default());

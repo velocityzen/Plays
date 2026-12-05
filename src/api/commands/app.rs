@@ -168,6 +168,27 @@ pub const COMMANDS: &[Spec] = &[
     )
     .keywords(&["bug", "report", "diagnostics", "clipboard", "system"])
     .returns("What it copied, a line for each thing."),
+    Spec::app(
+        "app.sponsor",
+        "Sponsor Plays",
+        "Open Plays' GitHub Sponsors page in the browser, to support its making.",
+        |cx| cx.open_url(about::SPONSORS),
+    )
+    .keywords(&["sponsor", "donate", "support", "fund", "github"]),
+    Spec::app(
+        "app.open_repository",
+        "Plays on GitHub",
+        "Open Plays' repository in the browser: its code, issues and releases.",
+        |cx| cx.open_url(about::REPOSITORY),
+    )
+    .keywords(&[
+        "github",
+        "repository",
+        "source",
+        "code",
+        "issues",
+        "website",
+    ]),
     // Debug builds only, from the Developer menu.
     #[cfg(debug_assertions)]
     Spec::app(
@@ -757,3 +778,7 @@ fn switch_panel(switch: Switch, panel: Option<Panel>, cx: &mut App) {
         settings.over_video = settings.over_video.switched(panel, |on| switch.turn(on));
     });
 }
+
+#[cfg(test)]
+#[path = "tests/app.rs"]
+mod tests;
