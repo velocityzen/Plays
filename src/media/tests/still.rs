@@ -165,7 +165,7 @@ fn alpha_is_stretched_to_sixteen_bits() {
 }
 
 /// A still of HDR with alpha keeps it, HDR kept or tone mapped; one
-/// without has none.
+/// without has none, nor one whose alpha is opaque all over.
 #[test]
 fn hdr_with_alpha_keeps_it_kept_or_tone_mapped() {
     let frame = crate::media::tests::grey_hdr10_444(610, true);
@@ -181,9 +181,15 @@ fn hdr_with_alpha_keeps_it_kept_or_tone_mapped() {
         }
     }
 
+    let mut opaque_alpha = frame;
+    let (alpha, _) = ffmpeg_safe::plane_mut(&mut opaque_alpha, 3).unwrap();
+    for pair in alpha.as_chunks_mut::<2>().0 {
+        *pair = 4095u16.to_le_bytes();
+    }
     let opaque = crate::media::tests::grey_hdr10_444(610, false);
     for keep_hdr in [true, false] {
         assert_eq!(of_frame(&opaque, keep_hdr).unwrap().alpha, None);
+        assert_eq!(of_frame(&opaque_alpha, keep_hdr).unwrap().alpha, None);
     }
 }
 

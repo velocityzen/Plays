@@ -156,3 +156,37 @@ fn rgb_formats_are_told_from_ycbcr_ones_by_their_flags() {
         assert!(!is_rgb(format), "{format:?}");
     }
 }
+
+/// Colors take what they leave unspecified from another's, each tag on
+/// its own, and keep what they say.
+#[test]
+fn colors_fill_what_they_leave_unspecified() {
+    let hdr10 = HDR10.named();
+    let unspecified = Tags {
+        range: 0,
+        space: 2,
+        primaries: 2,
+        transfer: 2,
+    }
+    .named();
+    assert_eq!(unspecified.or(hdr10), hdr10);
+    assert_eq!(hdr10.or(unspecified), hdr10);
+    // A ProRes header's: BT.601's matrix, the rest unspecified.
+    let header = Colors {
+        space: color::Space::SMPTE170M,
+        ..unspecified
+    };
+    assert_eq!(
+        header.or(hdr10),
+        Colors {
+            space: color::Space::SMPTE170M,
+            ..hdr10
+        }
+    );
+    let full = Colors {
+        range: color::Range::JPEG,
+        ..unspecified
+    };
+    assert_eq!(full.or(hdr10).range, color::Range::JPEG);
+    assert_eq!(full.or(hdr10).transfer, hdr10.transfer);
+}

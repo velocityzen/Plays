@@ -264,3 +264,79 @@ fn a_frame_whose_range_or_matrix_changes_is_converted_with_its_own() {
         last = Some(pixels);
     }
 }
+
+/// A frame of 10-bit 4:2:2, BT.709 in video range, of `luma` and `chroma`
+/// codes all over.
+fn flat_422_10bit(luma: u16, (cb, cr): (u16, u16)) -> frame::Video {
+    ffmpeg::init().unwrap();
+    let mut frame = frame::Video::new(Pixel::YUV422P10LE, 16, 16);
+    frame.set_color_space(color::Space::BT709);
+    frame.set_color_range(color::Range::MPEG);
+    for (plane, code) in [(0, luma), (1, cb), (2, cr)] {
+        for pair in ffmpeg_safe::plane_mut(&mut frame, plane)
+            .unwrap()
+            .0
+            .as_chunks_mut::<2>()
+            .0
+        {
+            *pair = code.to_le_bytes();
+        }
+    }
+    frame
+}
+
+/// SDR deeper than 8 bits is as bright as it says: greys of 10-bit codes
+/// the greys they are, which swscale's quicker chroma makes darker.
+#[test]
+fn deeper_sdr_keeps_its_brightness() {
+    for luma in [64u16, 284, 504, 724, 940] {
+        let frame = flat_422_10bit(luma, (512, 512));
+        let (_, _, pixels) = convert_pixels(&mut None, None, &frame).unwrap();
+        let grey = (f64::from(luma - 64) * 255.0 / 876.0).round() as u8;
+        let off = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&pixel| apart(pixel, [grey, grey, grey, 255]))
+            .max()
+            .unwrap();
+        assert!(off <= 1, "grey of {luma}: {off} off {grey}");
+    }
+}
+
+/// A frame's colors are its own where it tags them, its file's where it
+/// leaves them unspecified, and a Y'CbCr frame's R'G'B' matrix (a ProRes
+/// header's 0) its file's too; an R'G'B' frame's is kept.
+#[test]
+fn a_frames_colors_are_its_own_its_file_filling_the_gaps() {
+    let hdr10 = Colors {
+        range: color::Range::MPEG,
+        space: color::Space::BT2020NCL,
+        primaries: color::Primaries::BT2020,
+        transfer: color::TransferCharacteristic::SMPTE2084,
+    };
+    let tagged = |format, space| {
+        let mut frame = frame::Video::new(format, 16, 16);
+        frame.set_color_space(space);
+        frame.set_color_range(color::Range::Unspecified);
+        frame.set_color_primaries(color::Primaries::Unspecified);
+        frame.set_color_transfer_characteristic(color::TransferCharacteristic::Unspecified);
+        frame
+    };
+    let mut frame = tagged(Pixel::YUV422P10LE, color::Space::SMPTE170M);
+    set_colors(&mut frame, hdr10);
+    assert_eq!(
+        Colors::of_frame(&frame),
+        Colors {
+            space: color::Space::SMPTE170M,
+            ..hdr10
+        }
+    );
+    let mut frame = tagged(Pixel::YUV422P10LE, color::Space::RGB);
+    set_colors(&mut frame, hdr10);
+    assert_eq!(Colors::of_frame(&frame), hdr10);
+    let mut frame = tagged(Pixel::GBRP10LE, color::Space::RGB);
+    set_colors(&mut frame, hdr10);
+    assert_eq!(Colors::of_frame(&frame).space, color::Space::RGB);
+    assert_eq!(Colors::of_frame(&frame).transfer, hdr10.transfer);
+}

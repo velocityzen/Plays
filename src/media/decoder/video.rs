@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, anyhow, bail};
 use ffmpeg::{Discard, Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::Colors;
 use gpui::RenderImage;
 
 use super::base_layer::BaseLayer;
-use super::convert::{Scaler, convert, output_size, set_aspect};
+use super::convert::{Scaler, convert, output_size, set_aspect, set_colors};
 use super::demux::packet_time;
 use super::layers::{Found, Layers};
 use super::{Session, StreamInfo, VideoFrame, codec_name};
@@ -71,6 +72,8 @@ pub(super) struct VideoDecoder {
     reported: Option<bool>,
     /// Whether the last frame had alpha, as last reported.
     reported_alpha: Option<bool>,
+    /// Whether a picture has come out yet, to say its size.
+    sized: bool,
     /// Dolby Vision profile 7's enhancement layer, decoded beside it.
     layers: Option<Layers>,
     /// Frames to show once their enhancement layer is decoded, in order.
@@ -132,6 +135,9 @@ pub(in crate::media) fn open_video(
     hardware: bool,
 ) -> Result<(ffmpeg::decoder::Video, Option<Hardware>)> {
     let mut context = codec::context::Context::from_parameters(parameters.clone())?;
+    if let Some(tag) = prores_tag(parameters) {
+        ffmpeg_safe::set_codec_tag(&mut context, tag);
+    }
     let default = ffmpeg::decoder::find(context.id())
         .ok_or_else(|| anyhow!("there is no decoder for {}", codec_name(parameters.id())))?;
     let instead = hardware.then(|| hwaccel::instead_of(&default)).flatten();
@@ -146,10 +152,23 @@ pub(in crate::media) fn open_video(
         usize::try_from((*parameters).width).unwrap_or(0)
             * usize::try_from((*parameters).height).unwrap_or(0)
     };
-    let threads = threads(
-        thread::available_parallelism().map_or(4, NonZero::get),
-        pixels,
-    );
+    let api = if hardware {
+        hwaccel::attach(&mut context, &codec)
+    } else {
+        None
+    };
+    // On the GPU, a codec whose frames stand alone takes one: a frame it
+    // can't decode fails as it's given, not threads later, to be given to
+    // the software decoder in its place, even at the end (as frames are
+    // decoded on the GPU one at a time anyway).
+    let threads = if api.is_some() && ffmpeg_safe::Described::of(parameters.id()).intra_only {
+        1
+    } else {
+        threads(
+            thread::available_parallelism().map_or(4, NonZero::get),
+            pixels,
+        )
+    };
     // `safe` only exists with older FFmpeg versions, hence the struct update.
     #[allow(clippy::needless_update)]
     let threading = codec::threading::Config {
@@ -158,11 +177,6 @@ pub(in crate::media) fn open_video(
         ..Default::default()
     };
     context.set_threading(threading);
-    let api = if hardware {
-        hwaccel::attach(&mut context, &codec)
-    } else {
-        None
-    };
     match (
         context.decoder().open_as(codec).and_then(|d| d.video()),
         api,
@@ -174,6 +188,22 @@ pub(in crate::media) fn open_video(
         }
         (Err(err), None) => Err(err).context("opening the video decoder"),
     }
+}
+
+/// A fourcc for ProRes its container gives none for (MKV), by which
+/// VideoToolbox decodes it at all, and FFmpeg 4444 at its 12 bits, not
+/// 10: 4444's for 4:4:4 pictures, 422 HQ's for 4:2:2, each decoding the
+/// others of its kind.
+fn prores_tag(parameters: &codec::Parameters) -> Option<u32> {
+    if parameters.id() != codec::Id::PRORES || ffmpeg_safe::codec_tag(parameters) != 0 {
+        return None;
+    }
+    let fourcc = match ffmpeg_safe::chroma_shift(parameters)? {
+        0 => b"ap4h",
+        1 => b"apch",
+        _ => return None,
+    };
+    Some(u32::from_le_bytes(*fourcc))
 }
 
 /// Threads to decode a picture of `pixels` with, of `cores`: two to six,
@@ -227,6 +257,7 @@ impl VideoDecoder {
             base,
             reported: None,
             reported_alpha: None,
+            sized: false,
             layers: None,
             waiting: VecDeque::new(),
             errors: 0,
@@ -258,9 +289,14 @@ impl VideoDecoder {
     }
 
     pub(super) fn display_size(&self) -> (u32, u32) {
+        self.shown_size(self.decoder.width(), self.decoder.height())
+    }
+
+    /// The size a picture `width` by `height` shows at.
+    fn shown_size(&self, width: u32, height: u32) -> (u32, u32) {
         output_size(
-            self.decoder.width(),
-            self.decoder.height(),
+            width,
+            height,
             self.aspect.unwrap_or_else(|| self.decoder.aspect_ratio()),
             self.pictures.show.max_short_side,
         )
@@ -378,16 +414,19 @@ impl VideoDecoder {
     /// Count a decoding error. A hardware decoder that keeps failing (a driver
     /// that accepts a stream it can't actually decode) is swapped for a
     /// software one, which picks up again at the next keyframe; one that
-    /// only decodes on the GPU, at once. Says whether it was swapped.
+    /// only decodes on the GPU, or one of a codec whose frames stand alone,
+    /// none missing what it's made from, at once. Says whether it was
+    /// swapped.
     fn failed(&mut self, session: &Session) -> bool {
         let Some(Hardware { api, only }) = self.hardware else {
             return false;
         };
         self.errors += 1;
-        if !only && self.errors < HARDWARE_ERROR_LIMIT {
+        let at_once = only || ffmpeg_safe::Described::of(self.parameters.id()).intra_only;
+        if !at_once && self.errors < HARDWARE_ERROR_LIMIT {
             return false;
         }
-        if only {
+        if at_once {
             log::info!(
                 "{}: {api} can't decode this video; decoding in software",
                 session.name
@@ -432,6 +471,20 @@ impl VideoDecoder {
         session.shared.update_info(|info| info.hardware = shown);
     }
 
+    /// Say the size the first picture shows at where it isn't the one its
+    /// stream gives: ProRes RAW's, cropped as it's decoded.
+    fn report_size(&mut self, session: &Session) {
+        if std::mem::replace(&mut self.sized, true) {
+            return;
+        }
+        let size = self.shown_size(self.decoded.width(), self.decoded.height());
+        if size != self.display_size() {
+            session
+                .shared
+                .update_info(|info| info.video_size = Some(size));
+        }
+    }
+
     /// Say whether the video's frames have alpha, as they change.
     fn report_alpha(&mut self, alpha: bool, session: &Session) {
         if self.reported_alpha.replace(alpha) != Some(alpha) {
@@ -460,9 +513,11 @@ impl VideoDecoder {
             }
             self.errors = 0;
             set_aspect(&mut self.decoded, self.aspect);
+            set_colors(&mut self.decoded, Colors::of_parameters(&self.parameters));
             let on_gpu = hwaccel::is_hardware_frame(&self.decoded);
             self.report(on_gpu, session);
             self.report_alpha(ffmpeg_safe::has_alpha(&self.decoded), session);
+            self.report_size(session);
 
             let timestamp = self.decoded.timestamp();
             let pts = timestamp

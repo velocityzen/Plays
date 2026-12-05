@@ -17,7 +17,8 @@ use gpui::RenderImage;
 use super::Orientation;
 use super::decoder::layers::{self, Found, Layers};
 use super::decoder::{
-    best_video, convert_pixels, open_input, open_video, output_size, set_aspect, set_colorspace,
+    best_video, convert_pixels, open_input, open_video, output_size, set_aspect, set_colors,
+    set_colorspace,
 };
 use super::dovi::{self, Reshaping};
 use super::enhancement::Composer;
@@ -194,23 +195,19 @@ fn in_memory(image: &RenderImage) -> Result<Still> {
         bgra.len() == width as usize * height as usize * 4,
         "the picture has the wrong size"
     );
-    // A picture shown has alpha only where it isn't opaque.
-    let alpha = bgra
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .any(|pixel| pixel[3] != u8::MAX);
-    Ok(from_bgra(width, height, bgra, alpha))
+    Ok(from_bgra(width, height, bgra, true))
 }
 
-/// Tightly packed BGRA, as sRGB, with its alpha if `alpha`.
+/// Tightly packed BGRA, as sRGB, with its alpha if `alpha` and it isn't
+/// opaque all over, as a 4444 picture can be.
 fn from_bgra(width: u32, height: u32, bgra: &[u8], alpha: bool) -> Still {
     let (bgra, _) = bgra.as_chunks::<4>();
     let pixels = bgra
         .iter()
         .map(|&[b, g, r, _]| [r, g, b].map(|c| u16::from(c) * 257))
         .collect();
-    let alpha = alpha.then(|| bgra.iter().map(|pixel| u16::from(pixel[3]) * 257).collect());
+    let clear = alpha && bgra.iter().any(|pixel| pixel[3] != u8::MAX);
+    let alpha = clear.then(|| bgra.iter().map(|pixel| u16::from(pixel[3]) * 257).collect());
     Still {
         width,
         height,
@@ -255,6 +252,7 @@ fn decode(
         if let Some(frame) = find(&mut reading, &mut decoder, timestamp, last)? {
             let mut frame = reading.composed(frame);
             set_aspect(&mut frame, aspect);
+            set_colors(&mut frame, Colors::of_parameters(&parameters));
             return Ok(frame);
         }
     }
@@ -467,13 +465,15 @@ fn hdr(frame: &frame::Video, transfer: Transfer) -> Result<Still> {
             *out = [0, 1, 2].map(|i| sample(pixel, i));
         }
     });
-    let alpha = depth.map(|depth| {
-        rows(width as usize, height as usize, |y, out| {
-            for (pixel, out) in row(y).zip(out) {
-                *out = stretched(sample(pixel, 3), depth);
-            }
+    let alpha = depth
+        .map(|depth| {
+            rows(width as usize, height as usize, |y, out| {
+                for (pixel, out) in row(y).zip(out) {
+                    *out = stretched(sample(pixel, 3), depth);
+                }
+            })
         })
-    });
+        .filter(|alpha| alpha.iter().any(|&a| a != u16::MAX));
     Ok(Still {
         width,
         height,

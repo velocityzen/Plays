@@ -85,3 +85,221 @@ fn prores_4444s_alpha_is_kept_in_the_frame_shown_and_its_screenshot() {
     let shot = still::grab(&source, None, info.video_track.unwrap(), timestamp, false).unwrap();
     assert_eq!(shot.alpha, None);
 }
+
+/// A ProRes sample in `ignore/prores`, the size it shows at, whether it's
+/// HDR, whether its alpha says anything (an opaque 4444's doesn't), and
+/// how many frames it has, where few.
+struct Sample {
+    name: &'static str,
+    size: (u32, u32),
+    hdr: bool,
+    clear: bool,
+    frames: Option<u64>,
+}
+
+/// An SDR sample with no alpha.
+const fn sample(name: &'static str, size: (u32, u32), frames: Option<u64>) -> Sample {
+    Sample {
+        name,
+        size,
+        hdr: false,
+        clear: false,
+        frames,
+    }
+}
+
+/// FFmpeg's samples, Apple's among them, ARRI's 4444 XQ, 4K HDR10 in
+/// Matroska, and Filmplusgear's RAW.
+const PRORES: [Sample; 11] = [
+    // Cropped as it's decoded, not the 4112×2176 its stream says.
+    sample(
+        "Filmplusgear-ProRes-RAW-testfiles-6.mov",
+        (4104, 2160),
+        None,
+    ),
+    // Its header's matrix R'G'B', its primaries and transfer 0.
+    sample("M001C007_161207_R00H.mov", (2048, 858), None),
+    sample("Sequence_1-Apple_ProRes_422.mov", (1920, 1080), Some(2)),
+    sample("Sequence_1-Apple_ProRes_422_HQ.mov", (1920, 1080), Some(2)),
+    sample("Sequence_1-Apple_ProRes_422_LT.mov", (1920, 1080), Some(2)),
+    sample(
+        "Sequence_1-Apple_ProRes_422_Proxy.mov",
+        (1920, 1080),
+        Some(2),
+    ),
+    sample(
+        "Sequence_1-Apple_ProRes_with_Alpha.mov",
+        (1920, 1080),
+        Some(2),
+    ),
+    sample("color-tags-fallback.mov", (16, 16), Some(2)),
+    // Interlaced PAL, its pixels 16:15, which VideoToolbox can take but
+    // fail to decode.
+    sample("gray.mov", (768, 576), Some(2)),
+    Sample {
+        clear: true,
+        ..sample("prores4444_with_transparency.mov", (1920, 1080), Some(1))
+    },
+    // HDR10 said in its Matroska Colour alone, no fourcc.
+    Sample {
+        hdr: true,
+        ..sample("strobe_scientist.mkv", (3840, 2160), None)
+    },
+];
+
+/// Every ProRes sample shows, decoded on the CPU and where it can be on
+/// the GPU, at its size, HDR where it is, with alpha where it has some, as
+/// does its screenshot, which is as bright as what shows; every frame of a
+/// short one is shown, the first too where the GPU fails at it; and, on a
+/// Mac, the GPU's pictures are the CPU's.
+#[test]
+fn every_prores_sample_shows_on_the_gpu_and_the_cpu_alike() {
+    let mut shown_by_each = Vec::new();
+    for Sample {
+        name,
+        size,
+        hdr,
+        clear,
+        frames,
+    } in PRORES
+    {
+        let Some(path) = crate::testing::ignored(&format!("prores/{name}")) else {
+            continue;
+        };
+        let (mut stills, mut firsts) = (Vec::new(), Vec::new());
+        for hardware_decoding in [false, true] {
+            let mut player = Player::open(
+                Source::File(path.clone()),
+                None,
+                PlayerOptions {
+                    hardware_decoding,
+                    ..options(frames.is_some(), false)
+                },
+            );
+            let on = format!("{name}, hardware {hardware_decoding}");
+            assert!(
+                wait_until(Duration::from_secs(15), || {
+                    player.tick();
+                    player.frame().is_some() || player.error().is_some()
+                }),
+                "{on}: nothing shown"
+            );
+            assert_eq!(player.error(), None, "{on}");
+            assert_eq!(player.info().unwrap().video_size, Some(size), "{on}");
+            let frame = player.frame().unwrap();
+            // Linux hands the GPU 4:2:0's planes alone, and tone maps the
+            // rest on the CPU.
+            #[cfg(target_os = "macos")]
+            assert_eq!(
+                still::shown(&frame, true).unwrap().hdr.is_some(),
+                hdr,
+                "{on}"
+            );
+            let shown = still::shown(&frame, false).unwrap();
+            assert_eq!((shown.width, shown.height), size, "{on}");
+            assert_eq!(shown.alpha.is_some(), clear, "{on}");
+            firsts.push(player.frame_timestamp());
+            if !hardware_decoding {
+                let info = player.info().unwrap();
+                let (track, timestamp) = (info.video_track.unwrap(), player.frame_timestamp());
+                let source = Source::File(path.clone());
+                let grab = |keep_hdr| {
+                    still::grab(&source, None, track, timestamp.unwrap(), keep_hdr).unwrap()
+                };
+                let kept = grab(true);
+                let screenshot = format!("{name}: its screenshot");
+                assert_eq!((kept.width, kept.height), size, "{screenshot}");
+                assert_eq!(kept.hdr.is_some(), hdr, "{screenshot}");
+                assert_eq!(kept.alpha.is_some(), clear, "{screenshot}");
+                // As bright as what shows, HDR tone mapped alike.
+                let (seen, shot) = (brightness(&shown), brightness(&grab(false)));
+                assert!(
+                    (seen - shot).abs() < 2.0,
+                    "{name}: shows at {seen:.1}, its screenshot at {shot:.1}"
+                );
+            }
+            if let Some(frames) = frames {
+                assert!(
+                    wait_until(Duration::from_secs(10), || {
+                        player.tick();
+                        player.has_played_out()
+                    }),
+                    "{on}: not played out"
+                );
+                // The first, shown as it opens, isn't counted.
+                let stats = player.stats();
+                assert_eq!((stats.shown, stats.dropped), (frames - 1, 0), "{on}");
+            }
+            stills.push(shown);
+        }
+        assert_eq!(firsts[0], firsts[1], "{name}: the first frames shown");
+        shown_by_each.push((name, stills));
+    }
+    #[cfg(target_os = "macos")]
+    gpu_shows_as_cpu(&shown_by_each);
+}
+
+/// How bright `still` is, its channels' mean, 0 to 255.
+fn brightness(still: &still::Still) -> f64 {
+    let sum: f64 = still.pixels.iter().flatten().map(|&c| f64::from(c)).sum();
+    sum / (still.pixels.len() * 3) as f64 / 257.0
+}
+
+/// Whether the GPU shows each sample as the CPU does, `shown_by_each`
+/// being its name and the stills of each, the CPU's first.
+#[cfg(target_os = "macos")]
+fn gpu_shows_as_cpu(shown_by_each: &[(&str, Vec<still::Still>)]) {
+    let mut failed = Vec::new();
+    for (name, stills) in shown_by_each {
+        let [cpu, gpu] = &stills[..] else {
+            continue;
+        };
+        let (mean, p90) = super::tests::block_differences(
+            cpu.width as usize,
+            cpu.height as usize,
+            levels(gpu),
+            levels(cpu),
+        );
+        if !(mean < 1.5 && p90 < 3.0) {
+            failed.push(format!(
+                "{name}: the GPU's and the CPU's differ by {mean:.2} levels on average, {p90:.2} at the 90th percentile"
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// `still`'s channel `c` at `x`, `y`, 0 to 255.
+#[cfg(target_os = "macos")]
+fn levels(still: &still::Still) -> impl Fn(usize, usize, usize) -> f64 + '_ {
+    let width = still.width as usize;
+    move |x, y, c| f64::from(still.pixels[y * width + x][c]) / 257.0
+}
+
+/// ProRes in Matroska, which tags it with no fourcc, decodes on the GPU as
+/// ProRes in QuickTime does.
+#[test]
+fn prores_in_matroska_decodes_where_prores_in_quicktime_does() {
+    let (Some(mkv), Some(mov)) = (
+        crate::testing::ignored("prores/strobe_scientist.mkv"),
+        crate::testing::ignored("prores/Sequence_1-Apple_ProRes_422_HQ.mov"),
+    ) else {
+        return;
+    };
+    let decoded_on = |path| {
+        let mut player = Player::open(
+            Source::File(path),
+            None,
+            PlayerOptions {
+                hardware_decoding: true,
+                ..options(false, false)
+            },
+        );
+        assert!(wait_until(Duration::from_secs(15), || {
+            player.tick();
+            player.frame().is_some()
+        }));
+        player.info().unwrap().hardware
+    };
+    assert_eq!(decoded_on(mkv), decoded_on(mov));
+}

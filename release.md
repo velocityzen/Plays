@@ -29,6 +29,11 @@
 - **Close File is now Close Block**, like the block's other commands.
 
 ## 🐛 Fixes
+- **ProRes in Matroska decodes on the GPU and shows as HDR**: VideoToolbox decodes ProRes in an MKV file as it does in MOV, and HDR10 the file says, rather than its frames, shows as HDR, not as washed-out SDR.
+- **ProRes takes the colors its file says where its frames say none**: ARRI's 4444 XQ decoded in software showed in BT.601's colors rather than its BT.709.
+- **Interlaced ProRes that VideoToolbox takes but can't decode shows** with hardware decoding on, decoded in software, where nothing showed.
+- **ProRes RAW shows at the size its pictures are**, cropped as it's decoded, not the slightly bigger size it's stored at. It still shows as its camera recorded it, undeveloped.
+- **10-bit video converted on the CPU is no longer a shade too dark**, as screenshots of it decoded in software were.
 - **Shortcuts follow the keys, not the layout**: a shortcut without ⌘ or Ctrl is the key in its place on the keyboard, as [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws it, whatever layout is on. With the Russian layout, `~` sped the video up instead of showing the console, and on Linux the key in `/`'s place stepped a frame. ⌘ and Ctrl shortcuts work as before, as in other apps.
 
 ## ⚠️ Shortcuts that moved

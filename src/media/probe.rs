@@ -251,6 +251,7 @@ impl StreamProbe {
         let ffmpeg_safe::Described {
             long_name: codec_name,
             text,
+            ..
         } = ffmpeg_safe::Described::of(parameters.id());
         Self {
             index: stream.index(),

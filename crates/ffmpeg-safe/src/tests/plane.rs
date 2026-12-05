@@ -1,7 +1,7 @@
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{ffi, frame};
 
-use super::{alpha_depth, bottom_up, has_alpha, plane, plane_mut};
+use super::{alpha_depth, bottom_up, depth, has_alpha, plane, plane_mut};
 
 /// The lengths and strides of `frame`'s first four planes.
 fn extents(frame: &frame::Video) -> [Option<(usize, usize)>; 4] {
@@ -154,4 +154,15 @@ fn has_alpha_where_the_format_keeps_it() {
     assert_eq!(depth(Pixel::YUVA444P10LE), Some(10));
     assert_eq!(depth(Pixel::BGRA), Some(8));
     assert_eq!(depth(Pixel::NV12), None);
+}
+
+#[test]
+fn a_frames_depth_is_its_first_components() {
+    let of = |format| depth(&frame::Video::new(format, 4, 4));
+    assert_eq!(of(Pixel::YUV422P10LE), Some(10));
+    assert_eq!(of(Pixel::YUVA444P12LE), Some(12));
+    assert_eq!(of(Pixel::P010LE), Some(10));
+    assert_eq!(of(Pixel::NV12), Some(8));
+    assert_eq!(of(Pixel::RGB48LE), Some(16));
+    assert_eq!(depth(&frame::Video::empty()), None);
 }

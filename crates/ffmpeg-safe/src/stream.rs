@@ -32,6 +32,8 @@ pub struct Described {
     pub long_name: Option<String>,
     /// Subtitles as text rather than pictures.
     pub text: bool,
+    /// Each frame stands alone, none made from another's (ProRes's).
+    pub intra_only: bool,
 }
 
 impl Described {
@@ -67,6 +69,7 @@ impl Described {
                     .then(|| CStr::from_ptr(long_name).to_string_lossy().into_owned())
                     .filter(|name| !name.is_empty()),
                 text: (*descriptor).props & ffi::AV_CODEC_PROP_TEXT_SUB != 0,
+                intra_only: (*descriptor).props & ffi::AV_CODEC_PROP_INTRA_ONLY != 0,
             }
         }
     }
@@ -118,6 +121,30 @@ pub fn coded_size(parameters: &codec::Parameters) -> Option<(u32, u32)> {
 pub fn codec_tag(parameters: &codec::Parameters) -> u32 {
     // SAFETY: as above, for the parameters.
     unsafe { (*parameters.as_ptr()).codec_tag }
+}
+
+/// Give the decoder `context` its codec by `tag`, as `codec_tag` reads
+/// one, before it opens: where its container gave none (ProRes in MKV).
+pub fn set_codec_tag(context: &mut codec::Context, tag: u32) {
+    // SAFETY: the context is valid and borrowed mutably, the tag a number.
+    unsafe { (*context.as_mut_ptr()).codec_tag = tag };
+}
+
+/// How many times fewer chroma samples than luma `parameters`' pictures
+/// have across, as a power of two (1 for 4:2:2, 0 for 4:4:4), where their
+/// pixel format is one FFmpeg has.
+pub fn chroma_shift(parameters: &codec::Parameters) -> Option<u8> {
+    // SAFETY: the format is read as the number it is, and made a pixel
+    // format only where FFmpeg has one by that number, whose descriptor
+    // is FFmpeg's own, kept as long as the program runs.
+    unsafe {
+        let format = (*parameters.as_ptr()).format;
+        if !(0..ffi::AVPixelFormat::AV_PIX_FMT_NB as i32).contains(&format) {
+            return None;
+        }
+        let format = std::mem::transmute::<i32, ffi::AVPixelFormat>(format);
+        Some(ffi::av_pix_fmt_desc_get(format).as_ref()?.log2_chroma_w)
+    }
 }
 
 /// Whether `parameters` are subtitles': FFmpeg's, or WebVTT's in MP4

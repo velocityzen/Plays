@@ -59,6 +59,17 @@ pub(super) fn convert(
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
+/// How swscale scales `frame` and converts it to `light`'s: bilinear, and
+/// working out each pixel's chroma in full for BGRA of samples deeper than
+/// 8 bits, which it otherwise makes a percent or two too dark.
+fn scaling_flags(frame: &frame::Video, light: Light) -> scaling::Flags {
+    if light == Light::Sdr && ffmpeg_safe::depth(frame).is_some_and(|depth| depth > 8) {
+        scaling::Flags::BILINEAR | scaling::Flags::FULL_CHR_H_INT
+    } else {
+        scaling::Flags::BILINEAR
+    }
+}
+
 /// Convert a decoded frame to tightly packed BGRA for an SDR screen, its
 /// width and height and its pixels: corrected for non-square pixels,
 /// scaled down to `max_short_side`, HDR tone mapped, with the gamma set.
@@ -106,7 +117,7 @@ pub(in crate::media) fn convert_pixels(
             format,
             width,
             height,
-            scaling::Flags::BILINEAR,
+            scaling_flags(frame, light),
         )
         .context("creating the pixel converter")?;
         // Dolby Vision's samples aren't YCbCr: they are only scaled, never
@@ -261,6 +272,23 @@ pub(in crate::media) fn set_aspect(frame: &mut frame::Video, aspect: Option<Rati
         // plain pair of numbers.
         unsafe { (*frame.as_mut_ptr()).sample_aspect_ratio = aspect.into() };
     }
+}
+
+/// Fill in what `frame`'s color tags leave unspecified with what its
+/// file's say (`file`). A ProRes frame's header always tags its colors,
+/// unspecified or not, and FFmpeg takes them over its file's: an MKV's
+/// HDR10, say, said there alone. A Y'CbCr picture tagged R'G'B' (a ProRes
+/// header's 0, which FFmpeg reads as GBR) says nothing of its matrix.
+pub(in crate::media) fn set_colors(frame: &mut frame::Video, file: Colors) {
+    let mut own = Colors::of_frame(frame);
+    if own.space == color::Space::RGB && !ffmpeg_safe::is_rgb(frame.format()) {
+        own.space = color::Space::Unspecified;
+    }
+    let colors = own.or(file);
+    frame.set_color_range(colors.range);
+    frame.set_color_space(colors.space);
+    frame.set_color_primaries(colors.primaries);
+    frame.set_color_transfer_characteristic(colors.transfer);
 }
 
 /// Use the right YUV matrix and range so colors match other players.

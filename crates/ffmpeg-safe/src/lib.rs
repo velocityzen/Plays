@@ -23,14 +23,14 @@ pub use init::init;
 pub use input::{FILE_PROTOCOLS, input_file, input_file_with, input_stream, network_options};
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, set_extradata};
-pub use plane::{alpha_depth, bottom_up, has_alpha, plane, plane_mut};
+pub use plane::{alpha_depth, bottom_up, depth, has_alpha, plane, plane_mut};
 pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Rpu, add_packet_side_data, coded, frame, has_coded,
     packet_side_data, rpu, sys,
 };
 pub use stream::{
-    Described, attached_fonts, codec_tag, coded_aspect, coded_size, container_aspect, frame_rate,
-    is_subtitles, language,
+    Described, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size, container_aspect,
+    frame_rate, is_subtitles, language, set_codec_tag,
 };
 pub use subtitle::{
     SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, fitted_to_height,

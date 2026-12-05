@@ -55,10 +55,30 @@ pub fn has_alpha(frame: &frame::Video) -> bool {
 /// How many bits `frame` keeps each pixel's alpha in, where it has alpha
 /// (`has_alpha`).
 pub fn alpha_depth(frame: &frame::Video) -> Option<u8> {
+    let descriptor = descriptor(frame)?;
+    let flags = |flag: i32| descriptor.flags & flag as u64 != 0;
+    if !flags(ffi::AV_PIX_FMT_FLAG_ALPHA) || flags(ffi::AV_PIX_FMT_FLAG_PAL) {
+        return None;
+    }
+    // Alpha is a format's last component.
+    let last = usize::from(descriptor.nb_components).checked_sub(1)?;
+    u8::try_from(descriptor.comp.get(last)?.depth).ok()
+}
+
+/// How many bits `frame` keeps each sample of its first component in (its
+/// luma, or its red): 10 for ProRes 422's, 8 for NV12's.
+pub fn depth(frame: &frame::Video) -> Option<u8> {
+    u8::try_from(descriptor(frame)?.comp.first()?.depth).ok()
+}
+
+/// The descriptor of `frame`'s format, or, for one kept on a hardware
+/// surface, of the format its surfaces copy back to.
+fn descriptor(frame: &frame::Video) -> Option<&'static ffi::AVPixFmtDescriptor> {
     // SAFETY: the frame is valid while borrowed. A hardware frame's frames
     // context is an AVHWFramesContext, which the frame keeps alive. The
     // format is read as the number it is, and made a pixel format only
-    // where FFmpeg has one by that number.
+    // where FFmpeg has one by that number. Descriptors are FFmpeg's static
+    // table.
     unsafe {
         let raw = frame.as_ptr();
         let format = if (*raw).hw_frames_ctx.is_null() {
@@ -73,14 +93,7 @@ pub fn alpha_depth(frame: &frame::Video) -> Option<u8> {
             return None;
         }
         let format = std::mem::transmute::<i32, ffi::AVPixelFormat>(format);
-        let descriptor = ffi::av_pix_fmt_desc_get(format).as_ref()?;
-        let flags = |flag: i32| descriptor.flags & flag as u64 != 0;
-        if !flags(ffi::AV_PIX_FMT_FLAG_ALPHA) || flags(ffi::AV_PIX_FMT_FLAG_PAL) {
-            return None;
-        }
-        // Alpha is a format's last component.
-        let last = usize::from(descriptor.nb_components).checked_sub(1)?;
-        u8::try_from(descriptor.comp.get(last)?.depth).ok()
+        ffi::av_pix_fmt_desc_get(format).as_ref()
     }
 }
 

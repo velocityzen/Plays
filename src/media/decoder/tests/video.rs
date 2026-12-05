@@ -134,22 +134,65 @@ fn a_picture_past_4k_takes_more_threads_to_decode() {
 #[test]
 fn a_decoder_takes_threads_for_the_size_of_its_pictures() {
     let cores = thread::available_parallelism().map_or(4, NonZero::get);
-    for (width, height) in [(1920, 1080), (7680, 4320)] {
+    // ProRes too, whose frames stand alone, in software.
+    for id in [codec::Id::HEVC, codec::Id::PRORES] {
+        for (width, height) in [(1920, 1080), (7680, 4320)] {
+            let mut parameters = codec::Parameters::new();
+            // SAFETY: the parameters are freshly allocated.
+            unsafe {
+                let raw = parameters.as_mut_ptr();
+                (*raw).codec_type = ffi::AVMediaType::AVMEDIA_TYPE_VIDEO;
+                (*raw).codec_id = id.into();
+                (*raw).width = width;
+                (*raw).height = height;
+            }
+            let (decoder, _) = open_video(&parameters, false).unwrap();
+            // SAFETY: reading the open decoder's thread count.
+            let count = unsafe { (*decoder.as_ptr()).thread_count };
+            let pixels = (width * height) as usize;
+            assert_eq!(
+                count as usize,
+                threads(cores, pixels),
+                "{id:?}, {width} x {height}"
+            );
+        }
+    }
+}
+
+/// ProRes its container tags none for is tagged by its chroma, 4444's
+/// for 4:4:4 and 422 HQ's for 4:2:2; ProRes tagged keeps its own, and
+/// other codecs need none.
+#[test]
+fn untagged_prores_is_tagged_by_its_chroma() {
+    use ffi::AVPixelFormat::*;
+    let tag = |id: codec::Id, format: ffi::AVPixelFormat, tag: &[u8; 4]| {
         let mut parameters = codec::Parameters::new();
-        // SAFETY: the parameters are freshly allocated.
+        // SAFETY: plain numbers of parameters of our own.
         unsafe {
             let raw = parameters.as_mut_ptr();
             (*raw).codec_type = ffi::AVMediaType::AVMEDIA_TYPE_VIDEO;
-            (*raw).codec_id = codec::Id::HEVC.into();
-            (*raw).width = width;
-            (*raw).height = height;
+            (*raw).codec_id = id.into();
+            (*raw).format = format as i32;
+            (*raw).codec_tag = u32::from_le_bytes(*tag);
         }
-        let (decoder, _) = open_video(&parameters, false).unwrap();
-        // SAFETY: reading the open decoder's thread count.
-        let count = unsafe { (*decoder.as_ptr()).thread_count };
-        let pixels = (width * height) as usize;
-        assert_eq!(count as usize, threads(cores, pixels), "{width} x {height}");
+        prores_tag(&parameters).map(u32::to_le_bytes)
+    };
+    let none = b"\0\0\0\0";
+    for format in [AV_PIX_FMT_YUV444P12LE, AV_PIX_FMT_YUVA444P12LE] {
+        assert_eq!(tag(codec::Id::PRORES, format, none), Some(*b"ap4h"));
     }
+    assert_eq!(
+        tag(codec::Id::PRORES, AV_PIX_FMT_YUV422P10LE, none),
+        Some(*b"apch")
+    );
+    assert_eq!(tag(codec::Id::PRORES, AV_PIX_FMT_YUV411P, none), None);
+    assert_eq!(tag(codec::Id::PRORES, AV_PIX_FMT_NONE, none), None);
+    assert_eq!(
+        tag(codec::Id::PRORES, AV_PIX_FMT_YUV422P10LE, b"apcn"),
+        None,
+        "tagged by its container"
+    );
+    assert_eq!(tag(codec::Id::H264, AV_PIX_FMT_YUV422P10LE, none), None);
 }
 
 /// The API FFmpeg's own AV1 decoder, which decodes only on the GPU,

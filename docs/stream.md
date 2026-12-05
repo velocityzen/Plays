@@ -1,7 +1,8 @@
 # Streams
 
 What the tests play, made with the `ffmpeg` tool unless they're fixtures
-(`tests/fixtures`) or built in code.
+(`tests/fixtures`), samples in `ignore/` (skipped where it's missing), or
+built in code.
 
 ## Containers
 
@@ -25,7 +26,7 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 | MPEG-2 | Main | VOB, M2TS |
 | MPEG-1 | | MPG |
 | MJPEG | Full range 4:2:2 | MOV |
-| ProRes | 422, 4444 with alpha | MOV |
+| ProRes | Proxy, LT, 422, HQ, 4444 with alpha, 4444 XQ, HDR10, RAW (samples) | MOV, Matroska |
 | DNxHR | LB, BT.709 | MXF |
 | H.263 | | 3GP |
 | Sorenson Spark | | FLV |
@@ -33,16 +34,17 @@ What the tests play, made with the `ffmpeg` tool unless they're fixtures
 | FFV1 | 10-bit, colours without names (fixture) | Matroska |
 
 - Pixel formats: yuv420p, yuvj420p, yuv422p, yuvj422p, yuv444p,
-  yuv420p10le, yuv422p10le, yuv420p12le, yuva444p12le; NV12, P010 and BGRA
-  in code
+  yuv420p10le, yuv422p10le, yuv420p12le, yuv444p12le, yuva444p12le,
+  bayer_rggb16le; NV12, P010 and BGRA in code
 - Colours: untagged (SD as BT.601, HD as BT.709), BT.709, BT.601, full
-  range
-- Sizes: 160×120 to 1280×720, 3840×2160, odd (159×119)
+  range; a ProRes header's, its file's filling what it leaves unsaid
+- Sizes: 160×120 to 1280×720, 3840×2160, odd (159×119), ProRes RAW's
+  4104×2160 cropped from 4112×2176
 - Pixel shapes: 4:3 in the stream, 2:1 in a Matroska file over it,
   H.263's 12:11 in a square container
 - Rotation and flip, as phones' display matrix
 - Frame rates: 10, 24000/1001, 25, 30, 50, 60, 120, variable
-- Interlaced H.264, top field first
+- Interlaced H.264, top field first; ProRes, bottom field first
 - Cover art: attached PNG, PNG, JPG and TIFF beside the file
 
 ## HDR

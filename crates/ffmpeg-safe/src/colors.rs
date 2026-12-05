@@ -123,6 +123,27 @@ impl Colors {
     pub fn of_parameters(parameters: &codec::Parameters) -> Self {
         Tags::of_parameters(parameters).named()
     }
+
+    /// These, with what they leave unspecified as `fallback` has it.
+    pub fn or(self, fallback: Colors) -> Colors {
+        fn either<T: PartialEq>(own: T, fallback: T, unspecified: T) -> T {
+            if own == unspecified { fallback } else { own }
+        }
+        Colors {
+            range: either(self.range, fallback.range, color::Range::Unspecified),
+            space: either(self.space, fallback.space, color::Space::Unspecified),
+            primaries: either(
+                self.primaries,
+                fallback.primaries,
+                color::Primaries::Unspecified,
+            ),
+            transfer: either(
+                self.transfer,
+                fallback.transfer,
+                color::TransferCharacteristic::Unspecified,
+            ),
+        }
+    }
 }
 
 /// Whether pictures in `format` are R'G'B' rather than Y'CbCr, as its

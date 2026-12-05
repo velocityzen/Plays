@@ -6,8 +6,8 @@ use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{Dictionary, Rational, ffi, media};
 
 use super::{
-    Described, attached_fonts, codec_tag, coded_aspect, coded_size, container_aspect, frame_rate,
-    is_subtitles, language,
+    Described, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size, container_aspect,
+    frame_rate, is_subtitles, language, set_codec_tag,
 };
 use crate::{input_file, set_extradata};
 
@@ -53,6 +53,8 @@ fn describes_a_codec_by_its_id_or_its_name() {
         Some("H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10")
     );
     assert_eq!(Described::named("h264"), h264);
+    assert!(!h264.intra_only);
+    assert!(Described::of(Id::PRORES).intra_only);
     assert!(Described::named("subrip").text);
     assert!(!Described::named("hdmv_pgs_subtitle").text);
     assert_eq!(Described::named("no such codec"), Described::default());
@@ -173,6 +175,44 @@ fn a_streams_codec_tag_is_its_parameters() {
     // SAFETY: a plain number of parameters of our own.
     unsafe { (*parameters.as_mut_ptr()).codec_tag = u32::from_le_bytes(*b"wvtt") };
     assert_eq!(codec_tag(&parameters).to_le_bytes(), *b"wvtt");
+}
+
+#[test]
+fn a_decoder_is_given_the_codec_tag_it_is_told() {
+    let mut context = ffmpeg_next::codec::Context::new();
+    set_codec_tag(&mut context, u32::from_le_bytes(*b"apch"));
+    // SAFETY: a plain number of a context of our own.
+    let tag = unsafe { (*context.as_ptr()).codec_tag };
+    assert_eq!(tag.to_le_bytes(), *b"apch");
+}
+
+#[test]
+fn a_streams_chroma_is_as_many_times_fewer_across_as_its_format_says() {
+    let shift = |format: i32| {
+        let mut parameters = ffmpeg_next::codec::Parameters::new();
+        // SAFETY: a plain number of parameters of our own.
+        unsafe { (*parameters.as_mut_ptr()).format = format };
+        chroma_shift(&parameters)
+    };
+    let format = |pixel: ffi::AVPixelFormat| pixel as i32;
+    assert_eq!(
+        shift(format(ffi::AVPixelFormat::AV_PIX_FMT_YUV444P12LE)),
+        Some(0)
+    );
+    assert_eq!(
+        shift(format(ffi::AVPixelFormat::AV_PIX_FMT_YUV422P10LE)),
+        Some(1)
+    );
+    assert_eq!(
+        shift(format(ffi::AVPixelFormat::AV_PIX_FMT_YUV420P)),
+        Some(1)
+    );
+    assert_eq!(
+        shift(format(ffi::AVPixelFormat::AV_PIX_FMT_YUV411P)),
+        Some(2)
+    );
+    assert_eq!(shift(-1), None, "no format yet");
+    assert_eq!(shift(format(ffi::AVPixelFormat::AV_PIX_FMT_NB)), None);
 }
 
 #[test]

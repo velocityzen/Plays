@@ -56,7 +56,7 @@ use subtitles::captions::{Cea708, Kind};
 use subtitles::{Cue, Fonts};
 
 pub(crate) use convert::output_size;
-pub(super) use convert::{convert_pixels, set_aspect, set_colorspace};
+pub(super) use convert::{convert_pixels, set_aspect, set_colors, set_colorspace};
 #[cfg(test)]
 pub use demux::PANICS_IN_DEMUX;
 pub use shared::{Shared, VideoFrame};
