@@ -59,9 +59,10 @@ built in code.
 - Tone mapping and PQ/HLG palettes, in code
 - HDR10+'s scene peaks and curves, in code
 - ProRes RAW developed into PQ by its frames' white balance, matrix and
-  gain, highlights clipped white, as `plays info` and the console say
-  (sample); greys, clipped highlights, colours, crops and odd sizes, in
-  code
+  gain, as `plays info` and the console say (sample); greys, highlights
+  past white in one colour or two keeping their hue, those the sensor
+  clipped white, never past the camera's peak, colours, crops and odd
+  sizes, in code
 - Dolby Vision's curves and trims for each shot (levels 1, 2, 3, 8 and 10),
   in code and in the samples
 

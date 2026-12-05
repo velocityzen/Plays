@@ -1,4 +1,4 @@
-use ::hdr::nits_to_pq;
+use ::hdr::{nits_to_pq, pq_to_nits};
 use ffmpeg::format::Pixel;
 
 use super::*;
@@ -364,6 +364,8 @@ fn reads_prores_raws_parameters_where_they_make_sense() {
     for (scale, expected) in development.scales.iter().zip([2.0, 1.0, 4.0]) {
         assert!((scale * range - expected).abs() < 1e-5, "{scale}");
     }
+    // Each color's sensor white, as balanced.
+    assert_eq!(development.clips, [2.0, 1.0, 4.0]);
     // BT.2020 from BT.2020, at the gain and reference white.
     for (row, weights) in development.matrix.iter().enumerate() {
         for (column, &weight) in weights.iter().enumerate() {
@@ -483,7 +485,7 @@ fn demosaics_colors_changing_evenly_as_they_are() {
     for (x, y) in [(4, 4), (5, 4), (4, 5), (5, 5)] {
         let site = Site::of(x, y);
         let rows = std::array::from_fn(|k| &samples[(y + k - 2) * width..][..width]);
-        let developed = demosaic(rows, x, site);
+        let developed = demosaic(rows, x, site, |sample| sample);
         for (got, expected) in developed.iter().zip(light(x, y)) {
             assert!(
                 (got - expected).abs() < 1e-5,
@@ -537,7 +539,11 @@ fn demosaics_by_malvar_he_and_cutlers_filters() {
             samples[y][x] = 1.0;
             let rows = std::array::from_fn(|k| &samples[k][..]);
             let weights = [red[y][x], green[y][x], blue[y][x]].map(|weight| weight / 8.0);
-            assert_eq!(demosaic(rows, 2, site), weights, "{site:?} at {x}, {y}");
+            assert_eq!(
+                demosaic(rows, 2, site, |sample| sample),
+                weights,
+                "{site:?} at {x}, {y}"
+            );
         }
     }
 }
@@ -591,5 +597,188 @@ fn rows_develop_in_turn_as_they_change() {
                 "({x}, {y}) is {sample}, not {code}"
             );
         }
+    }
+}
+
+/// The BT.2020 light, in nits, `frame` shows at (`x`, `y`), from its
+/// 10-bit video-range Y'CbCr.
+fn light_at(frame: &frame::Video, x: usize, y: usize) -> [f32; 3] {
+    let [luma, blue, red] = samples(frame);
+    let [kr, kg, kb] = BT2020_LUMA;
+    let luma = (f32::from(luma[y][x]) - 64.0) / 876.0;
+    let cb = (f32::from(blue[y / 2][x / 2]) - 512.0) / 896.0;
+    let cr = (f32::from(red[y / 2][x / 2]) - 512.0) / 896.0;
+    let r = luma + 2.0 * (1.0 - kr) * cr;
+    let b = luma + 2.0 * (1.0 - kb) * cb;
+    let g = (luma - kr * r - kb * b) / kg;
+    [r, g, b].map(pq_to_nits)
+}
+
+/// How alike two colors' hues are: 1 for the same, as the cosine of the
+/// angle between the ways their colors are from their mean.
+fn alike(one: [f32; 3], other: [f32; 3]) -> f32 {
+    let away = |color: [f32; 3]| {
+        let mean = color.iter().sum::<f32>() / 3.0;
+        let away = color.map(|c| c - mean);
+        let length = away.iter().map(|c| c * c).sum::<f32>().sqrt();
+        away.map(|c| c / length)
+    };
+    let (one, other) = (away(one), away(other));
+    (0..3).map(|c| one[c] * other[c]).sum()
+}
+
+/// The light of a mosaic all of `light`, as it develops.
+fn shown(light: [f64; 3]) -> [f32; 3] {
+    light_at(&developed(&mosaic((8, 8), [0; 4], light)), 3, 3)
+}
+
+#[test]
+fn highlights_past_white_in_one_color_or_two_keep_their_hue_and_detail() {
+    // Pairs clipping at white makes alike: red past white, then red and
+    // blue, each under its sensor's white.
+    let pairs = [
+        ([1.2, 0.6, 0.3], [1.9, 0.6, 0.3]),
+        ([1.2, 0.3, 1.2], [1.9, 0.3, 1.2]),
+    ];
+    let peak = GAIN as f32 * white();
+    for (one, other) in pairs {
+        let (seen, other_seen) = (shown(one), shown(other));
+        for (light, seen) in [(one, seen), (other, other_seen)] {
+            let light = light.map(|c| c as f32);
+            let kept = alike(seen, light);
+            assert!(kept > 0.998, "{seen:?} hasn't {light:?}'s hue: {kept}");
+            // No part past the camera's peak.
+            assert!(seen.iter().all(|&part| part < 1.01 * peak), "{seen:?}");
+        }
+        // Not clipping's hue, which the brighter has furthest to turn.
+        let clipped = other.map(|c| c.min(1.0) as f32);
+        let as_clipped = alike(other_seen, clipped);
+        assert!(as_clipped < 0.98, "{other_seen:?}: {as_clipped}");
+        assert!(alike(seen, other_seen) < 0.995, "{seen:?} {other_seen:?}");
+    }
+}
+
+#[test]
+fn a_color_the_sensor_clipped_is_taken_as_the_brightest_so_never_turns_pink() {
+    // Green at its sensor's white, which says only that it's at least
+    // that bright, red past white and blue under it: yellow, as clipping
+    // makes it, not the orange-pink of green as it's read.
+    let [red, green, blue] = shown([1.9, 1.0, 0.6]);
+    assert!(
+        green >= 0.99 * red && blue < 0.9 * green,
+        "{red}, {green}, {blue}"
+    );
+}
+
+#[test]
+fn nothing_developed_is_brighter_than_the_cameras_peak() {
+    // A camera whose red is past BT.2020's: in it, brighter in red than
+    // white is.
+    let wider = [[1.2, -0.1, -0.1], [-0.1, 1.2, -0.1], [-0.1, -0.1, 1.2]];
+    let camera = std::array::from_fn(|row| {
+        std::array::from_fn(|column| {
+            (0..3)
+                .map(|k| BT2020_TO_XYZ[row][k] * wider[k][column])
+                .sum()
+        })
+    });
+    let raw = mosaic_of((8, 8), [0; 4], camera, |_, _| [1.0, 0.0, 0.0]);
+    let peak = Development::of(&raw).unwrap().peak_nits();
+    let [red, _, _] = light_at(&developed(&raw), 3, 3);
+    assert!((red - peak).abs() < 0.01 * peak, "{red} nits, not {peak}");
+}
+
+#[test]
+fn pixels_within_reach_of_a_highlight_develop_as_it_does() {
+    // Patches past white in red, in grey: two rows apart, each red sample
+    // read by rows the other's is, at other columns.
+    let light = |x: usize, y: usize| {
+        let at = |xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+            xs.contains(&x) && ys.contains(&y)
+        };
+        if at(4..6, 30..32) || at(12..14, 32..34) {
+            [1.9, 0.6, 0.3]
+        } else {
+            [0.2; 3]
+        }
+    };
+    let raw = mosaic_of((18, 64), [0; 4], BT2020_TO_XYZ, light);
+    let development = Development::of(&raw).unwrap();
+    let [luma, ..] = samples(&developed(&raw));
+    // Each sample white balanced, as the mosaic was made.
+    let sample = |x: usize, y: usize| {
+        let [red, green, blue] = light(x, y).map(|c| c as f32);
+        match Site::of(x, y) {
+            Site::Red => red,
+            Site::Blue => blue,
+            Site::GreenByRed | Site::GreenByBlue => green,
+        }
+    };
+    // From two rows and columns before it to two after, each as a
+    // highlight is, and around them as grey is.
+    for (y, luma) in luma.iter().enumerate().take(38).skip(24) {
+        let grid: [Vec<f32>; 5] =
+            std::array::from_fn(|k| (0..18).map(|x| sample(x, y + k - 2)).collect());
+        let rows = std::array::from_fn(|k| &grid[k][..]);
+        for (x, &shown) in luma.iter().enumerate().take(16).skip(2) {
+            let camera = highlight(rows, x, Site::of(x, y), development.clips);
+            let nits = development.matrix.map(|weights| {
+                let light = (0..3).map(|c| weights[c] * camera[c]).sum::<f32>();
+                light.clamp(0.0, development.brightest) * PQ_PEAK_NITS
+            });
+            let [code, ..] = codes(nits);
+            assert!(
+                shown.abs_diff(code) <= 1,
+                "({x}, {y}) is {shown}, not {code}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pixel_reads_past_white_where_its_filters_read_a_sample_that_is() {
+    // The samples Malvar, He and Cutler's filters read, of the 5×5.
+    let read = |x: usize, y: usize| {
+        let (dx, dy) = (x.abs_diff(2), y.abs_diff(2));
+        (dx == 0 || dy == 0) || (dx == 1 && dy == 1)
+    };
+    for (y, x) in (0..5).flat_map(|y| (0..5).map(move |x| (y, x))) {
+        let mut samples = [[1.0_f32; 5]; 5];
+        samples[y][x] = 1.01;
+        let rows = std::array::from_fn(|k| &samples[k][..]);
+        assert_eq!(past_white(rows, 2), read(x, y), "at {x}, {y}");
+    }
+    let rows = std::array::from_fn(|_| &[1.0_f32; 5][..]);
+    assert!(!past_white(rows, 2), "white isn't past it");
+}
+
+#[hegel::test]
+fn a_hue_given_a_color_keeps_it_within_white_as_bright_as_it_was(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+
+    let part = |most: f32| gs::floats::<f32>().min_value(0.0).max_value(most);
+    let color: [f32; 3] = std::array::from_fn(|_| tc.draw(part(1.0)));
+    let hue: [f32; 3] = std::array::from_fn(|_| tc.draw(part(4.0)));
+    let given = with_hue(color, hue);
+    let mean = |c: [f32; 3]| c.iter().sum::<f32>() / 3.0;
+    let bright = mean(color);
+    for part in given {
+        assert!(
+            (-1e-5..=1.0 + 1e-5).contains(&part),
+            "{given:?} past white or black"
+        );
+    }
+    assert!(
+        (mean(given) - bright).abs() < 1e-5,
+        "{given:?}, not {bright} bright"
+    );
+    // Away from grey, as the hue is, if at all.
+    let away = given.map(|c| c - bright);
+    let toward = hue.map(|c| c - mean(hue));
+    let length = |v: [f32; 3]| v.iter().map(|c| c * c).sum::<f32>().sqrt();
+    if length(away) > 1e-4 {
+        let along = (0..3).map(|c| away[c] * toward[c]).sum::<f32>();
+        let cosine = along / (length(away) * length(toward));
+        assert!(cosine > 0.999, "{given:?} isn't {hue:?}'s hue");
     }
 }

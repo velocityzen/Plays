@@ -6,7 +6,7 @@
 //! the CPU, into the 10-bit 4:2:0 BT.2020 PQ pictures HDR video already
 //! is, which every path shows: the scene's white at BT.2408's 203 nits,
 //! highlights kept up to the camera's peak, which each frame's MaxCLL
-//! says.
+//! says, those past white in a color or two keeping their hue.
 
 use anyhow::{Context as _, Result, ensure};
 use ffmpeg::format::Pixel;
@@ -89,9 +89,15 @@ pub struct Development {
     /// What a red, green or blue sample above black is multiplied by to be
     /// a part of white, white balanced.
     scales: [f32; 3],
+    /// Each color's sensor white, white balanced, as a part of white: past
+    /// it, the sensor says nothing of how bright the light is.
+    clips: [f32; 3],
     /// From the camera's RGB, white balanced, to BT.2020's linear light,
     /// a part of PQ's peak.
     matrix: [[f32; 3]; 3],
+    /// White's brightest part, as a part of PQ's peak: the brightest the
+    /// camera gets, which no part of what it develops goes past.
+    brightest: f32,
 }
 
 impl Development {
@@ -126,22 +132,23 @@ impl Development {
             })
         });
         let scale = 1.0 / (white - black);
+        let brightest = matrix
+            .iter()
+            .map(|row: &[f32; 3]| row.iter().sum::<f32>())
+            .fold(0.0, f32::max)
+            .min(1.0);
         Some(Self {
             black: black as f32,
             scales: [red * scale, scale, blue * scale].map(|scale| scale as f32),
+            clips: [red, 1.0, blue].map(|clip| clip as f32),
             matrix,
+            brightest,
         })
     }
 
-    /// The brightest the camera gets, in nits: white's brightest part, as
-    /// bright as a sample of each color clipped at white makes it.
+    /// The brightest the camera gets, in nits: white's brightest part.
     pub fn peak_nits(&self) -> f32 {
-        let brightest = self
-            .matrix
-            .iter()
-            .map(|row| row.iter().sum::<f32>())
-            .fold(0.0, f32::max);
-        (brightest * PQ_PEAK_NITS).min(PQ_PEAK_NITS)
+        self.brightest * PQ_PEAK_NITS
     }
 }
 
@@ -341,24 +348,29 @@ struct Mosaic<'a> {
 
 impl Mosaic<'_> {
     /// Row `y`'s samples from column `left` − 2 to `left` + `out.len()` −
-    /// 3, each a part of white, white balanced and clipped to it, the
-    /// columns beyond the mosaic's mirrored into it.
-    fn fill(&self, y: usize, left: usize, development: &Development, out: &mut [f32]) {
+    /// 3, each a part of white, white balanced, up to its color's sensor
+    /// white, the columns beyond the mosaic's mirrored into it. Whether
+    /// any is brighter than white.
+    fn fill(&self, y: usize, left: usize, development: &Development, out: &mut [f32]) -> bool {
         let row = &self.data[y * self.stride..];
-        let [red, green, blue] = development.scales;
+        let ([red, green, blue], [red_clip, green_clip, blue_clip]) =
+            (development.scales, development.clips);
         // Even rows alternate red and green, odd ones green and blue.
-        let scales = if y.is_multiple_of(2) {
-            [red, green]
+        let (scales, clips) = if y.is_multiple_of(2) {
+            ([red, green], [red_clip, green_clip])
         } else {
-            [green, blue]
+            ([green, blue], [green_clip, blue_clip])
         };
+        let mut bright = false;
         for (column, out) in out.iter_mut().enumerate() {
             let x = mirror((left + column) as isize - 2, self.width);
             let sample = u16::from_le_bytes([row[2 * x], row[2 * x + 1]]);
-            // Clipped after white balance, so that clipped highlights are
-            // white, not pink.
-            *out = ((f32::from(sample) - development.black) * scales[x % 2]).clamp(0.0, 1.0);
+            let value =
+                ((f32::from(sample) - development.black) * scales[x % 2]).clamp(0.0, clips[x % 2]);
+            bright |= value > 1.0;
+            *out = value;
         }
+        bright
     }
 }
 
@@ -383,6 +395,13 @@ struct Rows {
     /// pair, follows.
     samples: Vec<f32>,
     first: usize,
+    /// Whether each slot's row has a sample brighter than white, and if it
+    /// has, at each pixel whether one is within two columns.
+    bright: [bool; 6],
+    reach: Vec<bool>,
+    /// At each pixel of the row being developed, whether a sample of its
+    /// 5×5 neighbourhood is brighter than white.
+    near: Vec<bool>,
     /// The pair whose rows of samples they are.
     pair: Option<usize>,
     /// The pair's PQ R'G'B'.
@@ -397,6 +416,9 @@ impl Rows {
         Self {
             samples: vec![0.0; 6 * (width + 4)],
             first: 0,
+            bright: [false; 6],
+            reach: vec![false; 6 * width],
+            near: vec![false; width],
             pair: None,
             signals: [vec![[0.0; 3]; width], vec![[0.0; 3]; width]],
             count: 0,
@@ -422,12 +444,14 @@ impl Rows {
         for row in kept..6 {
             let y = mirror((top + row) as isize - 2, mosaic.height);
             let slot = (first + row) % 6;
-            mosaic.fill(
-                y,
-                window.left,
-                development,
-                &mut self.samples[slot * width..][..width],
-            );
+            let samples = &mut self.samples[slot * width..][..width];
+            self.bright[slot] = mosaic.fill(y, window.left, development, samples);
+            if self.bright[slot] {
+                let reach = &mut self.reach[slot * window.width..][..window.width];
+                for (reach, around) in reach.iter_mut().zip(samples.windows(5)) {
+                    *reach = around.iter().any(|&sample| sample > 1.0);
+                }
+            }
         }
         (self.first, self.pair) = (first, Some(pair));
         self.count = (window.height - 2 * pair).min(2);
@@ -437,15 +461,29 @@ impl Rows {
                 let slot = (first + row + k) % 6;
                 &self.samples[slot * width..][..width]
             });
-            for (x, signal) in signals.iter_mut().enumerate() {
-                // Its color by where it is in the mosaic, not the window.
-                let site = Site::of(window.left + x, top + row);
-                let camera = demosaic(rows, x + 2, site);
-                *signal = development.matrix.map(|weights| {
-                    let light =
-                        weights[0] * camera[0] + weights[1] * camera[1] + weights[2] * camera[2];
-                    // Light out of BT.2020's gamut, below none, is none.
-                    tables.pq_signal(light * PQ_PEAK_NITS)
+            // Its colors by where it is in the mosaic, not the window.
+            let (left, y) = (window.left, top + row);
+            let slots = (0..5).map(|k| (first + row + k) % 6);
+            if slots.clone().any(|slot| self.bright[slot]) {
+                self.near.fill(false);
+                for slot in slots.filter(|&slot| self.bright[slot]) {
+                    let reach = &self.reach[slot * window.width..][..window.width];
+                    for (near, &reach) in self.near.iter_mut().zip(reach) {
+                        *near |= reach;
+                    }
+                }
+                let (near, clips) = (&self.near, development.clips);
+                signal_row(signals, development, tables, |x| {
+                    let site = Site::of(left + x, y);
+                    if near[x] {
+                        highlight(rows, x + 2, site, clips)
+                    } else {
+                        demosaic(rows, x + 2, site, |sample| sample)
+                    }
+                });
+            } else {
+                signal_row(signals, development, tables, |x| {
+                    demosaic(rows, x + 2, Site::of(left + x, y), |sample| sample)
                 });
             }
         }
@@ -493,6 +531,26 @@ impl Rows {
     }
 }
 
+/// A row's PQ R'G'B', from the camera's RGB at each pixel `x`, as
+/// `camera` has it, by `development`.
+#[inline(always)]
+fn signal_row(
+    signals: &mut [[f32; 3]],
+    development: &Development,
+    tables: &Tables,
+    camera: impl Fn(usize) -> [f32; 3],
+) {
+    for (x, signal) in signals.iter_mut().enumerate() {
+        let camera = camera(x);
+        *signal = development.matrix.map(|weights| {
+            let light = weights[0] * camera[0] + weights[1] * camera[1] + weights[2] * camera[2];
+            // Light out of BT.2020's gamut, below none, is none, and none
+            // is brighter than the camera's peak, as MaxCLL says.
+            tables.pq_signal(light.min(development.brightest) * PQ_PEAK_NITS)
+        });
+    }
+}
+
 /// A 10-bit code, rounded.
 fn code(value: f32) -> u16 {
     value.round().clamp(0.0, 1023.0) as u16
@@ -520,13 +578,101 @@ impl Site {
     }
 }
 
+/// A color at this part of its sensor white or past it is taken as
+/// clipped: demosaicing leaves a clipped patch's edge a little under.
+const CLIPPED: f32 = 0.99;
+
 /// The camera's RGB at `x` of the middle of five `rows` of samples, a
-/// `site`, by Malvar, He and Cutler's linear filters (2004): its own
-/// color's sample, the others' interpolated from its 5×5 neighbourhood,
-/// corrected by how its own color changes there.
+/// `site`, where some may be brighter than white: as bright and as
+/// colorful as demosaicing them clipped at white makes it, so it's no
+/// brighter than white, with the hue of the samples as they are, which
+/// clipping would lose. A color the sensor clipped, by `clips`, says only
+/// that it's at least that bright, so it's taken to be the pixel's
+/// brightest: a highlight clipped in green turns white, not pink, and one
+/// clipped in every color is white.
 #[inline(always)]
-fn demosaic(rows: [&[f32]; 5], x: usize, site: Site) -> [f32; 3] {
+fn highlight(rows: [&[f32]; 5], x: usize, site: Site, clips: [f32; 3]) -> [f32; 3] {
+    let camera = demosaic(rows, x, site, |sample| sample);
+    if past_white(rows, x) {
+        rebuilt(rows, x, site, clips, camera)
+    } else {
+        camera
+    }
+}
+
+/// As `highlight`, `camera` the pixel's RGB as its samples are, some past
+/// white: few pixels, kept out of the way of the rest.
+#[cold]
+#[inline(never)]
+fn rebuilt(rows: [&[f32]; 5], x: usize, site: Site, clips: [f32; 3], camera: [f32; 3]) -> [f32; 3] {
+    let clipped = demosaic(rows, x, site, |sample| sample.min(1.0));
+    let brightest = camera.into_iter().fold(0.0, f32::max);
+    let hue = std::array::from_fn(|c| {
+        if camera[c] >= CLIPPED * clips[c] {
+            brightest
+        } else {
+            camera[c]
+        }
+    });
+    with_hue(clipped, hue)
+}
+
+/// Whether any sample demosaicing `x` of the middle of five `rows` reads
+/// is brighter than white.
+#[inline(always)]
+fn past_white(rows: [&[f32]; 5], x: usize) -> bool {
     let at = |dx: isize, dy: isize| rows[(2 + dy) as usize][(x as isize + dx) as usize];
+    let read = [
+        at(0, 0),
+        at(-1, 0),
+        at(1, 0),
+        at(0, -1),
+        at(0, 1),
+        at(-2, 0),
+        at(2, 0),
+        at(0, -2),
+        at(0, 2),
+        at(-1, -1),
+        at(1, -1),
+        at(-1, 1),
+        at(1, 1),
+    ];
+    read.into_iter().fold(0.0, f32::max) > 1.0
+}
+
+/// `color`, white at most, with `hue`'s hue: as bright as it is, its
+/// colors' mean, and as colorful, how far they are from it, or as far as
+/// keeps them between none and white, but in the direction `hue`'s are
+/// from theirs; grey where `hue` has no color.
+#[inline(always)]
+fn with_hue(color: [f32; 3], hue: [f32; 3]) -> [f32; 3] {
+    let mean = |[r, g, b]: [f32; 3]| (r + g + b) / 3.0;
+    let length = |[r, g, b]: [f32; 3]| (r * r + g * g + b * b).sqrt();
+    let (bright, from) = (mean(color), mean(hue));
+    let direction = hue.map(|c| c - from);
+    let along = length(direction);
+    if along <= f32::EPSILON {
+        return [bright; 3];
+    }
+    let mut colorful = length(color.map(|c| c - bright)) / along;
+    for d in direction {
+        // How far it goes in each color before it's past white or below
+        // none.
+        let room = if d > 0.0 { 1.0 - bright } else { bright };
+        if d.abs() * colorful > room {
+            colorful = room / d.abs();
+        }
+    }
+    direction.map(|d| bright + d * colorful)
+}
+
+/// The camera's RGB at `x` of the middle of five `rows` of samples, a
+/// `site`, each sample as `read` has it, by Malvar, He and Cutler's linear
+/// filters (2004): its own color's sample, the others' interpolated from
+/// its 5×5 neighbourhood, corrected by how its own color changes there.
+#[inline(always)]
+fn demosaic(rows: [&[f32]; 5], x: usize, site: Site, read: impl Fn(f32) -> f32) -> [f32; 3] {
+    let at = |dx: isize, dy: isize| read(rows[(2 + dy) as usize][(x as isize + dx) as usize]);
     let own = at(0, 0);
     let (left, right, up, down) = (at(-1, 0), at(1, 0), at(0, -1), at(0, 1));
     let (left2, right2, up2, down2) = (at(-2, 0), at(2, 0), at(0, -2), at(0, 2));
