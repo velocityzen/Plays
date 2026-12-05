@@ -46,6 +46,7 @@ pub struct SettingsView {
     pub(super) file_menu: bool,
     pub(super) default_player: default_player::State,
     pub(super) recording: hotkeys_view::Recording,
+    pub(super) hotkeys_search: hotkeys_view::Search,
     /// Where the pane showing is scrolled to.
     scroll: ScrollHandle,
     /// The credit in About whose license shows.
@@ -120,8 +121,8 @@ impl SettingsView {
         };
         if let Some(handle) = cx.try_global::<SettingsWindow>().map(|open| open.0) {
             handle
-                .update(cx, |view, _, cx| {
-                    view.show(index);
+                .update(cx, |view, window, cx| {
+                    view.show(index, window, cx);
                     cx.notify();
                 })
                 .ok();
@@ -141,6 +142,7 @@ impl SettingsView {
             file_menu: false,
             default_player: default_player::State::default(),
             recording: hotkeys_view::Recording::default(),
+            hotkeys_search: hotkeys_view::Search::new(cx),
             scroll: ScrollHandle::new(),
             license: None,
             _globals: [
@@ -154,11 +156,14 @@ impl SettingsView {
         }
     }
 
-    /// Show the pane `index` in `PANES`, at its top.
-    fn show(&mut self, index: usize) {
+    /// Show the pane `index` in `PANES`, at its top, the keys going to the
+    /// window till the pane takes them.
+    fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         PANES[self.pane].leave(self);
         self.pane = index;
         self.scroll.set_offset(Point::default());
+        window.focus(&self.focus_handle);
+        PANES[index].enter(self, window, cx);
     }
 
     /// Whether the slider `id` is being dragged, which it keeps between
@@ -210,8 +215,8 @@ impl SettingsView {
                             this.hover(|style| style.bg(theme.surface_hover))
                         }
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.show(index);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show(index, window, cx);
                         cx.notify();
                     }))
                     // White on the selected row, where the pane's color
@@ -316,7 +321,7 @@ impl Render for SettingsView {
                     )
                     .pr(buttons_room(true, window)),
             )
-            .when_some(pane.header(&settings, &theme), |this, header| {
+            .when_some(pane.header(self, &settings, &theme), |this, header| {
                 this.child(div().flex_none().px_5().pt_2().pb_1().child(header))
             })
             .child(rows);

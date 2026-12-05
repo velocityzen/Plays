@@ -77,7 +77,7 @@ impl Pane for SubtitlesPane {
     }
 
     /// The preview stays in view while the settings under it scroll.
-    fn header(&self, s: &Settings, theme: &Theme) -> Option<AnyElement> {
+    fn header(&self, _: &SettingsView, s: &Settings, theme: &Theme) -> Option<AnyElement> {
         Some(preview(&s.subtitles.clamped(), theme))
     }
 

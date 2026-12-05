@@ -56,8 +56,22 @@ trait Pane {
     ) -> Vec<AnyElement>;
 
     /// What stays in view above the rows while they scroll.
-    fn header(&self, _settings: &Settings, _theme: &Theme) -> Option<AnyElement> {
+    fn header(
+        &self,
+        _view: &SettingsView,
+        _settings: &Settings,
+        _theme: &Theme,
+    ) -> Option<AnyElement> {
         None
+    }
+
+    /// It's picked, in the sidebar or by opening Settings at it.
+    fn enter(
+        &self,
+        _view: &mut SettingsView,
+        _window: &mut Window,
+        _cx: &mut Context<SettingsView>,
+    ) {
     }
 
     /// A key pressed while the pane shows.

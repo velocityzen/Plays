@@ -28,7 +28,7 @@ mod lookup;
 mod palette;
 mod palette_view;
 mod places;
-mod search;
+pub(crate) mod search;
 mod shortcut_view;
 
 use serde_json::Value;
