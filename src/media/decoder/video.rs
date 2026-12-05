@@ -22,6 +22,7 @@ use crate::media::enhancement::Composing;
 use crate::media::hwaccel;
 use crate::media::orientation::Orientation;
 use crate::media::picture::Picture;
+use crate::media::raw::Developer;
 
 #[cfg(target_os = "macos")]
 #[path = "video+macos.rs"]
@@ -63,6 +64,10 @@ pub(super) struct VideoDecoder {
     pub(super) frame_duration: f64,
     pictures: Pictures,
     decoded: frame::Video,
+    /// Develops ProRes RAW's frames into pictures to show.
+    developer: Developer,
+    /// Whether developing has failed, said once.
+    undeveloped: bool,
     /// The hardware the decoder decodes on, if any.
     hardware: Option<Hardware>,
     /// Keeps the packets of HEVC of more than one layer to the base layer,
@@ -137,6 +142,14 @@ pub(in crate::media) fn open_video(
     let mut context = codec::context::Context::from_parameters(parameters.clone())?;
     if let Some(tag) = prores_tag(parameters) {
         ffmpeg_safe::set_codec_tag(&mut context, tag);
+    }
+    if parameters.id() == codec::Id::PRORES_RAW {
+        // Its crop is left for developing it to make, which knows each
+        // sample's color: FFmpeg crops only as far as keeps the pictures'
+        // rows aligned, which ProRes RAW's left edge isn't.
+        // SAFETY: the context is valid and not yet opened; whether it
+        // crops is a number.
+        unsafe { (*context.as_mut_ptr()).apply_cropping = 0 };
     }
     let default = ffmpeg::decoder::find(context.id())
         .ok_or_else(|| anyhow!("there is no decoder for {}", codec_name(parameters.id())))?;
@@ -253,6 +266,8 @@ impl VideoDecoder {
                 failed: false,
             },
             decoded: frame::Video::empty(),
+            developer: Developer::default(),
+            undeveloped: false,
             hardware,
             base,
             reported: None,
@@ -472,7 +487,7 @@ impl VideoDecoder {
     }
 
     /// Say the size the first picture shows at where it isn't the one its
-    /// stream gives: ProRes RAW's, cropped as it's decoded.
+    /// stream gives: ProRes RAW's, cropped as it's developed.
     fn report_size(&mut self, session: &Session) {
         if std::mem::replace(&mut self.sized, true) {
             return;
@@ -517,7 +532,6 @@ impl VideoDecoder {
             let on_gpu = hwaccel::is_hardware_frame(&self.decoded);
             self.report(on_gpu, session);
             self.report_alpha(ffmpeg_safe::has_alpha(&self.decoded), session);
-            self.report_size(session);
 
             let timestamp = self.decoded.timestamp();
             let pts = timestamp
@@ -561,6 +575,18 @@ impl VideoDecoder {
                     continue;
                 }
             }
+            // ProRes RAW is developed once it's to be shown, its pictures
+            // in memory then.
+            let on_gpu = match self.developer.develop(&mut self.decoded) {
+                Ok(developed) => on_gpu && !developed,
+                Err(err) => {
+                    if !std::mem::replace(&mut self.undeveloped, true) {
+                        log::warn!("{}: {err:#}", session.name);
+                    }
+                    continue;
+                }
+            };
+            self.report_size(session);
             if self.layers.is_some()
                 && let Some(frame) = reference(&self.decoded)
             {

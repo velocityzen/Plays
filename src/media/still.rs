@@ -24,6 +24,7 @@ use super::dovi::{self, Reshaping};
 use super::enhancement::Composer;
 use super::hdr::{self, ToneMapper, Transfer};
 use super::picture::{Picture, rows};
+use super::raw::Developer;
 use super::source::Source;
 use ffmpeg_safe::Colors;
 
@@ -251,6 +252,7 @@ fn decode(
         };
         if let Some(frame) = find(&mut reading, &mut decoder, timestamp, last)? {
             let mut frame = reading.composed(frame);
+            Developer::default().develop(&mut frame)?;
             set_aspect(&mut frame, aspect);
             set_colors(&mut frame, Colors::of_parameters(&parameters));
             return Ok(frame);

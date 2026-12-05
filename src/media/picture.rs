@@ -420,6 +420,15 @@ pub fn in_rows_with<T: Send, K>(
     });
 }
 
+/// Run `work`, its parallel iterators sharing pictures out over the
+/// threads that convert them (rayon's own, should the system refuse them).
+pub fn in_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
+    match pool() {
+        Some(pool) => pool.install(work),
+        None => work(),
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/picture.rs"]
 mod tests;

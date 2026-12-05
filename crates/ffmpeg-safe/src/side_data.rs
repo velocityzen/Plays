@@ -11,10 +11,11 @@ use ffmpeg_next::codec::packet::{Mut as _, Ref as _};
 use ffmpeg_next::{Packet, codec, ffi, frame};
 
 /// FFmpeg's structs in libavutil/mastering_display_metadata.h,
-/// libavutil/hdr_dynamic_metadata.h and libavutil/dovi_meta.h, the parts
-/// Plays reads, which the bindings don't cover. Later FFmpeg versions only
-/// add fields at the ends, and `AVDOVIMetadata` says where each of its
-/// structs starts.
+/// libavutil/hdr_dynamic_metadata.h, libavutil/dovi_meta.h and
+/// libavutil/raw_color_params.h, the parts Plays reads, which the bindings
+/// don't cover, or cover with enums not every number can be read as. Later
+/// FFmpeg versions only add fields at the ends, and `AVDOVIMetadata` says
+/// where each of its structs starts.
 pub mod sys {
     use std::ffi::{c_int, c_uint};
 
@@ -301,6 +302,42 @@ pub mod sys {
         pub percentage: u8,
         pub percentile: AVRational,
     }
+
+    /// `AV_RAW_COLOR_PARAMS_PRORES_RAW`: a `RawColorParams`' `codec` is
+    /// ProRes RAW's.
+    pub const RAW_COLOR_PARAMS_PRORES_RAW: c_uint = 1;
+
+    /// `AVRawColorParams` (libavutil/raw_color_params.h): how a frame of a
+    /// camera's RAW codec becomes light. Its `codec` is a union, read as
+    /// its biggest member, ProRes RAW's, which it is where `type_` says.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct RawColorParams {
+        /// Which codec's `codec` is, as the number its enum is.
+        pub type_: c_uint,
+        /// The sensor's black and white, each a part of 65535.
+        pub black_level: AVRational,
+        pub white_level: AVRational,
+        /// The white balance's color temperature in kelvin, or 0.
+        pub wb_cct: u32,
+        pub codec: ProResRawColorParams,
+    }
+
+    /// `AVProResRawColorParams`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct ProResRawColorParams {
+        /// Red's and blue's samples' white balance, before debayering;
+        /// green's is 1.
+        pub wb_red: AVRational,
+        pub wb_blue: AVRational,
+        /// From the camera's RGB, white balanced, to linear CIE 1931 XYZ
+        /// relative to D65, a row an output.
+        pub color_matrix: [[AVRational; 3]; 3],
+        /// What the matrix's light is multiplied by to be the scene's: the
+        /// headroom the camera kept for highlights.
+        pub gain: AVRational,
+    }
 }
 
 /// A struct FFmpeg keeps a stream's coded side data of `KIND` as.
@@ -353,6 +390,10 @@ unsafe impl Framed for sys::ContentLightLevel {
 // SAFETY: as above.
 unsafe impl Framed for sys::DynamicHdrPlus {
     const KIND: ffi::AVFrameSideDataType = ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS;
+}
+// SAFETY: as above, its enum read as a number.
+unsafe impl Framed for sys::RawColorParams {
+    const KIND: ffi::AVFrameSideDataType = ffi::AVFrameSideDataType::AV_FRAME_DATA_RAW_COLOR_PARAMS;
 }
 
 /// A level of Dolby Vision's display management metadata, as FFmpeg keeps

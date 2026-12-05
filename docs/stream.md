@@ -39,7 +39,7 @@ built in code.
 - Colours: untagged (SD as BT.601, HD as BT.709), BT.709, BT.601, full
   range; a ProRes header's, its file's filling what it leaves unsaid
 - Sizes: 160×120 to 1280×720, 3840×2160, odd (159×119), ProRes RAW's
-  4104×2160 cropped from 4112×2176
+  4096×2160 cropped from 4112×2176, odd crops in code
 - Pixel shapes: 4:3 in the stream, 2:1 in a Matroska file over it,
   H.263's 12:11 in a square container
 - Rotation and flip, as phones' display matrix
@@ -58,6 +58,9 @@ built in code.
   the GPU and in software
 - Tone mapping and PQ/HLG palettes, in code
 - HDR10+'s scene peaks and curves, in code
+- ProRes RAW developed into PQ by its frames' white balance, matrix and
+  gain, highlights clipped white (sample); greys, clipped highlights,
+  colours, crops and odd sizes, in code
 - Dolby Vision's curves and trims for each shot (levels 1, 2, 3, 8 and 10),
   in code and in the samples
 

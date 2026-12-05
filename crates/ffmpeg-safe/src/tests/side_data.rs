@@ -504,6 +504,86 @@ fn a_frames_side_data_is_read_as_big_as_its_struct() {
     );
 }
 
+#[test]
+fn mirrors_ffmpegs_raw_color_params() {
+    type Params = ffi::AVRawColorParams;
+    type ProRes = ffi::AVProResRawColorParams;
+    assert_eq!(size_of::<sys::RawColorParams>(), size_of::<Params>());
+    assert_eq!(align_of::<sys::RawColorParams>(), align_of::<Params>());
+    assert_eq!(
+        offset_of!(sys::RawColorParams, black_level),
+        offset_of!(Params, black_level)
+    );
+    assert_eq!(
+        offset_of!(sys::RawColorParams, white_level),
+        offset_of!(Params, white_level)
+    );
+    assert_eq!(
+        offset_of!(sys::RawColorParams, wb_cct),
+        offset_of!(Params, wb_cct)
+    );
+    assert_eq!(
+        offset_of!(sys::RawColorParams, codec),
+        offset_of!(Params, codec)
+    );
+    // ProRes RAW's is the union's biggest member.
+    assert_eq!(
+        size_of::<sys::ProResRawColorParams>(),
+        size_of::<ffi::AVRawColorParams__bindgen_ty_1>()
+    );
+    assert_eq!(size_of::<sys::ProResRawColorParams>(), size_of::<ProRes>());
+    assert_eq!(
+        offset_of!(sys::ProResRawColorParams, wb_blue),
+        offset_of!(ProRes, wb_blue)
+    );
+    assert_eq!(
+        offset_of!(sys::ProResRawColorParams, color_matrix),
+        offset_of!(ProRes, color_matrix)
+    );
+    assert_eq!(
+        offset_of!(sys::ProResRawColorParams, gain),
+        offset_of!(ProRes, gain)
+    );
+    assert_eq!(
+        sys::RAW_COLOR_PARAMS_PRORES_RAW,
+        ffi::AVRawColorParamsType::AV_RAW_COLOR_PARAMS_PRORES_RAW as u32
+    );
+}
+
+#[test]
+fn a_frames_raw_color_params_are_read_as_ffmpeg_makes_them() {
+    let mut raw = frame::Video::new(Pixel::BAYER_RGGB16LE, 8, 8);
+    assert!(frame::<sys::RawColorParams>(&raw).is_none());
+    let q = |num, den| ffi::AVRational { num, den };
+    // SAFETY: FFmpeg makes the side data as big as its struct, zeroed,
+    // owned by the frame; the union is written as ProRes RAW's, as said.
+    unsafe {
+        let params = ffi::av_raw_color_params_create_side_data(raw.as_mut_ptr());
+        assert!(!params.is_null());
+        (*params).type_ = ffi::AVRawColorParamsType::AV_RAW_COLOR_PARAMS_PRORES_RAW;
+        (*params).black_level = q(256, 65535);
+        (*params).white_level = q(61568, 65535);
+        (*params).wb_cct = 5600;
+        let prores = &mut (*params).codec.prores_raw;
+        prores.wb_red = q(182, 100);
+        prores.wb_blue = q(208, 100);
+        prores.color_matrix[2][1] = q(-34, 100);
+        prores.gain = q(1174, 100);
+    }
+    let params = frame::<sys::RawColorParams>(&raw).expect("ProRes RAW's");
+    assert_eq!(params.type_, sys::RAW_COLOR_PARAMS_PRORES_RAW);
+    let pair = |rational: ffi::AVRational| (rational.num, rational.den);
+    assert_eq!(pair(params.black_level), (256, 65535));
+    assert_eq!(pair(params.white_level), (61568, 65535));
+    assert_eq!(params.wb_cct, 5600);
+    let prores = &params.codec;
+    assert_eq!(pair(prores.wb_red), (182, 100));
+    assert_eq!(pair(prores.wb_blue), (208, 100));
+    assert_eq!(pair(prores.color_matrix[2][1]), (-34, 100));
+    assert_eq!(pair(prores.color_matrix[1][2]), (0, 0), "unset");
+    assert_eq!(pair(prores.gain), (1174, 100));
+}
+
 /// The bytes of `value`, as it is in memory.
 fn bytes_of<T>(value: &T) -> &[u8] {
     // SAFETY: a value's own bytes, all of them, while it's borrowed.

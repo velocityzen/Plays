@@ -4,6 +4,7 @@
 
 ### HDR
 - **HDR fitted by the video's own curves**: HDR10+ is fitted to your screen by the curve made for each scene, and Dolby Vision by each shot's curve with its colorist's trims, so bright scenes keep the look they were graded for. A video with neither uses BT.2390. This works on macOS and Linux, in screenshots, and in casts to SDR TVs.
+- **ProRes RAW plays developed, as HDR**: each frame is developed as the camera's settings in it say, its white balance, colors and exposure, and shows as HDR video, the scene's white at 203 nits and its highlights as bright as the camera kept them, tone mapped on an SDR screen as other HDR is. It shows cropped as its camera says, at 4096×2160 rather than the 4112×2176 it's stored at, and screenshots develop it too. Before, it showed undeveloped, as the sensor recorded it.
 - **Pick how each video fits HDR**: B and Shift+B go through Video (its own curves), BT.2390, Dolby, Dolby 203 and Reinhard for the block in front, each one kept from file to file. Video → Tone Mapping lists them, and Settings → Video → Tone mapping sets the one every block starts with.
 
 ### Video with alpha
@@ -32,7 +33,6 @@
 - **ProRes in Matroska decodes on the GPU and shows as HDR**: VideoToolbox decodes ProRes in an MKV file as it does in MOV, and HDR10 the file says, rather than its frames, shows as HDR, not as washed-out SDR.
 - **ProRes takes the colors its file says where its frames say none**: ARRI's 4444 XQ decoded in software showed in BT.601's colors rather than its BT.709.
 - **Interlaced ProRes that VideoToolbox takes but can't decode shows** with hardware decoding on, decoded in software, where nothing showed.
-- **ProRes RAW shows at the size its pictures are**, cropped as it's decoded, not the slightly bigger size it's stored at. It still shows as its camera recorded it, undeveloped.
 - **10-bit video converted on the CPU is no longer a shade too dark**, as screenshots of it decoded in software were.
 - **Shortcuts follow the keys, not the layout**: a shortcut without ⌘ or Ctrl is the key in its place on the keyboard, as [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws it, whatever layout is on. With the Russian layout, `~` sped the video up instead of showing the console, and on Linux the key in `/`'s place stepped a frame. ⌘ and Ctrl shortcuts work as before, as in other apps.
 

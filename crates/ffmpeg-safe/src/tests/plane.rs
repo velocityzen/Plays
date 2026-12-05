@@ -1,7 +1,7 @@
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{ffi, frame};
 
-use super::{alpha_depth, bottom_up, depth, has_alpha, plane, plane_mut};
+use super::{alpha_depth, bottom_up, depth, has_alpha, plane, plane_mut, planes_mut};
 
 /// The lengths and strides of `frame`'s first four planes.
 fn extents(frame: &frame::Video) -> [Option<(usize, usize)>; 4] {
@@ -130,6 +130,70 @@ fn writes_into_a_copy_of_pictures_another_frame_shares() {
     let (data, stride) = plane(&second, 0).unwrap();
     assert!(data.iter().all(|&byte| byte == 200));
     assert_eq!(data.len(), stride + 4);
+}
+
+#[test]
+fn gives_planes_to_write_at_once_where_none_shares_its_bytes() {
+    let mut frame = frame::Video::new(Pixel::YUV420P10LE, 7, 5);
+    let whole = extents(&frame);
+    let [(luma, luma_stride), (blue, blue_stride), (red, _)] = planes_mut::<3>(&mut frame).unwrap();
+    assert_eq!(Some((luma.len(), luma_stride)), whole[0]);
+    assert_eq!(Some((blue.len(), blue_stride)), whole[1]);
+    luma.fill(1);
+    blue.fill(2);
+    red.fill(3);
+    for (index, byte) in [1, 2, 3].into_iter().enumerate() {
+        let (data, _) = plane(&frame, index).unwrap();
+        assert!(data.iter().all(|&at| at == byte), "plane {index}");
+    }
+    // As many as it has, no more.
+    let mut gray = frame::Video::new(Pixel::GRAY8, 4, 2);
+    assert!(planes_mut::<1>(&mut gray).is_some());
+    assert!(planes_mut::<2>(&mut gray).is_none());
+    // Two planes in the same bytes, or one in another's, aren't given.
+    let mut frame = frame::Video::new(Pixel::YUV420P, 8, 4);
+    // SAFETY: the frame is ours; its last plane is pointed at its second's
+    // bytes, which are as big, and FFmpeg frees its buffers, not where its
+    // planes start.
+    unsafe {
+        let raw = frame.as_mut_ptr();
+        (*raw).data[2] = (*raw).data[1];
+    }
+    assert!(planes_mut::<3>(&mut frame).is_none());
+    assert!(planes_mut::<2>(&mut frame).is_some());
+    // SAFETY: as above, a byte into them.
+    unsafe {
+        let raw = frame.as_mut_ptr();
+        (*raw).data[2] = (*raw).data[1].add(1);
+    }
+    assert!(planes_mut::<3>(&mut frame).is_none());
+}
+
+#[test]
+fn writes_planes_at_once_into_a_copy_of_pictures_another_frame_shares() {
+    let mut first = frame::Video::new(Pixel::YUV420P, 4, 2);
+    plane_mut(&mut first, 1).unwrap().0.fill(10);
+    let mut second = frame::Video::empty();
+    // SAFETY: both frames are valid, the second empty.
+    let referred = unsafe { ffi::av_frame_ref(second.as_mut_ptr(), first.as_ptr()) };
+    assert_eq!(referred, 0);
+    let [_, (blue, _)] = planes_mut::<2>(&mut second).unwrap();
+    blue.fill(200);
+    assert!(plane(&first, 1).unwrap().0.iter().all(|&byte| byte == 10));
+
+    // Asked for more planes than it has, it's left sharing its pictures,
+    // not copied for nothing.
+    let mut grey = frame::Video::new(Pixel::GRAY8, 4, 2);
+    let mut shared = frame::Video::empty();
+    // SAFETY: both frames are valid, the second empty.
+    let referred = unsafe { ffi::av_frame_ref(shared.as_mut_ptr(), grey.as_ptr()) };
+    assert_eq!(referred, 0);
+    let pictures = plane(&shared, 0).unwrap().0.as_ptr();
+    assert!(planes_mut::<2>(&mut shared).is_none());
+    assert_eq!(plane(&shared, 0).unwrap().0.as_ptr(), pictures);
+    // SAFETY: the frame is valid.
+    let writable = unsafe { ffi::av_frame_is_writable(grey.as_mut_ptr()) };
+    assert_eq!(writable, 0, "still shared");
 }
 
 #[test]

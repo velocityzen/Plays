@@ -108,15 +108,24 @@ const fn sample(name: &'static str, size: (u32, u32), frames: Option<u64>) -> Sa
     }
 }
 
-/// FFmpeg's samples, Apple's among them, ARRI's 4444 XQ, 4K HDR10 in
-/// Matroska, and Filmplusgear's RAW.
-const PRORES: [Sample; 11] = [
-    // Cropped as it's decoded, not the 4112×2176 its stream says.
-    sample(
-        "Filmplusgear-ProRes-RAW-testfiles-6.mov",
-        (4104, 2160),
-        None,
-    ),
+/// FFmpeg's samples, Apple's among them, ARRI's 4444 XQ, 4K 4444 with
+/// alpha, 4K HDR10 in Matroska, and Filmplusgear's RAW.
+const PRORES: [Sample; 12] = [
+    // Developed as HDR, cropped as its header says, not the 4112×2176 its
+    // stream says.
+    Sample {
+        hdr: true,
+        ..sample(
+            "Filmplusgear-ProRes-RAW-testfiles-6.mov",
+            (4096, 2160),
+            None,
+        )
+    },
+    // 4K 4444 at 30 frames a second, gold text over nothing.
+    Sample {
+        clear: true,
+        ..sample("200818_LoopAlphaTheEndGoldText.mov", (3840, 2160), None)
+    },
     // Its header's matrix R'G'B', its primaries and transfer 0.
     sample("M001C007_161207_R00H.mov", (2048, 858), None),
     sample("Sequence_1-Apple_ProRes_422.mov", (1920, 1080), Some(2)),

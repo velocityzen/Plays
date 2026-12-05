@@ -17,6 +17,7 @@ pub mod picture;
 pub mod player;
 pub mod playlist_file;
 pub mod probe;
+pub mod raw;
 #[cfg(test)]
 #[path = "tests/mod_samples.rs"]
 mod samples;

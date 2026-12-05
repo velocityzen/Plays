@@ -3,7 +3,7 @@
 //! bottom up, whose linesize is negative, makes a slice far longer than
 //! memory, and a cropped one's last row can run past its buffer.
 
-use std::slice;
+use std::{ptr, slice};
 
 use ffmpeg_next::{ffi, frame};
 
@@ -34,6 +34,42 @@ pub fn plane_mut(frame: &mut frame::Video, index: usize) -> Option<(&mut [u8], u
     // borrowed mutably with it.
     let data = unsafe { slice::from_raw_parts_mut((*frame.as_mut_ptr()).data[index], length) };
     Some((data, stride))
+}
+
+/// `frame`'s first `N` planes, as `plane_mut` gives each, to write at
+/// once: None unless it has each, nowhere sharing its bytes with another.
+pub fn planes_mut<const N: usize>(frame: &mut frame::Video) -> Option<[(&mut [u8], usize); N]> {
+    for index in 0..N {
+        extent(frame, index)?;
+    }
+    // SAFETY: as in `plane_mut`.
+    if unsafe { ffi::av_frame_make_writable(frame.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    let mut spans = [(ptr::null_mut(), 0, 0); N];
+    for (index, span) in spans.iter_mut().enumerate() {
+        let (length, stride) = extent(frame, index)?;
+        // SAFETY: the frame is valid and borrowed mutably; its plane's
+        // start, read.
+        let start: *mut u8 = unsafe { (*frame.as_mut_ptr()).data[index] };
+        *span = (start, length, stride);
+    }
+    let end = |(start, length, _): (*mut u8, usize, usize)| start.addr().checked_add(length);
+    for (index, &span) in spans.iter().enumerate() {
+        let apart = |other: &(*mut u8, usize, usize)| {
+            end(span).is_some_and(|end| end <= other.0.addr())
+                || end(*other).is_some_and(|end| end <= span.0.addr())
+        };
+        if !spans[index + 1..].iter().all(apart) {
+            return None;
+        }
+    }
+    Some(spans.map(|(start, length, stride)| {
+        // SAFETY: as in `plane_mut`, each plane's bytes apart from the
+        // others', as checked, so no two slices share any.
+        let data = unsafe { slice::from_raw_parts_mut(start, length) };
+        (data, stride)
+    }))
 }
 
 /// Whether `frame` stores a plane bottom up, its rows going back through
