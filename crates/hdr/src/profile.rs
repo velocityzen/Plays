@@ -1,8 +1,8 @@
-//! Plays' own tone curves, which fit HDR to a screen where its video gives
+//! The crate's own tone curves, which fit HDR to a screen where its video gives
 //! no curves of its own or they aren't followed (`ToneCurve`), and which
 //! of them, or the video's own, pictures are fitted by (`ToneMapping`).
 //! vendor/gpui works out the same shader parameters (`ToneCurve` there),
-//! which Plays' tests check to the bit.
+//! which the workspace's tests check to the bit.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +21,7 @@ pub const UNKNOWN_PEAK_NITS: f32 = 1000.0;
 /// Steps in a curve's table, over PQ signals.
 const TABLE_STEPS: usize = 4096;
 
-/// One of Plays' tone curves.
+/// One of the crate's own tone curves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ToneCurve {
     /// ITU-R BT.2390's EETF in PQ: left alone up to a knee, then a spline

@@ -6,9 +6,6 @@ use std::fmt::Write;
 
 use crate::{FORMATS, Format, Kind, MacType};
 
-/// Where `script/file-types` writes `document_types`, from the workspace.
-pub const DOCUMENT_TYPES: &str = "resources/macos/DocumentTypes.plist";
-
 /// The icons the document types point at, each an `.icns` in the app's
 /// Resources, by name, and the kind of format: a format's by its
 /// extension, then video and audio, for files whose type ID another app

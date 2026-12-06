@@ -2,8 +2,7 @@
 //! BT.2020, as RGB48 from swscale, or Dolby Vision's IPT reshaped. Into
 //! 8-bit BGRA for an SDR screen (`ToneMapper`); or into 16-bit RGB48 for
 //! an SDR TV, or Dolby Vision's into HDR10's, as a cast sends them
-//! (`TvMapper`). Plays and the stream server share the rows out among
-//! their threads.
+//! (`TvMapper`). A caller may share the rows out among its threads.
 //!
 //! A row goes a block of pixels at a time, each channel's apart, so the
 //! compiler works out the matrix, the tone curve and the encoding's index
@@ -45,8 +44,8 @@ pub struct ToneMapper {
     /// Dolby Vision's curve for the shot, which fits pictures if given,
     /// before HDR10+'s.
     shot: Shot,
-    /// Plays' curve, which fits pictures by neither.
-    plays: Plays,
+    /// Its own curve, which fits pictures by neither.
+    own: OwnCurve,
 }
 
 impl ToneMapper {
@@ -59,7 +58,7 @@ impl ToneMapper {
             peak: None,
             curve: Curve::default(),
             shot: Shot::default(),
-            plays: Plays::default(),
+            own: OwnCurve::default(),
         }
     }
 
@@ -81,18 +80,18 @@ impl ToneMapper {
     /// (`peak_nits`), if it's known.
     pub fn set_peak(&mut self, nits: Option<f32>) {
         self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
-        self.plays.set(self.plays.curve, nits);
+        self.own.set(self.own.curve, nits);
     }
 
     /// Fit pictures from now on by HDR10+'s curve for their scene, if
-    /// given, rather than by Plays' curve.
+    /// given, rather than by its own curve.
     pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
         self.curve.set(curve);
     }
 
     /// Fit pictures from now on by Dolby Vision's curve for their shot and
-    /// its trims for an SDR screen, if given, rather than HDR10+'s or
-    /// Plays' curve.
+    /// its trims for an SDR screen, if given, rather than HDR10+'s or its
+    /// own curve.
     pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
         self.shot.set(curve);
     }
@@ -100,7 +99,7 @@ impl ToneMapper {
     /// Fit pictures from now on by `curve` where neither of their video's
     /// own curves does: Reinhard's to their peak at first.
     pub fn set_tone_curve(&mut self, curve: ToneCurve) {
-        self.plays.set(curve, self.plays.peak);
+        self.own.set(curve, self.own.peak);
     }
 
     /// Apply `gamma` (see `apply_gamma`) to pictures from now on. For an
@@ -179,8 +178,8 @@ pub struct TvMapper {
     /// Dolby Vision's curve for the shot, which fits pictures if given,
     /// before HDR10+'s.
     shot: Shot,
-    /// Plays' curve, which fits pictures by neither.
-    plays: Plays,
+    /// Its own curve, which fits pictures by neither.
+    own: OwnCurve,
 }
 
 impl Default for TvMapper {
@@ -197,7 +196,7 @@ impl TvMapper {
             peak: None,
             curve: Curve::default(),
             shot: Shot::default(),
-            plays: Plays::default(),
+            own: OwnCurve::default(),
         }
     }
 
@@ -205,17 +204,17 @@ impl TvMapper {
     /// (`peak_nits`), if it's known.
     pub fn set_peak(&mut self, nits: Option<f32>) {
         self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
-        self.plays.set(self.plays.curve, nits);
+        self.own.set(self.own.curve, nits);
     }
 
     /// Fit pictures from now on by HDR10+'s curve for their scene, if
-    /// given, rather than by Plays' curve.
+    /// given, rather than by its own curve.
     pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
         self.curve.set(curve);
     }
 
     /// Fit pictures from now on by Dolby Vision's curve for their shot and
-    /// its trims for an SDR TV, if given, rather than HDR10+'s or Plays'
+    /// its trims for an SDR TV, if given, rather than HDR10+'s or its own
     /// curve.
     pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
         self.shot.set(curve);
@@ -224,7 +223,7 @@ impl TvMapper {
     /// Fit pictures from now on by `curve` where neither of their video's
     /// own curves does: Reinhard's to their peak at first.
     pub fn set_tone_curve(&mut self, curve: ToneCurve) {
-        self.plays.set(curve, self.plays.peak);
+        self.own.set(curve, self.own.peak);
     }
 
     /// A row of RGB48LE pixels in PQ or HLG (`transfer`), nonlinear BT.2020
@@ -300,10 +299,10 @@ impl Shot {
     }
 }
 
-/// Plays' curve a mapper fits pictures by, where neither of their video's
-/// own does: Reinhard's past its knee, else looked up in a table for an
+/// A mapper's own curve, which it fits pictures by where neither of their
+/// video's does: Reinhard's past its knee, else looked up in a table for an
 /// SDR screen, made again only when the curve or the video's peak changes.
-struct Plays {
+struct OwnCurve {
     curve: ToneCurve,
     /// The video's peak, in nits, if it's known.
     peak: Option<f32>,
@@ -312,7 +311,7 @@ struct Plays {
     table: Option<LightTable>,
 }
 
-impl Default for Plays {
+impl Default for OwnCurve {
     fn default() -> Self {
         Self {
             curve: ToneCurve::Reinhard,
@@ -323,7 +322,7 @@ impl Default for Plays {
     }
 }
 
-impl Plays {
+impl OwnCurve {
     fn set(&mut self, curve: ToneCurve, peak: Option<f32>) {
         let table_changed = self.table.is_some() && peak != self.peak;
         if curve == self.curve && !table_changed {
@@ -473,13 +472,7 @@ impl Encoding for Srgb<'_> {
 
     #[inline(always)]
     fn encode(&self, light: &Block, out: &mut [[u8; 4]; BLOCK]) {
-        let steps = fitted(
-            light,
-            self.0.peak,
-            &self.0.curve,
-            &self.0.shot,
-            &self.0.plays,
-        );
+        let steps = fitted(light, self.0.peak, &self.0.curve, &self.0.shot, &self.0.own);
         for (i, out) in out.iter_mut().enumerate() {
             let byte = |c: usize| self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize];
             *out = [byte(2), byte(1), byte(0), 255];
@@ -496,13 +489,7 @@ impl Encoding for Bt1886<'_> {
 
     #[inline(always)]
     fn encode(&self, light: &Block, out: &mut [[u8; 6]; BLOCK]) {
-        let steps = fitted(
-            light,
-            self.0.peak,
-            &self.0.curve,
-            &self.0.shot,
-            &self.0.plays,
-        );
+        let steps = fitted(light, self.0.peak, &self.0.curve, &self.0.shot, &self.0.own);
         for (i, out) in out.iter_mut().enumerate() {
             let sample = |c: usize| {
                 self.0.encode[steps[c][i].clamp(0, ENCODE_STEPS as i32) as usize].to_le_bytes()
@@ -541,7 +528,7 @@ impl Encoding for Pq<'_> {
 
 /// Linear BT.2020 light, relative to SDR white, fitted to SDR: in BT.709,
 /// by Dolby Vision's `shot` curve, if given, else under SDR white by
-/// HDR10+'s `curve` for the scene, if given, or by Plays' curve: looked
+/// HDR10+'s `curve` for the scene, if given, or by its `own` curve: looked
 /// up in its table, or Reinhard's (`reinhard`) to the video's `peak`; as
 /// each channel's step in an encoding table.
 #[inline(always)]
@@ -550,7 +537,7 @@ fn fitted(
     peak: Option<f32>,
     curve: &Curve,
     shot: &Shot,
-    plays: &Plays,
+    own: &OwnCurve,
 ) -> [[i32; BLOCK]; 3] {
     if let Some(shot) = &shot.table {
         return shot_curved(light, shot);
@@ -558,10 +545,10 @@ fn fitted(
     if let Some(curve) = &curve.table {
         return curved(light, curve);
     }
-    if let Some(table) = &plays.table {
+    if let Some(table) = &own.table {
         return looked_up(light, table);
     }
-    let knee = plays.knee;
+    let knee = own.knee;
     let room = 1.0 - knee;
     match peak {
         Some(peak) => {
@@ -599,8 +586,8 @@ fn eased(light: &Block, knee: f32, eased: impl Fn(f32) -> f32) -> [[i32; BLOCK];
     steps
 }
 
-/// As `fitted`, by Plays' curve: the brightest channel looked up in its
-/// table, the others scaled with it.
+/// As `fitted`, by a mapper's own curve: the brightest channel looked up
+/// in its table, the others scaled with it.
 #[inline(always)]
 fn looked_up(light: &Block, table: &LightTable) -> [[i32; BLOCK]; 3] {
     let mut steps = [[0i32; BLOCK]; 3];

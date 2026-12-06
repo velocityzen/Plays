@@ -282,7 +282,7 @@ fn shot_curve(tc: &TestCase) -> Option<ShotCurve> {
     })
 }
 
-/// One of Plays' curves.
+/// One of the crate's own curves (`profile`).
 fn tone_curve(tc: &TestCase) -> ToneCurve {
     ToneCurve::ALL[tc.draw(
         gs::integers::<usize>()
@@ -293,13 +293,13 @@ fn tone_curve(tc: &TestCase) -> ToneCurve {
 
 /// Light a shot's curve gives the faintest light as at least, its screen's
 /// black at most a little lifted and saturated: what the tables' error
-/// there may come to; as much, a table of Plays' curve.
+/// there may come to; as much, a table of an own curve.
 const SHOT_BLACK: f32 = 1e-3;
 
 /// The slack in SDR white a row's light has: a millionth, or `SHOT_BLACK`
-/// by a shot's curve or a table of Plays'.
-fn slack(shot: &Option<ShotCurve>, plays: ToneCurve) -> f32 {
-    let tabled = !matches!(plays.fitted(1.0, None), Fit::Reinhard(_));
+/// by a shot's curve or a table of an own curve.
+fn slack(shot: &Option<ShotCurve>, own: ToneCurve) -> f32 {
+    let tabled = !matches!(own.fitted(1.0, None), Fit::Reinhard(_));
     if shot.is_some() || tabled {
         SHOT_BLACK
     } else {
@@ -310,13 +310,13 @@ fn slack(shot: &Option<ShotCurve>, plays: ToneCurve) -> f32 {
 /// Light worked out exactly, in BT.709: by Dolby Vision's `shot` curve,
 /// where there's one, as its table has it; else fitted under SDR white by
 /// HDR10+'s `curve` for its scene, where there's one and the scene doesn't
-/// fit, or else by Plays' curve `plays` to the video's `peak`.
+/// fit, or else by the `own` curve to the video's `peak`.
 fn fitted_by(
     light: [f32; 3],
     peak: Option<f32>,
     curve: Option<&SceneCurve>,
     shot: Option<&ShotCurve>,
-    plays: ToneCurve,
+    own: ToneCurve,
 ) -> [f32; 3] {
     if let Some(shot) = shot {
         return ShotTable::new(shot).tone(crate::bt2020_to_bt709(light));
@@ -327,7 +327,7 @@ fn fitted_by(
         if brightest <= 0.0 {
             return rgb;
         }
-        let fitted = match plays.fitted(1.0, peak) {
+        let fitted = match own.fitted(1.0, peak) {
             Fit::Reinhard(knee) => {
                 let peak = peak.map(|nits| nits / REFERENCE_WHITE_NITS);
                 crate::reinhard(brightest, knee, 1.0, peak)
@@ -348,16 +348,16 @@ fn fitted_by(
 #[hegel::test]
 fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
     let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
-    let (shot, plays) = (shot_curve(&tc), tone_curve(&tc));
+    let (shot, own) = (shot_curve(&tc), tone_curve(&tc));
     let gamma = tc.draw(gs::floats::<f32>().min_value(0.5).max_value(2.0));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = ToneMapper::new(transfer);
-    // In either order, its peak and Plays' curve.
+    // In either order, its peak and its own curve.
     if tc.draw(gs::booleans()) {
         mapper.set_peak(peak);
-        mapper.set_tone_curve(plays);
+        mapper.set_tone_curve(own);
     } else {
-        mapper.set_tone_curve(plays);
+        mapper.set_tone_curve(own);
         mapper.set_peak(peak);
     }
     mapper.set_curve(curve.as_ref());
@@ -382,12 +382,12 @@ fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
             peak,
             curve.as_ref(),
             shot.as_ref(),
-            plays,
+            own,
         );
         let light = [b, g, r];
         assert!(
-            encodes(&mapper, light, out, slack(&shot, plays)),
-            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {plays:?} at gamma {gamma}: \
+            encodes(&mapper, light, out, slack(&shot, own)),
+            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {own:?} at gamma {gamma}: \
              {out:?}, not {light:?}"
         );
     }
@@ -472,10 +472,10 @@ fn rgb48(pixels: &[[u16; 3]]) -> Vec<u8> {
 #[hegel::test]
 fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
     let (transfer, peak, curve) = (transfer(&tc), peak(&tc), scene_curve(&tc));
-    let (shot, plays) = (shot_curve(&tc), tone_curve(&tc));
+    let (shot, own) = (shot_curve(&tc), tone_curve(&tc));
     let pixels = tc.draw(gs::vecs(gs::arrays::<_, _, 3>(gs::integers::<u16>())).max_size(40));
     let mut mapper = TvMapper::new();
-    mapper.set_tone_curve(plays);
+    mapper.set_tone_curve(own);
     mapper.set_peak(peak);
     mapper.set_curve(curve.as_ref());
     mapper.set_shot_curve(shot.as_ref());
@@ -494,11 +494,11 @@ fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
             peak,
             curve.as_ref(),
             shot.as_ref(),
-            plays,
+            own,
         );
         assert!(
-            tv_encodes(&mapper, light, out, slack(&shot, plays)),
-            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {plays:?}: {out:?}, \
+            tv_encodes(&mapper, light, out, slack(&shot, own)),
+            "{transfer:?} {rgb:?} of {peak:?}, {curve:?}, {shot:?}, {own:?}: {out:?}, \
              not {light:?}"
         );
     }

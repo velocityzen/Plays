@@ -4,13 +4,6 @@
 
 use crate::{FORMATS, Format};
 
-/// Plays' desktop file, from the workspace.
-pub const DESKTOP_FILE: &str = "resources/linux/plays.desktop";
-
-/// Where `script/file-types` writes the icons, from the workspace: laid
-/// out as in `~/.local/share/icons`.
-pub const ICONS: &str = "resources/linux/icons/hicolor/scalable/mimetypes";
-
 /// The desktop file's `MimeType=` value: every format's MIME types.
 pub fn mime_types() -> String {
     FORMATS

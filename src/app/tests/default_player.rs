@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -192,6 +193,65 @@ fn linux_needs_plays_desktop_file_installed() {
     )
     .unwrap();
     assert_eq!(xdg.cant(), None);
+}
+
+/// What `script/file-types` writes, from the workspace, for macOS and
+/// Linux to offer Plays for the formats: the formats' icons, the MIME
+/// types', the document types and the desktop file.
+const ICONS: &str = "resources/file-types";
+const MIME_ICONS: &str = "resources/linux/icons/hicolor/scalable/mimetypes";
+const DOCUMENT_TYPES: &str = "resources/macos/DocumentTypes.plist";
+const DESKTOP_FILE: &str = "resources/linux/plays.desktop";
+
+const RERUN: &str = "out of date with crates/file-types: run script/file-types";
+
+/// The workspace's `path`.
+fn workspace(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
+}
+
+/// The SVGs in the workspace's `folder`, by name.
+fn svgs_in(folder: &str) -> BTreeSet<String> {
+    let entries = fs::read_dir(workspace(folder)).unwrap();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| name.ends_with(".svg")).collect()
+}
+
+#[test]
+fn the_document_types_written_are_the_formats() {
+    let written = fs::read_to_string(workspace(DOCUMENT_TYPES)).unwrap();
+    let formats = file_types::macos::document_types();
+    assert!(written == formats, "{DOCUMENT_TYPES} {RERUN}");
+}
+
+#[test]
+fn the_desktop_file_gives_every_formats_mime_types() {
+    let written = fs::read_to_string(workspace(DESKTOP_FILE)).unwrap();
+    let formats = file_types::linux::desktop_file(&written);
+    assert!(written == formats, "{DESKTOP_FILE} {RERUN}");
+    let lines = written.lines().filter(|l| l.starts_with("MimeType="));
+    assert_eq!(lines.count(), 1);
+}
+
+#[test]
+fn the_icons_written_are_the_formats() {
+    let names = file_types::icon_names();
+    let expected: BTreeSet<_> = names.iter().map(|n| format!("{n}.svg")).collect();
+    assert!(svgs_in(ICONS) == expected, "{ICONS} {RERUN}");
+    let mime = file_types::linux::icons().into_iter();
+    let expected: BTreeSet<_> = mime.map(|(file, _)| file).collect();
+    assert!(svgs_in(MIME_ICONS) == expected, "{MIME_ICONS} {RERUN}");
+    assert!(expected.contains("audio-x-vorbis+ogg.svg"));
+}
+
+#[test]
+fn a_mime_types_icon_is_its_formats() {
+    for (file, format) in file_types::linux::icons() {
+        let mime = fs::read(workspace(MIME_ICONS).join(&file)).unwrap();
+        let svg = format!("{}.svg", format.extension());
+        let formats = fs::read(workspace(ICONS).join(svg)).unwrap();
+        assert!(mime == formats, "{file} {RERUN}");
+    }
 }
 
 /// What this Mac answers, which asks it nothing and changes nothing.

@@ -9,12 +9,9 @@
 pub mod linux;
 pub mod macos;
 
-/// Where `script/file-types` writes the icons, from the workspace: each
-/// format's as `<extension>.svg`, and video's and audio's, without one.
-pub const ICONS: &str = "resources/file-types";
-
-/// The names of the icons in `ICONS`: the extension of each format Plays
-/// is offered for, then video and audio.
+/// The names of the icons `file-types write` draws, each as `<name>.svg`:
+/// the extension of each format Plays is offered for, then video and
+/// audio, without one.
 pub fn icon_names() -> Vec<&'static str> {
     FORMATS
         .iter()

@@ -1,24 +1,6 @@
-use std::collections::{BTreeSet, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
 
 use super::*;
-
-/// The workspace's `path`.
-fn workspace(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path)
-}
-
-/// The SVGs in the workspace's `folder`, by name.
-fn svgs_in(folder: &str) -> BTreeSet<String> {
-    let entries = fs::read_dir(workspace(folder)).unwrap();
-    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
-    names.filter(|name| name.ends_with(".svg")).collect()
-}
-
-const RERUN: &str = "out of date with crates/file-types: run script/file-types";
 
 #[test]
 fn each_extension_is_one_formats_in_lowercase() {
@@ -72,16 +54,6 @@ fn what_isnt_claimed_is_only_listed() {
 }
 
 #[test]
-fn the_document_types_written_are_the_formats() {
-    let written = fs::read_to_string(workspace(macos::DOCUMENT_TYPES)).unwrap();
-    assert!(
-        written == macos::document_types(),
-        "{} {RERUN}",
-        macos::DOCUMENT_TYPES
-    );
-}
-
-#[test]
 fn the_document_types_are_a_property_list_of_each_format() {
     let plist = plist::Value::from_reader_xml(macos::document_types().as_bytes()).unwrap();
     let plist = plist.as_dictionary().unwrap();
@@ -123,15 +95,7 @@ fn the_document_types_are_a_property_list_of_each_format() {
 }
 
 #[test]
-fn the_desktop_file_gives_every_formats_mime_types() {
-    let written = fs::read_to_string(workspace(linux::DESKTOP_FILE)).unwrap();
-    assert!(
-        written == linux::desktop_file(&written),
-        "{} {RERUN}",
-        linux::DESKTOP_FILE
-    );
-    let lines = written.lines().filter(|l| l.starts_with("MimeType="));
-    assert_eq!(lines.count(), 1);
+fn the_mime_types_are_every_formats_in_order() {
     let mime = linux::mime_types();
     assert!(
         mime.starts_with("video/3gpp;video/vnd.avi;video/x-msvideo;"),
@@ -151,26 +115,12 @@ fn a_desktop_file_without_mime_types_gets_them_at_the_end() {
 }
 
 #[test]
-fn the_icons_written_are_the_formats() {
-    let expected: BTreeSet<_> = icon_names().iter().map(|n| format!("{n}.svg")).collect();
-    assert!(svgs_in(ICONS) == expected, "{ICONS} {RERUN}");
-    let expected: BTreeSet<_> = linux::icons().into_iter().map(|(file, _)| file).collect();
-    assert!(
-        svgs_in(linux::ICONS) == expected,
-        "{} {RERUN}",
-        linux::ICONS
+fn a_desktop_files_mime_types_are_put_in_place_of_its_own() {
+    let given = "[Desktop Entry]\nMimeType=video/mp4;\nName=Plays\n";
+    let expected = format!(
+        "[Desktop Entry]\nMimeType={}\nName=Plays\n",
+        linux::mime_types()
     );
-    assert!(expected.contains("audio-x-vorbis+ogg.svg"));
-}
-
-#[test]
-fn a_mime_types_icon_is_its_formats() {
-    for (file, format) in linux::icons() {
-        let linux = fs::read(workspace(linux::ICONS).join(&file)).unwrap();
-        let svg = format!("{}.svg", format.extension());
-        assert!(
-            linux == fs::read(workspace(ICONS).join(svg)).unwrap(),
-            "{file} {RERUN}"
-        );
-    }
+    assert_eq!(linux::desktop_file(given), expected);
+    assert_eq!(linux::desktop_file(&expected), expected);
 }

@@ -1,11 +1,11 @@
-//! HDR video's light, for Plays and its stream server alike:
+//! HDR video's light, for a player and a stream server alike:
 //!
 //! - PQ (HDR10) and HLG both ways, BT.2020's and BT.709's primaries, sRGB
 //!   (`light`), and by table (`tables`)
 //! - brightness fitted under a screen's headroom, by the video's peak or
 //!   its scene's (`tone`), by HDR10+'s curve for the scene (`curve`), by
 //!   Dolby Vision's for the shot and its trims (`shot`), or by one of
-//!   Plays' own curves (`profile`)
+//!   its own curves (`profile`)
 //! - Dolby Vision's IPT reshaped by its RPU (`dovi`)
 //! - pictures fitted to an SDR screen, a row of BGRA at a time, or to an
 //!   SDR TV, or Dolby Vision's reshaped into HDR10, a row of RGB48 at a time
