@@ -32,27 +32,30 @@ pub(super) enum Work {
         started: bool,
         from: f64,
     },
-    Video {
-        decoder: ffmpeg::decoder::Video,
-        encoder: Box<VideoEncoder>,
-        keys: Keys,
-        from: f64,
-        first: bool,
-        last: Option<i64>,
-        /// Bitmap subtitles drawn in.
-        overlay: Option<Box<Overlay>>,
-        /// Text subtitles drawn in.
-        text: Option<Box<TextOverlay>>,
-        /// What's done to the picture.
-        adjustments: Option<Adjustments>,
-        /// Where the picture goes in each frame, black around it.
-        fitted: Option<[u32; 4]>,
-    },
+    Video(VideoWork),
     Audio {
         decoder: ffmpeg::decoder::Audio,
         encoder: Box<AudioEncoder>,
         from: f64,
     },
+}
+
+/// Video decoded and encoded again, with what's drawn into it.
+pub(super) struct VideoWork {
+    pub(super) decoder: ffmpeg::decoder::Video,
+    pub(super) encoder: Box<VideoEncoder>,
+    pub(super) keys: Keys,
+    pub(super) from: f64,
+    pub(super) first: bool,
+    pub(super) last: Option<i64>,
+    /// Bitmap subtitles drawn in.
+    pub(super) overlay: Option<Box<Overlay>>,
+    /// Text subtitles drawn in.
+    pub(super) text: Option<Box<TextOverlay>>,
+    /// What's done to the picture.
+    pub(super) adjustments: Option<Adjustments>,
+    /// Where the picture goes in each frame, black around it.
+    pub(super) fitted: Option<[u32; 4]>,
 }
 
 /// The video track's work and output stream, and its stream's index and
@@ -133,7 +136,7 @@ pub(super) fn video_work(
                 dolby_vision: false,
             };
             (
-                Work::Video {
+                Work::Video(VideoWork {
                     decoder,
                     encoder: Box::new(encoder),
                     keys,
@@ -144,7 +147,7 @@ pub(super) fn video_work(
                     text: text.map(Box::new),
                     adjustments: media.plan.adjustments,
                     fitted: *fitted,
-                },
+                }),
                 out,
             )
         }

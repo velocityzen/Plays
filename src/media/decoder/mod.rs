@@ -74,6 +74,7 @@ use open::{
     add_subtitle_files, found, interrupt, look_for_subtitle_files, media_info, media_start,
     open_audio, open_best_video, recorder, start_demuxer, start_subtitles,
 };
+use video::VideoDecoder;
 
 /// How far ahead of the playhead a subtitle file is decoded.
 const SUBTITLE_FILE_AHEAD: f64 = 2.0;
@@ -461,34 +462,58 @@ fn run(
     // Stops the demux thread however this function returns.
     let _demuxer_guard = StopOnDrop(demuxer.clone());
 
+    decode_until_stopped(
+        &mut session,
+        shared,
+        &mut decoders,
+        &mut cover,
+        &demuxer,
+        commands,
+    );
+    Ok(())
+}
+
+/// Decode what `demuxer` reads into `decoders`, and `cover`'s picture, as
+/// `commands` say, until they stop: picking tracks, seeking and settling,
+/// a packet for each queue with room, then waiting when nothing came of
+/// it for as long as there's sound to play.
+fn decode_until_stopped(
+    session: &mut Session,
+    shared: &Arc<Shared>,
+    decoders: &mut Decoders,
+    cover: &mut Option<VideoDecoder>,
+    demuxer: &Demuxer,
+    commands: &Receiver<Command>,
+) {
+    let name = session.name;
     let mut wait: Option<Duration> = None;
     loop {
         if let Some(timeout) = wait {
             shared.wait(timeout);
         }
         let Some(Received { seek, selects }) = receive(commands) else {
-            return Ok(());
+            return;
         };
         for select in selects {
             match select {
                 Select::Track(kind, index, pick) => {
-                    decoders.switch(kind, index, pick, &demuxer, shared, &name);
+                    decoders.switch(kind, index, pick, demuxer, shared, name);
                 }
                 Select::Forced(alone, pick) => {
-                    decoders.show_forced(alone, pick, &demuxer, shared, &name);
+                    decoders.show_forced(alone, pick, demuxer, shared, name);
                 }
             }
         }
         if let Some((time, serial, mode)) = seek {
-            seek_to(&mut session, &mut decoders, &demuxer, time, serial, mode);
+            seek_to(session, decoders, demuxer, time, serial, mode);
         }
-        settle(&mut session, &mut decoders, &demuxer);
+        settle(session, decoders, demuxer);
 
         // Decode a packet for each output queue that has room.
-        let mut progressed = decode_video(&mut session, &mut decoders, &demuxer);
-        progressed |= decode_audio(&mut session, &mut decoders, &demuxer);
-        progressed |= decode_subtitles(&session, &mut decoders, &demuxer);
-        if let Some(c) = &mut cover
+        let mut progressed = decode_video(session, decoders, demuxer);
+        progressed |= decode_audio(session, decoders, demuxer);
+        progressed |= decode_subtitles(session, decoders, demuxer);
+        if let Some(c) = cover
             && let Some(packet) = demuxer.take_cover()
             && let Some(image) = c.decode_still(&packet)
         {

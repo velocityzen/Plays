@@ -24,7 +24,7 @@ use crate::media;
 use crate::mux::Muxer;
 use crate::segments::{Domain, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
-use work::{Work, audio_work, video_work};
+use work::{VideoWork, Work, audio_work, video_work};
 
 /// Reads that fail partway, for the tests: a source's location, and how
 /// many packets the next job reading it gets before its reads fail as a
@@ -240,10 +240,10 @@ impl Pipeline {
         }
         let index = packet.stream();
         for track in &mut self.tracks {
-            if let Work::Video {
+            if let Work::Video(VideoWork {
                 overlay: Some(overlay),
                 ..
-            } = &mut track.work
+            }) = &mut track.work
                 && overlay.stream() == Some(index)
             {
                 overlay.take(&packet);
@@ -291,50 +291,8 @@ impl Pipeline {
             Work::CopyAudio { started, from } => {
                 made.extend(copy_audio(packet, started, *from, time_base, shift));
             }
-            Work::Video {
-                decoder,
-                encoder,
-                keys,
-                from,
-                first,
-                last,
-                overlay,
-                text,
-                adjustments,
-                fitted,
-            } => {
-                let end = packet.is_none();
-                send(decoder, packet.as_ref(), "video");
-                let mut decoded = frame::Video::empty();
-                while decoder.receive_frame(&mut decoded).is_ok() {
-                    let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
-                        continue;
-                    };
-                    let time = ts as f64 * time_base;
-                    if time < *from - EPSILON {
-                        continue;
-                    }
-                    let due = keys.due(time);
-                    let pts = match *last {
-                        Some(last) if ts <= last => last + 1,
-                        _ => ts,
-                    };
-                    *last = Some(pts);
-                    let frame = prepared(encoder, &mut decoded, adjustments.as_ref(), *fitted)?;
-                    if let Some(overlay) = overlay {
-                        overlay.draw(encoder.layer(), time - subtitle_delay);
-                    }
-                    if let Some(text) = text {
-                        text.draw(encoder.layer(), time - subtitle_delay);
-                    }
-                    encoder.encode(frame, pts, *first || due)?;
-                    *first = false;
-                    drain_video(encoder, &mut made);
-                }
-                if end {
-                    encoder.send_eof()?;
-                    drain_video(encoder, &mut made);
-                }
+            Work::Video(video) => {
+                reencode_video(video, packet, time_base, subtitle_delay, &mut made)?;
             }
             Work::Audio {
                 decoder,
@@ -380,6 +338,65 @@ impl Pipeline {
 /// An output packet a track made: when it shows, in seconds, whether it
 /// is a keyframe, its mark (see `Out`) and the packet.
 type Made = (Option<f64>, bool, Option<i64>, Packet);
+
+/// Decode a packet of `video`'s track (or, with `None`, the end of it),
+/// its time in `time_base`, and encode each frame from where it's
+/// re-encoded from again into `made`: adjusted and fitted, its subtitles
+/// drawn in `subtitle_delay` late, a keyframe where it's the first or one
+/// is due, each frame's pts after the last's.
+fn reencode_video(
+    video: &mut VideoWork,
+    packet: Option<Packet>,
+    time_base: f64,
+    subtitle_delay: f64,
+    made: &mut Vec<Made>,
+) -> Result<(), Error> {
+    let VideoWork {
+        decoder,
+        encoder,
+        keys,
+        from,
+        first,
+        last,
+        overlay,
+        text,
+        adjustments,
+        fitted,
+    } = video;
+    let end = packet.is_none();
+    send(decoder, packet.as_ref(), "video");
+    let mut decoded = frame::Video::empty();
+    while decoder.receive_frame(&mut decoded).is_ok() {
+        let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
+            continue;
+        };
+        let time = ts as f64 * time_base;
+        if time < *from - EPSILON {
+            continue;
+        }
+        let due = keys.due(time);
+        let pts = match *last {
+            Some(last) if ts <= last => last + 1,
+            _ => ts,
+        };
+        *last = Some(pts);
+        let frame = prepared(encoder, &mut decoded, adjustments.as_ref(), *fitted)?;
+        if let Some(overlay) = overlay {
+            overlay.draw(encoder.layer(), time - subtitle_delay);
+        }
+        if let Some(text) = text {
+            text.draw(encoder.layer(), time - subtitle_delay);
+        }
+        encoder.encode(frame, pts, *first || due)?;
+        *first = false;
+        drain_video(encoder, made);
+    }
+    if end {
+        encoder.send_eof()?;
+        drain_video(encoder, made);
+    }
+    Ok(())
+}
 
 /// A copied video packet to pass on, from a keyframe on: the one at `from`,
 /// in `domain`, or the first.

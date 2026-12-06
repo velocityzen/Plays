@@ -96,9 +96,40 @@ pub(in crate::media) fn convert_pixels(
             max_short_side,
         ),
     };
-    let (width, height) = key.output;
-    if scaler.as_ref().is_none_or(|s| s.key != key) {
-        let (format, tone_mapper) = match light {
+    let size = key.output;
+    // The one made for frames like it, else a new one, which a frame it
+    // can't be made for leaves the last in place of.
+    let made = match scaler.take_if(|made| made.key == key) {
+        Some(made) => made,
+        None => Scaler::new(key, frame)?,
+    };
+    let Scaler {
+        context,
+        output,
+        tone_mapper,
+        ..
+    } = scaler.insert(made);
+    let gamma = picture::gamma(light != Light::Sdr);
+    picture::offer(hdr::offered(frame, reshaping.is_some()));
+    let pixels = match tone_mapper {
+        Some(mapper) => tone_mapped(
+            mapper,
+            (context, output),
+            frame,
+            reshaping.as_ref(),
+            size,
+            gamma,
+        )?,
+        None => sdr_pixels(context, frame, size, gamma)?,
+    };
+    Ok((size.0, size.1, pixels))
+}
+
+impl Scaler {
+    /// One for frames like `frame`, as `key` says: straight to BGRA for
+    /// SDR, else to 16-bit samples to tone map.
+    fn new(key: Key, frame: &frame::Video) -> Result<Self> {
+        let (format, tone_mapper) = match key.light {
             Light::Sdr => (Pixel::BGRA, None),
             // Alpha, where it has it, comes through beside the light.
             Light::Hdr(transfer) if ffmpeg_safe::has_alpha(frame) => {
@@ -110,6 +141,7 @@ pub(in crate::media) fn convert_pixels(
                 Some(hdr::ToneMapper::new(hdr::Transfer::Pq)),
             ),
         };
+        let (width, height) = key.output;
         let mut context = scaling::Context::get(
             key.format,
             frame.width(),
@@ -117,40 +149,57 @@ pub(in crate::media) fn convert_pixels(
             format,
             width,
             height,
-            scaling_flags(frame, light),
+            scaling_flags(frame, key.light),
         )
         .context("creating the pixel converter")?;
         // Dolby Vision's samples aren't YCbCr: they are only scaled, never
         // converted.
-        if light != Light::DolbyVision {
+        if key.light != Light::DolbyVision {
             set_colorspace(&mut context, frame);
         }
-        *scaler = Some(Scaler {
+        Ok(Self {
             context,
             key,
             output: frame::Video::empty(),
             tone_mapper,
+        })
+    }
+}
+
+/// An SDR `frame` scaled with `context` straight into the picture's own
+/// pixels, `width` x `height`, then bent by `gamma`.
+fn sdr_pixels(
+    context: &mut scaling::Context,
+    frame: &frame::Video,
+    (width, height): (u32, u32),
+    gamma: f32,
+) -> Result<Vec<u8>> {
+    let mut pixels = scale_to_bgra(context, frame, width, height)?;
+    if gamma != 1.0 {
+        let table = picture::gamma_table(gamma);
+        picture::in_rows(&mut pixels, width as usize * 4, |_, row| {
+            for pixel in row.as_chunks_mut::<4>().0 {
+                let [b, g, r, a] = *pixel;
+                *pixel = [table[b as usize], table[g as usize], table[r as usize], a];
+            }
         });
     }
-    let scaler = scaler.as_mut().expect("scaler was just created");
-    let gamma = picture::gamma(light != Light::Sdr);
-    picture::offer(hdr::offered(frame, reshaping.is_some()));
-    let Some(mapper) = &mut scaler.tone_mapper else {
-        // SDR is scaled straight into the picture's own pixels.
-        let mut pixels = scale_to_bgra(&mut scaler.context, frame, width, height)?;
-        if gamma != 1.0 {
-            let table = picture::gamma_table(gamma);
-            picture::in_rows(&mut pixels, width as usize * 4, |_, row| {
-                for pixel in row.as_chunks_mut::<4>().0 {
-                    let [b, g, r, a] = *pixel;
-                    *pixel = [table[b as usize], table[g as usize], table[r as usize], a];
-                }
-            });
-        }
-        return Ok((width, height, pixels));
-    };
+    Ok(pixels)
+}
+
+/// An HDR `frame` scaled with `context` into `output`'s 16-bit samples,
+/// `width` x `height`, and tone mapped with `mapper` to BGRA, bent by
+/// `gamma`: reshaped first where it's Dolby Vision, as `reshaping` says.
+fn tone_mapped(
+    mapper: &mut hdr::ToneMapper,
+    (context, output): (&mut scaling::Context, &mut frame::Video),
+    frame: &frame::Video,
+    reshaping: Option<&dovi::Reshaping>,
+    (width, height): (u32, u32),
+    gamma: f32,
+) -> Result<Vec<u8>> {
     mapper.set_gamma(gamma);
-    mapper.set_peak(match &reshaping {
+    mapper.set_peak(match reshaping {
         Some(reshaping) => reshaping.peak_nits(),
         None => hdr::peak_nits(frame),
     });
@@ -158,10 +207,9 @@ pub(in crate::media) fn convert_pixels(
     mapper.set_curve(curve.flatten().as_ref());
     mapper.set_shot_curve(hdr::shot_curve(frame).as_ref());
     mapper.set_tone_curve(picture::tone_mapping().curve);
-    scaler.context.run(frame, &mut scaler.output)?;
-    let output = &scaler.output;
+    context.run(frame, output)?;
     let plane = |index| ffmpeg_safe::plane(output, index).context("a scaled plane is missing");
-    let pixels = match &reshaping {
+    Ok(match reshaping {
         Some(reshaping) => dovi::render(
             reshaping,
             mapper,
@@ -178,8 +226,7 @@ pub(in crate::media) fn convert_pixels(
                 hdr::tone_mapped(mapper, data, stride, width, height)
             }
         }
-    };
-    Ok((width, height, pixels))
+    })
 }
 
 /// Scale `frame` with `context`, made for its format and size, into

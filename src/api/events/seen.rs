@@ -280,7 +280,23 @@ fn window_changes(
         ..window.clone()
     };
     let before = before.unwrap_or(&opened);
-    let id = window.id;
+    window_switched(before, window, events);
+    let olds: Vec<_> = window
+        .blocks
+        .iter()
+        .map(|block| came(block, window, was, events))
+        .collect();
+    for block in before.blocks.iter().filter(|block| !is.contains(&block.id)) {
+        events.push(Event::block("block.closed", window, block, json!({})));
+    }
+    layout_changes(before, window, events);
+    for (block, old) in window.blocks.iter().zip(olds) {
+        block_changes(old, block, window, events);
+    }
+}
+
+/// `window`'s label, and what it switched on or off, against `before`.
+fn window_switched(before: &WindowSeen, window: &WindowSeen, events: &mut Vec<Event>) {
     if before.label != window.label {
         events.push(Event::of_window(
             "window.label_changed",
@@ -296,40 +312,44 @@ fn window_changes(
         .chain(switched(before.video_only, window.video_only, video_only))
         .chain(panels);
     events.extend(switches.map(|kind| Event::window(kind, window, json!({}))));
-    let mut olds = Vec::with_capacity(window.blocks.len());
-    for block in &window.blocks {
-        let old = match was.get(&block.id) {
-            None => {
-                events.push(Event::block(
-                    "block.created",
-                    window,
-                    block,
-                    json!({"label": block.label}),
-                ));
-                None
-            }
-            Some(&(from, old)) => {
-                if from.id != id {
-                    let mut moved = Event::block(
-                        "block.moved",
-                        window,
-                        block,
-                        json!({
-                            "from_window_id": from.id.to_string(),
-                            "from_window_title": from.title,
-                        }),
-                    );
-                    moved.reach.windows.push(from.id);
-                    events.push(moved);
-                }
-                Some(old)
-            }
-        };
-        olds.push(old);
+}
+
+/// `block`, in `window`, as it was in `was`: none, and it's said to be
+/// created, if it wasn't anywhere; said to have moved, if it was in
+/// another window.
+fn came<'a>(
+    block: &BlockSeen,
+    window: &WindowSeen,
+    was: &HashMap<Id, (&WindowSeen, &'a BlockSeen)>,
+    events: &mut Vec<Event>,
+) -> Option<&'a BlockSeen> {
+    let Some(&(from, old)) = was.get(&block.id) else {
+        events.push(Event::block(
+            "block.created",
+            window,
+            block,
+            json!({"label": block.label}),
+        ));
+        return None;
+    };
+    if from.id != window.id {
+        let mut moved = Event::block(
+            "block.moved",
+            window,
+            block,
+            json!({
+                "from_window_id": from.id.to_string(),
+                "from_window_title": from.title,
+            }),
+        );
+        moved.reach.windows.push(from.id);
+        events.push(moved);
     }
-    for block in before.blocks.iter().filter(|block| !is.contains(&block.id)) {
-        events.push(Event::block("block.closed", window, block, json!({})));
-    }
+    Some(old)
+}
+
+/// `window`'s layout, and the block keys go to, against `before`.
+fn layout_changes(before: &WindowSeen, window: &WindowSeen, events: &mut Vec<Event>) {
     let ids = |window: &WindowSeen| {
         window
             .blocks
@@ -362,9 +382,6 @@ fn window_changes(
                 "block_title": active.map(|block| &block.title),
             }),
         ));
-    }
-    for (block, old) in window.blocks.iter().zip(olds) {
-        block_changes(old, block, window, events);
     }
 }
 

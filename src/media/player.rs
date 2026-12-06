@@ -840,8 +840,50 @@ impl Player {
         let has_audio = info.has_audio && self.shared.audio().is_some();
         let running = self.playing && !self.phase.is_waiting();
         self.keep_live_edge(running && info.live);
-        let stale = self.current.as_ref().is_none_or(|f| f.serial != serial);
+        let queued_frames = self.next_frame(serial, running, &mut tick);
+        let video_drained = queued_frames == Some(0);
+        let current_pts = self
+            .current
+            .as_ref()
+            .filter(|f| f.serial == serial)
+            .map(|f| f.pts);
 
+        if let Phase::Waiting { since, ended } = self.phase {
+            if self.done_waiting(&info, has_audio, eof, since, current_pts, queued_frames) {
+                self.phase = if ended { Phase::Ended } else { Phase::Ready };
+                self.apply_running();
+            }
+        } else if self.playing
+            && eof
+            && (!info.has_video || video_drained)
+            && (!has_audio || self.shared.queued_audio() == 0.0)
+        {
+            if self.looping && !info.live {
+                self.seek(0.0);
+            } else {
+                self.phase = Phase::Ended;
+                self.playing = false;
+                self.apply_running();
+            }
+        } else if running
+            && self.network
+            && !eof
+            && self.ran_dry(&info, has_audio, video_drained, current_pts)
+        {
+            log::debug!("{}: stream ran dry, buffering", self.stats.name);
+            self.start_buffering();
+        }
+
+        self.note_started();
+        tick.animate = self.playing || self.phase.is_waiting() || self.scrubbing;
+        tick
+    }
+
+    /// The frame due now, if one is, shown in place of the one shown, which
+    /// goes back in `tick`: the next of `serial`'s if `running`; and how
+    /// many are queued, once the queue's there.
+    fn next_frame(&mut self, serial: u64, running: bool, tick: &mut Tick) -> Option<usize> {
+        let stale = self.current.as_ref().is_none_or(|f| f.serial != serial);
         let mut next = None;
         let mut queued_frames = None;
         // Freed once the queue's let go of: the decode thread waits on it.
@@ -862,72 +904,62 @@ impl Player {
             // Room for another.
             self.shared.ring();
         }
-        let video_drained = queued_frames == Some(0);
-        let current_pts = self
-            .current
-            .as_ref()
-            .filter(|f| f.serial == serial)
-            .map(|f| f.pts);
+        queued_frames
+    }
 
-        if let Phase::Waiting { since, ended } = self.phase {
-            // Files play as soon as there is something to play; network
-            // streams wait for a little more so they don't stutter. A
-            // stream that has ended has nothing more to wait for, though
-            // the other plays on: past where the sound ends, or the picture.
-            let video_ready = !info.has_video
-                || eof
-                || self.shared.video_ended()
-                || (current_pts.is_some() && (!self.network || queued_frames > Some(0)));
-            let audio_ready = !has_audio
-                || eof
-                || self.shared.audio_ended()
-                || if self.network {
-                    self.shared.queued_audio() >= STREAM_START_AUDIO_SECONDS
-                } else {
-                    self.shared.queued_audio() > 0.0
-                };
-            let read_ahead_ready = !self.network
-                || eof
-                || self.shared.read_ahead() >= STREAM_START_SECONDS
-                || since.elapsed() >= STREAM_MAX_WAIT;
-            if video_ready && audio_ready && read_ahead_ready {
-                self.phase = if ended { Phase::Ended } else { Phase::Ready };
-                self.apply_running();
-            }
-        } else if self.playing
-            && eof
-            && (!info.has_video || video_drained)
-            && (!has_audio || self.shared.queued_audio() == 0.0)
-        {
-            if self.looping && !info.live {
-                self.seek(0.0);
+    /// Whether it has what it's waited for since `since`. Files play as
+    /// soon as there is something to play; network streams wait for a
+    /// little more so they don't stutter. A stream that has ended has
+    /// nothing more to wait for, though the other plays on: past where the
+    /// sound ends, or the picture.
+    fn done_waiting(
+        &self,
+        info: &MediaInfo,
+        has_audio: bool,
+        eof: bool,
+        since: Instant,
+        current_pts: Option<f64>,
+        queued_frames: Option<usize>,
+    ) -> bool {
+        let video_ready = !info.has_video
+            || eof
+            || self.shared.video_ended()
+            || (current_pts.is_some() && (!self.network || queued_frames > Some(0)));
+        let audio_ready = !has_audio
+            || eof
+            || self.shared.audio_ended()
+            || if self.network {
+                self.shared.queued_audio() >= STREAM_START_AUDIO_SECONDS
             } else {
-                self.phase = Phase::Ended;
-                self.playing = false;
-                self.apply_running();
-            }
-        } else if running && self.network && !eof {
-            // A network stream ran dry: hold the clock until data arrives again
-            // instead of playing on in silence with a frozen picture. Once
-            // the sound has ended, the picture tells.
-            let starved = if has_audio && !self.shared.audio_ended() {
-                self.shared.queued_audio() == 0.0
-            } else {
-                let frame_time = info.frame_rate.map_or(0.04, |fps| 1.0 / fps);
-                video_drained
-                    && current_pts.is_some_and(|pts| {
-                        self.shared.clock().now() - pts > (2.0 * frame_time).max(0.5)
-                    })
+                self.shared.queued_audio() > 0.0
             };
-            if starved {
-                log::debug!("{}: stream ran dry, buffering", self.stats.name);
-                self.start_buffering();
-            }
-        }
+        let read_ahead_ready = !self.network
+            || eof
+            || self.shared.read_ahead() >= STREAM_START_SECONDS
+            || since.elapsed() >= STREAM_MAX_WAIT;
+        video_ready && audio_ready && read_ahead_ready
+    }
 
-        self.note_started();
-        tick.animate = self.playing || self.phase.is_waiting() || self.scrubbing;
-        tick
+    /// Whether a network stream ran dry, to hold the clock until data
+    /// arrives again instead of playing on in silence with a frozen
+    /// picture: its sound's queue empty, or once the sound has ended, its
+    /// picture's, the frame shown `current_pts` long overdue.
+    fn ran_dry(
+        &self,
+        info: &MediaInfo,
+        has_audio: bool,
+        video_drained: bool,
+        current_pts: Option<f64>,
+    ) -> bool {
+        if has_audio && !self.shared.audio_ended() {
+            self.shared.queued_audio() == 0.0
+        } else {
+            let frame_time = info.frame_rate.map_or(0.04, |fps| 1.0 / fps);
+            video_drained
+                && current_pts.is_some_and(|pts| {
+                    self.shared.clock().now() - pts > (2.0 * frame_time).max(0.5)
+                })
+        }
     }
 
     /// How playback is going, for the console.
