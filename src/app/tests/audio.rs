@@ -87,3 +87,46 @@ fn opens_devices_without_the_app_waiting_for_them(cx: &mut TestAppContext) {
         "opened on the UI thread"
     );
 }
+
+#[gpui::test]
+fn the_outputs_listed_are_those_of_the_last_list_started_of_those_done(cx: &mut TestAppContext) {
+    let output = |id: &str| DeviceInfo {
+        id: id.into(),
+        name: id.into(),
+        bluetooth: false,
+        built_in_speakers: false,
+    };
+    cx.update(|cx| {
+        cx.set_global(Settings::default());
+        AudioEngine::start_silent(cx);
+        let engine = cx.global_mut::<AudioEngine>();
+        let listed = |engine: &AudioEngine| {
+            engine
+                .listed
+                .iter()
+                .map(|d| d.id.clone())
+                .collect::<Vec<_>>()
+        };
+        let (first, second) = (engine.start_listing(), engine.start_listing());
+        assert!(engine.take_listed(second, vec![output("desk")]));
+        assert!(
+            !engine.take_listed(first, vec![]),
+            "found before the second"
+        );
+        assert_eq!(listed(engine), ["desk"]);
+        let (third, fourth) = (engine.start_listing(), engine.start_listing());
+        assert!(engine.take_listed(third, vec![output("desk"), output("tv")]));
+        assert_eq!(listed(engine), ["desk", "tv"], "found after the second");
+        assert!(
+            !engine.take_listed(fourth, vec![output("desk"), output("tv")]),
+            "as they were"
+        );
+        assert!(
+            !engine.take_listed(third, vec![]),
+            "found before the fourth"
+        );
+        let fifth = engine.start_listing();
+        assert!(engine.take_listed(fifth, vec![]));
+        assert!(listed(engine).is_empty());
+    });
+}

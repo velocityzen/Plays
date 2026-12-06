@@ -408,6 +408,10 @@ pub struct AudioEngine {
     generation: u64,
     /// The output devices, as last listed.
     listed: Vec<DeviceInfo>,
+    /// Counts lists of the output devices started, as each takes a while
+    /// and another may start meanwhile; and which one `listed` is.
+    listing: u64,
+    shown: u64,
     events: UnboundedSender<Event>,
     /// Where its outputs find and open devices: `None` in tests where they
     /// play nowhere, are never routed, and list none.
@@ -433,6 +437,8 @@ impl AudioEngine {
             others: Vec::new(),
             generation: 0,
             listed: Vec::new(),
+            listing: 0,
+            shown: 0,
             events,
             devices: None,
         });
@@ -465,6 +471,8 @@ impl AudioEngine {
             others: Vec::new(),
             generation: 0,
             listed: Vec::new(),
+            listing: 0,
+            shown: 0,
             events: events.clone(),
             devices: Some(Arc::new(devices)),
         };
@@ -777,12 +785,12 @@ impl AudioEngine {
         else {
             return;
         };
+        let list = cx.global_mut::<Self>().start_listing();
         let task = cx.background_spawn(async move { devices.list() });
         cx.spawn(async move |cx| {
             let devices = task.await;
             cx.update(|cx| {
-                if cx.global::<Self>().listed != devices {
-                    cx.global_mut::<Self>().listed = devices;
+                if cx.global_mut::<Self>().take_listed(list, devices) {
                     cx.refresh_windows();
                     menus::set_menus(cx);
                 }
@@ -790,6 +798,27 @@ impl AudioEngine {
             .ok();
         })
         .detach();
+    }
+
+    /// Count a list of the output devices started: which it is.
+    fn start_listing(&mut self) -> u64 {
+        self.listing += 1;
+        self.listing
+    }
+
+    /// Take `devices`, as list `list` found them, unless a list started
+    /// after it is taken already, which found them since; whether they're
+    /// not as they were.
+    fn take_listed(&mut self, list: u64, devices: Vec<DeviceInfo>) -> bool {
+        if list < self.shown {
+            return false;
+        }
+        self.shown = list;
+        if self.listed == devices {
+            return false;
+        }
+        self.listed = devices;
+        true
     }
 
     /// The AirPlay speakers, while it looks for them.
