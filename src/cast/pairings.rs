@@ -13,7 +13,7 @@ use gpui::Global;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use crate::files::{self, Folder};
+use crate::files::{self, Folder, Saver};
 
 const FILE: &str = "airplay.json";
 
@@ -39,10 +39,12 @@ struct Kept {
 
 /// The pairings, shared by the AirPlay target, which connects with them,
 /// and Settings, which can forget them. Without a folder, as in tests,
-/// they're kept while the app runs.
+/// they're kept while the app runs. Saved at once, or soon, off the UI
+/// thread, with the app's `Saver`.
 pub struct Pairings {
     file: Option<PathBuf>,
     kept: Mutex<Kept>,
+    saver: Option<Saver>,
 }
 
 /// The app's pairings, for Settings.
@@ -68,6 +70,15 @@ impl Pairings {
         Self {
             file,
             kept: Mutex::new(kept),
+            saver: None,
+        }
+    }
+
+    /// These, saved soon, off the UI thread, by `saver`.
+    pub fn saved_by(self, saver: Saver) -> Self {
+        Self {
+            saver: Some(saver),
+            ..self
         }
     }
 
@@ -132,7 +143,13 @@ impl Pairings {
         };
         let result = serde_json::to_string_pretty(kept)
             .map_err(std::io::Error::from)
-            .and_then(|json| files::write_private(path, json.as_bytes()));
+            .and_then(|json| match &self.saver {
+                Some(saver) => {
+                    saver.write_soon(path.clone(), json.into_bytes(), true);
+                    Ok(())
+                }
+                None => files::write_private(path, json.as_bytes()),
+            });
         if let Err(err) = result {
             log::warn!("could not save {}: {err}", path.display());
         }

@@ -118,7 +118,7 @@ fn set_up(
     let folder = Folder::of(cx);
     cx.set_global(Progress::load(&folder));
     // Speakers are paired with as TVs are.
-    let pairings = Arc::new(Pairings::load(&folder));
+    let pairings = Arc::new(Pairings::load(&folder).saved_by(files::Saver::of(cx)));
     cx.set_global(AppPairings(Arc::clone(&pairings)));
     audio(cx);
     cx.set_global(Casting::new(protocols(pairings)));

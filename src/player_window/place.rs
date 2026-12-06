@@ -115,15 +115,14 @@ fn load(file: &str, cx: &App) -> Option<Place> {
         .ok()
 }
 
-fn save(file: &str, place: &Place, cx: &App) {
+/// Save `place` in `file`, soon, off the UI thread, as a window closes.
+fn save(file: &str, place: &Place, cx: &mut App) {
     let Some(path) = Folder::of(cx).file(file) else {
         return;
     };
-    let result = serde_json::to_vec_pretty(place)
-        .map_err(std::io::Error::other)
-        .and_then(|text| files::write_whole(&path, &text));
-    if let Err(err) = result {
-        log::warn!("could not save {}: {err}", path.display());
+    match serde_json::to_vec_pretty(place) {
+        Ok(text) => files::write_soon(path, text, cx),
+        Err(err) => log::warn!("could not save {}: {err}", path.display()),
     }
 }
 
@@ -163,12 +162,12 @@ pub fn note_settings_place(window: &Window, cx: &mut App) {
 }
 
 /// Save where Settings was last, for the next launch: as it closes.
-pub fn save_settings_place(cx: &App) {
+pub fn save_settings_place(cx: &mut App) {
     if let Some(place) = cx
         .try_global::<SettingsPlace>()
-        .and_then(|kept| kept.0.as_ref())
+        .and_then(|kept| kept.0.clone())
     {
-        save(SETTINGS_FILE, place, cx);
+        save(SETTINGS_FILE, &place, cx);
     }
 }
 

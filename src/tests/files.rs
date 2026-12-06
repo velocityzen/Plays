@@ -95,7 +95,11 @@ fn a_file_is_written_after_a_write_under_way() {
     let path = test_folder("files-after").join("progress.json");
     let writer = Writer::default();
     let under_way = writer.0.writing.lock();
-    writer.0.files.lock().insert(path.clone(), b"new".to_vec());
+    let new = Pending::Write {
+        contents: b"new".to_vec(),
+        private: false,
+    };
+    writer.0.files.lock().insert(path.clone(), new);
     let writing = thread::spawn({
         let writer = writer.clone();
         move || writer.write()
@@ -114,15 +118,58 @@ fn a_file_is_removed_after_a_write_under_way() {
     let path = test_folder("files-remove").join("progress.json");
     let writer = Writer::default();
     let under_way = writer.0.writing.lock();
+    writer.0.files.lock().insert(path.clone(), Pending::Remove);
     let removing = thread::spawn({
-        let (writer, path) = (writer.clone(), path.clone());
-        move || writer.remove(&path)
+        let writer = writer.clone();
+        move || writer.write()
     });
     thread::sleep(MOMENT);
     write_whole(&path, b"old").unwrap();
     drop(under_way);
-    removing.join().unwrap().unwrap();
+    removing.join().unwrap();
     assert!(!path.exists());
+}
+
+#[gpui::test]
+fn whats_last_to_be_done_to_a_file_is_done_off_the_ui_thread(cx: &mut gpui::TestAppContext) {
+    let path = test_folder("files-soon").join("progress.json");
+    let contents = || fs::read_to_string(&path).ok();
+    cx.update(|cx| {
+        write_soon(path.clone(), b"old".to_vec(), cx);
+        assert_eq!(contents(), None, "not on the UI thread");
+    });
+    cx.run_until_parked();
+    assert_eq!(contents().as_deref(), Some("old"));
+    cx.update(|cx| {
+        write_soon(path.clone(), b"new".to_vec(), cx);
+        remove_soon(path.clone(), cx);
+        assert!(path.exists(), "not on the UI thread");
+    });
+    cx.run_until_parked();
+    assert_eq!(contents(), None, "removed, not written");
+    cx.update(|cx| {
+        remove_soon(path.clone(), cx);
+        write_soon(path.clone(), b"again".to_vec(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(contents().as_deref(), Some("again"), "written, not removed");
+}
+
+#[gpui::test]
+fn as_the_app_quits_whats_waiting_is_written_and_whats_saved_after_at_once(
+    cx: &mut gpui::TestAppContext,
+) {
+    let path = test_folder("files-quit").join("window.json");
+    let contents = || fs::read_to_string(&path).ok();
+    cx.update(|cx| write_soon(path.clone(), b"waiting".to_vec(), cx));
+    cx.update(|cx| cx.shutdown());
+    assert_eq!(contents().as_deref(), Some("waiting"));
+    cx.update(|cx| {
+        write_soon(path.clone(), b"after".to_vec(), cx);
+        assert_eq!(contents().as_deref(), Some("after"), "at once");
+        remove_soon(path.clone(), cx);
+        assert_eq!(contents(), None, "at once");
+    });
 }
 
 #[cfg(unix)]

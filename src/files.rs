@@ -6,8 +6,9 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{App, Global};
+use gpui::{App, BackgroundExecutor, Global};
 use parking_lot::Mutex;
 
 /// The folder the app keeps its files in: `plays` in the system's config
@@ -85,39 +86,99 @@ fn write(path: &Path, contents: &[u8], private: bool) -> io::Result<()> {
 }
 
 /// The app's files saved as it runs, written off the UI thread, as a full
-/// flush can take tens of milliseconds: one at a time, and only each
-/// file's latest contents, so none is written over by older ones.
+/// flush can take tens of milliseconds: one at a time, and only what's
+/// last to be done to each, so none is written over by older contents,
+/// or put back once it's removed. Once the app quits, what's waiting
+/// written (`write_waiting`), what's saved after is written at once, as
+/// nothing waits for what's written off the UI thread then.
 #[derive(Clone, Default)]
 struct Writer(Arc<Waiting>);
 
+/// What's to be done to one of the app's files.
+enum Pending {
+    /// Written whole, for its owner alone if `private`.
+    Write {
+        contents: Vec<u8>,
+        private: bool,
+    },
+    Remove,
+}
+
 #[derive(Default)]
 struct Waiting {
-    /// What's to be written, by path.
-    files: Mutex<HashMap<PathBuf, Vec<u8>>>,
+    /// What's to be done, by path.
+    files: Mutex<HashMap<PathBuf, Pending>>,
     /// Held while writing.
     writing: Mutex<()>,
+    /// The app has quit, what was waiting written.
+    quit: AtomicBool,
 }
 
 impl Global for Writer {}
 
 impl Writer {
-    /// Write what's waiting, after any write under way.
+    /// Do what's waiting, after anything under way.
     fn write(&self) {
         let _writing = self.0.writing.lock();
         let files = std::mem::take(&mut *self.0.files.lock());
-        for (path, contents) in files {
-            if let Err(err) = write_whole(&path, &contents) {
-                log::warn!("could not save {}: {err}", path.display());
+        for (path, pending) in files {
+            let (done, doing) = match pending {
+                Pending::Write { contents, private } => (write(&path, &contents, private), "save"),
+                Pending::Remove => (remove(&path), "remove"),
+            };
+            if let Err(err) = done {
+                log::warn!("could not {doing} {}: {err}", path.display());
             }
         }
     }
+}
 
-    /// Remove the file at `path`, after any write under way, and what's
-    /// waiting to be written to it.
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        let _writing = self.0.writing.lock();
-        self.0.files.lock().remove(path);
-        fs::remove_file(path)
+/// Saving the app's files off the UI thread, from any thread: as
+/// `write_soon` does, and `remove_soon`.
+#[derive(Clone)]
+pub struct Saver {
+    writer: Writer,
+    executor: BackgroundExecutor,
+}
+
+impl Saver {
+    /// The app's: what it saves is written as it quits, if not before.
+    pub fn of(cx: &mut App) -> Self {
+        if !cx.has_global::<Writer>() {
+            cx.set_global(Writer::default());
+            cx.on_app_quit(|cx| {
+                write_waiting(cx);
+                async {}
+            })
+            .detach();
+        }
+        Self {
+            writer: cx.global::<Writer>().clone(),
+            executor: cx.background_executor().clone(),
+        }
+    }
+
+    /// Write `contents` to `path` as `write_whole` does, or as
+    /// `write_private` does if `private`, soon.
+    pub fn write_soon(&self, path: PathBuf, contents: Vec<u8>, private: bool) {
+        self.soon(path, Pending::Write { contents, private });
+    }
+
+    /// Remove the file at `path` soon, after any write under way, and
+    /// what's waiting to be written to it.
+    pub fn remove_soon(&self, path: PathBuf) {
+        self.soon(path, Pending::Remove);
+    }
+
+    /// Do `pending` to `path` soon, in place of what was waiting to be
+    /// done to it; at once, once the app has quit.
+    fn soon(&self, path: PathBuf, pending: Pending) {
+        self.writer.0.files.lock().insert(path, pending);
+        if self.writer.0.quit.load(Ordering::SeqCst) {
+            return self.writer.write();
+        }
+        let writer = self.writer.clone();
+        self.executor.spawn(async move { writer.write() }).detach();
     }
 }
 
@@ -125,25 +186,28 @@ impl Writer {
 /// thread: for the app's files saved as it runs, such as where files were
 /// left.
 pub fn write_soon(path: PathBuf, contents: Vec<u8>, cx: &mut App) {
-    let writer = cx.default_global::<Writer>().clone();
-    writer.0.files.lock().insert(path, contents);
-    cx.background_executor()
-        .spawn(async move { writer.write() })
-        .detach();
+    Saver::of(cx).write_soon(path, contents, false);
 }
 
-/// Write now what's waiting to be written, as the app quits.
-pub fn write_waiting(cx: &App) {
-    if let Some(writer) = cx.try_global::<Writer>() {
-        writer.write();
-    }
+/// Remove the file at `path`, soon, off the UI thread, and what's waiting
+/// to be written to it.
+pub fn remove_soon(path: PathBuf, cx: &mut App) {
+    Saver::of(cx).remove_soon(path);
 }
 
-/// Remove the file at `path`, and what's waiting to be written to it.
-pub fn remove(path: &Path, cx: &App) -> io::Result<()> {
-    match cx.try_global::<Writer>() {
-        Some(writer) => writer.remove(path),
-        None => fs::remove_file(path),
+/// Write now what's waiting to be written, as the app quits, and what's
+/// saved from then on at once.
+pub fn write_waiting(cx: &mut App) {
+    let writer = cx.default_global::<Writer>();
+    writer.0.quit.store(true, Ordering::SeqCst);
+    writer.write();
+}
+
+/// Remove the file at `path`, there or not.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
     }
 }
 

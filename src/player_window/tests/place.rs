@@ -20,6 +20,25 @@ fn place(screen: u32, name: Option<&str>) -> Place {
     }
 }
 
+#[gpui::test]
+fn a_closed_windows_place_is_saved_off_the_ui_thread(cx: &mut gpui::TestAppContext) {
+    let folder = Folder::for_test("place-saved");
+    let path = folder.file(PLAYER_FILE).unwrap();
+    cx.update(|cx| {
+        cx.set_global(folder);
+        crate::screens::remember(vec![screen(1, "Studio")], cx);
+        keep(place(1, None), cx);
+        assert!(!path.exists(), "not on the UI thread");
+    });
+    cx.run_until_parked();
+    let saved = cx.update(|cx| load(PLAYER_FILE, cx));
+    assert_eq!(
+        saved,
+        Some(place(1, Some("Studio"))),
+        "with its screen's name"
+    );
+}
+
 #[test]
 fn finds_the_screen_by_its_id_or_else_its_name() {
     let connected = [screen(1, "Built-in"), screen(5, "Studio")];

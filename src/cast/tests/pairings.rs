@@ -40,6 +40,30 @@ fn pairings_are_saved_in_the_apps_folder_and_read_back() {
     assert_eq!(after.paired().len(), 1);
 }
 
+#[gpui::test]
+fn a_receiver_forgotten_is_saved_off_the_ui_thread_for_its_owner_alone(
+    cx: &mut gpui::TestAppContext,
+) {
+    let folder = Folder::for_test("airplay-pairings-soon");
+    let path = folder.file(FILE).unwrap();
+    Pairings::load(&folder).keep("TV1", "Living Room", &credentials());
+    let pairings = cx.update(|cx| Pairings::load(&folder).saved_by(Saver::of(cx)));
+    assert_eq!(pairings.paired().len(), 1);
+    fs::remove_file(&path).unwrap();
+    pairings.forget("TV1");
+    assert!(pairings.paired().is_empty(), "forgotten at once");
+    assert!(!path.exists(), "saved off the UI thread");
+    cx.run_until_parked();
+    assert!(path.exists());
+    assert!(Pairings::load(&folder).paired().is_empty());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
 #[test]
 fn a_broken_file_is_no_pairings_and_is_saved_over() {
     let folder = Folder::for_test("airplay-pairings-broken");

@@ -299,7 +299,7 @@ pub fn kept(file: &Path, cx: &App) -> Kept {
 pub fn forget_all(cx: &mut App) {
     cx.set_global(Progress::default());
     if let Some(path) = Folder::of(cx).file(FILE) {
-        crate::files::remove(&path, cx).ok();
+        crate::files::remove_soon(path, cx);
     }
 }
 
