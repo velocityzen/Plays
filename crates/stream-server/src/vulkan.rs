@@ -9,12 +9,13 @@
 //! planes in place, only where something's drawn, each plane imported from
 //! the DMA-BUF a decoder or encoder shares it in (`Planes`). A draw is
 //! waited for; a blend is handed back running (`Blend`), to be waited for
-//! as late as can be.
+//! as late as can be, the frame's planes borrowed till it's done.
 //!
 //! The cast doesn't hand it frames yet: it blends on the CPU
 //! (`layer+linux.rs`).
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::marker::PhantomData;
 use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 
@@ -426,8 +427,9 @@ impl Gpu {
     }
 
     /// Start blending the layer into `frame`'s planes, in place, where
-    /// something's drawn: the blend running, if anything's drawn to blend.
-    pub fn blend(&mut self, frame: &Planes) -> Result<Option<Blend>, String> {
+    /// something's drawn: the blend running, if anything's drawn to blend,
+    /// as long as the planes' buffers are borrowed, as it writes them.
+    pub fn blend<'a>(&mut self, frame: &Planes<'a>) -> Result<Option<Blend<'a>>, String> {
         let Some([left, top, right, bottom]) = self.drawn else {
             return Ok(None);
         };
@@ -441,6 +443,7 @@ impl Gpu {
             context: Arc::clone(&self.context),
             running: None,
             planes: Vec::with_capacity(2),
+            frame: PhantomData,
         };
         for (nth, plane) in frame.planes.iter().enumerate() {
             blend.planes.push(self.import(frame, nth, plane)?);
@@ -649,15 +652,19 @@ impl Uploaded {
 }
 
 /// The layer being blended into a frame's planes on the GPU, which holds
-/// the textures they're imported as.
+/// the textures they're imported as. It borrows the planes' buffers as
+/// long as it's running, so their frame isn't let go of, nor its buffers
+/// given to another, while the GPU writes them: the textures hold the
+/// buffers, not the frame.
 #[must_use = "a blend is waited for with `done`"]
-pub(crate) struct Blend {
+pub(crate) struct Blend<'a> {
     context: Arc<gpu::Context>,
     running: Option<gpu::SyncPoint>,
     planes: Vec<(gpu::TextureView, gpu::Texture)>,
+    frame: PhantomData<BorrowedFd<'a>>,
 }
 
-impl Blend {
+impl Blend<'_> {
     /// Wait for it to be done, the planes handed back with what it wrote.
     pub fn done(mut self) -> Result<(), String> {
         self.wait()
@@ -675,7 +682,7 @@ impl Blend {
     }
 }
 
-impl Drop for Blend {
+impl Drop for Blend<'_> {
     fn drop(&mut self) {
         let _ = self.wait();
         for (view, texture) in self.planes.drain(..) {
