@@ -3,6 +3,7 @@ use std::time::Duration;
 use gpui::{TestAppContext, VisualTestContext, point, px, size};
 
 use super::*;
+use crate::settings::Save;
 use crate::testing;
 
 fn screen(screen: u32, x: f32) -> Area {
@@ -95,7 +96,7 @@ fn covers_a_screen_as_soon_as_it_connects(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         screens::watch(cx);
         watch(cx);
-        Settings::update(cx, false, |s| s.black_out_screens = true);
+        Settings::update(cx, Save::Later, |s| s.black_out_screens = true);
         window.toggle_fullscreen();
     });
     let covers = |cx: &mut VisualTestContext| -> Vec<u32> {

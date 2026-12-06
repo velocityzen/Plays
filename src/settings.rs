@@ -639,6 +639,15 @@ impl Default for Settings {
 
 impl Global for Settings {}
 
+/// When changed settings are written to disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Save {
+    Now,
+    /// With the next change saved now, if any: a slider's while it's
+    /// dragged, or those just read from disk.
+    Later,
+}
+
 impl Settings {
     /// Whether a window moved to the screen named `screen` plays through
     /// its speakers.
@@ -647,12 +656,12 @@ impl Settings {
         choice.copied().unwrap_or_default()
     }
 
-    /// Change the settings, re-render every window and optionally write
-    /// them to disk.
-    pub fn update(cx: &mut App, save: bool, change: impl FnOnce(&mut Settings)) {
+    /// Change the settings, re-render every window, and write them to disk
+    /// when `save` says.
+    pub fn update(cx: &mut App, save: Save, change: impl FnOnce(&mut Settings)) {
         cx.update_global::<Settings, _>(|settings, cx| {
             change(settings);
-            if save {
+            if save == Save::Now {
                 settings.save(cx);
             }
         });

@@ -10,7 +10,7 @@ use crate::api::{self, Invocation};
 use crate::block::Block;
 use crate::media::picking::Picked;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
 
 /// clip-languages.mkv's English and German audio tracks.
@@ -56,7 +56,7 @@ fn close_all(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
 fn prefer(audio: &[&str], subtitles: &[&str], cx: &mut VisualTestContext) {
     let codes = |languages: &[&str]| languages.iter().map(|&l| l.to_owned()).collect();
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.languages.audio = codes(audio);
             s.languages.subtitles = codes(subtitles);
         });
@@ -135,7 +135,7 @@ fn the_tracks_picked_in_a_file_play_again_as_it_opens_again(cx: &mut TestAppCont
     close_all(window, &mut cx);
 
     // Kept only while files resume where they were left.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.resume_files = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.resume_files = false));
     assert_eq!(
         opened(window, &mut cx),
         (Some(ENGLISH_AUDIO), Some(ENGLISH_SUBTITLES)),

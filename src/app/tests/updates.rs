@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 
 use super::*;
 use crate::api::{self, Invocation};
+use crate::settings::Save;
 use crate::testing;
 
 /// A feed, as the test has it: what each check finds, how downloading and
@@ -377,7 +378,7 @@ fn an_update_ready_isnt_said_with_notes_hidden(cx: &mut TestAppContext) {
     let fake = Fake::finding(Some(found()));
     start(&fake, Settings::default(), cx);
     let notes = |shown, cx: &mut TestAppContext| {
-        cx.update(|cx| Settings::update(cx, false, |s| s.over_video.notes = shown));
+        cx.update(|cx| Settings::update(cx, Save::Later, |s| s.over_video.notes = shown));
         cx.run_until_parked();
     };
     notes(false, cx);

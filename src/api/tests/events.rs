@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::api::{self, Invocation, Source};
 use crate::app;
+use crate::settings::Save;
 
 /// What `listener` has been told since last asked: each event's type and
 /// payload.
@@ -21,7 +22,7 @@ fn settings_are_told_by_key_and_shortcuts_by_command(cx: &mut TestAppContext) {
     let mut all = cx.update(|cx| listen(Scope::All, false, cx));
 
     cx.update(|cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.autoplay = !settings.autoplay;
             settings.subtitles.size += 1.0;
         });
@@ -35,7 +36,7 @@ fn settings_are_told_by_key_and_shortcuts_by_command(cx: &mut TestAppContext) {
     assert_eq!(heard(&mut all), changed);
 
     cx.update(|cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.hotkeys.add("block.playback.play_pause", "ctrl-p");
         });
     });
@@ -52,7 +53,7 @@ fn settings_are_told_by_key_and_shortcuts_by_command(cx: &mut TestAppContext) {
     );
 
     // Set as it was: nothing changed.
-    cx.update(|cx| Settings::update(cx, false, |_| {}));
+    cx.update(|cx| Settings::update(cx, Save::Later, |_| {}));
     cx.run_until_parked();
     assert!(heard(&mut app).is_empty());
 }
@@ -68,7 +69,11 @@ fn the_panels_settings_show_over_the_video_are_told_as_they_change(cx: &mut Test
             .collect()
     };
 
-    cx.update(|cx| Settings::update(cx, false, |settings| settings.over_video.notes = false));
+    cx.update(|cx| {
+        Settings::update(cx, Save::Later, |settings| {
+            settings.over_video.notes = false
+        })
+    });
     cx.run_until_parked();
     assert_eq!(
         told(&mut app),

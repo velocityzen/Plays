@@ -9,7 +9,7 @@ use gpui::{
 use crate::api::{self, Invocation};
 use crate::block::BlockView;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{PanelLook, Settings, VideoFit};
+use crate::settings::{PanelLook, Save, Settings, VideoFit};
 use crate::testing::{
     self, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
@@ -55,7 +55,7 @@ fn playing(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
         .unwrap();
     let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     assert!(started, "it plays");
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     (window, cx)
 }
 
@@ -187,7 +187,7 @@ fn only_the_block_the_mouse_is_over_shows_its_bars(cx: &mut TestAppContext) {
         .unwrap();
     let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
     assert!(started, "both play");
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     let views = (window.view())
         .read_with(&cx, |view, _| view.views())
         .unwrap();

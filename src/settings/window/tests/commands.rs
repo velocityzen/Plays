@@ -16,7 +16,7 @@ use crate::cast::Casting;
 use crate::cast::fake::FakeTarget;
 use crate::files::Folder;
 use crate::settings::window::ffmpeg_version;
-use crate::settings::{Settings, ThemeMode};
+use crate::settings::{Save, Settings, ThemeMode};
 use crate::testing::{self, click, find};
 
 fn run(cx: &mut VisualTestContext, command: &str, args: Value) -> Result<Value, Error> {
@@ -72,7 +72,7 @@ fn a_setting_set_in_the_window_and_by_command_is_saved_alike(cx: &mut TestAppCon
 
     // The same, by command, into a file of its own.
     let typed = keep_in(&mut cx, "commands-typed");
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.autoplay = true));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = true));
     assert_eq!(
         run(
             &mut cx,

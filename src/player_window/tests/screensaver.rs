@@ -12,8 +12,8 @@ use gpui::{
 use super::*;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::tests::open;
-use crate::settings::Settings;
 use crate::settings::window::SettingsView;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, click, find, hover, press, shows};
 use crate::ui::theme::screensaver::{RETURN, SPEED};
 
@@ -59,7 +59,7 @@ type Use = fn(&mut VisualTestContext);
 
 /// Change the settings as Settings → Appearance would.
 fn set(cx: &mut VisualTestContext, change: impl FnOnce(&mut Settings)) {
-    cx.update(|_, cx| Settings::update(cx, false, change));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, change));
     cx.run_until_parked();
 }
 

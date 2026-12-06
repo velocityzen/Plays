@@ -155,7 +155,7 @@ fn reads_how_its_file_asks_a_video_shown() {
         let source = Source::File(fixture(name));
         let input = open(&source, Arc::default()).unwrap();
         let info = MediaInfo::read(&input, &source.location());
-        let video = info.video(info.first(true).unwrap()).unwrap();
+        let video = info.video(info.first(Track::Video).unwrap()).unwrap();
         (video.own, video.container_aspect)
     };
     let wide = |(own, container): (Adjustments, bool)| {
@@ -223,7 +223,7 @@ fn opened(name: &str) -> (Input, usize) {
 
 /// Dolby Vision's enhancement layer in a track of its own, its base layer
 /// in another, is read as one alone, as the player takes it, and never
-/// picked to play.
+/// picked to play, as a cover picture isn't.
 #[test]
 fn reads_an_enhancement_layer_alone() {
     let (mut input, index) = opened("clip-odd-colors.mkv");
@@ -275,7 +275,20 @@ fn reads_an_enhancement_layer_alone() {
         bit_rate: None,
         streams: vec![video(0, true, true), video(1, false, false)],
     };
-    assert_eq!(media.first(true), Some(1));
+    assert_eq!(media.first(Track::Video), Some(1));
+    // Nor a cover picture, marked default.
+    let picture = StreamInfo {
+        kind: StreamKind::Video(VideoInfo {
+            picture: true,
+            ..video_info(&input.stream(0).unwrap())
+        }),
+        ..video(0, true, false)
+    };
+    let media = MediaInfo {
+        streams: vec![picture, video(1, false, false)],
+        ..media
+    };
+    assert_eq!(media.first(Track::Video), Some(1));
 }
 
 /// A video's frame rate is as the player takes it

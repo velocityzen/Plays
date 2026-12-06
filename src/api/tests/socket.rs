@@ -30,7 +30,7 @@ use crate::api::{self, Error, Invocation, Target};
 use crate::files::{self, permissions_hold_here};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -138,7 +138,7 @@ pub(crate) fn serving(
 
 /// Turn control from the command line on or off, as Settings does.
 pub(crate) fn allow_control(cx: &mut TestAppContext, on: bool) {
-    cx.update(|cx| Settings::update(cx, false, |s| s.command_line_control = on));
+    cx.update(|cx| Settings::update(cx, Save::Later, |s| s.command_line_control = on));
     cx.run_until_parked();
 }
 

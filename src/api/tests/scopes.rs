@@ -15,7 +15,7 @@ use crate::api::{self, Invocation, Target};
 use crate::block::Block;
 use crate::media::Source;
 use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
-use crate::settings::{Settings, SeveralFiles};
+use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -369,7 +369,7 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
         visual.run_until_parked();
     }
     cx.update(|cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             *settings = Settings::default();
             settings.resume_files = false;
         })

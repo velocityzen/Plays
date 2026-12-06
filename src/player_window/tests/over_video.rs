@@ -19,7 +19,7 @@ use crate::files::{self, Folder};
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindow;
 use crate::player_window::{PlayerWindowHandle, TOOLBAR_SPACE};
-use crate::settings::{OverVideo, Settings};
+use crate::settings::{OverVideo, Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, OPEN_WAIT, click, hover, shows};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
@@ -529,7 +529,7 @@ fn a_screenshot_saved_is_unsaid_with_notes_hidden_but_one_failed_is_not(cx: &mut
     let shoot = |into: &std::path::Path, notes: bool, cx: &mut VisualTestContext| {
         let into = into.to_owned();
         cx.update(|_, cx| {
-            Settings::update(cx, false, |s| {
+            Settings::update(cx, Save::Later, |s| {
                 s.screenshots.folder = Some(into);
                 s.over_video.notes = notes;
             });

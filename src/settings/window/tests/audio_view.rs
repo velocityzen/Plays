@@ -4,6 +4,7 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 
 use super::*;
 use crate::media::output::DeviceInfo;
+use crate::settings::Save;
 use crate::testing::{self, click, open_settings, painted, shows};
 
 #[gpui::test]
@@ -25,7 +26,7 @@ fn each_screen_is_listed_to_pick_what_its_speakers_do(cx: &mut TestAppContext) {
             built_in_speakers: false,
         };
         AudioEngine::set_devices(vec![speakers], cx);
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.screen_speakers = BTreeMap::from([
                 ("Projector".to_owned(), ScreenSpeakers::Always),
                 ("Old TV".to_owned(), ScreenSpeakers::Default),

@@ -20,7 +20,7 @@ use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::tests::open;
 use crate::screens::{self, Screen};
-use crate::settings::{AudioDevice, ScreenSpeakers, Settings};
+use crate::settings::{AudioDevice, Save, ScreenSpeakers, Settings};
 use crate::testing::{self, checked, click, find, fixture, hover, painted, shows, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -489,7 +489,7 @@ fn a_window_sent_to_a_screen_plays_through_its_speakers_until_it_comes_back(
 
     // Settings say not to.
     cx.dispatch_action(output::set_block_device(None));
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.sound_follows_screen = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.sound_follows_screen = false));
     send(window, attic, &mut cx);
     assert_eq!(playing_through(&mut cx), None);
     come_back(window, &mut cx);
@@ -542,7 +542,7 @@ fn app_plays_through(id: &str, name: &str, cx: &mut VisualTestContext) {
         id: id.into(),
         name: name.into(),
     };
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.audio_output.device = Some(device)));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.audio_output.device = Some(device)));
 }
 
 /// Drag the window onto screen `to`, as someone at the screen would, or
@@ -637,7 +637,7 @@ fn a_window_dragged_to_another_screen_takes_its_sound_from_speakers_to_speakers(
     cx.run_until_parked();
 
     // Settings say not to.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.sound_follows_screen = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.sound_follows_screen = false));
     drag(studio, &mut cx);
     assert_eq!(playing_through(&mut cx), None);
 }
@@ -723,7 +723,7 @@ fn a_blocks_menu_checks_the_speakers_its_window_follows(cx: &mut TestAppContext)
     // An output of its own picked instead: that's checked, not the
     // speakers its window follows, the screen back to Default as Settings
     // → Audio puts it.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.screen_speakers.clear()));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.screen_speakers.clear()));
     drag(studio, &mut cx);
     click(&mut cx, "cast");
     click(&mut cx, "sound-2");
@@ -752,7 +752,7 @@ fn set_screen(screen: DisplayId, choice: ScreenSpeakers, cx: &mut VisualTestCont
             .into_iter()
             .find(|d| d.id == u32::from(screen));
         let name = screen.expect("a screen").name;
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.screen_speakers.insert(name, choice);
         });
     });
@@ -782,7 +782,7 @@ fn a_screen_set_to_never_or_always_plays_as_it_says(cx: &mut TestAppContext) {
     assert_eq!(playing_through(&mut cx), None, "not from AirPods");
     drag(laptop, &mut cx);
     set_screen(studio, ScreenSpeakers::Always, &mut cx);
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.sound_follows_screen = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.sound_follows_screen = false));
     drag(studio, &mut cx);
     assert_eq!(playing_through(&mut cx).as_ref(), Some(&speakers));
     // To a screen on Default while the switch is off, as the app plays.
@@ -878,7 +878,7 @@ fn same_as_the_app_picked_as_a_window_follows_a_screens_speakers_sets_it_to_neve
     assert_eq!(picked(&mut cx), never, "Always too");
 
     // Playing as the app does, nothing to set.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.screen_speakers.clear()));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.screen_speakers.clear()));
     cx.dispatch_action(output::set_block_device(None));
     cx.run_until_parked();
     assert_eq!(picked(&mut cx), BTreeMap::new());

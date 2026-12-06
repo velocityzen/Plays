@@ -12,8 +12,7 @@ use gpui::{
 
 use super::SettingsView;
 use super::file::{EXPORT_NAME, Item, export_folder, items, read_copy, write_copy};
-use super::form::update_settings;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::ui::components::{Icon, MenuRow, Panel, Popover};
 use crate::ui::theme::controls;
 use crate::ui::theme::menu;
@@ -158,7 +157,7 @@ fn import(window: &mut Window, cx: &mut Context<SettingsView>) {
         };
         let read = cx.background_spawn(async move { read_copy(&path) }).await;
         cx.update(|window, cx| match read {
-            Ok(settings) => update_settings(cx, true, |s| *s = settings),
+            Ok(settings) => Settings::update(cx, Save::Now, |s| *s = settings),
             Err(err) => warn(
                 "Couldn't import the settings",
                 &format!("{err:#}"),
@@ -182,7 +181,7 @@ fn reset(window: &mut Window, cx: &mut Context<SettingsView>) {
     );
     cx.spawn(async move |_, cx| {
         if answer.await == Ok(0) {
-            cx.update(|cx| update_settings(cx, true, |s| *s = Settings::default()))
+            cx.update(|cx| Settings::update(cx, Save::Now, |s| *s = Settings::default()))
                 .ok();
         }
     })

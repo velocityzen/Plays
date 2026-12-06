@@ -7,6 +7,7 @@ use crate::block::framing::{ASPECT_RATIOS, CROPS};
 use crate::media::tests::made::media;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
+use crate::settings::Save;
 use crate::testing::{self, fixture};
 
 /// The block `window` has, once it has one and its file has opened.
@@ -33,7 +34,9 @@ fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppCon
     let addr = http::serve_live(stream_media().join("stream.ts"), 4.0);
     let live = || Source::parse_url(&format!("http://{addr}/live.ts")).unwrap();
     let recording = |megabytes, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| Settings::update(cx, false, |s| s.live_recording_megabytes = megabytes));
+        cx.update(|_, cx| {
+            Settings::update(cx, Save::Later, |s| s.live_recording_megabytes = megabytes)
+        });
     };
     let seeks_back = |block: &Entity<Block>, cx: &mut VisualTestContext| {
         let known = testing::wait_until(cx, |cx| {
@@ -173,7 +176,7 @@ fn plays(
 fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.languages.audio = vec!["eng".to_owned()];
             s.languages.subtitles = vec!["eng".to_owned()];
         });
@@ -216,7 +219,7 @@ fn the_next_or_previous_file_plays_as_the_one_before_was_picked_to(cx: &mut Test
 
     // With nothing kept of files, what's picked goes on past a file nothing
     // is picked in.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.resume_files = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.resume_files = false));
     block.update(&mut cx, |view, cx| {
         view.select_track_number(TrackKind::Subtitle, Some(1), cx);
     });
@@ -279,7 +282,7 @@ fn the_next_episode_plays_once_one_ends_as_settings_say(cx: &mut TestAppContext)
         "playing, not yet at its end"
     );
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.play_next_episode = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.play_next_episode = false));
     let ended = play_out_until(&block, &mut cx, |view| view.player().has_played_out());
     assert!(ended, "it ends");
     for _ in 0..10 {
@@ -295,7 +298,7 @@ fn the_next_episode_plays_once_one_ends_as_settings_say(cx: &mut TestAppContext)
     // On, as by default, it plays, whatever Settings say of files that
     // open.
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.play_next_episode = Settings::default().play_next_episode;
             s.autoplay = false;
         });
@@ -432,7 +435,7 @@ fn forced_subtitles_alone_turn_on_and_off_in_bitmap_subtitles(cx: &mut TestAppCo
 fn text_subtitles_show_whole(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.languages.subtitles = vec!["eng".to_owned()]
         });
     });
@@ -462,7 +465,7 @@ fn text_subtitles_show_whole(cx: &mut TestAppContext) {
 fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.several_files = crate::settings::SeveralFiles::Playlist;
         });
     });
@@ -514,7 +517,7 @@ fn a_block_starts_fitting_as_settings_say_and_keeps_its_own_from_file_to_file(
     cx: &mut TestAppContext,
 ) {
     let (window, mut cx) = testing::start(cx);
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.video_fit = VideoFit::Fill));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.video_fit = VideoFit::Fill));
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.open_paths(vec![fixture("clip.mp4")], cx)

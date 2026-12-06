@@ -4,7 +4,7 @@ use gpui::TestAppContext;
 
 use super::*;
 use crate::files::permissions_hold_here;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing;
 
 #[cfg(target_os = "macos")]
@@ -168,7 +168,7 @@ fn says_what_it_did_in_an_alert_unless_a_command_line_ran_it(cx: &mut TestAppCon
     );
     cx.simulate_prompt_answer("OK");
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.command_line_control = true));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.command_line_control = true));
     cx.update(|_, cx| tell(Source::Palette, &installed, cx));
     cx.run_until_parked();
     let (_, detail) = cx.pending_prompt().expect("an alert");

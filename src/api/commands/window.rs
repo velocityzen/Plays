@@ -16,7 +16,7 @@ use crate::app::{back_window, move_window, player_windows, recent_window, step_w
 use crate::palette::{self, Listing};
 use crate::player_window::PlayerWindow;
 use crate::recents;
-use crate::settings::{FloatOnTop, OverVideo, Panel, Settings};
+use crate::settings::{FloatOnTop, OverVideo, Panel, Save, Settings};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 pub const COMMANDS: &[Spec] = &[
@@ -969,7 +969,7 @@ fn switch_full_screen(switch: Switch, window: &mut Window) {
 /// Float player windows on top as `mode` does, or stop, as `switch` says,
 /// and keep it so.
 fn switch_float_on_top(mode: FloatOnTop, switch: Switch, cx: &mut App) {
-    Settings::update(cx, true, |s| {
+    Settings::update(cx, Save::Now, |s| {
         s.float_on_top = s.float_on_top.switched(mode, |on| switch.turn(on));
     });
 }

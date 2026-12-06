@@ -370,9 +370,9 @@ fn settings_changed_are_saved_in_the_apps_folder_and_read_back(cx: &mut TestAppC
         cx.set_global(folder.clone());
         cx.set_global(Settings::default());
         assert_eq!(Settings::path(cx).as_ref(), Some(&path));
-        Settings::update(cx, false, |settings| settings.master_volume = 0.5);
+        Settings::update(cx, Save::Later, |settings| settings.master_volume = 0.5);
         assert!(!path.exists(), "not saved unless asked");
-        Settings::update(cx, true, |settings| settings.resume_files = false);
+        Settings::update(cx, Save::Now, |settings| settings.resume_files = false);
         assert!(!path.exists(), "saved off the UI thread");
     });
     cx.run_until_parked();
@@ -394,7 +394,7 @@ fn settings_saved_many_times_in_a_row_are_written_off_the_ui_thread_the_latest_k
         cx.set_global(Settings::default());
         // As a key held down does.
         for step in 1..=20_u8 {
-            Settings::update(cx, true, |settings| {
+            Settings::update(cx, Save::Now, |settings| {
                 settings.master_volume = f32::from(step) / 20.0;
             });
         }
@@ -420,7 +420,7 @@ fn a_broken_file_is_kept_aside_and_saved_over_whole(cx: &mut TestAppContext) {
     cx.update(|cx| {
         cx.set_global(folder.clone());
         cx.set_global(settings);
-        Settings::update(cx, true, |settings| settings.master_volume = 0.75);
+        Settings::update(cx, Save::Now, |settings| settings.master_volume = 0.75);
     });
     cx.run_until_parked();
     assert_eq!(Settings::load(&folder).master_volume, 0.75);
@@ -444,7 +444,7 @@ fn a_file_that_cant_be_read_is_moved_aside_not_saved_over(cx: &mut TestAppContex
     cx.update(|cx| {
         cx.set_global(folder.clone());
         cx.set_global(settings);
-        Settings::update(cx, true, |settings| settings.master_volume = 0.75);
+        Settings::update(cx, Save::Now, |settings| settings.master_volume = 0.75);
     });
     cx.run_until_parked();
     assert_eq!(Settings::load(&folder).master_volume, 0.75);

@@ -18,7 +18,7 @@ use crate::media::Source;
 use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::settings::window::{ABOUT, DEFAULT_PLAYER, SettingsView, ffmpeg_version};
-use crate::settings::{Panel, Settings, SeveralFiles};
+use crate::settings::{Panel, Save, Settings, SeveralFiles};
 use crate::ui::sentence::capitalized;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -724,7 +724,7 @@ fn source(url: &str) -> Result<Source, String> {
 /// every window and block, or hide it, as `switch` says, and keep it so;
 /// with none, every panel.
 fn switch_panel(switch: Switch, panel: Option<Panel>, cx: &mut App) {
-    Settings::update(cx, true, |settings| {
+    Settings::update(cx, Save::Now, |settings| {
         settings.over_video = settings.over_video.switched(panel, |on| switch.turn(on));
     });
     // In every window and block, whatever each showed: Settings changing

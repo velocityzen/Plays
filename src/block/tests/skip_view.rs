@@ -14,7 +14,7 @@ use crate::media::Source;
 use crate::media::chapters::Part;
 use crate::media::tests::made::{kept, made_in};
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{PanelLook, Settings};
+use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, fixture};
 
 /// `from`, copied as `name` in the media made for the tests, and again
@@ -159,7 +159,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
             .unwrap();
         cx.run_until_parked();
     };
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     testing::fade_over(&mut cx, testing::SLOWLY);
     let shown = testing::find(&mut cx, "skip-note");
     video_only(true, &mut cx);
@@ -407,14 +407,14 @@ fn a_file_without_a_playlist_goes_on_to_its_next_episode_as_settings_say(cx: &mu
         block.read_with(&cx, |view, cx| view.skip_state(cx).after),
         After::GoesOn
     );
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.play_next_episode = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.play_next_episode = false));
     assert_eq!(
         block.read_with(&cx, |view, cx| view.skip_state(cx).after),
         After::ByHand,
         "turned off"
     );
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.play_next_episode = Settings::default().play_next_episode;
         });
     });

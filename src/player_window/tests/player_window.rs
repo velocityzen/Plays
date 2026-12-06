@@ -5,7 +5,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use super::open;
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
-use crate::settings::{Settings, VideoFit};
+use crate::settings::{Save, Settings, VideoFit};
 use crate::testing;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -23,7 +23,7 @@ fn fits(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<VideoFit> {
 }
 
 fn change(cx: &mut VisualTestContext, change: impl FnOnce(&mut Settings)) {
-    cx.update(|_, cx| Settings::update(cx, false, change));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, change));
     cx.run_until_parked();
 }
 

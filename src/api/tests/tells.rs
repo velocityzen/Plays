@@ -19,7 +19,7 @@ use crate::files::{self, Folder};
 use crate::media::output::DeviceInfo;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -511,12 +511,12 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         "app.settings.reload" => vec![Way {
             before: vec![Step::Do(|cx| {
                 let kept = cx.global::<Settings>().clone();
-                Settings::update(cx, true, |settings| {
+                Settings::update(cx, Save::Now, |settings| {
                     settings.autoplay = !settings.autoplay;
                     settings.hotkeys.add("block.playback.play_pause", "ctrl-p");
                     settings.over_video.notes = !settings.over_video.notes;
                 });
-                Settings::update(cx, false, |settings| *settings = kept);
+                Settings::update(cx, Save::Later, |settings| *settings = kept);
             })],
             runs: vec![plan.it()],
         }],
@@ -543,7 +543,7 @@ fn world(settings: &Settings, device: &str, cx: &mut TestAppContext) -> World {
         visual.update(|window, _| window.remove_window());
         visual.run_until_parked();
     }
-    cx.update(|cx| Settings::update(cx, false, |set| *set = settings.clone()));
+    cx.update(|cx| Settings::update(cx, Save::Later, |set| *set = settings.clone()));
     let back = new_window(&["tone.m4a"], cx);
     let front = new_window(&["clip-languages.mkv", "clip.mp4"], cx);
     let mut visual = VisualTestContext::from_window(front.into(), cx);
@@ -699,7 +699,7 @@ fn check(namespace: &str, cx: &mut TestAppContext) {
     cx.update(|cx| {
         // Settings kept in a file, to reveal and read again.
         cx.set_global(Folder::for_test(&format!("tells-{namespace}")));
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.autoplay = false;
             // Each file starts at its start, with the tracks it says.
             settings.resume_files = false;

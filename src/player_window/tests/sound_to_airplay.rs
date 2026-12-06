@@ -20,7 +20,7 @@ use crate::cast::{AppPairings, Casting};
 use crate::media::AudioOutput;
 use crate::media::output::{OpenError, Playing};
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{AudioDevice, Settings};
+use crate::settings::{AudioDevice, Save, Settings};
 use crate::testing::{self, click, open_settings, press, shows};
 
 const PIN: &str = "4321";
@@ -65,7 +65,7 @@ fn start(
         speakers: Some(Arc::clone(&speakers)),
     };
     cx.update(|_, cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.audio_output.wait_for_device = wait_for_device;
             // The tone is a second long: it goes on as long as a test does.
             settings.loop_by_default = true;
@@ -165,7 +165,7 @@ fn a_speaker_going_away_falls_back_as_settings_say_and_is_played_through_once_ba
 
     // Settings say to wait: nothing stands in for it.
     cx.update(|_, cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.audio_output.wait_for_device = true;
         });
     });
@@ -305,7 +305,7 @@ fn a_tv_asks_for_its_pin_once_and_cancelled_isnt_asked_again(cx: &mut TestAppCon
 
     // Routed again as it asks, to wait for the TV now: the sheet stays.
     cx.update(|_, cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.audio_output.wait_for_device = true;
         });
     });

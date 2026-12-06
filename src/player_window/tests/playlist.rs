@@ -13,7 +13,7 @@ use crate::api::{self, Invocation};
 use crate::block::Block;
 use crate::media::source::media_in;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{Settings, SeveralFiles};
+use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, OPEN_WAIT, click, fixture, hover, painted, wait_until};
 
 /// The app's clock, a step on: the window ticks its blocks, which go on to
@@ -49,7 +49,11 @@ fn play_on(cx: &mut VisualTestContext, steps: usize) {
 
 /// Have several files opened at once play one after another in a block.
 fn in_turn(cx: &mut VisualTestContext) {
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.several_files = SeveralFiles::Playlist));
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.several_files = SeveralFiles::Playlist
+        })
+    });
 }
 
 /// Open `paths` in `window` at once, and wait until the one block they
@@ -198,7 +202,7 @@ fn several_files_play_in_turn_in_a_block_as_settings_say(cx: &mut TestAppContext
 
     // Played to its end, the next one plays: it was playing, whatever
     // Settings say of files that open.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.autoplay = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
     near_the_end(&block, &mut cx);
     let next = play_until(&mut cx, |cx| {
         at(&block, cx).0 == "tone.m4a" && block.read_with(cx, |view, _| view.is_playing())
@@ -375,7 +379,11 @@ fn open_takes_a_folder_s_videos_or_sound_files_together_or_in_turn_whatever_sett
         "each in a block of its own, Settings saying in turn"
     );
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.several_files = SeveralFiles::Together));
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.several_files = SeveralFiles::Together
+        })
+    });
     open("video", "playlist", &mut cx);
     let block = opened(4, &mut cx).pop().expect("the videos' block");
     plays(&block, &mut cx);

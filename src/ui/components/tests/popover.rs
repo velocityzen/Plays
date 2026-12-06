@@ -7,7 +7,7 @@ use gpui::{Context, Corner, TestAppContext, VisualTestContext, Window, div, poin
 
 use super::{MenuFade, Popover};
 use crate::app;
-use crate::settings::{PanelLook, Settings};
+use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{QUICKLY, SLOWLY, click, fade_over, faded, find, opacity_at, shows};
 use crate::ui::components::{Button, MenuRow, Panel};
 
@@ -70,7 +70,7 @@ impl Render for Menu {
 /// The app as it starts, its panels Glass, with a window of just the menu.
 fn open(cx: &mut TestAppContext) -> (gpui::Entity<Menu>, &mut VisualTestContext) {
     cx.update(app::set_up_for_tests);
-    cx.update(|cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    cx.update(|cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     let (view, cx) = cx.add_window_view(|_, _| Menu::default());
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();

@@ -1,5 +1,6 @@
 use super::*;
 use crate::media::hdr::ToneCurve;
+use crate::settings::Save;
 
 fn labels(reel: &Reel) -> Vec<&str> {
     reel.rows.iter().map(|row| row.label.as_str()).collect()
@@ -145,7 +146,7 @@ fn reset_picture_fits_the_picture_as_settings_say(cx: &mut gpui::TestAppContext)
     let [video, sound] = &blocks[..] else {
         panic!("two blocks");
     };
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.video_fit = VideoFit::Fill));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.video_fit = VideoFit::Fill));
     video.update(&mut cx, |view, cx| {
         view.set_fit(VideoFit::Fit, cx);
         view.rotate(1, cx);

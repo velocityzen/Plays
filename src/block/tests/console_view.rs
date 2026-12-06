@@ -6,7 +6,7 @@ use gpui::{
 use super::*;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::TOOLBAR_SPACE;
-use crate::settings::{PanelLook, Settings};
+use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, find, fixture};
 use crate::ui::theme::panel;
 
@@ -184,7 +184,7 @@ fn nothing_in_its_block_cuts_the_consoles_panel_short(cx: &mut TestAppContext) {
         PanelLook::Glow,
         PanelLook::Tint,
     ] {
-        cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = look));
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = look));
         for (width, height) in [(900., 700.), (300., 220.), (200., 160.)] {
             cx.simulate_resize(size(px(width), px(height)));
             let block = find(&mut cx, "block-0");

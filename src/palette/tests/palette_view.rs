@@ -14,7 +14,7 @@ use crate::palette::commands::{self, State};
 use crate::palette::palette::Palette;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, OPEN_WAIT, fixture, press, shows, wait_until};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 use crate::ui::theme::menu;
@@ -412,7 +412,7 @@ fn a_setting_is_picked_then_its_value_as_settings_offers_them(cx: &mut TestAppCo
     let (window, mut cx) = testing::start(cx);
     let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().show_titles);
     // Off, so what it is now isn't the first value offered.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.show_titles = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.show_titles = false));
     open_palette(&mut cx);
     type_in(&mut cx, "change setting");
     press_and_wait(&mut cx, "enter");

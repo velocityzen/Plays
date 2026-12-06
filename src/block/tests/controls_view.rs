@@ -4,7 +4,7 @@ use super::{
     Chapter, Control, PRIORITY, behind_label, by_priority, clearance, fitting, height, row_width,
     time_label,
 };
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, shows};
 use crate::ui::components::ComponentSize;
 use crate::ui::theme::controls::HEIGHT;
@@ -233,7 +233,7 @@ fn each_control_says_what_it_does_and_its_keys_as_settings_have_them(cx: &mut Te
     assert_eq!(says(&mut cx, "volume"), ["Volume"]);
 
     cx.update(|_, cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             let hotkeys = &mut settings.hotkeys;
             hotkeys.remove("block.playback.play_pause", "space");
             hotkeys.remove("block.playback.play_pause", "p");

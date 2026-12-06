@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::app;
-use crate::settings::{PanelLook, Settings};
+use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{QUICKLY, SLOWLY, fade_over, faded, find, opacity_at, shows};
 use crate::ui::components::Button;
 use crate::ui::fade::Fades;
@@ -34,7 +34,7 @@ impl Render for Tipped {
 /// button.
 fn open(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx.update(app::set_up_for_tests);
-    cx.update(|cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    cx.update(|cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     let (_, cx) = cx.add_window_view(|_, _| Tipped);
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();

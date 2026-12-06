@@ -6,7 +6,7 @@ use super::*;
 use crate::files::test_folder;
 use crate::media::Source;
 use crate::media::tests::{http, stream_media};
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing;
 
 pub(super) fn canvas(
@@ -291,7 +291,11 @@ fn a_live_stream_is_screenshotted_as_it_shows(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     let folder = test_folder("live-screenshots");
     let _ = fs::remove_dir_all(&folder);
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.screenshots.folder = Some(folder.clone())));
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.screenshots.folder = Some(folder.clone())
+        })
+    });
     let served = test_folder("live-screenshotted");
     let _ = fs::remove_dir_all(&served);
     fs::create_dir_all(&served).unwrap();

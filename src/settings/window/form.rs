@@ -12,15 +12,11 @@ use serde_json::json;
 
 use super::SettingsView;
 use crate::api::{self, Invocation};
-use crate::settings::{Rgb, Settings, fields};
+use crate::settings::{Rgb, Save, Settings, fields};
 use crate::ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
 use crate::ui::theme::Theme;
 use crate::ui::theme::controls;
 use crate::ui::theme::settings::SWATCH;
-
-pub(super) fn update_settings(cx: &mut App, save: bool, change: impl FnOnce(&mut Settings)) {
-    Settings::update(cx, save, change);
-}
 
 /// Set the setting `key` to `value` with `app.settings.set`, once the event is
 /// handled, as every control does.
@@ -47,7 +43,7 @@ pub(super) fn slide(key: &'static str, value: impl Serialize, slide: Slide, cx: 
     let Ok(value) = serde_json::to_value(value) else {
         return;
     };
-    Settings::update(cx, false, |settings| {
+    Settings::update(cx, Save::Later, |settings| {
         if let Some(field) = fields::find(key, &[])
             && let Ok(moved) = fields::with(settings, &field, value, &[])
         {

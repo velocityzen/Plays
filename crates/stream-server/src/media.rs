@@ -91,6 +91,25 @@ pub enum StreamKind {
     Other,
 }
 
+/// What a device is sent a stream of: video or sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Track {
+    Video,
+    Audio,
+}
+
+impl Track {
+    /// Whether a stream of `kind` is one to play of these: a video, but a
+    /// picture or a layer alone, or sound.
+    pub(crate) fn plays(self, kind: &StreamKind) -> bool {
+        match (self, kind) {
+            (Track::Video, StreamKind::Video(info)) => !info.picture && !info.layer_only,
+            (Track::Audio, StreamKind::Audio(_)) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct VideoInfo {
     pub codec: VideoCodec,
@@ -198,14 +217,10 @@ impl MediaInfo {
         }
     }
 
-    /// The stream of a kind a device playing the file itself would pick:
+    /// The stream of `track` a device playing the file itself would pick:
     /// the one marked default, else the first.
-    pub(crate) fn first(&self, video: bool) -> Option<usize> {
-        let of_kind = |stream: &&StreamInfo| match &stream.kind {
-            StreamKind::Video(info) => video && !info.picture && !info.layer_only,
-            StreamKind::Audio(_) => !video,
-            _ => false,
-        };
+    pub(crate) fn first(&self, track: Track) -> Option<usize> {
+        let of_kind = |stream: &&StreamInfo| track.plays(&stream.kind);
         self.streams
             .iter()
             .filter(of_kind)

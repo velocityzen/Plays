@@ -6,7 +6,7 @@ use gpui::TestAppContext;
 
 use crate::files::test_folder;
 use crate::media::Source;
-use crate::settings::{ScreenshotFormat, Settings};
+use crate::settings::{Save, ScreenshotFormat, Settings};
 use crate::testing;
 
 #[gpui::test]
@@ -18,7 +18,7 @@ fn video_with_alpha_is_saved_as_a_png_with_it_whatever_format_is_picked(cx: &mut
     let folder = test_folder("alpha-screenshots");
     let _ = fs::remove_dir_all(&folder);
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.screenshots.folder = Some(folder.clone());
             s.screenshots.format = ScreenshotFormat::Jpeg;
         })

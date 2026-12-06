@@ -12,7 +12,9 @@ use crate::api::registry::Spec;
 use crate::api::target;
 use crate::block::Block;
 use crate::media::tracks::TrackKind;
-use crate::settings::{SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle};
+use crate::settings::{
+    SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Save, Settings, SubtitleStyle,
+};
 
 /// How far the delay commands move the subtitles.
 const DELAY_STEP: f64 = 0.1;
@@ -340,7 +342,7 @@ fn change_style(
     change: impl FnOnce(&mut SubtitleStyle) -> String,
 ) {
     let mut note = String::new();
-    Settings::update(cx, true, |settings| {
+    Settings::update(cx, Save::Now, |settings| {
         let mut style = settings.subtitles.clamped();
         note = change(&mut style);
         settings.subtitles = style;

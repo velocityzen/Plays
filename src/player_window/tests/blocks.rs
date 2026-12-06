@@ -10,7 +10,7 @@ use crate::api::{self, Error, Invocation, Target};
 use crate::block::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, click, fixture, hover, press, shows};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -237,7 +237,7 @@ fn a_label_shows_in_the_header_though_titles_dont(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
     let block = &blocks(window, &cx)[0];
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.show_titles = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.show_titles = false));
     hover(&mut cx, "block-0");
     assert!(!shows(&mut cx, "block-title"), "titles are off");
 

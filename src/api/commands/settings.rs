@@ -12,9 +12,9 @@ use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::cast::Casting;
 use crate::files::Folder;
 use crate::hotkeys;
-use crate::settings::Settings;
 use crate::settings::fields::{self, Field};
 use crate::settings::window::{SettingsView, installed_fonts};
+use crate::settings::{Save, Settings};
 
 const KEY: Arg = Arg::required(
     "key",
@@ -256,7 +256,7 @@ fn put(field: &Field, value: Value, command: &str, cx: &mut App) -> Outcome {
     };
     let changed = fields::with(cx.global::<Settings>(), field, value, &fonts)
         .map_err(|why| Error::bad_args(command, why))?;
-    Settings::update(cx, true, |settings| *settings = changed);
+    Settings::update(cx, Save::Now, |settings| *settings = changed);
     Ok(fields::get(cx.global::<Settings>(), &field.key))
 }
 
@@ -302,6 +302,6 @@ fn reload(_: Args, cx: &mut App) -> Outcome {
     let loaded = Settings::load(&Folder::of(cx));
     let changed = fields::changed(cx.global::<Settings>(), &loaded, &protocols(cx));
     // Read from the file, so not saved over it.
-    Settings::update(cx, false, |settings| *settings = loaded);
+    Settings::update(cx, Save::Later, |settings| *settings = loaded);
     Ok(json!(changed))
 }

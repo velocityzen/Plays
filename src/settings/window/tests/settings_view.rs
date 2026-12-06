@@ -25,7 +25,7 @@ use crate::files::Folder;
 use crate::media::output::DeviceInfo;
 use crate::player_window::forget_settings_place;
 use crate::screens;
-use crate::settings::{AudioDevice, MusicMode, PanelLook, Settings, Visualizer, fields};
+use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
 use crate::testing::{self, click, open_about, open_settings, press, shows, wait_until};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
 use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};
@@ -201,7 +201,7 @@ fn autoplay(cx: &mut VisualTestContext) -> bool {
 #[gpui::test]
 fn reset_to_defaults_asks_first(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.autoplay = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
     let mut settings = open_settings(&mut cx);
 
     click(&mut settings, "settings-file");
@@ -235,7 +235,7 @@ fn shown_by(cx: &mut VisualTestContext, slider: &'static str) -> String {
 fn volumes_past_full_in_the_file_show_at_full(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.master_volume = 5.0;
             settings.default_volume = 3.0;
         });
@@ -543,7 +543,7 @@ fn found(cx: &mut VisualTestContext) -> Vec<String> {
 
 fn look_with(cx: &mut VisualTestContext, protocol: &str, on: bool) {
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.casting.look_with.insert(protocol.to_owned(), on);
         })
     });
@@ -671,7 +671,7 @@ fn a_protocol_looks_only_while_its_on(cx: &mut TestAppContext) {
     assert_eq!(looking(&mut cx), [Looking::On, Looking::On]);
     assert_eq!(found(&mut cx), ["Den TV"], "what it found is there at once");
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.autoplay = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
     cx.run_until_parked();
     look_with(&mut cx, "Other", false);
     assert_eq!(

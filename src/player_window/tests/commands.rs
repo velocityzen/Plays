@@ -13,7 +13,7 @@ use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, find, fixture, hover, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -369,7 +369,7 @@ fn a_block_moves_to_another_window_or_one_of_its_own_and_plays_on(cx: &mut TestA
     // The tone is a second long, the clip two: they play on as long as the
     // test does, so what stops them is moving them, as slow as the machine
     // is.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.loop_by_default = true));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.loop_by_default = true));
     open(first, &mut cx, &["clip.mp4", "tone.m4a"], true);
     let [a, b] = &blocks(first, &cx)[..] else {
         panic!("two blocks");
@@ -535,7 +535,7 @@ fn open_plays_each_as_it_opens_or_opens_it_paused_whatever_settings_say(cx: &mut
     let (window, mut cx) = testing::start(cx);
     let clip = fixture("clip.mp4").display().to_string();
     for (autoplay, settings_say, count) in [(false, true, 1), (true, false, 2)] {
-        cx.update(|_, cx| Settings::update(cx, false, |s| s.autoplay = settings_say));
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = settings_say));
         let open =
             Invocation::new("app.open").with_args(json!({"urls": [clip], "autoplay": autoplay}));
         run(&mut cx, open).unwrap();

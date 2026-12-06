@@ -50,7 +50,7 @@ use crate::player_window::PlayerWindowHandle;
 use crate::screens::blackout::POLL as BLACKOUT_POLL;
 use crate::screens::{self, blackout};
 use crate::settings::window::SettingsView;
-use crate::settings::{FloatOnTop, FullScreen, PanelLook, Settings};
+use crate::settings::{FloatOnTop, FullScreen, PanelLook, Save, Settings};
 use crate::testing::{
     self, OPEN_WAIT, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
 };
@@ -473,7 +473,7 @@ fn a_file_with_chapters_goes_from_one_to_the_next_and_marks_them(cx: &mut TestAp
     // Paused, its controls show, with the chapters after the first marked.
     assert!(shows(&mut cx, "notch-0") && shows(&mut cx, "notch-1"));
     assert!(!shows(&mut cx, "notch-2"));
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.chapter_marks = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.chapter_marks = false));
     assert!(!shows(&mut cx, "notch-0"), "unless Settings say not to");
 }
 
@@ -506,7 +506,7 @@ fn the_seek_bar_names_the_chapter_under_the_mouse(cx: &mut TestAppContext) {
         hover_at(&mut cx, time);
         assert_eq!(drawn_in(&mut cx, "seek-tip"), [name], "at {time}");
     }
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.chapter_marks = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.chapter_marks = false));
     hover_at(&mut cx, 1.1);
     assert!(!shows(&mut cx, "seek-tip"), "unless Settings say not to");
 }
@@ -535,7 +535,7 @@ fn panels_over_the_video_show_it_through_them_as_settings_say(cx: &mut TestAppCo
         PanelLook::Glow,
         PanelLook::Tint,
     ] {
-        cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = look));
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = look));
         let backdrops = backdrops(&mut cx);
         assert!(
             backdrops
@@ -551,7 +551,7 @@ fn panels_over_the_video_show_it_through_them_as_settings_say(cx: &mut TestAppCo
         );
     }
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = PanelLook::Plain));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Plain));
     assert_eq!(
         backdrops(&mut cx),
         [],
@@ -976,7 +976,9 @@ fn windows_go_full_screen_as_settings_say(cx: &mut TestAppContext) {
     };
     assert_eq!(style(&mut cx), FullscreenStyle::OwnSpace);
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.full_screen = FullScreen::OverScreen));
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.full_screen = FullScreen::OverScreen)
+    });
     assert_eq!(style(&mut cx), FullscreenStyle::OverDisplay);
     let next = cx
         .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
@@ -1008,7 +1010,7 @@ fn other_screens_black_out_while_a_window_is_full_screen(cx: &mut TestAppContext
 
     full_screen(&mut cx);
     assert_eq!(covered(&mut cx), [0u32; 0], "not unless Settings say");
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_screens = true));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.black_out_screens = true));
     assert_eq!(covered(&mut cx), [second], "the other screen");
 
     full_screen(&mut cx);
@@ -1056,15 +1058,15 @@ fn black_out_looks_only_while_its_on(cx: &mut TestAppContext) {
         cx.update(|_, cx| blackout::watching(cx))
     };
     assert!(!watching(&mut cx));
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_screens = true));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.black_out_screens = true));
     assert!(watching(&mut cx), "turned on");
     cx.executor().advance_clock(BLACKOUT_POLL * 3);
     assert!(watching(&mut cx));
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_screens = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.black_out_screens = false));
     assert!(watching(&mut cx), "till it next looks");
     cx.executor().advance_clock(BLACKOUT_POLL);
     assert!(!watching(&mut cx), "turned off");
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.black_out_screens = true));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.black_out_screens = true));
     assert!(watching(&mut cx), "and on again");
 }
 
@@ -1084,7 +1086,7 @@ fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
         let mut seen = screens::list(cx);
         seen.push(projector.clone());
         screens::remember(seen, cx);
-        Settings::update(cx, false, |s| s.black_out_screens = true);
+        Settings::update(cx, Save::Later, |s| s.black_out_screens = true);
         window.toggle_fullscreen();
     });
     cx.run_until_parked();
@@ -1159,7 +1161,7 @@ fn a_file_opened_again_starts_where_it_was_left(cx: &mut TestAppContext) {
     };
 
     // Paused where it opens, to read where that is.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.autoplay = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
     open(window, &mut cx, &["clip.mp4"], false);
     leave_at(1.0, &mut cx);
     open(window, &mut cx, &["clip.mp4"], false);
@@ -1174,19 +1176,19 @@ fn a_file_opened_again_starts_where_it_was_left(cx: &mut TestAppContext) {
     assert_eq!(noted(&mut cx).as_deref(), Some("Resumed at 0:01"));
 
     // Unsaid with notes hidden.
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.over_video.notes = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.over_video.notes = false));
     leave_at(1.0, &mut cx);
     open(window, &mut cx, &["clip.mp4"], false);
     assert_eq!(position(&mut cx), 1.0);
     assert_eq!(noted(&mut cx), None);
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.over_video.notes = true));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.over_video.notes = true));
 
     leave_at(0.02, &mut cx);
     open(window, &mut cx, &["clip.mp4"], false);
     assert!(position(&mut cx) < 0.5, "barely begun: from the start");
 
     leave_at(1.0, &mut cx);
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.resume_files = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.resume_files = false));
     open(window, &mut cx, &["clip.mp4"], false);
     assert!(position(&mut cx) < 0.5, "not as Settings say not to");
 }

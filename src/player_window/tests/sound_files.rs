@@ -9,7 +9,7 @@ use gpui::{
 
 use super::{drawn_in, open};
 use crate::files::test_folder;
-use crate::settings::{Settings, ThemeMode, Visualizer};
+use crate::settings::{Save, Settings, ThemeMode, Visualizer};
 use crate::testing::view_of;
 use crate::testing::{self, find, fixture, shows, wait_until};
 use crate::ui::theme::Theme;
@@ -235,7 +235,7 @@ fn a_sounds_speaker_is_white_and_black_in_the_light_theme(cx: &mut TestAppContex
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["tone.m4a"], false);
     for (mode, color) in [(ThemeMode::Dark, white()), (ThemeMode::Light, black())] {
-        cx.update(|_, cx| Settings::update(cx, false, |s| s.theme = mode));
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.theme = mode));
         find(&mut cx, "block-0");
         let painted = cx.update(|window, _| window.painted_visualizers());
         let colors: Vec<_> = painted.iter().map(|&(_, _, color)| color).collect();
@@ -259,14 +259,14 @@ fn settings_take_a_sounds_speaker_and_quality_away(cx: &mut TestAppContext) {
     assert!(shows(&mut cx, "sound-quality"));
 
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.music_mode.visualizer = Visualizer::None;
         });
     });
     assert_eq!(visualizers(&mut cx), 0);
     assert!(shows(&mut cx, "sound-quality"));
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.music_mode.show_quality = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.music_mode.show_quality = false));
     assert!(!shows(&mut cx, "sound-quality"));
     for selector in ["sound-title", "sound-artist", "sound-album"] {
         assert!(shows(&mut cx, selector), "{selector}");
@@ -274,7 +274,7 @@ fn settings_take_a_sounds_speaker_and_quality_away(cx: &mut TestAppContext) {
     assert_eq!(visualizers(&mut cx), 0);
 
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.music_mode.visualizer = Visualizer::Speaker;
         });
     });

@@ -33,7 +33,7 @@ use crate::cast::target::{Error as PairingError, Pairing};
 use crate::media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::media::{AudioOutput, Mixer};
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{AudioDevice, AudioOutputSettings, Settings};
+use crate::settings::{AudioDevice, AudioOutputSettings, Save, Settings};
 
 /// How often a device that isn't connected is looked for.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
@@ -613,7 +613,9 @@ impl AudioEngine {
     pub fn unpick(id: &str, cx: &mut App) {
         let picked = |pick: Option<&AudioDevice>| pick.is_some_and(|pick| pick.id == id);
         if picked(cx.global::<Settings>().audio_output.device.as_ref()) {
-            Settings::update(cx, true, |settings| settings.audio_output.device = None);
+            Settings::update(cx, Save::Now, |settings| {
+                settings.audio_output.device = None
+            });
         }
         let windows = cx.windows().into_iter();
         for window in windows.filter_map(PlayerWindowHandle::of) {

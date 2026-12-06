@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::media::Source;
-use crate::settings::{Rgb, Settings, Transparency};
+use crate::settings::{Rgb, Save, Settings, Transparency};
 use crate::testing;
 
 /// Where the window, as it last drew itself, filled black.
@@ -75,7 +75,7 @@ fn video_with_alpha_shows_over_a_checkerboard_a_color_or_whats_behind_the_window
 
     let green = Rgb(0x00b140);
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.transparency = Transparency::Color;
             s.transparency_color = green;
         })
@@ -89,7 +89,11 @@ fn video_with_alpha_shows_over_a_checkerboard_a_color_or_whats_behind_the_window
     // block sees it, and for the block telling it it's now see-through.
     block.update(&mut cx, |block, _| block.pause());
     cx.run_until_parked();
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.transparency = Transparency::SeeThrough));
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.transparency = Transparency::SeeThrough
+        })
+    });
     cx.run_until_parked();
     let told = cx.update(|window, _| window.background_appearance());
     assert_eq!(told, WindowBackgroundAppearance::Transparent, "told");
@@ -100,7 +104,11 @@ fn video_with_alpha_shows_over_a_checkerboard_a_color_or_whats_behind_the_window
     // Clear all round it, not black.
     assert_eq!(black_fills(&mut cx), [], "around the picture");
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.transparency = Transparency::Checkerboard));
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.transparency = Transparency::Checkerboard
+        })
+    });
     let (_, _, holes, appearance) = painted(&mut cx);
     assert_eq!(
         (holes, appearance),
@@ -160,7 +168,11 @@ fn a_block_beside_a_see_through_one_keeps_its_black(cx: &mut TestAppContext) {
     assert_eq!(appearance, WindowBackgroundAppearance::Opaque);
     assert!(under(&fills, &[clear, opaque]), "the window: {fills:?}");
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.transparency = Transparency::SeeThrough));
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.transparency = Transparency::SeeThrough
+        })
+    });
     let ([clear, opaque], fills, appearance) = painted(&mut cx);
     assert_eq!(appearance, WindowBackgroundAppearance::Transparent);
     assert!(under(&fills, &[opaque]), "the ordinary one: {fills:?}");

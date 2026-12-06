@@ -21,7 +21,7 @@ use crate::cast::{Casting, Device, Shows};
 use crate::media::tracks::TrackKind;
 use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, OPEN_WAIT, click, find, hover, painted, press, shows};
 
@@ -183,7 +183,7 @@ fn the_cast_command_plays_on_a_device_found_by_its_id(cx: &mut TestAppContext) {
     // Cast to already: still by its id while it isn't found, its protocol
     // turned off.
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.casting.look_with.insert(KIND.to_owned(), false);
         })
     });
@@ -207,7 +207,7 @@ fn the_cast_command_plays_on_a_device_found_by_its_id(cx: &mut TestAppContext) {
 fn the_cast_menu_closes_as_the_controls_are_hidden(cx: &mut TestAppContext) {
     let (_, mut cx, _, _) = start(cx, "clip.mp4", false);
     let show_controls = |on: bool, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| Settings::update(cx, false, |s| s.over_video.controls = on));
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.over_video.controls = on));
         cx.run_until_parked();
     };
     click(&mut cx, "cast");
@@ -606,7 +606,7 @@ fn turning_its_protocol_off_leaves_a_cast_going(cx: &mut TestAppContext) {
     cast(window, &mut cx, &fake, &tv);
 
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.casting.look_with.insert(KIND.to_owned(), false);
         })
     });
@@ -870,7 +870,7 @@ fn the_sound_going_to_a_speaker_is_said_unless_notes_are_hidden(cx: &mut TestApp
     assert_eq!(noted(&mut cx).as_deref(), Some("Sound on Kitchen"));
     view.update(&mut cx, |view, cx| view.end_cast(cx));
 
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.over_video.notes = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.over_video.notes = false));
     let bedroom = speaker(&fake, "Bedroom");
     cast(window, &mut cx, &fake, &bedroom);
     // Heard there: it's on.

@@ -19,7 +19,7 @@ use ::hdr::ToneMapping;
 use crate::Error;
 use crate::adjust::Adjustments;
 use crate::encode;
-use crate::media::{MediaInfo, Source, StreamKind, VideoInfo};
+use crate::media::{MediaInfo, Source, StreamKind, Track, VideoInfo};
 use crate::mux::Format;
 use crate::profile::{AudioCodec, Container, Hdr, Profile, Segments, VideoCodec};
 use crate::server::CastRequest;
@@ -290,98 +290,54 @@ pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Err
         || misshapen(media, request);
     let delay = request.audio_delay != 0.0;
     if draw
-        && let Ok(plan) = planned(media, request, true, delay)
+        && let Ok(plan) = planned(media, request, Asked { draw: true, delay })
         && matches!(plan.video, Some(VideoPlan::Encode { .. }))
     {
         return Ok(plan);
     }
-    if delay && let Ok(plan) = planned(media, request, false, true) {
+    if delay && let Ok(plan) = planned(media, request, Asked::DELAY) {
         return Ok(plan);
     }
-    planned(media, request, false, false)
+    planned(media, request, Asked::NONE)
 }
 
-/// The plan for `plan`, the video re-encoded if `draw`, and the sound
-/// delayed if `delay`.
-fn planned(
-    media: &MediaInfo,
-    request: &CastRequest,
+/// What a plan is made for, beside the streams a request picks.
+#[derive(Clone, Copy)]
+struct Asked {
+    /// The video re-encoded, to draw into.
     draw: bool,
+    /// The sound delayed.
     delay: bool,
-) -> Result<Plan, Error> {
-    let (source, profile) = (&request.source, &request.profile);
-    let video = pick(media, request.video, true)?;
-    let audio = pick(media, request.audio, false)?;
+}
+
+impl Asked {
+    const NONE: Self = Self {
+        draw: false,
+        delay: false,
+    };
+    const DELAY: Self = Self {
+        draw: false,
+        delay: true,
+    };
+}
+
+/// The plan for `plan`, made as `asked`.
+fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Plan, Error> {
+    let profile = &request.profile;
+    let video = pick(media, request.video, Track::Video)?;
+    let audio = pick(media, request.audio, Track::Audio)?;
     if video.is_none() && audio.is_none() {
         return Err(Error::Unsupported("there is nothing to play in it".into()));
     }
-
-    let video_fits = video.is_none_or(|index| {
-        media
-            .video(index)
-            .is_some_and(|v| fits(v, profile, true, false))
-    });
-    let audio_fits = audio.is_none_or(|index| {
-        media
-            .audio(index)
-            .is_some_and(|a| profile.audio.contains(&a.codec) && a.channels <= profile.max_channels)
-    });
-    // A device playing the file itself plays its default streams.
-    let as_picked = video == media.first(true) && audio == media.first(false);
-    let delayed = delay && audio.is_some();
-    if video_fits && audio_fits && as_picked && !draw && !delayed {
-        let delivery = match source {
-            Source::Stream { .. }
-                if profile.fetches_urls
-                    && (profile.files.contains(&media.container)
-                        || (media.container == crate::Container::Hls && profile.hls.is_some())) =>
-            {
-                Some(Delivery::Direct)
-            }
-            Source::File(_) if profile.files.contains(&media.container) => Some(Delivery::File),
-            _ => None,
-        };
-        if let Some(delivery) = delivery {
-            return Ok(Plan {
-                delivery,
-                subtitles: None,
-                video: video.map(|stream| VideoPlan::Copy {
-                    stream,
-                    codec: media
-                        .video(stream)
-                        .map(|v| v.codec)
-                        .unwrap_or(VideoCodec::Other),
-                    dolby_vision: false,
-                }),
-                audio: audio.map(|stream| AudioPlan::Copy {
-                    stream,
-                    codec: media
-                        .audio(stream)
-                        .map(|a| a.codec)
-                        .unwrap_or(AudioCodec::Other),
-                }),
-                audio_delay: 0.0,
-                adjustments: None,
-                tone: ToneMapping::default(),
-            });
-        }
+    let delayed = asked.delay && audio.is_some();
+    if !asked.draw
+        && !delayed
+        && let Some(plan) = as_it_is(media, request, video, audio)
+    {
+        return Ok(plan);
     }
 
-    let delivery = match (profile.hls, profile.stream) {
-        (Some(segments), _) => Delivery::Hls(segments),
-        (None, true) => Delivery::Stream,
-        (None, false)
-            if let Some(container) =
-                sound_container(media, audio, profile).filter(|_| video.is_none()) =>
-        {
-            Delivery::Sound(container)
-        }
-        (None, false) => {
-            return Err(Error::Unsupported(
-                "the device plays neither a file like this, HLS, nor an MPEG-TS stream".into(),
-            ));
-        }
-    };
+    let delivery = delivery(media, profile, video, audio)?;
     let segments = match delivery {
         Delivery::Hls(segments) => segments,
         _ => Segments::Ts,
@@ -391,7 +347,7 @@ fn planned(
         .and_then(|info| adjustments_for(info, request.adjustments));
     let video = video
         .map(|stream| match media.video(stream) {
-            Some(info) if draw => {
+            Some(info) if asked.draw => {
                 encoded_video(info, stream, profile, segments, adjustments.as_ref())
             }
             _ => plan_video(media, stream, profile, segments, adjustments.as_ref()),
@@ -407,6 +363,92 @@ fn planned(
         adjustments: adjusted(video.as_ref(), adjustments),
         tone: fitted_tone(media, video.as_ref(), request.tone),
         video,
+    })
+}
+
+/// The plan for the device to play the file, or fetch the stream, itself,
+/// where it takes `video` and `audio` as they are, and they're the streams
+/// it would play of it.
+fn as_it_is(
+    media: &MediaInfo,
+    request: &CastRequest,
+    video: Option<usize>,
+    audio: Option<usize>,
+) -> Option<Plan> {
+    let profile = &request.profile;
+    let video_fits = video.is_none_or(|index| {
+        media
+            .video(index)
+            .is_some_and(|v| fits(v, profile, Copied::InItsFile))
+    });
+    let audio_fits = audio.is_none_or(|index| {
+        media
+            .audio(index)
+            .is_some_and(|a| profile.audio.contains(&a.codec) && a.channels <= profile.max_channels)
+    });
+    // A device playing the file itself plays its default streams.
+    let as_picked = video == media.first(Track::Video) && audio == media.first(Track::Audio);
+    if !(video_fits && audio_fits && as_picked) {
+        return None;
+    }
+    let delivery = match &request.source {
+        Source::Stream { .. }
+            if profile.fetches_urls
+                && (profile.files.contains(&media.container)
+                    || (media.container == crate::Container::Hls && profile.hls.is_some())) =>
+        {
+            Delivery::Direct
+        }
+        Source::File(_) if profile.files.contains(&media.container) => Delivery::File,
+        _ => return None,
+    };
+    Some(Plan {
+        delivery,
+        subtitles: None,
+        video: video.map(|stream| VideoPlan::Copy {
+            stream,
+            codec: media
+                .video(stream)
+                .map(|v| v.codec)
+                .unwrap_or(VideoCodec::Other),
+            dolby_vision: false,
+        }),
+        audio: audio.map(|stream| AudioPlan::Copy {
+            stream,
+            codec: media
+                .audio(stream)
+                .map(|a| a.codec)
+                .unwrap_or(AudioCodec::Other),
+        }),
+        audio_delay: 0.0,
+        adjustments: None,
+        tone: ToneMapping::default(),
+    })
+}
+
+/// How the device is sent `video` and `audio` of `media` where it doesn't
+/// play the file itself: as HLS or a stream if it takes them, else sound
+/// alone in a file it plays.
+fn delivery(
+    media: &MediaInfo,
+    profile: &Profile,
+    video: Option<usize>,
+    audio: Option<usize>,
+) -> Result<Delivery, Error> {
+    Ok(match (profile.hls, profile.stream) {
+        (Some(segments), _) => Delivery::Hls(segments),
+        (None, true) => Delivery::Stream,
+        (None, false)
+            if let Some(container) =
+                sound_container(media, audio, profile).filter(|_| video.is_none()) =>
+        {
+            Delivery::Sound(container)
+        }
+        (None, false) => {
+            return Err(Error::Unsupported(
+                "the device plays neither a file like this, HLS, nor an MPEG-TS stream".into(),
+            ));
+        }
     })
 }
 
@@ -453,7 +495,7 @@ fn misshapen(media: &MediaInfo, request: &CastRequest) -> bool {
     let Some(screen) = request.profile.fills else {
         return false;
     };
-    let info = pick(media, request.video, true)
+    let info = pick(media, request.video, Track::Video)
         .ok()
         .flatten()
         .and_then(|stream| media.video(stream));
@@ -592,32 +634,41 @@ fn bitmaps(media: &MediaInfo, subtitles: Option<&SubtitleSource>) -> Option<Subt
     bitmaps.then(|| subtitles.cloned()).flatten()
 }
 
-fn pick(media: &MediaInfo, pick: Pick, video: bool) -> Result<Option<usize>, Error> {
+fn pick(media: &MediaInfo, pick: Pick, track: Track) -> Result<Option<usize>, Error> {
     match pick {
         Pick::Off => Ok(None),
-        Pick::Best => Ok(media.first(video)),
-        Pick::Stream(index) => match media.stream(index).map(|stream| &stream.kind) {
-            Some(StreamKind::Video(info)) if video && !info.picture && !info.layer_only => {
-                Ok(Some(index))
-            }
-            Some(StreamKind::Audio(_)) if !video => Ok(Some(index)),
+        Pick::Best => Ok(media.first(track)),
+        Pick::Stream(index) => match media.stream(index) {
+            Some(stream) if track.plays(&stream.kind) => Ok(Some(index)),
             _ => Err(Error::Unsupported(format!(
                 "stream {index} isn't {}",
-                if video { "a video" } else { "sound" }
+                match track {
+                    Track::Video => "a video",
+                    Track::Audio => "sound",
+                }
             ))),
         },
     }
 }
 
-/// Whether the device plays `video` as it is: in the file it's in
-/// (`as_is`), Dolby Vision of a profile it shows; or repackaged, keeping
-/// its Dolby Vision as `dolby_vision` says, else only its base layer,
-/// which IPT's is no picture of.
-fn fits(video: &VideoInfo, profile: &Profile, as_is: bool, dolby_vision: bool) -> bool {
-    let hdr = if as_is || dolby_vision {
-        video.hdr.is_none_or(|hdr| profile.hdr.contains(&hdr)) && shows_profile(video, profile)
-    } else {
+/// How a video goes to a device without being re-encoded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Copied {
+    /// In the file it's in.
+    InItsFile,
+    /// Repackaged, keeping its Dolby Vision.
+    WithDolbyVision,
+    /// Repackaged as its base layer alone, which IPT's is no picture of.
+    BaseLayer,
+}
+
+/// Whether the device plays `video` as it is, `copied`: in its file or
+/// with its Dolby Vision, Dolby Vision of a profile it shows.
+fn fits(video: &VideoInfo, profile: &Profile, copied: Copied) -> bool {
+    let hdr = if copied == Copied::BaseLayer {
         !video.ipt && video.base_hdr.is_none_or(|hdr| profile.hdr.contains(&hdr))
+    } else {
+        video.hdr.is_none_or(|hdr| profile.hdr.contains(&hdr)) && shows_profile(video, profile)
     };
     profile.video.contains(&video.codec)
         && video.bit_depth <= profile.max_bit_depth
@@ -666,7 +717,12 @@ fn plan_video(
         .video(stream)
         .ok_or_else(|| Error::Unsupported(format!("stream {stream} isn't a video")))?;
     let dolby_vision = keeps_dolby_vision(info, profile, segments);
-    if fits(info, profile, false, dolby_vision) && segments.carries_video(info.codec) {
+    let copied = if dolby_vision {
+        Copied::WithDolbyVision
+    } else {
+        Copied::BaseLayer
+    };
+    if fits(info, profile, copied) && segments.carries_video(info.codec) {
         let copy = VideoPlan::Copy {
             stream,
             codec: info.codec,

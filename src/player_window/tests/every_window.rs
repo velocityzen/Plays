@@ -10,7 +10,7 @@ use crate::api::{self, Error, Invocation};
 use crate::block::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 use crate::testing::{self, click, press, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -218,7 +218,7 @@ fn forced_subtitles_alone_turn_where_bitmap_subtitles_show(cx: &mut TestAppConte
     let (window, mut cx) = testing::start(cx);
     // French text in the other, which shows whole.
     cx.update(|_, cx| {
-        Settings::update(cx, false, |s| {
+        Settings::update(cx, Save::Later, |s| {
             s.languages.subtitles = vec!["fre".to_owned()]
         });
     });

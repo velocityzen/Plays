@@ -1,7 +1,7 @@
 use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, px, size};
 
 use super::open;
-use crate::settings::{PanelLook, Settings};
+use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, find};
 use crate::ui::theme::motion::MOUSE_IDLE;
 
@@ -53,7 +53,7 @@ fn in_full_screen_the_toolbar_goes_as_the_mouse_leaves_the_window(cx: &mut TestA
 fn a_window_resized_shows_its_controls_until_it_rests(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], true);
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.panels = PanelLook::Glass));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     mouse_out(&mut cx);
     assert_eq!(controls_shown(&mut cx), 0., "playing, the mouse gone");
 

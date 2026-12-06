@@ -11,7 +11,7 @@ use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
 use crate::app::{AudioEngine, Route, output_kind};
-use crate::settings::{AudioDevice, Settings};
+use crate::settings::{AudioDevice, Save, Settings};
 
 /// What picking no output of a block's own is called, wherever it's
 /// picked: Audio → Block Output Device, the block's menu, the palette.
@@ -64,7 +64,9 @@ pub const COMMANDS: &[Spec] = &[
             if let Some(device) = &device {
                 AudioEngine::bring(device, cx);
             }
-            Settings::update(cx, true, |settings| settings.audio_output.device = device);
+            Settings::update(cx, Save::Now, |settings| {
+                settings.audio_output.device = device
+            });
             done()
         },
     )

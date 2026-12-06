@@ -5,6 +5,7 @@ use crate::block::framing::{ASPECT_RATIOS, CROPS};
 use crate::files;
 use crate::media::Orientation;
 use crate::media::picking::Subtitles;
+use crate::settings::Save;
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -382,7 +383,7 @@ fn no_places_are_kept_when_settings_say_not_to(cx: &mut TestAppContext) {
     cx.update(|cx| {
         note([with(movie, 600.0, 7200.0, picked)], false, cx);
         assert_eq!(super::kept(movie, cx).picked, picked);
-        Settings::update(cx, false, |settings| settings.resume_files = false);
+        Settings::update(cx, Save::Later, |settings| settings.resume_files = false);
         assert_eq!(
             super::kept(movie, cx).picked,
             Picked::default(),

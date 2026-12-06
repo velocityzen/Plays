@@ -18,7 +18,7 @@ use crate::api::{self, Invocation};
 use crate::app::{AudioEngine, BRINGING, Bluetooth, Devices, Local, Paired, Route};
 use crate::media::AudioOutput;
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
-use crate::settings::{AudioDevice, Settings};
+use crate::settings::{AudioDevice, Save, Settings};
 use crate::testing::{self, click, open_settings};
 
 const HERE: &str = "This computer";
@@ -172,7 +172,7 @@ fn headphones_paired_are_outputs_and_picking_them_connects_them(cx: &mut TestApp
     let radio = device(RADIO);
     cx.update(|_, cx| {
         // Picked last time, and waited for.
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.audio_output.device = Some(radio.clone());
             settings.audio_output.wait_for_device = true;
         });

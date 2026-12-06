@@ -24,7 +24,7 @@ use crate::block::Block;
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
 use crate::screens::{self, Screen};
-use crate::settings::{AudioDevice, ScreenSpeakers, Settings};
+use crate::settings::{AudioDevice, Save, ScreenSpeakers, Settings};
 
 impl PlayerWindow {
     /// The speakers it plays through, sent to their screen, if any.
@@ -101,7 +101,7 @@ impl PlayerWindow {
             .map(|screen| screen.name)
             .collect();
         if !theirs.is_empty() {
-            Settings::update(cx, true, |settings| {
+            Settings::update(cx, Save::Now, |settings| {
                 for screen in theirs {
                     settings
                         .screen_speakers

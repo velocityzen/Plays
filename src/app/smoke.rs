@@ -27,7 +27,7 @@ use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::settings::window::SettingsView;
-use crate::settings::{FloatOnTop, Settings};
+use crate::settings::{FloatOnTop, Save, Settings};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 
 /// How long a whole scenario may take.
@@ -270,7 +270,7 @@ impl Global for QuitExpected {}
 pub fn start(scenario: Scenario, cx: &mut App) {
     // The tiny fixtures run out in 2 seconds: keep them playing. The sound
     // goes to the device all the same, but at no volume.
-    Settings::update(cx, false, |settings| {
+    Settings::update(cx, Save::Later, |settings| {
         settings.loop_by_default = true;
         settings.master_volume = 0.0;
     });
@@ -771,7 +771,7 @@ fn fixture(file: &str) -> PathBuf {
 }
 
 fn set_float_on_top(cx: &mut AsyncApp, mode: FloatOnTop) -> Result<(), String> {
-    cx.update(|cx| Settings::update(cx, false, |s| s.float_on_top = mode))
+    cx.update(|cx| Settings::update(cx, Save::Later, |s| s.float_on_top = mode))
         .map_err(|_| "the app went away".into())
 }
 

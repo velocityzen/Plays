@@ -65,7 +65,7 @@ fn opens_devices_without_the_app_waiting_for_them(cx: &mut TestAppContext) {
 
     set_ready(false);
     cx.update(|cx| {
-        Settings::update(cx, false, |settings| {
+        Settings::update(cx, Save::Later, |settings| {
             settings.audio_output.device = Some(AudioDevice {
                 id: "desk".into(),
                 name: "Desk".into(),
