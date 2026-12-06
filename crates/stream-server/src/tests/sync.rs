@@ -1,6 +1,8 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use network::lock;
+
 use super::*;
 
 /// A mutex a thread panicked holding, once it had set it to 1.
@@ -15,11 +17,6 @@ fn poisoned() -> Arc<Mutex<u32>> {
     .join();
     assert!(mutex.is_poisoned());
     mutex
-}
-
-#[test]
-fn a_lock_goes_on_past_a_panic_with_what_it_left() {
-    assert_eq!(*lock(&poisoned()), 1);
 }
 
 #[test]

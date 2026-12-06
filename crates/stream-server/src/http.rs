@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use network::Accepted;
+use network::http::Head;
 
 /// How long a kept-open connection waits for its next request, head and
 /// all: one sent a byte at a time takes no longer.
@@ -48,7 +49,6 @@ pub(crate) struct Request {
     pub method: Method,
     pub path: String,
     pub query: String,
-    /// Names in lower case.
     pub headers: Vec<(String, String)>,
     /// Who asked, when it came over the network.
     pub peer: Option<IpAddr>,
@@ -302,12 +302,16 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Option<(Request, bool)>
     let mut line = String::new();
     // What of `MAX_HEAD` is used, blank lines before the request too.
     let mut size = 0;
+    let mut text = String::new();
     // Blank lines between requests are allowed.
     loop {
         match read_head_line(reader, &mut line, &mut size) {
             Ok(0) => return Ok(None),
             Ok(_) if line.trim().is_empty() => continue,
-            Ok(_) => break,
+            Ok(_) => {
+                text.push_str(&line);
+                break;
+            }
             Err(err)
                 if matches!(
                     err.kind(),
@@ -319,13 +323,13 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Option<(Request, bool)>
             Err(err) => return Err(err),
         }
     }
-    let mut parts = line.split_whitespace();
-    let (Some(method), Some(target), version) = (parts.next(), parts.next(), parts.next()) else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a malformed request",
-        ));
-    };
+    // The headers, to the blank line after them.
+    while read_head_line(reader, &mut line, &mut size)? > 0 && !line.trim().is_empty() {
+        text.push_str(&line);
+    }
+    let malformed = || io::Error::new(io::ErrorKind::InvalidData, "a malformed request");
+    let head = Head::parse(&text).ok_or_else(malformed)?;
+    let (method, target) = head.request().ok_or_else(malformed)?;
     let method = match method {
         "GET" => Method::Get,
         "HEAD" => Method::Head,
@@ -333,24 +337,12 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Option<(Request, bool)>
         _ => Method::Other,
     };
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let mut headers = Vec::new();
-    let mut header = String::new();
-    loop {
-        if read_head_line(reader, &mut header, &mut size)? == 0 {
-            break;
-        }
-        let header = header.trim_end();
-        if header.is_empty() {
-            break;
-        }
-        if let Some((name, value)) = header.split_once(':') {
-            headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
-        }
-    }
+    let (path, query) = (path.to_owned(), query.to_owned());
+    let Head { start, headers } = head;
     let request = Request {
         method,
-        path: path.to_owned(),
-        query: query.to_owned(),
+        path,
+        query,
         headers,
         peer: None,
     };
@@ -362,7 +354,7 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Option<(Request, bool)>
         io::copy(&mut reader.by_ref().take(len), &mut io::sink())?;
     }
     let connection = request.header("connection").map(str::to_ascii_lowercase);
-    let keep_alive = match version {
+    let keep_alive = match start.split_whitespace().nth(2) {
         Some("HTTP/1.0") => connection.as_deref() == Some("keep-alive"),
         _ => connection.as_deref() != Some("close"),
     };

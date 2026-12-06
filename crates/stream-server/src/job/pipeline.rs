@@ -13,6 +13,8 @@ use std::time::Duration;
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, ffi, frame};
 use ffmpeg_next as ffmpeg;
+#[cfg(test)]
+use network::lock;
 
 use super::{Broken, EPSILON, Keys, Media, Out, Start};
 use crate::Error;
@@ -22,8 +24,6 @@ use crate::media;
 use crate::mux::Muxer;
 use crate::segments::{Domain, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
-#[cfg(test)]
-use crate::sync::lock;
 use work::{Work, audio_work, video_work};
 
 /// Reads that fail partway, for the tests: a source's location, and how

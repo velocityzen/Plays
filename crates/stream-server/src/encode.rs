@@ -16,12 +16,12 @@ use ffmpeg::util::channel_layout::ChannelLayout;
 use ffmpeg::{Dictionary, Packet, Rational, frame, picture};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::Layout;
+use network::lock;
 
 use crate::Error;
 use crate::hdr;
 use crate::layer::Layer;
 use crate::profile::{AudioCodec, Hdr, VideoCodec};
-use crate::sync::lock;
 
 #[cfg(target_os = "macos")]
 #[path = "encode+macos.rs"]

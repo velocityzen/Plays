@@ -13,13 +13,14 @@ use std::time::Duration;
 use ffmpeg::ffi;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
+use network::lock;
 
 use crate::Error;
 use crate::media::{self, MediaInfo, Source};
 use crate::plan::{Plan, VideoPlan};
 use crate::playlist::Extent;
 use crate::profile::Container;
-use crate::sync::{self, lock};
+use crate::sync;
 
 /// The most segments a file is cut into, a week of six-second ones: a
 /// broken or crafted file can claim to last for ever.

@@ -7,11 +7,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Instant;
 
+use network::lock;
+
 use super::pipeline::{Pipeline, read_through};
 use super::{AHEAD, Broken, EPSILON, Keys, Media, Out, REACH, Start, WAIT, hand_over, wait_until};
 use crate::Error;
 use crate::segments::Domain;
-use crate::sync::{self, lock};
+use crate::sync;
 
 /// Segments a live playlist lists, and how many more are kept for players
 /// a little behind.

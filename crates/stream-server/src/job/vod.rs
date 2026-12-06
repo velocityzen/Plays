@@ -7,12 +7,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Instant;
 
+use network::lock;
+
 use super::pipeline::{Pipeline, read_through};
 use super::{AHEAD, Broken, EPSILON, Keys, Media, Out, REACH, Start, WAIT, hand_over, wait_until};
 use crate::Error;
 use crate::playlist;
 use crate::segments::{Cuts, Domain, Timeline};
-use crate::sync::{self, lock};
+use crate::sync;
 
 /// Segments kept behind the last one asked for, for players that ask twice.
 const BEHIND: usize = 4;

@@ -1,8 +1,9 @@
-//! Locks and waits that go on past a thread that panicked holding the lock:
-//! what it left is still served, or fails as a request.
+//! Waits and work that go on past a thread that panicked holding a lock
+//! (which `network::lock` locks): what it left is still served, or fails
+//! as a request.
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::Error;
@@ -19,11 +20,6 @@ pub(crate) fn unwound<T>(what: &str, work: impl FnOnce() -> Result<T, Error>) ->
             .unwrap_or("for no reason it gave");
         Err(Error::Source(format!("{what} stopped: {said}")))
     })
-}
-
-/// `mutex`, locked.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// `guard`, back once `changed` is rung.

@@ -18,6 +18,7 @@ use ffmpeg::codec::subtitle::Rect;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{CaptionPacket, SubtitleText};
+use network::lock;
 use subtitles::ass::{self, Defaults, Script};
 use subtitles::captions::{Captions, Cea708, Kind, Ordered, Video};
 use subtitles::demuxed::Demuxed;
@@ -31,7 +32,7 @@ use subtitles::{Fonts, Text};
 use crate::Error;
 use crate::media::{self, Source};
 use crate::segments::set_discard;
-use crate::sync::{self, lock};
+use crate::sync;
 
 /// A cue's end when its track doesn't say, in seconds after its start.
 const UNKNOWN_LENGTH: f64 = 4.0;

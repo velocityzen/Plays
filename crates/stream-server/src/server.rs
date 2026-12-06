@@ -16,6 +16,7 @@ use std::time::Duration;
 use ::hdr::ToneMapping;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
+use network::lock;
 use socket2::{Domain, Protocol, Socket, Type};
 
 use crate::adjust::Adjustments;
@@ -28,7 +29,6 @@ use crate::plan::{self, AudioPlan, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
 use crate::profile::{AudioCodec, Container, HLS_MIME, Profile, Segments};
 use crate::subtitles::{self, Reading, SubtitleSource};
-use crate::sync::lock;
 use crate::text::{DrawnText, TextDrawing};
 use crate::{Error, hvcc, segments};
 
