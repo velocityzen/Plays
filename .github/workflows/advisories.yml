@@ -1,0 +1,32 @@
+# Whether a locked crate has an advisory against it, a vulnerability,
+# unsound or unmaintained, that RustSec knows of (cargo-deny, deny.toml):
+# once a week, so one shows up between releases, and before a release
+# (release.yml), or run it by hand (Actions → Advisories). When it fails,
+# update the crate, or, where the advisory can't reach Plays, list it in
+# deny.toml with why.
+name: Advisories
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  advisories:
+    name: RustSec
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      - name: cargo-deny
+        run: cargo install --locked cargo-deny@0.22.3
+      - name: Advisories
+        run: cargo deny check advisories

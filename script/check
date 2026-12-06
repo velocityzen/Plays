@@ -4,8 +4,9 @@
 # formatting, clippy with every feature, the workspace's tests and the
 # updater's release tool's, no crate a future Rust rejects, gpui built for
 # Linux (on macOS, when that target and a C compiler for it are installed),
-# and cargo-deny's advisories (when it's installed). Runs them all, then
-# exits non-zero if any failed.
+# and no locked crate with an advisory against it (cargo-deny, deny.toml),
+# failing where cargo-deny isn't installed. Runs them all, then exits
+# non-zero if any failed.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 failed=()
@@ -58,7 +59,8 @@ fi
 if command -v cargo-deny >/dev/null; then
     check cargo deny check advisories
 else
-    echo "== skipped advisories: cargo install cargo-deny"
+    echo "== advisories: cargo-deny isn't installed: brew install cargo-deny, or cargo install --locked cargo-deny"
+    failed+=("advisories")
 fi
 if [ ${#failed[@]} -gt 0 ]; then
     printf 'failed: %s\n' "${failed[@]}"

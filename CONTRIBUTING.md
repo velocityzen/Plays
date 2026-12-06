@@ -100,8 +100,10 @@ cargo run -p airplay --example airplay -- list
 ```
 
 - `script/check`: formatting, clippy, the workspace's tests, the updater's
-  release tool's, what a future Rust rejects, gpui's Linux build,
-  cargo-deny's advisories.
+  release tool's, what a future Rust rejects, gpui's Linux build, and
+  RustSec's advisories against the locked crates, which need cargo-deny
+  (`brew install cargo-deny`); `deny.toml` lists those that can't reach
+  Plays, and why.
 - The engine tests need the `ffmpeg` tool, with libx264, libx265,
   libsvtav1, libvpx, libopus and libmp3lame. [docs/stream.md](docs/stream.md)
   lists what they play.

@@ -1,7 +1,8 @@
 # A tag VERSION pushed releases its commit for every OS. Run by hand
 # (Actions → Release → Run workflow, on the commit to release), it takes the
 # tag and the OS the release is for, or all, as a fix for one OS is. Either
-# runs the tests on macOS and Linux (test.yml), then builds each of the
+# runs the tests on macOS and Linux (test.yml) and checks the locked crates
+# against RustSec's advisories (advisories.yml), then builds each of the
 # OS's platforms, the macOS app and its DMG signed with the Developer ID,
 # notarized and stapled (sign-macos.yml, whose signing jobs alone have the
 # certificate), makes their update files (script/release-files) and
@@ -133,9 +134,17 @@ jobs:
       contents: read
     uses: ./.github/workflows/test.yml
 
+  # No crate with an advisory against it is released.
+  advisories:
+    name: Advisories
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/advisories.yml
+
   build:
     name: ${{ matrix.platform }}
-    needs: [check, test]
+    needs: [check, test, advisories]
     if: needs.check.outputs.linux == 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -171,7 +180,7 @@ jobs:
 
   sign-macos:
     name: macos-aarch64
-    needs: [check, test]
+    needs: [check, test, advisories]
     if: needs.check.outputs.macos == 'true'
     permissions:
       contents: read
