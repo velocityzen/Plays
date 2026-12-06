@@ -442,6 +442,18 @@ impl Worker {
     fn start(
         target: &dyn Target,
         device: &Device,
+        served: (Arc<Server>, Arc<AtomicBool>),
+        request: Request,
+        shared: Arc<Mutex<Shared>>,
+    ) -> Result<Self, Error> {
+        Self::made(target, device, served, request, shared)?.begin(device)
+    }
+
+    /// Connected to `device`, its cast served, and not yet told to play
+    /// it.
+    fn made(
+        target: &dyn Target,
+        device: &Device,
         (server, cancel): (Arc<Server>, Arc<AtomicBool>),
         request: Request,
         shared: Arc<Mutex<Shared>>,
@@ -482,23 +494,33 @@ impl Worker {
             shared,
         };
         worker.load.subtitles = worker.served_subtitles();
-        if let Err(err) = worker.session.load(&worker.load) {
-            worker.server.remove(&worker.cast);
-            let _ = worker.session.stop();
+        Ok(worker)
+    }
+
+    /// Have the device play the cast, unless the link was let go of while
+    /// it was made, which takes a while: it isn't served then.
+    fn begin(mut self, device: &Device) -> Result<Self, Error> {
+        if self.cancel.load(Ordering::Relaxed) {
+            self.server.remove(&self.cast);
+            return Err(Error::Failed("called off before it played".into()));
+        }
+        if let Err(err) = self.session.load(&self.load) {
+            self.server.remove(&self.cast);
+            let _ = self.session.stop();
             return Err(err);
         }
         {
-            let mut shared = worker.shared.lock();
-            shared.phase = on(&worker.cast);
-            shared.duration = worker.cast.duration();
+            let mut shared = self.shared.lock();
+            shared.phase = on(&self.cast);
+            shared.duration = self.cast.duration();
         }
         log::info!(
             "casting to {} ({}): {}",
             device.name,
             device.kind,
-            worker.cast.plan().describe()
+            self.cast.plan().describe()
         );
-        Ok(worker)
+        Ok(self)
     }
 
     /// Do what the block asks, and ask the device what it's doing, until

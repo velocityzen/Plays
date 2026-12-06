@@ -109,14 +109,7 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
 /// thread tells the block.
 pub(super) fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<Shared>>) {
     let server = Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
-    let shared = Arc::new(Mutex::new(Shared {
-        phase: Phase::Connecting,
-        status: None,
-        moving: false,
-        done: 0,
-        duration: None,
-        failure: None,
-    }));
+    let shared = connecting();
     let worker = Worker::start(
         fake,
         device,
@@ -125,6 +118,34 @@ pub(super) fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<S
         Arc::clone(&shared),
     );
     (worker.unwrap(), shared)
+}
+
+/// What the link's thread tells the block, as it starts.
+fn connecting() -> Arc<Mutex<Shared>> {
+    Arc::new(Mutex::new(Shared {
+        phase: Phase::Connecting,
+        status: None,
+        moving: false,
+        done: 0,
+        duration: None,
+        failure: None,
+    }))
+}
+
+/// A link let go of as its cast is made has the device play nothing.
+#[test]
+fn a_link_let_go_of_as_its_cast_is_made_has_the_device_play_nothing() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let server = Arc::new(Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let served = (Arc::clone(&server), Arc::clone(&cancel));
+    let worker = Worker::made(&fake, &device, served, request(), connecting()).unwrap();
+    assert_eq!(server.casts().len(), 1);
+    cancel.store(true, Ordering::Relaxed);
+    assert!(worker.begin(&device).is_err());
+    assert!(loaded_from(&fake, &device).is_empty(), "told to play it");
+    assert!(server.casts().is_empty(), "still served");
 }
 
 /// The clip to cast, from the start, playing.
