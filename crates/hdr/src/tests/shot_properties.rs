@@ -17,16 +17,21 @@ fn unit(tc: &TestCase) -> f32 {
 /// Any curve an RPU could give, its trims for up to more displays than
 /// a curve keeps.
 fn curve(tc: &TestCase) -> ShotCurve {
+    curve_after(tc, &[])
+}
+
+/// Any curve an RPU could give whose trims start with `first`, then any
+/// for up to more displays than a curve keeps.
+fn curve_after(tc: &TestCase, first: &[Trim]) -> ShotCurve {
     let count = tc.draw(
         gs::integers::<usize>()
             .min_value(0)
             .max_value(MOST_TRIMS + 2),
     );
-    let trims: Vec<Trim> = (0..count)
-        .map(|_| Trim {
-            target: code(tc),
-            codes: std::array::from_fn(|_| code(tc)),
-        })
+    let trims: Vec<Trim> = first
+        .iter()
+        .copied()
+        .chain((0..count).map(|_| trim(tc, 0)))
         .collect();
     ShotCurve::new(
         std::array::from_fn(|_| code(tc)),
@@ -34,6 +39,14 @@ fn curve(tc: &TestCase) -> ShotCurve {
         code(tc),
         &trims,
     )
+}
+
+/// Any trim, for a display whose peak is `least` or brighter.
+fn trim(tc: &TestCase, least: u16) -> Trim {
+    Trim {
+        target: tc.draw(gs::integers::<u16>().min_value(least).max_value(4095)),
+        codes: std::array::from_fn(|_| code(tc)),
+    }
 }
 
 /// A screen's peak, in nits: from a dim one to PQ's peak.
@@ -83,17 +96,25 @@ fn untrimmed_the_curve_takes_the_shots_darkest_to_its_first_anchor(tc: TestCase)
 
 #[hegel::test]
 fn on_a_trims_own_display_the_trims_are_its_own(tc: TestCase) {
-    let curve = curve(&tc);
-    tc.assume(!curve.trims().is_empty());
+    // The dimmest display of a nit or more, so one of those always has
+    // trims, where assuming a curve had them rejected too many.
+    let lit = (0..=4095)
+        .find(|&code| crate::pq_to_nits(f32::from(code) / 4095.0) >= 1.0)
+        .unwrap();
+    let curve = curve_after(&tc, &[trim(&tc, lit)]);
+    let lit: Vec<&Trim> = curve
+        .trims()
+        .iter()
+        .filter(|trim| trim.target >= lit)
+        .collect();
     let index = tc.draw(
         gs::integers::<usize>()
             .min_value(0)
-            .max_value(curve.trims().len() - 1),
+            .max_value(lit.len() - 1),
     );
-    let values = curve.trims()[index].values();
+    let values = lit[index].values();
     // A display whose PQ signal is the trims' own.
     let nits = crate::pq_to_nits(values[0]);
-    tc.assume(nits >= 1.0);
     let fitted = curve.fitted(nits);
     for (got, want) in fitted.trims.iter().zip(&values[1..]) {
         assert!(
