@@ -9,7 +9,7 @@
 
 ### Video with alpha
 - **See-through video shows as it's meant to**: ProRes 4444 and other video with alpha shows over a grey checkerboard, as image editors show it, where its alpha was dropped before. Settings → Video → Transparency picks the checkerboard, a color, or See-through, which shows what's behind the window there and all around the picture, with no black bars.
-- **Panels over see-through video let what's behind the window through**: the controls, console, notes and menus darken and tint what shows through them, as they do the video, where they were solid black. Frosted panels frost it, on macOS and under KDE Plasma on Linux; the other looks show it sharp.
+- **Panels over see-through video let what's behind the window through**: the controls, console, notes and menus darken and tint what shows through them, as they do the video, where they were solid black. Frosted and Tint panels frost it, on macOS and under KDE Plasma on Linux. Glass and Glow panels lay macOS's own glass over it, which bends it along their edges, on macOS 26 and later; elsewhere they show it sharp.
 - **Screenshots keep the alpha**: a screenshot of video with alpha is a PNG with its alpha, even with JPEG picked in Settings, from the app and `plays screenshot`. A `.jpg` named with `-o` gets the picture over black.
 
 ### Shortcuts

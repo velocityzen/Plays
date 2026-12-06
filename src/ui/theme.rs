@@ -310,12 +310,15 @@ pub mod overlay {
 /// How panels over the video show it through them, by the look Settings
 /// pick (see `gpui::BackdropStyle`).
 pub mod backdrop {
-    use gpui::{BackdropStyle, hsla, px};
+    use gpui::{BackdropStyle, Behind, hsla, px};
 
     use super::PanelLook;
 
     /// The backdrop for a look; none for plain, whose panels are
-    /// `overlay::scrim()`.
+    /// `overlay::scrim()`. Over a see-through window each has the system do
+    /// to what's behind it what it does to the picture, as near as the
+    /// system can: Frosted and Tint blur it, and Glass and Glow lay the
+    /// system's glass over it, which bends it along its edge.
     pub fn for_look(look: PanelLook) -> Option<BackdropStyle> {
         let glass = BackdropStyle {
             blur: px(3.),
@@ -325,11 +328,11 @@ pub mod backdrop {
             refraction: px(5.),
             edge: px(6.),
             rim: 0.55,
+            behind: Behind::Glass,
             ..Default::default()
         };
         let style = match look {
             PanelLook::Plain => return None,
-            // What's behind a see-through window frosted too.
             PanelLook::Frosted => BackdropStyle {
                 blur: px(24.),
                 saturation: 1.4,
@@ -337,7 +340,7 @@ pub mod backdrop {
                 tint: hsla(0., 0., 0., 0.15),
                 edge: px(10.),
                 rim: 0.12,
-                blur_behind: true,
+                behind: Behind::Blurred,
                 ..Default::default()
             },
             PanelLook::Glass => glass,
@@ -348,11 +351,14 @@ pub mod backdrop {
                 halo: px(18.),
                 ..glass
             },
+            // What's behind a see-through window blurred, as near as the
+            // system comes to its colors around.
             PanelLook::Tint => BackdropStyle {
                 average: 1.,
                 saturation: 1.5,
                 brightness: 0.45,
                 tint: hsla(0., 0., 0., 0.1),
+                behind: Behind::Blurred,
                 ..Default::default()
             },
         };

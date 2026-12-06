@@ -1,12 +1,13 @@
 use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
 use crate::{
-    AnyWindowHandle, BlurredRegion, Bounds, Capslock, DisplayLink, ExternalPaths, FileDropEvent,
-    ForegroundExecutor, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    SharedString, Size, SystemWindowTab, Timer, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowKind, WindowParams, dispatch_get_main_queue,
-    dispatch_sys::dispatch_async_f, platform::PlatformInputHandler, point, px, size,
+    AnyWindowHandle, Behind, BehindRegion, Bounds, Capslock, DisplayLink, ExternalPaths,
+    FileDropEvent, ForegroundExecutor, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformWindow, Point, PromptButton, PromptLevel,
+    RequestFrameOptions, SharedString, Size, SystemWindowTab, Timer, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
+    dispatch_get_main_queue, dispatch_sys::dispatch_async_f, platform::PlatformInputHandler, point,
+    px, size,
 };
 use block::ConcreteBlock;
 use cocoa::{
@@ -438,9 +439,12 @@ struct MacWindowState {
     // time: the next step presents it again.
     frame_left_out: bool,
     // Plays: a view under `native_view` for each region where what's
-    // behind the window is blurred (`set_blurred_regions`), held by the
+    // behind the window is blurred (`set_behind_regions`), held by the
     // content view.
     blur_views: Vec<id>,
+    // Plays: and one of the system's glass for each under glass, where
+    // the system has glass.
+    glass_views: Vec<id>,
     move_tab_to_new_window_callback: Option<Box<dyn FnMut()>>,
     merge_all_windows_callback: Option<Box<dyn FnMut()>>,
     select_next_tab_callback: Option<Box<dyn FnMut()>>,
@@ -759,6 +763,7 @@ impl MacWindow {
                 leaving_fullscreen: false,
                 frame_left_out: false,
                 blur_views: Vec::new(),
+                glass_views: Vec::new(),
                 move_tab_to_new_window_callback: None,
                 merge_all_windows_callback: None,
                 select_next_tab_callback: None,
@@ -1588,61 +1593,24 @@ impl PlatformWindow for MacWindow {
         this.renderer.draw(scene);
     }
 
-    fn set_blurred_regions(&self, regions: &[BlurredRegion]) {
+    fn set_behind_regions(&self, regions: &[BehindRegion]) {
         let mut this = self.0.lock();
+        let this = &mut *this;
         unsafe {
             let content_view = this.native_window.contentView();
             let height = NSView::bounds(content_view).size.height;
             // In step with the frame drawn next, not animated.
             let _: () = msg_send![class!(CATransaction), begin];
             let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
-            while this.blur_views.len() > regions.len() {
-                if let Some(view) = this.blur_views.pop() {
-                    NSView::removeFromSuperview(view);
-                }
-            }
-            for (at, region) in regions.iter().enumerate() {
-                let view = match this.blur_views.get(at) {
-                    Some(&view) => view,
-                    None => {
-                        // Colorless, as the window's whole blur is.
-                        let view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
-                        let view = NSView::initWithFrame_(
-                            view,
-                            NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.)),
-                        );
-                        view.setWantsLayer(YES);
-                        let _: () = msg_send![
-                            content_view,
-                            addSubview: view
-                            positioned: NSWindowOrderingMode::NSWindowBelow
-                            relativeTo: this.native_view.as_ptr()
-                        ];
-                        let _: () = msg_send![view, release];
-                        this.blur_views.push(view);
-                        view
-                    }
-                };
-                let (frame, radius, corners) = blurred_view_frame(region, height);
-                let _: () = msg_send![view, setFrame: frame];
-                let _: () = msg_send![view, setAlphaValue: f64::from(region.opacity)];
-                let layer: id = msg_send![view, layer];
-                if layer.is_null() {
-                    continue;
-                }
-                let _: () = msg_send![layer, setCornerRadius: radius];
-                let _: () = msg_send![layer, setMaskedCorners: corners];
-                let _: () = msg_send![layer, setMasksToBounds: YES];
-                let curves: BOOL = msg_send![layer, respondsToSelector: sel!(setCornerCurve:)];
-                if curves == YES {
-                    let curve = if region.corner_smoothing > 0. {
-                        "continuous"
-                    } else {
-                        "circular"
-                    };
-                    let _: () = msg_send![layer, setCornerCurve: ns_string(curve)];
-                }
-            }
+            place_behind(
+                &mut this.blur_views,
+                &mut this.glass_views,
+                regions,
+                content_view,
+                this.native_view.as_ptr() as id,
+                height,
+                glass_class(),
+            );
             let _: () = msg_send![class!(CATransaction), commit];
         }
     }
@@ -2861,12 +2829,140 @@ unsafe fn display_id_for_screen(screen: id) -> CGDirectDisplayID {
     }
 }
 
-/// Plays: where a view blurring what's behind the window in `region` goes
-/// in a content view `height` points tall, which counts up from its
-/// bottom; the radius its layer rounds corners by, the largest of
-/// `region`'s, at most half its shorter side; and which corners it rounds,
-/// as a `CACornerMask`: those `region` rounds.
-fn blurred_view_frame(region: &BlurredRegion, height: f64) -> (NSRect, f64, NSUInteger) {
+/// Plays: the regions of `regions` blurred, and those under glass where the
+/// system has it (`glass`), which elsewhere are left sharp.
+fn split_behind(regions: &[BehindRegion], glass: bool) -> (Vec<&BehindRegion>, Vec<&BehindRegion>) {
+    let blurred = (regions.iter())
+        .filter(|region| region.behind == Behind::Blurred)
+        .collect();
+    let glassed = (regions.iter())
+        .filter(|region| glass && region.behind == Behind::Glass)
+        .collect();
+    (blurred, glassed)
+}
+
+/// Plays: views under `below` in `content_view`, `height` points tall, over
+/// what's behind the window in `regions`: a blur for each one blurred, kept
+/// in `blur_views`, and the system's glass, `glass`, where there's any,
+/// for each one under glass, kept in `glass_views`.
+unsafe fn place_behind(
+    blur_views: &mut Vec<id>,
+    glass_views: &mut Vec<id>,
+    regions: &[BehindRegion],
+    content_view: id,
+    below: id,
+    height: f64,
+    glass: Option<&Class>,
+) {
+    let (blurred, glassed) = split_behind(regions, glass.is_some());
+    unsafe {
+        let make = || new_blurred_view();
+        place_behind_views(blur_views, &blurred, content_view, below, height, &make);
+        if let Some(glass) = glass {
+            let make = || new_glass_view(glass);
+            place_behind_views(glass_views, &glassed, content_view, below, height, &make);
+        }
+    }
+}
+
+/// Plays: the system's glass, on macOS 26 and later.
+fn glass_class() -> Option<&'static Class> {
+    Class::get("NSGlassEffectView")
+}
+
+/// Plays: a view blurring what's behind the window, colorless, as the
+/// window's whole blur is, its layer's corners to be rounded.
+unsafe fn new_blurred_view() -> id {
+    unsafe {
+        let view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
+        let view =
+            NSView::initWithFrame_(view, NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.)));
+        view.setWantsLayer(YES);
+        view
+    }
+}
+
+/// Plays: a view of the system's glass, `class`, clear, the least frosted
+/// of its styles, as a panel over video is.
+unsafe fn new_glass_view(class: &Class) -> id {
+    unsafe {
+        let view: id = msg_send![class, alloc];
+        let view =
+            NSView::initWithFrame_(view, NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.)));
+        // `NSGlassEffectViewStyleClear`.
+        let _: () = msg_send![view, setStyle: 1 as NSInteger];
+        view
+    }
+}
+
+/// Plays: a view for each of `regions` under `below` in `content_view`,
+/// `height` tall, in order, made by `make` where there are too few and
+/// those left over taken away, each where its region is, faded as it is
+/// and its corners rounded as they are: a glass view's all by the largest,
+/// as it takes one radius, a blurred view's layer's each by its own.
+unsafe fn place_behind_views(
+    views: &mut Vec<id>,
+    regions: &[&BehindRegion],
+    content_view: id,
+    below: id,
+    height: f64,
+    make: &dyn Fn() -> id,
+) {
+    unsafe {
+        while views.len() > regions.len() {
+            if let Some(view) = views.pop() {
+                NSView::removeFromSuperview(view);
+            }
+        }
+        for (at, region) in regions.iter().enumerate() {
+            let view = match views.get(at) {
+                Some(&view) => view,
+                None => {
+                    let view = make();
+                    let _: () = msg_send![
+                        content_view,
+                        addSubview: view
+                        positioned: NSWindowOrderingMode::NSWindowBelow
+                        relativeTo: below
+                    ];
+                    let _: () = msg_send![view, release];
+                    views.push(view);
+                    view
+                }
+            };
+            let (frame, radius, corners) = behind_view_frame(region, height);
+            let _: () = msg_send![view, setFrame: frame];
+            let _: () = msg_send![view, setAlphaValue: f64::from(region.opacity)];
+            if region.behind == Behind::Glass {
+                let _: () = msg_send![view, setCornerRadius: radius];
+                continue;
+            }
+            let layer: id = msg_send![view, layer];
+            if layer.is_null() {
+                continue;
+            }
+            let _: () = msg_send![layer, setCornerRadius: radius];
+            let _: () = msg_send![layer, setMaskedCorners: corners];
+            let _: () = msg_send![layer, setMasksToBounds: YES];
+            let curves: BOOL = msg_send![layer, respondsToSelector: sel!(setCornerCurve:)];
+            if curves == YES {
+                let curve = if region.corner_smoothing > 0. {
+                    "continuous"
+                } else {
+                    "circular"
+                };
+                let _: () = msg_send![layer, setCornerCurve: ns_string(curve)];
+            }
+        }
+    }
+}
+
+/// Plays: where a view over what's behind the window in `region` goes in a
+/// content view `height` points tall, which counts up from its bottom; the
+/// radius it rounds corners by, the largest of `region`'s, at most half its
+/// shorter side; and which corners it rounds, as a `CACornerMask`: those
+/// `region` rounds.
+fn behind_view_frame(region: &BehindRegion, height: f64) -> (NSRect, f64, NSUInteger) {
     let bounds = region.bounds;
     let (width, tall) = (
         f64::from(bounds.size.width.0),
@@ -3072,23 +3168,24 @@ mod tests {
     use super::*;
     use crate::{Bounds, Corners, point, px, size};
 
-    fn region(corner_radii: Corners<Pixels>) -> BlurredRegion {
-        BlurredRegion {
+    fn region(corner_radii: Corners<Pixels>) -> BehindRegion {
+        BehindRegion {
             bounds: Bounds::new(point(px(20.), px(30.)), size(px(100.), px(50.))),
             corner_radii,
             corner_smoothing: 0.,
             opacity: 1.,
+            behind: Behind::Blurred,
         }
     }
 
     #[test]
-    fn a_blurred_view_is_placed_from_the_bottom_with_its_rounded_corners_masked() {
+    fn a_view_behind_is_placed_from_the_bottom_with_its_rounded_corners_masked() {
         let top = Corners {
             top_left: px(6.),
             top_right: px(8.),
             ..Default::default()
         };
-        let (frame, radius, mask) = blurred_view_frame(&region(top), 300.);
+        let (frame, radius, mask) = behind_view_frame(&region(top), 300.);
         assert_eq!(
             (
                 frame.origin.x,
@@ -3109,13 +3206,182 @@ mod tests {
         for (round, bit) in alone.into_iter().zip([1, 2, 4, 8]) {
             let mut corners = Corners::default();
             round(&mut corners);
-            let (_, radius, mask) = blurred_view_frame(&region(corners), 300.);
+            let (_, radius, mask) = behind_view_frame(&region(corners), 300.);
             assert_eq!((radius, mask), (4., bit));
         }
         // No more than half its shorter side.
-        let (_, radius, mask) = blurred_view_frame(&region(Corners::all(px(40.))), 300.);
+        let (_, radius, mask) = behind_view_frame(&region(Corners::all(px(40.))), 300.);
         assert_eq!((radius, mask), (25., 15));
-        let (_, radius, mask) = blurred_view_frame(&region(Corners::default()), 300.);
+        let (_, radius, mask) = behind_view_frame(&region(Corners::default()), 300.);
         assert_eq!((radius, mask), (0., 0));
+    }
+
+    #[test]
+    fn regions_under_glass_get_glass_where_the_system_has_it_and_blurred_ones_a_blur() {
+        let blurred = region(Corners::default());
+        let glass = BehindRegion {
+            behind: Behind::Glass,
+            ..region(Corners::all(px(4.)))
+        };
+        let regions = [glass.clone(), blurred.clone(), glass.clone()];
+        assert_eq!(
+            split_behind(&regions, true),
+            (vec![&blurred], vec![&glass, &glass])
+        );
+        assert_eq!(split_behind(&regions, false), (vec![&blurred], vec![]));
+    }
+
+    /// The system's glass, or none and why, to skip a test.
+    fn glass() -> Option<&'static Class> {
+        let glass = glass_class();
+        if glass.is_none() {
+            eprintln!("skipped: no NSGlassEffectView, which macOS 26 brought");
+        }
+        glass
+    }
+
+    #[test]
+    fn a_glass_view_is_the_systems_clear_glass() {
+        let Some(class) = glass() else { return };
+        unsafe {
+            let view = new_glass_view(class);
+            let is: BOOL = msg_send![view, isKindOfClass: class];
+            let style: NSInteger = msg_send![view, style];
+            assert_eq!((is, style), (YES, 1));
+            let _: () = msg_send![view, release];
+        }
+    }
+
+    #[test]
+    fn views_behind_follow_their_regions_under_the_content_and_go_with_them() {
+        let Some(class) = glass() else { return };
+        unsafe {
+            let zero = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
+            let content: id = msg_send![class!(NSView), alloc];
+            let content = NSView::initWithFrame_(content, zero);
+            let drawn: id = msg_send![class!(NSView), alloc];
+            let drawn = NSView::initWithFrame_(drawn, zero);
+            let _: () = msg_send![content, addSubview: drawn];
+            let subviews = || -> Vec<id> {
+                let views: id = msg_send![content, subviews];
+                (0..NSArray::count(views))
+                    .map(|at| NSArray::objectAtIndex(views, at))
+                    .collect()
+            };
+            let mut views = Vec::new();
+            let glass = BehindRegion {
+                behind: Behind::Glass,
+                opacity: 0.5,
+                ..region(Corners::all(px(8.)))
+            };
+            let moved = BehindRegion {
+                bounds: Bounds::new(point(px(60.), px(10.)), size(px(30.), px(20.))),
+                ..glass
+            };
+            let place = |views: &mut Vec<id>, regions: &[&BehindRegion]| {
+                place_behind_views(views, regions, content, drawn, 300., &|| {
+                    new_glass_view(class)
+                })
+            };
+            place(&mut views, &[&glass, &moved]);
+            assert_eq!(views.len(), 2);
+            // Under what's drawn, in order.
+            assert_eq!(subviews(), [views[0], views[1], drawn]);
+            for (view, region) in views.iter().zip([&glass, &moved]) {
+                let frame: NSRect = msg_send![*view, frame];
+                let (want, radius, _) = behind_view_frame(region, 300.);
+                assert_eq!(
+                    (
+                        frame.origin.x,
+                        frame.origin.y,
+                        frame.size.width,
+                        frame.size.height
+                    ),
+                    (
+                        want.origin.x,
+                        want.origin.y,
+                        want.size.width,
+                        want.size.height
+                    )
+                );
+                let alpha: f64 = msg_send![*view, alphaValue];
+                let round: f64 = msg_send![*view, cornerRadius];
+                assert_eq!((alpha, round), (0.5, radius));
+            }
+            // One fewer: the last goes, the first is kept and moved.
+            let first = views[0];
+            place(&mut views, &[&moved]);
+            assert_eq!(views, [first]);
+            assert_eq!(subviews(), [first, drawn]);
+            let frame: NSRect = msg_send![first, frame];
+            assert_eq!((frame.origin.x, frame.origin.y), (60., 270.));
+            place(&mut views, &[]);
+            assert!(views.is_empty());
+            assert_eq!(subviews(), [drawn]);
+            let _: () = msg_send![drawn, release];
+            let _: () = msg_send![content, release];
+        }
+    }
+
+    #[test]
+    fn a_region_blurred_gets_a_blur_and_one_under_glass_the_systems_glass() {
+        unsafe {
+            let zero = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
+            let content: id = msg_send![class!(NSView), alloc];
+            let content = NSView::initWithFrame_(content, zero);
+            let drawn: id = msg_send![class!(NSView), alloc];
+            let drawn = NSView::initWithFrame_(drawn, zero);
+            let _: () = msg_send![content, addSubview: drawn];
+            let blurred = region(Corners::all(px(4.)));
+            let glass = BehindRegion {
+                behind: Behind::Glass,
+                ..region(Corners::all(px(6.)))
+            };
+            let regions = [blurred.clone(), glass, blurred];
+            let (mut blurs, mut glasses) = (Vec::new(), Vec::new());
+            let system = glass_class();
+            place_behind(
+                &mut blurs,
+                &mut glasses,
+                &regions,
+                content,
+                drawn,
+                300.,
+                system,
+            );
+            assert_eq!(blurs.len(), 2);
+            for view in &blurs {
+                let is: BOOL = msg_send![*view, isKindOfClass: class!(NSVisualEffectView)];
+                let layer: id = msg_send![*view, layer];
+                let round: f64 = msg_send![layer, cornerRadius];
+                assert_eq!((is, round), (YES, 4.));
+            }
+            match system {
+                Some(class) => {
+                    assert_eq!(glasses.len(), 1);
+                    let is: BOOL = msg_send![glasses[0], isKindOfClass: class];
+                    let round: f64 = msg_send![glasses[0], cornerRadius];
+                    assert_eq!((is, round), (YES, 6.));
+                }
+                None => {
+                    eprintln!("skipped the glass: no NSGlassEffectView, which macOS 26 brought");
+                    assert!(glasses.is_empty());
+                }
+            }
+            // Where the system has no glass, none.
+            let (mut blurs, mut glasses) = (Vec::new(), Vec::new());
+            place_behind(
+                &mut blurs,
+                &mut glasses,
+                &regions,
+                content,
+                drawn,
+                300.,
+                None,
+            );
+            assert_eq!((blurs.len(), glasses.len()), (2, 0));
+            let _: () = msg_send![drawn, release];
+            let _: () = msg_send![content, release];
+        }
     }
 }

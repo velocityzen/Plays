@@ -2154,8 +2154,9 @@ struct Backdrop {
     glow: f32,
     halo: f32,
     opacity: f32,
-    // 1 where the system blurs what's behind the window under it.
-    blur_behind: u32,
+    // What the system does to what's behind the window under it: 1 blurs
+    // it, 2 lays glass over it (`Behind::code`).
+    behind: u32,
 }
 var<storage, read> b_backdrops: array<Backdrop>;
 var t_backdrop0: texture_2d<f32>;

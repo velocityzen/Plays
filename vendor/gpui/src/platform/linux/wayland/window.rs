@@ -25,7 +25,7 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 
 use crate::{
-    AnyWindowHandle, BlurredRegion, Bounds, Corners, Decorations, DisplayId, Globals, GpuSpecs,
+    AnyWindowHandle, BehindRegion, Bounds, Corners, Decorations, DisplayId, Globals, GpuSpecs,
     Modifiers, Output, Pixels, PlatformDisplay, PlatformInput, Point, PromptButton, PromptLevel,
     RequestFrameOptions, ResizeEdge, ScaledPixels, Size, Tiling, WaylandClientStatePtr,
     WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
@@ -102,8 +102,9 @@ pub struct WaylandWindowState {
     input_handler: Option<PlatformInputHandler>,
     decorations: WindowDecorations,
     background_appearance: WindowBackgroundAppearance,
-    // Plays: where what's behind it is blurred, unless it's blurred whole.
-    blurred_regions: Vec<BlurredRegion>,
+    // Plays: where what's behind it is blurred or under glass, as its
+    // backdrops ask, unless it's blurred whole.
+    behind_regions: Vec<BehindRegion>,
     fullscreen: bool,
     maximized: bool,
     tiling: Tiling,
@@ -180,7 +181,7 @@ impl WaylandWindowState {
             input_handler: None,
             decorations: WindowDecorations::Client,
             background_appearance: WindowBackgroundAppearance::Opaque,
-            blurred_regions: Vec::new(),
+            behind_regions: Vec::new(),
             fullscreen: false,
             maximized: false,
             tiling: Tiling::default(),
@@ -1051,9 +1052,9 @@ impl PlatformWindow for WaylandWindow {
         self.0.callbacks.borrow_mut().appearance_changed = Some(callback);
     }
 
-    fn set_blurred_regions(&self, regions: &[BlurredRegion]) {
+    fn set_behind_regions(&self, regions: &[BehindRegion]) {
         let mut state = self.borrow_mut();
-        state.blurred_regions = regions.to_vec();
+        state.behind_regions = regions.to_vec();
         update_blur(&mut state);
     }
 
@@ -1189,14 +1190,14 @@ fn update_window(mut state: RefMut<WaylandWindowState>) {
 }
 
 /// Plays: KWin blurs what's behind the whole window if it's blurred, else
-/// where its backdrops ask for it (`set_blurred_regions`), else nowhere.
+/// where its backdrops ask for a blur (`set_behind_regions`), else nowhere.
 fn update_blur(state: &mut WaylandWindowState) {
     let Some(blur_manager) = state.globals.blur_manager.clone() else {
         return;
     };
     let whole = state.background_appearance == WindowBackgroundAppearance::Blurred;
     // In the surface's own coordinates, its logical pixels.
-    let rects = BlurredRegion::kwin_rects(&state.blurred_regions, 1.);
+    let rects = BehindRegion::kwin_rects(&state.behind_regions, 1.);
     if !whole && rects.is_empty() {
         // It probably doesn't hurt to clear the blur for opaque windows
         blur_manager.unset(&state.surface);

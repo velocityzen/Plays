@@ -907,11 +907,11 @@ impl VisualTestContext {
         self.test_window(self.window).moves()
     }
 
-    /// Plays: where the window was last asked to blur what's behind it,
-    /// under backdrops that ask for it while it's see-through (see
-    /// `BlurredRegion`).
-    pub fn blurred_regions(&self) -> Vec<crate::BlurredRegion> {
-        self.test_window(self.window).blurred_regions()
+    /// Plays: where the window was last asked to blur what's behind it or
+    /// lay glass over it, under backdrops that ask for it while it's
+    /// see-through (see `BehindRegion`).
+    pub fn behind_regions(&self) -> Vec<crate::BehindRegion> {
+        self.test_window(self.window).behind_regions()
     }
 
     /// Plays: whether the window was minimized, as

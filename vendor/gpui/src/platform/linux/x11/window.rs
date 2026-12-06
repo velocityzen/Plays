@@ -3,7 +3,7 @@ use x11rb::connection::RequestConnection;
 
 use crate::platform::blade::{BladeContext, BladeRenderer, BladeSurfaceConfig};
 use crate::{
-    AnyWindowHandle, BlurredRegion, Bounds, Decorations, DevicePixels, DisplayId,
+    AnyWindowHandle, BehindRegion, Bounds, Decorations, DevicePixels, DisplayId,
     ForegroundExecutor, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
     ResizeEdge, ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance,
@@ -1621,10 +1621,10 @@ impl PlatformWindow for X11Window {
         self.0.callbacks.borrow_mut().appearance_changed = Some(callback);
     }
 
-    fn set_blurred_regions(&self, regions: &[BlurredRegion]) {
+    fn set_behind_regions(&self, regions: &[BehindRegion]) {
         let mut state = self.0.state.borrow_mut();
         // Other window managers don't read it.
-        let rects = BlurredRegion::kwin_rects(regions, state.scale_factor);
+        let rects = BehindRegion::kwin_rects(regions, state.scale_factor);
         if rects == state.blurred_rects {
             return;
         }

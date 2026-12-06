@@ -2,11 +2,11 @@
 use crate::Inspector;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncApp, AsyncWindowContext, AvailableSpace, Backdrop, BackdropStyle, Background, Blur,
-    BlurredRegion, BorderStyle, Bounds, BoxShadow, Capslock, ContentTransform, Context, Corners,
-    CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree,
-    DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global,
-    GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext,
+    AsyncApp, AsyncWindowContext, AvailableSpace, Backdrop, BackdropStyle, Background,
+    BehindRegion, Blur, BorderStyle, Bounds, BoxShadow, Capslock, ContentTransform, Context,
+    Corners, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
+    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
+    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero, KeyBinding, KeyContext,
     KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers,
     ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent,
     Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
@@ -965,8 +965,8 @@ pub struct Window {
     /// Plays: see `background_appearance`.
     background_appearance: WindowBackgroundAppearance,
     /// Plays: where the platform was last asked to blur what's behind the
-    /// window (see `update_blurred_regions`).
-    blurred_regions: Vec<BlurredRegion>,
+    /// window or lay glass over it (see `update_behind_regions`).
+    behind_regions: Vec<BehindRegion>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     inspector: Option<Entity<Inspector>>,
 }
@@ -1329,7 +1329,7 @@ impl Window {
             client_inset: None,
             client_corner_radius: None,
             background_appearance: window_background,
-            blurred_regions: Vec::new(),
+            behind_regions: Vec::new(),
             image_cache_stack: Vec::new(),
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
@@ -2082,25 +2082,25 @@ impl Window {
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         self.needs_present.set(true);
-        self.update_blurred_regions();
+        self.update_behind_regions();
 
         ArenaClearNeeded
     }
 
-    /// Plays: a see-through window has the system blur what's behind it
-    /// under backdrops that ask it to, from the frame just drawn, which is
-    /// presented next.
-    fn update_blurred_regions(&mut self) {
+    /// Plays: a see-through window has the system blur what's behind it, or
+    /// lay glass over it, under backdrops that ask it to, from the frame
+    /// just drawn, which is presented next.
+    fn update_behind_regions(&mut self) {
         let regions = if self.background_appearance == WindowBackgroundAppearance::Transparent {
             self.rendered_frame
                 .scene
-                .blurred_regions(self.scale_factor())
+                .behind_regions(self.scale_factor())
         } else {
             Vec::new()
         };
-        if self.blurred_regions != regions {
-            self.platform_window.set_blurred_regions(&regions);
-            self.blurred_regions = regions;
+        if self.behind_regions != regions {
+            self.platform_window.set_behind_regions(&regions);
+            self.behind_regions = regions;
         }
     }
 
@@ -3632,7 +3632,7 @@ impl Window {
                     glow: backdrop.glow,
                     halo: unscale(backdrop.halo),
                     opacity: backdrop.opacity,
-                    blur_behind: backdrop.blur_behind != 0,
+                    behind: backdrop.behind(),
                 };
                 (bounds, style)
             })

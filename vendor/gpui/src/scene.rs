@@ -1392,7 +1392,8 @@ pub(crate) enum PrimitiveBatch<'a> {
 /// of the colors around it (see `Styled::backdrop`). Where the window
 /// under it is clear, as see-through, what's behind the window shows
 /// through it, as much as its brightness and tint let it, sharp unless it
-/// asks the system to blur it (`blur_behind`), and nothing glows.
+/// asks the system to blur it or lay its glass under it (`behind`), and
+/// nothing glows.
 /// Renderers that can't read back what they drew (Windows) leave it out.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BackdropStyle {
@@ -1425,11 +1426,45 @@ pub struct BackdropStyle {
     pub halo: Pixels,
     /// How far it covers what's under it.
     pub opacity: f32,
-    /// Whether what's behind the window, where it shows through, is
-    /// blurred by the system, where the system can: on macOS, and on Linux
-    /// under KWin (see `BlurredRegion`).
+    /// What the system does to what's behind the window, where it shows
+    /// through, where the system can (see `Behind`, `BehindRegion`).
     #[serde(default)]
-    pub blur_behind: bool,
+    pub behind: Behind,
+}
+
+/// Plays: what the system does to what's behind a see-through window, under
+/// a backdrop, where it shows through (`BackdropStyle::behind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Behind {
+    /// Nothing: it shows sharp, darkened and tinted as the backdrop is.
+    #[default]
+    Sharp,
+    /// It's blurred: on macOS, and on Linux under KWin.
+    Blurred,
+    /// The system's glass is laid under the backdrop, bending what's behind
+    /// along its edge, softening it and catching the light: on macOS 26
+    /// and later. Elsewhere it shows sharp.
+    Glass,
+}
+
+impl Behind {
+    /// It as a backdrop primitive keeps it.
+    fn code(self) -> u32 {
+        match self {
+            Self::Sharp => 0,
+            Self::Blurred => 1,
+            Self::Glass => 2,
+        }
+    }
+
+    /// The one a backdrop primitive keeps as `code`.
+    fn of_code(code: u32) -> Self {
+        match code {
+            1 => Self::Blurred,
+            2 => Self::Glass,
+            _ => Self::Sharp,
+        }
+    }
 }
 
 impl Default for BackdropStyle {
@@ -1446,7 +1481,7 @@ impl Default for BackdropStyle {
             glow: 0.,
             halo: Pixels::ZERO,
             opacity: 1.,
-            blur_behind: false,
+            behind: Behind::Sharp,
         }
     }
 }
@@ -1480,10 +1515,11 @@ pub(crate) struct Backdrop {
     pub glow: f32,
     pub halo: ScaledPixels,
     pub opacity: f32,
-    /// 1 where what's behind the window is blurred under it, for the
-    /// platform (`Scene::blurred_regions`), which shaders don't read. It
-    /// keeps the size a multiple of 8, as WGSL lays the struct out.
-    pub blur_behind: u32,
+    /// What the system does to what's behind the window under it, as
+    /// `Behind::code` numbers it, for the platform
+    /// (`Scene::behind_regions`), which shaders don't read. It keeps the
+    /// size a multiple of 8, as WGSL lays the struct out.
+    pub behind: u32,
 }
 
 impl From<Backdrop> for Primitive {
@@ -1525,8 +1561,13 @@ impl Backdrop {
             glow: style.glow,
             halo: halo.scale(scale_factor),
             opacity: style.opacity * opacity,
-            blur_behind: u32::from(style.blur_behind),
+            behind: style.behind.code(),
         }
+    }
+
+    /// What the system does to what's behind the window under it.
+    pub(crate) fn behind(&self) -> Behind {
+        Behind::of_code(self.behind)
     }
 
     /// How far around where it draws a backdrop reads what's under it: as
@@ -1570,12 +1611,13 @@ impl Backdrop {
     }
 }
 
-/// Plays: where the system blurs what's behind a see-through window, under
-/// a backdrop that asks it to (`BackdropStyle::blur_behind`), in the
-/// window's logical pixels: as much of its shape as shows. See
-/// `Scene::blurred_regions` and `PlatformWindow::set_blurred_regions`.
+/// Plays: where the system blurs what's behind a see-through window, or lays
+/// its glass over it, under a backdrop that asks it to
+/// (`BackdropStyle::behind`), in the window's logical pixels: as much of
+/// its shape as shows. See `Scene::behind_regions` and
+/// `PlatformWindow::set_behind_regions`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BlurredRegion {
+pub struct BehindRegion {
     /// Where it is.
     pub bounds: Bounds<Pixels>,
     /// Each corner's radius, none where a side by it is clipped.
@@ -1584,9 +1626,11 @@ pub struct BlurredRegion {
     pub corner_smoothing: f32,
     /// How far it covers what's under it, as its backdrop does.
     pub opacity: f32,
+    /// What's done to it: blurred or under glass, never left sharp.
+    pub behind: Behind,
 }
 
-impl BlurredRegion {
+impl BehindRegion {
     /// Rectangles covering it, top to bottom, at `scale`, in whole pixels, its rounded
     /// corners stepped a row of pixels at a time: left, top, width and
     /// height of each, for a compositor that takes only rectangles, as
@@ -1643,26 +1687,27 @@ impl BlurredRegion {
         rects
     }
 
-    /// The rects of `regions` KWin blurs, at `scale`: its blur has no
-    /// strength, so a region fading in or out is blurred from halfway.
-    pub fn kwin_rects(regions: &[BlurredRegion], scale: f32) -> Vec<[i32; 4]> {
+    /// The rects of `regions` KWin blurs, at `scale`: those blurred, as it
+    /// has no glass, and as its blur has no strength, from halfway as a
+    /// region fades in or out.
+    pub fn kwin_rects(regions: &[BehindRegion], scale: f32) -> Vec<[i32; 4]> {
         (regions.iter())
-            .filter(|region| region.opacity >= 0.5)
+            .filter(|region| region.behind == Behind::Blurred && region.opacity >= 0.5)
             .flat_map(|region| region.rects(scale))
             .collect()
     }
 }
 
 impl Scene {
-    /// Plays: where this frame blurs what's behind the window, at
-    /// `scale_factor`, in the order its backdrops are drawn: each one's
-    /// shape that asks for it, within its content mask, unless none of it
-    /// shows or it's faded out.
-    pub fn blurred_regions(&self, scale_factor: f32) -> Vec<BlurredRegion> {
+    /// Plays: where this frame blurs what's behind the window or lays glass
+    /// over it, at `scale_factor`, in the order its backdrops are drawn:
+    /// each one's shape that asks for either, within its content mask,
+    /// unless none of it shows or it's faded out.
+    pub fn behind_regions(&self, scale_factor: f32) -> Vec<BehindRegion> {
         let unscaled = |at: ScaledPixels| Pixels(at.0 / scale_factor);
         self.backdrops
             .iter()
-            .filter(|backdrop| backdrop.blur_behind != 0 && backdrop.opacity > 0.)
+            .filter(|backdrop| backdrop.behind() != Behind::Sharp && backdrop.opacity > 0.)
             .filter_map(|backdrop| {
                 let (shape, mask) = (backdrop.shape, backdrop.content_mask.bounds);
                 let shown = shape.intersect(&mask);
@@ -1682,7 +1727,7 @@ impl Scene {
                         Pixels::ZERO
                     }
                 };
-                Some(BlurredRegion {
+                Some(BehindRegion {
                     bounds: Bounds::new(
                         point(unscaled(shown.origin.x), unscaled(shown.origin.y)),
                         Size::new(unscaled(shown.size.width), unscaled(shown.size.height)),
@@ -1695,6 +1740,7 @@ impl Scene {
                     },
                     corner_smoothing: backdrop.corner_smoothing,
                     opacity: backdrop.opacity,
+                    behind: backdrop.behind(),
                 })
             })
             .collect()
@@ -2741,16 +2787,16 @@ mod tests {
     }
 
     /// A backdrop of `bounds`, its corners rounded by 10, within `mask`,
-    /// asking or not for what's behind the window to be blurred, faded to
+    /// asking for what's behind the window to be done `behind`, faded to
     /// `opacity`, at twice the window's pixels.
     fn behind(
         bounds: Bounds<Pixels>,
         mask: Bounds<Pixels>,
-        blur_behind: bool,
+        behind: Behind,
         opacity: f32,
     ) -> Backdrop {
         let style = BackdropStyle {
-            blur_behind,
+            behind,
             ..Default::default()
         };
         let mask = ContentMask { bounds: mask };
@@ -2773,33 +2819,37 @@ mod tests {
     }
 
     #[test]
-    fn backdrops_that_ask_blur_whats_behind_the_window_as_far_as_they_show() {
+    fn backdrops_that_ask_blur_whats_behind_the_window_or_glass_it_as_far_as_they_show() {
         let window = at(0., 0., 400., 300.);
         let panel = at(20., 30., 100., 50.);
+        let glass = at(200., 100., 80., 40.);
         let mut scene = Scene::default();
         scene.backdrops = vec![
-            behind(panel, window, true, 1.),
+            behind(panel, window, Behind::Blurred, 1.),
             // Not asking, or faded out.
-            behind(panel, window, false, 1.),
-            behind(panel, window, true, 0.),
+            behind(panel, window, Behind::Sharp, 1.),
+            behind(panel, window, Behind::Blurred, 0.),
+            behind(glass, window, Behind::Glass, 0.),
             // Clipped on its left and bottom, its corners there square,
             // and on its top and right.
-            behind(panel, at(50., 0., 400., 60.), true, 0.5),
-            behind(panel, at(0., 40., 100., 400.), true, 1.),
+            behind(panel, at(50., 0., 400., 60.), Behind::Blurred, 0.5),
+            behind(panel, at(0., 40., 100., 400.), Behind::Blurred, 1.),
             // Clipped away.
-            behind(panel, at(200., 0., 10., 10.), true, 1.),
+            behind(panel, at(200., 0., 10., 10.), Behind::Blurred, 1.),
+            behind(glass, window, Behind::Glass, 0.8),
         ];
         let px = crate::px;
         assert_eq!(
-            scene.blurred_regions(2.),
+            scene.behind_regions(2.),
             [
-                BlurredRegion {
+                BehindRegion {
                     bounds: panel,
                     corner_radii: Corners::all(px(10.)),
                     corner_smoothing: 0.6,
                     opacity: 1.,
+                    behind: Behind::Blurred,
                 },
-                BlurredRegion {
+                BehindRegion {
                     bounds: at(50., 30., 70., 30.),
                     corner_radii: Corners {
                         top_left: px(0.),
@@ -2809,8 +2859,9 @@ mod tests {
                     },
                     corner_smoothing: 0.6,
                     opacity: 0.5,
+                    behind: Behind::Blurred,
                 },
-                BlurredRegion {
+                BehindRegion {
                     bounds: at(20., 40., 80., 40.),
                     corner_radii: Corners {
                         top_left: px(0.),
@@ -2820,22 +2871,39 @@ mod tests {
                     },
                     corner_smoothing: 0.6,
                     opacity: 1.,
+                    behind: Behind::Blurred,
+                },
+                BehindRegion {
+                    bounds: glass,
+                    corner_radii: Corners::all(px(10.)),
+                    corner_smoothing: 0.6,
+                    opacity: 0.8,
+                    behind: Behind::Glass,
                 },
             ]
         );
     }
 
-    fn region(bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>) -> BlurredRegion {
-        BlurredRegion {
+    #[test]
+    fn a_backdrop_keeps_what_it_asks_done_behind_the_window() {
+        let window = at(0., 0., 400., 300.);
+        for each in [Behind::Sharp, Behind::Blurred, Behind::Glass] {
+            assert_eq!(behind(window, window, each, 1.).behind(), each);
+        }
+    }
+
+    fn region(bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>) -> BehindRegion {
+        BehindRegion {
             bounds,
             corner_radii,
             corner_smoothing: 0.,
             opacity: 1.,
+            behind: Behind::Blurred,
         }
     }
 
     #[test]
-    fn a_blurred_region_is_rects_stepping_round_its_corners() {
+    fn a_region_is_rects_stepping_round_its_corners() {
         let px = crate::px;
         let square = region(at(10., 20., 30., 20.), Corners::default());
         assert_eq!(square.rects(2.), [[20, 40, 60, 40]]);
@@ -2888,18 +2956,24 @@ mod tests {
     }
 
     #[test]
-    fn kwin_blurs_regions_at_least_half_opaque() {
-        let faded = |bounds, opacity| BlurredRegion {
+    fn kwin_blurs_blurred_regions_at_least_half_opaque() {
+        let faded = |bounds, opacity| BehindRegion {
             opacity,
             ..region(bounds, Corners::default())
+        };
+        let glass = BehindRegion {
+            behind: Behind::Glass,
+            ..faded(at(60., 0., 10., 10.), 1.)
         };
         let regions = [
             faded(at(0., 0., 10., 10.), 1.),
             faded(at(20., 0., 10., 10.), 0.49),
             faded(at(40., 0., 10., 10.), 0.5),
+            // It has no glass.
+            glass,
         ];
         assert_eq!(
-            BlurredRegion::kwin_rects(&regions, 2.),
+            BehindRegion::kwin_rects(&regions, 2.),
             [[0, 0, 20, 20], [80, 0, 20, 20]]
         );
     }

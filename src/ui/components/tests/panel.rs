@@ -4,8 +4,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Corners, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext,
-    Window, WindowBackgroundAppearance, div, point, px,
+    Behind, Context, Corners, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext,
+    VisualTestContext, Window, WindowBackgroundAppearance, div, point, px,
 };
 
 use super::{ComponentSize, Panel};
@@ -183,12 +183,14 @@ impl Render for OverThePicture {
 }
 
 #[gpui::test]
-fn a_frosted_panel_has_whats_behind_a_see_through_window_blurred_under_it(cx: &mut TestAppContext) {
+fn a_panel_has_whats_behind_a_see_through_window_blurred_or_under_glass_as_its_look_asks(
+    cx: &mut TestAppContext,
+) {
     cx.update(app::set_up_for_tests);
     let (view, cx) = cx.add_window_view(|_, _| OverThePicture { see_through: true });
     cx.run_until_parked();
     let panel = find(cx, "over");
-    let regions = cx.blurred_regions();
+    let regions = cx.behind_regions();
     assert_eq!(regions.len(), 1, "{regions:?}");
     let region = &regions[0];
     assert_eq!(region.bounds, panel);
@@ -196,42 +198,53 @@ fn a_frosted_panel_has_whats_behind_a_see_through_window_blurred_under_it(cx: &m
     assert_eq!(region.corner_radii, Corners::all(corner));
     assert!(region.corner_smoothing > 0., "a superellipse's corners");
     assert_eq!(region.opacity, 1.);
+    assert_eq!(region.behind, Behind::Blurred, "Frosted, as panels start");
     let asking = |cx: &mut VisualTestContext| {
         cx.update(|window, _| window.painted_backdrops())
             .iter()
-            .map(|(_, style)| style.blur_behind)
+            .map(|(_, style)| style.behind)
             .collect::<Vec<_>>()
     };
-    assert_eq!(asking(cx), [true]);
+    assert_eq!(asking(cx), [Behind::Blurred]);
 
-    // Nowhere in an opaque window, nor under another look.
+    // Nowhere in an opaque window.
     view.update(cx, |over, cx| {
         over.see_through = false;
         cx.notify();
     });
     cx.run_until_parked();
-    assert_eq!(cx.blurred_regions(), []);
+    assert_eq!(cx.behind_regions(), []);
     view.update(cx, |over, cx| {
         over.see_through = true;
         cx.notify();
     });
-    cx.update(|_, cx| {
-        Look {
-            panels: PanelLook::Glass,
-            ..Look::get(cx)
-        }
-        .set(cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(cx.blurred_regions(), []);
-    assert_eq!(asking(cx), [false]);
-    cx.update(|_, cx| {
-        Look {
-            panels: PanelLook::Frosted,
-            ..Look::get(cx)
-        }
-        .set(cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(cx.blurred_regions(), regions);
+    // Under glass as Glass and Glow, blurred as Tint, and nothing as Plain,
+    // which has no backdrop.
+    let look = |panels, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            Look {
+                panels,
+                ..Look::get(cx)
+            }
+            .set(cx)
+        });
+        cx.run_until_parked();
+        cx.behind_regions()
+    };
+    for (panels, behind) in [
+        (PanelLook::Glass, Behind::Glass),
+        (PanelLook::Glow, Behind::Glass),
+        (PanelLook::Tint, Behind::Blurred),
+    ] {
+        let regions = look(panels, cx);
+        assert_eq!(regions.len(), 1, "{panels:?}: {regions:?}");
+        assert_eq!(
+            (regions[0].bounds, regions[0].behind),
+            (panel, behind),
+            "{panels:?}"
+        );
+        assert_eq!(asking(cx), [behind], "{panels:?}");
+    }
+    assert_eq!(look(PanelLook::Plain, cx), []);
+    assert_eq!(look(PanelLook::Frosted, cx), regions);
 }
