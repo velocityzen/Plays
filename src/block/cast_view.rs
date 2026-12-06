@@ -14,8 +14,9 @@ use gpui::{
 
 use super::block::Block;
 use super::block_view::BlockView;
+use super::cast::cast_to;
 use super::controls_view::BlockControlsView;
-use crate::api::commands::{cast, output, window as windows};
+use crate::api::commands::{output, window as windows};
 use crate::app::{AudioEngine, airplay_id, output_kind};
 use crate::cast::{Casting, Device, Phase, Shows};
 use crate::media::decoder::MediaInfo;
@@ -38,7 +39,7 @@ impl BlockView {
     fn send_cast(&mut self, device: Option<&Device>, cx: &mut Context<Self>) {
         self.controls.cast_menu.set_open(false, cx);
         cx.notify();
-        self.send_run(cast::to(device), cx);
+        self.send_run(cast_to(device), cx);
     }
 
     /// What fills the block while it casts: where it plays, how the media
@@ -432,7 +433,7 @@ fn sound_row(
     row.on_click(cx.listener(move |view, _, _, cx| {
         view.controls.cast_menu.set_open(false, cx);
         if view.block.read(cx).casting().is_some() {
-            view.send_run(cast::to(None), cx);
+            view.send_run(cast_to(None), cx);
         }
         view.send_run(output::set_block_device(device.as_ref()), cx);
         cx.notify();

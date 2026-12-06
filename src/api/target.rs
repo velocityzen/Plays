@@ -8,50 +8,16 @@
 //! order ⌘1 to ⌘9 count them, blocks in the order their grid shows them,
 //! from 1), or the end of an id, as long as it's one id's.
 
-use std::fmt;
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use gpui::{AnyWindowHandle, App, Context, Entity, Window};
 use serde::{Deserialize, Serialize};
 
 use super::{Error, Scope};
 use crate::app::{last_front, player_windows};
 use crate::block::Block;
+use crate::id::Id;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::all::Players;
-
-/// A window's or a block's id: given once, and never to another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Id(u32);
-
-/// The count of ids given, from which the next is made.
-static GIVEN: AtomicU32 = AtomicU32::new(0);
-
-impl Id {
-    /// One not given before.
-    pub fn next() -> Self {
-        Self(spread(GIVEN.fetch_add(1, Ordering::Relaxed) + 1))
-    }
-}
-
-/// `n` spread over every u32, one to one, so ids counted one after
-/// another end differently and a few of their last digits name one.
-/// (MurmurHash3's finalizer: each step can be undone.)
-const fn spread(mut n: u32) -> u32 {
-    n ^= n >> 16;
-    n = n.wrapping_mul(0x85eb_ca6b);
-    n ^= n >> 13;
-    n = n.wrapping_mul(0xc2b2_ae35);
-    n ^ (n >> 16)
-}
-
-/// Eight hex digits, such as `3fa9c2d1`.
-impl fmt::Display for Id {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:08x}", self.0)
-    }
-}
 
 /// The window and the block a command is aimed at, by name; either may be
 /// left out.

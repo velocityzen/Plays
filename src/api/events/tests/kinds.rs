@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use super::super::{Event, Reach};
 use super::*;
-use crate::api::{self, Id};
+use crate::api;
+use crate::id::Id;
 
 #[test]
 fn each_event_is_registered_once_and_said_whole() {

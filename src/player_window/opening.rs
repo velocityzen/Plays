@@ -12,8 +12,8 @@ use serde_json::json;
 
 use super::open_url_view::{OpenUrlDialog, OpenUrlEvent};
 use super::{PlayerWindow, PlayerWindowEvent};
-use crate::api::Id;
 use crate::block::Block;
+use crate::id::Id;
 use crate::media::Source;
 use crate::media::playlist_file;
 use crate::media::source::{kind_of, media_in};

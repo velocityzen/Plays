@@ -177,8 +177,9 @@ fn describes_each_command() {
 
 #[test]
 fn what_menus_and_controls_send_is_what_their_commands_take() {
-    use super::commands::{cast, output, playback, video, window};
+    use super::commands::{output, playback, video, window};
     use crate::block::framing::{ASPECT_RATIOS, CROPS};
+    use crate::block::{cast_to, pair_and_cast};
     use crate::cast::target::{Device, Shows};
     use crate::settings::AudioDevice;
 
@@ -205,9 +206,9 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
         output::set_device(None),
         output::set_block_device(Some(&headphones)),
         output::set_block_device(None),
-        cast::to(Some(&tv)),
-        cast::to(None),
-        cast::pair(&tv),
+        cast_to(Some(&tv)),
+        cast_to(None),
+        pair_and_cast(&tv),
     ];
     for Run(invocation) in sent {
         let command = &invocation.command;
@@ -219,11 +220,12 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
     }
     assert_eq!(window::focus(3).0.target.window.as_deref(), Some("#3"));
     assert_eq!(
-        cast::to(Some(&tv)).0.args,
+        cast_to(Some(&tv)).0.args,
         json!({"device": "living-room", "kind": "Chromecast"})
     );
-    assert_eq!(cast::to(None).0.command, "cast.stop");
-    assert_eq!(cast::pair(&tv).0.args, cast::to(Some(&tv)).0.args);
+    assert_eq!(cast_to(None).0.command, "cast.stop");
+    assert_eq!(pair_and_cast(&tv).0.command, "cast.pair");
+    assert_eq!(pair_and_cast(&tv).0.args, cast_to(Some(&tv)).0.args);
     assert_eq!(
         video::set_crop(None).0.args,
         json!({"crop": null}),

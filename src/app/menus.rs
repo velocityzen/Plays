@@ -18,8 +18,9 @@ use serde_json::{Value, json};
 
 use super::speakers::output_kind;
 use super::{AudioEngine, player_windows};
-use crate::api::commands::{block, cast, output, playback, video, window};
+use crate::api::commands::{block, output, playback, video, window};
 use crate::api::{self, Run, Target, front_window};
+use crate::block::cast_to;
 use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::block::speed::{SPEEDS, speed_text};
 use crate::cast::{Casting, Device, Shows};
@@ -814,7 +815,7 @@ fn screen_menu(outputs: &MenuState) -> Menu {
         .collect();
     items.extend(devices.into_iter().zip(titles).map(|(device, title)| {
         let checked = casting.is_some_and(|casting| casting.is(&device));
-        MenuItem::action(title, cast::to(Some(&device))).checked(checked)
+        MenuItem::action(title, cast_to(Some(&device))).checked(checked)
     }));
     Menu {
         name: "Output Device".into(),
@@ -893,7 +894,7 @@ fn output_menu(devices: &[DeviceInfo], picked: Option<&AudioDevice>, outputs: &M
             .zip(speaker_titles)
             .map(|(device, title)| {
                 let checked = casting.is_some_and(|casting| casting.is(&device));
-                MenuItem::action(title, cast::to(Some(&device))).checked(checked)
+                MenuItem::action(title, cast_to(Some(&device))).checked(checked)
             }),
     );
     Menu {

@@ -33,7 +33,7 @@ use serde_json::Value;
 
 pub use error::Error;
 pub use registry::{Reach, Scope, Spec, all, by_id, find};
-pub use target::{Id, Target, front_window, read_block};
+pub use target::{Target, front_window, read_block};
 
 use crate::player_window::{self, PlayerWindow};
 

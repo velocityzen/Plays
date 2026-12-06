@@ -26,7 +26,8 @@ use serde_json::{Value, json};
 
 use super::seen::frame_at;
 use super::{Event, playhead};
-use crate::api::{Error, Id, Target, target};
+use crate::api::{Error, Target, target};
+use crate::id::Id;
 
 /// What a cue's name has between the block and the time or frame.
 const POSITION_AT: &str = ".position@";

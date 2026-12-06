@@ -7,11 +7,11 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::done;
+use crate::api::Error;
 use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
-use crate::api::{Error, Run};
 use crate::cast::{Casting, Device, Shows};
 
 /// Which device: its id, and how it's reached for an id two share.
@@ -189,20 +189,4 @@ fn pair_with(args: Args, target: &Target, cx: &mut App) -> Outcome {
         })
         .map_err(|_| Error::failed("the window has closed"))?;
     done()
-}
-
-/// Cast the block in front to `device`, or play it here again.
-pub fn to(device: Option<&Device>) -> Run {
-    match device {
-        Some(device) => Run::with("cast.to", json!({"device": device.id, "kind": device.kind})),
-        None => Run::command("cast.stop"),
-    }
-}
-
-/// Pair with `device`, then cast the block in front to it.
-pub fn pair(device: &Device) -> Run {
-    Run::with(
-        "cast.pair",
-        json!({"device": device.id, "kind": device.kind}),
-    )
 }

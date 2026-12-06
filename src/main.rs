@@ -8,6 +8,7 @@ mod cast;
 mod cli;
 mod files;
 mod hotkeys;
+mod id;
 mod media;
 mod palette;
 mod pip;

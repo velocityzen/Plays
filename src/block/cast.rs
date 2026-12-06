@@ -11,10 +11,11 @@
 use std::time::Duration;
 
 use gpui::{App, Context, Task};
+use serde_json::json;
 use stream_server::{Pick, SubtitleSource, TextDrawing};
 
 use super::block::{Block, BlockEvent};
-use crate::api::commands::cast;
+use crate::api::Run;
 use crate::app::{Held, hold_receiver, output_kind};
 use crate::block::framing::Adjustments;
 use crate::cast::airplay;
@@ -282,7 +283,7 @@ impl Block {
             Phase::Over(Error::NeedsPin) => {
                 let device = cast.link.device().clone();
                 self.end_cast(cx);
-                self.send_run(cast::pair(&device), cx);
+                self.send_run(pair_and_cast(&device), cx);
                 return false;
             }
             Phase::Over(err) => {
@@ -436,6 +437,23 @@ fn picture_adjustments(
         crop: adjustments.crop.map(|ratio| f64::from(ratio.value)),
         gamma: f64::from(gamma),
     })
+}
+
+/// Cast the block in front to `device`, or play it here again: the
+/// commands `cast.to` and `cast.stop`.
+pub fn cast_to(device: Option<&Device>) -> Run {
+    match device {
+        Some(device) => Run::with("cast.to", json!({"device": device.id, "kind": device.kind})),
+        None => Run::command("cast.stop"),
+    }
+}
+
+/// Pair with `device`, then cast the block in front to it: `cast.pair`.
+pub fn pair_and_cast(device: &Device) -> Run {
+    Run::with(
+        "cast.pair",
+        json!({"device": device.id, "kind": device.kind}),
+    )
 }
 
 #[cfg(test)]

@@ -46,8 +46,9 @@ pub use seen::{
 };
 
 use super::commands::{self, cast, output};
-use super::{Id, Invocation, target};
+use super::{Invocation, target};
 use crate::hotkeys;
+use crate::id::Id;
 use crate::settings::{FloatOnTop, Settings, fields};
 
 /// How often the app is looked at while anyone listens, for what changed

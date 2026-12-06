@@ -9,9 +9,8 @@ use gpui::{AppContext as _, Context, Entity, EntityId, Subscription};
 
 use super::PlayerWindow;
 use crate::api::Run;
-use crate::api::commands::cast;
 use crate::app::AudioEngine;
-use crate::block::Block;
+use crate::block::{Block, cast_to};
 use crate::cast::pairing::StartPairing;
 use crate::cast::pairing_view::{PairingDialog, PairingEvent};
 use crate::cast::{Casting, Device};
@@ -82,7 +81,7 @@ impl PlayerWindow {
             };
             match (event, pairing.then) {
                 (PairingEvent::Paired, Then::Cast { block, device }) => {
-                    let Run(cast) = cast::to(Some(&device));
+                    let Run(cast) = cast_to(Some(&device));
                     this.send_to_block(block, &cast.command, cast.args, cx);
                 }
                 (PairingEvent::Paired, Then::Play(_)) => AudioEngine::paired(cx),

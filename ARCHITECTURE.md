@@ -177,7 +177,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 
 | Path | What it is |
 | --- | --- |
-| `main.rs`, and the files beside it | Starting; settings, progress, recents, hotkeys, the config folder, icons |
+| `main.rs`, and the files beside it | Starting; settings, progress, recents, hotkeys, windows' and blocks' ids, the config folder, icons |
 | `api/` | Every command (`commands/`) and event (`events/`) by name, and the socket (`socket/`) |
 | `cli/` | The `plays` command line, a client of the socket, and its Lua (`lua/`) |
 | `app/` | Startup, menus, keymap, audio outputs, About, the default player, updates, smoke runs |
