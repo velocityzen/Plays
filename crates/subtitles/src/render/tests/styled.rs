@@ -1,26 +1,30 @@
+use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Hsla, TestAppContext};
+use gpui::{Hsla, Projection, ShapedGlyph, TestAppContext, point, rgba, size};
 
+use super::boxes::grow;
+use super::shape::FEATURES;
+use super::wrap::rows;
 use super::*;
 use crate::ass::{self as script, Dialogue, Edge, Script};
 use crate::cue::{CueContent, Fonts};
-use crate::render::layout::{Framing, text_marks};
+use crate::render::layout::{row_widths, text_marks};
 use crate::render::raster;
 use crate::render::testing::{Canvas, GREY, Turned, Upright, canvas, extent, installed, near};
 use crate::style::SubtitleStyle;
 use crate::ycbcr::{Matrix, YCbCr};
 
 /// A font every Mac has, which the tests that need it check for.
-const FONT: &str = "Helvetica";
+pub(super) const FONT: &str = "Helvetica";
 
 /// `lines` (each a style's name and text) of a script 640 × 360 whose
 /// Default style is in `font`, 36 tall, white with no outline or shadow,
 /// its margins 20, 30 and 40; its Box style the same, boxed 6 wide; its
 /// Wide style the same, its side margins more than the picture; its Back
 /// style the same, of BorderStyle 4, its shadow red and 6 out.
-fn texts(font: &str, lines: &[(&str, &str)]) -> Vec<Text> {
+pub(super) fn texts(font: &str, lines: &[(&str, &str)]) -> Vec<Text> {
     let script = script_in(font);
     lines
         .iter()
@@ -775,46 +779,6 @@ fn outlines_and_shadows_are_as_wide_and_far_across_and_down_as_the_script_says()
     near(box_bottom - box_top + 1.0, 36.0 + 4.0, 1.5);
 }
 
-/// How many pixels a unit of outlines and shadows is in a script 640 ×
-/// 360 with more `info`, shown 1280 × 720, as `framing` shows it.
-fn border_units(info: &str, framing: Option<&dyn Framing>) -> (f32, f32) {
-    let script = Script::parse(&format!(
-        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n{info}\n"
-    ));
-    let line = Dialogue::parse("0,0,Default,,0,0,0,,x");
-    let text = script::parse(line.text, Some((&script, &line))).unwrap();
-    let picture = Bounds {
-        origin: point(px(0.), px(0.)),
-        size: size(px(1280.), px(720.)),
-    };
-    let place = TextPlace {
-        picture,
-        framing,
-        visible: picture,
-        area: picture,
-        controls_top: None,
-        as_shapes: false,
-    };
-    border_scale(text.styled.as_ref().unwrap(), &place)
-}
-
-#[test]
-fn outlines_and_shadows_are_in_the_canvas_the_layout_or_the_videos_pixels() {
-    let hd = &Upright(Some((1920.0, 1080.0)), None);
-    let unknown = &Upright(None, None);
-    let scaled = "ScaledBorderAndShadow: yes";
-    assert_eq!(border_units(scaled, Some(hd)), (2.0, 2.0));
-    assert_eq!(
-        border_units("", Some(hd)),
-        (1280.0 / 1920.0, 720.0 / 1080.0)
-    );
-    let layout = "LayoutResX: 320\nLayoutResY: 360";
-    assert_eq!(border_units(layout, Some(hd)), (4.0, 2.0));
-    // Without the video's size, the canvas.
-    assert_eq!(border_units("", Some(unknown)), (2.0, 2.0));
-    assert_eq!(border_units("", None), (2.0, 2.0));
-}
-
 /// The boxes and rules `texts` draw in a 640 × 360 picture, in order; the
 /// underline position and thickness and the x-height of the font they're
 /// drawn in, at the size it's drawn; and the first text's first baseline
@@ -999,7 +963,7 @@ fn boxes_go_behind_each_run_in_its_own_colors_and_widths() {
 
 /// The width of each row of `text` in the Default style, and where each
 /// of its glyphs starts, on a picture `width` wide.
-fn spread(text: &str, width: f32) -> Vec<(f32, Vec<f32>)> {
+pub(super) fn spread(text: &str, width: f32) -> Vec<(f32, Vec<f32>)> {
     lines_in(
         texts(FONT, &[("Default", text)]),
         &SubtitleStyle::default(),
@@ -1067,78 +1031,6 @@ fn letters_are_set_apart_by_their_spacing_the_last_too() {
     near(second, spread("HHHHHHHHHHHH", 640.0)[0].0 + 60.0, 0.01);
     // No narrower than nothing.
     assert_eq!(spread(r"{\fsp-100}HH", 640.0)[0].0, 0.0);
-}
-
-#[test]
-fn a_cluster_of_glyphs_is_set_apart_as_one() {
-    let mut cx = TestAppContext::with_native_text();
-    let spaced = cx.add_empty_window().update(|window, _| {
-        let run = TextRun {
-            len: 4,
-            font: gpui::font(FONT),
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let text = window.text_system();
-        let mut line = text
-            .shape_text("e\u{301}e".into(), px(20.0), &[run], None, None)
-            .unwrap()
-            .remove(0);
-        let layout = &line.unwrapped_layout;
-        let glyph = &layout.runs[0].glyphs[0];
-        let at = |index, x| ShapedGlyph {
-            index,
-            position: point(px(x), px(0.0)),
-            ..glyph.clone()
-        };
-        // Two glyphs of the first letter, one of its mark, and the last
-        // letter's.
-        let unwrapped = LineLayout {
-            font_size: px(20.0),
-            width: px(30.0),
-            ascent: layout.ascent,
-            descent: layout.descent,
-            runs: vec![ShapedRun {
-                font_id: layout.runs[0].font_id,
-                glyphs: vec![at(0, 0.0), at(0, 5.0), at(1, 8.0), at(3, 20.0)],
-            }],
-            len: 4,
-        };
-        let shaped: &mut Arc<WrappedLineLayout> = &mut line;
-        *shaped = Arc::new(WrappedLineLayout {
-            unwrapped_layout: Arc::new(unwrapped),
-            ..WrappedLineLayout::default()
-        });
-        // Two bytes into its line, all of it in the span 4 apart.
-        let spaced = spaced_apart(line, 2, &[(2, 1.0), (6, 4.0)]);
-        let layout = &spaced.unwrapped_layout;
-        let xs: Vec<f32> = layout.runs[0]
-            .glyphs
-            .iter()
-            .map(|glyph| f32::from(glyph.position.x))
-            .collect();
-        (xs, f32::from(layout.width))
-    });
-    cx.quit();
-    assert_eq!(spaced, (vec![0.0, 5.0, 8.0, 24.0], 38.0));
-}
-
-#[test]
-fn letters_set_apart_are_not_ligatures() {
-    if !installed(FONT) {
-        return;
-    }
-    let text = &texts(FONT, &[("Default", r"fi{\fsp1}fi{\fsp0}fi")])[0];
-    let font = gpui::font(FONT);
-    let unligated: Vec<bool> = runs(text, 0..text.text.len(), (&|_| &font, None), fill_of)
-        .iter()
-        .map(|run| run.font.features == FEATURES[0][1])
-        .collect();
-    assert_eq!(unligated, [false, true, false]);
-    let glyphs = |text: &str| spread(text, 640.0)[0].1.len();
-    assert_eq!((glyphs("fi"), glyphs(r"{\fsp1}fi")), (1, 2));
 }
 
 #[test]
@@ -1604,30 +1496,6 @@ fn a_vector_clip_goes_where_its_drawing_is_on_the_picture() {
 }
 
 #[test]
-fn outlines_ring_their_letters_more_densely_the_wider_they_are() {
-    let radii = |width: f32| {
-        let mut radii: Vec<(u32, usize)> = Vec::new();
-        for (x, y) in ring([width; 2]) {
-            let radius = (x.hypot(y) * 100.0).round() as u32;
-            match radii.last_mut() {
-                Some((last, count)) if *last == radius => *count += 1,
-                _ => radii.push((radius, 1)),
-            }
-        }
-        radii
-    };
-    assert!(ring([0.0; 2]).is_empty());
-    assert_eq!(radii(1.5), [(150, 8)], "a thin one, 8 around");
-    assert_eq!(radii(2.5), [(250, 16)], "past 2, 16");
-    assert_eq!(radii(6.0), [(300, 16), (600, 16)], "a ring each 3 out");
-    assert_eq!(
-        radii(30.0),
-        [(1000, 16), (2000, 16), (3000, 16)],
-        "3 at most"
-    );
-}
-
-#[test]
 fn a_font_not_installed_is_the_one_the_settings_give() {
     if !(installed(FONT) && installed("Georgia")) {
         return;
@@ -1643,55 +1511,6 @@ fn a_font_not_installed_is_the_one_the_settings_give() {
     assert!(settings.pixels != other.pixels, "the fonts differ");
     for missing in ["No Such Font Anywhere", ""] {
         assert!(hello(missing).pixels == settings.pixels, "{missing:?}");
-    }
-}
-
-/// `count` words, each 10 across, 2 apart.
-fn spaced(count: usize) -> Vec<Word> {
-    (0..count)
-        .map(|at| Word {
-            start: at * 5,
-            end: at * 5 + 4,
-            left: at as f32 * 12.0,
-            right: at as f32 * 12.0 + 10.0,
-        })
-        .collect()
-}
-
-#[test]
-fn rows_are_as_full_as_they_go_or_as_even() {
-    let words = spaced(7);
-    assert_eq!(wrapped(&words, 64.0, Wrap::Full), [0..5, 5..7]);
-    assert_eq!(wrapped(&words, 64.0, Wrap::Even), [0..4, 4..7]);
-    assert_eq!(wrapped(&words, 64.0, Wrap::EvenBelow), [0..3, 3..7]);
-    for wrap in [Wrap::Full, Wrap::Even, Wrap::EvenBelow] {
-        // All in a row, if they fit or there's just one.
-        let one = |rows: Vec<Range<usize>>| (rows.len(), rows.first().cloned());
-        assert_eq!(
-            one(wrapped(&words, 82.0, wrap)),
-            (1, Some(0..7)),
-            "{wrap:?}"
-        );
-        assert_eq!(
-            one(wrapped(&words[..1], 5.0, wrap)),
-            (1, Some(0..1)),
-            "{wrap:?}"
-        );
-    }
-    // Evened down a row at a time, as libass evens them.
-    let words = spaced(30);
-    let counts =
-        |rows: Vec<Range<usize>>| rows.iter().map(ExactSizeIterator::len).collect::<Vec<_>>();
-    assert_eq!(counts(wrapped(&words, 96.0, Wrap::Full)), [8, 8, 8, 6]);
-    assert_eq!(counts(wrapped(&words, 96.0, Wrap::Even)), [8, 8, 7, 7]);
-    assert_eq!(counts(wrapped(&words, 96.0, Wrap::EvenBelow)), [7, 7, 8, 8]);
-    // A word wider than a row is one of its own.
-    let mut words = spaced(3);
-    words[1].right = 200.0;
-    words[2].left = 202.0;
-    words[2].right = 210.0;
-    for wrap in [Wrap::Full, Wrap::Even, Wrap::EvenBelow] {
-        assert_eq!(wrapped(&words, 50.0, wrap), [0..1, 1..2, 2..3], "{wrap:?}");
     }
 }
 
@@ -1757,55 +1576,6 @@ fn lines_wrap_at_spaces_as_their_wrap_style_says() {
             .all(|row| row.split(' ').all(|word| word == "word")),
         "{rows:?}"
     );
-}
-
-#[test]
-fn words_are_between_spaces_as_far_across_as_their_glyphs_go() {
-    let mut cx = TestAppContext::with_native_text();
-    let part = "ab  c\u{a0}d";
-    let shaped = cx.add_empty_window().update(|window, _| {
-        let run = TextRun {
-            len: part.len(),
-            font: gpui::font(FONT),
-            color: gpui::white(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let mut lines = window
-            .text_system()
-            .shape_text(part.into(), px(20.), &[run], None, None)
-            .unwrap();
-        lines.remove(0)
-    });
-    cx.quit();
-    let layout = &shaped.unwrapped_layout;
-    let x = |index: usize| {
-        let glyph = layout
-            .runs
-            .iter()
-            .flat_map(|run| &run.glyphs)
-            .find(|glyph| glyph.index == index);
-        f32::from(glyph.unwrap().position.x)
-    };
-    assert_eq!(
-        words(part, layout),
-        [
-            Word {
-                start: 0,
-                end: 2,
-                left: x(0),
-                right: x(2)
-            },
-            Word {
-                start: 4,
-                end: part.len(),
-                left: x(4),
-                right: f32::from(layout.width)
-            }
-        ]
-    );
-    assert!(x(0) < x(2) && x(2) < x(4));
 }
 
 #[test]

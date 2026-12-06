@@ -1,0 +1,102 @@
+use gpui::{TestAppContext, TextRun, px};
+
+use super::*;
+use crate::render::styled::tests::FONT;
+
+/// `count` words, each 10 across, 2 apart.
+fn spaced(count: usize) -> Vec<Word> {
+    (0..count)
+        .map(|at| Word {
+            start: at * 5,
+            end: at * 5 + 4,
+            left: at as f32 * 12.0,
+            right: at as f32 * 12.0 + 10.0,
+        })
+        .collect()
+}
+
+#[test]
+fn rows_are_as_full_as_they_go_or_as_even() {
+    let words = spaced(7);
+    assert_eq!(wrapped(&words, 64.0, Wrap::Full), [0..5, 5..7]);
+    assert_eq!(wrapped(&words, 64.0, Wrap::Even), [0..4, 4..7]);
+    assert_eq!(wrapped(&words, 64.0, Wrap::EvenBelow), [0..3, 3..7]);
+    for wrap in [Wrap::Full, Wrap::Even, Wrap::EvenBelow] {
+        // All in a row, if they fit or there's just one.
+        let one = |rows: Vec<Range<usize>>| (rows.len(), rows.first().cloned());
+        assert_eq!(
+            one(wrapped(&words, 82.0, wrap)),
+            (1, Some(0..7)),
+            "{wrap:?}"
+        );
+        assert_eq!(
+            one(wrapped(&words[..1], 5.0, wrap)),
+            (1, Some(0..1)),
+            "{wrap:?}"
+        );
+    }
+    // Evened down a row at a time, as libass evens them.
+    let words = spaced(30);
+    let counts =
+        |rows: Vec<Range<usize>>| rows.iter().map(ExactSizeIterator::len).collect::<Vec<_>>();
+    assert_eq!(counts(wrapped(&words, 96.0, Wrap::Full)), [8, 8, 8, 6]);
+    assert_eq!(counts(wrapped(&words, 96.0, Wrap::Even)), [8, 8, 7, 7]);
+    assert_eq!(counts(wrapped(&words, 96.0, Wrap::EvenBelow)), [7, 7, 8, 8]);
+    // A word wider than a row is one of its own.
+    let mut words = spaced(3);
+    words[1].right = 200.0;
+    words[2].left = 202.0;
+    words[2].right = 210.0;
+    for wrap in [Wrap::Full, Wrap::Even, Wrap::EvenBelow] {
+        assert_eq!(wrapped(&words, 50.0, wrap), [0..1, 1..2, 2..3], "{wrap:?}");
+    }
+}
+
+#[test]
+fn words_are_between_spaces_as_far_across_as_their_glyphs_go() {
+    let mut cx = TestAppContext::with_native_text();
+    let part = "ab  c\u{a0}d";
+    let shaped = cx.add_empty_window().update(|window, _| {
+        let run = TextRun {
+            len: part.len(),
+            font: gpui::font(FONT),
+            color: gpui::white(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let mut lines = window
+            .text_system()
+            .shape_text(part.into(), px(20.), &[run], None, None)
+            .unwrap();
+        lines.remove(0)
+    });
+    cx.quit();
+    let layout = &shaped.unwrapped_layout;
+    let x = |index: usize| {
+        let glyph = layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .find(|glyph| glyph.index == index);
+        f32::from(glyph.unwrap().position.x)
+    };
+    assert_eq!(
+        words(part, layout),
+        [
+            Word {
+                start: 0,
+                end: 2,
+                left: x(0),
+                right: x(2)
+            },
+            Word {
+                start: 4,
+                end: part.len(),
+                left: x(4),
+                right: f32::from(layout.width)
+            }
+        ]
+    );
+    assert!(x(0) < x(2) && x(2) < x(4));
+}
