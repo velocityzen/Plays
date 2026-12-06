@@ -166,9 +166,9 @@ impl Players {
     pub fn toggle_fit(&self, cx: &mut App) {
         let filled = self.all(cx, |view| !view.player().has_video() || view.fills());
         let fit = if filled {
-            VideoFit::Contain
+            VideoFit::Fit
         } else {
-            VideoFit::Cover
+            VideoFit::Fill
         };
         self.each(cx, |view, cx| view.set_fit(fit, cx));
     }

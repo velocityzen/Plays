@@ -122,19 +122,19 @@ fn a_block_fits_or_fills_as_picked_saying_so_if_it_shows_video(cx: &mut gpui::Te
     let fit = |block: &gpui::Entity<Block>, fit, cx: &mut gpui::VisualTestContext| {
         block.update(cx, |view, cx| view.set_fit(fit, cx));
     };
-    assert_eq!(fitting(video, &cx).0, VideoFit::Contain, "as Settings say");
+    assert_eq!(fitting(video, &cx).0, VideoFit::Fit, "as Settings say");
 
-    fit(video, VideoFit::Cover, &mut cx);
-    assert_eq!(fitting(video, &cx), (VideoFit::Cover, Some("Fill".into())));
+    fit(video, VideoFit::Fill, &mut cx);
+    assert_eq!(fitting(video, &cx), (VideoFit::Fill, Some("Fill".into())));
     assert!(video.read_with(&cx, |view, _| view.fills()));
-    fit(video, VideoFit::Contain, &mut cx);
-    assert_eq!(fitting(video, &cx), (VideoFit::Contain, Some("Fit".into())));
+    fit(video, VideoFit::Fit, &mut cx);
+    assert_eq!(fitting(video, &cx), (VideoFit::Fit, Some("Fit".into())));
     assert!(!video.read_with(&cx, |view, _| view.fills()));
 
-    fit(sound, VideoFit::Cover, &mut cx);
+    fit(sound, VideoFit::Fill, &mut cx);
     assert_eq!(
         fitting(sound, &cx),
-        (VideoFit::Contain, Some("No video".into())),
+        (VideoFit::Fit, Some("No video".into())),
         "nothing to fill with"
     );
 }
@@ -145,15 +145,15 @@ fn reset_picture_fits_the_picture_as_settings_say(cx: &mut gpui::TestAppContext)
     let [video, sound] = &blocks[..] else {
         panic!("two blocks");
     };
-    cx.update(|_, cx| Settings::update(cx, false, |s| s.video_fit = VideoFit::Cover));
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.video_fit = VideoFit::Fill));
     video.update(&mut cx, |view, cx| {
-        view.set_fit(VideoFit::Contain, cx);
+        view.set_fit(VideoFit::Fit, cx);
         view.rotate(1, cx);
     });
     video.update(&mut cx, |view, cx| view.reset_picture(cx));
     assert_eq!(
         fitting(video, &cx),
-        (VideoFit::Cover, Some("Picture reset".into()))
+        (VideoFit::Fill, Some("Picture reset".into()))
     );
     assert_eq!(
         video.read_with(&cx, |view, _| view.adjustments()),
@@ -161,13 +161,11 @@ fn reset_picture_fits_the_picture_as_settings_say(cx: &mut gpui::TestAppContext)
     );
 
     // Without a picture, nothing to reset.
-    sound.update(&mut cx, |view, cx| {
-        view.set_fit_quietly(VideoFit::Contain, cx)
-    });
+    sound.update(&mut cx, |view, cx| view.set_fit_quietly(VideoFit::Fit, cx));
     sound.update(&mut cx, |view, cx| view.reset_picture(cx));
     assert_eq!(
         fitting(sound, &cx),
-        (VideoFit::Contain, Some("No video".into()))
+        (VideoFit::Fit, Some("No video".into()))
     );
 }
 
@@ -199,12 +197,10 @@ fn settings_fit_a_block_quietly_drawing_it_so(cx: &mut gpui::TestAppContext) {
         |cx: &gpui::VisualTestContext| view.read_with(cx, |view, _| view.picture_bounds.get());
     assert_ne!(drawn(&cx).map(|at| at.size), Some(bounds.size), "whole");
 
-    block.update(&mut cx, |view, cx| {
-        view.set_fit_quietly(VideoFit::Cover, cx)
-    });
+    block.update(&mut cx, |view, cx| view.set_fit_quietly(VideoFit::Fill, cx));
     // Drawn again as it asks, without the window asked to be.
     cx.run_until_parked();
-    assert_eq!(fitting(&block, &cx), (VideoFit::Cover, None), "unsaid");
+    assert_eq!(fitting(&block, &cx), (VideoFit::Fill, None), "unsaid");
     assert_eq!(
         drawn(&cx).map(|at| at.size),
         Some(bounds.size),

@@ -34,30 +34,30 @@ fn another(settings: &mut Settings) {
 
 #[gpui::test]
 fn blocks_fit_again_as_settings_say_once_that_changes(cx: &mut TestAppContext) {
-    use VideoFit::{Contain, Cover};
+    use VideoFit::{Fill, Fit};
 
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
     let both = blocks(window, &cx);
-    both[0].update(&mut cx, |view, cx| view.set_fit(Cover, cx));
+    both[0].update(&mut cx, |view, cx| view.set_fit(Fill, cx));
     change(&mut cx, another);
-    assert_eq!(fits(&both, &cx), [Cover, Contain], "each its own");
+    assert_eq!(fits(&both, &cx), [Fill, Fit], "each its own");
 
-    change(&mut cx, |s| s.video_fit = Cover);
-    assert_eq!(fits(&both, &cx), [Cover, Cover]);
-    both[1].update(&mut cx, |view, cx| view.set_fit(Contain, cx));
+    change(&mut cx, |s| s.video_fit = Fill);
+    assert_eq!(fits(&both, &cx), [Fill, Fill]);
+    both[1].update(&mut cx, |view, cx| view.set_fit(Fit, cx));
     change(&mut cx, another);
-    assert_eq!(fits(&both, &cx), [Cover, Contain], "each its own again");
-    change(&mut cx, |s| s.video_fit = Contain);
-    assert_eq!(fits(&both, &cx), [Contain, Contain]);
+    assert_eq!(fits(&both, &cx), [Fill, Fit], "each its own again");
+    change(&mut cx, |s| s.video_fit = Fit);
+    assert_eq!(fits(&both, &cx), [Fit, Fit]);
 
     // A window opened since starts from Settings as they are.
-    change(&mut cx, |s| s.video_fit = Cover);
+    change(&mut cx, |s| s.video_fit = Fill);
     let later =
         TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
     open(later, &mut cx, &["clip.mp4"], false);
     let one = blocks(later, &cx);
-    one[0].update(&mut cx, |view, cx| view.set_fit(Contain, cx));
+    one[0].update(&mut cx, |view, cx| view.set_fit(Fit, cx));
     change(&mut cx, another);
-    assert_eq!(fits(&one, &cx), [Contain], "its own");
+    assert_eq!(fits(&one, &cx), [Fit], "its own");
 }

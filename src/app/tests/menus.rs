@@ -518,8 +518,8 @@ fn checks_fit_or_fill_for_the_block_in_front() {
             _ => None,
         })
     };
-    assert_eq!(runs("Fill"), Some(video::set_fit(VideoFit::Cover)));
-    assert_eq!(runs("Fit"), Some(video::set_fit(VideoFit::Contain)));
+    assert_eq!(runs("Fill"), Some(video::set_fit(VideoFit::Fill)));
+    assert_eq!(runs("Fit"), Some(video::set_fit(VideoFit::Fit)));
     let menu = video_menu(&MenuState::default());
     let names: Vec<_> = listed(&menu).into_iter().map(|(name, _)| name).collect();
     let at = |name: &str| names.iter().position(|each| each == name);
@@ -1238,7 +1238,7 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
             .unwrap()
     });
     assert!(known, "its video");
-    cx.dispatch_action(video::set_fit(VideoFit::Cover));
+    cx.dispatch_action(video::set_fit(VideoFit::Fill));
     cx.run_until_parked();
     assert!(
         checked("Fill", &mut cx) && !checked("Fit", &mut cx),

@@ -79,7 +79,7 @@ pub const LIVE_RECORDINGS: [(u32, &str); 6] = [
     (8192, "8 GB"),
 ];
 
-pub const FITS: [(VideoFit, &str); 2] = [(VideoFit::Contain, "Fit"), (VideoFit::Cover, "Fill")];
+pub const FITS: [(VideoFit, &str); 2] = [(VideoFit::Fit, "Fit"), (VideoFit::Fill, "Fill")];
 
 pub const TRANSPARENCIES: [(Transparency, &str); 3] = [
     (Transparency::Checkerboard, "Checkerboard"),

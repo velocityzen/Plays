@@ -106,7 +106,7 @@ impl Block {
 
     /// Whether its picture fills it, cropped at the edges.
     pub fn fills(&self) -> bool {
-        self.fit == VideoFit::Cover
+        self.fit == VideoFit::Fill
     }
 
     /// Fit the whole picture in it, or fill it with the picture, as `fit`
@@ -119,8 +119,8 @@ impl Block {
         // The menus check it once the command that set it has run.
         self.fit = fit;
         let note = match fit {
-            VideoFit::Contain => "Fit",
-            VideoFit::Cover => "Fill",
+            VideoFit::Fit => "Fit",
+            VideoFit::Fill => "Fill",
         };
         self.note_change(note, cx);
     }

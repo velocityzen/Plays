@@ -418,7 +418,7 @@ fn a_block_draws_its_picture_whole_or_filling_it(cx: &mut TestAppContext) {
         close(whole.center().x, bounds.center().x) && close(whole.center().y, bounds.center().y)
     );
 
-    block.update(&mut cx, |view, cx| view.set_fit(VideoFit::Cover, cx));
+    block.update(&mut cx, |view, cx| view.set_fit(VideoFit::Fill, cx));
     let filled = drawn(&mut cx);
     assert!(
         close(filled.size.width, bounds.size.width)

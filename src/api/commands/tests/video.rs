@@ -51,7 +51,7 @@ fn fits(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<VideoFit> {
 
 #[gpui::test]
 fn fit_or_fill_a_block_each_in_a_window_or_each_in_every_window(cx: &mut TestAppContext) {
-    use VideoFit::{Contain, Cover};
+    use VideoFit::{Fill, Fit};
 
     let (first, mut cx) = testing::start(cx);
     let two = opened(first, &["clip.mp4", "clip-subs.mkv"], &mut cx);
@@ -74,29 +74,29 @@ fn fit_or_fill_a_block_each_in_a_window_or_each_in_every_window(cx: &mut TestApp
             .on_block(block.clone())
     };
     run(&mut cx, on_block("fill")).unwrap();
-    assert_eq!(all(&cx), (vec![Contain, Cover], vec![Contain]), "the block");
+    assert_eq!(all(&cx), (vec![Fit, Fill], vec![Fit]), "the block");
     run(&mut cx, on_block("fit")).unwrap();
-    assert_eq!(all(&cx), (vec![Contain, Contain], vec![Contain]));
+    assert_eq!(all(&cx), (vec![Fit, Fit], vec![Fit]));
 
     let in_window = Invocation::new("window.fit")
         .with_args(fit("fill"))
         .in_window(window);
     run(&mut cx, in_window).unwrap();
-    assert_eq!(all(&cx), (vec![Cover, Cover], vec![Contain]), "the window");
+    assert_eq!(all(&cx), (vec![Fill, Fill], vec![Fit]), "the window");
 
     run(&mut cx, Invocation::new("app.fit").with_args(fit("fill"))).unwrap();
-    assert_eq!(all(&cx), (vec![Cover, Cover], vec![Cover]), "every window");
+    assert_eq!(all(&cx), (vec![Fill, Fill], vec![Fill]), "every window");
     run(&mut cx, Invocation::new("app.fit").with_args(fit("fit"))).unwrap();
-    assert_eq!(all(&cx), (vec![Contain, Contain], vec![Contain]));
+    assert_eq!(all(&cx), (vec![Fit, Fit], vec![Fit]));
 
     let neither = Invocation::new("app.fit").with_args(fit("zoom"));
     assert!(run(&mut cx, neither).is_err(), "fit or fill");
-    assert_eq!(all(&cx), (vec![Contain, Contain], vec![Contain]));
+    assert_eq!(all(&cx), (vec![Fit, Fit], vec![Fit]));
 }
 
 #[gpui::test]
 fn fit_and_fill_toggle_a_block_each_in_a_window_or_each_in_every_window(cx: &mut TestAppContext) {
-    use VideoFit::{Contain, Cover};
+    use VideoFit::{Fill, Fit};
 
     let (first, mut cx) = testing::start(cx);
     let two = opened(first, &["clip.mp4", "tone.m4a"], &mut cx);
@@ -113,52 +113,36 @@ fn fit_and_fill_toggle_a_block_each_in_a_window_or_each_in_every_window(cx: &mut
     let everywhere = || Invocation::new("app.fit.toggle");
 
     run(&mut cx, on_block()).unwrap();
-    assert_eq!(all(&cx), (vec![Cover, Contain], vec![Contain]), "the block");
+    assert_eq!(all(&cx), (vec![Fill, Fit], vec![Fit]), "the block");
     run(&mut cx, on_block()).unwrap();
-    assert_eq!(
-        all(&cx),
-        (vec![Contain, Contain], vec![Contain]),
-        "and back"
-    );
+    assert_eq!(all(&cx), (vec![Fit, Fit], vec![Fit]), "and back");
 
     // The sound alone has nothing to fill with.
     run(&mut cx, in_window()).unwrap();
-    assert_eq!(
-        all(&cx),
-        (vec![Cover, Contain], vec![Contain]),
-        "the window"
-    );
+    assert_eq!(all(&cx), (vec![Fill, Fit], vec![Fit]), "the window");
     run(&mut cx, in_window()).unwrap();
-    assert_eq!(
-        all(&cx),
-        (vec![Contain, Contain], vec![Contain]),
-        "all filled"
-    );
+    assert_eq!(all(&cx), (vec![Fit, Fit], vec![Fit]), "all filled");
 
     run(&mut cx, on_block()).unwrap();
     run(&mut cx, everywhere()).unwrap();
-    assert_eq!(all(&cx), (vec![Cover, Contain], vec![Cover]), "some filled");
+    assert_eq!(all(&cx), (vec![Fill, Fit], vec![Fill]), "some filled");
     run(&mut cx, everywhere()).unwrap();
-    assert_eq!(
-        all(&cx),
-        (vec![Contain, Contain], vec![Contain]),
-        "all filled"
-    );
+    assert_eq!(all(&cx), (vec![Fit, Fit], vec![Fit]), "all filled");
 }
 
 #[gpui::test]
 fn control_backslash_fits_or_fills_the_block_and_with_shift_the_window(cx: &mut TestAppContext) {
-    use VideoFit::{Contain, Cover};
+    use VideoFit::{Fill, Fit};
 
     let (window, mut cx) = testing::start(cx);
     let blocks = opened(window, &["clip.mp4", "clip-subs.mkv"], &mut cx);
     // Shift and \ type |.
     testing::press(&mut cx, "ctrl-|");
     cx.run_until_parked();
-    assert_eq!(fits(&blocks, &cx), [Cover, Cover], "the window");
+    assert_eq!(fits(&blocks, &cx), [Fill, Fill], "the window");
     testing::press(&mut cx, "ctrl-\\");
     cx.run_until_parked();
     let mut fits = fits(&blocks, &cx);
-    fits.sort_by_key(|fit| *fit == Cover);
-    assert_eq!(fits, [Contain, Cover], "the block in front");
+    fits.sort_by_key(|fit| *fit == Fill);
+    assert_eq!(fits, [Fit, Fill], "the block in front");
 }

@@ -63,7 +63,9 @@ On Linux, Ctrl+Alt+S, Ctrl+Alt+A and Ctrl+Alt+V became S, W and V, Show/Hide Sub
 
 ## ⚠️ Worth knowing
 - From Plays 0.3 or earlier, the screen settings (sound following the screen, each screen's speakers, black out, full screen over the screen) and saved window positions are no longer read; the rest of its settings are.
+- Settings → Video → Scaling is saved as Fit or Fill now. If an earlier Plays had it set to Fill, it's back to Fit once; set it again.
 
 ## For scripts
 - New commands: `previous_track` for video, audio and subtitles; `previous_aspect_ratio` and `previous_crop`; and `set_tone_mapping`, `next_tone_mapping` and `previous_tone_mapping`, for a block, a window or every one; and `block.fit`, `window.fit` and `app.fit`, given `fit` or `fill`, and `.fit.toggle` for each.
 - `block.inspect` gives the block's `fit` with its picture.
+- `app.settings.set` takes `fit` or `fill` for `video_fit`, where it took `contain` or `cover`.

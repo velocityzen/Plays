@@ -647,7 +647,7 @@ fn set_crop_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
 /// How `args` say to fit the picture, checked already to be a way.
 fn fit(args: Args) -> Result<VideoFit, Error> {
     let Fit { fit } = args.read()?;
-    Ok(VideoFit::from_key(&fit).unwrap_or(VideoFit::Contain))
+    Ok(VideoFit::from_key(&fit).unwrap_or(VideoFit::Fit))
 }
 
 /// Fit each's picture as `args` say.

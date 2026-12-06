@@ -32,27 +32,27 @@ const FILE: &str = "settings.json";
 #[serde(rename_all = "snake_case")]
 pub enum VideoFit {
     /// Show the whole picture, letterboxed.
-    Contain,
+    Fit,
     /// Fill the block, cropping the edges.
-    Cover,
+    Fill,
 }
 
 impl VideoFit {
-    pub const ALL: [Self; 2] = [Self::Contain, Self::Cover];
+    pub const ALL: [Self; 2] = [Self::Fit, Self::Fill];
 
-    /// What commands call it.
+    /// What commands and the settings file call it.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Contain => "fit",
-            Self::Cover => "fill",
+            Self::Fit => "fit",
+            Self::Fill => "fill",
         }
     }
 
     /// The other way.
     pub fn other(self) -> Self {
         match self {
-            Self::Contain => Self::Cover,
-            Self::Cover => Self::Contain,
+            Self::Fit => Self::Fill,
+            Self::Fill => Self::Fit,
         }
     }
 
@@ -560,7 +560,7 @@ impl Default for Settings {
             seek_step_seconds: 5,
             live_recording_megabytes: 2048,
             chapter_marks: true,
-            video_fit: VideoFit::Contain,
+            video_fit: VideoFit::Fit,
             max_resolution: MaxResolution::P1080,
             hardware_decoding: true,
             languages: Languages::default(),

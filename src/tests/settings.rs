@@ -408,3 +408,37 @@ fn panels_shown_by_name_are_those_named_whatever_the_order() {
         "what it doesn't know passed over"
     );
 }
+
+#[test]
+fn scaling_is_kept_as_fit_or_fill_as_the_commands_say_and_not_as_it_was() {
+    let written = |video_fit| {
+        let settings = Settings {
+            video_fit,
+            ..Settings::default()
+        };
+        serde_json::to_value(settings).unwrap()["video_fit"].clone()
+    };
+    assert_eq!(written(VideoFit::Fit), "fit");
+    assert_eq!(written(VideoFit::Fill), "fill");
+    for fit in VideoFit::ALL {
+        assert_eq!(written(fit), fit.key());
+    }
+    let read = |text: &str| {
+        serde_json::from_str::<Settings>(text)
+            .map(|s| s.video_fit)
+            .ok()
+    };
+    assert_eq!(read(r#"{ "video_fit": "fit" }"#), Some(VideoFit::Fit));
+    assert_eq!(read(r#"{ "video_fit": "fill" }"#), Some(VideoFit::Fill));
+    // The old words aren't read: only the setting is lost, back to Fit.
+    let path = file(
+        "old-fit",
+        r#"{ "master_volume": 0.5, "video_fit": "cover" }"#,
+    );
+    let settings = Settings::load_from(&path);
+    assert_eq!(
+        (settings.master_volume, settings.video_fit),
+        (0.5, VideoFit::Fit)
+    );
+    assert!(kept_aside(&path).is_some(), "the file kept");
+}
