@@ -20,6 +20,13 @@ check cargo clippy --workspace --all-targets --all-features -- -D warnings
 PLAYS_SKIPPED=$(mktemp "${TMPDIR:-/tmp}/plays-skipped.XXXXXX")
 export PLAYS_SKIPPED
 trap 'rm -f "$PLAYS_SKIPPED"' EXIT
+# What they fail for lacking instead: what PLAYS_REQUIRE names, or, where
+# it's unset, on macOS what every Mac has, a hardware encoder, Metal, its
+# fonts and a user who isn't root, so a probe that breaks fails them.
+if [ -z "${PLAYS_REQUIRE+set}" ] && [ "$(uname -s)" = Darwin ]; then
+    export PLAYS_REQUIRE=encoder,gpu,fonts,unprivileged
+fi
+echo "== requiring ${PLAYS_REQUIRE:-nothing} (PLAYS_REQUIRE)"
 check cargo test --workspace
 script/skipped "$PLAYS_SKIPPED"
 # The updater's release tool, which the workspace's tests leave out, being

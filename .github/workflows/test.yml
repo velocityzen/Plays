@@ -23,8 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos, runner: macos-26 }
-          - { os: linux, runner: ubuntu-24.04 }
+          # What a test may not skip for lacking (crates/skipped), as each
+          # runner has it.
+          - { os: macos, runner: macos-26, require: "fonts,unprivileged" }
+          - { os: linux, runner: ubuntu-24.04, require: unprivileged }
     env:
       # Debug info would take more of the disk than a runner has.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -57,7 +59,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Tests
         run: |
-          PLAYS_SKIPPED="$RUNNER_TEMP/skipped" \
+          PLAYS_SKIPPED="$RUNNER_TEMP/skipped" PLAYS_REQUIRE="${{ matrix.require }}" \
             cargo test --workspace --locked --no-fail-fast -- --skip hardware:: --skip samples::
       - name: Tests of the updater's release tool
         if: always()
