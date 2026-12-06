@@ -10,7 +10,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 use crate::media::hdr::ToneCurve;
 use crate::media::picture::Tone;
 use crate::media::still::At;
-use crate::time::{clock, whole};
+use crate::time::{Seconds, whole};
 
 /// Plays from a terminal.
 #[derive(Debug, Parser)]
@@ -351,16 +351,19 @@ pub enum Settings {
 }
 
 /// Where in a video `given` says: a frame by its number, 2000f; or a time,
-/// as `time::clock` reads it, an s after it or not.
+/// as `Seconds` reads it, an s after it or not.
 pub fn still_at(given: &str) -> Result<At, String> {
     let wrong =
         || "a time, as 90, 90.5s, 1:30 or 1:02:03.5; or a frame by its number, as 2000f".to_owned();
     if let Some(frame) = given.strip_suffix('f') {
         return whole(frame).map(At::Frame).ok_or_else(wrong);
     }
-    clock(given.strip_suffix('s').unwrap_or(given))
-        .map(At::Time)
-        .ok_or_else(wrong)
+    let time: Seconds = given
+        .strip_suffix('s')
+        .unwrap_or(given)
+        .parse()
+        .map_err(|_| wrong())?;
+    Ok(At::Time(time.0))
 }
 
 /// How long `given` says: seconds, as 90 or 90s; minutes, 10m; or hours,

@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn a_time_shows_as_a_clock_shows_it() {
+    for (seconds, shown) in [
+        (0.0, "0:00"),
+        (59.9, "0:59"),
+        (61.0, "1:01"),
+        (3725.0, "1:02:05"),
+        (-3.0, "0:00"),
+        (f64::NAN, "0:00"),
+    ] {
+        assert_eq!(Seconds(seconds).to_string(), shown, "{seconds}");
+    }
+    assert_eq!(format!("{:.1}", Seconds(12.34)), "0:12.3");
+    assert_eq!(format!("{:.1}", Seconds(3723.0)), "1:02:03.0");
+    assert_eq!(format!("{:.1}", Seconds(59.96)), "1:00.0");
+    for (seconds, shown) in [
+        (0.0, "0:00:00.000"),
+        (-1.0, "0:00:00.000"),
+        (59.999, "0:00:59.999"),
+        (90.5, "0:01:30.500"),
+        (3599.9996, "1:00:00.000"),
+        (36_061.001, "10:01:01.001"),
+    ] {
+        assert_eq!(format!("{:#.3}", Seconds(seconds)), shown, "{seconds}");
+    }
+}
+
+#[test]
+fn a_clocks_parts_are_cut_to_whole_seconds_or_rounded_to_places() {
+    let clock = |hours, minutes, seconds, fraction| Clock {
+        hours,
+        minutes,
+        seconds,
+        fraction,
+    };
+    assert_eq!(Seconds(5025.678).clock(3), clock(1, 23, 45, 678));
+    assert_eq!(Seconds(5025.678).clock(0), clock(1, 23, 45, 0));
+    assert_eq!(Seconds(59.9996).clock(3), clock(0, 1, 0, 0));
+    assert_eq!(Seconds(59.9996).clock(0), clock(0, 0, 59, 0));
+}
+
+#[test]
+fn a_time_is_read_as_seconds() {
+    assert_eq!("1:02:03.5".parse(), Ok(Seconds(3723.5)));
+    assert_eq!("+5".parse::<Seconds>(), Err(NotATime));
+}
+
+#[test]
 fn a_time_is_seconds_or_minutes_and_seconds_or_hours_minutes_and_seconds() {
     for (given, seconds) in [
         ("0", 0.0),
@@ -15,7 +62,7 @@ fn a_time_is_seconds_or_minutes_and_seconds_or_hours_minutes_and_seconds() {
         ("1:23:45", 5025.0),
         ("1:02:03.5", 3723.5),
     ] {
-        assert_eq!(clock(given), Some(seconds), "{given}");
+        assert_eq!(read(given), Some(seconds), "{given}");
     }
 }
 
@@ -25,7 +72,7 @@ fn a_time_is_nothing_else() {
         "", "a", "ten", "1 m", " 5", "-5", "+5", "1:-5", "+1:+30", "1e3", "inf", "NaN", ".5", "5.",
         ":30", "1:", "1::0", "1::2", "1:60", "1:75", "1:60:00", "1:2:3:4", "1.5:00",
     ] {
-        assert_eq!(clock(given), None, "{given:?}");
+        assert_eq!(read(given), None, "{given:?}");
     }
 }
 

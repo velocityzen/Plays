@@ -13,6 +13,7 @@ use super::{Done, Stop, show};
 use crate::media::Source;
 use crate::media::probe::{Kind, Probe, StreamProbe, VideoProbe};
 use crate::media::tracks::{codec_display_name, language_name};
+use crate::time::Seconds;
 
 /// Print what each of `paths` holds to `out`, as JSON if `json`, saying
 /// why to `err` for those that can't be read. It fails if any can't.
@@ -283,12 +284,7 @@ fn flags(
 
 /// `seconds` as hours, minutes and seconds to the millisecond: 0:01:30.500.
 fn time(seconds: f64) -> String {
-    // Before it, and what isn't a time, is 0:00:00.000.
-    let millis = (seconds * 1000.0).round() as u64;
-    let (hours, millis) = (millis / 3_600_000, millis % 3_600_000);
-    let (minutes, millis) = (millis / 60_000, millis % 60_000);
-    let (seconds, millis) = (millis / 1000, millis % 1000);
-    format!("{hours}:{minutes:02}:{seconds:02}.{millis:03}")
+    format!("{:#.3}", Seconds(seconds))
 }
 
 /// A file's size, in bytes, kilobytes, megabytes or gigabytes, of a

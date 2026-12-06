@@ -32,6 +32,7 @@ use crate::media::picture::{self, Look, rows};
 use crate::media::still::{self, Still};
 use crate::media::{Orientation, Picture, Source};
 use crate::settings::{ScreenshotFormat, ScreenshotSettings, Settings, SubtitleStyle};
+use crate::time::{Clock, Seconds};
 use crate::ui::theme::Theme;
 
 impl Block {
@@ -278,10 +279,13 @@ pub fn file_name(media: &str, position: f64) -> String {
         .collect();
     let stem = stem.trim();
     let stem = if stem.is_empty() { "Plays" } else { stem };
-    let millis = (position.max(0.0) * 1000.0).round() as u64;
-    let (hours, minutes) = (millis / 3_600_000, millis / 60_000 % 60);
-    let (seconds, millis) = (millis / 1000 % 60, millis % 1000);
-    format!("{stem} {hours:02}-{minutes:02}-{seconds:02}.{millis:03}")
+    let Clock {
+        hours,
+        minutes,
+        seconds,
+        fraction,
+    } = Seconds(position).clock(3);
+    format!("{stem} {hours:02}-{minutes:02}-{seconds:02}.{fraction:03}")
 }
 
 /// Write `bytes` to `name.extension` in `folder`, or `name 2.extension`

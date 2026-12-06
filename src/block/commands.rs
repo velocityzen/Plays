@@ -3,12 +3,12 @@
 use gpui::{App, ClipboardItem, Context};
 
 use super::block::Block;
-use super::block::format_time;
 use super::osd::{Reel, Roll};
 use super::tracks::{shows_forced, track_choices};
 use crate::app::refresh_menus;
 use crate::media::chapters::{self, Chapter};
 use crate::media::tracks::TrackKind;
+use crate::time::Seconds;
 
 /// How far into a chapter, in seconds, going to the one before goes back to
 /// its start instead.
@@ -67,7 +67,7 @@ impl Block {
 
     /// Copy where it is, as its bar says, such as 1:23:45; what was copied.
     pub fn copy_time(&self, cx: &mut App) -> String {
-        let time = format_time(self.position());
+        let time = Seconds(self.position()).to_string();
         cx.write_to_clipboard(ClipboardItem::new_string(time.clone()));
         time
     }

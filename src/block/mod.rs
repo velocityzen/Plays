@@ -38,7 +38,7 @@ mod tracks;
 mod tracks_view;
 mod visualizer;
 
-pub use block::{Block, format_time};
+pub use block::Block;
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
 #[cfg(test)]
 pub(crate) use cast::CAST_POLL;

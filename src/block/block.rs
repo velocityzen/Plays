@@ -25,6 +25,7 @@ use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 use crate::progress::{self, Kept, Note};
 use crate::recents;
 use crate::settings::{AudioDevice, OverVideo, Settings, VideoFit};
+use crate::time::Seconds;
 
 /// What a block tells whoever draws it.
 pub enum BlockEvent {
@@ -542,7 +543,7 @@ impl Block {
             return;
         };
         self.playback.seek(position);
-        self.note_change(format!("Resumed at {}", format_time(position)), cx);
+        self.note_change(format!("Resumed at {}", Seconds(position)), cx);
     }
 
     /// Play into `mixer` from now on: that of `device`, its own output, or
@@ -631,17 +632,6 @@ impl Block {
     /// has, saying `why`.
     pub(super) fn fail(&mut self, why: String) {
         self.playback.fail(why);
-    }
-}
-
-/// `seconds` as a block says a time: `1:02:05`, or `0:59` under an hour.
-pub fn format_time(seconds: f64) -> String {
-    let total = seconds.max(0.0).floor() as u64;
-    let (h, m, s) = (total / 3600, (total / 60) % 60, total % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
     }
 }
 

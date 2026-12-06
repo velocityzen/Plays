@@ -1,10 +1,93 @@
-//! A time typed, as the command line and Go to… take it: in seconds, or
-//! minutes and seconds, or hours, minutes and seconds.
+//! Times, in seconds: shown as a clock shows them, and read as the
+//! command line and Go to… take them typed, in seconds, or minutes and
+//! seconds, or hours, minutes and seconds.
+
+use std::fmt;
+use std::str::FromStr;
+
+/// A time, or how long something lasts, in seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+pub struct Seconds(pub f64);
+
+/// A time in the parts a clock shows: its fraction of a second in as many
+/// places as it was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock {
+    pub hours: u64,
+    pub minutes: u64,
+    pub seconds: u64,
+    pub fraction: u64,
+}
+
+impl Seconds {
+    /// As a clock shows it to `places` places of a second, rounded to
+    /// them, or with none cut to whole seconds, as a clock ticks. Before 0,
+    /// and what isn't a time, is 0.
+    pub fn clock(self, places: usize) -> Clock {
+        let scale = 10_u64.pow(places.min(9) as u32);
+        let scaled = self.0.max(0.0) * scale as f64;
+        let units = if places == 0 {
+            scaled.floor()
+        } else {
+            scaled.round()
+        } as u64;
+        let (whole, fraction) = (units / scale, units % scale);
+        Clock {
+            hours: whole / 3600,
+            minutes: whole / 60 % 60,
+            seconds: whole % 60,
+            fraction,
+        }
+    }
+}
+
+/// As a clock shows it, its hours once there are any: `1:02:05`, or `0:59`
+/// under an hour, cut to whole seconds; to a precision, rounded to that
+/// many places, `0:12.3`; and with `#`, its hours always, `0:01:30.500`.
+impl fmt::Display for Seconds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let places = f.precision().unwrap_or(0).min(9);
+        let Clock {
+            hours,
+            minutes,
+            seconds,
+            fraction,
+        } = self.clock(places);
+        if hours > 0 || f.alternate() {
+            write!(f, "{hours}:{minutes:02}:{seconds:02}")?;
+        } else {
+            write!(f, "{minutes}:{seconds:02}")?;
+        }
+        if places > 0 {
+            write!(f, ".{fraction:0places$}")?;
+        }
+        Ok(())
+    }
+}
+
+/// What isn't a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotATime;
+
+impl fmt::Display for NotATime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a time, as 90, 90.5, 1:30 or 1:02:03.5")
+    }
+}
+
+/// As `read` reads it.
+impl FromStr for Seconds {
+    type Err = NotATime;
+
+    fn from_str(given: &str) -> Result<Self, NotATime> {
+        read(given).map(Self).ok_or(NotATime)
+    }
+}
 
 /// The seconds `given` says: 90 or 90.5; minutes and seconds, 1:30; or
 /// hours, minutes and seconds, 1:02:03.5. Only seconds have a fraction,
 /// and after the first, each is under 60.
-pub fn clock(given: &str) -> Option<f64> {
+fn read(given: &str) -> Option<f64> {
     let parts: Vec<&str> = given.split(':').collect();
     let (last, before) = parts.split_last()?;
     if before.len() > 2 {

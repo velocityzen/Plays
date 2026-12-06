@@ -11,6 +11,7 @@ use crate::media::picture::Frame;
 use crate::media::player::PlaybackStats;
 use crate::media::raw::Developed;
 use crate::media::{Picture, tracks::TrackKind};
+use crate::time::Seconds;
 use crate::ui::theme::console::REFRESH;
 
 /// A line of the console: what it is about, and what is known.
@@ -101,9 +102,11 @@ fn file_rows(facts: &Facts, info: &MediaInfo) -> Vec<Row> {
     rows.push((
         "Time",
         match (info.live, facts.duration) {
-            (true, _) => format!("{} · live", time(facts.position)),
-            (false, Some(duration)) => format!("{} / {}", time(facts.position), time(duration)),
-            (false, None) => time(facts.position),
+            (true, _) => format!("{:.1} · live", Seconds(facts.position)),
+            (false, Some(duration)) => {
+                format!("{:.1} / {:.1}", Seconds(facts.position), Seconds(duration))
+            }
+            (false, None) => format!("{:.1}", Seconds(facts.position)),
         },
     ));
     let read_ahead = if facts.stats.read_ahead.is_infinite() {
@@ -305,18 +308,6 @@ pub(super) fn bit_rate(bits: u64) -> String {
 
 pub(super) fn sample_rate(rate: u32) -> String {
     format!("{} kHz", decimals(f64::from(rate) / 1e3, 1))
-}
-
-/// Seconds as `h:mm:ss.s`, or `m:ss.s` under an hour.
-fn time(seconds: f64) -> String {
-    let tenths = (seconds.max(0.0) * 10.0).round() as u64;
-    let (hours, minutes) = (tenths / 36_000, tenths / 600 % 60);
-    let (whole, tenth) = (tenths / 10 % 60, tenths % 10);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{whole:02}.{tenth}")
-    } else {
-        format!("{minutes}:{whole:02}.{tenth}")
-    }
 }
 
 /// Seconds as signed milliseconds, such as `+2 ms`.

@@ -18,12 +18,11 @@ use super::search::{self, Found};
 use crate::api::args::{Arg, Kind};
 use crate::api::commands::output;
 use crate::api::{self, Spec, Target};
-use crate::block::format_time;
 use crate::block::speed::{SPEEDS, speed_text};
 use crate::files;
 use crate::media::tracks;
 use crate::settings::fields::{self, Field};
-use crate::time::clock;
+use crate::time::Seconds;
 use crate::ui::sentence::capitalized;
 
 /// One of the things to pick for an argument.
@@ -275,7 +274,9 @@ fn chapters(on: &mut On) -> Vec<Choice> {
             let number = chapter["number"].as_u64()?;
             let name =
                 text(&chapter["name"]).map_or_else(|| format!("Chapter {number}"), str::to_owned);
-            let start = chapter["start"].as_f64().map(format_time);
+            let start = chapter["start"]
+                .as_f64()
+                .map(|start| Seconds(start).to_string());
             Some(
                 Choice::new(name, json!({ "number": number }))
                     .detail(start)
@@ -568,8 +569,10 @@ fn typed(
         ("block.playback.seek", "time") => Some((
             "A time, such as 1:23:45 or 90".to_owned(),
             Rc::new(move |typed| {
-                let seconds = clock(typed.trim())
-                    .ok_or_else(|| "That's not a time: try 1:23:45 or 90".to_owned())?;
+                let Seconds(seconds) = typed
+                    .trim()
+                    .parse()
+                    .map_err(|_| "That's not a time: try 1:23:45 or 90".to_owned())?;
                 Ok(json!(seconds))
             }),
         )),

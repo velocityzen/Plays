@@ -509,15 +509,6 @@ fn opened_or_failed(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> E
     block(cx).unwrap()
 }
 
-#[test]
-fn formats_times() {
-    assert_eq!(format_time(0.0), "0:00");
-    assert_eq!(format_time(59.9), "0:59");
-    assert_eq!(format_time(61.0), "1:01");
-    assert_eq!(format_time(3725.0), "1:02:05");
-    assert_eq!(format_time(-3.0), "0:00");
-}
-
 #[gpui::test]
 fn a_block_starts_fitting_as_settings_say_and_keeps_its_own_from_file_to_file(
     cx: &mut TestAppContext,

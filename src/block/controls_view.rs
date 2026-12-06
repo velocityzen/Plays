@@ -11,13 +11,14 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Corner, Div, Pixels, SharedString, Window, canvas, div, px};
 use serde_json::{Value, json};
 
-use super::block::{Block, format_time};
+use super::block::Block;
 use super::block_view::{BlockView, Reveal};
 use super::tracks::has_track_choice;
 use crate::media::chapters::{self, Chapter};
 use crate::media::decoder::MediaInfo;
 use crate::media::player::LIVE_NEAR;
 use crate::settings::Settings;
+use crate::time::Seconds;
 use crate::ui::components::{
     Badge, Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent,
     Tooltip,
@@ -623,8 +624,8 @@ fn render_time(badge: Option<impl IntoElement>, time_label: String) -> Div {
 /// several.
 fn time_label(position: f64, duration: Option<f64>, chapters: &[Chapter]) -> String {
     let time = match duration {
-        Some(d) => format!("{} / {}", format_time(position), format_time(d)),
-        None => format_time(position),
+        Some(d) => format!("{} / {}", Seconds(position), Seconds(d)),
+        None => Seconds(position).to_string(),
     };
     match chapter_name(chapters, position) {
         Some(name) => format!("{time} · {name}"),
@@ -634,7 +635,7 @@ fn time_label(position: f64, duration: Option<f64>, chapters: &[Chapter]) -> Str
 
 /// How far behind its live edge a live stream plays, as its time says.
 fn behind_label(behind: f64) -> String {
-    format!("−{}", format_time(behind))
+    format!("−{}", Seconds(behind))
 }
 
 /// The name of the chapter `time` is in, for a file of several.
