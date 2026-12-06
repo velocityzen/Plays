@@ -663,6 +663,42 @@ fn a_composed_frame_is_hdr10_at_the_masters_peak() {
 }
 
 #[test]
+fn a_composed_frame_has_its_base_layers_metadata_alone() {
+    let composer = composer();
+    let tagged = |tags: &[(&str, &str)]| {
+        let mut base = frame(Pixel::YUV420P10LE, (4, 2), |_, _, _| 512);
+        let mut metadata = ffmpeg_next::Dictionary::new();
+        for &(key, value) in tags {
+            metadata.set(key, value);
+        }
+        base.set_metadata(metadata);
+        base
+    };
+    let layer = frame(Pixel::YUV420P10LE, (4, 2), |_, _, _| 512);
+    let mut out = frame::Video::empty();
+    composer
+        .compose(
+            &tagged(&[("comment", "first"), ("lavfi.scene_score", "1")]),
+            &layer,
+            &mut out,
+        )
+        .unwrap();
+    let pictures = ffmpeg_safe::plane(&out, 0).unwrap().0.as_ptr();
+    composer
+        .compose(&tagged(&[("comment", "second")]), &layer, &mut out)
+        .unwrap();
+    assert_eq!(
+        ffmpeg_safe::plane(&out, 0).unwrap().0.as_ptr(),
+        pictures,
+        "composed into again"
+    );
+    assert_eq!(
+        ffmpeg_safe::tags(&out.metadata()),
+        [("comment".to_owned(), "second".to_owned())]
+    );
+}
+
+#[test]
 fn takes_its_rpu_from_a_frames_side_data() {
     let (header, mapping, color) = profile7();
     let mut video = frame(Pixel::YUV420P10LE, (2, 2), |_, _, _| 512);

@@ -359,12 +359,14 @@ impl Composer {
     /// be tone mapped by: an RPU of that alone (`ShotCurve::attach`).
     fn tag(&self, base: &frame::Video, out: &mut frame::Video) -> Result<()> {
         let shot_curve = hdr::ShotCurve::of(base);
-        // SAFETY: both frames are valid; the composed one's side data is
-        // freed before the base layer's is copied over, so none is kept
-        // from a frame before.
+        // SAFETY: both frames are valid; the composed one's side data and
+        // metadata are freed before the base layer's are copied over, which
+        // FFmpeg merges into what's there, so none is kept from a frame
+        // before.
         unsafe {
             let raw = out.as_mut_ptr();
             ffi::av_frame_side_data_free(&mut (*raw).side_data, &mut (*raw).nb_side_data);
+            ffi::av_dict_free(&mut (*raw).metadata);
             ensure!(
                 ffi::av_frame_copy_props(raw, base.as_ptr()) >= 0,
                 "no memory for a composed frame's side data"
