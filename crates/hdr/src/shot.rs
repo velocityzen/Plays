@@ -8,7 +8,7 @@
 //! is the 100 nits Dolby's trims are graded for. vendor/gpui fits it again
 //! on the GPU's side (`ShotCurve` there), under the headroom it draws with.
 
-use ffmpeg_next::{ffi, frame};
+use ffmpeg_next::frame;
 use ffmpeg_safe::sys;
 
 use crate::{PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Tables};
@@ -511,8 +511,8 @@ pub enum Block {
 }
 
 /// Give `frame` an RPU of these parts and extension blocks, in order, as
-/// FFmpeg's side data has it. False if FFmpeg had no memory for it, or
-/// there are more blocks than an RPU has.
+/// FFmpeg's side data has it, as big as FFmpeg makes it. False if FFmpeg
+/// had no memory for it, or there are more blocks than an RPU has.
 #[must_use]
 pub(crate) fn attach_rpu(
     frame: &mut frame::Video,
@@ -527,57 +527,47 @@ pub(crate) fn attach_rpu(
     if blocks.len() > sys::MAX_EXT_BLOCKS {
         return false;
     }
-    let after = |offset: usize, len: usize| (offset + len).next_multiple_of(8);
-    let header_offset = after(0, size_of::<sys::DoviMetadata>());
-    let mapping_offset = after(header_offset, size_of::<sys::RpuDataHeader>());
-    let color_offset = after(mapping_offset, size_of::<sys::DataMapping>());
-    let ext_block_offset = after(color_offset, size_of::<sys::ColorMetadata>());
-    let ext_block_size = [
-        size_of::<sys::DmData<sys::DmLevel1>>(),
-        size_of::<sys::DmData<sys::DmLevel2>>(),
-        size_of::<sys::DmData<sys::DmLevel3>>(),
-        size_of::<sys::DmData<sys::DmLevel8>>(),
-        size_of::<sys::DmData<sys::DmLevel10>>(),
-    ]
-    .into_iter()
-    .fold(0, usize::max)
-    .next_multiple_of(8);
-    let len = ext_block_offset + ext_block_size * blocks.len();
-    // SAFETY: FFmpeg makes side data `len` bytes long, aligned for any
-    // struct, or none; it's zeroed, and each part goes within it at a
-    // multiple of 8, copied from one of its own type.
+    let Some((placed, bytes)) = ffmpeg_safe::add_dovi_metadata(frame) else {
+        return false;
+    };
+    let metadata = sys::DoviMetadata {
+        num_ext_blocks,
+        ..placed
+    };
+    let at = |index: usize| placed.ext_block_offset + placed.ext_block_size * index;
+    put(bytes, 0, &metadata)
+        && put(bytes, placed.header_offset, header)
+        && put(bytes, placed.mapping_offset, mapping)
+        && put(bytes, placed.color_offset, color)
+        && blocks
+            .iter()
+            .enumerate()
+            .all(|(index, block)| match *block {
+                Block::L1(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                Block::L2(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                Block::L3(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                Block::L8(value) => put(bytes, at(index), &sys::DmData::new(value)),
+                Block::L10(value) => put(bytes, at(index), &sys::DmData::new(value)),
+            })
+}
+
+/// Put `value`'s bytes at `offset` in `bytes`, if it's within them.
+fn put<T>(bytes: &mut [u8], offset: usize, value: &T) -> bool {
+    let Some(into) = offset
+        .checked_add(size_of::<T>())
+        .and_then(|end| bytes.get_mut(offset..end))
+    else {
+        return false;
+    };
+    // SAFETY: `value`'s bytes, any padding among them too, copied as they
+    // are, byte by byte, so placed anywhere; they're read back as a `T`,
+    // never as bytes.
     unsafe {
-        let side = ffi::av_frame_new_side_data(
-            frame.as_mut_ptr(),
-            ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA,
-            len,
+        std::ptr::copy_nonoverlapping(
+            std::ptr::from_ref(value).cast::<u8>(),
+            into.as_mut_ptr(),
+            into.len(),
         );
-        if side.is_null() || (*side).data.is_null() {
-            return false;
-        }
-        let data = (*side).data;
-        data.write_bytes(0, len);
-        data.cast::<sys::DoviMetadata>().write(sys::DoviMetadata {
-            header_offset,
-            mapping_offset,
-            color_offset,
-            ext_block_offset,
-            ext_block_size,
-            num_ext_blocks,
-        });
-        std::ptr::copy_nonoverlapping(header, data.add(header_offset).cast(), 1);
-        std::ptr::copy_nonoverlapping(mapping, data.add(mapping_offset).cast(), 1);
-        std::ptr::copy_nonoverlapping(color, data.add(color_offset).cast(), 1);
-        for (index, block) in blocks.iter().enumerate() {
-            let at = data.add(ext_block_offset + ext_block_size * index);
-            match *block {
-                Block::L1(value) => at.cast::<sys::DmData<_>>().write(sys::DmData::new(value)),
-                Block::L2(value) => at.cast::<sys::DmData<_>>().write(sys::DmData::new(value)),
-                Block::L3(value) => at.cast::<sys::DmData<_>>().write(sys::DmData::new(value)),
-                Block::L8(value) => at.cast::<sys::DmData<_>>().write(sys::DmData::new(value)),
-                Block::L10(value) => at.cast::<sys::DmData<_>>().write(sys::DmData::new(value)),
-            }
-        }
     }
     true
 }

@@ -8,8 +8,8 @@ use ffmpeg_next::{Packet, codec, ffi};
 // `frame` is both the function and, as the module imports it, ffmpeg-next's
 // module.
 use super::{
-    DisplayMatrix, DolbyVision, add_packet_side_data, coded, frame, has_coded, packet_side_data,
-    rpu, sys,
+    DisplayMatrix, DolbyVision, add_dovi_metadata, add_hdr_plus, add_packet_side_data, coded,
+    frame, has_coded, packet_side_data, rpu, sys,
 };
 
 #[test]
@@ -135,6 +135,7 @@ unsafe extern "C" {
         size: usize,
     ) -> c_int;
     fn av_dovi_metadata_alloc(size: *mut usize) -> *mut sys::DoviMetadata;
+    fn av_dynamic_hdr_plus_alloc(size: *mut usize) -> *mut sys::DynamicHdrPlus;
     fn av_dovi_find_level(metadata: *const sys::DoviMetadata, level: u8) -> *mut u8;
 }
 
@@ -198,6 +199,83 @@ fn hdr10_plus_is_read_as_ffmpeg_parses_it() {
         [(40_000, 100_000), (60_000, 100_000), (20_000, 100_000)]
     );
     assert_eq!(window.average_maxrgb.num, 10_000);
+}
+
+/// How big FFmpeg's `AVDynamicHDRPlus` is.
+pub(crate) fn whole_hdr_plus() -> usize {
+    let mut size = 0;
+    // SAFETY: FFmpeg allocates its struct, `size` bytes, freed with
+    // `av_free`.
+    unsafe {
+        let made = av_dynamic_hdr_plus_alloc(&raw mut size);
+        assert!(!made.is_null());
+        ffi::av_free(made.cast());
+    }
+    size
+}
+
+/// FFmpeg's `AVDOVIMetadata` as it makes one: where it places its parts,
+/// and how big it is.
+pub(crate) fn whole_dovi_metadata() -> (sys::DoviMetadata, usize) {
+    let mut size = 0;
+    // SAFETY: as above, read before it's freed.
+    unsafe {
+        let made = av_dovi_metadata_alloc(&raw mut size);
+        assert!(!made.is_null());
+        let placed = made.read();
+        ffi::av_free(made.cast());
+        (placed, size)
+    }
+}
+
+/// The size of `frame`'s side data of `kind`.
+fn side_data_size(video: &frame::Video, kind: ffi::AVFrameSideDataType) -> usize {
+    // SAFETY: the side data, if any, is the frame's.
+    unsafe {
+        let side = ffi::av_frame_get_side_data(video.as_ptr(), kind);
+        assert!(!side.is_null());
+        (*side).size
+    }
+}
+
+#[test]
+fn hdr10_plus_added_is_as_big_as_ffmpegs() {
+    let mut video = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
+    let hdr_plus = add_hdr_plus(&mut video).expect("the memory");
+    hdr_plus.num_windows = 1;
+    let kind = ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS;
+    assert_eq!(side_data_size(&video, kind), whole_hdr_plus());
+    assert!(
+        whole_hdr_plus() > size_of::<sys::DynamicHdrPlus>(),
+        "ours its start"
+    );
+    let read = frame::<sys::DynamicHdrPlus>(&video).unwrap();
+    assert_eq!((read.num_windows, read.application_version), (1, 0));
+}
+
+#[test]
+fn dovi_metadata_added_is_as_big_as_ffmpegs_and_placed_as_it_places() {
+    let mut video = frame::Video::new(Pixel::YUV420P10LE, 2, 2);
+    let (placed, bytes) = add_dovi_metadata(&mut video).expect("the memory");
+    let size = bytes.len();
+    let (theirs, whole) = whole_dovi_metadata();
+    assert_eq!(size, whole);
+    let at = |metadata: sys::DoviMetadata| {
+        (
+            metadata.header_offset,
+            metadata.mapping_offset,
+            metadata.color_offset,
+            metadata.ext_block_offset,
+            metadata.ext_block_size,
+            metadata.num_ext_blocks,
+        )
+    };
+    assert_eq!(at(placed), at(theirs));
+    let kind = ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA;
+    assert_eq!(side_data_size(&video, kind), whole);
+    let rpu = rpu(&video).expect("an RPU");
+    assert_eq!(at(*rpu.metadata), at(theirs));
+    assert!(rpu.level1.is_none());
 }
 
 /// FFmpeg's RPU side data, its header, mapping and colors zero, with

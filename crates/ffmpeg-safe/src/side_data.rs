@@ -2,7 +2,9 @@
 //! one first: a stream's coded side data with [`coded`], a frame's with
 //! [`frame`] (HDR10+'s too), a frame's Dolby Vision RPU with [`rpu`]. A
 //! packet's, of any kind, as bytes: [`packet_side_data`] and
-//! [`add_packet_side_data`].
+//! [`add_packet_side_data`]. A frame's HDR10+ and Dolby Vision metadata
+//! made as FFmpeg makes them, as big as its structs, for the parts Plays
+//! sets: [`add_hdr_plus`] and [`add_dovi_metadata`].
 
 use std::ffi::c_int;
 use std::ptr;
@@ -537,6 +539,16 @@ unsafe extern "C" {
     /// soundly.
     #[link_name = "av_packet_new_side_data"]
     fn new_side_data(packet: *mut ffi::AVPacket, kind: c_int, size: usize) -> *mut u8;
+    /// FFmpeg's `av_dynamic_hdr_plus_create_side_data`, which the bindings
+    /// don't cover: a frame's HDR10+ side data, a whole `AVDynamicHDRPlus`,
+    /// zeroed, or null.
+    #[link_name = "av_dynamic_hdr_plus_create_side_data"]
+    fn new_hdr_plus(frame: *mut ffi::AVFrame) -> *mut sys::DynamicHdrPlus;
+    /// FFmpeg's `av_dovi_metadata_alloc`, which the bindings don't cover: a
+    /// whole `AVDOVIMetadata`, zeroed, its parts placed in its `size`
+    /// bytes, freed with `av_free`; or null.
+    #[link_name = "av_dovi_metadata_alloc"]
+    fn new_dovi_metadata(size: *mut usize) -> *mut sys::DoviMetadata;
 }
 
 /// Give `packet` side data of `kind`, as FFmpeg numbers it, a copy of
@@ -556,6 +568,57 @@ pub fn add_packet_side_data(packet: &mut Packet, kind: u32, bytes: &[u8]) -> boo
         ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
     }
     true
+}
+
+/// Give `frame` HDR10+ side data as FFmpeg makes it, a whole
+/// `AVDynamicHDRPlus`, zeroed: the start of it, as far as Plays sets it.
+/// None without memory.
+pub fn add_hdr_plus(frame: &mut frame::Video) -> Option<&mut sys::DynamicHdrPlus> {
+    // SAFETY: the frame owns what FFmpeg makes, as long as the reference
+    // borrows the frame; FFmpeg's struct starts as this one does, and
+    // zeroed is one.
+    unsafe { new_hdr_plus(frame.as_mut_ptr()).as_mut() }
+}
+
+/// Give `frame` Dolby Vision metadata as FFmpeg makes it, a whole
+/// `AVDOVIMetadata`, zeroed, its parts where FFmpeg places them: where it
+/// places them, and its bytes, which start with that. None without memory.
+pub fn add_dovi_metadata(frame: &mut frame::Video) -> Option<(sys::DoviMetadata, &mut [u8])> {
+    let mut size = 0;
+    // SAFETY: FFmpeg's struct is `size` bytes, starting with where its
+    // parts are; the buffer made of it frees it as FFmpeg allocated it,
+    // once the frame, which takes it, is done with it, and the bytes are
+    // the frame's as long as the slice borrows it. Not taken, the buffer
+    // is still ours to let go of.
+    unsafe {
+        let metadata = new_dovi_metadata(&raw mut size);
+        if metadata.is_null() {
+            return None;
+        }
+        let placed = metadata.read();
+        let mut buffer = ffi::av_buffer_create(
+            metadata.cast(),
+            size,
+            Some(ffi::av_buffer_default_free),
+            ptr::null_mut(),
+            0,
+        );
+        if buffer.is_null() {
+            ffi::av_free(metadata.cast());
+            return None;
+        }
+        let side = ffi::av_frame_new_side_data_from_buf(
+            frame.as_mut_ptr(),
+            ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA,
+            buffer,
+        );
+        if side.is_null() {
+            ffi::av_buffer_unref(&raw mut buffer);
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts_mut((*side).data, (*side).size);
+        Some((placed, bytes))
+    }
 }
 
 /// A frame's Dolby Vision RPU as FFmpeg parsed it.

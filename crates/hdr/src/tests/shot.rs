@@ -1,9 +1,9 @@
-use ffmpeg_next::frame;
 use ffmpeg_next::util::color::TransferCharacteristic;
 use ffmpeg_next::util::format::Pixel;
+use ffmpeg_next::{ffi, frame};
 
 use super::*;
-use crate::testing::{Block, attach_rpu_blocks, level2, profile5};
+use crate::testing::{Block, attach_rpu_blocks, level2, profile5, side_data_size};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -131,6 +131,16 @@ fn a_frame_without_a_shots_level_1_or_in_hlg_gives_none() {
         ShotCurve::of(&rpu_frame(TransferCharacteristic::ARIB_STD_B67, &shot)),
         None
     );
+}
+
+#[test]
+fn a_curve_put_on_a_frame_is_as_big_as_ffmpegs_rpu() {
+    let mut frame = frame_of(TransferCharacteristic::SMPTE2084);
+    assert!(sample().attach(&mut frame));
+    let mut made = frame_of(TransferCharacteristic::SMPTE2084);
+    assert!(ffmpeg_safe::add_dovi_metadata(&mut made).is_some());
+    let kind = ffi::AVFrameSideDataType::AV_FRAME_DATA_DOVI_METADATA;
+    assert_eq!(side_data_size(&frame, kind), side_data_size(&made, kind));
 }
 
 #[test]

@@ -152,34 +152,22 @@ impl SceneCurve {
             num: (n * den as f32).round() as i32,
             den,
         };
-        // SAFETY: FFmpeg makes side data as big as asked, aligned for any
-        // struct, or none; zeroed, it makes one, then its fields are set.
-        unsafe {
-            let side = ffi::av_frame_new_side_data(
-                frame.as_mut_ptr(),
-                ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS,
-                size_of::<sys::DynamicHdrPlus>(),
-            );
-            if side.is_null() || (*side).data.is_null() {
-                return false;
-            }
-            let data = (*side).data;
-            data.write_bytes(0, size_of::<sys::DynamicHdrPlus>());
-            let hdr_plus = &mut *data.cast::<sys::DynamicHdrPlus>();
-            hdr_plus.itu_t_t35_country_code = 0xB5;
-            hdr_plus.application_version = 1;
-            hdr_plus.num_windows = 1;
-            hdr_plus.targeted_system_display_maximum_luminance = rational(self.target, 1);
-            let params = &mut hdr_plus.params[0];
-            // As FFmpeg parses them: parts of 100,000 of 10,000 nits.
-            params.maxscl = [rational(self.peak / crate::PQ_PEAK_NITS, 100_000); 3];
-            params.tone_mapping_flag = 1;
-            params.knee_point_x = rational(self.knee[0], 4095);
-            params.knee_point_y = rational(self.knee[1], 4095);
-            params.num_bezier_curve_anchors = self.count as u8;
-            for (into, &anchor) in params.bezier_curve_anchors.iter_mut().zip(self.anchors()) {
-                *into = rational(anchor, 1023);
-            }
+        let Some(hdr_plus) = ffmpeg_safe::add_hdr_plus(frame) else {
+            return false;
+        };
+        hdr_plus.itu_t_t35_country_code = 0xB5;
+        hdr_plus.application_version = 1;
+        hdr_plus.num_windows = 1;
+        hdr_plus.targeted_system_display_maximum_luminance = rational(self.target, 1);
+        let params = &mut hdr_plus.params[0];
+        // As FFmpeg parses them: parts of 100,000 of 10,000 nits.
+        params.maxscl = [rational(self.peak / crate::PQ_PEAK_NITS, 100_000); 3];
+        params.tone_mapping_flag = 1;
+        params.knee_point_x = rational(self.knee[0], 4095);
+        params.knee_point_y = rational(self.knee[1], 4095);
+        params.num_bezier_curve_anchors = self.count as u8;
+        for (into, &anchor) in params.bezier_curve_anchors.iter_mut().zip(self.anchors()) {
+            *into = rational(anchor, 1023);
         }
         true
     }

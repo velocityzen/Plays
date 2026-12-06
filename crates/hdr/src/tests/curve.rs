@@ -3,7 +3,7 @@ use ffmpeg_next::util::color::TransferCharacteristic;
 use ffmpeg_next::util::format::Pixel;
 
 use super::*;
-use crate::testing::attach_hdr10_plus;
+use crate::testing::{attach_hdr10_plus, side_data_size};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -20,6 +20,16 @@ fn pq_frame() -> frame::Video {
 fn sample() -> SceneCurve {
     let anchors = [172, 372, 552, 727, 815, 842, 872, 906, 935].map(|a| a as f32 / 1023.0);
     SceneCurve::new(500.0, 5638.2, [40.0 / 4095.0, 76.0 / 4095.0], &anchors).unwrap()
+}
+
+#[test]
+fn a_curve_put_on_a_frame_is_as_big_as_ffmpegs_hdr10_plus() {
+    let mut frame = pq_frame();
+    assert!(sample().attach(&mut frame));
+    let mut made = pq_frame();
+    assert!(ffmpeg_safe::add_hdr_plus(&mut made).is_some());
+    let kind = ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS;
+    assert_eq!(side_data_size(&frame, kind), side_data_size(&made, kind));
 }
 
 #[test]

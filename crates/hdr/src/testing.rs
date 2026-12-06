@@ -140,22 +140,20 @@ pub fn attach_rpu_blocks(
 /// red, green and blue are `maxscl`, each in parts of 100,000 of 10,000
 /// nits, as FFmpeg parses them.
 pub fn attach_hdr10_plus(frame: &mut frame::Video, maxscl: [i32; 3]) {
-    // SAFETY: FFmpeg makes side data as big as asked, aligned for any
-    // struct; it's zeroed, which makes one, then its fields are set.
+    let hdr_plus = ffmpeg_safe::add_hdr_plus(frame).expect("the memory");
+    hdr_plus.itu_t_t35_country_code = 0xB5;
+    hdr_plus.application_version = 1;
+    hdr_plus.num_windows = 1;
+    hdr_plus.params[0].maxscl = maxscl.map(|num| rational(num, 100_000));
+}
+
+/// How big `frame`'s side data of `kind` is, if it has any.
+pub fn side_data_size(frame: &frame::Video, kind: ffi::AVFrameSideDataType) -> Option<usize> {
+    // SAFETY: the side data, if any, is the frame's, as long as it's
+    // borrowed.
     unsafe {
-        let side = ffi::av_frame_new_side_data(
-            frame.as_mut_ptr(),
-            ffi::AVFrameSideDataType::AV_FRAME_DATA_DYNAMIC_HDR_PLUS,
-            size_of::<sys::DynamicHdrPlus>(),
-        );
-        assert!(!side.is_null());
-        let data = (*side).data;
-        data.write_bytes(0, size_of::<sys::DynamicHdrPlus>());
-        let hdr_plus = &mut *data.cast::<sys::DynamicHdrPlus>();
-        hdr_plus.itu_t_t35_country_code = 0xB5;
-        hdr_plus.application_version = 1;
-        hdr_plus.num_windows = 1;
-        hdr_plus.params[0].maxscl = maxscl.map(|num| rational(num, 100_000));
+        let side = ffi::av_frame_get_side_data(frame.as_ptr(), kind);
+        (!side.is_null()).then(|| (*side).size)
     }
 }
 
