@@ -8,7 +8,6 @@
 //! draw is waited for; a blend is handed back running (`Blend`), to be
 //! waited for as late as can be.
 
-use std::ptr;
 use std::sync::Arc;
 
 use core_foundation::base::{CFType, TCFType};
@@ -316,7 +315,7 @@ impl Blend {
 }
 
 /// How the frames code color, as `layer.metal`'s `Coding` takes it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct Colors {
     kr: f32,
@@ -339,7 +338,7 @@ impl Colors {
 }
 
 /// One of an image's pixels a frame's pixel takes, and its weight.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct Tap {
     source: u32,
@@ -347,7 +346,7 @@ struct Tap {
 }
 
 /// Where an image goes, as `layer.metal`'s `Placed` takes it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct Place {
     left: u32,
@@ -361,7 +360,7 @@ struct Place {
 /// A frame's limited-range levels, as `layer.metal`'s `Levels` takes them:
 /// `blend`'s, for 8 bits or 10; the layer's size, the first of its chroma
 /// samples blended, and where it goes in the frame.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct Levels {
     black: f32,
@@ -581,9 +580,9 @@ impl Gpu {
         };
         Uploaded {
             indices,
-            colors: buffer(as_bytes(&image.colors(coding))),
-            columns: buffer(as_bytes(&taps(&placed.columns))),
-            rows: buffer(as_bytes(&taps(&placed.rows))),
+            colors: buffer(bytemuck::cast_slice(&image.colors(coding))),
+            columns: buffer(bytemuck::cast_slice(&taps(&placed.columns))),
+            rows: buffer(bytemuck::cast_slice(&taps(&placed.rows))),
             place,
         }
     }
@@ -735,15 +734,9 @@ fn dispatch(
 }
 
 /// Hand the pass `value`'s bytes at buffer `index`.
-fn set_bytes<T>(encoder: &ComputeCommandEncoderRef, index: u64, value: &T) {
-    encoder.set_bytes(index, size_of::<T>() as u64, ptr::from_ref(value).cast());
-}
-
-/// `values` as their bytes: plain numbers, with no padding.
-fn as_bytes<T: Copy>(values: &[T]) -> &[u8] {
-    // SAFETY: `T` is f32s and u32s here, with no padding, and the bytes
-    // are borrowed with them.
-    unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), size_of_val(values)) }
+fn set_bytes<T: bytemuck::Pod>(encoder: &ComputeCommandEncoderRef, index: u64, value: &T) {
+    let bytes = bytemuck::bytes_of(value);
+    encoder.set_bytes(index, bytes.len() as u64, bytes.as_ptr().cast());
 }
 
 #[cfg(test)]

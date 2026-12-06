@@ -37,6 +37,8 @@ rayon = "1.12"
 network = { path = "../network" }
 # A listener over IPv4 and IPv6 both.
 socket2 = "0.6"
+# Plain numbers, with no padding, handed to the GPU as their bytes.
+bytemuck = { version = "1", features = ["derive"] }
 # Where a bitmap subtitle track's canvas goes on the frame, as the player
 # places it, and text subtitles laid out and drawn into pixels as it draws
 # them.
@@ -54,7 +56,6 @@ metal = "0.29"
 [target.'cfg(target_os = "linux")'.dependencies]
 blade-graphics = "0.7"
 blade-macros = "0.3"
-bytemuck = { version = "1", features = ["derive"] }
 
 [build-dependencies]
 ffmpeg-link = { path = "../ffmpeg-link" }
