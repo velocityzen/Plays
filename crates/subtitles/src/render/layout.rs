@@ -20,7 +20,7 @@ use crate::render::theme::{
     LINE_HEIGHT, MAX_FONT_SIZE, MIN_BOTTOM, MIN_FONT_SIZE, SHADOW_OFFSET, WRAP_WIDTH,
 };
 use crate::style::{SubtitleEdge, SubtitleStyle};
-use crate::webvtt::{Line, Region};
+use crate::webvtt::{CueBox, Line, Region};
 use crate::ycbcr::YCbCr;
 
 /// How a picture shows: where it fits in a block, and how it's turned and
@@ -277,6 +277,40 @@ fn plain_marks(
         bottom = bottom.min(f32::from(above_controls));
     }
 
+    let mut taken = stack(&blocks, (top, height), (offset, bottom), drawn, &mut marks);
+    let area = [left, top, width, height];
+    stack_regions(&blocks, metrics.line_height, area, drawn, &mut marks);
+    let between = (top + offset, bottom);
+    for block in &blocks {
+        let (Some(line), None) = (block.line, block.text_box) else {
+            continue;
+        };
+        let (wanted, step) = wanted(line, block, metrics.line_height, (top, height), between);
+        let y = settle(block, wanted, step, between, &taken);
+        taken.push(block.extent(y));
+        draw(block, (0.0, y), drawn, &mut marks);
+    }
+    marks.extend(
+        blocks
+            .iter()
+            .filter_map(|block| in_text_box(block, metrics.line_height, area, between, drawn)),
+    );
+    marks
+}
+
+/// `blocks` placed at the top, middle or bottom of the area from `top`,
+/// `height` tall, but those a WebVTT cue's settings give a line or a
+/// region: stacked down from `offset` below its top or from its middle,
+/// the first highest, or up from `bottom`, the first lowest, their marks
+/// drawn into `marks` as `drawn` says; and where each went, if any block
+/// has a line.
+fn stack(
+    blocks: &[Block],
+    (top, height): (f32, f32),
+    (offset, bottom): (f32, f32),
+    drawn: (&SubtitleStyle, bool),
+    marks: &mut Vec<TextMark>,
+) -> Vec<[f32; 4]> {
     // Where blocks went, which those on a line of their own go clear of.
     let lined = blocks.iter().any(|block| block.line.is_some());
     let mut taken = Vec::new();
@@ -301,12 +335,24 @@ fn plain_marks(
             if lined {
                 taken.push(block.extent(at));
             }
-            draw(block, (0.0, at), drawn, &mut marks);
+            draw(block, (0.0, at), drawn, marks);
             y = if up { at } else { at + block.height };
         }
     }
-    // Each region's blocks, the first of it found, stacked up from its
-    // bottom, those past its top cut off.
+    taken
+}
+
+/// Each region's blocks of `blocks`, the first of it found, on `area`
+/// (its left, top, width and height), in rows `line_height` tall: stacked
+/// up from its bottom, those past its top cut off, their marks drawn into
+/// `marks` as `drawn` says.
+fn stack_regions(
+    blocks: &[Block],
+    line_height: f32,
+    [left, top, width, height]: [f32; 4],
+    drawn: (&SubtitleStyle, bool),
+    marks: &mut Vec<TextMark>,
+) {
     for (at, region) in blocks
         .iter()
         .enumerate()
@@ -319,7 +365,7 @@ fn plain_marks(
             continue;
         }
         let (across, wide) = region.across();
-        let (down, high) = region.down(metrics.line_height / height);
+        let (down, high) = region.down(line_height / height);
         let bounds = Bounds {
             origin: point(px(left + across * width), px(top + down * height)),
             size: size(px(wide * width), px(high * height)),
@@ -337,23 +383,6 @@ fn plain_marks(
             marks: clipped,
         });
     }
-    let between = (top + offset, bottom);
-    for block in &blocks {
-        let (Some(line), None) = (block.line, block.text_box) else {
-            continue;
-        };
-        let (wanted, step) = wanted(line, block, metrics.line_height, (top, height), between);
-        let y = settle(block, wanted, step, between, &taken);
-        taken.push(block.extent(y));
-        draw(block, (0.0, y), drawn, &mut marks);
-    }
-    let area = [left, top, width, height];
-    marks.extend(
-        blocks
-            .iter()
-            .filter_map(|block| in_text_box(block, metrics.line_height, area, between, drawn)),
-    );
-    marks
 }
 
 /// `block` in its text box on `area` (its left, top, width and height),
@@ -554,20 +583,7 @@ fn block(
         Align::Center => TextAlign::Center,
         Align::Right => TextAlign::Right,
     };
-    let (x, wrap_width) = match cue_box.and_then(|cue_box| cue_box.across) {
-        // Never narrower than a letter, nor past the right.
-        Some((at, share)) => {
-            let wrap_width = (share * width).max(metrics.font_size);
-            (
-                (left + at * width).min(left + width - wrap_width),
-                wrap_width,
-            )
-        }
-        None => (
-            left + (width - metrics.wrap_width) / 2.0,
-            metrics.wrap_width,
-        ),
-    };
+    let (x, wrap_width) = box_across(cue_box, metrics, (left, width));
     let text_box = text.text_box.as_deref().copied();
     // Scrolled across, its rows run on past its box, as a ticker's.
     let ticker = text_box
@@ -585,14 +601,7 @@ fn block(
     };
     let families = families(text, family, style, text_system);
     let lines = shape(text, &color, &metrics, &families, style, text_system);
-    let edges = match style.edge {
-        SubtitleEdge::None => Vec::new(),
-        SubtitleEdge::Outline | SubtitleEdge::Shadow => {
-            let edge_color = Hsla::from(rgb(style.edge_color.0)).opacity(EDGE_OPACITY);
-            let edged = |_: &Span| edge_color;
-            shape(text, &edged, &metrics, &families, style, text_system)
-        }
-    };
+    let edges = edges(text, &metrics, &families, style, text_system);
     let height = lines
         .iter()
         .map(|line| f32::from(line.size(px(metrics.line_height)).height))
@@ -602,24 +611,14 @@ fn block(
     } else {
         (x, wrap_width)
     };
-    let ruled = text
-        .spans
-        .iter()
-        .any(|span| span.underline || span.strikeout);
-    let rules = if ruled {
-        let font = gpui::font(family.clone());
-        let font_id = text_system.resolve_font(&font);
-        let ruled = Rules::of(text_system, font_id, px(metrics.font_size));
-        rules(
-            text,
-            &lines,
-            (wrap_width, align),
-            (ruled, metrics.line_height),
-            &color,
-        )
-    } else {
-        Vec::new()
-    };
+    let rules = rules_in(
+        text,
+        &lines,
+        (wrap_width, align),
+        (&metrics, family),
+        &color,
+        text_system,
+    );
     let highlighted = style.file_styles && text.spans.iter().any(|span| span.background.is_some());
     let highlights = if highlighted {
         highlights(text, &lines, (wrap_width, align), metrics.line_height)
@@ -640,6 +639,78 @@ fn block(
         rules,
         highlights,
         metrics,
+    }
+}
+
+/// Where a cue's rows wrap across the area from `left`, `width` wide: from
+/// the left of the box its WebVTT settings (`cue_box`), or its region,
+/// give it, as wide as it is; else in the middle, as wide as `metrics`
+/// say.
+fn box_across(cue_box: Option<CueBox>, metrics: &Metrics, (left, width): (f32, f32)) -> (f32, f32) {
+    match cue_box.and_then(|cue_box| cue_box.across) {
+        // Never narrower than a letter, nor past the right.
+        Some((at, share)) => {
+            let wrap_width = (share * width).max(metrics.font_size);
+            (
+                (left + at * width).min(left + width - wrap_width),
+                wrap_width,
+            )
+        }
+        None => (
+            left + (width - metrics.wrap_width) / 2.0,
+            metrics.wrap_width,
+        ),
+    }
+}
+
+/// `text` shaped in rows as `metrics` say, in its fonts of `families`,
+/// all in the edge color, if `style` has an edge; none if not.
+fn edges(
+    text: &Text,
+    metrics: &Metrics,
+    families: &[SharedString],
+    style: &SubtitleStyle,
+    text_system: &WindowTextSystem,
+) -> Vec<Rc<WrappedLine>> {
+    match style.edge {
+        SubtitleEdge::None => Vec::new(),
+        SubtitleEdge::Outline | SubtitleEdge::Shadow => {
+            let edge_color = Hsla::from(rgb(style.edge_color.0)).opacity(EDGE_OPACITY);
+            let edged = |_: &Span| edge_color;
+            shape(text, &edged, metrics, families, style, text_system)
+        }
+    }
+}
+
+/// The underlines and strikethroughs of `text`, shaped as `lines` in rows
+/// lined up across `wrap_width` as `align` says, where the font `family`
+/// has them at `metrics`' sizes, each in its span's `color`; none if it
+/// has none.
+fn rules_in(
+    text: &Text,
+    lines: &[Rc<WrappedLine>],
+    (wrap_width, align): (f32, TextAlign),
+    (metrics, family): (&Metrics, &SharedString),
+    color: &dyn Fn(&Span) -> Hsla,
+    text_system: &WindowTextSystem,
+) -> Vec<Mark> {
+    let ruled = text
+        .spans
+        .iter()
+        .any(|span| span.underline || span.strikeout);
+    if ruled {
+        let font = gpui::font(family.clone());
+        let font_id = text_system.resolve_font(&font);
+        let ruled = Rules::of(text_system, font_id, px(metrics.font_size));
+        rules(
+            text,
+            lines,
+            (wrap_width, align),
+            (ruled, metrics.line_height),
+            color,
+        )
+    } else {
+        Vec::new()
     }
 }
 

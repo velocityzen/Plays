@@ -5,6 +5,8 @@
 //! what it shows at each moment it's drawn at is worked out from them, as
 //! libass draws it.
 
+use std::iter::Peekable;
+use std::slice;
 use std::sync::Arc;
 
 use super::dialogue::Dialogue;
@@ -878,61 +880,19 @@ impl Tagged {
 
     /// The line, against `base`, as it shows at `moment`.
     fn at(&self, base: &Base, moment: Moment) -> Option<Text> {
-        let mut state = base.state.clone();
-        let mut first: Option<State> = None;
-        let mut singer = Singer::new();
-        // How the last letter looked, for karaoke's runs.
-        let mut last: Option<State> = None;
-        let mut clip = None;
-        let mut builder = TextBuilder::with_capacity(self.words.len());
-        // Its drawings, each where its space is in the text built.
-        let mut drawings = Vec::with_capacity(self.drawings.len());
-        let mut next = self.drawings.iter().peekable();
-        let mut start = 0;
+        let mut read = Reading::of(self, base);
         for op in &self.ops {
-            match op {
-                Op::Words(end) => {
-                    let mut restyled = last.as_ref().is_some_and(|last| *last != state);
-                    // Under a script, its own font; without one, its own
-                    // where its tags change it.
-                    let font = match base.margins {
-                        None if state.font == base.state.font => 0,
-                        _ => builder.font(&state.font),
-                    };
-                    for (at, c) in self.words[start..*end].char_indices() {
-                        let drawn = next.next_if(|drawn| drawn.at == start + at);
-                        if (drawn.is_some() || !c.is_whitespace()) && first.is_none() {
-                            first = Some(state.clone());
-                        }
-                        let karaoke = singer.glyph(c, std::mem::take(&mut restyled));
-                        builder.push(c, char_style(&state, base, karaoke, font));
-                        if let Some(drawn) = drawn {
-                            drawings.push(Drawn {
-                                at: builder.end() - c.len_utf8(),
-                                ..drawn.clone()
-                            });
-                        }
-                    }
-                    last = Some(state.clone());
-                    start = *end;
-                }
-                Op::Reset(named) => state = named.as_deref().unwrap_or(&base.state).clone(),
-                Op::Set(set) => set.apply(&mut state, &mut singer),
-                Op::Change(change) => change.apply(&mut state, &mut clip, base, 1.0),
-                Op::Transition {
-                    times,
-                    accel,
-                    changes,
-                } => {
-                    let k = transition_at(*times, *accel, moment);
-                    for change in changes {
-                        change.apply(&mut state, &mut clip, base, k);
-                    }
-                }
-            }
+            read.op(op, &self.words, base, moment);
         }
+        let Reading {
+            state,
+            first,
+            clip,
+            builder,
+            drawings,
+            ..
+        } = read;
         let alignment = self.alignment.unwrap_or(base.alignment);
-        let position = self.position.map(|position| position.at(moment));
         let start = self.position.map(|position| position.at(Moment::START));
         let placement = (
             placement(start, alignment, base.canvas.1),
@@ -940,7 +900,29 @@ impl Tagged {
         );
         let first = first.unwrap_or(state);
         let size = sized(&first, base);
-        let styled = base.margins.map(|margins| {
+        let styled = self.styled(base, moment, alignment, first, clip, drawings);
+        let mut text = builder.finish(placement, styled)?;
+        text.size = size;
+        if let Some(fade) = self.fade {
+            fade_text(&mut text, fade.at(moment));
+        }
+        Some(text)
+    }
+
+    /// How its script draws the line, against `base`, as it shows at
+    /// `moment`: lined up as `alignment` says, as its first letter looks
+    /// (`first`), within `clip`, with `drawings`; none without a script.
+    fn styled(
+        &self,
+        base: &Base,
+        moment: Moment,
+        alignment: u8,
+        first: State,
+        clip: Option<Clip>,
+        drawings: Vec<Drawn>,
+    ) -> Option<Styled> {
+        let position = self.position.map(|position| position.at(moment));
+        base.margins.map(|margins| {
             let scale = line_scale(&first);
             Styled {
                 canvas: base.canvas,
@@ -974,13 +956,93 @@ impl Tagged {
                     })
                 }),
             }
-        });
-        let mut text = builder.finish(placement, styled)?;
-        text.size = size;
-        if let Some(fade) = self.fade {
-            fade_text(&mut text, fade.at(moment));
+        })
+    }
+}
+
+/// A line's ops read so far, as it shows at a moment.
+struct Reading<'a> {
+    /// How what's read next looks.
+    state: State,
+    /// How its first letter or drawing looked.
+    first: Option<State>,
+    singer: Singer,
+    /// How the last letter looked, for karaoke's runs.
+    last: Option<State>,
+    clip: Option<Clip>,
+    builder: TextBuilder,
+    /// Its drawings, each where its space is in the text built.
+    drawings: Vec<Drawn>,
+    /// The line's drawings not yet read.
+    next: Peekable<slice::Iter<'a, Drawn>>,
+    /// Where the line's words not yet read start, in bytes.
+    start: usize,
+}
+
+impl<'a> Reading<'a> {
+    /// `line`, none of its ops read yet, against `base`.
+    fn of(line: &'a Tagged, base: &Base) -> Self {
+        Self {
+            state: base.state.clone(),
+            first: None,
+            singer: Singer::new(),
+            last: None,
+            clip: None,
+            builder: TextBuilder::with_capacity(line.words.len()),
+            drawings: Vec::with_capacity(line.drawings.len()),
+            next: line.drawings.iter().peekable(),
+            start: 0,
         }
-        Some(text)
+    }
+
+    /// `op`, the next of a line's whose words are `words`, read against
+    /// `base` as it shows at `moment`.
+    fn op(&mut self, op: &Op, words: &str, base: &Base, moment: Moment) {
+        match op {
+            Op::Words(end) => self.words(words, *end, base),
+            Op::Reset(named) => self.state = named.as_deref().unwrap_or(&base.state).clone(),
+            Op::Set(set) => set.apply(&mut self.state, &mut self.singer),
+            Op::Change(change) => change.apply(&mut self.state, &mut self.clip, base, 1.0),
+            Op::Transition {
+                times,
+                accel,
+                changes,
+            } => {
+                let k = transition_at(*times, *accel, moment);
+                for change in changes {
+                    change.apply(&mut self.state, &mut self.clip, base, k);
+                }
+            }
+        }
+    }
+
+    /// A line's `words`, from those not yet read to `end`, read against
+    /// `base`.
+    fn words(&mut self, words: &str, end: usize, base: &Base) {
+        let mut restyled = self.last.as_ref().is_some_and(|last| *last != self.state);
+        // Under a script, its own font; without one, its own
+        // where its tags change it.
+        let font = match base.margins {
+            None if self.state.font == base.state.font => 0,
+            _ => self.builder.font(&self.state.font),
+        };
+        for (at, c) in words[self.start..end].char_indices() {
+            let drawn = self.next.next_if(|drawn| drawn.at == self.start + at);
+            if (drawn.is_some() || !c.is_whitespace()) && self.first.is_none() {
+                self.first = Some(self.state.clone());
+            }
+            let karaoke = self.singer.glyph(c, std::mem::take(&mut restyled));
+            self.builder
+                .push(c, char_style(&self.state, base, karaoke, font));
+            if let Some(drawn) = drawn {
+                self.drawings.push(Drawn {
+                    at: self.builder.end() - c.len_utf8(),
+                    ..drawn.clone()
+                });
+            }
+        }
+        self.last = Some(self.state.clone());
+        self.start = end;
     }
 }
 

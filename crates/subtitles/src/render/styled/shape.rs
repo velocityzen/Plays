@@ -218,64 +218,24 @@ pub(super) fn shape<'a>(
     let (ascent, lowered) = (font_size * faces[0].metrics[2], faces[0].lowered(font_size));
     // Each span in its own font and size.
     let sizings = sizings(text, styled, &fonts, tallest / line_height);
-    let advances = advances(text, (&faces, &sizings), (line_height, font_size));
     let stretches = stretches(text, []);
     let (drawings, widths) = drawings_of(styled, &stretches, scale);
     let wrap_width = wrap_width(styled, place, across);
     let ycbcr = ycbcr_of(styled, place);
-    let spacings = spacings(text, across * size);
-    // Its spans', by their indices, as `sizings` are.
-    let font_of = |span: usize| &sized(&faces, sizings[span], line_height).0.font;
-    // Each part between line breaks, in a row of its own unless it's to
-    // wrap, in which case each row is shaped on its own.
-    let shape_range = |range: Range<usize>, color: Color, text_system: &WindowTextSystem| {
-        let runs = runs(text, range.clone(), (&font_of, ycbcr), color);
-        shape_rows(
-            text,
-            range,
-            (px(font_size), &runs),
-            (&advances, &spacings),
-            &widths,
-            text_system,
-        )
-    };
-    let parts = shape_range(0..text.text.len(), fill_of, text_system);
-    let rows = rows_of(&text.text, &parts, wrap_width, styled.wrap);
-    let wrapped = rows.len() > parts.len();
-    let shaped = |color: Color, text_system: &WindowTextSystem| {
-        if wrapped {
-            rows.iter()
-                .flat_map(|row| shape_range(row.clone(), color, text_system))
-                .collect()
-        } else {
-            shape_range(0..text.text.len(), color, text_system)
-        }
-    };
     let borders @ (x, y) = border_scale(styled, place);
     let outline = [styled.outline[0] * x, styled.outline[1] * y];
     let shadow = [styled.shadow[0] * x, styled.shadow[1] * y];
-    let border_style = styled.border_style;
-    let fills = if wrapped {
-        shaped(fill_of, text_system)
-    } else {
-        parts
-    };
-    let shaped_if = |shown: bool, color: Color, text_system: &WindowTextSystem| {
-        if shown {
-            shaped(color, text_system)
-        } else {
-            Vec::new()
-        }
-    };
-    let outlined = outline.iter().any(|&width| width > 0.0) && border_style != BorderStyle::Box;
-    let outlines = shaped_if(outlined, outline_of, text_system);
-    let shadowed = shadow != [0.0; 2] && border_style == BorderStyle::Outline;
-    let shadows = shaped_if(shadowed, |look, _| look.shadow, text_system);
-    let sung = shaped_if(sweeping(text), |look, _| look.fill, text_system);
-    let cutting = outlined && place.as_shapes && cuts_out(text);
-    let starts: Vec<usize> = rows.iter().map(|row| row.start).collect();
-    let extent = extent(&fills, wrap_width, align(styled.alignment));
     let sized = (&faces[..], &sizings[..], line_height);
+    let ([fills, outlines, shadows, sung, cuts], starts) = colored_rows(
+        text,
+        (styled, place),
+        sized,
+        (font_size, across * size, ycbcr),
+        (&widths, wrap_width),
+        (outline, shadow),
+        text_system,
+    );
+    let extent = extent(&fills, wrap_width, align(styled.alignment));
     let heights = row_heights(text, (&fills, &starts), &drawings, sized);
     let height = heights.iter().map(|(_, tall)| tall).sum();
     Some(Line {
@@ -285,7 +245,7 @@ pub(super) fn shape<'a>(
         outlines,
         shadows,
         sung,
-        cuts: shaped_if(cutting, cut_of, text_system),
+        cuts,
         starts,
         heights,
         drawings,
@@ -310,6 +270,77 @@ pub(super) fn shape<'a>(
         clip: clip_on_picture(styled, place),
         shape_clip: shape_on_picture(styled, place),
     })
+}
+
+/// The rows of `text`, a line of `styled` in `place`, wrapped within
+/// `wrap_width`, its letters sized in `faces` as `sizings` say, its line's
+/// `line_height` pixels tall at `font_size`, set apart `per_unit` pixels a
+/// unit of its script, its colors carried as `ycbcr` says, and the spaces
+/// of its drawings as wide as `widths` say: in its fills; in its outline's
+/// and shadow's colors, if they're drawn as text, `outline` wide and
+/// `shadow` off it; in its fills for karaoke sweeps part way through; and
+/// in what they cut out of its outline drawn as one shape, if they do. And
+/// where in `text` each row starts.
+fn colored_rows(
+    text: &Text,
+    (styled, place): (&Styled, &TextPlace),
+    (faces, sizings, line_height): (&[Face], &[Sizing], f32),
+    (font_size, per_unit, ycbcr): (f32, f32, Option<(YCbCr, YCbCr)>),
+    (widths, wrap_width): (&[(usize, f32)], f32),
+    (outline, shadow): ([f32; 2], [f32; 2]),
+    text_system: &WindowTextSystem,
+) -> ([Vec<Rc<WrappedLine>>; 5], Vec<usize>) {
+    let advances = advances(text, (faces, sizings), (line_height, font_size));
+    let spacings = spacings(text, per_unit);
+    // Its spans', by their indices, as `sizings` are.
+    let font_of = |span: usize| &sized(faces, sizings[span], line_height).0.font;
+    // Each part between line breaks, in a row of its own unless it's to
+    // wrap, in which case each row is shaped on its own.
+    let shape_range = |range: Range<usize>, color: Color, text_system: &WindowTextSystem| {
+        let runs = runs(text, range.clone(), (&font_of, ycbcr), color);
+        shape_rows(
+            text,
+            range,
+            (px(font_size), &runs),
+            (&advances, &spacings),
+            widths,
+            text_system,
+        )
+    };
+    let parts = shape_range(0..text.text.len(), fill_of, text_system);
+    let rows = rows_of(&text.text, &parts, wrap_width, styled.wrap);
+    let wrapped = rows.len() > parts.len();
+    let shaped = |color: Color, text_system: &WindowTextSystem| {
+        if wrapped {
+            rows.iter()
+                .flat_map(|row| shape_range(row.clone(), color, text_system))
+                .collect()
+        } else {
+            shape_range(0..text.text.len(), color, text_system)
+        }
+    };
+    let border_style = styled.border_style;
+    let fills = if wrapped {
+        shaped(fill_of, text_system)
+    } else {
+        parts
+    };
+    let shaped_if = |shown: bool, color: Color, text_system: &WindowTextSystem| {
+        if shown {
+            shaped(color, text_system)
+        } else {
+            Vec::new()
+        }
+    };
+    let outlined = outline.iter().any(|&width| width > 0.0) && border_style != BorderStyle::Box;
+    let outlines = shaped_if(outlined, outline_of, text_system);
+    let shadowed = shadow != [0.0; 2] && border_style == BorderStyle::Outline;
+    let shadows = shaped_if(shadowed, |look, _| look.shadow, text_system);
+    let sung = shaped_if(sweeping(text), |look, _| look.fill, text_system);
+    let cutting = outlined && place.as_shapes && cuts_out(text);
+    let starts: Vec<usize> = rows.iter().map(|row| row.start).collect();
+    let cuts = shaped_if(cutting, cut_of, text_system);
+    ([fills, outlines, shadows, sung, cuts], starts)
 }
 
 /// `styled`'s drawings, its script's units `scale` pixels across and
