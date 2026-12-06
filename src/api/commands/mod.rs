@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::Error;
-use super::events::EventKind;
+use super::events::{EventKind, PanelEvents};
 use super::registry::{Args, Outcome, Spec};
 use crate::block::Block;
 use crate::media::tracks::TrackKind;
@@ -109,30 +109,40 @@ impl Switch {
     }
 }
 
-/// The panels over the video, each as a `Panel` picks it.
-mod panels {
-    use crate::settings::OverVideo;
-
-    /// The seek bar and the buttons at the bottom.
-    pub fn controls(shown: &mut OverVideo) -> &mut bool {
-        &mut shown.controls
+/// What switching every panel over the video in each of `scopes` tells,
+/// after `first`: each panel's showing, its hiding, or for a toggle either.
+const fn panels_told<const N: usize>(
+    first: &[&'static str],
+    scopes: &[&PanelEvents],
+    switch: Switch,
+) -> [&'static str; N] {
+    let (from, to) = match switch {
+        Switch::Toggle => (0, 2),
+        Switch::On => (0, 1),
+        Switch::Off => (1, 2),
+    };
+    let mut told = [""; N];
+    let mut at = 0;
+    while at < first.len() {
+        told[at] = first[at];
+        at += 1;
     }
-
-    /// The file's name and the buttons at the top.
-    pub fn top_bar(shown: &mut OverVideo) -> &mut bool {
-        &mut shown.top_bar
+    let mut scope = 0;
+    while scope < scopes.len() {
+        let mut panel = 0;
+        while panel < scopes[scope].len() {
+            let mut switched = from;
+            while switched < to {
+                told[at] = scopes[scope][panel][switched];
+                at += 1;
+                switched += 1;
+            }
+            panel += 1;
+        }
+        scope += 1;
     }
-
-    /// The reel a shortcut rolls to what it picks: a track, a speed, an
-    /// aspect ratio, a crop or a tone mapping.
-    pub fn track_switcher(shown: &mut OverVideo) -> &mut bool {
-        &mut shown.track_switcher
-    }
-
-    /// Notes on what a shortcut changed.
-    pub fn notes(shown: &mut OverVideo) -> &mut bool {
-        &mut shown.notes
-    }
+    assert!(at == N, "as many events as told");
+    told
 }
 
 /// Done, with nothing to hand back.
@@ -178,3 +188,7 @@ fn select_tracks(args: Args, kind: TrackKind, players: &Players, cx: &mut App) -
         Err(no_track(number))
     }
 }
+
+#[cfg(test)]
+#[path = "tests/mod.rs"]
+mod tests;

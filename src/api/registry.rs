@@ -2,6 +2,9 @@
 //! acts on, the arguments it takes, its keys, and what it does. The
 //! commands themselves are in `commands`, a file for each namespace.
 
+use std::iter;
+use std::sync::LazyLock;
+
 use gpui::{App, Context, Window};
 use serde_json::{Value, json};
 
@@ -109,6 +112,7 @@ pub enum Run {
 }
 
 /// A command.
+#[derive(Clone, Copy)]
 pub struct Spec {
     /// `namespace.name`, such as `block.playback.play_pause`.
     pub id: &'static str,
@@ -122,6 +126,9 @@ pub struct Spec {
     /// The keys it starts out with: `secondary` is ⌘ on macOS and Ctrl
     /// elsewhere. Settings can change them.
     pub keys: &'static [&'static str],
+    /// For a window's command acting on every block in it, the keys its
+    /// twin for every window starts out with.
+    pub every_window_keys: &'static [&'static str],
     pub reach: Reach,
     /// Whether it must be told what to act on, as it does nothing to what's
     /// in front; such a command takes no keys of its own.
@@ -162,6 +169,7 @@ impl Spec {
             scope,
             args: &[],
             keys: &[],
+            every_window_keys: &[],
             // The app's work anywhere; a window's or block's where there are
             // files, but not while typing.
             reach: match scope {
@@ -219,7 +227,9 @@ impl Spec {
         Self::new(id, title, description, Scope::Window, Run::WindowWith(run)).args(args)
     }
 
-    /// One for every block in a window: `run` has their players.
+    /// One for every block in a window: `run` has their players. A
+    /// window's has its twin for every block in every window made from it,
+    /// as `twin` says.
     pub const fn blocks(
         id: &'static str,
         title: &'static str,
@@ -237,34 +247,6 @@ impl Spec {
         run: PlayersWithFn,
     ) -> Self {
         Self::new(id, title, description, Scope::Blocks, Run::PlayersWith(run)).args(args)
-    }
-
-    /// One for every block in every player window: `run` has their
-    /// players.
-    pub const fn every_block(
-        id: &'static str,
-        title: &'static str,
-        description: &'static str,
-        run: PlayersFn,
-    ) -> Self {
-        Self::new(id, title, description, Scope::EveryBlock, Run::Players(run))
-    }
-
-    pub const fn every_block_with(
-        id: &'static str,
-        title: &'static str,
-        description: &'static str,
-        args: &'static [Arg],
-        run: PlayersWithFn,
-    ) -> Self {
-        Self::new(
-            id,
-            title,
-            description,
-            Scope::EveryBlock,
-            Run::PlayersWith(run),
-        )
-        .args(args)
     }
 
     pub const fn block(
@@ -364,6 +346,44 @@ impl Spec {
         self
     }
 
+    /// The keys its twin for every window starts out with.
+    pub const fn every_window_keys(mut self, keys: &'static [&'static str]) -> Self {
+        self.every_window_keys = keys;
+        self
+    }
+
+    /// For a window's command acting on every block in it, the same for
+    /// every block in every window: `app.` for `window.` in its id, "in
+    /// Every Window" for "in Window" in its title, and "every window" for
+    /// "the window" in its description. Made once, with the rest, its words
+    /// are kept as long as the app runs.
+    fn twin(&self) -> Option<Self> {
+        let id = self.id.strip_prefix("window.")?;
+        if self.scope != Scope::Blocks {
+            return None;
+        }
+        let unlike = |what| panic!("{} isn't worded as a window's: its {what}", self.id);
+        let title = self
+            .title
+            .strip_suffix(" in Window")
+            .unwrap_or_else(|| unlike("title"));
+        if !self.description.contains("the window") {
+            unlike("description");
+        }
+        Some(Self {
+            id: format!("app.{id}").leak(),
+            title: format!("{title} in Every Window").leak(),
+            description: self
+                .description
+                .replace("the window", "every window")
+                .leak(),
+            scope: Scope::EveryBlock,
+            keys: self.every_window_keys,
+            every_window_keys: &[],
+            ..*self
+        })
+    }
+
     pub const fn reach(mut self, reach: Reach) -> Self {
         self.reach = reach;
         self
@@ -452,9 +472,32 @@ impl Spec {
     }
 }
 
+/// Every command, by namespace, as the namespaces first come: each for
+/// every block in a window with its twin for every window, in its own
+/// namespace.
+static ALL: LazyLock<Vec<Spec>> = LazyLock::new(|| {
+    let mut specs: Vec<Spec> = commands::ALL
+        .iter()
+        .flat_map(|commands| commands.iter())
+        .flat_map(|spec| iter::once(*spec).chain(spec.twin()))
+        .collect();
+    let mut namespaces: Vec<&str> = Vec::new();
+    for spec in &specs {
+        if !namespaces.contains(&spec.namespace()) {
+            namespaces.push(spec.namespace());
+        }
+    }
+    specs.sort_by_key(|spec| {
+        namespaces
+            .iter()
+            .position(|&namespace| namespace == spec.namespace())
+    });
+    specs
+});
+
 /// Every command, by namespace.
 pub fn all() -> impl Iterator<Item = &'static Spec> {
-    commands::ALL.iter().flat_map(|commands| commands.iter())
+    ALL.iter()
 }
 
 /// Every command, by id, alphabetically: as lists of them show them.
@@ -480,3 +523,7 @@ pub const fn on_mac(
         other
     }
 }
+
+#[cfg(test)]
+#[path = "tests/registry.rs"]
+mod tests;

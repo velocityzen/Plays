@@ -330,7 +330,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.playing",
         "block.playback.paused",
     ])
-    .keywords(&["every", "all", "play", "pause"]),
+    .keywords(&["every", "all", "play", "pause"])
+    .every_window_keys(&["shift-space"]),
     Spec::blocks(
         "window.playback.play",
         "Play in Window",
@@ -374,7 +375,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.ended",
         "block.playback.chapter_changed",
     ])
-    .keywords(&["every", "all", "skip", "jump"]),
+    .keywords(&["every", "all", "skip", "jump"])
+    .every_window_keys(&["shift-right"]),
     Spec::blocks(
         "window.playback.seek_backward",
         "Seek Backward in Window",
@@ -388,7 +390,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.seeked",
         "block.playback.chapter_changed",
     ])
-    .keywords(&["every", "all", "rewind", "jump"]),
+    .keywords(&["every", "all", "rewind", "jump"])
+    .every_window_keys(&["shift-left"]),
     Spec::blocks(
         "window.playback.next_frame",
         "Next Frame in Window",
@@ -399,7 +402,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.paused",
         "block.playback.seeked",
     ])
-    .keywords(&["every", "all", "step"]),
+    .keywords(&["every", "all", "step"])
+    .every_window_keys(&["alt-shift-right"]),
     Spec::blocks(
         "window.playback.previous_frame",
         "Previous Frame in Window",
@@ -410,7 +414,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.paused",
         "block.playback.seeked",
     ])
-    .keywords(&["every", "all", "step", "back"]),
+    .keywords(&["every", "all", "step", "back"])
+    .every_window_keys(&["alt-shift-left"]),
     Spec::blocks(
         "window.playback.next_chapter",
         "Next Chapter in Window",
@@ -455,14 +460,16 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.seeked",
         "block.playback.chapter_changed",
     ])
-    .keywords(&["every", "all", "beginning", "rewind"]),
+    .keywords(&["every", "all", "beginning", "rewind"])
+    .every_window_keys(&["shift-home"]),
     Spec::blocks(
         "window.playback.go_live",
         "Go Live in Window",
         "Play every live stream in the window from where it is now.",
         |players, cx| players.each(cx, Block::go_live),
     )
-    .keywords(&["every", "all", "live", "edge", "now", "stream"]),
+    .keywords(&["every", "all", "live", "edge", "now", "stream"])
+    .every_window_keys(&["shift-end"]),
     Spec::blocks(
         "window.playback.previous_file",
         "Previous File in Window",
@@ -552,250 +559,6 @@ pub const COMMANDS: &[Spec] = &[
         "window.playback.set_speed",
         "Speed in Window",
         "Play every file in the window faster or slower, its sound at the same pitch.",
-        SPEED,
-        set_speed_of_each,
-    )
-    .tells(&["block.playback.speed_changed"])
-    .keywords(&["every", "all", "fast", "slow", "rate"]),
-    Spec::every_block(
-        "app.playback.play_pause",
-        "Play/Pause in Every Window",
-        "Pause every file in every window if any plays, else play them all.",
-        |players, cx| players.play_pause(cx),
-    )
-    .tells(&[
-        "block.playback.playing",
-        "block.playback.paused",
-    ])
-    .keywords(&["every", "all", "play", "pause"])
-    .keys(&["shift-space"]),
-    Spec::every_block(
-        "app.playback.play",
-        "Play in Every Window",
-        "Play every file in every window.",
-        |players, cx| players.set_playing(true, cx),
-    )
-    .tells(&["block.playback.playing"])
-    .keywords(&["every", "all", "resume"]),
-    Spec::every_block(
-        "app.playback.pause",
-        "Pause in Every Window",
-        "Pause every file in every window.",
-        |players, cx| players.set_playing(false, cx),
-    )
-    .tells(&["block.playback.paused"])
-    .keywords(&["every", "all", "stop"]),
-    Spec::every_block_with(
-        "app.playback.seek",
-        "Seek To in Every Window",
-        "Play every file in every window from a time in it.",
-        TIME,
-        seek_each,
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.ended",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "jump", "position", "time"]),
-    Spec::every_block(
-        "app.playback.seek_forward",
-        "Seek Forward in Every Window",
-        "Skip every file in every window ahead by the seek step.",
-        |players, cx| {
-            let step = seek_step(cx);
-            players.each(cx, |player, cx| player.seek_by(step, cx));
-        },
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.ended",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "skip", "jump"])
-    .keys(&["shift-right"]),
-    Spec::every_block(
-        "app.playback.seek_backward",
-        "Seek Backward in Every Window",
-        "Skip every file in every window back by the seek step.",
-        |players, cx| {
-            let step = seek_step(cx);
-            players.each(cx, |player, cx| player.seek_by(-step, cx));
-        },
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "rewind", "jump"])
-    .keys(&["shift-left"]),
-    Spec::every_block(
-        "app.playback.next_frame",
-        "Next Frame in Every Window",
-        "Pause every file in every window and show its next frame.",
-        |players, cx| players.each(cx, |player, cx| player.step_frame(1.0, cx)),
-    )
-    .tells(&[
-        "block.playback.paused",
-        "block.playback.seeked",
-    ])
-    .keywords(&["every", "all", "step"])
-    .keys(&["alt-shift-right"]),
-    Spec::every_block(
-        "app.playback.previous_frame",
-        "Previous Frame in Every Window",
-        "Pause every file in every window and show the frame before.",
-        |players, cx| players.each(cx, |player, cx| player.step_frame(-1.0, cx)),
-    )
-    .tells(&[
-        "block.playback.paused",
-        "block.playback.seeked",
-    ])
-    .keywords(&["every", "all", "step", "back"])
-    .keys(&["alt-shift-left"]),
-    Spec::every_block(
-        "app.playback.next_chapter",
-        "Next Chapter in Every Window",
-        "Play every file in every window from the start of its next chapter.",
-        |players, cx| players.each(cx, Block::next_chapter),
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "skip"]),
-    Spec::every_block(
-        "app.playback.previous_chapter",
-        "Previous Chapter in Every Window",
-        "Play every file in every window from the start of its chapter, or of the one before near its start.",
-        |players, cx| players.each(cx, Block::previous_chapter),
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "back"]),
-    Spec::every_block_with(
-        "app.playback.go_to_chapter",
-        "Go to Chapter in Every Window",
-        "Play every file in every window that has a chapter from its start.",
-        CHAPTER,
-        go_to_chapter_in_each,
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "chapters", "jump"]),
-    Spec::every_block(
-        "app.playback.restart",
-        "Restart in Every Window",
-        "Play every file in every window from the start.",
-        |players, cx| players.each(cx, Block::restart),
-    )
-    .tells(&[
-        "block.playback.seeked",
-        "block.playback.chapter_changed",
-    ])
-    .keywords(&["every", "all", "beginning", "rewind"])
-    .keys(&["shift-home"]),
-    Spec::every_block(
-        "app.playback.go_live",
-        "Go Live in Every Window",
-        "Play every live stream in every window from where it is now.",
-        |players, cx| players.each(cx, Block::go_live),
-    )
-    .keywords(&["every", "all", "live", "edge", "now", "stream"])
-    .keys(&["shift-end"]),
-    Spec::every_block(
-        "app.playback.previous_file",
-        "Previous File in Every Window",
-        "Play the file before each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.",
-        |players, cx| players.each(cx, |player, cx| player.open_neighbor(-1, cx)),
-    )
-    .tells(&[
-        "block.playback.opened",
-        "block.playback.playing",
-    ])
-    .keywords(&["every", "all", "folder", "episode", "back"]),
-    Spec::every_block(
-        "app.playback.next_file",
-        "Next File in Every Window",
-        "Play the file after each of every file in every window in its playlist, or else its folder, instead: each in the languages picked in the one it plays instead of, and with its delays, unless it has its own.",
-        |players, cx| players.each(cx, |player, cx| player.open_neighbor(1, cx)),
-    )
-    .tells(&[
-        "block.playback.opened",
-        "block.playback.playing",
-    ])
-    .keywords(&["every", "all", "folder", "episode", "skip"]),
-    Spec::every_block_with(
-        "app.playback.play_file",
-        "Play File Instead in Every Window",
-        "Play another file instead of every file in every window, each at its volume, muted and looping as it is, in the languages picked in it and with its delays unless it has its own, and playing if it is.",
-        FILE,
-        play_file_in_each,
-    )
-    .tells(&[
-        "block.playback.opened",
-        "block.playback.playing",
-    ])
-    .keywords(&["every", "all", "open", "switch", "replace"]),
-    Spec::every_block(
-        "app.playback.loop.toggle",
-        "Loop in Every Window",
-        "Play every file in every window again from the start at its end, unless all do already; else stop them all at their end.",
-        |players, cx| players.turn_loop(|on| Switch::Toggle.turn(on), cx),
-    )
-    .tells(&[
-        "block.playback.loop.on",
-        "block.playback.loop.off",
-    ])
-    .keywords(&["every", "all", "repeat"]),
-    Spec::every_block(
-        "app.playback.loop.on",
-        "Start Looping in Every Window",
-        "Play every file in every window again from the start at its end.",
-        |players, cx| players.turn_loop(|on| Switch::On.turn(on), cx),
-    )
-    .tells(&["block.playback.loop.on"])
-    .keywords(&["every", "all", "repeat", "loop"]),
-    Spec::every_block(
-        "app.playback.loop.off",
-        "Stop Looping in Every Window",
-        "Stop every file in every window at its end.",
-        |players, cx| players.turn_loop(|on| Switch::Off.turn(on), cx),
-    )
-    .tells(&["block.playback.loop.off"])
-    .keywords(&["every", "all", "repeat", "loop", "once"]),
-    Spec::every_block(
-        "app.playback.faster",
-        "Faster in Every Window",
-        "Play every file in every window at the next speed up from its own, its sound at the same pitch.",
-        |players, cx| players.each(cx, |player, cx| player.change_speed(true, cx)),
-    )
-    .tells(&["block.playback.speed_changed"])
-    .keywords(&["every", "all", "speed", "fast", "rate"]),
-    Spec::every_block(
-        "app.playback.slower",
-        "Slower in Every Window",
-        "Play every file in every window at the next speed down from its own, its sound at the same pitch.",
-        |players, cx| players.each(cx, |player, cx| player.change_speed(false, cx)),
-    )
-    .tells(&["block.playback.speed_changed"])
-    .keywords(&["every", "all", "speed", "slow", "rate"]),
-    Spec::every_block(
-        "app.playback.normal_speed",
-        "Normal Speed in Every Window",
-        "Play every file in every window at its own speed again.",
-        |players, cx| players.each(cx, |player, cx| player.set_speed(1.0, cx)),
-    )
-    .tells(&["block.playback.speed_changed"])
-    .keywords(&["every", "all", "speed", "reset", "rate"]),
-    Spec::every_block_with(
-        "app.playback.set_speed",
-        "Speed in Every Window",
-        "Play every file in every window faster or slower, its sound at the same pitch.",
         SPEED,
         set_speed_of_each,
     )

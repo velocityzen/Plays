@@ -140,8 +140,49 @@ impl Default for OverVideo {
     }
 }
 
-/// One of the panels over the video, picked from those `OverVideo` has.
-pub type Panel = fn(&mut OverVideo) -> &mut bool;
+/// One of the panels over the video, as `OverVideo` has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Controls,
+    TopBar,
+    TrackSwitcher,
+    Notes,
+}
+
+impl Panel {
+    /// Every one, in the order settings and events list them.
+    pub const ALL: [Self; 4] = [
+        Self::Controls,
+        Self::TopBar,
+        Self::TrackSwitcher,
+        Self::Notes,
+    ];
+
+    /// Its key, as settings and commands name it.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Controls => "controls",
+            Self::TopBar => "top_bar",
+            Self::TrackSwitcher => "track_switcher",
+            Self::Notes => "notes",
+        }
+    }
+
+    /// Whether it shows, in `over_video`.
+    fn shown_in(self, over_video: &mut OverVideo) -> &mut bool {
+        match self {
+            Self::Controls => &mut over_video.controls,
+            Self::TopBar => &mut over_video.top_bar,
+            Self::TrackSwitcher => &mut over_video.track_switcher,
+            Self::Notes => &mut over_video.notes,
+        }
+    }
+
+    /// Whether `over_video` shows it.
+    pub fn shows(self, mut over_video: OverVideo) -> bool {
+        *self.shown_in(&mut over_video)
+    }
+}
 
 impl OverVideo {
     /// None shown.
@@ -152,21 +193,18 @@ impl OverVideo {
         notes: false,
     };
 
-    /// The panels, by their keys here.
-    pub const PANELS: [&'static str; 4] = ["controls", "top_bar", "track_switcher", "notes"];
-
-    /// The panels shown, by their keys here.
+    /// The panels shown, by their keys.
     pub fn visible(self) -> Vec<&'static str> {
-        Self::PANELS
+        Panel::ALL
             .into_iter()
-            .zip(self.shown())
-            .filter_map(|(panel, shown)| shown.then_some(panel))
+            .filter(|panel| panel.shows(self))
+            .map(Panel::key)
             .collect()
     }
 
-    /// Whether each panel shows, in the order of `PANELS`.
+    /// Whether each panel shows, in the order of `Panel::ALL`.
     pub fn shown(self) -> [bool; 4] {
-        [self.controls, self.top_bar, self.track_switcher, self.notes]
+        Panel::ALL.map(|panel| panel.shows(self))
     }
 
     /// Whether any panel shows: all of them are on, as one.
@@ -174,16 +212,14 @@ impl OverVideo {
         self != Self::NONE
     }
 
-    /// The panels `visible` names, by their keys here, shown, and the rest
+    /// The panels `visible` names, by their keys, shown, and the rest
     /// hidden.
     pub fn showing(visible: &[impl AsRef<str>]) -> Self {
-        let shows = |panel| visible.iter().any(|name| name.as_ref() == panel);
-        Self {
-            controls: shows("controls"),
-            top_bar: shows("top_bar"),
-            track_switcher: shows("track_switcher"),
-            notes: shows("notes"),
+        let mut showing = Self::NONE;
+        for panel in Panel::ALL {
+            *panel.shown_in(&mut showing) = visible.iter().any(|name| name.as_ref() == panel.key());
         }
+        showing
     }
 
     /// With `panel` shown as `turn` has it, given whether it shows; or,
@@ -193,7 +229,7 @@ impl OverVideo {
     pub fn switched(mut self, panel: Option<Panel>, turn: impl FnOnce(bool) -> bool) -> Self {
         match panel {
             Some(panel) => {
-                let shown = panel(&mut self);
+                let shown = panel.shown_in(&mut self);
                 *shown = turn(*shown);
                 self
             }
@@ -205,10 +241,10 @@ impl OverVideo {
     /// As it is, but for `panel`, or with none every panel, as `from` has
     /// it.
     #[must_use]
-    pub fn with(mut self, panel: Option<Panel>, mut from: Self) -> Self {
+    pub fn with(mut self, panel: Option<Panel>, from: Self) -> Self {
         match panel {
             Some(panel) => {
-                *panel(&mut self) = *panel(&mut from);
+                *panel.shown_in(&mut self) = panel.shows(from);
                 self
             }
             None => from,

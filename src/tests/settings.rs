@@ -454,6 +454,50 @@ fn a_file_that_cant_be_read_is_moved_aside_not_saved_over(cx: &mut TestAppContex
 }
 
 #[test]
+fn each_panel_is_named_by_its_key_and_switched_alone() {
+    let alone = [
+        (
+            Panel::Controls,
+            OverVideo {
+                controls: true,
+                ..OverVideo::NONE
+            },
+        ),
+        (
+            Panel::TopBar,
+            OverVideo {
+                top_bar: true,
+                ..OverVideo::NONE
+            },
+        ),
+        (
+            Panel::TrackSwitcher,
+            OverVideo {
+                track_switcher: true,
+                ..OverVideo::NONE
+            },
+        ),
+        (
+            Panel::Notes,
+            OverVideo {
+                notes: true,
+                ..OverVideo::NONE
+            },
+        ),
+    ];
+    assert_eq!(alone.map(|(panel, _)| panel), Panel::ALL);
+    for (at, (panel, shown)) in alone.into_iter().enumerate() {
+        assert_eq!(shown.visible(), [panel.key()]);
+        assert!(shown.shown()[at] && panel.shows(shown));
+        assert_eq!(OverVideo::NONE.switched(Some(panel), |on| !on), shown);
+        assert_eq!(
+            OverVideo::NONE.with(Some(panel), OverVideo::default()),
+            shown
+        );
+    }
+}
+
+#[test]
 fn panels_shown_by_name_are_those_named_whatever_the_order() {
     for bits in 0..16_u8 {
         let over_video = OverVideo {

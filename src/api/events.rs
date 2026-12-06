@@ -40,7 +40,10 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 use serde_json::{Value, json};
 
 pub use kinds::{EventField, EventKind, Heard};
-pub use seen::{BlockSeen, Seen, TRACKS, WindowSeen, playhead};
+pub use seen::{
+    APP_PANELS, BLOCK_PANELS, BlockSeen, PanelEvents, Seen, TRACKS, WINDOW_PANELS, WindowSeen,
+    playhead,
+};
 
 use super::commands::{self, cast, output};
 use super::{Id, Invocation, target};
@@ -481,15 +484,6 @@ pub fn command_done(cx: &mut App) {
     }
 }
 
-/// The panels' events of Settings, and so of every window.
-const APP_PANELS: seen::PanelEvents = [
-    ["app.ui.on", "app.ui.off"],
-    ["app.controls.on", "app.controls.off"],
-    ["app.top_bar.on", "app.top_bar.off"],
-    ["app.track_switcher.on", "app.track_switcher.off"],
-    ["app.notes.on", "app.notes.off"],
-];
-
 /// Each way player windows float on top, and the events of it starting
 /// and stopping.
 const FLOATS: [(FloatOnTop, [&str; 2]); 2] = [
@@ -524,7 +518,7 @@ fn settings_changed(cx: &mut App) {
             cx,
         );
     }
-    let panels = seen::panels_switched(old.over_video, settings.over_video, &APP_PANELS);
+    let panels = seen::panels_switched(old.over_video, settings.over_video, &seen::APP_PANELS);
     let floats = FLOATS.into_iter().filter_map(|(mode, kinds)| {
         seen::switched(
             old.float_on_top == mode,

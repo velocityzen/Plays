@@ -105,11 +105,20 @@ pub struct BlockSeen {
 
 /// The events of panels over the video showing or hiding, each `[on,
 /// off]`: of any showing, where none did, or none, then of each panel, in
-/// the order of `OverVideo::PANELS`.
+/// the order of `Panel::ALL`.
 pub type PanelEvents = [[&'static str; 2]; 5];
 
+/// The panels' events of Settings, and so of every window.
+pub const APP_PANELS: PanelEvents = [
+    ["app.ui.on", "app.ui.off"],
+    ["app.controls.on", "app.controls.off"],
+    ["app.top_bar.on", "app.top_bar.off"],
+    ["app.track_switcher.on", "app.track_switcher.off"],
+    ["app.notes.on", "app.notes.off"],
+];
+
 /// The panels' events of a window.
-const WINDOW_PANELS: PanelEvents = [
+pub const WINDOW_PANELS: PanelEvents = [
     ["window.ui.on", "window.ui.off"],
     ["window.controls.on", "window.controls.off"],
     ["window.top_bar.on", "window.top_bar.off"],
@@ -118,7 +127,7 @@ const WINDOW_PANELS: PanelEvents = [
 ];
 
 /// The panels' events of a block.
-const BLOCK_PANELS: PanelEvents = [
+pub const BLOCK_PANELS: PanelEvents = [
     ["block.ui.on", "block.ui.off"],
     ["block.controls.on", "block.controls.off"],
     ["block.top_bar.on", "block.top_bar.off"],

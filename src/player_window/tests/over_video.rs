@@ -652,7 +652,7 @@ fn set_ui_shows_just_the_panels_named_and_inspect_says_which(cx: &mut TestAppCon
     for block in &blocks {
         assert_eq!(in_block(block, &cx), notes);
     }
-    set(&mut cx, window_set(json!(OverVideo::PANELS)));
+    set(&mut cx, window_set(json!(OverVideo::default().visible())));
     for block in &blocks {
         assert_eq!(
             in_block(block, &cx),

@@ -134,7 +134,8 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.each(cx, |player, cx| player.change_volume(VOLUME_STEP, cx)),
     )
     .tells(&["block.audio.volume_changed"])
-    .keywords(&["every", "all", "louder", "sound"]),
+    .keywords(&["every", "all", "louder", "sound"])
+    .every_window_keys(&["shift-up"]),
     Spec::blocks(
         "window.audio.volume_down",
         "Volume Down in Window",
@@ -142,7 +143,8 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.each(cx, |player, cx| player.change_volume(-VOLUME_STEP, cx)),
     )
     .tells(&["block.audio.volume_changed"])
-    .keywords(&["every", "all", "quieter", "softer", "sound"]),
+    .keywords(&["every", "all", "quieter", "softer", "sound"])
+    .every_window_keys(&["shift-down"]),
     Spec::blocks_with(
         "window.audio.set_volume",
         "Set Volume in Window",
@@ -159,7 +161,8 @@ pub const COMMANDS: &[Spec] = &[
         |players, cx| players.turn_mute(|on| Switch::Toggle.turn(on), cx),
     )
     .tells(&["block.audio.mute.on", "block.audio.mute.off"])
-    .keywords(&["every", "all", "silence", "sound"]),
+    .keywords(&["every", "all", "silence", "sound"])
+    .every_window_keys(&["shift-m"]),
     Spec::blocks(
         "window.audio.mute.on",
         "Mute in Window",
@@ -219,104 +222,6 @@ pub const COMMANDS: &[Spec] = &[
         "window.audio.reset_delay",
         "Reset Audio Delay in Window",
         "Play the sound of every file in the window with its picture again.",
-        |players, cx| players.each(cx, |player, cx| player.set_audio_delay(0.0, cx)),
-    )
-    .keywords(&["every", "all", "sync", "offset"]),
-    Spec::every_block(
-        "app.audio.volume_up",
-        "Volume Up in Every Window",
-        "Turn every file in every window up, each from its own volume, unmuting it.",
-        |players, cx| players.each(cx, |player, cx| player.change_volume(VOLUME_STEP, cx)),
-    )
-    .tells(&["block.audio.volume_changed"])
-    .keywords(&["every", "all", "louder", "sound"])
-    .keys(&["shift-up"]),
-    Spec::every_block(
-        "app.audio.volume_down",
-        "Volume Down in Every Window",
-        "Turn every file in every window down, each from its own volume.",
-        |players, cx| players.each(cx, |player, cx| player.change_volume(-VOLUME_STEP, cx)),
-    )
-    .tells(&["block.audio.volume_changed"])
-    .keywords(&["every", "all", "quieter", "softer", "sound"])
-    .keys(&["shift-down"]),
-    Spec::every_block_with(
-        "app.audio.set_volume",
-        "Set Volume in Every Window",
-        "Set the volume of every file in every window, unmuting them unless it's none.",
-        VOLUME,
-        set_volume_of_each,
-    )
-    .tells(&["block.audio.volume_changed"])
-    .keywords(&["every", "all", "loudness", "sound", "level"]),
-    Spec::every_block(
-        "app.audio.mute.toggle",
-        "Mute/Unmute in Every Window",
-        "Mute every file in every window if any plays its sound, else unmute them all.",
-        |players, cx| players.turn_mute(|on| Switch::Toggle.turn(on), cx),
-    )
-    .tells(&["block.audio.mute.on", "block.audio.mute.off"])
-    .keywords(&["every", "all", "silence", "sound"])
-    .keys(&["shift-m"]),
-    Spec::every_block(
-        "app.audio.mute.on",
-        "Mute in Every Window",
-        "Mute every file in every window.",
-        |players, cx| players.turn_mute(|on| Switch::On.turn(on), cx),
-    )
-    .tells(&["block.audio.mute.on"])
-    .keywords(&["every", "all", "silence", "sound"]),
-    Spec::every_block(
-        "app.audio.mute.off",
-        "Unmute in Every Window",
-        "Play the sound of every file in every window again.",
-        |players, cx| players.turn_mute(|on| Switch::Off.turn(on), cx),
-    )
-    .tells(&["block.audio.mute.off"])
-    .keywords(&["every", "all", "sound", "hear"]),
-    Spec::every_block(
-        "app.audio.next_track",
-        "Next Audio Track in Every Window",
-        "Play the next audio track of every file in every window, the first after the last.",
-        |players, cx| players.each(cx, |player, cx| player.next_track(TrackKind::Audio, cx)),
-    )
-    .tells(&["block.playback.track_changed"])
-    .keywords(&["every", "all", "language", "dub", "commentary"]),
-    Spec::every_block(
-        "app.audio.previous_track",
-        "Previous Audio Track in Every Window",
-        "Play the audio track before this one of every file in every window, the last before the first.",
-        |players, cx| players.each(cx, |player, cx| player.previous_track(TrackKind::Audio, cx)),
-    )
-    .tells(&["block.playback.track_changed"])
-    .keywords(&["every", "all", "language", "dub", "commentary"]),
-    Spec::every_block_with(
-        "app.audio.select_track",
-        "Pick Audio Track in Every Window",
-        "Play an audio track of every file in every window that has it.",
-        TRACK,
-        |args, players, cx| select_tracks(args, TrackKind::Audio, players, cx),
-    )
-    .tells(&["block.playback.track_changed"])
-    .keywords(&["every", "all", "language", "dub", "commentary"]),
-    Spec::every_block(
-        "app.audio.earlier",
-        "Audio Earlier in Every Window",
-        "Play the sound of every file in every window a little earlier than its picture.",
-        |players, cx| players.each(cx, |player, cx| player.shift_audio(-DELAY_STEP, cx)),
-    )
-    .keywords(&["every", "all", "delay", "sync", "offset", "lip sync"]),
-    Spec::every_block(
-        "app.audio.later",
-        "Audio Later in Every Window",
-        "Play the sound of every file in every window a little later than its picture.",
-        |players, cx| players.each(cx, |player, cx| player.shift_audio(DELAY_STEP, cx)),
-    )
-    .keywords(&["every", "all", "delay", "sync", "offset", "lip sync"]),
-    Spec::every_block(
-        "app.audio.reset_delay",
-        "Reset Audio Delay in Every Window",
-        "Play the sound of every file in every window with its picture again.",
         |players, cx| players.each(cx, |player, cx| player.set_audio_delay(0.0, cx)),
     )
     .keywords(&["every", "all", "sync", "offset"]),

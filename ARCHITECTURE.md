@@ -209,7 +209,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   `app.playback`).
 - A command id starts with what it acts on: `block.`, `window.` or `app.`.
   One under more than one is titled X, X in Window and X in Every Window,
-  with the same arguments; `src/api/tests/scopes.rs` checks.
+  with the same arguments; `src/api/tests/scopes.rs` checks. The registry
+  makes each `app.` one from its `window.` one.
 - A feature turned on and off has `<feature>.toggle`, `.on` and `.off`,
   and the events `.on` and `.off`. Events are named as commands are
   (`block.playback.ended`).
