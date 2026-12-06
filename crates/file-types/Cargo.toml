@@ -2,17 +2,27 @@
 name = "file-types"
 version = "0.1.0"
 edition = "2024"
-description = "The video and audio formats Plays opens, and `file-types`, which writes from them what macOS and Linux need to offer Plays for their files, with an icon for each format"
+description = "The video and audio formats Plays opens. With the `tool` feature, `file-types` writes from them what macOS and Linux need to offer Plays for their files, with an icon for each format"
 license = "MIT"
 publish = false
 
 [lints]
 workspace = true
 
+[features]
+# `file-types`, the tool that writes what macOS and Linux need, and the
+# icons.
+tool = ["dep:resvg"]
+
+[[bin]]
+name = "file-types"
+path = "src/bin/file-types/main.rs"
+required-features = ["tool"]
+
 [dependencies]
 # The icons: text to outlines, SVG to PNG. The version and features gpui
 # already builds.
-resvg = { version = "0.45", default-features = false, features = [
+resvg = { version = "0.45", default-features = false, optional = true, features = [
     "text",
     "system-fonts",
     "memmap-fonts",

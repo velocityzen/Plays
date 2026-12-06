@@ -96,7 +96,7 @@ fi
 # What Finder opens with Plays (script/file-types writes it), and the icon
 # each format's files get when Plays is their default player.
 /usr/libexec/PlistBuddy -c "Merge resources/macos/DocumentTypes.plist" "$plist" >/dev/null
-cargo run -q --release -p file-types -- iconsets resources/file-types "$work/types"
+cargo run -q --release -p file-types --features tool -- iconsets resources/file-types "$work/types"
 for iconset in "$work"/types/*.iconset; do
     iconutil -c icns -o "$app/Contents/Resources/$(basename "$iconset" .iconset).icns" "$iconset"
 done

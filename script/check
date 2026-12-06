@@ -30,9 +30,10 @@ fi
 echo "== requiring ${PLAYS_REQUIRE:-nothing} (PLAYS_REQUIRE)"
 check cargo test --workspace
 script/skipped "$PLAYS_SKIPPED"
-# The updater's release tool, which the workspace's tests leave out, being
-# built only with its `release` feature.
+# The updater's release tool and file-types' tool, which the workspace's
+# tests leave out, being built only with their features.
 check cargo test -p updater --features release --bin updater
+check cargo test -p file-types --features tool --bin file-types
 # No crate in the build that a future Rust will reject, as cargo says at
 # the end of one.
 future_proof() {

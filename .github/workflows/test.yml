@@ -65,6 +65,9 @@ jobs:
       - name: Tests of the updater's release tool
         if: always()
         run: cargo test -p updater --locked --features release --bin updater
+      - name: Tests of file-types' tool
+        if: always()
+        run: cargo test -p file-types --locked --features tool --bin file-types
       - name: What the tests left out and skipped
         if: always()
         run: |
