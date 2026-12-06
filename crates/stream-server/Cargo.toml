@@ -20,40 +20,35 @@ vulkan = []
 
 [dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { path = "../skipped", optional = true }
+skipped = { workspace = true, optional = true }
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
-ffmpeg-next = { version = "9.1", default-features = false, features = [
-    "codec",
-    "format",
-    "software-resampling",
-    "software-scaling",
-] }
-ffmpeg-safe = { path = "../ffmpeg-safe" }
+ffmpeg-next = { workspace = true }
+ffmpeg-safe = { workspace = true }
 # The text system text subtitles are laid out and drawn into video with:
 # the app's, so they're as it shows them.
-gpui = "0.2.2"
+gpui = { workspace = true }
 # HDR's light, fitted to SDR, and Dolby Vision's reshaping, as Plays has them.
-hdr = { path = "../hdr" }
-log = "0.4"
+hdr = { workspace = true }
+log = { workspace = true }
 # Frames turned row by row in parallel.
-rayon = "1.12"
+rayon = { workspace = true }
 # Connections taken that close for the device however they're let go of.
-network = { path = "../network" }
+network = { workspace = true }
 # A listener over IPv4 and IPv6 both.
-socket2 = "0.6"
+socket2 = { workspace = true }
 # Plain numbers, with no padding, handed to the GPU as their bytes.
 bytemuck = { version = "1", features = ["derive"] }
 # Where a bitmap subtitle track's canvas goes on the frame, as the player
 # places it, and text subtitles laid out and drawn into pixels as it draws
 # them.
-subtitles = { path = "../subtitles", features = ["gpui"] }
+subtitles = { workspace = true, features = ["gpui"] }
 
 # The pixel buffers VideoToolbox encodes from, and the Metal the subtitles'
 # layer is drawn and blended into them with, as gpui draws (`layer`).
 [target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
-core-video = { version = "0.4", features = ["metal"] }
-metal = "0.29"
+core-foundation = { workspace = true }
+core-video = { workspace = true }
+metal = { workspace = true }
 
 # The Vulkan the subtitles' layer is drawn and blended into a frame's
 # planes with, as gpui draws, the planes imported as DMA-BUFs (`vulkan`).
@@ -62,22 +57,22 @@ blade-graphics = "0.7"
 blade-macros = "0.3"
 
 [build-dependencies]
-ffmpeg-link = { path = "../ffmpeg-link" }
+ffmpeg-link = { workspace = true }
 
 [dev-dependencies]
-skipped = { path = "../skipped" }
+skipped = { workspace = true }
 # A terminal of the tests' own, which `testing::ffmpeg` leaves as it was.
-libc = "0.2"
+libc = { workspace = true }
 # A text system of the platform's own, with its fonts, for text drawn in.
-gpui = { version = "0.2.2", features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
 # Profile 5's RPU and HDR10's metadata on frames.
-hdr = { path = "../hdr", features = ["testing"] }
+hdr = { workspace = true, features = ["testing"] }
 # PGS tracks made from bytes.
-subtitles = { path = "../subtitles", features = ["gpui", "testing"] }
+subtitles = { workspace = true, features = ["gpui", "testing"] }
 # Benchmarks, with each run's allocations counted, as the subtitles crate's.
-divan = { version = "0.1", default-features = false }
+divan = { workspace = true }
 # The property tests.
-hegeltest = "0.54"
+hegeltest = { workspace = true }
 
 # The benchmarks: `cargo bench -p stream-server --features testing`;
 # BENCHMARKS.md has their numbers.

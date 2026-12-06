@@ -16,6 +16,44 @@ path = "src/main.rs"
 [workspace]
 members = [".", "crates/*"]
 
+# What more than one of them uses, declared once: each takes it with
+# `{ workspace = true }`, adding the features and `optional` it needs.
+[workspace.dependencies]
+chardetng = "0.1"
+clap = "4"
+core-foundation = "0.10"
+core-video = { version = "0.4", features = ["metal"] }
+divan = { version = "0.1", default-features = false }
+encoding_rs = "0.8"
+ffmpeg-next = { version = "9.1", default-features = false, features = [
+    "codec",
+    "format",
+    "software-resampling",
+    "software-scaling",
+] }
+futures-channel = "0.3.34"
+gpui = "0.2.2"
+hegeltest = "0.54"
+if-addrs = "0.15"
+image = { version = "0.25", default-features = false }
+libc = "0.2"
+log = "0.4"
+metal = "0.29"
+plist = "1"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+socket2 = "0.6"
+url = "2.5.9"
+# The crates beside Plays that others use.
+ffmpeg-link = { path = "crates/ffmpeg-link" }
+ffmpeg-safe = { path = "crates/ffmpeg-safe" }
+hdr = { path = "crates/hdr" }
+network = { path = "crates/network" }
+skipped = { path = "crates/skipped" }
+subtitles = { path = "crates/subtitles" }
+
 # Lints for Plays and every crate, each of which takes them with
 # `[lints] workspace = true`. A function over 100 lines is split into
 # helpers named for what each part does. Every unsafe block and impl says
@@ -31,34 +69,29 @@ workspace = true
 anyhow = "1"
 # The command line's subcommands, options and help (`src/cli`), and the
 # scripts that complete them in bash, zsh, fish and Nushell (`completions`).
-clap = { version = "4", features = ["derive", "string"] }
+clap = { workspace = true, features = ["derive", "string"] }
 completions = { path = "crates/completions" }
 cpal = "0.18"
 dirs = "6"
 env_logger = "0.11"
 futures = "0.3"
-ffmpeg-next = { version = "9.1", default-features = false, features = [
-    "codec",
-    "format",
-    "software-resampling",
-    "software-scaling",
-] }
+ffmpeg-next = { workspace = true }
 # The formats a folder opens to; script/file-types writes from them what
 # macOS and Linux offer Plays for.
 file-types = { path = "crates/file-types" }
 # Sound reads of what ffmpeg-next reads unsoundly.
-ffmpeg-safe = { path = "crates/ffmpeg-safe" }
+ffmpeg-safe = { workspace = true }
 # Reads a Lua script for `plays do --check`, without running it.
 full_moon = { version = "3.1", default-features = false, features = ["lua54"] }
 # HDR's light and Dolby Vision's reshaping, shared with the stream server.
-hdr = { path = "crates/hdr" }
-gpui = "0.2.2"
+hdr = { workspace = true }
+gpui = { workspace = true }
 # JPEG for screenshots; PNG goes straight through `png`, which can tag HDR.
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { workspace = true, features = ["jpeg"] }
 # This user's id, and opening without following a link, for the socket's
 # folder and lock.
-libc = "0.2"
-log = "0.4"
+libc = { workspace = true }
+log = { workspace = true }
 # The Lua scripts `plays do` runs: Lua 5.4, built in, its values to and
 # from JSON.
 mlua = { version = "0.12", features = ["lua54", "vendored", "serialize"] }
@@ -66,16 +99,16 @@ parking_lot = "0.12"
 png = "0.18"
 # The threads converting pictures on the CPU share out each frame's rows;
 # the version gpui already builds.
-rayon = "1.12"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+rayon = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 stream-server = { path = "crates/stream-server" }
 # Subtitles' cues, ASS scripts, layout and drawing.
-subtitles = { path = "crates/subtitles", features = ["gpui"] }
+subtitles = { workspace = true, features = ["gpui"] }
 unicode-segmentation = "1"
-url = "2"
-chardetng = "0.1"
-encoding_rs = "0.8"
+url = { workspace = true }
+chardetng = { workspace = true }
+encoding_rs = { workspace = true }
 dlna = { path = "crates/dlna" }
 chromecast = { path = "crates/chromecast" }
 airplay = { path = "crates/airplay" }
@@ -87,11 +120,11 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # The same CoreFoundation and CoreVideo bindings gpui uses, to hand it
 # hardware-decoded frames to draw (`gpui::surface`).
 [target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
-core-video = { version = "0.4", features = ["metal"] }
+core-foundation = { workspace = true }
+core-video = { workspace = true }
 # The Metal gpui draws with, for Picture in Picture's frames
 # (`pip::compose`).
-metal = "0.29"
+metal = { workspace = true }
 # AppKit and the rest of macOS's Objective-C, through bindings whose types
 # are checked: Picture in Picture, the traffic lights, which gpui has no way
 # to hide, the screens, the blackout's windows, Bluetooth, and what macOS
@@ -218,26 +251,26 @@ alsa = "0.11"
 smoke = []
 
 [build-dependencies]
-ffmpeg-link = { path = "crates/ffmpeg-link" }
+ffmpeg-link = { workspace = true }
 
 # gpui's test platform, for `#[gpui::test]`s: headless windows, simulated
 # input and a deterministic executor. Only in test builds.
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { path = "crates/skipped" }
-gpui = { version = "0.2.2", features = ["test-support"] }
+skipped = { workspace = true }
+gpui = { workspace = true, features = ["test-support"] }
 # Their fake devices, for casting to them headless.
 dlna = { path = "crates/dlna", features = ["fake"] }
 chromecast = { path = "crates/chromecast", features = ["fake"] }
 airplay = { path = "crates/airplay", features = ["fake"] }
 # What the AirPlay fake was told, which comes as property lists.
-plist = "1"
+plist = { workspace = true }
 # The property tests.
-hegeltest = "0.54"
+hegeltest = { workspace = true }
 # Profile 5's RPU and HDR10's metadata on frames.
-hdr = { path = "crates/hdr", features = ["testing"] }
+hdr = { workspace = true, features = ["testing"] }
 # PGS tracks made from bytes.
-subtitles = { path = "crates/subtitles", features = ["gpui", "testing"] }
+subtitles = { workspace = true, features = ["gpui", "testing"] }
 # Whether video can be re-encoded here, for the casting tests that do.
 stream-server = { path = "crates/stream-server", features = ["testing"] }
 # Reads gpui's shaders for Linux, which nothing building on macOS does.

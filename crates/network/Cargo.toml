@@ -14,11 +14,11 @@ workspace = true
 mdns = ["dep:futures-channel", "dep:mdns-sd"]
 
 [dependencies]
-futures-channel = { version = "0.3.34", optional = true }
-log = "0.4"
+futures-channel = { workspace = true, optional = true }
+log = { workspace = true }
 mdns-sd = { version = "0.22.0", optional = true }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
 # fuzz tests, of what a device might send, long.
-hegeltest = "0.54"
+hegeltest = { workspace = true }

@@ -11,17 +11,12 @@ workspace = true
 
 [dependencies]
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
-ffmpeg-next = { version = "9.1", default-features = false, features = [
-    "codec",
-    "format",
-    "software-resampling",
-    "software-scaling",
-] }
-log = "0.4"
+ffmpeg-next = { workspace = true }
+log = { workspace = true }
 # A tag or subtitle line that isn't UTF-8 read in the encoding it looks
 # like.
-chardetng = "0.1"
-encoding_rs = "0.8"
+chardetng = { workspace = true }
+encoding_rs = { workspace = true }
 
 [build-dependencies]
-ffmpeg-link = { path = "../ffmpeg-link" }
+ffmpeg-link = { workspace = true }

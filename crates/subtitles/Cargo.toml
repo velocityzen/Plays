@@ -18,25 +18,25 @@ testing = []
 
 [dependencies]
 # Text shaped, laid out and painted, and glyphs rasterized for pixels.
-gpui = { version = "0.2.2", optional = true }
+gpui = { workspace = true, optional = true }
 # Bitmaps' images, as gpui takes them.
-image = { version = "0.25", default-features = false, optional = true }
-log = { version = "0.4", optional = true }
+image = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 # The style, as Plays' settings file has it.
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true }
 
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { path = "../skipped" }
+skipped = { workspace = true }
 # Text shaped and rasterized by the system's own text system, headless.
-gpui = { version = "0.2.2", features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
 # Benchmarks, with each run's allocations and their bytes counted. Without
 # its help, whose wrapping would be clap's in workspace builds, Plays' too.
-divan = { version = "0.1", default-features = false }
+divan = { workspace = true }
 # The property tests.
-hegeltest = "0.54"
+hegeltest = { workspace = true }
 # The style read and written as the settings file has it.
-serde_json = "1"
+serde_json = { workspace = true }
 
 # The benchmarks, one for each part of the crate: `cargo bench -p
 # subtitles --features gpui`; BENCHMARKS.md has their numbers.

@@ -16,29 +16,24 @@ testing = []
 
 [dependencies]
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
-ffmpeg-next = { version = "9.1", default-features = false, features = [
-    "codec",
-    "format",
-    "software-resampling",
-    "software-scaling",
-] }
-ffmpeg-safe = { path = "../ffmpeg-safe" }
+ffmpeg-next = { workspace = true }
+ffmpeg-safe = { workspace = true }
 # Tone curves named in settings.
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true }
 
 [build-dependencies]
-ffmpeg-link = { path = "../ffmpeg-link" }
+ffmpeg-link = { workspace = true }
 
 [dev-dependencies]
 # Benchmarks, with each run's allocations counted, as the subtitles crate's.
-divan = { version = "0.1", default-features = false }
+divan = { workspace = true }
 # The property tests.
-hegeltest = "0.54"
+hegeltest = { workspace = true }
 # Tone curves' names in settings.
-serde_json = "1"
+serde_json = { workspace = true }
 # Tests that can't run here said, listed and, where required, failed: the
 # samples in `ignore/` they read where they've been put.
-skipped = { path = "../skipped" }
+skipped = { workspace = true }
 
 # The benchmarks, one for each part of the crate: `cargo bench -p hdr
 # --features testing`; BENCHMARKS.md has their numbers.

@@ -15,16 +15,16 @@ workspace = true
 fake = []
 
 [dependencies]
-futures-channel = "0.3.34"
-if-addrs = "0.15"
-log = "0.4"
-network = { path = "../network" }
+futures-channel = { workspace = true }
+if-addrs = { workspace = true }
+log = { workspace = true }
+network = { workspace = true }
 quick-xml = "0.42"
 # Multicast on a chosen interface, and sharing SSDP's port.
-socket2 = { version = "0.6", features = ["all"] }
+socket2 = { workspace = true, features = ["all"] }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
 # fuzz tests, of what a device might send, long.
-hegeltest = "0.54"
-skipped = { path = "../skipped" }
+hegeltest = { workspace = true }
+skipped = { workspace = true }

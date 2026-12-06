@@ -15,16 +15,16 @@ workspace = true
 fake = ["dep:rcgen"]
 
 [dependencies]
-futures-channel = "0.3.34"
-log = "0.4"
-network = { path = "../network", features = ["mdns"] }
+futures-channel = { workspace = true }
+log = { workspace = true }
+network = { workspace = true, features = ["mdns"] }
 prost = "0.14"
 rcgen = { version = "0.14", optional = true, default-features = false, features = ["crypto", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
-serde_json = "1"
+serde_json = { workspace = true }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
 # fuzz tests, of what a device might send, long.
-hegeltest = "0.54"
+hegeltest = { workspace = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }

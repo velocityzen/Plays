@@ -20,4 +20,4 @@ resvg = { version = "0.45", default-features = false, features = [
 
 [dev-dependencies]
 # Reads back the document types written for macOS.
-plist = "1"
+plist = { workspace = true }

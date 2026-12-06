@@ -18,17 +18,17 @@ fake = []
 aes = "0.8"
 chacha20poly1305 = "0.10"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
-futures-channel = "0.3.34"
+futures-channel = { workspace = true }
 hkdf = "0.12"
 # This computer's own addresses, where its own AirPlay Receiver is found.
-if-addrs = "0.15"
-log = "0.4"
-network = { path = "../network", features = ["mdns"] }
+if-addrs = { workspace = true }
+log = { workspace = true }
+network = { workspace = true, features = ["mdns"] }
 num-bigint = "0.4"
-plist = "1"
+plist = { workspace = true }
 rand = "0.8"
 sha1 = "0.10"
-sha2 = "0.10"
+sha2 = { workspace = true }
 # Comparing pairing proofs in constant time.
 subtle = "2.6.1"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
@@ -36,4 +36,4 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
 # fuzz tests, of what a device might send, long.
-hegeltest = "0.54"
+hegeltest = { workspace = true }

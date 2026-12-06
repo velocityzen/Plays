@@ -20,23 +20,23 @@ path = "src/bin/updater/main.rs"
 required-features = ["release"]
 
 [dependencies]
-log = "0.4"
+log = { workspace = true }
 minisign-verify = "0.2"
 semver = { version = "1", features = ["serde"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
-sha2 = "0.10"
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = { workspace = true }
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
-url = "2.5.9"
+url = { workspace = true }
 zstd = "0.13"
-clap = { version = "4", features = ["derive"], optional = true }
+clap = { workspace = true, features = ["derive"], optional = true }
 minisign = { version = "0.7", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
+libc = { workspace = true }
 
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { path = "../skipped" }
-hegeltest = "0.54"
+skipped = { workspace = true }
+hegeltest = { workspace = true }
 minisign = "0.7"
