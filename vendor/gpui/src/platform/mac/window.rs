@@ -2830,21 +2830,17 @@ unsafe fn display_id_for_screen(screen: id) -> CGDirectDisplayID {
 }
 
 /// Plays: the regions of `regions` blurred, and those under glass where the
-/// system has it (`glass`), which elsewhere are left sharp.
+/// system has it (`glass`), which elsewhere are blurred too.
 fn split_behind(regions: &[BehindRegion], glass: bool) -> (Vec<&BehindRegion>, Vec<&BehindRegion>) {
-    let blurred = (regions.iter())
-        .filter(|region| region.behind == Behind::Blurred)
-        .collect();
-    let glassed = (regions.iter())
-        .filter(|region| glass && region.behind == Behind::Glass)
-        .collect();
+    let (glassed, blurred) =
+        (regions.iter()).partition(|region| glass && region.behind == Behind::Glass);
     (blurred, glassed)
 }
 
 /// Plays: views under `below` in `content_view`, `height` points tall, over
-/// what's behind the window in `regions`: a blur for each one blurred, kept
-/// in `blur_views`, and the system's glass, `glass`, where there's any,
-/// for each one under glass, kept in `glass_views`.
+/// what's behind the window in `regions`: the system's glass, `glass`,
+/// where there's any, for each one under glass, kept in `glass_views`, and
+/// a blur for each other one, kept in `blur_views`.
 unsafe fn place_behind(
     blur_views: &mut Vec<id>,
     glass_views: &mut Vec<id>,
@@ -3217,7 +3213,7 @@ mod tests {
     }
 
     #[test]
-    fn regions_under_glass_get_glass_where_the_system_has_it_and_blurred_ones_a_blur() {
+    fn regions_under_glass_get_glass_where_the_system_has_it_and_a_blur_elsewhere() {
         let blurred = region(Corners::default());
         let glass = BehindRegion {
             behind: Behind::Glass,
@@ -3228,7 +3224,10 @@ mod tests {
             split_behind(&regions, true),
             (vec![&blurred], vec![&glass, &glass])
         );
-        assert_eq!(split_behind(&regions, false), (vec![&blurred], vec![]));
+        assert_eq!(
+            split_behind(&regions, false),
+            (vec![&glass, &blurred, &glass], vec![])
+        );
     }
 
     /// The system's glass, or none and why, to skip a test.
@@ -3338,37 +3337,40 @@ mod tests {
                 ..region(Corners::all(px(6.)))
             };
             let regions = [blurred.clone(), glass, blurred];
-            let (mut blurs, mut glasses) = (Vec::new(), Vec::new());
-            let system = glass_class();
-            place_behind(
-                &mut blurs,
-                &mut glasses,
-                &regions,
-                content,
-                drawn,
-                300.,
-                system,
-            );
-            assert_eq!(blurs.len(), 2);
-            for view in &blurs {
-                let is: BOOL = msg_send![*view, isKindOfClass: class!(NSVisualEffectView)];
-                let layer: id = msg_send![*view, layer];
-                let round: f64 = msg_send![layer, cornerRadius];
-                assert_eq!((is, round), (YES, 4.));
-            }
-            match system {
+            // A blur's layer rounded by each one's radius.
+            let rounded = |blurs: &[id]| -> Vec<(BOOL, f64)> {
+                (blurs.iter())
+                    .map(|view| {
+                        let is: BOOL = msg_send![*view, isKindOfClass: class!(NSVisualEffectView)];
+                        let layer: id = msg_send![*view, layer];
+                        let round: f64 = msg_send![layer, cornerRadius];
+                        (is, round)
+                    })
+                    .collect()
+            };
+            match glass_class() {
                 Some(class) => {
+                    let (mut blurs, mut glasses) = (Vec::new(), Vec::new());
+                    place_behind(
+                        &mut blurs,
+                        &mut glasses,
+                        &regions,
+                        content,
+                        drawn,
+                        300.,
+                        Some(class),
+                    );
+                    assert_eq!(rounded(&blurs), [(YES, 4.), (YES, 4.)]);
                     assert_eq!(glasses.len(), 1);
                     let is: BOOL = msg_send![glasses[0], isKindOfClass: class];
                     let round: f64 = msg_send![glasses[0], cornerRadius];
                     assert_eq!((is, round), (YES, 6.));
                 }
                 None => {
-                    eprintln!("skipped the glass: no NSGlassEffectView, which macOS 26 brought");
-                    assert!(glasses.is_empty());
+                    eprintln!("skipped the glass: no NSGlassEffectView, which macOS 26 brought")
                 }
             }
-            // Where the system has no glass, none.
+            // Where the system has no glass, one under glass is blurred.
             let (mut blurs, mut glasses) = (Vec::new(), Vec::new());
             place_behind(
                 &mut blurs,
@@ -3379,7 +3381,8 @@ mod tests {
                 300.,
                 None,
             );
-            assert_eq!((blurs.len(), glasses.len()), (2, 0));
+            assert_eq!(rounded(&blurs), [(YES, 4.), (YES, 6.), (YES, 4.)]);
+            assert!(glasses.is_empty());
             let _: () = msg_send![drawn, release];
             let _: () = msg_send![content, release];
         }

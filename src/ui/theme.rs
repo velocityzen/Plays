@@ -318,7 +318,8 @@ pub mod backdrop {
     /// `overlay::scrim()`. Over a see-through window each has the system do
     /// to what's behind it what it does to the picture, as near as the
     /// system can: Frosted and Tint blur it, and Glass and Glow lay the
-    /// system's glass over it, which bends it along its edge.
+    /// system's glass over it, which bends it along its edge, or blur it
+    /// where the system has no glass.
     pub fn for_look(look: PanelLook) -> Option<BackdropStyle> {
         let glass = BackdropStyle {
             blur: px(3.),

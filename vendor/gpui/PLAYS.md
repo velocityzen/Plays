@@ -174,10 +174,11 @@ draws none):
   they change. macOS puts a view under the content view for each: a
   colorless `NSVisualEffectView` for a blur, its layer's corners rounded,
   and a clear `NSGlassEffectView` for glass, on macOS 26 and later, all
-  its corners rounded by the largest. Wayland sets `org_kde_kwin_blur`'s
-  region and X11 `_KDE_NET_WM_BLUR_BEHIND_REGION` to the blurred ones at
-  least half opaque, as rows stepping round their corners
-  (`BehindRegion::rects`). Elsewhere nothing blurs, and no glass shows.
+  its corners rounded by the largest; earlier, glass is blurred. Wayland
+  sets `org_kde_kwin_blur`'s region and X11
+  `_KDE_NET_WM_BLUR_BEHIND_REGION` to those at least half opaque, glass
+  blurred, as rows stepping round their corners (`BehindRegion::rects`).
+  Elsewhere nothing blurs, and no glass shows.
 - Test support: `Window::painted_backdrops` lists the backdrops the last
   frame drew, `VisualTestContext::behind_regions` the regions last passed,
   and `gpui::render_offscreen` (macOS) draws quads and backdrops off screen

@@ -1443,7 +1443,7 @@ pub enum Behind {
     Blurred,
     /// The system's glass is laid under the backdrop, bending what's behind
     /// along its edge, softening it and catching the light: on macOS 26
-    /// and later. Elsewhere it shows sharp.
+    /// and later. Elsewhere it's blurred, as `Blurred` is.
     Glass,
 }
 
@@ -1687,12 +1687,12 @@ impl BehindRegion {
         rects
     }
 
-    /// The rects of `regions` KWin blurs, at `scale`: those blurred, as it
-    /// has no glass, and as its blur has no strength, from halfway as a
-    /// region fades in or out.
+    /// The rects of `regions` KWin blurs, at `scale`: those under glass
+    /// too, as it has no glass, and as its blur has no strength, from
+    /// halfway as a region fades in or out.
     pub fn kwin_rects(regions: &[BehindRegion], scale: f32) -> Vec<[i32; 4]> {
         (regions.iter())
-            .filter(|region| region.behind == Behind::Blurred && region.opacity >= 0.5)
+            .filter(|region| region.opacity >= 0.5)
             .flat_map(|region| region.rects(scale))
             .collect()
     }
@@ -2956,7 +2956,7 @@ mod tests {
     }
 
     #[test]
-    fn kwin_blurs_blurred_regions_at_least_half_opaque() {
+    fn kwin_blurs_regions_at_least_half_opaque_those_under_glass_too() {
         let faded = |bounds, opacity| BehindRegion {
             opacity,
             ..region(bounds, Corners::default())
@@ -2974,7 +2974,7 @@ mod tests {
         ];
         assert_eq!(
             BehindRegion::kwin_rects(&regions, 2.),
-            [[0, 0, 20, 20], [80, 0, 20, 20]]
+            [[0, 0, 20, 20], [80, 0, 20, 20], [120, 0, 20, 20]]
         );
     }
 }
