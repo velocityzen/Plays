@@ -24,6 +24,37 @@ fn a_client_with_too_much_waiting_for_it_is_cut_off() {
 }
 
 #[test]
+fn a_client_asking_faster_than_the_app_takes_it_is_read_no_further() {
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    let (messages, mut told) = unbounded();
+    let reading = thread::spawn(move || read(1, &ours, &messages));
+    for asked in 0..WAITING + 2 {
+        writeln!(theirs, "{asked}").unwrap();
+    }
+    let next = |told: &mut UnboundedReceiver<Message>| {
+        (0..500).find_map(|_| {
+            told.try_recv().ok().or_else(|| {
+                thread::sleep(Duration::from_millis(10));
+                None
+            })
+        })
+    };
+    let waiting: Vec<_> = (0..WAITING).map(|_| next(&mut told).unwrap()).collect();
+    thread::sleep(Duration::from_millis(50));
+    assert!(told.try_recv().is_err(), "none more while those wait");
+    drop(waiting);
+    for asked in WAITING..WAITING + 2 {
+        let Some(Message::Line(1, line, _)) = next(&mut told) else {
+            panic!("line {asked}, read once the app takes those")
+        };
+        assert_eq!(line, asked.to_string());
+    }
+    drop(theirs);
+    reading.join().unwrap();
+    assert!(matches!(next(&mut told), Some(Message::Left(1))));
+}
+
+#[test]
 fn a_client_sent_the_end_is_written_what_came_before_then_its_connection_closes() {
     let (ours, theirs) = UnixStream::pair().unwrap();
     let (lines, outgoing) = mpsc::sync_channel(OUTBOX);

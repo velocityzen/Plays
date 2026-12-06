@@ -5,7 +5,9 @@
 //! started is done, as `app.open` does once its blocks are made: as that
 //! comes. Events a client hears go out as they're told, those told before
 //! an answer before it. A client that stops reading, with `OUTBOX`
-//! lines waiting for it, is cut off rather than kept in memory. As the
+//! lines waiting for it, is cut off rather than kept in memory; one
+//! asking faster than the app takes it is read no further while `WAITING`
+//! of its lines wait for the app, its writes waiting in turn. As the
 //! app quits, each client is sent what it was told, the windows closing
 //! and `app.quit` among it, before its connection closes (`end_on_quit`).
 //! A connection ends both ways (`shutdown`), not only closed here: on
@@ -35,6 +37,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, Global, Task};
+use parking_lot::{Condvar, Mutex};
 use serde_json::{Value, json};
 
 use super::protocol::{self, Ask, Heard, Request};
@@ -45,6 +48,10 @@ use crate::settings::Settings;
 
 /// How many lines may wait for a client before it's cut off.
 const OUTBOX: usize = 1024;
+
+/// How many of a client's lines may wait for the app at once; the next is
+/// read once the app takes one.
+const WAITING: usize = 64;
 
 /// The longest line a client may send, in bytes; one longer cuts it off.
 pub(super) const LONGEST: u64 = 1 << 20;
@@ -147,12 +154,39 @@ impl Socket {
 enum Message {
     /// A client connected, how to write to it, and the thread writing.
     Connected(ClientId, Out, JoinHandle<()>),
-    /// A line from a client.
-    Line(ClientId, String),
+    /// A line from a client, counted among its waiting till it's taken.
+    Line(ClientId, String, Waits),
     /// A client went, or was cut off.
     Left(ClientId),
     /// A command's answer to a client, come once what it started is done.
     Answer(ClientId, Value),
+}
+
+/// A client's lines waiting for the app, counted.
+#[derive(Default)]
+struct Waiting {
+    count: Mutex<usize>,
+    taken: Condvar,
+}
+
+impl Waiting {
+    /// Once fewer than `WAITING` lines wait, one more.
+    fn wait(self: &Arc<Self>) -> Waits {
+        let mut count = self.count.lock();
+        self.taken.wait_while(&mut count, |count| *count >= WAITING);
+        *count += 1;
+        Waits(Arc::clone(self))
+    }
+}
+
+/// A line waiting for the app, counted till it's let go of.
+struct Waits(Arc<Waiting>);
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        *self.0.count.lock() -= 1;
+        self.0.taken.notify_one();
+    }
 }
 
 /// What goes out to a client: a line, or the end, once what's before it
@@ -419,9 +453,11 @@ fn start_answering(
     Ok(())
 }
 
-/// Send what `client` asks, a line at a time, until it goes.
+/// Send what `client` asks, a line at a time, until it goes, while fewer
+/// than `WAITING` of its lines wait for the app.
 fn read(client: ClientId, stream: &UnixStream, messages: &UnboundedSender<Message>) {
     let mut reader = BufReader::new(stream);
+    let waiting = Arc::new(Waiting::default());
     loop {
         let mut line = String::new();
         match (&mut reader).take(LONGEST).read_line(&mut line) {
@@ -434,7 +470,7 @@ fn read(client: ClientId, stream: &UnixStream, messages: &UnboundedSender<Messag
                 let line = line.trim_end_matches(['\n', '\r']);
                 if !line.trim().is_empty()
                     && messages
-                        .unbounded_send(Message::Line(client, line.to_owned()))
+                        .unbounded_send(Message::Line(client, line.to_owned(), waiting.wait()))
                         .is_err()
                 {
                     break;
@@ -490,7 +526,7 @@ fn handle(
             clients.insert(client, connected);
             events::client_connected(client, cx);
         }
-        Message::Line(id, line) => {
+        Message::Line(id, line, _taken) => {
             let Some(client) = clients.get_mut(&id) else {
                 return;
             };
