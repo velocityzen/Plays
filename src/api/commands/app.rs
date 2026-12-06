@@ -15,7 +15,7 @@ use crate::api::{self, Error};
 use crate::app::about::{self, AboutView};
 use crate::app::{AudioEngine, updates};
 use crate::media::Source;
-use crate::player_window::{Opening, PlayerWindow};
+use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::settings::window::{ABOUT, DEFAULT_PLAYER, SettingsView, ffmpeg_version};
 use crate::settings::{Panel, Settings, SeveralFiles};
@@ -779,6 +779,16 @@ fn switch_panel(switch: Switch, panel: Option<Panel>, cx: &mut App) {
     Settings::update(cx, true, |settings| {
         settings.over_video = settings.over_video.switched(panel, |on| switch.turn(on));
     });
+    // In every window and block, whatever each showed: Settings changing
+    // reach only those showing what Settings did.
+    let shown = cx.global::<Settings>().over_video;
+    for window in cx.windows().into_iter().filter_map(PlayerWindowHandle::of) {
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.show_panel(panel, shown, cx)
+            })
+            .ok();
+    }
 }
 
 #[cfg(test)]

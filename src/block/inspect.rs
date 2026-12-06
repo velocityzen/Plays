@@ -116,6 +116,7 @@ impl Block {
                 "aspect_ratio": adjustments.aspect.map(|ratio| ratio.name),
                 "crop": adjustments.crop.map(|ratio| ratio.name),
                 "fit": self.fit().key(),
+                "tone_mapping": self.tone().key(),
             },
             "chapter": self.chapter().map(|at| at + 1),
             "chapters": chapters,

@@ -1053,7 +1053,7 @@ fn switch_panel(
     let shown = player_window
         .over_video()
         .switched(panel, |on| switch.turn(on));
-    player_window.set_over_video(shown, cx);
+    player_window.show_panel(panel, shown, cx);
 }
 
 /// Whether the window `target` names, or the one in front, shows the panel

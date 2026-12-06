@@ -39,6 +39,7 @@
 - **Interlaced ProRes that VideoToolbox takes but can't decode shows** with hardware decoding on, decoded in software, where nothing showed.
 - **10-bit video converted on the CPU is no longer a shade too dark**, as screenshots of it decoded in software were.
 - **A seek in a file that can't be sought shows where it lands**: going back, it lands where the file had been read to and plays on from there. The time had said where it was asked to while the picture showed later, and playing stuck.
+- **Show Controls, Top Bar, Switcher, Notes and All in a window or every window show them on every block**, a block that hid its own too, where they left it hidden while the window or Settings showed them already. Hiding them hides them on every block likewise.
 - **Shortcuts follow the keys, not the layout**: a shortcut without ⌘ or Ctrl is the key in its place on the keyboard, as [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws it, whatever layout is on. With the Russian layout, `~` sped the video up instead of showing the console, and on Linux the key in `/`'s place stepped a frame. ⌘ and Ctrl shortcuts work as before, as in other apps.
 
 ## ⚠️ Shortcuts that moved
@@ -68,5 +69,5 @@ On Linux, Ctrl+Alt+S, Ctrl+Alt+A and Ctrl+Alt+V became S, W and V, Show/Hide Sub
 
 ## For scripts
 - New commands: `previous_track` for video, audio and subtitles; `previous_aspect_ratio` and `previous_crop`; and `set_tone_mapping`, `next_tone_mapping` and `previous_tone_mapping`, for a block, a window or every one; and `block.fit`, `window.fit` and `app.fit`, given `fit` or `fill`, and `.fit.toggle` for each.
-- `block.inspect` gives the block's `fit` with its picture.
+- `block.inspect` gives the block's `fit` and `tone_mapping` with its picture, the tone mapping as `set_tone_mapping` takes its `curve`.
 - `app.settings.set` takes `fit` or `fill` for `video_fit`, where it took `contain` or `cover`.

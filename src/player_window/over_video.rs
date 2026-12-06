@@ -8,7 +8,7 @@
 use gpui::{App, Context, Decorations, Pixels, Tiling, Window, size};
 
 use super::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
-use crate::settings::{OverVideo, Settings};
+use crate::settings::{OverVideo, Panel, Settings};
 use crate::ui::theme::layout::WINDOW_MIN_SIZE;
 
 impl PlayerWindow {
@@ -49,21 +49,23 @@ impl PlayerWindow {
         cx.notify();
     }
 
-    /// Show the panels `shown` has, and hide the others: those that changed
-    /// in each of its blocks too.
-    pub fn set_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
-        let old = self.over_video;
-        self.follow_over_video(old, shown, cx);
+    /// Show `panel`, or with none every panel, as `shown` has it, in it and
+    /// each of its blocks, whatever each showed; the others as they are.
+    pub fn show_panel(&mut self, panel: Option<Panel>, shown: OverVideo, cx: &mut Context<Self>) {
+        self.over_video = self.over_video.with(panel, shown);
+        for block in &self.blocks {
+            block.update(cx, |block, cx| {
+                let own = block.over_video().with(panel, shown);
+                block.set_over_video(own, cx);
+            });
+        }
+        cx.notify();
     }
 
     /// Show the panels `shown` has, and hide the others, in it and each of
     /// its blocks, whatever each showed.
     pub fn show_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
-        self.over_video = shown;
-        for block in &self.blocks {
-            block.update(cx, |block, cx| block.set_over_video(shown, cx));
-        }
-        cx.notify();
+        self.show_panel(None, shown, cx);
     }
 
     /// Show or hide the panels `old` and `new` tell apart as `new` has

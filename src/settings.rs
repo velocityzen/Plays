@@ -202,6 +202,19 @@ impl OverVideo {
         }
     }
 
+    /// As it is, but for `panel`, or with none every panel, as `from` has
+    /// it.
+    #[must_use]
+    pub fn with(mut self, panel: Option<Panel>, mut from: Self) -> Self {
+        match panel {
+            Some(panel) => {
+                *panel(&mut self) = *panel(&mut from);
+                self
+            }
+            None => from,
+        }
+    }
+
     /// As it is, but for the panels `old` and `new` tell apart, which are
     /// as `new` has them: what a window or block shows as those it's in
     /// change.
