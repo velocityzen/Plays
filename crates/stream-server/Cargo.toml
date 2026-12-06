@@ -13,6 +13,10 @@ workspace = true
 # `testing`: subtitles drawn into frames and blended, for the benchmarks;
 # whether video can be re-encoded here, for tests that do.
 testing = ["dep:skipped"]
+# `vulkan`: the subtitles' layer drawn and blended into a frame's planes on
+# the GPU on Linux (`vulkan`), which no cast hands frames yet; its
+# tests build it either way.
+vulkan = []
 
 [dependencies]
 # Tests that can't run here said, listed and, where required, failed.

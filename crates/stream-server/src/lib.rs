@@ -41,7 +41,7 @@ mod sync;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod text;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(test, feature = "vulkan")))]
 mod vulkan;
 
 #[cfg(test)]

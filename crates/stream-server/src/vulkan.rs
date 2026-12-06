@@ -12,8 +12,8 @@
 //! as late as can be, the frame's planes borrowed till it's done.
 //!
 //! The cast doesn't hand it frames yet: it blends on the CPU
-//! (`layer+linux.rs`).
-#![cfg_attr(not(test), allow(dead_code))]
+//! (`layer+linux.rs`). Built for its tests, and with the `vulkan` feature.
+#![cfg_attr(not(test), allow(dead_code, reason = "no cast hands it frames yet"))]
 
 use std::marker::PhantomData;
 use std::os::fd::BorrowedFd;
