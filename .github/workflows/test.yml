@@ -1,9 +1,10 @@
-# Clippy and the workspace's tests on macOS and Linux, of the commit run
-# on. The Release workflow runs it before it builds anything, so a commit
-# whose tests fail on either isn't released; or run it by hand (Actions →
-# Tests). Tests needing hardware or files put in ignore/, in their code
-# files' `hardware` and `samples` modules, are left out, said how many;
-# the rest whose needs a runner lacks (a font, a shell) skip, summed up.
+# Clippy, the workspace's tests and the updater's release tool's, on macOS
+# and Linux, of the commit run on. The Release workflow runs it before it
+# builds anything, so a commit whose tests fail on either isn't released;
+# or run it by hand (Actions → Tests). Tests needing hardware or files put
+# in ignore/, in their code files' `hardware` and `samples` modules, are
+# left out, said how many; the rest whose needs a runner lacks (a font, a
+# shell) skip, summed up.
 name: Tests
 
 on:
@@ -58,6 +59,9 @@ jobs:
         run: |
           PLAYS_SKIPPED="$RUNNER_TEMP/skipped" \
             cargo test --workspace --locked --no-fail-fast -- --skip hardware:: --skip samples::
+      - name: Tests of the updater's release tool
+        if: always()
+        run: cargo test -p updater --locked --features release --bin updater
       - name: What the tests left out and skipped
         if: always()
         run: |

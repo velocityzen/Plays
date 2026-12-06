@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # What a change passes before it's committed (a release runs clippy and the
 # tests again, on macOS and Linux: .github/workflows/test.yml): the
-# formatting, clippy with every feature, the workspace's tests, no crate a
-# future Rust rejects, gpui built for Linux (on macOS, when that target and
-# a C compiler for it are installed), and cargo-deny's advisories (when
-# it's installed). Runs them all, then exits non-zero if any failed.
+# formatting, clippy with every feature, the workspace's tests and the
+# updater's release tool's, no crate a future Rust rejects, gpui built for
+# Linux (on macOS, when that target and a C compiler for it are installed),
+# and cargo-deny's advisories (when it's installed). Runs them all, then
+# exits non-zero if any failed.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 failed=()
@@ -21,6 +22,9 @@ export PLAYS_SKIPPED
 trap 'rm -f "$PLAYS_SKIPPED"' EXIT
 check cargo test --workspace
 script/skipped "$PLAYS_SKIPPED"
+# The updater's release tool, which the workspace's tests leave out, being
+# built only with its `release` feature.
+check cargo test -p updater --features release --bin updater
 # No crate in the build that a future Rust will reject, as cargo says at
 # the end of one.
 future_proof() {
