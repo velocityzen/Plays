@@ -15,7 +15,7 @@ ffmpeg-next = { workspace = true }
 log = { workspace = true }
 # A tag or subtitle line that isn't UTF-8 read in the encoding it looks
 # like.
-chardetng = { workspace = true }
+chardetng = "0.1"
 encoding_rs = { workspace = true }
 
 [build-dependencies]

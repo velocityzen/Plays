@@ -82,14 +82,12 @@ impl SubtitleText {
         self.read(unsafe { bytes((*rect.as_ptr()).text) })
     }
 
-    /// A whole file's text, read whole rather than by FFmpeg: in the
-    /// encoding its byte order mark says, without it, where it starts
-    /// with one, else as a line of it is.
-    pub fn file<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, str> {
-        match Encoding::for_bom(bytes) {
-            Some((encoding, length)) => encoding.decode_without_bom_handling(&bytes[length..]).0,
-            None => self.read(bytes),
-        }
+    /// A whole file's text, read whole rather than by FFmpeg, in the
+    /// encoding `encoding_of` finds it in, told the one its file was found
+    /// in, without its byte order mark.
+    pub fn file<'a>(&self, bytes: &'a [u8]) -> Cow<'a, str> {
+        let (encoding, mark) = encoding_of(bytes, true, self.told);
+        encoding.decode_without_bom_handling(&bytes[mark..]).0
     }
 
     fn read<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, str> {
@@ -117,6 +115,31 @@ impl SubtitleText {
             }
         }
     }
+}
+
+/// The encoding of `bytes`, a whole text or, not `whole`, its start, and
+/// the length of the byte order mark it starts with: as its mark says;
+/// else UTF-8 where it is, a start that ends partway through a character
+/// too; else `otherwise`, if given; else the one it looks to be in.
+pub fn encoding_of(
+    bytes: &[u8],
+    whole: bool,
+    otherwise: Option<&'static Encoding>,
+) -> (&'static Encoding, usize) {
+    if let Some(marked) = Encoding::for_bom(bytes) {
+        return marked;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(_) => return (encoding_rs::UTF_8, 0),
+        Err(err) if !whole && err.error_len().is_none() => return (encoding_rs::UTF_8, 0),
+        Err(_) => {}
+    }
+    let encoding = otherwise.unwrap_or_else(|| {
+        let mut detector = EncodingDetector::new();
+        detector.feed(bytes, true);
+        detector.guess(None, false)
+    });
+    (encoding, 0)
 }
 
 /// The settings a WebVTT cue's `packet` carries beside its words, if it

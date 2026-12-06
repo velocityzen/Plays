@@ -125,16 +125,11 @@ fn listed(entries: &[String], base: &Base, depth: usize) -> Vec<Source> {
 /// The text of a playlist: as its byte order mark says, else UTF-8, else
 /// in the encoding it looks to be in, as older `.m3u` files are.
 pub(crate) fn text(bytes: &[u8]) -> String {
-    if let Some((encoding, _)) = encoding_rs::Encoding::for_bom(bytes) {
-        return encoding.decode_with_bom_removal(bytes).0.into_owned();
-    }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return text.to_owned();
-    }
-    let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(bytes, true);
-    let encoding = detector.guess(None, false);
-    encoding.decode_without_bom_handling(bytes).0.into_owned()
+    let (encoding, mark) = ffmpeg_safe::encoding_of(bytes, true, None);
+    encoding
+        .decode_without_bom_handling(&bytes[mark..])
+        .0
+        .into_owned()
 }
 
 /// The entries of a playlist's `text`, in order, each as it's written:

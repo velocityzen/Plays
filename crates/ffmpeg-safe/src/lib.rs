@@ -35,7 +35,7 @@ pub use stream::{
     frame_rate, is_subtitles, language, set_codec_tag,
 };
 pub use subtitle::{
-    SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, fitted_to_height,
-    lengths_given, shown_till_next, subtitle_decoder, subtitle_position,
+    SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, encoding_of,
+    fitted_to_height, lengths_given, shown_till_next, subtitle_decoder, subtitle_position,
 };
 pub use tag::{tag, tags};

@@ -5,9 +5,11 @@ use std::ptr;
 use ffmpeg_next::codec::subtitle::{Ass, Rect, Text};
 use ffmpeg_next::{Packet, Rational, Subtitle, codec, decoder, ffi};
 
+use encoding_rs::{KOI8_R, UTF_8, UTF_16LE, WINDOWS_1251};
+
 use super::{
-    SubtitleText, ass_line, block_addition, cue_settings, fitted_to_height, lengths_given,
-    shown_till_next, subtitle_decoder, subtitle_position,
+    SubtitleText, ass_line, block_addition, cue_settings, encoding_of, fitted_to_height,
+    lengths_given, shown_till_next, subtitle_decoder, subtitle_position,
 };
 
 /// What `text` reads of a rect holding `ass` as its ASS line and `text`
@@ -352,6 +354,23 @@ fn a_matroska_blocks_additions_are_read_by_their_id() {
     assert_eq!(block_addition(&packet, 4), Some(&b""[..]));
     with_side_data(&mut packet, ADDITIONAL, &[0, 0, 0, 0, 0, 0, 1]);
     assert_eq!(block_addition(&packet, 1), None);
+}
+
+#[test]
+fn a_texts_encoding_is_its_marks_else_utf8_else_the_one_told_else_the_one_it_looks_to_be_in() {
+    let utf8 = "Привет, как дела?".as_bytes();
+    let (cp1251, _, _) = WINDOWS_1251.encode("Привет, как дела?");
+    assert_eq!(encoding_of(b"\xef\xbb\xbfW", true, None), (UTF_8, 3));
+    assert_eq!(
+        encoding_of(b"\xff\xfeW\0", true, Some(KOI8_R)),
+        (UTF_16LE, 2)
+    );
+    assert_eq!(encoding_of(utf8, true, Some(KOI8_R)), (UTF_8, 0));
+    // A start that ends partway through a character, but not a whole text.
+    assert_eq!(encoding_of(&utf8[..3], false, None), (UTF_8, 0));
+    assert_ne!(encoding_of(&utf8[..3], true, None).0, UTF_8);
+    assert_eq!(encoding_of(&cp1251, true, Some(KOI8_R)), (KOI8_R, 0));
+    assert_eq!(encoding_of(&cp1251, false, None), (WINDOWS_1251, 0));
 }
 
 #[test]

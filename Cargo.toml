@@ -19,7 +19,6 @@ members = [".", "crates/*"]
 # What more than one of them uses, declared once: each takes it with
 # `{ workspace = true }`, adding the features and `optional` it needs.
 [workspace.dependencies]
-chardetng = "0.1"
 clap = "4"
 core-foundation = "0.10"
 core-video = { version = "0.4", features = ["metal"] }
@@ -107,7 +106,6 @@ stream-server = { path = "crates/stream-server" }
 subtitles = { workspace = true, features = ["gpui"] }
 unicode-segmentation = "1"
 url = { workspace = true }
-chardetng = { workspace = true }
 encoding_rs = { workspace = true }
 dlna = { path = "crates/dlna" }
 chromecast = { path = "crates/chromecast" }

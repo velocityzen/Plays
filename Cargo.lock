@@ -4963,7 +4963,6 @@ dependencies = [
  "anyhow",
  "ashpd",
  "block2",
- "chardetng",
  "chromecast",
  "clap",
  "completions",

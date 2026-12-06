@@ -684,18 +684,16 @@ pub fn text_encoding(path: &Path) -> Option<&'static str> {
 /// The encoding of `bytes`, a whole file or its start, by its iconv name;
 /// none for UTF-8 and UTF-16.
 fn encoding(bytes: &[u8], whole: bool) -> Option<&'static str> {
-    if encoding_rs::Encoding::for_bom(bytes).is_some() {
+    let (encoding, _) = ffmpeg_safe::encoding_of(bytes, whole, None);
+    if [
+        encoding_rs::UTF_8,
+        encoding_rs::UTF_16LE,
+        encoding_rs::UTF_16BE,
+    ]
+    .contains(&encoding)
+    {
         return None;
     }
-    match std::str::from_utf8(bytes) {
-        Ok(_) => return None,
-        // Cut off in the middle of a character by the sample's size.
-        Err(err) if !whole && err.error_len().is_none() => return None,
-        Err(_) => {}
-    }
-    let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(bytes, true);
-    let encoding = detector.guess(None, false);
     // WHATWG's names, which iconv knows but for these two.
     Some(if encoding == encoding_rs::X_MAC_CYRILLIC {
         "MACCYRILLIC"

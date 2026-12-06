@@ -174,6 +174,9 @@ fn tells_text_encodings() {
     let path = dir.join("cp1251.srt");
     fs::write(&path, &cp1251).unwrap();
     assert_eq!(text_encoding(&path), Some("windows-1251"));
+    let utf16 = dir.join("utf16.srt");
+    fs::write(&utf16, b"\xff\xfe1\0\n\0\x1f\x04").unwrap();
+    assert_eq!(text_encoding(&utf16), None);
     for name in [
         "disc.sup",
         "disc.idx",
