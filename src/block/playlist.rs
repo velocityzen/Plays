@@ -59,3 +59,7 @@ impl Playlist {
 #[cfg(test)]
 #[path = "tests/playlist.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/playlist_properties.rs"]
+mod properties;

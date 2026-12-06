@@ -214,10 +214,15 @@ impl Install {
     /// where the system can (macOS's `renamex_np`, a rename over a file on
     /// Linux), else moved aside first and put back if the update can't
     /// take its place. On Windows a running executable can be renamed but
-    /// not removed, so the old one stays aside until `clean`.
+    /// not removed, so the old one stays aside until `clean`. With nothing
+    /// installed, nothing is swapped: what's aside may be all there is of
+    /// the install, moved there by a swap cut short, for `clean` to put back.
     pub fn swap(&self, staged: &Path) -> Result<()> {
         if fs::symlink_metadata(staged).is_err() {
             return Err(Error::update("nothing is staged"));
+        }
+        if fs::symlink_metadata(&self.path).is_err() {
+            return Err(Error::update("nothing is installed"));
         }
         os::swap(staged, &self.path, &self.old())
     }
@@ -261,6 +266,10 @@ fn built_from_source(exe: &Path) -> bool {
 #[cfg(test)]
 #[path = "tests/install.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/install_properties.rs"]
+mod properties;
 
 /// A name for `check_writable`'s file, this process's, this moment's and
 /// this call's.

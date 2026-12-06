@@ -193,13 +193,16 @@ fn nothing_staged_swaps_nothing() {
     assert_eq!(fs::read_to_string(scratch.join("plays")).unwrap(), "0.1.0");
 }
 
+/// Nor for what's aside, all there is of an install a swap cut short.
 #[test]
 fn nothing_installed_is_swapped_for_nothing() {
     let scratch = Scratch::new();
     let install = Install::at(scratch.join("plays"));
     fs::write(install.staging(), "0.2.0").unwrap();
+    fs::write(install.old(), "0.1.0").unwrap();
     assert!(install.swap(&install.staging()).is_err());
-    assert_eq!(scratch.names(""), [".plays.update"]);
+    assert_eq!(scratch.names(""), [".plays.old", ".plays.update"]);
+    assert_eq!(fs::read_to_string(install.old()).unwrap(), "0.1.0");
 }
 
 #[test]
