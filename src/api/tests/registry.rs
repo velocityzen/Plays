@@ -1,4 +1,8 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use super::*;
+use crate::api::events::kinds;
 
 #[test]
 fn a_windows_command_for_its_blocks_has_its_twin_for_every_window() {
@@ -28,4 +32,77 @@ fn twins_are_listed_with_the_namespace_theyre_in() {
     let at = |id| ids.iter().position(|&listed| listed == id).unwrap();
     assert!(at("app.fit") > at("app.quit"), "with the app's");
     assert!(at("app.fit") < at("block.close"), "before the block's");
+}
+
+/// What command ids start with, as they're written in quotes.
+const ID_STARTS: [&str; 7] = [
+    "\"block.",
+    "\"window.",
+    "\"app.",
+    "\"cast.",
+    "\"output.",
+    "\"screen.",
+    "\"cli.",
+];
+
+/// Written as an id is, but no command's or event's, and what each is.
+const NOT_IDS: &[(&str, &str)] = &[("window.json", "the file windows' places are kept in")];
+
+/// Every id written in quotes in `text`, by what it starts with: not those
+/// ending in a dot, which start ids.
+fn ids_in(text: &str) -> Vec<&str> {
+    let mut ids = Vec::new();
+    for start in ID_STARTS {
+        for (at, _) in text.match_indices(start) {
+            let rest = &text[at + 1..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_lowercase() || c == '_' || c == '.'))
+                .unwrap_or(rest.len());
+            if rest[end..].starts_with('"') && !rest[..end].ends_with('.') {
+                ids.push(&rest[..end]);
+            }
+        }
+    }
+    ids
+}
+
+/// The Rust files under `folder`, but for tests, which run some commands
+/// that aren't.
+fn sources(folder: &Path, files: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if !path.ends_with("tests") {
+                sources(&path, files);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            files.push(path);
+        }
+    }
+}
+
+#[test]
+fn every_id_written_is_a_commands_or_an_events_or_their_namespace() {
+    let mut files = Vec::new();
+    sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    assert!(files.len() > 100, "the app's files");
+    let mut unknown = Vec::new();
+    for file in &files {
+        let text = fs::read_to_string(file).unwrap();
+        for id in ids_in(&text) {
+            let known = find(id).is_some()
+                || all().any(|spec| spec.namespace() == id)
+                || kinds::find(id).is_some()
+                || NOT_IDS.iter().any(|&(not, _)| not == id);
+            if !known {
+                unknown.push(format!("{}: {id}", file.display()));
+            }
+        }
+    }
+    assert!(unknown.is_empty(), "no command or event: {unknown:#?}");
+    let text = r#"Run::command("app.quit") "block.nope"; "window." "app.Quit" "cli.ls"#;
+    assert_eq!(ids_in(text), ["block.nope", "app.quit"]);
 }
