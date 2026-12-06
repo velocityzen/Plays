@@ -393,6 +393,11 @@ struct DeviceOutput {
     users: usize,
 }
 
+/// The Bluetooth devices `AudioEngine::bring` is connecting, for a test
+/// to wait for before it looks at what was asked to connect.
+#[cfg(test)]
+pub static BRINGING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The audio outputs, shared by every player.
 pub struct AudioEngine {
     /// The app's: what every block without a device of its own plays
@@ -670,10 +675,22 @@ impl AudioEngine {
             return;
         };
         let id = device.id.clone();
+        #[cfg(test)]
+        BRINGING.fetch_add(1, Ordering::SeqCst);
+        let brought = || {
+            #[cfg(test)]
+            BRINGING.fetch_sub(1, Ordering::SeqCst);
+        };
         std::thread::Builder::new()
             .name("bluetooth connect".into())
-            .spawn(move || devices.bring(&id))
-            .inspect_err(|err| log::warn!("can't connect {}: {err}", device.name))
+            .spawn(move || {
+                devices.bring(&id);
+                brought();
+            })
+            .inspect_err(|err| {
+                brought();
+                log::warn!("can't connect {}: {err}", device.name);
+            })
             .ok();
     }
 

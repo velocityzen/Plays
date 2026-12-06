@@ -26,7 +26,7 @@ use serde_json::json;
 
 pub use audio::{AudioEngine, Route};
 #[cfg(test)]
-pub(crate) use audio::{Bluetooth, Devices, Local};
+pub(crate) use audio::{BRINGING, Bluetooth, Devices, Local};
 pub use awake::Awake;
 #[cfg(test)]
 pub(crate) use bluetooth::Paired;

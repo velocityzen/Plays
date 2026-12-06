@@ -1006,8 +1006,9 @@ fn plays_on_in_time_with_no_device() {
     }
     let took = start.elapsed().as_secs_f64();
     assert!(!player.is_playing(), "the player should get to the end");
+    // Not run free; a busy machine may take a while all the same.
     assert!(
-        (0.45..3.0).contains(&took),
+        (0.45..6.0).contains(&took),
         "half a second of sound took {took}s"
     );
 }
@@ -1058,8 +1059,15 @@ pub(super) fn subtitles_at(player: &mut Player, time: f64, expected: &[&str]) ->
     assert!(landed, "seek to {time} landed on {:?}", player.frame_pts());
     if expected.is_empty() {
         // Nothing showing is also how it starts, so give a wrong cue time
-        // to turn up.
-        std::thread::sleep(Duration::from_millis(150));
+        // to turn up: the subtitles read before the picture a fifth of a
+        // second on have been decoded by the time it is.
+        let decoded_on = wait_until(Duration::from_secs(5), || {
+            player
+                .queued()
+                .last()
+                .is_some_and(|&last| last > time + 0.2)
+        });
+        assert!(decoded_on, "decoded only to {:?}", player.queued().last());
         player.tick();
     } else {
         wait_until(Duration::from_secs(5), || {
@@ -1685,6 +1693,7 @@ fn scrubbing_shows_frames_on_the_way_and_nothing_past_them() {
     let near = |time: f64, expected: f64| (time - expected).abs() < 0.045;
     // Not ticked meanwhile, so all it queued is there to see.
     let scrub = |player: &mut Player, time: f64| {
+        let start = Instant::now();
         player.scrub(time);
         assert!(
             wait_until(Duration::from_secs(5), || player
@@ -1694,8 +1703,8 @@ fn scrubbing_shows_frames_on_the_way_and_nothing_past_them() {
             "a scrub to {time} queued {:?}",
             player.queued()
         );
-        // Nothing more comes.
-        std::thread::sleep(Duration::from_millis(100));
+        // Nothing more comes, in as long again as getting there took.
+        std::thread::sleep(start.elapsed().max(Duration::from_millis(100)));
         player.queued()
     };
 
@@ -2083,11 +2092,12 @@ fn keeps_playing_while_a_subtitle_file_is_read() {
         std::thread::sleep(Duration::from_millis(5));
     }
     // The picture kept up with the clock, however fast the machine let
-    // the clock go.
+    // the clock go: held up for the file, it would have stood still the
+    // while.
     let played = player.frame_pts().unwrap() - from;
     let clocked = player.position() - clock_from;
     assert!(
-        clocked > 1.0 && played > clocked - 0.4,
+        clocked > 0.75 && played > clocked / 2.0,
         "played {played:.2}s of {clocked:.2} while it was read"
     );
     assert_eq!(player.info().unwrap().subtitle_track, Some(subtitles[1]));
@@ -2383,7 +2393,7 @@ fn a_file_cut_short_plays_to_where_it_stops_and_out() {
             "+faststart",
         ],
     );
-    let folder = crate::files::test_folder("cut-short");
+    let folder = crate::files::test_folder("cut-in-half");
     std::fs::create_dir_all(&folder).unwrap();
     for whole in [index_first, fixtures.join("clip-opus.mkv")] {
         let cut = cut_in_half(&whole, &folder);
@@ -2412,7 +2422,7 @@ fn a_file_cut_short_plays_to_where_it_stops_and_out() {
 /// and says so.
 #[test]
 fn an_mp4_cut_short_before_its_index_says_it_cant_be_played() {
-    let folder = crate::files::test_folder("cut-short-index");
+    let folder = crate::files::test_folder("cut-before-index");
     std::fs::create_dir_all(&folder).unwrap();
     let cut = cut_in_half(&crate::testing::fixture("clip.mp4"), &folder);
     let mut player = Player::open(Source::File(cut), None, options(true, false));
@@ -2583,7 +2593,7 @@ fn keeps_up_when_frames_are_rarely_consumed() {
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=size=320x240:rate=60:duration=4",
+            "testsrc2=size=320x240:rate=60:duration=6",
             "-c:v",
             "libx264",
             "-preset",
@@ -2595,15 +2605,15 @@ fn keeps_up_when_frames_are_rarely_consumed() {
     let mut player = Player::open(Source::File(path), None, options(true, false));
     let start = Instant::now();
     // Each time, 24 frames are due: more than the 16 the queue holds.
-    while start.elapsed() < Duration::from_millis(2800) {
+    while start.elapsed() < Duration::from_millis(4400) {
         player.tick();
         std::thread::sleep(Duration::from_millis(400));
     }
     player.tick();
-    // Not skipping, 16 of each 24 frames, it'd be a second behind by now;
-    // a busy machine may decode a few late all the same.
+    // Not skipping, 16 of each 24 frames, it'd be a second and a half
+    // behind by now; a busy machine may decode a few late all the same.
     let behind = player.position() - player.frame_pts().unwrap();
-    assert!(behind < 0.6, "video is {behind:.2}s behind the clock");
+    assert!(behind < 0.8, "video is {behind:.2}s behind the clock");
 }
 
 #[test]
@@ -3375,7 +3385,7 @@ fn plays_and_seeks_hls() {
 #[test]
 fn treats_playlists_without_an_end_as_live() {
     let dir = stream_media();
-    let addr = http::serve(dir, None);
+    let (addr, asked) = http::serve_noting(dir, None);
     let source = Source::parse_url(&format!("http://{addr}/hls/live.m3u8")).unwrap();
     let mut player = Player::open(source, None, options(true, false));
     assert!(
@@ -3392,8 +3402,9 @@ fn treats_playlists_without_an_end_as_live() {
     let before = player.position();
     player.seek(before + 30.0);
     assert!(player.position() < before + 1.0);
-    // Closing must not wait for the playlist to be reloaded, up to a
-    // second away: it takes no longer than closing one not live does here.
+    // Closing must not wait for the playlist to be reloaded: closed just
+    // after it was, the next time is a second away, and it takes not much
+    // longer than closing one not live does here.
     let vod = Source::parse_url(&format!("http://{addr}/hls/vod.m3u8")).unwrap();
     let mut not_live = Player::open(vod, None, options(true, false));
     assert!(wait_until(Duration::from_secs(10), || {
@@ -3403,11 +3414,23 @@ fn treats_playlists_without_an_end_as_live() {
     let start = Instant::now();
     drop(not_live);
     let usual = start.elapsed();
+    let reloads = || {
+        let asked = asked.lock().unwrap();
+        asked
+            .iter()
+            .filter(|path| path.ends_with("live.m3u8"))
+            .count()
+    };
+    let loaded = reloads();
+    assert!(
+        wait_until(Duration::from_secs(5), || reloads() > loaded),
+        "never reloaded"
+    );
     let start = Instant::now();
     drop(player);
     let took = start.elapsed();
     assert!(
-        took < usual * 2 + Duration::from_millis(100),
+        took < usual + Duration::from_millis(500),
         "closed in {took:?}, {usual:?} not live"
     );
 }

@@ -5,7 +5,8 @@
 //! connected for starting the app, nor once they go away.
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -14,7 +15,7 @@ use serde_json::json;
 use super::casting::wait;
 use crate::api::commands::output;
 use crate::api::{self, Invocation};
-use crate::app::{AudioEngine, Bluetooth, Devices, Local, Paired, Route};
+use crate::app::{AudioEngine, BRINGING, Bluetooth, Devices, Local, Paired, Route};
 use crate::media::AudioOutput;
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::settings::{AudioDevice, Settings};
@@ -25,8 +26,6 @@ const HERE: &str = "This computer";
 const PODS: (&str, &str) = ("00-00-5e-00-53-2b", "Pods");
 /// Paired, and not connected.
 const RADIO: (&str, &str) = ("00-00-5e-00-53-2a", "Radio");
-/// Long enough for a device picked to have been connected, were it to be.
-const SETTLE: Duration = Duration::from_millis(300);
 
 /// The outputs connected besides this computer's, by id.
 static CONNECTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -125,6 +124,21 @@ fn asked() -> Vec<String> {
     ASKED.lock().unwrap().clone()
 }
 
+/// What was asked to connect once the connections under way are made: one
+/// the steps before started would be there.
+fn asked_once_brought(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.run_until_parked();
+    let start = Instant::now();
+    while BRINGING.load(Ordering::SeqCst) > 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "still connecting"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    asked()
+}
+
 fn route(cx: &mut VisualTestContext) -> Option<Route> {
     cx.update(|_, cx| AudioEngine::route(cx).cloned())
 }
@@ -181,8 +195,10 @@ fn headphones_paired_are_outputs_and_picking_them_connects_them(cx: &mut TestApp
     wait(&mut cx, "the sound to wait for the radio", |cx| {
         route(cx) == Some(Route::Waiting(RADIO.1.into()))
     });
-    std::thread::sleep(SETTLE);
-    assert!(asked().is_empty(), "not for starting the app");
+    assert!(
+        asked_once_brought(&mut cx).is_empty(),
+        "not for starting the app"
+    );
 
     // Picked again, in Settings.
     let mut settings = open_settings(&mut cx);
@@ -209,8 +225,11 @@ fn headphones_paired_are_outputs_and_picking_them_connects_them(cx: &mut TestApp
     wait(&mut cx, "the sound to wait for them", |cx| {
         route(cx) == Some(Route::Waiting(RADIO.1.into()))
     });
-    std::thread::sleep(SETTLE);
-    assert_eq!(asked(), [RADIO.0], "not once they go away");
+    assert_eq!(
+        asked_once_brought(&mut cx),
+        [RADIO.0],
+        "not once they go away"
+    );
 
     // A block picks one connected already, and one not paired.
     super::open(window, &mut cx, &["tone.m4a"], false);
@@ -219,9 +238,7 @@ fn headphones_paired_are_outputs_and_picking_them_connects_them(cx: &mut TestApp
         "00-00-5e-00-53-2c",
         "Stranger",
     )))));
-    cx.run_until_parked();
-    std::thread::sleep(SETTLE);
-    assert_eq!(asked(), [RADIO.0], "nothing to connect");
+    assert_eq!(asked_once_brought(&mut cx), [RADIO.0], "nothing to connect");
 
     // And them: the app's sound, waiting for them, plays through them too.
     cx.dispatch_action(output::set_block_device(Some(&radio)));

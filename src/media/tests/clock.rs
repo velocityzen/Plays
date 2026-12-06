@@ -1,28 +1,27 @@
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use super::*;
 
+/// Nudged while something else holds the clock, the mixer goes on
+/// without it: done while it's still held, however slow the machine.
 #[test]
 fn the_mixer_never_waits_for_the_clock() {
     let clock = Arc::new(Clock::new());
     clock.start();
     let held = clock.inner.lock();
-    let nudging = thread::spawn({
+    let (done, nudged) = mpsc::channel();
+    thread::spawn({
         let clock = clock.clone();
         move || {
-            let start = Instant::now();
             clock.sync(5.0, Instant::now());
-            let gone = clock.try_now();
-            (start.elapsed(), gone)
+            done.send(clock.try_now()).unwrap();
         }
     });
-    let hold = Duration::from_millis(200);
-    thread::sleep(hold);
+    let now = nudged.recv_timeout(Duration::from_secs(10));
     drop(held);
-    let (took, now) = nudging.join().unwrap();
-    assert!(took < hold / 4, "waited for the clock");
+    let now = now.expect("waited for the clock");
     assert_eq!(now, None, "no time to tell while it's held");
     assert!(clock.now() < 1.0, "the nudge it skipped");
     clock.sync(5.0, Instant::now());
