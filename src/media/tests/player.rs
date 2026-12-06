@@ -929,3 +929,43 @@ fn a_player_that_fails_while_set_to_play_isnt_playing() {
     player.pause();
     assert!(!player.is_playing() && !player.failed_playing());
 }
+
+/// A frame at `pts`, its picture a single pixel.
+fn frame_at(pts: f64) -> VideoFrame {
+    let pixel = image::RgbaImage::new(1, 1);
+    let image = RenderImage::new(vec![image::Frame::new(pixel)]);
+    VideoFrame {
+        pts,
+        timestamp: None,
+        serial: 1,
+        picture: Picture::Image(Arc::new(image)),
+    }
+}
+
+#[test]
+fn frames_passed_over_are_handed_back_to_be_freed_with_the_queue_let_go_of() {
+    let times = |frames: &[VideoFrame]| frames.iter().map(|f| f.pts).collect::<Vec<_>>();
+    let taking = |scrubbing, stale, now| {
+        let mut frames: VecDeque<_> = (1..=4).map(|n| frame_at(f64::from(n))).collect();
+        let mut passed = Vec::new();
+        let (next, popped) = take(&mut frames, scrubbing, stale, now, &mut passed);
+        (next.map(|f| f.pts), popped, times(&passed), frames.len())
+    };
+    assert_eq!(
+        taking(false, false, Some(3.5)),
+        (Some(3.0), 3, vec![1.0, 2.0], 1),
+        "the last due, those before it passed over"
+    );
+    assert_eq!(
+        taking(true, false, None),
+        (Some(4.0), 0, vec![1.0, 2.0, 3.0], 0),
+        "the latest, scrubbing"
+    );
+    assert_eq!(
+        taking(false, true, Some(2.0)),
+        (Some(2.0), 1, vec![1.0], 2),
+        "the first, after a seek, passed over for the one due"
+    );
+    assert_eq!(taking(false, true, None), (Some(1.0), 0, vec![], 3));
+    assert_eq!(taking(false, false, None), (None, 0, vec![], 4));
+}

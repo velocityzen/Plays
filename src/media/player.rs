@@ -784,29 +784,19 @@ impl Player {
 
         let mut next = None;
         let mut queued_frames = None;
+        // Freed once the queue's let go of: the decode thread waits on it.
+        let mut passed = Vec::new();
         if let Some(mut frames) = self.shared.frames() {
-            if self.scrubbing {
-                // A scrub queues only what is to be seen: the latest.
-                next = frames.drain(..).next_back();
-            } else if stale {
-                // After opening or seeking, show the first frame right
-                // away.
-                next = frames.pop_front();
-            }
-            if running {
-                let now = self.shared.clock().now();
-                let mut popped = 0;
-                while frames.front().is_some_and(|f| f.pts <= now) {
-                    next = frames.pop_front();
-                    popped += 1;
-                }
-                if let Some(frame) = next.as_ref().filter(|_| popped > 0) {
-                    self.stats.record(now - frame.pts, popped - 1);
-                    self.recent.record(now - frame.pts, popped - 1);
-                }
+            let now = running.then(|| self.shared.clock().now());
+            let (taken, popped) = take(&mut frames, self.scrubbing, stale, now, &mut passed);
+            next = taken;
+            if let (Some(now), Some(frame)) = (now, next.as_ref().filter(|_| popped > 0)) {
+                self.stats.record(now - frame.pts, popped - 1);
+                self.recent.record(now - frame.pts, popped - 1);
             }
             queued_frames = Some(frames.len());
         }
+        drop(passed);
         if let Some(frame) = next {
             tick.retired = self.current.replace(frame).map(|f| f.picture);
             // Room for another.
@@ -913,6 +903,37 @@ impl Drop for Player {
             mixer.remove_source(audio);
         }
     }
+}
+
+/// Take from `frames` the one to show: the latest while `scrubbing`, the
+/// first if what's shown is `stale`, and while running the last due by
+/// `now`; with how many were taken for being due. Those passed over go in
+/// `passed`, to be freed once the queue's let go of, as freeing a picture
+/// can take a while.
+fn take(
+    frames: &mut VecDeque<VideoFrame>,
+    scrubbing: bool,
+    stale: bool,
+    now: Option<f64>,
+    passed: &mut Vec<VideoFrame>,
+) -> (Option<VideoFrame>, u32) {
+    let mut next = None;
+    if scrubbing {
+        // A scrub queues only what is to be seen: the latest.
+        passed.extend(frames.drain(..));
+        next = passed.pop();
+    } else if stale {
+        // After opening or seeking, show the first frame right away.
+        next = frames.pop_front();
+    }
+    let mut popped = 0;
+    if let Some(now) = now {
+        while frames.front().is_some_and(|f| f.pts <= now) {
+            passed.extend(std::mem::replace(&mut next, frames.pop_front()));
+            popped += 1;
+        }
+    }
+    (next, popped)
 }
 
 /// `seconds` as a wait: none for a time gone by, and the longest there is
