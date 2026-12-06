@@ -464,10 +464,10 @@ pub mod motion {
     pub const QUICK: Duration = Duration::from_millis(200);
     /// How long panels, menus, tooltips and the traffic lights take to fade
     /// in as they show (`ui::fade::Fades::UI`).
-    pub const FADE_IN: Duration = Duration::from_millis(150);
+    pub const FADE_IN: Duration = Duration::from_millis(100);
     /// How long they take to fade out as they hide: longer, so they go
     /// gently.
-    pub const FADE_OUT: Duration = Duration::from_millis(300);
+    pub const FADE_OUT: Duration = Duration::from_millis(200);
     /// How long the mouse can rest before a playing block's header and
     /// controls fade (and the pointer hides), as if it had left the window.
     pub const MOUSE_IDLE: Duration = Duration::from_millis(2500);
