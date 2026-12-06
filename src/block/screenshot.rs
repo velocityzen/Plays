@@ -23,7 +23,7 @@ use gpui::{
     AppContext as _, Context, OffscreenRenderer, SharedString, TextSystem, Window, WindowTextSystem,
 };
 use subtitles::Showing;
-use subtitles::render::{Places, paint_cues, picture_painter};
+use subtitles::render::{CueLayout, Places, paint_cues, picture_painter};
 
 use super::block::Block;
 use super::framing::{Adjustments, Framing};
@@ -245,12 +245,14 @@ impl Subtitles {
         let size = (width as u32, height as u32);
         let mut painter = picture_painter(&renderer, text_system.clone(), size);
         paint_cues(
-            cues,
-            &self.style,
-            &self.font,
-            Some(framing),
-            &mut Places::default(),
-            &WindowTextSystem::new(text_system.clone()),
+            CueLayout {
+                cues,
+                style: &self.style,
+                font: &self.font,
+                framing: Some(framing),
+                places: &mut Places::default(),
+                text_system: &WindowTextSystem::new(text_system.clone()),
+            },
             &mut painter,
         );
         renderer.render(painter)?;

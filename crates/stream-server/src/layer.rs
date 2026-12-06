@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use gpui::{SharedString, TextSystem, WindowTextSystem};
-use subtitles::render::Places;
+use subtitles::render::{CueLayout, Places};
 use subtitles::{Showing, SubtitleStyle};
 
 use crate::text::Picture;
@@ -64,4 +64,18 @@ pub(crate) struct Text<'a> {
     /// What rasterizes its glyphs, for gpui's renderer.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fonts: &'a Arc<TextSystem>,
+}
+
+impl Text<'_> {
+    /// Its cues, laid out on its picture as the app lays them out.
+    pub fn layout(&mut self) -> CueLayout<'_> {
+        CueLayout {
+            cues: &self.showing,
+            style: self.style,
+            font: self.font,
+            framing: Some(self.picture),
+            places: self.places,
+            text_system: self.text_system,
+        }
+    }
 }

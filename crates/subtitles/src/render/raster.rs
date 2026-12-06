@@ -12,17 +12,14 @@ use std::sync::Arc;
 
 use gpui::{
     Blur, BlurKernel, Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph,
-    Pixels, Projection, Rgba, SharedString, TextSystem, WindowTextSystem, point, px, size,
+    Pixels, Projection, Rgba, TextSystem, point, px, size,
 };
 
 use crate::ass::{Edge, coverage_mask};
 use crate::bitmap::Image;
-use crate::cue::CueContent;
-use crate::render::Places;
-use crate::render::layout::{Framing, TextMark};
-use crate::render::paint::picture_marks;
+use crate::render::layout::TextMark;
+use crate::render::paint::{CueLayout, picture_marks};
 use crate::render::theme::TEXT_HEIGHT;
-use crate::style::SubtitleStyle;
 
 /// Something text subtitles draw.
 pub enum Paint {
@@ -72,21 +69,10 @@ pub enum Paint {
     },
 }
 
-/// Lay out the text of `cues` for a picture shown at `picture` size (as
-/// `framing` shows it, if known), as on a block showing just that
-/// picture, `TEXT_HEIGHT` pixels tall; those of an ASS or SSA track's
-/// lines that collide where `places` had them, if they still can be and
-/// it's laid out as before. It's laid out with `text_system`: a window's,
-/// or one of its own (`WindowTextSystem::new`) where there's no window.
-pub fn text_overlay(
-    cues: &[Arc<CueContent>],
-    style: &SubtitleStyle,
-    font: &SharedString,
-    picture: (f32, f32),
-    framing: Option<&dyn Framing>,
-    places: &mut Places,
-    text_system: &WindowTextSystem,
-) -> Vec<Paint> {
+/// Lay out the text of `layout`'s cues for a picture shown at `picture`
+/// size, as on a block showing just that picture, `TEXT_HEIGHT` pixels
+/// tall.
+pub fn text_overlay(layout: CueLayout, picture: (f32, f32)) -> Vec<Paint> {
     let (width, height) = picture;
     if width <= 0.0 || height <= 0.0 {
         return Vec::new();
@@ -95,7 +81,7 @@ pub fn text_overlay(
         origin: point(px(0.), px(0.)),
         size: size(px(TEXT_HEIGHT * width / height), px(TEXT_HEIGHT)),
     };
-    let marks = picture_marks(cues, style, font, block, framing, places, true, text_system);
+    let marks = picture_marks(layout, block, true);
     let mut paints = Vec::new();
     for mark in marks {
         add_paints(mark, &mut paints);

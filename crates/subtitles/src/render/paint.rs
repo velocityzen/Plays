@@ -350,28 +350,32 @@ pub fn picture_painter(
     renderer.painter(text_system, size, height as f32 / TEXT_HEIGHT)
 }
 
-/// Paint `cues` over a picture filling `painter`, as `framing` shows it, if
-/// known, as the player paints them on a block showing just that picture:
-/// bitmaps where the stream places them, then text, those of an ASS or SSA
-/// track's lines that collide where `places` had them, if they still can
-/// be and it's laid out as before. Text is laid out with `text_system`: a
-/// window's, or one of its own (`WindowTextSystem::new`) where there's no
-/// window.
-pub fn paint_cues(
-    cues: &[Arc<CueContent>],
-    style: &SubtitleStyle,
-    font: &SharedString,
-    framing: Option<&dyn Framing>,
-    places: &mut Places,
-    text_system: &WindowTextSystem,
-    painter: &mut impl Painter,
-) {
+/// Cues laid out over a picture as the player lays them out on a block
+/// showing just that picture.
+pub struct CueLayout<'a> {
+    pub cues: &'a [Arc<CueContent>],
+    pub style: &'a SubtitleStyle,
+    /// The font when the style names none.
+    pub font: &'a SharedString,
+    /// How the picture shows, if known.
+    pub framing: Option<&'a dyn Framing>,
+    /// Where an ASS or SSA track's lines that collide were placed, kept
+    /// while they still can be and it's laid out as before.
+    pub places: &'a mut Places,
+    /// What lays the text out: a window's, or one of its own
+    /// (`WindowTextSystem::new`) where there's no window.
+    pub text_system: &'a WindowTextSystem,
+}
+
+/// Paint `layout`'s cues over a picture filling `painter`: bitmaps where
+/// the stream places them, then text.
+pub fn paint_cues(layout: CueLayout, painter: &mut impl Painter) {
     let block = Bounds {
         origin: point(px(0.), px(0.)),
         size: painter.viewport_size(),
     };
-    for bitmap in cues.iter().flat_map(|cue| &cue.bitmaps) {
-        let (rect, content) = bitmap_place(bitmap, block, framing);
+    for bitmap in layout.cues.iter().flat_map(|cue| &cue.bitmaps) {
+        let (rect, content) = bitmap_place(bitmap, block, layout.framing);
         let image = bitmap.image.render_image();
         let _ = painter.paint_image_with_content(
             rect,
@@ -383,36 +387,27 @@ pub fn paint_cues(
             content,
         );
     }
-    let marks = picture_marks(
-        cues,
-        style,
-        font,
-        block,
-        framing,
-        places,
-        painter.draws_shapes(),
-        text_system,
-    );
-    for mark in &marks {
+    let as_shapes = painter.draws_shapes();
+    for mark in &picture_marks(layout, block, as_shapes) {
         paint_mark(mark, block, None, painter);
     }
 }
 
-/// The text of `cues` laid out on `block`, which shows just their picture,
-/// as `framing` shows it, if known, as shapes if `as_shapes`; those of an
-/// ASS or SSA track's lines that collide where `places` had them, if they
-/// still can be and it's laid out as before.
-#[allow(clippy::too_many_arguments)]
+/// The text of `layout`'s cues laid out on `block`, which shows just their
+/// picture, as shapes if `as_shapes`.
 pub(crate) fn picture_marks(
-    cues: &[Arc<CueContent>],
-    style: &SubtitleStyle,
-    font: &SharedString,
+    layout: CueLayout,
     block: Bounds<Pixels>,
-    framing: Option<&dyn Framing>,
-    places: &mut Places,
     as_shapes: bool,
-    text_system: &WindowTextSystem,
 ) -> Vec<TextMark> {
+    let CueLayout {
+        cues,
+        style,
+        font,
+        framing,
+        places,
+        text_system,
+    } = layout;
     if block.size.width <= px(0.)
         || block.size.height <= px(0.)
         || cues.iter().all(|cue| cue.texts.is_empty())

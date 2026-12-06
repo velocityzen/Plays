@@ -729,13 +729,15 @@ fn a_line_bordered_shadowed_and_blurred_however_far_is_drawn(tc: TestCase) {
     let mut cx = gpui::TestAppContext::with_native_text();
     cx.add_empty_window().update(|window, cx| {
         let paints = text_overlay(
-            &[cue],
-            &SubtitleStyle::default(),
-            &"Helvetica".into(),
+            CueLayout {
+                cues: &[cue],
+                style: &SubtitleStyle::default(),
+                font: &"Helvetica".into(),
+                framing: None,
+                places: &mut crate::render::Places::default(),
+                text_system: window.text_system(),
+            },
             (width as f32, height as f32),
-            None,
-            &mut crate::render::Places::default(),
-            window.text_system(),
         );
         draw_text(&mut target, &paints, cx.text_system());
     });

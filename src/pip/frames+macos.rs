@@ -34,7 +34,7 @@ use core_video::pixel_buffer::{
 };
 use core_video::pixel_buffer_pool::CVPixelBufferPool;
 use gpui::{OffscreenRenderer, RenderImage};
-use subtitles::render::{paint_cues, picture_painter};
+use subtitles::render::{CueLayout, paint_cues, picture_painter};
 
 use super::ffi::{
     kVTPixelTransferPropertyKey_ScalingMode, kVTScalingMode_CropSourceToCleanAperture, symbol,
@@ -215,12 +215,14 @@ impl Fitting {
         let gpu = self.gpu()?;
         let mut painter = picture_painter(&gpu.renderer, subtitles.fonts, subtitles.size);
         paint_cues(
-            subtitles.cues,
-            subtitles.style,
-            subtitles.font,
-            Some(subtitles.framing),
-            subtitles.places,
-            subtitles.text_system,
+            CueLayout {
+                cues: subtitles.cues,
+                style: subtitles.style,
+                font: subtitles.font,
+                framing: Some(subtitles.framing),
+                places: subtitles.places,
+                text_system: subtitles.text_system,
+            },
             &mut painter,
         );
         gpu.renderer.render(painter)?;

@@ -389,18 +389,10 @@ impl Gpu {
     }
 
     /// Draw `text` into the layer, with gpui's renderer.
-    pub fn text(&mut self, text: Text, coding: &Coding) -> Result<(), String> {
+    pub fn text(&mut self, mut text: Text, coding: &Coding) -> Result<(), String> {
         self.drawn = None;
         let mut painter = picture_painter(&self.renderer, Arc::clone(text.fonts), self.kept.size);
-        paint_cues(
-            &text.showing,
-            text.style,
-            text.font,
-            Some(text.picture),
-            text.places,
-            text.text_system,
-            &mut painter,
-        );
+        paint_cues(text.layout(), &mut painter);
         self.renderer
             .render(painter)
             .map_err(|err| format!("the text wasn't rendered: {err:#}"))?;

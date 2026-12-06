@@ -589,19 +589,10 @@ impl BlockView {
             self.controls.hovered = false;
             return Vec::new();
         }
-        let (shown, show_titles) = (block.over_video(), cx.global::<Settings>().show_titles);
-        let header = shown.top_bar.then(|| {
-            self.header.render(
-                block,
-                self.layout,
-                self.pip.is_some(),
-                reveal,
-                info,
-                show_titles,
-                window,
-                cx,
-            )
-        });
+        let shown = block.over_video();
+        let header = shown
+            .top_bar
+            .then(|| BlockHeaderView::render(self, block, reveal, info, window, cx));
         let controls = shown
             .controls
             .then(|| self.controls.render(block, reveal, info, theme, window, cx));

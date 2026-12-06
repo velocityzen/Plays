@@ -10,7 +10,7 @@ use gpui::{
     point, px, size,
 };
 use subtitles::render::raster::{self, Paint, Target};
-use subtitles::render::{Layout, Places, overlay};
+use subtitles::render::{CueLayout, Layout, Places, overlay};
 use subtitles::text::parse_plain;
 use subtitles::{CueContent, Showing, SubtitleStyle};
 
@@ -100,13 +100,15 @@ fn lay_out(cues: &[Arc<CueContent>], window: &mut Window) -> Vec<Paint> {
     let font = SharedString::from(FONT);
     let picture = (width as f32, height as f32);
     raster::text_overlay(
-        cues,
-        &SubtitleStyle::default(),
-        &font,
+        CueLayout {
+            cues,
+            style: &SubtitleStyle::default(),
+            font: &font,
+            framing: None,
+            places: &mut Places::default(),
+            text_system: window.text_system(),
+        },
         picture,
-        None,
-        &mut Places::default(),
-        window.text_system(),
     )
 }
 

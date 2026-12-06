@@ -983,12 +983,14 @@ fn painted_both_ways(cues: Showing) -> (String, String) {
         let font = SharedString::from("Helvetica");
         let places = &mut Places::default();
         paint_cues(
-            &cues,
-            &style,
-            &font,
-            None,
-            places,
-            window.text_system(),
+            CueLayout {
+                cues: &cues,
+                style: &style,
+                font: &font,
+                framing: None,
+                places,
+                text_system: window.text_system(),
+            },
             &mut painter,
         );
         (window.painted_scene(), painter.painted())

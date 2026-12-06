@@ -11,8 +11,8 @@ use super::*;
 use crate::ass::{self as script, Dialogue, Edge, Script};
 use crate::cue::{CueContent, Fonts};
 use crate::render::layout::{row_widths, text_marks};
-use crate::render::raster;
 use crate::render::testing::{Canvas, GREY, Turned, Upright, canvas, extent, installed, near};
+use crate::render::{CueLayout, raster};
 use crate::style::SubtitleStyle;
 use crate::ycbcr::{Matrix, YCbCr};
 
@@ -283,13 +283,15 @@ fn drawn(texts: Vec<Text>, style: &SubtitleStyle) -> Canvas {
     let paints = cx.add_empty_window().update(|window, _| {
         let places = &mut Places::default();
         raster::text_overlay(
-            &[cue],
-            style,
-            &font,
+            CueLayout {
+                cues: &[cue],
+                style,
+                font: &font,
+                framing: Some(&framing),
+                places,
+                text_system: window.text_system(),
+            },
             (640.0, 360.0),
-            Some(&framing),
-            places,
-            window.text_system(),
         )
     });
     let mut picture = canvas(640, 360, |_, _| [GREY; 3]);
@@ -2458,13 +2460,15 @@ fn painted_in(matrix: &str, video: Option<YCbCr>, text: &str) -> (Vec<Hsla>, Vec
     let font = SharedString::from(FONT);
     let paints = cx.add_empty_window().update(|window, _| {
         raster::text_overlay(
-            &[cue],
-            &SubtitleStyle::default(),
-            &font,
+            CueLayout {
+                cues: &[cue],
+                style: &SubtitleStyle::default(),
+                font: &font,
+                framing: Some(&Upright(None, video)),
+                places: &mut Places::default(),
+                text_system: window.text_system(),
+            },
             (640.0, 360.0),
-            Some(&Upright(None, video)),
-            &mut Places::default(),
-            window.text_system(),
         )
     });
     cx.quit();

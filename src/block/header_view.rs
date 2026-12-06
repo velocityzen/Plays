@@ -7,10 +7,11 @@ use gpui::{Context, Div, Window, div, linear_color_stop, linear_gradient};
 use serde_json::Value;
 
 use super::block::Block;
-use super::block_view::{BlockLayout, BlockView, Reveal};
+use super::block_view::{BlockView, Reveal};
 use super::controls_view::command_tooltip;
 use crate::media::decoder::MediaInfo;
 use crate::pip;
+use crate::settings::Settings;
 use crate::ui::components::Button;
 use crate::ui::theme::layout::TRAFFIC_LIGHTS_WIDTH;
 use crate::ui::theme::overlay;
@@ -24,20 +25,19 @@ pub struct BlockHeaderView {
 }
 
 impl BlockHeaderView {
-    /// The header of `block`, laid out in its window as `layout` says,
-    /// its Picture in Picture button lit while that's `pip`.
-    #[allow(clippy::too_many_arguments)]
+    /// The header of `block`, laid out in its window as `view` is, its
+    /// Picture in Picture button lit while the view's in Picture in
+    /// Picture; its title shown as Settings say.
     pub(super) fn render(
-        &self,
+        view: &BlockView,
         block: &Block,
-        layout: BlockLayout,
-        pip: bool,
         reveal: &Reveal,
         info: Option<&MediaInfo>,
-        show_titles: bool,
         window: &Window,
         cx: &Context<BlockView>,
     ) -> Div {
+        let (layout, pip) = (view.layout, view.pip.is_some());
+        let show_titles = cx.global::<Settings>().show_titles;
         let expanded = if layout.alone {
             window.is_fullscreen()
         } else {

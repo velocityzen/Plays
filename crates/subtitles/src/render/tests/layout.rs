@@ -6,8 +6,8 @@ use crate::webvtt::{Anchor, CueBox, Header};
 
 use super::*;
 use crate::cue::Span;
-use crate::render::raster;
 use crate::render::testing::{Canvas, GREY, canvas, extent, installed};
+use crate::render::{CueLayout, raster};
 
 /// A font every Mac has, and one in its place elsewhere.
 const FONT: &str = "Helvetica";
@@ -38,13 +38,15 @@ fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> 
     });
     let paints = cx.add_empty_window().update(|window, _| {
         raster::text_overlay(
-            &[cue],
-            style,
-            &font,
+            CueLayout {
+                cues: &[cue],
+                style,
+                font: &font,
+                framing: None,
+                places: &mut Places::default(),
+                text_system: window.text_system(),
+            },
             (width as f32, height as f32),
-            None,
-            &mut Places::default(),
-            window.text_system(),
         )
     });
     let mut picture = canvas(width, height, |_, _| [GREY; 3]);
@@ -559,13 +561,15 @@ fn a_webvtt_cues_boxes_line_up_with_its_rows() {
     let font = SharedString::from(FONT);
     let paints = cx.add_empty_window().update(|window, _| {
         raster::text_overlay(
-            &[cue],
-            &plain(),
-            &font,
+            CueLayout {
+                cues: &[cue],
+                style: &plain(),
+                font: &font,
+                framing: None,
+                places: &mut Places::default(),
+                text_system: window.text_system(),
+            },
             (640.0, 360.0),
-            None,
-            &mut Places::default(),
-            window.text_system(),
         )
     });
     let mut picture = canvas(640, 360, |_, _| [GREY; 3]);
@@ -1012,13 +1016,15 @@ fn a_tags_color_is_drawn_under_file_styles() {
         };
         let paints = cx.add_empty_window().update(|window, _| {
             raster::text_overlay(
-                &[cue],
-                &style,
-                &font,
+                CueLayout {
+                    cues: &[cue],
+                    style: &style,
+                    font: &font,
+                    framing: None,
+                    places: &mut Places::default(),
+                    text_system: window.text_system(),
+                },
                 (640.0, 360.0),
-                None,
-                &mut Places::default(),
-                window.text_system(),
             )
         });
         let mut picture = canvas(640, 360, |_, _| [GREY; 3]);

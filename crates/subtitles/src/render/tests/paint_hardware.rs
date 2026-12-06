@@ -91,12 +91,14 @@ fn drawn_both_ways(cues: &Showing, (width, height): (u32, u32)) -> (Vec<[f32; 4]
     let mut renderer = gpui::OffscreenRenderer::new().expect("a GPU");
     let mut painter = picture_painter(&renderer, text_system.clone(), (width, height));
     paint_cues(
-        cues,
-        &style,
-        &font,
-        None,
-        &mut Places::default(),
-        &laying,
+        CueLayout {
+            cues,
+            style: &style,
+            font: &font,
+            framing: None,
+            places: &mut Places::default(),
+            text_system: &laying,
+        },
         &mut painter,
     );
     renderer.render(painter).expect("rendered");
@@ -104,13 +106,15 @@ fn drawn_both_ways(cues: &Showing, (width, height): (u32, u32)) -> (Vec<[f32; 4]
     renderer.read(&mut gpu);
 
     let paints = raster::text_overlay(
-        cues,
-        &style,
-        &font,
+        CueLayout {
+            cues,
+            style: &style,
+            font: &font,
+            framing: None,
+            places: &mut Places::default(),
+            text_system: &laying,
+        },
         (width as f32, height as f32),
-        None,
-        &mut Places::default(),
-        &laying,
     );
     let mut target = canvas(width as usize, height as usize, |_, _| [GREY; 3]);
     raster::draw_text(&mut target, &paints, &text_system);

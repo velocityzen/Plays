@@ -12,7 +12,7 @@ use ffmpeg_next as ffmpeg;
 use gpui::{SharedString, WindowTextSystem};
 use hegel::TestCase;
 use hegel::generators as gs;
-use subtitles::render::{Places, raster};
+use subtitles::render::{CueLayout, Places, raster};
 use subtitles::text::parse_plain;
 use subtitles::{CueContent, Matrix, Rgb, Showing, SubtitleEdge, SubtitleStyle, YCbCr};
 
@@ -274,13 +274,15 @@ impl Words {
         let size = (frame.width(), frame.height());
         let mut cpu = frame.clone();
         let paints = raster::text_overlay(
-            &self.showing,
-            style,
-            &self.font,
+            CueLayout {
+                cues: &self.showing,
+                style,
+                font: &self.font,
+                framing: Some(&self.picture),
+                places: &mut Places::default(),
+                text_system,
+            },
             (size.0 as f32, size.1 as f32),
-            Some(&self.picture),
-            &mut Places::default(),
-            text_system,
         );
         let mut tiles = Tiles::new((size.0 as usize, size.1 as usize), coding);
         raster::draw_text(&mut tiles, &paints, text_system);

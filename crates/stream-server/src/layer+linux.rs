@@ -87,17 +87,9 @@ impl Layer {
 
     /// Draw `text` in the frames' colors, `coding`; it shows over the next
     /// frame.
-    pub fn draw_text(&mut self, text: Text, coding: &Coding) {
+    pub fn draw_text(&mut self, mut text: Text, coding: &Coding) {
         let (width, height) = self.size;
-        let paints = raster::text_overlay(
-            &text.showing,
-            text.style,
-            text.font,
-            (width as f32, height as f32),
-            Some(text.picture),
-            text.places,
-            text.text_system,
-        );
+        let paints = raster::text_overlay(text.layout(), (width as f32, height as f32));
         let mut tiles = Tiles::new(self.size, *coding);
         raster::draw_text(&mut tiles, &paints, text.text_system);
         self.drew(Drawn::Text(text.showing), tiles.patches());

@@ -10,6 +10,7 @@ use divan::counter::ItemsCount;
 use divan::{AllocProfiler, Bencher, black_box};
 use gpui::{SharedString, TestAppContext};
 use stream_server::testing::{self, Bitmap, Drawn, TextTiles};
+use subtitles::render::CueLayout;
 use subtitles::render::Places;
 use subtitles::render::raster::{self, Paint};
 use subtitles::text::parse_plain;
@@ -48,13 +49,15 @@ fn text_line() -> (Vec<Paint>, Arc<gpui::TextSystem>, TestAppContext) {
     let text_system = cx.update(|cx| cx.text_system().clone());
     let paints = cx.add_empty_window().update(|window, _| {
         raster::text_overlay(
-            &cues,
-            &SubtitleStyle::default(),
-            &SharedString::from(FONT),
+            CueLayout {
+                cues: &cues,
+                style: &SubtitleStyle::default(),
+                font: &SharedString::from(FONT),
+                framing: None,
+                places: &mut Places::default(),
+                text_system: window.text_system(),
+            },
             (SIZE.0 as f32, SIZE.1 as f32),
-            None,
-            &mut Places::default(),
-            window.text_system(),
         )
     });
     (paints, text_system, cx)
