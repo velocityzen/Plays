@@ -9,7 +9,7 @@ use gpui::{
 use crate::api::{self, Invocation};
 use crate::block::BlockView;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{PanelLook, Settings};
+use crate::settings::{PanelLook, Settings, VideoFit};
 use crate::testing::{
     self, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
@@ -387,4 +387,44 @@ fn a_playing_blocks_bars_are_drawn_only_while_they_can_show(cx: &mut TestAppCont
     assert_eq!(drawn(&mut cx), BARS, "paused");
     mouse_out(&mut cx);
     assert_eq!(drawn(&mut cx), BARS, "paused, the mouse gone");
+}
+
+#[gpui::test]
+fn a_block_draws_its_picture_whole_or_filling_it(cx: &mut TestAppContext) {
+    let (window, mut cx) = playing(cx);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players().remove(0))
+        .unwrap();
+    let view = testing::view_of(window, &block, &cx);
+    let drawn = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| view.picture_bounds.get())
+            .expect("drawn")
+    };
+    let bounds = find(&mut cx, "block-0");
+    let close = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 1.;
+
+    // clip.mp4 is 4:3, in a block of another shape.
+    let whole = drawn(&mut cx);
+    let shape = f32::from(whole.size.width) / f32::from(whole.size.height);
+    assert!((shape - 4. / 3.).abs() < 0.02, "{whole:?}");
+    assert!(
+        whole.size.width < bounds.size.width - px(2.)
+            || whole.size.height < bounds.size.height - px(2.),
+        "letterboxed in {bounds:?}: {whole:?}"
+    );
+    assert!(
+        close(whole.center().x, bounds.center().x) && close(whole.center().y, bounds.center().y)
+    );
+
+    block.update(&mut cx, |view, cx| view.set_fit(VideoFit::Cover, cx));
+    let filled = drawn(&mut cx);
+    assert!(
+        close(filled.size.width, bounds.size.width)
+            && close(filled.size.height, bounds.size.height)
+            && close(filled.origin.x, bounds.origin.x)
+            && close(filled.origin.y, bounds.origin.y),
+        "all of {bounds:?}: {filled:?}"
+    );
 }

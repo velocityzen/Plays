@@ -24,6 +24,7 @@
 - **`plays screenshot FILE`** saves a frame of a video without opening Plays: `--at 1:30` for a time or `--at 2000f` for a frame, `-o` for a file or folder, and `--tone-mapping`, `--hdr` or `--sdr` to set the HDR handling for that screenshot instead of using Settings.
 
 ## 🔧 Improvements
+- **Fit or fill each block on its own**: Video → Fit and Fill pick whether the block in front shows its whole picture or fills the block, cropping the picture's edges. Ctrl+\ switches between them for the block in front, and Ctrl+Shift+\ for every block in the window. Each block keeps its pick from file to file. Settings → Video → Scaling sets what every block starts with, and changing it, or Reset Picture, puts a block back to it.
 - **Panels, menus and tooltips fade in and out**: a block's header and controls fade in as the mouse comes over it and out as it goes or rests, the traffic lights with them; all over the video fades out as H shows the video only, and back after; menus fade as they open and close, and tooltips as they show and go. Each comes in 150 ms and goes in 300 ms, from as far as it got.
 - **Aspect ratio, crop and speed show on the Switcher** wherever they change, from a key, a menu or a script, rather than as a note.
 - **The Switcher stays longer and fits its names**: it shows for 2.5 seconds rather than 1.2, as wide as its longest name, so names aren't cut short where there's room.
@@ -64,4 +65,5 @@ On Linux, Ctrl+Alt+S, Ctrl+Alt+A and Ctrl+Alt+V became S, W and V, Show/Hide Sub
 - From Plays 0.3 or earlier, the screen settings (sound following the screen, each screen's speakers, black out, full screen over the screen) and saved window positions are no longer read; the rest of its settings are.
 
 ## For scripts
-- New commands: `previous_track` for video, audio and subtitles; `previous_aspect_ratio` and `previous_crop`; and `set_tone_mapping`, `next_tone_mapping` and `previous_tone_mapping`, for a block, a window or every one.
+- New commands: `previous_track` for video, audio and subtitles; `previous_aspect_ratio` and `previous_crop`; and `set_tone_mapping`, `next_tone_mapping` and `previous_tone_mapping`, for a block, a window or every one; and `block.fit`, `window.fit` and `app.fit`, given `fit` or `fill`, and `.fit.toggle` for each.
+- `block.inspect` gives the block's `fit` with its picture.

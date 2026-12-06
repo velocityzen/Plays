@@ -20,6 +20,7 @@ mod languages;
 mod letting_go;
 mod mouse_view;
 mod over_video;
+mod player_window;
 pub(super) mod playlist;
 mod sound_files;
 mod sound_to_airplay;

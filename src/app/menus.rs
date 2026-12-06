@@ -30,6 +30,7 @@ use crate::media::picture::Tone;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
+use crate::settings::fields::FITS;
 use crate::settings::{AudioDevice, Settings};
 
 /// Set the menu bar as things are now.
@@ -284,6 +285,7 @@ fn video_menu(state: &MenuState) -> Menu {
         )),
         MenuItem::submenu(crop_menu(state.state("block.video.set_crop"), state)),
     ]);
+    menu.extend(fit_items(state.state("block.fit")));
     menu.extend(items(&["", "block.video.reset_picture", ""], state));
     menu.push(MenuItem::submenu(tone_menu(
         state.state("block.video.set_tone_mapping"),
@@ -756,6 +758,13 @@ fn crop_menu(crop: &Value, state: &MenuState) -> Menu {
             ))
             .collect(),
     }
+}
+
+/// Fit and Fill, the block in front's, `fit` (by key), checked.
+fn fit_items(fit: &Value) -> impl Iterator<Item = MenuItem> + use<'_> {
+    FITS.into_iter().map(|(each, name)| {
+        MenuItem::action(name, video::set_fit(each)).checked(fit.as_str() == Some(each.key()))
+    })
 }
 
 /// A ratio as its command's state says it: by name, or null.

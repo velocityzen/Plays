@@ -295,6 +295,7 @@ fn window_ways(plan: &Plan) -> Option<Vec<Way>> {
         "window.back" | "window.recent" => vec![way(vec![command("window.next")], vec![plan.it()])],
         "window.move" => Plan::twice(plan.with(json!({"position": 1}))),
         "window.show_on_screen" => Plan::twice(plan.with(json!({"screen": 1}))),
+        "window.fit" | "app.fit" => Plan::twice(plan.with(json!({"fit": "fill"}))),
         _ => return None,
     })
 }
@@ -325,6 +326,7 @@ fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.move" => Plan::twice(plan.with(json!({"position": 2}))),
         "block.move_to_window" => Plan::twice(plan.with(json!({"window": plan.world.back}))),
         "block.set_ui" => Plan::twice(plan.with(json!({"visible": ["notes"]}))),
+        "block.fit" => Plan::twice(plan.with(json!({"fit": "fill"}))),
         _ => return None,
     })
 }

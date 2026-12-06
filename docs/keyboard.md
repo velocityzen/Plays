@@ -114,6 +114,8 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 | ⌃⌫ | [Reset Audio Delay](commands.md#reset-audio-delay) |
 | ⌃⇥ | [Next Window](commands.md#next-window) |
 | ⌃⇧⇥ | [Previous Window](commands.md#previous-window) |
+| ⌃\\ | [Fit/Fill](commands.md#fitfill) |
+| ⌃\| | [Fit/Fill in Window](commands.md#fitfill-in-window) |
 
 ## With ⌥⌘, and with ⌥⇧⌘
 

@@ -1,7 +1,7 @@
 //! What the picture shortcuts and menu items do to a block: turning and
 //! flipping it, another aspect ratio, a crop, and back to as the file is;
-//! and how its HDR is tone mapped. Aspect ratios, crops and tone mappings
-//! roll a reel of them.
+//! filling the block with it or fitting it whole; and how its HDR is tone
+//! mapped. Aspect ratios, crops and tone mappings roll a reel of them.
 
 use gpui::Context;
 
@@ -11,6 +11,7 @@ use crate::app::refresh_menus;
 use crate::block::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use crate::media::hdr::ToneMapping;
 use crate::media::picture::{Offered, Tone};
+use crate::settings::{Settings, VideoFit};
 
 impl Block {
     /// A quarter turn clockwise (`1`) or the other way (`-1`).
@@ -89,9 +90,46 @@ impl Block {
         }
     }
 
-    /// Back to the picture as the file has it.
+    /// Back to the picture as the file has it, fitting the block as
+    /// Settings start blocks.
     pub fn reset_picture(&mut self, cx: &mut Context<Self>) {
-        self.adjust_noting("Picture reset", cx, |a| *a = Adjustments::default());
+        if self.adjust(cx, |a| *a = Adjustments::default()) {
+            self.fit = cx.global::<Settings>().video_fit;
+            self.note_change("Picture reset", cx);
+        }
+    }
+
+    /// How its picture fits it: whole, or filling it.
+    pub fn fit(&self) -> VideoFit {
+        self.fit
+    }
+
+    /// Whether its picture fills it, cropped at the edges.
+    pub fn fills(&self) -> bool {
+        self.fit == VideoFit::Cover
+    }
+
+    /// Fit the whole picture in it, or fill it with the picture, as `fit`
+    /// says, if it shows a video; from file to file.
+    pub fn set_fit(&mut self, fit: VideoFit, cx: &mut Context<Self>) {
+        if !self.playback.local().has_video() {
+            self.note("No video", cx);
+            return;
+        }
+        // The menus check it once the command that set it has run.
+        self.fit = fit;
+        let note = match fit {
+            VideoFit::Contain => "Fit",
+            VideoFit::Cover => "Fill",
+        };
+        self.note_change(note, cx);
+    }
+
+    /// Fit its picture as Settings now start blocks, without a note; the
+    /// menus check it once the command that set them has run.
+    pub fn set_fit_quietly(&mut self, fit: VideoFit, cx: &mut Context<Self>) {
+        self.fit = fit;
+        cx.notify();
     }
 
     /// Change the adjustments and say how, if the block shows a video.

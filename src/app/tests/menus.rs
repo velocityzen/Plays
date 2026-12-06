@@ -8,6 +8,7 @@ use crate::api::Invocation;
 use crate::cast::fake::FakeTarget;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
+use crate::settings::VideoFit;
 use crate::testing::{self, OPEN_WAIT};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -491,6 +492,43 @@ fn checks_the_aspect_ratio_and_crop_of_the_block_in_front() {
     assert_eq!(checked(&crop_menu(&Value::Null, &state)), ["None"]);
     let crop = CROPS[CROPS.len() - 1];
     assert_eq!(checked(&crop_menu(&json!(crop.name), &state)), [crop.name]);
+}
+
+#[test]
+fn checks_fit_or_fill_for_the_block_in_front() {
+    let items = |fit: Value| Menu {
+        name: "Video".into(),
+        items: fit_items(&fit).collect(),
+    };
+    let both = [("Fit".to_owned(), true), ("Fill".to_owned(), false)];
+    assert_eq!(listed(&items(json!("fit"))), both);
+    assert_eq!(checked(&items(json!("fill"))), ["Fill"]);
+    assert_eq!(
+        checked(&items(Value::Null)),
+        Vec::<String>::new(),
+        "no block"
+    );
+    let runs = |name: &str| {
+        fit_items(&Value::Null).find_map(|item| match item {
+            MenuItem::Action {
+                name: named,
+                action,
+                ..
+            } if named == name => action.as_any().downcast_ref::<Run>().cloned(),
+            _ => None,
+        })
+    };
+    assert_eq!(runs("Fill"), Some(video::set_fit(VideoFit::Cover)));
+    assert_eq!(runs("Fit"), Some(video::set_fit(VideoFit::Contain)));
+    let menu = video_menu(&MenuState::default());
+    let names: Vec<_> = listed(&menu).into_iter().map(|(name, _)| name).collect();
+    let at = |name: &str| names.iter().position(|each| each == name);
+    assert_eq!(at("Fill"), at("Fit").map(|at| at + 1), "{names:?}");
+    assert_eq!(
+        at("Reset Picture"),
+        at("Fill").map(|at| at + 1),
+        "{names:?}"
+    );
 }
 
 #[gpui::test]
@@ -1187,6 +1225,25 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
     cx.dispatch_action(Run::command("block.playback.loop.toggle"));
     cx.run_until_parked();
     assert!(checked("Loop", &mut cx), "at once");
+    assert!(checked("Fit", &mut cx) && !checked("Fill", &mut cx));
+    // Its video known, to fill the block with.
+    let known = testing::wait_until(&mut cx, |cx| {
+        window
+            .read_with(cx, |player_window, cx| {
+                player_window
+                    .players()
+                    .iter()
+                    .all(|block| block.read(cx).player().has_video())
+            })
+            .unwrap()
+    });
+    assert!(known, "its video");
+    cx.dispatch_action(video::set_fit(VideoFit::Cover));
+    cx.run_until_parked();
+    assert!(
+        checked("Fill", &mut cx) && !checked("Fit", &mut cx),
+        "at once"
+    );
     assert!(!checked("Float on Top", &mut cx));
     cx.dispatch_action(Run::command("window.float_on_top.toggle"));
     cx.run_until_parked();

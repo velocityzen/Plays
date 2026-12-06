@@ -8,6 +8,7 @@ use super::{PlayerWindow, PlayerWindowHandle};
 use crate::app::player_windows;
 use crate::block::Block;
 use crate::media::tracks::TrackKind;
+use crate::settings::VideoFit;
 
 impl PlayerWindow {
     /// Whether a block in this window plays.
@@ -158,6 +159,18 @@ impl Players {
     pub fn turn_loop(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
         let looping = turn(self.all(cx, Block::is_looping));
         self.each(cx, |view, cx| view.turn_loop(|_| looping, cx));
+    }
+
+    /// Fill each with its picture, unless every one showing video does
+    /// already; else show each's whole.
+    pub fn toggle_fit(&self, cx: &mut App) {
+        let filled = self.all(cx, |view| !view.player().has_video() || view.fills());
+        let fit = if filled {
+            VideoFit::Contain
+        } else {
+            VideoFit::Cover
+        };
+        self.each(cx, |view, cx| view.set_fit(fit, cx));
     }
 
     /// Show subtitles in them all, or hide them in all, as `turn` has it,

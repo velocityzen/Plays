@@ -23,7 +23,7 @@ use crate::media::player::Tick;
 use crate::media::{Mixer, Neighbors, Picture, PlayerOptions, Source};
 use crate::progress::{self, Kept, Note};
 use crate::recents;
-use crate::settings::{AudioDevice, OverVideo, Settings};
+use crate::settings::{AudioDevice, OverVideo, Settings, VideoFit};
 
 /// What a block tells whoever draws it.
 pub enum BlockEvent {
@@ -86,6 +86,9 @@ pub struct Block {
     /// How HDR is tone mapped, from one file to the next, shared with the
     /// players that convert its pictures.
     pub(super) tone: SharedTone,
+    /// How the picture fits it, whole or filling it, from one file to the
+    /// next.
+    pub(super) fit: VideoFit,
     /// The console, while it shows: what keeps it up to date.
     pub(super) console: Option<Task<()>>,
     /// Picture in Picture, as the view drawing it says.
@@ -230,6 +233,7 @@ impl Block {
             carried: Carried::default(),
             adjustments: Adjustments::default(),
             tone,
+            fit: settings.video_fit,
             console: None,
             picture_in_picture: PictureInPicture::Closed,
             sound: None,

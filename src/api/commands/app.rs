@@ -6,7 +6,7 @@ use gpui::{App, ClipboardItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Switch, output, panels, settings, window};
+use super::{Switch, output, panels, settings, video, window};
 use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
@@ -426,6 +426,8 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["exit"])
     .keys(&["secondary-q"]),
+    video::APP_FIT,
+    video::APP_FIT_TOGGLE,
 ];
 
 /// What every panel over the video in every window showing or hiding

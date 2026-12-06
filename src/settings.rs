@@ -37,6 +37,31 @@ pub enum VideoFit {
     Cover,
 }
 
+impl VideoFit {
+    pub const ALL: [Self; 2] = [Self::Contain, Self::Cover];
+
+    /// What commands call it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Contain => "fit",
+            Self::Cover => "fill",
+        }
+    }
+
+    /// The other way.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Contain => Self::Cover,
+            Self::Cover => Self::Contain,
+        }
+    }
+
+    /// The one commands call `key`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|fit| fit.key() == key)
+    }
+}
+
 /// What shows where video is see-through, as ProRes 4444 can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -468,6 +493,7 @@ pub struct Settings {
     pub live_recording_megabytes: u32,
     /// Mark where a file's chapters start on its seek bar.
     pub chapter_marks: bool,
+    /// How blocks start fitting their pictures; Video → Fill changes one.
     pub video_fit: VideoFit,
     pub max_resolution: MaxResolution,
     /// Decode video on the GPU when the hardware supports it.

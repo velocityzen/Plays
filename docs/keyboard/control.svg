@@ -88,8 +88,11 @@
 <text class="legend" x="754" y="187">[</text>
 <rect class="cap free" x="812" y="172" width="60" height="76" rx="6"/>
 <text class="legend" x="818" y="187">]</text>
-<rect class="cap free" x="876" y="172" width="92" height="76" rx="6"/>
+<rect class="cap blocks" x="876" y="172" width="92" height="76" rx="6"/>
 <text class="legend" x="882" y="187">\</text>
+<text class="label" x="882" y="200">Fit/Fill</text>
+<text class="label shifted" x="882" y="210.5">⇧ Fit/Fill in</text>
+<text class="label shifted" x="882" y="221">Window</text>
 <rect class="cap free" x="972" y="172" width="60" height="76" rx="6"/>
 <text class="legend" x="978" y="187">pg up</text>
 <rect class="cap free" x="12" y="252" width="108" height="76" rx="6"/>
@@ -168,6 +171,7 @@
 <rect class="cap free" x="972" y="412" width="60" height="76" rx="6"/>
 <text class="legend" x="978" y="427">→</text>
 <rect class="cap audio" x="16" y="501" width="14" height="14" rx="3"/><text class="note" x="36" y="512">Audio</text>
-<rect class="cap windows" x="85.479996" y="501" width="14" height="14" rx="3"/><text class="note" x="105.479996" y="512">Windows</text>
+<rect class="cap blocks" x="85.479996" y="501" width="14" height="14" rx="3"/><text class="note" x="105.479996" y="512">Blocks</text>
+<rect class="cap windows" x="161.12" y="501" width="14" height="14" rx="3"/><text class="note" x="181.12" y="512">Windows</text>
 <text class="note shifted" x="1032" y="512" text-anchor="end">⇧ with Shift too</text>
 </svg>

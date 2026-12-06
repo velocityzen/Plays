@@ -27,9 +27,7 @@ use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::media::picture::PictureId;
-use crate::settings::{
-    ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency, VideoFit,
-};
+use crate::settings::{ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency};
 use crate::ui::components::Panel;
 use crate::ui::fade::{Fade, Fades};
 use crate::ui::theme::Theme;
@@ -454,7 +452,7 @@ impl BlockView {
         let block = entity.read(cx);
         let theme = Theme::get(window, cx);
         let settings = cx.global::<Settings>();
-        let cover = settings.video_fit == VideoFit::Cover;
+        let cover = block.fills();
         let subtitle_style = settings.subtitles.clone();
         let player = block.player();
         let info = player.info();

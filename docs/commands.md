@@ -1855,7 +1855,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Reset Picture
 
-`block.video.reset_picture`: Show the picture as the file is: not turned, flipped, reshaped or cropped.
+`block.video.reset_picture`: Show the picture as the file is: not turned, flipped, reshaped or cropped, and fitted or filling the block as Settings say.
 
 - Acts on a block.
 - Keys: ⌘0
@@ -2027,7 +2027,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Reset Picture in Window
 
-`window.video.reset_picture`: Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped.
+`window.video.reset_picture`: Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
 
 - Acts on every block in a window.
 - Arguments: none.
@@ -2195,7 +2195,7 @@ A block's subtitles show all their events, where they showed their forced ones a
 
 #### Reset Picture in Every Window
 
-`app.video.reset_picture`: Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped.
+`app.video.reset_picture`: Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
 
 - Acts on every block in every window.
 - Arguments: none.
@@ -2971,7 +2971,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
 - Events: none.
 
 #### Go to Block
@@ -3207,6 +3207,26 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
   - `visible` (a list of any of controls, top_bar, track_switcher, notes, none too): The panels to show; those not named hide.
 - Returns: nothing.
 - Events: [`block.controls.off`](#blockcontrolsoff), [`block.top_bar.off`](#blocktop_baroff), [`block.track_switcher.off`](#blocktrack_switcheroff).
+
+#### Fit or Fill
+
+`block.fit`: Fit the whole picture in the block, or fill the block with it, cropping its edges.
+
+- Acts on a block.
+- Arguments:
+  - `fit` (one of fit, fill): `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+- Returns: nothing.
+- Events: none.
+
+#### Fit/Fill
+
+`block.fit.toggle`: Fill the block with the picture, cropping its edges, if it shows it whole; else show it whole.
+
+- Acts on a block.
+- Keys: ⌃\\
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
 
 ### Block events
 
@@ -3578,6 +3598,26 @@ Keys go to another block in a window, or to none.
   - `visible` (a list of any of controls, top_bar, track_switcher, notes, none too): The panels to show; those not named hide.
 - Returns: nothing.
 - Events: [`window.ui.off`](#windowuioff), [`window.controls.off`](#windowcontrolsoff), [`window.top_bar.off`](#windowtop_baroff), [`window.track_switcher.off`](#windowtrack_switcheroff), [`window.notes.off`](#windownotesoff), [`block.ui.off`](#blockuioff), [`block.controls.off`](#blockcontrolsoff), [`block.top_bar.off`](#blocktop_baroff), [`block.track_switcher.off`](#blocktrack_switcheroff), [`block.notes.off`](#blocknotesoff).
+
+#### Fit or Fill in Window
+
+`window.fit`: Fit the whole picture of every file in the window in its block, or fill each block with it, cropping its edges.
+
+- Acts on every block in a window.
+- Arguments:
+  - `fit` (one of fit, fill): `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+- Returns: nothing.
+- Events: none.
+
+#### Fit/Fill in Window
+
+`window.fit.toggle`: Fill every block in the window with its picture, cropping its edges, unless all do already; else show each whole.
+
+- Acts on every block in a window.
+- Keys: ⌃|
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
 
 ### Window events
 
@@ -4067,6 +4107,25 @@ The keys that run commands changed.
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.closed`](#blockclosed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed), [`app.quit`](#appquit).
+
+#### Fit or Fill in Every Window
+
+`app.fit`: Fit the whole picture of every file in every window in its block, or fill each block with it, cropping its edges.
+
+- Acts on every block in every window.
+- Arguments:
+  - `fit` (one of fit, fill): `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+- Returns: nothing.
+- Events: none.
+
+#### Fit/Fill in Every Window
+
+`app.fit.toggle`: Fill every block in every window with its picture, cropping its edges, unless all do already; else show each whole.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: none.
 
 ### App events
 

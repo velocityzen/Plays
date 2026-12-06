@@ -372,6 +372,8 @@ function plays.exec.start(argv, options) end
 ---| "app.notes.on" # Show Notes in Every Window
 ---| "app.notes.off" # Hide Notes in Every Window
 ---| "app.quit" # Quit Plays
+---| "app.fit" # Fit or Fill in Every Window
+---| "app.fit.toggle" # Fit/Fill in Every Window
 ---| "window.ls" # List Windows
 ---| "window.inspect" # Inspect Window
 ---| "window.new" # New Window
@@ -420,6 +422,8 @@ function plays.exec.start(argv, options) end
 ---| "window.notes.toggle" # Show/Hide Notes in Window
 ---| "window.notes.on" # Show Notes in Window
 ---| "window.notes.off" # Hide Notes in Window
+---| "window.fit" # Fit or Fill in Window
+---| "window.fit.toggle" # Fit/Fill in Window
 ---| "block.ls" # List Blocks
 ---| "block.inspect" # Inspect Block
 ---| "block.focus" # Go to Block
@@ -467,6 +471,8 @@ function plays.exec.start(argv, options) end
 ---| "block.console.toggle" # Show/Hide Console
 ---| "block.console.on" # Show Console
 ---| "block.console.off" # Hide Console
+---| "block.fit" # Fit or Fill
+---| "block.fit.toggle" # Fit/Fill
 ---| "block.playback.play_pause" # Play/Pause
 ---| "block.playback.play" # Play
 ---| "block.playback.pause" # Pause
@@ -777,6 +783,7 @@ do
   ---@class plays.app
   ---@field audio plays.app.audio
   ---@field controls plays.app.controls
+  ---@field fit plays.app.fit
   ---@field notes plays.app.notes
   ---@field playback plays.app.playback
   ---@field settings plays.app.settings
@@ -1001,6 +1008,22 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
+end
+
+do
+  ---**Fit or Fill in Every Window**
+  ---
+  ---Fit the whole picture of every file in every window in its block, or fill each block with it, cropping its edges.
+  ---@class plays.app.fit
+  ---@overload fun(args: plays.app.fit.Args): true?, string?
+  local node = {}
+
+  ---**Fit/Fill in Every Window**
+  ---
+  ---Fill every block in every window with its picture, cropping its edges, unless all do already; else show each whole.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
 end
 
 do
@@ -1543,7 +1566,7 @@ do
 
   ---**Reset Picture in Every Window**
   ---
-  ---Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped.
+  ---Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
@@ -1583,6 +1606,7 @@ do
   ---@field audio plays.block.audio
   ---@field console plays.block.console
   ---@field controls plays.block.controls
+  ---@field fit plays.block.fit
   ---@field focus plays.block.focus
   ---@field move plays.block.move
   ---@field notes plays.block.notes
@@ -1608,7 +1632,7 @@ do
   ---
   ---Say all about the block: what it plays, where it is, and how it's set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -1872,6 +1896,23 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off(args) end
+end
+
+do
+  ---**Fit or Fill**
+  ---
+  ---Fit the whole picture in the block, or fill the block with it, cropping its edges.
+  ---@class plays.block.fit
+  ---@overload fun(args: plays.block.fit.Args): true?, string?
+  local node = {}
+
+  ---**Fit/Fill**
+  ---
+  ---Fill the block with the picture, cropping its edges, if it shows it whole; else show it whole.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
 end
 
 do
@@ -2585,7 +2626,7 @@ do
 
   ---**Reset Picture**
   ---
-  ---Show the picture as the file is: not turned, flipped, reshaped or cropped.
+  ---Show the picture as the file is: not turned, flipped, reshaped or cropped, and fitted or filling the block as Settings say.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2716,6 +2757,7 @@ do
   ---@class plays.window
   ---@field audio plays.window.audio
   ---@field controls plays.window.controls
+  ---@field fit plays.window.fit
   ---@field float_on_top plays.window.float_on_top
   ---@field float_on_top_while_playing plays.window.float_on_top_while_playing
   ---@field full_screen plays.window.full_screen
@@ -3004,6 +3046,23 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off(args) end
+end
+
+do
+  ---**Fit or Fill in Window**
+  ---
+  ---Fit the whole picture of every file in the window in its block, or fill each block with it, cropping its edges.
+  ---@class plays.window.fit
+  ---@overload fun(args: plays.window.fit.Args): true?, string?
+  local node = {}
+
+  ---**Fit/Fill in Window**
+  ---
+  ---Fill every block in the window with its picture, cropping its edges, unless all do already; else show each whole.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
 end
 
 do
@@ -3640,7 +3699,7 @@ do
 
   ---**Reset Picture in Window**
   ---
-  ---Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped.
+  ---Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3883,6 +3942,22 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
+end
+
+do
+  ---**Fit or Fill**
+  ---
+  ---Fit the whole picture in the block, or fill the block with it, cropping its edges.
+  ---@class plays.Block.fit
+  ---@overload fun(args: plays.Block.fit.Args): true?, string?
+  local node = {}
+
+  ---**Fit/Fill**
+  ---
+  ---Fill the block with the picture, cropping its edges, if it shows it whole; else show it whole.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
 end
 
 do
@@ -4449,7 +4524,7 @@ do
 
   ---**Reset Picture**
   ---
-  ---Show the picture as the file is: not turned, flipped, reshaped or cropped.
+  ---Show the picture as the file is: not turned, flipped, reshaped or cropped, and fitted or filling the block as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
@@ -4492,6 +4567,7 @@ do
   ---@field cast plays.Block.cast
   ---@field console plays.Block.console
   ---@field controls plays.Block.controls
+  ---@field fit plays.Block.fit
   ---@field notes plays.Block.notes
   ---@field output plays.Block.output
   ---@field picture_in_picture plays.Block.picture_in_picture
@@ -4554,7 +4630,7 @@ do
   ---**Inspect Block**
   ---
   ---Say all about the block: what it plays, where it is, and how it's set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, picture: {turns, mirrored, aspect_ratio, crop, fit}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: its window's id and title, times in seconds (duration null for a live stream), frames a second (null for sound alone), whether it waits for data to play from (just opened or sought, or a stream run dry), volume from 0 to 100, tracks and chapters numbered from 1, the tracks picked and the chapter by number or null, whether the subtitles showing show their forced events alone, delays in seconds, quarter turns clockwise, fit or fill as block.fit takes it, the output it plays through of its own, the panels over its video it shows, of controls, top_bar, track_switcher and notes; Skip, as its button shows it and block.playback.skip does it: Skip Intro or Skip Credits, to play on from `to`, or Next Episode, with the seconds left of the countdown to it, or null while it doesn't count down; and whether going on to the next file is called off (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -4931,6 +5007,22 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
+end
+
+do
+  ---**Fit or Fill in Window**
+  ---
+  ---Fit the whole picture of every file in the window in its block, or fill each block with it, cropping its edges.
+  ---@class plays.Window.fit
+  ---@overload fun(args: plays.Window.fit.Args): true?, string?
+  local node = {}
+
+  ---**Fit/Fill in Window**
+  ---
+  ---Fill every block in the window with its picture, cropping its edges, unless all do already; else show each whole.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
 end
 
 do
@@ -5458,7 +5550,7 @@ do
 
   ---**Reset Picture in Window**
   ---
-  ---Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped.
+  ---Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.reset_picture() end
@@ -5527,6 +5619,7 @@ do
   ---@field audio plays.Window.audio
   ---@field block plays.Window.block
   ---@field controls plays.Window.controls
+  ---@field fit plays.Window.fit
   ---@field full_screen plays.Window.full_screen
   ---@field move plays.Window.move
   ---@field notes plays.Window.notes
@@ -5773,6 +5866,7 @@ end
 ---@field mirrored any
 ---@field aspect_ratio any
 ---@field crop any
+---@field fit any
 
 ---@class plays.block.inspect.Result.chapters
 ---@field number any
@@ -5878,6 +5972,9 @@ end
 
 ---@class plays.app.open.Args: plays.Window.app.open.Args, plays.OnWindow
 
+---@class plays.app.fit.Args
+---@field fit "fit"|"fill" `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+
 ---@class plays.Window.rename.Args
 ---@field label? string What to call it; no two windows are called the same.
 
@@ -5898,6 +5995,11 @@ end
 
 ---@class plays.window.set_ui.Args: plays.Window.set_ui.Args, plays.OnWindow
 
+---@class plays.Window.fit.Args
+---@field fit "fit"|"fill" `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+
+---@class plays.window.fit.Args: plays.Window.fit.Args, plays.OnWindow
+
 ---@class plays.Block.rename.Args
 ---@field label? string What to call it; no two blocks are called the same, in whichever windows.
 
@@ -5917,6 +6019,11 @@ end
 ---@field visible ("controls"|"top_bar"|"track_switcher"|"notes")[] The panels to show; those not named hide.
 
 ---@class plays.block.set_ui.Args: plays.Block.set_ui.Args, plays.OnBlock
+
+---@class plays.Block.fit.Args
+---@field fit "fit"|"fill" `fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.
+
+---@class plays.block.fit.Args: plays.Block.fit.Args, plays.OnBlock
 
 ---@class plays.Block.playback.seek.Args
 ---@field time number Seconds from the start; past the end is the end. At least 0.

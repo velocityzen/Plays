@@ -517,3 +517,26 @@ fn formats_times() {
     assert_eq!(format_time(3725.0), "1:02:05");
     assert_eq!(format_time(-3.0), "0:00");
 }
+
+#[gpui::test]
+fn a_block_starts_fitting_as_settings_say_and_keeps_its_own_from_file_to_file(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| Settings::update(cx, false, |s| s.video_fit = VideoFit::Cover));
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    let fit = |cx: &VisualTestContext| block.read_with(cx, |view, _| view.fit());
+    assert_eq!(fit(&cx), VideoFit::Cover, "as Settings say");
+
+    block.update(&mut cx, |view, cx| view.set_fit(VideoFit::Contain, cx));
+    block.update(&mut cx, |view, cx| {
+        view.play_instead(fixture("clip-subs.mkv"), cx)
+    });
+    opened(window, &mut cx);
+    assert_eq!(fit(&cx), VideoFit::Contain, "kept for the next file");
+}

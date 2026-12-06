@@ -26,7 +26,7 @@ use crate::media::{Mixer, picture};
 use crate::palette::PaletteView;
 use crate::progress;
 use crate::screens;
-use crate::settings::{AudioDevice, OverVideo, Settings};
+use crate::settings::{AudioDevice, OverVideo, Settings, VideoFit};
 use crate::ui::APP_ID;
 use crate::ui::components::name_sheet::NameSheet;
 use crate::ui::theme;
@@ -61,6 +61,9 @@ pub struct PlayerWindow {
     pub(super) gamma: [f32; 2],
     /// The tone mapping Settings start blocks on, as last applied to them.
     pub(super) tone: Tone,
+    /// How Settings start blocks fitting their pictures, as last applied
+    /// to them.
+    pub(super) fit: VideoFit,
     pub(super) maximized: Option<EntityId>,
     /// The block the mouse was last over, or clicked, or the keys went to,
     /// which shortcuts go to.
@@ -164,12 +167,13 @@ impl PlayerWindow {
     }
 
     /// Settings changed: how it goes full screen, the volume, and its
-    /// blocks' pictures for the gamma, and their tone mapping.
+    /// blocks' pictures for the gamma, their tone mapping and how they
+    /// fit.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         window.set_fullscreen_style(settings.full_screen.style());
         let (volume, gamma) = (settings.master_volume(), settings.gamma());
-        let tone = settings.tone_mapping;
+        let (tone, fit) = (settings.tone_mapping, settings.video_fit);
         AudioEngine::set_master_volume(volume, cx);
         if gamma != self.gamma {
             self.gamma = gamma;
@@ -183,6 +187,12 @@ impl PlayerWindow {
             self.tone = tone;
             for block in &self.blocks {
                 block.update(cx, |block, cx| block.set_tone_quietly(tone, cx));
+            }
+        }
+        if fit != self.fit {
+            self.fit = fit;
+            for block in &self.blocks {
+                block.update(cx, |block, cx| block.set_fit_quietly(fit, cx));
             }
         }
         cx.notify();
@@ -248,6 +258,7 @@ impl PlayerWindow {
             screen_sound: None,
             gamma: cx.global::<Settings>().gamma(),
             tone: cx.global::<Settings>().tone_mapping,
+            fit: cx.global::<Settings>().video_fit,
             _settings_subscription: settings_subscription,
             _casting_subscription: casting_subscription,
             _activation_subscription: activation_subscription,

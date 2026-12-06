@@ -295,6 +295,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         ("block.video.rotate_right", Value::Null),
         ("block.video.set_aspect_ratio", json!({"ratio": "4:3"})),
         ("block.video.set_crop", json!({"crop": "16:9"})),
+        ("block.fit", json!({"fit": "fill"})),
     ] {
         on_block(&mut cx, command, args, &subs);
     }
@@ -349,7 +350,9 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "picked": {"video": 1, "audio": 1, "subtitles": 1},
         "forced_subtitles": false,
         "delays": {"audio": 0.05, "subtitles": -0.1},
-        "picture": {"turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9"},
+        "picture": {
+            "turns": 1, "mirrored": true, "aspect_ratio": "4:3", "crop": "16:9", "fit": "fill",
+        },
         "chapter": null, "chapters": [], "skip": null, "stays": false,
         "casting": null, "output": null,
         "visible": ["controls", "top_bar", "track_switcher", "notes"],

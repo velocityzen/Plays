@@ -1,6 +1,6 @@
 //! `video`: a block's picture: its track, how it's turned, shaped,
-//! cropped, and a screenshot of it; and every block's in a window, or in
-//! every window.
+//! cropped and fitted in the block, and a screenshot of it; and every
+//! block's in a window, or in every window.
 
 use gpui::App;
 use serde::Deserialize;
@@ -16,6 +16,7 @@ use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::media::picture::Tone;
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;
+use crate::settings::VideoFit;
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
@@ -144,7 +145,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.video.reset_picture",
         "Reset Picture",
-        "Show the picture as the file is: not turned, flipped, reshaped or cropped.",
+        "Show the picture as the file is: not turned, flipped, reshaped or cropped, and fitted or filling the block as Settings say.",
         |player, _, cx| player.reset_picture(cx),
     )
     .keywords(&["undo", "original"])
@@ -287,7 +288,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::blocks(
         "window.video.reset_picture",
         "Reset Picture in Window",
-        "Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped.",
+        "Show the picture of every file in the window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.",
         |players, cx| players.each(cx, Block::reset_picture),
     )
     .keywords(&["every", "all", "undo", "original"]),
@@ -420,7 +421,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::every_block(
         "app.video.reset_picture",
         "Reset Picture in Every Window",
-        "Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped.",
+        "Show the picture of every file in every window as the file is: not turned, flipped, reshaped or cropped, and fitted or filling its block as Settings say.",
         |players, cx| players.each(cx, Block::reset_picture),
     )
     .keywords(&["every", "all", "undo", "original"]),
@@ -479,6 +480,89 @@ const EVERY_TONE_MAPPING: &[&str] = &[
     "metadata",
 ];
 
+/// `block.fit`, listed with the block's commands.
+pub const BLOCK_FIT: Spec = Spec::block_with(
+    "block.fit",
+    "Fit or Fill",
+    "Fit the whole picture in the block, or fill the block with it, cropping its edges.",
+    FIT,
+    |args, player, _, cx| {
+        player.set_fit(fit(args)?, cx);
+        done()
+    },
+)
+.keywords(FILL)
+.state(|target, cx| target::read_block(target, cx, |player, _| json!(player.fit().key())));
+
+/// `block.fit.toggle`, listed with the block's commands.
+pub const BLOCK_FIT_TOGGLE: Spec = Spec::block(
+    "block.fit.toggle",
+    "Fit/Fill",
+    "Fill the block with the picture, cropping its edges, if it shows it whole; else show it whole.",
+    |player, _, cx| player.set_fit(player.fit().other(), cx),
+)
+.keywords(FILL)
+.keys(&["ctrl-\\"]);
+
+/// `window.fit`, listed with the window's commands.
+pub const WINDOW_FIT: Spec = Spec::blocks_with(
+    "window.fit",
+    "Fit or Fill in Window",
+    "Fit the whole picture of every file in the window in its block, or fill each block with it, cropping its edges.",
+    FIT,
+    set_fit_of_each,
+)
+.keywords(EVERY_FILL);
+
+/// `window.fit.toggle`, listed with the window's commands.
+pub const WINDOW_FIT_TOGGLE: Spec = Spec::blocks(
+    "window.fit.toggle",
+    "Fit/Fill in Window",
+    "Fill every block in the window with its picture, cropping its edges, unless all do already; else show each whole.",
+    Players::toggle_fit,
+)
+.keywords(EVERY_FILL)
+.keys(&["ctrl-|"]);
+
+/// `app.fit`, listed with the app's commands.
+pub const APP_FIT: Spec = Spec::every_block_with(
+    "app.fit",
+    "Fit or Fill in Every Window",
+    "Fit the whole picture of every file in every window in its block, or fill each block with it, cropping its edges.",
+    FIT,
+    set_fit_of_each,
+)
+.keywords(EVERY_FILL);
+
+/// `app.fit.toggle`, listed with the app's commands.
+pub const APP_FIT_TOGGLE: Spec = Spec::every_block(
+    "app.fit.toggle",
+    "Fit/Fill in Every Window",
+    "Fill every block in every window with its picture, cropping its edges, unless all do already; else show each whole.",
+    Players::toggle_fit,
+)
+.keywords(EVERY_FILL);
+
+const FILL: &[&str] = &[
+    "fill",
+    "scaling",
+    "zoom",
+    "cover",
+    "letterbox",
+    "black bars",
+];
+
+const EVERY_FILL: &[&str] = &[
+    "every",
+    "all",
+    "fill",
+    "scaling",
+    "zoom",
+    "cover",
+    "letterbox",
+    "black bars",
+];
+
 /// A video track to show.
 const TRACK: &[Arg] = &[Arg::required(
     "number",
@@ -500,6 +584,13 @@ const CROP: &[Arg] = &[Arg::optional(
     "The shape; none for no crop.",
 )];
 
+/// How to fit the picture in the block.
+const FIT: &[Arg] = &[Arg::required(
+    "fit",
+    Kind::Choice(|| VideoFit::ALL.map(VideoFit::key).to_vec()),
+    "`fit` for the whole picture, `fill` to fill the block, cropping the picture's edges.",
+)];
+
 /// How to tone map HDR.
 const TONE: &[Arg] = &[Arg::required(
     "curve",
@@ -515,6 +606,11 @@ struct Aspect {
 #[derive(Deserialize)]
 struct Crop {
     crop: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Fit {
+    fit: String,
 }
 
 #[derive(Deserialize)]
@@ -545,6 +641,19 @@ fn set_aspect_ratio_of_each(args: Args, players: &Players, cx: &mut App) -> Outc
 fn set_crop_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
     let crop = crop(args)?;
     players.each(cx, |player, cx| player.set_crop(crop, cx));
+    done()
+}
+
+/// How `args` say to fit the picture, checked already to be a way.
+fn fit(args: Args) -> Result<VideoFit, Error> {
+    let Fit { fit } = args.read()?;
+    Ok(VideoFit::from_key(&fit).unwrap_or(VideoFit::Contain))
+}
+
+/// Fit each's picture as `args` say.
+fn set_fit_of_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
+    let fit = fit(args)?;
+    players.each(cx, |player, cx| player.set_fit(fit, cx));
     done()
 }
 
@@ -587,7 +696,16 @@ pub fn set_crop(crop: Option<Ratio>) -> Run {
     )
 }
 
+/// Fit the block in front's picture as `fit` says.
+pub fn set_fit(fit: VideoFit) -> Run {
+    Run::with("block.fit", json!({"fit": fit.key()}))
+}
+
 /// Tone map the block in front as `tone` says.
 pub fn set_tone_mapping(tone: Tone) -> Run {
     Run::with("block.video.set_tone_mapping", json!({"curve": tone.key()}))
 }
+
+#[cfg(test)]
+#[path = "tests/video.rs"]
+mod tests;
