@@ -26,7 +26,7 @@ log = { workspace = true }
 network = { workspace = true, features = ["mdns"] }
 num-bigint = "0.4"
 plist = { workspace = true }
-rand = "0.8"
+rand = "0.9"
 sha1 = "0.10"
 sha2 = { workspace = true }
 # Comparing pairing proofs in constant time.
