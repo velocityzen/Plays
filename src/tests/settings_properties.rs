@@ -32,12 +32,66 @@ fn any_fields_read_leniently_to_settings_that_read_back_whole(tc: TestCase) {
     assert_eq!(again, settings);
 }
 
-#[hegel::test]
-fn any_text_imports_or_says_why(tc: TestCase) {
-    let _ = Settings::import(&tc.draw(gs::text()));
+/// `text` imported: settings that, exported, import again as they are, or
+/// why it can't be, said.
+fn imports_or_says_why(text: &str) -> Option<Settings> {
+    match Settings::import(text) {
+        Ok(settings) => {
+            let again = Settings::import(&settings.to_json()).expect("its export imports");
+            assert_eq!(again, settings, "exported and imported again");
+            Some(settings)
+        }
+        Err(err) => {
+            assert!(!err.to_string().trim().is_empty(), "nothing said");
+            None
+        }
+    }
 }
 
 #[hegel::test]
+fn any_text_imports_or_says_why(tc: TestCase) {
+    imports_or_says_why(&tc.draw(gs::text()));
+}
+
+/// Plays' settings, as exported, with each number and yes-or-no among
+/// them drawn anew.
+#[hegel::composite]
+fn changed(tc: &TestCase) -> Value {
+    fn change(tc: &TestCase, value: &mut Value) {
+        match value {
+            Value::Bool(yes) => *yes = tc.draw(gs::booleans()),
+            Value::Number(number) if number.is_f64() => {
+                let drawn = tc.draw(gs::floats::<f64>().allow_nan(false).allow_infinity(false));
+                *number = serde_json::Number::from_f64(drawn).unwrap();
+            }
+            Value::Number(number) => *number = tc.draw(gs::integers::<i64>()).into(),
+            Value::Array(values) => values.iter_mut().for_each(|value| change(tc, value)),
+            Value::Object(fields) => fields.values_mut().for_each(|value| change(tc, value)),
+            Value::Null | Value::String(_) => {}
+        }
+    }
+    let mut settings = serde_json::to_value(Settings::default()).unwrap();
+    change(tc, &mut settings);
+    settings
+}
+
+/// Each of them, as it's set, exports and imports again as it was.
+#[hegel::test]
+fn settings_changed_import_and_export_as_they_are(tc: TestCase) {
+    let imported = imports_or_says_why(&tc.draw(changed()).to_string());
+    assert!(
+        imported.is_some(),
+        "Plays' settings are a Plays settings file"
+    );
+}
+
+/// Fields of a JSON object import if any is one of Plays' settings: else
+/// it's some other file.
+#[hegel::test]
 fn any_json_imports_or_says_why(tc: TestCase) {
-    let _ = Settings::import(&Value::Object(tc.draw(fields())).to_string());
+    let fields = tc.draw(fields());
+    let defaults = serde_json::to_value(Settings::default()).unwrap();
+    let plays = fields.keys().any(|key| defaults.get(key).is_some());
+    let imported = imports_or_says_why(&Value::Object(fields).to_string());
+    assert_eq!(imported.is_some(), plays);
 }

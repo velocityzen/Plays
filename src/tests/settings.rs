@@ -11,6 +11,74 @@ fn file(name: &str, text: &str) -> PathBuf {
     path
 }
 
+/// The fields serde reads `T` for, as it names them to what it reads
+/// from, whatever `T` writes.
+fn fields_read<T: DeserializeOwned>() -> &'static [&'static str] {
+    use serde::de::{Error as _, Visitor, value::Error};
+
+    struct Names<'a>(&'a mut &'static [&'static str]);
+
+    impl<'de> serde::Deserializer<'de> for Names<'_> {
+        type Error = Error;
+
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
+            Err(Error::custom("not a struct"))
+        }
+
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Error> {
+            *self.0 = fields;
+            Err(Error::custom("named"))
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+            byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map enum
+            identifier ignored_any
+        }
+    }
+
+    let mut fields: &'static [&'static str] = &[];
+    let _ = T::deserialize(Names(&mut fields));
+    assert!(
+        !fields.is_empty(),
+        "{} is read as a struct",
+        std::any::type_name::<T>()
+    );
+    fields
+}
+
+/// Every setting read from a file is exported, so that an export imports
+/// as it was: each in Settings and in those of its settings that are
+/// settings of their own.
+#[test]
+fn every_setting_read_is_exported() {
+    let exported: Value = serde_json::from_str(&Settings::default().to_json()).unwrap();
+    let nested = [
+        ("", fields_read::<Settings>()),
+        ("audio_output", fields_read::<AudioOutputSettings>()),
+        ("casting", fields_read::<CastingSettings>()),
+        ("languages", fields_read::<Languages>()),
+        ("over_video", fields_read::<OverVideo>()),
+        ("screenshots", fields_read::<ScreenshotSettings>()),
+        ("subtitles", fields_read::<SubtitleStyle>()),
+    ];
+    for (at, fields) in nested {
+        let object = if at.is_empty() {
+            &exported
+        } else {
+            &exported[at]
+        };
+        for field in fields {
+            assert!(object.get(field).is_some(), "{at}.{field} isn't exported");
+        }
+    }
+}
+
 /// What was kept of a settings file read with something wrong in it.
 fn kept_aside(path: &Path) -> Option<String> {
     fs::read_to_string(files::with_suffix(path, ".bad")).ok()
