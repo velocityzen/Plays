@@ -6,6 +6,10 @@ use crate::ui::theme::controls::{BADGE, BADGE_ICON, BADGE_PADDING};
 use crate::ui::theme::radius;
 
 enum Content {
+    #[cfg_attr(
+        not(debug_assertions),
+        expect(dead_code, reason = "only the gallery, built for debugging, shows it")
+    )]
     Icon(SharedString),
     Label(SharedString),
 }
@@ -22,6 +26,10 @@ pub struct Badge {
 }
 
 impl Badge {
+    #[cfg_attr(
+        not(debug_assertions),
+        expect(dead_code, reason = "only the gallery, built for debugging, shows it")
+    )]
     pub fn icon(name: impl Into<SharedString>, color: impl Into<Hsla>) -> Self {
         Self::build(Content::Icon(name.into()), color.into())
     }

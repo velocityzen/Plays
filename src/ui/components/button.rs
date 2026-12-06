@@ -21,8 +21,16 @@ pub enum ButtonVariant {
     Primary,
     /// Tinted with the accent color, for an action that matters less than
     /// a primary one but more than the rest.
+    #[cfg_attr(
+        not(debug_assertions),
+        expect(dead_code, reason = "only the gallery, built for debugging, shows it")
+    )]
     Secondary,
     /// Filled with the danger color, for an action that destroys something.
+    #[cfg_attr(
+        not(debug_assertions),
+        expect(dead_code, reason = "only the gallery, built for debugging, shows it")
+    )]
     Danger,
     /// Just its label and icon until it is hovered.
     Ghost,

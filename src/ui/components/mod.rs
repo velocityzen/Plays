@@ -22,7 +22,10 @@ mod switch;
 mod tooltip;
 
 pub use badge::Badge;
-pub use button::{Button, ButtonVariant};
+pub use button::Button;
+/// For the gallery, built for debugging, which picks a variant at run time.
+#[cfg(debug_assertions)]
+pub use button::ButtonVariant;
 pub use card::Card;
 pub use form::{FormGroup, FormRow, LabeledSlider};
 pub use icon::Icon;
