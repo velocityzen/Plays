@@ -21,6 +21,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 
 use super::pairings::Pairings;
+use super::session::{Core, Playback, Remote};
 use super::target::{
     Device, Error, Load, Pairing, Session, Shows, State, Status, Subtitles, Target,
 };
@@ -294,10 +295,27 @@ impl Pairing for AirPlayPairing {
     }
 }
 
+impl Remote for VideoSession {
+    type Event = Event;
+    type Error = ::airplay::Error;
+
+    fn ended(event: &Event) -> Option<Error> {
+        match event {
+            Event::Gone => Some(Error::Gone),
+        }
+    }
+
+    fn failed(err: ::airplay::Error) -> Option<Error> {
+        Some(failed(&err))
+    }
+
+    fn end(self) {
+        self.stop();
+    }
+}
+
 struct AirPlaySession {
-    /// Until stopped.
-    session: Option<VideoSession>,
-    events: UnboundedReceiver<Event>,
+    core: Core<VideoSession>,
     profile: Profile,
     /// The URL it was last given.
     url: Option<String>,
@@ -306,27 +324,18 @@ struct AirPlaySession {
     given: u32,
     /// What it last said it was doing.
     info: PlaybackInfo,
-    /// Whether it was told to play.
-    playing: bool,
     /// Since when it was given what it hasn't started playing yet.
     waiting: Option<Instant>,
-    /// Whether it played to the end, after which it has nothing to play
-    /// and is given the media again to play it.
-    finished: bool,
-    /// Where it was sent since, to play from.
-    start_over: Option<f64>,
+    playback: Playback,
     /// The block's volume, which is the receiver's.
     volume: f32,
     muted: bool,
-    /// It went away, or ended the session.
-    gone: bool,
 }
 
 impl AirPlaySession {
     fn new(session: VideoSession, events: UnboundedReceiver<Event>, profile: Profile) -> Self {
         Self {
-            session: Some(session),
-            events,
+            core: Core::new(session, events),
             profile,
             url: None,
             given: 0,
@@ -335,30 +344,10 @@ impl AirPlaySession {
                 position: 0.0,
                 duration: None,
             },
-            playing: false,
             waiting: None,
-            finished: false,
-            start_over: None,
+            playback: Playback::Paused,
             volume: 1.0,
             muted: false,
-            gone: false,
-        }
-    }
-
-    fn session(&mut self) -> Result<&mut VideoSession, Error> {
-        self.hear();
-        if self.gone {
-            return Err(Error::Gone);
-        }
-        self.session.as_mut().ok_or(Error::Gone)
-    }
-
-    /// Take in what it said since last asked.
-    fn hear(&mut self) {
-        while let Ok(event) = self.events.try_recv() {
-            match event {
-                Event::Gone => self.gone = true,
-            }
         }
     }
 
@@ -375,13 +364,9 @@ impl AirPlaySession {
     /// Give it the media to play from `start`, and play it with `play`.
     fn give(&mut self, play: bool, start: f64) -> Result<(), Error> {
         let url = self.url().ok_or(Error::Unplayable)?;
-        self.session()?
-            .play(&url, start, play)
-            .map_err(|err| failed(&err))?;
-        self.playing = play;
+        self.core.tell(|session| session.play(&url, start, play))?;
+        self.playback = Playback::given(play);
         self.waiting = Some(Instant::now());
-        self.finished = false;
-        self.start_over = None;
         self.info = PlaybackInfo {
             state: PlaybackState::Loading,
             position: start,
@@ -396,18 +381,16 @@ impl AirPlaySession {
 
     /// Set its volume to the block's.
     fn turn(&mut self) -> Result<(), Error> {
-        let (volume, muted) = (self.volume, self.muted);
-        self.session()?
-            .set_volume(volume, muted)
-            .map_err(|err| failed(&err))
+        self.core
+            .tell(|session| session.set_volume(self.volume, self.muted))
     }
 
     /// Ask what it's doing now. Till it starts playing what it was given,
     /// it's where it was told to start.
     fn ask(&mut self) -> Result<(), Error> {
-        let info = match self.session()?.playback_info() {
+        let info = match self.core.tell(|session| session.playback_info()) {
             Ok(info) => info,
-            Err(err) => return Err(self.end_if_stuck(failed(&err))),
+            Err(err) => return Err(self.end_if_stuck(err)),
         };
         if info.state != PlaybackState::Loading {
             self.waiting = None;
@@ -424,7 +407,7 @@ impl AirPlaySession {
             ..info
         };
         if info.state == PlaybackState::Ended {
-            self.finished = true;
+            self.playback.finish();
         }
         Ok(())
     }
@@ -452,9 +435,7 @@ impl AirPlaySession {
     /// Stop it, and why.
     fn end(&mut self, why: Error) -> Error {
         log::info!("airplay: stopping it: {why}");
-        if let Some(session) = self.session.take() {
-            session.stop();
-        }
+        self.core.stop();
         why
     }
 }
@@ -474,29 +455,28 @@ impl Session for AirPlaySession {
     }
 
     fn play(&mut self) -> Result<(), Error> {
-        if self.finished {
-            let start = self.start_over.unwrap_or(0.0);
+        if let Some(start) = self.playback.start_over() {
             return self.give(true, start);
         }
-        self.session()?.resume().map_err(|err| failed(&err))?;
-        self.playing = true;
+        self.core.tell(|session| session.resume())?;
+        self.playback.play();
         Ok(())
     }
 
     fn pause(&mut self) -> Result<(), Error> {
-        self.playing = false;
-        if self.finished {
+        if self.playback.is_finished() {
             return Ok(());
         }
-        self.session()?.pause().map_err(|err| failed(&err))
+        self.playback = Playback::Paused;
+        self.core.tell(|session| session.pause())
     }
 
     fn seek(&mut self, time: f64) -> Result<(), Error> {
-        if self.finished {
-            self.start_over = Some(time);
+        if let Playback::Finished { start_over } = &mut self.playback {
+            *start_over = Some(time);
             return Ok(());
         }
-        self.session()?.seek(time).map_err(|err| failed(&err))?;
+        self.core.tell(|session| session.seek(time))?;
         if self.waiting.is_some() {
             self.info.position = time;
         }
@@ -506,7 +486,7 @@ impl Session for AirPlaySession {
     fn set_volume(&mut self, volume: f32, muted: bool) -> Result<(), Error> {
         self.volume = volume;
         self.muted = muted;
-        if self.url.is_none() || self.finished {
+        if self.url.is_none() || self.playback.is_finished() {
             return Ok(());
         }
         self.turn()
@@ -519,40 +499,35 @@ impl Session for AirPlaySession {
             return Ok(());
         }
         self.given += 1;
-        if self.finished {
+        if self.playback.is_finished() {
             return Ok(());
         }
         self.ask()?;
-        if self.finished {
+        if self.playback.is_finished() {
             return Ok(());
         }
-        let (playing, position) = (self.playing, self.info.position);
+        let (playing, position) = (self.playback == Playback::Playing, self.info.position);
         self.give(playing, position)
     }
 
     fn stop(&mut self) -> Result<(), Error> {
-        if let Some(session) = self.session.take() {
-            session.stop();
-        }
+        self.core.stop();
         Ok(())
     }
 
     fn status(&mut self) -> Result<Status, Error> {
-        if self.finished {
+        if self.playback.is_finished() {
             // Nothing to ask once it's played to the end, but whether it's
             // gone since.
-            self.session()?;
+            self.core.live()?;
         } else {
             self.ask()?;
         }
-        let (state, position) = match (self.finished, self.start_over) {
-            (true, Some(time)) => (State::Paused, time),
-            (true, None) => (
-                State::Ended,
-                self.info.duration.unwrap_or(self.info.position),
-            ),
-            (false, _) => (state(self.info.state), self.info.position),
-        };
+        let end = self.info.duration.unwrap_or(self.info.position);
+        let (state, position) = self
+            .playback
+            .at_end(end)
+            .unwrap_or((state(self.info.state), self.info.position));
         Ok(Status {
             state,
             position,

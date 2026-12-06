@@ -14,11 +14,11 @@ use ::chromecast::{
     Browser, Color, Edge, Ended, Event, FontFamily, HlsSegments, IdleReason, Media, MediaStatus,
     PlayerState, StreamType, TextTrack, TextTrackStyle,
 };
-use futures::channel::mpsc::UnboundedReceiver;
 use stream_server::{
     AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, SubtitleSource, UHD, VideoCodec,
 };
 
+use super::session::{Core, Playback, Remote};
 use super::target::{Device, Error, Load, Session, Shows, State, Status, Subtitles, Target};
 use crate::media::tracks::language_tag;
 use crate::settings::{Rgb, SubtitleEdge, SubtitleStyle, SubtitleWeight};
@@ -134,8 +134,7 @@ impl Target for ChromecastTarget {
         let (session, events) = ::chromecast::Session::connect(&device)
             .map_err(|err| Error::Failed(err.to_string()))?;
         Ok(Box::new(ChromecastSession {
-            session: Some(session),
-            events,
+            core: Core::new(session, events),
             profile,
             media: None,
             subtitles: None,
@@ -147,10 +146,7 @@ impl Target for ChromecastTarget {
             duration: None,
             volume: 1.0,
             muted: false,
-            playing: false,
-            finished: false,
-            start_over: None,
-            ended: None,
+            playback: Playback::Paused,
         }))
     }
 }
@@ -258,19 +254,33 @@ fn track(subtitles: &Subtitles, given: u32) -> TextTrack {
     }
 }
 
-/// How a session's end is told.
-fn over(ended: Ended) -> Error {
-    match ended {
-        Ended::Gone => Error::Gone,
-        Ended::Stopped => Error::Stopped,
-        Ended::Replaced => Error::Replaced,
+impl Remote for ::chromecast::Session {
+    type Event = Event;
+    type Error = ::chromecast::Error;
+
+    fn ended(event: &Event) -> Option<Error> {
+        match event {
+            Event::Ended(Ended::Gone) => Some(Error::Gone),
+            Event::Ended(Ended::Stopped) => Some(Error::Stopped),
+            Event::Ended(Ended::Replaced) => Some(Error::Replaced),
+            Event::Media(_) | Event::Volume(_) => None,
+        }
+    }
+
+    fn failed(err: ::chromecast::Error) -> Option<Error> {
+        match err {
+            ::chromecast::Error::Ended => None,
+            err => Some(Error::Failed(err.to_string())),
+        }
+    }
+
+    fn end(self) {
+        self.stop();
     }
 }
 
 struct ChromecastSession {
-    /// Until stopped.
-    session: Option<::chromecast::Session>,
-    events: UnboundedReceiver<Event>,
+    core: Core<::chromecast::Session>,
     profile: Profile,
     /// What it was last given, to give it again.
     media: Option<Media>,
@@ -288,28 +298,15 @@ struct ChromecastSession {
     /// The block's volume, which is the stream's.
     volume: f32,
     muted: bool,
-    /// Whether it was told to play.
-    playing: bool,
-    /// Whether it played to the end, after which it's given the media again
-    /// to play it.
-    finished: bool,
-    /// Where it was sent since, to play from.
-    start_over: Option<f64>,
-    ended: Option<Ended>,
+    playback: Playback,
 }
 
 impl ChromecastSession {
-    fn session(&self) -> Result<&::chromecast::Session, Error> {
-        self.session.as_ref().ok_or(Error::Gone)
-    }
-
     /// Take in what it said since last asked.
     fn hear(&mut self) {
-        while let Ok(event) = self.events.try_recv() {
-            match event {
-                Event::Media(status) => self.heard(&status),
-                Event::Volume(_) => {}
-                Event::Ended(ended) => self.ended = Some(ended),
+        while let Some(event) = self.core.heard() {
+            if let Event::Media(status) = event {
+                self.heard(&status);
             }
         }
     }
@@ -326,38 +323,26 @@ impl ChromecastSession {
             self.duration = status.duration;
         }
         if status.state == PlayerState::Idle(Some(IdleReason::Finished)) {
-            self.finished = true;
+            self.playback.finish();
         }
     }
 
     /// How the cast is over, if it is: it went, stopped, or couldn't play
     /// what it was given.
-    fn over(&self) -> Option<Error> {
-        if let Some(ended) = self.ended {
-            return Some(over(ended));
-        }
-        match self.state {
+    fn over(&mut self) -> Option<Error> {
+        self.core.over().or(match self.state {
             PlayerState::Idle(Some(IdleReason::Error)) => Some(Error::Unplayable),
             PlayerState::Idle(Some(IdleReason::Cancelled)) => Some(Error::Stopped),
             _ => None,
-        }
+        })
     }
 
-    /// What went wrong, as the block is told: a session that ended says
-    /// how.
-    fn failed(&mut self, err: ::chromecast::Error) -> Error {
-        match err {
-            ::chromecast::Error::Ended => {
-                self.hear();
-                over(self.ended.unwrap_or(Ended::Gone))
-            }
-            err => Error::Failed(err.to_string()),
-        }
-    }
-
-    /// Take in the answer to a command.
-    fn answered(&mut self, answer: ::chromecast::Result<MediaStatus>) -> Result<(), Error> {
-        let status = answer.map_err(|err| self.failed(err))?;
+    /// Have it do `command`, and take in its answer.
+    fn answered(
+        &mut self,
+        command: impl FnOnce(&mut ::chromecast::Session) -> ::chromecast::Result<MediaStatus>,
+    ) -> Result<(), Error> {
+        let status = self.core.tell(command)?;
         self.heard(&status);
         Ok(())
     }
@@ -374,14 +359,11 @@ impl ChromecastSession {
             active_tracks: if shown { vec![TRACK] } else { Vec::new() },
             style: self.style.clone(),
         };
-        let loaded = self.session()?.load(&media, &load);
-        let status = loaded.map_err(|err| self.failed(err))?;
+        let status = self.core.tell(|session| session.load(&media, &load))?;
         self.media_session = Some(status.media_session);
         self.duration = media.duration;
         self.media = Some(media);
-        self.playing = play;
-        self.finished = false;
-        self.start_over = None;
+        self.playback = Playback::given(play);
         self.heard(&status);
         // Each starts at full volume.
         if self.volume < 1.0 || self.muted {
@@ -392,8 +374,8 @@ impl ChromecastSession {
 
     /// Set the stream's volume to the block's.
     fn turn(&mut self) -> Result<(), Error> {
-        let turned = self.session()?.set_stream_volume(self.volume, self.muted);
-        self.answered(turned)
+        let (volume, muted) = (self.volume, self.muted);
+        self.answered(|session| session.set_stream_volume(volume, muted))
     }
 
     /// Show the subtitles track or not, looking as `style` says.
@@ -401,13 +383,12 @@ impl ChromecastSession {
         if let Some((_, showing)) = &mut self.subtitles {
             *showing = shown;
         }
-        if self.finished {
+        if self.playback.is_finished() {
             return Ok(());
         }
         let active = if shown { vec![TRACK] } else { Vec::new() };
         let style = self.style.clone();
-        let edited = self.session()?.set_tracks(&active, style.as_ref());
-        self.answered(edited)
+        self.answered(|session| session.set_tracks(&active, style.as_ref()))
     }
 }
 
@@ -452,43 +433,39 @@ impl Session for ChromecastSession {
 
     fn play(&mut self) -> Result<(), Error> {
         self.hear();
-        if self.finished
+        if let Some(start) = self.playback.start_over()
             && let Some(media) = self.media.clone()
         {
-            let start = self.start_over.unwrap_or(0.0);
             return self.give(media, true, start);
         }
-        let played = self.session()?.play();
-        self.answered(played)?;
-        self.playing = true;
+        self.answered(|session| session.play())?;
+        self.playback.play();
         Ok(())
     }
 
     fn pause(&mut self) -> Result<(), Error> {
         self.hear();
-        self.playing = false;
-        if self.finished {
+        if self.playback.is_finished() {
             return Ok(());
         }
-        let paused = self.session()?.pause();
-        self.answered(paused)
+        self.playback = Playback::Paused;
+        self.answered(|session| session.pause())
     }
 
     fn seek(&mut self, time: f64) -> Result<(), Error> {
         self.hear();
-        if self.finished {
-            self.start_over = Some(time);
+        if let Playback::Finished { start_over } = &mut self.playback {
+            *start_over = Some(time);
             return Ok(());
         }
-        let sought = self.session()?.seek(time);
-        self.answered(sought)
+        self.answered(|session| session.seek(time))
     }
 
     fn set_volume(&mut self, volume: f32, muted: bool) -> Result<(), Error> {
         self.hear();
         self.volume = volume;
         self.muted = muted;
-        if self.media_session.is_none() || self.finished {
+        if self.media_session.is_none() || self.playback.is_finished() {
             return Ok(());
         }
         self.turn()
@@ -518,50 +495,44 @@ impl Session for ChromecastSession {
         self.given += 1;
         media.text_tracks = vec![track(subtitles, self.given)];
         self.subtitles = Some((subtitles.source.clone(), true));
-        if self.finished {
+        if self.playback.is_finished() {
             self.media = Some(media);
             return Ok(());
         }
-        let asked = self.session()?.status();
-        if let Some(status) = asked.map_err(|err| self.failed(err))? {
+        if let Some(status) = self.core.tell(|session| session.status())? {
             self.heard(&status);
         }
-        let (playing, position) = (self.playing, self.position);
+        let (playing, position) = (self.playback == Playback::Playing, self.position);
         self.give(media, playing, position)
     }
 
     fn stop(&mut self) -> Result<(), Error> {
-        if let Some(session) = self.session.take() {
-            session.stop();
-        }
+        self.core.stop();
         Ok(())
     }
 
     fn status(&mut self) -> Result<Status, Error> {
         self.hear();
-        if self.over().is_none() && !self.finished {
-            let asked = self.session()?.status();
-            if let Some(status) = asked.map_err(|err| self.failed(err))? {
-                self.heard(&status);
-            }
+        if self.over().is_none()
+            && !self.playback.is_finished()
+            && let Some(status) = self.core.tell(|session| session.status())?
+        {
+            self.heard(&status);
         }
         if let Some(over) = self.over() {
             return Err(over);
         }
-        let (state, position) = match (self.finished, self.start_over) {
-            (true, Some(time)) => (State::Paused, time),
-            (true, None) => (State::Ended, self.duration.unwrap_or(self.position)),
-            (false, _) => {
-                let state = match self.state {
-                    PlayerState::Playing => State::Playing,
-                    PlayerState::Paused => State::Paused,
-                    PlayerState::Buffering => State::Buffering,
-                    PlayerState::Idle(_) if self.playing => State::Buffering,
-                    PlayerState::Idle(_) => State::Paused,
-                };
-                (state, self.position)
-            }
-        };
+        let end = self.duration.unwrap_or(self.position);
+        let (state, position) = self.playback.at_end(end).unwrap_or_else(|| {
+            let state = match self.state {
+                PlayerState::Playing => State::Playing,
+                PlayerState::Paused => State::Paused,
+                PlayerState::Buffering => State::Buffering,
+                PlayerState::Idle(_) if self.playback == Playback::Playing => State::Buffering,
+                PlayerState::Idle(_) => State::Paused,
+            };
+            (state, self.position)
+        });
         Ok(Status {
             state,
             position,

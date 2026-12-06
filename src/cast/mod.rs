@@ -14,6 +14,7 @@ mod link;
 pub mod pairing;
 pub mod pairing_view;
 pub mod pairings;
+mod session;
 pub mod target;
 
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};

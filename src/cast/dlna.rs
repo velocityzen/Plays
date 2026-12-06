@@ -37,6 +37,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use parking_lot::Mutex;
 use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, UHD, VideoCodec};
 
+use super::session::{Core, Remote};
 use super::target::{
     Device, Error, FOLLOW_POLL, Load, Session, Shows, State, Status, Subtitles, Target,
 };
@@ -295,8 +296,7 @@ impl Target for DlnaTarget {
         let (session, events) =
             ::dlna::Session::connect(&renderer).map_err(|err| Error::Failed(err.to_string()))?;
         Ok(Box::new(DlnaSession {
-            session: Some(session),
-            events,
+            core: Core::new(session, events),
             capabilities,
             screen,
             media: None,
@@ -307,7 +307,6 @@ impl Target for DlnaTarget {
             finished: false,
             pending_seek: None,
             tries: 0,
-            ended: None,
             loudness: None,
         }))
     }
@@ -557,11 +556,27 @@ fn srt(subtitles: &Subtitles) -> ::dlna::Subtitles {
     }
 }
 
-/// How a session's end is told.
-fn over(ended: Ended) -> Error {
-    match ended {
-        Ended::Gone => Error::Gone,
-        Ended::Replaced => Error::Replaced,
+impl Remote for ::dlna::Session {
+    type Event = Event;
+    type Error = ::dlna::Error;
+
+    fn ended(event: &Event) -> Option<Error> {
+        match event {
+            Event::Ended(Ended::Gone) => Some(Error::Gone),
+            Event::Ended(Ended::Replaced) => Some(Error::Replaced),
+            Event::Status(_) | Event::Volume(_) => None,
+        }
+    }
+
+    fn failed(err: ::dlna::Error) -> Option<Error> {
+        match err {
+            ::dlna::Error::Ended => None,
+            err => Some(Error::Failed(err.to_string())),
+        }
+    }
+
+    fn end(self) {
+        self.stop();
     }
 }
 
@@ -610,9 +625,7 @@ impl Loudness {
 }
 
 struct DlnaSession {
-    /// Until stopped.
-    session: Option<::dlna::Session>,
-    events: UnboundedReceiver<Event>,
+    core: Core<::dlna::Session>,
     capabilities: Option<Vec<Capability>>,
     /// What its TV's screen shows, as AirPlay there says, where it names no
     /// codecs.
@@ -636,19 +649,14 @@ struct DlnaSession {
     pending_seek: Option<f64>,
     /// How many times that was tried since.
     tries: u32,
-    ended: Option<Ended>,
     /// Once it's given media; `None` there too where it has no volume.
     loudness: Option<Option<Loudness>>,
 }
 
 impl DlnaSession {
-    fn session(&self) -> Result<&::dlna::Session, Error> {
-        self.session.as_ref().ok_or(Error::Gone)
-    }
-
     /// Take in what it said since last asked.
     fn hear(&mut self) {
-        while let Ok(event) = self.events.try_recv() {
+        while let Some(event) = self.core.heard() {
             match event {
                 Event::Status(status) => match status.state {
                     TransportState::Playing => self.played = true,
@@ -662,20 +670,8 @@ impl DlnaSession {
                         loudness.heard(volume);
                     }
                 }
-                Event::Ended(ended) => self.ended = Some(ended),
+                Event::Ended(_) => {}
             }
-        }
-    }
-
-    /// What went wrong, as the block is told: a session that ended says
-    /// how.
-    fn failed(&mut self, err: ::dlna::Error) -> Error {
-        match err {
-            ::dlna::Error::Ended => {
-                self.hear();
-                over(self.ended.unwrap_or(Ended::Gone))
-            }
-            err => Error::Failed(err.to_string()),
         }
     }
 
@@ -692,8 +688,7 @@ impl DlnaSession {
             media.clone()
         };
         let at = Instant::now();
-        let loaded = self.session()?.load(&given);
-        loaded.map_err(|err| self.failed(err))?;
+        self.core.tell(|session| session.load(&given))?;
         self.sent = (if self.starts_at_url { start } else { 0.0 }, at);
         self.media = Some(media);
         self.playing = false;
@@ -712,7 +707,7 @@ impl DlnaSession {
             return Ok(());
         };
         let at = Instant::now();
-        let sought = self.session()?.seek(time);
+        let sought = self.core.remote()?.seek(time);
         match sought {
             Ok(()) => {
                 self.pending_seek = None;
@@ -768,7 +763,7 @@ impl Session for DlnaSession {
             subtitles: load.subtitles.as_ref().map(srt),
         };
         if self.loudness.is_none() {
-            let session = self.session()?;
+            let session = self.core.remote()?;
             let loudness = session
                 .volume()
                 .inspect_err(|err| log::info!("dlna: no volume to set: {err}"))
@@ -779,7 +774,7 @@ impl Session for DlnaSession {
                 && !loudness.muted
             {
                 let muted = session.set_muted(true);
-                muted.map_err(|err| self.failed(err))?;
+                muted.map_err(|err| self.core.failed(err))?;
             }
             self.loudness = Some(loudness.map(|loudness| Loudness {
                 muted: loudness.muted || load.muted,
@@ -790,14 +785,14 @@ impl Session for DlnaSession {
         self.give(media, load.autoplay, load.start)?;
         // Asked often while a picture follows it, once it has the media:
         // asked before, it would say what it played before.
-        self.session()?
+        self.core
+            .remote()?
             .poll_every(load.picture_here.then_some(FOLLOW_POLL));
         Ok(())
     }
 
     fn play(&mut self) -> Result<(), Error> {
-        let played = self.session()?.play();
-        played.map_err(|err| self.failed(err))?;
+        self.core.tell(|session| session.play())?;
         self.playing = true;
         self.finished = false;
         self.catch_up()
@@ -805,14 +800,14 @@ impl Session for DlnaSession {
 
     fn pause(&mut self) -> Result<(), Error> {
         self.playing = false;
-        let paused = self.session()?.pause();
+        let paused = self.core.remote()?.pause();
         match paused {
             // Stopped, or not started: as good as paused.
             Err(::dlna::Error::Upnp {
                 fault: Fault::TransitionNotAvailable,
                 ..
             }) => Ok(()),
-            paused => paused.map_err(|err| self.failed(err)),
+            paused => paused.map_err(|err| self.core.failed(err)),
         }
     }
 
@@ -830,12 +825,12 @@ impl Session for DlnaSession {
         let waiting = !self.played
             || self.finished
             || matches!(
-                self.session()?.status().state,
+                self.core.remote()?.status().state,
                 TransportState::Stopped | TransportState::NoMedia | TransportState::Transitioning
             );
         self.finished = false;
         let at = Instant::now();
-        let sought = self.session()?.seek(time);
+        let sought = self.core.remote()?.seek(time);
         match sought {
             Ok(()) => {
                 self.pending_seek = None;
@@ -852,7 +847,7 @@ impl Session for DlnaSession {
                 self.tries = 0;
                 Ok(())
             }
-            Err(err) => Err(self.failed(err)),
+            Err(err) => Err(self.core.failed(err)),
         }
     }
 
@@ -861,7 +856,7 @@ impl Session for DlnaSession {
         let Some(Some(mut loudness)) = self.loudness else {
             return Ok(());
         };
-        let session = self.session()?;
+        let session = self.core.remote()?;
         let mut done = Ok(());
         if muted != loudness.muted {
             done = session.set_muted(muted);
@@ -874,7 +869,7 @@ impl Session for DlnaSession {
             loudness.level = level;
         }
         self.loudness = Some(Some(loudness));
-        done.map_err(|err| self.failed(err))
+        done.map_err(|err| self.core.failed(err))
     }
 
     fn set_subtitles(&mut self, subtitles: Option<&Subtitles>) -> Result<(), Error> {
@@ -888,25 +883,23 @@ impl Session for DlnaSession {
         // Even at the same URL, they may be another track's now.
         media.subtitles = subtitles;
         self.hear();
-        let status = self.session()?.status();
+        let status = self.core.remote()?.status();
         let position = self.pending_seek.unwrap_or(self.place(&status).0);
         let playing = self.playing && !self.finished;
         self.give(media, playing, position)
     }
 
     fn stop(&mut self) -> Result<(), Error> {
-        if let Some(session) = self.session.take() {
-            session.stop();
-        }
+        self.core.stop();
         Ok(())
     }
 
     fn status(&mut self) -> Result<Status, Error> {
         self.hear();
-        if let Some(ended) = self.ended {
-            return Err(over(ended));
+        if let Some(over) = self.core.over() {
+            return Err(over);
         }
-        let status = self.session()?.status();
+        let status = self.core.remote()?.status();
         if matches!(
             status.state,
             TransportState::Playing | TransportState::Paused

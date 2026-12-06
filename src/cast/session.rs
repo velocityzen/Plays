@@ -1,0 +1,169 @@
+//! What each protocol's session keeps alike: the protocol's own session
+//! with the device, until stopped; what it says as it goes, of which how
+//! the session ended is kept; and, for a device given the media again to
+//! play it once it has played to the end, where it is with what it was
+//! given.
+
+use std::collections::VecDeque;
+
+use futures::channel::mpsc::UnboundedReceiver;
+
+use super::target::{Error, State};
+
+/// A protocol's session with a device, as its crate has it.
+pub(super) trait Remote {
+    /// What it says as it goes.
+    type Event;
+    type Error;
+
+    /// How the session ended, where `event` says it did.
+    fn ended(event: &Self::Event) -> Option<Error>;
+
+    /// What went wrong, as the block is told: `None` where it's that the
+    /// session ended, which its events say how.
+    fn failed(err: Self::Error) -> Option<Error>;
+
+    /// Stop playing, and end the session.
+    fn end(self);
+}
+
+/// A device's session, as each protocol's adapter keeps it.
+pub(super) struct Core<R: Remote> {
+    /// Until stopped.
+    remote: Option<R>,
+    events: UnboundedReceiver<R::Event>,
+    /// What it said, but how it ended, not yet taken in.
+    said: VecDeque<R::Event>,
+    /// How it ended there, once it said.
+    ended: Option<Error>,
+}
+
+impl<R: Remote> Core<R> {
+    pub(super) fn new(remote: R, events: UnboundedReceiver<R::Event>) -> Self {
+        Self {
+            remote: Some(remote),
+            events,
+            said: VecDeque::new(),
+            ended: None,
+        }
+    }
+
+    /// The protocol's session, until stopped.
+    pub(super) fn remote(&mut self) -> Result<&mut R, Error> {
+        self.remote.as_mut().ok_or(Error::Gone)
+    }
+
+    /// The protocol's session, unless it ended there or was stopped.
+    pub(super) fn live(&mut self) -> Result<&mut R, Error> {
+        match self.over() {
+            Some(over) => Err(over),
+            None => self.remote(),
+        }
+    }
+
+    /// Have it do `command`, unless it ended there or was stopped.
+    pub(super) fn tell<T>(
+        &mut self,
+        command: impl FnOnce(&mut R) -> Result<T, R::Error>,
+    ) -> Result<T, Error> {
+        let told = command(self.live()?);
+        told.map_err(|err| self.failed(err))
+    }
+
+    /// What it said next since last asked, but how it ended, which is kept.
+    pub(super) fn heard(&mut self) -> Option<R::Event> {
+        self.hear();
+        self.said.pop_front()
+    }
+
+    fn hear(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            match R::ended(&event) {
+                Some(ended) => self.ended = Some(ended),
+                None => self.said.push_back(event),
+            }
+        }
+    }
+
+    /// How the session ended there, if it said by now.
+    pub(super) fn over(&mut self) -> Option<Error> {
+        self.hear();
+        self.ended.clone()
+    }
+
+    /// What went wrong, as the block is told: a session that ended says
+    /// how.
+    pub(super) fn failed(&mut self, err: R::Error) -> Error {
+        R::failed(err).unwrap_or_else(|| self.over().unwrap_or(Error::Gone))
+    }
+
+    /// Stop it, which ends the session.
+    pub(super) fn stop(&mut self) {
+        if let Some(remote) = self.remote.take() {
+            remote.end();
+        }
+    }
+}
+
+/// Where a device is with what it was given, as told and as heard: once it
+/// has played it to the end, it's given it again to play it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Playback {
+    /// Told to play.
+    Playing,
+    /// Told to pause, or given it not to play.
+    Paused,
+    /// Played to the end, and sent since to `start_over`, if anywhere, to
+    /// play from there.
+    Finished { start_over: Option<f64> },
+}
+
+impl Playback {
+    /// Given it anew, played as `play` says.
+    pub(super) fn given(play: bool) -> Self {
+        if play { Self::Playing } else { Self::Paused }
+    }
+
+    pub(super) fn is_finished(self) -> bool {
+        matches!(self, Self::Finished { .. })
+    }
+
+    /// Told to play, which what it played to the end does once given
+    /// again.
+    pub(super) fn play(&mut self) {
+        if !self.is_finished() {
+            *self = Self::Playing;
+        }
+    }
+
+    /// Heard to have played to the end: where it was sent since stays.
+    pub(super) fn finish(&mut self) {
+        if !self.is_finished() {
+            *self = Self::Finished { start_over: None };
+        }
+    }
+
+    /// Where it plays from given it again, once it played to the end.
+    pub(super) fn start_over(self) -> Option<f64> {
+        match self {
+            Self::Finished { start_over } => Some(start_over.unwrap_or(0.0)),
+            Self::Playing | Self::Paused => None,
+        }
+    }
+
+    /// What it's doing, as the block is told, once it played to the end at
+    /// `end`: paused where it was sent since, else ended there.
+    pub(super) fn at_end(self, end: f64) -> Option<(State, f64)> {
+        match self {
+            Self::Finished {
+                start_over: Some(time),
+            } => Some((State::Paused, time)),
+            Self::Finished { start_over: None } => Some((State::Ended, end)),
+            Self::Playing | Self::Paused => None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/session.rs"]
+mod tests;
