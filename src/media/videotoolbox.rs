@@ -147,10 +147,12 @@ pub struct Surface {
 // SAFETY: CoreVideo buffers are reference counted thread-safely, and nothing
 // writes to the pixels once they're decoded, uploaded or transferred, nor
 // to their attachments, set as they're made, before they're shared. Those
-// written later are the gamma, the video's own curves and Plays' curve, by
-// `for_drawing` alone, only when they changed since it was made: on the
-// main thread as it paints, which stops while Picture in Picture hands the
-// buffer to AVKit.
+// written later are written on the main thread alone, and CoreVideo locks
+// attachments: the gamma, the video's own curves and Plays' curve, by
+// `for_drawing`, only when they changed since it was made, as it paints,
+// which stops while Picture in Picture hands the buffer to AVKit; and the
+// clean aperture, by Picture in Picture's scaler (`Scaler::scale` in
+// src/pip/mac.rs), for as long as it scales the buffer, then put back.
 unsafe impl Send for Surface {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for Surface {}
