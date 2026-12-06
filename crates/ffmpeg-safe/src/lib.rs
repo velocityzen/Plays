@@ -20,7 +20,9 @@ pub use bitstream::BitstreamFilter;
 pub use captions::{CaptionPacket, caption_parameters};
 pub use colors::{Colors, Tags, is_rgb};
 pub use init::init;
-pub use input::{FILE_PROTOCOLS, input_file, input_file_with, input_stream, network_options};
+pub use input::{
+    FILE_PROTOCOLS, NETWORK_PROTOCOLS, input_file, input_file_with, input_stream, network_options,
+};
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, set_extradata};
 pub use plane::{alpha_depth, bottom_up, depth, has_alpha, plane, plane_mut, planes_mut};

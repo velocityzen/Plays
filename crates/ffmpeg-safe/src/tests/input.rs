@@ -1,5 +1,6 @@
 use std::ffi::CStr;
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -7,9 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{Dictionary, ffi, format};
 
-use super::{input_file, input_file_with, input_stream, network_options};
+use super::{
+    FILE_PROTOCOLS, NETWORK_PROTOCOLS, input_file, input_file_with, input_stream, network_options,
+};
 use crate::tag;
 
 /// A fixture of the workspace's.
@@ -33,13 +37,17 @@ impl Folder {
     /// An HLS playlist in it, of the one segment at `segment`.
     fn playlist(&self, segment: &str) -> PathBuf {
         let path = self.0.join("list.m3u8");
-        let list = format!(
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n\
-             #EXTINF:10,\n{segment}\n#EXT-X-ENDLIST\n"
-        );
-        fs::write(&path, list).unwrap();
+        fs::write(&path, playlist(segment)).unwrap();
         path
     }
+}
+
+/// An HLS playlist of the one segment at `segment`.
+fn playlist(segment: &str) -> String {
+    format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n\
+         #EXTINF:10,\n{segment}\n#EXT-X-ENDLIST\n"
+    )
 }
 
 impl Drop for Folder {
@@ -134,6 +142,111 @@ fn a_stream_reaches_the_network_until_told_to_stop() {
     assert!(watched.connected() >= 1);
 }
 
+/// A web server on this Mac, serving files by name, each answered on a
+/// connection of its own.
+struct Served {
+    port: u16,
+}
+
+impl Served {
+    /// Serving what `files` gives, told the URL each name is at.
+    fn new(files: impl FnOnce(&dyn Fn(&str) -> String) -> Vec<(&'static str, Vec<u8>)>) -> Self {
+        let listening = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listening.local_addr().unwrap().port();
+        let files = files(&|name| url(port, name));
+        thread::spawn(move || {
+            for stream in listening.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = BufReader::new(&stream).lines();
+                let Some(Ok(asked)) = request.next() else {
+                    continue;
+                };
+                // What's sent with it, to the line ending it.
+                for line in request.by_ref() {
+                    if line.map_or(true, |line| line.is_empty()) {
+                        break;
+                    }
+                }
+                let path = asked.split(' ').nth(1).unwrap_or_default().to_owned();
+                let found = files.iter().find(|(name, _)| path == format!("/{name}"));
+                let answer = match found {
+                    Some((_, body)) => {
+                        let mut answer = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        )
+                        .into_bytes();
+                        answer.extend_from_slice(body);
+                        answer
+                    }
+                    None => {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    }
+                };
+                stream.write_all(&answer).ok();
+            }
+        });
+        Self { port }
+    }
+
+    /// The URL `name` is served at.
+    fn url(&self, name: &str) -> String {
+        url(self.port, name)
+    }
+}
+
+/// The URL `name` is at, served on `port`.
+fn url(port: u16, name: &str) -> String {
+    format!("http://127.0.0.1:{port}/{name}")
+}
+
+#[test]
+fn a_streams_playlist_plays_its_segments_over_the_network() {
+    let served = Served::new(|url| {
+        vec![
+            ("list.m3u8", playlist(&url("tune.flac")).into_bytes()),
+            ("tune.flac", fs::read(fixture("tune.flac")).unwrap()),
+        ]
+    });
+    let input = input_stream(&served.url("list.m3u8"), || false).expect("the stream");
+    assert!(plays(input));
+}
+
+/// A port on this Mac telling whoever connects `text`, as a stream
+/// straight over TCP is.
+fn telling(text: String) -> u16 {
+    let listening = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listening.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listening.incoming() {
+            stream
+                .and_then(|mut stream| stream.write_all(text.as_bytes()))
+                .ok();
+        }
+    });
+    port
+}
+
+#[test]
+fn a_streams_playlist_opens_no_file_on_disk() {
+    let file = fixture("tune.flac").canonicalize().unwrap();
+    let segment = format!("file://{}", file.display());
+    let list = format!("tcp://127.0.0.1:{}/list.m3u8", telling(playlist(&segment)));
+    let opened = input_stream(&list, || false);
+    assert!(!opened.is_ok_and(plays), "nothing to play");
+
+    // As FFmpeg opens it, unasked: a stream over TCP reaches anything,
+    // where one over HTTP only the network.
+    let unasked = format::input_with_dictionary(&list, Dictionary::new());
+    assert!(plays(unasked.unwrap()), "it would have");
+}
+
+/// Whether `input` has anything to play.
+fn plays(mut input: Input) -> bool {
+    input.packets().next().is_some()
+}
+
 #[test]
 fn ffmpeg_has_only_the_protocols_plays_opens() {
     let mut found = Vec::new();
@@ -148,33 +261,17 @@ fn ffmpeg_has_only_the_protocols_plays_opens() {
         // SAFETY: as above.
         found.push(unsafe { CStr::from_ptr(name) }.to_str().unwrap());
     }
-    // RTMPE's encryption needs OpenSSL, so isn't on macOS.
-    let opened = [
-        "file",
-        "crypto",
-        "data",
-        "http",
-        "https",
-        "httpproxy",
-        "tcp",
-        "tls",
-        "udp",
-        "rtp",
-        "srtp",
-        "rtmp",
-        "rtmps",
-        "rtmpe",
-        "rtmpt",
-        "rtmpte",
-        "rtmpts",
-        "ffrtmpcrypt",
-        "ffrtmphttp",
-        "mmsh",
-        "mmst",
-        "ftp",
-    ];
-    let more: Vec<_> = found.iter().filter(|name| !opened.contains(name)).collect();
-    assert!(more.is_empty(), "built with {more:?} too");
+    let streams: Vec<_> = NETWORK_PROTOCOLS.split(',').collect();
+    assert!(!streams.contains(&"file"), "a stream reaches files");
+    let more: Vec<_> = found
+        .iter()
+        .filter(|name| !FILE_PROTOCOLS.split(',').any(|file| file == **name))
+        .filter(|name| !streams.contains(name))
+        .collect();
+    assert!(
+        more.is_empty(),
+        "built with {more:?} too, which nothing reaches"
+    );
     for needed in [
         "file", "crypto", "data", "https", "rtmp", "rtmpt", "rtp", "udp",
     ] {

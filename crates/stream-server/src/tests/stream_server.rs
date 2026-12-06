@@ -2,10 +2,11 @@
 
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use std::time::Duration;
 
 use ffmpeg::codec::Id;
@@ -32,6 +33,20 @@ pub(super) fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name)
+}
+
+/// The fixture `name` streamed straight over TCP from this computer, as a
+/// live stream comes, to whoever connects: a stream reaches no file.
+fn streamed(name: &str) -> String {
+    let body = fs::read(fixture(name)).unwrap();
+    let listening = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listening.local_addr().unwrap();
+    thread::spawn(move || {
+        for stream in listening.incoming() {
+            stream.and_then(|mut stream| stream.write_all(&body)).ok();
+        }
+    });
+    format!("tcp://{address}")
 }
 
 /// A file put in `ignore/`, as big or someone else's to give out, where it
@@ -1079,7 +1094,7 @@ fn streams_a_videos_sound_alone_to_a_speaker_taking_only_files() {
 fn serves_a_live_stream_as_it_comes() {
     let server = server();
     let source = Source::Stream {
-        url: fixture("clip-ip.mkv").to_string_lossy().into_owned(),
+        url: streamed("clip-ip.mkv"),
         live: true,
     };
     let cast = server
@@ -1106,7 +1121,7 @@ fn serves_a_live_stream_as_it_comes() {
 fn serves_a_live_stream_in_fragmented_mp4() {
     let server = server();
     let source = Source::Stream {
-        url: fixture("clip-sound-ac3.mkv").to_string_lossy().into_owned(),
+        url: streamed("clip-sound-ac3.mkv"),
         live: true,
     };
     let surround = Profile {

@@ -1,7 +1,8 @@
 //! A file on disk, opened as itself, and a stream on the network, opened
 //! as Plays waits on one. FFmpeg follows what a file names, a playlist's
 //! segments and keys, over any protocol it has: a file opened without a
-//! whitelist fetches from wherever it says.
+//! whitelist fetches from wherever it says, and a stream from this
+//! computer's own files.
 
 use std::path::Path;
 
@@ -28,15 +29,23 @@ pub fn input_file_with<P: AsRef<Path> + ?Sized>(
     format::input_with_interrupt_and_dictionary(path, interrupt, options)
 }
 
+/// What a stream on the network may reach: every protocol Plays streams
+/// over, with what each opens under it (RTMPE's encryption, RTMPT's HTTP),
+/// the decryption of an HLS segment's and `data:` URIs, but no file.
+pub const NETWORK_PROTOCOLS: &str = "http,https,httpproxy,tls,tcp,udp,rtp,srtp,\
+    rtmp,rtmps,rtmpe,rtmpt,rtmpte,rtmpts,ffrtmpcrypt,ffrtmphttp,mmsh,mmst,ftp,crypto,data";
+
 /// Network reads and connections give up after this long without data.
 const NETWORK_TIMEOUT_MICROS: &str = "15000000";
 
-/// What a stream on the network is opened with: reads and connections give
-/// up after 15 seconds without data, a dropped connection is made again,
-/// and RTSP comes over TCP, as most players have it, since UDP rarely makes
-/// it through NAT and firewalls.
+/// What a stream on the network is opened with: it reaches only
+/// `NETWORK_PROTOCOLS`, reads and connections give up after 15 seconds
+/// without data, a dropped connection is made again, and RTSP comes over
+/// TCP, as most players have it, since UDP rarely makes it through NAT and
+/// firewalls.
 pub fn network_options() -> Dictionary<'static> {
     let mut options = Dictionary::new();
+    options.set("protocol_whitelist", NETWORK_PROTOCOLS);
     options.set("rw_timeout", NETWORK_TIMEOUT_MICROS);
     options.set("timeout", NETWORK_TIMEOUT_MICROS);
     options.set("reconnect", "1");

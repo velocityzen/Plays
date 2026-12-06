@@ -40,6 +40,7 @@
 - **10-bit video converted on the CPU is no longer a shade too dark**, as screenshots of it decoded in software were.
 - **A seek in a file that can't be sought shows where it lands**: going back, it lands where the file had been read to and plays on from there. The time had said where it was asked to while the picture showed later, and playing stuck.
 - **Show Controls, Top Bar, Switcher, Notes and All in a window or every window show them on every block**, a block that hid its own too, where they left it hidden while the window or Settings showed them already. Hiding them hides them on every block likewise.
+- **A stream opens nothing on this computer**: a playlist streamed straight over TCP or UDP could name files on this computer as its segments, and they played, or went to the TV when casting. A stream now reaches only the network, as one over HTTP already did.
 - **Shortcuts follow the keys, not the layout**: a shortcut without ⌘ or Ctrl is the key in its place on the keyboard, as [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws it, whatever layout is on. With the Russian layout, `~` sped the video up instead of showing the console, and on Linux the key in `/`'s place stepped a frame. ⌘ and Ctrl shortcuts work as before, as in other apps.
 
 ## ⚠️ Shortcuts that moved
