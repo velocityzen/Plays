@@ -19,7 +19,8 @@ use crate::ui::theme::layout::WINDOW_SIZE;
 mod scopes;
 mod tells;
 
-/// The namespaces command ids start with.
+/// The namespaces command ids start with: what they act on, but for the
+/// devices and screens Plays reaches, and the command line (ARCHITECTURE.md).
 const NAMESPACES: [&str; 20] = [
     "app",
     "window",

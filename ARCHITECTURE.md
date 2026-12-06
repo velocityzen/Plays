@@ -210,6 +210,9 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   scopes sharing one (`playback.rs`: `block.playback`, `window.playback`,
   `app.playback`).
 - A command id starts with what it acts on: `block.`, `window.` or `app.`.
+  Those of the devices and screens Plays reaches, and of the command line,
+  start `cast.`, `output.`, `screen.` or `cli.` whatever they act on
+  (`cast.to` casts a block).
   One under more than one is titled X, X in Window and X in Every Window,
   with the same arguments; `src/api/tests/scopes.rs` checks. The registry
   makes each `app.` one from its `window.` one.
