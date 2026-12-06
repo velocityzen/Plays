@@ -19,11 +19,11 @@ use stream_server::{
 };
 
 use super::session::{Core, Playback, Remote};
-use super::target::{Device, Error, Load, Session, Shows, State, Status, Subtitles, Target};
+use super::target::{
+    Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
+};
 use crate::media::tracks::language_tag;
 use crate::settings::{Rgb, SubtitleEdge, SubtitleStyle, SubtitleWeight};
-
-pub const KIND: &str = "Chromecast";
 
 /// The subtitle track's id among what's cast.
 const TRACK: u32 = 1;
@@ -105,8 +105,8 @@ fn shows(device: &::chromecast::Device) -> Option<Shows> {
 }
 
 impl Target for ChromecastTarget {
-    fn kind(&self) -> &'static str {
-        KIND
+    fn kind(&self) -> Protocol {
+        Protocol::Chromecast
     }
 
     fn devices(&self) -> Vec<Device> {
@@ -114,7 +114,7 @@ impl Target for ChromecastTarget {
             .into_iter()
             .filter_map(|device| {
                 Some(Device {
-                    kind: KIND,
+                    kind: Protocol::Chromecast,
                     shows: shows(&device)?,
                     address: *device.addresses.first()?,
                     id: device.id,

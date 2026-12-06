@@ -8,9 +8,9 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use stream_server::Profile;
 
-use super::target::{Device, Error, Load, Session, Shows, State, Status, Subtitles, Target};
-
-pub const KIND: &str = "Fake";
+use super::target::{
+    Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
+};
 
 /// What a fake device was told.
 #[derive(Clone, PartialEq, Debug)]
@@ -50,7 +50,7 @@ impl FakeTarget {
     pub fn add(&self, name: &str, shows: Shows) -> Device {
         let mut devices = self.devices.lock();
         let device = Device {
-            kind: KIND,
+            kind: Protocol::Fake,
             id: format!("fake-{}", devices.len()),
             name: name.to_owned(),
             shows,
@@ -96,8 +96,8 @@ impl FakeTarget {
 }
 
 impl Target for FakeTarget {
-    fn kind(&self) -> &'static str {
-        KIND
+    fn kind(&self) -> Protocol {
+        Protocol::Fake
     }
 
     fn devices(&self) -> Vec<Device> {

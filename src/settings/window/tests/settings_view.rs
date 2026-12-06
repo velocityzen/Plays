@@ -18,9 +18,9 @@ use crate::api::commands::output;
 use crate::app::AudioEngine;
 use crate::app::about::{self, REPOSITORY};
 use crate::app::updates::{self, Found, Source};
-use crate::cast::fake::{FakeTarget, KIND};
+use crate::cast::fake::FakeTarget;
 use crate::cast::target::{Device, Error, Session};
-use crate::cast::{AppPairings, Casting, Looking, Protocol, Shows, Target};
+use crate::cast::{AppPairings, Casting, Looker, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
 use crate::media::output::DeviceInfo;
 use crate::player_window::forget_settings_place;
@@ -333,7 +333,7 @@ fn every_setting_shows_on_the_pane_it_names(cx: &mut TestAppContext) {
         titles.push((pane.name(), painted.collect()));
     }
     let mut seen = 0;
-    for field in fields::all(&["Chromecast", "DLNA"]) {
+    for field in fields::all(&[Protocol::Chromecast, Protocol::Dlna]) {
         let on: Vec<&str> = titles
             .iter()
             .filter(|(_, painted)| painted.iter().any(|text| text.as_ref() == field.title))
@@ -357,7 +357,7 @@ fn every_setting_shows_on_the_pane_it_names(cx: &mut TestAppContext) {
 #[test]
 fn every_setting_is_on_a_pane_the_sidebar_has() {
     let panes: Vec<&str> = super::PANES.iter().map(|pane| pane.name()).collect();
-    for field in fields::all(&["Chromecast", "DLNA"]) {
+    for field in fields::all(&[Protocol::Chromecast, Protocol::Dlna]) {
         assert!(
             panes.contains(&field.pane),
             "{} is on {:?}, which isn't in {panes:?}",
@@ -527,7 +527,7 @@ fn looking(cx: &mut VisualTestContext) -> Vec<Looking> {
     cx.update(|_, cx| {
         Casting::protocols(cx)
             .into_iter()
-            .map(|(_, _, looking)| looking)
+            .map(|(_, looking)| looking)
             .collect()
     })
 }
@@ -541,10 +541,10 @@ fn found(cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-fn look_with(cx: &mut VisualTestContext, protocol: &str, on: bool) {
+fn look_with(cx: &mut VisualTestContext, protocol: Protocol, on: bool) {
     cx.update(|_, cx| {
         Settings::update(cx, Save::Later, |s| {
-            s.casting.look_with.insert(protocol.to_owned(), on);
+            s.casting.look_with.insert(protocol, on);
         })
     });
     cx.run_until_parked();
@@ -575,7 +575,7 @@ fn casting_lists_a_speaker_found_with_airplay_and_another_protocol_with_each(
         "and as AirPlay"
     );
 
-    look_with(&mut settings, "AirPlay", false);
+    look_with(&mut settings, Protocol::AirPlay, false);
     assert!(shows(&mut settings, "found-Fake-Phantom"));
     assert!(
         !shows(&mut settings, "found-AirPlay-Phantom"),
@@ -604,7 +604,7 @@ fn casting_lists_the_devices_found_and_a_protocol_turned_off_finds_none(cx: &mut
 
     click(&mut settings, "look-with-Fake");
     let set = settings.update(|_, cx| cx.global::<Settings>().casting.clone());
-    assert!(!set.looks_with(KIND), "it's saved off");
+    assert!(!set.looks_with(Protocol::Fake), "it's saved off");
     assert_eq!(looking(&mut settings), [Looking::Off]);
     assert!(found(&mut settings).is_empty());
     assert!(!shows(&mut settings, "found-Fake-Den TV"), "its devices go");
@@ -655,25 +655,25 @@ fn a_protocol_looks_only_while_its_on(cx: &mut TestAppContext) {
         }
     };
     let other = || Ok(Arc::new(FakeTarget::default()) as Arc<dyn Target>);
-    look_with(&mut cx, KIND, false);
+    look_with(&mut cx, Protocol::Fake, false);
     cx.update(|_, cx| {
         cx.set_global(Casting::new(vec![
-            Protocol::new(KIND, "fakes", start),
-            Protocol::new("Other", "others", other),
+            Looker::new(Protocol::Fake, start),
+            Looker::new(Protocol::Dlna, other),
         ]));
         Casting::watch(cx);
     });
     assert_eq!(started.get(), 0, "off from the start, it never looks");
     assert_eq!(looking(&mut cx), [Looking::Off, Looking::On]);
 
-    look_with(&mut cx, KIND, true);
+    look_with(&mut cx, Protocol::Fake, true);
     assert_eq!(started.get(), 1);
     assert_eq!(looking(&mut cx), [Looking::On, Looking::On]);
     assert_eq!(found(&mut cx), ["Den TV"], "what it found is there at once");
 
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
     cx.run_until_parked();
-    look_with(&mut cx, "Other", false);
+    look_with(&mut cx, Protocol::Dlna, false);
     assert_eq!(
         started.get(),
         1,
@@ -681,7 +681,7 @@ fn a_protocol_looks_only_while_its_on(cx: &mut TestAppContext) {
     );
     assert_eq!(looking(&mut cx), [Looking::On, Looking::Off]);
 
-    look_with(&mut cx, KIND, false);
+    look_with(&mut cx, Protocol::Fake, false);
     assert!(found(&mut cx).is_empty());
     assert!(
         wait_until(&mut cx, |_| last.borrow().upgrade().is_none()),
@@ -700,8 +700,8 @@ struct SlowToStop {
 }
 
 impl Target for SlowToStop {
-    fn kind(&self) -> &'static str {
-        KIND
+    fn kind(&self) -> Protocol {
+        Protocol::Fake
     }
 
     fn devices(&self) -> Vec<Device> {
@@ -734,13 +734,13 @@ fn a_protocol_turned_off_stops_looking_without_holding_up_the_windows(cx: &mut T
         }
     };
     cx.update(|_, cx| {
-        cx.set_global(Casting::new(vec![Protocol::new(KIND, "fakes", start)]));
+        cx.set_global(Casting::new(vec![Looker::new(Protocol::Fake, start)]));
         Casting::watch(cx);
     });
     assert_eq!(found(&mut cx), ["Den TV"]);
 
     let began = Instant::now();
-    look_with(&mut cx, KIND, false);
+    look_with(&mut cx, Protocol::Fake, false);
     assert!(began.elapsed() < STOPS_IN, "the windows don't wait for it");
     assert!(found(&mut cx).is_empty(), "its devices go at once");
     assert!(
@@ -770,7 +770,7 @@ fn a_protocol_that_cant_look_says_why_and_tries_again_when_turned_on(cx: &mut Te
         }
     };
     cx.update(|_, cx| {
-        cx.set_global(Casting::new(vec![Protocol::new(KIND, "fakes", start)]));
+        cx.set_global(Casting::new(vec![Looker::new(Protocol::Fake, start)]));
         Casting::watch(cx);
     });
     assert_eq!(
@@ -780,8 +780,8 @@ fn a_protocol_that_cant_look_says_why_and_tries_again_when_turned_on(cx: &mut Te
     cx.update(|_, cx| Casting::look_as_set(cx));
     assert_eq!(tries.get(), 1, "it isn't tried again while on");
 
-    look_with(&mut cx, KIND, false);
-    look_with(&mut cx, KIND, true);
+    look_with(&mut cx, Protocol::Fake, false);
+    look_with(&mut cx, Protocol::Fake, true);
     assert_eq!(tries.get(), 2);
     assert_eq!(looking(&mut cx), [Looking::On]);
 }

@@ -12,7 +12,7 @@ use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
-use crate::cast::{Casting, Device, Shows};
+use crate::cast::{Casting, Device, Protocol, Shows};
 
 /// Which device: its id, and how it's reached for an id two share.
 const DEVICE: &[Arg] = &[
@@ -131,7 +131,7 @@ pub const EVENTS: &[EventKind] = &[
 /// The devices found, by protocol, each protocol's by name.
 pub fn found(cx: &App) -> Value {
     // `Casting` keeps them by name, so each protocol's are too.
-    let mut found: BTreeMap<&str, Vec<&Device>> = BTreeMap::new();
+    let mut found: BTreeMap<Protocol, Vec<&Device>> = BTreeMap::new();
     for device in Casting::devices(cx) {
         found.entry(device.kind).or_default().push(device);
     }
@@ -148,7 +148,7 @@ pub fn found(cx: &App) -> Value {
                     json!({"id": device.id, "name": device.name, "shows": shows})
                 })
                 .collect();
-            (kind.to_owned(), Value::from(devices))
+            (kind.name().to_owned(), Value::from(devices))
         })
         .collect();
     Value::Object(found)
@@ -168,7 +168,7 @@ fn find(args: Args, casting: Option<&Device>, cx: &App) -> Result<Device, Error>
         found.id == device
             && kind
                 .as_deref()
-                .is_none_or(|kind| kind.eq_ignore_ascii_case(found.kind))
+                .is_none_or(|kind| kind.eq_ignore_ascii_case(found.kind.name()))
     };
     Casting::devices(cx)
         .iter()

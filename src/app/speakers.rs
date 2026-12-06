@@ -18,9 +18,9 @@ use gpui::App;
 use parking_lot::Mutex;
 
 use super::AudioEngine;
-use crate::cast::airplay::{AirPlayPairing, KIND, turned_away};
+use crate::cast::airplay::{AirPlayPairing, turned_away};
 use crate::cast::target::{Error, Pairing};
-use crate::cast::{AppPairings, Pairings};
+use crate::cast::{AppPairings, Pairings, Protocol};
 use crate::media::AudioOutput;
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::player_window::all;
@@ -38,8 +38,8 @@ pub fn airplay_id(id: &str) -> Option<&str> {
 /// The protocol output `id` is reached by: AirPlay for an AirPlay speaker,
 /// none for this computer's own outputs. A device found by another
 /// protocol too, as a speaker with DLNA, is told apart by it.
-pub fn output_kind(id: &str) -> Option<&'static str> {
-    airplay_id(id).map(|_| KIND)
+pub fn output_kind(id: &str) -> Option<Protocol> {
+    airplay_id(id).map(|_| Protocol::AirPlay)
 }
 
 /// Forget AirPlay receiver `id`, which then asks for its PIN again, and
@@ -53,7 +53,7 @@ pub fn forget_receiver(id: &str, cx: &mut App) {
     for view in all::views(cx) {
         view.update(cx, |view, cx| {
             let cast = view.casting();
-            if cast.is_some_and(|device| device.kind == KIND && device.id == id) {
+            if cast.is_some_and(|device| device.kind == Protocol::AirPlay && device.id == id) {
                 view.cast_to(None, cx);
             }
         });

@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::Lookup;
 use crate::api::Target;
+use crate::cast::Protocol;
 
 /// What it's told to answer, and what it's asked.
 #[derive(Default)]
@@ -95,7 +96,7 @@ impl Lookup for Told {
         self.recent.clone()
     }
 
-    fn protocols(&self) -> Vec<&'static str> {
+    fn protocols(&self) -> Vec<Protocol> {
         Vec::new()
     }
 

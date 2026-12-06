@@ -4,6 +4,7 @@
 
 use crate::media::tracks::{languages, same_language};
 use crate::settings::Settings;
+use crate::settings::fields::{Field, setting};
 
 /// Which list of languages: one pane's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,10 +15,10 @@ pub enum List {
 
 impl List {
     /// The setting it is.
-    pub fn key(self) -> &'static str {
+    pub fn field(self) -> &'static Field {
         match self {
-            Self::Audio => "languages.audio",
-            Self::Subtitles => "languages.subtitles",
+            Self::Audio => &setting::LANGUAGES_AUDIO,
+            Self::Subtitles => &setting::LANGUAGES_SUBTITLES,
         }
     }
 

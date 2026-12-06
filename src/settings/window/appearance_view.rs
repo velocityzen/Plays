@@ -3,8 +3,9 @@
 
 use gpui::{AnyElement, Context, Window};
 
-use super::form::{group, row, set};
+use super::form::{group, row, row_for, set};
 use super::{Pane, SettingsView};
+use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
 use crate::ui::components::{Segmented, Switch};
 use crate::ui::theme::Theme;
@@ -36,48 +37,48 @@ impl Pane for AppearancePane {
         vec![
             group(
                 None,
-                vec![row(
-                    "Theme",
+                vec![row_for(
+                    &setting::THEME,
                     None,
                     Segmented::new("theme", &fields::THEMES, s.theme)
-                        .on_select(|&v, _, cx| set("theme", v, cx)),
+                        .on_select(|&v, _, cx| set(&setting::THEME, v, cx)),
                 )],
             ),
             group(
                 Some("Windows"),
                 vec![
-                    row(
-                        "Columns",
+                    row_for(
+                        &setting::COLUMNS,
                         None,
                         Segmented::new("columns", &fields::COLUMNS, s.columns)
-                            .on_select(|&v, _, cx| set("columns", v, cx)),
+                            .on_select(|&v, _, cx| set(&setting::COLUMNS, v, cx)),
                     ),
-                    row(
-                        "Player controls",
+                    row_for(
+                        &setting::CONTROLS,
                         None,
                         Segmented::new("controls", &fields::CONTROLS, s.controls)
-                            .on_select(|&v, _, cx| set("controls", v, cx)),
+                            .on_select(|&v, _, cx| set(&setting::CONTROLS, v, cx)),
                     ),
-                    row(
-                        "Panels over the video",
+                    row_for(
+                        &setting::PANELS,
                         Some(
                             "How the controls, notes and menus on a video show it through them"
                                 .into(),
                         ),
                         Segmented::new("panels", &fields::PANELS, s.panels)
-                            .on_select(|&v, _, cx| set("panels", v, cx)),
+                            .on_select(|&v, _, cx| set(&setting::PANELS, v, cx)),
                     ),
-                    row(
-                        "Show file names",
+                    row_for(
+                        &setting::SHOW_TITLES,
                         None,
                         Switch::new("titles", s.show_titles)
-                            .on_toggle(|&on, _, cx| set("show_titles", on, cx)),
+                            .on_toggle(|&on, _, cx| set(&setting::SHOW_TITLES, on, cx)),
                     ),
-                    row(
-                        "Float on top",
+                    row_for(
+                        &setting::FLOAT_ON_TOP,
                         None,
                         Segmented::new("float-on-top", &fields::FLOATING, s.float_on_top)
-                            .on_select(|&v, _, cx| set("float_on_top", v, cx)),
+                            .on_select(|&v, _, cx| set(&setting::FLOAT_ON_TOP, v, cx)),
                     ),
                 ]
                 .into_iter()
@@ -92,41 +93,41 @@ impl Pane for AppearancePane {
 }
 
 /// Each panel over the video on or off: its name, what it is, and its
-/// setting, which is its switch's id.
+/// setting, whose key is its switch's id.
 fn over_video_rows(s: &Settings) -> Vec<AnyElement> {
     let shown = s.over_video;
     [
         (
             "Controls",
             "The seek bar and buttons at the bottom.",
-            "over_video.controls",
+            &setting::OVER_VIDEO_CONTROLS,
             shown.controls,
         ),
         (
             "Top bar",
             "The file's name and buttons at the top.",
-            "over_video.top_bar",
+            &setting::OVER_VIDEO_TOP_BAR,
             shown.top_bar,
         ),
         (
             "Switcher",
             "The reel a shortcut rolls to the track, speed, aspect ratio, crop or tone mapping picked.",
-            "over_video.track_switcher",
+            &setting::OVER_VIDEO_TRACK_SWITCHER,
             shown.track_switcher,
         ),
         (
             "Notes",
             "What a shortcut changed, like the volume. Notes on what's wrong still show.",
-            "over_video.notes",
+            &setting::OVER_VIDEO_NOTES,
             shown.notes,
         ),
     ]
     .into_iter()
-    .map(|(name, hint, key, on)| {
+    .map(|(name, hint, field, on)| {
         row(
             name,
             Some(hint.into()),
-            Switch::new(key, on).on_toggle(move |&on, _, cx| set(key, on, cx)),
+            Switch::new(field.key.as_ref(), on).on_toggle(move |&on, _, cx| set(field, on, cx)),
         )
     })
     .collect()
@@ -134,26 +135,26 @@ fn over_video_rows(s: &Settings) -> Vec<AnyElement> {
 
 /// The screensaver on or off and, on, how long the window rests first.
 fn screensaver_rows(s: &Settings) -> Vec<AnyElement> {
-    let switch = row(
-        "Screensaver",
+    let switch = row_for(
+        &setting::SCREENSAVER,
         Some(
             "Left alone in front, the window fades its buttons out and bounces its \
              logo off its edges."
                 .into(),
         ),
         Switch::new("screensaver", s.screensaver)
-            .on_toggle(|&on, _, cx| set("screensaver", on, cx)),
+            .on_toggle(|&on, _, cx| set(&setting::SCREENSAVER, on, cx)),
     );
     let after = s.screensaver.then(|| {
-        row(
-            "Start after",
+        row_for(
+            &setting::SCREENSAVER_MINUTES,
             None,
             Segmented::new(
                 "screensaver-minutes",
                 &fields::SCREENSAVER_MINUTES,
                 s.screensaver_minutes,
             )
-            .on_select(|&v, _, cx| set("screensaver_minutes", v, cx)),
+            .on_select(|&v, _, cx| set(&setting::SCREENSAVER_MINUTES, v, cx)),
         )
     });
     [switch].into_iter().chain(after).collect()
@@ -161,29 +162,29 @@ fn screensaver_rows(s: &Settings) -> Vec<AnyElement> {
 
 /// The other screens in black while a window is full screen.
 fn black_out_row(s: &Settings) -> AnyElement {
-    row(
-        "Black out other screens",
+    row_for(
+        &setting::BLACK_OUT_SCREENS,
         Some(
             "While a window is full screen. Moving the mouse onto one, or \
              clicking it, shows it until the mouse rests there."
                 .into(),
         ),
         Switch::new("black-out", s.black_out_screens)
-            .on_toggle(|&on, _, cx| set("black_out_screens", on, cx)),
+            .on_toggle(|&on, _, cx| set(&setting::BLACK_OUT_SCREENS, on, cx)),
     )
 }
 
 /// Full screen in a Space of its own, as macOS has it, or over the screen
 /// the window is on.
 fn full_screen_row(s: &Settings) -> AnyElement {
-    row(
-        "Full screen",
+    row_for(
+        &setting::FULL_SCREEN,
         Some(
             "Over the screen leaves the other screens as they are, and goes in \
              and out at once."
                 .into(),
         ),
         Segmented::new("full-screen", &fields::FULL_SCREENS, s.full_screen)
-            .on_select(|&v, _, cx| set("full_screen", v, cx)),
+            .on_select(|&v, _, cx| set(&setting::FULL_SCREEN, v, cx)),
     )
 }

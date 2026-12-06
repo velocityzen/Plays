@@ -175,7 +175,7 @@ fn measure(width: Rc<Cell<Pixels>>) -> impl IntoElement {
 /// The language at `at` in `list`, dragged by its row onto another's to
 /// take its place. While it's dragged its place is left empty.
 fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme, cx: &App) -> AnyElement {
-    let (id, key, highlight) = (list.id(), list.key(), theme.drop_highlight);
+    let (id, field, highlight) = (list.id(), list.field(), theme.drop_highlight);
     let chosen_then = chosen.to_vec();
     let elsewhere = move |dragged: &DraggedLanguage| dragged.list == list && dragged.from != at;
     let lifted = cx
@@ -208,7 +208,7 @@ fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme, cx: &Ap
                 })
                 .on_drop(move |dragged: &DraggedLanguage, _, cx| {
                     if elsewhere(dragged) {
-                        set(key, moved(&chosen_then, dragged.from, at), cx);
+                        set(field, moved(&chosen_then, dragged.from, at), cx);
                     }
                 }),
         )
@@ -218,7 +218,7 @@ fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme, cx: &Ap
 
 /// The buttons that move the language at `at` up or down, or take it off.
 fn moves(list: List, chosen: &[String], at: usize) -> impl IntoElement {
-    let key = list.key();
+    let field = list.field();
     let id = |what: &str| (SharedString::from(format!("{}-{what}", list.id())), at);
     let last = chosen.len() - 1;
     let (up, down, off) = (up(chosen, at), down(chosen, at), removed(chosen, at));
@@ -230,18 +230,18 @@ fn moves(list: List, chosen: &[String], at: usize) -> impl IntoElement {
             Button::icon(id("up"), "chevron-up")
                 .small()
                 .disabled(at == 0)
-                .on_click(move |_, _, cx| set(key, &up, cx)),
+                .on_click(move |_, _, cx| set(field, &up, cx)),
         )
         .child(
             Button::icon(id("down"), "chevron-down")
                 .small()
                 .disabled(at == last)
-                .on_click(move |_, _, cx| set(key, &down, cx)),
+                .on_click(move |_, _, cx| set(field, &down, cx)),
         )
         .child(
             Button::icon(id("remove"), "close")
                 .small()
-                .on_click(move |_, _, cx| set(key, &off, cx)),
+                .on_click(move |_, _, cx| set(field, &off, cx)),
         )
 }
 
@@ -297,7 +297,7 @@ fn language_menu(
                 .px(inset)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     shut(view, window, cx);
-                    set(list.key(), &added, cx);
+                    set(list.field(), &added, cx);
                 }))
         })
         .collect::<Vec<_>>();
@@ -307,7 +307,7 @@ fn language_menu(
         .on_action(cx.listener(move |view, _: &AddFirst, window, cx| {
             if let Some(added) = &first {
                 shut(view, window, cx);
-                set(list.key(), added, cx);
+                set(list.field(), added, cx);
             }
         }))
         .on_action(cx.listener(|view, _: &Shut, window, cx| shut(view, window, cx)))

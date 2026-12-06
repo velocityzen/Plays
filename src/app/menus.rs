@@ -23,7 +23,7 @@ use crate::api::{self, Run, Target, front_window};
 use crate::block::cast_to;
 use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::block::speed::{SPEEDS, speed_text};
-use crate::cast::{Casting, Device, Shows};
+use crate::cast::{Casting, Device, Protocol, Shows};
 use crate::files;
 use crate::media::hdr::ToneCurve;
 use crate::media::output::DeviceInfo;
@@ -811,7 +811,7 @@ fn screen_menu(outputs: &MenuState) -> Menu {
         .collect();
     let titles: Vec<String> = devices
         .iter()
-        .map(|device| told_apart(&device.name, Some(device.kind), &names))
+        .map(|device| told_apart(&device.name, Some(device.kind.name()), &names))
         .collect();
     items.extend(devices.into_iter().zip(titles).map(|(device, title)| {
         let checked = casting.is_some_and(|casting| casting.is(&device));
@@ -858,7 +858,7 @@ fn output_menu(devices: &[DeviceInfo], picked: Option<&AudioDevice>, outputs: &M
         .collect();
     let speaker_titles: Vec<String> = speakers
         .iter()
-        .map(|device| told_apart(&device.name, Some(device.kind), &names))
+        .map(|device| told_apart(&device.name, Some(device.kind.name()), &names))
         .collect();
     let mut items = vec![
         MenuItem::action("System Default", output::set_device(None))
@@ -867,7 +867,11 @@ fn output_menu(devices: &[DeviceInfo], picked: Option<&AudioDevice>, outputs: &M
     ];
     items.extend(devices.iter().map(|device| {
         let checked = here && picked.is_some_and(|picked| picked.id == device.id);
-        let title = told_apart(&device.name, output_kind(&device.id), &names);
+        let title = told_apart(
+            &device.name,
+            output_kind(&device.id).map(Protocol::name),
+            &names,
+        );
         let device = AudioDevice {
             id: device.id.clone(),
             name: device.name.clone(),
@@ -926,7 +930,11 @@ fn block_output_menu(
         let title = if followed {
             format!("{} (Follows the Screen)", device.name)
         } else {
-            told_apart(&device.name, output_kind(&device.id), &names)
+            told_apart(
+                &device.name,
+                output_kind(&device.id).map(Protocol::name),
+                &names,
+            )
         };
         let device = AudioDevice {
             id: device.id.clone(),

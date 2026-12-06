@@ -3,9 +3,10 @@
 
 use gpui::{AnyElement, Context, Window};
 
-use super::form::{group, percent_slider, row, set};
+use super::form::{group, percent_slider, row_for, set};
 use super::{Pane, SettingsView};
 use crate::progress::{self, KEEP_DAYS};
+use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
 use crate::ui::components::{Segmented, Switch};
 use crate::ui::theme::Theme;
@@ -37,40 +38,40 @@ impl Pane for PlaybackPane {
         vec![group(
             None,
             vec![
-                row(
-                    "Play files when opened",
+                row_for(
+                    &setting::AUTOPLAY,
                     None,
                     Switch::new("autoplay", s.autoplay)
-                        .on_toggle(|&on, _, cx| set("autoplay", on, cx)),
+                        .on_toggle(|&on, _, cx| set(&setting::AUTOPLAY, on, cx)),
                 ),
-                row(
-                    "Play several files",
+                row_for(
+                    &setting::SEVERAL_FILES,
                     Some(
                         "Opened or dropped at once, or a folder's: a block each, all \
                          playing, or one block playing them in turn"
                             .into(),
                     ),
                     Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)
-                        .on_select(|&v, _, cx| set("several_files", v, cx)),
+                        .on_select(|&v, _, cx| set(&setting::SEVERAL_FILES, v, cx)),
                 ),
-                row(
-                    "Play the next episode",
+                row_for(
+                    &setting::PLAY_NEXT_EPISODE,
                     Some(
                         "Once a file ends, the one in its folder numbered one more: \
                          Show 9, then Show 10"
                             .into(),
                     ),
                     Switch::new("next-episode", s.play_next_episode)
-                        .on_toggle(|&on, _, cx| set("play_next_episode", on, cx)),
+                        .on_toggle(|&on, _, cx| set(&setting::PLAY_NEXT_EPISODE, on, cx)),
                 ),
-                row(
-                    "Loop new files",
+                row_for(
+                    &setting::LOOP_BY_DEFAULT,
                     None,
                     Switch::new("loop", s.loop_by_default)
-                        .on_toggle(|&on, _, cx| set("loop_by_default", on, cx)),
+                        .on_toggle(|&on, _, cx| set(&setting::LOOP_BY_DEFAULT, on, cx)),
                 ),
-                row(
-                    "Resume files where they were left",
+                row_for(
+                    &setting::RESUME_FILES,
                     Some(
                         format!(
                             "Each opens where it was and as it was set, for {KEEP_DAYS} days since it last played"
@@ -78,37 +79,37 @@ impl Pane for PlaybackPane {
                         .into(),
                     ),
                     Switch::new("resume", s.resume_files).on_toggle(|&on, _, cx| {
-                        set("resume_files", on, cx);
+                        set(&setting::RESUME_FILES, on, cx);
                         // Stopping keeps no places behind.
                         if !on {
                             progress::forget_all(cx);
                         }
                     }),
                 ),
-                row(
-                    "Show chapters on the seek bar",
+                row_for(
+                    &setting::CHAPTER_MARKS,
                     Some("Where each chapter starts, and its name under the mouse".into()),
                     Switch::new("chapter-marks", s.chapter_marks)
-                        .on_toggle(|&on, _, cx| set("chapter_marks", on, cx)),
+                        .on_toggle(|&on, _, cx| set(&setting::CHAPTER_MARKS, on, cx)),
                 ),
-                row(
-                    "Volume for new files",
+                row_for(
+                    &setting::DEFAULT_VOLUME,
                     None,
                     percent_slider(
                         view,
                         "default-volume",
-                        "default_volume",
+                        &setting::DEFAULT_VOLUME,
                         s.default_volume(),
                     ),
                 ),
-                row(
-                    "Seek step",
+                row_for(
+                    &setting::SEEK_STEP_SECONDS,
                     Some("How far the seek shortcuts move, ← and → at first".into()),
                     Segmented::new("seek-step", &fields::SEEK_STEPS, s.seek_step_seconds)
-                        .on_select(|&v, _, cx| set("seek_step_seconds", v, cx)),
+                        .on_select(|&v, _, cx| set(&setting::SEEK_STEP_SECONDS, v, cx)),
                 ),
-                row(
-                    "Record live streams",
+                row_for(
+                    &setting::LIVE_RECORDING_MEGABYTES,
                     Some(
                         "As much as is kept to seek back and pause in, but HLS's: in the \
                          cache folder, gone as the stream closes. Opened from now on"
@@ -119,7 +120,7 @@ impl Pane for PlaybackPane {
                         &fields::LIVE_RECORDINGS,
                         s.live_recording_megabytes,
                     )
-                    .on_select(|&v, _, cx| set("live_recording_megabytes", v, cx)),
+                    .on_select(|&v, _, cx| set(&setting::LIVE_RECORDING_MEGABYTES, v, cx)),
                 ),
             ],
         )]

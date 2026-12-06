@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::*;
+use crate::settings::fields::setting;
 use crate::testing::{
     self, click, drag, drag_by, find, hold_from, open_settings, painted, press, shows,
 };
@@ -130,7 +131,7 @@ fn a_language_is_dragged_by_its_whole_row_its_place_left_empty(cx: &mut TestAppC
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     settings.simulate_resize(size(px(720.), px(1800.)));
-    settings.update(|_, cx| set("languages.subtitles", list(&["rus", "eng"]), cx));
+    settings.update(|_, cx| set(&setting::LANGUAGES_SUBTITLES, list(&["rus", "eng"]), cx));
     click(&mut settings, "pane-Subtitles");
     let row = find(&mut settings, "subtitle-languages-row-1");
     let [name] = drawn(&mut settings, "English")[..] else {
@@ -180,7 +181,7 @@ fn a_dragged_language_is_drawn_in_settings_only(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     settings.simulate_resize(size(px(720.), px(1800.)));
-    settings.update(|_, cx| set("languages.subtitles", list(&["rus", "eng"]), cx));
+    settings.update(|_, cx| set(&setting::LANGUAGES_SUBTITLES, list(&["rus", "eng"]), cx));
     click(&mut settings, "pane-Subtitles");
     let row = find(&mut settings, "subtitle-languages-row-1");
 

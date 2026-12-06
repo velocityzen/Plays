@@ -12,41 +12,40 @@ use serde_json::json;
 
 use super::SettingsView;
 use crate::api::{self, Invocation};
-use crate::settings::{Rgb, Save, Settings, fields};
+use crate::settings::fields::{self, Field};
+use crate::settings::{Rgb, Save, Settings};
 use crate::ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
 use crate::ui::theme::Theme;
 use crate::ui::theme::controls;
 use crate::ui::theme::settings::SWATCH;
 
-/// Set the setting `key` to `value` with `app.settings.set`, once the event is
+/// Set `field` to `value` with `app.settings.set`, once the event is
 /// handled, as every control does.
-pub(super) fn set(key: impl Into<String>, value: impl Serialize, cx: &mut App) {
-    let args = json!({"key": key.into(), "value": value});
+pub(super) fn set(field: &Field, value: impl Serialize, cx: &mut App) {
+    let args = json!({"key": field.key, "value": value});
     api::dispatch(Invocation::new("app.settings.set").with_args(args), cx);
 }
 
-/// Put the setting `key` back as Plays starts it out, with `app.settings.reset`.
-pub(super) fn reset(key: &str, cx: &mut App) {
+/// Put `field` back as Plays starts it out, with `app.settings.reset`.
+pub(super) fn reset(field: &Field, cx: &mut App) {
     api::dispatch(
-        Invocation::new("app.settings.reset").with_args(json!({"key": key})),
+        Invocation::new("app.settings.reset").with_args(json!({"key": field.key})),
         cx,
     );
 }
 
-/// What a slider over the setting `key` does as it moves to `value`: shows
-/// it there while dragged, without saving, and sets it once let go.
-pub(super) fn slide(key: &'static str, value: impl Serialize, slide: Slide, cx: &mut App) {
+/// What a slider over `field` does as it moves to `value`: shows it there
+/// while dragged, without saving, and sets it once let go.
+pub(super) fn slide(field: &Field, value: impl Serialize, slide: Slide, cx: &mut App) {
     if slide == Slide::End {
-        set(key, value, cx);
+        set(field, value, cx);
         return;
     }
     let Ok(value) = serde_json::to_value(value) else {
         return;
     };
     Settings::update(cx, Save::Later, |settings| {
-        if let Some(field) = fields::find(key, &[])
-            && let Ok(moved) = fields::with(settings, &field, value, &[])
-        {
+        if let Ok(moved) = fields::with(settings, field, value, &[]) {
             *settings = moved;
         }
     });
@@ -70,24 +69,31 @@ pub(super) fn row(
     FormRow::new(label, control).hint(hint).into_any_element()
 }
 
-/// A slider over the setting `key`, from none to all, shown as a
-/// percentage.
+/// A row for `field`, labeled with its title.
+pub(super) fn row_for(
+    field: &'static Field,
+    hint: Option<SharedString>,
+    control: impl IntoElement,
+) -> AnyElement {
+    row(field.title.as_ref(), hint, control)
+}
+
+/// A slider over `field`, from none to all, shown as a percentage.
 pub(super) fn percent_slider(
     view: &mut SettingsView,
     id: &'static str,
-    key: &'static str,
+    field: &'static Field,
     value: f32,
 ) -> AnyElement {
-    range_slider(view, id, key, value, 0.0..=1.0, 100.0)
+    range_slider(view, id, field, value, 0.0..=1.0, 100.0)
 }
 
-/// A slider over the setting `key`, across `range`, shown as a
-/// percentage, that moves in steps of `1 / steps` so it lands on round
-/// numbers.
+/// A slider over `field`, across `range`, shown as a percentage, that
+/// moves in steps of `1 / steps` so it lands on round numbers.
 pub(super) fn range_slider(
     view: &mut SettingsView,
     id: &'static str,
-    key: &'static str,
+    field: &'static Field,
     value: f32,
     range: RangeInclusive<f32>,
     steps: f32,
@@ -97,7 +103,7 @@ pub(super) fn range_slider(
     labeled_slider(
         Slider::new(id, position, view.drag(id)).on_change(move |event, _, cx| {
             let value = ((low + event.value * (high - low)) * steps).round() / steps;
-            slide(key, value, event.slide, cx);
+            slide(field, value, event.slide, cx);
         }),
         format!("{}%", (value * 100.0).round()),
     )
@@ -108,11 +114,10 @@ pub(super) fn labeled_slider(slider: Slider, value: String) -> AnyElement {
     LabeledSlider::new(slider, value).into_any_element()
 }
 
-/// A row of `colors` to pick one from, `selected` ringed, for the setting
-/// `key`.
+/// A row of `colors` to pick one from, `selected` ringed, for `field`.
 pub(super) fn swatches(
     id: &'static str,
-    key: &'static str,
+    field: &'static Field,
     colors: &'static [(Rgb, &str)],
     selected: Rgb,
     theme: &Theme,
@@ -143,7 +148,7 @@ pub(super) fn swatches(
                         .border_color(theme.border)
                         .bg(rgb(color.0)),
                 )
-                .on_click(move |_, _, cx| set(key, color, cx))
+                .on_click(move |_, _, cx| set(field, color, cx))
         }))
         .into_any_element()
 }

@@ -15,8 +15,8 @@ use super::open;
 use super::sound_to_airplay::forget_tv;
 use crate::api::{self, Invocation};
 use crate::app::AudioEngine;
-use crate::cast::airplay::{AirPlayTarget, KIND};
-use crate::cast::{AppPairings, Casting, Pairings};
+use crate::cast::airplay::AirPlayTarget;
+use crate::cast::{AppPairings, Casting, Pairings, Protocol};
 use crate::media::output::DeviceInfo;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
@@ -203,7 +203,7 @@ fn a_tv_asks_for_the_pin_it_shows_once_and_a_wrong_one_has_it_show_another(
     let device = tv.device();
     let on_block = |command: &str| {
         Invocation::new(command)
-            .with_args(json!({"device": device.id, "kind": KIND}))
+            .with_args(json!({"device": device.id, "kind": Protocol::AirPlay}))
             .on_block(name.clone())
     };
     cx.update(|_, cx| api::record(cx));
@@ -613,7 +613,7 @@ fn cast_block(
             player_window.blocks[at].read(cx).id().to_string()
         })
         .unwrap();
-    let args = json!({"device": device.id, "kind": KIND});
+    let args = json!({"device": device.id, "kind": Protocol::AirPlay});
     let invocation = Invocation::new("cast.to").with_args(args).on_block(name);
     TestAppContext::update(cx, |cx| api::run(invocation, cx)).expect("cast.to");
 }

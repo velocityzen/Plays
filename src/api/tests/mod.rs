@@ -180,11 +180,11 @@ fn what_menus_and_controls_send_is_what_their_commands_take() {
     use super::commands::{output, playback, video, window};
     use crate::block::framing::{ASPECT_RATIOS, CROPS};
     use crate::block::{cast_to, pair_and_cast};
-    use crate::cast::target::{Device, Shows};
+    use crate::cast::target::{Device, Protocol, Shows};
     use crate::settings::AudioDevice;
 
     let tv = Device {
-        kind: "Chromecast",
+        kind: Protocol::Chromecast,
         id: "living-room".into(),
         name: "Living Room".into(),
         shows: Shows::Video,

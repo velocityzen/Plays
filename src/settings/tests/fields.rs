@@ -35,7 +35,7 @@ fn every_setting_the_file_keeps_has_a_key() {
     keys.sort();
     assert_eq!(keys, kept);
 
-    let protocols = all(&["Chromecast", "DLNA"]);
+    let protocols = all(&[Protocol::Chromecast, Protocol::Dlna]);
     let looking: Vec<(&str, &str, &str)> = protocols[protocols.len() - 2..]
         .iter()
         .map(|field| (field.key.as_ref(), field.title.as_ref(), field.pane))
@@ -54,7 +54,7 @@ fn takes_what_the_window_offers() {
     let settings = Settings::default();
     let fonts = ["Menlo".to_owned()];
     let set = |key: &str, value: Value| {
-        let field = find(key, &["Chromecast"]).unwrap();
+        let field = find(key, &[Protocol::Chromecast]).unwrap();
         with(&settings, &field, value, &fonts).unwrap()
     };
     assert!(!set("autoplay", json!(false)).autoplay);
@@ -122,8 +122,8 @@ fn takes_what_the_window_offers() {
     let keys = set("hotkeys", json!({"block.playback.play_pause": ["alt-p"]})).hotkeys;
     assert_eq!(keys.keys("block.playback.play_pause"), ["alt-p"]);
     let looking = set("casting.look_with.Chromecast", json!(false)).casting;
-    assert!(!looking.looks_with("Chromecast"));
-    assert!(looking.looks_with("DLNA"), "the others left be");
+    assert!(!looking.looks_with(Protocol::Chromecast));
+    assert!(looking.looks_with(Protocol::Dlna), "the others left be");
     let unset = set("screenshots.folder", Value::Null);
     assert_eq!(unset.screenshots.folder, None::<PathBuf>);
     assert_eq!(
@@ -270,7 +270,7 @@ fn reads_a_setting_by_its_key() {
     settings
         .casting
         .look_with
-        .insert("Chromecast".into(), false);
+        .insert(Protocol::Chromecast, false);
     assert_eq!(get(&settings, "casting.look_with.Chromecast"), json!(false));
 }
 
@@ -278,12 +278,12 @@ fn reads_a_setting_by_its_key() {
 fn tells_which_settings_differ_in_their_order() {
     let old = Settings::default();
     let mut new = old.clone();
-    assert!(changed(&old, &new, &["Chromecast"]).is_empty());
+    assert!(changed(&old, &new, &[Protocol::Chromecast]).is_empty());
     new.subtitles.size += 1.0;
     new.autoplay = !new.autoplay;
-    new.casting.look_with.insert("Chromecast".into(), false);
+    new.casting.look_with.insert(Protocol::Chromecast, false);
     assert_eq!(
-        changed(&old, &new, &["Chromecast"]),
+        changed(&old, &new, &[Protocol::Chromecast]),
         ["autoplay", "subtitles.size", "casting.look_with.Chromecast"]
     );
     assert_eq!(

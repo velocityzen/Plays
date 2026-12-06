@@ -697,7 +697,7 @@ fn screen(id: u32, name: &str) -> Screen {
 
 fn tv(id: &str, name: &str) -> Device {
     Device {
-        kind: "Fake",
+        kind: Protocol::Fake,
         id: id.into(),
         name: name.into(),
         shows: Shows::Video,
@@ -816,7 +816,7 @@ fn checks_the_device_the_block_in_front_casts_to_instead() {
 #[test]
 fn a_device_found_by_two_protocols_shows_as_two() {
     let dlna = |id: &str, name: &str| Device {
-        kind: "DLNA",
+        kind: Protocol::Dlna,
         ..speaker(id, name)
     };
     // The Phantom as an AirPlay speaker, an output, and with DLNA, a

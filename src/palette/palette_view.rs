@@ -23,6 +23,7 @@ use super::palette::{Line, Listing, Palette, Pick};
 use super::places::{self, Place};
 use crate::api::commands::settings::protocols;
 use crate::api::{self, Invocation, Spec, Target};
+use crate::cast::Protocol;
 use crate::hotkeys;
 use crate::recents;
 use crate::settings::Settings;
@@ -95,7 +96,7 @@ impl Lookup for App {
         recents::FILES.list(self)
     }
 
-    fn protocols(&self) -> Vec<&'static str> {
+    fn protocols(&self) -> Vec<Protocol> {
         protocols(self)
     }
 

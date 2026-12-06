@@ -18,9 +18,10 @@ use super::block::{Block, BlockEvent};
 use crate::api::Run;
 use crate::app::{Held, hold_receiver, output_kind};
 use crate::block::framing::Adjustments;
-use crate::cast::airplay;
 use crate::cast::target::FOLLOW_POLL;
-use crate::cast::{Casting, Changes, Device, Error, Link, Phase, Request, Shows, SubtitleChoice};
+use crate::cast::{
+    Casting, Changes, Device, Error, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
+};
 use crate::media::Source;
 use crate::media::decoder::MediaInfo;
 use crate::media::details::VideoDetails;
@@ -140,7 +141,7 @@ impl Block {
         self.playback.let_go_of_cast();
         // A receiver plays one thing at a time: outputs playing through it
         // let go of it first, rather than take it back from the cast.
-        let held = if device.kind == airplay::KIND {
+        let held = if device.kind == Protocol::AirPlay {
             hold_receiver(&device.id, cx)
         } else {
             None

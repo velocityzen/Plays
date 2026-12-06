@@ -3,8 +3,9 @@
 
 use gpui::{AnyElement, Context, Window};
 
-use super::form::{group, row, set};
+use super::form::{group, row_for, set};
 use super::{Pane, SettingsView};
+use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
 use crate::ui::components::{Segmented, Switch};
 use crate::ui::theme::Theme;
@@ -37,20 +38,20 @@ impl Pane for MusicPane {
         vec![group(
             None,
             vec![
-                row(
-                    "Visualizer",
+                row_for(
+                    &setting::MUSIC_MODE_VISUALIZER,
                     Some("What plays behind an audio file's cover".into()),
                     Segmented::new("visualizer", &fields::VISUALIZERS, mode.visualizer)
-                        .on_select(|&v, _, cx| set("music_mode.visualizer", v, cx)),
+                        .on_select(|&v, _, cx| set(&setting::MUSIC_MODE_VISUALIZER, v, cx)),
                 ),
-                row(
-                    "Show quality",
+                row_for(
+                    &setting::MUSIC_MODE_SHOW_QUALITY,
                     Some(
                         "Its codec, bits, sample rate, channels and bit rate, under its tags"
                             .into(),
                     ),
                     Switch::new("show-quality", mode.show_quality)
-                        .on_toggle(|&on, _, cx| set("music_mode.show_quality", on, cx)),
+                        .on_toggle(|&on, _, cx| set(&setting::MUSIC_MODE_SHOW_QUALITY, on, cx)),
                 ),
             ],
         )]

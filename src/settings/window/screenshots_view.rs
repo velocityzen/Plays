@@ -3,9 +3,10 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, PathPromptOptions, SharedString, Window, div};
 
-use super::form::{group, labeled_slider, row, set, slide};
+use super::form::{group, labeled_slider, row_for, set, slide};
 use super::{Pane, SettingsView};
 use crate::files;
+use crate::settings::fields::setting;
 use crate::settings::{
     JPEG_QUALITY_RANGE, ScreenshotFormat, ScreenshotHdr, ScreenshotSettings, Settings, fields,
 };
@@ -39,17 +40,21 @@ impl Pane for ScreenshotsPane {
         let shots = &s.screenshots;
         let jpeg = shots.format == ScreenshotFormat::Jpeg;
         let mut saving = vec![
-            row("Folder", Some(folder_text(shots)), folder_buttons(shots)),
-            row(
-                "Format",
+            row_for(
+                &setting::SCREENSHOTS_FOLDER,
+                Some(folder_text(shots)),
+                folder_buttons(shots),
+            ),
+            row_for(
+                &setting::SCREENSHOTS_FORMAT,
                 None,
                 Segmented::new("screenshot-format", &fields::FORMATS, shots.format)
-                    .on_select(|&v, _, cx| set("screenshots.format", v, cx)),
+                    .on_select(|&v, _, cx| set(&setting::SCREENSHOTS_FORMAT, v, cx)),
             ),
         ];
         if jpeg {
-            saving.push(row(
-                "JPEG quality",
+            saving.push(row_for(
+                &setting::SCREENSHOTS_JPEG_QUALITY,
                 Some("Higher keeps more detail in bigger files.".into()),
                 quality_slider(view, shots.jpeg_quality()),
             ));
@@ -59,14 +64,14 @@ impl Pane for ScreenshotsPane {
             group(
                 Some("Picture"),
                 vec![
-                    row(
-                        "Subtitles",
+                    row_for(
+                        &setting::SCREENSHOTS_SUBTITLES,
                         Some("Draw in the subtitles showing.".into()),
                         Switch::new("screenshot-subtitles", shots.subtitles)
-                            .on_toggle(|&on, _, cx| set("screenshots.subtitles", on, cx)),
+                            .on_toggle(|&on, _, cx| set(&setting::SCREENSHOTS_SUBTITLES, on, cx)),
                     ),
-                    row(
-                        "HDR video",
+                    row_for(
+                        &setting::SCREENSHOTS_HDR,
                         Some(
                             if jpeg {
                                 "JPEGs are always SDR: HDR10, HLG and Dolby Vision are saved as \
@@ -84,7 +89,7 @@ impl Pane for ScreenshotsPane {
                             if jpeg { ScreenshotHdr::Sdr } else { shots.hdr },
                         )
                         .disabled(jpeg)
-                        .on_select(|&v, _, cx| set("screenshots.hdr", v, cx)),
+                        .on_select(|&v, _, cx| set(&setting::SCREENSHOTS_HDR, v, cx)),
                     ),
                 ],
             ),
@@ -119,8 +124,9 @@ fn folder_buttons(shots: &ScreenshotSettings) -> impl IntoElement {
         })
         .when(chosen, |this| {
             this.child(
-                Button::new("screenshot-folder-default", "Use Pictures")
-                    .on_click(|_, _, cx| set("screenshots.folder", serde_json::Value::Null, cx)),
+                Button::new("screenshot-folder-default", "Use Pictures").on_click(|_, _, cx| {
+                    set(&setting::SCREENSHOTS_FOLDER, serde_json::Value::Null, cx)
+                }),
             )
         })
         .child(
@@ -141,7 +147,8 @@ fn choose_folder(cx: &mut App) {
         if let Ok(Ok(Some(paths))) = picked.await
             && let Some(folder) = paths.into_iter().next()
         {
-            cx.update(|cx| set("screenshots.folder", folder, cx)).ok();
+            cx.update(|cx| set(&setting::SCREENSHOTS_FOLDER, folder, cx))
+                .ok();
         }
     })
     .detach();
@@ -158,7 +165,7 @@ fn quality_slider(view: &mut SettingsView, value: u8) -> AnyElement {
     labeled_slider(
         Slider::new(id, position, view.drag(id)).on_change(move |event, _, cx| {
             let quality = (low + event.value * (high - low)).round() as u8;
-            slide("screenshots.jpeg_quality", quality, event.slide, cx);
+            slide(&setting::SCREENSHOTS_JPEG_QUALITY, quality, event.slide, cx);
         }),
         value.to_string(),
     )

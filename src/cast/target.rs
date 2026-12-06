@@ -6,6 +6,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use stream_server::{Profile, Segments, SubtitleSource};
 
 use crate::settings::SubtitleStyle;
@@ -13,6 +14,48 @@ use crate::settings::SubtitleStyle;
 /// How often a device is asked where it is while a picture here follows
 /// its sound.
 pub const FOLLOW_POLL: Duration = Duration::from_millis(100);
+
+/// A protocol Plays casts with, in the order of its name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum Protocol {
+    AirPlay,
+    Chromecast,
+    #[serde(rename = "DLNA")]
+    Dlna,
+    /// For tests: `fake`'s devices.
+    #[cfg(test)]
+    Fake,
+}
+
+impl Protocol {
+    /// What Settings and the commands call it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AirPlay => "AirPlay",
+            Self::Chromecast => "Chromecast",
+            Self::Dlna => "DLNA",
+            #[cfg(test)]
+            Self::Fake => "Fake",
+        }
+    }
+
+    /// What it finds, as Settings say.
+    pub const fn finds(self) -> &'static str {
+        match self {
+            Self::AirPlay => "Apple TVs and TVs with AirPlay",
+            Self::Chromecast => "Chromecasts, Google TVs and Nest speakers",
+            Self::Dlna => "TVs and speakers that play from the network",
+            #[cfg(test)]
+            Self::Fake => "fake devices",
+        }
+    }
+}
+
+impl fmt::Display for Protocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
 
 /// What a device shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,8 +69,8 @@ pub enum Shows {
 /// A device found on the network.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
-    /// Its protocol's name, such as "Chromecast", which is its target's.
-    pub kind: &'static str,
+    /// Its protocol, which is its target's.
+    pub kind: Protocol,
     /// Its id among its protocol's devices, which stays as its address
     /// changes.
     pub id: String,
@@ -47,8 +90,8 @@ impl Device {
 
 /// A protocol: the devices it finds, and how to reach them.
 pub trait Target: Send + Sync {
-    /// Its name, which its devices have as their `kind`.
-    fn kind(&self) -> &'static str;
+    /// Its protocol, which its devices have as their `kind`.
+    fn kind(&self) -> Protocol;
 
     /// The devices found so far. Finding them goes on in the background,
     /// so this only says what has been found.
@@ -201,3 +244,7 @@ pub trait Session: Send {
     /// What it is doing now; `Error::Gone` once it's gone.
     fn status(&mut self) -> Result<Status, Error>;
 }
+
+#[cfg(test)]
+#[path = "tests/target.rs"]
+mod tests;

@@ -7,11 +7,12 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, Window, div};
 
-use super::form::{group, row, set};
+use super::form::{group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::app::{AudioEngine, airplay_id, forget_receiver};
-use crate::cast::{AppPairings, Casting, Device, Looking, Shows, airplay};
+use crate::cast::{AppPairings, Casting, Device, Looking, Protocol, Shows};
 use crate::media::output::DeviceInfo;
+use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
 use crate::ui::components::{Button, Switch};
 use crate::ui::sentence::capitalized;
@@ -44,28 +45,29 @@ impl Pane for CastingPane {
         let protocols = Casting::protocols(cx);
         let looking = protocols
             .iter()
-            .any(|(_, _, looking)| *looking != Looking::Off);
+            .any(|(_, looking)| *looking != Looking::Off);
         let switches = protocols
             .into_iter()
-            .map(|(kind, finds, looking)| {
+            .map(|(protocol, looking)| {
                 let hint = match looking {
                     Looking::Failed(why) => capitalized(&why),
-                    Looking::Off | Looking::On => finds.to_owned(),
+                    Looking::Off | Looking::On => protocol.finds().to_owned(),
                 };
                 row(
-                    kind,
+                    protocol.name(),
                     Some(hint.into()),
                     div()
-                        .debug_selector(move || format!("look-with-{kind}"))
+                        .debug_selector(move || format!("look-with-{protocol}"))
                         .child(
-                            Switch::new(kind, s.casting.looks_with(kind))
-                                .on_toggle(move |&on, _, cx| set(fields::look_with(kind), on, cx)),
+                            Switch::new(protocol.name(), s.casting.looks_with(protocol)).on_toggle(
+                                move |&on, _, cx| set(&fields::looking_with(protocol), on, cx),
+                            ),
                         ),
                 )
             })
             .collect();
 
-        let airplay_looks = s.casting.looks_with(airplay::KIND);
+        let airplay_looks = s.casting.looks_with(Protocol::AirPlay);
         let mut found: Vec<AnyElement> = found_devices(
             Casting::devices(cx),
             AudioEngine::devices(cx),
@@ -83,7 +85,7 @@ impl Pane for CastingPane {
                 .debug_selector(move || tag)
                 .child(row(
                     name,
-                    Some(kind.into()),
+                    Some(kind.name().into()),
                     div()
                         .flex_none()
                         .text_sm()
@@ -108,8 +110,8 @@ impl Pane for CastingPane {
             found.push(row(label, Some(hint.into()), div()));
         }
 
-        let subtitles = row(
-            "Always draw text subtitles into the video",
+        let subtitles = row_for(
+            &setting::CASTING_DRAW_TEXT_SUBTITLES,
             Some(
                 "Places and styles them as here, re-encoding the video for them. Styled ones \
                  (ASS, SSA), and any to a DLNA TV, are drawn in anyway, as they are where it's \
@@ -118,7 +120,7 @@ impl Pane for CastingPane {
             ),
             div().debug_selector(|| "draw-text-subtitles".into()).child(
                 Switch::new("draw-text-subtitles", s.casting.draw_text_subtitles)
-                    .on_toggle(|&on, _, cx| set("casting.draw_text_subtitles", on, cx)),
+                    .on_toggle(|&on, _, cx| set(&setting::CASTING_DRAW_TEXT_SUBTITLES, on, cx)),
             ),
         );
         let mut groups = vec![
@@ -169,7 +171,7 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<AnyElement> {
 #[derive(Clone, PartialEq, Debug)]
 struct Found {
     name: String,
-    kind: &'static str,
+    kind: Protocol,
     shows: Shows,
 }
 
@@ -182,7 +184,7 @@ fn found_devices(devices: &[Device], outputs: &[DeviceInfo], airplay_looks: bool
     let cast_to = |id: &str| {
         devices
             .iter()
-            .any(|device| device.kind == airplay::KIND && device.id == id)
+            .any(|device| device.kind == Protocol::AirPlay && device.id == id)
     };
     let speakers = outputs
         .iter()
@@ -191,7 +193,7 @@ fn found_devices(devices: &[Device], outputs: &[DeviceInfo], airplay_looks: bool
             let id = airplay_id(&output.id)?;
             (!cast_to(id)).then(|| Found {
                 name: output.name.clone(),
-                kind: airplay::KIND,
+                kind: Protocol::AirPlay,
                 shows: Shows::Sound,
             })
         });

@@ -14,6 +14,7 @@ pub use subtitles::{
     SubtitleStyle, SubtitleWeight,
 };
 
+use crate::cast::Protocol;
 use crate::files::{self, Folder};
 use crate::hotkeys::Hotkeys;
 use crate::media::picture::Tone;
@@ -474,9 +475,9 @@ impl Default for AudioOutputSettings {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CastingSettings {
-    /// Each protocol turned on or off, by its name ("Chromecast", "DLNA").
-    /// One left out is on.
-    pub look_with: BTreeMap<String, bool>,
+    /// Each protocol turned on or off, kept by its name ("Chromecast",
+    /// "DLNA"). One left out is on.
+    pub look_with: BTreeMap<Protocol, bool>,
     /// Text subtitles are always drawn into the video, placed and styled as
     /// here, even where it would go as it is: it's re-encoded for them.
     /// They're drawn in anyway where it's re-encoded, and where the device
@@ -486,8 +487,8 @@ pub struct CastingSettings {
 }
 
 impl CastingSettings {
-    pub fn looks_with(&self, protocol: &str) -> bool {
-        self.look_with.get(protocol).copied().unwrap_or(true)
+    pub fn looks_with(&self, protocol: Protocol) -> bool {
+        self.look_with.get(&protocol).copied().unwrap_or(true)
     }
 }
 

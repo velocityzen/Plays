@@ -15,9 +15,9 @@ use super::open;
 use crate::api::{self, Invocation, Target};
 use crate::block::Block;
 use crate::block::CAST_POLL;
-use crate::cast::fake::{Call, FakeTarget, KIND};
+use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::{Load, State};
-use crate::cast::{Casting, Device, Shows};
+use crate::cast::{Casting, Device, Protocol, Shows};
 use crate::media::tracks::TrackKind;
 use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
@@ -164,7 +164,7 @@ fn the_cast_command_plays_on_a_device_found_by_its_id(cx: &mut TestAppContext) {
     );
     assert_eq!(casting(&mut cx), Ok(serde_json::Value::Null));
     // Its kind in any case.
-    let kind = KIND.to_uppercase();
+    let kind = Protocol::Fake.name().to_uppercase();
     assert_eq!(
         run(json!({"device": tv.id, "kind": kind}), &mut cx),
         Ok(serde_json::Value::Null)
@@ -178,13 +178,13 @@ fn the_cast_command_plays_on_a_device_found_by_its_id(cx: &mut TestAppContext) {
     );
     assert_eq!(
         casting(&mut cx),
-        Ok(json!({"id": tv.id, "kind": KIND, "name": "Living Room"}))
+        Ok(json!({"id": tv.id, "kind": Protocol::Fake, "name": "Living Room"}))
     );
     // Cast to already: still by its id while it isn't found, its protocol
     // turned off.
     cx.update(|_, cx| {
         Settings::update(cx, Save::Later, |s| {
-            s.casting.look_with.insert(KIND.to_owned(), false);
+            s.casting.look_with.insert(Protocol::Fake, false);
         })
     });
     cx.run_until_parked();
@@ -270,7 +270,10 @@ fn a_name_too_long_for_the_menu_is_cut_short_with_an_ellipsis(cx: &mut TestAppCo
     );
     assert!(at.right() <= row.right(), "inside its row");
     // The kind beside it still shows whole.
-    let kinds: Vec<_> = lines.iter().filter(|(text, _)| text == KIND).collect();
+    let kinds: Vec<_> = lines
+        .iter()
+        .filter(|(text, _)| text == Protocol::Fake.name())
+        .collect();
     assert_eq!(kinds.len(), 2, "both devices say theirs");
     assert!(kinds.iter().all(|(_, at)| at.right() <= row.right()));
 }
@@ -292,7 +295,7 @@ fn picking_a_device_plays_the_file_there_from_where_it_is_and_pauses_the_block(
     assert_eq!(
         cx.update(|_, cx| api::recorded(cx)),
         [Invocation::new("cast.to")
-            .with_args(json!({"device": tv.id, "kind": KIND}))
+            .with_args(json!({"device": tv.id, "kind": Protocol::Fake}))
             .on_block(name)],
         "the menu casts the block with cast.to"
     );
@@ -607,7 +610,7 @@ fn turning_its_protocol_off_leaves_a_cast_going(cx: &mut TestAppContext) {
 
     cx.update(|_, cx| {
         Settings::update(cx, Save::Later, |s| {
-            s.casting.look_with.insert(KIND.to_owned(), false);
+            s.casting.look_with.insert(Protocol::Fake, false);
         })
     });
     cx.run_until_parked();

@@ -41,7 +41,7 @@ pub(crate) use windows::{
 };
 
 use crate::api::{self, Invocation};
-use crate::cast::{self, AppPairings, Casting, Pairings, Protocol};
+use crate::cast::{self, AppPairings, Casting, Looker, Pairings};
 use crate::files::{self, Folder};
 use crate::media::{Source, picture};
 use crate::player_window::PlayerWindowHandle;
@@ -110,7 +110,7 @@ fn set_up(
     cx: &mut App,
     settings: Settings,
     audio: fn(&mut App),
-    protocols: fn(Arc<Pairings>) -> Vec<Protocol>,
+    protocols: fn(Arc<Pairings>) -> Vec<Looker>,
 ) {
     let [sdr_gamma, hdr_gamma] = settings.gamma();
     picture::set_gamma(sdr_gamma, hdr_gamma);

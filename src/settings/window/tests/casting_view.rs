@@ -1,6 +1,6 @@
 use super::*;
 
-fn device(kind: &'static str, id: &str, name: &str, shows: Shows) -> Device {
+fn device(kind: Protocol, id: &str, name: &str, shows: Shows) -> Device {
     Device {
         kind,
         id: id.into(),
@@ -19,7 +19,7 @@ fn output(id: &str, name: &str) -> DeviceInfo {
     }
 }
 
-fn listed(found: &[Found]) -> Vec<(&str, &str, Shows)> {
+fn listed(found: &[Found]) -> Vec<(&str, Protocol, Shows)> {
     found
         .iter()
         .map(|device| (device.name.as_str(), device.kind, device.shows))
@@ -29,8 +29,8 @@ fn listed(found: &[Found]) -> Vec<(&str, &str, Shows)> {
 #[test]
 fn a_device_found_by_two_protocols_is_listed_with_each() {
     let devices = [
-        device(airplay::KIND, "tv", "Beamer", Shows::Video),
-        device("DLNA", "uuid-1", "Phantom", Shows::Sound),
+        device(Protocol::AirPlay, "tv", "Beamer", Shows::Video),
+        device(Protocol::Dlna, "uuid-1", "Phantom", Shows::Sound),
     ];
     // This computer's speakers, the Phantom over AirPlay, and the Apple
     // TV, which plays sound too.
@@ -42,16 +42,16 @@ fn a_device_found_by_two_protocols_is_listed_with_each() {
     assert_eq!(
         listed(&found_devices(&devices, &outputs, true)),
         [
-            ("Beamer", airplay::KIND, Shows::Video),
-            ("Phantom", airplay::KIND, Shows::Sound),
-            ("Phantom", "DLNA", Shows::Sound),
+            ("Beamer", Protocol::AirPlay, Shows::Video),
+            ("Phantom", Protocol::AirPlay, Shows::Sound),
+            ("Phantom", Protocol::Dlna, Shows::Sound),
         ]
     );
     assert_eq!(
         listed(&found_devices(&devices, &outputs, false)),
         [
-            ("Beamer", airplay::KIND, Shows::Video),
-            ("Phantom", "DLNA", Shows::Sound),
+            ("Beamer", Protocol::AirPlay, Shows::Video),
+            ("Phantom", Protocol::Dlna, Shows::Sound),
         ],
         "AirPlay's speakers, while AirPlay looks"
     );

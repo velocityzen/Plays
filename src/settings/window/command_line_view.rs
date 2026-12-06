@@ -6,11 +6,12 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};
 
-use super::form::{group, row, set};
+use super::form::{group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::api::socket::NotListening;
 use crate::api::{self, Invocation};
 use crate::settings::Settings;
+use crate::settings::fields::setting;
 use crate::ui::components::{Button, Switch};
 use crate::ui::theme::Theme;
 use crate::ui::theme::settings::COMMAND_LINE_COLOR;
@@ -38,8 +39,8 @@ impl Pane for CommandLinePane {
         _: &mut Window,
         cx: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
-        let mut rows = vec![row(
-            "Allow control from the command line",
+        let mut rows = vec![row_for(
+            &setting::COMMAND_LINE_CONTROL,
             Some(
                 "Lets plays in a terminal, and scripts, run any command, list the \
                  windows and blocks, and hear what changes. Any program of yours \
@@ -48,7 +49,7 @@ impl Pane for CommandLinePane {
                     .into(),
             ),
             Switch::new("command-line-control", s.command_line_control)
-                .on_toggle(|&on, _, cx| set("command_line_control", on, cx)),
+                .on_toggle(|&on, _, cx| set(&setting::COMMAND_LINE_CONTROL, on, cx)),
         )];
         if let Some(why) = cx
             .try_global::<NotListening>()

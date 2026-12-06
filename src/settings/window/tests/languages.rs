@@ -81,6 +81,6 @@ fn each_list_is_its_own_setting() {
     settings.languages.subtitles = list(&["eng", "fre"]);
     assert_eq!(List::Audio.of(&settings), ["jpn"]);
     assert_eq!(List::Subtitles.of(&settings), ["eng", "fre"]);
-    assert_ne!(List::Audio.key(), List::Subtitles.key());
+    assert_ne!(List::Audio.field().key, List::Subtitles.field().key);
     assert_ne!(List::Audio.id(), List::Subtitles.id());
 }

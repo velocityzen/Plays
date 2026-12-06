@@ -28,7 +28,7 @@ use stream_server::Server;
 
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
 pub use pairings::{AppPairings, Pairings};
-pub use target::{Device, Error, Shows, Target};
+pub use target::{Device, Error, Protocol, Shows, Target};
 
 use crate::settings::Settings;
 
@@ -67,52 +67,38 @@ fn let_go(target: Arc<dyn Target>) {
     }
 }
 
-/// A protocol Plays casts with: its name, what it finds, and how it starts
-/// looking for them.
-pub struct Protocol {
-    /// Its devices' `kind`, and what Settings call it.
-    pub kind: &'static str,
-    /// What it finds, as Settings say.
-    pub finds: &'static str,
+/// A protocol Plays casts with, and how it starts looking for devices.
+pub struct Looker {
+    pub protocol: Protocol,
     start: Box<dyn Fn() -> Result<Arc<dyn Target>, String>>,
 }
 
-impl Protocol {
+impl Looker {
     pub fn new(
-        kind: &'static str,
-        finds: &'static str,
+        protocol: Protocol,
         start: impl Fn() -> Result<Arc<dyn Target>, String> + 'static,
     ) -> Self {
         Self {
-            kind,
-            finds,
+            protocol,
             start: Box::new(start),
         }
     }
 }
 
 /// The protocols Plays casts with, AirPlay connecting as `pairings` say.
-pub fn protocols(pairings: Arc<Pairings>) -> Vec<Protocol> {
+pub fn protocols(pairings: Arc<Pairings>) -> Vec<Looker> {
     vec![
-        Protocol::new(
-            chromecast::KIND,
-            "Chromecasts, Google TVs and Nest speakers",
-            || {
-                let target = chromecast::ChromecastTarget::start()
-                    .map_err(|err| format!("can't look for Cast devices: {err}"))?;
-                Ok(Arc::new(target))
-            },
-        ),
-        Protocol::new(
-            dlna::KIND,
-            "TVs and speakers that play from the network",
-            || {
-                let target = dlna::DlnaTarget::start()
-                    .map_err(|err| format!("can't look for DLNA renderers: {err}"))?;
-                Ok(Arc::new(target))
-            },
-        ),
-        Protocol::new(airplay::KIND, "Apple TVs and TVs with AirPlay", move || {
+        Looker::new(Protocol::Chromecast, || {
+            let target = chromecast::ChromecastTarget::start()
+                .map_err(|err| format!("can't look for Cast devices: {err}"))?;
+            Ok(Arc::new(target))
+        }),
+        Looker::new(Protocol::Dlna, || {
+            let target = dlna::DlnaTarget::start()
+                .map_err(|err| format!("can't look for DLNA renderers: {err}"))?;
+            Ok(Arc::new(target))
+        }),
+        Looker::new(Protocol::AirPlay, move || {
             let target = airplay::AirPlayTarget::start(Arc::clone(&pairings))
                 .map_err(|err| format!("can't look for AirPlay receivers: {err}"))?;
             Ok(Arc::new(target))
@@ -132,7 +118,7 @@ pub enum Looking {
 
 /// A protocol, and its target while it's on: looking, or why it can't.
 struct Kept {
-    protocol: Protocol,
+    looker: Looker,
     target: Option<Result<Arc<dyn Target>, String>>,
 }
 
@@ -166,11 +152,11 @@ impl Casting {
     /// None of `protocols` looking yet, until `look_as_set`. The stream
     /// server listens on every interface, over IPv4 and IPv6, as devices
     /// are elsewhere on the network.
-    pub fn new(protocols: Vec<Protocol>) -> Self {
-        let kept = protocols
+    pub fn new(lookers: Vec<Looker>) -> Self {
+        let kept = lookers
             .into_iter()
-            .map(|protocol| Kept {
-                protocol,
+            .map(|looker| Kept {
+                looker,
                 target: None,
             })
             .collect();
@@ -187,9 +173,7 @@ impl Casting {
             .map(|target| {
                 let again = Arc::clone(&target);
                 Kept {
-                    protocol: Protocol::new(target.kind(), "fake devices", move || {
-                        Ok(Arc::clone(&again))
-                    }),
+                    looker: Looker::new(target.kind(), move || Ok(Arc::clone(&again))),
                     target: Some(Ok(target)),
                 }
             })
@@ -220,20 +204,20 @@ impl Casting {
         if casting
             .protocols
             .iter()
-            .all(|kept| kept.target.is_some() == set.looks_with(kept.protocol.kind))
+            .all(|kept| kept.target.is_some() == set.looks_with(kept.looker.protocol))
         {
             return;
         }
         let set = set.clone();
         cx.update_global::<Self, _>(|casting, _| {
             for kept in &mut casting.protocols {
-                let on = set.looks_with(kept.protocol.kind);
+                let on = set.looks_with(kept.looker.protocol);
                 if !on {
                     if let Some(Ok(target)) = kept.target.take() {
                         let_go(target);
                     }
                 } else if kept.target.is_none() {
-                    let started = (kept.protocol.start)();
+                    let started = (kept.looker.start)();
                     if let Err(why) = &started {
                         log::warn!("{why}");
                     }
@@ -245,12 +229,12 @@ impl Casting {
     }
 
     /// Each protocol, and whether it's looking.
-    pub fn protocols(cx: &App) -> Vec<(&'static str, &'static str, Looking)> {
+    pub fn protocols(cx: &App) -> Vec<(Protocol, Looking)> {
         cx.try_global::<Self>().map_or_else(Vec::new, |casting| {
             casting
                 .protocols
                 .iter()
-                .map(|kept| (kept.protocol.kind, kept.protocol.finds, kept.looking()))
+                .map(|kept| (kept.looker.protocol, kept.looking()))
                 .collect()
         })
     }

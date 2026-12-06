@@ -15,6 +15,7 @@ use crate::api::commands::NAMESPACES;
 use crate::hotkeys;
 use crate::palette::search::{self, Haystack};
 use crate::settings::Settings;
+use crate::settings::fields::setting;
 use crate::ui::components::{Button, ComponentSize, ControlFrame, Icon, Sizable};
 use crate::ui::text_input::{Edited, TextInput};
 use crate::ui::theme::Theme;
@@ -97,7 +98,7 @@ impl Pane for HotkeysPane {
                             .into(),
                     ),
                     Button::new("restore-hotkeys", "Restore")
-                        .on_click(|_, _, cx| reset("hotkeys", cx)),
+                        .on_click(|_, _, cx| reset(&setting::HOTKEYS, cx)),
                 )],
             ));
         }

@@ -18,7 +18,7 @@ use super::cast::cast_to;
 use super::controls_view::BlockControlsView;
 use crate::api::commands::{output, window as windows};
 use crate::app::{AudioEngine, airplay_id, output_kind};
-use crate::cast::{Casting, Device, Phase, Shows};
+use crate::cast::{Casting, Device, Phase, Protocol, Shows};
 use crate::media::decoder::MediaInfo;
 use crate::media::output::DeviceInfo;
 use crate::screens::{self, Screen};
@@ -357,7 +357,7 @@ fn render_audio_on(
     if let Some(cast) = casting.filter(|_| !cast_listed) {
         let row = MenuRow::new("sound-cast", cast.name.clone())
             .checked(true)
-            .detail(div().text_xs().child(cast.kind))
+            .detail(div().text_xs().child(cast.kind.name()))
             .mx_1()
             .on_click(cx.listener(close_menu));
         rows.push(row.into_any_element());
@@ -395,7 +395,9 @@ impl Choices {
 /// reached by, or Bluetooth. This computer's others, built in or wired,
 /// say nothing.
 fn says(output: &DeviceInfo) -> Option<&'static str> {
-    output_kind(&output.id).or(output.bluetooth.then_some(BLUETOOTH))
+    output_kind(&output.id)
+        .map(Protocol::name)
+        .or(output.bluetooth.then_some(BLUETOOTH))
 }
 
 /// Whether output `id` is the device `cast`, as an AirPlay TV is both.
@@ -411,7 +413,7 @@ fn cast_row(i: usize, device: Device, checked: bool, cx: &Context<BlockView>) ->
         device.name.clone(),
     )
     .checked(checked)
-    .detail(div().text_xs().child(device.kind))
+    .detail(div().text_xs().child(device.kind.name()))
     .mx_1()
     .on_click(cx.listener(move |this, _, _, cx| this.send_cast(Some(&device), cx)))
     .into_any_element()

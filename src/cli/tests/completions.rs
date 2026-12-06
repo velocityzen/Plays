@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output};
 
 use super::*;
-use crate::cast::{airplay, chromecast, dlna};
+use crate::cast::Protocol;
 
 /// A folder of a test's own, with the script for a shell in it: removed
 /// once the test is done with it, whether it passed or not.
@@ -118,7 +118,7 @@ fn the_words_that_name_commands_or_settings_are_told_the_names() {
         keys.contains(&("subtitles.size".to_owned(), size.title.into_owned())),
         "{keys:?}"
     );
-    for kind in [chromecast::KIND, dlna::KIND, airplay::KIND] {
+    for kind in [Protocol::Chromecast, Protocol::Dlna, Protocol::AirPlay] {
         assert!(
             names(&keys).contains(&fields::look_with(kind).as_str()),
             "{kind}"

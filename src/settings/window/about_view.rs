@@ -17,6 +17,7 @@ use super::{Pane, SettingsView};
 use crate::app::about::{self, LICENSE};
 use crate::app::updates::{self, Found, State};
 use crate::settings::Settings;
+use crate::settings::fields::setting;
 use crate::ui::components::{Button, ComponentSize, Icon, Sizable, Switch};
 use crate::ui::markdown;
 use crate::ui::sentence::capitalized;
@@ -388,7 +389,7 @@ fn automatic_row(s: &Settings, state: &State) -> AnyElement {
         ),
         Switch::new("check-for-updates", s.check_for_updates)
             .disabled(matches!(state, State::Off(_)))
-            .on_toggle(|&on, _, cx| set("check_for_updates", on, cx)),
+            .on_toggle(|&on, _, cx| set(&setting::CHECK_FOR_UPDATES, on, cx)),
     )
 }
 

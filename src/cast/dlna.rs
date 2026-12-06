@@ -39,10 +39,8 @@ use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, UHD, VideoCode
 
 use super::session::{Core, Remote};
 use super::target::{
-    Device, Error, FOLLOW_POLL, Load, Session, Shows, State, Status, Subtitles, Target,
+    Device, Error, FOLLOW_POLL, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
-
-pub const KIND: &str = "DLNA";
 
 /// What subtitles go as.
 const SRT: &str = "text/srt";
@@ -256,8 +254,8 @@ fn ask_each(known: &Mutex<Known>) {
 }
 
 impl Target for DlnaTarget {
-    fn kind(&self) -> &'static str {
-        KIND
+    fn kind(&self) -> Protocol {
+        Protocol::Dlna
     }
 
     /// Those asked what they play, so each is offered for what it shows
@@ -270,7 +268,7 @@ impl Target for DlnaTarget {
             .filter_map(|device| {
                 let shows = shows(known.plays.get(&device.id)?.as_deref())?;
                 Some(Device {
-                    kind: KIND,
+                    kind: Protocol::Dlna,
                     address: device.address()?,
                     id: device.id,
                     name: device.name,

@@ -9,7 +9,7 @@ use crate::api::Error;
 use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
-use crate::cast::Casting;
+use crate::cast::{Casting, Protocol};
 use crate::files::Folder;
 use crate::hotkeys;
 use crate::settings::fields::{self, Field};
@@ -162,10 +162,10 @@ pub const EVENTS: &[EventKind] = &[
 ];
 
 /// The protocols that look for devices to cast to, each a setting.
-pub fn protocols(cx: &App) -> Vec<&'static str> {
+pub fn protocols(cx: &App) -> Vec<Protocol> {
     Casting::protocols(cx)
         .into_iter()
-        .map(|(kind, _, _)| kind)
+        .map(|(protocol, _)| protocol)
         .collect()
 }
 

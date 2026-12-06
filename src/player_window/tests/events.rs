@@ -595,7 +595,7 @@ fn outputs_devices_and_casts_are_told_as_found_and_started(cx: &mut TestAppConte
         json!([{"id": "speakers", "name": "Speakers", "kind": null}])
     );
     assert_eq!(
-        found[1].payload["devices"][tv.kind][0]["name"],
+        found[1].payload["devices"][tv.kind.name()][0]["name"],
         json!("Living Room")
     );
 

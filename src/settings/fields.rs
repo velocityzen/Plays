@@ -10,6 +10,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::cast::Protocol;
 use crate::media::hdr::ToneCurve;
 use crate::media::picture::Tone;
 use crate::media::tracks;
@@ -223,215 +224,163 @@ const fn range(range: &std::ops::RangeInclusive<f32>) -> Kind {
 
 const PERCENT: Kind = Kind::Number { min: 0.0, max: 1.0 };
 
-/// Every setting but whether each protocol looks for devices, which
-/// `all` adds for the protocols there are, in the order the Settings
-/// window has them.
-const FIELDS: &[Field] = &[
-    Field::new(
-        "autoplay",
-        "Play files when opened",
-        "Playback",
-        Kind::Toggle,
-    ),
-    Field::new(
+/// Each setting but whether a protocol looks for devices, as a `Field`
+/// named for its key in `setting`, and `FIELDS`, every one in the order
+/// given.
+macro_rules! settings {
+    ($($name:ident = ($key:literal, $title:literal, $pane:literal, $kind:expr $(,)?),)*) => {
+        /// Each setting but whether a protocol looks for devices, named for
+        /// its key, for the Settings window to set.
+        pub mod setting {
+            use super::*;
+
+            $(pub static $name: Field = Field::new($key, $title, $pane, $kind);)*
+        }
+
+        /// Every setting but whether each protocol looks for devices, which
+        /// `all` adds for the protocols there are, in the order the
+        /// Settings window has them.
+        static FIELDS: &[&Field] = &[$(&setting::$name),*];
+    };
+}
+
+// `super::` where a setting's choices have its name.
+settings! {
+    AUTOPLAY = ("autoplay", "Play files when opened", "Playback", Kind::Toggle),
+    SEVERAL_FILES = (
         "several_files",
         "Play several files",
         "Playback",
-        Kind::Choice(|| choices(&SEVERAL_FILES)),
+        Kind::Choice(|| choices(&super::SEVERAL_FILES)),
     ),
-    Field::new(
-        "play_next_episode",
-        "Play the next episode",
-        "Playback",
-        Kind::Toggle,
-    ),
-    Field::new(
-        "loop_by_default",
-        "Loop new files",
-        "Playback",
-        Kind::Toggle,
-    ),
-    Field::new(
-        "resume_files",
-        "Resume files where they were left",
-        "Playback",
-        Kind::Toggle,
-    ),
-    Field::new(
-        "chapter_marks",
-        "Show chapters on the seek bar",
-        "Playback",
-        Kind::Toggle,
-    ),
-    Field::new(
-        "default_volume",
-        "Volume for new files",
-        "Playback",
-        PERCENT,
-    ),
-    Field::new(
+    PLAY_NEXT_EPISODE = ("play_next_episode", "Play the next episode", "Playback", Kind::Toggle),
+    LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
+    RESUME_FILES = ("resume_files", "Resume files where they were left", "Playback", Kind::Toggle),
+    CHAPTER_MARKS = ("chapter_marks", "Show chapters on the seek bar", "Playback", Kind::Toggle),
+    DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Playback", PERCENT),
+    SEEK_STEP_SECONDS = (
         "seek_step_seconds",
         "Seek step",
         "Playback",
         Kind::Choice(|| choices(&SEEK_STEPS)),
     ),
-    Field::new(
+    LIVE_RECORDING_MEGABYTES = (
         "live_recording_megabytes",
         "Record live streams",
         "Playback",
         Kind::Choice(|| choices(&LIVE_RECORDINGS)),
     ),
-    Field::new("master_volume", "Master volume", "Audio", PERCENT),
-    Field::new("audio_output.device", "Output", "Audio", Kind::Output),
-    Field::new(
+    MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
+    AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output", "Audio", Kind::Output),
+    AUDIO_OUTPUT_WAIT_FOR_DEVICE = (
         "audio_output.wait_for_device",
         "Wait for it",
         "Audio",
         Kind::Toggle,
     ),
-    Field::new(
+    SOUND_FOLLOWS_SCREEN = (
         "sound_follows_screen",
         "Play on the screen's speakers",
         "Audio",
         Kind::Toggle,
     ),
-    Field::new(
-        "screen_speakers",
-        "Each screen's speakers",
-        "Audio",
-        Kind::Screens,
-    ),
-    Field::new(
-        "languages.audio",
-        "Audio languages",
-        "Audio",
-        Kind::Languages,
-    ),
-    Field::new(
+    SCREEN_SPEAKERS = ("screen_speakers", "Each screen's speakers", "Audio", Kind::Screens),
+    LANGUAGES_AUDIO = ("languages.audio", "Audio languages", "Audio", Kind::Languages),
+    MUSIC_MODE_VISUALIZER = (
         "music_mode.visualizer",
         "Visualizer",
         "Music",
         Kind::Choice(|| choices(&VISUALIZERS)),
     ),
-    Field::new(
-        "music_mode.show_quality",
-        "Show quality",
-        "Music",
-        Kind::Toggle,
-    ),
-    Field::new(
-        "video_fit",
-        "Scaling",
-        "Video",
-        Kind::Choice(|| choices(&FITS)),
-    ),
-    Field::new("sdr_gamma", "SDR gamma", "Video", range(&GAMMA_RANGE)),
-    Field::new("hdr_gamma", "HDR gamma", "Video", range(&GAMMA_RANGE)),
-    Field::new(
+    MUSIC_MODE_SHOW_QUALITY = ("music_mode.show_quality", "Show quality", "Music", Kind::Toggle),
+    VIDEO_FIT = ("video_fit", "Scaling", "Video", Kind::Choice(|| choices(&FITS))),
+    SDR_GAMMA = ("sdr_gamma", "SDR gamma", "Video", range(&GAMMA_RANGE)),
+    HDR_GAMMA = ("hdr_gamma", "HDR gamma", "Video", range(&GAMMA_RANGE)),
+    TONE_MAPPING = (
         "tone_mapping",
         "Tone mapping",
         "Video",
         Kind::Choice(|| choices(&TONE_MAPPINGS)),
     ),
-    Field::new(
+    TRANSPARENCY = (
         "transparency",
         "Transparency",
         "Video",
         Kind::Choice(|| choices(&TRANSPARENCIES)),
     ),
-    Field::new(
+    TRANSPARENCY_COLOR = (
         "transparency_color",
         "Transparency color",
         "Video",
         Kind::Choice(|| choices(&TRANSPARENCY_COLORS)),
     ),
-    Field::new(
+    MAX_RESOLUTION = (
         "max_resolution",
         "Resolution limit",
         "Video",
         Kind::Choice(|| choices(&RESOLUTIONS)),
     ),
-    Field::new(
-        "hardware_decoding",
-        "Hardware decoding",
-        "Video",
-        Kind::Toggle,
-    ),
-    Field::new(
+    HARDWARE_DECODING = ("hardware_decoding", "Hardware decoding", "Video", Kind::Toggle),
+    SUBTITLES_FILE_STYLES = (
         "subtitles.file_styles",
         "File's own styles",
         "Subtitles",
         Kind::Toggle,
     ),
-    Field::new("subtitles.font", "Font", "Subtitles", Kind::Font),
-    Field::new(
+    SUBTITLES_FONT = ("subtitles.font", "Font", "Subtitles", Kind::Font),
+    SUBTITLES_WEIGHT = (
         "subtitles.weight",
         "Weight",
         "Subtitles",
         Kind::Choice(|| choices(&WEIGHTS)),
     ),
-    Field::new(
-        "subtitles.size",
-        "Size",
-        "Subtitles",
-        range(&SUBTITLE_SIZE_RANGE),
-    ),
-    Field::new(
+    SUBTITLES_SIZE = ("subtitles.size", "Size", "Subtitles", range(&SUBTITLE_SIZE_RANGE)),
+    SUBTITLES_COLOR = (
         "subtitles.color",
         "Color",
         "Subtitles",
         Kind::Choice(|| choices(&SUBTITLE_COLORS)),
     ),
-    Field::new(
-        "subtitles.edge",
-        "Edge",
-        "Subtitles",
-        Kind::Choice(|| choices(&EDGES)),
-    ),
-    Field::new(
+    SUBTITLES_EDGE = ("subtitles.edge", "Edge", "Subtitles", Kind::Choice(|| choices(&EDGES))),
+    SUBTITLES_EDGE_COLOR = (
         "subtitles.edge_color",
         "Edge color",
         "Subtitles",
         Kind::Choice(|| choices(&SUBTITLE_COLORS)),
     ),
-    Field::new(
+    SUBTITLES_BACKGROUND_OPACITY = (
         "subtitles.background_opacity",
         "Background",
         "Subtitles",
         PERCENT,
     ),
-    Field::new(
+    SUBTITLES_BACKGROUND = (
         "subtitles.background",
         "Background color",
         "Subtitles",
         Kind::Choice(|| choices(&SUBTITLE_COLORS)),
     ),
-    Field::new(
-        "subtitles.area",
-        "Place on",
-        "Subtitles",
-        Kind::Choice(|| choices(&AREAS)),
-    ),
-    Field::new(
+    SUBTITLES_AREA = ("subtitles.area", "Place on", "Subtitles", Kind::Choice(|| choices(&AREAS))),
+    SUBTITLES_POSITION = (
         "subtitles.position",
         "Height",
         "Subtitles",
         range(&SUBTITLE_POSITION_RANGE),
     ),
-    Field::new(
+    LANGUAGES_SUBTITLES = (
         "languages.subtitles",
         "Subtitle languages",
         "Subtitles",
         Kind::Languages,
     ),
-    Field::new("screenshots.folder", "Folder", "Screenshots", Kind::Folder),
-    Field::new(
+    SCREENSHOTS_FOLDER = ("screenshots.folder", "Folder", "Screenshots", Kind::Folder),
+    SCREENSHOTS_FORMAT = (
         "screenshots.format",
         "Format",
         "Screenshots",
         Kind::Choice(|| choices(&FORMATS)),
     ),
-    Field::new(
+    SCREENSHOTS_JPEG_QUALITY = (
         "screenshots.jpeg_quality",
         "JPEG quality",
         "Screenshots",
@@ -440,129 +389,113 @@ const FIELDS: &[Field] = &[
             max: *JPEG_QUALITY_RANGE.end() as f64,
         },
     ),
-    Field::new(
-        "screenshots.subtitles",
-        "Subtitles",
-        "Screenshots",
-        Kind::Toggle,
-    ),
-    Field::new(
+    SCREENSHOTS_SUBTITLES = ("screenshots.subtitles", "Subtitles", "Screenshots", Kind::Toggle),
+    SCREENSHOTS_HDR = (
         "screenshots.hdr",
         "HDR video",
         "Screenshots",
         Kind::Choice(|| choices(&HDRS)),
     ),
-    Field::new("hotkeys", "Shortcuts", "Hotkeys", Kind::Keys),
-    Field::new(
-        "theme",
-        "Theme",
-        "Appearance",
-        Kind::Choice(|| choices(&THEMES)),
-    ),
-    Field::new(
-        "columns",
-        "Columns",
-        "Appearance",
-        Kind::Choice(|| choices(&COLUMNS)),
-    ),
-    Field::new(
+    HOTKEYS = ("hotkeys", "Shortcuts", "Hotkeys", Kind::Keys),
+    THEME = ("theme", "Theme", "Appearance", Kind::Choice(|| choices(&THEMES))),
+    COLUMNS = ("columns", "Columns", "Appearance", Kind::Choice(|| choices(&super::COLUMNS))),
+    CONTROLS = (
         "controls",
         "Player controls",
         "Appearance",
-        Kind::Choice(|| choices(&CONTROLS)),
+        Kind::Choice(|| choices(&super::CONTROLS)),
     ),
-    Field::new(
+    PANELS = (
         "panels",
         "Panels over the video",
         "Appearance",
-        Kind::Choice(|| choices(&PANELS)),
+        Kind::Choice(|| choices(&super::PANELS)),
     ),
-    Field::new("show_titles", "Show file names", "Appearance", Kind::Toggle),
-    Field::new(
-        "over_video.controls",
-        "Show controls",
-        "Appearance",
-        Kind::Toggle,
-    ),
-    Field::new(
-        "over_video.top_bar",
-        "Show the top bar",
-        "Appearance",
-        Kind::Toggle,
-    ),
-    Field::new(
+    SHOW_TITLES = ("show_titles", "Show file names", "Appearance", Kind::Toggle),
+    OVER_VIDEO_CONTROLS = ("over_video.controls", "Show controls", "Appearance", Kind::Toggle),
+    OVER_VIDEO_TOP_BAR = ("over_video.top_bar", "Show the top bar", "Appearance", Kind::Toggle),
+    OVER_VIDEO_TRACK_SWITCHER = (
         "over_video.track_switcher",
         "Show the switcher",
         "Appearance",
         Kind::Toggle,
     ),
-    Field::new("over_video.notes", "Show notes", "Appearance", Kind::Toggle),
-    Field::new(
+    OVER_VIDEO_NOTES = ("over_video.notes", "Show notes", "Appearance", Kind::Toggle),
+    FLOAT_ON_TOP = (
         "float_on_top",
         "Float on top",
         "Appearance",
         Kind::Choice(|| choices(&FLOATING)),
     ),
-    Field::new(
+    FULL_SCREEN = (
         "full_screen",
         "Full screen",
         "Appearance",
         Kind::Choice(|| choices(&FULL_SCREENS)),
     ),
-    Field::new(
+    BLACK_OUT_SCREENS = (
         "black_out_screens",
         "Black out other screens",
         "Appearance",
         Kind::Toggle,
     ),
-    Field::new("screensaver", "Screensaver", "Appearance", Kind::Toggle),
-    Field::new(
+    SCREENSAVER = ("screensaver", "Screensaver", "Appearance", Kind::Toggle),
+    SCREENSAVER_MINUTES = (
         "screensaver_minutes",
         "Start after",
         "Appearance",
-        Kind::Choice(|| choices(&SCREENSAVER_MINUTES)),
+        Kind::Choice(|| choices(&super::SCREENSAVER_MINUTES)),
     ),
-    Field::new(
+    CASTING_DRAW_TEXT_SUBTITLES = (
         "casting.draw_text_subtitles",
         "Always draw text subtitles into the video",
         "Casting",
         Kind::Toggle,
     ),
-    Field::new(
+    COMMAND_LINE_CONTROL = (
         "command_line_control",
         "Allow control from the command line",
         "Command Line",
         Kind::Toggle,
     ),
-    Field::new(
+    CHECK_FOR_UPDATES = (
         "check_for_updates",
         "Check for updates automatically",
         "About",
         Kind::Toggle,
     ),
-];
+}
 
 /// Where the settings of which protocols look for devices are.
 const LOOK_WITH: &str = "casting.look_with";
 
 /// The key of whether `protocol` looks for devices.
-pub fn look_with(protocol: &str) -> String {
+pub fn look_with(protocol: Protocol) -> String {
     format!("{LOOK_WITH}.{protocol}")
 }
 
-/// Every setting, with whether each of `protocols` looks for devices.
-pub fn all(protocols: &[&'static str]) -> Vec<Field> {
-    let looking = protocols.iter().map(|&protocol| Field {
+/// Whether `protocol` looks for devices, as a setting.
+pub fn looking_with(protocol: Protocol) -> Field {
+    Field {
         key: look_with(protocol).into(),
-        title: protocol.into(),
+        title: protocol.name().into(),
         pane: "Casting",
         kind: Kind::Toggle,
-    });
-    FIELDS.iter().cloned().chain(looking).collect()
+    }
+}
+
+/// Every setting, with whether each of `protocols` looks for devices.
+pub fn all(protocols: &[Protocol]) -> Vec<Field> {
+    let looking = protocols.iter().map(|&protocol| looking_with(protocol));
+    FIELDS
+        .iter()
+        .map(|&field| field.clone())
+        .chain(looking)
+        .collect()
 }
 
 /// The setting `key` names, of those `all` gives for `protocols`.
-pub fn find(key: &str, protocols: &[&'static str]) -> Option<Field> {
+pub fn find(key: &str, protocols: &[Protocol]) -> Option<Field> {
     all(protocols).into_iter().find(|field| field.key == key)
 }
 
@@ -583,7 +516,7 @@ pub fn get(settings: &Settings, key: &str) -> Value {
 
 /// The keys of the settings `new` has otherwise than `old`, in the order
 /// Settings has them, with whether each of `protocols` looks for devices.
-pub fn changed(old: &Settings, new: &Settings, protocols: &[&'static str]) -> Vec<String> {
+pub fn changed(old: &Settings, new: &Settings, protocols: &[Protocol]) -> Vec<String> {
     all(protocols)
         .into_iter()
         .filter(|field| get(old, &field.key) != get(new, &field.key))

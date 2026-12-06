@@ -23,10 +23,8 @@ use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec
 use super::pairings::Pairings;
 use super::session::{Core, Playback, Remote};
 use super::target::{
-    Device, Error, Load, Pairing, Session, Shows, State, Status, Subtitles, Target,
+    Device, Error, Load, Pairing, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
-
-pub const KIND: &str = "AirPlay";
 
 /// How long a receiver has to start playing what it was given: one that
 /// can't get it says nothing of why, and shows a spinner till stopped.
@@ -85,8 +83,8 @@ impl AirPlayTarget {
 }
 
 impl Target for AirPlayTarget {
-    fn kind(&self) -> &'static str {
-        KIND
+    fn kind(&self) -> Protocol {
+        Protocol::AirPlay
     }
 
     /// Receivers that show video; speakers are outputs of their own.
@@ -96,7 +94,7 @@ impl Target for AirPlayTarget {
             .filter(::airplay::Device::shows_video)
             .filter_map(|receiver| {
                 Some(Device {
-                    kind: KIND,
+                    kind: Protocol::AirPlay,
                     shows: Shows::Video,
                     address: *receiver.addresses.first()?,
                     id: receiver.id,

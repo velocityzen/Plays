@@ -14,12 +14,13 @@ use gpui::{
 use subtitles::ass::parse_ass;
 use subtitles::{CueContent, Showing};
 
-use super::form::{group, percent_slider, range_slider, row, set, swatches};
+use super::form::{group, percent_slider, range_slider, row_for, set, swatches};
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::block::framing::{self, Adjustments, Framing};
 use crate::media::Orientation;
+use crate::settings::fields::setting;
 use crate::settings::{
     SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle, fields,
 };
@@ -95,41 +96,45 @@ fn text_group(
     group(
         Some("Text"),
         vec![
-            row(
-                "File's own styles",
+            row_for(
+                &setting::SUBTITLES_FILE_STYLES,
                 Some(
                     "Subtitles in the fonts, sizes, colors and places their files give \
                      them, scaled by the size below"
                         .into(),
                 ),
                 Switch::new("subtitle-file-styles", style.file_styles)
-                    .on_toggle(|&on, _, cx| set("subtitles.file_styles", on, cx)),
+                    .on_toggle(|&on, _, cx| set(&setting::SUBTITLES_FILE_STYLES, on, cx)),
             ),
-            row("Font", None, font_picker(view, &style.font, theme, cx)),
-            row(
-                "Weight",
+            row_for(
+                &setting::SUBTITLES_FONT,
+                None,
+                font_picker(view, &style.font, theme, cx),
+            ),
+            row_for(
+                &setting::SUBTITLES_WEIGHT,
                 None,
                 Segmented::new("subtitle-weight", &fields::WEIGHTS, style.weight)
-                    .on_select(|&v, _, cx| set("subtitles.weight", v, cx)),
+                    .on_select(|&v, _, cx| set(&setting::SUBTITLES_WEIGHT, v, cx)),
             ),
-            row(
-                "Size",
+            row_for(
+                &setting::SUBTITLES_SIZE,
                 Some("Grows with the picture".into()),
                 range_slider(
                     view,
                     "subtitle-size",
-                    "subtitles.size",
+                    &setting::SUBTITLES_SIZE,
                     style.size,
                     SUBTITLE_SIZE_RANGE,
                     20.0,
                 ),
             ),
-            row(
-                "Color",
+            row_for(
+                &setting::SUBTITLES_COLOR,
                 None,
                 swatches(
                     "subtitle-color",
-                    "subtitles.color",
+                    &setting::SUBTITLES_COLOR,
                     &SUBTITLE_COLORS,
                     style.color,
                     theme,
@@ -144,39 +149,39 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) ->
     group(
         Some("Edges and background"),
         vec![
-            row(
-                "Edge",
+            row_for(
+                &setting::SUBTITLES_EDGE,
                 None,
                 Segmented::new("subtitle-edge", &fields::EDGES, style.edge)
-                    .on_select(|&v, _, cx| set("subtitles.edge", v, cx)),
+                    .on_select(|&v, _, cx| set(&setting::SUBTITLES_EDGE, v, cx)),
             ),
-            row(
-                "Edge color",
+            row_for(
+                &setting::SUBTITLES_EDGE_COLOR,
                 None,
                 swatches(
                     "subtitle-edge-color",
-                    "subtitles.edge_color",
+                    &setting::SUBTITLES_EDGE_COLOR,
                     &SUBTITLE_COLORS,
                     style.edge_color,
                     theme,
                 ),
             ),
-            row(
-                "Background",
+            row_for(
+                &setting::SUBTITLES_BACKGROUND_OPACITY,
                 Some("A box behind each line".into()),
                 percent_slider(
                     view,
                     "subtitle-background",
-                    "subtitles.background_opacity",
+                    &setting::SUBTITLES_BACKGROUND_OPACITY,
                     style.background_opacity,
                 ),
             ),
-            row(
-                "Background color",
+            row_for(
+                &setting::SUBTITLES_BACKGROUND,
                 None,
                 swatches(
                     "subtitle-background-color",
-                    "subtitles.background",
+                    &setting::SUBTITLES_BACKGROUND,
                     &SUBTITLE_COLORS,
                     style.background,
                     theme,
@@ -191,23 +196,23 @@ fn position_group(view: &mut SettingsView, style: &SubtitleStyle) -> AnyElement 
     group(
         Some("Position"),
         vec![
-            row(
-                "Place on",
+            row_for(
+                &setting::SUBTITLES_AREA,
                 Some(
                     "Block lets subtitles sit in the black bars around a letterboxed \
                      picture"
                         .into(),
                 ),
                 Segmented::new("subtitle-area", &fields::AREAS, style.area)
-                    .on_select(|&v, _, cx| set("subtitles.area", v, cx)),
+                    .on_select(|&v, _, cx| set(&setting::SUBTITLES_AREA, v, cx)),
             ),
-            row(
-                "Height",
+            row_for(
+                &setting::SUBTITLES_POSITION,
                 Some("Above the bottom. Subtitles move up while the controls show.".into()),
                 range_slider(
                     view,
                     "subtitle-position",
-                    "subtitles.position",
+                    &setting::SUBTITLES_POSITION,
                     style.position,
                     SUBTITLE_POSITION_RANGE,
                     100.0,
@@ -358,7 +363,7 @@ fn font_menu(
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.font_menu.open.set_open(false, cx);
                             let font = family.as_ref().map_or_else(String::new, |f| f.to_string());
-                            set("subtitles.font", font, cx);
+                            set(&setting::SUBTITLES_FONT, font, cx);
                             cx.notify();
                         }))
                 })

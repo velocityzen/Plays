@@ -12,8 +12,8 @@ use crate::api::socket::NotListening;
 use crate::api::{self, Error, Invocation};
 use crate::app::AudioEngine;
 use crate::app::about;
-use crate::cast::Casting;
 use crate::cast::fake::FakeTarget;
+use crate::cast::{Casting, Protocol};
 use crate::files::Folder;
 use crate::settings::window::ffmpeg_version;
 use crate::settings::{Save, Settings, ThemeMode};
@@ -109,7 +109,9 @@ fn each_kind_of_control_sets_its_setting_by_command(cx: &mut TestAppContext) {
         recorded(&mut window),
         [set("casting.look_with.Fake", json!(false))]
     );
-    assert!(!settings(&mut window, |s| s.casting.looks_with("Fake")));
+    assert!(!settings(&mut window, |s| s
+        .casting
+        .looks_with(Protocol::Fake)));
 
     click(&mut window, "pane-Hotkeys");
     click(&mut window, "restore-hotkeys");
@@ -364,7 +366,7 @@ fn reads_sets_and_resets_a_setting_by_its_key(cx: &mut TestAppContext) {
         run(&mut cx, "app.settings.reset", key(fake)),
         Ok(json!(true))
     );
-    assert!(settings(&mut cx, |s| s.casting.looks_with("Fake")));
+    assert!(settings(&mut cx, |s| s.casting.looks_with(Protocol::Fake)));
 }
 
 #[gpui::test]

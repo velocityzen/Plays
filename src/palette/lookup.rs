@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::api::Target;
+use crate::cast::Protocol;
 
 pub trait Lookup {
     /// What the query `command` hands back about `target`, run from the
@@ -34,7 +35,7 @@ pub trait Lookup {
 
     /// The protocols there are to cast with, which some settings are
     /// kept for.
-    fn protocols(&self) -> Vec<&'static str>;
+    fn protocols(&self) -> Vec<Protocol>;
 
     /// The setting `key`, as it is now.
     fn setting(&self, key: &str) -> Value;

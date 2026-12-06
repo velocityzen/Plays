@@ -5,7 +5,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
 
-use super::form::{group, percent_slider, row, set};
+use super::form::{group, percent_slider, row, row_for, set};
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
@@ -13,6 +13,7 @@ use crate::api::commands::output;
 use crate::app::{AudioEngine, Route};
 use crate::player_window::screen_speakers;
 use crate::screens;
+use crate::settings::fields::setting;
 use crate::settings::{AudioDevice, ScreenSpeakers, Settings, fields};
 use crate::ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
 use crate::ui::theme::Theme;
@@ -46,16 +47,25 @@ impl Pane for AudioPane {
     ) -> Vec<AnyElement> {
         let output = &s.audio_output;
         let mut rows = vec![
-            row(
-                "Master volume",
+            row_for(
+                &setting::MASTER_VOLUME,
                 None,
-                percent_slider(view, "master-volume", "master_volume", s.master_volume()),
+                percent_slider(
+                    view,
+                    "master-volume",
+                    &setting::MASTER_VOLUME,
+                    s.master_volume(),
+                ),
             ),
-            row("Output", None, device_picker(view, s, theme, cx)),
+            row_for(
+                &setting::AUDIO_OUTPUT_DEVICE,
+                None,
+                device_picker(view, s, theme, cx),
+            ),
         ];
         if let Some(device) = &output.device {
-            rows.push(row(
-                "Wait for it",
+            rows.push(row_for(
+                &setting::AUDIO_OUTPUT_WAIT_FOR_DEVICE,
                 Some(
                     format!(
                         "While {} isn't connected, play nothing rather than through the \
@@ -65,7 +75,7 @@ impl Pane for AudioPane {
                     .into(),
                 ),
                 Switch::new("wait-for-device", output.wait_for_device)
-                    .on_toggle(|&on, _, cx| set("audio_output.wait_for_device", on, cx)),
+                    .on_toggle(|&on, _, cx| set(&setting::AUDIO_OUTPUT_WAIT_FOR_DEVICE, on, cx)),
             ));
         }
         let standing_in = match AudioEngine::route(cx) {
@@ -85,8 +95,8 @@ impl Pane for AudioPane {
                 .truncate()
                 .child(AudioEngine::device_description(cx)),
         ));
-        rows.push(row(
-            "Play on the screen's speakers",
+        rows.push(row_for(
+            &setting::SOUND_FOLLOWS_SCREEN,
             Some(
                 "A window Output Device puts full screen on another screen, such as a \
                  TV, plays through its speakers until it comes back. One dragged to \
@@ -96,7 +106,7 @@ impl Pane for AudioPane {
                     .into(),
             ),
             Switch::new("sound-follows-screen", s.sound_follows_screen)
-                .on_toggle(|&on, _, cx| set("sound_follows_screen", on, cx)),
+                .on_toggle(|&on, _, cx| set(&setting::SOUND_FOLLOWS_SCREEN, on, cx)),
         ));
         vec![
             group(None, rows),
@@ -145,7 +155,7 @@ fn screen_rows(s: &Settings, cx: &App) -> Vec<AnyElement> {
                     } else {
                         choices.insert(screen.clone(), choice);
                     }
-                    set("screen_speakers", choices, cx);
+                    set(&setting::SCREEN_SPEAKERS, choices, cx);
                 });
             row(name, Some(hint.into()), pick)
         })
