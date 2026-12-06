@@ -531,31 +531,25 @@ pub fn packet_side_data(packet: &Packet) -> impl Iterator<Item = (u32, &[u8])> {
     })
 }
 
-/// FFmpeg's `av_packet_new_side_data`, its kind taken as the `int` a C
-/// enum is passed as, so one the bindings don't name is passed soundly.
-type NewSideData = unsafe extern "C" fn(*mut ffi::AVPacket, c_int, usize) -> *mut u8;
+unsafe extern "C" {
+    /// FFmpeg's `av_packet_new_side_data`, its kind declared as the `int` a
+    /// C enum is passed as, so one the bindings don't name is passed
+    /// soundly.
+    #[link_name = "av_packet_new_side_data"]
+    fn new_side_data(packet: *mut ffi::AVPacket, kind: c_int, size: usize) -> *mut u8;
+}
 
 /// Give `packet` side data of `kind`, as FFmpeg numbers it, a copy of
 /// `bytes`, in place of any it has of that kind; whether FFmpeg took it,
 /// as it doesn't with no memory, or a kind past what an `int` holds.
 pub fn add_packet_side_data(packet: &mut Packet, kind: u32, bytes: &[u8]) -> bool {
-    const _: () = assert!(size_of::<ffi::AVPacketSideDataType>() == size_of::<c_int>());
     let Ok(kind) = c_int::try_from(kind) else {
         return false;
     };
-    // SAFETY: the same function, the enum passed as the `int` it is in C,
-    // as the assertion above checks its size; FFmpeg keeps any kind as a
-    // number, and makes room for `bytes.len()` bytes or gives null.
+    // SAFETY: the packet is ours; FFmpeg keeps any kind as a number, and
+    // makes room for `bytes.len()` bytes or gives null.
     unsafe {
-        let new: NewSideData = std::mem::transmute(
-            ffi::av_packet_new_side_data
-                as unsafe extern "C" fn(
-                    *mut ffi::AVPacket,
-                    ffi::AVPacketSideDataType,
-                    usize,
-                ) -> *mut u8,
-        );
-        let data = new(packet.as_mut_ptr(), kind, bytes.len());
+        let data = new_side_data(packet.as_mut_ptr(), kind, bytes.len());
         if data.is_null() {
             return false;
         }
