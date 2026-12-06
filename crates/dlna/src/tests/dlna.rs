@@ -378,14 +378,13 @@ fn events_tell_what_it_does() {
 }
 
 /// This computer's address on its network: as far as the events listener
-/// can tell, someone else on it.
-fn elsewhere_on_the_network() -> IpAddr {
+/// can tell, someone else on it. None off a network.
+fn elsewhere_on_the_network() -> Option<IpAddr> {
     if_addrs::get_if_addrs()
         .unwrap()
         .into_iter()
         .find(|interface| !interface.is_loopback() && interface.ip().is_ipv4())
-        .expect("this computer is on a network")
-        .ip()
+        .map(|interface| interface.ip())
 }
 
 /// Send the event `body` to `callback`, as subscription `sid`, from `from`.
@@ -446,7 +445,13 @@ fn an_event_from_elsewhere_is_not_heard() {
         muted: false,
     };
 
-    let elsewhere = elsewhere_on_the_network();
+    let Some(elsewhere) = elsewhere_on_the_network() else {
+        skipped::skip(
+            skipped::Need::Network,
+            "no address but this computer's own to send from",
+        );
+        return;
+    };
     notify_from(elsewhere, &callback, &sid, &loud);
     let not_heard = wait_for(&mut events, Duration::from_secs(2), |event| {
         *event == Event::Volume(heard)

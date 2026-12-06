@@ -26,11 +26,13 @@ pub enum Need {
     Shell,
     /// A user permissions hold back, which root isn't.
     Unprivileged,
+    /// An address on a network, besides this computer's own (loopback).
+    Network,
 }
 
 impl Need {
     /// Every need, in order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Assets,
         Self::Encoder,
         Self::Fonts,
@@ -38,6 +40,7 @@ impl Need {
         Self::Wayland,
         Self::Shell,
         Self::Unprivileged,
+        Self::Network,
     ];
 
     /// Its name, in `PLAYS_REQUIRE` and the list.
@@ -50,6 +53,7 @@ impl Need {
             Self::Wayland => "wayland",
             Self::Shell => "shell",
             Self::Unprivileged => "unprivileged",
+            Self::Network => "network",
         }
     }
 }

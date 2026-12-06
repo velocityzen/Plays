@@ -27,3 +27,4 @@ socket2 = { version = "0.6", features = ["all"] }
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
 # fuzz tests, of what a device might send, long.
 hegeltest = "0.54"
+skipped = { path = "../skipped" }

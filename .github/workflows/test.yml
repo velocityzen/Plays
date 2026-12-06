@@ -25,8 +25,8 @@ jobs:
         include:
           # What a test may not skip for lacking (crates/skipped), as each
           # runner has it.
-          - { os: macos, runner: macos-26, require: "fonts,unprivileged" }
-          - { os: linux, runner: ubuntu-24.04, require: unprivileged }
+          - { os: macos, runner: macos-26, require: "fonts,unprivileged,network" }
+          - { os: linux, runner: ubuntu-24.04, require: "unprivileged,network" }
     env:
       # Debug info would take more of the disk than a runner has.
       CARGO_PROFILE_DEV_DEBUG: "0"
