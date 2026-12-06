@@ -2,25 +2,14 @@ use super::*;
 use crate::palette::lookup::tests::{Told, window};
 
 #[test]
-fn a_time_is_hours_minutes_and_seconds_or_fewer() {
-    assert_eq!(seconds("1:23:45"), Some(5025.0));
-    assert_eq!(seconds("23:45"), Some(1425.0));
-    assert_eq!(seconds("90"), Some(90.0));
-    assert_eq!(seconds("1:02.5"), Some(62.5));
-    assert_eq!(seconds("0"), Some(0.0));
-    assert_eq!(
-        seconds("120:00"),
-        Some(7200.0),
-        "minutes past an hour first"
-    );
-}
-
-#[test]
-fn a_time_with_more_than_its_parts_take_isnt_one() {
-    for typed in [
-        "", "1:60", "1:2:3:4", "a", "-5", "1:-5", "1.5:00", "inf", "NaN", "1::2",
-    ] {
-        assert_eq!(seconds(typed), None, "{typed:?}");
+fn go_to_reads_a_time_as_the_command_line_does() {
+    let seek = api::find("block.playback.seek").unwrap();
+    let time = seek.args.iter().find(|arg| arg.name == "time").unwrap();
+    let (_, read) = typed(seek, time, &Map::new(), &Told::default()).unwrap();
+    assert_eq!(read(" 1:02:03.5 "), Ok(json!(3723.5)));
+    assert_eq!(read("90"), Ok(json!(90.0)));
+    for typed in ["+5", "-5", "+1:+30", "1e3", ".5", "1:60"] {
+        assert!(read(typed).is_err(), "{typed:?}");
     }
 }
 

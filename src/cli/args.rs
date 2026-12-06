@@ -10,6 +10,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 use crate::media::hdr::ToneCurve;
 use crate::media::picture::Tone;
 use crate::media::still::At;
+use crate::time::{clock, whole};
 
 /// Plays from a terminal.
 #[derive(Debug, Parser)]
@@ -350,7 +351,7 @@ pub enum Settings {
 }
 
 /// Where in a video `given` says: a frame by its number, 2000f; or a time,
-/// as `clock` reads it, an s after it or not.
+/// as `time::clock` reads it, an s after it or not.
 pub fn still_at(given: &str) -> Result<At, String> {
     let wrong =
         || "a time, as 90, 90.5s, 1:30 or 1:02:03.5; or a frame by its number, as 2000f".to_owned();
@@ -360,40 +361,6 @@ pub fn still_at(given: &str) -> Result<At, String> {
     clock(given.strip_suffix('s').unwrap_or(given))
         .map(At::Time)
         .ok_or_else(wrong)
-}
-
-/// The seconds `given` says: 90 or 90.5; minutes and seconds, 1:30; or
-/// hours, minutes and seconds, 1:02:03.5. Only seconds have a fraction,
-/// and after the first, each is under 60.
-fn clock(given: &str) -> Option<f64> {
-    let parts: Vec<&str> = given.split(':').collect();
-    let (last, before) = parts.split_last()?;
-    if before.len() > 2 {
-        return None;
-    }
-    let (seconds, fraction) = last.split_once('.').unwrap_or((last, "0"));
-    whole(seconds)?;
-    whole(fraction)?;
-    let seconds: f64 = last.parse().ok()?;
-    if !before.is_empty() && seconds >= 60.0 {
-        return None;
-    }
-    let mut minutes = 0;
-    for (index, part) in before.iter().enumerate() {
-        let part = whole(part)?;
-        if index > 0 && part >= 60 {
-            return None;
-        }
-        minutes = minutes * 60 + part;
-    }
-    Some(minutes as f64 * 60.0 + seconds)
-}
-
-/// The whole number `digits` says, if it's only digits.
-fn whole(digits: &str) -> Option<u64> {
-    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| digits.parse().ok())
-        .flatten()
 }
 
 /// How long `given` says: seconds, as 90 or 90s; minutes, 10m; or hours,

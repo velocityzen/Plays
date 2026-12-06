@@ -19,6 +19,7 @@ mod screens;
 mod settings;
 #[cfg(test)]
 mod testing;
+mod time;
 mod ui;
 
 use std::ffi::OsString;

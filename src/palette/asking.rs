@@ -23,6 +23,7 @@ use crate::block::speed::{SPEEDS, speed_text};
 use crate::files;
 use crate::media::tracks;
 use crate::settings::fields::{self, Field};
+use crate::time::clock;
 use crate::ui::sentence::capitalized;
 
 /// One of the things to pick for an argument.
@@ -567,7 +568,7 @@ fn typed(
         ("block.playback.seek", "time") => Some((
             "A time, such as 1:23:45 or 90".to_owned(),
             Rc::new(move |typed| {
-                let seconds = seconds(typed.trim())
+                let seconds = clock(typed.trim())
                     .ok_or_else(|| "That's not a time: try 1:23:45 or 90".to_owned())?;
                 Ok(json!(seconds))
             }),
@@ -699,33 +700,6 @@ pub fn order_choices(query: &str, choices: &[Choice]) -> Vec<Row> {
     found.into_iter().map(|(_, row)| row).collect()
 }
 
-/// The seconds in a time typed as 1:23:45, 23:45 or 90, a fraction of a
-/// second too; `None` if it isn't one.
-pub fn seconds(typed: &str) -> Option<f64> {
-    let parts: Vec<&str> = typed.split(':').collect();
-    if parts.len() > 3 {
-        return None;
-    }
-    let mut seconds = 0.0;
-    for (at, part) in parts.iter().enumerate() {
-        let last = at + 1 == parts.len();
-        let number: f64 = if last {
-            part.parse().ok().filter(|n: &f64| n.is_finite())?
-        } else {
-            f64::from(part.parse::<u32>().ok()?)
-        };
-        if number < 0.0 || at > 0 && number >= 60.0 {
-            return None;
-        }
-        seconds = seconds * 60.0 + number;
-    }
-    Some(seconds)
-}
-
 #[cfg(test)]
 #[path = "tests/asking.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "tests/asking_properties.rs"]
-mod properties;
