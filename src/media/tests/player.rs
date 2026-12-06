@@ -145,6 +145,56 @@ fn a_live_stream_paused_behind_live_plays_on_from_where_it_paused() {
     assert!((live - opened).abs() < 0.1, "where it opened, not {live}");
 }
 
+#[test]
+fn a_live_stream_sent_live_from_behind_is_at_its_edge_again() {
+    let (_folder, mut player) = playing_live("live-behind-and-back", 0, 3);
+    player.seek(-0.5);
+    landed(&mut player);
+    player.go_live();
+    landed(&mut player);
+    player.go_live();
+    assert!(!player.is_buffering(), "it's live already");
+}
+
+#[test]
+fn a_live_stream_paused_at_its_edge_falls_behind_it() {
+    let (_folder, mut player) = playing_live("live-paused-behind", 0, 3);
+    let opened = player.frame_pts().unwrap();
+    played_to(&mut player, opened + 0.2);
+    player.pause();
+    let behind = wait_until(Duration::from_secs(5), || {
+        player.behind_live().unwrap() > LIVE_NEAR
+    });
+    assert!(behind, "{:?} behind", player.behind_live());
+}
+
+#[test]
+fn a_live_stream_played_out_and_sent_live_is_played_out_still_once_there() {
+    let (folder, mut player) = playing_live("live-played-out", 0, 1);
+    let playlist = folder.join("live.m3u8");
+    let mut listed = fs::read_to_string(&playlist).unwrap();
+    listed.push_str("#EXT-X-ENDLIST\n");
+    fs::write(&playlist, listed).unwrap();
+    let played_out = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.has_played_out()
+    });
+    assert!(played_out, "{:?}", player.error());
+    let behind = wait_until(Duration::from_secs(5), || {
+        player.behind_live().unwrap() > LIVE_NEAR
+    });
+    assert!(behind, "{:?} behind", player.behind_live());
+
+    player.go_live();
+    assert!(
+        player.is_buffering() && player.has_played_out(),
+        "it waits for where the stream is now, played out still"
+    );
+    landed(&mut player);
+    assert_eq!(player.error(), None);
+    assert!(player.has_played_out() && !player.is_playing());
+}
+
 /// The stream served live as MPEG-TS over HTTP, whose server keeps none
 /// of it, as fast as it plays; and a player playing it, once it has
 /// started.
@@ -928,6 +978,45 @@ fn a_player_that_fails_while_set_to_play_isnt_playing() {
     assert!(!player.is_playing() && player.failed_playing());
     player.pause();
     assert!(!player.is_playing() && !player.failed_playing());
+}
+
+#[test]
+fn a_player_played_out_isnt_once_moved_anywhere() {
+    let mut player = Player::open(
+        Source::File(crate::testing::fixture("clip.mp4")),
+        None,
+        options(true, false),
+    );
+    let played_out = |player: &mut Player| {
+        wait_until(Duration::from_secs(5), || {
+            player.tick();
+            player.has_played_out()
+        })
+    };
+    let known = wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.is_known()
+    });
+    assert!(known, "{:?}", player.error());
+    let end = player.duration().unwrap();
+    player.seek(end - 0.1);
+    assert!(played_out(&mut player), "{:?}", player.error());
+
+    player.scrub(end / 2.0);
+    assert!(
+        !player.has_played_out() && !player.is_buffering(),
+        "scrubbed"
+    );
+    player.seek(end - 0.1);
+    player.play();
+    assert!(played_out(&mut player), "played out again");
+    player.seek(end);
+    assert!(
+        !player.has_played_out() && player.is_buffering(),
+        "sought to its end"
+    );
+    landed(&mut player);
+    assert!(!player.has_played_out(), "landed at its end");
 }
 
 /// A frame at `pts`, its picture a single pixel.

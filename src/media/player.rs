@@ -78,25 +78,16 @@ pub struct Player {
     current: Option<VideoFrame>,
     /// The user wants playback to run.
     playing: bool,
-    /// Waiting for data after opening, seeking or a network stall; the clock is held.
-    buffering: bool,
+    /// Whether it waits for data, has it, or played out.
+    phase: Phase,
     /// It's playing, and has moved since it was set to: what it plays from
     /// was there. A seek or a stall after doesn't take it back.
     started: bool,
     /// The last seek is a scrub: whatever it has decoded shows.
     scrubbing: bool,
-    buffering_since: Instant,
     network: bool,
-    ended: bool,
-    /// A live stream plays at its live edge, as it does until it's seeked
-    /// back.
-    at_live: bool,
-    /// Where it last played at the live edge, and when: the edge moves on
-    /// with the time.
-    live_edge: Option<(f64, Instant)>,
-    /// A live stream paused at its live edge once it had played: played
-    /// again, it goes on from where the stream is now.
-    paused_at_live: bool,
+    /// Where a live stream plays against its live edge.
+    live: Live,
     looping: bool,
     muted: bool,
     volume: f32,
@@ -104,6 +95,64 @@ pub struct Player {
     speed: f64,
     stats: Stats,
     recent: Recent,
+}
+
+/// Whether a player waits for data, has it, or played out.
+#[derive(Clone, Copy)]
+enum Phase {
+    /// Waiting for data after opening, seeking or a network stall, since
+    /// `since`; the clock is held.
+    Waiting {
+        since: Instant,
+        /// It had played out, as a live stream can before it's sent live:
+        /// it's played out still once it has what it waits for.
+        ended: bool,
+    },
+    /// It has what it plays from.
+    Ready,
+    /// It played through to its end and stopped there, not looping.
+    Ended,
+}
+
+impl Phase {
+    fn is_waiting(self) -> bool {
+        matches!(self, Phase::Waiting { .. })
+    }
+
+    /// It played out, whether or not it waits for data since.
+    fn has_ended(self) -> bool {
+        matches!(self, Phase::Ended | Phase::Waiting { ended: true, .. })
+    }
+}
+
+/// Where a live stream plays against its live edge.
+#[derive(Clone, Copy)]
+enum Live {
+    /// At its live edge, as it plays until it's seeked back.
+    AtEdge {
+        /// Where it last played there, and when: the edge moves on with the
+        /// time.
+        edge: Option<(f64, Instant)>,
+        /// Paused there once it had played: played again, it goes on from
+        /// where the stream is now.
+        paused: bool,
+    },
+    /// Seeked back from its live edge.
+    Behind {
+        /// Where the edge was as it was seeked back, and when: the edge
+        /// moves on with the time.
+        edge: (f64, Instant),
+    },
+}
+
+impl Live {
+    /// Where the live edge was last known to be, and when.
+    fn edge(self) -> Option<(f64, Instant)> {
+        match self {
+            Live::AtEdge { edge, .. } => edge,
+            Live::Behind { edge } => Some(edge),
+        }
+    }
 }
 
 /// How playback is going, for the console.
@@ -239,14 +288,16 @@ impl Player {
             mixer,
             current: None,
             playing: options.autoplay,
-            buffering: true,
+            phase: Phase::Waiting {
+                since: Instant::now(),
+                ended: false,
+            },
             started: false,
             scrubbing: false,
-            buffering_since: Instant::now(),
-            ended: false,
-            at_live: true,
-            live_edge: None,
-            paused_at_live: false,
+            live: Live::AtEdge {
+                edge: None,
+                paused: false,
+            },
             looping: options.looping,
             muted: false,
             volume,
@@ -275,7 +326,7 @@ impl Player {
     /// How long until the next frame decoded is due, while it plays: for
     /// what ticks it on its own, to know when to again.
     pub fn until_next_frame(&self) -> Option<Duration> {
-        if !self.playing || self.buffering {
+        if !self.playing || self.phase.is_waiting() {
             return None;
         }
         let frames = self.shared.frames()?;
@@ -335,7 +386,7 @@ impl Player {
 
     /// Waiting for data before (re)starting playback.
     pub fn is_buffering(&self) -> bool {
-        self.buffering && self.error().is_none()
+        self.phase.is_waiting() && self.error().is_none()
     }
 
     pub fn is_network(&self) -> bool {
@@ -358,7 +409,7 @@ impl Player {
         if !self.is_live() {
             return None;
         }
-        let behind = self.live_edge.map_or(0.0, |(edge, at)| {
+        let behind = self.live.edge().map_or(0.0, |(edge, at)| {
             edge + at.elapsed().as_secs_f64() - self.position()
         });
         Some(behind.max(0.0))
@@ -368,7 +419,7 @@ impl Player {
     pub fn go_live(&mut self) {
         if self
             .behind_live()
-            .is_some_and(|behind| behind > LIVE_NEAR || !self.at_live)
+            .is_some_and(|behind| behind > LIVE_NEAR || matches!(self.live, Live::Behind { .. }))
         {
             self.catch_up_live();
         }
@@ -434,13 +485,13 @@ impl Player {
     /// It played through to its end and stopped there, not looping:
     /// moving it anywhere, its end too, starts it over.
     pub fn has_played_out(&self) -> bool {
-        self.ended
+        self.phase.has_ended()
     }
 
     pub fn play(&mut self) {
-        if self.ended {
+        if self.phase.has_ended() {
             self.seek(0.0);
-        } else if std::mem::take(&mut self.paused_at_live) {
+        } else if matches!(self.live, Live::AtEdge { paused: true, .. }) {
             self.catch_up_live();
         }
         self.playing = true;
@@ -449,7 +500,10 @@ impl Player {
     }
 
     pub fn pause(&mut self) {
-        self.paused_at_live |= self.playing && self.started && self.at_live && self.is_live();
+        let playing_live = self.playing && self.started && self.is_live();
+        if let Live::AtEdge { paused, .. } = &mut self.live {
+            *paused |= playing_live;
+        }
         self.playing = false;
         self.apply_running();
         self.note_started();
@@ -464,7 +518,7 @@ impl Player {
     /// Note whether it has started, as it's set to play or not, and as it
     /// waits for data or not.
     fn note_started(&mut self) {
-        self.started = self.playing && (self.started || !self.buffering);
+        self.started = self.playing && (self.started || !self.phase.is_waiting());
     }
 
     /// Seek to exactly `time`.
@@ -491,11 +545,11 @@ impl Player {
                 self.go_live();
                 return;
             }
-            if self.at_live {
-                self.live_edge = Some((edge, Instant::now()));
+            if matches!(self.live, Live::AtEdge { .. }) {
+                self.live = Live::Behind {
+                    edge: (edge, Instant::now()),
+                };
             }
-            self.at_live = false;
-            self.paused_at_live = false;
             let forward = time > self.position();
             (time, SeekMode::Skip { forward })
         } else {
@@ -506,12 +560,11 @@ impl Player {
             (time, mode)
         };
         let serial = self.shared.new_serial();
-        self.ended = false;
+        self.phase = Phase::Ready;
         // A scrub waits for nothing: it has no sound, and plays on only
         // after a seek.
         self.scrubbing = mode == SeekMode::Scrub;
         if self.scrubbing {
-            self.buffering = false;
             self.apply_running();
         } else {
             self.start_buffering();
@@ -526,9 +579,10 @@ impl Player {
     /// of it before: it's opened again, and its clock set to where that
     /// lands.
     fn catch_up_live(&mut self) {
-        self.at_live = true;
-        self.live_edge = None;
-        self.paused_at_live = false;
+        self.live = Live::AtEdge {
+            edge: None,
+            paused: false,
+        };
         let serial = self.shared.new_serial();
         self.start_buffering();
         self.shared.subtitles().clear();
@@ -733,14 +787,17 @@ impl Player {
 
     /// Hold the clock until enough data is ready again.
     fn start_buffering(&mut self) {
-        self.buffering = true;
-        self.buffering_since = Instant::now();
+        self.phase = Phase::Waiting {
+            since: Instant::now(),
+            ended: self.phase.has_ended(),
+        };
         self.apply_running();
     }
 
-    /// Start or hold the clock and the audio to match `playing` and `buffering`.
+    /// Start or hold the clock and the audio to match `playing` and whether
+    /// it waits for data.
     fn apply_running(&self) {
-        let running = self.playing && !self.buffering;
+        let running = self.playing && !self.phase.is_waiting();
         if running {
             self.shared.clock().start();
         } else {
@@ -754,8 +811,11 @@ impl Player {
     /// Note where the live edge is, while a live stream plays (`running`)
     /// at it.
     fn keep_live_edge(&mut self, running: bool) {
-        if running && self.at_live {
-            self.live_edge = Some((self.position(), Instant::now()));
+        if running && let Live::AtEdge { paused, .. } = self.live {
+            self.live = Live::AtEdge {
+                edge: Some((self.position(), Instant::now())),
+                paused,
+            };
         }
     }
 
@@ -778,7 +838,7 @@ impl Player {
         }
         let eof = self.shared.eof();
         let has_audio = info.has_audio && self.shared.audio().is_some();
-        let running = self.playing && !self.buffering;
+        let running = self.playing && !self.phase.is_waiting();
         self.keep_live_edge(running && info.live);
         let stale = self.current.as_ref().is_none_or(|f| f.serial != serial);
 
@@ -809,7 +869,7 @@ impl Player {
             .filter(|f| f.serial == serial)
             .map(|f| f.pts);
 
-        if self.buffering {
+        if let Phase::Waiting { since, ended } = self.phase {
             // Files play as soon as there is something to play; network
             // streams wait for a little more so they don't stutter. A
             // stream that has ended has nothing more to wait for, though
@@ -829,9 +889,9 @@ impl Player {
             let read_ahead_ready = !self.network
                 || eof
                 || self.shared.read_ahead() >= STREAM_START_SECONDS
-                || self.buffering_since.elapsed() >= STREAM_MAX_WAIT;
+                || since.elapsed() >= STREAM_MAX_WAIT;
             if video_ready && audio_ready && read_ahead_ready {
-                self.buffering = false;
+                self.phase = if ended { Phase::Ended } else { Phase::Ready };
                 self.apply_running();
             }
         } else if self.playing
@@ -842,7 +902,7 @@ impl Player {
             if self.looping && !info.live {
                 self.seek(0.0);
             } else {
-                self.ended = true;
+                self.phase = Phase::Ended;
                 self.playing = false;
                 self.apply_running();
             }
@@ -866,7 +926,7 @@ impl Player {
         }
 
         self.note_started();
-        tick.animate = self.playing || self.buffering || self.scrubbing;
+        tick.animate = self.playing || self.phase.is_waiting() || self.scrubbing;
         tick
     }
 
