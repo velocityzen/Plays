@@ -421,13 +421,29 @@ fn next_packet(input: &mut Input) -> Result<Packet, ffmpeg::Error> {
 #[cfg(test)]
 pub const PANICS_IN_DEMUX: &str = "panics-in-demux";
 
+/// A file whose name starts so has its demux thread's seeks fail, as
+/// FFmpeg's do in a file it can't seek in: the tests' only way to have
+/// one.
+#[cfg(test)]
+pub const SEEKS_FAIL: &str = "seeks-fail";
+
 /// The demux thread: reads packets of `feed` until the queues are full
 /// enough, and carries out seeks.
-pub(super) fn demux(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
+pub(super) fn demux(feed: impl Feed, demuxer: &Demuxer, name: &str) {
     #[cfg(test)]
     if name.starts_with(PANICS_IN_DEMUX) {
         panic!("the demux thread failing, as the test asked");
     }
+    #[cfg(test)]
+    if name.starts_with(SEEKS_FAIL) {
+        let ok = VecDeque::new();
+        return demux_feed(tests::Seeks { feed, ok }, demuxer, name);
+    }
+    demux_feed(feed, demuxer, name);
+}
+
+/// `demux`, of `feed` as it is.
+fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
     let stopping = || demuxer.shared.stopped();
     let mut damaged = 0;
     loop {
@@ -459,7 +475,7 @@ pub(super) fn demux(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
             let landing = if seek.mode == SeekMode::Live {
                 feed.go_live(video.or(sound), name)
             } else {
-                land(&mut feed, seek, video, sound.map(|(index, _)| index), name)
+                land(&mut feed, seek, video, sound, name)
             };
             let mut packets = demuxer.packets.lock();
             // A newer seek may have come in meanwhile; it runs next time round.
@@ -545,20 +561,24 @@ pub(super) struct Landing {
 /// one after the target when going forward, so it shows at once; one
 /// that can't go back as far lands where it can. Past
 /// where the `video` stream says it ends, the seek goes by the `sound`
-/// stream: Matroska seeks by the picture's cues, and the cluster of its
-/// last one can come after most of the sound.
+/// stream (index, time base): Matroska seeks by the picture's cues, and
+/// the cluster of its last one can come after most of the sound. A seek
+/// that fails goes on from where the reading is (`carry_on`).
 fn land(
     feed: &mut impl Feed,
     seek: Seek,
     video: Option<(usize, f64)>,
-    sound: Option<usize>,
+    sound: Option<(usize, f64)>,
     name: &str,
 ) -> Landing {
     let target = seek.target;
     let seconds = target as f64 / AV_TIME_BASE;
-    let by = sound.filter(|_| video.is_some_and(|(index, _)| feed.ends_before(index, seconds)));
+    let by = sound
+        .map(|(index, _)| index)
+        .filter(|_| video.is_some_and(|(index, _)| feed.ends_before(index, seconds)));
     if let Err(err) = feed.seek_before(target, by) {
-        log::warn!("{name}: seek to {seconds:.2}s failed: {err}");
+        log::warn!("{name}: seek to {seconds:.2}s failed, going on from where it is: {err}");
+        return carry_on(feed, seconds, video.or(sound));
     }
     let (SeekMode::Skip { forward }, Some(video)) = (seek.mode, video) else {
         return Landing::default();
@@ -587,9 +607,28 @@ fn land(
     }
     // No keyframe after it: back to the one before, to decode up to it.
     if let Err(err) = feed.seek_before(target, None) {
-        log::warn!("{name}: seek to {seconds:.2}s failed: {err}");
+        log::warn!("{name}: seek to {seconds:.2}s failed, going on from {keyframe:.2}s: {err}");
+        // Still just past the keyframe read: decoded on from there.
+        landing.keyframe = None;
+        return landing;
     }
     Landing::default()
+}
+
+/// Where a seek to `seconds` that failed lands: the reading goes on from
+/// where it is, which is where the seek left it, to the first keyframe of
+/// the `first` stream (index, time base). A target past that keyframe is
+/// decoded on to; one before it lands there, saying so, rather than the
+/// clock saying the target while the picture shows what's read.
+fn carry_on(feed: &mut impl Feed, seconds: f64, first: Option<(usize, f64)>) -> Landing {
+    let Some(first) = first else {
+        return Landing::default();
+    };
+    let mut landing = read_to(|| feed.read(), first, true);
+    if landing.keyframe.is_some_and(|keyframe| keyframe <= seconds) {
+        landing.keyframe = None;
+    }
+    landing
 }
 
 /// Seek `input` to the keyframe before `target`, in `AV_TIME_BASE` units:

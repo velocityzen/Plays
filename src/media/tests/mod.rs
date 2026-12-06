@@ -2357,6 +2357,73 @@ fn reports_unplayable_files() {
     std::fs::remove_file(path).ok();
 }
 
+/// `whole` cut off halfway, as a download stopped short, in `folder`.
+fn cut_in_half(whole: &std::path::Path, folder: &std::path::Path) -> PathBuf {
+    let bytes = std::fs::read(whole).unwrap();
+    let cut = folder.join(whole.file_name().unwrap());
+    std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    cut
+}
+
+/// A file cut short, its index first, plays to where it stops, short of
+/// the length it says, and plays out there; sought past there, it plays
+/// out too, rather than waiting for what isn't there.
+#[test]
+fn a_file_cut_short_plays_to_where_it_stops_and_out() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let clip = fixtures.join("clip.mp4");
+    let index_first = media(
+        "cut-short/clip.mp4",
+        &[
+            "-i",
+            clip.to_str().unwrap(),
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ],
+    );
+    let folder = crate::files::test_folder("cut-short");
+    std::fs::create_dir_all(&folder).unwrap();
+    for whole in [index_first, fixtures.join("clip-opus.mkv")] {
+        let cut = cut_in_half(&whole, &folder);
+        let mut player = Player::open(Source::File(cut), None, options(true, false));
+        let played_out = |player: &mut Player| {
+            wait_until(Duration::from_secs(5), || {
+                player.tick();
+                player.has_played_out()
+            })
+        };
+        assert!(played_out(&mut player), "{} plays out", whole.display());
+        let (shown, at) = (player.frame_pts().unwrap(), player.position());
+        assert!(
+            shown > 0.5 && at < 1.2 && player.duration().unwrap() > 1.9,
+            "{} played to {shown} s, out at {at} s",
+            whole.display()
+        );
+        player.seek(1.5);
+        player.play();
+        assert!(played_out(&mut player), "{} sought past", whole.display());
+        assert_eq!(player.error(), None);
+    }
+}
+
+/// An MP4 cut short before its index, which comes last, can't be played,
+/// and says so.
+#[test]
+fn an_mp4_cut_short_before_its_index_says_it_cant_be_played() {
+    let folder = crate::files::test_folder("cut-short-index");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cut = cut_in_half(&crate::testing::fixture("clip.mp4"), &folder);
+    let mut player = Player::open(Source::File(cut), None, options(true, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.error().is_some()
+    }));
+    assert!(player.error().unwrap().contains("could not open"));
+    assert!(!player.is_buffering() && player.frame_pts().is_none());
+}
+
 /// A file that says to turn its pictures (as phones do) reports which way up
 /// they go, and is sized as decoded.
 #[test]

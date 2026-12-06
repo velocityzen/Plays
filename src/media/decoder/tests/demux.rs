@@ -1,4 +1,8 @@
 use super::*;
+use crate::media::player::Player;
+use crate::media::source::Source;
+use crate::media::tests::made::media;
+use crate::media::tests::{options, wait_until};
 
 fn packet(stream: usize, time: i64, duration: i64) -> Packet {
     let mut packet = Packet::empty();
@@ -31,6 +35,41 @@ impl Feed for Reads {
 
     fn go_live(&mut self, _: Option<(usize, f64)>, _: &str) -> Landing {
         Landing::default()
+    }
+}
+
+/// `feed`, its seeks going as `ok` says, each in turn, then failing, as
+/// FFmpeg's do in a file it can't seek in.
+pub(super) struct Seeks<F> {
+    pub(super) feed: F,
+    pub(super) ok: VecDeque<bool>,
+}
+
+impl<F: Feed> Feed for Seeks<F> {
+    fn read(&mut self) -> Result<Packet, ffmpeg::Error> {
+        self.feed.read()
+    }
+
+    fn seek_before(&mut self, _: i64, _: Option<usize>) -> Result<(), ffmpeg::Error> {
+        if self.ok.pop_front().unwrap_or(false) {
+            Ok(())
+        } else {
+            Err(ffmpeg::Error::Other {
+                errno: ffmpeg::util::error::ENOSYS,
+            })
+        }
+    }
+
+    fn seek_after(&mut self, target: i64) -> Result<(), ffmpeg::Error> {
+        self.seek_before(target, None)
+    }
+
+    fn ends_before(&self, index: usize, seconds: f64) -> bool {
+        self.feed.ends_before(index, seconds)
+    }
+
+    fn go_live(&mut self, first: Option<(usize, f64)>, name: &str) -> Landing {
+        self.feed.go_live(first, name)
     }
 }
 
@@ -226,4 +265,182 @@ fn a_live_stream_that_wont_open_again_as_it_was_reads_on_where_it_was() {
             "its next keyframe, {keyframe}, after {read}"
         );
     }
+}
+
+/// `packet`, a keyframe.
+fn key(mut packet: Packet) -> Packet {
+    packet.set_flags(ffmpeg::packet::Flags::KEY);
+    packet
+}
+
+/// Where a seek to `seconds`, as `mode` asks, lands in a feed of `reads`,
+/// its seeks going as `ok` says, with a picture (stream 0) or not and
+/// sound (stream 1), each in milliseconds: the keyframe it says, the
+/// packets read, as (stream, time), and what stopped the reading.
+fn landed_in(
+    reads: Vec<Packet>,
+    ok: &[bool],
+    seconds: f64,
+    mode: SeekMode,
+    picture: bool,
+) -> (Option<f64>, Vec<(usize, i64)>, Option<ffmpeg::Error>) {
+    let mut feed = Seeks {
+        feed: Reads(reads.into_iter().map(Ok).collect()),
+        ok: ok.iter().copied().collect(),
+    };
+    let seek = Seek {
+        target: (seconds * AV_TIME_BASE) as i64,
+        serial: 1,
+        mode,
+    };
+    let video = picture.then_some((0, 0.001));
+    let landing = land(&mut feed, seek, video, Some((1, 0.001)), "test");
+    let packets = landing
+        .packets
+        .iter()
+        .map(|packet| (packet.stream(), packet.pts().unwrap()))
+        .collect();
+    (landing.keyframe, packets, landing.error)
+}
+
+/// A seek that fails leaves the reading where it was, a second ahead of
+/// what's shown; it goes on from there, to its first keyframe: a target
+/// before that lands on it, saying so, so that the clock says what the
+/// picture shows; one past it, or on it, is decoded on to.
+#[test]
+fn a_seek_that_fails_goes_on_from_where_the_reading_is() {
+    let reads = || {
+        vec![
+            key(packet(1, 2980, 20)),
+            packet(0, 3000, 40),
+            key(packet(0, 4000, 40)),
+            key(packet(1, 4000, 20)),
+        ]
+    };
+    let read = vec![(1, 2980), (0, 3000), (0, 4000)];
+    for mode in [
+        SeekMode::Exact,
+        SeekMode::Scrub,
+        SeekMode::Skip { forward: false },
+    ] {
+        assert_eq!(
+            landed_in(reads(), &[], 1.0, mode, true),
+            (Some(4.0), read.clone(), None),
+            "{mode:?}"
+        );
+    }
+    for (seconds, mode) in [
+        (4.0, SeekMode::Exact),
+        (6.0, SeekMode::Exact),
+        (6.0, SeekMode::Skip { forward: true }),
+    ] {
+        assert_eq!(
+            landed_in(reads(), &[], seconds, mode, true),
+            (None, read.clone(), None),
+            "{seconds} s, {mode:?}"
+        );
+    }
+    // Sound alone goes by the sound.
+    assert_eq!(
+        landed_in(reads(), &[], 1.0, SeekMode::Exact, false),
+        (Some(2.98), vec![(1, 2980)], None)
+    );
+    // Read to the end already, it finds the end.
+    assert_eq!(
+        landed_in(Vec::new(), &[], 1.0, SeekMode::Exact, true),
+        (None, Vec::new(), Some(ffmpeg::Error::Eof))
+    );
+}
+
+/// A skip forward far past the keyframe before its target, with no
+/// keyframe after it, goes back to the one before, to decode up to the
+/// target; going back failing, it decodes on from the keyframe it read,
+/// the reading just past it.
+#[test]
+fn a_skip_that_cant_go_back_after_looking_past_its_target_decodes_on_from_the_keyframe_read() {
+    let reads = || {
+        vec![
+            key(packet(0, 2000, 40)),
+            key(packet(1, 2000, 20)),
+            packet(0, 2040, 40),
+        ]
+    };
+    let forward = SeekMode::Skip { forward: true };
+    assert_eq!(
+        landed_in(reads(), &[true, false, false], 10.0, forward, true),
+        (None, vec![(0, 2000)], None)
+    );
+    // Gone back, it reads from there again.
+    assert_eq!(
+        landed_in(reads(), &[true, false, true], 10.0, forward, true),
+        (None, Vec::new(), None)
+    );
+}
+
+/// What `player` shows once its picture is where its clock says and
+/// `near` would have it: (picture, clock).
+fn showing(player: &mut Player, near: impl Fn(f64) -> bool) -> (f64, f64) {
+    wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player
+            .frame_pts()
+            .is_some_and(|pts| near(pts) && (pts - player.position()).abs() < 0.05)
+    });
+    (player.frame_pts().unwrap_or(f64::NAN), player.position())
+}
+
+/// A player whose seeks fail, as in a file FFmpeg can't seek in: one
+/// forward is decoded on to; one back lands where the reading is, its
+/// clock saying what its picture shows, and it plays on from there to the
+/// end.
+#[test]
+fn a_player_whose_seeks_fail_shows_where_it_is_and_plays_on() {
+    let path = media(
+        &format!("{SEEKS_FAIL}/{SEEKS_FAIL}.mkv"),
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x120:rate=25:duration=8",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=8",
+            "-c:v",
+            "libx264",
+            "-g",
+            "25",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+        ],
+    );
+    let mut player = Player::open(Source::File(path), None, options(false, false));
+    assert_eq!(showing(&mut player, |pts| pts == 0.0), (0.0, 0.0));
+
+    player.seek(5.0);
+    let (picture, clock) = showing(&mut player, |pts| (pts - 5.0).abs() < 0.02);
+    assert!(
+        (picture - 5.0).abs() < 0.02 && (clock - 5.0).abs() < 0.02,
+        "decoded on to 5 s: {picture} s shown at {clock} s"
+    );
+
+    player.seek(1.0);
+    let (picture, clock) = showing(&mut player, |pts| pts > 5.0);
+    assert!(
+        picture > 5.0 && (clock - picture).abs() < 0.05,
+        "landed past where it was: {picture} s shown at {clock} s"
+    );
+
+    player.play();
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            player.tick();
+            player.has_played_out()
+        }),
+        "played on to the end, at {} s",
+        player.position()
+    );
+    assert!(player.position() > clock);
 }

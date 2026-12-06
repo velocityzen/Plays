@@ -38,6 +38,7 @@
 - **ProRes takes the colors its file says where its frames say none**: ARRI's 4444 XQ decoded in software showed in BT.601's colors rather than its BT.709.
 - **Interlaced ProRes that VideoToolbox takes but can't decode shows** with hardware decoding on, decoded in software, where nothing showed.
 - **10-bit video converted on the CPU is no longer a shade too dark**, as screenshots of it decoded in software were.
+- **A seek in a file that can't be sought shows where it lands**: going back, it lands where the file had been read to and plays on from there. The time had said where it was asked to while the picture showed later, and playing stuck.
 - **Shortcuts follow the keys, not the layout**: a shortcut without ⌘ or Ctrl is the key in its place on the keyboard, as [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws it, whatever layout is on. With the Russian layout, `~` sped the video up instead of showing the console, and on Linux the key in `/`'s place stepped a frame. ⌘ and Ctrl shortcuts work as before, as in other apps.
 
 ## ⚠️ Shortcuts that moved
