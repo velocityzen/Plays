@@ -15,6 +15,9 @@ Cargo.toml. Everything Plays changed is marked "Plays" in the code;
   color space, instead of `BGRA8Unorm`. Values from 0 to 1 mean the same as
   before, so everything gpui draws looks exactly as it did; only HDR video
   goes above 1. Path rasterization still uses its own 8-bit texture.
+  Alpha is blended over what's drawn, where gpui added it: half floats
+  don't clamp it to 1, and a window that isn't opaque takes away what's
+  behind it where alpha is past 1.
 - `surface()` also takes 10-bit biplanar YCbCr pixel buffers
   (`kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange` and `...FullRange`).
   Those are drawn by a new `surface_hdr_fragment` shader, which reads the
@@ -405,13 +408,11 @@ Scenes drawn off screen, for subtitles laid over video frames
   pipelines and atlas from one render to the next. It gives out its
   device and that texture, for passes of one's own over it: Metal's on
   macOS, Blade's context and a view of it elsewhere, which can be read.
-- Off screen, Metal's pipelines blend alpha over what's drawn
-  (`AlphaBlend::Over`) where a window's add it, and blade draws into
-  `Rgba16Float`, premultiplied, its glyphs not corrected for gamma and
-  contrast as a window's are. `MetalRenderer` has no layer then, and
-  `BladeRenderer` no surface: its `draw` is `start_frame`, `encode` into a
-  texture and `finish_frame`, with a window's frame acquired and presented
-  between.
+- Off screen, blade draws into `Rgba16Float`, premultiplied, its glyphs
+  not corrected for gamma and contrast as a window's are. `MetalRenderer`
+  has no layer then, and `BladeRenderer` no surface: its `draw` is
+  `start_frame`, `encode` into a texture and `finish_frame`, with a
+  window's frame acquired and presented between.
 - `Window::scene_painter`, `Window::painted_scene` and
   `ScenePainter::painted` (test builds only) paint a window's scene with
   no window and print each, so a test can tell they match.

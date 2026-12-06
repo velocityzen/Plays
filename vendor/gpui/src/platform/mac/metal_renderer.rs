@@ -317,17 +317,12 @@ impl MetalRenderer {
         Self::with_device(instance_buffer_pool, device, Some(layer))
     }
 
-    /// Plays: one drawing into `layer`, or, with none, into textures, its
-    /// alpha laid over what's there (see `AlphaBlend`).
+    /// Plays: one drawing into `layer`, or, with none, into textures.
     fn with_device(
         instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
         device: metal::Device,
         layer: Option<metal::MetalLayer>,
     ) -> Self {
-        let alpha = match layer {
-            Some(_) => AlphaBlend::Added,
-            None => AlphaBlend::Over,
-        };
         #[cfg(feature = "runtime_shaders")]
         let library = device
             .new_library_with_source(&SHADERS_SOURCE_FILE, &metal::CompileOptions::new())
@@ -374,7 +369,6 @@ impl MetalRenderer {
             "path_sprite_vertex",
             "path_sprite_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let shadows_pipeline_state = build_pipeline_state(
             &device,
@@ -383,7 +377,6 @@ impl MetalRenderer {
             "shadow_vertex",
             "shadow_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let quads_pipeline_state = build_pipeline_state(
             &device,
@@ -392,7 +385,6 @@ impl MetalRenderer {
             "quad_vertex",
             "quad_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         // Plays: see `Visualizer`.
         let visualizers_pipeline_state = build_pipeline_state(
@@ -402,7 +394,6 @@ impl MetalRenderer {
             "visualizer_vertex",
             "visualizer_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let underlines_pipeline_state = build_pipeline_state(
             &device,
@@ -411,7 +402,6 @@ impl MetalRenderer {
             "underline_vertex",
             "underline_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let monochrome_sprites_pipeline_state = build_pipeline_state(
             &device,
@@ -420,7 +410,6 @@ impl MetalRenderer {
             "monochrome_sprite_vertex",
             "monochrome_sprite_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let polychrome_sprites_pipeline_state = build_pipeline_state(
             &device,
@@ -429,7 +418,6 @@ impl MetalRenderer {
             "polychrome_sprite_vertex",
             "polychrome_sprite_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let surfaces_pipeline_state = build_pipeline_state(
             &device,
@@ -438,7 +426,6 @@ impl MetalRenderer {
             "surface_vertex",
             "surface_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let hdr_surfaces_pipeline_state = build_pipeline_state(
             &device,
@@ -447,7 +434,6 @@ impl MetalRenderer {
             "surface_vertex",
             "surface_hdr_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let dovi_surfaces_pipeline_state = build_pipeline_state(
             &device,
@@ -456,7 +442,6 @@ impl MetalRenderer {
             "surface_vertex",
             "surface_dovi_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let raw_surfaces_pipeline_state = build_pipeline_state(
             &device,
@@ -465,7 +450,6 @@ impl MetalRenderer {
             "surface_vertex",
             "surface_raw_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
         let raw_develop_pipeline_state = device
             .new_compute_pipeline_state_with_function(
@@ -483,7 +467,6 @@ impl MetalRenderer {
             "backdrop_vertex",
             "backdrop_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
 
         let blur_pass_pipeline_state = build_blur_pass_pipeline_state(&device, &library);
@@ -494,7 +477,6 @@ impl MetalRenderer {
             "blur_lay_vertex",
             "blur_lay_fragment",
             DRAWABLE_FORMAT,
-            alpha,
         );
 
         let shape_pipeline_states = ShapePipelineStates::new(&device, &library);
@@ -2412,26 +2394,6 @@ fn window_layer(device: &metal::DeviceRef) -> metal::MetalLayer {
     layer
 }
 
-/// Plays: how quads, sprites and blurs blend their alpha into what's
-/// there.
-#[derive(Clone, Copy)]
-enum AlphaBlend {
-    /// Added to it, as a window's layer has it.
-    Added,
-    /// Laid over it, as what's drawn alone into a texture has it, to lay
-    /// over something else (`MetalOffscreen`).
-    Over,
-}
-
-impl AlphaBlend {
-    fn destination(self) -> metal::MTLBlendFactor {
-        match self {
-            Self::Added => metal::MTLBlendFactor::One,
-            Self::Over => metal::MTLBlendFactor::OneMinusSourceAlpha,
-        }
-    }
-}
-
 fn build_pipeline_state(
     device: &metal::DeviceRef,
     library: &metal::LibraryRef,
@@ -2439,7 +2401,6 @@ fn build_pipeline_state(
     vertex_fn_name: &str,
     fragment_fn_name: &str,
     pixel_format: metal::MTLPixelFormat,
-    alpha: AlphaBlend,
 ) -> metal::RenderPipelineState {
     let vertex_fn = library
         .get_function(vertex_fn_name, None)
@@ -2460,7 +2421,11 @@ fn build_pipeline_state(
     color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::SourceAlpha);
     color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::One);
     color_attachment.set_destination_rgb_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
-    color_attachment.set_destination_alpha_blend_factor(alpha.destination());
+    // Plays: alpha too is laid over what's there, never past 1: the
+    // drawable is half floats, which don't clamp, and a window that isn't
+    // opaque shows what's behind it as much as alpha's short of 1, taking
+    // it away where it's past.
+    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
 
     device
         .new_render_pipeline_state(&descriptor)
@@ -2474,7 +2439,6 @@ fn build_path_sprite_pipeline_state(
     vertex_fn_name: &str,
     fragment_fn_name: &str,
     pixel_format: metal::MTLPixelFormat,
-    alpha: AlphaBlend,
 ) -> metal::RenderPipelineState {
     let vertex_fn = library
         .get_function(vertex_fn_name, None)
@@ -2495,7 +2459,8 @@ fn build_path_sprite_pipeline_state(
     color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::One);
     color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::One);
     color_attachment.set_destination_rgb_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
-    color_attachment.set_destination_alpha_blend_factor(alpha.destination());
+    // Plays: alpha laid over what's there, as `build_pipeline_state` has it.
+    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
 
     device
         .new_render_pipeline_state(&descriptor)

@@ -315,3 +315,55 @@ fn a_speck_of_color_by_a_clear_window_lights_glow_only_as_far_as_it_covers() {
         "its edge barely red: {r} {g} {b}, {clear} with no speck"
     );
 }
+
+#[test]
+fn over_what_is_drawn_a_panel_and_an_icon_leave_the_window_opaque_and_no_more() {
+    // A window that isn't opaque, as a see-through one, shows what's
+    // behind it as much as its alpha is short of 1, and takes it away
+    // where it's past 1: a panel shows dark, an icon dim. Black on the
+    // left, white from the middle on, a white icon on the black above the
+    // panel.
+    let icon = (rect(20., 20., 24., 24.), false);
+    for panel_look in BACKDROPS {
+        let picture = Picture(gpui::render_offscreen_holed(
+            size(DevicePixels(WIDTH), DevicePixels(HEIGHT)),
+            &black_and_white(),
+            &[],
+            &[icon],
+            &[panel(look(panel_look))],
+        ));
+        let (least, most) = picture
+            .0
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(least, most), [.., a]| {
+                (least.min(*a), most.max(*a))
+            });
+        assert!(
+            (least - 1.).abs() < 1e-3 && (most - 1.).abs() < 1e-3,
+            "{panel_look:?} leaves the window opaque: alpha {least} to {most}"
+        );
+        let [r, g, b, a] = picture.pixel(32, 32);
+        assert!(
+            [r, g, b, a]
+                .iter()
+                .all(|channel| (channel - 1.).abs() < 1e-3),
+            "{panel_look:?} leaves the icon white: {r} {g} {b} {a}"
+        );
+    }
+
+    // Half covered, then half of what's left: three quarters, what's
+    // behind showing through as much as nothing covers it.
+    let half = hsla(0., 0., 0., 0.5);
+    let picture = Picture(gpui::render_offscreen(
+        size(DevicePixels(WIDTH), DevicePixels(HEIGHT)),
+        &[
+            (rect(0., 0., 300., 240.), half.into()),
+            (rect(100., 0., 300., 240.), half.into()),
+        ],
+        &[],
+        &[],
+    ));
+    let ([.., once], [.., twice]) = (picture.pixel(50, MIDDLE), picture.pixel(200, MIDDLE));
+    assert!((once - 0.5).abs() < 1e-3, "half: {once}");
+    assert!((twice - 0.75).abs() < 1e-3, "three quarters: {twice}");
+}
