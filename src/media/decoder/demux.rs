@@ -154,6 +154,9 @@ pub(super) struct Packets {
     pub(super) eof: bool,
     /// A seek for the demux thread.
     pub(super) seek: Option<Seek>,
+    /// The last seek was a scrub's: its sound, dropped as it's read, isn't
+    /// read ahead for.
+    pub(super) scrubbing: bool,
     /// Where the last seek landed, once it has, when that isn't where it
     /// was asked to: the keyframe's time on the file's timeline. Taken by
     /// the decode thread.
@@ -174,13 +177,20 @@ impl Packets {
         self.video.iter().chain(self.audio.iter())
     }
 
+    /// The queues read ahead for: both, but the sound while scrubbing, as
+    /// it's dropped as it comes, and so always short.
+    fn read_for(&self) -> impl Iterator<Item = &PacketQueue> {
+        let sound = self.audio.iter().filter(|_| !self.scrubbing);
+        self.video.iter().chain(sound)
+    }
+
     fn wants_more(&self, limits: ReadAhead) -> bool {
         let count: usize = self.queues().map(|q| q.packets.len()).sum();
         if self.eof || count >= MAX_QUEUED_PACKETS {
             return false;
         }
-        let starving = self.queues().any(|q| q.packets.is_empty());
-        let short = self.queues().any(|q| q.span() < limits.seconds);
+        let starving = self.read_for().any(|q| q.packets.is_empty());
+        let short = self.read_for().any(|q| q.span() < limits.seconds);
         (starving && self.bytes < MAX_QUEUED_BYTES) || (short && self.bytes < limits.bytes)
     }
 
@@ -332,6 +342,7 @@ impl Demuxer {
     pub(super) fn seek(&self, seek: Seek) {
         let mut packets = self.packets.lock();
         packets.clear();
+        packets.scrubbing = seek.mode == SeekMode::Scrub;
         packets.seek = Some(seek);
         // A read it waits for gives up.
         self.shared.set_seek_waits(true);

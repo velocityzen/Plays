@@ -73,29 +73,40 @@ impl<F: Feed> Feed for Seeks<F> {
     }
 }
 
-/// How many packets the demux thread queues of sound that reads as
-/// `reads`, by the time it's found the end.
-fn queued_of(reads: Vec<Result<Packet, ffmpeg::Error>>) -> usize {
-    let demuxer = Demuxer {
-        packets: Mutex::new(Packets {
-            video: None,
-            audio: Some(PacketQueue::new(0, 1.0 / 1000.0)),
-            subtitle: None,
-            spare: Vec::new(),
-            cover_index: None,
-            cover: None,
-            cover_seen: false,
-            bytes: 0,
-            serial: 0,
-            eof: false,
-            seek: None,
-            landed: None,
-            stopped: false,
-        }),
+/// Nothing queued yet of these queues, nor sought.
+fn packets_of(video: Option<PacketQueue>, audio: Option<PacketQueue>) -> Packets {
+    Packets {
+        video,
+        audio,
+        subtitle: None,
+        spare: Vec::new(),
+        cover_index: None,
+        cover: None,
+        cover_seen: false,
+        bytes: 0,
+        serial: 0,
+        eof: false,
+        seek: None,
+        scrubbing: false,
+        landed: None,
+        stopped: false,
+    }
+}
+
+/// A demuxer of these queues, reading ahead as for a file.
+fn demuxer_of(video: Option<PacketQueue>, audio: Option<PacketQueue>) -> Demuxer {
+    Demuxer {
+        packets: Mutex::new(packets_of(video, audio)),
         wake: Condvar::new(),
         limits: FILE_READ_AHEAD,
         shared: Arc::new(Shared::new(None, 1.0)),
-    };
+    }
+}
+
+/// How many packets the demux thread queues of sound that reads as
+/// `reads`, by the time it's found the end.
+fn queued_of(reads: Vec<Result<Packet, ffmpeg::Error>>) -> usize {
+    let demuxer = demuxer_of(None, Some(PacketQueue::new(0, 1.0 / 1000.0)));
     thread::scope(|scope| {
         scope.spawn(|| demux(Reads(reads.into()), &demuxer, "test"));
         let ended = (0..500).any(|_| {
@@ -137,6 +148,30 @@ fn what_cant_be_read_is_read_past_a_few_times_in_a_row_then_taken_as_the_end() {
 }
 
 #[test]
+fn a_scrub_reads_ahead_for_its_picture_alone() {
+    let queue = |index| Some(PacketQueue::new(index, 1.0 / 1000.0));
+    let demuxer = demuxer_of(queue(0), queue(1));
+    // Sought, a second of the picture read, and no sound.
+    let read = |mode| {
+        demuxer.seek(Seek {
+            target: 0,
+            serial: 1,
+            mode,
+        });
+        let mut packets = demuxer.packets.lock();
+        packets.seek = None;
+        assert!(packets.wants_more(FILE_READ_AHEAD), "the picture");
+        packets.push(packet(0, 0, 40));
+        packets.push(packet(0, 1000, 40));
+        packets.wants_more(FILE_READ_AHEAD)
+    };
+    assert!(!read(SeekMode::Scrub), "the sound, dropped as it comes");
+    assert!(read(SeekMode::Exact), "the sound, played");
+    assert!(read(SeekMode::Skip { forward: true }));
+    assert!(!read(SeekMode::Scrub));
+}
+
+#[test]
 fn timestamps_at_the_ends_of_what_they_can_be_are_no_trouble() {
     let mut queue = PacketQueue::new(0, 1.0 / 1000.0);
     queue.packets.push_back(packet(0, i64::MIN + 1, 0));
@@ -155,21 +190,7 @@ fn an_enhancement_layers_packets_come_with_the_videos_in_its_time_base() {
         Rational::new(1, 1000),
         Rational::new(1, 90_000),
     );
-    let mut packets = Packets {
-        video: Some(video),
-        audio: None,
-        subtitle: None,
-        spare: Vec::new(),
-        cover_index: None,
-        cover: None,
-        cover_seen: false,
-        bytes: 0,
-        serial: 0,
-        eof: false,
-        seek: None,
-        landed: None,
-        stopped: false,
-    };
+    let mut packets = packets_of(Some(video), None);
     assert!(packets.push(packet(0, 9000, 3750)), "the first, waited for");
     assert!(!packets.push(packet(2, 100, 42)));
     assert!(!packets.push(packet(1, 100, 42)), "nobody's");

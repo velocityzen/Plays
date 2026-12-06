@@ -1253,6 +1253,7 @@ fn start_demuxer(
             serial,
             eof: false,
             seek: None,
+            scrubbing: false,
             landed: None,
             stopped: false,
         }),
