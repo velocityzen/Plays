@@ -1,0 +1,296 @@
+//! A live stream's HLS segments: one job from where the stream is when
+//! first asked for, cut a segment's length apart, keeping the last few.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+use std::time::Instant;
+
+use super::pipeline::{Pipeline, read_through};
+use super::{AHEAD, Broken, EPSILON, Keys, Media, Out, REACH, Start, WAIT, hand_over, wait_until};
+use crate::Error;
+use crate::segments::Domain;
+use crate::sync::{self, lock};
+
+/// Segments a live playlist lists, and how many more are kept for players
+/// a little behind.
+const LIVE_WINDOW: usize = 6;
+const LIVE_KEPT: usize = 10;
+
+/// A live stream's HLS segments: one job from where the stream is when
+/// first asked for, keeping the last few segments. A source that isn't
+/// live, only silent about how long it is, is read no faster than the
+/// device plays it: a few segments past the last it asked for.
+/// What makes a live stream's segments: `make_live`.
+type MakeLive =
+    fn(&Media, &Arc<AtomicBool>, &mut dyn FnMut(LiveProduct) -> bool) -> Result<(), Error>;
+
+pub(crate) struct Live {
+    media: Arc<Media>,
+    make: MakeLive,
+    paced: bool,
+    state: Mutex<LiveState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct LiveState {
+    init: Option<Arc<Vec<u8>>>,
+    segments: VecDeque<LiveSegment>,
+    next_sequence: usize,
+    /// One past the last segment asked for.
+    wanted: usize,
+    running: bool,
+    ended: bool,
+    failure: Option<String>,
+    closed: bool,
+    stop: Arc<AtomicBool>,
+}
+
+pub(crate) struct LiveSegment {
+    pub sequence: usize,
+    pub duration: f64,
+    pub bytes: Arc<Vec<u8>>,
+}
+
+/// A live playlist's segments: their sequence numbers and lengths.
+pub(crate) struct LiveWindow {
+    pub segments: Vec<(usize, f64)>,
+    pub ended: bool,
+}
+
+impl Live {
+    pub fn new(media: Arc<Media>) -> Arc<Self> {
+        Self::made_by(media, make_live)
+    }
+
+    fn made_by(media: Arc<Media>, make: MakeLive) -> Arc<Self> {
+        Arc::new(Self {
+            paced: !media.source.is_live(),
+            media,
+            make,
+            state: Mutex::default(),
+            changed: Condvar::new(),
+        })
+    }
+
+    /// The segments to list, once there are a couple to start on (a paced
+    /// job makes `AHEAD` before any is asked for).
+    pub fn window(self: &Arc<Self>) -> Result<LiveWindow, Error> {
+        let deadline = Instant::now() + WAIT;
+        let mut state = lock(&self.state);
+        self.run_if_idle(&mut state);
+        loop {
+            if state.segments.len() >= 2 || state.ended {
+                if state.segments.is_empty()
+                    && let Some(why) = &state.failure
+                {
+                    return Err(Error::Source(why.clone()));
+                }
+                let first = state.segments.len().saturating_sub(LIVE_WINDOW);
+                return Ok(LiveWindow {
+                    segments: state
+                        .segments
+                        .iter()
+                        .skip(first)
+                        .map(|segment| (segment.sequence, segment.duration))
+                        .collect(),
+                    ended: state.ended,
+                });
+            }
+            state = self.wait(state, deadline)?;
+        }
+    }
+
+    pub fn init(self: &Arc<Self>) -> Result<Arc<Vec<u8>>, Error> {
+        let deadline = Instant::now() + WAIT;
+        let mut state = lock(&self.state);
+        self.run_if_idle(&mut state);
+        loop {
+            if let Some(init) = &state.init {
+                return Ok(Arc::clone(init));
+            }
+            if state.ended {
+                return Err(Error::Source(
+                    state
+                        .failure
+                        .clone()
+                        .unwrap_or_else(|| "the stream ended".into()),
+                ));
+            }
+            state = self.wait(state, deadline)?;
+        }
+    }
+
+    pub fn segment(self: &Arc<Self>, sequence: usize) -> Result<Arc<Vec<u8>>, Error> {
+        let deadline = Instant::now() + WAIT;
+        let mut state = lock(&self.state);
+        self.run_if_idle(&mut state);
+        if sequence >= state.wanted && sequence <= state.next_sequence + REACH {
+            state.wanted = sequence + 1;
+            self.changed.notify_all();
+        }
+        loop {
+            if let Some(segment) = state.segments.iter().find(|s| s.sequence == sequence) {
+                return Ok(Arc::clone(&segment.bytes));
+            }
+            if sequence < state.next_sequence
+                || sequence > state.next_sequence + REACH
+                || state.ended
+            {
+                return Err(Error::Source(format!("segment {sequence} isn't there")));
+            }
+            state = self.wait(state, deadline)?;
+        }
+    }
+
+    pub fn close(&self) {
+        let mut state = lock(&self.state);
+        state.closed = true;
+        state.ended = true;
+        state.stop.store(true, Ordering::Relaxed);
+        state.segments.clear();
+        self.changed.notify_all();
+    }
+
+    fn wait<'a>(
+        &self,
+        state: MutexGuard<'a, LiveState>,
+        deadline: Instant,
+    ) -> Result<MutexGuard<'a, LiveState>, Error> {
+        wait_until(&self.changed, state, deadline, "the stream took too long")
+    }
+
+    fn run_if_idle(self: &Arc<Self>, state: &mut LiveState) {
+        if state.running || state.ended {
+            return;
+        }
+        state.running = true;
+        let live = Arc::clone(self);
+        let stop = Arc::clone(&state.stop);
+        let spawned = thread::Builder::new()
+            .name("stream-server live".into())
+            .spawn(move || live.run(&stop));
+        if let Err(err) = spawned {
+            state.running = false;
+            state.ended = true;
+            state.failure = Some(format!("can't start the stream: {err}"));
+        }
+    }
+
+    fn run(&self, stop: &Arc<AtomicBool>) {
+        let result = sync::unwound("the live stream", || {
+            (self.make)(&self.media, stop, &mut |product| self.store(product))
+        });
+        let mut state = lock(&self.state);
+        if let Err(err) = result
+            && !stop.load(Ordering::Relaxed)
+        {
+            log::warn!("the live stream failed: {err}");
+            state.failure = Some(err.to_string());
+        }
+        state.running = false;
+        state.ended = true;
+        self.changed.notify_all();
+    }
+
+    fn store(&self, product: LiveProduct) -> bool {
+        let mut state = lock(&self.state);
+        match product {
+            LiveProduct::Init(bytes) => state.init = Some(Arc::new(bytes)),
+            LiveProduct::Segment { duration, bytes } => {
+                let sequence = state.next_sequence;
+                state.next_sequence += 1;
+                state.segments.push_back(LiveSegment {
+                    sequence,
+                    duration,
+                    bytes: Arc::new(bytes),
+                });
+                while state.segments.len() > LIVE_KEPT {
+                    state.segments.pop_front();
+                }
+                self.changed.notify_all();
+                while self.paced && !state.closed && state.next_sequence >= state.wanted + AHEAD {
+                    state = sync::wait(&self.changed, state);
+                }
+            }
+        }
+        self.changed.notify_all();
+        !state.closed
+    }
+}
+
+enum LiveProduct {
+    Init(Vec<u8>),
+    Segment { duration: f64, bytes: Vec<u8> },
+}
+
+/// Make a live stream's segments, cut at the leading stream's first
+/// keyframe a segment's length after the last cut.
+fn make_live(
+    media: &Media,
+    stop: &Arc<AtomicBool>,
+    deliver: &mut dyn FnMut(LiveProduct) -> bool,
+) -> Result<(), Error> {
+    let keys = Keys::Every {
+        period: media.segment,
+        next: None,
+    };
+    let mut pipeline =
+        Pipeline::open(media, Start::Beginning, keys, Domain::Pts, Arc::clone(stop))?;
+    let mut start: Option<f64> = None;
+    let mut latest = f64::NEG_INFINITY;
+    let mut held: Vec<Out> = Vec::new();
+    let read = read_through(&mut pipeline, stop, Broken::Ends, &mut |pipeline, out| {
+        let leader = out.output == 0;
+        latest = latest.max(out.time);
+        if leader && start.is_none() {
+            start = Some(out.time);
+        }
+        if let Some(begun) = start
+            && leader
+            && out.key
+            && out.time - begun >= media.segment - EPSILON
+        {
+            let (before, after): (Vec<Out>, Vec<Out>) = held
+                .drain(..)
+                .partition(|follower| follower.time < out.time);
+            for follower in before {
+                pipeline.write(follower)?;
+            }
+            let segment = LiveProduct::Segment {
+                duration: out.time - begun,
+                bytes: pipeline.muxer.cut()?,
+            };
+            if !hand_over(&mut pipeline.muxer, segment, LiveProduct::Init, deliver) {
+                return Ok(false);
+            }
+            start = Some(out.time);
+            for follower in after {
+                pipeline.write(follower)?;
+            }
+        } else if !leader && start.is_some_and(|begun| out.time >= begun + media.segment - EPSILON)
+        {
+            held.push(out);
+            return Ok(true);
+        }
+        pipeline.write(out)?;
+        Ok(true)
+    })?;
+    if !read {
+        return Ok(());
+    }
+    for follower in held {
+        pipeline.write(follower)?;
+    }
+    let bytes = pipeline.muxer.finish()?;
+    let duration = start.map_or(0.0, |begun| (latest - begun).max(0.0));
+    let last = LiveProduct::Segment { duration, bytes };
+    hand_over(&mut pipeline.muxer, last, LiveProduct::Init, deliver);
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "tests/live.rs"]
+mod tests;

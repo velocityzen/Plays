@@ -1,0 +1,563 @@
+//! Reading the source from where a job starts, turning each track's
+//! packets into output packets and writing them through a muxer.
+
+mod work;
+
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use ffmpeg::format::context::Input;
+use ffmpeg::{Packet, ffi, frame};
+use ffmpeg_next as ffmpeg;
+
+use super::{Broken, EPSILON, Keys, Media, Out, Start};
+use crate::Error;
+use crate::adjust::{self, Adjustments};
+use crate::encode::{AudioEncoder, VideoEncoder};
+use crate::media;
+use crate::mux::Muxer;
+use crate::segments::{Domain, set_discard_all_but};
+use crate::subtitles::SubtitleSource;
+#[cfg(test)]
+use crate::sync::lock;
+use work::{Work, audio_work, video_work};
+
+/// Reads that fail partway, for the tests: a source's location, and how
+/// many packets the next job reading it gets before its reads fail as a
+/// disk's or a network's might. Jobs after it read the source as it is.
+#[cfg(test)]
+pub(crate) static BREAKS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
+struct Track {
+    input: usize,
+    output: usize,
+    time_base: f64,
+    /// Seconds its timestamps are moved later (negative: earlier).
+    shift: f64,
+    work: Work,
+}
+
+/// Reading a source and turning its packets into output packets, written
+/// through a muxer.
+pub(super) struct Pipeline {
+    input: Input,
+    pub(super) muxer: Muxer,
+    tracks: Vec<Track>,
+    lengths: Lengths,
+    /// Each output stream's latest time, for packets that have none.
+    times: Vec<f64>,
+    /// Seconds bitmap subtitles drawn in show after their times.
+    subtitle_delay: f64,
+    /// Packets read before reads fail, from `BREAKS`.
+    #[cfg(test)]
+    reads_left: Option<usize>,
+}
+
+/// Each output stream's latest packet, held until the next one says how
+/// long it lasts, when it doesn't say itself: an MP4 fragment's last
+/// sample needs it, or the next fragment starts early.
+struct Lengths {
+    held: Vec<Option<Out>>,
+    /// Each stream's last length known, for its very last packet.
+    last: Vec<i64>,
+}
+
+impl Lengths {
+    fn new(streams: usize) -> Self {
+        Self {
+            held: (0..streams).map(|_| None).collect(),
+            last: vec![0; streams],
+        }
+    }
+
+    /// Hold `out`, and pass on its stream's previous packet.
+    fn pass(&mut self, out: Out) -> Option<Out> {
+        let output = out.output;
+        let previous = self.held[output].replace(out).map(|mut previous| {
+            let next = self.held[output].as_ref().expect("just held");
+            if previous.packet.duration() <= 0
+                && let (Some(this), Some(next)) = (
+                    previous.packet.dts().or(previous.packet.pts()),
+                    next.packet.dts().or(next.packet.pts()),
+                )
+                && next > this
+            {
+                previous.packet.set_duration(next - this);
+            }
+            previous
+        })?;
+        if previous.packet.duration() > 0 {
+            self.last[output] = previous.packet.duration();
+        }
+        Some(previous)
+    }
+
+    /// The packets still held, at the end, each as long as its stream's
+    /// last one when it doesn't say.
+    fn rest(&mut self) -> Vec<Out> {
+        let last = &self.last;
+        self.held
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(output, held)| {
+                let mut out = held.take()?;
+                if out.packet.duration() <= 0 {
+                    out.packet.set_duration(last[output]);
+                }
+                Some(out)
+            })
+            .collect()
+    }
+}
+
+impl Pipeline {
+    /// Open the source, seek to `start`, set up each track and write the
+    /// output's header.
+    pub(super) fn open(
+        media: &Media,
+        start: Start,
+        keys: Keys,
+        domain: Domain,
+        stop: Arc<AtomicBool>,
+    ) -> Result<Self, Error> {
+        let mut input = media::open(&media.source, stop)?;
+        let video = media.plan.video_stream();
+        let audio = media.plan.audio_stream();
+        let keep: Vec<usize> = video
+            .into_iter()
+            .chain(audio)
+            .chain(
+                media
+                    .plan
+                    .subtitles
+                    .as_ref()
+                    .and_then(SubtitleSource::track),
+            )
+            .collect();
+        set_discard_all_but(&mut input, &keep, false);
+        // Sound sent later is read from earlier on.
+        let delay = media.plan.audio_delay;
+        seek(&mut input, &start, video, delay.max(0.0))?;
+
+        let (from_key, from_time) = match start {
+            Start::Beginning => (None, f64::NEG_INFINITY),
+            Start::Key { key, time } => (Some(key), time),
+            Start::Time(time) => (None, time),
+        };
+        let mut tracks = Vec::new();
+        let mut outputs = Vec::new();
+        if let Some(plan) = &media.plan.video {
+            let (stream_index, time_base, work, out) =
+                video_work(media, &input, plan, from_key, from_time, keys, domain)?;
+            tracks.push(Track {
+                input: stream_index,
+                output: outputs.len(),
+                time_base: f64::from(time_base),
+                shift: 0.0,
+                work,
+            });
+            outputs.push(out);
+        }
+        if let Some(plan) = &media.plan.audio {
+            // Sound sent earlier starts no sooner than the media.
+            let from = if delay < 0.0 {
+                from_time.max(media.info.start)
+            } else {
+                from_time
+            };
+            let (stream_index, time_base, work, out) = audio_work(media, &input, plan, from)?;
+            tracks.push(Track {
+                input: stream_index,
+                output: outputs.len(),
+                time_base: f64::from(time_base),
+                shift: delay,
+                work,
+            });
+            outputs.push(out);
+        }
+        let mut muxer = Muxer::new(media.plan.format(), &outputs)?;
+        muxer.write_header()?;
+        let count = outputs.len();
+        Ok(Self {
+            input,
+            muxer,
+            tracks,
+            lengths: Lengths::new(count),
+            times: vec![0.0; count],
+            subtitle_delay: media.subtitle_delay,
+            #[cfg(test)]
+            reads_left: {
+                let location = media.source.location();
+                let mut breaks = lock(&BREAKS);
+                let at = breaks.iter().position(|(source, _)| *source == location);
+                at.map(|at| breaks.remove(at).1)
+            },
+        })
+    }
+
+    /// Read the next packet and turn it into output packets; false at the
+    /// end of the source, or where reading it fails if `broken` says so.
+    pub(super) fn step(&mut self, outs: &mut Vec<Out>, broken: Broken) -> Result<bool, Error> {
+        let mut packet = Packet::empty();
+        let read = packet.read(&mut self.input);
+        #[cfg(test)]
+        let read = match &mut self.reads_left {
+            Some(0) => Err(ffmpeg::Error::Other {
+                errno: ffmpeg::util::error::EIO,
+            }),
+            Some(left) => {
+                *left -= 1;
+                read
+            }
+            None => read,
+        };
+        match read {
+            Ok(()) => {}
+            Err(ffmpeg::Error::Eof) => {
+                self.flush(outs)?;
+                return Ok(false);
+            }
+            Err(ffmpeg::Error::Exit) => return Err(Error::Source("stopped".into())),
+            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
+                thread::sleep(Duration::from_millis(10));
+                return Ok(true);
+            }
+            Err(err) => match broken {
+                Broken::Ends => {
+                    // As FFmpeg's own tools do: what was read plays, to here.
+                    log::warn!("reading the media stopped: {err}");
+                    self.flush(outs)?;
+                    return Ok(false);
+                }
+                Broken::Fails => {
+                    return Err(Error::Source(format!("reading the media failed: {err}")));
+                }
+            },
+        }
+        let index = packet.stream();
+        for track in &mut self.tracks {
+            if let Work::Video {
+                overlay: Some(overlay),
+                ..
+            } = &mut track.work
+                && overlay.stream() == Some(index)
+            {
+                overlay.take(&packet);
+            }
+        }
+        if let Some(track) = self.tracks.iter().position(|track| track.input == index) {
+            self.process(track, Some(packet), outs)?;
+        }
+        Ok(true)
+    }
+
+    /// Everything still in the decoders, encoders and held back.
+    fn flush(&mut self, outs: &mut Vec<Out>) -> Result<(), Error> {
+        for track in 0..self.tracks.len() {
+            self.process(track, None, outs)?;
+        }
+        outs.extend(self.lengths.rest());
+        Ok(())
+    }
+
+    /// Turn a packet of a track (or, with `None`, the end of it) into
+    /// output packets.
+    fn process(
+        &mut self,
+        track: usize,
+        packet: Option<Packet>,
+        outs: &mut Vec<Out>,
+    ) -> Result<(), Error> {
+        let mut made = Vec::new();
+        let Track {
+            output,
+            time_base,
+            shift,
+            work,
+            ..
+        } = &mut self.tracks[track];
+        let (output, time_base, shift) = (*output, *time_base, *shift);
+        let subtitle_delay = self.subtitle_delay;
+        match work {
+            Work::CopyVideo {
+                started,
+                from,
+                domain,
+            } => made.extend(copy_video(packet, started, *from, *domain, time_base)),
+            Work::CopyAudio { started, from } => {
+                made.extend(copy_audio(packet, started, *from, time_base, shift));
+            }
+            Work::Video {
+                decoder,
+                encoder,
+                keys,
+                from,
+                first,
+                last,
+                overlay,
+                text,
+                adjustments,
+                fitted,
+            } => {
+                let end = packet.is_none();
+                send(decoder, packet.as_ref(), "video");
+                let mut decoded = frame::Video::empty();
+                while decoder.receive_frame(&mut decoded).is_ok() {
+                    let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
+                        continue;
+                    };
+                    let time = ts as f64 * time_base;
+                    if time < *from - EPSILON {
+                        continue;
+                    }
+                    let due = keys.due(time);
+                    let pts = match *last {
+                        Some(last) if ts <= last => last + 1,
+                        _ => ts,
+                    };
+                    *last = Some(pts);
+                    let frame = prepared(encoder, &mut decoded, adjustments.as_ref(), *fitted)?;
+                    if let Some(overlay) = overlay {
+                        overlay.draw(encoder.layer(), time - subtitle_delay);
+                    }
+                    if let Some(text) = text {
+                        text.draw(encoder.layer(), time - subtitle_delay);
+                    }
+                    encoder.encode(frame, pts, *first || due)?;
+                    *first = false;
+                    drain_video(encoder, &mut made);
+                }
+                if end {
+                    encoder.send_eof()?;
+                    drain_video(encoder, &mut made);
+                }
+            }
+            Work::Audio {
+                decoder,
+                encoder,
+                from,
+            } => {
+                let end = packet.is_none();
+                send(decoder, packet.as_ref(), "sound");
+                let mut decoded = frame::Audio::empty();
+                while decoder.receive_frame(&mut decoded).is_ok() {
+                    let Some(ts) = decoded.timestamp().or(decoded.pts()) else {
+                        continue;
+                    };
+                    encoder.send(&mut decoded, ts as f64 * time_base + shift, *from)?;
+                    drain_audio(encoder, &mut made);
+                }
+                if end {
+                    encoder.send_eof()?;
+                    drain_audio(encoder, &mut made);
+                }
+            }
+        }
+        for (time, key, mark, packet) in made {
+            let time = time.unwrap_or(self.times[output]);
+            self.times[output] = time;
+            let out = Out {
+                packet,
+                output,
+                time,
+                key,
+                mark,
+            };
+            outs.extend(self.lengths.pass(out));
+        }
+        Ok(())
+    }
+
+    pub(super) fn write(&mut self, out: Out) -> Result<(), Error> {
+        self.muxer.write(out.packet, out.output)
+    }
+}
+
+/// An output packet a track made: when it shows, in seconds, whether it
+/// is a keyframe, its mark (see `Out`) and the packet.
+type Made = (Option<f64>, bool, Option<i64>, Packet);
+
+/// A copied video packet to pass on, from a keyframe on: the one at `from`,
+/// in `domain`, or the first.
+fn copy_video(
+    packet: Option<Packet>,
+    started: &mut bool,
+    from: Option<i64>,
+    domain: Domain,
+    time_base: f64,
+) -> Option<Made> {
+    let packet = packet?;
+    let in_domain = match domain {
+        Domain::Dts => packet.dts().or(packet.pts()),
+        Domain::Pts => packet.pts().or(packet.dts()),
+    };
+    if !*started {
+        // From a keyframe, the one asked for or the first.
+        if !packet.is_key() || from.is_some_and(|from| in_domain.is_none_or(|ts| ts < from)) {
+            return None;
+        }
+        *started = true;
+    }
+    let key = packet.is_key();
+    Some((
+        packet
+            .pts()
+            .or(packet.dts())
+            .map(|ts| ts as f64 * time_base),
+        key,
+        in_domain.filter(|_| key),
+        packet,
+    ))
+}
+
+/// `decoded` as `encoder` takes it: at its size and in its format, with
+/// `adjustments` done, and where it's `fitted`, there, black around it.
+fn prepared(
+    encoder: &mut VideoEncoder,
+    decoded: &mut frame::Video,
+    adjustments: Option<&Adjustments>,
+    fitted: Option<[u32; 4]>,
+) -> Result<frame::Video, Error> {
+    let size = encoder.size();
+    let [left, top, width, height] = fitted.unwrap_or([0, 0, size.0, size.1]);
+    let frame = match adjustments {
+        None if fitted.is_none() => return encoder.scale(decoded),
+        None => encoder.scale_to(decoded, width, height)?,
+        Some(adjustments) => {
+            adjust::crop(decoded, adjustments);
+            let (width, height) = adjust::before_turning(adjustments, width, height);
+            let scaled = encoder.scale_to(decoded, width, height)?;
+            adjust::finish(scaled, adjustments)
+        }
+    };
+    Ok(match fitted {
+        Some(_) => adjust::pad(&frame, size, (left, top)),
+        None => frame,
+    })
+}
+
+/// A copied sound packet to pass on, `shift` seconds later, from `from`
+/// seconds on.
+fn copy_audio(
+    packet: Option<Packet>,
+    started: &mut bool,
+    from: f64,
+    time_base: f64,
+    shift: f64,
+) -> Option<Made> {
+    let mut packet = packet?;
+    let time = packet
+        .pts()
+        .or(packet.dts())
+        .map(|ts| ts as f64 * time_base + shift);
+    if !*started {
+        if time.is_none_or(|time| time < from - EPSILON) {
+            return None;
+        }
+        *started = true;
+    }
+    let by = (shift / time_base).round() as i64;
+    if by != 0 {
+        packet.set_pts(packet.pts().map(|ts| ts + by));
+        packet.set_dts(packet.dts().map(|ts| ts + by));
+    }
+    Some((time, packet.is_key(), None, packet))
+}
+
+/// Give a decoder the next packet of its `what` track, or with `None`,
+/// tell it the track has ended.
+fn send(decoder: &mut ffmpeg::decoder::Opened, packet: Option<&Packet>, what: &str) {
+    match packet {
+        Some(packet) => {
+            if let Err(err) = decoder.send_packet(packet) {
+                log::debug!("a {what} packet didn't decode: {err}");
+            }
+        }
+        None => {
+            let _ = decoder.send_eof();
+        }
+    }
+}
+
+fn drain_video(encoder: &mut VideoEncoder, made: &mut Vec<Made>) {
+    let time_base = f64::from(encoder.time_base());
+    let mut packet = Packet::empty();
+    while encoder.receive(&mut packet) {
+        made.push((
+            packet.pts().map(|pts| pts as f64 * time_base),
+            packet.is_key(),
+            None,
+            std::mem::replace(&mut packet, Packet::empty()),
+        ));
+    }
+}
+
+fn drain_audio(encoder: &mut AudioEncoder, made: &mut Vec<Made>) {
+    let time_base = f64::from(encoder.time_base());
+    let mut packet = Packet::empty();
+    while encoder.receive(&mut packet) {
+        made.push((
+            packet.pts().map(|pts| pts as f64 * time_base),
+            true,
+            None,
+            std::mem::replace(&mut packet, Packet::empty()),
+        ));
+    }
+}
+
+/// Seek `input` to where `start` says, `early` seconds before it.
+fn seek(input: &mut Input, start: &Start, video: Option<usize>, early: f64) -> Result<(), Error> {
+    let at = |time: f64| (time * f64::from(ffi::AV_TIME_BASE)).round() as i64;
+    let (stream, ts) = match *start {
+        Start::Beginning => return Ok(()),
+        // Before the keyframe, which copied video waits for.
+        Start::Key { time, .. } if early > 0.0 => (-1, at(time - early)),
+        Start::Key { key, .. } => (video.map_or(-1, |video| video as i32), key),
+        Start::Time(time) => (-1, at(time - early)),
+    };
+    // SAFETY: the context is open; seeking to the keyframe at or before
+    // `ts`.
+    let result =
+        unsafe { ffi::avformat_seek_file(input.as_mut_ptr(), stream, i64::MIN, ts, ts, 0) };
+    if result < 0 {
+        return Err(Error::Source(format!(
+            "can't seek in the media: {}",
+            ffmpeg::Error::from(result)
+        )));
+    }
+    Ok(())
+}
+
+/// Read the source to its end, handing each output packet to `each`, which
+/// writes it or holds it for later, and says whether to go on. False if it
+/// stopped before the end, for `stop` or as `each` said.
+pub(super) fn read_through(
+    pipeline: &mut Pipeline,
+    stop: &AtomicBool,
+    broken: Broken,
+    each: &mut dyn FnMut(&mut Pipeline, Out) -> Result<bool, Error>,
+) -> Result<bool, Error> {
+    let mut outs = Vec::new();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let more = pipeline.step(&mut outs, broken)?;
+        for out in outs.drain(..) {
+            if !each(pipeline, out)? {
+                return Ok(false);
+            }
+        }
+        if !more {
+            return Ok(true);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/pipeline.rs"]
+mod tests;

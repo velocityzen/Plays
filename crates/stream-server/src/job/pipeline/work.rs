@@ -1,0 +1,305 @@
+//! What's done to each track's packets, set up as the plan says: copying
+//! them, or decoding them and encoding them again with subtitles drawn in.
+
+use std::thread;
+
+use ffmpeg::format::context::Input;
+use ffmpeg::{Rational, codec};
+use ffmpeg_next as ffmpeg;
+use ffmpeg_safe::Tags;
+use subtitles::YCbCr;
+
+use crate::Error;
+use crate::adjust::Adjustments;
+use crate::encode::{
+    AudioEncoder, AudioSettings, Colors, VideoEncoder, VideoSettings, kept_colors,
+};
+use crate::job::{Keys, Media};
+use crate::mux::{Format, OutStream};
+use crate::overlay::{Coding, Overlay};
+use crate::plan::{AudioPlan, VideoPlan};
+use crate::segments::Domain;
+use crate::subtitles::SubtitleSource;
+use crate::text::{self, TextOverlay};
+
+pub(super) enum Work {
+    CopyVideo {
+        started: bool,
+        from: Option<i64>,
+        domain: Domain,
+    },
+    CopyAudio {
+        started: bool,
+        from: f64,
+    },
+    Video {
+        decoder: ffmpeg::decoder::Video,
+        encoder: Box<VideoEncoder>,
+        keys: Keys,
+        from: f64,
+        first: bool,
+        last: Option<i64>,
+        /// Bitmap subtitles drawn in.
+        overlay: Option<Box<Overlay>>,
+        /// Text subtitles drawn in.
+        text: Option<Box<TextOverlay>>,
+        /// What's done to the picture.
+        adjustments: Option<Adjustments>,
+        /// Where the picture goes in each frame, black around it.
+        fitted: Option<[u32; 4]>,
+    },
+    Audio {
+        decoder: ffmpeg::decoder::Audio,
+        encoder: Box<AudioEncoder>,
+        from: f64,
+    },
+}
+
+/// The video track's work and output stream, and its stream's index and
+/// time base: copied from the keyframe `from_key`, or re-encoded from
+/// `from_time`.
+pub(super) fn video_work(
+    media: &Media,
+    input: &Input,
+    plan: &VideoPlan,
+    from_key: Option<i64>,
+    from_time: f64,
+    keys: Keys,
+    domain: Domain,
+) -> Result<(usize, Rational, Work, OutStream), Error> {
+    let global_header = media.plan.format() == Format::Fmp4;
+    let (stream_index, parameters, time_base, frame_rate) = stream_details(input, plan)?;
+    let (work, out) = match plan {
+        VideoPlan::Copy { dolby_vision, .. } => (
+            Work::CopyVideo {
+                started: false,
+                from: from_key,
+                domain,
+            },
+            OutStream {
+                parameters: match &media.hvcc {
+                    Some(record) => ffmpeg_safe::with_extradata(&parameters, record)
+                        .unwrap_or_else(|| {
+                            log::warn!("the parameter sets go in the samples alone");
+                            parameters
+                        }),
+                    None => parameters,
+                },
+                time_base,
+                dolby_vision: *dolby_vision,
+            },
+        ),
+        VideoPlan::Encode {
+            stream,
+            to,
+            encoder,
+            width,
+            height,
+            ten_bit,
+            hdr,
+            bit_rate,
+            fitted,
+            ..
+        } => {
+            let decoder = open_video_decoder(&parameters, time_base)?;
+            let info = media.info.video(*stream);
+            let reshapes = info.is_some_and(|video| video.ipt);
+            let colors = kept_colors(Colors::of(&parameters), *ten_bit, *hdr, reshapes);
+            let size = info.map_or((*width, *height), |video| (video.width, video.height));
+            // Coded as what's sent is, at its height.
+            let coding = Coding::of(colors.as_ref(), *height);
+            let ycbcr = text::source_ycbcr(&Tags::of_parameters(&parameters), size.1);
+            let (overlay, text) = drawn_in(media, input, (size, ycbcr), coding, from_time);
+            let mut encoder = VideoEncoder::open(&VideoSettings {
+                encoder,
+                codec: *to,
+                width: *width,
+                height: *height,
+                ten_bit: *ten_bit,
+                bit_rate: *bit_rate,
+                time_base,
+                frame_rate,
+                colors,
+                reshapes,
+                global_header,
+            })?;
+            if let Some(picture) = fitted {
+                encoder.fit(*picture);
+            }
+            encoder.set_tone(media.plan.tone);
+            let out = OutStream {
+                parameters: encoder.parameters(),
+                time_base: encoder.time_base(),
+                dolby_vision: false,
+            };
+            (
+                Work::Video {
+                    decoder,
+                    encoder: Box::new(encoder),
+                    keys,
+                    from: from_time,
+                    first: true,
+                    last: None,
+                    overlay: overlay.map(Box::new),
+                    text: text.map(Box::new),
+                    adjustments: media.plan.adjustments,
+                    fitted: *fitted,
+                },
+                out,
+            )
+        }
+    };
+    Ok((stream_index, time_base, work, out))
+}
+
+/// The subtitles drawn into video re-encoded from `from_time`, of the
+/// source's pixels, encoded as `ycbcr` says, coded as `coding` says: text
+/// ones as the app draws them, else bitmaps.
+fn drawn_in(
+    media: &Media,
+    input: &Input,
+    (size, ycbcr): ((u32, u32), YCbCr),
+    coding: Coding,
+    from_time: f64,
+) -> (Option<Overlay>, Option<TextOverlay>) {
+    let unread = |err: String| log::warn!("the subtitles can't be drawn in: {err}");
+    if let Some(text) = &media.text {
+        let text = TextOverlay::new(text, media.info.start, (size, ycbcr), coding);
+        return (None, text.inspect_err(|err| unread(err.clone())).ok());
+    }
+    let overlay = media.plan.subtitles.as_ref().and_then(|subtitles| {
+        let opened = match subtitles {
+            SubtitleSource::Track(index) => {
+                Overlay::open(input, *index, size, coding, &media.source)
+            }
+            SubtitleSource::Forced(index) => {
+                Overlay::open(input, *index, size, coding, &media.source)
+                    .map(|overlay| overlay.forced_alone(true))
+            }
+            SubtitleSource::Bitmaps {
+                path,
+                stream,
+                forced,
+            } => Overlay::file((path, *stream), (media.info.start, from_time), size, coding)
+                .map(|overlay| overlay.forced_alone(*forced)),
+            SubtitleSource::File { .. } | SubtitleSource::Captions(..) => return None,
+        };
+        opened.inspect_err(|err| unread(err.to_string())).ok()
+    });
+    (overlay, None)
+}
+
+/// The sound track's work and output stream, and its stream's index and
+/// time base, from `from_time`.
+pub(super) fn audio_work(
+    media: &Media,
+    input: &Input,
+    plan: &AudioPlan,
+    from_time: f64,
+) -> Result<(usize, Rational, Work, OutStream), Error> {
+    let global_header = media.plan.format() == Format::Fmp4;
+    let stream_index = match plan {
+        AudioPlan::Copy { stream, .. } | AudioPlan::Encode { stream, .. } => *stream,
+    };
+    let stream = input
+        .stream(stream_index)
+        .ok_or_else(|| Error::Source(format!("there is no stream {stream_index}")))?;
+    let (parameters, time_base) = (stream.parameters(), stream.time_base());
+    let (work, out) = match plan {
+        AudioPlan::Copy { .. } => (
+            Work::CopyAudio {
+                started: false,
+                from: from_time,
+            },
+            OutStream {
+                parameters,
+                time_base,
+                dolby_vision: false,
+            },
+        ),
+        AudioPlan::Encode {
+            to,
+            channels,
+            sample_rate,
+            bit_rate,
+            ..
+        } => {
+            let decoder = open_audio_decoder(&parameters, time_base)?;
+            let encoder = AudioEncoder::open(&AudioSettings {
+                codec: *to,
+                channels: *channels,
+                sample_rate: *sample_rate,
+                bit_rate: *bit_rate,
+                global_header,
+            })?;
+            let out = OutStream {
+                parameters: encoder.parameters(),
+                time_base: encoder.time_base(),
+                dolby_vision: false,
+            };
+            (
+                Work::Audio {
+                    decoder,
+                    encoder: Box::new(encoder),
+                    from: from_time,
+                },
+                out,
+            )
+        }
+    };
+    Ok((stream_index, time_base, work, out))
+}
+
+/// The video stream's index, parameters, time base and frame rate.
+fn stream_details(
+    input: &Input,
+    plan: &VideoPlan,
+) -> Result<(usize, codec::Parameters, Rational, Option<Rational>), Error> {
+    let index = match plan {
+        VideoPlan::Copy { stream, .. } | VideoPlan::Encode { stream, .. } => *stream,
+    };
+    let stream = input
+        .stream(index)
+        .ok_or_else(|| Error::Source(format!("there is no stream {index}")))?;
+    let rate = ffmpeg_safe::frame_rate(&stream);
+    Ok((index, stream.parameters(), stream.time_base(), rate))
+}
+
+fn open_video_decoder(
+    parameters: &codec::Parameters,
+    time_base: Rational,
+) -> Result<ffmpeg::decoder::Video, Error> {
+    let fail = |err: ffmpeg::Error| Error::Source(format!("can't decode the video: {err}"));
+    let mut context = codec::context::Context::from_parameters(parameters.clone()).map_err(fail)?;
+    let threads = thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
+    // `safe` only exists with older FFmpeg versions, hence the struct update.
+    #[allow(clippy::needless_update)]
+    context.set_threading(codec::threading::Config {
+        kind: codec::threading::Type::Frame,
+        count: threads,
+        ..Default::default()
+    });
+    let mut decoder = context.decoder();
+    decoder.set_packet_time_base(time_base);
+    let codec = ffmpeg::decoder::find(parameters.id())
+        .ok_or_else(|| Error::Source("there is no decoder for the video".into()))?;
+    decoder
+        .open_as(codec)
+        .and_then(|opened| opened.video())
+        .map_err(fail)
+}
+
+fn open_audio_decoder(
+    parameters: &codec::Parameters,
+    time_base: Rational,
+) -> Result<ffmpeg::decoder::Audio, Error> {
+    let fail = |err: ffmpeg::Error| Error::Source(format!("can't decode the sound: {err}"));
+    let context = codec::context::Context::from_parameters(parameters.clone()).map_err(fail)?;
+    let mut decoder = context.decoder();
+    decoder.set_packet_time_base(time_base);
+    decoder.audio().map_err(fail)
+}
+
+#[cfg(test)]
+#[path = "tests/work.rs"]
+mod tests;
