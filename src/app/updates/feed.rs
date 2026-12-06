@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use updater::{Config, Install, Keys, NotInstalled, Staged, Updater, Url};
 
-use super::{FIRST_CHECK, Found, Source};
+use super::{Error, FIRST_CHECK, Found, Source};
 use crate::ui::sentence::capitalized;
 
 /// What `resources/updates.json` says.
@@ -217,13 +217,9 @@ fn made(
     })
 }
 
-fn cant(err: updater::Error) -> String {
-    format!("can't update: {err}")
-}
-
 impl Source for Feed {
-    fn check(&self) -> Result<Option<Found>, String> {
-        let found = self.updater.check().map_err(cant)?;
+    fn check(&self) -> Result<Option<Found>, Error> {
+        let found = self.updater.check()?;
         let said = found.as_ref().map(|found| Found {
             version: found.version.clone(),
             releases: found.releases.clone(),
@@ -237,32 +233,21 @@ impl Source for Feed {
         &self,
         progress: &mut dyn FnMut(u64, u64),
         cancel: &AtomicBool,
-    ) -> Result<(), String> {
-        let found = self
-            .found
-            .lock()
-            .clone()
-            .ok_or("nothing was found to download")?;
-        let staged = self
-            .updater
-            .download(
-                &found,
-                &self.install,
-                &mut |came| progress(came.done, came.total),
-                cancel,
-            )
-            .map_err(cant)?;
+    ) -> Result<(), Error> {
+        let found = self.found.lock().clone().ok_or(Error::NothingFound)?;
+        let staged = self.updater.download(
+            &found,
+            &self.install,
+            &mut |came| progress(came.done, came.total),
+            cancel,
+        )?;
         *self.staged.lock() = Some(staged);
         Ok(())
     }
 
-    fn install(&self) -> Result<(), String> {
-        let staged = self
-            .staged
-            .lock()
-            .take()
-            .ok_or("nothing is ready to install")?;
-        staged.install().map_err(cant)
+    fn install(&self) -> Result<(), Error> {
+        let staged = self.staged.lock().take().ok_or(Error::NothingReady)?;
+        Ok(staged.install()?)
     }
 
     fn installed_at(&self) -> PathBuf {

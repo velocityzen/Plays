@@ -16,6 +16,7 @@
 mod feed;
 mod moving;
 
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,21 +48,56 @@ pub struct Found {
     pub size: u64,
 }
 
+/// Why a source couldn't check, download or install.
+#[derive(Debug)]
+pub enum Error {
+    Updater(updater::Error),
+    /// Asked to download with nothing found to.
+    NothingFound,
+    /// Asked to install with nothing ready to.
+    NothingReady,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Updater(err) => write!(f, "can't update: {err}"),
+            Self::NothingFound => f.write_str("nothing was found to download"),
+            Self::NothingReady => f.write_str("nothing is ready to install"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Updater(err) => Some(err),
+            Self::NothingFound | Self::NothingReady => None,
+        }
+    }
+}
+
+impl From<updater::Error> for Error {
+    fn from(err: updater::Error) -> Self {
+        Self::Updater(err)
+    }
+}
+
 /// Where updates come from: the feed, or a test's. Each but `install` runs
 /// off the main thread, and may take a while.
 pub trait Source: Send + Sync + 'static {
     /// The newer version the feed has, if it has one.
-    fn check(&self) -> Result<Option<Found>, String>;
+    fn check(&self) -> Result<Option<Found>, Error>;
     /// What `check` found last, downloaded and put together beside the
     /// install; `progress` told how many of how many bytes have come.
     fn download(
         &self,
         progress: &mut dyn FnMut(u64, u64),
         cancel: &AtomicBool,
-    ) -> Result<(), String>;
+    ) -> Result<(), Error>;
     /// What `download` put together swapped in for the install: quick, as
     /// it's a rename.
-    fn install(&self) -> Result<(), String>;
+    fn install(&self) -> Result<(), Error>;
     /// Where Plays is installed, to start again from.
     fn installed_at(&self) -> PathBuf;
     /// How long after starting Plays first checks.
@@ -263,7 +299,7 @@ pub fn check(cx: &mut App) {
                 return;
             }
             Err(why) => {
-                cx.update(|cx| fail(why, cx)).ok();
+                cx.update(|cx| fail(why.to_string(), cx)).ok();
                 return;
             }
         };
@@ -299,7 +335,7 @@ pub fn check(cx: &mut App) {
         let downloaded = downloaded.await;
         cx.update(|cx| match downloaded {
             Ok(()) => set(cx, |updates| updates.state = State::Ready(found)),
-            Err(why) => fail(why, cx),
+            Err(why) => fail(why.to_string(), cx),
         })
         .ok();
     })
@@ -409,6 +445,7 @@ fn install(cx: &mut App) -> Result<(), String> {
             Ok(())
         }
         Err(why) => {
+            let why = why.to_string();
             fail(why.clone(), cx);
             Err(why)
         }

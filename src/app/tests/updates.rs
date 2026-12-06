@@ -15,12 +15,15 @@ use crate::api::{self, Invocation};
 use crate::settings::Save;
 use crate::testing;
 
+/// What a fake gives, or how it fails, made anew each time it's asked.
+type Goes<T> = Mutex<Result<T, fn() -> Error>>;
+
 /// A feed, as the test has it: what each check finds, how downloading and
 /// installing go, and how many times each was asked.
 struct Fake {
-    finds: Mutex<Result<Option<Found>, String>>,
-    downloads: Mutex<Result<(), String>>,
-    installs: Mutex<Result<(), String>>,
+    finds: Goes<Option<Found>>,
+    downloads: Goes<()>,
+    installs: Goes<()>,
     checked: AtomicUsize,
     downloaded: AtomicUsize,
     installed: AtomicUsize,
@@ -48,22 +51,22 @@ impl Fake {
 }
 
 impl Source for Fake {
-    fn check(&self) -> Result<Option<Found>, String> {
+    fn check(&self) -> Result<Option<Found>, Error> {
         self.checked.fetch_add(1, Ordering::Relaxed);
-        self.finds.lock().clone()
+        self.finds.lock().clone().map_err(|error| error())
     }
 
-    fn download(&self, progress: &mut dyn FnMut(u64, u64), _: &AtomicBool) -> Result<(), String> {
+    fn download(&self, progress: &mut dyn FnMut(u64, u64), _: &AtomicBool) -> Result<(), Error> {
         self.downloaded.fetch_add(1, Ordering::Relaxed);
         for done in [0, 10, 500, 501, 1_000] {
             progress(done, 1_000);
         }
-        self.downloads.lock().clone()
+        self.downloads.lock().map_err(|error| error())
     }
 
-    fn install(&self) -> Result<(), String> {
+    fn install(&self) -> Result<(), Error> {
         self.installed.fetch_add(1, Ordering::Relaxed);
-        self.installs.lock().clone()
+        self.installs.lock().map_err(|error| error())
     }
 
     fn installed_at(&self) -> PathBuf {
@@ -190,7 +193,7 @@ fn an_update_found_downloads_saying_how_far_then_is_ready(cx: &mut TestAppContex
 #[gpui::test]
 fn what_fails_says_why_and_can_be_checked_again(cx: &mut TestAppContext) {
     let fake = Fake::finding(None);
-    *fake.finds.lock() = Err("can't update: the feed is out of date".into());
+    *fake.finds.lock() = Err(|| updater::Error::Expired.into());
     start(&fake, Settings::default(), cx);
     check_now(cx);
     assert_eq!(
@@ -199,7 +202,7 @@ fn what_fails_says_why_and_can_be_checked_again(cx: &mut TestAppContext) {
     );
 
     *fake.finds.lock() = Ok(Some(found()));
-    *fake.downloads.lock() = Err("can't update: the update doesn't apply: it's cut short".into());
+    *fake.downloads.lock() = Err(|| updater::Error::Update("it's cut short".into()).into());
     check_now(cx);
     assert_eq!(
         state_now(cx),
@@ -303,7 +306,7 @@ fn restarting_with_no_update_ready_is_refused(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_update_that_cant_be_installed_says_why_and_plays_goes_on(cx: &mut TestAppContext) {
     let fake = Fake::finding(Some(found()));
-    *fake.installs.lock() = Err("can't update: /Applications can't be written to".into());
+    *fake.installs.lock() = Err(|| updater::Error::Permission("/Applications".into()).into());
     start(&fake, Settings::default(), cx);
     check_now(cx);
     let before = restarts();

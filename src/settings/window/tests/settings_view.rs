@@ -790,7 +790,7 @@ fn a_protocol_that_cant_look_says_why_and_tries_again_when_turned_on(cx: &mut Te
 struct Newer;
 
 impl Source for Newer {
-    fn check(&self) -> Result<Option<Found>, String> {
+    fn check(&self) -> Result<Option<Found>, updates::Error> {
         let release = updater::Release {
             version: updater::Version::new(9, 0, 0),
             published: 0,
@@ -808,12 +808,12 @@ impl Source for Newer {
         &self,
         progress: &mut dyn FnMut(u64, u64),
         _: &std::sync::atomic::AtomicBool,
-    ) -> Result<(), String> {
+    ) -> Result<(), updates::Error> {
         progress(2_000_000, 2_000_000);
         Ok(())
     }
 
-    fn install(&self) -> Result<(), String> {
+    fn install(&self) -> Result<(), updates::Error> {
         Ok(())
     }
 
