@@ -211,4 +211,4 @@ fn an_app_with_no_name_isnt_moved() {
 
 #[cfg(target_os = "macos")]
 #[path = "moving+macos.rs"]
-mod mac;
+mod macos;

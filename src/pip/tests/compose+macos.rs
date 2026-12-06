@@ -13,7 +13,7 @@ use metal::{Device, MTLRegion};
 use super::*;
 use crate::media::hdr::{self, REFERENCE_WHITE_NITS};
 use crate::media::picture::apply_gamma;
-use crate::pip::mac::Buffers;
+use crate::pip::os::Buffers;
 use crate::settings::GAMMA_RANGE;
 
 /// A sample of a Y'CbCr plane, as its container holds it.

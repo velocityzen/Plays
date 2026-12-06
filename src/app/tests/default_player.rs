@@ -197,4 +197,4 @@ fn linux_needs_plays_desktop_file_installed() {
 /// What this Mac answers, which asks it nothing and changes nothing.
 #[cfg(target_os = "macos")]
 #[path = "default_player+macos.rs"]
-mod mac;
+mod macos;

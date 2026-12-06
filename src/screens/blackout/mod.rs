@@ -13,7 +13,8 @@
 //! GNOME).
 
 #[cfg(all(target_os = "macos", not(test)))]
-mod mac;
+#[path = "mod+macos.rs"]
+mod macos;
 #[cfg(target_os = "linux")]
 mod wayland;
 #[cfg(all(target_os = "linux", not(test)))]
@@ -248,7 +249,7 @@ fn screens(cx: &App) -> Vec<Area> {
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
-use mac::Covers as Native;
+use macos::Covers as Native;
 
 /// How often it looks at what to cover while it's on, for the mouse and
 /// windows full screen, which nothing tells of.

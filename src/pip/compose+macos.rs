@@ -364,5 +364,5 @@ impl Composer {
 }
 
 #[cfg(test)]
-#[path = "tests/compose.rs"]
+#[path = "tests/compose+macos.rs"]
 pub(super) mod tests;

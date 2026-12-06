@@ -1563,5 +1563,5 @@ impl Drop for Turner {
 }
 
 #[cfg(test)]
-#[path = "tests/mac.rs"]
+#[path = "tests/mod+macos.rs"]
 mod tests;

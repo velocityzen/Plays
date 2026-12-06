@@ -2,7 +2,7 @@
 //! system's own floating window, over every app and Space, with its play,
 //! pause and skip buttons. Plays decodes the video itself, so the frames the
 //! block would show go to an `AVSampleBufferDisplayLayer`, one by one as they
-//! are due, which AVKit shows in that window (`mac`), as the block shows
+//! are due, which AVKit shows in that window (`os`), as the block shows
 //! them: cropped, at its aspect ratio, Dolby Vision reshaped, with its
 //! gamma and the subtitles showing burned in, on the GPU (`compose`).
 //! Elsewhere there is no Picture in Picture, and `Pip::new` says so.
@@ -17,16 +17,16 @@ use crate::block::framing::Framing;
 use crate::settings::SubtitleStyle;
 
 #[cfg(target_os = "macos")]
+#[path = "compose+macos.rs"]
 mod compose;
 #[cfg(target_os = "macos")]
-mod mac;
-#[cfg(target_os = "macos")]
-pub use mac::{Pip, supported};
+#[path = "mod+macos.rs"]
+mod os;
 #[cfg(not(target_os = "macos"))]
 #[path = "mod+linux.rs"]
-mod linux;
-#[cfg(not(target_os = "macos"))]
-pub use linux::{Pip, supported};
+mod os;
+
+pub use os::{Pip, supported};
 
 /// What the Picture in Picture window asks of its block, or says happened.
 // Only macOS's sends them, and reads the subtitles.

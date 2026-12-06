@@ -201,7 +201,9 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 - `src/ui` names no feature; `src/ui/tests/generic.rs` checks.
 - Code one OS builds is in `<file>+macos.rs` or `<file>+linux.rs` beside
   the shared file (`mod+linux.rs` for a `mod.rs`), declared with `#[path]`
-  under its `cfg`, as `mod os` where each OS has one.
+  under its `cfg`, as `mod os` where each OS has one, else `mod macos` or
+  `mod linux`. One of an OS's backends is named for what it uses
+  (`x11.rs`, `wayland.rs`, `vulkan.rs`).
 - A file's tests are in `tests/<file>.rs` beside it
   ([CONTRIBUTING.md](CONTRIBUTING.md#where-they-live)).
 - Commands are in `src/api/commands/`, a file per namespace, a group's

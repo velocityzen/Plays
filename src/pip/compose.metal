@@ -9,7 +9,7 @@
 
 using namespace metal;
 
-// Matches `Params` in compose.rs.
+// Matches `Params` in compose+macos.rs.
 struct Params {
   // The matrix's red and blue weights.
   float kr;

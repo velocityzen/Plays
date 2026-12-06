@@ -5,11 +5,12 @@
 //! asks nothing.
 
 #[cfg(target_os = "macos")]
-mod mac;
+#[path = "mod+macos.rs"]
+mod macos;
 #[cfg(any(target_os = "linux", test))]
 mod xdg;
 #[cfg(target_os = "macos")]
-use mac::OWN;
+use macos::OWN;
 #[cfg(target_os = "linux")]
 use xdg::linux::OWN;
 

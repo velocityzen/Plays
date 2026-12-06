@@ -152,7 +152,7 @@ pub struct Surface {
 // `for_drawing`, only when they changed since it was made, as it paints,
 // which stops while Picture in Picture hands the buffer to AVKit; and the
 // clean aperture, by Picture in Picture's scaler (`Scaler::scale` in
-// src/pip/mac.rs), for as long as it scales the buffer, then put back.
+// src/pip/mod+macos.rs), for as long as it scales the buffer, then put back.
 unsafe impl Send for Surface {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for Surface {}
