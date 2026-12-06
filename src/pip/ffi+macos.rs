@@ -2,11 +2,11 @@
 //! crates don't bind, and the functions newer systems have, found as the
 //! app runs.
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_void};
 use std::ptr::NonNull;
 
 use core_foundation::array::CFArrayRef;
-use core_foundation::base::{CFAllocatorRef, CFTypeRef, OSStatus};
+use core_foundation::base::{CFAllocatorRef, OSStatus};
 use core_foundation::string::CFStringRef;
 use core_video::pixel_buffer::CVPixelBufferRef;
 use objc2_core_foundation::CFRetained;
@@ -50,39 +50,15 @@ unsafe extern "C" {
 
 #[link(name = "VideoToolbox", kind = "framework")]
 unsafe extern "C" {
-    pub(super) fn VTSessionSetProperty(
-        session: CFTypeRef,
-        key: CFStringRef,
-        value: CFTypeRef,
-    ) -> OSStatus;
-    pub(super) fn VTPixelTransferSessionCreate(
-        allocator: CFAllocatorRef,
-        session: *mut *mut c_void,
-    ) -> OSStatus;
-    pub(super) fn VTPixelTransferSessionTransferImage(
-        session: *mut c_void,
-        source: CVPixelBufferRef,
-        destination: CVPixelBufferRef,
-    ) -> OSStatus;
-    pub(super) fn VTPixelTransferSessionInvalidate(session: *mut c_void);
-
-    pub(super) static kVTPixelTransferPropertyKey_RealTime: CFStringRef;
     pub(super) static kVTPixelTransferPropertyKey_ScalingMode: CFStringRef;
     pub(super) static kVTScalingMode_CropSourceToCleanAperture: CFStringRef;
 }
 
-unsafe extern "C" {
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
-
-/// `RTLD_DEFAULT`: every image loaded.
-const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
-
 /// A function or variable newer systems have, found as the app runs, so the
 /// app still starts on systems without it.
 pub(super) fn symbol(name: &CStr) -> Option<*mut c_void> {
-    // SAFETY: looking a name up has no other effect.
-    let found = unsafe { dlsym(RTLD_DEFAULT, name.as_ptr()) };
+    // SAFETY: looking a name up, in every image loaded, has no other effect.
+    let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     (!found.is_null()).then_some(found)
 }
 

@@ -29,6 +29,8 @@ mod hvcc;
 mod job;
 mod layer;
 mod media;
+#[cfg(target_os = "macos")]
+mod metal_textures;
 mod mux;
 mod overlay;
 mod plan;
@@ -60,6 +62,8 @@ use std::fmt;
 
 pub use adjust::Adjustments;
 pub use media::{AudioInfo, MediaInfo, Source, StreamInfo, StreamKind, VideoInfo};
+#[cfg(target_os = "macos")]
+pub use metal_textures::Textures;
 pub use plan::{AudioPlan, Delivery, Pick, Plan, VideoPlan};
 pub use profile::{AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 pub use server::{Cast, CastRequest, Server};

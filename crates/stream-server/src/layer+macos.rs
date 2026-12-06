@@ -15,8 +15,7 @@ use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
-use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture, CVMetalTextureKeys};
-use core_video::metal_texture_cache::CVMetalTextureCache;
+use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture};
 use core_video::pixel_buffer::{
     CVPixelBuffer, CVPixelBufferKeys, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
     kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
@@ -36,8 +35,8 @@ use metal::{
 use subtitles::render::{paint_cues, picture_painter};
 
 use super::{Drawn, Text};
-use crate::Error;
 use crate::overlay::{Coding, Image, Placed, Taps, Transfer, placed};
+use crate::{Error, Textures};
 
 /// Threads a group, each way.
 const GROUP: u64 = 16;
@@ -301,7 +300,7 @@ impl Layer {
 pub(crate) struct Blend {
     commands: CommandBuffer,
     planes: [CVMetalTexture; 2],
-    textures: CVMetalTextureCache,
+    textures: Textures,
 }
 
 impl Blend {
@@ -309,7 +308,7 @@ impl Blend {
     pub fn done(self) -> Result<(), String> {
         let done = finished(&self.commands);
         drop(self.planes);
-        self.textures.flush(0);
+        self.textures.flush();
         done
     }
 }
@@ -424,9 +423,7 @@ struct Gpu {
     text: ComputePipelineState,
     image: ComputePipelineState,
     blend: ComputePipelineState,
-    textures: CVMetalTextureCache,
-    /// Read and written by the blend.
-    usage: CFDictionary<CFString, CFType>,
+    textures: Textures,
     /// What's drawn: each pixel's luma, blue and red differences,
     /// premultiplied, and opacity.
     layer: Texture,
@@ -456,13 +453,8 @@ impl Gpu {
                 .new_compute_pipeline_state_with_function(&function)
                 .map_err(|err| format!("{name} can't run: {err}"))
         };
-        let textures = CVMetalTextureCache::new(None, device.clone(), None)
+        let textures = Textures::new(&device)
             .map_err(|status| format!("no texture cache (error {status})"))?;
-        let usage = (MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite).bits();
-        let usage = CFDictionary::from_CFType_pairs(&[(
-            CFString::from(CVMetalTextureKeys::Usage),
-            CFNumber::from(usage as i64).as_CFType(),
-        )]);
         let descriptor = TextureDescriptor::new();
         descriptor.set_pixel_format(MTLPixelFormat::RGBA32Float);
         descriptor.set_width(width.into());
@@ -482,7 +474,6 @@ impl Gpu {
             image: pipeline("image")?,
             blend: pipeline("blend")?,
             textures,
-            usage,
             layer,
             bounds,
             drawn: None,
@@ -685,14 +676,7 @@ impl Gpu {
         format: MTLPixelFormat,
     ) -> Result<CVMetalTexture, String> {
         self.textures
-            .create_texture_from_image(
-                buffer.as_concrete_TypeRef(),
-                Some(&self.usage),
-                format,
-                buffer.get_width_of_plane(plane),
-                buffer.get_height_of_plane(plane),
-                plane,
-            )
+            .of(buffer, Some(plane), format)
             .map_err(|status| format!("a frame's plane has no texture (error {status})"))
     }
 

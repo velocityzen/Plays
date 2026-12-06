@@ -12,12 +12,8 @@
 use std::ffi::c_void;
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use core_foundation::base::{CFType, TCFType};
-use core_foundation::dictionary::CFDictionary;
-use core_foundation::number::CFNumber;
-use core_foundation::string::CFString;
-use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture, CVMetalTextureKeys};
-use core_video::metal_texture_cache::CVMetalTextureCache;
+use core_foundation::base::TCFType;
+use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture};
 use core_video::pixel_buffer::CVPixelBuffer;
 use metal::foreign_types::ForeignTypeRef;
 use metal::{
@@ -25,6 +21,7 @@ use metal::{
     MTLPixelFormat, MTLSize, MTLStorageMode, MTLTextureUsage, Texture, TextureDescriptor,
     TextureRef,
 };
+use stream_server::Textures;
 
 use crate::media::Orientation;
 use crate::media::dovi::Reshaping;
@@ -139,9 +136,7 @@ pub struct Composer {
     queue: CommandQueue,
     ycbcr: ComputePipelineState,
     bgra: ComputePipelineState,
-    textures: CVMetalTextureCache,
-    /// Read and written by the pass.
-    usage: CFDictionary<CFString, CFType>,
+    textures: Textures,
     /// Laid over frames with no subtitles: one clear pixel.
     clear: Texture,
     /// Dolby Vision's parameters for frames that aren't, which the pass
@@ -167,13 +162,8 @@ impl Composer {
                 .new_compute_pipeline_state_with_function(&function)
                 .map_err(|err| anyhow!("couldn't make {name}'s pipeline: {err}"))
         };
-        let textures = CVMetalTextureCache::new(None, device.to_owned(), None)
+        let textures = Textures::new(device)
             .map_err(|status| anyhow!("couldn't make a texture cache (error {status})"))?;
-        let usage = (MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite).bits();
-        let usage = CFDictionary::from_CFType_pairs(&[(
-            CFString::from(CVMetalTextureKeys::Usage),
-            CFNumber::from(usage as i64).as_CFType(),
-        )]);
         let descriptor = TextureDescriptor::new();
         descriptor.set_pixel_format(MTLPixelFormat::RGBA16Float);
         descriptor.set_width(1);
@@ -192,7 +182,6 @@ impl Composer {
             ycbcr: pipeline("compose_ycbcr")?,
             bgra: pipeline("compose_bgra")?,
             textures,
-            usage,
             clear,
             no_reshaping: vec![0; size_of::<::hdr::ShaderParams>()],
         })
@@ -266,7 +255,7 @@ impl Composer {
         commands.wait_until_completed();
         let status = commands.status();
         drop(held);
-        self.textures.flush(0);
+        self.textures.flush();
         ensure!(
             status == MTLCommandBufferStatus::Completed,
             "making a frame failed ({status:?})"
@@ -341,23 +330,8 @@ impl Composer {
         plane: Option<usize>,
         format: MTLPixelFormat,
     ) -> Result<CVMetalTexture> {
-        let (width, height, index) = match plane {
-            Some(index) => (
-                buffer.get_width_of_plane(index),
-                buffer.get_height_of_plane(index),
-                index,
-            ),
-            None => (buffer.get_width(), buffer.get_height(), 0),
-        };
         self.textures
-            .create_texture_from_image(
-                buffer.as_concrete_TypeRef(),
-                Some(&self.usage),
-                format,
-                width,
-                height,
-                index,
-            )
+            .of(buffer, plane, format)
             .map_err(|status| anyhow!("a frame's surface has no texture (error {status})"))
             .context("Picture in Picture's frames need IOSurfaces")
     }

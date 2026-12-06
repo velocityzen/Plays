@@ -110,7 +110,11 @@ unsafe extern "C" {
         destination: CVPixelBufferRef,
     ) -> OSStatus;
     fn VTPixelTransferSessionInvalidate(session: VTPixelTransferSessionRef);
-    fn VTSessionSetProperty(session: CFTypeRef, key: CFStringRef, value: CFTypeRef) -> OSStatus;
+    pub(crate) fn VTSessionSetProperty(
+        session: CFTypeRef,
+        key: CFStringRef,
+        value: CFTypeRef,
+    ) -> OSStatus;
 
     static kVTPixelTransferPropertyKey_DestinationYCbCrMatrix: CFStringRef;
     static kVTPixelTransferPropertyKey_RealTime: CFStringRef;
@@ -392,7 +396,7 @@ fn next_id() -> u64 {
 /// Converts VideoToolbox frames into surfaces, or frames decoded in
 /// software. One per decoder.
 pub struct Converter {
-    session: VTPixelTransferSessionRef,
+    session: TransferSession,
     /// What the session is set up for: HDR frames or not.
     hdr: Option<bool>,
     pool: Option<Pool>,
@@ -417,27 +421,12 @@ struct Pool {
 
 impl Converter {
     pub fn new() -> Result<Self> {
-        let mut session = ptr::null_mut();
-        // SAFETY: `session` receives a new reference or stays null.
-        let status = unsafe { VTPixelTransferSessionCreate(kCFAllocatorDefault, &mut session) };
-        if status != 0 || session.is_null() {
-            bail!("couldn't create a pixel transfer session (error {status})");
-        }
-        let converter = Self {
-            session,
+        Ok(Self {
+            session: TransferSession::new()?,
             hdr: None,
             pool: None,
             upload: None,
-        };
-        // SAFETY: the key is a VideoToolbox constant.
-        unsafe {
-            // Only a hint; older systems may not know it.
-            let _ = converter.set(
-                kVTPixelTransferPropertyKey_RealTime,
-                CFBoolean::true_value().as_CFTypeRef(),
-            );
-        }
-        Ok(converter)
+        })
     }
 
     /// Set the session up for HDR frames or SDR ones: the matrix to convert to
@@ -451,23 +440,17 @@ impl Converter {
         } else {
             CVImageBufferYCbCrMatrix::ITU_R_601_4
         });
-        // SAFETY: the key is a VideoToolbox constant.
+        // SAFETY: the key is a VideoToolbox constant, which takes a string.
         unsafe {
-            self.set(
+            self.session.set(
                 kVTPixelTransferPropertyKey_DestinationYCbCrMatrix,
                 matrix.as_CFTypeRef(),
-            )?;
+            )
         }
+        .map_err(|status| {
+            anyhow!("couldn't configure the pixel transfer session (error {status})")
+        })?;
         self.hdr = Some(hdr);
-        Ok(())
-    }
-
-    fn set(&self, key: CFStringRef, value: CFTypeRef) -> Result<()> {
-        // SAFETY: the session is valid until dropped; the value is retained by it.
-        let status = unsafe { VTSessionSetProperty(self.session, key, value) };
-        if status != 0 {
-            bail!("couldn't configure the pixel transfer session (error {status})");
-        }
         Ok(())
     }
 
@@ -639,17 +622,11 @@ impl Converter {
                 .pool(width, height, format)?
                 .create_pixel_buffer()
                 .map_err(|status| anyhow!("couldn't get a pixel buffer (error {status})"))?;
-            // SAFETY: both buffers are valid.
-            let status = unsafe {
-                VTPixelTransferSessionTransferImage(
-                    self.session,
-                    source.as_concrete_TypeRef(),
-                    destination.as_concrete_TypeRef(),
-                )
-            };
-            if status != 0 {
-                bail!("converting a frame on the GPU failed (error {status})");
-            }
+            self.session
+                .transfer(&source, &destination)
+                .map_err(|status| {
+                    anyhow!("converting a frame on the GPU failed (error {status})")
+                })?;
             destination
         };
         if let Some(reshaping) = &reshaping {
@@ -753,12 +730,67 @@ fn pixel_buffer_pool(width: u32, height: u32, format: u32) -> Result<CVPixelBuff
         .map_err(|status| anyhow!("couldn't create a pixel buffer pool (error {status})"))
 }
 
-impl Drop for Converter {
+/// VideoToolbox's `VTPixelTransferSession`, which converts and scales
+/// pixel buffers on the GPU, run in real time where the system knows to.
+pub(crate) struct TransferSession(VTPixelTransferSessionRef);
+
+impl TransferSession {
+    pub(crate) fn new() -> Result<Self> {
+        let mut session = ptr::null_mut();
+        // SAFETY: `session` receives a new reference or stays null.
+        let status = unsafe { VTPixelTransferSessionCreate(kCFAllocatorDefault, &mut session) };
+        ensure!(
+            status == 0 && !session.is_null(),
+            "couldn't create a pixel transfer session (error {status})"
+        );
+        let session = Self(session);
+        // Only a hint; older systems may not know it. SAFETY: the key is a
+        // VideoToolbox constant, which takes a boolean.
+        let _ = unsafe {
+            session.set(
+                kVTPixelTransferPropertyKey_RealTime,
+                CFBoolean::true_value().as_CFTypeRef(),
+            )
+        };
+        Ok(session)
+    }
+
+    /// Set its property `key` to `value`, which it retains.
+    ///
+    /// # Safety
+    /// `key` must be a pixel transfer property's, and `value` a live object
+    /// of the type it takes.
+    pub(crate) unsafe fn set(&self, key: CFStringRef, value: CFTypeRef) -> Result<(), OSStatus> {
+        // SAFETY: the session is valid until dropped, and the caller vouches
+        // for the rest.
+        let status = unsafe { VTSessionSetProperty(self.0, key, value) };
+        if status == 0 { Ok(()) } else { Err(status) }
+    }
+
+    /// Convert or scale `source` into `destination`.
+    pub(crate) fn transfer(
+        &self,
+        source: &CVPixelBuffer,
+        destination: &CVPixelBuffer,
+    ) -> Result<(), OSStatus> {
+        // SAFETY: both buffers are valid, and the session until dropped.
+        let status = unsafe {
+            VTPixelTransferSessionTransferImage(
+                self.0,
+                source.as_concrete_TypeRef(),
+                destination.as_concrete_TypeRef(),
+            )
+        };
+        if status == 0 { Ok(()) } else { Err(status) }
+    }
+}
+
+impl Drop for TransferSession {
     fn drop(&mut self) {
-        // SAFETY: the session is valid and owned by us.
+        // SAFETY: the session is valid and ours.
         unsafe {
-            VTPixelTransferSessionInvalidate(self.session);
-            CFRelease(self.session as CFTypeRef);
+            VTPixelTransferSessionInvalidate(self.0);
+            CFRelease(self.0 as CFTypeRef);
         }
     }
 }

@@ -37,15 +37,13 @@ use gpui::{OffscreenRenderer, RenderImage};
 use subtitles::render::{paint_cues, picture_painter};
 
 use super::ffi::{
-    VTPixelTransferSessionCreate, VTPixelTransferSessionInvalidate,
-    VTPixelTransferSessionTransferImage, VTSessionSetProperty,
-    kVTPixelTransferPropertyKey_RealTime, kVTPixelTransferPropertyKey_ScalingMode,
-    kVTScalingMode_CropSourceToCleanAperture, symbol,
+    kVTPixelTransferPropertyKey_ScalingMode, kVTScalingMode_CropSourceToCleanAperture, symbol,
 };
 use crate::block::framing::Framing;
 use crate::media::Orientation;
 use crate::media::dovi::Reshaping;
 use crate::media::hdr::Transfer;
+use crate::media::videotoolbox::{TransferSession, VTSessionSetProperty};
 use crate::pip::Subtitles;
 use crate::pip::compose::{Composer, Layout, Work, Ycc};
 
@@ -336,37 +334,21 @@ impl Gpu {
 /// VideoToolbox's `VTPixelTransferSession`: a part of each, centered, to the
 /// whole of the other, stretched to its shape.
 struct Scaler {
-    session: *mut c_void,
+    session: TransferSession,
 }
 
 impl Scaler {
     fn new() -> Result<Self> {
-        let mut session = ptr::null_mut();
-        // SAFETY: the session is ours; the values are retained by it.
+        let session = TransferSession::new()?;
+        // The source's clean aperture to the whole destination, its pixels
+        // square. SAFETY: VideoToolbox's constants, the mode a string.
         unsafe {
-            let status = VTPixelTransferSessionCreate(kCFAllocatorDefault, &mut session);
-            ensure!(
-                status == 0 && !session.is_null(),
-                "couldn't make a pixel transfer session (error {status})"
-            );
-            VTSessionSetProperty(
-                session,
-                kVTPixelTransferPropertyKey_RealTime,
-                CFBoolean::true_value().as_CFTypeRef(),
-            );
-            // The source's clean aperture to the whole destination, its
-            // pixels square.
-            let status = VTSessionSetProperty(
-                session,
+            session.set(
                 kVTPixelTransferPropertyKey_ScalingMode,
                 kVTScalingMode_CropSourceToCleanAperture.cast(),
-            );
-            if status != 0 {
-                VTPixelTransferSessionInvalidate(session);
-                CFRelease(session as CFTypeRef);
-                bail!("frames can't be cropped as they are scaled (error {status})");
-            }
+            )
         }
+        .map_err(|status| anyhow!("frames can't be cropped as they are scaled (error {status})"))?;
         Ok(Self { session })
     }
 
@@ -417,34 +399,19 @@ impl Scaler {
             &aperture.as_CFType(),
             kCVAttachmentMode_ShouldNotPropagate,
         );
-        // SAFETY: both buffers are valid; the session lives until dropped.
-        let status = unsafe {
+        // SAFETY: both buffers are valid.
+        unsafe {
             CVBufferPropagateAttachments(
                 source.as_concrete_TypeRef(),
                 destination.as_concrete_TypeRef(),
             );
-            VTPixelTransferSessionTransferImage(
-                self.session,
-                source.as_concrete_TypeRef(),
-                destination.as_concrete_TypeRef(),
-            )
-        };
+        }
+        let scaled = self.session.transfer(source, destination);
         match own {
             Some(own) => source_buffer.set_attachment(&key, &own, mode),
             None => source_buffer.remove_attachment(&key),
         }
-        ensure!(status == 0, "scaling a frame failed (error {status})");
-        Ok(())
-    }
-}
-
-impl Drop for Scaler {
-    fn drop(&mut self) {
-        // SAFETY: the session is ours.
-        unsafe {
-            VTPixelTransferSessionInvalidate(self.session);
-            CFRelease(self.session as CFTypeRef);
-        }
+        scaled.map_err(|status| anyhow!("scaling a frame failed (error {status})"))
     }
 }
 
