@@ -1,10 +1,10 @@
 # Clippy, the workspace's tests and the updater's release tool's, on macOS
-# and Linux, of the commit run on. The Release workflow runs it before it
-# builds anything, so a commit whose tests fail on either isn't released;
-# or run it by hand (Actions → Tests). Tests needing hardware or files put
-# in ignore/, in their code files' `hardware` and `samples` modules, are
-# left out, said how many; the rest whose needs a runner lacks (a font, a
-# shell) skip, summed up.
+# and Linux, on x86-64 and ARM as Linux is released, of the commit run on.
+# The Release workflow runs it before it builds anything, so a commit whose
+# tests fail on any isn't released; or run it by hand (Actions → Tests).
+# Tests needing hardware or files put in ignore/, in their code files'
+# `hardware` and `samples` modules, are left out, said how many; the rest
+# whose needs a runner lacks (a font, a shell) skip, summed up.
 name: Tests
 
 on:
@@ -15,7 +15,7 @@ permissions: {}
 
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.name || matrix.os }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -27,6 +27,7 @@ jobs:
           # runner has it.
           - { os: macos, runner: macos-26, require: "fonts,unprivileged,network" }
           - { os: linux, runner: ubuntu-24.04, require: "unprivileged,network" }
+          - { os: linux, name: linux-arm, runner: ubuntu-24.04-arm, require: "unprivileged,network" }
     env:
       # Debug info would take more of the disk than a runner has.
       CARGO_PROFILE_DEV_DEBUG: "0"
