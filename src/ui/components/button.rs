@@ -110,14 +110,6 @@ impl Button {
         self.variant(ButtonVariant::Primary)
     }
 
-    pub fn secondary(self) -> Self {
-        self.variant(ButtonVariant::Secondary)
-    }
-
-    pub fn danger(self) -> Self {
-        self.variant(ButtonVariant::Danger)
-    }
-
     pub fn ghost(self) -> Self {
         self.variant(ButtonVariant::Ghost)
     }

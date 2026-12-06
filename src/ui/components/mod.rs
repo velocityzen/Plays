@@ -6,11 +6,6 @@
 //! The name sheet (`name_sheet`), a modal sheet with one field, is a view
 //! of its own, which a window holds.
 
-#![allow(
-    dead_code,
-    reason = "a kit: some sizes, variants and states have no use in the app yet"
-)]
-
 mod badge;
 mod button;
 mod card;
@@ -27,8 +22,7 @@ mod switch;
 mod tooltip;
 
 pub use badge::Badge;
-#[allow(unused_imports, reason = "for picking a variant or side at run time")]
-pub use button::{Button, ButtonVariant, IconSide};
+pub use button::{Button, ButtonVariant};
 pub use card::Card;
 pub use form::{FormGroup, FormRow, LabeledSlider};
 pub use icon::Icon;
