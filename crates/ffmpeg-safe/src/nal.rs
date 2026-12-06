@@ -20,30 +20,29 @@ pub fn extradata(parameters: &codec::Parameters) -> &[u8] {
     }
 }
 
-/// Give `parameters` `data` for their extradata, in place of what they
-/// had: parameters of their own, a clone, as a stream's are shared. False,
-/// leaving them as they were, where FFmpeg can't hold that much.
-#[must_use]
-pub fn set_extradata(parameters: &mut codec::Parameters, data: &[u8]) -> bool {
-    let Ok(size) = c_int::try_from(data.len()) else {
-        return false;
-    };
+/// `parameters` with `data` for their extradata, in place of what they
+/// had: a clone, leaving them as they are, as a stream's are its own and
+/// what `extradata` gives of them is borrowed. None where FFmpeg can't hold
+/// that much.
+pub fn with_extradata(parameters: &codec::Parameters, data: &[u8]) -> Option<codec::Parameters> {
+    let size = c_int::try_from(data.len()).ok()?;
     let padding = ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
-    // SAFETY: the parameters' extradata is FFmpeg's, theirs to free, and is
-    // replaced by a buffer of FFmpeg's as big as the bytes and the zeroed
-    // padding FFmpeg reads past them; nothing borrows them meanwhile.
+    let mut own = parameters.clone();
+    // SAFETY: the clone's extradata is FFmpeg's, the clone's alone to free,
+    // and nothing borrows it; it's replaced by a buffer of FFmpeg's as big
+    // as the bytes and the zeroed padding FFmpeg reads past them.
     unsafe {
         let copy = ffi::av_mallocz(data.len() + padding).cast::<u8>();
         if copy.is_null() {
-            return false;
+            return None;
         }
         ptr::copy_nonoverlapping(data.as_ptr(), copy, data.len());
-        let raw = parameters.as_mut_ptr();
+        let raw = own.as_mut_ptr();
         ffi::av_freep((&raw mut (*raw).extradata).cast());
         (*raw).extradata = copy;
         (*raw).extradata_size = size;
     }
-    true
+    Some(own)
 }
 
 /// The NAL units of an Annex B byte stream, without their start codes, or

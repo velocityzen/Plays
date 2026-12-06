@@ -222,12 +222,13 @@ fn hevc_of_one_layer_and_other_codecs_are_decoded_as_they_are() {
     let mut extradata = record(&[(SPS, vec![unit(SPS, 1, &[1])])]);
     // SAFETY: the parameters are freshly allocated.
     unsafe { (*parameters.as_mut_ptr()).codec_id = codec::Id::H264.into() };
-    set_extradata(&mut parameters, &extradata).unwrap();
-    assert!(BaseLayer::of(&parameters).is_none(), "not HEVC");
+    let h264 = ffmpeg_safe::with_extradata(&parameters, &extradata).unwrap();
+    assert!(BaseLayer::of(&h264).is_none(), "not HEVC");
     // SAFETY: as above.
     unsafe { (*parameters.as_mut_ptr()).codec_id = codec::Id::HEVC.into() };
-    assert!(BaseLayer::of(&parameters).is_some());
+    let hevc = ffmpeg_safe::with_extradata(&parameters, &extradata).unwrap();
+    assert!(BaseLayer::of(&hevc).is_some());
     extradata.pop();
-    set_extradata(&mut parameters, &extradata).unwrap();
-    assert!(BaseLayer::of(&parameters).is_none(), "cut short");
+    let cut = ffmpeg_safe::with_extradata(&parameters, &extradata).unwrap();
+    assert!(BaseLayer::of(&cut).is_none(), "cut short");
 }

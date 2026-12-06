@@ -2,7 +2,14 @@ use std::ptr;
 
 use ffmpeg_next::{codec, ffi};
 
-use super::{extradata, nal_units, set_extradata};
+use super::{extradata, nal_units, with_extradata};
+
+/// A fixture of the workspace's.
+fn fixture(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures")
+        .join(name)
+}
 
 #[test]
 fn splits_annex_b_at_its_start_codes() {
@@ -50,19 +57,33 @@ fn reads_the_extradata_its_parameters_have() {
 }
 
 #[test]
-fn sets_extradata_in_place_of_what_was_there() {
-    let mut parameters = codec::Parameters::new();
-    assert!(set_extradata(&mut parameters, &[1, 2, 3]));
-    assert_eq!(extradata(&parameters), [1, 2, 3]);
-    assert!(set_extradata(&mut parameters, &[4]));
-    assert_eq!(extradata(&parameters), [4]);
+fn gives_parameters_with_extradata_in_place_of_what_was_there() {
+    let none = codec::Parameters::new();
+    let three = with_extradata(&none, &[1, 2, 3]).unwrap();
+    assert_eq!(extradata(&three), [1, 2, 3]);
+    let one = with_extradata(&three, &[4]).unwrap();
+    assert_eq!(extradata(&one), [4]);
     // Padded with zeros past it, as FFmpeg reads.
     // SAFETY: the buffer has the padding past its one byte.
-    let past = unsafe { *(*parameters.as_ptr()).extradata.add(1) };
+    let past = unsafe { *(*one.as_ptr()).extradata.add(1) };
     assert_eq!(past, 0);
-    // What it was given is copied, kept by a clone.
-    let clone = parameters.clone();
-    assert!(set_extradata(&mut parameters, &[]));
-    assert!(extradata(&parameters).is_empty());
-    assert_eq!(extradata(&clone), [4]);
+    assert!(extradata(&with_extradata(&one, &[]).unwrap()).is_empty());
+    // Those given are left as they were.
+    assert!(extradata(&none).is_empty());
+    assert_eq!(extradata(&three), [1, 2, 3]);
+    assert_eq!(extradata(&one), [4]);
+}
+
+#[test]
+fn a_streams_extradata_stays_while_borrowed() {
+    let input = crate::input_file(&fixture("clip.mp4")).unwrap();
+    let stream = input.stream(0).unwrap();
+    let (first, second) = (stream.parameters(), stream.parameters());
+    let before = extradata(&first);
+    assert!(!before.is_empty(), "the fixture's H.264 has its record");
+    let kept = before.to_vec();
+    let other = with_extradata(&second, &[1, 2, 3]).unwrap();
+    assert_eq!(extradata(&other), [1, 2, 3]);
+    assert_eq!(before, kept, "what's borrowed is there still");
+    assert_eq!(extradata(&stream.parameters()), kept);
 }

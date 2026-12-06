@@ -24,7 +24,7 @@ pub use input::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, input_file, input_file_with, input_stream, network_options,
 };
 pub use layout::Layout;
-pub use nal::{extradata, nal_units, set_extradata};
+pub use nal::{extradata, nal_units, with_extradata};
 pub use plane::{alpha_depth, bottom_up, depth, has_alpha, plane, plane_mut, planes_mut};
 pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Rpu, add_packet_side_data, coded, frame, has_coded,

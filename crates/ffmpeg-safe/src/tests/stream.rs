@@ -9,7 +9,7 @@ use super::{
     Described, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size, container_aspect,
     frame_rate, is_subtitles, language, set_codec_tag,
 };
-use crate::{input_file, set_extradata};
+use crate::input_file;
 
 /// A fixture of the workspace's.
 fn fixture(name: &str) -> PathBuf {
@@ -247,11 +247,15 @@ fn attaching(files: &[(&str, &str, &[u8])]) -> Input {
                 let value = CString::new(value).unwrap();
                 ffi::av_dict_set(&raw mut (*stream).metadata, key.as_ptr(), value.as_ptr(), 0);
             }
+            // The attachment, its extradata, in a buffer of FFmpeg's with
+            // the padding FFmpeg reads past it.
+            let padding = ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
+            let data = ffi::av_mallocz(bytes.len() + padding).cast::<u8>();
+            assert!(!data.is_null());
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+            (*(*stream).codecpar).extradata = data;
+            (*(*stream).codecpar).extradata_size = bytes.len().try_into().unwrap();
         }
-        let index = input.nb_streams() as usize - 1;
-        // The stream's own parameters, not a copy.
-        let mut parameters = input.stream(index).unwrap().parameters();
-        assert!(set_extradata(&mut parameters, bytes));
     }
     input
 }

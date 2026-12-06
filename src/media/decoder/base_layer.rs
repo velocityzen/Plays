@@ -8,8 +8,6 @@
 //! and in its packets. The RPU and profile 7's enhancement layer are the
 //! base layer's, and stay.
 
-use std::ptr;
-
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::{Packet, codec, ffi};
 use ffmpeg_next as ffmpeg;
@@ -44,8 +42,7 @@ impl BaseLayer {
             Framing::Sized(_) => base_record(extradata)?,
             Framing::StartCodes => base_units(extradata, framing)?,
         };
-        let mut parameters = parameters.clone();
-        set_extradata(&mut parameters, &base)?;
+        let parameters = ffmpeg_safe::with_extradata(parameters, &base)?;
         Some((Self { framing }, parameters))
     }
 
@@ -167,27 +164,6 @@ fn units(data: &[u8], framing: Framing) -> Option<Vec<&[u8]>> {
         }
         Framing::StartCodes => Some(ffmpeg_safe::nal_units(data).collect()),
     }
-}
-
-/// Give `parameters` `data` as their extradata; `None` without the memory.
-fn set_extradata(parameters: &mut codec::Parameters, data: &[u8]) -> Option<()> {
-    let size = i32::try_from(data.len()).ok()?;
-    let padding = ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
-    // SAFETY: the new buffer is FFmpeg's, as big as `data` and the zeroed
-    // padding FFmpeg reads past extradata; the parameters own it from here,
-    // and free it as they freed the one it replaces.
-    unsafe {
-        let copy = ffi::av_mallocz(data.len() + padding).cast::<u8>();
-        if copy.is_null() {
-            return None;
-        }
-        ptr::copy_nonoverlapping(data.as_ptr(), copy, data.len());
-        let raw = parameters.as_mut_ptr();
-        ffi::av_freep(ptr::addr_of_mut!((*raw).extradata).cast());
-        (*raw).extradata = copy;
-        (*raw).extradata_size = size;
-    }
-    Some(())
 }
 
 #[cfg(test)]

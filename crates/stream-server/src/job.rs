@@ -700,14 +700,11 @@ fn video_work(
             },
             OutStream {
                 parameters: match &media.hvcc {
-                    // Of their own: the source's are its stream's.
-                    Some(record) => {
-                        let mut own = parameters.clone();
-                        if !ffmpeg_safe::set_extradata(&mut own, record) {
+                    Some(record) => ffmpeg_safe::with_extradata(&parameters, record)
+                        .unwrap_or_else(|| {
                             log::warn!("the parameter sets go in the samples alone");
-                        }
-                        own
-                    }
+                            parameters
+                        }),
                     None => parameters,
                 },
                 time_base,
