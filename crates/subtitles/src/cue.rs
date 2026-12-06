@@ -18,6 +18,7 @@
 //! What each format keeps and leaves out: `FEATURES.md`.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -85,21 +86,19 @@ impl CueContent {
         })
     }
 
-    /// It's only lines of a script, each with a ReadOrder one of `cues`
-    /// has already: lines it has, as libass has them, shown once.
-    fn repeats(&self, cues: &[Cue]) -> bool {
-        let order = |text: &Text| text.styled.as_ref().and_then(|styled| styled.read_order);
-        let known = |order| {
-            cues.iter()
-                .filter_map(|cue| cue.content.as_deref())
-                .flat_map(|content| &content.texts)
-                .any(|text| order == text.styled.as_ref().and_then(|styled| styled.read_order))
-        };
+    /// It's only lines of a script, each with a ReadOrder of `orders`, those
+    /// of lines kept: lines it has, as libass has them, shown once.
+    fn repeats(&self, orders: &HashMap<i32, usize>) -> bool {
         !self.texts.is_empty()
-            && self.texts.iter().all(|text| {
-                let order = order(text);
-                order.is_some() && known(order)
-            })
+            && self
+                .texts
+                .iter()
+                .all(|text| read_order(text).is_some_and(|order| orders.contains_key(&order)))
+    }
+
+    /// The ReadOrders of its lines that have one.
+    fn read_orders(&self) -> impl Iterator<Item = i32> {
+        self.texts.iter().filter_map(read_order)
     }
 
     /// It has lines that move, fade or change as they show, or scroll.
@@ -900,6 +899,31 @@ const SAME_START: f64 = 0.001;
 /// What shows at once, oldest first.
 pub type Showing = Arc<[Arc<CueContent>]>;
 
+/// The ReadOrder of a line of a script, if it has one.
+fn read_order(text: &Text) -> Option<i32> {
+    text.styled.as_ref()?.read_order
+}
+
+/// Count `cue`'s lines in `orders`, as it's kept.
+fn remember(orders: &mut HashMap<i32, usize>, cue: &Cue) {
+    for order in cue.content.iter().flat_map(|content| content.read_orders()) {
+        *orders.entry(order).or_default() += 1;
+    }
+}
+
+/// Count `cue`'s lines out of `orders`, as it's forgotten: a ReadOrder no
+/// line kept has is read again.
+fn forget(orders: &mut HashMap<i32, usize>, cue: &Cue) {
+    for order in cue.content.iter().flat_map(|content| content.read_orders()) {
+        if let Entry::Occupied(mut count) = orders.entry(order) {
+            *count.get_mut() -= 1;
+            if *count.get() == 0 {
+                count.remove();
+            }
+        }
+    }
+}
+
 /// Cues decoded around the playhead, for the subtitle track playing. Seeks
 /// keep them.
 #[derive(Default)]
@@ -909,6 +933,10 @@ pub struct CueQueue {
     pub delay: f64,
     /// In start order.
     cues: Vec<Cue>,
+    /// How many of their lines have each ReadOrder, to tell a repeat
+    /// without looking through them all: a script with thousands of lines a
+    /// minute has as many kept.
+    orders: HashMap<i32, usize>,
     /// What showed last, handed out again while the same cues show.
     shown: Showing,
     /// What shows now, gathered before it's shared.
@@ -919,6 +947,7 @@ impl CueQueue {
     /// Forget every cue, for another track.
     pub fn clear(&mut self) {
         self.cues.clear();
+        self.orders.clear();
     }
 
     /// The playhead jumped from `from` to `to`. A cue still waiting for an
@@ -946,14 +975,19 @@ impl CueQueue {
         let Some(content) = &cue.content else {
             return;
         };
-        let same = self.cues.iter().position(|known| {
-            (known.start - cue.start).abs() < SAME_START
-                && known.content.as_ref().is_some_and(|c| c.same_as(content))
-        });
+        // In start order, those starting with it are found at once.
+        let near = self
+            .cues
+            .partition_point(|known| cue.start - known.start >= SAME_START);
+        let same = self.cues[near..]
+            .iter()
+            .take_while(|known| known.start - cue.start < SAME_START)
+            .position(|known| known.content.as_ref().is_some_and(|c| c.same_as(content)));
         match same {
-            Some(known) => self.cues[known].end = cue.end,
-            None if content.repeats(&self.cues) => {}
+            Some(known) => self.cues[near + known].end = cue.end,
+            None if content.repeats(&self.orders) => {}
             None => {
+                remember(&mut self.orders, &cue);
                 let at = self.cues.partition_point(|c| c.start <= cue.start);
                 self.cues.insert(at, cue);
             }
@@ -969,8 +1003,14 @@ impl CueQueue {
     /// `time`, or that are a long way ahead of it.
     pub fn prune(&mut self, time: f64) {
         let time = self.cue_time(time);
-        self.cues
-            .retain(|cue| cue.end.is_none_or(|end| end > time - KEEP) && cue.start < time + KEEP);
+        let orders = &mut self.orders;
+        self.cues.retain(|cue| {
+            let kept = cue.end.is_none_or(|end| end > time - KEEP) && cue.start < time + KEEP;
+            if !kept {
+                forget(orders, cue);
+            }
+            kept
+        });
     }
 
     /// The cues showing with the playhead at `time`, oldest first: the

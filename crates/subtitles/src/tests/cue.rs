@@ -104,6 +104,14 @@ fn a_cue_decoded_again_is_kept_once() {
     };
     queue.push(Cue::new(1.0, Some(3.0), Some(Arc::new(content))));
     assert_eq!(queue.showing(2.0).len(), 2);
+    // Among others, it's the one that takes the end it has now.
+    let mut queue = CueQueue::default();
+    queue.push(cue(0.5, Some(1.5)));
+    queue.push(cue(1.0, Some(2.0)));
+    queue.push(cue(1.0, Some(3.0)));
+    assert_eq!(queue.showing(1.2).len(), 2);
+    assert_eq!(queue.showing(1.7).len(), 1);
+    assert_eq!(queue.showing(2.5).len(), 1);
 }
 
 /// A line of a script, its ReadOrder `order` if it has one, from `start`
@@ -154,6 +162,32 @@ fn a_line_with_a_read_order_known_is_shown_once() {
         queue.push(cue(start, Some(start + 2.0)));
     }
     assert_eq!(queue.showing(2.5).len(), 4);
+}
+
+#[test]
+fn a_read_order_is_known_while_any_line_kept_has_it() {
+    let mut queue = CueQueue::default();
+    queue.push(numbered(Some(1), "Hi", 1.0));
+    // With words besides, it's not only lines kept.
+    let mut besides = numbered(Some(1), "Hi", 30.0);
+    let content = besides.content.take().unwrap();
+    let texts = content.texts.iter().cloned().chain(parse_plain("x"));
+    let content = CueContent {
+        texts: texts.collect(),
+        bitmaps: Vec::new(),
+    };
+    besides.content = Some(Arc::new(content));
+    queue.push(besides);
+    assert_eq!(queue.cues.len(), 2);
+    // The first forgotten, the other line kept has its ReadOrder still.
+    queue.prune(3.0 + KEEP + 1.0);
+    assert_eq!(queue.cues.len(), 1);
+    queue.push(numbered(Some(1), "Hi", 40.0));
+    assert_eq!(queue.cues.len(), 1, "shown again");
+    // Forgotten with every line, for another track, it's read again.
+    queue.clear();
+    queue.push(numbered(Some(1), "Hi", 40.0));
+    assert_eq!(queue.cues.len(), 1);
 }
 
 #[test]
