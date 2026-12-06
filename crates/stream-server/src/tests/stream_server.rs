@@ -37,7 +37,7 @@ pub(super) fn fixture(name: &str) -> PathBuf {
 
 /// The fixture `name` streamed straight over TCP from this computer, as a
 /// live stream comes, to whoever connects: a stream reaches no file.
-fn streamed(name: &str) -> String {
+pub(super) fn streamed(name: &str) -> String {
     let body = fs::read(fixture(name)).unwrap();
     let listening = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listening.local_addr().unwrap();
@@ -64,7 +64,7 @@ pub(crate) fn ignored(name: &str) -> Option<PathBuf> {
 
 /// A server with one-second segments, so the two-second fixtures have two.
 pub(super) fn server() -> Server {
-    Server::start_with(LOCALHOST, 1.0).expect("the server starts")
+    Server::segmented(LOCALHOST, 1.0)
 }
 
 pub(super) fn cast(server: &Server, name: &str, profile: Profile) -> crate::Cast {
@@ -297,7 +297,7 @@ fn cast_elsewhere(server: &Server) -> (crate::Cast, String) {
 /// Served over IPv4 and IPv6 both, each cast to its own device alone.
 #[test]
 fn a_server_on_both_ip_versions_serves_devices_on_either() {
-    let server = Server::start_with((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0).unwrap();
+    let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
     let on = |device: SocketAddr| {
         server
             .add(
@@ -313,7 +313,7 @@ fn a_server_on_both_ip_versions_serves_devices_on_either() {
     assert!(over_ipv6.starts_with("http://[::1]:"), "{over_ipv6}");
     assert_eq!(get(&over_ipv4).status, 200);
     assert_eq!(get(&over_ipv6).status, 200);
-    let port = server.port().to_string();
+    let port = server.port().unwrap().to_string();
     let swapped = |url: &str, from: &str, to: &str| url.replacen(from, to, 1);
     assert_eq!(
         get(&swapped(
@@ -498,10 +498,11 @@ fn stops_serving_a_cast_once_removed() {
     assert_eq!(server.casts().len(), 1);
     // Its device, casting something else, finds nothing there.
     assert_eq!(get(&removed.url()).status, 404);
-    // Casting nothing, it isn't let in.
+    // Casting nothing, nothing listens for it.
     server.remove(&kept);
     assert!(server.casts().is_empty());
-    assert!(closed_unanswered(asking(&kept.url())));
+    let host = kept.url().strip_prefix("http://").unwrap().to_owned();
+    assert!(TcpStream::connect(host.split_once('/').unwrap().0).is_err());
 }
 
 #[test]
@@ -1206,7 +1207,7 @@ fn serves_subtitles_from_a_file() {
     let media = request("HEAD", &cast.url(), &[("getcaptionInfo.sec", "1")]);
     assert_eq!(media.header("CaptionInfo.sec"), cast.srt_url().as_deref());
 
-    server.set_subtitles(&cast, None);
+    server.set_subtitles(&cast, None).unwrap();
     assert_eq!(cast.webvtt_url(), None);
     assert_eq!(get(&sibling(&cast.url(), "subs.vtt")).status, 404);
 }

@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::time::Instant;
 
 use super::*;
@@ -6,9 +7,14 @@ use super::*;
 #[path = "server+macos.rs"]
 mod macos;
 
+/// The clip.
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4")
+}
+
 /// A cast of the clip to a device that takes an MPEG-TS stream.
 fn streamed(server: &Server) -> Cast {
-    let clip = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4");
+    let clip = fixture();
     let profile = Profile {
         files: Vec::new(),
         hls: None,
@@ -19,6 +25,163 @@ fn streamed(server: &Server) -> Cast {
     server
         .add(CastRequest::new(Source::File(clip), profile), here)
         .unwrap()
+}
+
+/// Whether something listens at `port` on this computer.
+fn listened_at(port: u16) -> bool {
+    TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok()
+}
+
+/// The clip's subtitles, from their file.
+fn srt() -> SubtitleSource {
+    SubtitleSource::File {
+        path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.srt"),
+        stream: 0,
+        encoding: None,
+        class: None,
+    }
+}
+
+/// A connection to `port` at `at` that asked for what's at `url`, kept
+/// open for the next request, and when it was answered.
+fn kept_open(at: IpAddr, port: u16, url: &str) -> (TcpStream, Instant) {
+    let mut open = TcpStream::connect((at, port)).unwrap();
+    let path = url.split_once(&format!(":{port}")).unwrap().1;
+    write!(open, "HEAD {path} HTTP/1.1\r\n\r\n").unwrap();
+    open.set_read_timeout(Some(http::IDLE * 5)).unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        open.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8(head).unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("\r\nConnection: keep-alive\r\n"), "{head}");
+    (open, Instant::now())
+}
+
+/// Whether `open`, answered at `answered`, is closed, not left to wait
+/// out the time a kept-open connection waits.
+fn closed_at_once((mut open, answered): (TcpStream, Instant)) -> bool {
+    let read = open.read(&mut [0; 16]);
+    let closed = read.as_ref().map_or_else(
+        |err| err.kind() == io::ErrorKind::ConnectionReset,
+        |read| *read == 0,
+    );
+    closed && answered.elapsed() < http::IDLE / 2
+}
+
+/// The server listens from the first cast with a URL of it, on one port,
+/// until the last is gone, and again for the next.
+#[test]
+fn listens_only_while_a_cast_is_served_from_it() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    assert_eq!(server.port(), None, "before a cast");
+    // Served over IPv4, it can't be to a device over IPv6.
+    let unreachable = server.add(
+        CastRequest::new(Source::File(fixture()), Profile::default()),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+    );
+    assert!(matches!(unreachable, Err(Error::Unsupported(_))));
+    assert_eq!(server.port(), None, "for a cast it can't serve");
+    let first = streamed(&server);
+    let port = server.port().expect("listening for it");
+    assert!(first.url().contains(&format!(":{port}/")), "{first:?}");
+    let second = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::default()),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        )
+        .unwrap();
+    assert_eq!(server.port(), Some(port), "on the one port");
+
+    server.remove(&first);
+    assert_eq!(server.port(), Some(port), "while the second is served");
+    assert!(listened_at(port));
+    let open = kept_open(Ipv4Addr::LOCALHOST.into(), port, &second.url());
+    server.remove(&second);
+    assert_eq!(server.port(), None, "once none is");
+    assert!(!listened_at(port), "still listening");
+    assert!(closed_at_once(open), "a connection kept open");
+
+    let again = streamed(&server);
+    let port = server.port().expect("listening again");
+    assert!(again.url().contains(&format!(":{port}/")), "{again:?}");
+    drop(server);
+    assert!(!listened_at(port), "listening once dropped");
+}
+
+/// Media a device fetches itself isn't listened for: subtitles served
+/// beside it are, while it has them.
+#[test]
+fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let source = Source::Stream {
+        url: crate::tests::streamed("clip.mp4"),
+        live: false,
+    };
+    let request = CastRequest::new(source, Profile::default());
+    let cast = server.add(request.clone(), here).unwrap();
+    assert_eq!(cast.plan().delivery, Delivery::Direct);
+    assert_eq!(server.port(), None, "with no subtitles");
+    assert_eq!(cast.state.port.load(Ordering::Relaxed), 0, "listened for");
+
+    server.set_subtitles(&cast, Some(srt())).unwrap();
+    let port = server.port().expect("listening for its subtitles");
+    let subtitles = cast.webvtt_url().unwrap();
+    assert!(subtitles.contains(&format!(":{port}/")), "{subtitles}");
+    assert_eq!(crate::tests::get(&subtitles).status, 200);
+    server.set_subtitles(&cast, None).unwrap();
+    assert_eq!(server.port(), None, "their subtitles off");
+
+    let with = CastRequest {
+        subtitles: Some(srt()),
+        ..request
+    };
+    let with = server.add(with, here).unwrap();
+    assert!(server.port().is_some(), "asked with subtitles");
+    server.remove(&with);
+    assert_eq!(server.port(), None);
+
+    // Its sound alone, with subtitles that go only into a picture.
+    let sound = Source::Stream {
+        url: crate::tests::streamed("tune.flac"),
+        live: false,
+    };
+    let speaker = Profile {
+        files: vec![Container::Flac],
+        audio: vec![AudioCodec::Flac],
+        ..Profile::default()
+    };
+    let forced = CastRequest {
+        subtitles: Some(SubtitleSource::Forced(0)),
+        ..CastRequest::new(sound, speaker)
+    };
+    let forced = server.add(forced, here).unwrap();
+    assert_eq!(forced.plan().delivery, Delivery::Direct);
+    assert_eq!(server.port(), None, "with subtitles not served");
+}
+
+/// A device no cast is for anymore is let go of: what's open from it
+/// closes at once, while another device's cast is served.
+#[test]
+fn a_device_no_longer_cast_to_is_let_go_of() {
+    let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
+    let ipv4 = streamed(&server);
+    let ipv6 = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::default()),
+            SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+        )
+        .unwrap();
+    let port = server.port().unwrap();
+    let open = kept_open(Ipv6Addr::LOCALHOST.into(), port, &ipv6.url());
+    server.remove(&ipv6);
+    assert!(closed_at_once(open));
+    assert_eq!(server.port(), Some(port), "for the other device");
+    server.remove(&ipv4);
 }
 
 /// Where a device reaches this computer: over its IP version.
@@ -43,7 +206,7 @@ fn the_way_back_from_a_device() {
 
 #[test]
 fn a_stream_past_the_most_stops_the_oldest_still_made() {
-    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = streamed(&server);
     let state = &cast.state;
     let stopped = |stop: &Arc<AtomicBool>| stop.load(Ordering::Relaxed);
@@ -68,7 +231,7 @@ fn a_stream_past_the_most_stops_the_oldest_still_made() {
 
 #[test]
 fn a_stream_asked_for_as_the_cast_closes_is_stopped_too() {
-    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = streamed(&server);
     let state = Arc::clone(&cast.state);
     // As `close` does, while a stream is being asked for.
@@ -88,7 +251,7 @@ fn a_stream_asked_for_as_the_cast_closes_is_stopped_too() {
 
 #[test]
 fn subtitles_switched_from_are_no_longer_read() {
-    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = streamed(&server);
     let state = &cast.state;
     let srt = SubtitleSource::File {
@@ -119,7 +282,7 @@ fn subtitles_switched_from_are_no_longer_read() {
 
 #[test]
 fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
-    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     // A host that takes the request and sends nothing back.
     let host = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
@@ -147,7 +310,8 @@ fn found_as(state: &CastState, cuts: Arc<segments::Cuts>) -> CastState {
     CastState {
         token: state.token.clone(),
         device: state.device,
-        base: state.base.clone(),
+        host: state.host,
+        port: Arc::clone(&state.port),
         file_name: state.file_name.clone(),
         media: Arc::clone(&state.media),
         output: Output::Vod(Vod::new(Arc::clone(&state.media), cuts)),
@@ -184,7 +348,7 @@ fn listed(response: &Response) -> (String, bool) {
 /// of them once all are found.
 #[test]
 fn serves_the_segments_found_as_they_are() {
-    let server = Server::start_with((Ipv4Addr::LOCALHOST, 0).into(), 1.0).unwrap();
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
     let cast = streamed(&server);
     let found = |end: f64| segments::Timeline {
         starts: vec![0.0, 1.0],

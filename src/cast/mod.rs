@@ -18,12 +18,11 @@ mod session;
 pub mod target;
 
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use gpui::{App, BorrowAppContext, Global};
-use parking_lot::Mutex;
 use stream_server::Server;
 
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
@@ -140,10 +139,8 @@ pub struct Casting {
     protocols: Vec<Kept>,
     /// What the targets had found when last asked, by name.
     devices: Vec<Device>,
-    /// Where the stream server listens.
-    address: SocketAddr,
-    /// The stream server while a cast uses it: it stops once none does.
-    server: Mutex<Weak<Server>>,
+    /// The stream server, which listens only while a cast has a URL of it.
+    server: Arc<Server>,
 }
 
 impl Global for Casting {}
@@ -151,7 +148,7 @@ impl Global for Casting {}
 impl Casting {
     /// None of `protocols` looking yet, until `look_as_set`. The stream
     /// server listens on every interface, over IPv4 and IPv6, as devices
-    /// are elsewhere on the network.
+    /// are elsewhere on the network: while a cast is served from it.
     pub fn new(lookers: Vec<Looker>) -> Self {
         let kept = lookers
             .into_iter()
@@ -185,8 +182,7 @@ impl Casting {
         let mut casting = Self {
             protocols,
             devices: Vec::new(),
-            address,
-            server: Mutex::default(),
+            server: Arc::new(Server::on(address)),
         };
         casting.devices = casting.found();
         casting
@@ -299,7 +295,7 @@ impl Casting {
     /// loading go on on the link's thread.
     pub fn link(cx: &App, device: &Device, request: Request) -> Result<Link, String> {
         let target = Self::target(cx, device)?;
-        let server = cx.global::<Self>().server()?;
+        let server = Arc::clone(&cx.global::<Self>().server);
         Ok(Link::start(target, device.clone(), server, request))
     }
 
@@ -315,22 +311,6 @@ impl Casting {
             .find(|target| target.kind() == device.kind)
             .cloned()
             .ok_or_else(|| format!("{} devices can't be reached", device.kind))
-    }
-
-    /// The stream server, started when a cast needs it and none is
-    /// running: casts hold it, and it stops listening once the last ends.
-    fn server(&self) -> Result<Arc<Server>, String> {
-        let mut server = self.server.lock();
-        if let Some(server) = server.upgrade() {
-            return Ok(server);
-        }
-        let started = Arc::new(
-            Server::start_on(self.address)
-                .map_err(|err| format!("can't serve the media: {err}"))?,
-        );
-        log::info!("stream server on port {}", started.port());
-        *server = Arc::downgrade(&started);
-        Ok(started)
     }
 }
 

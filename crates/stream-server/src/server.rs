@@ -1,13 +1,14 @@
 //! The server: each cast is served under a path of its own, a random
 //! token, so a device can reach what it was told to play and nothing else.
-//! Only a cast's device is served at all.
+//! Only a cast's device is served at all, and only while a cast has a URL
+//! of the server's is it listened for.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -91,9 +92,13 @@ impl CastRequest {
 
 pub struct Server {
     shared: Arc<Shared>,
+    /// Where it listens, while it does.
     address: SocketAddr,
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    /// Listening, while a cast has a URL of the server's: media it sends,
+    /// or subtitles beside media the device fetches itself.
+    listening: Mutex<Option<Listening>>,
+    /// The port it last listened on, which casts' URLs have.
+    port: Arc<AtomicU16>,
 }
 
 struct Shared {
@@ -102,50 +107,58 @@ struct Shared {
 }
 
 impl Server {
-    /// Serve on every interface, over IPv4 and IPv6, on a port the system
-    /// picks.
-    pub fn start() -> Result<Self, Error> {
-        Self::start_on(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0))
-    }
-
-    /// Serve at `address`: at IPv6's unspecified address, over IPv4 too.
-    pub fn start_on(address: SocketAddr) -> Result<Self, Error> {
-        Self::start_with(address, SEGMENT)
+    /// To serve at `address` once a cast has a URL of it: at IPv6's
+    /// unspecified address, over IPv4 too; at port 0, a port the system
+    /// picks, each time it starts listening.
+    pub fn on(address: SocketAddr) -> Self {
+        Self::segmented(address, SEGMENT)
     }
 
     /// With segments about `segment` seconds long.
-    pub(crate) fn start_with(address: SocketAddr, segment: f64) -> Result<Self, Error> {
-        crate::init();
-        let listener = listen(address)?;
-        let address = listener.local_addr()?;
-        let shared = Arc::new(Shared {
-            casts: Mutex::default(),
-            segment,
-        });
-        let stop = Arc::new(AtomicBool::new(false));
-        let handler: http::Handler = {
-            let shared = Arc::clone(&shared);
-            Arc::new(move |request: &Request| shared.handle(request))
-        };
-        let thread = {
-            let shared = Arc::clone(&shared);
-            let stop = Arc::clone(&stop);
-            thread::Builder::new()
-                .name("stream-server".into())
-                .spawn(move || {
-                    http::serve(listener, handler, |peer| shared.serves(peer), stop);
-                })?
-        };
-        Ok(Self {
-            shared,
+    pub(crate) fn segmented(address: SocketAddr, segment: f64) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                casts: Mutex::default(),
+                segment,
+            }),
             address,
-            stop,
-            thread: Some(thread),
-        })
+            listening: Mutex::default(),
+            port: Arc::default(),
+        }
     }
 
-    pub fn port(&self) -> u16 {
-        self.address.port()
+    /// The port it listens on, while it does.
+    pub fn port(&self) -> Option<u16> {
+        lock(&self.listening)
+            .as_ref()
+            .map(|listening| listening.address.port())
+    }
+
+    /// Start listening, for a cast to have a URL of it.
+    fn listen(&self, listening: &mut Option<Listening>) -> Result<(), Error> {
+        let started = Listening::start(self.address, &self.shared)?;
+        self.port.store(started.address.port(), Ordering::Relaxed);
+        *listening = Some(started);
+        Ok(())
+    }
+
+    /// Stop listening once no cast has a URL of the server's; till then,
+    /// close the connections from devices no cast is for.
+    fn settle(&self, listening: &mut Option<Listening>) {
+        let (served, devices): (bool, Vec<IpAddr>) = {
+            let casts = lock(&self.shared.casts);
+            (
+                casts.values().any(|state| state.served()),
+                casts.values().map(|state| state.device).collect(),
+            )
+        };
+        match listening {
+            Some(_) if !served => *listening = None,
+            Some(listening) => listening
+                .connections
+                .close_unless(|peer| devices.contains(&peer)),
+            None => {}
+        }
     }
 
     /// Get media ready for a device at `device`, in its zone where it's
@@ -163,7 +176,7 @@ impl Server {
         device: SocketAddr,
         cancel: &Arc<AtomicBool>,
     ) -> Result<Cast, Error> {
-        let host = local_address(device, self.address)?;
+        crate::init();
         let stop = Arc::new(AtomicBool::new(false));
         let mut input = media::open(&request.source, Arc::clone(cancel))?;
         let info = MediaInfo::read(&input, &request.source.location());
@@ -221,12 +234,33 @@ impl Server {
             (Delivery::Stream, _) => Output::Stream,
             (Delivery::Sound(container), _) => Output::Sound(container),
         };
-        let token = token()?;
+        // What's read for it stops, should it not be served after all.
+        let given_up = |err: Error| {
+            stop.store(true, Ordering::Relaxed);
+            err
+        };
+        let token = token().map_err(|err| given_up(err.into()))?;
+        let mut listening = lock(&self.listening);
+        // Its URLs have the port listened on, and the way back from the
+        // device is over the IP version listened on.
+        let fetched = matches!(output, Output::Direct) && request.subtitles.is_none();
+        if listening.is_none() && !fetched {
+            self.listen(&mut listening).map_err(given_up)?;
+        }
+        let at = listening
+            .as_ref()
+            .map_or(self.address, |listening| listening.address);
+        let host = match local_address(device, at) {
+            Ok(host) => host,
+            Err(err) => {
+                // Not listening for it after all.
+                self.settle(&mut listening);
+                return Err(given_up(err));
+            }
+        };
         let state = Arc::new(CastState {
-            base: format!(
-                "http://{}/{token}/",
-                SocketAddr::new(host, self.address.port())
-            ),
+            host,
+            port: Arc::clone(&self.port),
             file_name: file_name(&media.source),
             token: token.clone(),
             device: device.ip(),
@@ -241,14 +275,21 @@ impl Server {
         });
         state.set_subtitles(state.request.subtitles.clone());
         lock(&self.shared.casts).insert(token, Arc::clone(&state));
+        // Listened for subtitles that go into the picture after all.
+        self.settle(&mut listening);
         Ok(Cast { state })
     }
 
-    /// Stop serving a cast.
+    /// Stop serving a cast: listening, once no cast has a URL of the
+    /// server's, and the connections from its device, unless another cast
+    /// is for it.
     pub fn remove(&self, cast: &Cast) {
-        if let Some(state) = lock(&self.shared.casts).remove(&cast.state.token) {
+        let mut listening = lock(&self.listening);
+        let removed = lock(&self.shared.casts).remove(&cast.state.token);
+        if let Some(state) = removed {
             state.close();
         }
+        self.settle(&mut listening);
     }
 
     /// The casts being served.
@@ -264,13 +305,79 @@ impl Server {
     /// Serve other subtitles with a cast, or none. Bitmap subtitles go
     /// only drawn into the video, as the cast was planned, and so do text
     /// ones it draws: for others drawn in, or to stop drawing them, the
-    /// media is served again with them (see [`Cast::draws`]).
-    pub fn set_subtitles(&self, cast: &Cast, subtitles: Option<SubtitleSource>) {
+    /// media is served again with them (see [`Cast::draws`]). Beside
+    /// media the device fetches itself, they're listened for, which may
+    /// fail: then it has none.
+    pub fn set_subtitles(
+        &self,
+        cast: &Cast,
+        subtitles: Option<SubtitleSource>,
+    ) -> Result<(), Error> {
+        let mut listening = lock(&self.listening);
         cast.state.set_subtitles(subtitles);
+        if listening.is_none()
+            && cast.state.served()
+            && let Err(err) = self.listen(&mut listening)
+        {
+            cast.state.set_subtitles(None);
+            return Err(err);
+        }
+        self.settle(&mut listening);
+        Ok(())
     }
 }
 
 impl Drop for Server {
+    fn drop(&mut self) {
+        let listening = lock(&self.listening).take();
+        drop(listening);
+        for (_, state) in lock(&self.shared.casts).drain() {
+            state.close();
+        }
+    }
+}
+
+/// Listening for casts' devices, and the connections taken from them.
+struct Listening {
+    /// Where, at the port the system picked.
+    address: SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    connections: Arc<http::Connections>,
+}
+
+impl Listening {
+    fn start(address: SocketAddr, shared: &Arc<Shared>) -> Result<Self, Error> {
+        let listener = listen(address)?;
+        let address = listener.local_addr()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let connections = Arc::new(http::Connections::default());
+        let handler: http::Handler = {
+            let shared = Arc::clone(shared);
+            Arc::new(move |request: &Request| shared.handle(request))
+        };
+        let thread = {
+            let shared = Arc::clone(shared);
+            let stop = Arc::clone(&stop);
+            let connections = Arc::clone(&connections);
+            thread::Builder::new()
+                .name("stream-server".into())
+                .spawn(move || {
+                    let admit = |peer| shared.serves(peer);
+                    http::serve(listener, handler, admit, connections, stop);
+                })?
+        };
+        log::info!("stream server on port {}", address.port());
+        Ok(Self {
+            address,
+            stop,
+            thread: Some(thread),
+            connections,
+        })
+    }
+}
+
+impl Drop for Listening {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         // Wake the listener to see it's to stop.
@@ -287,9 +394,9 @@ impl Drop for Server {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        for (_, state) in lock(&self.shared.casts).drain() {
-            state.close();
-        }
+        // None is taken now: those open, sending or waiting, close.
+        self.connections.close_unless(|_| false);
+        log::info!("stream server on port {} stopped", self.address.port());
     }
 }
 
@@ -311,10 +418,10 @@ impl Cast {
         let state = &self.state;
         match &state.output {
             Output::Direct => state.media.source.location(),
-            Output::File(_) => format!("{}{}", state.base, state.file_name),
-            Output::Vod(_) | Output::Live(_) => format!("{}master.m3u8", state.base),
-            Output::Stream => format!("{}stream.ts", state.base),
-            Output::Sound(container) => format!("{}{}", state.base, sound_name(*container)),
+            Output::File(_) => format!("{}{}", state.base(), state.file_name),
+            Output::Vod(_) | Output::Live(_) => format!("{}master.m3u8", state.base()),
+            Output::Stream => format!("{}stream.ts", state.base()),
+            Output::Sound(container) => format!("{}{}", state.base(), sound_name(*container)),
         }
     }
 
@@ -375,14 +482,14 @@ impl Cast {
     pub fn webvtt_url(&self) -> Option<String> {
         self.state
             .has_subtitles()
-            .then(|| format!("{}subs.vtt", self.state.base))
+            .then(|| format!("{}subs.vtt", self.state.base()))
     }
 
     /// The subtitles as SRT, as DLNA TVs take them.
     pub fn srt_url(&self) -> Option<String> {
         self.state
             .has_subtitles()
-            .then(|| format!("{}subs.srt", self.state.base))
+            .then(|| format!("{}subs.srt", self.state.base()))
     }
 
     /// UPnP's `protocolInfo` for the media: `http-get:*:{mime}:{features}`.
@@ -414,8 +521,10 @@ struct CastState {
     token: String,
     /// The device it's for, the only one it's served to.
     device: IpAddr,
-    /// `http://host:port/token/`.
-    base: String,
+    /// Where the device reaches this computer.
+    host: IpAddr,
+    /// The port the server listens on, as its URLs have it.
+    port: Arc<AtomicU16>,
     /// The file's name in its URL, keeping its extension for devices that
     /// go by it.
     file_name: String,
@@ -443,6 +552,19 @@ struct Subtitles {
 }
 
 impl CastState {
+    /// `http://host:port/token/`.
+    fn base(&self) -> String {
+        let port = self.port.load(Ordering::Relaxed);
+        let at = SocketAddr::new(self.host, port);
+        format!("http://{at}/{}/", self.token)
+    }
+
+    /// Whether the device gets anything from the server: all but media it
+    /// fetches itself, and subtitles beside that.
+    fn served(&self) -> bool {
+        !matches!(self.output, Output::Direct) || self.has_subtitles()
+    }
+
     fn close(&self) {
         self.stop.store(true, Ordering::Relaxed);
         for stream in lock(&self.streams).iter() {
@@ -578,7 +700,7 @@ impl CastState {
             .with("contentFeatures.dlna.org", self.features());
         // Samsung TVs ask for subtitles this way.
         if request.header("getcaptionInfo.sec").is_some() && self.has_subtitles() {
-            response = response.with("CaptionInfo.sec", format!("{}subs.srt", self.base));
+            response = response.with("CaptionInfo.sec", format!("{}subs.srt", self.base()));
         }
         response
     }

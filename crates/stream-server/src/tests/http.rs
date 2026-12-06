@@ -66,18 +66,28 @@ fn a_head_too_long_is_refused_before_it_is_all_read() {
 
 /// A server on this computer answering every request with 200.
 fn server() -> std::net::SocketAddr {
+    serving(Arc::new(|_: &Request| Response::status(200))).0
+}
+
+/// A server on this computer answering every request as `handler` does,
+/// and its connections.
+fn serving(handler: Handler) -> (std::net::SocketAddr, Arc<Connections>) {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
-    let handler: Handler = Arc::new(|_: &Request| Response::status(200));
-    thread::spawn(move || {
-        serve(
-            listener,
-            handler,
-            |_| true,
-            Arc::new(AtomicBool::new(false)),
-        )
+    let connections = Arc::<Connections>::default();
+    thread::spawn({
+        let connections = Arc::clone(&connections);
+        move || {
+            serve(
+                listener,
+                handler,
+                |_| true,
+                connections,
+                Arc::new(AtomicBool::new(false)),
+            )
+        }
     });
-    address
+    (address, connections)
 }
 
 /// Whether a request on `stream` is answered, rather than the
@@ -142,4 +152,48 @@ fn a_head_sent_a_byte_at_a_time_takes_no_longer_than_a_whole_one_may() {
         "closed after {:?}",
         start.elapsed()
     );
+}
+
+/// A connection closed as its peer is no longer served stops what it was
+/// sending, and gives its place back.
+#[test]
+fn a_connection_closed_sends_no_more() {
+    const LONG: usize = 64 << 20;
+    let body = Arc::new(vec![0; LONG]);
+    let (address, connections) = serving(Arc::new(move |_: &Request| {
+        Response::bytes("video/mp4", Arc::clone(&body))
+    }));
+    let mut fetching = TcpStream::connect(address).unwrap();
+    fetching.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    // Its answer has started; the rest waits on this end, reading none.
+    let mut status = [0; 12];
+    fetching.read_exact(&mut status).unwrap();
+    assert_eq!(&status, b"HTTP/1.1 200");
+
+    let asked = std::sync::Mutex::new(Vec::new());
+    connections.close_unless(|peer| {
+        asked.lock().unwrap().push(peer);
+        true
+    });
+    let here = IpAddr::from(std::net::Ipv4Addr::LOCALHOST);
+    assert_eq!(*asked.lock().unwrap(), [here], "kept by its peer");
+    assert_eq!(connections.len(), 1);
+
+    connections.close_unless(|_| false);
+    fetching
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut sent = Vec::new();
+    let read = fetching.read_to_end(&mut sent);
+    assert!(
+        read.as_ref()
+            .map_or_else(|err| err.kind() == io::ErrorKind::ConnectionReset, |_| true),
+        "{read:?}"
+    );
+    assert!(sent.len() < LONG, "all sent");
+    let start = Instant::now();
+    while connections.len() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(5), "its place kept");
+        thread::sleep(Duration::from_millis(20));
+    }
 }

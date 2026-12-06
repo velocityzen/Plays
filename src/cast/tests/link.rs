@@ -108,7 +108,7 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
 /// The clip cast to `device`, as the link's thread casts it, and what the
 /// thread tells the block.
 pub(super) fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<Shared>>) {
-    let server = Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let server = Server::on(SocketAddr::from(([127, 0, 0, 1], 0)));
     let shared = connecting();
     let worker = Worker::start(
         fake,
@@ -137,7 +137,7 @@ fn connecting() -> Arc<Mutex<Shared>> {
 fn a_link_let_go_of_as_its_cast_is_made_has_the_device_play_nothing() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let server = Arc::new(Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap());
+    let server = Arc::new(Server::on(SocketAddr::from(([127, 0, 0, 1], 0))));
     let cancel = Arc::new(AtomicBool::new(false));
     let served = (Arc::clone(&server), Arc::clone(&cancel));
     let worker = Worker::made(&fake, &device, served, request(), connecting()).unwrap();
@@ -172,7 +172,7 @@ fn request() -> Request {
 fn a_device_whose_name_has_a_nul_is_cast_to() {
     let fake = FakeTarget::default();
     let device = fake.add("TV\0\u{1}", Shows::Video);
-    let server = Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let server = Server::on(SocketAddr::from(([127, 0, 0, 1], 0)));
     let link = Link::start(
         Arc::new(fake.clone()),
         device.clone(),
@@ -194,12 +194,36 @@ fn a_device_whose_name_has_a_nul_is_cast_to() {
     }
 }
 
+/// The stream server listens while a link casts from it, and stops once
+/// the link is let go of.
+#[test]
+fn the_stream_server_listens_only_while_a_link_casts() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let server = Arc::new(Server::on(SocketAddr::from(([127, 0, 0, 1], 0))));
+    assert_eq!(server.port(), None, "before the link");
+    let link = Link::start(
+        Arc::new(fake.clone()),
+        device.clone(),
+        Arc::clone(&server),
+        request(),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while loaded_from(&fake, &device).is_empty() {
+        assert!(std::time::Instant::now() < deadline, "{:?}", link.phase());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(server.port().is_some(), "while it casts");
+    link.stop().unwrap().join().unwrap();
+    assert_eq!(server.port(), None, "once it's let go of");
+}
+
 /// Media far away read to cast it isn't read on once the link goes.
 #[test]
 fn a_link_let_go_of_while_its_media_is_read_stops_reading_it() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
-    let server = Server::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let server = Server::on(SocketAddr::from(([127, 0, 0, 1], 0)));
     // A host that takes the request and sends nothing back.
     let host = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());

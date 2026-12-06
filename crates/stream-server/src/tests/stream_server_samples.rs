@@ -18,7 +18,7 @@ use super::*;
 #[test]
 fn repackages_dolby_vision_as_it_is_for_a_device_that_shows_its_profile() {
     use crate::Hdr;
-    let server = Server::start_with(LOCALHOST, 6.0).expect("the server starts");
+    let server = Server::segmented(LOCALHOST, 6.0);
     let apple_tv = |profiles: &[u8]| Profile {
         video: vec![VideoCodec::H264, VideoCodec::Hevc],
         max_size: Some(crate::UHD),

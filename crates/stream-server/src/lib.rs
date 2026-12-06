@@ -10,7 +10,8 @@
 //! ```no_run
 //! use stream_server::{CastRequest, Profile, Server, Source};
 //!
-//! let server = Server::start()?;
+//! // Listening on every interface once a cast has a URL of it.
+//! let server = Server::on("[::]:0".parse().unwrap());
 //! let cast = server.add(
 //!     CastRequest::new(Source::File("movie.mkv".into()), Profile::default()),
 //!     "192.168.1.20:0".parse().unwrap(),

@@ -632,10 +632,11 @@ impl Worker {
                     // nothing made with the old ones is fetched.
                     return self.serve_again(request, subtitles, start, autoplay);
                 }
+                self.server
+                    .set_subtitles(&self.cast, request.subtitles.clone())
+                    .map_err(|err| Error::Failed(format!("can't serve the subtitles: {err}")))?;
                 self.subtitles = subtitles;
                 self.request = request;
-                self.server
-                    .set_subtitles(&self.cast, self.request.subtitles.clone());
                 self.load.subtitles = self.served_subtitles();
                 self.session.set_subtitles(self.load.subtitles.as_ref())
             }

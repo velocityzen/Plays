@@ -40,3 +40,10 @@ fn devices_of_a_protocol_sharing_a_name_are_told_apart_by_address() {
         ]
     );
 }
+
+/// Casting is set up with the app; the stream server listens only once a
+/// cast needs it.
+#[test]
+fn the_stream_server_doesnt_listen_until_a_cast_needs_it() {
+    assert_eq!(Casting::local(Vec::new()).server.port(), None);
+}

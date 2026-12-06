@@ -95,7 +95,8 @@ Threads:
 - Per audio output: one opening its devices, and its callback mixing
 - Per casting block: its link (`src/cast`); the protocol crates have their
   own
-- Stream server: one per HTTP connection, one per segment job
+- Stream server, while it serves a device: one listening, one per HTTP
+  connection, one per segment job
 - The socket: one listening, two per client (`src/api/socket`)
 - Files: written in the background, on gpui's executor
 

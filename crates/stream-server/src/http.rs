@@ -2,25 +2,26 @@
 //! requests, with GET, HEAD and OPTIONS; byte ranges of whatever has a
 //! known length; and the CORS headers Chromecast's receiver needs.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{IpAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use network::Accepted;
 use network::http::Head;
+use network::{Accepted, lock};
 
 /// How long a kept-open connection waits for its next request, head and
 /// all: one sent a byte at a time takes no longer.
 #[cfg(not(test))]
-const IDLE: Duration = Duration::from_secs(30);
+pub(crate) const IDLE: Duration = Duration::from_secs(30);
 #[cfg(test)]
-const IDLE: Duration = Duration::from_secs(1);
+pub(crate) const IDLE: Duration = Duration::from_secs(1);
 /// How many connections are served at once; more are closed as they come.
 #[cfg(not(test))]
 pub(crate) const MAX_CONNECTIONS: usize = 64;
@@ -137,17 +138,17 @@ impl Response {
 pub(crate) type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 
 /// Accept connections from the peers `admit` lets in until `stop` is set
-/// (and a connection wakes the listener to see it). Others are closed as
-/// they come, before they take one of the places or a thread. Each is
-/// `Accepted` as it's taken, so it closes for the device however it's let
-/// go of.
+/// (and a connection wakes the listener to see it), each kept in
+/// `connections` while it's open. Others are closed as they come, before
+/// they take one of the places or a thread. Each is `Accepted` as it's
+/// taken, so it closes for the device however it's let go of.
 pub(crate) fn serve(
     listener: TcpListener,
     handler: Handler,
     admit: impl Fn(IpAddr) -> bool,
+    connections: Arc<Connections>,
     stop: Arc<AtomicBool>,
 ) {
-    let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = stream.map(Accepted::from);
         if stop.load(Ordering::Relaxed) {
@@ -163,18 +164,18 @@ pub(crate) fn serve(
         };
         // As an address of its own version, where IPv4's comes to IPv6's
         // listener.
-        match stream.peer_addr() {
-            Ok(peer) if admit(peer.ip().to_canonical()) => {}
+        let peer = match stream.peer_addr().map(|peer| peer.ip().to_canonical()) {
+            Ok(peer) if admit(peer) => peer,
             Ok(peer) => {
-                log::debug!("{} isn't let in; closing", peer.ip());
+                log::debug!("{peer} isn't let in; closing");
                 continue;
             }
             Err(err) => {
                 log::debug!("can't take a connection: {err}");
                 continue;
             }
-        }
-        let Some(slot) = Slot::take(&open) else {
+        };
+        let Some(slot) = connections.take(&stream, peer) else {
             log::debug!("{MAX_CONNECTIONS} connections open; closing another");
             continue;
         };
@@ -193,22 +194,60 @@ pub(crate) fn serve(
     }
 }
 
-/// One of the `MAX_CONNECTIONS` served at once, given back when dropped.
-struct Slot(Arc<AtomicUsize>);
+/// The connections open, each with the peer it's from, to close those
+/// no longer served.
+#[derive(Default)]
+pub(crate) struct Connections {
+    open: Mutex<HashMap<u64, (IpAddr, TcpStream)>>,
+    taken: AtomicU64,
+}
 
-impl Slot {
-    fn take(open: &Arc<AtomicUsize>) -> Option<Self> {
-        open.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < MAX_CONNECTIONS).then_some(n + 1)
+impl Connections {
+    /// A place for `stream`, from `peer`, unless `MAX_CONNECTIONS` are
+    /// open.
+    fn take(self: &Arc<Self>, stream: &TcpStream, peer: IpAddr) -> Option<Slot> {
+        let kept = stream
+            .try_clone()
+            .inspect_err(|err| log::debug!("can't take a connection: {err}"))
+            .ok()?;
+        let mut open = lock(&self.open);
+        if open.len() >= MAX_CONNECTIONS {
+            return None;
+        }
+        let id = self.taken.fetch_add(1, Ordering::Relaxed);
+        open.insert(id, (peer, kept));
+        Some(Slot {
+            connections: Arc::clone(self),
+            id,
         })
-        .ok()?;
-        Some(Self(Arc::clone(open)))
     }
+
+    /// Close those from the peers `keep` doesn't keep, whatever they're
+    /// doing: waiting for a request, or sending one's answer.
+    pub(crate) fn close_unless(&self, keep: impl Fn(IpAddr) -> bool) {
+        for (peer, stream) in lock(&self.open).values() {
+            if !keep(*peer) {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    /// How many are open.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        lock(&self.open).len()
+    }
+}
+
+/// One of the `MAX_CONNECTIONS` served at once, given back when dropped.
+struct Slot {
+    connections: Arc<Connections>,
+    id: u64,
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        lock(&self.connections.open).remove(&self.id);
     }
 }
 
