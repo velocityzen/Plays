@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use gpui::App;
+use gpui::{App, RenderImage};
 use stream_server::Pick;
 
 use super::block::Block;
@@ -422,6 +422,11 @@ impl Playback {
     /// released.
     pub fn take_pictures(&mut self) -> Vec<Picture> {
         self.player.take_pictures()
+    }
+
+    /// Take the cover art the player here shows, if any.
+    pub fn take_cover(&mut self) -> Option<Arc<RenderImage>> {
+        self.player.take_cover()
     }
 
     /// Play on the device `cast` links to from now on. The player here

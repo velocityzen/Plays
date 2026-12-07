@@ -417,10 +417,12 @@ fn run(
         bail!("no playable audio or video streams");
     }
     // Sound with no picture FFmpeg reads shows one in its tags that FFmpeg
-    // passes over, else the one kept beside it.
+    // passes over, else the one kept beside it. Video has none.
     if cover.is_none() && decoders.video.is_none() {
         let mp4 = cover_tag::is_mp4(input.format().name());
         cover_file::show(source, shared, options.max_short_side, mp4);
+    } else if cover.is_none() {
+        shared.found_cover(None);
     }
     start_subtitles(
         wanted.subtitle_track(&tracks, decoders.selected(TrackKind::Audio)),
@@ -520,9 +522,8 @@ fn decode_until_stopped(
         progressed |= decode_subtitles(session, decoders, demuxer);
         if let Some(c) = cover
             && let Some(packet) = demuxer.take_cover()
-            && let Some(image) = c.decode_still(&packet)
         {
-            shared.set_cover(image);
+            shared.found_cover(c.decode_still(&packet));
         }
 
         let done = decoders.video.as_ref().is_none_or(|v| v.finished)

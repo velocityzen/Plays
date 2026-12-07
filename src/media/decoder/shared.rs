@@ -83,6 +83,8 @@ pub struct Shared {
     audio: Option<Arc<AudioSource>>,
     /// Embedded cover art (for example in an MP3 or M4A).
     cover: Mutex<Option<Arc<RenderImage>>>,
+    /// It has looked for its cover art, found or not.
+    cover_known: AtomicBool,
     /// Subtitle cues decoded ahead of the playhead.
     subtitles: Mutex<CueQueue>,
     /// Set to the current serial once every frame and sample for it has been queued.
@@ -136,6 +138,7 @@ impl Shared {
             video: Mutex::new(VideoQueue::default()),
             audio,
             cover: Mutex::new(None),
+            cover_known: AtomicBool::new(false),
             subtitles: Mutex::new(CueQueue::default()),
             eof_serial: AtomicU64::new(0),
             video_ended: AtomicU64::new(0),
@@ -311,9 +314,18 @@ impl Shared {
         self.cover.lock().clone()
     }
 
-    /// Show `cover` as the cover art, unless some shows already.
-    pub(super) fn set_cover(&self, cover: Arc<RenderImage>) {
-        self.cover.lock().get_or_insert(cover);
+    /// Whether it has looked for its cover art: till then, one may come.
+    pub fn cover_known(&self) -> bool {
+        self.cover_known.load(Ordering::Acquire)
+    }
+
+    /// Done looking for its cover art: show `cover`, the one found, if
+    /// any, unless some shows already.
+    pub(super) fn found_cover(&self, cover: Option<Arc<RenderImage>>) {
+        if let Some(cover) = cover {
+            self.cover.lock().get_or_insert(cover);
+        }
+        self.cover_known.store(true, Ordering::Release);
     }
 
     /// The cover art, to let go of.

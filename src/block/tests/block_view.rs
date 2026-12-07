@@ -1,5 +1,6 @@
 //! What a block draws, in a window of the test's own.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -11,7 +12,7 @@ use crate::block::BlockView;
 use crate::media::Source;
 use crate::media::tests::{http, stream_media};
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{ControlsVisibility, PanelLook, Save, Settings, VideoFit};
+use crate::settings::{ControlsVisibility, PanelLook, Save, Settings, SeveralFiles, VideoFit};
 use crate::testing::{
     self, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
@@ -524,4 +525,91 @@ fn a_stream_says_it_waits_only_while_it_plays(cx: &mut TestAppContext) {
     assert!(!says(&mut cx), "or back");
     run(&mut cx, "block.playback.play");
     assert!(says(&mut cx), "playing, it waits again");
+}
+
+/// Two copies of tone.m4a in a folder of their own, a picture beside them
+/// as their cover.
+fn sounds_sharing_a_cover() -> Vec<PathBuf> {
+    let folder = crate::files::test_folder("sounds-sharing-a-cover");
+    std::fs::create_dir_all(&folder).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let picture = root.join("resources/macos/dmg-background.tiff");
+    std::fs::copy(picture, folder.join("cover.tiff")).unwrap();
+    ["1.m4a", "2.m4a"]
+        .map(|name| {
+            let path = folder.join(name);
+            std::fs::copy(fixture("tone.m4a"), &path).unwrap();
+            path
+        })
+        .to_vec()
+}
+
+#[gpui::test]
+fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.several_files = SeveralFiles::Playlist
+        })
+    });
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(sounds_sharing_a_cover(), cx)
+        })
+        .unwrap();
+    // No circle for none shows while its cover is looked for.
+    let start = Instant::now();
+    let block = loop {
+        cx.run_until_parked();
+        let blocks = window
+            .read_with(&cx, |player_window, _| player_window.players())
+            .unwrap();
+        assert!(!shows(&mut cx, "sound-no-cover"), "no circle for none");
+        if let Some(block) = blocks.first()
+            && block.read_with(&cx, |block, _| {
+                block.player().is_playing() && block.player().cover().is_some()
+            })
+        {
+            break block.clone();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "the first plays");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert!(shows(&mut cx, "sound-cover-art"), "its cover");
+    mouse_out(&mut cx);
+    fade_over(&mut cx, SLOWLY);
+    assert_eq!(drawn(&mut cx), NONE);
+
+    // Played to its end, the next one plays: its cover and its tags show
+    // all along, in each frame, and nothing more.
+    block.update(&mut cx, |block, cx| {
+        let duration = block.duration().expect("its length");
+        block.seek_to(duration - 0.2, cx);
+    });
+    let start = Instant::now();
+    loop {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+        let (next, known) = block.read_with(&cx, |block, _| {
+            let player = block.player();
+            let next = block.file().is_some_and(|file| file.ends_with("2.m4a"));
+            (next, player.is_known() && player.cover_known())
+        });
+        assert!(shows(&mut cx, "sound-cover-art"), "the cover");
+        assert!(!shows(&mut cx, "sound-no-cover"), "no circle for none");
+        assert!(shows(&mut cx, "sound-title"), "its tags, not Opening…");
+        assert_eq!(drawn(&mut cx), NONE, "the bars");
+        if next && known {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "the next plays");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    shows(&mut cx, "sound-cover-art");
+    assert!(
+        block.read_with(&cx, |block, _| block.held_cover.is_none()),
+        "what showed of the first let go"
+    );
 }

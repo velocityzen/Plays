@@ -2333,6 +2333,47 @@ fn sound_with_a_cover_of_its_own_shows_that_one() {
         options(false, false),
     );
     assert_eq!(cover_size(&mut player), Some((2400, 1600)));
+    assert!(player.cover_known());
+}
+
+/// Once `player` has looked for its cover, found or not, the cover it
+/// shows then.
+fn cover_once_known(player: &mut Player) -> Option<(i32, i32)> {
+    let known = wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.cover_known()
+    });
+    assert!(known, "it looks for its cover");
+    player.cover().map(|cover| {
+        let size = cover.size(0);
+        (size.width.0, size.height.0)
+    })
+}
+
+#[test]
+fn a_player_knows_its_cover_once_it_has_looked_found_or_not() {
+    // A picture beside a sound, as music folders have it.
+    let dir = crate::files::test_folder("cover-known");
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let picture = root.join("resources/macos/dmg-background.tiff");
+    std::fs::copy(picture, dir.join("cover.tiff")).unwrap();
+    let covered = dir.join("tone.m4a");
+    std::fs::copy(crate::testing::fixture("tone.m4a"), &covered).unwrap();
+
+    for (path, cover) in [
+        (covered, Some((640, 400))),
+        // Sound with none beside it, and video.
+        (crate::testing::fixture("tone.m4a"), None),
+        (crate::testing::fixture("clip.mp4"), None),
+    ] {
+        let mut player = Player::open(
+            Source::File(path.clone()),
+            Some(Mixer::detached(48_000)),
+            options(false, false),
+        );
+        assert_eq!(cover_once_known(&mut player), cover, "{}", path.display());
+    }
 }
 
 #[test]

@@ -94,9 +94,10 @@ impl BlockView {
                 self.picture_bounds.clone(),
             );
         }
-        match player.info() {
-            Some(info) if !info.has_video => {
-                self.render_audio(block, theme, &info, cx.global::<Settings>().music_mode)
+        match block.shown_info() {
+            Some((info, title)) if !info.has_video => {
+                let mode = cx.global::<Settings>().music_mode;
+                self.render_audio(block, theme, &info, title, mode)
             }
             _ => div()
                 .text_sm()
@@ -111,14 +112,15 @@ impl BlockView {
     }
 
     /// Audio-only files get their cover art (or a circle standing in for
-    /// it), their tags and their quality if `mode` says, over the
-    /// visualizer it picks: a speaker whose cone moves with the level, or
-    /// none.
+    /// it), their tags, or else `title`, and their quality if `mode` says,
+    /// over the visualizer it picks: a speaker whose cone moves with the
+    /// level, or none.
     fn render_audio(
         &self,
         block: &Block,
         theme: &Theme,
         info: &MediaInfo,
+        title: &SharedString,
         mode: MusicMode,
     ) -> AnyElement {
         let SoundLines {
@@ -126,7 +128,7 @@ impl BlockView {
             artist,
             album,
             quality,
-        } = SoundLines::of(info, &block.title);
+        } = SoundLines::of(info, title);
         let line = |selector: &'static str, text: String| {
             div()
                 .debug_selector(move || selector.into())
@@ -181,32 +183,37 @@ impl BlockView {
     }
 }
 
-/// `block`'s cover art, or a circle standing in for it, square, and as
-/// large as fits with the rest under it, between where the header and
-/// the controls go.
+/// `block`'s cover art, or a circle standing in for it once it's known
+/// there's none, square, and as large as fits with the rest under it,
+/// between where the header and the controls go.
 fn render_cover(block: &Block, theme: &Theme) -> impl IntoElement {
-    let artwork = match block.player().cover() {
-        Some(cover) => img(cover)
-            .debug_selector(|| "sound-cover-art".into())
-            .size_full()
-            .object_fit(ObjectFit::Contain)
-            .superellipse(ComponentSize::Medium.pick(radius::MENU))
-            .into_any_element(),
-        None => div()
-            .debug_selector(|| "sound-no-cover".into())
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(relative(NO_COVER_SCALE))
-            .rounded_full()
-            .bg(theme.surface_hover)
-            .child(
-                Icon::new("music")
-                    .size(relative(NO_COVER_ICON_SCALE))
-                    .color(theme.accent)
-                    .debug_selector("sound-no-cover-icon"),
-            )
-            .into_any_element(),
+    let artwork = match block.cover() {
+        Some(cover) => Some(
+            img(cover)
+                .debug_selector(|| "sound-cover-art".into())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .superellipse(ComponentSize::Medium.pick(radius::MENU))
+                .into_any_element(),
+        ),
+        None if !block.player().cover_known() => None,
+        None => Some(
+            div()
+                .debug_selector(|| "sound-no-cover".into())
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(relative(NO_COVER_SCALE))
+                .rounded_full()
+                .bg(theme.surface_hover)
+                .child(
+                    Icon::new("music")
+                        .size(relative(NO_COVER_ICON_SCALE))
+                        .color(theme.accent)
+                        .debug_selector("sound-no-cover-icon"),
+                )
+                .into_any_element(),
+        ),
     };
     // It grows into the room the rest leaves, no wider than the block.
     // Square: its least and most widths make its least and most heights,
@@ -227,7 +234,7 @@ fn render_cover(block: &Block, theme: &Theme) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(artwork),
+                .children(artwork),
         )
 }
 

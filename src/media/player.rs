@@ -373,6 +373,12 @@ impl Player {
         self.shared.cover()
     }
 
+    /// Whether it has looked for its cover art, found or not: till then,
+    /// one may come.
+    pub fn cover_known(&self) -> bool {
+        self.shared.cover_known()
+    }
+
     /// Whether it plays: it's set to, and hasn't failed, after which
     /// nothing more comes.
     pub fn is_playing(&self) -> bool {
@@ -983,6 +989,11 @@ impl Player {
             queued_audio,
             read_ahead: self.shared.read_ahead(),
         }
+    }
+
+    /// Take its cover art, if any, to show on or let go of.
+    pub fn take_cover(&mut self) -> Option<Arc<RenderImage>> {
+        self.shared.take_cover()
     }
 
     /// Take every picture this player may have drawn, so they can be released.

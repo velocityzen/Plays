@@ -311,9 +311,11 @@ impl BlockView {
         self.close_picture_in_picture(cx);
         // Pictures drawn so far are in the old window's texture atlas, so the
         // old window releases them; the new one uploads its own copies.
-        let player = self.block.read(cx).player();
-        let cover = player.cover().map(Picture::Image);
-        for picture in player.frame().into_iter().chain(cover) {
+        let block = self.block.read(cx);
+        let player = block.player();
+        let covers = [player.cover(), block.held_cover.clone()];
+        let covers = covers.into_iter().flatten().map(Picture::Image);
+        for picture in player.frame().into_iter().chain(covers) {
             self.graveyard.bury(picture);
         }
         for cue in std::mem::take(&mut self.cues).iter() {
@@ -325,9 +327,7 @@ impl BlockView {
     /// letting go of the block.
     pub fn release_pictures(&mut self, cx: &mut Context<Self>) {
         self.close_picture_in_picture(cx);
-        let pictures = self
-            .block
-            .update(cx, |block, _| block.playback.take_pictures());
+        let pictures = self.block.update(cx, |block, _| block.take_pictures());
         for picture in pictures {
             self.graveyard.bury(picture);
         }
@@ -630,8 +630,9 @@ impl BlockView {
     /// been shown long enough go, and ask for the next frame while anything
     /// moves.
     fn take_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (tick, drawn, cues, level) = self.block.update(cx, |block, cx| {
+        let (tick, drawn, cues, level, held) = self.block.update(cx, |block, cx| {
             let tick = block.tick(cx);
+            let held = block.let_go_of_held();
             if block
                 .osd
                 .as_ref()
@@ -641,10 +642,13 @@ impl BlockView {
             }
             let player = block.player();
             let drawn = player.frame().map(|frame| frame.id());
-            (tick, drawn, player.subtitles(), player.level())
+            (tick, drawn, player.subtitles(), player.level(), held)
         });
         if let Some(picture) = tick.retired {
             self.retire(picture);
+        }
+        if let Some(cover) = held {
+            self.graveyard.bury(Picture::Image(cover));
         }
         self.drawn = drawn;
         self.show_cues(cues);

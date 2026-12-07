@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{App, AppContext, Context, EventEmitter, SharedString, Task};
+use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task};
 
 use super::osd::Osd;
 use super::playback::Playback;
@@ -56,6 +56,13 @@ pub struct Block {
     label: Option<String>,
     /// The player here, and the device it plays on instead while it casts.
     pub(super) playback: Playback,
+    /// What showed of the sound file it played before, held so that sound
+    /// files go from one to the next with no "Opening…" or missing cover
+    /// between them: its tags and title, till this file's are known
+    /// (`Player::is_known`)…
+    held_sound: Option<(Arc<MediaInfo>, SharedString)>,
+    /// …and its cover, till this file's is (`Player::cover_known`).
+    pub(super) held_cover: Option<Arc<RenderImage>>,
     pub(super) title: SharedString,
     /// Its title without its extension, where it has one.
     stem: Option<SharedString>,
@@ -240,6 +247,8 @@ impl Block {
             id: Id::next(),
             label: None,
             playback,
+            held_sound: None,
+            held_cover: None,
             title,
             stem,
             neighbors: None,
@@ -384,6 +393,45 @@ impl Block {
             .map(|neighbors| neighbors.all.as_slice())
     }
 
+    /// What it shows of its file, and its title: the sound file's before,
+    /// held, till this one's are known (`held_sound`).
+    pub fn shown_info(&self) -> Option<(Arc<MediaInfo>, &SharedString)> {
+        match self.playback.local().info() {
+            Some(info) => Some((info, &self.title)),
+            None => (self.held_sound.as_ref()).map(|(info, title)| (info.clone(), title)),
+        }
+    }
+
+    /// The cover art it shows for sound: its file's, else, while that's
+    /// looked for, the one it held from the file before (`held_cover`).
+    pub fn cover(&self) -> Option<Arc<RenderImage>> {
+        let player = self.playback.local();
+        (player.cover()).or_else(|| (!player.cover_known()).then(|| self.held_cover.clone())?)
+    }
+
+    /// What it held of the file before that this file's has taken the
+    /// place of, or all of it once this file has gone wrong: the cover,
+    /// to let go of, as it was drawn.
+    pub(super) fn let_go_of_held(&mut self) -> Option<Arc<RenderImage>> {
+        let player = self.playback.local();
+        if player.is_known() || player.error().is_some() {
+            self.held_sound = None;
+        }
+        if player.cover_known() || player.error().is_some() {
+            self.held_cover.take()
+        } else {
+            None
+        }
+    }
+
+    /// Take every picture it may have drawn, the cover held from the file
+    /// before too, so they can be released.
+    pub(super) fn take_pictures(&mut self) -> Vec<Picture> {
+        let mut pictures = self.playback.take_pictures();
+        pictures.extend(self.held_cover.take().map(Picture::Image));
+        pictures
+    }
+
     /// Its file's path; none for a stream.
     pub fn file(&self) -> Option<&Path> {
         match self.playback.local().source() {
@@ -446,7 +494,21 @@ impl Block {
             tone: self.tone.clone(),
         };
         let muted = player.is_muted();
-        let pictures = self.playback.take_pictures();
+        // What showed as its cover shows on till the new file's is known.
+        let (known, failed) = (player.cover_known(), player.error().is_some());
+        let shown = match self.playback.take_cover() {
+            Some(cover) => Some(cover),
+            None if !known => self.held_cover.take(),
+            None => None,
+        };
+        let mut pictures = self.playback.take_pictures();
+        pictures.extend(std::mem::replace(&mut self.held_cover, shown).map(Picture::Image));
+        // And its tags, a sound file's, till the new file's are known; not
+        // where it showed why it couldn't play.
+        self.held_sound = match info {
+            Some(info) => (!info.has_video && !failed).then(|| (info, self.title.clone())),
+            None => self.held_sound.take(),
+        };
         (self.title, self.stem) = names(&source);
         self.playback.reopen(source, options);
         self.adjustments = Adjustments::default();

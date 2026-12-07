@@ -28,14 +28,16 @@ const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
 
 /// Look for the cover of `source`, a file, and show it as `shared`'s,
 /// scaled down to `max_short_side`: in its tags, where it's an MP4
-/// (`mp4`), else beside it.
+/// (`mp4`), else beside it. `shared` knows its cover once it has looked,
+/// found or not.
 pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option<u32>, mp4: bool) {
     let Source::File(file) = source else {
+        shared.found_cover(None);
         return;
     };
     let beside = file.clone();
-    let shared = shared.clone();
-    let _ = thread::Builder::new()
+    let looking = shared.clone();
+    let spawned = thread::Builder::new()
         .name("cover file".into())
         .spawn(move || {
             let tagged = mp4
@@ -59,11 +61,12 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option
                     })
                     .ok()
             });
-            if let Some(cover) = cover {
-                shared.set_cover(cover);
-            }
-        })
-        .inspect_err(|err| log::warn!("{}: not looking for a cover: {err}", file.display()));
+            looking.found_cover(cover);
+        });
+    if let Err(err) = spawned {
+        log::warn!("{}: not looking for a cover: {err}", file.display());
+        shared.found_cover(None);
+    }
 }
 
 /// The cover file beside `file`, if any: of those, the one whose extension
