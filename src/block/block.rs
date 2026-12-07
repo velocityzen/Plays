@@ -57,6 +57,8 @@ pub struct Block {
     /// The player here, and the device it plays on instead while it casts.
     pub(super) playback: Playback,
     pub(super) title: SharedString,
+    /// Its title without its extension, where it has one.
+    stem: Option<SharedString>,
     /// The files before and after this one in its folder, for the previous
     /// and next buttons; `None` while the folder is being listed.
     neighbors: Option<Neighbors>,
@@ -142,6 +144,13 @@ impl Block {
             .map_or_else(|| self.title.clone(), SharedString::from)
     }
 
+    /// What its header calls it short of room: its file's name without its
+    /// extension; none for a label, which has no extension, or a name
+    /// without one.
+    pub fn header_stem(&self) -> Option<SharedString> {
+        self.stem.clone().filter(|_| self.label.is_none())
+    }
+
     /// Where it is, as the cues set on it watch it: none until its file
     /// has opened.
     pub fn moment(&self) -> Option<cues::Moment> {
@@ -177,6 +186,15 @@ pub(super) fn send(id: Id, command: &str, args: serde_json::Value, cx: &mut App)
     api::dispatch(invocation, cx);
 }
 
+/// What a block playing `source` is called: its name, and without its
+/// extension where it has one.
+fn names(source: &Source) -> (SharedString, Option<SharedString>) {
+    (
+        source.name().into(),
+        source.name_without_extension().map(SharedString::from),
+    )
+}
+
 /// The tracks to play as `source` opens: those picked in it before, if
 /// Settings say to resume files, else in the languages Settings prefer.
 fn wanted(source: &Source, cx: &App) -> Wanted {
@@ -197,7 +215,7 @@ impl Block {
     /// A block for `source`, playing from the moment it opens if
     /// `autoplay`.
     pub fn new(source: Source, autoplay: bool, mixer: Option<Arc<Mixer>>, cx: &App) -> Self {
-        let title = source.name().into();
+        let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
         let wanted = wanted(&source, cx);
         let picked = wanted.picked;
@@ -223,6 +241,7 @@ impl Block {
             label: None,
             playback,
             title,
+            stem,
             neighbors: None,
             finding_neighbors: Task::ready(()),
             playlist: None,
@@ -428,7 +447,7 @@ impl Block {
         };
         let muted = player.is_muted();
         let pictures = self.playback.take_pictures();
-        self.title = source.name().into();
+        (self.title, self.stem) = names(&source);
         self.playback.reopen(source, options);
         self.adjustments = Adjustments::default();
         self.resume(cx);

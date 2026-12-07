@@ -1,20 +1,31 @@
 //! The bar over the top of a block: the file's name, where it is in its
 //! playlist and what it is, and buttons for Picture in Picture, to pop the
-//! block out, expand it and close it.
+//! block out, expand it and close it. Where the block is too narrow for
+//! them all, what the file is goes first, then the name's extension, then
+//! the name is cut short, and then it goes (`fitting`).
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, Div, Window, div, linear_color_stop, linear_gradient};
+use gpui::{
+    Context, Div, Hsla, Pixels, Rems, TextRun, Window, div, font, linear_color_stop,
+    linear_gradient,
+};
 use serde_json::Value;
 
 use super::block::Block;
 use super::block_view::{BlockView, Reveal};
-use super::controls_view::command_tooltip;
+use super::controls_view::{command_tooltip, measure};
 use crate::media::decoder::MediaInfo;
 use crate::pip;
 use crate::settings::Settings;
 use crate::ui::components::Button;
 use crate::ui::theme::layout::TRAFFIC_LIGHTS_WIDTH;
-use crate::ui::theme::overlay;
+use crate::ui::theme::{Theme, overlay};
+
+/// Between the name, where it is in its playlist and what the file is.
+const NAMES_GAP: Rems = Rems(0.5);
 
 /// The header's own part of drawing a block.
 #[derive(Default)]
@@ -22,6 +33,9 @@ pub struct BlockHeaderView {
     /// The mouse is over it, which keeps it showing while the mouse rests
     /// there.
     pub(super) hovered: bool,
+    /// How wide the room for its names was as it was last drawn, for as
+    /// much of them as fits there.
+    room: Rc<Cell<Option<Pixels>>>,
 }
 
 impl BlockHeaderView {
@@ -78,7 +92,14 @@ impl BlockHeaderView {
                         linear_color_stop(overlay::scrim_clear(), 1.),
                     )),
             )
-            .child(render_names(block, info, show_titles))
+            .child(render_names(
+                block,
+                info,
+                show_titles,
+                &view.header.room,
+                window,
+                cx,
+            ))
             .when(
                 pip::supported() && block.player().frame().is_some() && !block.casts_picture(),
                 |this| {
@@ -124,8 +145,40 @@ impl BlockHeaderView {
 
 /// What the header says `block` plays: its title (or label, which shows
 /// though titles don't, as it was given), where that is in its playlist,
-/// and what it is.
-fn render_names(block: &Block, info: Option<&MediaInfo>, show_titles: bool) -> Div {
+/// and what it is, as much of them as `room` had space for as it was last
+/// drawn (`fitting`), and all of them until it's drawn.
+fn render_names(
+    block: &Block,
+    info: Option<&MediaInfo>,
+    show_titles: bool,
+    room: &Rc<Cell<Option<Pixels>>>,
+    window: &Window,
+    cx: &Context<BlockView>,
+) -> Div {
+    let title = (show_titles || block.label().is_some()).then(|| block.header_title());
+    let counter = block.playlist_counter();
+    let details = info.map(details).filter(|details| !details.is_empty());
+    let shown = room.get().map_or(Shown::All, |room| {
+        let theme = Theme::get(window, cx);
+        let width = |text: &str, style| text_width(text, style, &theme, window);
+        let widths = Widths {
+            title: title.as_deref().map(|title| width(title, Styled::text_sm)),
+            ellipsis: width("…", Styled::text_sm),
+            counter: counter
+                .as_deref()
+                .map(|counter| width(counter, Styled::text_xs)),
+            details: details
+                .as_deref()
+                .map(|details| width(details, Styled::text_xs)),
+            gap: NAMES_GAP.to_pixels(window.rem_size()),
+        };
+        fitting(room, &widths)
+    });
+    let title = match shown {
+        Shown::All | Shown::Title => title,
+        Shown::Stem => title.map(|title| block.header_stem().unwrap_or(title)),
+        Shown::Untitled => None,
+    };
     let aside = |text: String| {
         div()
             .flex_none()
@@ -134,12 +187,15 @@ fn render_names(block: &Block, info: Option<&MediaInfo>, show_titles: bool) -> D
             .child(text)
     };
     div()
+        .debug_selector(|| "block-names".into())
+        .relative()
         .flex_1()
         .min_w_0()
         .flex()
         .items_baseline()
-        .gap_2()
-        .when(show_titles || block.label().is_some(), |this| {
+        .gap(NAMES_GAP)
+        .child(measure(room.clone()))
+        .when_some(title, |this, title| {
             this.child(
                 div()
                     .debug_selector(|| "block-title".into())
@@ -147,16 +203,86 @@ fn render_names(block: &Block, info: Option<&MediaInfo>, show_titles: bool) -> D
                     .truncate()
                     .text_sm()
                     .text_color(overlay::text())
-                    .child(block.header_title()),
+                    .child(title),
             )
         })
-        .when_some(block.playlist_counter(), |this, counter| {
+        .when_some(counter, |this, counter| {
             this.child(aside(counter).debug_selector(|| "block-playlist".into()))
         })
-        .when_some(
-            info.map(details).filter(|details| !details.is_empty()),
-            |this, details| this.child(aside(details)),
-        )
+        .when_some(details.filter(|_| shown == Shown::All), |this, details| {
+            this.child(aside(details).debug_selector(|| "block-details".into()))
+        })
+}
+
+/// How much of its names a header shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    /// Its title, where that is in its playlist and what the file is.
+    All,
+    /// Its title and where that is in its playlist.
+    Title,
+    /// Its title without its extension, cut short if that's still too
+    /// long, and where that is in its playlist.
+    Stem,
+    /// Where it is in its playlist, with no room for as much as an
+    /// ellipsis of its title, which would be drawn past its room.
+    Untitled,
+}
+
+/// How wide a header's names are: none for one it hasn't.
+#[derive(Clone, Copy)]
+pub(super) struct Widths {
+    pub title: Option<Pixels>,
+    /// The title cut short to nothing.
+    pub ellipsis: Pixels,
+    pub counter: Option<Pixels>,
+    pub details: Option<Pixels>,
+    /// Between each and the next.
+    pub gap: Pixels,
+}
+
+/// How much of names `widths` wide fits `room`: what the file is goes
+/// first, then the title's extension, then the title's cut short, and
+/// then it goes; where it is in its playlist stays.
+pub(super) fn fitting(room: Pixels, widths: &Widths) -> Shown {
+    let across = |names: &[Option<Pixels>]| {
+        let (width, count) = names
+            .iter()
+            .flatten()
+            .fold((Pixels::ZERO, 0.), |(width, count), name| {
+                (width + *name, count + 1.)
+            });
+        width + widths.gap * (count - 1_f32).max(0.)
+    };
+    if across(&[widths.title, widths.counter, widths.details]) <= room {
+        Shown::All
+    } else if across(&[widths.title, widths.counter]) <= room {
+        Shown::Title
+    } else if across(&[widths.title.map(|_| widths.ellipsis), widths.counter]) <= room {
+        Shown::Stem
+    } else {
+        Shown::Untitled
+    }
+}
+
+/// How wide `text` is in `style` (as `Styled::text_sm` sets it), in the
+/// theme's font, on one line.
+fn text_width(text: &str, style: fn(Div) -> Div, theme: &Theme, window: &Window) -> Pixels {
+    let styled = style(div()).text_style().clone().unwrap_or_default();
+    let rem = window.rem_size();
+    let size = styled.font_size.map_or(rem, |size| size.to_pixels(rem));
+    let run = TextRun {
+        len: text.len(),
+        font: font(theme.font.clone()),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .layout_line(text, size, &[run], None)
+        .width
 }
 
 /// What the file is: the picture's size, its frame rate, and the codecs.

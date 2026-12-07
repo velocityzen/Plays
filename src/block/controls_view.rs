@@ -157,7 +157,7 @@ pub fn fitting(present: &[Control], width: Pixels) -> Vec<Control> {
 
 /// Fills the row it's in, noting how wide that is as it's drawn, and draws
 /// the block again if that changed.
-fn measure(width: Rc<Cell<Option<Pixels>>>) -> impl IntoElement {
+pub(super) fn measure(width: Rc<Cell<Option<Pixels>>>) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
             let measured = Some(bounds.size.width);

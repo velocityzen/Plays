@@ -24,8 +24,9 @@ fn blocks(window: PlayerWindowHandle, cx: &impl AppContext) -> Vec<Entity<Block>
 
 /// Dropped on a window, a sound file named `name` shows its name in its
 /// header and over its cover, which its file has none of, whole where it
-/// fits and cut short with "…" where it doesn't, as its time is, at each
-/// width from narrow to wide: where a cluster of characters starts, as
+/// fits, in the header without its extension where only that fits, and
+/// cut short with "…" where it doesn't, as its time is, at each width from
+/// narrow to wide: where a cluster of characters starts, as
 /// long as fits as drawn, and less than a pixel past its box, which is
 /// whole pixels wide. The system's own text system panicked on a Cyrillic
 /// name cut short for one width and laid out for another.
@@ -68,6 +69,7 @@ fn shows_its_name_cut_short_only_where_it_does_not_fit(
         "whole over its cover: {lines:?}"
     );
 
+    let stem = name.strip_suffix(".m4a").expect("an extension");
     let mut shown_before = 0;
     let mut seen = Vec::new();
     for width in 200..900 {
@@ -84,14 +86,14 @@ fn shows_its_name_cut_short_only_where_it_does_not_fit(
         let shown = match title.strip_suffix('…') {
             Some(shown) => {
                 assert!(
-                    name.starts_with(shown) && shown.len() < name.len(),
+                    stem.starts_with(shown) && shown.len() < stem.len(),
                     "{title} at {width}"
                 );
                 shown
             }
             None => {
-                assert_eq!(title, name, "at {width}");
-                name
+                assert!(title == name || title == stem, "{title} at {width}");
+                title
             }
         };
         assert!(
@@ -101,7 +103,8 @@ fn shows_its_name_cut_short_only_where_it_does_not_fit(
         assert!(
             name.grapheme_indices(true)
                 .any(|(start, _)| start == shown.len())
-                || shown == name,
+                || shown == name
+                || shown == stem,
             "{title} cut inside a cluster at {width}"
         );
         assert!(shown.len() >= shown_before, "{title} shorter at {width}");

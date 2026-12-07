@@ -110,6 +110,35 @@ fn names_and_displays_urls_without_secrets() {
 }
 
 #[test]
+fn names_without_an_extension_only_what_has_one() {
+    let short = |source: Source| source.name_without_extension();
+    assert_eq!(
+        short(Source::File("/videos/clip.final.mp4".into())).as_deref(),
+        Some("clip.final"),
+        "the last one goes"
+    );
+    assert_eq!(short(Source::File("/videos/README".into())), None);
+    assert_eq!(short(Source::File("/videos/.hidden".into())), None);
+    assert_eq!(
+        short(Source::Url(
+            "https://cdn.example.com:8443/live/cam1.m3u8?t=a.b".into()
+        ))
+        .as_deref(),
+        Some("cdn.example.com:8443/cam1"),
+    );
+    assert_eq!(
+        short(Source::Url("https://example.com/live/".into())),
+        None,
+        "its last part has none"
+    );
+    assert_eq!(
+        short(Source::Url("rtmp://example.com".into())),
+        None,
+        "a host's dots aren't an extension"
+    );
+}
+
+#[test]
 fn finds_the_next_episode_by_its_number() {
     let next = |names: &[&str], file: &str| {
         let folder = Neighbors {

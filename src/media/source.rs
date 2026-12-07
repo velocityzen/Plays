@@ -249,6 +249,25 @@ impl Source {
             }
         }
     }
+
+    /// Its name without its extension, as a header short of room shows
+    /// it: none where its name has none, as a URL's host alone.
+    pub fn name_without_extension(&self) -> Option<String> {
+        let stem = |name: &str| {
+            let name = Path::new(name);
+            name.extension()?;
+            name.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        };
+        match self {
+            Self::File(_) => stem(&self.name()),
+            Self::Url(url) => {
+                let (host, path) = url_parts(url);
+                let last = path.rsplit('/').find(|s| !s.is_empty())?;
+                Some(format!("{host}/{}", stem(last)?))
+            }
+        }
+    }
 }
 
 /// Paths are shown in full. URLs leave out credentials and the query string,
