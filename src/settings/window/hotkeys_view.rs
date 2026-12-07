@@ -4,8 +4,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, Focusable as _, KeyDownEvent, SharedString, Subscription, Window,
-    div,
+    AnyElement, Context, Div, Entity, Focusable as _, KeyDownEvent, SharedString, Stateful,
+    Subscription, Window, div,
 };
 
 use super::form::{group, reset, row};
@@ -17,9 +17,10 @@ use crate::palette::search::{self, Haystack};
 use crate::settings::Settings;
 use crate::settings::fields::setting;
 use crate::ui::components::{Button, ComponentSize, ControlFrame, Icon, Sizable};
+use crate::ui::focus;
 use crate::ui::text_input::{Edited, TextInput};
-use crate::ui::theme::Theme;
 use crate::ui::theme::settings::{HOTKEY_KEYS_MAX_WIDTH, HOTKEYS_COLOR};
+use crate::ui::theme::{Theme, radius};
 
 pub(super) struct HotkeysPane;
 
@@ -223,6 +224,16 @@ fn key_chips(
             .gap_1()
     };
     let recording = view.recording.command == Some(command);
+    // The chip that adds a key and the one waiting for it are one tab
+    // stop, the keys staying there while it waits and after.
+    let corner = ComponentSize::Medium.pick(radius::CONTROL);
+    let stop = |chip: Stateful<Div>| {
+        focus::tab_stop(
+            SharedString::from(format!("{command}-chip")),
+            Some(corner),
+            chip,
+        )
+    };
     div()
         .flex()
         .flex_none()
@@ -251,7 +262,7 @@ fn key_chips(
                     }),
                 )
         }))
-        .child(if recording {
+        .child(stop(if recording {
             chip(format!("{command}-recording").into())
                 .debug_selector(move || format!("hotkey-recording-{command}"))
                 .border_color(theme.accent)
@@ -269,13 +280,12 @@ fn key_chips(
                 .cursor_pointer()
                 .hover(|style| style.bg(theme.surface_hover))
                 .child(Icon::new("plus").small().color(theme.text_muted))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.recording.command = Some(command);
                     this.recording.note = None;
-                    window.focus(&this.focus_handle);
                     cx.notify();
                 }))
-        })
+        }))
         .into_any_element()
 }
 

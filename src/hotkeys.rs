@@ -18,15 +18,16 @@ use crate::settings::Settings;
 /// Where `key` works, given to a command whose keys reach `reach`: a
 /// player window's in one with files open. A key that types (one without
 /// ⌘ or Ctrl) doesn't work while typing, in a text field there (the
-/// stream URL), so Space and letters type; and none works while Settings
-/// or the palette waits for keys to record (the key context then has
-/// `Recording`), so it can take them.
+/// stream URL), so Space and letters type, nor in Settings, whose
+/// controls take Tab, the arrows, Space and Return; and none works while
+/// Settings or the palette waits for keys to record (the key context then
+/// has `Recording`), so it can take them.
 fn context(reach: Reach, key: &Keystroke) -> &'static str {
     let types = !(key.modifiers.platform || key.modifiers.control);
     match (reach, types) {
         (Reach::NotTyping, _) | (Reach::Files, true) => "PlayerWindow && !TextInput && !Recording",
         (Reach::Files, false) => "PlayerWindow && !Recording",
-        (Reach::Anywhere, true) => "!TextInput && !Recording",
+        (Reach::Anywhere, true) => "!TextInput && !Settings && !Recording",
         (Reach::Anywhere, false) => "!Recording",
     }
 }

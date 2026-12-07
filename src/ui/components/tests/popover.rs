@@ -8,15 +8,19 @@ use gpui::{Context, Corner, TestAppContext, VisualTestContext, Window, div, poin
 use super::{MenuFade, Popover};
 use crate::app;
 use crate::settings::{PanelLook, Save, Settings};
-use crate::testing::{QUICKLY, SLOWLY, click, fade_over, faded, find, opacity_at, shows};
+use crate::testing::{
+    QUICKLY, SLOWLY, click, fade_over, faded, find, lit, opacity_at, open_tabbed, press, ringed,
+    shows,
+};
 use crate::ui::components::{Button, MenuRow, Panel};
 
-/// A button opening a menu of one item, over something that counts the
+/// A button opening a menu of two items, over something that counts the
 /// clicks reaching it.
 #[derive(Default)]
 struct Menu {
     menu: MenuFade,
     picked: usize,
+    other: usize,
     under: usize,
 }
 
@@ -24,6 +28,11 @@ impl Render for Menu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let item = MenuRow::new("item", "Item").on_click(cx.listener(|this, _, _, cx| {
             this.picked += 1;
+            this.menu.set_open(false, cx);
+            cx.notify();
+        }));
+        let other = MenuRow::new("other", "Other").on_click(cx.listener(|this, _, _, cx| {
+            this.other += 1;
             this.menu.set_open(false, cx);
             cx.notify();
         }));
@@ -54,7 +63,12 @@ impl Render for Menu {
                         .anchor(Corner::TopLeft, point(px(0.), px(40.)))
                         .when(self.menu.drawn(), |this| {
                             this.menu(
-                                Panel::new().overlay().occlude().w(px(120.)).child(item),
+                                Panel::new()
+                                    .overlay()
+                                    .occlude()
+                                    .w(px(120.))
+                                    .child(item)
+                                    .child(other),
                                 self.menu,
                             )
                         })
@@ -141,4 +155,50 @@ fn its_menu_fades_in_as_it_opens_and_out_as_it_closes_taking_nothing(cx: &mut Te
     assert_eq!(menu_in(cx), 1.);
     click(cx, "item");
     assert!(!shows(cx, "item"));
+}
+
+const ROWS: &[&str] = &["item", "other"];
+
+#[gpui::test]
+fn keys_open_its_menu_go_through_its_rows_pick_and_go_back_to_its_button(cx: &mut TestAppContext) {
+    let (view, cx) = open_tabbed(cx, |_, _| Menu::default());
+    let picked =
+        |cx: &mut VisualTestContext| view.read_with(cx, |menu, _| (menu.picked, menu.other));
+    fade_over(cx, Duration::ZERO);
+
+    press(cx, "tab space");
+    assert!(shows(cx, "item"), "Space on its button opens it");
+    assert_eq!(lit(cx, ROWS), None, "no row lit till the keys go down");
+    press(cx, "down");
+    assert_eq!(lit(cx, ROWS), Some("item"));
+    press(cx, "down");
+    assert_eq!(lit(cx, ROWS), Some("other"));
+    press(cx, "down");
+    assert_eq!(lit(cx, ROWS), Some("item"), "the first after the last");
+    press(cx, "up");
+    assert_eq!(lit(cx, ROWS), Some("other"), "and back");
+    press(cx, "tab");
+    assert_eq!(lit(cx, ROWS), Some("item"), "Tab stays in it");
+
+    press(cx, "enter");
+    assert_eq!(picked(cx), (1, 0));
+    assert!(!shows(cx, "item"), "picked, it closes");
+    assert_eq!(
+        ringed(cx, &["open"]),
+        Some("open"),
+        "the keys back on its button"
+    );
+
+    press(cx, "space up");
+    assert_eq!(
+        lit(cx, ROWS),
+        Some("other"),
+        "↑ from its button: the last row"
+    );
+    press(cx, "escape");
+    assert!(!shows(cx, "item"), "Escape closes it");
+    assert_eq!(picked(cx), (1, 0), "picking nothing");
+    assert_eq!(ringed(cx, &["open"]), Some("open"));
+    press(cx, "enter");
+    assert!(shows(cx, "item"), "Return opens it too");
 }

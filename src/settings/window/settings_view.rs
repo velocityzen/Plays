@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Div, FocusHandle, Font, Global, Pixels, Point, ScrollHandle,
-    SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
-    div, font, rgb, white,
+    App, Bounds, Context, Div, FocusHandle, Font, Global, KeyDownEvent, Pixels, Point,
+    ScrollHandle, SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions, div, font, rgb, white,
 };
 
 use super::{PANES, default_player, file_view, hotkeys_view, languages_view, subtitles_view};
@@ -23,6 +23,7 @@ use crate::screens;
 use crate::settings::Settings;
 use crate::ui::APP_ID;
 use crate::ui::components::{Icon, MenuFade};
+use crate::ui::focus::{self, KeyFocus};
 use crate::ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
 use crate::ui::theme::settings::{
@@ -33,6 +34,9 @@ use crate::ui::theme::{Theme, radius};
 
 pub struct SettingsView {
     pub(super) focus_handle: FocusHandle,
+    /// The sidebar's, a tab stop on the pane showing, which ↑ and ↓
+    /// change.
+    sidebar_focus: FocusHandle,
     /// The pane showing, in `PANES`.
     pane: usize,
     /// Whether each slider is being dragged, by its id.
@@ -57,6 +61,8 @@ pub struct SettingsView {
     /// Notes where the window is as it moves and is resized, and saves it
     /// once it closes.
     _place: [Subscription; 2],
+    /// Stops Tab going through the window once it closes.
+    _navigated: Subscription,
 }
 
 /// The Settings window, once it has been opened.
@@ -132,8 +138,11 @@ impl SettingsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
+        focus::navigate(window, cx);
+        let id = window.window_handle().window_id();
         Self {
             focus_handle,
+            sidebar_focus: cx.focus_handle().tab_stop(true),
             pane: 0,
             drags: HashMap::new(),
             font_menu: subtitles_view::FontMenu::default(),
@@ -153,17 +162,55 @@ impl SettingsView {
                 cx.observe_window_bounds(window, |_, window, cx| note_settings_place(window, cx)),
                 cx.on_release(|_, cx| save_settings_place(cx)),
             ],
+            _navigated: cx.on_release(move |_, cx| focus::forget(id, cx)),
         }
     }
 
     /// Show the pane `index` in `PANES`, at its top, the keys going to the
-    /// window till the pane takes them.
+    /// window till the pane takes them, or staying in the sidebar, the
+    /// pane taking none.
     fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let in_sidebar = self.sidebar_focus.is_focused(window);
         PANES[self.pane].leave(self);
         self.pane = index;
         self.scroll.set_offset(Point::default());
         window.focus(&self.focus_handle);
         PANES[index].enter(self, window, cx);
+        if in_sidebar {
+            window.focus(&self.sidebar_focus);
+        }
+    }
+
+    /// The pane `by` after the one showing, or before it, as far as there
+    /// are panes.
+    fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.pane.saturating_add_signed(by).min(PANES.len() - 1);
+        if index != self.pane {
+            self.show(index, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// A key pressed in the window, after the pane showing had it: Tab and
+    /// ⇧Tab go through the controls, and ⌘[ and ⌘] (Ctrl elsewhere) to
+    /// the pane before or after; none while a shortcut is recorded.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let recording = self.recording.is_on();
+        PANES[self.pane].key_down(self, event, cx);
+        if recording {
+            return;
+        }
+        let key = &event.keystroke;
+        let modifiers = key.modifiers;
+        match key.key.as_str() {
+            "tab" if !(modifiers.secondary() || modifiers.alt) => {
+                focus::tab(!modifiers.shift, window, cx);
+            }
+            "[" if modifiers.secondary() && !modifiers.shift => self.step(-1, window, cx),
+            "]" if modifiers.secondary() && !modifiers.shift => self.step(1, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     /// Whether the slider `id` is being dragged, which it keeps between
@@ -173,7 +220,12 @@ impl SettingsView {
     }
 
     /// The panes, and the settings file at the foot.
-    fn render_sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .flex_none()
             .w(SIDEBAR_WIDTH)
@@ -219,6 +271,22 @@ impl SettingsView {
                         this.show(index, window, cx);
                         cx.notify();
                     }))
+                    // The pane showing is the sidebar's tab stop, ↑ and ↓
+                    // going to the one before and after.
+                    .when(selected, |this| {
+                        this.key_focus(Some(&self.sidebar_focus), Some(radius::ROW), window, cx)
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                let by = match event.keystroke.key.as_str() {
+                                    _ if event.keystroke.modifiers.modified() => return,
+                                    "up" => -1,
+                                    "down" => 1,
+                                    _ => return,
+                                };
+                                cx.stop_propagation();
+                                this.step(by, window, cx);
+                                focus::moved(window, cx);
+                            }))
+                    })
                     // White on the selected row, where the pane's color
                     // would sink into the accent.
                     .child(Icon::new(pane.icon()).color(if selected {
@@ -291,7 +359,9 @@ impl Render for SettingsView {
             .px_5()
             .pt_2()
             .pb_5()
-            .children(pane.content(self, &settings, &theme, window, cx));
+            .child(focus::reveal_from())
+            .children(pane.content(self, &settings, &theme, window, cx))
+            .child(focus::reveal_in(&self.scroll));
 
         let body = div()
             .flex_1()
@@ -336,15 +406,15 @@ impl Render for SettingsView {
                 "Settings"
             })
             .track_focus(&self.focus_handle)
-            .on_key_down(
-                cx.listener(|this, event, _, cx| PANES[this.pane].key_down(this, event, cx)),
-            )
+            .on_key_down(cx.listener(Self::key_down))
+            // The mouse takes the ring away till keys move again.
+            .capture_any_mouse_down(|_, window, cx| focus::pressed(window, cx))
             .size_full()
             .flex()
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(theme.font.clone())
-            .child(self.render_sidebar(&theme, cx))
+            .child(self.render_sidebar(&theme, window, cx))
             .child(body);
         framed(root, true, window, &theme)
     }

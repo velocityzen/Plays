@@ -30,7 +30,7 @@ impl Pane for VideoPane {
         &self,
         view: &mut SettingsView,
         s: &Settings,
-        theme: &Theme,
+        _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
     ) -> Vec<AnyElement> {
@@ -78,7 +78,6 @@ impl Pane for VideoPane {
                             &setting::TRANSPARENCY_COLOR,
                             &TRANSPARENCY_COLORS,
                             s.transparency_color,
-                            theme,
                         ),
                     )
                 }))

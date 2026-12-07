@@ -26,7 +26,9 @@ use crate::media::output::DeviceInfo;
 use crate::player_window::forget_settings_place;
 use crate::screens;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
-use crate::testing::{self, click, open_about, open_settings, press, shows, wait_until};
+use crate::testing::{
+    self, click, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
+};
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
 use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};
 
@@ -1044,4 +1046,79 @@ fn the_pane_title_is_in_line_with_the_traffic_lights_or_on_the_sidebars_first_ro
             "the title's baseline, {title_baseline:?}, the first row's, {row_baseline:?}"
         );
     }
+}
+
+/// The pane showing, in `PANES`.
+fn pane(cx: &mut VisualTestContext) -> usize {
+    cx.update(|window, cx| {
+        let view = window.root::<super::SettingsView>().flatten().unwrap();
+        view.read(cx).pane
+    })
+}
+
+#[gpui::test]
+fn keys_go_from_pane_to_pane_in_the_sidebar_and_from_anywhere(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let last = super::PANES.len() - 1;
+    // Clicked, the pane shows, the keys on the window.
+    click(&mut settings, "pane-Playback");
+
+    press(&mut settings, "tab");
+    assert_eq!(
+        ringed(&mut settings, &["pane-Playback"]),
+        Some("pane-Playback"),
+        "the sidebar first, at the pane showing"
+    );
+    press(&mut settings, "up");
+    assert_eq!(pane(&mut settings), 0);
+    assert_eq!(
+        ringed(&mut settings, &["pane-Appearance"]),
+        Some("pane-Appearance"),
+        "the keys on the pane showing"
+    );
+    press(&mut settings, "up");
+    assert_eq!(pane(&mut settings), 0, "the first stays");
+    for _ in 0..=last {
+        press(&mut settings, "down");
+    }
+    assert_eq!(pane(&mut settings), last, "the last stays");
+    assert_eq!(
+        ringed(&mut settings, &["pane-About"]),
+        Some("pane-About"),
+        "the keys in the sidebar all the way, past panes that take them"
+    );
+
+    // From a pane's controls, ⌘] and ⌘[.
+    click(&mut settings, "pane-Appearance");
+    assert!(
+        !shows(&mut settings, "focus-ring"),
+        "no ring once the mouse is pressed"
+    );
+    tab_to(&mut settings, "panels");
+    press(&mut settings, "secondary-] secondary-]");
+    assert_eq!(pane(&mut settings), 2);
+    press(&mut settings, "secondary-[");
+    assert_eq!(pane(&mut settings), 1);
+    for _ in 0..=last {
+        press(&mut settings, "secondary-]");
+    }
+    assert_eq!(pane(&mut settings), last, "the last stays");
+    press(&mut settings, "secondary-shift-[");
+    assert_eq!(pane(&mut settings), last, "not with ⇧");
+}
+
+#[gpui::test]
+fn keys_on_a_control_gone_with_its_pane_go_back_to_the_window(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-Appearance");
+    tab_to(&mut settings, "panels");
+    // Gone with Appearance.
+    press(&mut settings, "secondary-]");
+    assert_eq!(pane(&mut settings), 1);
+    press(&mut settings, "secondary-]");
+    assert_eq!(pane(&mut settings), 2, "keys still reach the window");
+    press(&mut settings, "tab");
+    assert!(shows(&mut settings, "focus-ring"), "and Tab goes on");
 }

@@ -7,8 +7,10 @@
 //! waiting for them takes real time. Media is made with the `ffmpeg` tool
 //! (`ffmpeg`), as the stream server's tests make theirs.
 
+mod keys;
 mod values;
 
+pub use keys::{lit, open_tabbed, ringed, tab_to};
 pub use stream_server::testing::ffmpeg;
 pub use values::{json, key, keys_in};
 
@@ -18,8 +20,9 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollWheelEvent, SharedString, TestAppContext, VisualTestContext, point, px,
+    Bounds, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, Point, ScrollDelta, ScrollWheelEvent, SharedString, TestAppContext, VisualTestContext,
+    point, px,
 };
 
 use crate::app;
@@ -454,9 +457,18 @@ pub fn drag(cx: &mut VisualTestContext, from: &'static str, to: &'static str) {
 }
 
 /// Press keys, as gpui writes them: "secondary-w" is ⌘W on macOS and
-/// Ctrl+W elsewhere; "m", then "space", is "m space".
+/// Ctrl+W elsewhere; "m", then "space", is "m space". Each is let go
+/// before the next is pressed, as a keyboard does.
 pub fn press(cx: &mut VisualTestContext, keys: &str) {
-    cx.simulate_keystrokes(keys);
+    let window = cx.update(|window, _| window.window_handle());
+    for key in keys.split_whitespace() {
+        cx.simulate_keystrokes(key);
+        // Unless it closed the window.
+        if cx.windows().contains(&window) {
+            let keystroke = Keystroke::parse(key).expect("a key as gpui writes it");
+            cx.simulate_event(KeyUpEvent { keystroke });
+        }
+    }
 }
 
 /// Keep the errors logged on this thread from now on, for `errors_logged`

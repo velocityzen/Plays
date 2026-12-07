@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use super::{ClickHandler, ComponentSize, Sizable};
+use crate::ui::focus::{self, KeyFocus};
 use crate::ui::theme::controls;
 use crate::ui::theme::menu::{CHECK_WIDTH, ROW_HEIGHT, ROW_PADDING};
 use crate::ui::theme::{Theme, overlay, radius};
@@ -14,8 +15,10 @@ const GROUP: &str = "menu-row";
 
 /// A row in a menu: a check if it is the one picked, its name, cut short
 /// if need be, and a detail after it, dimmer. One that can be clicked
-/// lights up in the accent color while hovered. Place it like a `div`;
-/// styles set on it win over its own.
+/// lights up in the accent color while hovered, and while keys are on it:
+/// in a window Tab goes through, it's a tab stop, Space or Return picking
+/// it, unless its menu keeps which row the keys are at (`lit`). Place it
+/// like a `div`; styles set on it win over its own.
 #[derive(IntoElement)]
 pub struct MenuRow {
     id: ElementId,
@@ -25,6 +28,8 @@ pub struct MenuRow {
     checkable: bool,
     detail: Option<AnyElement>,
     overlay: bool,
+    /// Lit by its menu, which keeps which row the keys are at.
+    lit: Option<bool>,
     size: ComponentSize,
     on_click: Option<ClickHandler>,
     style: StyleRefinement,
@@ -39,6 +44,7 @@ impl MenuRow {
             checkable: true,
             detail: None,
             overlay: false,
+            lit: None,
             size: ComponentSize::Medium,
             on_click: None,
             style: StyleRefinement::default(),
@@ -68,6 +74,13 @@ impl MenuRow {
     /// Colors for drawing over video, which is dark in both themes.
     pub fn overlay(mut self) -> Self {
         self.overlay = true;
+        self
+    }
+
+    /// Lit as while hovered, the keys being on it, where its menu keeps
+    /// which row they're at; it's no tab stop then.
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.lit = Some(lit);
         self
     }
 
@@ -106,6 +119,12 @@ impl RenderOnce for MenuRow {
         let clickable = self.on_click.is_some();
         // Tests find a row by its id.
         let selector = self.id.clone();
+        let stop = (clickable && self.lit.is_none())
+            .then(|| focus::stop(self.id.clone(), window, cx))
+            .flatten();
+        let lit = self
+            .lit
+            .unwrap_or_else(|| stop.as_ref().is_some_and(|stop| stop.is_focused(window)));
         let mut row = size
             .text(div())
             .id(self.id)
@@ -131,7 +150,11 @@ impl RenderOnce for MenuRow {
                 this.child(
                     div()
                         .flex_none()
-                        .text_color(muted)
+                        .text_color(if lit {
+                            white().opacity(controls::SECONDARY)
+                        } else {
+                            muted
+                        })
                         .when(clickable, |this| {
                             this.group_hover(GROUP, |style| {
                                 style.text_color(white().opacity(controls::SECONDARY))
@@ -145,7 +168,13 @@ impl RenderOnce for MenuRow {
                     .cursor_pointer()
                     .hover(move |style| style.bg(accent).text_color(white()))
                     .on_click(handler)
-            });
+            })
+            .when(lit, |this| {
+                // Tests find the row the keys are on as "lit".
+                let lit = div().debug_selector(|| "lit".into()).absolute().inset_0();
+                this.bg(accent).text_color(white()).child(lit)
+            })
+            .key_focus(stop.as_ref(), None, window, cx);
         row.style().refine(&self.style);
         row
     }

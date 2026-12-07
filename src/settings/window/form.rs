@@ -5,7 +5,7 @@
 use std::ops::RangeInclusive;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, SharedString, div, rgb, transparent_black};
+use gpui::{AnyElement, App, KeyDownEvent, SharedString, Window, div, rgb, transparent_black};
 
 use serde::Serialize;
 use serde_json::json;
@@ -15,6 +15,7 @@ use crate::api::{self, Invocation};
 use crate::settings::fields::{self, Field};
 use crate::settings::{Rgb, Save, Settings};
 use crate::ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
+use crate::ui::focus::{self, KeyFocus};
 use crate::ui::theme::Theme;
 use crate::ui::theme::controls;
 use crate::ui::theme::settings::SWATCH;
@@ -118,37 +119,88 @@ pub(super) fn labeled_slider(slider: Slider, value: String) -> AnyElement {
 pub(super) fn swatches(
     id: &'static str,
     field: &'static Field,
-    colors: &'static [(Rgb, &str)],
+    colors: &'static [(Rgb, &'static str)],
     selected: Rgb,
-    theme: &Theme,
 ) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .gap_1()
-        .children(colors.iter().enumerate().map(|(index, &(color, _))| {
-            div()
-                .id((id, index))
-                .flex_none()
-                .size(SWATCH)
-                .p(controls::INNER_PADDING)
-                .rounded_full()
-                .border_2()
-                .border_color(if color == selected {
-                    theme.accent
-                } else {
-                    transparent_black()
-                })
-                .cursor_pointer()
-                .child(
-                    div()
-                        .size_full()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(rgb(color.0)),
-                )
-                .on_click(move |_, _, cx| set(field, color, cx))
-        }))
-        .into_any_element()
+    Swatches {
+        id,
+        field,
+        colors,
+        selected,
+    }
+    .into_any_element()
 }
+
+#[derive(IntoElement)]
+struct Swatches {
+    id: &'static str,
+    field: &'static Field,
+    colors: &'static [(Rgb, &'static str)],
+    selected: Rgb,
+}
+
+impl RenderOnce for Swatches {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            field,
+            colors,
+            selected,
+        } = self;
+        let theme = Theme::get(window, cx);
+        // A tab stop as a whole, ← and → picking the color before or after
+        // the one picked.
+        let stop = focus::stop(id, window, cx);
+        let at = colors.iter().position(|&(color, _)| color == selected);
+        let arrows = move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
+            let by: isize = match event.keystroke.key.as_str() {
+                _ if event.keystroke.modifiers.modified() => return,
+                "left" | "up" => -1,
+                "right" | "down" => 1,
+                _ => return,
+            };
+            cx.stop_propagation();
+            let next = at.map_or(0, |at| at.saturating_add_signed(by));
+            if let Some(&(color, _)) = colors.get(next).filter(|_| Some(next) != at) {
+                set(field, color, cx);
+            }
+        };
+        div()
+            .id(id)
+            // Tests find the row by its id.
+            .debug_selector(move || id.into())
+            .flex()
+            .flex_none()
+            .gap_1()
+            .on_key_down(arrows)
+            .children(colors.iter().enumerate().map(|(index, &(color, _))| {
+                div()
+                    .id((id, index))
+                    .flex_none()
+                    .size(SWATCH)
+                    .p(controls::INNER_PADDING)
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if color == selected {
+                        theme.accent
+                    } else {
+                        transparent_black()
+                    })
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(rgb(color.0)),
+                    )
+                    .on_click(move |_, _, cx| set(field, color, cx))
+            }))
+            .key_focus(stop.as_ref(), Some(SWATCH / 2.), window, cx)
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/form.rs"]
+mod tests;

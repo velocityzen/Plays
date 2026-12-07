@@ -636,6 +636,12 @@ pub mod controls {
     pub const TINT_ACTIVE: f32 = 0.26;
     /// A disabled component's opacity.
     pub const DISABLED: f32 = 0.45;
+    /// The ring round the control keys moved to, outside it, and its
+    /// color, as an opacity of the accent.
+    pub const FOCUS_RING: Pixels = px(3.);
+    pub const FOCUS_RING_OPACITY: f32 = 0.5;
+    /// How much past a control keys moved to scrolls into view with it.
+    pub const REVEAL_MARGIN: Pixels = px(12.);
     pub const SLIDER_HEIGHT: [Pixels; 3] = [px(12.), px(16.), px(20.)];
     pub const SLIDER_MIN_WIDTH: Pixels = px(32.);
     pub const SLIDER_KNOB: [Pixels; 3] = [px(8.), px(10.), px(14.)];

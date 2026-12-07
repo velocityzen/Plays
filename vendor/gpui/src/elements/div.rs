@@ -19,11 +19,11 @@ use crate::{
     AbsoluteLength, Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, Bounds, ClickEvent,
     DispatchPhase, Display, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId,
     Hitbox, HitboxBehavior, HitboxId, InspectorElementId, IntoElement, IsZero, KeyContext,
-    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId, ModifiersChangedEvent,
-    MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Overflow,
-    ParentElement, Pixels, Point, Render, ScrollWheelEvent, SharedString, Size, Style,
-    StyleRefinement, Styled, Task, TooltipId, Visibility, Window, WindowControlArea, point, px,
-    size,
+    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Keystroke, LayoutId,
+    ModifiersChangedEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Overflow, ParentElement, Pixels, Point, Render, ScrollWheelEvent, SharedString,
+    Size, Style, StyleRefinement, Styled, Task, TooltipId, Visibility, Window, WindowControlArea,
+    point, px, size,
 };
 use collections::HashMap;
 use refineable::Refineable;
@@ -31,7 +31,7 @@ use smallvec::SmallVec;
 use stacksafe::{StackSafe, stacksafe};
 use std::{
     any::{Any, TypeId},
-    cell::RefCell,
+    cell::{Cell, RefCell},
     cmp::Ordering,
     fmt::Debug,
     marker::PhantomData,
@@ -2190,23 +2190,32 @@ impl Interactivity {
 
                 if is_focused {
                     // Press enter, space to trigger click, when the element is focused.
+                    // Plays: only where it was pressed too, so the Return
+                    // that picks from a menu doesn't click what the focus
+                    // goes back to as it's let go.
+                    let pressed = element_state
+                        .key_pressed
+                        .get_or_insert_with(Default::default)
+                        .clone();
+                    window.on_key_event({
+                        let pressed = pressed.clone();
+                        move |event: &KeyDownEvent, phase, window, _| {
+                            if phase.bubble() && !window.default_prevented() {
+                                if let Some(button) = keyboard_button(&event.keystroke) {
+                                    pressed.set(Some(button));
+                                }
+                            }
+                        }
+                    });
                     window.on_key_event({
                         let click_listeners = click_listeners.clone();
                         let hitbox = hitbox.clone();
                         move |event: &KeyUpEvent, phase, window, cx| {
                             if phase.bubble() && !window.default_prevented() {
-                                let stroke = &event.keystroke;
-                                let keyboard_button = if stroke.key.eq("enter") {
-                                    Some(KeyboardButton::Enter)
-                                } else if stroke.key.eq("space") {
-                                    Some(KeyboardButton::Space)
-                                } else {
-                                    None
-                                };
-
-                                if let Some(button) = keyboard_button
-                                    && !stroke.modifiers.modified()
+                                if let Some(button) = keyboard_button(&event.keystroke)
+                                    && pressed.get() == Some(button)
                                 {
+                                    pressed.set(None);
                                     let click_event = ClickEvent::Keyboard(KeyboardClickEvent {
                                         button,
                                         bounds: hitbox.bounds,
@@ -2586,6 +2595,20 @@ pub struct InteractiveElementState {
     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
+    /// Plays: Enter or Space pressed while it's focused, till let go.
+    pub(crate) key_pressed: Option<Rc<Cell<Option<KeyboardButton>>>>,
+}
+
+/// Plays: the key that clicks the element focused, Enter or Space alone.
+fn keyboard_button(stroke: &Keystroke) -> Option<KeyboardButton> {
+    if stroke.modifiers.modified() {
+        return None;
+    }
+    match stroke.key.as_str() {
+        "enter" => Some(KeyboardButton::Enter),
+        "space" => Some(KeyboardButton::Space),
+        _ => None,
+    }
 }
 
 /// Whether or not the element or a group that contains it is clicked by the mouse.

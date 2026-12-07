@@ -7,9 +7,9 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Corner, MouseDownEvent, Pixels, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window, black, canvas, div, fill, linear_color_stop,
-    linear_gradient, point, px, rgb, size, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, Corner, FocusHandle, KeyDownEvent, Pixels,
+    ScrollStrategy, SharedString, UniformListScrollHandle, Window, black, canvas, div, fill,
+    linear_color_stop, linear_gradient, point, px, rgb, size, uniform_list,
 };
 use subtitles::ass::parse_ass;
 use subtitles::{CueContent, Showing};
@@ -25,7 +25,7 @@ use crate::settings::{
     SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle, fields,
 };
 use crate::ui::components::{
-    Button, Card, ComponentSize, MenuFade, MenuRow, Panel, Popover, Segmented, Switch,
+    Button, Card, ComponentSize, Dismiss, MenuFade, MenuRow, Panel, Popover, Segmented, Switch,
 };
 use crate::ui::theme::menu;
 use crate::ui::theme::settings::{
@@ -43,6 +43,12 @@ pub(super) struct FontMenu {
     /// The installed font families, listed the first time the menu opens.
     fonts: Rc<[SharedString]>,
     scroll: UniformListScrollHandle,
+    /// The menu's, taking the keys while it's open: it draws only the rows
+    /// in view, so it keeps which the keys are at rather than each taking
+    /// them.
+    focus: Option<FocusHandle>,
+    /// The row ↓ and ↑ are at, once pressed.
+    at: Option<usize>,
 }
 
 impl Pane for SubtitlesPane {
@@ -69,7 +75,7 @@ impl Pane for SubtitlesPane {
         let style = s.subtitles.clamped();
         vec![
             text_group(view, &style, theme, cx),
-            edges_group(view, &style, theme),
+            edges_group(view, &style),
             position_group(view, &style),
             languages_group(view, List::Subtitles, s, theme, cx),
         ]
@@ -137,7 +143,6 @@ fn text_group(
                     &setting::SUBTITLES_COLOR,
                     &SUBTITLE_COLORS,
                     style.color,
-                    theme,
                 ),
             ),
         ],
@@ -145,7 +150,7 @@ fn text_group(
 }
 
 /// The edge drawn around the letters, and the box behind each line.
-fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) -> AnyElement {
+fn edges_group(view: &mut SettingsView, style: &SubtitleStyle) -> AnyElement {
     group(
         Some("Edges and background"),
         vec![
@@ -163,7 +168,6 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) ->
                     &setting::SUBTITLES_EDGE_COLOR,
                     &SUBTITLE_COLORS,
                     style.edge_color,
-                    theme,
                 ),
             ),
             row_for(
@@ -184,7 +188,6 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle, theme: &Theme) ->
                     &setting::SUBTITLES_BACKGROUND,
                     &SUBTITLE_COLORS,
                     style.background,
-                    theme,
                 ),
             ),
         ],
@@ -347,6 +350,7 @@ fn font_menu(
     let fonts = view.font_menu.fonts.clone();
     let current = current.to_owned();
     let theme = theme.clone();
+    let at = view.font_menu.at;
     let list = uniform_list(
         "fonts",
         fonts.len() + 1,
@@ -356,18 +360,14 @@ fn font_menu(
                     let family = ix.checked_sub(1).map(|i| fonts[i].clone());
                     let checked = family.as_ref().map_or("", |f| f.as_ref()) == current.as_str();
                     let sample = family.clone().unwrap_or_else(|| theme.font.clone());
-                    MenuRow::new(ix, family.clone().unwrap_or_else(|| "System".into()))
+                    MenuRow::new(ix, family.unwrap_or_else(|| "System".into()))
                         .checked(checked)
                         .detail(div().font_family(sample).child("Aa"))
+                        .lit(at == Some(ix))
                         // As wide as the menu, a long name cut short before
                         // its sample, rather than as wide as the name.
                         .w_full()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.font_menu.open.set_open(false, cx);
-                            let font = family.as_ref().map_or_else(String::new, |f| f.to_string());
-                            set(&setting::SUBTITLES_FONT, font, cx);
-                            cx.notify();
-                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| pick(this, ix, cx)))
                 })
                 .collect::<Vec<_>>()
         }),
@@ -376,40 +376,98 @@ fn font_menu(
     .h(menu::MAX_HEIGHT)
     .py(menu::PADDING)
     .px_1();
+    let keys = div()
+        .when_some(view.font_menu.focus.as_ref(), |this, focus| {
+            this.track_focus(focus)
+        })
+        .on_key_down(cx.listener(font_keys))
+        .child(list);
     Panel::new()
         .id("font-menu")
         .occlude()
         .w(FONT_MENU_WIDTH)
-        .child(list)
+        .child(keys)
+}
+
+/// ↓ and ↑ go through the fonts, from the one picked, and Return or Space
+/// picks the one they're at.
+fn font_keys(
+    view: &mut SettingsView,
+    event: &KeyDownEvent,
+    _: &mut Window,
+    cx: &mut Context<SettingsView>,
+) {
+    let key = &event.keystroke;
+    if key.modifiers.modified() {
+        return;
+    }
+    let menu = &mut view.font_menu;
+    let last = menu.fonts.len();
+    let (forward, strategy) = match key.key.as_str() {
+        "down" => (true, ScrollStrategy::Bottom),
+        "up" => (false, ScrollStrategy::Top),
+        "enter" | "space" => {
+            if let Some(at) = menu.at {
+                cx.stop_propagation();
+                pick(view, at, cx);
+            }
+            return;
+        }
+        _ => return,
+    };
+    cx.stop_propagation();
+    let at = match menu.at {
+        None => picked_row(menu, cx),
+        Some(at) if forward => (at + 1).min(last),
+        Some(at) => at.saturating_sub(1),
+    };
+    menu.at = Some(at);
+    menu.scroll.scroll_to_item(at, strategy);
+    cx.notify();
+}
+
+/// Set the font of the menu's row `ix`, "System" first, and close it.
+fn pick(view: &mut SettingsView, ix: usize, cx: &mut Context<SettingsView>) {
+    view.font_menu.open.set_open(false, cx);
+    let family = ix.checked_sub(1).and_then(|i| view.font_menu.fonts.get(i));
+    let font = family.map_or_else(String::new, |f| f.to_string());
+    set(&setting::SUBTITLES_FONT, font, cx);
+    cx.notify();
+}
+
+/// The menu's row of the font picked, "System" first.
+fn picked_row(menu: &FontMenu, cx: &App) -> usize {
+    let current = &cx.global::<Settings>().subtitles.font;
+    if current.is_empty() {
+        return 0;
+    }
+    menu.fonts
+        .iter()
+        .position(|font| font.as_ref() == current.as_str())
+        .map_or(0, |i| i + 1)
 }
 
 fn open_fonts(
     view: &mut SettingsView,
     _: &ClickEvent,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) {
     let menu = &mut view.font_menu;
     if menu.fonts.is_empty() {
         menu.fonts = installed_fonts(cx).into();
     }
-    let current = &cx.global::<Settings>().subtitles.font;
-    let ix = if current.is_empty() {
-        0
-    } else {
-        menu.fonts
-            .iter()
-            .position(|font| font.as_ref() == current.as_str())
-            .map_or(0, |i| i + 1)
-    };
+    let ix = picked_row(menu, cx);
     menu.scroll.scroll_to_item(ix, ScrollStrategy::Center);
     menu.open.set_open(true, cx);
+    menu.at = None;
+    window.focus(menu.focus.get_or_insert_with(|| cx.focus_handle()));
     cx.notify();
 }
 
 fn close_fonts(
     view: &mut SettingsView,
-    _: &MouseDownEvent,
+    _: &Dismiss,
     _: &mut Window,
     cx: &mut Context<SettingsView>,
 ) {

@@ -5,7 +5,7 @@ use gpui::{Bounds, TestAppContext, VisualTestContext, px, size};
 
 use crate::hotkeys;
 use crate::settings::Settings;
-use crate::testing::{self, click, open_settings, press, shows};
+use crate::testing::{self, click, open_settings, press, ringed, shows, tab_to};
 
 /// The Settings window at Hotkeys, tall enough to show every command.
 fn hotkeys_pane(cx: &mut TestAppContext) -> VisualTestContext {
@@ -139,4 +139,49 @@ fn the_search_stays_while_keys_are_recorded_and_clears_as_the_pane_opens(cx: &mu
     assert!(listed(&mut settings, "window.open_files"));
     search(&mut settings, "repeat");
     assert!(!listed(&mut settings, "window.open_files"));
+}
+
+#[gpui::test]
+fn return_on_a_commands_add_chip_records_its_keys_which_stay_on_the_chip(cx: &mut TestAppContext) {
+    let mut settings = hotkeys_pane(cx);
+    let command = "block.playback.loop.on";
+    let recording = "hotkey-recording-block.playback.loop.on";
+    let keys = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.global::<Settings>().hotkeys.keys(command).to_vec())
+    };
+    // The search, which has the keys, is one of the tab stops, in its
+    // place: after the sidebar's.
+    press(&mut settings, "shift-tab");
+    assert_eq!(
+        ringed(&mut settings, &["settings-file"]),
+        Some("settings-file")
+    );
+    press(&mut settings, "tab");
+    search(&mut settings, "loop");
+    assert!(
+        !listed(&mut settings, "window.open_files"),
+        "typed in the search, Tab back on it"
+    );
+
+    tab_to(&mut settings, add(command));
+    press(&mut settings, "enter");
+    assert!(shows(&mut settings, recording), "Return starts it");
+    assert_eq!(ringed(&mut settings, &[recording]), Some(recording));
+    press(&mut settings, "secondary-shift-k");
+    let recorded = hotkeys::normalize("secondary-shift-k").unwrap();
+    assert!(keys(&mut settings).contains(&recorded));
+    assert_eq!(
+        ringed(&mut settings, &[add(command)]),
+        Some(add(command)),
+        "the keys on its chip, to add another"
+    );
+
+    press(&mut settings, "space");
+    assert!(shows(&mut settings, recording), "Space too");
+    press(&mut settings, "tab");
+    assert!(
+        keys(&mut settings).contains(&"tab".to_owned()),
+        "Tab recorded, not going on: {:?}",
+        keys(&mut settings)
+    );
 }

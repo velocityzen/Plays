@@ -8,9 +8,7 @@
 //! picture, what fills the block says where it plays.
 
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, ClickEvent, Context, Corner, Div, ElementId, MouseDownEvent, Window, div,
-};
+use gpui::{AnyElement, App, ClickEvent, Context, Corner, Div, ElementId, Window, div};
 
 use super::block::Block;
 use super::block_view::BlockView;
@@ -23,7 +21,7 @@ use crate::media::decoder::MediaInfo;
 use crate::media::output::DeviceInfo;
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Settings};
-use crate::ui::components::{Button, Icon, MenuRow, Panel, Popover};
+use crate::ui::components::{Button, Dismiss, Icon, MenuRow, Panel, Popover};
 use crate::ui::theme::Theme;
 use crate::ui::theme::player::{CAST_MENU_WIDTH, ERROR_MAX_WIDTH, PIP_ICON, TRACK_MENU_OFFSET};
 use crate::ui::theme::text::TextStyle;
@@ -450,12 +448,7 @@ fn close_menu(view: &mut BlockView, _: &ClickEvent, _: &mut Window, cx: &mut Con
 }
 
 /// Clicks outside the menu close it, and do nothing else.
-fn close_cast_menu(
-    view: &mut BlockView,
-    _: &MouseDownEvent,
-    _: &mut Window,
-    cx: &mut Context<BlockView>,
-) {
+fn close_cast_menu(view: &mut BlockView, _: &Dismiss, _: &mut Window, cx: &mut Context<BlockView>) {
     view.controls.cast_menu.set_open(false, cx);
     cx.notify();
 }

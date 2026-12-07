@@ -190,17 +190,15 @@ fn binds_each_key_where_its_command_works() {
     );
 
     // A key that types, given a command that works anywhere or on the
-    // file in front, leaves typing alone.
+    // file in front, leaves typing alone, and Settings, whose controls
+    // take the keys.
     let mut hotkeys = Hotkeys::default();
     hotkeys.add("app.settings.open", "k");
     hotkeys.add("block.close", "x");
     let keymap = Keymap::new(hotkeys.bindings());
     assert_eq!(bound(&keymap, "x", &player).as_deref(), Some("block.close"));
     assert_eq!(bound(&keymap, "x", &typing), None);
-    assert_eq!(
-        bound(&keymap, "k", &elsewhere).as_deref(),
-        Some("app.settings.open")
-    );
+    assert_eq!(bound(&keymap, "k", &elsewhere), None);
     assert_eq!(
         bound(&keymap, "k", &empty).as_deref(),
         Some("app.settings.open")

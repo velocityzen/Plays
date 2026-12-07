@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ElementId, Window, div};
+use gpui::{App, ElementId, KeyDownEvent, Window, div};
 
 use super::{ComponentSize, Sizable};
+use crate::ui::focus::{self, KeyFocus};
 use crate::ui::theme::controls::{DISABLED, HEIGHT, INNER_PADDING, PADDING};
 use crate::ui::theme::{Theme, radius};
 
@@ -62,10 +63,36 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
         let enabled = !self.disabled;
         let on_select = self.on_select.filter(|_| enabled);
         let corner = size.pick(radius::ITEM);
-        // Tests find a choice as the row's id and its label: "panels-Glass".
+        // Tests find the row by its id, and a choice as the row's id and
+        // its label: "panels-Glass".
         let group = self.id.to_string();
+        // A tab stop as a whole, ← and → picking the choice before or
+        // after the one picked.
+        let stop = on_select
+            .is_some()
+            .then(|| focus::stop(self.id.clone(), window, cx))
+            .flatten();
+        let values: Vec<T> = self.options.iter().map(|&(value, _)| value).collect();
+        let whole = group.clone();
+        let step = on_select.clone().map(|handler| {
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                let by: isize = match event.keystroke.key.as_str() {
+                    _ if event.keystroke.modifiers.modified() => return,
+                    "left" | "up" => -1,
+                    "right" | "down" => 1,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                let at = values.iter().position(|&value| value == selected);
+                let next = at.map_or(0, |at| at.saturating_add_signed(by));
+                if let Some(value) = values.get(next).filter(|_| Some(next) != at) {
+                    handler(value, window, cx);
+                }
+            }
+        });
         div()
             .id(self.id)
+            .debug_selector(move || whole)
             .flex()
             .flex_none()
             .flex_wrap()
@@ -103,5 +130,11 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
                             .child(label)
                     }),
             )
+            .when_some(step, |this, step| this.on_key_down(step))
+            .key_focus(stop.as_ref(), Some(corner + INNER_PADDING), window, cx)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/segmented.rs"]
+mod tests;

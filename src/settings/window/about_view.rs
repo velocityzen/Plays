@@ -19,6 +19,7 @@ use crate::app::updates::{self, Found, State};
 use crate::settings::Settings;
 use crate::settings::fields::setting;
 use crate::ui::components::{Button, ComponentSize, Icon, Sizable, Switch};
+use crate::ui::focus;
 use crate::ui::markdown;
 use crate::ui::sentence::capitalized;
 use crate::ui::theme::settings::{ABOUT_COLOR, CREDIT_LICENSE_MAX_WIDTH};
@@ -137,7 +138,7 @@ impl Entry {
         })
         .small()
         .color(muted);
-        div()
+        let heading = div()
             .debug_selector({
                 let key = self.key.clone();
                 move || format!("credit-{key}")
@@ -184,7 +185,9 @@ impl Entry {
                     .text_xs()
                     .text_color(muted)
                     .child(self.license.clone()),
-            )
+            );
+        // Space or Return opens and closes it, as a click does.
+        focus::tab_stop(self.key.clone(), Some(radius::ROW), heading)
     }
 
     /// What shows while it is open: its links, any note on its license, and

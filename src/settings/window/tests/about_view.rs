@@ -127,3 +127,16 @@ fn where_updating_is_is_said_with_what_comes_next() {
         )
     );
 }
+
+#[gpui::test]
+fn space_or_return_on_a_credit_opens_and_closes_it(cx: &mut gpui::TestAppContext) {
+    use crate::testing::{self, click, open_settings, press, shows, tab_to};
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-About");
+    tab_to(&mut settings, "credit-plays");
+    press(&mut settings, "enter");
+    assert!(shows(&mut settings, "credit-texts"), "Return opens it");
+    press(&mut settings, "space");
+    assert!(!shows(&mut settings, "credit-texts"), "Space closes it");
+}

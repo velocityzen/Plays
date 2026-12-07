@@ -4,11 +4,12 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, Corner, CursorStyle, DispatchPhase, ElementId, Entity, Hitbox, HitboxBehavior, Hsla,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    SharedString, Window, anchored, canvas, deferred, div, px, relative,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, SharedString, Window, anchored, canvas, deferred, div, px, relative,
 };
 
 use super::{ComponentSize, Meter, Panel, Sizable};
+use crate::ui::focus::{self, KeyFocus};
 use crate::ui::theme::controls::{
     METER_HEIGHT, SLIDER_HEIGHT, SLIDER_KNOB, SLIDER_KNOB_DRAGGED, SLIDER_MIN_WIDTH, SLIDER_NOTCH,
     SLIDER_TIP_GAP,
@@ -32,6 +33,9 @@ pub struct SliderEvent {
 }
 
 type ChangeHandler = Rc<dyn Fn(&SliderEvent, &mut Window, &mut App) + 'static>;
+
+/// How far an arrow moves a slider, from 0 to 1.
+const KEY_STEP: f32 = 0.05;
 type Tip = Box<dyn Fn(f32) -> Option<SharedString> + 'static>;
 
 /// A horizontal 0..1 slider that keeps tracking the mouse while dragging,
@@ -127,7 +131,18 @@ impl RenderOnce for Slider {
         let fill = self.fill.unwrap_or(fill);
         let value = self.value.clamp(0.0, 1.0);
         let dragging = self.dragging;
+        // A tab stop where it changes something, an arrow moving it a step
+        // and letting go there, as a drag does.
+        let stop = self
+            .on_change
+            .is_some()
+            .then(|| focus::stop(self.id.clone(), window, cx))
+            .flatten();
         let on_change = self.on_change.unwrap_or_else(|| Rc::new(|_, _, _| {}));
+        let ringed = stop
+            .as_ref()
+            .is_some_and(|stop| focus::ringed(stop, window, cx));
+        let arrows = arrows(value, on_change.clone());
         let size = self.size;
         let height = size.pick(SLIDER_HEIGHT);
         let bar = size.pick(METER_HEIGHT);
@@ -152,6 +167,7 @@ impl RenderOnce for Slider {
         // Tests find a slider by its id.
         let selector = self.id.clone();
         let tip_selector = format!("{}-tip", self.id);
+        let knob_selector = format!("{}-knob", self.id);
         div()
             .id(self.id)
             .debug_selector(move || selector.to_string())
@@ -182,19 +198,50 @@ impl RenderOnce for Slider {
                     }))
                     .child(
                         div()
+                            .debug_selector(move || knob_selector)
                             .absolute()
                             .top((height - knob) / 2.)
                             .left(relative(value))
                             .ml(-knob / 2.)
                             .size(knob)
                             .rounded_full()
-                            .bg(knob_color),
+                            .bg(knob_color)
+                            .when(ringed, |this| {
+                                this.child(focus::ring(knob / 2., window, cx))
+                            }),
                     )
                     .when_some(tip, |this, (at, text)| {
                         this.child(render_tip(text, at, tip_selector))
                     }),
             )
             .child(drag_area(inset, dragging, mouse, on_change))
+            .when(stop.is_some(), |this| this.on_key_down(arrows))
+            .key_focus(stop.as_ref(), None, window, cx)
+    }
+}
+
+/// What an arrow does to a slider at `value`: moves it a step, ← or ↓
+/// down and → or ↑ up, as far as its ends, and lets go there.
+fn arrows(
+    value: f32,
+    on_change: ChangeHandler,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        let by = match event.keystroke.key.as_str() {
+            _ if event.keystroke.modifiers.modified() => return,
+            "left" | "down" => -KEY_STEP,
+            "right" | "up" => KEY_STEP,
+            _ => return,
+        };
+        cx.stop_propagation();
+        let moved = (value + by).clamp(0.0, 1.0);
+        if moved != value {
+            let event = SliderEvent {
+                value: moved,
+                slide: Slide::End,
+            };
+            on_change(&event, window, cx);
+        }
     }
 }
 

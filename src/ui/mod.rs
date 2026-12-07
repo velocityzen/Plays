@@ -8,6 +8,7 @@ pub mod components;
 #[path = "tests/desktop_file.rs"]
 mod desktop_file;
 pub mod fade;
+pub mod focus;
 pub mod frame;
 #[cfg(debug_assertions)]
 pub mod gallery;

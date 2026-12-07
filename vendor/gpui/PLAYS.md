@@ -776,6 +776,11 @@ no anchor, and go by the mouse, as before. A click keeps a tooltip still
 waiting from showing, as it takes one away
 (`clear_active_tooltip_if_not_hoverable`).
 
+`src/elements/div.rs`: Return or Space clicks the div focused only if it
+was pressed there too (`InteractiveElementState::key_pressed`), where it
+clicked whatever was focused as the key was let go; so the Return that
+picks from a menu doesn't click the button the focus goes back to.
+
 `src/window.rs`, `src/app.rs`: a tooltip fades in as it shows, and out
 where it was once it goes, taking nothing meanwhile (`TooltipFade`), over
 the times `App::set_tooltip_fades` sets each way, from as far as it got

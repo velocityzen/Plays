@@ -1,9 +1,12 @@
 //! The Subtitles pane.
 
-use gpui::{SharedString, TestAppContext, px, size};
+use gpui::{SharedString, TestAppContext, VisualTestContext, px, size};
 
 use super::SettingsView;
-use crate::testing::{self, click, find, open_settings, painted, shows};
+use crate::settings::{Save, Settings};
+use crate::testing::{
+    self, click, find, lit, open_settings, painted, press, ringed, shows, tab_to,
+};
 
 #[gpui::test]
 fn picking_a_font_shuts_its_menu(cx: &mut TestAppContext) {
@@ -61,4 +64,74 @@ fn a_long_font_name_is_cut_short_and_its_sample_shows(cx: &mut TestAppContext) {
             .any(|name| name.ends_with('…') && long.starts_with(name.trim_end_matches('…'))),
         "cut short: {names:?}"
     );
+}
+
+#[gpui::test]
+fn keys_go_through_the_fonts_from_the_one_picked_and_pick_one(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    settings.simulate_resize(size(px(720.), px(1800.)));
+    click(&mut settings, "pane-Subtitles");
+    let font = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.global::<Settings>().subtitles.font.clone())
+    };
+    // System, and a family this system has, picked.
+    let family = settings.update(|window, cx| {
+        let family = super::installed_fonts(cx)[0].clone();
+        let view = window.root::<SettingsView>().flatten().unwrap();
+        view.update(cx, |view, _| view.font_menu.fonts = [family.clone()].into());
+        family.to_string()
+    });
+    let pick_family = |cx: &mut VisualTestContext| {
+        let family = family.clone();
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.subtitles.font = family));
+    };
+    let rows = ["0", "1"];
+    pick_family(&mut settings);
+
+    tab_to(&mut settings, "subtitle-font");
+    press(&mut settings, "space");
+    assert!(shows(&mut settings, "0"), "Space opens it");
+    assert_eq!(
+        lit(&mut settings, &rows),
+        None,
+        "none lit till the keys go down"
+    );
+    press(&mut settings, "down");
+    assert_eq!(lit(&mut settings, &rows), Some("1"), "the one picked");
+    // The menu keeps which row the keys are at: its rows are no tab stops.
+    press(&mut settings, "tab shift-tab");
+    let on_menu = settings.update(|window, cx| {
+        let view = window.root::<SettingsView>().flatten().unwrap();
+        let menu = view.read(cx).font_menu.focus.clone();
+        menu.is_some_and(|menu| menu.is_focused(window))
+    });
+    assert!(on_menu, "Tab leaves the keys on the menu");
+    press(&mut settings, "down");
+    assert_eq!(lit(&mut settings, &rows), Some("1"), "the last stays");
+    press(&mut settings, "up up");
+    assert_eq!(lit(&mut settings, &rows), Some("0"), "the first stays");
+    press(&mut settings, "space");
+    assert_eq!(font(&mut settings), "", "Space picks System");
+    assert!(!shows(&mut settings, "0"), "and shuts it");
+    assert_eq!(
+        ringed(&mut settings, &["subtitle-font"]),
+        Some("subtitle-font"),
+        "the keys back on its button"
+    );
+
+    pick_family(&mut settings);
+    press(&mut settings, "enter");
+    assert!(shows(&mut settings, "0"), "Return opens it too");
+    press(&mut settings, "down up enter");
+    assert_eq!(font(&mut settings), "", "Return picks too");
+    assert!(
+        !shows(&mut settings, "0"),
+        "and shuts it, not opened again as Return is let go"
+    );
+
+    pick_family(&mut settings);
+    press(&mut settings, "space up escape");
+    assert!(!shows(&mut settings, "0"), "Escape shuts it");
+    assert_eq!(font(&mut settings), family, "picking nothing");
 }

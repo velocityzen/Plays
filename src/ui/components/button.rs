@@ -5,11 +5,12 @@ use gpui::{
 };
 
 use super::{ClickHandler, ComponentSize, ControlFrame, Icon, Sizable, Tooltip};
+use crate::ui::focus::{self, KeyFocus};
 use crate::ui::theme::controls::{
     BUTTON_ICON, DISABLED, FILLED_ACTIVE, FILLED_HOVER, HEIGHT, SECONDARY, TINT, TINT_ACTIVE,
     TINT_HOVER, WIDE_PADDING,
 };
-use crate::ui::theme::{Theme, overlay};
+use crate::ui::theme::{Theme, overlay, radius};
 
 /// How a button looks.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -351,6 +352,10 @@ impl RenderOnce for Button {
             IconSide::Right => (None, icon),
         };
         let (hover, active) = (look.hover, look.active);
+        // Space or Return presses it, as a click does.
+        let stop = (!disabled && on_click.is_some())
+            .then(|| focus::stop(id.clone(), window, cx))
+            .flatten();
         // Tests find a button by its id, and tell it's selected by an empty
         // mark in it tagged "{id}-selected".
         let selector = id.clone();
@@ -400,7 +405,8 @@ impl RenderOnce for Button {
                     })
                     .active(move |style| style.bg(active))
                     .when_some(on_click, |this, handler| this.on_click(handler))
-            });
+            })
+            .key_focus(stop.as_ref(), Some(size.pick(radius::CONTROL)), window, cx);
         button.style().refine(&style);
         button
     }

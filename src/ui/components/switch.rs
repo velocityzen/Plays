@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ElementId, Window, div, white};
 
 use super::{ComponentSize, Sizable};
+use crate::ui::focus::{self, KeyFocus};
 use crate::ui::theme::Theme;
 use crate::ui::theme::controls::{DISABLED, INNER_PADDING, SWITCH};
 
@@ -55,6 +56,10 @@ impl RenderOnce for Switch {
         let size = self.size.pick(SWITCH);
         // Tests find a switch by its id.
         let selector = self.id.clone();
+        // Space or Return flips it, as a click does.
+        let stop = (!self.disabled && self.on_toggle.is_some())
+            .then(|| focus::stop(self.id.clone(), window, cx))
+            .flatten();
         div()
             .id(self.id)
             .debug_selector(move || selector.to_string())
@@ -82,5 +87,10 @@ impl RenderOnce for Switch {
                     .rounded_full()
                     .bg(white()),
             )
+            .key_focus(stop.as_ref(), Some(size.height / 2.), window, cx)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/switch.rs"]
+mod tests;

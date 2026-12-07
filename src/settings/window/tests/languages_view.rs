@@ -6,7 +6,8 @@ use gpui::{
 use super::*;
 use crate::settings::fields::setting;
 use crate::testing::{
-    self, click, drag, drag_by, find, hold_from, open_settings, painted, press, shows,
+    self, click, drag, drag_by, find, hold_from, lit, open_settings, painted, press, ringed, shows,
+    tab_to,
 };
 
 fn list(codes: &[&str]) -> Vec<String> {
@@ -220,4 +221,48 @@ fn the_menus_languages_line_up_with_its_search(cx: &mut TestAppContext) {
         );
         assert_eq!(at.left(), typed, "{name} starts where what's typed does");
     }
+}
+
+#[gpui::test]
+fn keys_go_from_the_search_to_the_languages_it_finds_and_add_one(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    settings.simulate_resize(size(px(720.), px(1800.)));
+    let chosen = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.global::<Settings>().languages.audio.clone())
+    };
+    let rows = ["audio-languages-ara", "audio-languages-guj"];
+    click(&mut settings, "pane-Audio");
+
+    tab_to(&mut settings, "audio-languages-add");
+    press(&mut settings, "space");
+    settings.simulate_input("ara");
+    settings.run_until_parked();
+    assert!(shows(&mut settings, rows[0]) && shows(&mut settings, rows[1]));
+    press(&mut settings, "down");
+    assert_eq!(
+        lit(&mut settings, &rows),
+        Some(rows[0]),
+        "↓ from the search"
+    );
+    press(&mut settings, "down");
+    assert_eq!(lit(&mut settings, &rows), Some(rows[1]));
+    press(&mut settings, "enter");
+    assert_eq!(chosen(&mut settings), ["guj"], "Return adds the one lit");
+    assert!(!shows(&mut settings, rows[0]), "and shuts it");
+    assert_eq!(
+        ringed(&mut settings, &["audio-languages-add"]),
+        Some("audio-languages-add"),
+        "the keys back on its button"
+    );
+
+    press(&mut settings, "enter");
+    settings.simulate_input("ara");
+    settings.run_until_parked();
+    press(&mut settings, "enter");
+    assert_eq!(
+        chosen(&mut settings),
+        ["guj", "ara"],
+        "from the search, the first it finds"
+    );
 }

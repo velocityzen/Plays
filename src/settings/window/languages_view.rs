@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Corner, Div, Entity, Focusable as _, KeyBinding, Pixels,
-    SharedString, Stateful, Subscription, Window, actions, canvas, div, point,
+    ScrollHandle, SharedString, Stateful, Subscription, Window, actions, canvas, div, point,
 };
 
 use super::SettingsView;
@@ -21,6 +21,7 @@ use crate::settings::Settings;
 use crate::ui::components::{
     Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable as _,
 };
+use crate::ui::focus;
 use crate::ui::text_input::{Edited, TextInput};
 use crate::ui::theme::menu;
 use crate::ui::theme::settings::{LANGUAGE_BUTTON_WIDTH, LANGUAGE_MENU_WIDTH, MENU_TOP};
@@ -45,6 +46,8 @@ pub(super) struct Menu {
     /// Open, or fading out as it closes.
     shown: MenuFade,
     search: Entity<TextInput>,
+    /// Where the languages are scrolled to.
+    scroll: ScrollHandle,
     /// Shows what the search finds as it changes.
     _edited: Subscription,
 }
@@ -61,17 +64,17 @@ impl Menu {
             list,
             shown,
             search,
+            scroll: ScrollHandle::new(),
             _edited: edited,
         }
     }
 }
 
-/// Shut the menu, the keys going back to the window, as it fades out.
-fn shut(view: &mut SettingsView, window: &mut Window, cx: &mut Context<SettingsView>) {
+/// Shut the menu, the keys going back to its button, as it fades out.
+fn shut(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
     if let Some(menu) = &mut view.language_menu {
         menu.shown.set_open(false, cx);
     }
-    window.focus(&view.focus_handle);
     cx.notify();
 }
 
@@ -269,7 +272,7 @@ fn add_language(
     .when_some(menu, |this, menu| {
         this.menu(language_menu(menu, chosen, theme, cx), menu.shown)
     })
-    .on_dismiss(cx.listener(|view, _, window, cx| shut(view, window, cx)))
+    .on_dismiss(cx.listener(|view, _, _, cx| shut(view, cx)))
     .into_any_element()
 }
 
@@ -295,34 +298,44 @@ fn language_menu(
                 .detail(div().text_color(theme.text_muted).child(code))
                 .mx_1()
                 .px(inset)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    shut(view, window, cx);
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    shut(view, cx);
                     set(list.field(), &added, cx);
                 }))
         })
         .collect::<Vec<_>>();
     let none = rows.is_empty();
     div()
-        .key_context(CONTEXT)
-        .on_action(cx.listener(move |view, _: &AddFirst, window, cx| {
+        .on_action(cx.listener(move |view, _: &AddFirst, _, cx| {
             if let Some(added) = &first {
-                shut(view, window, cx);
+                shut(view, cx);
                 set(list.field(), added, cx);
             }
         }))
-        .on_action(cx.listener(|view, _: &Shut, window, cx| shut(view, window, cx)))
+        .on_action(cx.listener(|view, _: &Shut, _, cx| shut(view, cx)))
         .child(
             Panel::new()
                 .occlude()
                 .w(LANGUAGE_MENU_WIDTH)
-                .child(div().px_1().pt_1().child(menu.search.clone()))
+                // Return adds the first only from the search: on a row, it
+                // adds that row's.
+                .child(
+                    div()
+                        .key_context(CONTEXT)
+                        .px_1()
+                        .pt_1()
+                        .child(menu.search.clone()),
+                )
                 .child(
                     div()
                         .id(SharedString::from(format!("{}-menu", list.id())))
                         .max_h(menu::MAX_HEIGHT)
                         .overflow_y_scroll()
+                        .track_scroll(&menu.scroll)
                         .py(menu::PADDING)
+                        .child(focus::reveal_from())
                         .children(rows)
+                        .child(focus::reveal_in(&menu.scroll))
                         .when(none, |this| {
                             this.child(
                                 div()

@@ -32,7 +32,7 @@ pub use icon::Icon;
 pub use menu_row::MenuRow;
 pub use meter::Meter;
 pub use panel::Panel;
-pub use popover::{MenuFade, Popover};
+pub use popover::{Dismiss, MenuFade, Popover};
 pub use segmented::Segmented;
 pub use slider::{Slide, Slider, SliderEvent};
 pub use switch::Switch;

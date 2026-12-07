@@ -1,4 +1,5 @@
-//! A button's tooltip, on buttons in a window of their own.
+//! A button's tooltip, on buttons in a window of their own, and buttons
+//! by keyboard, in a window Tab goes through.
 
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use gpui::{
 
 use super::Button;
 use crate::app;
-use crate::testing::{find, painted, shows};
+use crate::testing::{find, open_tabbed, painted, press, ringed, shows};
 use crate::ui::components::Tooltip;
 
 /// A button that says what it does with its keys, a disabled one, and one
@@ -158,4 +159,41 @@ fn with_no_room_under_it_its_tooltip_is_over_it_inside_the_window(cx: &mut TestA
             && (width - tooltip.right() - px(8.)).abs() <= px(1.),
         "{tooltip:?} is 8 px over {button:?} and from the window's side"
     );
+}
+
+/// A button, one disabled, one with nothing to do, and another.
+struct Row;
+
+impl Render for Row {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .gap_2()
+            .p_4()
+            .child(Button::new("first", "First").on_click(|_, _, _| {}))
+            .child(
+                Button::new("dimmed", "Dimmed")
+                    .disabled(true)
+                    .on_click(|_, _, _| {}),
+            )
+            .child(Button::new("idle", "Idle"))
+            .child(Button::new("last", "Last").on_click(|_, _, _| {}))
+    }
+}
+
+const ROW: &[&str] = &["first", "dimmed", "idle", "last"];
+
+#[gpui::test]
+fn tab_goes_past_a_button_that_does_nothing(cx: &mut TestAppContext) {
+    let (_, cx) = open_tabbed(cx, |_, _| Row);
+    press(cx, "tab");
+    assert_eq!(ringed(cx, ROW), Some("first"), "ringed round");
+    press(cx, "tab");
+    assert_eq!(
+        ringed(cx, ROW),
+        Some("last"),
+        "neither a disabled button nor one with nothing to do is a tab stop"
+    );
+    press(cx, "shift-tab");
+    assert_eq!(ringed(cx, ROW), Some("first"));
 }

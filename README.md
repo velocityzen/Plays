@@ -103,7 +103,8 @@ GPU-accelerated UI framework.
 - Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts you can change:
   [docs/keyboard.md](docs/keyboard.md)
 - The `plays` command line
-- Settings in a JSON file you can export, import and reset
+- Settings in a JSON file you can export, import and reset, and the
+  Settings window by keyboard alone
 - Plays as the default player
 - Updates itself
 

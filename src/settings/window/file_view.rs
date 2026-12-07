@@ -14,6 +14,7 @@ use super::SettingsView;
 use super::file::{EXPORT_NAME, Item, export_folder, items, read_copy, write_copy};
 use crate::settings::{Save, Settings};
 use crate::ui::components::{Icon, MenuRow, Panel, Popover};
+use crate::ui::focus;
 use crate::ui::theme::controls;
 use crate::ui::theme::menu;
 use crate::ui::theme::settings::{FILE_COLOR, FILE_MENU_WIDTH, SIDEBAR_ROW_HEIGHT};
@@ -55,6 +56,7 @@ pub(super) fn file_menu(
                 .size(controls::ICON[0])
                 .color(theme.text_muted),
         );
+    let row = focus::tab_stop("settings-file", Some(radius::ROW), row);
     Popover::new("settings-file-backdrop", row)
         .anchor(Corner::BottomLeft, point(px(0.), -menu::GAP))
         .when(view.file_menu.drawn(), |this| {
@@ -192,3 +194,7 @@ fn warn(message: &str, detail: &str, window: &mut Window, cx: &mut App) {
     // Nothing to do with the answer: the one button closes it.
     drop(window.prompt(PromptLevel::Warning, message, Some(detail), &["OK"], cx));
 }
+
+#[cfg(test)]
+#[path = "tests/file_view.rs"]
+mod tests;
