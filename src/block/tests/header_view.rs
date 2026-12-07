@@ -80,10 +80,12 @@ fn what_the_file_is_goes_first_then_the_titles_extension() {
 /// What the header's names say at each width of its window, from wide to
 /// narrow, as stages: 0 its title and what the file is, 1 its title, 2 its
 /// title without its extension, 3 that cut short, 4 nothing; panics on
-/// anything else, or anything drawn past the room for its names.
+/// anything else, or anything drawn past the room for its names. It goes
+/// as narrow as leaves no room for its names where there are no traffic
+/// lights to keep clear of either, as on Linux.
 fn stages(cx: &mut VisualTestContext, title: &str, stem: &str) -> Vec<usize> {
     let mut stages = Vec::new();
-    for width in (100..=900).rev().step_by(4) {
+    for width in (20..=900).rev().step_by(4) {
         cx.simulate_resize(size(px(width as f32), px(400.)));
         let room = testing::find(cx, "block-names");
         let lines = testing::painted(cx);
