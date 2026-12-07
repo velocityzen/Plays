@@ -9,7 +9,7 @@
 #   INSTALL, an app bundle or a binary
 # - Plays-FROM-to-VERSION-PLATFORM.update: a delta to it from each of the
 #   latest earlier releases on GitHub with a whole update for PLATFORM,
-#   DELTAS of them (3 if unset)
+#   DELTAS of them (2 if unset)
 # - Plays-VERSION-PLATFORM.dmg (an app) or .tar.gz (Linux's binary): the
 #   install, as it's downloaded the first time; for an app, DMG, a DMG of
 #   it signed as it is (.github/workflows/sign-macos.yml); the binary in a
@@ -33,7 +33,7 @@ platform=$1
 install=$2
 out=$3
 dmg=${4:-}
-deltas=${DELTAS:-3}
+deltas=${DELTAS:-2}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 
 cargo build -q --release -p updater --features release
