@@ -359,7 +359,9 @@ fn font_menu(
                     MenuRow::new(ix, family.clone().unwrap_or_else(|| "System".into()))
                         .checked(checked)
                         .detail(div().font_family(sample).child("Aa"))
-                        .mx_1()
+                        // As wide as the menu, a long name cut short before
+                        // its sample, rather than as wide as the name.
+                        .w_full()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.font_menu.open.set_open(false, cx);
                             let font = family.as_ref().map_or_else(String::new, |f| f.to_string());
@@ -372,8 +374,13 @@ fn font_menu(
     )
     .track_scroll(view.font_menu.scroll.clone())
     .h(menu::MAX_HEIGHT)
-    .py(menu::PADDING);
-    Panel::new().occlude().w(FONT_MENU_WIDTH).child(list)
+    .py(menu::PADDING)
+    .px_1();
+    Panel::new()
+        .id("font-menu")
+        .occlude()
+        .w(FONT_MENU_WIDTH)
+        .child(list)
 }
 
 fn open_fonts(
