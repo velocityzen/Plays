@@ -153,6 +153,15 @@ unsafe fn build_classes() {
                 sel!(onDisplaysChange:),
                 on_displays_change as extern "C" fn(&mut Object, Sel, id),
             );
+            // Plays: the menu bar opened or closed.
+            decl.add_method(
+                sel!(onMenuDidBeginTracking:),
+                on_menu_did_begin_tracking as extern "C" fn(&mut Object, Sel, id),
+            );
+            decl.add_method(
+                sel!(onMenuDidEndTracking:),
+                on_menu_did_end_tracking as extern "C" fn(&mut Object, Sel, id),
+            );
 
             decl.register()
         }
@@ -178,6 +187,8 @@ pub(crate) struct MacPlatformState {
     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     will_open_menu: Option<Box<dyn FnMut()>>,
+    /// Plays: what hears the menu bar open and close.
+    app_menu_tracking: Option<Box<dyn FnMut(bool)>>,
     menu_actions: Vec<Box<dyn Action>>,
     open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
     finish_launching: Option<Box<dyn FnOnce()>>,
@@ -219,6 +230,7 @@ impl MacPlatform {
             menu_command: None,
             validate_menu_command: None,
             will_open_menu: None,
+            app_menu_tracking: None,
             menu_actions: Default::default(),
             open_urls: None,
             finish_launching: None,
@@ -916,6 +928,10 @@ impl Platform for MacPlatform {
         self.0.lock().validate_menu_command = Some(callback);
     }
 
+    fn on_app_menu_tracking(&self, callback: Box<dyn FnMut(bool)>) {
+        self.0.lock().app_menu_tracking = Some(callback);
+    }
+
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(MacKeyboardLayout::new())
     }
@@ -1425,6 +1441,20 @@ extern "C" fn did_finish_launching(this: &mut Object, _: Sel, _: id) {
             name: name
             object: nil
         ];
+        // Plays: the menu bar opened or closed. Its notifications come from
+        // the main menu; a pop-up's from the pop-up's own.
+        let name = ns_string("NSMenuDidBeginTrackingNotification");
+        let _: () = msg_send![notification_center, addObserver: this as id
+            selector: sel!(onMenuDidBeginTracking:)
+            name: name
+            object: nil
+        ];
+        let name = ns_string("NSMenuDidEndTrackingNotification");
+        let _: () = msg_send![notification_center, addObserver: this as id
+            selector: sel!(onMenuDidEndTracking:)
+            name: name
+            object: nil
+        ];
 
         let platform = get_mac_platform(this);
         let callback = platform.0.lock().finish_launching.take();
@@ -1479,6 +1509,35 @@ extern "C" fn on_displays_change(this: &mut Object, _: Sel, _: id) {
     if let Some(mut callback) = callback {
         callback();
         platform.0.lock().on_displays_change.get_or_insert(callback);
+    }
+}
+
+/// Plays: AppKit says the menu bar opened.
+extern "C" fn on_menu_did_begin_tracking(this: &mut Object, _: Sel, notification: id) {
+    menu_tracking(this, notification, true);
+}
+
+/// Plays: AppKit says the menu bar closed.
+extern "C" fn on_menu_did_end_tracking(this: &mut Object, _: Sel, notification: id) {
+    menu_tracking(this, notification, false);
+}
+
+/// Plays: tells the app the menu bar opened or closed, where `notification`
+/// is the main menu's, not a pop-up's.
+fn menu_tracking(this: &mut Object, notification: id, open: bool) {
+    unsafe {
+        let menu: id = msg_send![notification, object];
+        let app: id = msg_send![APP_CLASS, sharedApplication];
+        let main_menu: id = msg_send![app, mainMenu];
+        if menu.is_null() || menu != main_menu {
+            return;
+        }
+        let platform = get_mac_platform(this);
+        let callback = platform.0.lock().app_menu_tracking.take();
+        if let Some(mut callback) = callback {
+            callback(open);
+            platform.0.lock().app_menu_tracking.get_or_insert(callback);
+        }
     }
 }
 

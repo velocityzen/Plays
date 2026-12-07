@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Bounds, TestAppContext, VisualTestContext};
+use gpui::{Bounds, OwnedMenuItem, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::api::Invocation;
@@ -302,6 +302,62 @@ fn the_menus_follow_the_files_played_lately(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let shown = cx.update(|_, cx| cx.global::<MenuState>().recent_files.clone());
     assert_eq!(shown, ["/media/a.mkv"]);
+}
+
+/// What File → Open Recent lists in the menu bar as it was last set, none
+/// without the submenu.
+fn open_recent_in_the_menu_bar(cx: &VisualTestContext) -> Vec<String> {
+    let menus = TestAppContext::update(cx, |cx| cx.get_menus()).unwrap_or_default();
+    let file = menus.iter().find(|menu| menu.name == "File");
+    let recent = file
+        .into_iter()
+        .flat_map(|file| &file.items)
+        .find_map(|item| match item {
+            OwnedMenuItem::Submenu(menu) if menu.name == "Open Recent" => Some(menu),
+            _ => None,
+        });
+    recent
+        .into_iter()
+        .flat_map(|menu| &menu.items)
+        .map_while(|item| match item {
+            OwnedMenuItem::Action { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn the_menu_bar_is_set_again_as_it_closes_not_while_its_open(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.run_until_parked();
+    assert!(open_recent_in_the_menu_bar(&cx).is_empty(), "none played");
+
+    // Set again while it's open, it would close under the pointer, losing
+    // the click on its way to an item.
+    cx.simulate_app_menu(true);
+    cx.update(|_, cx| crate::recents::FILES.note("/media/a.mkv", cx));
+    cx.run_until_parked();
+    let known = cx.update(|_, cx| cx.global::<MenuState>().recent_files.clone());
+    assert_eq!(known, ["/media/a.mkv"], "the menus know of it");
+    assert!(
+        open_recent_in_the_menu_bar(&cx).is_empty(),
+        "but the menu bar stays as it is while it's open"
+    );
+
+    cx.simulate_app_menu(false);
+    assert_eq!(
+        open_recent_in_the_menu_bar(&cx),
+        ["a.mkv"],
+        "and is set as it closes"
+    );
+
+    cx.update(|_, cx| crate::recents::FILES.note("/media/b.mkv", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        open_recent_in_the_menu_bar(&cx),
+        ["b.mkv", "a.mkv"],
+        "closed, at once"
+    );
 }
 
 #[gpui::test]

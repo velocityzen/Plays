@@ -559,6 +559,10 @@ pub struct App {
         FxHashMap<TypeId, Vec<Rc<dyn Fn(&dyn Any, DispatchPhase, &mut Self)>>>,
     /// Plays: what says whether a menu item's action can run now.
     menu_validator: Option<Rc<dyn Fn(&dyn Action, &mut Self) -> Option<bool>>>,
+    /// Plays: whether the menu bar is open, and the menus last set while
+    /// it was, set once it closes.
+    app_menu_open: bool,
+    pending_menus: Option<Vec<Menu>>,
     pending_effects: VecDeque<Effect>,
     pub(crate) pending_notifications: FxHashSet<EntityId>,
     pub(crate) pending_global_notifications: FxHashSet<TypeId>,
@@ -640,6 +644,8 @@ impl App {
                 keyboard_mapper,
                 global_action_listeners: FxHashMap::default(),
                 menu_validator: None,
+                app_menu_open: false,
+                pending_menus: None,
                 pending_effects: VecDeque::new(),
                 pending_notifications: FxHashSet::default(),
                 pending_global_notifications: FxHashSet::default(),
@@ -1910,8 +1916,23 @@ impl App {
     }
 
     /// Sets the menu bar for this application. This will replace any existing menu bar.
-    pub fn set_menus(&self, menus: Vec<Menu>) {
-        self.platform.set_menus(menus, &self.keymap.borrow());
+    /// Plays: while the menu bar is open, once it closes, as setting it
+    /// would close it under the pointer.
+    pub fn set_menus(&mut self, menus: Vec<Menu>) {
+        if self.app_menu_open {
+            self.pending_menus = Some(menus);
+        } else {
+            self.platform.set_menus(menus, &self.keymap.borrow());
+        }
+    }
+
+    /// Plays: the menu bar opened, or closed, and is set to the menus last
+    /// set while it was open.
+    pub(crate) fn app_menu_tracking(&mut self, open: bool) {
+        self.app_menu_open = open;
+        if !open && let Some(menus) = self.pending_menus.take() {
+            self.platform.set_menus(menus, &self.keymap.borrow());
+        }
     }
 
     /// Gets the menu bar for this application.

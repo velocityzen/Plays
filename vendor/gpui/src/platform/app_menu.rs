@@ -266,6 +266,14 @@ pub(crate) fn init_app_menus(platform: &dyn Platform, cx: &App) {
         }
     }));
 
+    // Plays: menus set while the menu bar is open wait for it to close.
+    platform.on_app_menu_tracking(Box::new({
+        let cx = cx.to_async();
+        move |open| {
+            cx.update(|cx| cx.app_menu_tracking(open)).log_err();
+        }
+    }));
+
     platform.on_app_menu_action(Box::new({
         let cx = cx.to_async();
         move |action| {

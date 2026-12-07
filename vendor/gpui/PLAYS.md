@@ -502,6 +502,15 @@ dispatch one action, which carries the command to run, and a globally
 handled action is otherwise always available; the validator asks Plays'
 API whether that command can run now.
 
+`src/app.rs`, `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`:
+menus set while the menu bar is open are set as it closes
+(`App::set_menus` keeps the last; `Platform::on_app_menu_tracking`, on
+macOS the main menu's `NSMenuDidBeginTrackingNotification` and
+`NSMenuDidEndTrackingNotification`), as setting the main menu closes it
+under the pointer, losing the click. Test support: the test platform keeps
+the menus set, for `App::get_menus`, and `TestAppContext::simulate_app_menu`
+opens and closes the menu bar.
+
 `src/platform/keystroke.rs`, `src/platform/mac/events.rs` and
 `src/platform/linux/platform.rs`: a key without cmd or ctrl (super on
 Linux) is named by where it is on the keyboard, as the US layout names it

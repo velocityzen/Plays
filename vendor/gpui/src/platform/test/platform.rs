@@ -1,9 +1,9 @@
 use crate::{
     AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle, DevicePixels,
-    DummyKeyboardMapper, ForegroundExecutor, Keymap, NoopTextSystem, Platform, PlatformDisplay,
-    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PromptButton,
-    ScreenCaptureFrame, ScreenCaptureSource, ScreenCaptureStream, SourceMetadata, Task,
-    TestDisplay, TestWindow, WindowAppearance, WindowParams, size,
+    DummyKeyboardMapper, ForegroundExecutor, Keymap, NoopTextSystem, OwnedMenu, Platform,
+    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
+    PromptButton, ScreenCaptureFrame, ScreenCaptureSource, ScreenCaptureStream, SourceMetadata,
+    Task, TestDisplay, TestWindow, WindowAppearance, WindowParams, size,
 };
 use anyhow::Result;
 use collections::VecDeque;
@@ -41,6 +41,9 @@ pub(crate) struct TestPlatform {
     pub opened_url: RefCell<Option<String>>,
     /// Plays: how many times the app was brought forward.
     pub(crate) activations: Cell<usize>,
+    /// Plays: the menu bar as last set, and what hears it open and close.
+    menus: RefCell<Option<Vec<OwnedMenu>>>,
+    app_menu_tracking: RefCell<Option<Box<dyn FnMut(bool)>>>,
     pub text_system: Arc<dyn PlatformTextSystem>,
     #[cfg(target_os = "windows")]
     bitmap_factory: std::mem::ManuallyDrop<IWICImagingFactory>,
@@ -134,6 +137,8 @@ impl TestPlatform {
             weak: weak.clone(),
             opened_url: Default::default(),
             activations: Default::default(),
+            menus: Default::default(),
+            app_menu_tracking: Default::default(),
             #[cfg(target_os = "windows")]
             bitmap_factory,
             text_system,
@@ -239,6 +244,15 @@ impl TestPlatform {
         if let Some(mut callback) = callback {
             callback();
             self.displays_change.borrow_mut().get_or_insert(callback);
+        }
+    }
+
+    /// Plays: opens the menu bar (`true`), or closes it, as a user would.
+    pub(crate) fn simulate_app_menu(&self, open: bool) {
+        let callback = self.app_menu_tracking.borrow_mut().take();
+        if let Some(mut callback) = callback {
+            callback(open);
+            self.app_menu_tracking.borrow_mut().get_or_insert(callback);
         }
     }
 
@@ -401,7 +415,18 @@ impl Platform for TestPlatform {
         unimplemented!()
     }
 
-    fn set_menus(&self, _menus: Vec<crate::Menu>, _keymap: &Keymap) {}
+    // Plays: kept, for tests to read.
+    fn set_menus(&self, menus: Vec<crate::Menu>, _keymap: &Keymap) {
+        *self.menus.borrow_mut() = Some(menus.into_iter().map(|menu| menu.owned()).collect());
+    }
+
+    fn get_menus(&self) -> Option<Vec<OwnedMenu>> {
+        self.menus.borrow().clone()
+    }
+
+    fn on_app_menu_tracking(&self, callback: Box<dyn FnMut(bool)>) {
+        *self.app_menu_tracking.borrow_mut() = Some(callback);
+    }
     fn set_dock_menu(&self, _menu: Vec<crate::MenuItem>, _keymap: &Keymap) {}
 
     fn add_recent_document(&self, _paths: &Path) {}
