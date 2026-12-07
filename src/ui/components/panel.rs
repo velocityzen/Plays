@@ -141,7 +141,7 @@ impl RenderOnce for Panel {
                 .shadow_lg()
                 .text_color(theme.text)
         };
-        panel.style().refine(&self.style);
+        refine(panel.style(), self.style);
         let panel = panel
             .when(self.occlude, |this| this.occlude())
             .when_some(self.name, |this, name| {
@@ -157,6 +157,18 @@ impl RenderOnce for Panel {
         } else {
             panel.into_any_element()
         }
+    }
+}
+
+/// Put `given`, a panel's style from outside, over `own`, its look's. Text
+/// sized from outside (`text_xs`) keeps the look's color: gpui takes a
+/// text style given whole, so it would be drawn in the color around it,
+/// dark over the picture in light mode.
+fn refine(own: &mut StyleRefinement, mut given: StyleRefinement) {
+    let text = given.text.take();
+    own.refine(&given);
+    if let Some(text) = text {
+        own.text.get_or_insert_with(Default::default).refine(&text);
     }
 }
 

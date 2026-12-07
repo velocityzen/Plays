@@ -744,6 +744,9 @@ pub(crate) struct Frame {
     /// Plays: where the baseline of each line in `painted_text` is.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text_baselines: Vec<Pixels>,
+    /// Plays: the color each line in `painted_text` starts in.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) painted_text_colors: Vec<Hsla>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -797,6 +800,8 @@ impl Frame {
             painted_text_clips: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             painted_text_baselines: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_text_colors: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -829,6 +834,7 @@ impl Frame {
             self.painted_text.clear();
             self.painted_text_clips.clear();
             self.painted_text_baselines.clear();
+            self.painted_text_colors.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3476,6 +3482,19 @@ impl Window {
             .iter()
             .zip(&frame.painted_text_baselines)
             .map(|((text, _), baseline)| (text.clone(), *baseline))
+            .collect()
+    }
+
+    /// Plays: each line of text the window drew last, as `painted_text`
+    /// has them, with the color it starts in, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_text_colors(&self) -> Vec<(SharedString, Hsla)> {
+        let frame = &self.rendered_frame;
+        frame
+            .painted_text
+            .iter()
+            .zip(&frame.painted_text_colors)
+            .map(|((text, _), color)| (text.clone(), *color))
             .collect()
     }
 

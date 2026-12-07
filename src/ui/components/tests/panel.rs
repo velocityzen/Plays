@@ -1,6 +1,6 @@
 //! What a scrollable panel too short for what's in it scrolls, how each
-//! look draws under it, and where a see-through window has what's behind
-//! it blurred.
+//! look draws under it, where a see-through window has what's behind it
+//! blurred, and the color of a note's text.
 
 use gpui::prelude::*;
 use gpui::{
@@ -11,7 +11,7 @@ use gpui::{
 use super::{ComponentSize, Panel};
 use crate::app;
 use crate::testing::find;
-use crate::ui::theme::{Look, PanelLook, radius};
+use crate::ui::theme::{Look, PanelLook, overlay, radius};
 
 const ROWS: usize = 10;
 const ROW: Pixels = px(30.);
@@ -247,4 +247,41 @@ fn a_panel_has_whats_behind_a_see_through_window_blurred_or_under_glass_as_its_l
     }
     assert_eq!(look(PanelLook::Plain, cx), []);
     assert_eq!(look(PanelLook::Frosted, cx), regions);
+}
+
+/// Two notes, as over the picture, in a window whose text is dark, as it
+/// is in light mode: one sized from outside, as Buffering is, one not.
+struct Notes;
+
+impl Render for Notes {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .gap_4()
+            .p_4()
+            .text_color(gpui::black())
+            .child(Panel::note("Small").text_xs())
+            .child(Panel::note("Usual"))
+    }
+}
+
+#[gpui::test]
+fn a_notes_text_is_light_however_its_sized(cx: &mut TestAppContext) {
+    cx.update(app::set_up_for_tests);
+    let (_, cx) = cx.add_window_view(|_, _| Notes);
+    cx.run_until_parked();
+    let colors = cx.update(|window, _| window.painted_text_colors());
+    assert_eq!(colors.len(), 2, "{colors:?}");
+    for (text, color) in colors {
+        assert_eq!(color, overlay::text(), "{text}");
+    }
+    let lines = cx.update(|window, _| window.painted_text());
+    let height = |text: &str| {
+        let (_, at) = (lines.iter())
+            .find(|(line, _)| line.as_ref() == text)
+            .unwrap_or_else(|| panic!("{text} in {lines:?}"));
+        at.size.height
+    };
+    assert!(height("Small") < height("Usual"), "sized as it's told");
 }

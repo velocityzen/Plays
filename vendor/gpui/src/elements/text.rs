@@ -508,6 +508,8 @@ impl TextLayout {
                     .next_frame
                     .painted_text_baselines
                     .push(line_origin.y + padding_top + layout.ascent);
+                let color = line.decoration_runs.first().map(|run| run.color);
+                (window.next_frame.painted_text_colors).push(color.unwrap_or(text_style.color));
             }
             line_origin.y += line.size(line_height).height;
         }

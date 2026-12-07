@@ -384,7 +384,8 @@ again only for a cut not yet tried.
 `Window::painted_text` (test builds only, `src/window.rs`) lists each line
 of text the window drew last, as it reads once truncated, and where, so
 a test can tell; `Window::painted_text_clips`, what each was clipped to;
-`Window::painted_text_baselines`, where its baseline is.
+`Window::painted_text_baselines`, where its baseline is;
+`Window::painted_text_colors`, the color it starts in.
 
 Text drawn into memory, for Plays' screenshots with subtitles:
 `WrappedLine::glyphs` (`src/text_system/line.rs`) lists the glyphs `paint`
