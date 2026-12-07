@@ -1,4 +1,5 @@
-//! FFmpeg's samples of subtitles, put in `ignore/subtitles`.
+//! Samples of subtitles: FFmpeg's, put in `ignore/subtitles`, and others
+//! put in `ignore/`.
 
 use super::tests::{cues_in, pictures, played};
 use super::*;
@@ -249,5 +250,24 @@ fn ffmpegs_text_samples_keep_how_their_lines_look() {
     }
     if let Some([text]) = texts("MicroDVD_capability_tester.sub", 52.0).as_deref() {
         assert!(text.spans[0].italic && text.spans[0].bold && text.spans[0].underline);
+    }
+}
+
+#[test]
+fn timed_text_a_remux_moved_to_the_top_shows_at_the_bottom() {
+    // Its subtitles' region, a band at the bottom of its picture, put at
+    // the top by the remux that made it, as other players don't place
+    // them.
+    let Some(path) = crate::testing::ignored("embeddedmov_textexcerpt.mp4") else {
+        return;
+    };
+    let cues = cues_in(&path, 2, &Video::default());
+    let texts: Vec<_> = (cues.iter())
+        .flat_map(|cue| cue.content.iter().flat_map(|content| &content.texts))
+        .collect();
+    assert!(!texts.is_empty(), "it has lines");
+    for text in texts {
+        let rect = text.text_box.as_ref().expect("boxed").rect;
+        assert!(rect[1] > 0.8 && rect[3] == 1.0, "{:?}: {rect:?}", text.text);
     }
 }

@@ -183,11 +183,19 @@ impl Entry {
 
     /// `text_box`'s left, top, right and bottom, as shares of the
     /// picture's width and height; or, where it's empty, its region's.
+    /// A region at the picture's top left and not as tall as it is one a
+    /// remux took the offset from, as FFmpeg's writes a track's header:
+    /// it goes back where subtitles go, at the bottom, in the middle.
     fn rect(&self, [top, left, bottom, right]: [i16; 4]) -> Option<[f64; 4]> {
         let Frame {
             picture: (width, height),
             region: [x, y, wide, high],
         } = self.frame?;
+        let (x, y) = if x == 0.0 && y == 0.0 && wide > 0.0 && high > 0.0 && high < height {
+            ((width - wide).max(0.0) / 2.0, height - high)
+        } else {
+            (x, y)
+        };
         let [top, left, bottom, right] = [top, left, bottom, right].map(f64::from);
         let [left, top, right, bottom] = if right > left && bottom > top {
             [x + left, y + top, x + right, y + bottom]

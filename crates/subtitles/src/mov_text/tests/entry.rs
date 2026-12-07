@@ -189,6 +189,57 @@ fn a_text_box_is_placed_in_its_region_on_the_picture_as_its_entry_justifies_it()
 }
 
 #[test]
+fn a_region_at_the_top_left_shorter_than_the_picture_goes_back_to_its_bottom() {
+    let framed = |region| Entry {
+        frame: Some(Frame {
+            picture: (640.0, 480.0),
+            region,
+        }),
+        ..framed(0, [1, -1])
+    };
+    let bottom = Line::Share {
+        at: 1.0,
+        anchor: Anchor::End,
+    };
+    // A band a fifth as tall, as a remux leaves it: at the bottom, its
+    // box with it.
+    let band = framed([0.0, 0.0, 640.0, 96.0]);
+    let at_the_bottom = Some((bottom, (0.0, 1.0), [0.0, 0.8, 1.0, 1.0]));
+    assert_eq!(placed(&band, [0; 4]), at_the_bottom);
+    assert_eq!(placed(&band, [0, 0, 96, 640]), at_the_bottom);
+    assert_eq!(
+        placed(&band, [48, 64, 96, 576]).unwrap().2,
+        [0.1, 0.9, 0.9, 1.0]
+    );
+    // Narrower too, in the middle.
+    let narrow = framed([0.0, 0.0, 320.0, 96.0]);
+    assert_eq!(placed(&narrow, [0; 4]).unwrap().2, [0.25, 0.8, 0.75, 1.0]);
+    // Moved down or across, or as tall as the picture, it stays where it
+    // is.
+    let stays = [
+        ([0.0, 48.0, 640.0, 96.0], [0.0, 0.1, 1.0, 0.3]),
+        ([64.0, 0.0, 320.0, 96.0], [0.1, 0.0, 0.6, 0.2]),
+        ([0.0, 0.0, 320.0, 480.0], [0.0, 0.0, 0.5, 1.0]),
+    ];
+    for (region, rect) in stays {
+        assert_eq!(
+            placed(&framed(region), [0; 4]).unwrap().2,
+            rect,
+            "{region:?}"
+        );
+    }
+    // As does one of no size, its box placed from the top left.
+    let text_box = [48, 64, 192, 576];
+    for region in [[0.0; 4], [0.0, 0.0, 0.0, 96.0], [0.0, 0.0, 640.0, 0.0]] {
+        assert_eq!(
+            placed(&framed(region), text_box).unwrap().2,
+            [0.1, 0.1, 0.9, 0.4],
+            "{region:?}"
+        );
+    }
+}
+
+#[test]
 fn text_scrolls_through_its_box_as_its_entrys_display_flags_say() {
     let marquee = |flags: u32, timing| {
         let (_, text_box) = framed(flags, [1, -1]).placed([0; 4], timing)?;
