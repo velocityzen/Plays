@@ -1,74 +1,67 @@
-# Plays — what's new since 0.4.1
+# Plays — what's new since 0.5.0
+
+This release develops ProRes RAW properly, in HDR, shows video with transparency, and adds a Video Only mode for when you want nothing on screen but the picture. Playback also uses noticeably less CPU, and a long list of fixes is below.
 
 ## ✨ New features
 
-### HDR
-- **HDR fitted by the video's own curves**: HDR10+ is fitted to your screen by the curve made for each scene, and Dolby Vision by each shot's curve with its colorist's trims, so bright scenes keep the look they were graded for. A video with neither uses BT.2390. This works on macOS and Linux, in screenshots, and in casts to SDR TVs.
-- **ProRes RAW plays developed, as HDR**: each frame is developed as the camera's settings in it say, its white balance, colors and exposure, and shows as HDR video, the scene's white at 203 nits and its highlights as bright as the camera kept them, tone mapped on an SDR screen as other HDR is. A highlight past white in a color or two keeps its hue, where clipping would have turned it white or yellow, and one the sensor clipped in every color is white, never pink. It shows cropped as its camera says, at 4096×2160 rather than the 4112×2176 it's stored at, and screenshots develop it too. `plays info` and the console say both how it's stored and what it develops into: 10-bit 4:2:0 BT.2020 PQ, HDR10, the camera's peak its MaxCLL. With hardware decoding on, it develops on the GPU, on macOS and Linux, once a frame however often it's drawn, leaving the CPU free: 1.7 ms of an M4 Max's GPU for a 4K frame, 8 ms for 8K. Otherwise, in Picture in Picture and for screenshots it develops on the CPU, the same. Before, it showed undeveloped, as the sensor recorded it.
-- **Pick how each video fits HDR**: B and Shift+B go through Video (its own curves), BT.2390, Dolby, Dolby 203 and Reinhard for the block in front, each one kept from file to file. Video → Tone Mapping lists them, and Settings → Video → Tone mapping sets the one every block starts with.
+### ProRes RAW
 
-### Video with alpha
-- **See-through video shows as it's meant to**: ProRes 4444 and other video with alpha shows over a grey checkerboard, as image editors show it, where its alpha was dropped before. Settings → Video → Transparency picks the checkerboard, a color, or See-through, which shows what's behind the window there and all around the picture, with no black bars.
-- **Panels over see-through video let what's behind the window through**: the controls, console, notes and menus darken and tint what shows through them, as they do the video, where they were solid black. Frosted and Tint panels frost it, on macOS and under KDE Plasma on Linux. Glass and Glow panels lay macOS's own glass over it, which bends it along their edges, on macOS 26 and later, and frost it on earlier macOS and under KDE Plasma.
-- **Screenshots keep the alpha**: a screenshot of video with alpha is a PNG with its alpha, even with JPEG picked in Settings, from the app and `plays screenshot`. A `.jpg` named with `-o` gets the picture over black.
+- **ProRes RAW now plays developed, in HDR.** Plays develops each frame using the camera's own settings for white balance, color and exposure, and shows it as HDR video: the scene's white at 203 nits and highlights as bright as the camera captured them. On an SDR screen it's tone mapped like any other HDR video. Before, ProRes RAW showed undeveloped, straight off the sensor.
+- **Highlights keep their color.** A highlight that clips in only one or two color channels keeps its hue, where it would otherwise turn white or yellow. A highlight clipped in every channel shows as white, never pink.
+- **Developed on the GPU.** With hardware decoding on, frames are developed on the GPU on macOS and Linux, once per frame however often it's redrawn, so the CPU stays free. A 4K frame takes 1.7 ms of an M4 Max's GPU, and 8K takes 8 ms. Without hardware decoding, and in Picture in Picture and screenshots, it's developed on the CPU, with the same result.
+- **Shown at the size the camera intended.** ProRes RAW is cropped the way its camera specifies, so it shows at 4096×2160 rather than the 4112×2176 it's stored at. Screenshots are developed too. `plays info` and the console show both how it's stored and what it develops into: 10-bit 4:2:0 BT.2020 PQ (HDR10), with the camera's peak brightness as its MaxCLL.
 
-### Shortcuts
-- **Every list is a letter forward and Shift and the letter back**: S for subtitles, W for the audio track, V for the video track, X for the aspect ratio, C for the crop and B for tone mapping. Each rolls the Switcher, a reel over the video that shows what you picked between the choices either side.
-- **] and [ roll the speeds on the Switcher too**, stopping at 0.25× and 4×.
-- **H shows the video and nothing else**: Video Only hides every panel and note over the video and the window's own buttons, the traffic lights on macOS and the toolbar and window buttons on Linux, whatever the mouse does, till H is pressed again, which brings back what showed before. On Linux, the window gets shorter by the toolbar's height meanwhile, so the video still fills it, and grows back after, unless it's maximized, tiled or full screen. Interface → Video Only and the command palette have it too. With a see-through video, only the video shows.
-- **Paired keys sit side by side**: A and D move the subtitles earlier and later, Q and E the audio, R and F the subtitles up and down, and = and − make them bigger and smaller.
-- **Tooltips on a block's buttons**: rest the mouse on a button for a second to see what it does and its key. A click takes it away, and it never shows over the button's open menu.
-- **A keyboard map**: [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws every shortcut on a Mac keyboard, the keys alone and with each set of modifiers, and lists them.
+### Video with transparency
 
-### Command line
-- **`plays screenshot FILE`** saves a frame of a video without opening Plays: `--at 1:30` for a time or `--at 2000f` for a frame, `-o` for a file or folder, and `--tone-mapping`, `--hdr` or `--sdr` to set the HDR handling for that screenshot instead of using Settings.
+- **Transparent video looks the way it should.** ProRes 4444 and other video with an alpha channel now shows over a grey checkerboard, the way image editors show it. Before, the alpha was simply dropped. In Settings → Video → Transparency you can pick the checkerboard, a solid color, or See-through, which shows whatever is behind the Plays window, in the picture and all around it, with no black bars.
+- **Panels let see-through video show through.** Controls, the console, notes and menus darken and tint what's behind them, just as they do over the video, where they used to be solid black. Frosted and Tint panels frost it on macOS and under KDE Plasma on Linux. Glass and Glow panels use macOS's own glass, which bends the background along their edges, on macOS 26 and later. On earlier macOS and under KDE Plasma they frost it instead.
+- **Screenshots keep transparency.** A screenshot of video with alpha is a PNG with the alpha intact, even if JPEG is picked in Settings. This works from the app and from `plays screenshot`. If you name a `.jpg` file with `-o`, you get the picture over black.
+
+### Just the video
+
+- **Press H to see only the video.** Video Only hides every panel and note, plus the window's own controls: the traffic lights on macOS, and the toolbar and window buttons on Linux. They stay hidden wherever the mouse goes. Press H again and whatever was showing comes back. On Linux the window gets shorter by the toolbar's height so the video still fills it, then grows back afterward, unless it's maximized, tiled or full screen. You'll also find it under Interface → Video Only and in the command palette. With see-through video, only the video itself shows.
+- **Fit or fill, block by block.** Video → Fit shows the whole picture, and Video → Fill fills the block by cropping the edges. Ctrl+\ switches the block in front, and Ctrl+Shift+\ switches every block in the window. Each block remembers its choice from file to file. Settings → Video → Scaling sets what new blocks start with. Changing that setting, or choosing Reset Picture, puts a block back to it.
+
+### Also new
+
+- **Search in Settings → Hotkeys.** Find a command by name, group or keyword, the same way the command palette does, or by its keys, typed as `cmd-o` or `⌘O`. The search box is ready to type into as soon as the pane opens, and Escape clears it.
+- **A Help menu.** Sponsor Plays opens Plays' GitHub Sponsors page, and Plays on GitHub opens the repository, both in your browser.
 
 ## 🔧 Improvements
-- **Fit or fill each block on its own**: Video → Fit and Fill pick whether the block in front shows its whole picture or fills the block, cropping the picture's edges. Ctrl+\ switches between them for the block in front, and Ctrl+Shift+\ for every block in the window. Each block keeps its pick from file to file. Settings → Video → Scaling sets what every block starts with, and changing it, or Reset Picture, puts a block back to it.
-- **Panels, menus and tooltips fade in and out**: a block's header and controls fade in as the mouse comes over it and out as it goes or rests, the traffic lights with them; all over the video fades out as H shows the video only, and back after; menus fade as they open and close, and tooltips as they show and go. Each comes in 100 ms and goes in 200 ms, from as far as it got.
-- **Aspect ratio, crop and speed show on the Switcher** wherever they change, from a key, a menu or a script, rather than as a note.
-- **The Switcher stays longer and fits its names**: it shows for 2.5 seconds rather than 1.2, as wide as its longest name, so names aren't cut short where there's room.
-- **Go back through a list from the menus**: Previous Video Track, Previous Audio Track, Previous Subtitles, Previous Aspect Ratio and Previous Crop sit beside their Next items.
-- **Go to… can clear its recent files** with the Clear button beside its Recent heading.
-- **Settings → Appearance → Track switcher is now Switcher**, as it shows every list, not only tracks.
-- **Close File is now Close Block**, like the block's other commands.
+
+- **Playback uses less CPU.** A block's header and controls aren't drawn while they're hidden, and a window redraws only the blocks and sheets that changed. Before, it redrew every block, paused ones included, on every frame. With the mouse away from the video, Plays uses 40% less CPU with one block playing and 26% less with four.
+- **Panels, menus and tooltips fade.** A block's header and controls, and the traffic lights with them, fade in when the mouse moves over the block and fade out when it leaves or rests. Everything over the video fades out when you press H and back in afterward. Menus fade as they open and close, and tooltips as they appear and disappear. Fading in takes 100 ms and fading out 200 ms, starting from wherever the fade had got to.
+- **Scrubbing does less work.** When you hold a scrub still, Plays reads ahead only for the picture. Before, it read up to 64 MB of audio and then threw it away. At 4K and 8K, frames you scrub past are released without holding up the decoder.
+- **Heavily typeset subtitles are lighter on the window.** Each new subtitle line is checked only against lines that start at the same time. Before, it was checked against every line from the last minute, which can be thousands for heavy typesetting, while the window waited to draw.
+- **Closing a window doesn't wait on the disk.** Saving the window's position, forgetting a TV's pairing, and removing a file Plays no longer needs all happen off the window's thread. A slow disk or a network home folder used to hold the window up for a frame or more.
+- **The casting server runs only when it's needed.** The server Plays uses to send video to TVs now listens only while a cast needs it and stops when none is left. Before, it kept listening from a block's first cast until its last one ended. When nothing is being cast, its connections close too, where a file being sent used to keep going.
 
 ## 🐛 Fixes
-- **ProRes in Matroska decodes on the GPU and shows as HDR**: VideoToolbox decodes ProRes in an MKV file as it does in MOV, and HDR10 the file says, rather than its frames, shows as HDR, not as washed-out SDR.
-- **ProRes takes the colors its file says where its frames say none**: ARRI's 4444 XQ decoded in software showed in BT.601's colors rather than its BT.709.
-- **Interlaced ProRes that VideoToolbox takes but can't decode shows** with hardware decoding on, decoded in software, where nothing showed.
-- **10-bit video converted on the CPU is no longer a shade too dark**, as screenshots of it decoded in software were.
-- **A seek in a file that can't be sought shows where it lands**: going back, it lands where the file had been read to and plays on from there. The time had said where it was asked to while the picture showed later, and playing stuck.
-- **Show Controls, Top Bar, Switcher, Notes and All in a window or every window show them on every block**, a block that hid its own too, where they left it hidden while the window or Settings showed them already. Hiding them hides them on every block likewise.
-- **A stream opens nothing on this computer**: a playlist streamed straight over TCP or UDP could name files on this computer as its segments, and they played, or went to the TV when casting. A stream now reaches only the network, as one over HTTP already did.
-- **Shortcuts follow the keys, not the layout**: a shortcut without ⌘ or Ctrl is the key in its place on the keyboard, as [the keyboard page](https://github.com/velocityzen/Plays/blob/main/docs/keyboard.md) draws it, whatever layout is on. With the Russian layout, `~` sped the video up instead of showing the console, and on Linux the key in `/`'s place stepped a frame. ⌘ and Ctrl shortcuts work as before, as in other apps.
 
-## ⚠️ Shortcuts that moved
-Shortcuts you changed go back to their defaults, as Settings now keeps them by each command's id: set them again in Settings → Hotkeys.
-
-| Command | Was | Now |
-|---|---|---|
-| Next subtitles | ⌃⌘S | S |
-| Next audio track | ⌃⌘A | W |
-| Next video track | ⌃⌘V | V |
-| Next aspect ratio | A | X |
-| Show/Hide Subtitles | V | ⌘S |
-| Subtitles earlier / later | Z / X | A / D |
-| Audio earlier / later | ⌃− / ⌃= | Q / E |
-| Subtitles bigger / smaller | ⇧G / ⇧F | = / − |
-| Move Subtitles Down | ⇧R, T | F |
-| Take Screenshot | S | Z |
-| Sync All to This Block | ⇧S | J |
-| Loop | ⇧⌘L | L |
-| Full Screen | F | \ (⌃⌘F still works) |
-
-On Linux, Ctrl+Alt+S, Ctrl+Alt+A and Ctrl+Alt+V became S, W and V, Show/Hide Subtitles is Ctrl+S, and F11 still turns on full screen.
+- **ProRes in MKV files is decoded on the GPU and shows as HDR.** VideoToolbox now decodes ProRes in Matroska files just as it does in MOV. HDR10 that the file declares, rather than its frames, now shows as HDR instead of washed-out SDR.
+- **ProRes uses the file's colors when its frames don't name any.** ARRI 4444 XQ decoded in software showed in BT.601 colors instead of its BT.709.
+- **Some interlaced ProRes no longer shows a blank picture.** With hardware decoding on, interlaced ProRes that VideoToolbox accepts but can't actually decode is now decoded in software. Before, nothing showed.
+- **10-bit video converted on the CPU is no longer slightly too dark.** This affected screenshots of software-decoded video.
+- **Seeking in files that can't be sought shows where you really are.** Seeking back lands where the file had been read up to and plays on from there. Before, the time showed the position you asked for while the picture was later, and playback got stuck.
+- **Streams can no longer open files on your computer.** A playlist streamed directly over TCP or UDP could list files on your computer as its segments, and Plays would play them, or send them to the TV when casting. Streams now reach only the network, as HTTP streams already did.
+- **Show and hide commands apply to every block.** Show Controls, Top Bar, Switcher, Notes and All, for one window or every window, now show them on every block, including blocks that had hidden their own. Before, those blocks stayed hidden if the window or Settings already showed them. Hiding works the same way.
+- **Narrow block headers make room in order.** Just like the controls under the seek bar, the header drops the file's details first, then the file extension, then shortens the name. The playlist position always stays. Before, the details never shrank and ran under the buttons.
+- **Tooltips no longer cover menus.** A quick click on Tracks or Cast opened the menu, and then the tooltip appeared over it a second later. Clicking now keeps tooltips away until the mouse rests again.
+- **A cast stopped as it starts doesn't reach the TV.** Closing its block or quitting Plays right then used to make the TV load it and play a moment before stopping.
+- **The list of audio outputs stays current.** Two lookups finishing out of order could bring back an older list, showing an output you'd just unplugged or missing one you'd just plugged in, until the next update.
+- **Go to… accepts the same times as `plays screenshot --at`:** seconds, m:ss or h:mm:ss. Before, it read `1e3` as 1000 seconds and accepted `+1:+30`.
 
 ## ⚠️ Worth knowing
-- From Plays 0.3 or earlier, the screen settings (sound following the screen, each screen's speakers, black out, full screen over the screen) and saved window positions are no longer read; the rest of its settings are.
-- Settings → Video → Scaling is saved as Fit or Fill now. If an earlier Plays had it set to Fill, it's back to Fit once; set it again.
+
+- Settings → Video → Scaling is now saved as Fit or Fill. If you had it set to Fill in an earlier version, it resets to Fit once, so set it again.
 
 ## For scripts
-- New commands: `previous_track` for video, audio and subtitles; `previous_aspect_ratio` and `previous_crop`; and `set_tone_mapping`, `next_tone_mapping` and `previous_tone_mapping`, for a block, a window or every one; and `block.fit`, `window.fit` and `app.fit`, given `fit` or `fill`, and `.fit.toggle` for each.
-- `block.inspect` gives the block's `fit` and `tone_mapping` with its picture, the tone mapping as `set_tone_mapping` takes its `curve`.
-- `app.settings.set` takes `fit` or `fill` for `video_fit`, where it took `contain` or `cover`.
+
+- New commands:
+  - `window.video_only.toggle`, `.on` and `.off`, with the events `window.video_only.on` and `.off`. `window.inspect` reports whether Video Only is on.
+  - `block.fit`, `window.fit` and `app.fit`, which take `fit` or `fill`, each with a `.fit.toggle`.
+  - `app.sponsor` and `app.open_repository`.
+- `block.inspect` now includes the block's `fit` and `tone_mapping` alongside its picture. `tone_mapping` uses the same values as `set_tone_mapping`'s `curve`.
+- `app.settings.set` takes `fit` or `fill` for `video_fit`, where it used to take `contain` or `cover`.
+- `plays info --json` reports what ProRes RAW develops into as `video.developed`, which is null for other video.
+- A program that sends lines over the socket faster than Plays handles them now waits once 64 are queued. Before, they piled up without limit and could flood the window.
