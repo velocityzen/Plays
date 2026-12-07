@@ -478,11 +478,11 @@ pub struct CastingSettings {
     /// Each protocol turned on or off, kept by its name ("Chromecast",
     /// "DLNA"). One left out is on.
     pub look_with: BTreeMap<Protocol, bool>,
-    /// Text subtitles are always drawn into the video, placed and styled as
-    /// here, even where it would go as it is: it's re-encoded for them.
-    /// They're drawn in anyway where it's re-encoded, and where the device
-    /// can't show them as here: styled ones (ASS, SSA), and any to a DLNA
-    /// TV.
+    /// Text subtitles are always drawn into the video, looking just as they
+    /// do in Plays, even where the video would otherwise go as it is: it's
+    /// re-encoded to draw them. They're drawn in anyway where the video is
+    /// re-encoded, and where the device can't show them as Plays does: ASS
+    /// and SSA subtitles, and any sent to a DLNA TV.
     pub draw_text_subtitles: bool,
 }
 
