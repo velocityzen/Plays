@@ -40,7 +40,7 @@ impl Pane for MusicPane {
             vec![
                 row_for(
                     &setting::MUSIC_MODE_VISUALIZER,
-                    Some("What plays behind an audio file's cover".into()),
+                    None,
                     Segmented::new("visualizer", &fields::VISUALIZERS, mode.visualizer)
                         .on_select(|&v, _, cx| set(&setting::MUSIC_MODE_VISUALIZER, v, cx)),
                 ),

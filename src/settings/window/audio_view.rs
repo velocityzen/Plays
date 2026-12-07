@@ -97,14 +97,7 @@ impl Pane for AudioPane {
         ));
         rows.push(row_for(
             &setting::SOUND_FOLLOWS_SCREEN,
-            Some(
-                "A window Output Device puts full screen on another screen, such as a \
-                 TV, plays through its speakers until it comes back. One dragged to \
-                 another screen takes its sound from one screen's speakers to the \
-                 other's, a laptop's own among them. Not one with an output of its own. \
-                 Each screen below goes by this, or never, or always, from any output."
-                    .into(),
-            ),
+            None,
             Switch::new("sound-follows-screen", s.sound_follows_screen)
                 .on_toggle(|&on, _, cx| set(&setting::SOUND_FOLLOWS_SCREEN, on, cx)),
         ));

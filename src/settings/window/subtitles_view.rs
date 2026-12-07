@@ -119,7 +119,7 @@ fn text_group(
             ),
             row_for(
                 &setting::SUBTITLES_SIZE,
-                Some("Grows with the picture".into()),
+                None,
                 range_slider(
                     view,
                     "subtitle-size",

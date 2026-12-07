@@ -56,11 +56,7 @@ impl Pane for PlaybackPane {
                 ),
                 row_for(
                     &setting::PLAY_NEXT_EPISODE,
-                    Some(
-                        "Once a file ends, the one in its folder numbered one more: \
-                         Show 9, then Show 10"
-                            .into(),
-                    ),
+                    None,
                     Switch::new("next-episode", s.play_next_episode)
                         .on_toggle(|&on, _, cx| set(&setting::PLAY_NEXT_EPISODE, on, cx)),
                 ),
@@ -88,7 +84,7 @@ impl Pane for PlaybackPane {
                 ),
                 row_for(
                     &setting::CHAPTER_MARKS,
-                    Some("Where each chapter starts, and its name under the mouse".into()),
+                    None,
                     Switch::new("chapter-marks", s.chapter_marks)
                         .on_toggle(|&on, _, cx| set(&setting::CHAPTER_MARKS, on, cx)),
                 ),
@@ -104,16 +100,15 @@ impl Pane for PlaybackPane {
                 ),
                 row_for(
                     &setting::SEEK_STEP_SECONDS,
-                    Some("How far the seek shortcuts move, ← and → at first".into()),
+                    None,
                     Segmented::new("seek-step", &fields::SEEK_STEPS, s.seek_step_seconds)
                         .on_select(|&v, _, cx| set(&setting::SEEK_STEP_SECONDS, v, cx)),
                 ),
                 row_for(
                     &setting::LIVE_RECORDING_MEGABYTES,
                     Some(
-                        "As much as is kept to seek back and pause in, but HLS's: in the \
-                         cache folder, gone as the stream closes. Opened from now on"
-                            .into(),
+                        "As much as is kept to seek back and pause in: in the cache folder, gone as the stream closes"
+                        .into(),
                     ),
                     Segmented::new(
                         "live-recording",

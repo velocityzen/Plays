@@ -113,9 +113,9 @@ impl Pane for CastingPane {
         let subtitles = row_for(
             &setting::CASTING_DRAW_TEXT_SUBTITLES,
             Some(
-                "Places and styles them as here, re-encoding the video for them. Styled ones \
-                 (ASS, SSA), and any to a DLNA TV, are drawn in anyway, as they are where it's \
-                 re-encoded."
+                "Subtitles look just as they do in Plays, but the video has to be re-encoded \
+                 to draw them. ASS and SSA subtitles, those sent to a DLNA TV, and any on video \
+                 that's re-encoded anyway are always drawn in."
                     .into(),
             ),
             div().debug_selector(|| "draw-text-subtitles".into()).child(

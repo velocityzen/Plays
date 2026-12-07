@@ -137,11 +137,7 @@ fn over_video_rows(s: &Settings) -> Vec<AnyElement> {
 fn screensaver_rows(s: &Settings) -> Vec<AnyElement> {
     let switch = row_for(
         &setting::SCREENSAVER,
-        Some(
-            "Left alone in front, the window fades its buttons out and bounces its \
-             logo off its edges."
-                .into(),
-        ),
+        None,
         Switch::new("screensaver", s.screensaver)
             .on_toggle(|&on, _, cx| set(&setting::SCREENSAVER, on, cx)),
     );

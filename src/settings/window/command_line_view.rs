@@ -43,9 +43,7 @@ impl Pane for CommandLinePane {
             &setting::COMMAND_LINE_CONTROL,
             Some(
                 "Lets plays in a terminal, and scripts, run any command, list the \
-                 windows and blocks, and hear what changes. Any program of yours \
-                 can then, opening what Plays may, as files privacy settings keep \
-                 from it. plays FILE opens files either way."
+                 windows and blocks, and hear what changes"
                     .into(),
             ),
             Switch::new("command-line-control", s.command_line_control)

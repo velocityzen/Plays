@@ -47,36 +47,23 @@ impl Pane for VideoPane {
                     ),
                     row_for(
                         &setting::SDR_GAMMA,
-                        Some(
-                            "Above 1 brightens shadows and midtones, below 1 darkens them. For \
-                             every open video."
-                                .into(),
-                        ),
+                        None,
                         gamma_slider(view, "sdr-gamma", &setting::SDR_GAMMA, sdr_gamma),
                     ),
                     row_for(
                         &setting::HDR_GAMMA,
-                        Some("The same for HDR10, HLG and Dolby Vision video.".into()),
+                        Some("Gamma for HDR10, HLG and Dolby Vision video.".into()),
                         gamma_slider(view, "hdr-gamma", &setting::HDR_GAMMA, hdr_gamma),
                     ),
                     row_for(
                         &setting::TONE_MAPPING,
-                        Some(
-                            "How HDR fits the screen in every video at first. Video follows \
-                             the video's own curves, Dolby Vision's or HDR10+'s, and BT.2390 \
-                             where it has none. B and Shift+B go through them in each video."
-                                .into(),
-                        ),
+                        None,
                         Segmented::new("tone-mapping", &fields::TONE_MAPPINGS, s.tone_mapping)
                             .on_select(|&v, _, cx| set(&setting::TONE_MAPPING, v, cx)),
                     ),
                     row_for(
                         &setting::TRANSPARENCY,
-                        Some(
-                            "What shows where video is see-through, as ProRes 4444 can be. \
-                             See-through shows what's behind the window."
-                                .into(),
-                        ),
+                        Some("What shows where video is see-through, as ProRes 4444 can be".into()),
                         Segmented::new("transparency", &fields::TRANSPARENCIES, s.transparency)
                             .on_select(|&v, _, cx| set(&setting::TRANSPARENCY, v, cx)),
                     ),
@@ -102,11 +89,7 @@ impl Pane for VideoPane {
                 vec![
                     row_for(
                         &setting::MAX_RESOLUTION,
-                        Some(
-                            "For files opened from now on. Lower limits save CPU and memory \
-                             with many videos."
-                                .into(),
-                        ),
+                        Some("Lower limits save CPU and memory with many videos".into()),
                         Segmented::new("max-resolution", &fields::RESOLUTIONS, s.max_resolution)
                             .on_select(|&v, _, cx| set(&setting::MAX_RESOLUTION, v, cx)),
                     ),
@@ -114,11 +97,9 @@ impl Pane for VideoPane {
                         &setting::HARDWARE_DECODING,
                         Some(
                             if cfg!(target_os = "macos") {
-                                "Decode on the GPU with VideoToolbox when it supports the \
-                                 video. For files opened from now on."
+                                "Decode on the GPU with VideoToolbox when it supports the video"
                             } else {
-                                "Decode on the GPU with VA-API, NVDEC or VDPAU when one \
-                                 supports the video. For files opened from now on."
+                                "Decode on the GPU with VA-API, NVDEC or VDPAU when one supports the video"
                             }
                             .into(),
                         ),
