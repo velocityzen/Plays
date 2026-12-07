@@ -7,6 +7,10 @@ use ffmpeg_next as ffmpeg;
 /// Device types to try, best first.
 pub const KINDS: &[Kind] = &[Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX];
 
+/// VideoToolbox keeps the frames it refers to itself, which FFmpeg's flush
+/// leaves it.
+pub const KEEPS_REFERENCES: bool = true;
+
 /// Whether the hardware of `kind` decodes `id`, where it says: VideoToolbox,
 /// of AV1. Said wrongly, the decoder finds out at its first frame and
 /// decodes in software.

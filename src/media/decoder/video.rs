@@ -100,6 +100,26 @@ pub(super) struct VideoDecoder {
     /// Told the packets ended: what it holds comes out as there's room.
     ending: bool,
     pub(super) finished: bool,
+    /// How far decoding is from the keyframe it starts from.
+    start: Start,
+}
+
+/// How far decoding is from the keyframe it starts from, after a seek or
+/// as it opens, as to that keyframe's leading pictures: those after it
+/// that go before it, an open GOP's, which refer to frames before it,
+/// not decoded. They aren't given to the decoder, which would make them
+/// of whatever it decoded before (VideoToolbox), or fail on them and on
+/// every frame after them till the next keyframe (VideoToolbox, started
+/// afresh); FFmpeg shows none of them either way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Start {
+    /// Before the keyframe.
+    Keyframe,
+    /// Right after it, at its time: the packets before that are its
+    /// leading pictures.
+    After(f64),
+    /// Past them.
+    Past,
 }
 
 /// A frame waiting for its enhancement layer, with what it shows by.
@@ -209,6 +229,23 @@ pub(in crate::media) fn open_video(
     }
 }
 
+/// A decoder for the stream of `parameters`, on the GPU when asked and
+/// possible: the hardware it decodes on, and what keeps HEVC of more than
+/// one layer to its base layer there, which it takes alone.
+fn opened(
+    parameters: &codec::Parameters,
+    hardware: bool,
+) -> Result<(ffmpeg::decoder::Video, Option<Hardware>, Option<BaseLayer>)> {
+    let base = hardware.then(|| BaseLayer::of(parameters)).flatten();
+    let (decoder, hardware) = open_video(
+        base.as_ref()
+            .map_or(parameters, |(_, parameters)| parameters),
+        hardware,
+    )?;
+    let base = base.filter(|_| hardware.is_some()).map(|(base, _)| base);
+    Ok((decoder, hardware, base))
+}
+
 /// A fourcc for ProRes its container gives none for (MKV), by which
 /// VideoToolbox decodes it at all, and FFmpeg 4444 at its 12 bits, not
 /// 10: 4444's for 4:4:4 pictures, 422 HQ's for 4:2:2, each decoding the
@@ -242,13 +279,7 @@ impl VideoDecoder {
     ) -> Result<Self> {
         let parameters = stream.parameters.clone();
         let develops_on_gpu = hardware;
-        let base = hardware.then(|| BaseLayer::of(&parameters)).flatten();
-        let (decoder, hardware) = open_video(
-            base.as_ref()
-                .map_or(&parameters, |(_, parameters)| parameters),
-            hardware,
-        )?;
-        let base = base.filter(|_| hardware.is_some()).map(|(base, _)| base);
+        let (decoder, hardware, base) = opened(&parameters, hardware)?;
         if decoder.width() == 0 || decoder.height() == 0 {
             bail!("video stream has no dimensions");
         }
@@ -291,6 +322,7 @@ impl VideoDecoder {
             reached: false,
             ending: false,
             finished: false,
+            start: Start::Keyframe,
         })
     }
 
@@ -333,8 +365,14 @@ impl VideoDecoder {
         (VIDEO_QUEUE_BYTES / frame_bytes).clamp(VIDEO_QUEUE_MIN_FRAMES, VIDEO_QUEUE_MAX_FRAMES)
     }
 
+    /// After a seek. A hardware decoder that keeps the frames it refers
+    /// to itself (VideoToolbox) is opened again: flushed, it would make
+    /// frames after a keyframe that isn't an IDR, an open GOP's, of
+    /// pictures from before the seek.
     pub(super) fn reset(&mut self) {
-        self.decoder.flush();
+        if !(self.hardware.is_some() && hwaccel::KEEPS_REFERENCES && self.reopen()) {
+            self.decoder.flush();
+        }
         if let Some(layers) = &mut self.layers {
             layers.reset();
         }
@@ -342,7 +380,24 @@ impl VideoDecoder {
         self.ending = false;
         self.finished = false;
         self.position = None;
+        self.start = Start::Keyframe;
         self.retarget();
+    }
+
+    /// Open the decoder again, on the GPU if it can: whether it was.
+    fn reopen(&mut self) -> bool {
+        match opened(&self.parameters, true) {
+            Ok((decoder, hardware, base)) => {
+                self.decoder = decoder;
+                self.hardware = hardware;
+                self.base = base;
+                true
+            }
+            Err(err) => {
+                log::warn!("opening the video decoder again: {err:#}");
+                false
+            }
+        }
     }
 
     /// Whether a scrub to `time` decodes on to it: it is ahead of the frame
@@ -375,6 +430,10 @@ impl VideoDecoder {
         {
             layers.decode(packet);
         }
+        if self.leads(packet) {
+            self.release(session);
+            return;
+        }
         // Frames other frames don't refer to aren't decoded on the way to a
         // seek's target, as they wouldn't be shown: it gets there sooner.
         let before_target = session.seek_target.is_some_and(|target| {
@@ -403,6 +462,21 @@ impl VideoDecoder {
             }
         }
         self.drain(session);
+    }
+
+    /// Whether `packet` is a leading picture of the keyframe decoding
+    /// starts from, noting how far decoding is from it.
+    fn leads(&mut self, packet: &Packet) -> bool {
+        let time = packet_time(packet, self.time_base);
+        match self.start {
+            Start::Keyframe if packet.is_key() => {
+                self.start = time.map_or(Start::Past, Start::After);
+            }
+            Start::After(keyframe) if time.is_some_and(|time| time < keyframe) => return true,
+            Start::After(_) => self.start = Start::Past,
+            Start::Keyframe | Start::Past => {}
+        }
+        false
     }
 
     /// Give the decoder `packet`, or its base layer alone where it takes

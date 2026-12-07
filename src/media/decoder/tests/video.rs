@@ -386,3 +386,148 @@ fn prores_raw_develops_on_the_gpu_with_hardware_decoding_on() {
         assert_eq!((developed.width, developed.height), (4096, 2160));
     }
 }
+
+/// H.264 of open GOPs, as x264 encodes it with `--open-gop`: a keyframe
+/// a second, each but the first an I-frame that isn't an IDR, some with
+/// B-frames after it that go before it, referring to the GOP before.
+fn open_gops_media() -> std::path::PathBuf {
+    media(
+        "open-gops-h264.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=24:duration=4",
+            "-c:v",
+            "libx264",
+            "-x264-params",
+            "open-gop=1:keyint=24:min-keyint=24:scenecut=0",
+            "-bf",
+            "3",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    )
+}
+
+/// The luma of `picture`, averaged over blocks of 8 by 8.
+fn luma_blocks(picture: &Picture) -> Vec<f64> {
+    let still = crate::media::still::shown(picture, false).unwrap();
+    let (width, height) = (still.width as usize, still.height as usize);
+    let across = width.div_ceil(8);
+    let mut blocks = vec![(0.0, 0.0); across * height.div_ceil(8)];
+    for (at, [r, g, b]) in still.pixels.iter().enumerate() {
+        let (x, y) = (at % width, at / width);
+        let block = &mut blocks[y / 8 * across + x / 8];
+        block.0 +=
+            (0.2126 * f64::from(*r) + 0.7152 * f64::from(*g) + 0.0722 * f64::from(*b)) / 257.0;
+        block.1 += 1.0;
+    }
+    blocks.iter().map(|(sum, count)| sum / count).collect()
+}
+
+/// The frames `decoder` shows of `packets` to their end, after a seek
+/// to `target` if any: their times in milliseconds, and their luma by
+/// blocks.
+fn shown_after(
+    decoder: &mut VideoDecoder,
+    packets: &[Packet],
+    target: Option<f64>,
+) -> Vec<(i64, Vec<f64>)> {
+    let shared = Shared::new(None, 1.0);
+    shared.set_info(MediaInfo::default());
+    let session = Session {
+        seek_target: target,
+        ..session(&shared)
+    };
+    for packet in packets {
+        decoder.decode(packet, &session);
+    }
+    let mut shown = Vec::new();
+    loop {
+        let frames = std::mem::take(&mut *shared.frames().unwrap());
+        shown.extend(frames.iter().map(|frame| {
+            let time = (frame.pts * 1000.0).round() as i64;
+            (time, luma_blocks(&frame.picture))
+        }));
+        if decoder.finished {
+            return shown;
+        }
+        decoder.finish(&session);
+    }
+}
+
+fn times(frames: &[(i64, Vec<f64>)]) -> Vec<i64> {
+    frames.iter().map(|(time, _)| *time).collect()
+}
+
+/// The open GOPs' packets, and the first keyframe some of whose B-frames
+/// after it go before it.
+fn open_gop_keyframe() -> (StreamInfo, Vec<Packet>, usize) {
+    let (stream, packets) = video(&open_gops_media());
+    let time = |packet: &Packet| packet_time(packet, f64::from(stream.time_base)).unwrap();
+    let key = (1..packets.len() - 1)
+        .find(|&at| packets[at].is_key() && time(&packets[at + 1]) < time(&packets[at]))
+        .expect("a keyframe with B-frames after it that go before it");
+    (stream, packets, key)
+}
+
+/// A seek onto an open GOP's keyframe decodes from it alone, whatever was
+/// decoded before, or nothing: each frame after it as a decoder opened at
+/// it shows it in software, none lost, on the GPU still where it decodes
+/// there; landed on as a skip lands, or decoded on from as a seek past it
+/// is; and from packets before it too, as a seek that failed reads on.
+#[test]
+fn a_seek_onto_an_open_gops_keyframe_decodes_from_it_alone() {
+    let (stream, packets, key) = open_gop_keyframe();
+    let keyframe = packet_time(&packets[key], f64::from(stream.time_base)).unwrap();
+    for target in [keyframe, keyframe + 0.5] {
+        let mut software = VideoDecoder::new(&stream, None, false).unwrap();
+        let made = shown_after(&mut software, &packets[key..], Some(target));
+        assert!(made.len() >= 12, "{} frames", made.len());
+        software.reset();
+        assert_eq!(software.hardware, None, "not to the GPU unasked");
+        for (before, from) in (0..=30).flat_map(|before| [(before, key), (before, key - 3)]) {
+            let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+            let gpu = decoder.hardware;
+            if before > 0 {
+                let shared = Shared::new(None, 1.0);
+                shared.set_info(MediaInfo::default());
+                for packet in &packets[..before] {
+                    decoder.decode(packet, &session(&shared));
+                }
+                decoder.reset();
+            }
+            let shown = shown_after(&mut decoder, &packets[from..], Some(target));
+            let at = format!("to {target:.2}s from {from} after {before} packets");
+            assert_eq!(times(&shown), times(&made), "{at}");
+            for ((time, shown), (_, made)) in shown.iter().zip(&made) {
+                let apart = shown
+                    .iter()
+                    .zip(made)
+                    .map(|(shown, made)| (shown - made).abs())
+                    .fold(0.0, f64::max);
+                assert!(apart < 16.0, "{at}: {time}ms {apart:.1} levels apart");
+            }
+            assert_eq!(decoder.hardware, gpu, "{at}: where it decodes");
+        }
+    }
+}
+
+/// Past a keyframe's leading pictures, packets whose times go back, as a
+/// stream's do where it's cut and joined, are decoded all the same.
+#[test]
+fn times_going_back_past_a_keyframes_leading_pictures_are_decoded() {
+    let (stream, packets, key) = open_gop_keyframe();
+    // On from the keyframe, then the first second again.
+    let first = packets.iter().skip(1).position(Packet::is_key).unwrap() + 1;
+    let joined: Vec<Packet> = packets[key..]
+        .iter()
+        .chain(&packets[..first])
+        .cloned()
+        .collect();
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let shown = times(&shown_after(&mut decoder, &joined, None));
+    let again: Vec<_> = shown.iter().filter(|&&time| time < 1000).collect();
+    assert_eq!(again.len(), first, "{shown:?}");
+}

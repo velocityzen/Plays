@@ -27,6 +27,9 @@ mod os;
 #[path = "hwaccel+linux.rs"]
 mod os;
 
+/// Whether a hardware decoder keeps the frames it refers to itself, past a
+/// flush, so that it's opened again rather than flushed.
+pub use os::KEEPS_REFERENCES;
 use os::{KINDS, decodes};
 
 /// A device context, created once and shared by every decoder of its type
