@@ -8,6 +8,7 @@ use super::*;
 use crate::cue::Span;
 use crate::render::testing::{Canvas, GREY, canvas, extent, installed};
 use crate::render::{CueLayout, raster};
+use crate::style::SubtitleWeight;
 
 /// A font every Mac has, and one in its place elsewhere.
 const FONT: &str = "Helvetica";
@@ -15,9 +16,19 @@ const FONT: &str = "Helvetica";
 /// Text subtitles laid out and drawn as a screenshot draws them, with
 /// the system's own text system, over a grey picture `width` × `height`.
 fn subtitled(width: usize, height: usize, text: &str, style: &SubtitleStyle) -> Canvas {
+    subtitled_in(FONT, (width, height), text, style)
+}
+
+/// Those in the font `family`.
+fn subtitled_in(
+    family: &str,
+    (width, height): (usize, usize),
+    text: &str,
+    style: &SubtitleStyle,
+) -> Canvas {
     let mut cx = TestAppContext::with_native_text();
     let text_system = cx.update(|cx| cx.text_system().clone());
-    let font = SharedString::from(FONT);
+    let font = SharedString::from(family.to_owned());
     let cue = Arc::new(CueContent {
         texts: vec![Text {
             text: text.into(),
@@ -117,6 +128,87 @@ fn draws_text_subtitles_at_the_size_and_height_settings_give() {
         (raised - expected).abs() <= 1.0,
         "raised {raised}px, not {expected}px"
     );
+}
+
+/// How much of each column the white text covers, in each letter: runs of
+/// columns it covers, apart.
+fn letters(canvas: &Canvas) -> Vec<Vec<f32>> {
+    let covered = |x: usize| -> f32 {
+        (0..canvas.height)
+            .map(|y| {
+                let [red, ..] = canvas.pixels[y * canvas.width + x];
+                (f32::from(red) - f32::from(GREY)).max(0.0) / f32::from(u16::MAX - GREY)
+            })
+            .sum()
+    };
+    let mut letters: Vec<Vec<f32>> = Vec::new();
+    let mut apart = true;
+    for x in 0..canvas.width {
+        let column = covered(x);
+        if column > 0.0 {
+            if apart {
+                letters.push(Vec::new());
+            }
+            letters.last_mut().unwrap().push(column);
+        }
+        apart = column == 0.0;
+    }
+    letters
+}
+
+/// How far `letter`'s columns are from mirroring each other, as a share
+/// of all it covers.
+fn lopsided(letter: &[f32]) -> f32 {
+    let off: f32 = letter
+        .iter()
+        .zip(letter.iter().rev())
+        .map(|(left, right)| (left - right).abs())
+        .sum();
+    off / letter.iter().sum::<f32>()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn round_letters_in_the_system_font_are_whole_at_both_sides() {
+    // Large, where the system font's outlines are other than at the size
+    // it's first loaded at: the O and the o are as round on the left as on
+    // the right.
+    let style = SubtitleStyle {
+        size: 2.0,
+        ..plain()
+    };
+    let shot = subtitled_in(".SystemUIFont", (1200, 2000), "O o", &style);
+    let letters = letters(&shot);
+    assert_eq!(letters.len(), 2, "two letters");
+    for (letter, columns) in ["O", "o"].iter().zip(&letters) {
+        let lopsided = lopsided(columns);
+        assert!(lopsided < 0.1, "{letter} {lopsided} lopsided");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn each_weight_is_drawn_heavier_than_the_one_before() {
+    // The system font's, and others' with a Medium as Core Text weighs it.
+    for family in [".SystemUIFont", "Helvetica Neue", "Avenir Next"] {
+        if !installed(family) {
+            continue;
+        }
+        let weights = [
+            SubtitleWeight::Regular,
+            SubtitleWeight::Medium,
+            SubtitleWeight::Bold,
+        ];
+        let inked = weights.map(|weight| {
+            let style = SubtitleStyle { weight, ..plain() };
+            let shot = subtitled_in(family, (640, 360), "Ghosts will emerge", &style);
+            letters(&shot).iter().flatten().sum::<f32>()
+        });
+        assert!(
+            inked[0] < inked[1] && inked[1] < inked[2],
+            "{family}: {inked:?}"
+        );
+    }
 }
 
 #[test]

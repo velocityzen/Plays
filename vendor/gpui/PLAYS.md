@@ -429,7 +429,12 @@ none elsewhere.
 
 `src/platform/mac/text_system.rs`: a font whose features turn `kern` off
 is laid out with a kern of 0 (`kCTKernAttributeName`), as CoreText kerns
-whatever its features say.
+whatever its features say. A glyph's raster bounds are its bounds at the
+size it's drawn at (`raster_bounds`), not font-kit's scaled from the size
+its font was loaded at: the system font's outlines change with its size,
+and a large glyph's side was cut off. Fonts are matched by their weights
+on Apple's scale (`css_weight`), where font-kit's put a Medium at 530 and
+a weight of 500 found the Regular.
 
 Fonts added from bytes of their own (`Cow::Owned`), as subtitles bring
 them (`src/platform/mac/text_system.rs`, `src/text_system.rs`):

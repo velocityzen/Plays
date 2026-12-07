@@ -22,7 +22,8 @@ use core_graphics::{
 use core_text::{
     font::CTFont,
     font_descriptor::{
-        kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait, kCTFontWidthTrait,
+        TraitAccessors, kCTFontOrientationDefault, kCTFontSlantTrait, kCTFontSymbolicTrait,
+        kCTFontWeightTrait, kCTFontWidthTrait,
     },
     line::CTLine,
     string_attributes::{kCTFontAttributeName, kCTKernAttributeName},
@@ -33,7 +34,6 @@ use font_kit::{
     file_type::FileType,
     font::Font as FontKitFont,
     handle::Handle,
-    hinting::HintingOptions,
     metrics::Metrics,
     properties::{Style as FontkitStyle, Weight as FontkitWeight},
     source::SystemSource,
@@ -42,7 +42,6 @@ use font_kit::{
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use pathfinder_geometry::{
     rect::{RectF, RectI},
-    transform2d::Transform2F,
     vector::{Vector2F, Vector2I},
 };
 use smallvec::SmallVec;
@@ -143,9 +142,17 @@ impl PlatformTextSystem for MacTextSystem {
                 lock.font_ids_by_font_key[&font_key].as_ref()
             };
 
+            // Plays: each weighed on Apple's scale.
             let candidate_properties = candidates
                 .iter()
-                .map(|font_id| lock.fonts[font_id.0].properties())
+                .map(|font_id| {
+                    let font = &lock.fonts[font_id.0];
+                    let weight = font.native_font().all_traits().normalized_weight();
+                    font_kit::properties::Properties {
+                        weight: css_weight(weight),
+                        ..font.properties()
+                    }
+                })
                 .collect::<SmallVec<[_; 4]>>();
 
             let ix = font_kit::matching::find_best_match(
@@ -443,17 +450,30 @@ impl MacTextSystemState {
     }
 
     fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        let font = &self.fonts[params.font_id.0];
-        let scale = Transform2F::from_scale(params.scale_factor);
-        Ok(font
-            .raster_bounds(
-                params.glyph_id.0,
-                params.font_size.into(),
-                scale,
-                HintingOptions::None,
-                font_kit::canvas::RasterizationOptions::GrayscaleAa,
-            )?
-            .into())
+        // Plays: the glyph's bounds at the size `rasterize_glyph` draws it
+        // at, rather than font-kit's, scaled from the size the font was
+        // loaded at: a font with optical sizes, as the system font, has
+        // other outlines at other sizes, and a large glyph's side was cut off.
+        let rect = self.fonts[params.font_id.0]
+            .native_font()
+            .clone_with_font_size(f32::from(params.font_size) as CGFloat)
+            .get_bounding_rects_for_glyphs(
+                kCTFontOrientationDefault,
+                &[params.glyph_id.0 as CGGlyph],
+            );
+        if !(rect.size.width > 0.0 && rect.size.height > 0.0) {
+            return Ok(Bounds::default());
+        }
+        // In device pixels, down from the baseline, rounded out.
+        let scale = params.scale_factor as CGFloat;
+        let left = (rect.origin.x * scale).floor() as i32;
+        let right = ((rect.origin.x + rect.size.width) * scale).ceil() as i32;
+        let top = (-(rect.origin.y + rect.size.height) * scale).floor() as i32;
+        let bottom = (-rect.origin.y * scale).ceil() as i32;
+        Ok(Bounds {
+            origin: point(DevicePixels(left), DevicePixels(top)),
+            size: size(DevicePixels(right - left), DevicePixels(bottom - top)),
+        })
     }
 
     fn rasterize_glyph(
@@ -714,6 +734,34 @@ struct Embedded {
     /// Its full names, then its PostScript name.
     names: SmallVec<[String; 2]>,
     handle: Handle,
+}
+
+/// Plays: the CSS weight of a font Core Text weighs `core_text`, on the
+/// scale Apple's own weights are on (`NSFontWeight`), as Core Text weighs
+/// a font from its OS/2 weight: font-kit's put a Medium at 530, and a
+/// weight of 500 asked for found the Regular.
+fn css_weight(core_text: f64) -> FontkitWeight {
+    const APPLE: [(f64, f64); 10] = [
+        (-0.8, 100.0),
+        (-0.6, 200.0),
+        (-0.4, 300.0),
+        (0.0, 400.0),
+        (0.23, 500.0),
+        (0.3, 600.0),
+        (0.4, 700.0),
+        (0.56, 800.0),
+        (0.62, 900.0),
+        (1.0, 1000.0),
+    ];
+    let weight = match APPLE.iter().position(|&(at, _)| core_text <= at) {
+        Some(0) => APPLE[0].1,
+        Some(above) => {
+            let ((low, from), (high, to)) = (APPLE[above - 1], APPLE[above]);
+            from + (to - from) * (core_text - low) / (high - low)
+        }
+        None => APPLE[APPLE.len() - 1].1,
+    };
+    FontkitWeight(weight as f32)
 }
 
 /// Plays: the families and the full names of `font` as libass finds it by
