@@ -904,7 +904,7 @@ Another of a file's tracks plays, or none of its kind.
 `block.audio.mute.toggle`: Mute the block, or play its sound again.
 
 - Acts on a block.
-- Keys: ⌘/, M
+- Keys: M
 - Arguments: none.
 - Returns: nothing.
 - Events: [`block.audio.mute.on`](#blockaudiomuteon), [`block.audio.mute.off`](#blockaudiomuteoff).

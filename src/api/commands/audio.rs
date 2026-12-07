@@ -58,7 +58,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.audio.mute.on", "block.audio.mute.off"])
     .keywords(&["silence", "sound"])
-    .keys(&["secondary-/", "m"])
+    .keys(&["m"])
     .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.is_muted()))),
     Spec::block(
         "block.audio.mute.on",

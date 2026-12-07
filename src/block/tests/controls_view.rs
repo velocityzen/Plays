@@ -227,7 +227,7 @@ fn each_control_says_what_it_does_and_its_keys_as_settings_have_them(cx: &mut Te
         "though there's none to go to"
     );
     assert_eq!(says(&mut cx, "next"), ["Next File", &secondary("→")]);
-    assert_eq!(says(&mut cx, "mute"), ["Mute/Unmute", &secondary("/")]);
+    assert_eq!(says(&mut cx, "mute"), ["Mute/Unmute", "M"]);
     assert_eq!(says(&mut cx, "loop"), ["Loop", "L"]);
     assert_eq!(says(&mut cx, "tracks"), ["Tracks"]);
     assert_eq!(says(&mut cx, "volume"), ["Volume"]);

@@ -90,7 +90,6 @@ The keys commands start out with, where they are on a Mac's keyboard, as `plays 
 | ⇧⌘V | [Flip Vertically](commands.md#flip-vertically) |
 | ⌘N | [New Window](commands.md#new-window) |
 | ⌘, | [Settings…](commands.md#settings-1) |
-| ⌘/ | [Mute/Unmute](commands.md#muteunmute) |
 | ⌘← | [Previous File](commands.md#previous-file) |
 | ⌘→ | [Next File](commands.md#next-file) |
 
