@@ -280,18 +280,15 @@ impl Playback {
         // A seek shows the first frame that hasn't ended by its target, so
         // it goes a frame on from the middle of the frame shown; or, while
         // a seek (another step's, say) is on its way, from where that
-        // goes, its frame still to show. No further than the middle of the
-        // first frame or the last, so steps past either end don't pile up.
-        let from = if self.player.is_seeking() {
-            self.player.position()
-        } else {
-            shown + 0.5 * frame
-        };
+        // goes, its frame still to show, or the step waiting for it. No
+        // further than the middle of the first frame or the last, so steps
+        // past either end don't pile up.
+        let from = (self.player.seeking_to()).unwrap_or(shown + 0.5 * frame);
         let last = (self.player.duration()).map_or(f64::INFINITY, |end| end - 0.5 * frame);
         let target = (from + direction.signum() * frame).clamp(0.5 * frame, last.max(0.5 * frame));
         self.player.pause();
         self.sought(target);
-        self.player.seek(target);
+        self.player.step_to(target);
         true
     }
 

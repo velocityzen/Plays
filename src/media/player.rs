@@ -85,6 +85,9 @@ pub struct Player {
     started: bool,
     /// The last seek is a scrub: whatever it has decoded shows.
     scrubbing: bool,
+    /// Where a frame step goes once the seek on its way shows its frame
+    /// (`step_to`).
+    step: Option<f64>,
     network: bool,
     /// Where a live stream plays against its live edge.
     live: Live,
@@ -294,6 +297,7 @@ impl Player {
             },
             started: false,
             scrubbing: false,
+            step: None,
             live: Live::AtEdge {
                 edge: None,
                 paused: false,
@@ -539,6 +543,25 @@ impl Player {
         self.seek_to(time, SeekMode::Exact);
     }
 
+    /// Seek to exactly `time`, a frame step: while a seek is on its way,
+    /// once its frame shows. Steps pressed faster than seeks land each
+    /// show a frame then, where each let go of the seek before it and
+    /// none showed till they stopped. Another seek lets go of it.
+    pub fn step_to(&mut self, time: f64) {
+        if self.is_seeking() {
+            self.step = Some(time);
+        } else {
+            self.seek(time);
+        }
+    }
+
+    /// Where a seek on its way goes, while it is: the step waiting for it,
+    /// else its own time.
+    pub fn seeking_to(&self) -> Option<f64> {
+        self.step
+            .or_else(|| self.is_seeking().then(|| self.position()))
+    }
+
     /// Show `time` while the slider is dragged: frames on the way show as
     /// they are decoded, then the one asked for, with nothing read ahead and
     /// no sound. A `seek` once it's let go plays on from there.
@@ -547,6 +570,7 @@ impl Player {
     }
 
     fn seek_to(&mut self, time: f64, mode: SeekMode) {
+        self.step = None;
         let (time, mode) = if self.is_live() {
             if !self.seeks_back() || mode == SeekMode::Scrub {
                 return;
@@ -592,6 +616,7 @@ impl Player {
     /// of it before: it's opened again, and its clock set to where that
     /// lands.
     fn catch_up_live(&mut self) {
+        self.step = None;
         self.live = Live::AtEdge {
             edge: None,
             paused: false,
@@ -885,6 +910,9 @@ impl Player {
         {
             log::debug!("{}: stream ran dry, buffering", self.stats.name);
             self.start_buffering();
+        }
+        if let Some(time) = self.step.filter(|_| !self.is_seeking()) {
+            self.seek(time);
         }
 
         self.note_started();

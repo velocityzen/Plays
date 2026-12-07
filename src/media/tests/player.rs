@@ -1093,3 +1093,65 @@ fn a_seek_is_on_its_way_till_its_frame_shows_and_a_stall_is_none() {
     assert!(stalled, "it runs dry");
     assert!(!player.is_seeking());
 }
+
+/// The frames `player` shows, by number at 25 a second, each once, as it's
+/// ticked till it has what it waits for.
+#[track_caller]
+fn shown_till_landed(player: &mut Player) -> Vec<i64> {
+    let mut shown = Vec::new();
+    let landed = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        let Some(pts) = player.frame_pts() else {
+            return false;
+        };
+        let frame = (pts * 25.0).round() as i64;
+        if shown.last() != Some(&frame) {
+            shown.push(frame);
+        }
+        !player.is_buffering()
+    });
+    assert!(landed, "{:?}, at {shown:?}", player.error());
+    shown
+}
+
+#[test]
+fn a_step_waits_for_the_seek_on_its_way_to_show_its_frame() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    assert_eq!(shown_till_landed(&mut player), [0]);
+    assert_eq!(player.seeking_to(), None);
+    let near = |to: Option<f64>, time: f64| to.is_some_and(|to| (to - time).abs() < 1e-6);
+
+    player.step_to(0.62);
+    assert!(near(player.seeking_to(), 0.62), "it seeks at once");
+    assert_eq!(shown_till_landed(&mut player), [0, 15]);
+
+    player.seek(1.02);
+    player.step_to(0.22);
+    assert!(near(player.seeking_to(), 0.22), "its seek's on its way");
+    assert_eq!(
+        shown_till_landed(&mut player),
+        [15, 25, 5],
+        "that one's frame first"
+    );
+    assert_eq!(player.seeking_to(), None);
+
+    // A seek in the meantime lets go of it.
+    player.seek(1.42);
+    player.step_to(0.42);
+    player.seek(1.82);
+    assert!(near(player.seeking_to(), 1.82));
+    assert_eq!(shown_till_landed(&mut player), [5, 45]);
+}
+
+#[test]
+fn a_live_stream_sent_live_lets_go_of_a_step_waiting_for_a_seek() {
+    let (_folder, mut player) = playing_live("live-step", 0, 3);
+    let opened = player.frame_pts().unwrap();
+    player.seek(-0.5);
+    player.step_to(-0.46);
+    player.go_live();
+    let live = landed(&mut player);
+    assert!((live - opened).abs() < 0.1, "where it opened, not {live}");
+    assert_eq!(player.seeking_to(), None);
+}

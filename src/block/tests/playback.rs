@@ -56,6 +56,28 @@ fn step(playback: &mut Playback, direction: f64, times: usize) {
     }
 }
 
+/// The frames `playback` shows, by number, each once, as it's ticked
+/// till it has what it waits for.
+fn shown_till_landed(playback: &mut Playback) -> Vec<i64> {
+    let start = Instant::now();
+    let mut shown = Vec::new();
+    loop {
+        playback.tick();
+        let player = playback.local();
+        if let Some(pts) = player.frame_pts() {
+            let frame = (pts * FPS).round() as i64;
+            if shown.last() != Some(&frame) {
+                shown.push(frame);
+            }
+            if !player.is_buffering() {
+                return shown;
+            }
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "it lands");
+        sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn frame_steps_pressed_faster_than_they_show_each_go_a_frame() {
     // A keyframe at its start alone, as H.264 can have: each step decodes
@@ -99,4 +121,18 @@ fn frame_steps_pressed_faster_than_they_show_each_go_a_frame() {
     let end = landed(&mut playback);
     step(&mut playback, -1.0, 1);
     assert_eq!(landed(&mut playback), end - 1, "from {end}");
+}
+
+#[test]
+fn frame_steps_pressed_faster_than_seeks_land_show_a_frame_as_each_lands() {
+    // Where seeks take longer than presses come, as on H.264 decoded far
+    // from its keyframe, each waits for the one before to show its frame,
+    // and goes on from where the steps waiting go.
+    let mut playback = opened("clip-one-key.mp4");
+    playback.seek(0.41);
+    assert_eq!(landed(&mut playback), 10);
+    step(&mut playback, -1.0, 3);
+    assert_eq!(shown_till_landed(&mut playback), [10, 9, 7]);
+    step(&mut playback, 1.0, 4);
+    assert_eq!(shown_till_landed(&mut playback), [7, 8, 11]);
 }
