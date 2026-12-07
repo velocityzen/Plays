@@ -389,6 +389,13 @@ impl Player {
         self.phase.is_waiting() && self.error().is_none()
     }
 
+    /// Whether a seek is on its way to its frame: it waits, the frame on
+    /// screen from before it.
+    pub fn is_seeking(&self) -> bool {
+        self.is_buffering()
+            && (self.current.as_ref()).is_some_and(|f| f.serial != self.shared.serial())
+    }
+
     pub fn is_network(&self) -> bool {
         self.network
     }

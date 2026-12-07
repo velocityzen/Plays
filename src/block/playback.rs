@@ -274,18 +274,22 @@ impl Playback {
                 .and_then(|info| info.frame_rate)
                 .filter(|fps| *fps > 0.0)
                 .unwrap_or(25.0);
-        let Some(pts) = self.player.frame_pts() else {
+        let Some(shown) = self.player.frame_pts() else {
             return false;
         };
-        self.player.pause();
         // A seek shows the first frame that hasn't ended by its target, so
-        // aim into the middle of the frame wanted.
-        let target = if direction > 0.0 {
-            pts + 1.5 * frame
+        // it goes a frame on from the middle of the frame shown; or, while
+        // a seek (another step's, say) is on its way, from where that
+        // goes, its frame still to show. No further than the middle of the
+        // first frame or the last, so steps past either end don't pile up.
+        let from = if self.player.is_seeking() {
+            self.player.position()
         } else {
-            pts - 0.5 * frame
+            shown + 0.5 * frame
         };
-        let target = target.max(0.0);
+        let last = (self.player.duration()).map_or(f64::INFINITY, |end| end - 0.5 * frame);
+        let target = (from + direction.signum() * frame).clamp(0.5 * frame, last.max(0.5 * frame));
+        self.player.pause();
         self.sought(target);
         self.player.seek(target);
         true
@@ -622,3 +626,7 @@ impl Block {
         self.picked.pick_forced(index, alone);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/playback.rs"]
+mod tests;

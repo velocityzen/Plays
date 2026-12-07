@@ -1058,3 +1058,38 @@ fn frames_passed_over_are_handed_back_to_be_freed_with_the_queue_let_go_of() {
     assert_eq!(taking(false, true, None), (Some(1.0), 0, vec![], 3));
     assert_eq!(taking(false, false, None), (None, 0, vec![], 4));
 }
+
+#[test]
+fn a_seek_is_on_its_way_till_its_frame_shows_and_a_stall_is_none() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/clip.mp4");
+    let mut player = Player::open(Source::File(fixture), None, options(false, false));
+    let shown = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.frame_pts().is_some()
+    });
+    assert!(shown, "it opens");
+    assert!(!player.is_seeking(), "opened, not sought");
+    player.seek(1.0);
+    assert!(player.is_seeking(), "sought, its frame still to come");
+    let landed = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        !player.is_seeking()
+    });
+    assert!(landed, "its frame shows");
+    assert!(player.frame_pts().is_some_and(|pts| pts > 0.9));
+
+    // A stream played till its server stops, for longer than the test,
+    // halfway through: it waits, for no seek.
+    let addr = http::serve(stream_media(), Some(Duration::from_secs(60)));
+    let source = Source::parse_url(&format!("http://{addr}/stream.ts")).unwrap();
+    let mixer = Mixer::detached(48_000);
+    let mut player = Player::open(source, Some(mixer.clone()), options(true, false));
+    let mut buffer = vec![0.0f32; 512 * 2];
+    let stalled = wait_until(Duration::from_secs(20), || {
+        player.tick();
+        mixer.mix(&mut buffer, 0.0, Instant::now());
+        player.has_started() && player.is_buffering()
+    });
+    assert!(stalled, "it runs dry");
+    assert!(!player.is_seeking());
+}

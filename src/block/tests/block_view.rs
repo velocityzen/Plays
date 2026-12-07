@@ -1,6 +1,6 @@
 //! What a block draws, in a window of the test's own.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Entity, Modifiers, MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
@@ -8,6 +8,8 @@ use gpui::{
 
 use crate::api::{self, Invocation};
 use crate::block::BlockView;
+use crate::media::Source;
+use crate::media::tests::{http, stream_media};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{ControlsVisibility, PanelLook, Save, Settings, VideoFit};
 use crate::testing::{
@@ -485,4 +487,41 @@ fn a_block_draws_its_picture_whole_or_filling_it(cx: &mut TestAppContext) {
             && close(filled.origin.y, bounds.origin.y),
         "all of {bounds:?}: {filled:?}"
     );
+}
+
+#[gpui::test]
+fn a_stream_says_it_waits_only_while_it_plays(cx: &mut TestAppContext) {
+    // Its server stops halfway through for longer than the test.
+    let addr = http::serve(stream_media(), Some(Duration::from_secs(60)));
+    let source = Source::parse_url(&format!("http://{addr}/stream.ts")).unwrap();
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_sources(vec![source], cx)
+        })
+        .unwrap();
+    let says = |cx: &mut VisualTestContext| {
+        testing::tick(window, cx);
+        shows(cx, "buffering")
+    };
+    let start = Instant::now();
+    let mut stalled = false;
+    while !stalled && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+        stalled = says(&mut cx);
+    }
+    assert!(stalled, "it plays till the server stops, then says so");
+
+    pause(window, &mut cx);
+    assert!(!says(&mut cx), "paused, it waits for nothing");
+    let run = |cx: &mut VisualTestContext, command| {
+        TestAppContext::update(cx, |cx| api::run(Invocation::new(command), cx)).unwrap();
+        cx.run_until_parked();
+    };
+    run(&mut cx, "block.playback.next_frame");
+    assert!(!says(&mut cx), "nor stepping a frame on");
+    run(&mut cx, "block.playback.previous_frame");
+    assert!(!says(&mut cx), "or back");
+    run(&mut cx, "block.playback.play");
+    assert!(says(&mut cx), "playing, it waits again");
 }
