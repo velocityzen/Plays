@@ -330,8 +330,7 @@ pub const COMMANDS: &[Spec] = &[
     ])
     .keywords(&["pip", "float", "mini player"])
     .keys(on_mac(&["ctrl-cmd-p"], &[]))
-    // macOS's.
-    .only_if(|| cfg!(target_os = "macos")),
+    .only_if(crate::pip::supported),
     Spec::block(
         "block.picture_in_picture.on",
         "Enter Picture in Picture",
@@ -340,7 +339,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.picture_in_picture.on"])
     .keywords(&["pip", "float", "mini player"])
-    .only_if(|| cfg!(target_os = "macos")),
+    .only_if(crate::pip::supported),
     Spec::block(
         "block.picture_in_picture.off",
         "Exit Picture in Picture",
@@ -351,7 +350,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.picture_in_picture.off"])
     .keywords(&["pip", "float", "mini player", "close"])
-    .only_if(|| cfg!(target_os = "macos")),
+    .only_if(crate::pip::supported),
     Spec::block(
         "block.ui.toggle",
         "Show/Hide All",
@@ -576,13 +575,15 @@ pub const EVENTS: &[EventKind] = &[
         "block.picture_in_picture.on",
         "A block began playing in a small window floating above every app's.",
         &[],
-    ),
+    )
+    .only_if(crate::pip::supported),
     EventKind::block(
         "block.picture_in_picture.off",
         "A block plays in its block again, not in the small window.",
         &[],
     )
-    .causes(&["the small window's own buttons"]),
+    .causes(&["the small window's own buttons"])
+    .only_if(crate::pip::supported),
     EventKind::block(
         "block.console.on",
         "What a block's file is and how it plays showed over its picture.",

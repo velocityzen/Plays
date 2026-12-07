@@ -566,7 +566,7 @@ fn check_reach(feature: &str, cx: &mut TestAppContext) {
                 .get(scope)
                 .is_some_and(|specs| specs.contains_key(name))
         });
-        if wider && !spec.query && (spec.available)() {
+        if wider && !spec.query {
             wrong.extend(reach(&Case { feature, name }, cx));
         }
     }

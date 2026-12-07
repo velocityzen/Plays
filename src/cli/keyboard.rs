@@ -308,7 +308,8 @@ fn pages() -> Result<Vec<(String, String)>, String> {
          saying what it does so and with ⇧ too, and the table under it lists them. A key \
          without ⌘ or ⌃ is the one in its place here, whatever layout is on; ⌘ and ⌃ keys go \
          by the layout, as in other apps. On Linux, Ctrl stands for ⌘ and Alt for ⌥, full \
-         screen is F11 rather than ⌃⌘F, and picture in picture isn't there.\n",
+         screen is F11 rather than ⌃⌘F, and picture in picture isn't there, nor on macOS \
+         before 26.\n",
     );
     let mut files = Vec::new();
     for (held, bindings) in &held {

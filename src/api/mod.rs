@@ -210,12 +210,6 @@ fn run_now(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     })?;
     args::check(spec.id, spec.args, &invocation.args)?;
     spec.check_target(&invocation.target)?;
-    if !(spec.available)() {
-        return Err(Error::failed(format!(
-            "{} isn't on this system",
-            spec.title
-        )));
-    }
     if spec.query {
         return run_spec(spec, invocation, cx);
     }
@@ -381,7 +375,7 @@ pub fn can_run(command: &str, target: &Target, cx: &mut App) -> bool {
         registry::Scope::EveryBlock => !player_window::all::views(cx).is_empty(),
         registry::Scope::Block => target::block(target, cx).is_ok(),
     };
-    there && spec.check_target(target).is_ok() && (spec.available)()
+    there && spec.check_target(target).is_ok()
 }
 
 #[cfg(test)]

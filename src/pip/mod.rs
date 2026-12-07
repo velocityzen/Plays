@@ -1,4 +1,4 @@
-//! Native Picture in Picture, on macOS 12 and later: a block's video in the
+//! Native Picture in Picture, on macOS 26 and later: a block's video in the
 //! system's own floating window, over every app and Space, with its play,
 //! pause and skip buttons. Plays decodes the video itself, so the frames the
 //! block would show go to an `AVSampleBufferDisplayLayer`, one by one as they
@@ -26,7 +26,7 @@ mod os;
 #[path = "mod+linux.rs"]
 mod os;
 
-pub use os::{Pip, supported};
+pub use os::{Pip, supported, system};
 
 /// What the Picture in Picture window asks of its block, or says happened.
 // Only macOS's sends them, and reads the subtitles.

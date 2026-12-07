@@ -719,9 +719,7 @@ fn check(namespace: &str, cx: &mut TestAppContext) {
     });
     let settings = cx.update(|cx| cx.global::<Settings>().clone());
     let mut wrong = Vec::new();
-    // Those this system hasn't, as Picture in Picture off macOS, aren't run.
-    let specs =
-        all().filter(|spec| spec.namespace() == namespace && !spec.query && (spec.available)());
+    let specs = all().filter(|spec| spec.namespace() == namespace && !spec.query);
     for spec in specs {
         if NOT_RUN.iter().any(|&(id, _)| id == spec.id) {
             assert!(spec.tells.is_empty(), "{} isn't run to hear it", spec.id);
@@ -788,13 +786,23 @@ fn every_namespace_that_changes_anything_is_checked() {
         .map(Spec::namespace)
         .collect();
     changing.dedup();
-    assert_eq!(changing, CHECKED);
+    // The command line's isn't there off macOS, which has none to install.
+    let here: Vec<&str> = CHECKED
+        .iter()
+        .copied()
+        .filter(|namespace| cfg!(target_os = "macos") || *namespace != "cli")
+        .collect();
+    assert_eq!(changing, here);
 }
 
 #[test]
 fn what_cant_be_heard_here_is_said_and_why() {
     for (id, event, why) in NOT_HEARD {
-        let spec = find(id).expect("a command");
+        // Picture in Picture's aren't there on a system without it.
+        let Some(spec) = find(id) else {
+            assert!(id.contains("picture_in_picture"), "{id} is a command");
+            continue;
+        };
         assert!(spec.tells.contains(&event), "{id} says it tells {event}");
         assert!(why.len() > 10);
     }

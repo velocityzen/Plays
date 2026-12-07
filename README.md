@@ -52,7 +52,7 @@ GPU-accelerated UI framework.
 - Controls that fade while playing; each panel can be hidden
 - Video only (`H`): no panel, nor the window's own buttons
 - Frosted, glass, glow, tint or plain overlays
-- Picture in Picture (macOS 12 and later)
+- Picture in Picture (macOS 26 and later)
 
 ### Picture
 

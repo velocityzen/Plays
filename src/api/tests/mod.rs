@@ -157,7 +157,6 @@ fn describes_each_command() {
             "returns": null,
             "tells": ["block.playback.seeked", "block.playback.chapter_changed"],
             "query": false,
-            "available": true,
         })
     );
     let play = find("block.playback.play_pause").unwrap().describe();
@@ -608,12 +607,14 @@ fn each_kind_of_error_comes_back(cx: &mut TestAppContext) {
         ),
         Err(Error::not_found("device", "tv"))
     );
-    // Picture in Picture is macOS's.
+    // Picture in Picture's isn't one where the system hasn't it.
     let pip = run_now(Invocation::new("block.picture_in_picture.toggle"), &mut cx);
-    if !cfg!(target_os = "macos") {
+    if !crate::pip::supported() {
         assert_eq!(
             pip,
-            Err(Error::failed("Picture in Picture isn't on this system"))
+            Err(Error::NoSuchCommand {
+                command: "block.picture_in_picture.toggle".into()
+            })
         );
     }
 }

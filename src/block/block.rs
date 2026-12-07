@@ -686,17 +686,6 @@ impl Block {
             cx.emit(BlockEvent::PictureInPicture(false));
             return;
         }
-        if !crate::pip::supported() {
-            self.note(
-                if cfg!(target_os = "macos") {
-                    "Picture in Picture needs macOS 12 or later"
-                } else {
-                    "No Picture in Picture on this system"
-                },
-                cx,
-            );
-            return;
-        }
         if self.casts_picture() {
             self.note("The picture plays on the device it casts to", cx);
             return;

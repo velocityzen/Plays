@@ -12,6 +12,11 @@ pub fn supported() -> bool {
     false
 }
 
+/// The system, as a note names it.
+pub fn system() -> String {
+    "this system".into()
+}
+
 /// Stands in for macOS's, which this system doesn't have.
 pub struct Pip;
 
@@ -30,6 +35,10 @@ impl Pip {
     pub fn update(&mut self, _playback: Playback) {}
 
     pub fn start_when_possible(&mut self) -> bool {
+        false
+    }
+
+    pub fn has_shown(&self) -> bool {
         false
     }
 

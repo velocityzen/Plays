@@ -1310,10 +1310,18 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
     let opened = testing::wait_until(&mut cx, |cx| enabled("block.playback.play_pause", cx));
     assert!(opened, "a file to play");
     assert!(enabled("block.close", &mut cx));
+    // Where the system has Picture in Picture, macOS 26 and later.
     assert_eq!(
         enabled("block.picture_in_picture.toggle", &mut cx),
-        cfg!(target_os = "macos")
+        crate::pip::supported()
     );
+    let listed = TestAppContext::update(&cx, |cx| {
+        let items = every_item(&menus(cx));
+        items
+            .iter()
+            .any(|(name, _, _)| name == "Picture in Picture")
+    });
+    assert_eq!(listed, crate::pip::supported());
 
     assert!(!checked("Loop", &mut cx));
     cx.dispatch_action(Run::command("block.playback.loop.toggle"));

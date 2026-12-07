@@ -17,6 +17,9 @@ pub struct EventKind {
     /// What tells it besides the commands that say they do, if anything:
     /// a file playing to its end, say.
     pub causes: &'static [&'static str],
+    /// Whether this system can tell it: where it can't, it isn't one, as
+    /// the commands that tell it aren't.
+    pub available: fn() -> bool,
 }
 
 /// Who hears an event, and so which ids its payload starts with.
@@ -88,6 +91,7 @@ impl EventKind {
             heard,
             fields,
             causes: &[],
+            available: || true,
         }
     }
 
@@ -141,13 +145,20 @@ impl EventKind {
         self.causes = causes;
         self
     }
+
+    pub const fn only_if(mut self, available: fn() -> bool) -> Self {
+        self.available = available;
+        self
+    }
 }
 
-/// Every event, with its namespace, in the commands' order.
+/// Every event this system can tell, with its namespace, in the commands'
+/// order.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static EventKind)> {
     commands::EVENTS
         .iter()
         .flat_map(|&(namespace, kinds)| kinds.iter().map(move |kind| (namespace, kind)))
+        .filter(|(_, kind)| (kind.available)())
 }
 
 /// The event `name`.

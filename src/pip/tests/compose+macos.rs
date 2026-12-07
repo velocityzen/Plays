@@ -502,7 +502,7 @@ fn any_frame_is_made_as_its_steps_make_it_within_a_code(tc: TestCase) {
 fn a_blue_at_bt2020s_edge_is_reshaped_as_on_the_cpu() {
     // Its green is what's left of its light's thousands of nits taken
     // from each other: PQ's light as ST 2084 writes it was a few bits out
-    // in f32, which put the GPU's luma 14 codes from the CPU's (MM-805).
+    // in f32, which put the GPU's luma 14 codes from the CPU's.
     let format = kCVPixelFormatType_420YpCbCr10BiPlanarFullRange;
     let Layout::Planes16(ycc) = layout(format, false) else {
         unreachable!("biplanar")

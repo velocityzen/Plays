@@ -74,6 +74,31 @@ fn each_event_is_named_in_its_namespace_as_commands_are() {
 }
 
 #[test]
+fn an_event_this_system_cant_tell_isnt_there() {
+    for (_, kinds) in commands::EVENTS {
+        for kind in kinds.iter() {
+            assert_eq!(
+                find(kind.name).is_some(),
+                (kind.available)(),
+                "{}",
+                kind.name
+            );
+        }
+    }
+    // Picture in Picture's, macOS 26 and later's, as its commands.
+    for name in [
+        "block.picture_in_picture.on",
+        "block.picture_in_picture.off",
+    ] {
+        assert_eq!(find(name).is_some(), crate::pip::supported(), "{name}");
+        assert_eq!(
+            find(name).is_some(),
+            api::find("block.picture_in_picture.toggle").is_some()
+        );
+    }
+}
+
+#[test]
 fn each_event_is_told_by_a_command_or_says_what_else_tells_it() {
     for (_, kind) in all() {
         assert!(

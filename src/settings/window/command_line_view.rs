@@ -66,7 +66,7 @@ impl Pane for CommandLinePane {
             );
         }
         // Elsewhere, Plays is installed where the system keeps programs.
-        if api::find("cli.install").is_some_and(|spec| (spec.available)()) {
+        if api::find("cli.install").is_some() {
             rows.push(row(
                 "Command line tool",
                 Some("Links plays into /usr/local/bin, where a terminal finds it.".into()),

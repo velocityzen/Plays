@@ -39,3 +39,16 @@ fn a_cue_laid_out_is_told_from_the_next_one() {
     assert!(!same_cues(&laid, &[]));
     assert!(!same_cues(&laid, &[laid[0].clone(), next]));
 }
+
+#[test]
+fn never_ready_with_a_frame_shown_says_the_system_cant() {
+    assert_eq!(
+        never_ready(true, "macOS 26.1"),
+        "macOS 26.1 can't show Plays' video in Picture in Picture"
+    );
+    assert_eq!(
+        never_ready(false, "macOS 26.1"),
+        "Picture in Picture couldn't open",
+        "with no frame to show yet"
+    );
+}

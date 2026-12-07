@@ -50,7 +50,7 @@ use crate::player_window::PlayerWindowHandle;
 use crate::screens::blackout::POLL as BLACKOUT_POLL;
 use crate::screens::{self, blackout};
 use crate::settings::window::SettingsView;
-use crate::settings::{FloatOnTop, FullScreen, PanelLook, Save, Settings};
+use crate::settings::{ControlsVisibility, FloatOnTop, FullScreen, PanelLook, Save, Settings};
 use crate::testing::{
     self, OPEN_WAIT, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
 };
@@ -525,8 +525,11 @@ fn panels_over_the_video_show_it_through_them_as_settings_say(cx: &mut TestAppCo
     let view = window
         .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
         .unwrap();
-    // Paused, its controls show.
+    // Its controls shown always, wherever the mouse is.
     view.update(&mut cx, |view, _| view.pause());
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.controls = ControlsVisibility::Always)
+    });
     let seek = find(&mut cx, "seek");
 
     for look in [

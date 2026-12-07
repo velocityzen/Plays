@@ -1,6 +1,6 @@
 # Keyboard
 
-The keys commands start out with, where they are on a Mac's keyboard, as `plays actions --keyboard docs` draws them; Settings → Hotkeys changes them. There's a drawing for the keys alone and for each of ⌘, ⌥ and ⌃ held with them, each key saying what it does so and with ⇧ too, and the table under it lists them. A key without ⌘ or ⌃ is the one in its place here, whatever layout is on; ⌘ and ⌃ keys go by the layout, as in other apps. On Linux, Ctrl stands for ⌘ and Alt for ⌥, full screen is F11 rather than ⌃⌘F, and picture in picture isn't there.
+The keys commands start out with, where they are on a Mac's keyboard, as `plays actions --keyboard docs` draws them; Settings → Hotkeys changes them. There's a drawing for the keys alone and for each of ⌘, ⌥ and ⌃ held with them, each key saying what it does so and with ⇧ too, and the table under it lists them. A key without ⌘ or ⌃ is the one in its place here, whatever layout is on; ⌘ and ⌃ keys go by the layout, as in other apps. On Linux, Ctrl stands for ⌘ and Alt for ⌥, full screen is F11 rather than ⌃⌘F, and picture in picture isn't there, nor on macOS before 26.
 
 ## Alone, and with ⇧
 

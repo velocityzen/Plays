@@ -81,13 +81,14 @@ fn item(command: &'static str, state: &MenuState) -> MenuItem {
     MenuItem::action(title, Run::command(command)).checked(state.is_on(command))
 }
 
-/// Items for `commands`, a separator for each empty one.
+/// Items for `commands`, a separator for each empty one; none for one
+/// this system hasn't, as Picture in Picture before macOS 26.
 fn items(commands: &[&'static str], state: &MenuState) -> Vec<MenuItem> {
     commands
         .iter()
-        .map(|&command| match command {
-            "" => MenuItem::separator(),
-            command => item(command, state),
+        .filter_map(|&command| match command {
+            "" => Some(MenuItem::separator()),
+            command => api::find(command).map(|_| item(command, state)),
         })
         .collect()
 }
@@ -101,11 +102,10 @@ fn plays_menu(state: &MenuState) -> Menu {
             "app.check_for_updates",
             "",
             "app.settings.open",
+            "cli.install",
         ],
         state,
     );
-    let install = api::find("cli.install").filter(|spec| (spec.available)());
-    items.extend(install.map(|spec| item(spec.id, state)));
     items.extend([
         MenuItem::separator(),
         MenuItem::os_submenu("Services", SystemMenuType::Services),

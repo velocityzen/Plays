@@ -96,3 +96,23 @@ fn whats_filled_and_showing_over_the_video_is_what_covers_it() {
     // No view draws these, so they're in no window.
     assert!(hosting_window(&video).is_none());
 }
+
+#[test]
+fn picture_in_picture_is_there_from_macos_26() {
+    for major in [12, 14, 15] {
+        assert!(!shows_its_own_frames(major), "macOS {major}");
+    }
+    // 16 is what 26 says it is to apps built for the ones before.
+    for major in [16, 26, 27] {
+        assert!(shows_its_own_frames(major), "macOS {major}");
+    }
+}
+
+#[test]
+fn the_system_is_named_as_apple_names_it() {
+    assert_eq!(named(15, 7, 5), "macOS 15.7.5");
+    assert_eq!(named(15, 7, 0), "macOS 15.7");
+    assert_eq!(named(26, 0, 0), "macOS 26");
+    assert_eq!(named(26, 0, 1), "macOS 26.0.1");
+    assert!(system().starts_with("macOS "), "{}", system());
+}

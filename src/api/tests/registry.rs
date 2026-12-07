@@ -4,6 +4,27 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::api::events::kinds;
 
+/// Every command written, whether this system has what it does or not.
+fn written() -> impl Iterator<Item = &'static Spec> {
+    commands::ALL.iter().flat_map(|commands| commands.iter())
+}
+
+#[test]
+fn a_command_this_system_cant_run_isnt_there() {
+    for spec in written() {
+        assert_eq!(find(spec.id).is_some(), (spec.available)(), "{}", spec.id);
+    }
+    // Picture in Picture's where it has it, on macOS 26 and later.
+    for id in [
+        "block.picture_in_picture.toggle",
+        "block.picture_in_picture.on",
+        "block.picture_in_picture.off",
+    ] {
+        assert_eq!(find(id).is_some(), crate::pip::supported(), "{id}");
+    }
+    assert_eq!(find("cli.install").is_some(), cfg!(target_os = "macos"));
+}
+
 #[test]
 fn a_windows_command_for_its_blocks_has_its_twin_for_every_window() {
     let window = find("window.playback.play_pause").unwrap();
@@ -93,7 +114,9 @@ fn every_id_written_is_a_commands_or_an_events_or_their_namespace() {
     for file in &files {
         let text = fs::read_to_string(file).unwrap();
         for id in ids_in(&text) {
+            // Those this system hasn't are written all the same.
             let known = find(id).is_some()
+                || written().any(|spec| spec.id == id)
                 || all().any(|spec| spec.namespace() == id)
                 || kinds::find(id).is_some()
                 || NOT_IDS.iter().any(|&(not, _)| not == id);

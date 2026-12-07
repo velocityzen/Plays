@@ -51,7 +51,7 @@ use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_media::{
     CMFormatDescription, CMSampleTimingInfo, CMTimebase, kCMTimeInvalid, kCMTimeZero,
 };
-use objc2_foundation::NSError;
+use objc2_foundation::{NSError, NSProcessInfo};
 use objc2_quartz_core::{CALayer, CATransaction, CATransform3DIdentity};
 use parking_lot::Mutex;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -91,15 +91,47 @@ fn close(a: CGRect, b: CGRect) -> bool {
     .all(|(a, b)| (a - b).abs() < 0.5)
 }
 
-/// Whether this Mac can show Picture in Picture of sample buffers: macOS 12
-/// and later.
+/// Whether this Mac can show Picture in Picture of sample buffers, the
+/// frames Plays decodes itself: macOS 26 and later. AVKit says it can from
+/// macOS 12, but before 26 it never gets ready to, letting only iOS show
+/// such frames then; where it can't, Plays has no Picture in Picture.
 pub fn supported() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(|| {
-        AnyClass::get(c"AVPictureInPictureControllerContentSource").is_some()
+        let major = NSProcessInfo::processInfo()
+            .operatingSystemVersion()
+            .majorVersion;
+        shows_its_own_frames(major)
+            && AnyClass::get(c"AVPictureInPictureControllerContentSource").is_some()
             // SAFETY: a class method without arguments.
             && unsafe { AVPictureInPictureController::isPictureInPictureSupported() }
     })
+}
+
+/// Whether macOS `major` shows Picture in Picture of sample buffers: 26 and
+/// later, which says it's 16 to apps built for the ones before.
+fn shows_its_own_frames(major: isize) -> bool {
+    major >= 26 || major == 16
+}
+
+/// This Mac's system, as a note names it: "macOS 15.7.5".
+pub fn system() -> String {
+    let version = NSProcessInfo::processInfo().operatingSystemVersion();
+    let (major, minor, patch) = (
+        version.majorVersion,
+        version.minorVersion,
+        version.patchVersion,
+    );
+    named(major, minor, patch)
+}
+
+/// macOS `major`.`minor`.`patch`, as Apple names it: no ".0" at the end.
+fn named(major: isize, minor: isize, patch: isize) -> String {
+    match (minor, patch) {
+        (0, 0) => format!("macOS {major}"),
+        (_, 0) => format!("macOS {major}.{minor}"),
+        _ => format!("macOS {major}.{minor}.{patch}"),
+    }
 }
 
 /// What the delegate shares with the block.
@@ -172,6 +204,9 @@ pub struct Pip {
     turning: Turning,
     /// `startPictureInPicture` was called.
     asked: bool,
+    /// A frame went to the layer, as AVKit needs before it can open the
+    /// window.
+    has_shown: bool,
     /// The layer's own layer showing the video, kept once AVKit is asked
     /// to start: it moves to the window, and back.
     video: Option<Retained<CALayer>>,
@@ -193,7 +228,7 @@ impl Pip {
         live: bool,
         events: UnboundedSender<PipEvent>,
     ) -> Result<Self> {
-        ensure!(supported(), "Picture in Picture needs macOS 12 or later");
+        ensure!(supported(), "Picture in Picture needs macOS 26 or later");
         let view = ns_view(window).context("the window has no view")?;
         let superlayer = view.layer().context("the window's view has no layer")?;
         // SAFETY: made on the main thread, as AVFoundation's layers are.
@@ -243,6 +278,7 @@ impl Pip {
             developing: None,
             turning: Turning::Unknown,
             asked: false,
+            has_shown: false,
             video: None,
             lookout: Lookout::default(),
             fitting: Fitting::default(),
@@ -294,9 +330,15 @@ impl Pip {
                 buffer
             }
         };
-        if let Err(err) = self.enqueue(&buffer) {
-            log::warn!("Picture in Picture: {err:#}");
+        match self.enqueue(&buffer) {
+            Ok(()) => self.has_shown = true,
+            Err(err) => log::warn!("Picture in Picture: {err:#}"),
         }
+    }
+
+    /// Whether a frame has gone to the layer.
+    pub fn has_shown(&self) -> bool {
+        self.has_shown
     }
 
     /// Keep the window's buttons and progress with playback.

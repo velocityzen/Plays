@@ -19,7 +19,7 @@ use super::block::PictureInPicture;
 use super::block_view::{BlockView, BlockViewEvent};
 use crate::block::framing::Framing;
 use crate::media::Picture;
-use crate::pip::{Pip, PipEvent, Playback, Subtitles};
+use crate::pip::{self, Pip, PipEvent, Playback, Subtitles};
 use crate::settings::{Settings, SubtitleStyle};
 use crate::ui::theme::Theme;
 
@@ -82,7 +82,7 @@ impl BlockView {
             Ok(pip) => pip,
             Err(err) => {
                 log::warn!("Picture in Picture: {err:#}");
-                self.failed_to_open(cx);
+                self.failed_to_open(COULD_NOT_OPEN.into(), cx);
                 return;
             }
         };
@@ -121,12 +121,12 @@ impl BlockView {
         self.pump_pip(window, cx);
     }
 
-    /// Picture in Picture couldn't open, as its block says.
-    fn failed_to_open(&mut self, cx: &mut Context<Self>) {
+    /// Picture in Picture couldn't open, as its block says: `why`.
+    fn failed_to_open(&mut self, why: String, cx: &mut Context<Self>) {
         self.close_picture_in_picture(cx);
         self.block.update(cx, |block, cx| {
             block.set_picture_in_picture(PictureInPicture::Closed, cx);
-            block.note("Picture in Picture couldn't open", cx);
+            block.note(why, cx);
         });
     }
 
@@ -164,8 +164,11 @@ impl BlockView {
         }
         session.pip.update(playback);
         if !session.pip.start_when_possible() && session.asked_at.elapsed() > START_WITHIN {
-            log::warn!("Picture in Picture never became possible");
-            self.failed_to_open(cx);
+            let (shown, system) = (session.pip.has_shown(), pip::system());
+            log::warn!(
+                "Picture in Picture never became possible on {system}, a frame shown: {shown}"
+            );
+            self.failed_to_open(never_ready(shown, &system), cx);
             return None;
         }
         Some(wait)
@@ -278,11 +281,25 @@ impl BlockView {
             }
             PipEvent::Failed(why) => {
                 log::warn!("Picture in Picture couldn't start: {why}");
-                self.failed_to_open(cx);
+                self.failed_to_open(COULD_NOT_OPEN.into(), cx);
             }
             PipEvent::Restore => bring_back(window, cx),
         }
         cx.notify();
+    }
+}
+
+/// What a block says where Picture in Picture didn't open.
+const COULD_NOT_OPEN: &str = "Picture in Picture couldn't open";
+
+/// What a block says where AVKit never got ready to open the window on
+/// `system`: with a frame in the layer, as it wants, the system can't show
+/// what Plays decodes itself there (`pip::supported`).
+fn never_ready(shown: bool, system: &str) -> String {
+    if shown {
+        format!("{system} can't show Plays' video in Picture in Picture")
+    } else {
+        COULD_NOT_OPEN.into()
     }
 }
 

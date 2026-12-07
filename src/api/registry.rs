@@ -146,7 +146,8 @@ pub struct Spec {
     /// keys, and doesn't count as one run between two others, as Go Back
     /// One Window's walk sees them.
     pub query: bool,
-    /// Whether this system has what it does.
+    /// Whether this system has what it does: where it hasn't, it isn't
+    /// registered.
     pub available: fn() -> bool,
     /// Whether it's for working on Plays itself, in debug builds only, and
     /// so left out of the command reference.
@@ -430,10 +431,10 @@ impl Spec {
             })
     }
 
-    /// Whether it can be given keys: it changes something, needs no
-    /// arguments or target, and this system has what it does.
+    /// Whether it can be given keys: it changes something, and needs no
+    /// arguments or target.
     pub fn takes_keys(&self) -> bool {
-        !self.query && self.args.is_empty() && !self.needs_target && (self.available)()
+        !self.query && self.args.is_empty() && !self.needs_target
     }
 
     /// Whether `target` names what it can act on: nothing, for the app's
@@ -467,7 +468,6 @@ impl Spec {
             "returns": self.returns,
             "tells": self.tells,
             "query": self.query,
-            "available": (self.available)(),
         })
     }
 }
@@ -479,6 +479,9 @@ static ALL: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     let mut specs: Vec<Spec> = commands::ALL
         .iter()
         .flat_map(|commands| commands.iter())
+        // One this system can't run isn't there at all: not in menus,
+        // keys, Lua or the command line.
+        .filter(|spec| (spec.available)())
         .flat_map(|spec| iter::once(*spec).chain(spec.twin()))
         .collect();
     let mut namespaces: Vec<&str> = Vec::new();
