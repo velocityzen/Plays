@@ -1262,6 +1262,9 @@ fn a_block_alone_expands_to_full_screen_while_it_floats(cx: &mut TestAppContext)
     double_click(&mut cx, "block-0");
     assert!(!full_screen(&mut cx), "and another comes back");
 
+    // A click on the picture put the mouse to rest: it moves back for the
+    // controls.
+    hover(&mut cx, "block-0");
     click(&mut cx, "maximize");
     assert!(full_screen(&mut cx), "so does the button");
     click(&mut cx, "maximize");

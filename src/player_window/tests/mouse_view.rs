@@ -1,6 +1,7 @@
 use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, px, size};
 
 use super::open;
+use crate::api::{self, Invocation};
 use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{self, find};
 use crate::ui::theme::motion::MOUSE_IDLE;
@@ -105,4 +106,46 @@ fn showing_video_only_the_traffic_lights_stay_gone_as_the_mouse_moves(cx: &mut T
     assert!(!shown_as_moved(&mut cx, 240.), "nor as it moves again");
     video_only(false, &mut cx);
     assert!(shown_as_moved(&mut cx, 260.), "back");
+}
+
+#[gpui::test]
+fn the_traffic_lights_follow_the_mouse_playing_or_paused_but_stay_in_an_empty_window(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        (window.view())
+            .read_with(cx, |view, _| view.traffic_lights_shown)
+            .unwrap()
+    };
+    let move_to = |cx: &mut VisualTestContext, x: f32| {
+        cx.simulate_mouse_move(point(px(x), px(100.)), None, Modifiers::none());
+        cx.run_until_parked();
+    };
+    mouse_out(&mut cx);
+    assert!(shown(&mut cx), "empty, the mouse gone");
+
+    open(window, &mut cx, &["clip.mp4"], true);
+    for state in ["playing", "paused"] {
+        move_to(&mut cx, 200.);
+        assert!(shown(&mut cx), "{state}, the mouse in");
+        mouse_out(&mut cx);
+        assert!(!shown(&mut cx), "{state}, the mouse gone");
+        move_to(&mut cx, 220.);
+        assert!(shown(&mut cx), "{state}, back");
+        cx.executor().advance_clock(MOUSE_IDLE * 2);
+        cx.run_until_parked();
+        assert!(!shown(&mut cx), "{state}, the mouse resting");
+
+        let block =
+            (window.read_with(&cx, |player_window, _| player_window.blocks[0].clone())).unwrap();
+        let name = block.read_with(&cx, |block, _| block.id().to_string());
+        TestAppContext::update(&cx, |cx| {
+            api::run(Invocation::new("block.playback.pause").on_block(name), cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
 }

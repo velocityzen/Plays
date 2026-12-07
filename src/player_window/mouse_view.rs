@@ -68,6 +68,16 @@ impl PlayerWindowView {
         }
     }
 
+    /// The picture was clicked: the mouse counts as resting from now on,
+    /// as if it had rested `MOUSE_IDLE`, until it moves.
+    pub(super) fn mouse_rests(&mut self, cx: &mut Context<Self>) {
+        if self.mouse.inside && !self.mouse.idle {
+            self.mouse.idle = true;
+            self.mouse.resizing = false;
+            self.blocks_changed(cx);
+        }
+    }
+
     fn mouse_left(&mut self, cx: &mut Context<Self>) {
         if self.mouse.inside {
             self.mouse.inside = false;
@@ -109,7 +119,7 @@ impl PlayerWindowView {
     }
 
     /// Once the mouse has rested for `MOUSE_IDLE`, take it as gone from
-    /// playing blocks: their controls fade, and the pointer hides over them.
+    /// the blocks: their controls fade, and the pointer hides over them.
     fn watch_idle(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut wait = MOUSE_IDLE;
@@ -142,9 +152,9 @@ impl PlayerWindowView {
         .detach();
     }
 
-    /// Like the controls, the traffic lights fade out while something plays
-    /// and the mouse is away from the window or resting; they're gone while
-    /// it shows video only.
+    /// Like the controls, the traffic lights fade out while the mouse is
+    /// away from the window or resting, but for an empty window; they're
+    /// gone while it shows video only.
     pub(super) fn update_traffic_lights(&mut self, window: &Window, cx: &Context<Self>) {
         // The screensaver hides them too.
         let show = !self.player_window.read(cx).video_only
@@ -157,7 +167,7 @@ impl PlayerWindowView {
                         .iter()
                         .any(|slot| slot.view.read(cx).over_bars())))
                 || cx.global::<Settings>().controls == ControlsVisibility::Always
-                || !self.player_window.read(cx).any_playing(cx));
+                || self.player_window.read(cx).blocks.is_empty());
         if show != self.traffic_lights_shown {
             self.traffic_lights_shown = show;
             let fades = Fades::get(cx);

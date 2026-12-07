@@ -41,6 +41,9 @@ pub enum BlockViewEvent {
     Activate,
     /// It was clicked: it's the block Go Back One Block comes back to.
     Pressed,
+    /// Its picture was clicked once: the mouse counts as resting, so the
+    /// bars and the pointer go until it moves.
+    PictureClicked,
     /// It started or stopped showing what's behind the window where its
     /// video is see-through (`BlockView::see_through`).
     SeeThrough,
@@ -352,10 +355,12 @@ impl BlockView {
     }
 
     fn on_surface_click(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        // A single click only makes the block the one shortcuts go to (on
-        // mouse down); a double click expands it.
-        if event.click_count() == 2 {
-            self.send("block.zoom", serde_json::Value::Null, cx);
+        // A single click makes the block the one shortcuts go to (on mouse
+        // down) and puts the mouse to rest; a double click expands it.
+        match event.click_count() {
+            1 => cx.emit(BlockViewEvent::PictureClicked),
+            2 => self.send("block.zoom", serde_json::Value::Null, cx),
+            _ => {}
         }
     }
 
@@ -459,14 +464,11 @@ impl BlockView {
         let framing = block.framing_for(info.as_deref());
         let has_video = player.frame().is_some();
         let casting = block.casts_picture();
-        let pinned = self.bars_pinned(block, settings.controls == ControlsVisibility::Always)
-            || self.layout.resizing;
-        // A resting mouse counts as gone, unless it rests on the bars; and
-        // the pointer hides over the picture until it moves.
+        let pinned = self.pinned(block, cx);
+        // A resting mouse counts as gone, unless it rests on the bars.
         let layout = self.layout;
         let mouse_in_window = layout.mouse_in_window && (!layout.mouse_idle || self.over_bars());
-        let hide_pointer =
-            layout.mouse_in_window && layout.mouse_idle && !self.over_bars() && !pinned;
+        let hide_pointer = self.hides_pointer(pinned);
         // A stream that has started and then stalls; opening has its own message.
         let stalled = !casting
             && player.is_buffering()
@@ -677,11 +679,27 @@ impl BlockView {
         }
     }
 
-    /// Whether the header and controls show wherever the mouse is: `always`,
-    /// as Settings says, or while something on them is in use, or while it
-    /// isn't playing.
-    fn bars_pinned(&self, block: &Block, always: bool) -> bool {
-        always || self.controls.in_use() || !block.is_playing() || block.player().error().is_some()
+    /// Whether the header and controls show wherever the mouse is: always,
+    /// as Settings says, or while something on them is in use, it has gone
+    /// wrong, or its window is being resized. Otherwise they follow the
+    /// mouse, playing or not.
+    fn pinned(&self, block: &Block, cx: &App) -> bool {
+        cx.global::<Settings>().controls == ControlsVisibility::Always
+            || self.controls.in_use()
+            || block.player().error().is_some()
+            || self.layout.resizing
+    }
+
+    /// Whether the pointer hides over the block: the mouse rests in the
+    /// window, off the bars, as they aren't `pinned`, until it moves.
+    fn hides_pointer(&self, pinned: bool) -> bool {
+        let layout = self.layout;
+        layout.mouse_in_window && layout.mouse_idle && !self.over_bars() && !pinned
+    }
+
+    #[cfg(test)]
+    pub fn pointer_hidden(&self, cx: &App) -> bool {
+        self.hides_pointer(self.pinned(self.block.read(cx), cx))
     }
 
     /// What the picture shows on, filling the block: a double click on it

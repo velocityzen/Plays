@@ -9,7 +9,7 @@ use gpui::{
 use crate::api::{self, Invocation};
 use crate::block::BlockView;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{PanelLook, Save, Settings, VideoFit};
+use crate::settings::{ControlsVisibility, PanelLook, Save, Settings, VideoFit};
 use crate::testing::{
     self, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
@@ -57,6 +57,23 @@ fn playing(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
     assert!(started, "it plays");
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     (window, cx)
+}
+
+/// Pause the window's first block, as its keys do, the mouse where it is.
+fn pause(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
+    let block = window
+        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let name = block.read_with(cx, |block, _| block.id().to_string());
+    TestAppContext::update(cx, |cx| {
+        api::run(Invocation::new("block.playback.pause").on_block(name), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        !block.read_with(cx, |block, _| block.is_playing()),
+        "paused"
+    );
 }
 
 /// How far in the controls are: their panel's opacity under the seek bar,
@@ -124,15 +141,13 @@ fn showing_video_only_fades_all_over_the_video_out_and_back(cx: &mut TestAppCont
             .unwrap();
         cx.run_until_parked();
     };
-    // Paused, the bars show wherever the mouse is.
+    // Shown always, the bars show wherever the mouse is.
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
-    let name = block.read_with(&cx, |block, _| block.id().to_string());
-    TestAppContext::update(&cx, |cx| {
-        api::run(Invocation::new("block.playback.pause").on_block(name), cx)
-    })
-    .unwrap();
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.controls = ControlsVisibility::Always)
+    });
     cx.run_until_parked();
     assert_eq!(controls_in(&mut cx), 1.);
 
@@ -345,7 +360,7 @@ fn a_resting_block_is_drawn_for_each_frame_as_all_over_its_video_fades(cx: &mut 
 }
 
 #[gpui::test]
-fn a_playing_blocks_bars_are_drawn_only_while_they_can_show(cx: &mut TestAppContext) {
+fn a_blocks_bars_are_drawn_only_while_they_can_show_playing_or_paused(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |player_window, _, cx| {
@@ -374,19 +389,62 @@ fn a_playing_blocks_bars_are_drawn_only_while_they_can_show(cx: &mut TestAppCont
     rest(&mut cx);
     assert_eq!(drawn(&mut cx), NONE, "resting off them");
 
-    // Paused, they're drawn wherever the mouse is.
-    let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
-        .unwrap();
-    let name = block.read_with(&cx, |block, _| block.id().to_string());
-    TestAppContext::update(&cx, |cx| {
-        api::run(Invocation::new("block.playback.pause").on_block(name), cx)
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(drawn(&mut cx), BARS, "paused");
+    // Paused from the keys, they follow the mouse as they do playing: not
+    // drawn till it moves.
+    pause(window, &mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "paused, the mouse resting");
+    move_to(&mut cx, middle);
+    assert_eq!(drawn(&mut cx), BARS, "paused, the mouse over it");
+    rest(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "paused, the mouse resting again");
+    move_to(&mut cx, middle + point(px(5.), px(5.)));
     mouse_out(&mut cx);
-    assert_eq!(drawn(&mut cx), BARS, "paused, the mouse gone");
+    assert_eq!(drawn(&mut cx), NONE, "paused, the mouse gone");
+
+    // Shown always, they're drawn wherever the mouse is.
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.controls = ControlsVisibility::Always)
+    });
+    assert_eq!(drawn(&mut cx), BARS, "shown always");
+}
+
+#[gpui::test]
+fn a_click_on_the_picture_hides_the_bars_and_the_pointer_till_the_mouse_moves(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = playing(cx);
+    let view = (window.view())
+        .read_with(&cx, |view, _| view.views()[0].clone())
+        .unwrap();
+    let pointer_hidden =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.pointer_hidden(cx));
+    let middle = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
+    let click = |cx: &mut VisualTestContext| {
+        cx.simulate_click(middle, Modifiers::none());
+        cx.run_until_parked();
+    };
+    for state in ["playing", "paused"] {
+        move_to(&mut cx, middle);
+        assert_eq!(drawn(&mut cx), BARS, "{state}");
+        assert!(!pointer_hidden(&mut cx), "{state}: the pointer shows");
+        click(&mut cx);
+        assert_eq!(drawn(&mut cx), NONE, "{state}, clicked");
+        assert!(
+            pointer_hidden(&mut cx),
+            "{state}, clicked: the pointer hides"
+        );
+        move_to(&mut cx, middle + point(px(5.), px(5.)));
+        assert_eq!(drawn(&mut cx), BARS, "{state}, moved");
+        assert!(!pointer_hidden(&mut cx), "{state}, moved: the pointer back");
+        pause(window, &mut cx);
+    }
+
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.controls = ControlsVisibility::Always)
+    });
+    click(&mut cx);
+    assert_eq!(drawn(&mut cx), BARS, "shown always, they stay");
+    assert!(!pointer_hidden(&mut cx), "and so does the pointer");
 }
 
 #[gpui::test]

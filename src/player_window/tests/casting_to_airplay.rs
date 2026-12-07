@@ -20,7 +20,7 @@ use crate::cast::{AppPairings, Casting, Pairings, Protocol};
 use crate::media::output::DeviceInfo;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;
-use crate::testing::{self, click, press, shows};
+use crate::testing::{self, click, hover, press, shows};
 
 const PIN: &str = "4321";
 
@@ -125,6 +125,8 @@ fn rates(tv: &FakeReceiver) -> Vec<f64> {
 
 /// Pick the TV from the block's cast menu.
 fn pick(cx: &mut VisualTestContext) {
+    // The mouse over the block, for its controls.
+    hover(cx, "block-0");
     click(cx, "cast");
     click(cx, "cast-0");
 }
