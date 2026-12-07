@@ -40,6 +40,7 @@ pub(super) fn session(shared: &Shared) -> Session<'_> {
         seek_target: None,
         settled: true,
         scrub: false,
+        pressed: false,
         start_offset: None,
     }
 }

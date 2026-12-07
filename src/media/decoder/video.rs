@@ -569,14 +569,16 @@ impl VideoDecoder {
                 .is_some_and(|target| pts + self.frame_duration <= target);
             if session.scrub {
                 // The first frame on the way shows at once, then one now and
-                // then; the one asked for ends it.
+                // then, but for the press that starts a drag; the one asked
+                // for ends it.
                 if self.reached {
                     continue;
                 }
                 if before_target {
-                    if self
-                        .shown
-                        .is_some_and(|shown| shown.elapsed() < SCRUB_SHOWS_EVERY)
+                    if session.pressed
+                        || self
+                            .shown
+                            .is_some_and(|shown| shown.elapsed() < SCRUB_SHOWS_EVERY)
                     {
                         continue;
                     }

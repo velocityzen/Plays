@@ -1656,8 +1656,9 @@ fn skips_land_on_keyframes_far_from_the_target() {
     }
 }
 
-/// Dragging the slider: a scrub queues the first frame it decodes on its
-/// way (a keyframe), then the one asked for, and nothing after it, with no
+/// Dragging the slider: pressed, it queues the frame asked for alone;
+/// dragged on, a scrub queues the first frame it decodes on its way (a
+/// keyframe), then the one asked for, and nothing after it, with no
 /// sound; one a little ahead decodes on rather than going back to a
 /// keyframe. Letting go plays on as before.
 #[test]
@@ -1708,14 +1709,10 @@ fn scrubbing_shows_frames_on_the_way_and_nothing_past_them() {
         player.queued()
     };
 
-    // Keyframes are at 0, 4 and 8 seconds.
-    // Of the frames between, a few at most.
+    // Keyframes are at 0, 4 and 8 seconds. Pressed, as a click is: the
+    // frame asked for alone, not the keyframe far before it.
     let queued = scrub(&mut player, 7.0);
-    assert!(
-        (2..=10).contains(&queued.len()) && near(queued[0], 4.0),
-        "{queued:?}"
-    );
-    assert!(queued.iter().rev().skip(1).all(|&time| time < 7.0));
+    assert_eq!(queued.len(), 1, "{queued:?}");
     player.tick();
     assert!(player.frame_pts().is_some_and(|pts| near(pts, 7.0)));
     assert!(player.queued().is_empty(), "the latest shows");
@@ -1726,7 +1723,15 @@ fn scrubbing_shows_frames_on_the_way_and_nothing_past_them() {
     let queued = scrub(&mut player, 8.6);
     assert!(queued[0] > 7.0 && queued[0] < 8.0, "{queued:?}");
     player.tick();
-    // Back: from the keyframe before.
+    // Back: from the keyframe before. Of the frames between, a few at
+    // most.
+    let queued = scrub(&mut player, 7.0);
+    assert!(
+        (2..=10).contains(&queued.len()) && near(queued[0], 4.0),
+        "{queued:?}"
+    );
+    assert!(queued.iter().rev().skip(1).all(|&time| time < 7.0));
+    player.tick();
     let queued = scrub(&mut player, 5.0);
     assert!(near(queued[0], 4.0), "{queued:?}");
     player.tick();
@@ -1743,6 +1748,10 @@ fn scrubbing_shows_frames_on_the_way_and_nothing_past_them() {
         player.tick();
         player.stats().queued_audio > 0.0 && !player.queued().is_empty()
     }));
+
+    // Pressed again: the frame asked for alone once more.
+    let queued = scrub(&mut player, 3.0);
+    assert_eq!(queued.len(), 1, "{queued:?}");
 }
 
 /// A slow drag forward: scrubs a little ahead of the last, over and over,

@@ -278,6 +278,7 @@ pub enum SeekMode {
     /// The slider being dragged: on the frame asked for, showing frames on
     /// the way as they are decoded, and nothing after it, with no sound.
     /// One a little ahead of the frame decoded last decodes on from there.
+    /// The first, as it's pressed, shows the frame asked for alone.
     Scrub,
     /// A live stream, to where it is now: opened again, from the first
     /// keyframe read; the time asked for is what it was.
@@ -305,6 +306,9 @@ struct Session<'a> {
     settled: bool,
     /// The last seek is a scrub (`SeekMode::Scrub`).
     scrub: bool,
+    /// It's the first scrub of a drag, as the slider is pressed: it shows
+    /// the frame asked for alone, none on the way.
+    pressed: bool,
     /// Timestamp of the start of the media, subtracted from every frame.
     /// Taken from the first packet when the container doesn't say.
     start_offset: Option<f64>,
@@ -446,6 +450,7 @@ fn run(
         seek_target: None,
         settled: true,
         scrub: false,
+        pressed: false,
         start_offset,
     };
     shared.reset_queues(session.serial);
@@ -593,6 +598,10 @@ fn seek_to(
 ) {
     let shared = session.shared;
     let scrub = mode == SeekMode::Scrub;
+    // A scrub after none starts a drag, as the slider is pressed: the
+    // frames on its way, maybe far from where it lands, show only as it's
+    // dragged on, as a click would show them before landing.
+    session.pressed = scrub && !session.scrub;
     // A scrub a little ahead of where decoding is gets there sooner
     // decoding on than from a keyframe.
     let decode_on = scrub
