@@ -66,6 +66,7 @@ GPU-accelerated UI framework.
 - Fit or fill
 - Video with alpha (ProRes 4444, say) over a checkerboard, a color, or
   what's behind the window
+- ProRes RAW developed as its camera set it, as HDR
 
 ### Tracks and subtitles
 
