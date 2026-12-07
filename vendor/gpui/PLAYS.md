@@ -511,6 +511,16 @@ under the pointer, losing the click. Test support: the test platform keeps
 the menus set, for `App::get_menus`, and `TestAppContext::simulate_app_menu`
 opens and closes the menu bar.
 
+`src/app.rs`, `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`:
+a menu item's key equivalent runs it only where one of its action's key
+bindings would in the key window (`App::is_menu_key_enabled`, asked
+through `Platform::on_validate_app_menu_key`; on macOS where a key down,
+the menu bar closed, has an item with a key equivalent checked), so a key
+goes to the window it's pressed in: arrows to Settings, About or the Open
+dialog rather than seeking the player behind. A window with no key
+context, or none of the app's, has only the bindings for no context in
+particular. Test support: `TestAppContext::menu_key_enabled`.
+
 `src/platform/keystroke.rs`, `src/platform/mac/events.rs` and
 `src/platform/linux/platform.rs`: a key without cmd or ctrl (super on
 Linux) is named by where it is on the keyboard, as the US layout names it

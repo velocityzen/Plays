@@ -44,6 +44,8 @@ pub(crate) struct TestPlatform {
     /// Plays: the menu bar as last set, and what hears it open and close.
     menus: RefCell<Option<Vec<OwnedMenu>>>,
     app_menu_tracking: RefCell<Option<Box<dyn FnMut(bool)>>>,
+    /// Plays: what says whether a menu item runs for its key.
+    validate_app_menu_key: RefCell<Option<Box<dyn FnMut(&dyn crate::Action) -> bool>>>,
     pub text_system: Arc<dyn PlatformTextSystem>,
     #[cfg(target_os = "windows")]
     bitmap_factory: std::mem::ManuallyDrop<IWICImagingFactory>,
@@ -139,6 +141,7 @@ impl TestPlatform {
             activations: Default::default(),
             menus: Default::default(),
             app_menu_tracking: Default::default(),
+            validate_app_menu_key: Default::default(),
             #[cfg(target_os = "windows")]
             bitmap_factory,
             text_system,
@@ -254,6 +257,20 @@ impl TestPlatform {
             callback(open);
             self.app_menu_tracking.borrow_mut().get_or_insert(callback);
         }
+    }
+
+    /// Plays: whether the menu bar would run `action` for its key
+    /// equivalent, pressed now, as macOS asks before it does.
+    pub(crate) fn menu_key_enabled(&self, action: &dyn crate::Action) -> bool {
+        let callback = self.validate_app_menu_key.borrow_mut().take();
+        let Some(mut callback) = callback else {
+            return false;
+        };
+        let enabled = callback(action);
+        self.validate_app_menu_key
+            .borrow_mut()
+            .get_or_insert(callback);
+        enabled
     }
 
     pub(crate) fn did_prompt_for_new_path(&self) -> bool {
@@ -436,6 +453,10 @@ impl Platform for TestPlatform {
     fn on_will_open_app_menu(&self, _callback: Box<dyn FnMut()>) {}
 
     fn on_validate_app_menu_command(&self, _callback: Box<dyn FnMut(&dyn crate::Action) -> bool>) {}
+
+    fn on_validate_app_menu_key(&self, callback: Box<dyn FnMut(&dyn crate::Action) -> bool>) {
+        *self.validate_app_menu_key.borrow_mut() = Some(callback);
+    }
 
     fn app_path(&self) -> Result<std::path::PathBuf> {
         unimplemented!()

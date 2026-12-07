@@ -266,6 +266,16 @@ pub(crate) fn init_app_menus(platform: &dyn Platform, cx: &App) {
         }
     }));
 
+    // Plays: a key equivalent runs only what the key would in the key
+    // window.
+    platform.on_validate_app_menu_key(Box::new({
+        let cx = cx.to_async();
+        move |action| {
+            cx.update(|cx| cx.is_menu_key_enabled(action))
+                .unwrap_or(false)
+        }
+    }));
+
     // Plays: menus set while the menu bar is open wait for it to close.
     platform.on_app_menu_tracking(Box::new({
         let cx = cx.to_async();

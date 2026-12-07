@@ -1915,6 +1915,34 @@ impl App {
         answer.unwrap_or_else(|| self.is_action_available(action))
     }
 
+    /// Plays: whether a menu item for `action` runs for its key equivalent,
+    /// pressed in the key window: as [`Self::is_menu_action_enabled`]
+    /// says, where one of the action's key bindings would run it there,
+    /// so that a key goes to the window it's pressed in, as another
+    /// window's arrows do. A window with no key context, or none of the
+    /// app's, as the Open dialog, has only those for no context in
+    /// particular.
+    pub fn is_menu_key_enabled(&mut self, action: &dyn Action) -> bool {
+        if !self.is_menu_action_enabled(action) {
+            return false;
+        }
+        let contexts = self
+            .active_window()
+            .and_then(|window| {
+                window
+                    .update(self, |_, window, _| window.context_stack())
+                    .ok()
+            })
+            .unwrap_or_default();
+        let keymap = self.keymap.borrow();
+        keymap.bindings_for_action(action).any(|binding| {
+            let (found, _) = keymap.bindings_for_input(binding.keystrokes(), &contexts);
+            found
+                .first()
+                .is_some_and(|found| found.action().partial_eq(action))
+        })
+    }
+
     /// Sets the menu bar for this application. This will replace any existing menu bar.
     /// Plays: while the menu bar is open, once it closes, as setting it
     /// would close it under the pointer.

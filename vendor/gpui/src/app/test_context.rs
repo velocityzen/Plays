@@ -374,6 +374,13 @@ impl TestAppContext {
         self.test_platform.simulate_app_menu(open);
     }
 
+    /// Plays: whether the menu bar would run `action` for its key
+    /// equivalent, pressed now in the window in front, as macOS asks
+    /// before it does.
+    pub fn menu_key_enabled(&self, action: &dyn Action) -> bool {
+        self.test_platform.menu_key_enabled(action)
+    }
+
     /// Plays: connects another display of `size`, after the others, and
     /// returns its id. The app hears it, as from a system.
     pub fn add_display(&self, size: Size<Pixels>) -> DisplayId {

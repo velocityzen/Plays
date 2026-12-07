@@ -17,9 +17,9 @@ use block::ConcreteBlock;
 use cocoa::{
     appkit::{
         NSApplication, NSApplicationActivationPolicy::NSApplicationActivationPolicyRegular,
-        NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSOpenPanel, NSPasteboard,
-        NSPasteboardTypePNG, NSPasteboardTypeRTF, NSPasteboardTypeRTFD, NSPasteboardTypeString,
-        NSPasteboardTypeTIFF, NSSavePanel, NSWindow,
+        NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSModalResponse,
+        NSOpenPanel, NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeRTF, NSPasteboardTypeRTFD,
+        NSPasteboardTypeString, NSPasteboardTypeTIFF, NSSavePanel, NSWindow,
     },
     base::{BOOL, NO, YES, id, nil, selector},
     foundation::{
@@ -187,8 +187,12 @@ pub(crate) struct MacPlatformState {
     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     will_open_menu: Option<Box<dyn FnMut()>>,
-    /// Plays: what hears the menu bar open and close.
+    /// Plays: what hears the menu bar open and close, and whether it's
+    /// open.
     app_menu_tracking: Option<Box<dyn FnMut(bool)>>,
+    app_menu_open: bool,
+    /// Plays: what says whether a menu item runs for its key.
+    validate_menu_key: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     menu_actions: Vec<Box<dyn Action>>,
     open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
     finish_launching: Option<Box<dyn FnOnce()>>,
@@ -231,6 +235,8 @@ impl MacPlatform {
             validate_menu_command: None,
             will_open_menu: None,
             app_menu_tracking: None,
+            app_menu_open: false,
+            validate_menu_key: None,
             menu_actions: Default::default(),
             open_urls: None,
             finish_launching: None,
@@ -932,6 +938,10 @@ impl Platform for MacPlatform {
         self.0.lock().app_menu_tracking = Some(callback);
     }
 
+    fn on_validate_app_menu_key(&self, callback: Box<dyn FnMut(&dyn Action) -> bool>) {
+        self.0.lock().validate_menu_key = Some(callback);
+    }
+
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(MacKeyboardLayout::new())
     }
@@ -1533,6 +1543,7 @@ fn menu_tracking(this: &mut Object, notification: id, open: bool) {
             return;
         }
         let platform = get_mac_platform(this);
+        platform.0.lock().app_menu_open = open;
         let callback = platform.0.lock().app_menu_tracking.take();
         if let Some(mut callback) = callback {
             callback(open);
@@ -1586,8 +1597,19 @@ extern "C" fn validate_menu_item(this: &mut Object, _: Sel, item: id) -> bool {
     unsafe {
         let mut result = false;
         let platform = get_mac_platform(this);
+        // Plays: a key pressed has an item with a key equivalent checked,
+        // the menu bar closed, before it runs for it.
+        let by_key = !platform.0.lock().app_menu_open && is_key_down() && {
+            let key: id = msg_send![item, keyEquivalent];
+            !key.is_null() && key.len() > 0
+        };
         let mut lock = platform.0.lock();
-        if let Some(mut callback) = lock.validate_menu_command.take() {
+        let taken = if by_key {
+            lock.validate_menu_key.take()
+        } else {
+            lock.validate_menu_command.take()
+        };
+        if let Some(mut callback) = taken {
             let tag: NSInteger = msg_send![item, tag];
             let index = tag as usize;
             if let Some(action) = lock.menu_actions.get(index) {
@@ -1595,13 +1617,24 @@ extern "C" fn validate_menu_item(this: &mut Object, _: Sel, item: id) -> bool {
                 drop(lock);
                 result = callback(action.as_ref());
             }
-            platform
-                .0
-                .lock()
-                .validate_menu_command
-                .get_or_insert(callback);
+            let mut lock = platform.0.lock();
+            let slot = if by_key {
+                &mut lock.validate_menu_key
+            } else {
+                &mut lock.validate_menu_command
+            };
+            slot.get_or_insert(callback);
         }
         result
+    }
+}
+
+/// Plays: whether the event the app is handling is a key pressed.
+unsafe fn is_key_down() -> bool {
+    unsafe {
+        let app: id = msg_send![APP_CLASS, sharedApplication];
+        let event: id = msg_send![app, currentEvent];
+        !event.is_null() && event.eventType() == NSEventType::NSKeyDown
     }
 }
 

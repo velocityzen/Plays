@@ -261,6 +261,10 @@ pub(crate) trait Platform: 'static {
     /// Plays: `callback` hears the menu bar open (true) as it's used, and
     /// close (false), where there's one that setting menus would close.
     fn on_app_menu_tracking(&self, _callback: Box<dyn FnMut(bool)>) {}
+    /// Plays: `callback` says whether a menu item runs for its key
+    /// equivalent, asked instead of `on_validate_app_menu_command`'s where
+    /// a key, not the menu bar open, has the item checked.
+    fn on_validate_app_menu_key(&self, _callback: Box<dyn FnMut(&dyn Action) -> bool>) {}
 
     fn compositor_name(&self) -> &'static str {
         ""

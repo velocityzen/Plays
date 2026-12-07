@@ -361,6 +361,44 @@ fn the_menu_bar_is_set_again_as_it_closes_not_while_its_open(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_key_in_the_menu_bar_runs_only_what_it_would_in_the_window_in_front(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it plays");
+    let seek = api::Run::command("block.playback.seek_forward");
+    let settings = api::Run::command("app.settings.open");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(cx.menu_key_enabled(&seek), "→ seeks the player in front");
+    assert!(cx.menu_key_enabled(&settings), "⌘, opens Settings");
+
+    // Another of Plays' windows in front has its own arrows.
+    let about = testing::open_about(&mut cx);
+    assert!(!about.menu_key_enabled(&seek), "→ is About's");
+    assert!(about.menu_key_enabled(&settings), "⌘, works anywhere");
+    let settings_window = testing::open_settings(&mut cx);
+    assert!(!settings_window.menu_key_enabled(&seek), "→ is Settings'");
+    assert!(settings_window.menu_key_enabled(&settings));
+
+    // As does a window of the system's, as the Open dialog.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(cx.menu_key_enabled(&seek), "back to the player");
+    cx.deactivate_window();
+    assert!(!cx.menu_key_enabled(&seek), "→ is the dialog's");
+    assert!(cx.menu_key_enabled(&settings), "⌘, works anywhere");
+
+    // Nor does a key run an item the menus have off.
+    cx.update(|_, cx| cx.validate_menu_actions_with(|_, _| Some(false)));
+    assert!(!cx.menu_key_enabled(&settings), "off");
+}
+
+#[gpui::test]
 fn clear_recent_files_forgets_them_and_the_menu_follows(cx: &mut TestAppContext) {
     let (_, cx) = testing::start(cx);
     TestAppContext::update(&cx, |cx| {
