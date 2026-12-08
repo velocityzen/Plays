@@ -3,6 +3,8 @@
 //! or the empty window's ring. Each part is in its own file.
 
 pub mod all;
+mod arrangement;
+mod arranging;
 mod blocks;
 mod command_palette;
 mod empty_view;
@@ -34,6 +36,7 @@ use gpui::{AnyWindowHandle, App, AppContext, Context, Entity, Pixels, Window, Wi
 
 use crate::ui::theme::layout::TOOLBAR_HEIGHT;
 
+pub use arrangement::Side;
 pub use focus::Toward;
 pub use naming::block_label_taken;
 pub use on_top::float_with_players;
@@ -107,6 +110,16 @@ impl PlayerWindowHandle {
     ) -> Result<R> {
         self.0
             .read_with(cx, |view, cx| read(view.player_window.read(cx), cx))
+    }
+
+    /// Update what draws it with `update`, given its window; fails once
+    /// it's closed.
+    fn update_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(&mut PlayerWindowView, &mut Window, &mut Context<PlayerWindowView>) -> R,
+    ) -> Result<R> {
+        self.0.update(cx, update)
     }
 
     /// Update what it holds with `update`, given its window; fails once

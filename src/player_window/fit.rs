@@ -1,5 +1,5 @@
 //! Sizing a window to the videos opened in it: each at its own size, in the
-//! grid's rows, but no bigger than the screen. As files open, however long
+//! grid's rows or as they were arranged, but no bigger than the screen. As files open, however long
 //! that takes (a network drive can take a while), and not if the window
 //! was resized meanwhile; after that the window is the user's to size, or
 //! to have sized so again with Video → Match Video Size.
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{App, Context, EntityId, Pixels, Size, Window, px, size};
 
+use super::arrangement::{Axis, Node};
 use super::{PlayerWindow, TOOLBAR_SPACE};
 use crate::block::Block;
 use crate::settings::Settings;
@@ -138,7 +139,11 @@ impl PlayerWindow {
             .collect();
         let room = screen::room(window, cx);
         let room = size(room.width, room.height - TOOLBAR_SPACE);
-        let Some(grid) = grid_size(&cells, count, columns, room) else {
+        let grid = match &self.arranged {
+            Some(arranged) => arranged_size(arranged, &cells, room),
+            None => grid_size(&cells, count, columns, room),
+        };
+        let Some(grid) = grid else {
             return;
         };
         // Showing video only, without the toolbar's height, to take back
@@ -191,6 +196,55 @@ fn grid_size(
         (full.width * scale + gaps.width).round(),
         (full.height * scale + gaps.height).round(),
     ))
+}
+
+/// Blocks `arranged` so, each in a cell that fits the biggest of `cells`
+/// (the sizes known), scaled down evenly to fit `room`. `None` if no size
+/// is known.
+fn arranged_size(
+    arranged: &Node,
+    cells: &[Size<Pixels>],
+    room: Size<Pixels>,
+) -> Option<Size<Pixels>> {
+    let cell = cells.iter().copied().reduce(|a, b| a.max(&b))?;
+    let full = needs(arranged, cell);
+    let scale = (room.width / full.width)
+        .min(room.height / full.height)
+        .clamp(0., 1.);
+    Some(size(
+        (full.width * scale).round(),
+        (full.height * scale).round(),
+    ))
+}
+
+/// How big `node` is for each of its blocks' cells to be `cell` big, at
+/// least, with the gaps between them.
+fn needs(node: &Node, cell: Size<Pixels>) -> Size<Pixels> {
+    let Node::Split(axis, parts) = node else {
+        return match node {
+            Node::Block(_) => cell,
+            _ => Size::default(),
+        };
+    };
+    let total: f32 = parts.iter().map(|part| part.share).sum();
+    let gaps = BLOCK_GAP * parts.len().saturating_sub(1) as f32;
+    let (mut along, mut across) = (Pixels::ZERO, Pixels::ZERO);
+    for part in parts {
+        let need = needs(&part.node, cell);
+        let (length, breadth) = match axis {
+            Axis::Row => (need.width, need.height),
+            Axis::Column => (need.height, need.width),
+        };
+        // Its share of the length is as long as it needs.
+        if part.share > 0. && total > 0. {
+            along = along.max(length * (total / part.share));
+        }
+        across = across.max(breadth);
+    }
+    match axis {
+        Axis::Row => size(along + gaps, across),
+        Axis::Column => size(across, along + gaps),
+    }
 }
 
 /// The screen the window is on, and putting the window on it.

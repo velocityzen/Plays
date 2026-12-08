@@ -44,6 +44,11 @@ impl<T: Copy + PartialEq> FocusHistory<T> {
         self.fronts.push((front, self.count));
     }
 
+    /// Each, the newest in front first.
+    pub fn newest_first(&self) -> impl Iterator<Item = T> + '_ {
+        self.fronts.iter().rev().map(|&(each, _)| each)
+    }
+
     /// The newest in front but `front`, of those `open`.
     pub fn recent(&self, front: Option<T>, open: impl Fn(T) -> bool) -> Option<T> {
         self.last_before(u64::MAX, front, &open)

@@ -118,8 +118,12 @@ impl PlayerWindow {
         let Some((from, to)) = self.step(toward, cx) else {
             return;
         };
-        let id = self.blocks[from].entity_id();
+        let (id, other) = (self.blocks[from].entity_id(), self.blocks[to].entity_id());
         self.blocks.swap(from, to);
+        self.arranged = self
+            .arranged
+            .take()
+            .map(|arranged| arranged.swapped(id, other));
         self.active = Some(id);
         self.keyboard_focus = true;
         self.blocks_changed(cx);
@@ -127,15 +131,18 @@ impl PlayerWindow {
     }
 
     /// Where the block in front is, and the block `toward` it, if there's one
-    /// there.
+    /// there: arranged by hand, as they're laid out.
     fn step(&self, toward: Toward, cx: &App) -> Option<(usize, usize)> {
         let front = self.active_block()?.entity_id();
-        let from = self
-            .blocks
-            .iter()
-            .position(|block| block.entity_id() == front)?;
+        let from = self.place_of(front)?;
         let count = self.blocks.len();
-        let to = neighbor(from, count, columns(count, cx), toward)?;
+        let to = match (&self.arranged, toward) {
+            (Some(arranged), Toward::Left | Toward::Right | Toward::Up | Toward::Down) => {
+                let beside = arranged.neighbor(front, toward, self.room())?;
+                self.place_of(beside)?
+            }
+            _ => neighbor(from, count, columns(count, cx), toward)?,
+        };
         Some((from, to))
     }
 }

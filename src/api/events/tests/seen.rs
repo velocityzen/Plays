@@ -60,6 +60,7 @@ fn window(id: Id, blocks: Vec<BlockSeen>) -> WindowSeen {
         over_video: OverVideo::default(),
         active: blocks.first().map(|block| block.id),
         maximized: None,
+        arranged: None,
         blocks,
     }
 }
@@ -147,6 +148,7 @@ fn windows_and_blocks_are_told_as_they_open_and_close_once_each() {
             "window_id": w,
             "window_title": "Plays",
             "blocks": [t],
+            "arranged": null,
             "maximized": null,
         })
     );
@@ -200,6 +202,7 @@ fn labels_full_screen_video_only_the_layout_and_the_block_keys_go_to_are_told_as
                 "window.layout_changed",
                 json!({
                     "blocks": [u.to_string(), t.to_string()],
+                    "arranged": null,
                     "maximized": u.to_string(),
                 })
             ),
@@ -227,6 +230,29 @@ fn labels_full_screen_video_only_the_layout_and_the_block_keys_go_to_are_told_as
         back.contains(&("window.video_only.off", json!({}))),
         "{back:?}"
     );
+}
+
+#[test]
+fn blocks_put_beside_each_other_in_the_same_order_are_told_as_laid_out_anew() {
+    let (w, t, u) = (Id::next(), Id::next(), Id::next());
+    let before = app(vec![window(w, vec![block(t), block(u)])]);
+    let mut after = before.clone();
+    let stacked = json!({"column": [t.to_string(), u.to_string()]});
+    after.windows[0].arranged = Some(stacked.clone());
+
+    let events = changes(&before, &after);
+    assert_eq!(
+        said(&events),
+        [(
+            "window.layout_changed",
+            json!({
+                "blocks": [t.to_string(), u.to_string()],
+                "arranged": stacked,
+                "maximized": null,
+            })
+        )]
+    );
+    assert_eq!(kinds(&changes(&after, &before)), ["window.layout_changed"]);
 }
 
 #[test]

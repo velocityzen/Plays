@@ -422,6 +422,90 @@ fn a_block_moves_to_another_window_or_one_of_its_own_and_plays_on(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_block_goes_beside_another_or_swaps_places_with_it_in_its_window_or_another(
+    cx: &mut TestAppContext,
+) {
+    let (first, mut cx) = testing::start(cx);
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.loop_by_default = true));
+    open(first, &mut cx, &["clip.mp4", "clip-ip.mkv"], true);
+    let [a, b] = &blocks(first, &cx)[..] else {
+        panic!("two blocks");
+    };
+    let second = cx
+        .update(|_, cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
+        .unwrap();
+    let mut second_cx = VisualTestContext::from_window(second.into(), &cx);
+    open(second, &mut second_cx, &["tone.m4a"], true);
+    let c = blocks(second, &cx)[0].clone();
+    let id = |block: &Entity<Block>, cx: &VisualTestContext| {
+        block.read_with(cx, |view, _| view.id().to_string())
+    };
+    let (a_id, b_id, c_id) = (id(a, &cx), id(b, &cx), id(&c, &cx));
+    let arranged = |window: PlayerWindowHandle, cx: &mut VisualTestContext| {
+        let inspect = Invocation::new("window.inspect").in_window(name(window, cx));
+        run(cx, inspect).unwrap()["arranged"].clone()
+    };
+    let playing = |block: &Entity<Block>, cx: &VisualTestContext| {
+        block.read_with(cx, |view, _| view.player().is_playing())
+    };
+    assert_eq!(arranged(first, &mut cx), Value::Null, "in rows");
+
+    run_on(
+        &mut cx,
+        a,
+        "block.place",
+        json!({"beside": b_id, "side": "below"}),
+    )
+    .unwrap();
+    assert_eq!(arranged(first, &mut cx), json!({"column": [b_id, a_id]}));
+    assert_eq!(blocks(first, &cx), [b.clone(), a.clone()]);
+    run_on(&mut cx, a, "block.swap", json!({"with": b_id})).unwrap();
+    assert_eq!(arranged(first, &mut cx), json!({"column": [a_id, b_id]}));
+    assert_eq!(blocks(first, &cx), [a.clone(), b.clone()]);
+
+    let itself = run_on(
+        &mut cx,
+        a,
+        "block.place",
+        json!({"beside": a_id, "side": "left"}),
+    );
+    assert_eq!(
+        itself,
+        Err(Error::bad_args(
+            "block.place",
+            "a block can't go beside itself"
+        ))
+    );
+    let nowhere = run_on(&mut cx, a, "block.swap", json!({"with": "nowhere"}));
+    assert!(
+        matches!(nowhere, Err(ref err) if err.is_not_found()),
+        "{nowhere:?}"
+    );
+
+    // From another window, by its id.
+    run_on(
+        &mut cx,
+        &c,
+        "block.place",
+        json!({"beside": a_id, "side": "right"}),
+    )
+    .unwrap();
+    assert_eq!(
+        arranged(first, &mut cx),
+        json!({"column": [{"row": [a_id, c_id]}, b_id]})
+    );
+    assert!(blocks(second, &cx).is_empty());
+    assert!(playing(&c, &cx), "it plays on");
+    let back = json!({"window": name(second, &cx)});
+    run_on(&mut cx, &c, "block.move_to_window", back).unwrap();
+    assert_eq!(arranged(first, &mut cx), json!({"column": [a_id, b_id]}));
+    run_on(&mut cx, &c, "block.swap", json!({"with": b_id})).unwrap();
+    assert_eq!(arranged(first, &mut cx), json!({"column": [a_id, c_id]}));
+    assert_eq!(blocks(second, &cx), slice::from_ref(b), "in its place");
+    assert!(playing(b, &cx) && playing(&c, &cx), "both play on");
+}
+
+#[gpui::test]
 fn open_plays_paths_and_urls_in_the_window_named_or_in_front(cx: &mut TestAppContext) {
     let (first, mut cx) = testing::start(cx);
     let second = cx

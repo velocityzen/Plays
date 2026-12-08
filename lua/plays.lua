@@ -448,6 +448,8 @@ function plays.exec.start(argv, options) end
 ---| "block.zoom" # Maximize Block
 ---| "block.rename" # Rename Block…
 ---| "block.move" # Move Block To
+---| "block.place" # Put Block Beside
+---| "block.swap" # Swap Block With
 ---| "block.move_to_window" # Move Block to Window
 ---| "block.move_to_new_window" # Move Block to New Window
 ---| "block.copy_path" # Copy File Path
@@ -735,7 +737,7 @@ function plays.exec.start(argv, options) end
 ---| "window.track_switcher.off" # A window's blocks, and those opened in it, pick without the reel.
 ---| "window.notes.on" # A window's blocks, and those opened in it, show notes on what a shortcut changed.
 ---| "window.notes.off" # A window's blocks, and those opened in it, show no notes on what a shortcut changed.
----| "window.layout_changed" # Blocks came into a window, went, or changed places, or one filled it or stopped filling it.
+---| "window.layout_changed" # Blocks came into a window, went, changed places or were put beside each other, or one filled it or stopped filling it.
 ---| "block.created" # A block came into a window, for a file to play in.
 ---| "block.moved" # A block moved to another window: those listening to the window it left hear it too.
 ---| "block.closed" # A block closed, and the file in it.
@@ -1724,6 +1726,22 @@ do
   ---@return string? why Why not, if it failed.
   function node.rename(args) end
 
+  ---**Put Block Beside**
+  ---
+  ---Put the block on a side of another, in its window or another, splitting that one's cell, as dragging it near that one's edge does. The blocks are arranged so from then on: a file opened in the window splits the last block's cell along its longer side, and those beside a block take its room once it's gone.
+  ---@param args plays.block.place.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.place(args) end
+
+  ---**Swap Block With**
+  ---
+  ---Put the block in another's place, and that one in its, in its window or another, as dragging it onto the middle of that one does.
+  ---@param args plays.block.swap.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.swap(args) end
+
   ---**Move Block to Window**
   ---
   ---Move the block to another window, last there, where it plays on.
@@ -2015,7 +2033,7 @@ end
 do
   ---**Move Block To**
   ---
-  ---Put the block in another place in its window's grid, the blocks between moving over, as dragging it onto another does.
+  ---Put the block in another place in its window's grid, the blocks between moving over.
   ---@class plays.block.move
   ---@overload fun(args: plays.block.move.Args): true?, string?
   local node = {}
@@ -2832,7 +2850,7 @@ do
   ---
   ---Say all about the window: where it is, how it shows and its blocks.
   ---@param args? plays.OnWindow
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, how they were put beside each other (a block's id, {row: [...]} of those side by side or {column: [...]} of those one over another, null for room left; none while they're in rows as Settings' columns say), where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -4736,11 +4754,27 @@ do
 
   ---**Move Block To**
   ---
-  ---Put the block in another place in its window's grid, the blocks between moving over, as dragging it onto another does.
+  ---Put the block in another place in its window's grid, the blocks between moving over.
   ---@param args plays.Block.move.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.move(args) end
+
+  ---**Put Block Beside**
+  ---
+  ---Put the block on a side of another, in its window or another, splitting that one's cell, as dragging it near that one's edge does. The blocks are arranged so from then on: a file opened in the window splits the last block's cell along its longer side, and those beside a block take its room once it's gone.
+  ---@param args plays.Block.place.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.place(args) end
+
+  ---**Swap Block With**
+  ---
+  ---Put the block in another's place, and that one in its, in its window or another, as dragging it onto the middle of that one does.
+  ---@param args plays.Block.swap.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.swap(args) end
 
   ---**Move Block to Window**
   ---
@@ -5731,7 +5765,7 @@ do
   ---**Inspect Window**
   ---
   ---Say all about the window: where it is, how it shows and its blocks.
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, how they were put beside each other (a block's id, {row: [...]} of those side by side or {column: [...]} of those one over another, null for room left; none while they're in rows as Settings' columns say), where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -5877,6 +5911,7 @@ end
 ---@field number any
 ---@field front any
 ---@field blocks plays.block.ls.Item[]
+---@field arranged any
 ---@field bounds plays.window.inspect.Result.bounds
 ---@field screen any
 ---@field full_screen any
@@ -6074,6 +6109,17 @@ end
 ---@field position integer Where, from 1, the first block's place. At least 1.
 
 ---@class plays.block.move.Args: plays.Block.move.Args, plays.OnBlock
+
+---@class plays.Block.place.Args
+---@field beside string The block: its id or label, in whichever window, or its place, from 1, in the window in front.
+---@field side "left"|"right"|"above"|"below" Which side of it.
+
+---@class plays.block.place.Args: plays.Block.place.Args, plays.OnBlock
+
+---@class plays.Block.swap.Args
+---@field with string The other block: its id or label, in whichever window, or its place, from 1, in the window in front.
+
+---@class plays.block.swap.Args: plays.Block.swap.Args, plays.OnBlock
 
 ---@class plays.Block.move_to_window.Args
 ---@field window string The window's id, its label, or its number, from 1.
@@ -6427,11 +6473,12 @@ end
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----Blocks came into a window, went, or changed places, or one filled it or stopped filling it.
+---Blocks came into a window, went, changed places or were put beside each other, or one filled it or stopped filling it.
 ---@class plays.Event.window.layout_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field blocks any The ids of its blocks, in the order its grid shows them.
+---@field arranged any How they were put beside each other, as window.inspect says; none while they're in rows.
 ---@field maximized any The id of the block filling it; none if none does.
 
 ---A block came into a window, for a file to play in.

@@ -105,6 +105,28 @@ pub(crate) fn players(cx: &App) -> Vec<AnyWindowHandle> {
         .unwrap_or_default()
 }
 
+/// The player windows open, frontmost first: as the system stacks them,
+/// or, where it doesn't say, by when each was last in front, then in the
+/// order they opened.
+pub(crate) fn front_to_back(cx: &App) -> Vec<AnyWindowHandle> {
+    let players = players(cx);
+    let stacked: Vec<AnyWindowHandle> = match cx.window_stack() {
+        Some(stack) => stack,
+        None => (cx.try_global::<History>())
+            .map(|history| history.0.newest_first().collect())
+            .unwrap_or_default(),
+    };
+    let mut ordered: Vec<AnyWindowHandle> = (stacked.into_iter())
+        .filter(|window| players.contains(window))
+        .collect();
+    for window in players {
+        if !ordered.contains(&window) {
+            ordered.push(window);
+        }
+    }
+    ordered
+}
+
 /// Bring the player window `step` from the window in front to the front:
 /// 1 for the next, -1 for the one before.
 pub(crate) fn step(step: isize, cx: &mut App) {

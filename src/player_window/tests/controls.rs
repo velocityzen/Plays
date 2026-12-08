@@ -5,14 +5,16 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
 use super::open;
 use crate::api::{self, Invocation};
 use crate::pip;
 use crate::player_window::PlayerWindowHandle;
-use crate::testing::{self, OPEN_WAIT, click, double_click, drag, hover, press, shows, wait_until};
+use crate::testing::{
+    self, OPEN_WAIT, click, double_click, drag, drag_from, find, hover, press, shows, wait_until,
+};
 
 /// A stream's URL, at an address kept for examples, with the user and
 /// password it's watched with, which the URL sent keeps.
@@ -155,16 +157,27 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
     click(&mut cx, "pop-out");
     assert_eq!(
         sent(&mut cx),
-        [Invocation::new("block.move_to_new_window").on_block(second)]
+        [Invocation::new("block.move_to_new_window").on_block(second.clone())]
     );
 
     drag(&mut cx, "block-0", "block-1");
     assert_eq!(
         sent(&mut cx),
-        [Invocation::new("block.move")
-            .with_args(json!({"position": 2}))
+        [Invocation::new("block.swap")
+            .with_args(json!({"with": second}))
+            .on_block(first.clone())],
+        "onto the middle of the block it's dropped on"
+    );
+    let onto = find(&mut cx, "block-1");
+    let from = find(&mut cx, "block-0").center();
+    let near_right = point(onto.right() - px(4.), onto.center().y);
+    drag_from(&mut cx, from, near_right - from);
+    assert_eq!(
+        sent(&mut cx),
+        [Invocation::new("block.place")
+            .with_args(json!({"beside": second, "side": "right"}))
             .on_block(first)],
-        "the place it's dropped on, from 1"
+        "near its edge, on that side"
     );
 
     window

@@ -47,6 +47,9 @@ pub struct WindowSeen {
     pub over_video: OverVideo,
     /// Its blocks, in the order its grid shows them.
     pub blocks: Vec<BlockSeen>,
+    /// How they were put beside each other by hand, as `window.inspect`
+    /// tells it; none while they're in rows as Settings' columns say.
+    pub arranged: Option<Value>,
     /// The block filling the grid, if one does.
     pub maximized: Option<Id>,
     /// The block keys go to.
@@ -276,6 +279,7 @@ fn window_changes(
     let opened = WindowSeen {
         full_screen: false,
         blocks: Vec::new(),
+        arranged: None,
         maximized: None,
         active: None,
         ..window.clone()
@@ -359,13 +363,17 @@ fn layout_changes(before: &WindowSeen, window: &WindowSeen, events: &mut Vec<Eve
             .collect::<Vec<_>>()
     };
     let blocks = ids(window);
-    if ids(before) != blocks || before.maximized != window.maximized {
+    if ids(before) != blocks
+        || before.arranged != window.arranged
+        || before.maximized != window.maximized
+    {
         let blocks: Vec<String> = blocks.iter().map(Id::to_string).collect();
         events.push(Event::window(
             "window.layout_changed",
             window,
             json!({
                 "blocks": blocks,
+                "arranged": window.arranged,
                 "maximized": window.maximized.map(|id| id.to_string()),
             }),
         ));

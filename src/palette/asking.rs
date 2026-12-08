@@ -205,6 +205,8 @@ fn choices(
         ("window.show_on_screen", "screen") => ("Screen", screens(on)),
         ("block.move", "position") => ("Where", block_places(on)),
         ("block.move_to_window", "window") => ("Window", other_windows(on)),
+        ("block.place", "beside") => ("Beside", other_blocks("beside", on)),
+        ("block.swap", "with") => ("With", other_blocks("with", on)),
         ("cast.to" | "cast.pair", "device") => ("Device", devices(on)),
         ("output.set_device", "id") => ("Output", outputs(spec.id, "System Default", on)),
         ("output.set_block_device", "id") => ("Output", outputs(spec.id, output::SAME_AS_APP, on)),
@@ -320,6 +322,25 @@ fn block_places(on: &mut On) -> Vec<Choice> {
                 Choice::new(number.to_string(), json!({ "position": number }))
                     .detail(name.map(str::to_owned))
                     .current(block["front"] == true),
+            )
+        })
+        .collect()
+}
+
+/// The blocks in the window but the one keys go to, each named by `arg`.
+fn other_blocks(arg: &str, on: &mut On) -> Vec<Choice> {
+    let blocks = on.query("block.ls");
+    blocks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["front"] != true)
+        .filter_map(|block| {
+            let id = text(&block["id"])?;
+            let number = block["number"].as_u64()?;
+            let name = text(&block["label"]).or_else(|| text(&block["title"]));
+            Some(
+                Choice::new(number.to_string(), json!({ arg: id })).detail(name.map(str::to_owned)),
             )
         })
         .collect()

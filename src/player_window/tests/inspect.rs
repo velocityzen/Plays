@@ -88,6 +88,7 @@ fn window_ls_and_inspect_say_what_each_window_is(cx: &mut TestAppContext) {
             "number": 1,
             "front": true,
             "blocks": blocks,
+            "arranged": null,
             "bounds": {
                 "x": f32::from(bounds.origin.x),
                 "y": f32::from(bounds.origin.y),

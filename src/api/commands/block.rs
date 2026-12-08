@@ -1,5 +1,6 @@
 //! `block`: the blocks in a window: closing them, going from one to another,
-//! moving them about the grid, and what shows over or apart from one.
+//! moving them about the grid, putting one beside another, and what shows
+//! over or apart from one.
 
 use gpui::{App, Context, Entity};
 use serde::Deserialize;
@@ -13,7 +14,7 @@ use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
 use crate::block::Block;
-use crate::player_window::{Toward, block_label_taken};
+use crate::player_window::{PlayerWindowHandle, Side, Toward, block_label_taken};
 use crate::settings::{OverVideo, Panel};
 
 pub const COMMANDS: &[Spec] = &[
@@ -250,7 +251,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.move",
         "Move Block To",
         "Put the block in another place in its window's grid, the blocks between moving \
-         over, as dragging it onto another does.",
+         over.",
         Scope::Block,
         &[Arg::required(
             "position",
@@ -260,8 +261,57 @@ pub const COMMANDS: &[Spec] = &[
         put,
     )
     .tells(&["window.layout_changed"])
-    .keywords(&["reorder", "place", "drag", "swap"])
+    .keywords(&["reorder", "place"])
     .state(position),
+    Spec::custom_with(
+        "block.place",
+        "Put Block Beside",
+        "Put the block on a side of another, in its window or another, splitting that \
+         one's cell, as dragging it near that one's edge does. The blocks are arranged so \
+         from then on: a file opened in the window splits the last block's cell along its \
+         longer side, and those beside a block take its room once it's gone.",
+        Scope::Block,
+        &[
+            Arg::required(
+                "beside",
+                Kind::Text,
+                "The block: its id or label, in whichever window, or its place, from 1, in \
+                 the window in front.",
+            ),
+            Arg::required(
+                "side",
+                Kind::Choice(|| Side::NAMED.iter().map(|&(_, name)| name).collect()),
+                "Which side of it.",
+            ),
+        ],
+        place,
+    )
+    .tells(&[
+        "window.layout_changed",
+        "block.moved",
+        "block.active_changed",
+    ])
+    .keywords(&["arrange", "split", "side", "drag", "layout"]),
+    Spec::custom_with(
+        "block.swap",
+        "Swap Block With",
+        "Put the block in another's place, and that one in its, in its window or another, \
+         as dragging it onto the middle of that one does.",
+        Scope::Block,
+        &[Arg::required(
+            "with",
+            Kind::Text,
+            "The other block: its id or label, in whichever window, or its place, from 1, \
+             in the window in front.",
+        )],
+        swap,
+    )
+    .tells(&[
+        "window.layout_changed",
+        "block.moved",
+        "block.active_changed",
+    ])
+    .keywords(&["exchange", "trade places", "drag", "reorder"]),
     Spec::custom_with(
         "block.move_to_window",
         "Move Block to Window",
@@ -764,6 +814,94 @@ fn put(args: Args, target: &Target, cx: &mut App) -> Outcome {
             player_window.move_block_to(id, position - 1, cx)
         })
         .map_err(|_| closed())?;
+    done()
+}
+
+/// The block `name` names: by id or label in whichever window, by place
+/// in the window in front; and its window.
+fn named_block(name: String, cx: &App) -> Result<(PlayerWindowHandle, Entity<Block>), Error> {
+    let named = Target {
+        window: None,
+        block: Some(name),
+    };
+    target::block(&named, cx)
+}
+
+#[derive(Deserialize)]
+struct Beside {
+    beside: String,
+    side: String,
+}
+
+/// Put the block on the side `args` give of the block they name, in its
+/// window or another.
+fn place(args: Args, target: &Target, cx: &mut App) -> Outcome {
+    let Beside { beside, side } = args.read()?;
+    let side = Side::named(&side)
+        .ok_or_else(|| Error::bad_args(args.command, format!("no side {side}")))?;
+    let (from, block) = target::block(target, cx)?;
+    let (to, other) = named_block(beside, cx)?;
+    if block == other {
+        return Err(Error::bad_args(
+            args.command,
+            "a block can't go beside itself",
+        ));
+    }
+    let (id, beside) = (Entity::entity_id(&block), Entity::entity_id(&other));
+    if from == to {
+        return from
+            .update(cx, |player_window, _, cx| {
+                player_window.place_block(id, beside, side, cx)
+            })
+            .map_err(|_| closed())
+            .and_then(|()| done());
+    }
+    let released = from
+        .update(cx, |player_window, _, cx| {
+            player_window.release_block(id, cx)
+        })
+        .map_err(|_| closed())?;
+    if let Some(block) = released {
+        to.update(cx, |player_window, _, cx| {
+            player_window.take_block_beside(block, beside, side, cx)
+        })
+        .map_err(|_| closed())?;
+    }
+    done()
+}
+
+#[derive(Deserialize)]
+struct With {
+    with: String,
+}
+
+/// Swap the block with the one `args` name, in its window or another.
+fn swap(args: Args, target: &Target, cx: &mut App) -> Outcome {
+    let With { with } = args.read()?;
+    let (from, block) = target::block(target, cx)?;
+    let (to, other) = named_block(with, cx)?;
+    let (id, other_id) = (Entity::entity_id(&block), Entity::entity_id(&other));
+    if from == to {
+        return from
+            .update(cx, |player_window, _, cx| {
+                player_window.swap_blocks(id, other_id, cx)
+            })
+            .map_err(|_| closed())
+            .and_then(|()| done());
+    }
+    // Keys go to it in the other window; to the other here, if they went
+    // to it.
+    let out = to
+        .update(cx, |player_window, _, cx| {
+            player_window.exchange_block(other_id, block, true, cx)
+        })
+        .map_err(|_| closed())?;
+    if let Some(out) = out {
+        from.update(cx, |player_window, _, cx| {
+            player_window.exchange_block(id, out, false, cx)
+        })
+        .map_err(|_| closed())?;
+    }
     done()
 }
 

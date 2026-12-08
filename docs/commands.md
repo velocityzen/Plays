@@ -3172,13 +3172,34 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Move Block To
 
-`block.move`: Put the block in another place in its window's grid, the blocks between moving over, as dragging it onto another does.
+`block.move`: Put the block in another place in its window's grid, the blocks between moving over.
 
 - Acts on a block.
 - Arguments:
   - `position` (a whole number, at least 1): Where, from 1, the first block's place.
 - Returns: nothing.
 - Events: [`window.layout_changed`](#windowlayout_changed).
+
+#### Put Block Beside
+
+`block.place`: Put the block on a side of another, in its window or another, splitting that one's cell, as dragging it near that one's edge does. The blocks are arranged so from then on: a file opened in the window splits the last block's cell along its longer side, and those beside a block take its room once it's gone.
+
+- Acts on a block.
+- Arguments:
+  - `beside` (text): The block: its id or label, in whichever window, or its place, from 1, in the window in front.
+  - `side` (one of left, right, above, below): Which side of it.
+- Returns: nothing.
+- Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed).
+
+#### Swap Block With
+
+`block.swap`: Put the block in another's place, and that one in its, in its window or another, as dragging it onto the middle of that one does.
+
+- Acts on a block.
+- Arguments:
+  - `with` (text): The other block: its id or label, in whichever window, or its place, from 1, in the window in front.
+- Returns: nothing.
+- Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed).
 
 #### Move Block to Window
 
@@ -3269,7 +3290,7 @@ A block moved to another window: those listening to the window it left hear it t
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
   - `from_window_id`: The id of the window it left.
   - `from_window_title`: That window's title.
-- Caused by: [`block.move_to_window`](#move-block-to-window), or [`block.move_to_new_window`](#move-block-to-new-window).
+- Caused by: [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), or [`block.move_to_new_window`](#move-block-to-new-window).
 
 #### block.closed
 
@@ -3299,7 +3320,7 @@ Keys go to another block in a window, or to none.
   - `window_id`, `window_title`: its window's.
   - `block_id`: The block's id; none if keys go to none.
   - `block_title`: Its title, as its header shows it; none without a block.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block or the mouse going to one.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block or the mouse going to one.
 
 ## Windows
 
@@ -3320,7 +3341,7 @@ Keys go to another block in a window, or to none.
 
 - Acts on a player window.
 - Arguments: none.
-- Returns: {id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
+- Returns: {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks as block.ls lists them, how they were put beside each other (a block's id, {row: [...]} of those side by side or {column: [...]} of those one over another, null for room left; none while they're in rows as Settings' columns say), where it is in points, the id of the screen it's on, whether it's full screen, shows video only and floats on top, and the panels over the video it shows in blocks opened in it, of controls, top_bar, track_switcher and notes.
 - Events: none.
 
 #### New Window
@@ -3749,14 +3770,15 @@ Player windows stopped floating above other apps' windows while a file in them p
 
 #### window.layout_changed
 
-Blocks came into a window, went, or changed places, or one filled it or stopped filling it.
+Blocks came into a window, went, changed places or were put beside each other, or one filled it or stopped filling it.
 
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`: its window's.
   - `blocks`: The ids of its blocks, in the order its grid shows them.
+  - `arranged`: How they were put beside each other, as window.inspect says; none while they're in rows.
   - `maximized`: The id of the block filling it; none if none does.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.move.left`](#move-block-left), [`block.move.right`](#move-block-right), [`block.move.up`](#move-block-up), [`block.move.down`](#move-block-down), [`block.zoom`](#maximize-block), [`block.move`](#move-block-to), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or files dropped on a window or picked when `window.open_files` or `window.open_url` asks.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.move.left`](#move-block-left), [`block.move.right`](#move-block-right), [`block.move.up`](#move-block-up), [`block.move.down`](#move-block-down), [`block.zoom`](#maximize-block), [`block.move`](#move-block-to), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or files dropped on a window or picked when `window.open_files` or `window.open_url` asks.
 
 ## Casting
 

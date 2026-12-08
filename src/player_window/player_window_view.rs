@@ -15,7 +15,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::empty_view::EmptyView;
-use super::grid_view::GridView;
+use super::grid_view::{Dropping, GridView};
 use super::mouse_view::{Mouse, track_mouse};
 use super::open_url_view::{OpenUrlEvent, UrlForm};
 use super::toolbar_view::ToolbarView;
@@ -251,9 +251,11 @@ impl Render for PlayerWindowView {
         self.update_see_through(window, cx);
         let theme = Theme::get(window, cx);
         let drop_highlight = theme.drop_highlight;
-        let dropping = window.active_drag_value::<ExternalPaths>(cx).is_some();
         let entity = self.player_window.clone();
         let empty = entity.read(cx).blocks.is_empty();
+        // Files dragged over it, or, empty, a block from another window.
+        let dropping = window.active_drag_value::<ExternalPaths>(cx).is_some()
+            || (empty && self.grid.dropping == Some(Dropping::Into));
         let video_only = entity.read(cx).video_only;
         let full_screen = window.is_fullscreen();
         if !full_screen {

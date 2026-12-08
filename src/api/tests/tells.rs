@@ -325,6 +325,25 @@ fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.rename" => Plan::twice(plan.with(json!({"label": "Low"}))),
         "block.move" => Plan::twice(plan.with(json!({"position": 2}))),
         "block.move_to_window" => Plan::twice(plan.with(json!({"window": plan.world.back}))),
+        // The block keys go to below the second, then the back window's
+        // beside it, from the back window.
+        "block.place" => {
+            let below = json!({"beside": "2", "side": "below"});
+            let beside = json!({"beside": "2", "side": "left"});
+            vec![
+                way(Vec::new(), vec![plan.with(below.clone()), plan.with(below)]),
+                way(Vec::new(), vec![plan.back().with_args(beside)]),
+            ]
+        }
+        // The block keys go to with the second, then the back window's
+        // with it, from the back window.
+        "block.swap" => vec![
+            way(Vec::new(), vec![plan.with(json!({"with": "2"}))]),
+            way(
+                Vec::new(),
+                vec![plan.back().with_args(json!({"with": "2"}))],
+            ),
+        ],
         "block.set_ui" => Plan::twice(plan.with(json!({"visible": ["notes"]}))),
         "block.fit" => Plan::twice(plan.with(json!({"fit": "fill"}))),
         _ => return None,

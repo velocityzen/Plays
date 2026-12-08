@@ -27,7 +27,7 @@ impl PlayerWindow {
     /// All `window.inspect` says of it: its summary; where it is, in
     /// points, and on which screen; whether it's full screen and floats
     /// on top; the panels over the video it shows in blocks opened in it;
-    /// and its blocks, as `block.ls` says.
+    /// its blocks, as `block.ls` says; and how they were arranged by hand.
     pub fn inspect(
         &self,
         number: usize,
@@ -53,6 +53,7 @@ impl PlayerWindow {
             ("on_top".into(), json!(self.on_top)),
             ("visible".into(), json!(self.over_video.visible())),
             ("blocks".into(), Value::from(self.blocks_listed(cx))),
+            ("arranged".into(), json!(self.arranged_told(cx))),
         ]);
         inspected
     }
@@ -72,8 +73,9 @@ impl PlayerWindow {
             .collect()
     }
 
-    /// What events see of it: its label, full screen, its blocks, the one
-    /// filling it and the one keys go to.
+    /// What events see of it: its label, full screen, its blocks, how
+    /// they were arranged by hand, the one filling it and the one keys go
+    /// to.
     pub fn seen(&self, window: &Window, cx: &App) -> WindowSeen {
         let id = |view: Entity<Block>| view.read(cx).id();
         let maximized = self
@@ -96,6 +98,7 @@ impl PlayerWindow {
                 .iter()
                 .map(|block| block.read(cx).seen())
                 .collect(),
+            arranged: self.arranged_told(cx),
             maximized,
             active: self.active_block().map(id),
         }

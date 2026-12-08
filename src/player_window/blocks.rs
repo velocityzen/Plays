@@ -1,6 +1,6 @@
 //! The blocks: adding and closing them, telling them where they are,
-//! putting one in another's place, maximizing one, and moving one to
-//! another window or one of its own.
+//! putting one at another place in their order, maximizing one, and
+//! moving one to another window or one of its own.
 
 use anyhow::Result;
 use gpui::{App, Context, Entity, EntityId, Pixels, Size, Window, px, size};
@@ -19,20 +19,23 @@ use crate::ui::theme::layout::{
 };
 
 impl PlayerWindow {
-    /// Add `block`, playing here, last among them.
+    /// Add `block`, playing here, last among them: arranged by hand,
+    /// beside the last of them.
     pub(super) fn add_block(&mut self, block: Entity<Block>, cx: &mut Context<Self>) {
         self.play_here(&block, cx);
+        self.arrange_added(block.entity_id());
         self.blocks.push(block);
     }
 
-    /// The blocks changed, or where they are: what draws the window
-    /// follows.
+    /// The blocks changed, or where they are: they're in the order they're
+    /// arranged in, and what draws the window follows.
     pub(super) fn blocks_changed(&mut self, cx: &mut Context<Self>) {
+        self.follow_arrangement();
         cx.notify();
     }
 
     /// Where the block `id` is among them.
-    fn place_of(&self, id: EntityId) -> Option<usize> {
+    pub(super) fn place_of(&self, id: EntityId) -> Option<usize> {
         self.blocks.iter().position(|block| block.entity_id() == id)
     }
 
@@ -45,6 +48,7 @@ impl PlayerWindow {
     pub fn close(&mut self, id: EntityId, cx: &mut Context<Self>) {
         if let Some(index) = self.place_of(id) {
             let block = self.blocks.remove(index);
+            self.arrange_without(id);
             let note = block.read(cx).progress();
             progress::note(note, true, cx);
             Self::let_go_of_block_sound(&block, cx);
@@ -125,6 +129,7 @@ impl PlayerWindow {
     pub fn release_block(&mut self, id: EntityId, cx: &mut Context<Self>) -> Option<Entity<Block>> {
         let index = self.place_of(id)?;
         let block = self.blocks.remove(index);
+        self.arrange_without(id);
         if self.maximized == Some(id) {
             self.maximized = None;
         }
@@ -139,9 +144,9 @@ impl PlayerWindow {
         Some(block)
     }
 
-    /// Take in a block another window let go of, last among them, playing
-    /// on through its own output, or else through what this one plays
-    /// through; keys go to it.
+    /// Take in a block another window let go of, last among them (beside
+    /// the last, arranged by hand), playing on through its own output, or
+    /// else through what this one plays through; keys go to it.
     pub fn take_block(&mut self, block: Entity<Block>, cx: &mut Context<Self>) {
         let id = block.entity_id();
         self.active = Some(id);
@@ -180,8 +185,8 @@ impl PlayerWindow {
     }
 
     /// Put the block `id` at `place` among them, from 0, the blocks between
-    /// moving over, as a block dragged onto another goes; past the last is
-    /// last. Shortcuts go to it there.
+    /// moving over; past the last is last. Arranged by hand, they fill its
+    /// cells in that order. Shortcuts go to it there.
     pub fn move_block_to(&mut self, id: EntityId, place: usize, cx: &mut Context<Self>) {
         let Some(from) = self.place_of(id) else {
             return;
@@ -190,6 +195,11 @@ impl PlayerWindow {
         if from != to {
             let block = self.blocks.remove(from);
             self.blocks.insert(to, block);
+            let order: Vec<EntityId> = self.blocks.iter().map(Entity::entity_id).collect();
+            self.arranged = self
+                .arranged
+                .take()
+                .map(|arranged| arranged.refilled(&order));
             self.active = Some(id);
             self.blocks_changed(cx);
             refresh_menus(cx);

@@ -2,7 +2,7 @@
 //! from the keyboard, as someone at the screen would (see `crate::testing`).
 
 use gpui::{Bounds, Entity, Modifiers, Pixels, Rems, TestAppContext, VisualTestContext, point, px};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use super::PaletteView;
 use crate::api::{self, Invocation, Source, Target};
@@ -1035,6 +1035,75 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
         keys.contains(&"Shortcuts".to_owned())
             && keys.contains(&"Each screen's speakers".to_owned()),
         "they can be put back"
+    );
+}
+
+#[gpui::test]
+fn a_block_goes_beside_or_swaps_with_one_of_the_others_on_a_side_picked(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(
+        window,
+        &mut cx,
+        &["clip-subs.mkv", "clip-ip.mkv", "tone.m4a"],
+    );
+    let here = aimed_at(window, &cx);
+    // What's asked next, given `args`.
+    let choices = |command: &str, args: Value, cx: &mut VisualTestContext| {
+        let spec = api::find(command).unwrap();
+        let args = args.as_object().cloned().unwrap_or_default();
+        TestAppContext::update(cx, |cx| {
+            match asking::next(spec, &[], &args, &here, cx).map(|q| q.ask) {
+                Some(Ask::Choose(choices)) => choices,
+                _ => panic!("{command} asks from a list"),
+            }
+        })
+    };
+    let ids: Vec<String> = window
+        .read_with(&cx, |player_window, cx| {
+            let players = player_window.players();
+            players
+                .iter()
+                .map(|block| block.read(cx).id().to_string())
+                .collect()
+        })
+        .unwrap();
+    let front = window
+        .read_with(&cx, |player_window, cx| {
+            player_window
+                .active_player()
+                .map(|block| block.read(cx).id().to_string())
+        })
+        .unwrap()
+        .expect("a block keys go to");
+    let others: Vec<(String, Value)> = ids
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| **id != front)
+        .map(|(at, id)| ((at + 1).to_string(), json!(id)))
+        .collect();
+
+    for (command, arg) in [("block.place", "beside"), ("block.swap", "with")] {
+        let listed = choices(command, Value::Null, &mut cx);
+        let listed: Vec<(String, Value)> = listed
+            .iter()
+            .map(|choice| (choice.label.to_string(), choice.args[arg].clone()))
+            .collect();
+        assert_eq!(listed, others, "{command}: the others, by number");
+    }
+    let beside = json!({"beside": others[0].1});
+    let sides = choices("block.place", beside, &mut cx);
+    let sides: Vec<Value> = sides
+        .iter()
+        .map(|choice| choice.args["side"].clone())
+        .collect();
+    assert_eq!(
+        sides,
+        [
+            json!("left"),
+            json!("right"),
+            json!("above"),
+            json!("below")
+        ]
     );
 }
 

@@ -36,12 +36,14 @@ pub const COMMANDS: &[Spec] = &[
         "Inspect Window",
         "Say all about the window: where it is, how it shows and its blocks.",
         Scope::Window,
-        "{id, label, title, number, front, blocks: [as block.ls], bounds: {x, y, width, height}, \
-         screen, full_screen, video_only, on_top, visible}: as window.ls says, its blocks \
-         as block.ls lists them, where it is in points, the id of the screen it's on, \
-         whether it's full screen, shows video only and floats on top, and the panels over \
-         the video it shows in blocks opened in it, of controls, top_bar, track_switcher \
-         and notes.",
+        "{id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, \
+         width, height}, screen, full_screen, video_only, on_top, visible}: as window.ls \
+         says, its blocks as block.ls lists them, how they were put beside each other (a \
+         block's id, {row: [...]} of those side by side or {column: [...]} of those one over \
+         another, null for room left; none while they're in rows as Settings' columns say), \
+         where it is in points, the id of the screen it's on, whether it's full screen, \
+         shows video only and floats on top, and the panels over the video it shows in \
+         blocks opened in it, of controls, top_bar, track_switcher and notes.",
         inspect,
     )
     .keywords(&["info", "details", "describe"]),
@@ -759,12 +761,17 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.layout_changed",
-        "Blocks came into a window, went, or changed places, or one filled it or stopped \
-         filling it.",
+        "Blocks came into a window, went, changed places or were put beside each other, or \
+         one filled it or stopped filling it.",
         &[
             EventField::new(
                 "blocks",
                 "The ids of its blocks, in the order its grid shows them.",
+            ),
+            EventField::new(
+                "arranged",
+                "How they were put beside each other, as window.inspect says; none while \
+                 they're in rows.",
             ),
             EventField::new(
                 "maximized",

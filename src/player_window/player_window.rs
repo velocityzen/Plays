@@ -12,6 +12,7 @@ use gpui::{
     Pixels, SharedString, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
+use super::arrangement::Node;
 use super::fit::Fitting;
 use super::open_url_view::OpenUrlDialog;
 use super::pairing::Pairing;
@@ -43,8 +44,8 @@ pub enum PlayerWindowEvent {
 }
 
 /// A window: its blocks, one per open file, in the order its grid shows
-/// them. Every window is one of these; a block can move to a new one and
-/// keep playing.
+/// them, and how they're arranged. Every window is one of these; a block
+/// can move to another and keep playing.
 pub struct PlayerWindow {
     /// What the API knows it by.
     pub(super) id: Id,
@@ -60,6 +61,12 @@ pub struct PlayerWindow {
     /// Files just opened, whose sizes the window waits for.
     pub(super) fitting: Option<Fitting>,
     pub(super) blocks: Vec<Entity<Block>>,
+    /// How its blocks were put beside each other by hand, if they were;
+    /// else they're in rows as Settings' columns say.
+    pub(super) arranged: Option<Node>,
+    /// How big it is inside, as last drawn: what a block's cell is split
+    /// along the longer side of, and blocks are beside each other in.
+    pub(super) room: Size<Pixels>,
     /// Gamma for SDR and HDR video, as last applied to the blocks.
     pub(super) gamma: [f32; 2],
     /// The tone mapping Settings start blocks on, as last applied to them.
@@ -172,6 +179,7 @@ impl PlayerWindow {
     /// What it keeps up with as it's drawn: floating on top, its title and
     /// moving to another screen; and whether to take the keys back.
     pub(super) fn drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.room = window.viewport_size();
         self.update_on_top(window, cx);
         self.update_title(window, cx);
         self.finish_moving(window, cx);
@@ -251,6 +259,8 @@ impl PlayerWindow {
             window: window.window_handle(),
             fitting: None,
             blocks: Vec::new(),
+            arranged: None,
+            room: window.viewport_size(),
             maximized: None,
             active: None,
             keyboard_focus: false,
