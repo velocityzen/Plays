@@ -1,4 +1,13 @@
+use std::fs;
+use std::path::Path;
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
 use super::*;
+use crate::files::test_folder;
+use crate::player_window::PlayerWindowHandle;
+use crate::settings::Save;
+use crate::testing::{self, fixture};
 
 /// A video long enough to count down.
 const LONG: f64 = 100.;
@@ -63,6 +72,7 @@ fn video(duration: f64, has: Has, left: f64, after: After) -> State {
         video: true,
         after,
         stays: false,
+        countdown: true,
     }
 }
 
@@ -156,12 +166,8 @@ fn with_nothing_next_credits_to_the_end_are_left_to_play() {
 }
 
 #[test]
-fn a_short_video_or_a_sound_file_counts_nothing_down_but_plays_on() {
+fn a_short_video_counts_nothing_down_but_plays_on() {
     let short = |has, left| video(SHORT, has, left, After::GoesOn);
-    let sound = |has, left| State {
-        video: false,
-        ..video(LONG, has, left, After::GoesOn)
-    };
     check(
         &[
             (short(NoCredits, 12.), None),
@@ -169,9 +175,6 @@ fn a_short_video_or_a_sound_file_counts_nothing_down_but_plays_on() {
             (short(CreditsToTheEnd, 12.), NEXT),
             // A minute long, no more.
             (video(LEAST, NoCredits, 12., After::GoesOn), None),
-            (sound(NoCredits, 12.), None),
-            (sound(CreditsThenAScene, 12.), skip_credits(90.)),
-            (sound(CreditsToTheEnd, 12.), NEXT),
         ],
         true,
     );
@@ -180,6 +183,65 @@ fn a_short_video_or_a_sound_file_counts_nothing_down_but_plays_on() {
         ..short(NoCredits, 12.)
     };
     check(&[(called_off, None)], false);
+}
+
+#[test]
+fn a_sound_file_shows_no_next_episode_but_skips_credits_and_plays_on_in_a_playlist() {
+    let sound = |has, left, after| State {
+        video: false,
+        ..video(LONG, has, left, after)
+    };
+    for after in [After::GoesOn, After::ByHand] {
+        check(
+            &[
+                (sound(NoCredits, 12., after), None),
+                (sound(CreditsThenAScene, 12., after), skip_credits(90.)),
+                (sound(CreditsToTheEnd, 12., after), None),
+                (sound(CreditsNearlyToTheEnd, 12., after), None),
+                (sound(CreditsToTheEnd, 20., after), None),
+            ],
+            after == After::GoesOn,
+        );
+    }
+    let called_off = State {
+        stays: true,
+        ..sound(NoCredits, 12., After::GoesOn)
+    };
+    check(&[(called_off, None)], false);
+}
+
+#[test]
+fn with_the_countdown_hidden_a_video_goes_on_showing_nothing_but_credits_skip_to_it() {
+    let hidden = |has, left| State {
+        countdown: false,
+        ..video(LONG, has, left, After::GoesOn)
+    };
+    check(
+        &[
+            (hidden(NoCredits, 12.), None),
+            (hidden(NoCredits, 0.5), None),
+            (hidden(CreditsThenAScene, 20.), skip_credits(90.)),
+            (hidden(CreditsThenAScene, 12.), skip_credits(90.)),
+            (hidden(CreditsThenAScene, 5.), None),
+            (hidden(CreditsToTheEnd, 12.), NEXT),
+            (hidden(CreditsNearlyToTheEnd, 12.), NEXT),
+        ],
+        true,
+    );
+    // Called off, as Stay on This File does, Next Episode shows to play
+    // it by hand, as it would.
+    let stays = |has, left| State {
+        stays: true,
+        ..hidden(has, left)
+    };
+    check(
+        &[
+            (stays(NoCredits, 12.), NEXT),
+            (stays(NoCredits, 0.), NEXT),
+            (stays(NoCredits, 20.), None),
+        ],
+        false,
+    );
 }
 
 #[test]
@@ -256,4 +318,69 @@ fn the_countdown_shows_whole_seconds_and_its_ring_empties() {
     assert_eq!(ring(15.), 1.);
     assert_eq!(ring(7.5), 0.5);
     assert_eq!(ring(0.), 0.);
+}
+
+/// The block `window` opens `path` in, once it's open, it's known whether
+/// it has a picture, and its folder is looked through.
+fn opened(window: PlayerWindowHandle, path: &Path, cx: &mut VisualTestContext) -> Entity<Block> {
+    let paths = vec![path.to_owned()];
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
+        .unwrap();
+    let block = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| {
+                player_window.players().first().cloned()
+            })
+            .unwrap()
+    };
+    let ready = testing::wait_until(cx, |cx| {
+        block(cx).is_some_and(|block| {
+            block.read_with(cx, |view, _| {
+                view.playback.local().info().is_some() && view.knows_neighbors()
+            })
+        })
+    });
+    assert!(ready, "{} opens", path.display());
+    block(cx).unwrap()
+}
+
+#[gpui::test]
+fn only_a_video_goes_on_to_its_next_episode_in_its_folder_counting_down_as_settings_say(
+    cx: &mut TestAppContext,
+) {
+    let folder = test_folder("sound-episodes");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["1.m4a", "2.m4a"] {
+        fs::copy(fixture("tone.m4a"), folder.join(name)).unwrap();
+    }
+    let (first, _) = testing::episodes();
+
+    let (window, mut cx) = testing::start(cx);
+    let block = opened(window, &folder.join("1.m4a"), &mut cx);
+    let after = |cx: &TestAppContext| {
+        block.read_with(cx, |view, cx| {
+            let state = view.skip_state(cx);
+            (state.video, state.after)
+        })
+    };
+    assert_eq!(after(&cx), (false, After::Nothing));
+
+    block.update(&mut cx, |view, cx| view.play_instead(first, cx));
+    let goes_on = testing::wait_until(&mut cx, |cx| after(cx) == (true, After::GoesOn));
+    assert!(
+        goes_on,
+        "a video goes on to its next episode: {:?}",
+        after(&cx)
+    );
+
+    let counts =
+        |cx: &TestAppContext| block.read_with(cx, |view, cx| view.skip_state(cx).countdown);
+    assert!(counts(&cx), "by default");
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.next_episode_countdown = false);
+    });
+    assert!(!counts(&cx), "turned off");
 }

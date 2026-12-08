@@ -95,6 +95,8 @@ fn takes_what_the_window_offers() {
     );
     assert!(Settings::default().play_next_episode);
     assert!(!set("play_next_episode", json!(false)).play_next_episode);
+    assert!(Settings::default().next_episode_countdown);
+    assert!(!set("next_episode_countdown", json!(false)).next_episode_countdown);
     assert_eq!(set("master_volume", json!(0.25)).master_volume, 0.25);
     assert_eq!(
         set("music_mode.visualizer", json!("none"))

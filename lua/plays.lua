@@ -374,6 +374,9 @@ function plays.exec.start(argv, options) end
 ---| "app.quit" # Quit Plays
 ---| "app.fit" # Fit or Fill in Every Window
 ---| "app.fit.toggle" # Fit/Fill in Every Window
+---| "app.next_episode_countdown.toggle" # Show/Hide Next Episode Countdown
+---| "app.next_episode_countdown.on" # Show Next Episode Countdown
+---| "app.next_episode_countdown.off" # Hide Next Episode Countdown
 ---| "window.ls" # List Windows
 ---| "window.inspect" # Inspect Window
 ---| "window.new" # New Window
@@ -784,6 +787,7 @@ do
   ---@field audio plays.app.audio
   ---@field controls plays.app.controls
   ---@field fit plays.app.fit
+  ---@field next_episode_countdown plays.app.next_episode_countdown
   ---@field notes plays.app.notes
   ---@field playback plays.app.playback
   ---@field settings plays.app.settings
@@ -1024,6 +1028,32 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.toggle() end
+end
+
+do
+  ---@class plays.app.next_episode_countdown
+  local node = {}
+
+  ---**Show/Hide Next Episode Countdown**
+  ---
+  ---Count down a video's last seconds before its next episode, or the next file in its playlist, plays, or go on to it showing nothing, as Settings → Playback does.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Show Next Episode Countdown**
+  ---
+  ---Count down a video's last seconds before its next episode, or the next file in its playlist, plays, as Settings → Playback does.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Hide Next Episode Countdown**
+  ---
+  ---Go on from a video to its next episode, or the next file in its playlist, showing nothing over its last seconds, as Settings → Playback does. Stay on This File still calls going on off.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
 end
 
 do
@@ -2158,7 +2188,7 @@ do
 
   ---**Skip Intro or Credits**
   ---
-  ---Play on past the intro or credits playing, as its chapters mark them; past credits it ends with, or over a video's last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
+  ---Play on past the intro or credits playing, as its chapters mark them; past credits a video ends with, or over its last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4103,7 +4133,7 @@ do
 
   ---**Skip Intro or Credits**
   ---
-  ---Play on past the intro or credits playing, as its chapters mark them; past credits it ends with, or over a video's last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
+  ---Play on past the intro or credits playing, as its chapters mark them; past credits a video ends with, or over its last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.skip() end

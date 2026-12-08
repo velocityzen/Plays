@@ -266,6 +266,12 @@ settings! {
         Kind::Choice(|| choices(&super::SEVERAL_FILES)),
     ),
     PLAY_NEXT_EPISODE = ("play_next_episode", "Play the next episode", "Playback", Kind::Toggle),
+    NEXT_EPISODE_COUNTDOWN = (
+        "next_episode_countdown",
+        "Count down to the next episode",
+        "Playback",
+        Kind::Toggle,
+    ),
     LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
     RESUME_FILES = ("resume_files", "Resume files where they were left", "Playback", Kind::Toggle),
     CHAPTER_MARKS = ("chapter_marks", "Show chapters on the seek bar", "Playback", Kind::Toggle),

@@ -17,7 +17,7 @@ use crate::api::{Error, Run};
 use crate::block::Block;
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
 use crate::player_window::all::{self, Players};
-use crate::settings::Settings;
+use crate::settings::{Save, Settings};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
@@ -136,7 +136,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playback.skip",
         "Skip Intro or Credits",
         "Play on past the intro or credits playing, as its chapters mark them; past credits \
-         it ends with, or over a video's last seconds as the countdown to it shows, play its \
+         a video ends with, or over its last seconds as the countdown to it shows, play its \
          next episode instead: the file after it in its playlist, or else the one in its \
          folder numbered one more.",
         |player, _, cx| player.skip(cx),
@@ -159,6 +159,35 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["cancel", "next", "episode", "countdown", "autoplay", "up next", "stop"])
     // Whether going on to the next file at its end is called off.
     .state(|target, cx| target::read_block(target, cx, |player, _| json!(player.stays()))),
+    Spec::app(
+        "app.next_episode_countdown.toggle",
+        "Show/Hide Next Episode Countdown",
+        "Count down a video's last seconds before its next episode, or the next file in its \
+         playlist, plays, or go on to it showing nothing, as Settings → Playback does.",
+        |cx| switch_countdown(Switch::Toggle, cx),
+    )
+    .tells(&["app.settings.changed"])
+    .keywords(COUNTDOWN_KEYWORDS)
+    .state(|_, cx| Ok(json!(cx.global::<Settings>().next_episode_countdown))),
+    Spec::app(
+        "app.next_episode_countdown.on",
+        "Show Next Episode Countdown",
+        "Count down a video's last seconds before its next episode, or the next file in its \
+         playlist, plays, as Settings → Playback does.",
+        |cx| switch_countdown(Switch::On, cx),
+    )
+    .tells(&["app.settings.changed"])
+    .keywords(COUNTDOWN_KEYWORDS),
+    Spec::app(
+        "app.next_episode_countdown.off",
+        "Hide Next Episode Countdown",
+        "Go on from a video to its next episode, or the next file in its playlist, showing \
+         nothing over its last seconds, as Settings → Playback does. Stay on This File still \
+         calls going on off.",
+        |cx| switch_countdown(Switch::Off, cx),
+    )
+    .tells(&["app.settings.changed"])
+    .keywords(COUNTDOWN_KEYWORDS),
     Spec::block_with(
         "block.playback.go_to_chapter",
         "Go to Chapter",
@@ -796,6 +825,18 @@ fn play_file_in_each(args: Args, players: &Players, cx: &mut App) -> Outcome {
     done()
 }
 
+/// What the commands showing or hiding the countdown to the next episode
+/// are found by.
+const COUNTDOWN_KEYWORDS: &[&str] = &["up next", "autoplay", "episode", "timer", "ring"];
+
+/// Count down to the next episode, or not, as `switch` says, and keep it
+/// so.
+fn switch_countdown(switch: Switch, cx: &mut App) {
+    Settings::update(cx, Save::Now, |settings| {
+        settings.next_episode_countdown = switch.turn(settings.next_episode_countdown);
+    });
+}
+
 /// How far the seek commands skip.
 fn seek_step(cx: &App) -> f64 {
     f64::from(cx.global::<Settings>().seek_step_seconds)
@@ -810,3 +851,7 @@ pub fn set_speed(speed: f64) -> Run {
 pub fn go_to_chapter(number: usize) -> Run {
     Run::with("block.playback.go_to_chapter", json!({"number": number}))
 }
+
+#[cfg(test)]
+#[path = "tests/playback.rs"]
+mod tests;

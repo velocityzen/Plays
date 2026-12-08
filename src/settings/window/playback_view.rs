@@ -56,9 +56,19 @@ impl Pane for PlaybackPane {
                 ),
                 row_for(
                     &setting::PLAY_NEXT_EPISODE,
-                    None,
+                    Some("A video's, once it ends: the file in its folder numbered one more".into()),
                     Switch::new("next-episode", s.play_next_episode)
                         .on_toggle(|&on, _, cx| set(&setting::PLAY_NEXT_EPISODE, on, cx)),
+                ),
+                row_for(
+                    &setting::NEXT_EPISODE_COUNTDOWN,
+                    Some(
+                        "Over a video's last seconds, before its next episode or the next \
+                         file in its playlist plays"
+                            .into(),
+                    ),
+                    Switch::new("countdown", s.next_episode_countdown)
+                        .on_toggle(|&on, _, cx| set(&setting::NEXT_EPISODE_COUNTDOWN, on, cx)),
                 ),
                 row_for(
                     &setting::LOOP_BY_DEFAULT,

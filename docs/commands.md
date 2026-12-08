@@ -133,7 +133,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 #### Skip Intro or Credits
 
-`block.playback.skip`: Play on past the intro or credits playing, as its chapters mark them; past credits it ends with, or over a video's last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
+`block.playback.skip`: Play on past the intro or credits playing, as its chapters mark them; past credits a video ends with, or over its last seconds as the countdown to it shows, play its next episode instead: the file after it in its playlist, or else the one in its folder numbered one more.
 
 - Acts on a block.
 - Arguments: none.
@@ -3971,7 +3971,7 @@ Settings changed.
 - Heard by those listening to the app's events.
 - Payload:
   - `keys`: The keys of those that changed, as `app.settings.get` takes them.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`app.controls.off`](#appcontrolsoff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`app.top_bar.off`](#apptop_baroff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`app.track_switcher.off`](#apptrack_switcheroff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`app.notes.off`](#appnotesoff), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#windowfloat_on_topon), [`window.float_on_top.off`](#windowfloat_on_topoff), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#windowfloat_on_top_while_playingon), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#appuion), [`app.ui.off`](#appuioff), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#appcontrolson), [`app.controls.off`](#appcontrolsoff), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#apptop_baron), [`app.top_bar.off`](#apptop_baroff), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#apptrack_switcheron), [`app.track_switcher.off`](#apptrack_switcheroff), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#appnoteson), [`app.notes.off`](#appnotesoff), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#windowfloat_on_topon), [`window.float_on_top.off`](#windowfloat_on_topoff), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#windowfloat_on_top_while_playingon), [`window.float_on_top_while_playing.off`](#windowfloat_on_top_while_playingoff), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 
@@ -4126,6 +4126,33 @@ The keys that run commands changed.
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
+
+#### Show/Hide Next Episode Countdown
+
+`app.next_episode_countdown.toggle`: Count down a video's last seconds before its next episode, or the next file in its playlist, plays, or go on to it showing nothing, as Settings → Playback does.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged).
+
+#### Show Next Episode Countdown
+
+`app.next_episode_countdown.on`: Count down a video's last seconds before its next episode, or the next file in its playlist, plays, as Settings → Playback does.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged).
+
+#### Hide Next Episode Countdown
+
+`app.next_episode_countdown.off`: Go on from a video to its next episode, or the next file in its playlist, showing nothing over its last seconds, as Settings → Playback does. Stay on This File still calls going on off.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged).
 
 ### App events
 

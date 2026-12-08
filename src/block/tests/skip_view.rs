@@ -399,10 +399,13 @@ fn a_file_without_a_playlist_goes_on_to_its_next_episode_as_settings_say(cx: &mu
     };
     assert!(testing::wait_until(&mut cx, |cx| block(cx).is_some()));
     let block = block(&cx).unwrap();
+    // A video's: once it's known to be one.
     let known = testing::wait_until(&mut cx, |cx| {
-        block.read_with(cx, |view, _| view.folder_files().is_some())
+        block.read_with(cx, |view, _| {
+            view.player().is_known() && view.folder_files().is_some()
+        })
     });
-    assert!(known, "its folder is looked through");
+    assert!(known, "it's known, and its folder looked through");
     assert_eq!(
         block.read_with(&cx, |view, cx| view.skip_state(cx).after),
         After::GoesOn

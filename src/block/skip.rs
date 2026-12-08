@@ -2,10 +2,10 @@
 //! pressing it does, decided from plain values: where the file is, its
 //! chapters, whether it has a picture, what comes after it and whether
 //! going on to that is called off. Skip Intro and Skip Credits play on
-//! past them, as its chapters mark them. Next Episode plays the next file:
-//! past credits it ends with, and over a video's last seconds as it goes on
-//! to it, counting them down. The same decides whether a file plays on once
-//! it ends. The block's button (`button`), `block.playback.skip` and
+//! past them, as its chapters mark them. Next Episode, a video's only,
+//! plays the next file: past credits it ends with, and over its last
+//! seconds as it goes on to it, counting them down, as Settings say. The
+//! same decides whether a file plays on once it ends. The block's button (`button`), `block.playback.skip` and
 //! `block.inspect` all go by what it says.
 
 use gpui::{App, Context};
@@ -68,8 +68,9 @@ impl After {
         if next { After::GoesOn } else { After::Nothing }
     }
 
-    /// After a file without one: its `next_episode` in its folder, gone on
-    /// to as Settings say (`play_next_episode`), or played by hand.
+    /// After a file without one: its `next_episode` in its folder, a
+    /// video's, gone on to as Settings say (`play_next_episode`), or
+    /// played by hand.
     pub fn in_folder(next_episode: bool, play_next_episode: bool) -> After {
         match (next_episode, play_next_episode) {
             (false, _) => After::Nothing,
@@ -86,19 +87,23 @@ pub struct State {
     pub position: f64,
     /// How long it is, once known.
     pub duration: Option<f64>,
-    /// Whether it has a picture: only a video counts down.
+    /// Whether it has a picture: only a video shows Next Episode.
     pub video: bool,
     pub after: After,
     /// Whether going on to the next file is called off for it.
     pub stays: bool,
+    /// Whether Next Episode counts down over its last seconds as it goes
+    /// on, as Settings say: else they show nothing, unless going on is
+    /// called off.
+    pub countdown: bool,
 }
 
 impl State {
     /// What Skip shows, and what pressing it does, if anything: Next
     /// Episode over a video's last seconds as it goes on to the next file
     /// (`last_seconds`); else past the intro or credits playing or, past
-    /// credits that run to its end, Next Episode, where there's one, by
-    /// hand or not.
+    /// credits that run to its end, Next Episode, a video's, where there's
+    /// one, by hand or not.
     pub fn skip(&self) -> Option<Skip> {
         if let Some(next) = self.last_seconds() {
             return Some(next);
@@ -107,7 +112,7 @@ impl State {
         let ends = self.duration.is_some_and(|duration| to > duration - AT_END);
         match (ends, part) {
             (false, _) => Some(Skip::Past(part, to)),
-            (true, Part::Credits) if self.after != After::Nothing => {
+            (true, Part::Credits) if self.video && self.after != After::Nothing => {
                 Some(Skip::Next { countdown: None })
             }
             (true, _) => None,
@@ -115,12 +120,14 @@ impl State {
     }
 
     /// Next Episode over its last seconds, if it's a video going on to the
-    /// next file, as `last_seconds` says.
+    /// next file, as `last_seconds` says, counting down only as Settings
+    /// say (`countdown`).
     fn last_seconds(&self) -> Option<Skip> {
         if !self.video || !self.goes_on() {
             return None;
         }
         last_seconds(self.position, self.duration?, self.stays)
+            .filter(|_| self.countdown || self.stays)
     }
 
     /// Whether it goes on to a next file once it ends, as Stay on This
@@ -168,12 +175,13 @@ pub fn ring(left: f64) -> f32 {
 
 impl Block {
     /// What comes after its file: the next in its playlist, if it has one,
-    /// else its next episode in its folder (`next_episode`).
-    fn after(&self, cx: &App) -> After {
+    /// else, if it's a `video`, its next episode in its folder
+    /// (`next_episode`).
+    fn after(&self, video: bool, cx: &App) -> After {
         match &self.playlist {
             Some(playlist) => After::in_playlist(playlist.beside(1).is_some()),
             None => After::in_folder(
-                self.next_episode().is_some(),
+                video && self.next_episode().is_some(),
                 cx.global::<Settings>().play_next_episode,
             ),
         }
@@ -181,17 +189,15 @@ impl Block {
 
     /// Where it is and what comes after it: all Skip decides from.
     pub fn skip_state(&self, cx: &App) -> State {
+        let video = (self.playback.local().info()).is_some_and(|info| info.has_video);
         State {
             chapters: self.chapters(),
             position: self.position(),
             duration: self.duration(),
-            video: self
-                .playback
-                .local()
-                .info()
-                .is_some_and(|info| info.has_video),
-            after: self.after(cx),
+            video,
+            after: self.after(video, cx),
             stays: self.stays,
+            countdown: cx.global::<Settings>().next_episode_countdown,
         }
     }
 
