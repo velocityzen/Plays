@@ -1,7 +1,7 @@
 //! `updater`, which makes a release: the key pair a feed is signed with,
 //! update files for an install, whole and as deltas from earlier ones,
-//! and the feed, signed. `cargo run -p updater --features release --`
-//! runs it; `--help` says how.
+//! and the feed, signed. `cargo run -p updater --` runs it; `--help` says
+//! how.
 //!
 //! The secret key is encrypted with a password, asked for on the terminal,
 //! or taken from `UPDATER_PASSWORD` where there's none.

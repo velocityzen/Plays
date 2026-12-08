@@ -76,8 +76,8 @@ env_logger = "0.11"
 futures = "0.3"
 ffmpeg-next = { workspace = true }
 # The formats a folder opens to; script/file-types writes from them what
-# macOS and Linux offer Plays for.
-file-types = { path = "crates/file-types" }
+# macOS and Linux offer Plays for. Without the tool.
+file-types = { path = "crates/file-types", default-features = false }
 # Sound reads of what ffmpeg-next reads unsoundly.
 ffmpeg-safe = { workspace = true }
 # Reads a Lua script for `plays do --check`, without running it.
@@ -111,7 +111,8 @@ dlna = { path = "crates/dlna" }
 chromecast = { path = "crates/chromecast" }
 airplay = { path = "crates/airplay" }
 # Plays updating itself: the signed feed, deltas, and swapping one in.
-updater = { path = "crates/updater" }
+# Without the release tool.
+updater = { path = "crates/updater", default-features = false }
 # Release notes, which are Markdown, for About.
 pulldown-cmark = { version = "0.13", default-features = false }
 

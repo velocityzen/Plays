@@ -2,7 +2,7 @@
 name = "updater"
 version = "0.1.0"
 edition = "2024"
-description = "An app updating itself: a feed signed with minisign, checked for a newer version; the update downloaded, as a delta from the installed version where the feed has one; and swapped in where the app is installed. With the `release` feature, `updater` makes a release's keys, update files and signed feed"
+description = "An app updating itself: a feed signed with minisign, checked for a newer version; the update downloaded, as a delta from the installed version where the feed has one; and swapped in where the app is installed. With the `release` feature, on by default, `updater` makes a release's keys, update files and signed feed"
 license = "MIT"
 publish = false
 
@@ -11,7 +11,8 @@ workspace = true
 
 [features]
 # `updater`, the tool that makes a release: keys, update files, the feed
-# and its signature.
+# and its signature. On, but for Plays, which takes the library alone.
+default = ["release"]
 release = ["dep:clap", "dep:minisign"]
 
 [[bin]]

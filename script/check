@@ -2,7 +2,7 @@
 # What a change passes before it's committed (a release runs clippy and the
 # tests again, on macOS and Linux: .github/workflows/test.yml): the
 # formatting, clippy with every feature, in debug and release builds, the
-# workspace's tests and the updater's release tool's, no crate a future
+# workspace's tests, the tools' among them, no crate a future
 # Rust rejects, gpui built for Linux (on macOS, when that target and a C
 # compiler for it are installed), and no locked crate with an advisory
 # against it (cargo-deny, deny.toml), failing where cargo-deny isn't
@@ -33,10 +33,6 @@ fi
 echo "== requiring ${PLAYS_REQUIRE:-nothing} (PLAYS_REQUIRE)"
 check cargo test --workspace
 script/skipped "$PLAYS_SKIPPED"
-# The updater's release tool and file-types' tool, which the workspace's
-# tests leave out, being built only with their features.
-check cargo test -p updater --features release --bin updater
-check cargo test -p file-types --features tool --bin file-types
 # No crate in the build that a future Rust will reject, as cargo says at
 # the end of one.
 future_proof() {

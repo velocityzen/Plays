@@ -9,6 +9,6 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-exec cargo run -q --release -p file-types --features tool -- write resources/file-types \
+exec cargo run -q --release -p file-types -- write resources/file-types \
     resources/linux/icons/hicolor/scalable/mimetypes \
     resources/macos/DocumentTypes.plist resources/linux/plays.desktop "$@"

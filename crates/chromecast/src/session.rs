@@ -257,13 +257,16 @@ impl Inner {
                     }
                     state.before.push_back(old);
                 }
-            } else if state.before.contains(&status.media_session) {
-                continue;
-            } else if let Some(ours) = state.media_session {
-                let replaced = status.media_session != ours
-                    || status.state == PlayerState::Idle(Some(IdleReason::Interrupted));
-                if replaced {
-                    return Some(Ended::Replaced);
+            } else {
+                if state.before.contains(&status.media_session) {
+                    continue;
+                }
+                if let Some(ours) = state.media_session {
+                    let replaced = status.media_session != ours
+                        || status.state == PlayerState::Idle(Some(IdleReason::Interrupted));
+                    if replaced {
+                        return Some(Ended::Replaced);
+                    }
                 }
             }
             let _ = self.events.unbounded_send(Event::Media(status));

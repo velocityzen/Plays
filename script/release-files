@@ -36,7 +36,7 @@ dmg=${4:-}
 deltas=${DELTAS:-2}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 
-cargo build -q --release -p updater --features release
+cargo build -q --release -p updater
 updater=$PWD/target/release/updater
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

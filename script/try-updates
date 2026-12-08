@@ -51,7 +51,7 @@ x86_64 | amd64) arch=x86_64 ;;
 esac
 platform=$os-$arch
 
-cargo build -q -p updater --features release
+cargo build -q -p updater
 cargo build -q
 updater=$PWD/target/debug/updater
 plays=$PWD/target/debug/plays

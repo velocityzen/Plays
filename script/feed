@@ -35,7 +35,7 @@ usage() {
 command=$1
 shift
 
-cargo build -q --release -p updater --features release
+cargo build -q --release -p updater
 updater=$PWD/target/release/updater
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

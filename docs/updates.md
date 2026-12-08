@@ -4,10 +4,10 @@ Plays updates itself from a feed signed with minisign. `updater`, in
 `crates/updater`, makes the key pair, the update files and the feed:
 
 ```bash
-cargo run -p updater --features release -- --help
+cargo run -p updater -- --help
 ```
 
-Below, `updater` stands for `cargo run -p updater --features release --`.
+Below, `updater` stands for `cargo run -p updater --`.
 
 ## Once: the key pair
 
