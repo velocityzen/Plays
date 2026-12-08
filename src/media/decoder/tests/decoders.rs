@@ -48,6 +48,21 @@ fn a_files_own_webvtt_track_looks_as_its_movie_says() {
 }
 
 #[test]
+fn a_file_named_with_a_letter_beyond_ascii_opens() {
+    // As many bytes long as a DVD title set's VOB's name, which is looked
+    // for to read its palette from beside it, its fourth and fifth one
+    // letter.
+    let folder = files::test_folder("decoders-named");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Café 01.mp4");
+    fs::copy(fixture("clip.mp4"), &path).unwrap();
+    let input = ffmpeg_safe::input_file(&path).unwrap();
+    let decoders = Decoders::new(&input, OPTIONS, &Source::File(path));
+    assert!(!decoders.streams.is_empty());
+    assert_eq!(decoders.palette, None);
+}
+
+#[test]
 fn a_seek_drops_the_captions_held() {
     let (_, packets, mut decoder) = decoding();
     let input = ffmpeg_safe::input_file(&captioned()).unwrap();

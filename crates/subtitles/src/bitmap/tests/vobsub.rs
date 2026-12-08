@@ -102,3 +102,14 @@ fn a_title_sets_vob_finds_its_ifo_or_its_backup() {
     assert_eq!(ifo("XTS_01_1.VOB"), None);
     assert_eq!(ifo("VTS_01_11.VOB"), None);
 }
+
+#[test]
+fn a_name_with_a_letter_beyond_ascii_where_a_title_sets_parts_end_is_none() {
+    // As many bytes long as a title set's VOB's name, its fourth and fifth
+    // one letter.
+    let folder = std::env::temp_dir().join("subtitles-tests/ifo-beside");
+    for name in ["Café 01.mp4", "Ñoño 1.mkv", "VTSé01_1.VO"] {
+        assert_eq!(name.len(), 12);
+        assert_eq!(ifo_beside(&folder.join(name)), None, "{name}");
+    }
+}

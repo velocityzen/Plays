@@ -68,13 +68,15 @@ impl Index {
 /// for other files, or where there's none.
 pub fn ifo_beside(vob: &Path) -> Option<PathBuf> {
     let name = vob.file_name()?.to_str()?;
+    // Bytes, as a name of other letters may be as long; it's sliced once
+    // it's all ASCII.
     let bytes = name.as_bytes();
-    let title_set = name.len() == 12
-        && name[..4].eq_ignore_ascii_case("VTS_")
+    let title_set = bytes.len() == 12
+        && bytes[..4].eq_ignore_ascii_case(b"VTS_")
         && bytes[4..6].iter().all(u8::is_ascii_digit)
         && bytes[6] == b'_'
         && bytes[7].is_ascii_digit()
-        && name[8..].eq_ignore_ascii_case(".VOB");
+        && bytes[8..].eq_ignore_ascii_case(b".VOB");
     if !title_set {
         return None;
     }

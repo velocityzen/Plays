@@ -1,5 +1,5 @@
 use hegel::TestCase;
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator};
 
 use super::*;
 
@@ -75,4 +75,47 @@ fn any_header_moves_subpictures_without_overflowing(tc: TestCase) {
     );
     let own = [1, 2, 3, 4];
     assert_eq!(index.palette(&own).len(), 4);
+}
+
+/// A file's name: as many bytes long as a title set's VOB's, with a
+/// letter of any script among its first five characters, or of pieces of
+/// a title set's VOB's name and such letters, of any length.
+#[hegel::composite]
+fn file_name(tc: &TestCase) -> String {
+    let name = if tc.draw(gs::booleans()) {
+        let head = tc.draw(gs::from_regex("[ -.0-~]{0,4}"));
+        let letter = tc.draw(gs::characters());
+        let tail = tc.draw(gs::from_regex("[ -.0-~]{12}"));
+        let mut name = format!("{head}{letter}");
+        let room = 12usize.saturating_sub(name.len());
+        name.extend(tail.chars().take(room));
+        name
+    } else {
+        let piece = hegel::one_of!(
+            gs::characters().map(String::from),
+            gs::sampled_from(vec!["VTS_", "vts_", "01", "_", "1", ".VOB", ".vob"])
+                .map(str::to_owned),
+        );
+        tc.draw(gs::vecs(piece).max_size(8)).concat()
+    };
+    tc.assume(!name.contains('/'));
+    name
+}
+
+#[hegel::test]
+fn any_file_name_finds_an_ifo_only_as_a_title_sets_vob(tc: TestCase) {
+    let name = tc.draw(file_name());
+    let folder = std::env::temp_dir().join("subtitles-tests/ifo-beside-any");
+    std::fs::create_dir_all(&folder).unwrap();
+    for ifo in ["VTS_01_0.IFO", "vts_01_0.bup"] {
+        std::fs::write(folder.join(ifo), "DVDVIDEO-VTS").unwrap();
+    }
+    if let Some(ifo) = ifo_beside(&folder.join(&name)) {
+        assert!(name.len() == 12 && name.is_ascii(), "{name:?}");
+        let ifo = ifo.file_name().unwrap().to_str().unwrap();
+        assert!(
+            ifo[..7].eq_ignore_ascii_case(&name[..7]),
+            "{ifo} for {name}"
+        );
+    }
 }
