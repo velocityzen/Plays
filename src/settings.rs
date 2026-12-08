@@ -135,7 +135,7 @@ pub enum FileNames {
 #[serde(default)]
 pub struct TimeShown {
     pub precision: TimePrecision,
-    pub length: TimeLength,
+    pub duration: TimeDuration,
     /// The time of day the file ends, at the speed it plays.
     pub ends: bool,
 }
@@ -158,7 +158,7 @@ pub enum TimePrecision {
 /// it is, or how long is left of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TimeLength {
+pub enum TimeDuration {
     #[default]
     Total,
     Left,

@@ -163,10 +163,10 @@ fn time_rows(s: &Settings) -> Vec<Row> {
                 .on_select(|&v, _, cx| set(&setting::TIME_PRECISION, v, cx)),
         ),
         row_for(
-            &setting::TIME_LENGTH,
+            &setting::TIME_DURATION,
             Some("After where it is: how long it is, or how long is left".into()),
-            Segmented::new("time-length", &fields::TIME_LENGTHS, time.length)
-                .on_select(|&v, _, cx| set(&setting::TIME_LENGTH, v, cx)),
+            Segmented::new("time-duration", &fields::TIME_DURATIONS, time.duration)
+                .on_select(|&v, _, cx| set(&setting::TIME_DURATION, v, cx)),
         ),
         row_for(
             &setting::TIME_ENDS,

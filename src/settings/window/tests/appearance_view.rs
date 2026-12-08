@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::settings::{BlockFocus, FileNames, TimeLength, TimePrecision, TimeShown};
+use crate::settings::{BlockFocus, FileNames, TimeDuration, TimePrecision, TimeShown};
 use crate::testing::{self, click, open_settings};
 
 #[gpui::test]
@@ -18,15 +18,20 @@ fn how_much_of_a_files_name_shows_and_its_details_are_picked(cx: &mut TestAppCon
     testing::scroll_to(&mut settings, "file-details");
     assert_eq!(shown(&mut settings), (FileNames::Full, true), "all of it");
     let width = settings.update(|window, _| window.viewport_size().width);
-    let last = testing::find(&mut settings, "file-names-Off");
+    let last = testing::find(&mut settings, "file-names-Full File Name");
     assert!(last.right() <= width, "{last:?} in {width:?}");
-    click(&mut settings, "file-names-No extension");
+    let first = testing::find(&mut settings, "file-names-Off");
+    assert!(
+        first.right() <= last.left(),
+        "Off first, Full File Name last"
+    );
+    click(&mut settings, "file-names-File Name Only");
     assert_eq!(shown(&mut settings), (FileNames::NoExtension, true));
     click(&mut settings, "file-names-Off");
     assert_eq!(shown(&mut settings), (FileNames::Off, true));
     click(&mut settings, "file-details");
     assert_eq!(shown(&mut settings), (FileNames::Off, false));
-    click(&mut settings, "file-names-Full");
+    click(&mut settings, "file-names-Full File Name");
     click(&mut settings, "file-details");
     assert_eq!(shown(&mut settings), (FileNames::Full, true));
 }
@@ -42,9 +47,9 @@ fn the_block_focus_is_picked(cx: &mut TestAppContext) {
         .any(|(text, _)| text == "Block focus");
     assert!(titled, "the row titled Block focus");
     assert_eq!(focus(&mut settings), BlockFocus::UnderMouse, "as it was");
-    click(&mut settings, "block-focus-Clicked");
+    click(&mut settings, "block-focus-Select");
     assert_eq!(focus(&mut settings), BlockFocus::Clicked);
-    click(&mut settings, "block-focus-Under the mouse");
+    click(&mut settings, "block-focus-Follow cursor");
     assert_eq!(focus(&mut settings), BlockFocus::UnderMouse);
 }
 
@@ -80,22 +85,26 @@ fn how_the_time_shows_is_picked(cx: &mut TestAppContext) {
     click(&mut settings, "pane-Appearance");
     testing::scroll_to(&mut settings, "time-ends");
     assert_eq!(shown(&mut settings), TimeShown::default(), "as it was");
+    let titled = testing::painted(&mut settings)
+        .iter()
+        .any(|(text, _)| text == "Duration");
+    assert!(titled, "the row titled Duration");
     let width = settings.update(|window, _| window.viewport_size().width);
     let last = testing::find(&mut settings, "time-precision-Frames");
     assert!(last.right() <= width, "{last:?} in {width:?}");
     click(&mut settings, "time-precision-Milliseconds");
-    click(&mut settings, "time-length-Time left");
+    click(&mut settings, "time-duration-Time left");
     click(&mut settings, "time-ends");
     let picked = TimeShown {
         precision: TimePrecision::Milliseconds,
-        length: TimeLength::Left,
+        duration: TimeDuration::Left,
         ends: true,
     };
     assert_eq!(shown(&mut settings), picked);
     click(&mut settings, "time-precision-Frames");
     assert_eq!(shown(&mut settings).precision, TimePrecision::Frames);
     click(&mut settings, "time-precision-Seconds");
-    click(&mut settings, "time-length-Total");
+    click(&mut settings, "time-duration-Total");
     click(&mut settings, "time-ends");
     assert_eq!(shown(&mut settings), TimeShown::default());
 }

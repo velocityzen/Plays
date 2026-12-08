@@ -19,7 +19,7 @@ use super::{
     BlockFocus, ControlsVisibility, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE,
     JPEG_QUALITY_RANGE, MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE,
     SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles,
-    SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, TimeLength,
+    SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, TimeDuration,
     TimePrecision, Transparency, VideoFit, Visualizer,
 };
 
@@ -33,8 +33,8 @@ pub const THEMES: [(ThemeMode, &str); 3] = [
 pub const COLUMNS: [(u32, &str); 5] = [(0, "Auto"), (1, "1"), (2, "2"), (3, "3"), (4, "4")];
 
 pub const BLOCK_FOCUSES: [(BlockFocus, &str); 2] = [
-    (BlockFocus::UnderMouse, "Under the mouse"),
-    (BlockFocus::Clicked, "Clicked"),
+    (BlockFocus::UnderMouse, "Follow cursor"),
+    (BlockFocus::Clicked, "Select"),
 ];
 
 pub const CONTROLS: [(ControlsVisibility, &str); 2] = [
@@ -43,9 +43,9 @@ pub const CONTROLS: [(ControlsVisibility, &str); 2] = [
 ];
 
 pub const FILE_NAMES: [(FileNames, &str); 3] = [
-    (FileNames::Full, "Full"),
-    (FileNames::NoExtension, "No extension"),
     (FileNames::Off, "Off"),
+    (FileNames::NoExtension, "File Name Only"),
+    (FileNames::Full, "Full File Name"),
 ];
 
 pub const TIME_PRECISIONS: [(TimePrecision, &str); 3] = [
@@ -54,9 +54,9 @@ pub const TIME_PRECISIONS: [(TimePrecision, &str); 3] = [
     (TimePrecision::Frames, "Frames"),
 ];
 
-pub const TIME_LENGTHS: [(TimeLength, &str); 2] = [
-    (TimeLength::Total, "Total"),
-    (TimeLength::Left, "Time left"),
+pub const TIME_DURATIONS: [(TimeDuration, &str); 2] = [
+    (TimeDuration::Total, "Total"),
+    (TimeDuration::Left, "Time left"),
 ];
 
 pub const PANELS: [(PanelLook, &str); 5] = [
@@ -460,11 +460,11 @@ settings! {
         "Appearance",
         Kind::Choice(|| choices(&TIME_PRECISIONS)),
     ),
-    TIME_LENGTH = (
-        "time.length",
-        "Length",
+    TIME_DURATION = (
+        "time.duration",
+        "Duration",
         "Appearance",
-        Kind::Choice(|| choices(&TIME_LENGTHS)),
+        Kind::Choice(|| choices(&TIME_DURATIONS)),
     ),
     TIME_ENDS = ("time.ends", "When it ends", "Appearance", Kind::Toggle),
     OVER_VIDEO_CONTROLS = ("over_video.controls", "Show controls", "Appearance", Kind::Toggle),

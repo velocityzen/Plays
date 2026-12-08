@@ -4,7 +4,7 @@ use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, 
 
 use super::{Place, behind_label, time_label, time_text};
 use crate::media::chapters::Chapter;
-use crate::settings::{Save, Settings, TimeLength, TimePrecision, TimeShown};
+use crate::settings::{Save, Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::testing::{self, checked, click, fixture, right_click, shows};
 use crate::time;
 use crate::ui::components::ComponentSize;
@@ -92,7 +92,7 @@ fn the_time_shows_as_precisely_as_asked() {
 fn after_where_it_is_how_long_it_is_or_how_long_is_left() {
     let now = SystemTime::now();
     let left = TimeShown {
-        length: TimeLength::Left,
+        duration: TimeDuration::Left,
         ..TimeShown::default()
     };
     assert_eq!(
@@ -242,7 +242,7 @@ fn right_clicked_the_time_picks_how_it_shows(cx: &mut TestAppContext) {
         format!("{} / 0:06.000", text(at, millis))
     );
     pick(&mut cx, "time-left");
-    assert_eq!(time_shown(&mut cx).length, TimeLength::Left);
+    assert_eq!(time_shown(&mut cx).duration, TimeDuration::Left);
     let left = |precision| format!("{} / −{}", text(at, precision), text(6.0 - at, precision));
     assert_eq!(drawn_time(&mut cx), left(millis));
     pick(&mut cx, "time-frames");

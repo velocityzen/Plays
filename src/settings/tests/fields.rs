@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::settings::{
-    AudioDevice, Rgb, ScreenSpeakers, SeveralFiles, TimeLength, TimePrecision, TimeShown,
+    AudioDevice, Rgb, ScreenSpeakers, SeveralFiles, TimeDuration, TimePrecision, TimeShown,
     Visualizer,
 };
 
@@ -76,7 +76,7 @@ fn takes_how_the_time_shows() {
         settings.time,
         TimeShown {
             precision: TimePrecision::Seconds,
-            length: TimeLength::Total,
+            duration: TimeDuration::Total,
             ends: false,
         }
     );
@@ -87,8 +87,14 @@ fn takes_how_the_time_shows() {
     ] {
         assert_eq!(set("time.precision", json!(name)).precision, precision);
     }
-    assert_eq!(set("time.length", json!("left")).length, TimeLength::Left);
-    assert_eq!(set("time.length", json!("total")).length, TimeLength::Total);
+    assert_eq!(
+        set("time.duration", json!("left")).duration,
+        TimeDuration::Left
+    );
+    assert_eq!(
+        set("time.duration", json!("total")).duration,
+        TimeDuration::Total
+    );
     assert!(set("time.ends", json!(true)).ends);
 }
 

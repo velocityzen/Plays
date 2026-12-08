@@ -193,6 +193,26 @@ fn the_settings_file_keeps_which_block_has_the_focus_as_block_focus() {
 }
 
 #[test]
+fn the_settings_file_keeps_what_the_time_shows_after_where_it_is_as_its_duration() {
+    let settings = Settings {
+        time: TimeShown {
+            duration: TimeDuration::Left,
+            ..TimeShown::default()
+        },
+        ..Settings::default()
+    };
+    let json = settings.to_json();
+    assert!(json.contains(r#""duration": "left""#), "{json}");
+    assert!(!json.contains(r#""length""#), "{json}");
+    let path = file("time-duration", &json);
+    assert_eq!(Settings::load_from(&path).time.duration, TimeDuration::Left);
+    // Its old name is no setting's: left out, the file isn't kept aside.
+    let path = file("time-length", r#"{ "time": { "length": "left" } }"#);
+    assert_eq!(Settings::load_from(&path), Settings::default());
+    assert_eq!(kept_aside(&path), None);
+}
+
+#[test]
 fn exported_settings_import_as_they_were() {
     let settings = Settings {
         master_volume: 0.25,

@@ -15,7 +15,7 @@ use super::controls_view::{BlockControlsView, chapter_name};
 use crate::api::{self, Invocation};
 use crate::media::chapters::Chapter;
 use crate::settings::fields::{self, setting};
-use crate::settings::{Settings, TimeLength, TimePrecision, TimeShown};
+use crate::settings::{Settings, TimeDuration, TimePrecision, TimeShown};
 use crate::time::{self, Seconds};
 use crate::ui::components::{Badge, MenuRow, Panel, Popover};
 use crate::ui::theme::player::{TIME_MENU_OFFSET, TIME_MENU_WIDTH};
@@ -42,9 +42,9 @@ pub(super) fn time_label(place: &Place, shown: TimeShown, chapters: &[Chapter]) 
     let text = |seconds| time_text(seconds, shown.precision, place.rate);
     let mut label = match place.duration {
         Some(duration) => {
-            let after = match shown.length {
-                TimeLength::Total => text(duration),
-                TimeLength::Left => format!("−{}", text((duration - place.position).max(0.0))),
+            let after = match shown.duration {
+                TimeDuration::Total => text(duration),
+                TimeDuration::Left => format!("−{}", text((duration - place.position).max(0.0))),
             };
             format!("{} / {after}", text(place.position))
         }
@@ -209,11 +209,11 @@ fn render_time_menu(theme: &Theme, cx: &Context<BlockView>) -> AnyElement {
             set(setting::TIME_PRECISION.key.as_ref(), value.clone(), cx);
         })
     });
-    let lengths = fields::TIME_LENGTHS.map(|(length, label)| {
-        let value = json!(length);
+    let durations = fields::TIME_DURATIONS.map(|(duration, label)| {
+        let value = json!(duration);
         let id = format!("time-{}", value.as_str().unwrap_or_default());
-        menu_row(id, label, shown.length == length, cx, move |cx| {
-            set(setting::TIME_LENGTH.key.as_ref(), value.clone(), cx);
+        menu_row(id, label, shown.duration == duration, cx, move |cx| {
+            set(setting::TIME_DURATION.key.as_ref(), value.clone(), cx);
         })
     });
     let ends = menu_row(
@@ -233,7 +233,7 @@ fn render_time_menu(theme: &Theme, cx: &Context<BlockView>) -> AnyElement {
         .occlude()
         .w(TIME_MENU_WIDTH)
         .child(section(precisions.into(), true))
-        .child(section(lengths.into(), false))
+        .child(section(durations.into(), false))
         .child(section(vec![ends], false))
         .into_any_element()
 }
