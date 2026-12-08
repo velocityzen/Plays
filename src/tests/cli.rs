@@ -1052,7 +1052,7 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
     };
     let opened = told("block.playback.opened").next().unwrap();
     assert_eq!(opened["block_title"], "clip.mp4", "{opened}");
-    assert_eq!(opened["window_title"], "Plays", "{opened}");
+    assert_eq!(opened["window_title"], "clip.mp4", "{opened}");
     for payload in told("block.playback.playing").chain(told("block.playback.paused")) {
         assert!(payload["position"].is_number(), "{payload}");
         assert!(payload["time"].is_number(), "{payload}");

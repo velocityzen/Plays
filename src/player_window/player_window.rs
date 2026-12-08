@@ -9,7 +9,7 @@ use anyhow::Result;
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, DisplayId, Entity, EntityId, EventEmitter, FocusHandle,
-    Pixels, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    Pixels, SharedString, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
 use super::fit::Fitting;
@@ -50,6 +50,9 @@ pub struct PlayerWindow {
     pub(super) id: Id,
     /// What it's called, besides its id, if it's been named.
     pub(super) label: Option<String>,
+    /// What its title bar was last given (`update_title`), none till it's
+    /// first drawn.
+    pub(super) titled: SharedString,
     /// What takes the keys while no sheet over it does.
     pub(super) focus_handle: FocusHandle,
     /// Its own window, to size for the videos opened in it.
@@ -166,6 +169,15 @@ impl PlayerWindow {
         Ok(PlayerWindowHandle::from(window))
     }
 
+    /// What it keeps up with as it's drawn: floating on top, its title and
+    /// moving to another screen; and whether to take the keys back.
+    pub(super) fn drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.update_on_top(window, cx);
+        self.update_title(window, cx);
+        self.finish_moving(window, cx);
+        std::mem::take(&mut self.refocus)
+    }
+
     /// Settings changed: how it goes full screen, the volume, and its
     /// blocks' pictures for the gamma, their tone mapping and how they
     /// fit.
@@ -234,6 +246,7 @@ impl PlayerWindow {
         Self {
             id: Id::next(),
             label: None,
+            titled: SharedString::default(),
             focus_handle,
             window: window.window_handle(),
             fitting: None,

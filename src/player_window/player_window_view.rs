@@ -243,11 +243,9 @@ impl Render for PlayerWindowView {
         if self.graveyard.collect(window) {
             window.request_animation_frame();
         }
-        let refocus = self.player_window.update(cx, |player_window, cx| {
-            player_window.update_on_top(window, cx);
-            player_window.finish_moving(window, cx);
-            std::mem::take(&mut player_window.refocus)
-        });
+        let refocus = self
+            .player_window
+            .update(cx, |player_window, cx| player_window.drawn(window, cx));
         self.tend_screensaver(window, cx);
         self.update_traffic_lights(window, cx);
         self.update_see_through(window, cx);

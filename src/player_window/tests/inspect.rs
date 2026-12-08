@@ -71,7 +71,7 @@ fn window_ls_and_inspect_say_what_each_window_is(cx: &mut TestAppContext) {
     assert_eq!(
         query(&mut cx, Invocation::new("window.ls")),
         json!([
-            {"id": one, "label": null, "title": "Plays", "number": 1, "front": true, "blocks": 2},
+            {"id": one, "label": null, "title": "clip.mp4", "number": 1, "front": true, "blocks": 2},
             {"id": two, "label": "Stage", "title": "Stage", "number": 2, "front": false, "blocks": 0},
         ])
     );
@@ -84,7 +84,7 @@ fn window_ls_and_inspect_say_what_each_window_is(cx: &mut TestAppContext) {
         json!({
             "id": one,
             "label": null,
-            "title": "Plays",
+            "title": "clip.mp4",
             "number": 1,
             "front": true,
             "blocks": blocks,
@@ -326,7 +326,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "number": 2,
         "front": false,
         "window": id(window, &cx),
-        "window_title": "Plays",
+        "window_title": "clip-chapters.mkv",
         "position": 1.0,
         "duration": 2.021,
         "frame_rate": 25.0,

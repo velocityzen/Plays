@@ -47,7 +47,7 @@ pub use player_window::{PlayerWindow, PlayerWindowEvent};
 pub use player_window_view::PlayerWindowView;
 pub use sound::screen_speakers;
 
-/// A window's title, until it's given a label.
+/// A window's title, with no label and nothing open in it.
 const TITLE: &str = "Plays";
 
 /// macOS has the menu bar for what the toolbar does, so its windows show

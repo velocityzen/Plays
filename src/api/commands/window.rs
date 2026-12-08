@@ -836,7 +836,7 @@ pub fn summaries(cx: &App) -> Result<Vec<Value>, Error> {
         .into_iter()
         .enumerate()
         .map(|(at, window)| {
-            let summary = target::read(window, cx)?.summary(at + 1, front == Some(window));
+            let summary = target::read(window, cx)?.summary(at + 1, front == Some(window), cx);
             Ok(Value::Object(summary))
         })
         .collect()

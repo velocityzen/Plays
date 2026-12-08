@@ -1,9 +1,10 @@
 //! Labels: a window's (`window.rename`), which its title shows, and a
 //! block's (`block.rename`), which its header shows; what the API names
 //! either by besides its id. No two windows have the same one, nor two
-//! blocks, in whichever windows.
+//! blocks, in whichever windows. A window without one is titled after its
+//! block in front, so that the Window menu tells them apart.
 
-use gpui::{App, AppContext, Context, EntityId, Window};
+use gpui::{App, AppContext, Context, EntityId, SharedString, Window};
 use serde_json::json;
 
 use super::{PlayerWindow, PlayerWindowHandle, TITLE};
@@ -24,14 +25,31 @@ impl PlayerWindow {
             return Err(format!("another window is called {label}"));
         }
         self.label = (!label.is_empty()).then(|| label.to_owned());
-        window.set_window_title(self.title());
+        self.update_title(window, cx);
         cx.notify();
         Ok(())
     }
 
-    /// What its title bar shows: its label, or else the app's name.
-    pub fn title(&self) -> &str {
-        self.label.as_deref().unwrap_or(TITLE)
+    /// What its title bar shows: its label, or else what its block in
+    /// front is called, as its top bar calls it, or else, empty, the app's
+    /// name.
+    pub fn title(&self, cx: &App) -> SharedString {
+        match (&self.label, self.active_block()) {
+            (Some(label), _) => label.clone().into(),
+            (None, Some(block)) => block.read(cx).header_title(),
+            (None, None) => TITLE.into(),
+        }
+    }
+
+    /// Title its window as `title` says, where that's changed: as it's
+    /// drawn, so as its block in front changes, what that plays, or what
+    /// either is called.
+    pub(super) fn update_title(&mut self, window: &mut Window, cx: &App) {
+        let title = self.title(cx);
+        if title != self.titled {
+            window.set_window_title(&title);
+            self.titled = title;
+        }
     }
 
     /// Ask what to call the window, in a sheet over it, holding its label.
@@ -145,3 +163,7 @@ pub fn block_label_taken(label: &str, id: EntityId, cx: &App) -> bool {
         .flat_map(PlayerWindow::players)
         .any(|block| block.entity_id() != id && block.read(cx).label() == Some(label))
 }
+
+#[cfg(test)]
+#[path = "tests/naming.rs"]
+mod tests;

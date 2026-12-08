@@ -441,7 +441,7 @@ fn tell(block: Id, now: Moment, reached: Vec<(Arc<str>, UnboundedSender<Event>)>
     let at = playhead(now.time, now.duration, now.frame_rate);
     let payload = json!({
         "window_id": player_window.id().to_string(),
-        "window_title": player_window.title(),
+        "window_title": player_window.title(cx),
         "block_id": block.to_string(),
         "block_title": view.read(cx).header_title().to_string(),
         "position": at["position"],

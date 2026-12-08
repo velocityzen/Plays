@@ -36,7 +36,8 @@ pub struct Seen {
 pub struct WindowSeen {
     pub id: Id,
     pub label: Option<String>,
-    /// What its title bar shows: its label, or else the app's name.
+    /// What its title bar shows: its label, or else what its block in
+    /// front is called, or else the app's name.
     pub title: String,
     pub full_screen: bool,
     /// It shows its video and nothing else.

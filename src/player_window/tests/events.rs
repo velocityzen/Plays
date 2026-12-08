@@ -139,7 +139,7 @@ fn a_block_opened_renamed_and_its_window_full_screen_and_video_only_are_told_onc
                 "block.label_changed",
                 json!({
                     "window_id": w,
-                    "window_title": "Plays",
+                    "window_title": "left",
                     "block_id": t,
                     "block_title": "left",
                     "label": "left",
@@ -219,11 +219,11 @@ fn a_block_moved_to_a_window_of_its_own_and_the_window_closed_are_told_in_order(
         moved[4].payload,
         json!({
             "window_id": x,
-            "window_title": "Plays",
+            "window_title": "clip.mp4",
             "block_id": t.to_string(),
             "block_title": "clip.mp4",
             "from_window_id": w.to_string(),
-            "from_window_title": "Plays",
+            "from_window_title": "clip.mp4",
         })
     );
     assert_eq!(kinds(&mut app), ["app.command_run", "window.created"]);
@@ -244,7 +244,7 @@ fn a_block_moved_to_a_window_of_its_own_and_the_window_closed_are_told_in_order(
     assert_eq!(front[1].kind, "window.active_changed");
     assert_eq!(
         front[1].payload,
-        json!({"window_id": x, "window_title": "Plays"})
+        json!({"window_id": x, "window_title": "clip.mp4"})
     );
     assert_eq!(
         kinds(&mut all),
@@ -781,7 +781,7 @@ fn as_the_app_quits_each_window_is_told_closing_then_quit_to_everyone(cx: &mut T
         quitting[1].payload,
         json!({
             "window_id": w,
-            "window_title": "Plays",
+            "window_title": "clip.mp4",
             "block_id": t.to_string(),
             "block_title": "clip.mp4",
         })

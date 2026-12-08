@@ -13,11 +13,11 @@ impl PlayerWindow {
     /// What `window.ls` says of it: its id, label and title, its `number`
     /// (from 1, as ⌘1 to ⌘9 go to it), whether it's in `front`, and how
     /// many blocks it has.
-    pub fn summary(&self, number: usize, front: bool) -> Map<String, Value> {
+    pub fn summary(&self, number: usize, front: bool, cx: &App) -> Map<String, Value> {
         let mut summary = Map::new();
         summary.insert("id".into(), json!(self.id().to_string()));
         summary.insert("label".into(), json!(self.label));
-        summary.insert("title".into(), json!(self.title()));
+        summary.insert("title".into(), json!(self.title(cx)));
         summary.insert("number".into(), json!(number));
         summary.insert("front".into(), json!(front));
         summary.insert("blocks".into(), json!(self.blocks.len()));
@@ -36,7 +36,7 @@ impl PlayerWindow {
         cx: &App,
     ) -> Map<String, Value> {
         let bounds = window.bounds();
-        let mut inspected = self.summary(number, front);
+        let mut inspected = self.summary(number, front, cx);
         inspected.extend([
             (
                 "bounds".into(),
@@ -87,7 +87,7 @@ impl PlayerWindow {
         WindowSeen {
             id: self.id(),
             label: self.label.clone(),
-            title: self.title().to_owned(),
+            title: self.title(cx).to_string(),
             full_screen: window.is_fullscreen(),
             video_only: self.video_only,
             over_video: self.over_video,
@@ -108,7 +108,7 @@ impl PlayerWindow {
         let front = self.active_block().as_ref() == Some(block);
         let mut inspected = placed(block.read(cx).inspect(cx), at, front);
         inspected.insert("window".into(), json!(self.id().to_string()));
-        inspected.insert("window_title".into(), json!(self.title()));
+        inspected.insert("window_title".into(), json!(self.title(cx)));
         Some(Value::Object(inspected))
     }
 }
