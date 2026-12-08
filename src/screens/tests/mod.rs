@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{Bounds, TestAppContext, point, px, size};
 
-use super::{beside, connected, on_change, watch};
+use super::{beside, connected, next_to, on_change, watch};
 use crate::ui::theme::layout::WINDOW_GAP;
 
 #[cfg(target_os = "macos")]
@@ -51,6 +51,35 @@ fn a_window_opens_beside_the_one_it_came_from() {
         wide.origin.x,
         px(0.),
         "its left edge on it, when it's wider than that"
+    );
+}
+
+#[test]
+fn a_window_with_no_room_beside_one_it_would_cover_opens_a_step_down_from_it() {
+    let room = Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1080.)));
+    let new = size(px(960.), px(540.));
+    let middle = beside(
+        Bounds::new(point(px(0.), px(0.)), size(px(1200.), px(500.))),
+        new,
+        room,
+    );
+    assert_eq!(
+        next_to(middle, new, room).origin,
+        middle.origin + point(WINDOW_GAP * 2., WINDOW_GAP * 2.),
+        "not over it, the same size, from its corner"
+    );
+    let next = next_to(middle, new, room);
+    assert_ne!(next_to(next, new, room).origin, next.origin, "nor the next");
+    // Beside it, or where `beside` puts one not from its corner, as before.
+    let left = Bounds::new(point(px(100.), px(100.)), size(px(800.), px(500.)));
+    assert_eq!(next_to(left, new, room), beside(left, new, room));
+    let wider = Bounds::new(point(px(300.), px(100.)), size(px(1400.), px(500.)));
+    assert_eq!(next_to(wider, new, room), beside(wider, new, room));
+    let low = Bounds::new(point(px(480.), px(540.)), new);
+    assert_eq!(
+        next_to(low, new, room).origin,
+        point(px(480.) + WINDOW_GAP * 2., px(540.)),
+        "on the screen still"
     );
 }
 

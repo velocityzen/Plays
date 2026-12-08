@@ -48,7 +48,7 @@ impl Pane for PlaybackPane {
                     &setting::SEVERAL_FILES,
                     Some(
                         "Opened or dropped at once, or a folder's: a block each, all \
-                         playing, or one block playing them in turn"
+                         playing, one block playing them in turn, or a window each"
                             .into(),
                     ),
                     Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)

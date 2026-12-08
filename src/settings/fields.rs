@@ -67,9 +67,10 @@ pub const FULL_SCREENS: [(FullScreen, &str); 2] = [
     (FullScreen::OverScreen, "Over the screen"),
 ];
 
-pub const SEVERAL_FILES: [(SeveralFiles, &str); 2] = [
+pub const SEVERAL_FILES: [(SeveralFiles, &str); 3] = [
     (SeveralFiles::Together, "Together"),
     (SeveralFiles::Playlist, "One after another"),
+    (SeveralFiles::Windows, "A window each"),
 ];
 
 pub const SCREENSAVER_MINUTES: [(u32, &str); 6] = [

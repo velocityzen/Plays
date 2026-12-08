@@ -357,6 +357,8 @@ pub enum SeveralFiles {
     Together,
     /// They open in one block, which plays them one after another.
     Playlist,
+    /// Each opens in a window of its own, all playing.
+    Windows,
 }
 
 /// How player windows go full screen, on macOS.

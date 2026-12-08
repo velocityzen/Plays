@@ -4006,13 +4006,13 @@ The keys that run commands changed.
 
 #### Open Paths or URLs
 
-`app.open`: Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, or one after another in one, as Settings say; a playlist file's one after another in one.
+`app.open`: Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one.
 
 - Acts on a player window.
 - Arguments:
   - `urls` (a list of text): Each a file's or folder's path, a file:// URL, or a stream's URL.
   - `autoplay` (true or false, optional): Whether each plays as it opens, or opens paused: as Settings say if not given.
-  - `several_files` (one of together, playlist, optional): Several, or a folder's, each in a block of its own (together), or in one playing them one after another (playlist): as Settings say if not given.
+  - `several_files` (one of together, playlist, windows, optional): Several, or a folder's, each in a block of its own (together), in one playing them one after another (playlist), or each in a window of its own (windows): as Settings say if not given.
   - `kind` (one of video, audio, optional): Only the video files in folders, or only the sound files: all their media files if not given.
 - Returns: {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
 - Events: [`window.created`](#windowcreated), [`window.active_changed`](#windowactive_changed), [`block.created`](#blockcreated), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`block.playback.opened`](#blockplaybackopened).

@@ -53,8 +53,8 @@ pub const COMMANDS: &[Spec] = &[
         "Open Paths or URLs",
         "Play files, the media files in folders, what playlist files list, and streams, \
          in the window named, or the one in front, or a new one if none is open: each in \
-         a block, or one after another in one, as Settings say; a playlist file's one \
-         after another in one.",
+         a block, one after another in one, or each in a window of its own, as Settings \
+         say; a playlist file's one after another in one.",
         Scope::Window,
         &[
             Arg::required(
@@ -70,9 +70,10 @@ pub const COMMANDS: &[Spec] = &[
             ),
             Arg::optional(
                 "several_files",
-                Kind::Choice(|| vec!["together", "playlist"]),
-                "Several, or a folder's, each in a block of its own (together), or in one \
-                 playing them one after another (playlist): as Settings say if not given.",
+                Kind::Choice(|| vec!["together", "playlist", "windows"]),
+                "Several, or a folder's, each in a block of its own (together), in one \
+                 playing them one after another (playlist), or each in a window of its own \
+                 (windows): as Settings say if not given.",
             ),
             Arg::optional(
                 "kind",

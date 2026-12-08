@@ -176,6 +176,22 @@ pub fn beside(from: Bounds<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) ->
     inside(Bounds::new(point(x, from.top()), size), room)
 }
 
+/// Where a window of `size` goes beside the window at `from`, as `beside`
+/// has it, but a step down and to the right of it where that would cover
+/// it from its very corner, as windows opened one after another would
+/// all in the middle of the screen.
+pub fn next_to(from: Bounds<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
+    let bounds = beside(from, size, room);
+    if bounds.origin != from.origin {
+        return bounds;
+    }
+    let step = WINDOW_GAP * 2.;
+    inside(
+        Bounds::new(point(from.left() + step, from.top() + step), size),
+        room,
+    )
+}
+
 /// `bounds` moved onto a screen of `room`, and made smaller where it is
 /// bigger than that.
 pub fn inside(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {

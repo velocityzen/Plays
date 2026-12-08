@@ -50,6 +50,19 @@ fn every_setting_the_file_keeps_has_a_key() {
 }
 
 #[test]
+fn takes_how_several_files_open() {
+    let (settings, field) = (Settings::default(), find("several_files", &[]).unwrap());
+    let set = |value: Value| with(&settings, &field, value, &[]).unwrap();
+    for (name, several) in [
+        ("together", SeveralFiles::Together),
+        ("playlist", SeveralFiles::Playlist),
+        ("windows", SeveralFiles::Windows),
+    ] {
+        assert_eq!(set(json!(name)).several_files, several);
+    }
+}
+
+#[test]
 fn takes_which_block_is_in_front_and_how_much_of_a_files_name_shows() {
     let settings = Settings::default();
     let set = |key: &str, value: Value| {
@@ -89,10 +102,6 @@ fn takes_what_the_window_offers() {
     );
     let recording = set("live_recording_megabytes", json!(512));
     assert_eq!(recording.live_recording(), 512 * 1024 * 1024);
-    assert_eq!(
-        set("several_files", json!("playlist")).several_files,
-        SeveralFiles::Playlist
-    );
     assert!(Settings::default().play_next_episode);
     assert!(!set("play_next_episode", json!(false)).play_next_episode);
     assert!(Settings::default().next_episode_countdown);
@@ -195,7 +204,7 @@ fn turns_the_rest_away_saying_what_it_takes() {
     );
     assert_eq!(
         set("several_files", json!("shuffled")),
-        r#"several_files is one of "together", "playlist""#
+        r#"several_files is one of "together", "playlist", "windows""#
     );
     assert_eq!(
         set("subtitles.size", json!(3.0)),

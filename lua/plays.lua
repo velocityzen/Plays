@@ -814,7 +814,7 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, or one after another in one, as Settings say; a playlist file's one after another in one.
+  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one.
   ---@param args plays.app.open.Args
   ---@return plays.app.open.Result? result {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
   ---@return string? why Why not, if it failed.
@@ -4794,7 +4794,7 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, or one after another in one, as Settings say; a playlist file's one after another in one.
+  ---Play files, the media files in folders, what playlist files list, and streams, in the window named, or the one in front, or a new one if none is open: each in a block, one after another in one, or each in a window of its own, as Settings say; a playlist file's one after another in one.
   ---@param args plays.Window.app.open.Args
   ---@return plays.app.open.Result? result {window, blocks}: the ids of the window they open in and of the blocks made there, in order, none if nothing was found to open; once they're made.
   ---@return string? why Why not, if it failed.
@@ -5998,7 +5998,7 @@ end
 ---@class plays.Window.app.open.Args
 ---@field urls string[] Each a file's or folder's path, a file:// URL, or a stream's URL. From where the script runs, or from `~`.
 ---@field autoplay? boolean Whether each plays as it opens, or opens paused: as Settings say if not given.
----@field several_files? "together"|"playlist" Several, or a folder's, each in a block of its own (together), or in one playing them one after another (playlist): as Settings say if not given.
+---@field several_files? "together"|"playlist"|"windows" Several, or a folder's, each in a block of its own (together), in one playing them one after another (playlist), or each in a window of its own (windows): as Settings say if not given.
 ---@field kind? "video"|"audio" Only the video files in folders, or only the sound files: all their media files if not given.
 
 ---@class plays.app.open.Args: plays.Window.app.open.Args, plays.OnWindow

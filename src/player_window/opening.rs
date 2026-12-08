@@ -1,17 +1,19 @@
 //! Opening files, the media files in folders, what playlist files list,
 //! and streams, from the open panel, a drop or the "Open URL" form: several
-//! at once in a block each, or in one playing them in turn, as Settings →
-//! Playback say; what a playlist file lists, in one playing them in turn.
+//! at once in a block each, in one playing them in turn, or in a window
+//! each, as Settings → Playback say; what a playlist file lists, in one
+//! playing them in turn.
 
 use std::path::PathBuf;
 
 use futures::channel::oneshot;
 use gpui::prelude::*;
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{AnyWindowHandle, App, Context, Entity, PathPromptOptions, Window};
 use serde_json::json;
 
+use super::blocks::window_size_for;
 use super::open_url_view::{OpenUrlDialog, OpenUrlEvent};
-use super::{PlayerWindow, PlayerWindowEvent};
+use super::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle};
 use crate::block::Block;
 use crate::id::Id;
 use crate::media::Source;
@@ -26,8 +28,8 @@ pub struct Opening {
     /// Whether each plays from the moment it opens: as Settings →
     /// Playback say if `None`.
     pub autoplay: Option<bool>,
-    /// Several files in a block each, or in one playing them in turn: as
-    /// Settings → Playback say if `None`.
+    /// Several files in a block each, in one playing them in turn, or in a
+    /// window each: as Settings → Playback say if `None`.
     pub several_files: Option<SeveralFiles>,
     /// Only a folder's video files, or only its sound files: all its
     /// media files if `None`.
@@ -69,9 +71,12 @@ impl PlayerWindow {
         blocks
     }
 
-    /// A block for each of `listed`, or one playing them all one after
-    /// another, as Settings → Playback say, unless `opening` says else; a
-    /// playlist file's in one block either way. Hands back their ids.
+    /// A block for each of `listed`, one playing them all one after
+    /// another, or a window for each, as Settings → Playback say, unless
+    /// `opening` says else; a playlist file's in one block either way. A
+    /// window each, the first opens here if nothing is open here yet, and
+    /// each other in a window of its own beside the one before. Hands back
+    /// their ids.
     fn add_players(
         &mut self,
         listed: Vec<Listed>,
@@ -79,20 +84,18 @@ impl PlayerWindow {
         cx: &mut Context<Self>,
     ) -> Vec<Id> {
         let settings = cx.global::<Settings>();
-        let as_playlist =
-            opening.several_files.unwrap_or(settings.several_files) == SeveralFiles::Playlist;
+        let several = opening.several_files.unwrap_or(settings.several_files);
         let autoplay = opening.autoplay.unwrap_or(settings.autoplay);
-        let blocks = if as_playlist {
-            to_blocks_as_playlist(listed).into_iter().collect()
-        } else {
-            to_blocks(listed)
+        let blocks = match several {
+            SeveralFiles::Playlist => to_blocks_as_playlist(listed).into_iter().collect(),
+            SeveralFiles::Together | SeveralFiles::Windows => to_blocks(listed),
         };
         if blocks.is_empty() {
             return Vec::new();
         }
         let mixer = self.mixer(cx);
         let shown = self.over_video;
-        let (mut opened, mut ids) = (Vec::new(), Vec::new());
+        let (mut opened, mut alone, mut ids) = (Vec::new(), Vec::new(), Vec::new());
         for ToOpen {
             source,
             playlist,
@@ -115,9 +118,22 @@ impl PlayerWindow {
                 block.find_neighbors(cx);
                 block
             });
-            opened.push(block.entity_id());
             ids.push(block.read(cx).id());
+            if several == SeveralFiles::Windows && !self.blocks.is_empty() {
+                alone.push(block);
+                continue;
+            }
+            opened.push(block.entity_id());
             self.add_block(block, cx);
+        }
+        if !alone.is_empty() {
+            // Once this window's done, as a window opening draws, and
+            // reads every other then.
+            let here = self.window;
+            cx.defer(move |cx| open_each_alone(alone, here, cx));
+        }
+        if opened.is_empty() {
+            return ids;
         }
         // What's opened shows, with the blocks there already.
         self.maximized = None;
@@ -164,6 +180,59 @@ impl PlayerWindow {
         self.open_url = Some((dialog, subscription));
         cx.notify();
     }
+}
+
+/// Each of `blocks` in a window of its own, the first beside `here` and
+/// each other beside the one before; where no window opens, in `here`,
+/// rather than not at all.
+fn open_each_alone(blocks: Vec<Entity<Block>>, here: AnyWindowHandle, cx: &mut App) {
+    let mut beside = here;
+    for block in blocks {
+        match open_alone(block.clone(), beside, cx) {
+            Some(window) => beside = *window,
+            None => {
+                let id = block.entity_id();
+                PlayerWindowHandle::of(here)
+                    .and_then(|window| {
+                        window
+                            .update(cx, |player_window, _, cx| {
+                                player_window.take_block(block, cx);
+                                player_window.fit_when_known(vec![id], cx);
+                            })
+                            .ok()
+                    })
+                    .unwrap_or_else(|| log::warn!("nowhere to open a file"));
+            }
+        }
+    }
+}
+
+/// `block` in a window of its own, beside the window `beside` on its
+/// screen, sized for a video while it opens and for its own once that's
+/// known, as Move Block to New Window opens one; the window, unless none
+/// opened.
+fn open_alone(
+    block: Entity<Block>,
+    beside: AnyWindowHandle,
+    cx: &mut App,
+) -> Option<PlayerWindowHandle> {
+    let size = window_size_for(block.read(cx));
+    let opened = cx
+        .update_window(beside, |_, window, cx| {
+            PlayerWindow::open_window_beside(window, size, cx)
+        })
+        .unwrap_or_else(|_| PlayerWindow::open_window(size, cx));
+    let window = opened
+        .inspect_err(|err| log::warn!("can't open a window for a file: {err:#}"))
+        .ok()?;
+    let id = block.entity_id();
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.take_block(block, cx);
+            player_window.fit_when_known(vec![id], cx);
+        })
+        .ok()?;
+    Some(window)
 }
 
 /// What's opened, a folder's files and a playlist's found.

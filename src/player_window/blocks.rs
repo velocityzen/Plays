@@ -94,15 +94,7 @@ impl PlayerWindow {
             return Ok(None);
         };
         let window_size = window_size_for(block.read(cx));
-        let here = window.display(cx).map(|screen| (screen, window.bounds()));
-        let opened = match here {
-            Some((screen, from)) => {
-                let bounds = screens::beside(from, window_size, screen.bounds());
-                Self::open_window_at(Some(screen.id()), bounds, cx)
-            }
-            None => Self::open_window(window_size, cx),
-        };
-        let opened = opened?;
+        let opened = Self::open_window_beside(window, window_size, cx)?;
         let Some(block) = self.release_block(id, cx) else {
             return Ok(None);
         };
@@ -110,6 +102,23 @@ impl PlayerWindow {
             player_window.take_block(block, cx)
         })?;
         Ok(Some(opened))
+    }
+
+    /// Open an empty window `size` big beside `window`, on its screen, as
+    /// far as that has room (`screens::next_to`); as a new window opens
+    /// where it's on none.
+    pub(super) fn open_window_beside(
+        window: &Window,
+        size: Size<Pixels>,
+        cx: &mut App,
+    ) -> Result<PlayerWindowHandle> {
+        match window.display(cx) {
+            Some(screen) => {
+                let bounds = screens::next_to(window.bounds(), size, screen.bounds());
+                Self::open_window_at(Some(screen.id()), bounds, cx)
+            }
+            None => Self::open_window(size, cx),
+        }
     }
 
     /// Let go of the block `id`, for another window to take in (`take_block`).
@@ -319,7 +328,7 @@ pub(super) fn columns(count: usize, cx: &App) -> usize {
 /// A window for one file: the video at the size it shows (scaled down to
 /// fit a typical screen), a square for audio, and 16:9 while the file is
 /// still opening.
-fn window_size_for(block: &Block) -> Size<Pixels> {
+pub(super) fn window_size_for(block: &Block) -> Size<Pixels> {
     let info = block.player().info();
     let content = match block.framing() {
         Some(framing) => {
