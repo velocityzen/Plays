@@ -9,11 +9,17 @@
 //! only as far as it agrees.
 //!
 //! New windows open on the screen in use, not always on the main one: a
-//! block's own window beside the window it left, and others on the screen
-//! of Plays' window in front, or with the mouse when none is. A window's
+//! block's own window beside the window it left, or where it was dropped,
+//! and others on the screen of Plays' window in front, or with the mouse
+//! when none is. A window's
 //! bounds are relative to its screen, as gpui opens and reports them.
 
-use gpui::{App, Bounds, DisplayId, Global, Pixels, Size, Subscription, Window, point};
+use std::rc::Rc;
+
+use gpui::{
+    App, Bounds, DisplayId, Global, Pixels, PlatformDisplay, Point, Size, Subscription, Window,
+    point,
+};
 
 use crate::ui::theme::layout::WINDOW_GAP;
 
@@ -105,6 +111,26 @@ pub fn find(id: u32, cx: &App) -> Option<DisplayId> {
         .find(|&found| u32::from(found) == id)
 }
 
+/// The screen with the mouse and where on it the mouse is, relative to it,
+/// as windows' bounds are: on macOS, which says; none elsewhere, nor in
+/// tests but where they put it (`MouseAt`).
+pub fn with_mouse_at(cx: &App) -> Option<(Rc<dyn PlatformDisplay>, Point<Pixels>)> {
+    #[cfg(test)]
+    let put = cx.try_global::<MouseAt>().map(|mouse| (mouse.0, mouse.1));
+    #[cfg(not(test))]
+    let put = None;
+    let (id, at) = put.or_else(os::mouse)?;
+    Some((cx.find_display(find(id, cx)?)?, at))
+}
+
+/// Where `with_mouse_at` says the mouse is, in tests: on screen `.0`, at
+/// `.1` on it.
+#[cfg(test)]
+pub struct MouseAt(pub u32, pub Point<Pixels>);
+
+#[cfg(test)]
+impl Global for MouseAt {}
+
 /// The screen `window` is on.
 pub fn of(window: &Window, cx: &App) -> Option<u32> {
     window.display(cx).map(|screen| u32::from(screen.id()))
@@ -190,6 +216,12 @@ pub fn next_to(from: Bounds<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) -
         Bounds::new(point(from.left() + step, from.top() + step), size),
         room,
     )
+}
+
+/// Where a window of `size` goes centered on `at`, on a screen of `room`
+/// (bounds relative to the screen), as far as it fits.
+pub fn centered_on(at: Point<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
+    inside(Bounds::centered_at(at, size), room)
 }
 
 /// `bounds` moved onto a screen of `room`, and made smaller where it is

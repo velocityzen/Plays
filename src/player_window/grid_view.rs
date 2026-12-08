@@ -348,16 +348,21 @@ impl PlayerWindowView {
     }
 
     /// The mouse was let go at `at`, off the grid: a block dragged from
-    /// here over another player window goes where it shows it would.
+    /// here over another player window goes where it shows it would; out
+    /// of this one, over none, into a window of its own there.
     fn drag_ended(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         self.show_dropping(None, cx);
-        let Some(there) = self.grid.over.take() else {
-            return;
-        };
         let dragged = window
             .active_drag_value::<DraggedBlock>(cx)
             .map(|dragged| dragged.0);
         let screen = window.bounds().origin + at;
+        let Some(there) = self.grid.over.take() else {
+            let out = !Bounds::new(Point::default(), window.viewport_size()).contains(&at);
+            if let Some(dragged) = dragged.filter(|_| out) {
+                move_to_new_window(dragged, screen, window, cx);
+            }
+            return;
+        };
         let dropped = there.update_view(cx, |view, window, cx| {
             let dropping = dragged
                 .and_then(|dragged| view.dropping_at(dragged, screen - window.bounds().origin, cx));
@@ -429,6 +434,23 @@ fn drop_zone(side: Option<Side>, color: Hsla) -> Div {
         Some(Side::Below) => zone.bottom_0().left_0().w_full().h(relative(0.5)),
         None => zone.top_0().left_0().size_full(),
     }
+}
+
+/// Move the block `dragged` from `window` into a window of its own,
+/// centered on `at`, a point on its screen, once the mouse is up, as a
+/// block's moved where it's dropped.
+fn move_to_new_window(dragged: EntityId, at: Point<Pixels>, window: &Window, cx: &mut App) {
+    let Some(from) = PlayerWindowHandle::of(window.window_handle()) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        let moved = from.update(cx, |player_window, window, cx| {
+            player_window.move_to_new_window_at(dragged, at, window, cx)
+        });
+        if let Ok(Err(err)) = moved {
+            log::warn!("can't open a window: {err:#}");
+        }
+    });
 }
 
 /// The player window frontmost at `at`, a point on the screen `window` is

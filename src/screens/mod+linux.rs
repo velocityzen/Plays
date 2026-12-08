@@ -1,10 +1,15 @@
 //! X11, where gpui moves windows itself, and Wayland, where the compositor
 //! places them.
 
-use gpui::{App, Bounds, Pixels, Window};
+use gpui::{App, Bounds, Pixels, Point, Window};
 
 /// Only macOS says which screen has the mouse.
 pub fn with_mouse() -> Option<u32> {
+    None
+}
+
+/// Nor where on it the mouse is.
+pub fn mouse() -> Option<(u32, Point<Pixels>)> {
     None
 }
 

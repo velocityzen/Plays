@@ -1,4 +1,4 @@
-use gpui::{App, Bounds, Pixels, Window};
+use gpui::{App, Bounds, Pixels, Point, Window, px};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSScreen, NSView, NSWindow};
@@ -8,13 +8,30 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 /// The `CGDirectDisplayID` of the screen with the mouse, asked on the
 /// main thread only, as `names` is.
 pub fn with_mouse() -> Option<u32> {
+    mouse().map(|(screen, _)| screen)
+}
+
+/// The `CGDirectDisplayID` of the screen with the mouse and where on it
+/// the mouse is (`from_top_left`), asked on the main thread only, as
+/// `names` is.
+pub fn mouse() -> Option<(u32, Point<Pixels>)> {
     let mtm = MainThreadMarker::new()?;
     // Both in AppKit's global coordinates.
     let mouse = NSEvent::mouseLocation();
-    NSScreen::screens(mtm)
+    let screen = NSScreen::screens(mtm)
         .iter()
-        .find(|screen| contains(screen.frame(), mouse))
-        .and_then(|screen| number(&screen))
+        .find(|screen| contains(screen.frame(), mouse))?;
+    Some((number(&screen)?, from_top_left(screen.frame(), mouse)))
+}
+
+/// Where `point`, in AppKit's global coordinates, which start at the
+/// bottom left of the main screen, is on the screen of `frame`: from its
+/// top left, as gpui has windows' bounds.
+pub(crate) fn from_top_left(frame: NSRect, point: NSPoint) -> Point<Pixels> {
+    gpui::point(
+        px((point.x - frame.origin.x) as f32),
+        px((frame.origin.y + frame.size.height - point.y) as f32),
+    )
 }
 
 /// Whether `frame` holds `point`, its left and bottom edges but not its

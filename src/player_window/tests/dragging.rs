@@ -1,7 +1,8 @@
 //! Dragging a block by its picture, as someone at the screen would: onto
 //! the middle of another block or near its edge, in its window or another,
-//! or, with no other block showing, the window with it; and an empty
-//! window, by anything but its buttons and field.
+//! out of its window over none, into one of its own, or, with no other
+//! block showing, the window with it; and an empty window, by anything but
+//! its buttons and field.
 
 use gpui::{
     Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
@@ -11,7 +12,8 @@ use serde_json::{Value, json};
 
 use super::{lights_up, open, players};
 use crate::player_window::arrangement::Side;
-use crate::player_window::{PlayerWindow, PlayerWindowHandle};
+use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR};
+use crate::screens::MouseAt;
 use crate::testing::{
     self, click, double_click, drag, drag_by, drag_from, find, fixture, hold_from, shows,
     wait_until,
@@ -295,6 +297,109 @@ fn a_block_dragged_over_another_window_goes_where_it_shows_there(cx: &mut TestAp
     assert_eq!(names(first, &cx), [c]);
     assert_eq!(names(second, &cx), [b.clone(), a.clone()]);
     assert_eq!(window_moves(first, &cx), [1]);
+}
+
+#[gpui::test]
+fn a_block_let_go_out_of_its_window_over_no_other_moves_into_one_of_its_own_there(
+    cx: &mut TestAppContext,
+) {
+    let (first, mut cx) = testing::start(cx);
+    open(
+        first,
+        &mut cx,
+        &["clip.mp4", "clip-ip.mkv", "clip-subs.mkv", "clip.mp4"],
+        true,
+    );
+    // Near the screen's top left, with room to its right.
+    let origin = point(px(40.), px(60.));
+    cx.update(|window, _| window.set_frame(Bounds::new(origin, WINDOW_SIZE)));
+    let (here, room) = cx.update(|window, cx| {
+        let screen = window.display(cx).unwrap();
+        (screen.id(), screen.bounds())
+    });
+    // The system says the mouse is on another screen, which it is only
+    // when let go off this one.
+    let elsewhere = cx.add_display(size(px(2560.), px(1440.)));
+    let mouse = point(px(300.), px(200.));
+    cx.update(|_, cx| cx.set_global(MouseAt(elsewhere.into(), mouse)));
+    let [a, b, c, d] = &names(first, &cx)[..] else {
+        panic!("four blocks");
+    };
+    let others = |cx: &mut VisualTestContext| -> Vec<PlayerWindowHandle> {
+        let windows = cx.windows().into_iter().filter_map(PlayerWindowHandle::of);
+        windows.filter(|&window| window != first).collect()
+    };
+    let new = |cx: &mut VisualTestContext, old: &[PlayerWindowHandle]| {
+        let new: Vec<_> = (others(cx).into_iter())
+            .filter(|window| !old.contains(window))
+            .collect();
+        let [new] = new[..] else {
+            panic!("a window of its own: {new:?}");
+        };
+        new
+    };
+    let bounds = |window: PlayerWindowHandle, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |_, window, cx| {
+                (window.display(cx).unwrap().id(), window.bounds())
+            })
+            .unwrap()
+    };
+
+    // Over its own window's toolbar, where it has one, it stays.
+    if TOOLBAR {
+        let from = find(&mut cx, "block-1").center();
+        let to = find(&mut cx, "drag-area").center();
+        drag_from(&mut cx, from, to - from);
+        cx.run_until_parked();
+        assert_eq!(others(&mut cx), []);
+        assert_eq!(names(first, &cx), [a.as_str(), b, c, d]);
+    }
+
+    // Where on the screen each is let go.
+    let to = point(px(1600.), px(540.));
+    let from = find(&mut cx, "block-1").center();
+    let at = hold_from(&mut cx, from, to - origin - from);
+    assert!(!shows(&mut cx, "drop-zone"), "nothing lit");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let own = new(&mut cx, &[]);
+    assert_eq!(names(own, &cx), [b.as_str()]);
+    assert_eq!(names(first, &cx), [a.as_str(), c, d]);
+    assert!(
+        players(own, &cx).iter().all(|&(_, playing, _)| playing),
+        "it plays on there"
+    );
+    let (screen, own_bounds) = bounds(own, &mut cx);
+    assert_eq!(screen, here, "where it's let go, not the mouse");
+    assert_eq!(own_bounds.center(), to, "{own_bounds:?}, where let go");
+
+    // At the screen's corner, on it.
+    let to = room.bottom_right() - point(px(4.), px(4.));
+    let from = find(&mut cx, "block-1").center();
+    drag_from(&mut cx, from, to - origin - from);
+    cx.run_until_parked();
+    let corner = new(&mut cx, &[own]);
+    assert_eq!(names(corner, &cx), [c.as_str()]);
+    let (screen, corner_bounds) = bounds(corner, &mut cx);
+    assert_eq!(screen, here);
+    assert_eq!(
+        corner_bounds.bottom_right(),
+        room.bottom_right(),
+        "{corner_bounds:?}"
+    );
+
+    // Off it, on the screen with the mouse, there.
+    let to = point(room.right() + px(200.), px(400.));
+    let from = find(&mut cx, "block-1").center();
+    drag_from(&mut cx, from, to - origin - from);
+    cx.run_until_parked();
+    let there = new(&mut cx, &[own, corner]);
+    assert_eq!(names(there, &cx), [d.as_str()]);
+    assert_eq!(names(first, &cx), [a.as_str()]);
+    let (screen, there_bounds) = bounds(there, &mut cx);
+    assert_eq!(screen, elsewhere);
+    assert_eq!(there_bounds.center(), mouse, "{there_bounds:?}");
 }
 
 #[gpui::test]

@@ -3,7 +3,7 @@
 //! moving one to another window or one of its own.
 
 use anyhow::Result;
-use gpui::{App, Context, Entity, EntityId, Pixels, Size, Window, px, size};
+use gpui::{App, Context, Entity, EntityId, Pixels, Point, Size, Window, px, size};
 use serde_json::Value;
 
 use super::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TOOLBAR_SPACE};
@@ -94,11 +94,38 @@ impl PlayerWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<Option<PlayerWindowHandle>> {
+        self.move_to_window_opened(id, cx, |size, cx| {
+            Self::open_window_beside(window, size, cx)
+        })
+    }
+
+    /// Move the block `id` to a new window, as `move_to_new_window` does,
+    /// but centered on `at`, a point on the screen `window` is on, relative
+    /// to it, where the block was let go (`open_window_on`).
+    pub(super) fn move_to_new_window_at(
+        &mut self,
+        id: EntityId,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<PlayerWindowHandle>> {
+        self.move_to_window_opened(id, cx, |size, cx| {
+            Self::open_window_on(at, window, size, cx)
+        })
+    }
+
+    /// Move the block `id` to the empty window `open` opens, given the
+    /// size for it.
+    fn move_to_window_opened(
+        &mut self,
+        id: EntityId,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(Size<Pixels>, &mut App) -> Result<PlayerWindowHandle>,
+    ) -> Result<Option<PlayerWindowHandle>> {
         let Some(block) = self.block(id) else {
             return Ok(None);
         };
-        let window_size = window_size_for(block.read(cx));
-        let opened = Self::open_window_beside(window, window_size, cx)?;
+        let opened = open(window_size_for(block.read(cx)), cx)?;
         let Some(block) = self.release_block(id, cx) else {
             return Ok(None);
         };
@@ -123,6 +150,28 @@ impl PlayerWindow {
             }
             None => Self::open_window(size, cx),
         }
+    }
+
+    /// Open an empty window `size` big centered on `at`, a point on the
+    /// screen `window` is on, relative to it, as far as that has room; or,
+    /// with `at` off that screen, on the mouse, on whichever screen the
+    /// system says it's on (`screens::with_mouse_at`); as a new window
+    /// opens where `window` is on none.
+    fn open_window_on(
+        at: Point<Pixels>,
+        window: &Window,
+        size: Size<Pixels>,
+        cx: &mut App,
+    ) -> Result<PlayerWindowHandle> {
+        let Some(screen) = window.display(cx) else {
+            return Self::open_window(size, cx);
+        };
+        let (screen, at) = match screens::with_mouse_at(cx) {
+            Some(mouse) if !screen.bounds().contains(&at) => mouse,
+            _ => (screen, at),
+        };
+        let bounds = screens::centered_on(at, size, screen.bounds());
+        Self::open_window_at(Some(screen.id()), bounds, cx)
     }
 
     /// Let go of the block `id`, for another window to take in (`take_block`).

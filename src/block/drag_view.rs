@@ -1,6 +1,7 @@
 //! Dragging a block by its picture: onto another block in its window, to
-//! take that one's place; or, as the only block there or maximized, the
-//! window with it, as its title bar does. Not in full screen, where the
+//! take that one's place, or out of it, into a window of its own; or, as
+//! the only block there or maximized, the window with it, as its title bar
+//! does. Not in full screen, where the
 //! window stays put.
 
 use gpui::prelude::*;

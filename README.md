@@ -43,7 +43,7 @@ GPU-accelerated UI framework.
 
 ### Windows and blocks
 
-- Pop a block out to a window of its own
+- Pop a block out to a window of its own, or drag it out of its window to one there
 - Drag a block beside another, on any side, or onto it to swap them, in its window or another
 - Go between blocks and windows from the keyboard
 - Name blocks and windows
