@@ -532,6 +532,53 @@ fn whats_kept_is_what_shows() {
     );
 }
 
+/// The bytes the texts `cues` show hold, their spans' too.
+fn kept(cues: &[Shown]) -> usize {
+    cues.iter()
+        .flat_map(|cue| &cue.texts)
+        .map(|text| text.text.len() + text.spans.len() * size_of::<Span>())
+        .sum()
+}
+
+#[test]
+fn what_shows_is_kept_to_a_multiple_of_what_is_read() {
+    // Each moment holds all that shows then: of a paragraph of words each
+    // shown from a time of its own, their count squared, kept whole.
+    let spans: String = (0..3000)
+        .map(|at| format!("<span begin='{at}s'>w{at} </span>"))
+        .collect();
+    let paragraph = format!("<p begin='0s' end='3000s'>{spans}</p>");
+    // And of a long paragraph showing throughout, with others, each a
+    // moment of its own, its length that many times.
+    let long = "x".repeat(20_000);
+    let others: String = (0..1000)
+        .map(|at| format!("<p begin='{at}s' end='{}s'>y{at}</p>", at + 1))
+        .collect();
+    let throughout = format!("<p begin='0s' end='1000s'>{long}</p>{others}");
+    for body in [paragraph, throughout] {
+        let document = format!("<tt xmlns='http://www.w3.org/ns/ttml'><body>{body}</body></tt>");
+        let (_, builder) = build(document.as_bytes()).expect("TTML");
+        let read = builder.text.len() + builder.runs.len() * size_of::<Span>();
+        let shown = Document::read(document.as_bytes()).expect("TTML");
+        let kept = kept(&shown.cues);
+        assert!(kept <= KEPT * read + KEPT_AT_LEAST, "{kept} of {read}");
+        // As far as it's kept, it shows as it would.
+        assert!(shown.cues.len() > 10, "{}", shown.cues.len());
+        assert_eq!(shown.cues[0].start, 0.0);
+    }
+    let words = words(&read(
+        "",
+        "<body><p begin='0s' end='9s'><span begin='0s'>a </span><span begin='1s'>b</span></p></body>",
+    ));
+    assert_eq!(
+        words,
+        [
+            (0.0, Some(1.0), vec!["a".to_owned()]),
+            (1.0, Some(9.0), vec!["a b".to_owned()])
+        ]
+    );
+}
+
 #[test]
 fn a_regions_paragraphs_are_styled_one_after_another_each_moment_its_own() {
     let spans = |body: &str| {

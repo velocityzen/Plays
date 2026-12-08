@@ -37,6 +37,14 @@ pub fn is_named(path: &Path) -> bool {
         })
 }
 
+/// How many times what's read, its text and its runs, what shows is kept
+/// to, in bytes: each moment holds what shows then, of every paragraph
+/// showing. What shows past that isn't kept.
+const KEPT: usize = 16;
+
+/// What shows is kept to that, or to this many bytes, whichever is more.
+const KEPT_AT_LEAST: usize = 1 << 20;
+
 /// What a TTML document shows.
 #[derive(Debug, Default, PartialEq)]
 pub struct Document {
@@ -547,8 +555,12 @@ impl Builder {
     }
 
     /// What shows from each moment a paragraph or a run begins or ends to
-    /// the next, those alike one after another as one.
+    /// the next, those alike one after another as one, as far as it comes
+    /// to `KEPT` times what's read.
     fn shown(self) -> Vec<Shown> {
+        let read = self.text.len() + self.runs.len() * size_of::<Span>();
+        let most = KEPT.saturating_mul(read).max(KEPT_AT_LEAST);
+        let mut kept = 0_usize;
         let mut moments = Vec::with_capacity(2 * (self.paragraphs.len() + self.runs.len()));
         moments.extend(
             self.paragraphs
@@ -616,6 +628,12 @@ impl Builder {
                 }
                 _ if texts().next().is_none() => {}
                 _ => {
+                    kept += texts()
+                        .map(|text| text.text.len() + text.spans.len() * size_of::<Span>())
+                        .sum::<usize>();
+                    if kept > most {
+                        break;
+                    }
                     let mut copied = Vec::with_capacity(texts().count());
                     copied.extend(texts().cloned());
                     cues.push(Shown {
