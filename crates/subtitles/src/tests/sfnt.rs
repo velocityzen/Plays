@@ -189,3 +189,55 @@ fn a_face_without_names_is_not_renamed() {
     assert_eq!(face.family(), None);
     assert_eq!(face.renamed("p-"), None);
 }
+
+/// A collection of `faces` faces, each a table directory of `tables`
+/// tables, each whole of the file, which is `length` bytes long at least.
+fn spanning(faces: usize, tables: usize, length: usize) -> Vec<u8> {
+    let directories = 12 + 4 * faces;
+    let directory = 12 + 16 * tables;
+    let mut bytes = vec![0; length.max(directories + faces * directory)];
+    let length = u32::try_from(bytes.len()).unwrap();
+    let mut put = |at: usize, value: &[u8]| bytes[at..at + value.len()].copy_from_slice(value);
+    put(0, b"ttcf\0\x01\0\0");
+    put(8, &u32::try_from(faces).unwrap().to_be_bytes());
+    for face in 0..faces {
+        let at = directories + face * directory;
+        put(12 + 4 * face, &u32::try_from(at).unwrap().to_be_bytes());
+        put(at, &[0, 1, 0, 0]);
+        put(at + 4, &u16::try_from(tables).unwrap().to_be_bytes());
+        for table in 0..tables {
+            let record = at + 12 + 16 * table;
+            put(record, &u32::try_from(table).unwrap().to_be_bytes());
+            put(record + 12, &length.to_be_bytes());
+        }
+    }
+    bytes
+}
+
+/// The bytes of `faces`' tables, taken together.
+fn size(faces: &[Face]) -> usize {
+    faces
+        .iter()
+        .flat_map(Face::tables)
+        .map(|(_, table)| table.len())
+        .sum()
+}
+
+#[test]
+fn a_face_whose_tables_overlap_to_more_than_its_file_is_none() {
+    // As many tables as a face may have, each of the whole file: copied,
+    // as renaming it copies them, 512 times its size.
+    assert!(Face::all(&spanning(1, MOST_TABLES, 100_000)).is_empty());
+    assert!(Face::all(&spanning(1, 2, 100_000)).is_empty());
+    assert_eq!(Face::all(&spanning(1, 1, 100_000)).len(), 1);
+}
+
+#[test]
+fn a_collections_faces_are_kept_up_to_a_multiple_of_its_size() {
+    // Each of the whole file, as a collection's faces may share tables.
+    let bytes = spanning(MOST_TABLES, 1, 100_000);
+    let faces = Face::all(&bytes);
+    assert_eq!(faces.len(), KEPT);
+    assert_eq!(size(&faces), KEPT * bytes.len());
+    assert_eq!(Face::all(&spanning(KEPT, 1, 100_000)).len(), KEPT);
+}

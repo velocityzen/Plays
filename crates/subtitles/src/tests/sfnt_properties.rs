@@ -152,3 +152,51 @@ fn any_bytes_are_read_as_faces_or_none(tc: TestCase) {
         }
     }
 }
+
+/// A collection of faces, each a table directory of tables anywhere in
+/// it: overlapping, of the whole of it, or nothing.
+#[hegel::composite]
+fn collection(tc: &TestCase) -> Vec<u8> {
+    let faces = tc.draw(gs::integers::<usize>().min_value(1).max_value(40));
+    let tables = tc.draw(gs::integers::<usize>().max_value(24));
+    let directories = 12 + 4 * faces;
+    let directory = 12 + 16 * tables;
+    let length = directories + faces * directory + tc.draw(gs::integers::<usize>().max_value(4000));
+    let mut bytes = vec![0; length];
+    let mut put = |at: usize, value: &[u8]| bytes[at..at + value.len()].copy_from_slice(value);
+    put(0, b"ttcf\0\x01\0\0");
+    put(8, &(faces as u32).to_be_bytes());
+    for face in 0..faces {
+        let at = directories + face * directory;
+        put(12 + 4 * face, &(at as u32).to_be_bytes());
+        put(at, &[0, 1, 0, 0]);
+        put(at + 4, &(tables as u16).to_be_bytes());
+        for table in 0..tables {
+            let record = at + 12 + 16 * table;
+            let from = tc.draw(gs::integers::<usize>().max_value(length));
+            let long = tc.draw(gs::integers::<usize>().max_value(length - from));
+            put(record, &(table as u32).to_be_bytes());
+            put(record + 8, &(from as u32).to_be_bytes());
+            put(record + 12, &(long as u32).to_be_bytes());
+        }
+    }
+    bytes
+}
+
+#[hegel::test]
+fn a_font_files_faces_come_to_no_more_than_a_multiple_of_it(tc: TestCase) {
+    let bytes = tc.draw(collection());
+    let faces = Face::all(&bytes);
+    let size = |face: &Face| -> usize { face.tables().map(|(_, table)| table.len()).sum() };
+    let kept: usize = faces.iter().map(size).sum();
+    assert!(kept <= KEPT * bytes.len(), "{kept} of {}", bytes.len());
+    for face in &faces {
+        assert!(size(face) <= bytes.len());
+        // Its tables, a directory of them, each padded, and a name table
+        // as long again as names' offsets can say.
+        let most = 12 + 19 * face.tables.len() + size(face) + 2 * usize::from(u16::MAX);
+        if let Some(renamed) = face.renamed("p-") {
+            assert!(renamed.len() <= most, "{} of {most}", renamed.len());
+        }
+    }
+}

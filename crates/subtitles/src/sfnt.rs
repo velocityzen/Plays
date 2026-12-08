@@ -3,6 +3,7 @@
 //! for its own subtitles alone.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 /// The names a face is found by: its family, its full name, its
 /// PostScript name, and its typographic and WWS families, which some
@@ -24,6 +25,11 @@ const WINDOWS: u16 = 3;
 /// dozen at most.
 const MOST_TABLES: usize = 512;
 
+/// How many times its file's size a file's faces are kept to, their
+/// tables taken together: a collection's faces share tables, which each
+/// face renamed holds a copy of. macOS's own come to 10 times at most.
+const KEPT: usize = 16;
+
 /// A face of a font file: the tables it's made of.
 #[derive(Debug)]
 pub struct Face<'a> {
@@ -33,20 +39,32 @@ pub struct Face<'a> {
 }
 
 impl<'a> Face<'a> {
-    /// The faces of the font file `bytes`, each of a collection; none if
-    /// it's no such file, or one whose table runs past its end.
+    /// The faces of the font file `bytes`, each of a collection, as many
+    /// as come to `KEPT` times its size, their tables taken together; none
+    /// if it's no such file, or one whose table runs past its end.
     pub fn all(bytes: &'a [u8]) -> Vec<Self> {
-        if bytes.get(..4) == Some(b"ttcf") {
+        let faces: Vec<Self> = if bytes.get(..4) == Some(b"ttcf") {
             let count = u32_at(bytes, 8).unwrap_or(0) as usize;
-            return (0..count.min(MOST_TABLES))
+            (0..count.min(MOST_TABLES))
                 .map_while(|index| u32_at(bytes, 12 + 4 * index))
                 .filter_map(|at| Self::at(bytes, at as usize))
-                .collect();
-        }
-        Self::at(bytes, 0).into_iter().collect()
+                .collect()
+        } else {
+            Self::at(bytes, 0).into_iter().collect()
+        };
+        let mut kept = 0;
+        faces
+            .into_iter()
+            .take_while(|face| {
+                kept += face.size();
+                kept <= KEPT * bytes.len()
+            })
+            .collect()
     }
 
-    /// The face whose table directory is `at` into `bytes`.
+    /// The face whose table directory is `at` into `bytes`; none if its
+    /// tables, taken together, are longer than `bytes`, as only tables
+    /// overlapping are.
     fn at(bytes: &'a [u8], at: usize) -> Option<Self> {
         let version: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
         if !matches!(&version, [0, 1, 0, 0] | b"OTTO" | b"true") {
@@ -65,7 +83,13 @@ impl<'a> Face<'a> {
                 Some((tag, bytes.get(from..from.checked_add(length)?)?))
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(Self { version, tables })
+        let face = Self { version, tables };
+        (face.size() <= bytes.len()).then_some(face)
+    }
+
+    /// The bytes of its tables, taken together.
+    fn size(&self) -> usize {
+        self.tables.iter().map(|(_, table)| table.len()).sum()
     }
 
     /// Its table `tag`, if it has one.
@@ -79,6 +103,7 @@ impl<'a> Face<'a> {
     /// The names it's found by, each once, as its name ID and itself.
     pub fn names(&self) -> Vec<(u16, String)> {
         let mut names: Vec<(u16, String)> = Vec::new();
+        let mut known = HashSet::new();
         let records = self.table(b"name").and_then(records);
         for record in records.unwrap_or_default() {
             if !NAMES.contains(&record.id) {
@@ -87,7 +112,7 @@ impl<'a> Face<'a> {
             let Some(name) = record.text() else {
                 continue;
             };
-            if !name.is_empty() && !names.iter().any(|(_, known)| *known == name) {
+            if !name.is_empty() && known.insert(name.clone()) {
                 names.push((record.id, name));
             }
         }
