@@ -1,6 +1,7 @@
 //! The time under the seek bar: where the file is, then how long it is or
 //! how long is left, as precisely as Settings say, when it ends, and the
-//! chapter it's in; right-clicked, the menu that picks how it shows.
+//! chapter it's in; right-clicked, the menu that picks how it shows. And
+//! the time on the seek bar under the mouse.
 
 use std::time::{Duration, SystemTime};
 
@@ -8,6 +9,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Corner, Div, MouseButton, SharedString, div};
 use serde_json::{Value, json};
 
+use super::block::Block;
 use super::block_view::BlockView;
 use super::controls_view::{BlockControlsView, chapter_name};
 use crate::api::{self, Invocation};
@@ -64,6 +66,36 @@ fn ends_at(place: &Place) -> Option<SystemTime> {
     let left = place.duration? - place.position;
     let wall = left / place.speed;
     (wall > 0.0 && wall.is_finite()).then(|| place.now + Duration::from_secs_f64(wall))
+}
+
+/// What the seek bar says at each point along it, from 0 to 1, of a file
+/// `duration` long: the time there, as precisely as the time under it
+/// shows, and the chapter it's in, while Settings mark them on it.
+pub(super) fn seek_tip(
+    block: &Block,
+    duration: Option<f64>,
+    cx: &App,
+) -> Option<impl Fn(f32) -> Option<SharedString> + 'static> {
+    let duration = duration?;
+    let settings = cx.global::<Settings>();
+    let (precision, marked) = (settings.time.precision, settings.chapter_marks);
+    // The tip keeps what the file holds, so it's had again.
+    let info = block.player().info();
+    let rate = info
+        .as_ref()
+        .filter(|i| i.has_video)
+        .and_then(|i| i.frame_rate);
+    Some(move |at: f32| {
+        let time = f64::from(at) * duration;
+        let text = time_text(time, precision, rate);
+        let chapter = (info.as_ref())
+            .filter(|_| marked)
+            .and_then(|info| chapter_name(&info.chapters, time));
+        Some(match chapter {
+            Some(name) => format!("{text} · {name}").into(),
+            None => text.into(),
+        })
+    })
 }
 
 /// `seconds` to `precision`: whole seconds, milliseconds, or as timecode

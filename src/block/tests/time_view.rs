@@ -4,9 +4,11 @@ use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, 
 
 use super::{Place, behind_label, time_label, time_text};
 use crate::media::chapters::Chapter;
-use crate::settings::{Settings, TimeLength, TimePrecision, TimeShown};
+use crate::settings::{Save, Settings, TimeLength, TimePrecision, TimeShown};
 use crate::testing::{self, checked, click, fixture, right_click, shows};
 use crate::time;
+use crate::ui::components::ComponentSize;
+use crate::ui::theme::controls::SLIDER_KNOB;
 use crate::ui::theme::motion::MOUSE_IDLE;
 
 /// A file `position` seconds in of one `duration` long, of a video at 25
@@ -158,15 +160,20 @@ fn when_it_ends_is_the_time_of_day_it_will_at_the_speed_it_plays() {
     );
 }
 
-/// The time under the seek bar of `cx`'s block, as it's drawn.
-fn drawn_time(cx: &mut VisualTestContext) -> String {
-    testing::hover(cx, "block-0");
-    let room = testing::find(cx, "time");
+/// The text drawn in the element tagged `selector`.
+fn drawn_in(cx: &mut VisualTestContext, selector: &'static str) -> String {
+    let room = testing::find(cx, selector);
     testing::painted(cx)
         .into_iter()
         .find(|(_, at)| room.contains(&at.origin))
         .map(|(text, _)| text.to_string())
         .unwrap_or_default()
+}
+
+/// The time under the seek bar of `cx`'s block, as it's drawn.
+fn drawn_time(cx: &mut VisualTestContext) -> String {
+    testing::hover(cx, "block-0");
+    drawn_in(cx, "time")
 }
 
 /// How the time shows, as Settings have it.
@@ -257,4 +264,57 @@ fn right_clicked_the_time_picks_how_it_shows(cx: &mut TestAppContext) {
     pick(&mut cx, "time-seconds");
     assert_eq!(time_shown(&mut cx), TimeShown::default());
     assert_eq!(drawn_time(&mut cx), "0:00 / 0:06");
+}
+
+#[gpui::test]
+fn the_seek_bar_tells_the_time_under_the_mouse_and_its_chapter(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-chapters.mkv")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    // Paused, its controls show.
+    let duration = block.update(&mut cx, |block, _| {
+        block.pause();
+        block.duration().unwrap()
+    });
+    testing::hover(&mut cx, "block-0");
+    let bar = testing::find(&mut cx, "seek");
+    // Where the knob would be at `time`: it's inset by half its size.
+    let inset = ComponentSize::Medium.pick(SLIDER_KNOB) / 2.;
+    let hover_at = |cx: &mut VisualTestContext, time: f64| {
+        let travel = bar.size.width - inset * 2.;
+        let at = point(
+            bar.left() + inset + travel * (time / duration) as f32,
+            bar.center().y,
+        );
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+        drawn_in(cx, "seek-tip")
+    };
+
+    for (time, tip) in [
+        (0.4, "0:00 · Opening"),
+        (1.1, "0:01 · Middle"),
+        (1.7, "0:01 · End"),
+    ] {
+        assert_eq!(hover_at(&mut cx, time), tip, "at {time}");
+    }
+    // As precisely as the time under it shows.
+    let precisely = |cx: &mut VisualTestContext, precision| {
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.time.precision = precision));
+    };
+    precisely(&mut cx, TimePrecision::Milliseconds);
+    assert_eq!(hover_at(&mut cx, 1.1), "0:01.100 · Middle");
+    precisely(&mut cx, TimePrecision::Frames);
+    assert_eq!(hover_at(&mut cx, 1.1), "0:00:01:02 · Middle");
+    // Its chapter only as Settings mark them.
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.chapter_marks = false));
+    assert_eq!(hover_at(&mut cx, 1.1), "0:00:01:02");
 }

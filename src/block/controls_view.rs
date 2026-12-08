@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::block::Block;
 use super::block_view::{BlockView, Reveal};
-use super::time_view::{Place, behind_label, time_label};
+use super::time_view::{Place, behind_label, seek_tip, time_label};
 use super::tracks::has_track_choice;
 use crate::media::chapters::{self, Chapter};
 use crate::media::decoder::MediaInfo;
@@ -251,7 +251,7 @@ impl BlockControlsView {
             Some(d) if cx.global::<Settings>().chapter_marks => chapters::marks(chapters, d),
             _ => Vec::new(),
         };
-        let tip = chapter_tip(block, duration, cx);
+        let tip = seek_tip(block, duration, cx);
         let play_icon = if block.is_playing() {
             "pause"
         } else if block.has_ended() {
@@ -304,8 +304,8 @@ impl BlockControlsView {
             )
     }
 
-    /// The seek bar, with a notch where each chapter starts, and the name
-    /// of the one under the mouse.
+    /// The seek bar, with a notch where each chapter starts, and the time
+    /// under the mouse, with the name of its chapter.
     fn render_seek_bar(
         &self,
         progress: f32,
@@ -461,20 +461,6 @@ pub(super) fn command_tooltip(command: &'static str, cx: &App) -> Tooltip {
     let title = api::find(command).map_or(command, |spec| spec.title);
     let keys = cx.global::<Settings>().hotkeys.keys(command);
     Tooltip::new(title).keys(keys.first().map(|key| hotkeys::display(key)))
-}
-
-/// The name of the chapter at each point along the seek bar, from 0 to
-/// 1, while Settings mark them on it.
-fn chapter_tip(
-    block: &Block,
-    duration: Option<f64>,
-    cx: &App,
-) -> Option<impl Fn(f32) -> Option<SharedString> + 'static> {
-    let marked = cx.global::<Settings>().chapter_marks;
-    let duration = duration.filter(|_| marked)?;
-    // The tip keeps what the file holds, so it's had again.
-    let info = block.player().info()?;
-    Some(move |at: f32| chapter_name(&info.chapters, f64::from(at) * duration).map(Into::into))
 }
 
 /// Of those `shown`, the file before `block`'s in its playlist or
