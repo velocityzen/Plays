@@ -3201,18 +3201,66 @@ pub(crate) mod http {
 
     /// As `serve`, noting each path asked for.
     pub fn serve_noting(dir: PathBuf, stall: Option<Duration>) -> (SocketAddr, Asked) {
+        let (addr, asked, _) = serve_all(dir, stall);
+        (addr, asked)
+    }
+
+    /// As `serve`, holding a request unanswered when told to (`Hold`).
+    pub fn serve_holding(dir: PathBuf) -> (SocketAddr, Arc<Hold>) {
+        let (addr, _, hold) = serve_all(dir, None);
+        (addr, hold)
+    }
+
+    fn serve_all(dir: PathBuf, stall: Option<Duration>) -> (SocketAddr, Asked, Arc<Hold>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let asked = Asked::default();
-        let noting = asked.clone();
+        let (asked, hold) = (Asked::default(), Arc::new(Hold::default()));
+        let (noting, holding) = (asked.clone(), hold.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let dir = dir.clone();
-                let noting = noting.clone();
-                std::thread::spawn(move || respond(stream, &dir, stall, &noting));
+                let (noting, holding) = (noting.clone(), holding.clone());
+                std::thread::spawn(move || respond(stream, &dir, stall, &noting, &holding));
             }
         });
-        (addr, asked)
+        (addr, asked, hold)
+    }
+
+    /// A request to hold unanswered till its client goes, as a server
+    /// that's stopped answering does: the next for a path, once told.
+    #[derive(Default)]
+    pub struct Hold {
+        /// The path the next request for is held, and whether one is.
+        state: Mutex<(Option<String>, bool)>,
+        changed: std::sync::Condvar,
+    }
+
+    impl Hold {
+        /// Hold the next request for `path`.
+        pub fn next(&self, path: &str) {
+            *self.state.lock().unwrap() = (Some(path.to_owned()), false);
+        }
+
+        /// Whether one is held, waiting `within` for one to be.
+        pub fn held(&self, within: Duration) -> bool {
+            let state = self.state.lock().unwrap();
+            let (state, _) = self
+                .changed
+                .wait_timeout_while(state, within, |(_, held)| !*held)
+                .unwrap();
+            state.1
+        }
+
+        /// Whether a request for `path` is to be held: once.
+        fn holds(&self, path: &str) -> bool {
+            let mut state = self.state.lock().unwrap();
+            if state.0.as_deref() != Some(path) {
+                return false;
+            }
+            *state = (None, true);
+            self.changed.notify_all();
+            true
+        }
     }
 
     /// Serve `file`, at any path, as a live stream's server does: with no
@@ -3250,7 +3298,13 @@ pub(crate) mod http {
         let _ = reader.read(&mut [0; 1]);
     }
 
-    fn respond(mut stream: TcpStream, dir: &Path, stall: Option<Duration>, asked: &Asked) {
+    fn respond(
+        mut stream: TcpStream,
+        dir: &Path,
+        stall: Option<Duration>,
+        asked: &Asked,
+        hold: &Hold,
+    ) {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut request = String::new();
         if reader.read_line(&mut request).is_err() {
@@ -3270,6 +3324,12 @@ pub(crate) mod http {
         }
         let path = request.split_whitespace().nth(1).unwrap_or("/");
         asked.lock().unwrap().push(path.to_owned());
+        if hold.holds(path) {
+            // Till the client goes, or long past any test.
+            stream.set_read_timeout(Some(Duration::from_secs(60))).ok();
+            let _ = reader.read(&mut [0; 1]);
+            return;
+        }
         let Ok(body) = std::fs::read(dir.join(path.trim_start_matches('/'))) else {
             let _ = stream.write_all(
                 b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",

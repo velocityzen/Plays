@@ -448,11 +448,12 @@ pub(super) fn start_demuxer(
             .context("starting the recording thread")?;
     } else {
         let (source, max_short_side) = (source.clone(), decoders.options.max_short_side);
+        // Given up for a seek, as it was first opened.
         let reopen = {
             let shared = shared.clone();
             move || {
                 let shared = shared.clone();
-                open_input(&source, max_short_side, move || shared.stopped())
+                open_input(&source, max_short_side, move || shared.interrupted())
             }
         };
         spawn_demux(Opened { input, reopen }, &demuxer, name.to_owned())?;
