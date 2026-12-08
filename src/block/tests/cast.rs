@@ -139,3 +139,28 @@ fn sends_bitmap_subtitles_forced_events_alone_as_they_show_here(cx: &mut gpui::T
         }
     });
 }
+
+#[test]
+fn the_sound_playing_is_sent_but_a_files_the_media_has_none_of() {
+    let sound = |index, file: Option<FileStream>| Track {
+        kind: TrackKind::Audio,
+        codec: "aac".to_owned(),
+        ..pictures(index, file)
+    };
+    let file = FileStream {
+        path: "/sounds/tone.m4a".into(),
+        stream: 0,
+    };
+    let info = |audio_track| MediaInfo {
+        tracks: vec![sound(1, None), sound(2, None), sound(3, Some(file.clone()))],
+        audio_track,
+        ..MediaInfo::default()
+    };
+    assert_eq!(
+        pick(Some(&info(Some(2))), TrackKind::Audio),
+        Pick::Stream(2)
+    );
+    assert_eq!(pick(Some(&info(Some(3))), TrackKind::Audio), Pick::Best);
+    assert_eq!(pick(Some(&info(None)), TrackKind::Audio), Pick::Best);
+    assert_eq!(pick(None, TrackKind::Audio), Pick::Best);
+}

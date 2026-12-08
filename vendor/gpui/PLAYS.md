@@ -575,7 +575,9 @@ takes the text system, and `TestPlatform::new` passes the no-op one as
 before. The test platform counts `activate` calls, and
 `TestAppContext::app_activations()` reads the count, so a test can tell the
 app was brought forward; it counts `quit` calls too, which it doesn't
-quit for, and `TestAppContext::quits()` reads them. `TestAppContext::add_display` connects
+quit for, and `TestAppContext::quits()` reads them. An open dialog waits for
+`TestAppContext::simulate_paths_selection` to pick its files, as a save
+dialog does for `simulate_new_path_selection`. `TestAppContext::add_display` connects
 another display, after the main one, and `remove_display` disconnects it;
 `displays()` lists them all, and a window opens on the one its options ask
 for (`src/platform/test/display.rs` too). `VisualTestContext::simulate_move_to`

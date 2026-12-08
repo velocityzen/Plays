@@ -5,7 +5,7 @@ use gpui::App;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Switch, done, select_track, select_tracks};
+use super::{ADD_FILE, Switch, add_file, done, select_track, select_tracks};
 use crate::api::Error;
 use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
@@ -103,6 +103,17 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&["block.playback.track_changed"])
     .keywords(&["language", "dub", "commentary"]),
+    Spec::block_with(
+        "block.audio.add_file",
+        "Add Audio File…",
+        "Play the sound of another file, wherever it is and whatever it's called, with the \
+         file's picture: a track of its own after the file's, picked. It's kept with the \
+         file, and added again as the file opens again. With no path, it asks for one.",
+        ADD_FILE,
+        |args, player, _, cx| add_file(args, TrackKind::Audio, player, cx),
+    )
+    .tells(&["block.playback.track_changed"])
+    .keywords(&["sound", "dub", "commentary", "external", "load", "open"]),
     Spec::block(
         "block.audio.earlier",
         "Audio Earlier",

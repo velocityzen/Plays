@@ -13,11 +13,14 @@ mod subtitles;
 pub mod video;
 pub mod window;
 
+use std::path::PathBuf;
+
 use gpui::{App, Context};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::Error;
+use super::args::{Arg, Kind};
 use super::events::{EventKind, PanelEvents};
 use super::registry::{Args, Outcome, Spec};
 use crate::block::Block;
@@ -176,6 +179,40 @@ fn select_track(
         done()
     } else {
         Err(no_track(number))
+    }
+}
+
+/// A file to add to what plays, by its full path; none, to ask for one.
+#[derive(Deserialize)]
+struct AddFile {
+    path: Option<PathBuf>,
+}
+
+/// What the commands adding a file take.
+const ADD_FILE: &[Arg] = &[Arg::optional(
+    "path",
+    Kind::Text,
+    "The file's path; none, to pick it in a dialog.",
+)
+.path()];
+
+/// Add the `kind` of tracks of the file `args` name, or of one asked for,
+/// and play the first, as `Block::add_file` does.
+fn add_file(args: Args, kind: TrackKind, player: &mut Block, cx: &mut Context<Block>) -> Outcome {
+    let AddFile { path } = args.read()?;
+    match path {
+        Some(path) if !path.is_absolute() => {
+            let why = format!("{}: give a file's full path", path.display());
+            Err(Error::bad_args(args.command, why))
+        }
+        Some(path) => {
+            player.add_file(path, kind, cx);
+            done()
+        }
+        None => {
+            player.ask_to_add_file(kind, cx);
+            done()
+        }
     }
 }
 

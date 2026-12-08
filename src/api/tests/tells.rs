@@ -469,6 +469,9 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         | "app.subtitles.previous_track" => {
             vec![way(Vec::new(), vec![plan.it(), plan.it(), plan.it()])]
         }
+        // Added, picked; then added again, as another, picked instead.
+        "block.audio.add_file" => Plan::twice(plan.with(json!({"path": path("tone.m4a")}))),
+        "block.subtitles.add_file" => Plan::twice(plan.with(json!({"path": path("clip.srt")}))),
         "block.video.select_track" | "window.video.select_track" | "app.video.select_track" => {
             Plan::twice(plan.with(json!({"number": 1})))
         }

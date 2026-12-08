@@ -17,7 +17,7 @@ use super::block::Block;
 use super::cast::{Cast, NextCast, pick, subtitle_choice};
 use crate::cast::{Changes, Device};
 use crate::media::player::Tick;
-use crate::media::tracks::TrackKind;
+use crate::media::tracks::{Track, TrackKind};
 use crate::media::{Mixer, Picture, Player, PlayerOptions, Source};
 
 /// A picture that followed the sound on a device is taken to be where the
@@ -315,6 +315,15 @@ impl Playback {
         if let Some(cast) = &mut self.cast {
             cast.link.set_looping(looping);
         }
+    }
+
+    /// Add `tracks`, another file's, to those to pick from, and play the
+    /// first of `kind`, here and on the device, which plays the media's own
+    /// sound. Its index, unless what plays isn't known yet, or it has none.
+    pub fn add_tracks(&mut self, tracks: Vec<Track>, kind: TrackKind, cx: &App) -> Option<usize> {
+        let index = self.player.add_tracks(tracks, kind)?;
+        self.select_track(kind, Some(index), cx);
+        Some(index)
     }
 
     /// Play another track, or turn subtitles off (`None`), here and on the

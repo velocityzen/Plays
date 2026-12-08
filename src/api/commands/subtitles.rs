@@ -5,7 +5,7 @@ use gpui::Context;
 
 use serde_json::json;
 
-use super::{Switch, select_track, select_tracks};
+use super::{ADD_FILE, Switch, add_file, select_track, select_tracks};
 use crate::api::args::{Arg, Kind};
 use crate::api::events::EventKind;
 use crate::api::registry::Spec;
@@ -63,6 +63,18 @@ pub const COMMANDS: &[Spec] = &[
         "block.subtitles.off",
     ])
     .keywords(&["captions", "language", "track", "off"]),
+    Spec::block_with(
+        "block.subtitles.add_file",
+        "Add Subtitle File…",
+        "Show the subtitles of another file, wherever it is and whatever it's called: a \
+         track of its own after the file's, picked, named as its name says, as those beside \
+         a file are. It's kept with the file, and added again as the file opens again. With \
+         no path, it asks for one.",
+        ADD_FILE,
+        |args, player, _, cx| add_file(args, TrackKind::Subtitle, player, cx),
+    )
+    .tells(&["block.playback.track_changed", "block.subtitles.on"])
+    .keywords(&["captions", "srt", "external", "load", "open"]),
     Spec::block(
         "block.subtitles.toggle",
         "Show/Hide Subtitles",

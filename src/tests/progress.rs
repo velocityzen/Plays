@@ -149,7 +149,7 @@ fn the_picture_and_delays_are_kept_with_the_place_or_without_one() {
     let kept = adjusted();
     progress.note(
         &Note {
-            kept,
+            kept: kept.clone(),
             ..at(file, 600.0, 7200.0)
         },
         0,
@@ -159,7 +159,7 @@ fn the_picture_and_delays_are_kept_with_the_place_or_without_one() {
 
     progress.note(
         &Note {
-            kept,
+            kept: kept.clone(),
             ..at(file, 3.0, 7200.0)
         },
         0,
@@ -169,7 +169,7 @@ fn the_picture_and_delays_are_kept_with_the_place_or_without_one() {
     progress.changed = false;
     let delayed = Kept {
         subtitle_delay: 0.0,
-        ..kept
+        ..kept.clone()
     };
     progress.note(
         &Note {

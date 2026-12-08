@@ -1149,7 +1149,7 @@ fn tracks_media() -> PathBuf {
 /// Mix up to `buffers` buffers of 512 frames, until `enough` frames have
 /// been heard; returns the non-silent frames heard. Mixing runs faster than
 /// real time, so this counts buffers rather than time.
-fn mix(player: &mut Player, mixer: &Mixer, buffers: usize, enough: usize) -> usize {
+pub(super) fn mix(player: &mut Player, mixer: &Mixer, buffers: usize, enough: usize) -> usize {
     let mut heard = 0;
     let mut buffer = vec![0.0f32; 512 * 2];
     for _ in 0..buffers {
@@ -1172,7 +1172,7 @@ fn mix(player: &mut Player, mixer: &Mixer, buffers: usize, enough: usize) -> usi
 /// Mix until `enough` non-silent frames have been heard, for up to five
 /// seconds, as long as a slow machine takes to decode them; returns those
 /// heard.
-fn mix_until(player: &mut Player, mixer: &Mixer, enough: usize) -> usize {
+pub(super) fn mix_until(player: &mut Player, mixer: &Mixer, enough: usize) -> usize {
     let start = Instant::now();
     let mut heard = 0;
     while heard < enough && start.elapsed() < Duration::from_secs(5) {
@@ -1379,6 +1379,7 @@ fn opens_with_the_tracks_wanted() {
         audio_languages: audio.iter().map(|&l| l.to_owned()).collect(),
         subtitle_languages: subtitles.iter().map(|&l| l.to_owned()).collect(),
         forced_language: None,
+        added: Vec::new(),
     };
     let (_, audio, subtitles) = opened_wanting(Wanted::default(), &mixer);
     assert_eq!((audio, subtitles), (Some(1), None), "as the file has it");

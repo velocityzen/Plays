@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::block::framing::Adjustments;
 use crate::files::Folder;
+use crate::media::added::Added;
 use crate::media::picking::Picked;
 use crate::settings::Settings;
 
@@ -32,8 +33,8 @@ const BEGUN: f64 = 10.0;
 const MARGIN: f64 = 0.05;
 
 /// How a file was set to play: the tracks picked in it, how its picture
-/// was adjusted, and its delays.
-#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+/// was adjusted, its delays, and the files added to it.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
     #[serde(skip_serializing_if = "Picked::is_empty")]
@@ -46,6 +47,9 @@ pub struct Kept {
     pub audio_delay: f64,
     #[serde(skip_serializing_if = "is_zero")]
     pub subtitle_delay: f64,
+    /// The files added to it, in turn, for their sound or subtitles.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<Added>,
 }
 
 impl Kept {
@@ -114,7 +118,7 @@ mod picture {
 }
 
 /// Where a file was, and how it was set to play.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 struct Spot {
     /// Seconds into it, unless it starts over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,7 +220,7 @@ impl Progress {
             Spot {
                 position,
                 played: now,
-                kept: note.kept,
+                kept: note.kept.clone(),
             },
         );
         self.changed = true;
@@ -232,7 +236,7 @@ impl Progress {
 
     fn kept(&self, file: &Path, now: u64) -> Kept {
         self.spot(file, now)
-            .map(|spot| spot.kept)
+            .map(|spot| spot.kept.clone())
             .unwrap_or_default()
     }
 

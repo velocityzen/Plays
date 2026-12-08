@@ -25,6 +25,7 @@ use super::demux::{
 };
 use super::video::VideoDecoder;
 use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Shared, guarded, hls, timeshift};
+use crate::media::added::Added;
 use crate::media::chapters::Chapter;
 use crate::media::details::{AudioDetails, ContainerDetails, VideoDetails};
 use crate::media::external;
@@ -71,22 +72,29 @@ fn open(
     .with_context(|| format!("could not open {source}"))
 }
 
-/// Look for the subtitle files beside a file, on a thread of their own,
-/// which says what it found.
-pub(super) fn look_for_subtitle_files(source: &Source) -> Option<Receiver<Vec<Track>>> {
-    match source {
-        Source::File(path) => {
-            let path = path.clone();
-            let (found, finding) = std::sync::mpsc::sync_channel(1);
-            thread::Builder::new()
-                .name("subtitle files".into())
-                .spawn(move || found.send(external::tracks(&path)).ok())
-                .inspect_err(|err| log::warn!("{source}: not looking for subtitle files: {err}"))
-                .ok()
-                .map(|_| finding)
-        }
-        _ => None,
-    }
+/// Look for the subtitle files beside a file, and open the files `added`
+/// to it before, on a thread of their own, which says what it found: their
+/// tracks, in turn.
+pub(super) fn look_for_files(source: &Source, added: &[Added]) -> Option<Receiver<Vec<Track>>> {
+    let video = match source {
+        Source::File(path) => Some(path.clone()),
+        Source::Url(_) if added.is_empty() => return None,
+        Source::Url(_) => None,
+    };
+    let added = added.to_vec();
+    let (found, finding) = std::sync::mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("subtitle files".into())
+        .spawn(move || {
+            let mut tracks = video.as_deref().map(external::tracks).unwrap_or_default();
+            for added in &added {
+                tracks.extend(added.tracks(video.as_deref()));
+            }
+            found.send(tracks).ok()
+        })
+        .inspect_err(|err| log::warn!("{source}: not looking for subtitle files: {err}"))
+        .ok()
+        .map(|_| finding)
 }
 
 /// What `looking` finds, none if it failed; or an error once it's
@@ -104,23 +112,20 @@ pub(super) fn found<T>(looking: &Receiver<T>, stopped: impl Fn() -> bool) -> Res
     }
 }
 
-/// Add the subtitle files `found` beside it to its tracks, after its own
-/// streams.
-pub(super) fn add_subtitle_files(
+/// Add the tracks of other files `found`, the subtitle files beside it and
+/// those added to it before, to its tracks, after its own streams.
+pub(super) fn add_files(
     found: Option<Vec<Track>>,
     tracks: &mut Vec<Track>,
     decoders: &mut Decoders,
 ) {
-    for mut track in found.unwrap_or_default() {
-        let Some(file) = track.file.clone() else {
-            continue;
-        };
+    let mut found = found.unwrap_or_default();
+    found.retain(|track| track.file.is_some());
+    for track in &mut found {
         track.index = decoders.streams.len() + decoders.files.len();
-        decoders
-            .files
-            .push((file.path, file.stream, track.class.clone()));
-        tracks.push(track);
+        decoders.add(std::slice::from_ref(track));
     }
+    tracks.extend(found);
 }
 
 /// The video stream of `input` that plays: FFmpeg's best, else its first,
@@ -423,6 +428,7 @@ pub(super) fn start_demuxer(
             FILE_READ_AHEAD
         },
         shared: shared.clone(),
+        publishes: true,
     });
     if let Some(mut recorder) = recorder {
         let reader = {
@@ -455,7 +461,7 @@ pub(super) fn start_demuxer(
 }
 
 /// Start the demux thread reading `feed` into `demuxer`'s queues.
-fn spawn_demux(
+pub(super) fn spawn_demux(
     feed: impl Feed + Send + 'static,
     demuxer: &Arc<Demuxer>,
     name: String,

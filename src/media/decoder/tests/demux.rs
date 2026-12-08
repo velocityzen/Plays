@@ -100,6 +100,7 @@ fn demuxer_of(video: Option<PacketQueue>, audio: Option<PacketQueue>) -> Demuxer
         wake: Condvar::new(),
         limits: FILE_READ_AHEAD,
         shared: Arc::new(Shared::new(None, 1.0)),
+        publishes: true,
     }
 }
 

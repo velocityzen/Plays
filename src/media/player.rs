@@ -13,7 +13,7 @@ use super::picking::Wanted;
 use super::picture::{Picture, SharedTone};
 use super::source::Source;
 use super::tempo::{MAX_SPEED, MIN_SPEED};
-use super::tracks::TrackKind;
+use super::tracks::{Track, TrackKind};
 
 /// Network streams start (and resume after running dry) once this many
 /// seconds have been read ahead...
@@ -663,6 +663,21 @@ impl Player {
             // seek; theirs starts with the next packet.
             self.seek(self.position());
         }
+    }
+
+    /// Add `tracks`, another file's, to those to pick from: subtitles or
+    /// sound from a file of its own. The index of the first of `kind`
+    /// among them, unless what plays isn't known yet, or it has none.
+    pub fn add_tracks(&mut self, mut tracks: Vec<Track>, kind: TrackKind) -> Option<usize> {
+        if !self.shared.add_tracks(&mut tracks) {
+            return None;
+        }
+        let first = tracks
+            .iter()
+            .find(|track| track.kind == kind)
+            .map(|track| track.index);
+        self.send(Command::Add { tracks });
+        first
     }
 
     /// Show the forced events of the subtitles showing alone, or all of

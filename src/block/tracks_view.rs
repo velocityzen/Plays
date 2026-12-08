@@ -18,8 +18,10 @@ use crate::ui::theme::text::TextStyle;
 
 impl BlockControlsView {
     /// The menu of tracks: a column each for audio and subtitles (when the
-    /// file has any) and video (when it has more than one), each scrolling
-    /// on its own, so a long list of subtitles leaves audio in view.
+    /// file has any, or is a video, which files can be added to, each
+    /// column then ending in a row to add one) and video (when it has more
+    /// than one), each scrolling on its own, so a long list of subtitles
+    /// leaves audio in view.
     pub(super) fn render_tracks_menu(
         &self,
         info: &MediaInfo,
@@ -32,9 +34,10 @@ impl BlockControlsView {
             let heading = track_heading(kind);
             let choices = track_choices(info, kind);
             let tracks = choices.iter().filter(|c| c.index.is_some()).count();
+            let adds = kind != TrackKind::Video && info.has_video;
             let listed = match kind {
                 TrackKind::Video => tracks > 1,
-                _ => tracks > 0,
+                _ => tracks > 0 || adds,
             };
             if !listed {
                 continue;
@@ -72,7 +75,8 @@ impl BlockControlsView {
                     .when(
                         kind == TrackKind::Subtitle && shows_forced(info),
                         |column| column.child(forced_row(info, theme, cx)),
-                    ),
+                    )
+                    .when(adds, |column| column.child(add_file_row(kind, theme, cx))),
             );
             first = false;
         }
@@ -95,6 +99,28 @@ fn forced_row(info: &MediaInfo, theme: &Theme, cx: &Context<BlockView>) -> Div {
                     this.controls.tracks_menu.set_open(false, cx);
                     cx.notify();
                     this.send("block.subtitles.forced.toggle", Value::Null, cx);
+                })),
+        )
+}
+
+/// Below a kind's tracks, the row that asks for a file to add its tracks
+/// of that kind.
+fn add_file_row(kind: TrackKind, theme: &Theme, cx: &Context<BlockView>) -> Div {
+    let (id, command) = match kind {
+        TrackKind::Subtitle => ("add-subtitle-file", "block.subtitles.add_file"),
+        _ => ("add-audio-file", "block.audio.add_file"),
+    };
+    div()
+        .border_t_1()
+        .border_color(theme.border)
+        .py(menu::PADDING)
+        .child(
+            MenuRow::new(id, "Add File…")
+                .mx_1()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.controls.tracks_menu.set_open(false, cx);
+                    cx.notify();
+                    this.send(command, Value::Null, cx);
                 })),
         )
 }

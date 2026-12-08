@@ -60,11 +60,11 @@ impl VideoCaptions {
     }
 
     /// A kind of captions found whose track's yet to be numbered, with
-    /// its index: after those numbered before it, from `first`.
-    pub fn number(&mut self, first: usize) -> Option<(usize, Kind)> {
+    /// its index, the `next` free.
+    pub fn number(&mut self, next: impl FnOnce() -> usize) -> Option<(usize, Kind)> {
         let at = self.found.iter().position(|found| *found)?;
         self.found[at] = false;
-        let index = first + self.tracks.iter().flatten().count();
+        let index = next();
         self.tracks[at] = Some(index);
         Some((index, KINDS[at]))
     }

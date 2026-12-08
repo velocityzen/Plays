@@ -362,10 +362,17 @@ impl Block {
     }
 }
 
-/// Which track of a kind to cast: the one playing here.
+/// Which track of a kind to cast: the one playing here, but a sound
+/// file's, which the media served doesn't have.
 pub(super) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick {
-    info.and_then(|info| info.selected(kind))
-        .map_or(Pick::Best, Pick::Stream)
+    info.and_then(|info| {
+        let index = info.selected(kind)?;
+        let track = info.tracks.iter().find(|track| track.index == index);
+        track
+            .is_none_or(|track| track.file.is_none())
+            .then_some(index)
+    })
+    .map_or(Pick::Best, Pick::Stream)
 }
 
 /// The subtitles showing, to send along: text ones, the captions the

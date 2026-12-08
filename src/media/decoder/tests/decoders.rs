@@ -1,11 +1,18 @@
 use std::fs;
+use std::sync::Arc;
+
+use parking_lot::{Condvar, Mutex};
 
 use super::Decoders;
 use crate::files;
-use crate::media::decoder::DecodeOptions;
+use crate::media::added;
 use crate::media::decoder::captions::VideoCaptions;
 use crate::media::decoder::captions::tests::{HOLDING, captioned, decoding, read};
+use crate::media::decoder::demux::{Demuxer, FILE_READ_AHEAD, PacketQueue, Packets};
+use crate::media::decoder::{DecodeOptions, Session, Shared};
 use crate::media::source::Source;
+use crate::media::tracks::TrackKind;
+use crate::testing::fixture;
 
 const OPTIONS: DecodeOptions = DecodeOptions {
     max_short_side: None,
@@ -55,4 +62,55 @@ fn a_seek_drops_the_captions_held() {
     let captions = decoders.captions.as_mut().unwrap();
     captions.finish(Some(&mut decoder), 0.0, |_| given += 1);
     assert_eq!(given, 0);
+}
+
+#[test]
+fn a_files_sound_playing_leaves_the_videos_own_unread() {
+    let clip = fixture("clip.mp4");
+    let input = ffmpeg_safe::input_file(&clip).unwrap();
+    let mut decoders = Decoders::new(&input, OPTIONS, &Source::File(clip));
+    let mut tracks = added::tracks(&fixture("tone.m4a"), TrackKind::Audio, None).unwrap();
+    let index = decoders.streams.len();
+    tracks[0].index = index;
+    decoders.add(&tracks);
+    let shared = Arc::new(Shared::new(Some(48_000), 1.0));
+    let own = input
+        .streams()
+        .find(|stream| stream.parameters().medium() == ffmpeg_next::media::Type::Audio)
+        .unwrap();
+    let demuxer = Demuxer {
+        packets: Mutex::new(Packets {
+            audio: Some(PacketQueue::new(own.index(), 1.0 / 48_000.0)),
+            ..Packets::new(0)
+        }),
+        wake: Condvar::new(),
+        limits: FILE_READ_AHEAD,
+        shared: shared.clone(),
+        publishes: true,
+    };
+    let session = Session {
+        shared: &shared,
+        name: "clip.mp4",
+        serial: 0,
+        seek_target: None,
+        settled: true,
+        scrub: false,
+        pressed: false,
+        start_offset: None,
+    };
+
+    decoders.switch(
+        TrackKind::Audio,
+        Some(index),
+        0,
+        &demuxer,
+        &shared,
+        &session,
+    );
+    assert_eq!(decoders.selected(TrackKind::Audio), Some(index));
+    assert!(decoders.sound_file.is_some(), "read from its file");
+    assert!(
+        demuxer.packets.lock().audio.is_none(),
+        "the video's own sound is left unread, not queued for nothing"
+    );
 }

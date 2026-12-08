@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gpui::RenderImage;
@@ -16,7 +16,7 @@ use super::MediaInfo;
 use crate::media::audio::AudioSource;
 use crate::media::clock::Clock;
 use crate::media::picture::Picture;
-use crate::media::tracks::TrackKind;
+use crate::media::tracks::{Track, TrackKind};
 
 pub struct VideoFrame {
     pub pts: f64,
@@ -111,6 +111,9 @@ pub struct Shared {
     /// How many tracks of each kind (`pick_slot`) have been picked, the
     /// last pick's number: changed and read with `info` locked.
     picks: [AtomicU64; 3],
+    /// The index the next track found or added takes: after the file's
+    /// streams and the subtitle files beside it, once it's open.
+    next_track: AtomicUsize,
 }
 
 impl Shared {
@@ -149,6 +152,7 @@ impl Shared {
             landed: Mutex::new(None),
             wake: Doorbell::default(),
             picks: Default::default(),
+            next_track: AtomicUsize::new(0),
         }
     }
 
@@ -183,6 +187,30 @@ impl Shared {
         if let Some(info) = self.info.lock().as_mut() {
             change(Arc::make_mut(info));
         }
+    }
+
+    /// Number tracks from `next` on, as it opens.
+    pub(super) fn number_tracks_from(&self, next: usize) {
+        self.next_track.store(next, Ordering::Relaxed);
+    }
+
+    /// The index of a track found or added, the next free.
+    pub(super) fn number_track(&self) -> usize {
+        self.next_track.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Number `tracks`, other files' added to it, and say it has them,
+    /// unless what the file holds isn't known yet. Whether it is.
+    pub fn add_tracks(&self, tracks: &mut [Track]) -> bool {
+        let mut info = self.info.lock();
+        let Some(info) = info.as_mut() else {
+            return false;
+        };
+        for track in tracks.iter_mut() {
+            track.index = self.number_track();
+        }
+        Arc::make_mut(info).tracks.extend(tracks.iter().cloned());
+        true
     }
 
     /// Say track `index` plays for `kind`, unless it does already or what

@@ -65,6 +65,7 @@ fn wanting(audio: &[&str], subtitles: &[&str]) -> Wanted {
         audio_languages: audio.iter().map(|&l| l.to_owned()).collect(),
         subtitle_languages: subtitles.iter().map(|&l| l.to_owned()).collect(),
         forced_language: None,
+        added: Vec::new(),
     }
 }
 
@@ -335,6 +336,7 @@ fn a_file_plays_in_the_languages_carried_to_it_unless_picked_in_it() {
         audio_languages: languages(&["eng"]),
         subtitle_languages: languages(&["eng", "fre"]),
         forced_language: None,
+        added: Vec::new(),
     };
     let tracks_for = |wanted: &Wanted| (wanted.audio_track(&tracks), wanted.whole(&tracks));
     let japanese_french = Carried {

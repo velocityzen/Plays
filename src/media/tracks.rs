@@ -21,7 +21,8 @@ pub enum TrackKind {
     Subtitle,
 }
 
-/// A subtitle file beside the video, and which of its streams a track is.
+/// The file of its own a track plays from, a subtitle file beside the
+/// video or one added, and which of its streams the track is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileStream {
     pub path: PathBuf,

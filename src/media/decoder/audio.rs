@@ -48,6 +48,9 @@ pub(super) struct AudioDecoder {
     /// gap before its first plays as silence: not when where the media
     /// starts isn't known, nor for a track picked as a live stream plays.
     pub(super) due_from_the_start: bool,
+    /// Its sound comes from a file of its own, whose times are the
+    /// video's, from where that starts.
+    pub(super) from_file: bool,
     pub(super) finished: bool,
 }
 
@@ -74,6 +77,7 @@ impl AudioDecoder {
             decoded: frame::Audio::empty(),
             next_pts: None,
             due_from_the_start: false,
+            from_file: false,
             finished: false,
         })
     }
@@ -107,6 +111,15 @@ impl AudioDecoder {
         let ahead = AUDIO_QUEUE_SECONDS * speed.max(1.0);
         let over = (self.source.queue.lock().buffered_seconds() - ahead) / speed;
         Some(Duration::from_secs_f64(over.max(0.0)).max(AUDIO_ROOM_WAIT))
+    }
+
+    /// Where its times start: a file of its own's where the video's do.
+    fn start(&self, session: &Session) -> f64 {
+        if self.from_file {
+            0.0
+        } else {
+            session.start_offset()
+        }
     }
 
     pub(super) fn reset(&mut self) {
@@ -179,7 +192,7 @@ impl AudioDecoder {
         let pts = self
             .decoded
             .timestamp()
-            .map(|ts| ts as f64 * self.time_base - session.start_offset())
+            .map(|ts| ts as f64 * self.time_base - self.start(session))
             .or(self.next_pts)
             .unwrap_or(0.0);
         let due = self.next_pts.or_else(|| {

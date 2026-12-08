@@ -17,6 +17,7 @@ use crate::api::events::cues;
 use crate::api::{self, Invocation, Run};
 use crate::block::framing::{Adjustments, Framing};
 use crate::id::Id;
+use crate::media::added::Added;
 use crate::media::decoder::MediaInfo;
 use crate::media::picking::{Carried, Picked, Wanted};
 use crate::media::picture::SharedTone;
@@ -89,6 +90,9 @@ pub struct Block {
     /// The tracks picked in its file, since it opened or before, as
     /// `progress` keeps them for it.
     pub(super) picked: Picked,
+    /// The files added to what it plays, since it opened or before, as
+    /// `progress` keeps them for it.
+    pub(super) added: Vec<Added>,
     /// The languages picked in the files it played before this one, for
     /// those it plays in their place.
     carried: Carried,
@@ -202,19 +206,21 @@ fn names(source: &Source) -> (SharedString, Option<SharedString>) {
     )
 }
 
-/// The tracks to play as `source` opens: those picked in it before, if
-/// Settings say to resume files, else in the languages Settings prefer.
+/// The tracks to play as `source` opens: those picked in it before, with
+/// the files added to it, if Settings say to resume files, else in the
+/// languages Settings prefer.
 fn wanted(source: &Source, cx: &App) -> Wanted {
-    let picked = match source {
-        Source::File(path) => progress::kept(path, cx).picked,
-        Source::Url(_) => Picked::default(),
+    let kept = match source {
+        Source::File(path) => progress::kept(path, cx),
+        Source::Url(_) => Kept::default(),
     };
     let languages = &cx.global::<Settings>().languages;
     Wanted {
-        picked,
+        picked: kept.picked,
         audio_languages: languages.audio.clone(),
         subtitle_languages: languages.subtitles.clone(),
         forced_language: None,
+        added: kept.added,
     }
 }
 
@@ -225,7 +231,7 @@ impl Block {
         let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
         let wanted = wanted(&source, cx);
-        let picked = wanted.picked;
+        let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
         let tone = SharedTone::default();
         tone.set(settings.tone_mapping);
@@ -260,6 +266,7 @@ impl Block {
             osd: None,
             hidden_subtitles: None,
             picked,
+            added,
             carried: Carried::default(),
             adjustments: Adjustments::default(),
             tone,
@@ -482,6 +489,7 @@ impl Block {
         let wanted = wanted(&source, cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
+        self.added.clone_from(&wanted.added);
         let wanted = wanted.carrying(&self.carried);
         let options = PlayerOptions {
             autoplay: autoplay && casting.is_none(),
@@ -589,8 +597,9 @@ impl Block {
     }
 
     /// Where its file is, of how long, once it has opened, and how it's
-    /// set to play (the tracks picked in it, its picture's adjustments and
-    /// its delays): to resume it there, as it was. Only files, not streams.
+    /// set to play (the tracks picked in it, its picture's adjustments, its
+    /// delays and the files added to it): to resume it there, as it was.
+    /// Only files, not streams.
     pub fn progress(&self) -> Option<Note> {
         let player = self.playback.local();
         let Source::File(path) = player.source() else {
@@ -605,6 +614,7 @@ impl Block {
                 picture: self.adjustments,
                 audio_delay: player.audio_delay(),
                 subtitle_delay: player.subtitle_delay(),
+                added: self.added.clone(),
             },
         })
     }

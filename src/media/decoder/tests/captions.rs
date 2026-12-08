@@ -274,7 +274,12 @@ pub(crate) fn read(
     cue: impl FnMut(subtitles::Cue),
 ) {
     captions.read(packet, decoder, 0.0, cue);
-    while captions.number(1).is_some() {}
+    loop {
+        let next = 1 + captions.tracks.iter().flatten().count();
+        if captions.number(|| next).is_none() {
+            break;
+        }
+    }
 }
 
 /// How many of the clip's packets reach the 15th picture's: the 12th's
@@ -312,21 +317,23 @@ fn each_kind_is_a_track_once_a_packet_carries_it_numbered_as_found() {
         let length = u32::try_from(unit.len()).unwrap().to_be_bytes();
         Packet::copy(&[&length[..], &unit].concat())
     };
+    let mut free = 5..;
+    let mut next = || free.next().unwrap();
     // A DTVCC packet of nothing alone: neither.
     captions.read(&packet(&[[0xFF, 0x01, 0x00]]), None, 0.0, |_| {});
-    assert_eq!(captions.number(5), None);
+    assert_eq!(captions.number(&mut next), None);
     // 708's once service 1 writes, before 608's.
     let written = dtvcc_packet(0, &[&WINDOW[..], b"a"].concat());
     captions.read(&packet(&written), None, 0.0, |_| {});
-    assert_eq!(captions.number(5), Some((5, Kind::Cea708)));
-    assert_eq!(captions.number(5), None);
+    assert_eq!(captions.number(&mut next), Some((5, Kind::Cea708)));
+    assert_eq!(captions.number(&mut next), None);
     captions.read(&packet(&[pair(0)]), None, 0.0, |_| {});
-    assert_eq!(captions.number(5), Some((6, Kind::Cea608)));
+    assert_eq!(captions.number(&mut next), Some((6, Kind::Cea608)));
     // Each found once.
     for packet in &packets {
         captions.read(packet, None, 0.0, |_| {});
     }
-    assert_eq!(captions.number(5), None);
+    assert_eq!(captions.number(&mut next), None);
 }
 
 #[test]

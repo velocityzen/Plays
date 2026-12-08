@@ -165,6 +165,26 @@ pub(super) struct Packets {
 }
 
 impl Packets {
+    /// No queues, as of seek `serial`.
+    pub(super) fn new(serial: u64) -> Self {
+        Self {
+            video: None,
+            audio: None,
+            subtitle: None,
+            spare: Vec::new(),
+            cover_index: None,
+            cover: None,
+            cover_seen: false,
+            bytes: 0,
+            serial,
+            eof: false,
+            seek: None,
+            scrubbing: false,
+            landed: None,
+            stopped: false,
+        }
+    }
+
     fn queue(&mut self, kind: TrackKind) -> &mut Option<PacketQueue> {
         match kind {
             TrackKind::Video => &mut self.video,
@@ -277,11 +297,17 @@ pub(super) struct Demuxer {
     pub(super) wake: Condvar,
     pub(super) limits: ReadAhead,
     pub(super) shared: Arc<Shared>,
+    /// It reads what plays, the file's own, rather than a sound file's
+    /// beside it: how far it's read ahead is what's said of buffering, and
+    /// its seeks are what a read waiting on the network gives up for.
+    pub(super) publishes: bool,
 }
 
 impl Demuxer {
     fn publish(&self, packets: &Packets) {
-        self.shared.set_read_ahead(packets.read_ahead());
+        if self.publishes {
+            self.shared.set_read_ahead(packets.read_ahead());
+        }
     }
 
     pub(super) fn pop(&self, kind: TrackKind, serial: u64) -> Next {
@@ -345,7 +371,9 @@ impl Demuxer {
         packets.scrubbing = seek.mode == SeekMode::Scrub;
         packets.seek = Some(seek);
         // A read it waits for gives up.
-        self.shared.set_seek_waits(true);
+        if self.publishes {
+            self.shared.set_seek_waits(true);
+        }
         packets.landed = None;
         self.publish(&packets);
         self.wake.notify_one();
@@ -469,7 +497,7 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
                 }
                 demuxer.wake.wait(&mut packets);
             }
-            if packets.seek.is_some() {
+            if packets.seek.is_some() && demuxer.publishes {
                 demuxer.shared.set_seek_waits(false);
             }
             packets.seek

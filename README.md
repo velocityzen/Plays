@@ -75,6 +75,7 @@ GPU-accelerated UI framework.
 - Bitmap subtitles (PGS, VobSub, DVB), and forced subtitles only
 - Closed captions (CEA-608 and CEA-708)
 - Subtitle files beside the video, in legacy encodings too
+- Subtitle and sound files added from anywhere, kept with the video
 - Preferred audio and subtitle languages
 - Audio and subtitle delay, carried on to the next file
 

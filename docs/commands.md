@@ -863,7 +863,7 @@ Another of a file's tracks plays, or none of its kind.
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
   - `kind`: The track's: video, audio or subtitles.
   - `track`: The one playing, from 1 among its kind's, as the tracks menu lists them; none for none.
-- Caused by: [`block.audio.next_track`](#next-audio-track), [`block.audio.previous_track`](#previous-audio-track), [`block.audio.select_track`](#pick-audio-track), [`window.audio.next_track`](#next-audio-track-in-window), [`window.audio.previous_track`](#previous-audio-track-in-window), [`window.audio.select_track`](#pick-audio-track-in-window), [`app.audio.next_track`](#next-audio-track-in-every-window), [`app.audio.previous_track`](#previous-audio-track-in-every-window), [`app.audio.select_track`](#pick-audio-track-in-every-window), [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), [`app.subtitles.on`](#show-subtitles-in-every-window), [`app.subtitles.off`](#hide-subtitles-in-every-window), [`block.video.next_track`](#next-video-track), [`block.video.previous_track`](#previous-video-track), [`block.video.select_track`](#pick-video-track), [`window.video.next_track`](#next-video-track-in-window), [`window.video.previous_track`](#previous-video-track-in-window), [`window.video.select_track`](#pick-video-track-in-window), [`app.video.next_track`](#next-video-track-in-every-window), [`app.video.previous_track`](#previous-video-track-in-every-window), or [`app.video.select_track`](#pick-video-track-in-every-window).
+- Caused by: [`block.audio.next_track`](#next-audio-track), [`block.audio.previous_track`](#previous-audio-track), [`block.audio.select_track`](#pick-audio-track), [`block.audio.add_file`](#add-audio-file), [`window.audio.next_track`](#next-audio-track-in-window), [`window.audio.previous_track`](#previous-audio-track-in-window), [`window.audio.select_track`](#pick-audio-track-in-window), [`app.audio.next_track`](#next-audio-track-in-every-window), [`app.audio.previous_track`](#previous-audio-track-in-every-window), [`app.audio.select_track`](#pick-audio-track-in-every-window), [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.add_file`](#add-subtitle-file), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`window.subtitles.off`](#hide-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), [`app.subtitles.on`](#show-subtitles-in-every-window), [`app.subtitles.off`](#hide-subtitles-in-every-window), [`block.video.next_track`](#next-video-track), [`block.video.previous_track`](#previous-video-track), [`block.video.select_track`](#pick-video-track), [`window.video.next_track`](#next-video-track-in-window), [`window.video.previous_track`](#previous-video-track-in-window), [`window.video.select_track`](#pick-video-track-in-window), [`app.video.next_track`](#next-video-track-in-every-window), [`app.video.previous_track`](#previous-video-track-in-every-window), or [`app.video.select_track`](#pick-video-track-in-every-window).
 
 ## Audio
 
@@ -954,6 +954,16 @@ Another of a file's tracks plays, or none of its kind.
 - Acts on a block.
 - Arguments:
   - `number` (a whole number, at least 1): Which, from 1, as the tracks menu lists them.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
+
+#### Add Audio File…
+
+`block.audio.add_file`: Play the sound of another file, wherever it is and whatever it's called, with the file's picture: a track of its own after the file's, picked. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+
+- Acts on a block.
+- Arguments:
+  - `path` (text, optional): The file's path; none, to pick it in a dialog.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed).
 
@@ -1277,6 +1287,16 @@ A block was unmuted.
   - `number` (a whole number, at least 1, optional): Which, from 1, as the tracks menu lists them; none for no subtitles.
 - Returns: nothing.
 - Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson), [`block.subtitles.off`](#blocksubtitlesoff).
+
+#### Add Subtitle File…
+
+`block.subtitles.add_file`: Show the subtitles of another file, wherever it is and whatever it's called: a track of its own after the file's, picked, named as its name says, as those beside a file are. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+
+- Acts on a block.
+- Arguments:
+  - `path` (text, optional): The file's path; none, to pick it in a dialog.
+- Returns: nothing.
+- Events: [`block.playback.track_changed`](#blockplaybacktrack_changed), [`block.subtitles.on`](#blocksubtitleson).
 
 #### Show/Hide Subtitles
 
@@ -1634,7 +1654,7 @@ A block's subtitles show: a subtitle track was picked where none was.
 - Heard by those listening to its window's events.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: its window's and its block's.
-- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.on`](#show-subtitles-in-every-window).
+- Caused by: [`block.subtitles.next_track`](#next-subtitles), [`block.subtitles.previous_track`](#previous-subtitles), [`block.subtitles.select_track`](#pick-subtitles), [`block.subtitles.add_file`](#add-subtitle-file), [`block.subtitles.toggle`](#showhide-subtitles), [`block.subtitles.on`](#blocksubtitleson), [`window.subtitles.next_track`](#next-subtitles-in-window), [`window.subtitles.previous_track`](#previous-subtitles-in-window), [`window.subtitles.select_track`](#pick-subtitles-in-window), [`window.subtitles.toggle`](#showhide-subtitles-in-window), [`window.subtitles.on`](#show-subtitles-in-window), [`app.subtitles.next_track`](#next-subtitles-in-every-window), [`app.subtitles.previous_track`](#previous-subtitles-in-every-window), [`app.subtitles.select_track`](#pick-subtitles-in-every-window), [`app.subtitles.toggle`](#showhide-subtitles-in-every-window), or [`app.subtitles.on`](#show-subtitles-in-every-window).
 
 #### block.subtitles.off
 

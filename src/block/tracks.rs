@@ -42,10 +42,12 @@ pub(super) fn track_choices(info: &MediaInfo, kind: TrackKind) -> Vec<TrackChoic
         .collect()
 }
 
-/// Whether the file has tracks to pick from: subtitles, or more than one
-/// video or audio track.
+/// Whether the tracks menu has anything in it: for a video, which sound
+/// and subtitle files can be added to; else tracks to pick from,
+/// subtitles, or more than one video or audio track.
 pub(super) fn has_track_choice(info: &MediaInfo) -> bool {
-    info.tracks(TrackKind::Subtitle).next().is_some()
+    info.has_video
+        || info.tracks(TrackKind::Subtitle).next().is_some()
         || info.tracks(TrackKind::Audio).count() > 1
         || info.tracks(TrackKind::Video).count() > 1
 }

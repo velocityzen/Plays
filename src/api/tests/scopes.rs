@@ -49,6 +49,14 @@ const ONLY: &[(&str, &str)] = &[
         "going on to the next file is one file's, called off as its own countdown shows it",
     ),
     (
+        "block.audio.add_file",
+        "a file is added to the one block it's picked for, as it plays with its file alone",
+    ),
+    (
+        "block.subtitles.add_file",
+        "a file is added to the one block it's picked for, as it plays with its file alone",
+    ),
+    (
         "block.subtitles.bigger",
         "how subtitles look is a setting every file's follow: it acts on every window",
     ),

@@ -1,5 +1,6 @@
 //! The decoders for the tracks playing, which switch to another track, or
-//! to the subtitles' forced events alone, as one is picked.
+//! to the subtitles' forced events alone, as one is picked; and the tracks
+//! of other files: the subtitle files beside it, and those added to it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,13 +14,24 @@ use subtitles::captions::Kind;
 use super::audio::AudioDecoder;
 use super::captions::VideoCaptions;
 use super::demux::{Demuxer, PacketQueue};
+use super::sound_file::SoundFile;
 use super::video::VideoDecoder;
-use super::{DecodeOptions, Shared, StreamInfo};
+use super::{DecodeOptions, Session, Shared, StreamInfo};
 use crate::media::details::{AudioDetails, VideoDetails};
 use crate::media::external::{self, Reading, SubtitleFile};
 use crate::media::source::Source;
 use crate::media::subtitles::SubtitleDecoder;
-use crate::media::tracks::TrackKind;
+use crate::media::tracks::{Track, TrackKind};
+
+/// A track of another file: which, of what kind, the stream in the file,
+/// and the SAMI class it shows, if it shows one alone.
+pub(super) struct FileTrack {
+    pub(super) index: usize,
+    pub(super) kind: TrackKind,
+    pub(super) path: PathBuf,
+    pub(super) stream: usize,
+    pub(super) class: Option<String>,
+}
 
 /// The decoders for the tracks playing.
 pub(super) struct Decoders {
@@ -31,10 +43,9 @@ pub(super) struct Decoders {
     /// The video's frames a second, which subtitle files timed in frames
     /// are timed in when they don't say how many a second.
     pub(super) frame_rate: Option<f64>,
-    /// The subtitle streams of the files beside the video, numbered after
-    /// its streams: each file, the stream's index in it, and the SAMI
-    /// class it shows, if it shows one alone.
-    pub(super) files: Vec<(PathBuf, usize, Option<String>)>,
+    /// The tracks of other files: the subtitle files beside the video,
+    /// numbered after its streams, and those added as it plays.
+    pub(super) files: Vec<FileTrack>,
     /// The fonts the file's attachments hold, which its ASS and SSA tracks,
     /// and those of the files beside it, are drawn with.
     fonts: Option<Arc<Fonts>>,
@@ -45,6 +56,8 @@ pub(super) struct Decoders {
     file: Option<PathBuf>,
     pub(super) video: Option<VideoDecoder>,
     pub(super) audio: Option<AudioDecoder>,
+    /// What reads the sound playing, when it comes from a file of its own.
+    pub(super) sound_file: Option<SoundFile>,
     pub(super) subtitle: Option<SubtitleDecoder>,
     /// The packets of the subtitles playing, when they come from a file.
     pub(super) subtitle_file: Option<SubtitleFile>,
@@ -81,6 +94,7 @@ impl Decoders {
             file,
             video: None,
             audio: None,
+            sound_file: None,
             subtitle: None,
             subtitle_file: None,
             reading: None,
@@ -101,6 +115,27 @@ impl Decoders {
                 .map(|reading| reading.index)
                 .or_else(|| self.subtitle.as_ref().map(|s| s.index)),
         }
+    }
+
+    /// Note `tracks` of other files, numbered already, as tracks to play.
+    pub(super) fn add(&mut self, tracks: &[Track]) {
+        self.files.extend(tracks.iter().filter_map(|track| {
+            let file = track.file.as_ref()?;
+            Some(FileTrack {
+                index: track.index,
+                kind: track.kind,
+                path: file.path.clone(),
+                stream: file.stream,
+                class: track.class.clone(),
+            })
+        }));
+    }
+
+    /// Track `index`, of `kind`, if it's another file's.
+    pub(super) fn file(&self, index: usize, kind: TrackKind) -> Option<&FileTrack> {
+        self.files
+            .iter()
+            .find(|file| file.index == index && file.kind == kind)
     }
 
     fn stream(&self, index: usize) -> Result<&StreamInfo> {
@@ -131,10 +166,7 @@ impl Decoders {
     /// thread of its own, as a file can be large and far away: they play
     /// once it is read (`take_read`). Says whether they do.
     pub(super) fn read_subtitles(&mut self, index: usize, shared: &Arc<Shared>) -> Result<bool> {
-        let Some(file) = index
-            .checked_sub(self.streams.len())
-            .and_then(|i| self.files.get(i))
-        else {
+        let Some(file) = self.file(index, TrackKind::Subtitle) else {
             return Ok(false);
         };
         let shared = shared.clone();
@@ -143,7 +175,8 @@ impl Decoders {
             frame_rate: self.frame_rate,
             fonts: self.fonts.clone(),
         };
-        let reading = Reading::start(file.clone(), index, video, move || {
+        let file = (file.path.clone(), file.stream, file.class.clone());
+        let reading = Reading::start(file, index, video, move || {
             shared.ring();
         })?;
         self.reading = Some(reading);
@@ -183,8 +216,8 @@ impl Decoders {
     }
 
     /// Play another track, or no subtitles (video and audio can't be turned
-    /// off), as pick number `pick` asks. A track that can't be decoded
-    /// leaves the one playing as it is.
+    /// off), as pick number `pick` asks, as of the `session`'s seek. A
+    /// track that can't be decoded leaves the one playing as it is.
     pub(super) fn switch(
         &mut self,
         kind: TrackKind,
@@ -192,12 +225,13 @@ impl Decoders {
         pick: u64,
         demuxer: &Demuxer,
         shared: &Arc<Shared>,
-        name: &str,
+        session: &Session,
     ) {
+        let (name, serial) = (session.name, session.serial);
         if self.selected(kind) != index {
             // Another subtitle track shows whole.
             let forced = kind == TrackKind::Subtitle && std::mem::take(&mut self.forced_alone);
-            if let Err(err) = self.try_switch(kind, index, demuxer, shared) {
+            if let Err(err) = self.try_switch(kind, index, serial, demuxer, shared) {
                 log::warn!("{name}: can't play that track: {err:#}");
                 self.forced_alone = forced;
             }
@@ -229,7 +263,8 @@ impl Decoders {
             self.subtitle = None;
             self.subtitle_file = None;
             self.reading = None;
-            if let Err(err) = self.try_switch(TrackKind::Subtitle, Some(index), demuxer, shared) {
+            if let Err(err) = self.try_switch(TrackKind::Subtitle, Some(index), 0, demuxer, shared)
+            {
                 log::warn!("{name}: can't play those subtitles: {err:#}");
             }
         }
@@ -241,6 +276,7 @@ impl Decoders {
         &mut self,
         kind: TrackKind,
         index: Option<usize>,
+        serial: u64,
         demuxer: &Demuxer,
         shared: &Arc<Shared>,
     ) -> Result<()> {
@@ -271,6 +307,11 @@ impl Decoders {
             self.play_subtitles(decoder, None, Some(queue), demuxer);
             return Ok(());
         }
+        if kind == TrackKind::Audio
+            && let Some(file) = self.file(index, kind)
+        {
+            return self.play_sound_file(file.index, serial, demuxer, shared);
+        }
         let stream = self.stream(index)?;
         let mut queue = Some(PacketQueue::new(index, f64::from(stream.time_base)));
         match kind {
@@ -296,15 +337,39 @@ impl Decoders {
                     .cloned()
                     .ok_or_else(|| anyhow!("no audio output device is available"))?;
                 let decoder = AudioDecoder::new(stream, output)?;
-                shared.update_info(|info| {
-                    info.audio_codec = Some(decoder.codec_name());
-                    info.audio_details = Some(AudioDetails::of(&decoder.decoder));
-                });
+                say_sound(&decoder, shared);
                 self.audio = Some(decoder);
+                self.sound_file = None;
             }
             TrackKind::Subtitle => unreachable!("subtitles are switched above"),
         }
         demuxer.select(kind, queue);
+        Ok(())
+    }
+
+    /// Play the sound of track `index`, another file's, from the playhead,
+    /// as of seek `serial`, in place of what played: read from that file,
+    /// the video's own read without it.
+    fn play_sound_file(
+        &mut self,
+        index: usize,
+        serial: u64,
+        demuxer: &Demuxer,
+        shared: &Arc<Shared>,
+    ) -> Result<()> {
+        let output = shared
+            .audio()
+            .cloned()
+            .ok_or_else(|| anyhow!("no audio output device is available"))?;
+        let file = self
+            .file(index, TrackKind::Audio)
+            .ok_or_else(|| anyhow!("there is no track {index}"))?;
+        let at = shared.clock().now();
+        let (decoder, sound_file) = SoundFile::open(file, output, at, serial, shared)?;
+        say_sound(&decoder, shared);
+        self.audio = Some(decoder);
+        self.sound_file = Some(sound_file);
+        demuxer.select(TrackKind::Audio, None);
         Ok(())
     }
 
@@ -384,6 +449,16 @@ impl Decoders {
             captions.reset();
         }
     }
+}
+
+/// Say what sound `decoder` plays.
+fn say_sound(decoder: &AudioDecoder, shared: &Shared) {
+    shared.update_info(|info| {
+        // A sound file's, where the video has none of its own.
+        info.has_audio = true;
+        info.audio_codec = Some(decoder.codec_name());
+        info.audio_details = Some(AudioDetails::of(&decoder.decoder));
+    });
 }
 
 #[cfg(test)]

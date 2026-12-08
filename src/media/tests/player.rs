@@ -1155,3 +1155,52 @@ fn a_live_stream_sent_live_lets_go_of_a_step_waiting_for_a_seek() {
     assert!((live - opened).abs() < 0.1, "where it opened, not {live}");
     assert_eq!(player.seeking_to(), None);
 }
+
+#[test]
+fn files_added_to_a_stream_play_on_its_timeline() {
+    let addr = http::serve(stream_media(), None);
+    let source = Source::parse_url(&format!("http://{addr}/hls/vod.m3u8")).unwrap();
+    let mixer = Mixer::detached(48_000);
+    let mut player = Player::open(source, Some(mixer.clone()), options(false, false));
+    let opened = wait_until(Duration::from_secs(10), || {
+        player.tick();
+        player.frame_pts().is_some()
+    });
+    assert!(opened, "{:?}", player.error());
+
+    let folder = test_folder("added-to-a-stream");
+    fs::create_dir_all(&folder).unwrap();
+    let other = folder.join("other.srt");
+    fs::copy(crate::testing::fixture("clip.srt"), &other).unwrap();
+    let tracks = crate::media::added::tracks(&other, TrackKind::Subtitle, None).unwrap();
+    let subtitles = player.add_tracks(tracks, TrackKind::Subtitle).unwrap();
+    player.select_track(TrackKind::Subtitle, Some(subtitles));
+    use crate::media::tests::subtitles_at;
+    assert_eq!(subtitles_at(&mut player, 0.5, &["First"]), ["First"]);
+    assert_eq!(subtitles_at(&mut player, 1.5, &["Second"]), ["Second"]);
+
+    let tone = crate::testing::fixture("tone.m4a");
+    let tracks = crate::media::added::tracks(&tone, TrackKind::Audio, None).unwrap();
+    let sound = player.add_tracks(tracks, TrackKind::Audio).unwrap();
+    player.select_track(TrackKind::Audio, Some(sound));
+    let heard_from = |player: &mut Player, time: f64| {
+        player.seek(time);
+        let landed = wait_until(Duration::from_secs(10), || {
+            player.tick();
+            player
+                .frame_pts()
+                .is_some_and(|pts| (pts - time).abs() < 0.045)
+        });
+        assert!(landed, "seek to {time} landed on {:?}", player.frame_pts());
+        player.play();
+        let heard = crate::media::tests::mix(player, &mixer, 40, 9600);
+        player.pause();
+        heard
+    };
+    assert!(
+        heard_from(&mut player, 0.2) >= 4800,
+        "its start, the stream's"
+    );
+    assert_eq!(heard_from(&mut player, 2.5), 0, "past its end");
+    assert_eq!(player.info().unwrap().audio_track, Some(sound));
+}

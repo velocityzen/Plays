@@ -6,6 +6,7 @@
 //! notes on what shortcuts did. The API, the menus and the palette reach a
 //! block through its `Block`; only its window draws it.
 
+mod adding;
 mod adjust;
 #[allow(clippy::module_inception)]
 mod block;

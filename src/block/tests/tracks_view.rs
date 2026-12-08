@@ -58,3 +58,54 @@ fn bitmap_subtitles_showing_have_a_row_for_their_forced_events_alone(cx: &mut Te
     menu(&mut cx);
     assert!(!shows(&mut cx, "forced"));
 }
+
+#[gpui::test]
+fn a_videos_audio_and_subtitles_each_end_in_a_row_adding_a_file(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip-one-key.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let name = block.read_with(&cx, |view, _| view.id().to_string());
+    cx.update(|_, cx| api::intercept(cx));
+
+    // Without any of its own.
+    for (row, command) in [
+        ("add-audio-file", "block.audio.add_file"),
+        ("add-subtitle-file", "block.subtitles.add_file"),
+    ] {
+        hover(&mut cx, "block-0");
+        click(&mut cx, "tracks");
+        assert!(shows(&mut cx, "add-audio-file"));
+        assert!(shows(&mut cx, "add-subtitle-file"));
+        click(&mut cx, row);
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| api::recorded(cx)),
+            [Invocation::new(command)
+                .with_args(Value::Null)
+                .on_block(&name)]
+        );
+        assert!(!shows(&mut cx, row), "the menu closes");
+    }
+
+    // A sound file has nothing to add to.
+    block.update(&mut cx, |view, cx| {
+        view.play_instead(testing::fixture("tone.m4a"), cx)
+    });
+    let opened = testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |view, _| {
+            view.player().info().is_some_and(|info| !info.has_video)
+        })
+    });
+    assert!(opened, "it opens");
+    hover(&mut cx, "block-0");
+    assert!(shows(&mut cx, "block-0"));
+    assert!(!shows(&mut cx, "tracks"), "no menu");
+}

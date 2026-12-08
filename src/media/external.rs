@@ -305,6 +305,34 @@ pub fn tracks(video: &Path) -> Vec<Track> {
     tracks
 }
 
+/// The subtitles of the file at `path`, wherever it is and whatever it's
+/// called, as tracks: named as its name says, after `video`'s name as
+/// those beside it are, else all of it, as those in a folder of the
+/// video's own are. Opening it to see can take a while.
+pub fn added(path: &Path, video: Option<&Path>) -> Result<Vec<Track>> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let base = split_extension(name).map_or_else(
+        || {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+        },
+        |(base, _)| base,
+    );
+    let stem = video
+        .and_then(Path::file_stem)
+        .and_then(|stem| stem.to_str());
+    let naming = middle(base, stem).or_else(|| middle(base, None));
+    let found = Found {
+        path: path.to_owned(),
+        naming: naming.map(Naming::parse).unwrap_or_default(),
+    };
+    found.tracks()
+}
+
 impl Found {
     /// The file's subtitle streams as tracks, numbered as it numbers them,
     /// if FFmpeg can read it: a VobSub index's languages each one. A TTML

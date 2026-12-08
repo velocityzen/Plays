@@ -34,6 +34,7 @@ mod hls;
 pub(super) mod layers;
 mod open;
 mod shared;
+mod sound_file;
 mod timeshift;
 mod video;
 
@@ -71,8 +72,8 @@ use audio::AudioDecoder;
 use decoders::Decoders;
 use demux::{Demuxer, Next, StopOnDrop, packet_time};
 use open::{
-    add_subtitle_files, found, interrupt, look_for_subtitle_files, media_info, media_start,
-    open_audio, open_best_video, recorder, start_demuxer, start_subtitles,
+    add_files, found, interrupt, look_for_files, media_info, media_start, open_audio,
+    open_best_video, recorder, start_demuxer, start_subtitles,
 };
 use video::VideoDecoder;
 
@@ -100,6 +101,11 @@ pub enum Command {
         index: Option<usize>,
         /// Its number, as `Shared::select_track` gave it.
         pick: u64,
+    },
+    /// Play the tracks of other files too, numbered already
+    /// (`Shared::add_tracks`): subtitle and sound files added to it.
+    Add {
+        tracks: Vec<Track>,
     },
     /// Show the subtitles playing's forced events alone, or all of them:
     /// they start again with the packets kept of them.
@@ -398,8 +404,8 @@ fn run(
     commands: &Receiver<Command>,
 ) -> Result<()> {
     // The subtitle files beside it are looked for, and opened, while it
-    // opens: each can take a while.
-    let looking = look_for_subtitle_files(source);
+    // opens, and those added to it before: each can take a while.
+    let looking = look_for_files(source, &wanted.added);
     let recorded = Arc::new(AtomicBool::new(false));
     let input = open_input(source, options.max_short_side, interrupt(shared, &recorded))?;
     let name = source.name();
@@ -407,12 +413,17 @@ fn run(
     let mut decoders = Decoders::new(&input, options, source);
     if let Some(looking) = looking {
         let found = found(&looking, || shared.stopped())?;
-        add_subtitle_files(found, &mut tracks, &mut decoders);
+        add_files(found, &mut tracks, &mut decoders);
     }
+    shared.number_tracks_from(decoders.streams.len() + decoders.files.len());
 
     let mut cover = open_best_video(&input, &mut decoders, options, source);
     let audio = wanted.audio_track(&tracks);
-    open_audio(&input, audio, &mut decoders, shared, source)?;
+    // Another file's sound plays once there's a demux thread to read
+    // along with: its own, or none, till then.
+    let sound_file = audio.filter(|&index| decoders.file(index, TrackKind::Audio).is_some());
+    let own = audio.filter(|_| sound_file.is_none());
+    open_audio(&input, own, &mut decoders, shared, source)?;
     if decoders.video.is_none() && decoders.audio.is_none() {
         bail!("no playable audio or video streams");
     }
@@ -468,6 +479,9 @@ fn run(
     )?;
     // Stops the demux thread however this function returns.
     let _demuxer_guard = StopOnDrop(demuxer.clone());
+    if let Some(index) = sound_file {
+        decoders.switch(TrackKind::Audio, Some(index), 0, &demuxer, shared, &session);
+    }
 
     decode_until_stopped(
         &mut session,
@@ -504,11 +518,12 @@ fn decode_until_stopped(
         for select in selects {
             match select {
                 Select::Track(kind, index, pick) => {
-                    decoders.switch(kind, index, pick, demuxer, shared, name);
+                    decoders.switch(kind, index, pick, demuxer, shared, session);
                 }
                 Select::Forced(alone, pick) => {
                     decoders.show_forced(alone, pick, demuxer, shared, name);
                 }
+                Select::Add(tracks) => decoders.add(&tracks),
             }
         }
         if let Some((time, serial, mode)) = seek {
@@ -551,10 +566,12 @@ struct Received {
 }
 
 /// A pick, with its number: of a track of a kind, or none, or of the
-/// subtitles' forced events alone or not.
+/// subtitles' forced events alone or not; or other files' tracks to pick
+/// from.
 enum Select {
     Track(TrackKind, Option<usize>, u64),
     Forced(bool, u64),
+    Add(Vec<Track>),
 }
 
 /// Take the commands waiting, or `None` once the decode thread should stop.
@@ -576,6 +593,7 @@ fn receive(commands: &Receiver<Command>) -> Option<Received> {
                     selects.push(Select::Track(kind, index, pick));
                 }
                 Command::Forced { alone, pick } => selects.push(Select::Forced(alone, pick)),
+                Command::Add { tracks } => selects.push(Select::Add(tracks)),
             }
             command = match commands.try_recv() {
                 Ok(next) => next,
@@ -627,6 +645,11 @@ fn seek_to(
         decoders.reset(cue_time);
         session.settled = false;
     }
+    if let Some(sound) = &decoders.sound_file
+        && mode != SeekMode::Live
+    {
+        sound.seek(time, serial, mode);
+    }
     session.serial = serial;
     // Where a live stream is now is known once it has landed.
     session.seek_target = (mode != SeekMode::Live).then_some(time);
@@ -650,6 +673,10 @@ fn settle(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) {
             shared.set_landed(session.serial, time);
             if let Some(file) = &mut decoders.subtitle_file {
                 file.seek(shared.subtitles().cue_time(time));
+            }
+            // A sound file's sound goes from there too.
+            if let Some(sound) = &decoders.sound_file {
+                sound.seek(time, session.serial, SeekMode::Exact);
             }
         }
     }
@@ -699,7 +726,6 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
 /// Read a packet of the video for the captions it carries: their track,
 /// once one does, and their cues, while they play.
 fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Session) {
-    let first = decoders.streams.len() + decoders.files.len();
     let Some(captions) = decoders
         .captions
         .as_mut()
@@ -712,7 +738,7 @@ fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Ses
     captions.read(packet, decoder, session.start_offset(), |cue| {
         queue_cue(cue, session);
     });
-    while let Some((index, kind)) = captions.number(first) {
+    while let Some((index, kind)) = captions.number(|| session.shared.number_track()) {
         let track = Track::captions(index, captions.video, kind);
         session.shared.update_info(|info| info.tracks.push(track));
     }
@@ -721,6 +747,11 @@ fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Ses
 /// Decode an audio packet if the sound queued has room; a scrub is silent.
 /// Says whether it got anywhere.
 fn decode_audio(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool {
+    // A sound file's sound comes from what reads it.
+    let demuxer = decoders
+        .sound_file
+        .as_ref()
+        .map_or(demuxer, |sound| &sound.demuxer);
     if session.scrub {
         return drop_audio(session, demuxer);
     }
@@ -733,9 +764,11 @@ fn decode_audio(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
     if audio_room && let Some(a) = &mut decoders.audio {
         match demuxer.pop(TrackKind::Audio, session.serial) {
             Next::Packet(packet) => {
-                session.start_offset = session
-                    .start_offset
-                    .or_else(|| packet_time(&packet, a.time_base));
+                if !a.from_file {
+                    session.start_offset = session
+                        .start_offset
+                        .or_else(|| packet_time(&packet, a.time_base));
+                }
                 a.decode(&packet, session);
                 progressed = true;
             }

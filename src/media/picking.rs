@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::added::Added;
 use super::tracks::{Track, TrackKind, same_language};
 
 /// The tracks picked in a file, to play again as it opens again. Video
@@ -128,6 +129,9 @@ pub struct Wanted {
     /// The language to show bitmap subtitles' forced events alone in,
     /// carried from the file played before.
     pub forced_language: Option<String>,
+    /// The files added to it before, added again as it opens, after the
+    /// subtitle files beside it, in turn.
+    pub added: Vec<Added>,
 }
 
 /// Whether `track` is in `language`.

@@ -557,6 +557,7 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.next_track" # Next Audio Track
 ---| "block.audio.previous_track" # Previous Audio Track
 ---| "block.audio.select_track" # Pick Audio Track
+---| "block.audio.add_file" # Add Audio File…
 ---| "block.audio.earlier" # Audio Earlier
 ---| "block.audio.later" # Audio Later
 ---| "block.audio.reset_delay" # Reset Audio Delay
@@ -587,6 +588,7 @@ function plays.exec.start(argv, options) end
 ---| "block.subtitles.next_track" # Next Subtitles
 ---| "block.subtitles.previous_track" # Previous Subtitles
 ---| "block.subtitles.select_track" # Pick Subtitles
+---| "block.subtitles.add_file" # Add Subtitle File…
 ---| "block.subtitles.toggle" # Show/Hide Subtitles
 ---| "block.subtitles.on" # Show Subtitles
 ---| "block.subtitles.off" # Hide Subtitles
@@ -1816,6 +1818,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.select_track(args) end
 
+  ---**Add Audio File…**
+  ---
+  ---Play the sound of another file, wherever it is and whatever it's called, with the file's picture: a track of its own after the file's, picked. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+  ---@param args? plays.block.audio.add_file.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add_file(args) end
+
   ---**Audio Earlier**
   ---
   ---Play the block's sound a little earlier than its picture.
@@ -2348,6 +2358,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.select_track(args) end
+
+  ---**Add Subtitle File…**
+  ---
+  ---Show the subtitles of another file, wherever it is and whatever it's called: a track of its own after the file's, picked, named as its name says, as those beside a file are. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+  ---@param args? plays.block.subtitles.add_file.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add_file(args) end
 
   ---**Show/Hide Subtitles**
   ---
@@ -3846,6 +3864,14 @@ do
   ---@return string? why Why not, if it failed.
   function node.select_track(args) end
 
+  ---**Add Audio File…**
+  ---
+  ---Play the sound of another file, wherever it is and whatever it's called, with the file's picture: a track of its own after the file's, picked. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+  ---@param args? plays.Block.audio.add_file.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add_file(args) end
+
   ---**Audio Earlier**
   ---
   ---Play the block's sound a little earlier than its picture.
@@ -4278,6 +4304,14 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.select_track(args) end
+
+  ---**Add Subtitle File…**
+  ---
+  ---Show the subtitles of another file, wherever it is and whatever it's called: a track of its own after the file's, picked, named as its name says, as those beside a file are. It's kept with the file, and added again as the file opens again. With no path, it asks for one.
+  ---@param args? plays.Block.subtitles.add_file.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add_file(args) end
 
   ---**Show/Hide Subtitles**
   ---
@@ -6118,6 +6152,11 @@ end
 
 ---@class plays.block.audio.select_track.Args: plays.Block.audio.select_track.Args, plays.OnBlock
 
+---@class plays.Block.audio.add_file.Args
+---@field path? string The file's path; none, to pick it in a dialog. From where the script runs, or from `~`.
+
+---@class plays.block.audio.add_file.Args: plays.Block.audio.add_file.Args, plays.OnBlock
+
 ---@class plays.Window.audio.set_volume.Args
 ---@field volume number How loud, from 0 to 100. From 0 to 100.
 
@@ -6138,6 +6177,11 @@ end
 ---@field number? integer Which, from 1, as the tracks menu lists them; none for no subtitles. At least 1.
 
 ---@class plays.block.subtitles.select_track.Args: plays.Block.subtitles.select_track.Args, plays.OnBlock
+
+---@class plays.Block.subtitles.add_file.Args
+---@field path? string The file's path; none, to pick it in a dialog. From where the script runs, or from `~`.
+
+---@class plays.block.subtitles.add_file.Args: plays.Block.subtitles.add_file.Args, plays.OnBlock
 
 ---@class plays.Window.subtitles.select_track.Args
 ---@field number? integer Which, from 1, as the tracks menu lists them; none for no subtitles. At least 1.
