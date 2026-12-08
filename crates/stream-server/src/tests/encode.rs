@@ -134,6 +134,78 @@ fn keeps_one_resampler_for_channels_in_an_uncommon_order() {
     assert!((reached - 0.1).abs() < 0.005, "reached {reached} s");
 }
 
+/// The times, in samples, of the packets made of a tenth of a second of
+/// silent stereo sound at 48 kHz sent from each of `from`, to the end.
+fn encoded_from(from: &[f64]) -> Vec<i64> {
+    let mut encoder = aac();
+    let mut encoded = Packet::empty();
+    let mut times = Vec::new();
+    for &time in from {
+        for at in 0..10 {
+            let mut decoded = frame::Audio::new(
+                Sample::F32(ffmpeg::format::sample::Type::Planar),
+                480,
+                ChannelLayout::STEREO,
+            );
+            decoded.set_rate(48_000);
+            for plane in 0..decoded.planes() {
+                decoded.data_mut(plane).fill(0);
+            }
+            encoder
+                .send(&mut decoded, time + f64::from(at) * 0.01, 0.0)
+                .unwrap();
+            while encoder.receive(&mut encoded) {
+                times.push(encoded.pts().unwrap());
+            }
+        }
+    }
+    encoder.send_eof().unwrap();
+    while encoder.receive(&mut encoded) {
+        times.push(encoded.pts().unwrap());
+    }
+    times
+}
+
+/// Sound that goes on an hour after it stopped is encoded from where it
+/// goes on, after what came before it is, to its end, not after an hour
+/// of silence put in for the gap: the gap is left, as a job started in it
+/// has it. A gap of a few seconds is still filled.
+#[test]
+fn sound_going_on_an_hour_after_it_stopped_goes_on_from_there() {
+    let frame = 1024;
+    let at = |seconds: i64| seconds * 48_000;
+
+    let times = encoded_from(&[0.0, 3600.0]);
+    assert!(times.is_sorted(), "{times:?}");
+    assert!(times.len() < 20, "{} packets", times.len());
+    let (before, after): (Vec<i64>, Vec<i64>) = times.iter().partition(|&&time| time < at(1));
+    assert!(
+        before
+            .last()
+            .is_some_and(|&last| last + frame >= at(1) / 10),
+        "{before:?}"
+    );
+    assert!(
+        after
+            .first()
+            .is_some_and(|&first| (first - at(3600)).abs() <= frame),
+        "{after:?}"
+    );
+
+    let times = encoded_from(&[0.0, 5.0]);
+    assert!(times.is_sorted(), "{times:?}");
+    assert!(
+        times.windows(2).all(|pair| pair[1] - pair[0] == frame),
+        "{times:?}"
+    );
+    assert!(
+        times
+            .last()
+            .is_some_and(|&last| last + frame >= at(5) + at(1) / 10),
+        "{times:?}"
+    );
+}
+
 /// A decoded frame holding many of the encoder's, as a FLAC block or PCM
 /// does, is encoded whole, in order: the fixture's 1024 samples at 8 kHz
 /// are six frames of AAC at 48 kHz.

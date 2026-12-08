@@ -520,6 +520,12 @@ pub(crate) struct AudioSettings {
 /// is put in or sound dropped to bring it back: about a frame of AAC.
 const MAX_DRIFT: f64 = 0.02;
 
+/// The longest gap in the sound filled with silence, in seconds: past it
+/// the sound is encoded on from where it goes on, leaving the gap, as a
+/// job started in it would, not after silence for all of it, an hour of
+/// which is gigabytes.
+const MOST_SILENCE: f64 = 10.0;
+
 /// An audio encoder, resampling what it is given to its format and
 /// handing it over a frame of its size at a time.
 pub(crate) struct AudioEncoder {
@@ -622,6 +628,9 @@ impl AudioEncoder {
         if decoded.samples() == 0 {
             return Ok(());
         }
+        if self.next_pts.is_some() && time - self.reached() > MOST_SILENCE {
+            self.break_off()?;
+        }
         if self.next_pts.is_none() {
             let begin = time.max(start);
             self.next_pts = Some((begin * f64::from(self.rate)).round() as i64);
@@ -635,9 +644,10 @@ impl AudioEncoder {
             .is_none_or(|(_, current)| *current != input)
         {
             // The resampler keeps the sound where its times put it, padding
-            // a gap in it with silence and dropping sound that overlaps
-            // what came before, past MAX_DRIFT; one made partway carries on
-            // from where the sound sent so far reaches, in its samples.
+            // a gap in it, up to MOST_SILENCE, with silence and dropping
+            // sound that overlaps what came before, past MAX_DRIFT; one
+            // made partway carries on from where the sound sent so far
+            // reaches, in its samples.
             let mut options = Dictionary::new();
             options.set("min_comp", "0.001");
             options.set("min_hard_comp", &MAX_DRIFT.to_string());
@@ -678,6 +688,31 @@ impl AudioEncoder {
             .map_err(|err| Error::Encode(format!("resampling: {err}")))?;
         self.push(&resampled)?;
         self.encode_whole_frames()
+    }
+
+    /// Encode all the sound sent so far, the resampler's too, its last
+    /// frame padded with silence, to go on from the next sound sent, at its
+    /// time, with a resampler made anew.
+    fn break_off(&mut self) -> Result<(), Error> {
+        if let Some((mut resampler, _)) = self.resampler.take()
+            && let Some(delay) = resampler.delay()
+        {
+            let pending = delay.output.max(0) as usize;
+            let mut flushed = frame::Audio::new(self.format, pending + 64, self.layout);
+            resampler
+                .flush(&mut flushed)
+                .map_err(|err| Error::Encode(format!("resampling: {err}")))?;
+            self.push(&flushed)?;
+        }
+        self.encode_whole_frames()?;
+        // SAFETY: the FIFO is valid.
+        let left = unsafe { ffi::av_audio_fifo_size(self.fifo) }.max(0) as usize;
+        if left > 0 {
+            self.encode_frame(left)?;
+        }
+        self.next_pts = None;
+        self.skip = 0;
+        Ok(())
     }
 
     /// Where the sound sent so far reaches, in seconds: the next frame's
