@@ -313,8 +313,122 @@ fn added(notes: &Path, updates: &[String], deltas: &[String]) -> Result<Release>
         deltas,
         url: Some("https://example.com/plays/"),
         app: None,
+        built_by: None,
     }
     .release(NOW)
+}
+
+/// A `gh` in `scratch` that says a file is attested but one named forged,
+/// and keeps what it's asked in `asked`.
+#[cfg(unix)]
+fn gh(scratch: &Scratch) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let gh = scratch.join("gh");
+    let asked = scratch.join("asked");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n\
+         case \"$3\" in *forged*) echo 'no attestations found' >&2; exit 1;; esac\n",
+        asked.display()
+    );
+    fs::write(&gh, script).unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    gh
+}
+
+#[cfg(unix)]
+#[test]
+fn each_update_file_is_attested_to_have_been_built_by_the_workflow_before_its_signed() {
+    let scratch = Scratch::new();
+    release_files(&scratch);
+    let gh = gh(&scratch);
+    let workflow = "velocityzen/Plays/.github/workflows/release.yml";
+    let built_by = format!("{workflow}@0123abcd");
+    let release = |updates: &[String], deltas: &[String]| {
+        Added {
+            notes: &scratch.join("notes.md"),
+            updates,
+            deltas,
+            url: None,
+            app: None,
+            built_by: Some(BuiltBy::parse(&built_by, &gh).unwrap()),
+        }
+        .release(NOW)
+    };
+    let update = [format!("linux-x86_64={}", scratch.arg("0.2.0.update"))];
+    let delta = [format!(
+        "linux-x86_64={}",
+        scratch.arg("0.1.0-0.2.0.update")
+    )];
+    assert!(release(&update, &delta).is_ok());
+    let asked = fs::read_to_string(scratch.join("asked")).unwrap();
+    let check = |file: &str| {
+        format!(
+            "attestation\nverify\n{}\n--repo\nvelocityzen/Plays\n--signer-workflow\n{workflow}\n\
+             --source-digest\n0123abcd\n--deny-self-hosted-runners\n",
+            scratch.join(file).display()
+        )
+    };
+    assert_eq!(asked, check("0.2.0.update") + &check("0.1.0-0.2.0.update"));
+    // One that isn't, whole or a delta, isn't signed.
+    fs::copy(scratch.join("0.2.0.update"), scratch.join("forged.update")).unwrap();
+    let forged = [format!("linux-x86_64={}", scratch.arg("forged.update"))];
+    let refused = release(&forged, &[]).unwrap_err();
+    assert!(
+        refused.ends_with(&format!(
+            "forged.update isn't attested to have been built by {workflow} at 0123abcd: \
+             no attestations found"
+        )),
+        "{refused}"
+    );
+    fs::copy(
+        scratch.join("0.1.0-0.2.0.update"),
+        scratch.join("forged-delta.update"),
+    )
+    .unwrap();
+    let forged = [format!(
+        "linux-x86_64={}",
+        scratch.arg("forged-delta.update")
+    )];
+    assert!(release(&update, &forged).is_err());
+    // Nor with no gh to check.
+    let none = scratch.join("no-gh");
+    let checked = Added {
+        notes: &scratch.join("notes.md"),
+        updates: &update,
+        deltas: &[],
+        url: None,
+        app: None,
+        built_by: Some(BuiltBy::parse(&built_by, &none).unwrap()),
+    }
+    .release(NOW);
+    assert!(
+        checked
+            .unwrap_err()
+            .starts_with(&none.display().to_string())
+    );
+}
+
+#[test]
+fn where_files_are_built_is_a_workflow_at_a_commit() {
+    let gh = Path::new("gh");
+    let parsed = BuiltBy::parse("owner/repo/.github/workflows/release.yml@abc", gh).unwrap();
+    assert_eq!(
+        (parsed.workflow, parsed.repo, parsed.commit),
+        (
+            "owner/repo/.github/workflows/release.yml",
+            "owner/repo",
+            "abc"
+        )
+    );
+    for refused in [
+        "owner/repo/release.yml",
+        "owner/repo@abc",
+        "owner/repo/release.yml@",
+        "/repo/x@abc",
+    ] {
+        assert!(BuiltBy::parse(refused, gh).is_err(), "{refused}");
+    }
 }
 
 #[test]

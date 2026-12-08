@@ -78,6 +78,11 @@ enum Command {
         /// The app the feed is for, for a new one.
         #[arg(long)]
         app: Option<String>,
+        /// The workflow the update files must have been built by, as
+        /// OWNER/REPO/PATH, and the commit it ran on: each is checked with
+        /// `gh attestation verify` before it's signed.
+        #[arg(long, value_name = "WORKFLOW@COMMIT")]
+        built_by: Option<String>,
         #[arg(long)]
         key: PathBuf,
         /// A public key the app takes feeds signed with: a release's line
@@ -135,17 +140,25 @@ fn main() -> ExitCode {
             deltas,
             url,
             app,
+            built_by,
             key,
             trusted,
             days,
-        } => release::Added {
-            notes: &notes,
-            updates: &updates,
-            deltas: &deltas,
-            url: url.as_deref(),
-            app: app.as_deref(),
-        }
-        .into(&feed, &key, &trusted, days),
+        } => built_by
+            .as_deref()
+            .map(|built_by| release::BuiltBy::parse(built_by, Path::new("gh")))
+            .transpose()
+            .and_then(|built_by| {
+                release::Added {
+                    notes: &notes,
+                    updates: &updates,
+                    deltas: &deltas,
+                    url: url.as_deref(),
+                    app: app.as_deref(),
+                    built_by,
+                }
+                .into(&feed, &key, &trusted, days)
+            }),
         Command::Sign {
             feed,
             key,

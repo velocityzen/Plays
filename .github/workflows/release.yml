@@ -6,7 +6,8 @@
 # OS's platforms, the macOS app and its DMG signed with the Developer ID,
 # notarized and stapled (sign-macos.yml, whose signing jobs alone have the
 # certificate), makes their update files (script/release-files) and
-# publishes a GitHub release of them, its notes the committed release.md.
+# publishes a GitHub release of them, its notes the committed release.md,
+# attested to have been built here.
 # No key for the feed is here: the feed that points Plays at the release
 # is signed and pushed with script/feed add VERSION.
 name: Release
@@ -236,6 +237,10 @@ jobs:
     permissions:
       # To tag the commit, make the release and upload its files.
       contents: write
+      # To attest its files were built here, which script/feed add checks
+      # before it signs them.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -245,6 +250,9 @@ jobs:
           pattern: files-*
           path: dist
           merge-multiple: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
       # A release for one OS isn't marked the latest, so the latest has an
       # install for each: Plays updates from it.
       - name: The release, published

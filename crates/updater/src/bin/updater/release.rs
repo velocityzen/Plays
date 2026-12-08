@@ -25,6 +25,69 @@ pub(crate) struct Added<'a> {
     pub url: Option<&'a str>,
     /// The app the feed is for, if it's new.
     pub app: Option<&'a str>,
+    /// Where each update file must be attested to have been built, if
+    /// anywhere.
+    pub built_by: Option<BuiltBy<'a>>,
+}
+
+/// A workflow that builds releases, as `OWNER/REPO/PATH`, run on a
+/// commit: the update files it built are attested so, which `gh
+/// attestation verify` checks.
+pub(crate) struct BuiltBy<'a> {
+    workflow: &'a str,
+    repo: &'a str,
+    commit: &'a str,
+    /// The `gh` that checks.
+    gh: &'a Path,
+}
+
+impl<'a> BuiltBy<'a> {
+    /// `WORKFLOW@COMMIT`, checked with `gh`.
+    pub(crate) fn parse(argument: &'a str, gh: &'a Path) -> Result<Self> {
+        let refused = || format!("{argument} isn't OWNER/REPO/PATH@COMMIT");
+        let (workflow, commit) = argument.rsplit_once('@').ok_or_else(refused)?;
+        let mut parts = workflow.splitn(3, '/');
+        let (Some(owner), Some(name), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(refused());
+        };
+        if [owner, name, path, commit]
+            .iter()
+            .any(|part| part.is_empty())
+        {
+            return Err(refused());
+        }
+        Ok(Self {
+            workflow,
+            repo: &workflow[..owner.len() + 1 + name.len()],
+            commit,
+            gh,
+        })
+    }
+
+    /// Whether the file at `path` is attested to have been built by it, on
+    /// GitHub's own runners; why not if it isn't.
+    fn attested(&self, path: &Path) -> Result<()> {
+        let output = std::process::Command::new(self.gh)
+            .args(["attestation", "verify"])
+            .arg(path)
+            .args(["--repo", self.repo])
+            .args(["--signer-workflow", self.workflow])
+            .args(["--source-digest", self.commit])
+            .arg("--deny-self-hosted-runners")
+            .output()
+            .map_err(|err| format!("{}: {err}", self.gh.display()))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "{} isn't attested to have been built by {} at {}: {}",
+            path.display(),
+            self.workflow,
+            self.commit,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
 }
 
 impl Added<'_> {
@@ -119,8 +182,12 @@ impl Added<'_> {
         })
     }
 
-    /// The update file at `path`, as the feed says it is.
+    /// The update file at `path`, as the feed says it is, once it's
+    /// attested to have been built where it must have been.
     fn file(&self, path: &Path) -> Result<File> {
+        if let Some(built_by) = &self.built_by {
+            built_by.attested(path)?;
+        }
         let name = path
             .file_name()
             .and_then(|name| name.to_str())

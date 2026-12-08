@@ -71,6 +71,9 @@ updater verify feed.jsonl --key ~/plays-release-keys/updates.pub
   latest.
 - `--notes`: a Markdown file. About shows the notes of every release
   since the running one.
+- `--built-by OWNER/REPO/PATH@COMMIT`: `feed` signs an update file only
+  once `gh attestation verify` says that workflow built it on that commit,
+  on GitHub's own runners.
 - The feed names each update file as it's named, beside the feed or under
   `--url`. Names need the version and platform in them.
 - Upload the update files first and the feed last.
@@ -110,16 +113,17 @@ Each release:
      `linux-aarch64`
    - makes their update files and downloads with `script/release-files`,
      with deltas from each platform's last 2 releases
-   - publishes the release with `release.md` as its notes, tagging the
-     commit if it's run by hand
+   - attests its files were built there, then publishes the release with
+     `release.md` as its notes, tagging the commit if it's run by hand
 3. Once the release is published:
 
 ```bash
 script/feed add VERSION
 ```
 
-`script/feed add` downloads the release's update files and notes, and
-puts the release first in the feed, pointing at the release. It signs the
+`script/feed add` downloads the release's update files and notes, checks
+that the Release workflow built and attested each file on the release's
+commit, and puts the release first in the feed, pointing at the release. It signs the
 feed, checks it with the keys in `resources/updates.json`, lists the URL
 and SHA-256 of each file in a release signed anew, and pushes it to
 `gh-pages` once you say so.
