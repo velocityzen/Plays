@@ -269,7 +269,7 @@ impl BlockView {
 
     /// Release a frame that is no longer current. Only frames that were rendered
     /// can be in use on the GPU; the rest are simply dropped.
-    fn retire(&mut self, picture: Picture) {
+    pub(super) fn retire(&mut self, picture: Picture) {
         if self.drawn == Some(picture.id()) {
             self.drawn = None;
             self.graveyard.bury(picture);
@@ -301,9 +301,7 @@ impl BlockView {
     /// playing on once it has played to its end (`Block::background_tick`),
     /// releasing the frames it retires.
     pub fn background_tick(&mut self, cx: &mut Context<Self>) {
-        if let Some(picture) = self.block.update(cx, |block, cx| block.background_tick(cx)) {
-            self.retire(picture);
-        }
+        self.tick_unless_failing(cx);
     }
 
     /// Its block moved to another window, which draws it from now on: what
@@ -634,7 +632,7 @@ impl BlockView {
     /// been shown long enough go, and ask for the next frame while anything
     /// moves.
     fn take_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (tick, drawn, cues, level, held) = self.block.update(cx, |block, cx| {
+        let (tick, drawn, cues, level, held) = self.update_block(cx, |block, cx| {
             let tick = block.tick(cx);
             let held = block.let_go_of_held();
             if block

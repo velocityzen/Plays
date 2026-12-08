@@ -115,6 +115,9 @@ pub struct Block {
     /// The speakers of the screen its window follows, which it plays
     /// through unless it has an output of its own.
     pub(super) screen_sound: Option<AudioDevice>,
+    /// What its every tick panics with, for tests.
+    #[cfg(test)]
+    pub panic_while_ticking: Option<&'static str>,
 }
 
 impl EventEmitter<BlockEvent> for Block {}
@@ -275,6 +278,8 @@ impl Block {
             picture_in_picture: PictureInPicture::Closed,
             sound: None,
             screen_sound: None,
+            #[cfg(test)]
+            panic_while_ticking: None,
         }
     }
 
@@ -577,6 +582,10 @@ impl Block {
     /// hands back, the view drawing it takes: the picture it retired, and
     /// whether anything moves.
     pub(super) fn tick(&mut self, cx: &mut App) -> Tick {
+        #[cfg(test)]
+        if let Some(why) = self.panic_while_ticking {
+            panic!("{why}");
+        }
         let tick = self.playback.tick();
         self.watch_cues(cx);
         tick
