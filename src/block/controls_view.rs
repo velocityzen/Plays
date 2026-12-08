@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Corner, Div, Pixels, SharedString, Window, canvas, div, px};
@@ -13,15 +14,14 @@ use serde_json::{Value, json};
 
 use super::block::Block;
 use super::block_view::{BlockView, Reveal};
+use super::time_view::{Place, behind_label, time_label};
 use super::tracks::has_track_choice;
 use crate::media::chapters::{self, Chapter};
 use crate::media::decoder::MediaInfo;
 use crate::media::player::LIVE_NEAR;
 use crate::settings::Settings;
-use crate::time::Seconds;
 use crate::ui::components::{
-    Badge, Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent,
-    Tooltip,
+    Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
 };
 use crate::ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
 use crate::ui::theme::{Theme, controls, overlay, panel};
@@ -188,6 +188,8 @@ pub struct BlockControlsView {
     pub(super) tracks_menu: MenuFade,
     /// The menu of devices to cast to, open or not.
     pub(super) cast_menu: MenuFade,
+    /// The menu of how the time shows, open or not.
+    pub(super) time_menu: MenuFade,
     /// The mouse is over them, which keeps them showing while it rests
     /// there.
     pub(super) hovered: bool,
@@ -202,6 +204,7 @@ impl BlockControlsView {
             || self.volume_drag.get()
             || self.tracks_menu.drawn()
             || self.cast_menu.drawn()
+            || self.time_menu.drawn()
     }
 
     /// They're hidden: the mouse isn't over them, and no menu is open from
@@ -210,6 +213,7 @@ impl BlockControlsView {
         self.hovered = false;
         self.tracks_menu.set_open(false, cx);
         self.cast_menu.set_open(false, cx);
+        self.time_menu.set_open(false, cx);
     }
 
     /// The controls of `block`.
@@ -232,9 +236,16 @@ impl BlockControlsView {
             .filter(|d| *d > 0.0)
             .map_or(0.0, |d| (position / d) as f32);
         let chapters = info.map_or(&[][..], |info| info.chapters.as_slice());
+        let place = Place {
+            position,
+            duration,
+            rate: info.filter(|i| i.has_video).and_then(|i| i.frame_rate),
+            speed: block.speed(),
+            now: SystemTime::now(),
+        };
         let time_label = match behind {
             Some(behind) => behind_label(behind),
-            None => time_label(position, duration, chapters),
+            None => time_label(&place, cx.global::<Settings>().time, chapters),
         };
         let notches = match duration {
             Some(d) if cx.global::<Settings>().chapter_marks => chapters::marks(chapters, d),
@@ -570,76 +581,8 @@ impl BlockView {
     }
 }
 
-impl BlockControlsView {
-    /// The time on the left, after a LIVE badge for a live stream: dim
-    /// while it plays `behind` its live edge, and clicked, it goes live.
-    fn render_time(
-        &self,
-        live: bool,
-        behind: bool,
-        time_label: String,
-        theme: &Theme,
-        cx: &Context<BlockView>,
-    ) -> Div {
-        let color = if behind {
-            theme.text_muted
-        } else {
-            theme.danger
-        };
-        let badge = div()
-            .id("live")
-            .when(behind, |this| {
-                this.cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send("block.playback.go_live", Value::Null, cx);
-                    }))
-            })
-            .child(Badge::label("LIVE", color));
-        render_time(live.then_some(badge), time_label)
-    }
-}
-
-/// The time on the left, after the `badge` of a live stream.
-fn render_time(badge: Option<impl IntoElement>, time_label: String) -> Div {
-    div()
-        .debug_selector(|| "time".into())
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap_1()
-        .pl_1()
-        .children(badge)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .text_color(overlay::text())
-                .child(time_label),
-        )
-}
-
-/// Where it is, of how long it is, and the chapter it's in for a file of
-/// several.
-fn time_label(position: f64, duration: Option<f64>, chapters: &[Chapter]) -> String {
-    let time = match duration {
-        Some(d) => format!("{} / {}", Seconds(position), Seconds(d)),
-        None => Seconds(position).to_string(),
-    };
-    match chapter_name(chapters, position) {
-        Some(name) => format!("{time} · {name}"),
-        None => time,
-    }
-}
-
-/// How far behind its live edge a live stream plays, as its time says.
-fn behind_label(behind: f64) -> String {
-    format!("−{}", Seconds(behind))
-}
-
 /// The name of the chapter `time` is in, for a file of several.
-fn chapter_name(chapters: &[Chapter], time: f64) -> Option<String> {
+pub(super) fn chapter_name(chapters: &[Chapter], time: f64) -> Option<String> {
     let index = chapters::at(chapters, time).filter(|_| chapters.len() > 1)?;
     Some(chapters[index].name(index))
 }

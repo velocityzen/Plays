@@ -1,9 +1,6 @@
 use gpui::{TestAppContext, VisualTestContext, px, size};
 
-use super::{
-    Chapter, Control, PRIORITY, behind_label, by_priority, clearance, fitting, height, row_width,
-    time_label,
-};
+use super::{Control, PRIORITY, by_priority, clearance, fitting, height, row_width};
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, shows};
 use crate::ui::components::ComponentSize;
@@ -17,32 +14,6 @@ fn subtitles_keep_clear_of_the_controls_only_while_they_show() {
         assert!(clearance(true, live) > px(0.));
         assert_eq!(clearance(false, live), px(0.));
     }
-}
-
-#[test]
-fn the_time_says_which_chapter_it_is_in() {
-    let chapter = |start: f64, title: &str| Chapter {
-        start,
-        end: start + 60.0,
-        title: Some(title.to_owned()),
-    };
-    let chapters = [chapter(0.0, "Opening"), chapter(60.0, "Middle")];
-    assert_eq!(
-        time_label(75.0, Some(120.0), &chapters),
-        "1:15 / 2:00 · Middle"
-    );
-    assert_eq!(
-        time_label(75.0, Some(120.0), &chapters[..1]),
-        "1:15 / 2:00",
-        "not for a file of one part"
-    );
-    assert_eq!(time_label(5.0, None, &[]), "0:05");
-}
-
-#[test]
-fn a_live_stream_behind_says_by_how_much() {
-    assert_eq!(behind_label(30.4), "−0:30");
-    assert_eq!(behind_label(3725.0), "−1:02:05");
 }
 
 #[test]

@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
-use crate::settings::{AudioDevice, Rgb, ScreenSpeakers, SeveralFiles, Visualizer};
+use crate::settings::{
+    AudioDevice, Rgb, ScreenSpeakers, SeveralFiles, TimeLength, TimePrecision, TimeShown,
+    Visualizer,
+};
 
 /// The keys of the values in `value` at `at`, going into each object
 /// that has something in it.
@@ -60,6 +63,33 @@ fn takes_how_several_files_open() {
     ] {
         assert_eq!(set(json!(name)).several_files, several);
     }
+}
+
+#[test]
+fn takes_how_the_time_shows() {
+    let settings = Settings::default();
+    let set = |key: &str, value: Value| {
+        let field = find(key, &[]).unwrap();
+        with(&settings, &field, value, &[]).unwrap().time
+    };
+    assert_eq!(
+        settings.time,
+        TimeShown {
+            precision: TimePrecision::Seconds,
+            length: TimeLength::Total,
+            ends: false,
+        }
+    );
+    for (name, precision) in [
+        ("seconds", TimePrecision::Seconds),
+        ("milliseconds", TimePrecision::Milliseconds),
+        ("frames", TimePrecision::Frames),
+    ] {
+        assert_eq!(set("time.precision", json!(name)).precision, precision);
+    }
+    assert_eq!(set("time.length", json!("left")).length, TimeLength::Left);
+    assert_eq!(set("time.length", json!("total")).length, TimeLength::Total);
+    assert!(set("time.ends", json!(true)).ends);
 }
 
 #[test]

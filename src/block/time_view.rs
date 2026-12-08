@@ -1,0 +1,236 @@
+//! The time under the seek bar: where the file is, then how long it is or
+//! how long is left, as precisely as Settings say, when it ends, and the
+//! chapter it's in; right-clicked, the menu that picks how it shows.
+
+use std::time::{Duration, SystemTime};
+
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Context, Corner, Div, MouseButton, SharedString, div};
+use serde_json::{Value, json};
+
+use super::block_view::BlockView;
+use super::controls_view::{BlockControlsView, chapter_name};
+use crate::api::{self, Invocation};
+use crate::media::chapters::Chapter;
+use crate::settings::fields::{self, setting};
+use crate::settings::{Settings, TimeLength, TimePrecision, TimeShown};
+use crate::time::{self, Seconds};
+use crate::ui::components::{Badge, MenuRow, Panel, Popover};
+use crate::ui::theme::player::{TIME_MENU_OFFSET, TIME_MENU_WIDTH};
+use crate::ui::theme::{Theme, menu, overlay};
+
+/// Where a file is, for the time under its seek bar.
+pub(super) struct Place {
+    pub position: f64,
+    /// How long it is, if that's known.
+    pub duration: Option<f64>,
+    /// Its video's frames a second; none for sound.
+    pub rate: Option<f64>,
+    /// How fast it plays.
+    pub speed: f64,
+    /// When it's there.
+    pub now: SystemTime,
+}
+
+/// What the time under the seek bar says: where the file is, then how
+/// long it is or how long is left, as `shown` says; the time of day it
+/// ends, if asked and it's still to; and the chapter it's in, for a file
+/// of several.
+pub(super) fn time_label(place: &Place, shown: TimeShown, chapters: &[Chapter]) -> String {
+    let text = |seconds| time_text(seconds, shown.precision, place.rate);
+    let mut label = match place.duration {
+        Some(duration) => {
+            let after = match shown.length {
+                TimeLength::Total => text(duration),
+                TimeLength::Left => format!("−{}", text((duration - place.position).max(0.0))),
+            };
+            format!("{} / {after}", text(place.position))
+        }
+        None => text(place.position),
+    };
+    if let Some(ends) = ends_at(place).filter(|_| shown.ends) {
+        label = format!("{label} · ends {}", time::of_day(ends));
+    }
+    match chapter_name(chapters, place.position) {
+        Some(name) => format!("{label} · {name}"),
+        None => label,
+    }
+}
+
+/// When the file `place` is in ends, at the speed it plays, if it's
+/// still to: not when it's at its end, nor when how long it is isn't
+/// known.
+fn ends_at(place: &Place) -> Option<SystemTime> {
+    let left = place.duration? - place.position;
+    let wall = left / place.speed;
+    (wall > 0.0 && wall.is_finite()).then(|| place.now + Duration::from_secs_f64(wall))
+}
+
+/// `seconds` to `precision`: whole seconds, milliseconds, or as timecode
+/// of a video `rate` frames a second, its hours always; milliseconds for
+/// frames where there's no rate.
+pub(super) fn time_text(seconds: f64, precision: TimePrecision, rate: Option<f64>) -> String {
+    let rate = rate.filter(|rate| rate.is_finite() && *rate > 0.0);
+    match (precision, rate) {
+        (TimePrecision::Seconds, _) => Seconds(seconds).to_string(),
+        (TimePrecision::Frames, Some(rate)) => timecode(seconds, rate),
+        _ => format!("{:.3}", Seconds(seconds)),
+    }
+}
+
+/// `seconds` as timecode of a video `rate` frames a second: the frame it's
+/// on in its second after its hours, minutes and seconds.
+fn timecode(seconds: f64, rate: f64) -> String {
+    // A frame's time lands a hair either side of where it is.
+    let whole = (seconds.max(0.0) + 1e-6).floor();
+    let frame = ((seconds - whole) * rate + 1e-3)
+        .floor()
+        .clamp(0.0, rate.ceil() - 1.0);
+    format!("{:#}:{:02}", Seconds(whole), frame as u64)
+}
+
+/// How far behind its live edge a live stream plays, as its time says.
+pub(super) fn behind_label(behind: f64) -> String {
+    format!("−{}", Seconds(behind))
+}
+
+impl BlockControlsView {
+    /// The time on the left, after a LIVE badge for a live stream: dim
+    /// while it plays `behind` its live edge, and clicked, it goes live.
+    /// Right-clicked, it opens the menu of how it shows, which a click
+    /// anywhere else closes.
+    pub(super) fn render_time(
+        &self,
+        live: bool,
+        behind: bool,
+        time_label: String,
+        theme: &Theme,
+        cx: &Context<BlockView>,
+    ) -> Div {
+        let color = if behind {
+            theme.text_muted
+        } else {
+            theme.danger
+        };
+        let badge = div()
+            .id("live")
+            .when(behind, |this| {
+                this.cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send("block.playback.go_live", Value::Null, cx);
+                    }))
+            })
+            .child(Badge::label("LIVE", color));
+        // The menu opens above the time, from its left.
+        let menu = Popover::new("time-backdrop", div())
+            .anchor(Corner::BottomLeft, TIME_MENU_OFFSET)
+            .when(self.time_menu.drawn(), |this| {
+                this.menu(render_time_menu(theme, cx), self.time_menu)
+            })
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.controls.time_menu.set_open(false, cx);
+                cx.notify();
+            }));
+        render_time(live.then_some(badge), time_label)
+            .relative()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    this.controls.time_menu.set_open(true, cx);
+                    cx.notify();
+                }),
+            )
+            .child(div().absolute().top_0().left_0().child(menu))
+    }
+}
+
+/// The time on the left, after the `badge` of a live stream.
+fn render_time(badge: Option<impl IntoElement>, time_label: String) -> Div {
+    div()
+        .debug_selector(|| "time".into())
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .pl_1()
+        .children(badge)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(overlay::text())
+                .child(time_label),
+        )
+}
+
+/// The menu of how the time shows: its precision, how long the file is or
+/// how long is left after it, and when it ends. A row picked sets it in
+/// Settings, for every block.
+fn render_time_menu(theme: &Theme, cx: &Context<BlockView>) -> AnyElement {
+    let shown = cx.global::<Settings>().time;
+    let precisions = fields::TIME_PRECISIONS.map(|(precision, label)| {
+        let value = json!(precision);
+        let id = format!("time-{}", value.as_str().unwrap_or_default());
+        menu_row(id, label, shown.precision == precision, cx, move |cx| {
+            set(setting::TIME_PRECISION.key.as_ref(), value.clone(), cx);
+        })
+    });
+    let lengths = fields::TIME_LENGTHS.map(|(length, label)| {
+        let value = json!(length);
+        let id = format!("time-{}", value.as_str().unwrap_or_default());
+        menu_row(id, label, shown.length == length, cx, move |cx| {
+            set(setting::TIME_LENGTH.key.as_ref(), value.clone(), cx);
+        })
+    });
+    let ends = menu_row(
+        "time-ends".to_owned(),
+        "When it ends",
+        shown.ends,
+        cx,
+        move |cx| set(setting::TIME_ENDS.key.as_ref(), json!(!shown.ends), cx),
+    );
+    let section = |rows: Vec<MenuRow>, first: bool| {
+        div()
+            .py(menu::PADDING)
+            .when(!first, |this| this.border_t_1().border_color(theme.border))
+            .children(rows)
+    };
+    Panel::new()
+        .occlude()
+        .w(TIME_MENU_WIDTH)
+        .child(section(precisions.into(), true))
+        .child(section(lengths.into(), false))
+        .child(section(vec![ends], false))
+        .into_any_element()
+}
+
+/// A row of the time's menu, checked if it's how the time shows, that
+/// closes it and does `pick`.
+fn menu_row(
+    id: String,
+    label: &'static str,
+    checked: bool,
+    cx: &Context<BlockView>,
+    pick: impl Fn(&mut App) + 'static,
+) -> MenuRow {
+    MenuRow::new(SharedString::from(id), label)
+        .checked(checked)
+        .mx_1()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.controls.time_menu.set_open(false, cx);
+            cx.notify();
+            pick(cx);
+        }))
+}
+
+/// Set `key` in Settings to `value`, as the Settings window does.
+fn set(key: &str, value: Value, cx: &mut App) {
+    let args = json!({"key": key, "value": value});
+    api::dispatch(Invocation::new("app.settings.set").with_args(args), cx);
+}
+
+#[cfg(test)]
+#[path = "tests/time_view.rs"]
+mod tests;

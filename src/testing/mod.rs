@@ -392,6 +392,26 @@ pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.simulate_click(at, Modifiers::none());
 }
 
+/// Right-click the middle of the element tagged `selector`, the mouse
+/// moving there first, as it does.
+pub fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
+    hover(cx, selector);
+    let at = find(cx, selector).center();
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Right,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Right,
+        click_count: 1,
+    });
+}
+
 /// Double-click the middle of the element tagged `selector`: a click, then
 /// one the system counts as the second.
 pub fn double_click(cx: &mut VisualTestContext, selector: &'static str) {

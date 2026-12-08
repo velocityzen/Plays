@@ -374,8 +374,8 @@ fn the_screensaver_turns_off_and_waits_as_long_as_picked(cx: &mut TestAppContext
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     click(&mut settings, "pane-Appearance");
-    // Tall enough for its rows, at the foot of the pane.
-    settings.simulate_resize(gpui::size(px(720.), px(1800.)));
+    // At the foot of the pane.
+    testing::scroll_to(&mut settings, "screensaver-minutes-10 min");
     let saver = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let s = cx.global::<Settings>();
@@ -393,6 +393,7 @@ fn the_screensaver_turns_off_and_waits_as_long_as_picked(cx: &mut TestAppContext
         "off, it waits for nothing"
     );
     click(&mut settings, "screensaver");
+    testing::scroll_to(&mut settings, "screensaver-minutes-1 min");
     click(&mut settings, "screensaver-minutes-1 min");
     assert_eq!(saver(&mut settings), (true, 1));
 }
@@ -402,8 +403,6 @@ fn each_panel_over_the_video_is_switched_off_and_on(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     click(&mut settings, "pane-Appearance");
-    // Tall enough for every row.
-    settings.simulate_resize(gpui::size(px(720.), px(1600.)));
     let shown = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let s = cx.global::<Settings>().over_video;
@@ -417,6 +416,7 @@ fn each_panel_over_the_video_is_switched_off_and_on(cx: &mut TestAppContext) {
         "over_video.notes",
     ];
     for (at, switch) in switches.into_iter().enumerate() {
+        testing::scroll_to(&mut settings, switch);
         click(&mut settings, switch);
         let mut wanted = [true; 4];
         wanted[at] = false;

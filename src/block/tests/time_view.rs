@@ -1,0 +1,260 @@
+use std::time::{Duration, SystemTime};
+
+use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, px};
+
+use super::{Place, behind_label, time_label, time_text};
+use crate::media::chapters::Chapter;
+use crate::settings::{Settings, TimeLength, TimePrecision, TimeShown};
+use crate::testing::{self, checked, click, fixture, right_click, shows};
+use crate::time;
+use crate::ui::theme::motion::MOUSE_IDLE;
+
+/// A file `position` seconds in of one `duration` long, of a video at 25
+/// frames a second, playing at its speed at `now`.
+fn place(position: f64, duration: Option<f64>, now: SystemTime) -> Place {
+    Place {
+        position,
+        duration,
+        rate: Some(25.0),
+        speed: 1.0,
+        now,
+    }
+}
+
+#[test]
+fn the_time_says_which_chapter_it_is_in() {
+    let chapter = |start: f64, title: &str| Chapter {
+        start,
+        end: start + 60.0,
+        title: Some(title.to_owned()),
+    };
+    let chapters = [chapter(0.0, "Opening"), chapter(60.0, "Middle")];
+    let now = SystemTime::now();
+    let shown = TimeShown::default();
+    assert_eq!(
+        time_label(&place(75.0, Some(120.0), now), shown, &chapters),
+        "1:15 / 2:00 · Middle"
+    );
+    assert_eq!(
+        time_label(&place(75.0, Some(120.0), now), shown, &chapters[..1]),
+        "1:15 / 2:00",
+        "not for a file of one part"
+    );
+    assert_eq!(time_label(&place(5.0, None, now), shown, &[]), "0:05");
+}
+
+#[test]
+fn a_live_stream_behind_says_by_how_much() {
+    assert_eq!(behind_label(30.4), "−0:30");
+    assert_eq!(behind_label(3725.0), "−1:02:05");
+}
+
+#[test]
+fn the_time_shows_as_precisely_as_asked() {
+    let shown = |seconds, precision, rate| time_text(seconds, precision, rate);
+    assert_eq!(shown(83.4567, TimePrecision::Seconds, Some(25.0)), "1:23");
+    assert_eq!(
+        shown(83.4567, TimePrecision::Milliseconds, None),
+        "1:23.457"
+    );
+    assert_eq!(
+        shown(3723.0, TimePrecision::Milliseconds, None),
+        "1:02:03.000"
+    );
+    // Frames as timecode, its hours always, the frame it's on in its
+    // second however its time lands either side of it.
+    for (seconds, rate, timecode) in [
+        (83.48, 25.0, "0:01:23:12"),
+        (1.04, 25.0, "0:00:01:01"),
+        (1.0399999, 25.0, "0:00:01:01"),
+        (1.9999999, 25.0, "0:00:02:00"),
+        (0.96, 25.0, "0:00:00:24"),
+        (0.99999, 25.0, "0:00:00:24"),
+        (3723.5, 50.0, "1:02:03:25"),
+        (29.0 / 29.97, 29.97, "0:00:00:29"),
+        (30.0 / 29.97, 29.97, "0:00:01:00"),
+        (-1.0, 25.0, "0:00:00:00"),
+    ] {
+        assert_eq!(
+            shown(seconds, TimePrecision::Frames, Some(rate)),
+            timecode,
+            "{seconds} at {rate}"
+        );
+    }
+    // Sound has no frames: milliseconds.
+    assert_eq!(shown(83.4567, TimePrecision::Frames, None), "1:23.457");
+    assert_eq!(shown(1.5, TimePrecision::Frames, Some(0.0)), "0:01.500");
+}
+
+#[test]
+fn after_where_it_is_how_long_it_is_or_how_long_is_left() {
+    let now = SystemTime::now();
+    let left = TimeShown {
+        length: TimeLength::Left,
+        ..TimeShown::default()
+    };
+    assert_eq!(
+        time_label(&place(75.0, Some(120.0), now), left, &[]),
+        "1:15 / −0:45"
+    );
+    assert_eq!(
+        time_label(&place(120.0, Some(120.0), now), left, &[]),
+        "2:00 / −0:00",
+        "at its end"
+    );
+    assert_eq!(time_label(&place(5.0, None, now), left, &[]), "0:05");
+    let frames = TimeShown {
+        precision: TimePrecision::Frames,
+        ..left
+    };
+    assert_eq!(
+        time_label(&place(75.48, Some(120.0), now), frames, &[]),
+        "0:01:15:12 / −0:00:44:13"
+    );
+}
+
+#[test]
+fn when_it_ends_is_the_time_of_day_it_will_at_the_speed_it_plays() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_765_000_000);
+    let ends = TimeShown {
+        ends: true,
+        ..TimeShown::default()
+    };
+    let chapters = [
+        Chapter {
+            start: 0.0,
+            end: 1800.0,
+            title: Some("Opening".to_owned()),
+        },
+        Chapter {
+            start: 1800.0,
+            end: 3600.0,
+            title: Some("Middle".to_owned()),
+        },
+    ];
+    let at = |minutes: u64| time::of_day(now + Duration::from_secs(minutes * 60));
+    assert_eq!(
+        time_label(&place(600.0, Some(3600.0), now), ends, &chapters),
+        format!("10:00 / 1:00:00 · ends {} · Opening", at(50))
+    );
+    let twice = Place {
+        speed: 2.0,
+        ..place(600.0, Some(3600.0), now)
+    };
+    assert_eq!(
+        time_label(&twice, ends, &[]),
+        format!("10:00 / 1:00:00 · ends {}", at(25)),
+        "twice as fast, in half the time"
+    );
+    assert_eq!(
+        time_label(&place(3600.0, Some(3600.0), now), ends, &[]),
+        "1:00:00 / 1:00:00",
+        "at its end, it's ended"
+    );
+    assert_eq!(
+        time_label(&place(600.0, None, now), ends, &[]),
+        "10:00",
+        "not knowing how long it is"
+    );
+}
+
+/// The time under the seek bar of `cx`'s block, as it's drawn.
+fn drawn_time(cx: &mut VisualTestContext) -> String {
+    testing::hover(cx, "block-0");
+    let room = testing::find(cx, "time");
+    testing::painted(cx)
+        .into_iter()
+        .find(|(_, at)| room.contains(&at.origin))
+        .map(|(text, _)| text.to_string())
+        .unwrap_or_default()
+}
+
+/// How the time shows, as Settings have it.
+fn time_shown(cx: &mut VisualTestContext) -> TimeShown {
+    cx.update(|_, cx| cx.global::<Settings>().time)
+}
+
+/// Pick the row of the time's menu tagged `row`, right-clicking the time
+/// to open it; it closes.
+fn pick(cx: &mut VisualTestContext, row: &'static str) {
+    testing::hover(cx, "block-0");
+    right_click(cx, "time");
+    assert!(shows(cx, row), "{row} in the menu");
+    click(cx, row);
+    cx.run_until_parked();
+    assert!(!shows(cx, row), "the menu closes");
+}
+
+#[gpui::test]
+fn right_clicked_the_time_picks_how_it_shows(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-one-key.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    // Paused where it is, six seconds long, at 25 frames a second.
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let at = block.update(&mut cx, |block, _| {
+        block.pause();
+        block.bar_position()
+    });
+    cx.run_until_parked();
+    let text = |seconds, precision| time_text(seconds, precision, Some(25.0));
+    let (millis, frames) = (TimePrecision::Milliseconds, TimePrecision::Frames);
+    assert_eq!(drawn_time(&mut cx), "0:00 / 0:06");
+
+    testing::hover(&mut cx, "block-0");
+    right_click(&mut cx, "time");
+    assert!(checked(&mut cx, "time-seconds"), "as it shows");
+    assert!(checked(&mut cx, "time-total"));
+    assert!(!checked(&mut cx, "time-ends"));
+    assert!(!checked(&mut cx, "time-milliseconds"));
+    // Open, it stays with the mouse gone, resting.
+    cx.simulate_event(MouseExitEvent {
+        position: point(px(-4.), px(-4.)),
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    cx.executor().advance_clock(MOUSE_IDLE * 2);
+    cx.run_until_parked();
+    assert!(shows(&mut cx, "time-seconds"), "the mouse gone");
+    // Right-clicked again, it closes.
+    right_click(&mut cx, "time");
+    cx.run_until_parked();
+    assert!(!shows(&mut cx, "time-seconds"));
+
+    pick(&mut cx, "time-milliseconds");
+    assert_eq!(time_shown(&mut cx).precision, TimePrecision::Milliseconds);
+    assert_eq!(
+        drawn_time(&mut cx),
+        format!("{} / 0:06.000", text(at, millis))
+    );
+    pick(&mut cx, "time-left");
+    assert_eq!(time_shown(&mut cx).length, TimeLength::Left);
+    let left = |precision| format!("{} / −{}", text(at, precision), text(6.0 - at, precision));
+    assert_eq!(drawn_time(&mut cx), left(millis));
+    pick(&mut cx, "time-frames");
+    assert_eq!(drawn_time(&mut cx), left(frames));
+    pick(&mut cx, "time-ends");
+    assert!(time_shown(&mut cx).ends);
+    let drawn = drawn_time(&mut cx);
+    assert!(
+        drawn.starts_with(&format!("{} · ends ", left(frames))),
+        "{drawn}"
+    );
+    testing::hover(&mut cx, "block-0");
+    right_click(&mut cx, "time");
+    assert!(checked(&mut cx, "time-frames") && checked(&mut cx, "time-left"));
+    assert!(checked(&mut cx, "time-ends"));
+    right_click(&mut cx, "time");
+    pick(&mut cx, "time-ends");
+    pick(&mut cx, "time-total");
+    pick(&mut cx, "time-seconds");
+    assert_eq!(time_shown(&mut cx), TimeShown::default());
+    assert_eq!(drawn_time(&mut cx), "0:00 / 0:06");
+}

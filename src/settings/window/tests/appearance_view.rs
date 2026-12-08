@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::settings::{FileNames, FrontBlock};
+use crate::settings::{FileNames, FrontBlock, TimeLength, TimePrecision, TimeShown};
 use crate::testing::{self, click, open_settings};
 
 #[gpui::test]
@@ -66,4 +66,32 @@ fn an_empty_window_at_launch_and_quitting_with_the_last_are_turned_off_and_on(
     click(&mut settings, "empty-window-at-launch");
     click(&mut settings, "quit-with-last-window");
     assert_eq!(on(&mut settings), (true, true));
+}
+
+#[gpui::test]
+fn how_the_time_shows_is_picked(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().time);
+    click(&mut settings, "pane-Appearance");
+    testing::scroll_to(&mut settings, "time-ends");
+    assert_eq!(shown(&mut settings), TimeShown::default(), "as it was");
+    let width = settings.update(|window, _| window.viewport_size().width);
+    let last = testing::find(&mut settings, "time-precision-Frames");
+    assert!(last.right() <= width, "{last:?} in {width:?}");
+    click(&mut settings, "time-precision-Milliseconds");
+    click(&mut settings, "time-length-Time left");
+    click(&mut settings, "time-ends");
+    let picked = TimeShown {
+        precision: TimePrecision::Milliseconds,
+        length: TimeLength::Left,
+        ends: true,
+    };
+    assert_eq!(shown(&mut settings), picked);
+    click(&mut settings, "time-precision-Frames");
+    assert_eq!(shown(&mut settings).precision, TimePrecision::Frames);
+    click(&mut settings, "time-precision-Seconds");
+    click(&mut settings, "time-length-Total");
+    click(&mut settings, "time-ends");
+    assert_eq!(shown(&mut settings), TimeShown::default());
 }

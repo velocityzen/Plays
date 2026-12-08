@@ -129,6 +129,41 @@ pub enum FileNames {
     Off,
 }
 
+/// How the time under a block's seek bar shows: how precisely, what it
+/// shows after where the file is, and when the file ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimeShown {
+    pub precision: TimePrecision,
+    pub length: TimeLength,
+    /// The time of day the file ends, at the speed it plays.
+    pub ends: bool,
+}
+
+/// How precisely the time under a seek bar shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimePrecision {
+    /// Whole seconds: `1:23`.
+    #[default]
+    Seconds,
+    /// `1:23.456`.
+    Milliseconds,
+    /// A video's frames, as timecode, its hours always: `0:01:23:12`.
+    /// Sound, which has none, shows milliseconds.
+    Frames,
+}
+
+/// What the time under a seek bar shows after where the file is: how long
+/// it is, or how long is left of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeLength {
+    #[default]
+    Total,
+    Left,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlsVisibility {
@@ -585,6 +620,8 @@ pub struct Settings {
     /// What the file is, beside its name in a block's top bar: its
     /// picture's size, frame rate and codecs.
     pub file_details: bool,
+    /// The time under each block's seek bar.
+    pub time: TimeShown,
     pub panels: PanelLook,
     pub over_video: OverVideo,
     pub float_on_top: FloatOnTop,
@@ -658,6 +695,7 @@ impl Default for Settings {
             controls: ControlsVisibility::OnHover,
             file_names: FileNames::Full,
             file_details: true,
+            time: TimeShown::default(),
             panels: PanelLook::Frosted,
             over_video: OverVideo::default(),
             float_on_top: FloatOnTop::Off,

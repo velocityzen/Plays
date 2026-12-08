@@ -19,8 +19,8 @@ use super::{
     ControlsVisibility, FileNames, FloatOnTop, FrontBlock, FullScreen, GAMMA_RANGE,
     JPEG_QUALITY_RANGE, MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE,
     SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles,
-    SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, Transparency,
-    VideoFit, Visualizer,
+    SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, TimeLength,
+    TimePrecision, Transparency, VideoFit, Visualizer,
 };
 
 pub const THEMES: [(ThemeMode, &str); 3] = [
@@ -46,6 +46,17 @@ pub const FILE_NAMES: [(FileNames, &str); 3] = [
     (FileNames::Full, "Full"),
     (FileNames::NoExtension, "No extension"),
     (FileNames::Off, "Off"),
+];
+
+pub const TIME_PRECISIONS: [(TimePrecision, &str); 3] = [
+    (TimePrecision::Seconds, "Seconds"),
+    (TimePrecision::Milliseconds, "Milliseconds"),
+    (TimePrecision::Frames, "Frames"),
+];
+
+pub const TIME_LENGTHS: [(TimeLength, &str); 2] = [
+    (TimeLength::Total, "Total"),
+    (TimeLength::Left, "Time left"),
 ];
 
 pub const PANELS: [(PanelLook, &str); 5] = [
@@ -443,6 +454,19 @@ settings! {
         Kind::Choice(|| choices(&super::FILE_NAMES)),
     ),
     FILE_DETAILS = ("file_details", "File details", "Appearance", Kind::Toggle),
+    TIME_PRECISION = (
+        "time.precision",
+        "Precision",
+        "Appearance",
+        Kind::Choice(|| choices(&TIME_PRECISIONS)),
+    ),
+    TIME_LENGTH = (
+        "time.length",
+        "Length",
+        "Appearance",
+        Kind::Choice(|| choices(&TIME_LENGTHS)),
+    ),
+    TIME_ENDS = ("time.ends", "When it ends", "Appearance", Kind::Toggle),
     OVER_VIDEO_CONTROLS = ("over_video.controls", "Show controls", "Appearance", Kind::Toggle),
     OVER_VIDEO_TOP_BAR = ("over_video.top_bar", "Show the top bar", "Appearance", Kind::Toggle),
     OVER_VIDEO_TRACK_SWITCHER = (

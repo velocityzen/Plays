@@ -695,6 +695,9 @@ pub mod player {
     pub const TRACK_MENU_OFFSET: Point<Pixels> = point(px(28.), px(-6.));
     /// A column of the track menu, and the track reel.
     pub const TRACK_MENU_WIDTH: Pixels = px(240.);
+    /// Where the menu of how the time shows goes from the time's top left.
+    pub const TIME_MENU_OFFSET: Point<Pixels> = point(px(0.), px(-6.));
+    pub const TIME_MENU_WIDTH: Pixels = px(180.);
     /// How bright the tracks before and after the one picked are on the reel.
     pub const REEL_FADED: f32 = 0.4;
     /// The most an error message is wide.

@@ -35,6 +35,7 @@ mod skip_view;
 mod sound;
 pub mod speed;
 mod sync;
+mod time_view;
 mod tracks;
 mod tracks_view;
 mod visualizer;
