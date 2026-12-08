@@ -399,6 +399,12 @@ pub fn releases(releases: &[String]) -> Result<Vec<Release>> {
         .collect()
 }
 
+/// The release in a release's `line`, once its signature holds by one of
+/// `keys` and is `app`'s.
+pub fn release_signed(line: &str, keys: &Keys, app: &str) -> Result<Release> {
+    signed(line.as_bytes(), RELEASE, keys, app, "a release")
+}
+
 /// A release's `line`: its signature, unchecked, and the release.
 pub fn release_record(line: &str) -> Result<(String, Release)> {
     let (signature, release) = record(line.as_bytes(), RELEASE, "a release")?;

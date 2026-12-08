@@ -152,6 +152,9 @@ updater sign feed.jsonl --key ~/plays-release-keys/updates.key
 - Plays refuses a feed past its expiry, so a stale mirror can't hold it on
   an old release.
 - `sign` signs the header again; the releases' lines stay as they are.
+- `feed` and `sign` sign a line another key signed again only if a
+  `--trusted` public key did, and refuse the feed otherwise.
+  `script/feed` gives the keys in `keys`.
 - `feed` and `sign` take `--days`; the default is 30.
 - Sign it again and upload it before then.
 - `updater verify --at-least 14` fails when the feed has fewer than 14
@@ -162,8 +165,9 @@ updater sign feed.jsonl --key ~/plays-release-keys/updates.key
 1. `keygen` into another folder.
 2. Add the new public key to `keys`, beside the old, and release that
    build with the feed still signed with the old key.
-3. Once that build is out, `sign` with the new key, which signs the
-   lines the old key signed again, and take the old key out of `keys`.
+3. Once that build is out, `sign` with the new key, `--trusted` the old
+   public key, which signs the lines the old key signed again, and take
+   the old key out of `keys`.
 
 ## What Plays does
 

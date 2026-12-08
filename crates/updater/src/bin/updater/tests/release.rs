@@ -44,7 +44,7 @@ fn versions(text: &str, key: &Key, now: u64) -> Vec<String> {
 }
 
 fn new_feed(key: &Key, days: u64) -> String {
-    add(None, &release("0.1.0"), Some("plays"), key, NOW, days).unwrap()
+    add(None, &release("0.1.0"), Some("plays"), key, None, NOW, days).unwrap()
 }
 
 #[test]
@@ -63,7 +63,16 @@ fn a_new_feed_has_the_release_for_the_app_for_as_many_days_as_said() {
 fn a_release_goes_first_and_the_earlier_lines_stay_as_they_were() {
     let key = key();
     let first = new_feed(&key, 30);
-    let second = add(Some(&first), &release("0.2.0"), None, &key, NOW + DAY, 30).unwrap();
+    let second = add(
+        Some(&first),
+        &release("0.2.0"),
+        None,
+        &key,
+        None,
+        NOW + DAY,
+        30,
+    )
+    .unwrap();
     assert_eq!(versions(&second, &key, NOW + DAY), ["0.2.0", "0.1.0"]);
     assert_eq!(
         feed::release_lines(&second)[1..],
@@ -79,12 +88,13 @@ fn a_release_no_newer_than_the_latest_isnt_added() {
         &release("0.2.0"),
         None,
         &key,
+        None,
         NOW,
         30,
     )
     .unwrap();
     for version in ["0.2.0", "0.1.5", "0.2.0-rc.1"] {
-        let added = add(Some(&text), &release(version), None, &key, NOW, 30);
+        let added = add(Some(&text), &release(version), None, &key, None, NOW, 30);
         assert_eq!(
             added.unwrap_err(),
             format!("{version} isn't newer than the feed's latest, 0.2.0")
@@ -95,11 +105,30 @@ fn a_release_no_newer_than_the_latest_isnt_added() {
 #[test]
 fn a_new_feed_needs_its_app_and_one_there_keeps_its_own() {
     let key = key();
-    assert!(add(None, &release("0.1.0"), None, &key, NOW, 30).is_err());
+    assert!(add(None, &release("0.1.0"), None, &key, None, NOW, 30).is_err());
     let text = new_feed(&key, 30);
-    let other = add(Some(&text), &release("0.2.0"), Some("other"), &key, NOW, 30);
+    let other = add(
+        Some(&text),
+        &release("0.2.0"),
+        Some("other"),
+        &key,
+        None,
+        NOW,
+        30,
+    );
     assert_eq!(other.unwrap_err(), "the feed is plays's, not other's");
-    assert!(add(Some(&text), &release("0.2.0"), Some("plays"), &key, NOW, 30).is_ok());
+    assert!(
+        add(
+            Some(&text),
+            &release("0.2.0"),
+            Some("plays"),
+            &key,
+            None,
+            NOW,
+            30
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -110,13 +139,14 @@ fn a_feed_whose_releases_dont_hold_isnt_signed() {
         &release("0.2.0"),
         None,
         &key,
+        None,
         NOW,
         30,
     )
     .unwrap();
     let changed = text.replacen("## 0.1.0", "## 0.1.1", 1);
-    assert!(add(Some(&changed), &release("0.3.0"), None, &key, NOW, 30).is_err());
-    assert!(again(&changed, &key, NOW, 30).is_err());
+    assert!(add(Some(&changed), &release("0.3.0"), None, &key, None, NOW, 30).is_err());
+    assert!(again(&changed, &key, None, NOW, 30).is_err());
 }
 
 #[test]
@@ -128,7 +158,7 @@ fn a_feed_signed_again_is_taken_for_longer_its_releases_as_they_were() {
         read(&text, &key.keys().unwrap(), later).unwrap_err(),
         "the feed is out of date"
     );
-    let signed = again(&text, &key, later, 30).unwrap();
+    let signed = again(&text, &key, None, later, 30).unwrap();
     assert_eq!(versions(&signed, &key, later), ["0.1.0"]);
     assert_eq!(feed::release_lines(&signed), feed::release_lines(&text));
 }
@@ -141,15 +171,77 @@ fn a_feed_signed_with_a_new_key_has_each_line_signed_with_it() {
         &release("0.2.0"),
         None,
         &old,
+        None,
         NOW,
         30,
     )
     .unwrap();
-    let signed = again(&text, &new, NOW, 30).unwrap();
+    // The app takes both, as it does while the old key is replaced.
+    let both = Keys::parse(
+        [old.public.to_base64(), new.public.to_base64()]
+            .iter()
+            .map(String::as_str),
+    )
+    .unwrap();
+    let signed = again(&text, &new, Some(&both), NOW, 30).unwrap();
     assert_eq!(versions(&signed, &new, NOW), ["0.2.0", "0.1.0"]);
     assert!(read(&signed, &old.keys().unwrap(), NOW).is_err());
-    let added = add(Some(&text), &release("0.3.0"), None, &new, NOW, 30).unwrap();
+    let added = add(
+        Some(&text),
+        &release("0.3.0"),
+        None,
+        &new,
+        Some(&both),
+        NOW,
+        30,
+    )
+    .unwrap();
     assert_eq!(versions(&added, &new, NOW), ["0.3.0", "0.2.0", "0.1.0"]);
+}
+
+#[test]
+fn a_line_another_key_signed_is_signed_again_only_if_a_key_the_app_takes_did() {
+    let (key, stranger) = (key(), key());
+    let trusted = key.keys().unwrap();
+    let text = new_feed(&key, 30);
+    // A release of the stranger's put first, as whoever can change the
+    // feed where it's kept, without the key, can.
+    let theirs =
+        feed::release_line(&release("0.2.0"), |text| stranger.sign(text, "plays")).unwrap();
+    let mut lines = feed::release_lines(&text);
+    lines.insert(0, theirs);
+    let header = text.lines().next().unwrap();
+    let changed = feed::join(header, &lines);
+
+    let refused = again(&changed, &key, Some(&trusted), NOW, 30).unwrap_err();
+    assert!(
+        refused.starts_with("0.2.0 is signed with no key the app takes"),
+        "{refused}"
+    );
+    let refused = again(&changed, &key, None, NOW, 30).unwrap_err();
+    assert!(
+        refused.starts_with("0.2.0 is signed with another key"),
+        "{refused}"
+    );
+    let added = add(
+        Some(&changed),
+        &release("0.3.0"),
+        None,
+        &key,
+        Some(&trusted),
+        NOW,
+        30,
+    );
+    assert!(added.is_err());
+    // A key the app takes signs it as well as any.
+    let both = Keys::parse(
+        [key.public.to_base64(), stranger.public.to_base64()]
+            .iter()
+            .map(String::as_str),
+    )
+    .unwrap();
+    let signed = again(&changed, &key, Some(&both), NOW, 30).unwrap();
+    assert_eq!(versions(&signed, &key, NOW), ["0.2.0", "0.1.0"]);
 }
 
 /// In `scratch`, beside `installs`' update files: the delta from 0.1.0
@@ -287,7 +379,16 @@ fn a_feed_taken_for_fewer_days_than_asked_is_to_be_signed_again() {
 fn a_feed_is_verified_with_any_of_the_keys_given() {
     let scratch = Scratch::new();
     let (signer, other) = (key(), key());
-    let text = add(None, &release("0.1.0"), Some("plays"), &signer, now(), 30).unwrap();
+    let text = add(
+        None,
+        &release("0.1.0"),
+        Some("plays"),
+        &signer,
+        None,
+        now(),
+        30,
+    )
+    .unwrap();
     let feed = scratch.join("feed.jsonl");
     fs::write(&feed, text).unwrap();
     // A `.pub` file, and a key line alone.

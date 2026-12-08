@@ -6,8 +6,9 @@
 #   script/feed sign        # signed again, its releases as they are
 #   script/feed check [14]  # the published feed, taken for 14 days more?
 #
-# add and sign check the feed with the keys in resources/updates.json,
-# which Plays is built with, then push it to gh-pages once you say so.
+# add and sign sign again only the releases those keys signed, check the
+# feed with the keys in resources/updates.json, which Plays is built with,
+# then push it to gh-pages once you say so.
 # check reads the feed resources/updates.json names; the Feed workflow
 # (.github/workflows/feed.yml) runs it once a week.
 #
@@ -41,10 +42,13 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 feed=$work/feed.jsonl
 
-# The keys Plays is built with, each in a file, as --key arguments.
+# The keys Plays is built with, each in a file, as --key arguments, and
+# as --trusted ones.
 keys=()
+trusted=()
 while IFS= read -r file; do
     keys+=(--key "$file")
+    trusted+=(--trusted "$file")
 done < <(python3 -c '
 import json, pathlib, sys
 for n, key in enumerate(json.load(open("resources/updates.json"))["keys"]):
@@ -110,7 +114,7 @@ add)
     if [ ! -f "$feed" ]; then
         files+=(--app plays)
     fi
-    "$updater" feed "$feed" --notes "$notes" --key "$key" --days "$days" \
+    "$updater" feed "$feed" --notes "$notes" --key "$key" "${trusted[@]}" --days "$days" \
         --url "https://github.com/$repo/releases/download/$tag" ${files[@]+"${files[@]}"}
     message="Plays $version"
     ;;
@@ -120,7 +124,7 @@ sign)
         echo "there's no $path on $remote's $branch to sign" >&2
         exit 1
     fi
-    "$updater" sign "$feed" --key "$key" --days "$days"
+    "$updater" sign "$feed" --key "$key" "${trusted[@]}" --days "$days"
     message="The feed signed again, for $days days"
     ;;
 *)

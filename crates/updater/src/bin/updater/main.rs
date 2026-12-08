@@ -80,17 +80,24 @@ enum Command {
         app: Option<String>,
         #[arg(long)]
         key: PathBuf,
+        /// A public key the app takes feeds signed with: a release's line
+        /// another key signed is signed with KEY only if one of these did.
+        #[arg(long = "trusted", value_name = "KEY")]
+        trusted: Vec<PathBuf>,
         /// How many days the feed is taken for.
         #[arg(long, default_value_t = DAYS)]
         days: u64,
     },
     /// Sign FEED's header again, to be taken for DAYS more. The releases'
     /// lines stay as they are, but those another key signed, which are
-    /// signed with KEY.
+    /// signed with KEY once one of the TRUSTED keys is seen to have.
     Sign {
         feed: PathBuf,
         #[arg(long)]
         key: PathBuf,
+        /// A public key the app takes feeds signed with, as for `feed`.
+        #[arg(long = "trusted", value_name = "KEY")]
+        trusted: Vec<PathBuf>,
         #[arg(long, default_value_t = DAYS)]
         days: u64,
     },
@@ -124,6 +131,7 @@ fn main() -> ExitCode {
             url,
             app,
             key,
+            trusted,
             days,
         } => release::Added {
             notes: &notes,
@@ -132,8 +140,13 @@ fn main() -> ExitCode {
             url: url.as_deref(),
             app: app.as_deref(),
         }
-        .into(&feed, &key, days),
-        Command::Sign { feed, key, days } => release::sign_again(&feed, &key, days),
+        .into(&feed, &key, &trusted, days),
+        Command::Sign {
+            feed,
+            key,
+            trusted,
+            days,
+        } => release::sign_again(&feed, &key, &trusted, days),
         Command::Verify {
             feed,
             keys,

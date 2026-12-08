@@ -29,13 +29,30 @@ pub(crate) struct Added<'a> {
 
 impl Added<'_> {
     /// The release put first in the feed at `path`, which is made if it
-    /// isn't there, and signed with the secret key at `key` for `days`.
-    pub(crate) fn into(self, path: &Path, key: &Path, days: u64) -> Result<()> {
+    /// isn't there, and signed with the secret key at `key` for `days`; a
+    /// line another key signed only if one of the public keys `trusted`
+    /// did.
+    pub(crate) fn into(
+        self,
+        path: &Path,
+        key: &Path,
+        trusted: &[PathBuf],
+        days: u64,
+    ) -> Result<()> {
         let existing = path.exists().then(|| read_text(path)).transpose()?;
         let now = now();
         let release = self.release(now)?;
+        let trusted = public_keys(trusted)?;
         let key = keys::read(key)?;
-        let text = add(existing.as_deref(), &release, self.app, &key, now, days)?;
+        let text = add(
+            existing.as_deref(),
+            &release,
+            self.app,
+            &key,
+            trusted.as_ref(),
+            now,
+            days,
+        )?;
         write(path, &text)?;
         let platforms: Vec<&str> = release.downloads.keys().map(String::as_str).collect();
         println!(
@@ -130,12 +147,14 @@ fn split(argument: &str) -> Result<(&str, &Path)> {
 }
 
 /// The feed `existing`, if there's one, with `release` first, for `app`
-/// if it's new: signed with `key` at `now`, for `days`.
+/// if it's new: signed with `key` at `now`, for `days`, as `signed` signs
+/// it.
 pub(crate) fn add(
     existing: Option<&str>,
     release: &Release,
     app: Option<&str>,
     key: &Key,
+    trusted: Option<&Keys>,
     now: u64,
     days: u64,
 ) -> Result<String> {
@@ -160,33 +179,62 @@ pub(crate) fn add(
     };
     let first = feed::release_line(release, |text| key.sign(text, &app))?;
     let lines: Vec<String> = std::iter::once(first).chain(lines).collect();
-    signed(&app, lines, key, now, days)
+    signed(&app, lines, key, trusted, now, days)
 }
 
-/// The feed `text` signed again with `key` at `now`, for `days`.
-pub(crate) fn again(text: &str, key: &Key, now: u64, days: u64) -> Result<String> {
+/// The feed `text` signed again with `key` at `now`, for `days`, as
+/// `signed` signs it.
+pub(crate) fn again(
+    text: &str,
+    key: &Key,
+    trusted: Option<&Keys>,
+    now: u64,
+    days: u64,
+) -> Result<String> {
     let header = header(text)?;
     let lines = feed::release_lines(text);
     if lines.is_empty() {
         return Err("the feed has no releases".into());
     }
-    signed(&header.app, lines, key, now, days)
+    signed(&header.app, lines, key, trusted, now, days)
 }
 
 /// The feed of `lines`, its header signed with `key`, once it reads back
-/// as `app`'s. A line another key signed is signed with `key`, as when
-/// it's new; the others are kept as they are.
-fn signed(app: &str, lines: Vec<String>, key: &Key, now: u64, days: u64) -> Result<String> {
+/// as `app`'s. A line another key signed, as when a key is replaced, is
+/// signed with `key` once it holds by one of `trusted`, the keys the app
+/// takes, and refused otherwise: whoever can change the feed where it's
+/// kept can't have a line of their own signed. The others are kept as
+/// they are.
+fn signed(
+    app: &str,
+    lines: Vec<String>,
+    key: &Key,
+    trusted: Option<&Keys>,
+    now: u64,
+    days: u64,
+) -> Result<String> {
     let lines = lines
         .into_iter()
         .map(|line| {
             let (signature, release) =
                 feed::release_record(&line).map_err(|err| err.to_string())?;
             if key.made(&signature)? {
-                Ok(line)
-            } else {
-                feed::release_line(&release, |text| key.sign(text, app))
+                return Ok(line);
             }
+            let trusted = trusted.ok_or_else(|| {
+                format!(
+                    "{} is signed with another key: give the keys the app takes, with \
+                     --trusted, to sign it again with this one",
+                    release.version
+                )
+            })?;
+            let release = feed::release_signed(&line, trusted, app).map_err(|err| {
+                format!(
+                    "{} is signed with no key the app takes, so it isn't signed again: {err}",
+                    release.version
+                )
+            })?;
+            feed::release_line(&release, |text| key.sign(text, app))
         })
         .collect::<Result<Vec<_>>>()?;
     let latest = feed::releases(&lines[..1]).map_err(|err| err.to_string())?;
@@ -217,11 +265,14 @@ fn header(text: &str) -> Result<Header> {
     feed::header(text).map_err(|err| err.to_string())
 }
 
-/// Sign the feed at `path` again with the secret key at `key`, for `days`.
-pub(crate) fn sign_again(path: &Path, key: &Path, days: u64) -> Result<()> {
+/// Sign the feed at `path` again with the secret key at `key`, for `days`;
+/// a line another key signed only if one of the public keys `trusted`
+/// did.
+pub(crate) fn sign_again(path: &Path, key: &Path, trusted: &[PathBuf], days: u64) -> Result<()> {
     let text = read_text(path)?;
+    let trusted = public_keys(trusted)?;
     let key = keys::read(key)?;
-    write(path, &again(&text, &key, now(), days)?)?;
+    write(path, &again(&text, &key, trusted.as_ref(), now(), days)?)?;
     println!("{}: signed for {days} days", path.display());
     Ok(())
 }
@@ -230,11 +281,7 @@ pub(crate) fn sign_again(path: &Path, key: &Path, days: u64) -> Result<()> {
 /// in it, if it's taken for `at_least` days more.
 pub(crate) fn verify(path: &Path, keys: &[PathBuf], at_least: u64) -> Result<()> {
     let text = read_text(path)?;
-    let publics = keys
-        .iter()
-        .map(|key| fs::read_to_string(key).map_err(at(key)))
-        .collect::<Result<Vec<_>>>()?;
-    let keys = Keys::parse(publics.iter().map(String::as_str)).map_err(|err| err.to_string())?;
+    let keys = public_keys(keys)?.ok_or("there's no key to check it with")?;
     let now = now();
     let releases = read(&text, &keys, now).map_err(at(path))?;
     let header = header(&text)?;
@@ -274,6 +321,19 @@ fn said(platform: &str, download: &Download) -> String {
     }
     let from: Vec<&str> = download.deltas.keys().map(String::as_str).collect();
     format!("{platform}, deltas from {}", from.join(", "))
+}
+
+/// The public keys in the files at `paths`; none if there are none.
+fn public_keys(paths: &[PathBuf]) -> Result<Option<Keys>> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let publics = paths
+        .iter()
+        .map(|key| fs::read_to_string(key).map_err(at(key)))
+        .collect::<Result<Vec<_>>>()?;
+    let keys = Keys::parse(publics.iter().map(String::as_str)).map_err(|err| err.to_string())?;
+    Ok(Some(keys))
 }
 
 fn read_text(path: &Path) -> Result<String> {
