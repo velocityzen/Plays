@@ -624,6 +624,65 @@ fn fonts_followed_by_another_files_are_found_with_their_own_files_then_those() {
     );
 }
 
+/// A collection of a face of each of `families`, each its name table and
+/// a table of `length` bytes they all share.
+fn sharing(families: &[&str], length: usize) -> Vec<u8> {
+    let names: Vec<Vec<u8>> = families
+        .iter()
+        .map(|family| {
+            let text: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            let length = u16::try_from(text.len()).unwrap();
+            // Format 0, one name, its text after it: Windows' family name.
+            [0, 1, 18, 3, 1, 0x409, 1, length, 0]
+                .into_iter()
+                .flat_map(u16::to_be_bytes)
+                .chain(text)
+                .collect()
+        })
+        .collect();
+    let directory = 12 + 2 * 16;
+    let mut at = 12 + families.len() * (4 + directory);
+    let shared = at + names.iter().map(Vec::len).sum::<usize>();
+    let mut bytes = b"ttcf\0\x01\0\0".to_vec();
+    bytes.extend(u32::try_from(families.len()).unwrap().to_be_bytes());
+    let u32_of = |value: usize| u32::try_from(value).unwrap().to_be_bytes();
+    for face in 0..families.len() {
+        bytes.extend(u32_of(12 + 4 * families.len() + face * directory));
+    }
+    for name in &names {
+        bytes.extend([0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0]);
+        for (tag, from, length) in [(b"glyf", shared, length), (b"name", at, name.len())] {
+            bytes.extend(tag);
+            bytes.extend([0; 4]);
+            bytes.extend(u32_of(from));
+            bytes.extend(u32_of(length));
+        }
+        at += name.len();
+    }
+    bytes.extend(names.concat());
+    bytes.resize(shared + length, 0);
+    bytes
+}
+
+#[test]
+fn a_tracks_fonts_are_kept_to_256_mb_renamed_and_faces_past_that_left_out() {
+    // A file of a quarter of that, renamed four times over, as a
+    // collection's faces share their tables.
+    let families = ["A", "B", "C", "D"];
+    let fonts = Fonts::new(vec![sharing(&families, MOST_FONTS / 4)], None).unwrap();
+    for family in &families[..3] {
+        assert!(fonts.named(family).is_some(), "{family}");
+    }
+    assert_eq!(fonts.named("D"), None);
+    let kept = fonts.take();
+    assert_eq!(kept.len(), 3);
+    assert!(kept.iter().map(Vec::len).sum::<usize>() <= MOST_FONTS);
+    // Smaller, all of them.
+    let fonts = Fonts::new(vec![sharing(&families, 1000)], None).unwrap();
+    assert!(families.iter().all(|family| fonts.named(family).is_some()));
+    assert_eq!(fonts.take().len(), 4);
+}
+
 #[test]
 fn a_lines_fonts_are_numbered_from_1_as_they_come_up_to_255() {
     let mut text = TextBuilder::with_capacity(1);

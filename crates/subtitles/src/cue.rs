@@ -479,7 +479,8 @@ pub struct Styled {
 /// attachments: each face of them, a collection's each on its own, its
 /// names prefixed for the fonts it came with, so it's found for their
 /// track's subtitles alone, till they're taken to be drawn with: each is
-/// taken once, then are only the text system's.
+/// taken once, then are only the text system's. Those past `MOST_FONTS`
+/// of them are left out.
 pub struct Fonts {
     pending: Mutex<Vec<Vec<u8>>>,
     /// The names its faces are found by, in lower case, and the names
@@ -540,12 +541,18 @@ impl Fonts {
     }
 }
 
+/// How many bytes of fonts a track keeps, renamed, at most: a font file
+/// may be any size, and a collection's faces, sharing tables, renamed to
+/// 16 times it.
+const MOST_FONTS: usize = 256 << 20;
+
 /// The faces of the font files `fonts`, each with its names prefixed for
 /// its family's faces among them, and what names they're found by
 /// instead: the same faces of a family are named the same, however often
 /// and with whichever others they're brought, to be added once. A file
 /// that holds no font is as it was, for the text system to say it won't
-/// load; a face whose names won't fit with a prefix is left out.
+/// load; a face whose names won't fit with a prefix is left out, and so
+/// is what would take them past `MOST_FONTS`.
 fn scoped(fonts: &[Vec<u8>]) -> (Vec<Vec<u8>>, HashMap<String, String>) {
     static KEY: OnceLock<RandomState> = OnceLock::new();
     let key = KEY.get_or_init(RandomState::new);
@@ -572,14 +579,20 @@ fn scoped(fonts: &[Vec<u8>]) -> (Vec<Vec<u8>>, HashMap<String, String>) {
     }
     let mut names = HashMap::new();
     let mut scoped = Vec::with_capacity(faces.len());
+    let mut kept = 0;
+    let mut fits = |bytes: &[u8]| {
+        let fits = kept + bytes.len() <= MOST_FONTS;
+        kept += if fits { bytes.len() } else { 0 };
+        fits
+    };
     let mut faces = faces.into_iter().zip(&families);
     for (font, file) in fonts.iter().zip(&files) {
-        if file.is_empty() {
+        if file.is_empty() && fits(font) {
             scoped.push(font.clone());
         }
         for (face, family) in faces.by_ref().take(file.len()) {
             let prefix = &prefixes[family.as_str()];
-            let Some(bytes) = face.renamed(prefix) else {
+            let Some(bytes) = face.renamed(prefix).filter(|bytes| fits(bytes)) else {
                 continue;
             };
             scoped.push(bytes);
