@@ -8,6 +8,7 @@ use super::*;
 use crate::cue::Span;
 use crate::render::testing::{Canvas, GREY, canvas, extent, installed};
 use crate::render::{CueLayout, raster};
+#[cfg(target_os = "macos")]
 use crate::style::SubtitleWeight;
 
 /// A font every Mac has, and one in its place elsewhere.
@@ -132,6 +133,7 @@ fn draws_text_subtitles_at_the_size_and_height_settings_give() {
 
 /// How much of each column the white text covers, in each letter: runs of
 /// columns it covers, apart.
+#[cfg(target_os = "macos")]
 fn letters(canvas: &Canvas) -> Vec<Vec<f32>> {
     let covered = |x: usize| -> f32 {
         (0..canvas.height)
@@ -158,6 +160,7 @@ fn letters(canvas: &Canvas) -> Vec<Vec<f32>> {
 
 /// How far `letter`'s columns are from mirroring each other, as a share
 /// of all it covers.
+#[cfg(target_os = "macos")]
 fn lopsided(letter: &[f32]) -> f32 {
     let off: f32 = letter
         .iter()
