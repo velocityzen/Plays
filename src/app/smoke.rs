@@ -30,6 +30,10 @@ use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, Save, Settings};
 use crate::ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
 
+#[cfg(target_os = "macos")]
+#[path = "smoke+macos.rs"]
+mod system;
+
 /// How long a whole scenario may take.
 const SCENARIO_WAIT: Duration = Duration::from_secs(60);
 /// How long to wait for any one thing to happen.
@@ -572,6 +576,8 @@ async fn float_on_top(cx: &mut AsyncApp) -> Result<(), String> {
         is_on_top(cx, player_window)
     })
     .await?;
+    #[cfg(target_os = "macos")]
+    dialog_floats(cx).await?;
 
     // Settings open over the window, floating with it.
     cx.update(SettingsView::open_window)
@@ -589,6 +595,44 @@ async fn float_on_top(cx: &mut AsyncApp) -> Result<(), String> {
     })
     .await?;
     check_route(cx)
+}
+
+/// The Open dialog opens over the window floating, floating with it; and,
+/// up as it comes down, comes down with it and floats again with it. A
+/// Save dialog, as Settings export with, floats with it too.
+#[cfg(target_os = "macos")]
+async fn dialog_floats(cx: &mut AsyncApp) -> Result<(), String> {
+    press_for(cx, "window.open_files")?;
+    wait_for(cx, "the Open dialog to float over the window", |_| {
+        system::dialog_in_front(true)
+    })
+    .await?;
+
+    press_for(cx, "block.playback.play_pause")?;
+    wait_for(cx, "the Open dialog to come down with the window", |cx| {
+        !is_on_top(cx, player_window) && system::dialog_in_front(false)
+    })
+    .await?;
+    press_for(cx, "block.playback.play_pause")?;
+    wait_for(cx, "the Open dialog to float again over the window", |cx| {
+        is_on_top(cx, player_window) && system::dialog_in_front(true)
+    })
+    .await?;
+
+    cx.update(|_| system::cancel_dialog())
+        .map_err(|_| "the app went away")?;
+    wait_for(cx, "the Open dialog to close", |_| !system::dialog_up()).await?;
+
+    let _saved = cx
+        .update(|cx| cx.prompt_for_new_path(&run_folder(), Some("settings.json")))
+        .map_err(|_| "the app went away")?;
+    wait_for(cx, "the Save dialog to float over the window", |_| {
+        system::dialog_in_front(true)
+    })
+    .await?;
+    cx.update(|_| system::cancel_dialog())
+        .map_err(|_| "the app went away")?;
+    wait_for(cx, "the Save dialog to close", |_| !system::dialog_up()).await
 }
 
 async fn windows(cx: &mut AsyncApp) -> Result<(), String> {

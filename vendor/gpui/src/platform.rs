@@ -234,6 +234,10 @@ pub(crate) trait Platform: 'static {
         suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>>;
     fn can_select_mixed_files_and_dirs(&self) -> bool;
+    /// Plays: have open and save dialogs float above other apps' windows,
+    /// those up now and those opened after, or come back among them; so
+    /// they don't open under windows that float.
+    fn set_prompts_on_top(&self, _on_top: bool) {}
     fn reveal_path(&self, path: &Path);
     fn open_with_system(&self, path: &Path);
 

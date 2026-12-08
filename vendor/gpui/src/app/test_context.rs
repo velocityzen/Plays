@@ -383,6 +383,12 @@ impl TestAppContext {
         self.test_platform.quits.get()
     }
 
+    /// Plays: whether open and save dialogs float above other apps'
+    /// windows, as `App::set_prompts_on_top` last had them.
+    pub fn prompts_on_top(&self) -> bool {
+        self.test_platform.prompts_on_top.get()
+    }
+
     /// Plays: how many times the menu bar was set.
     pub fn menus_set(&self) -> usize {
         self.test_platform.menus_set.get()

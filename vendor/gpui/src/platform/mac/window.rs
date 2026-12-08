@@ -64,10 +64,10 @@ static mut BLURRED_VIEW_CLASS: *const Class = ptr::null();
 const NSWindowStyleMaskNonactivatingPanel: NSWindowStyleMask =
     NSWindowStyleMask::from_bits_retain(1 << 7);
 #[allow(non_upper_case_globals)]
-const NSNormalWindowLevel: NSInteger = 0;
+pub(super) const NSNormalWindowLevel: NSInteger = 0;
 // Plays: windows kept on top.
 #[allow(non_upper_case_globals)]
-const NSFloatingWindowLevel: NSInteger = 3;
+pub(super) const NSFloatingWindowLevel: NSInteger = 3;
 #[allow(non_upper_case_globals)]
 const NSPopUpWindowLevel: NSInteger = 101;
 #[allow(non_upper_case_globals)]

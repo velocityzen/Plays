@@ -3,6 +3,7 @@ use super::{
     attributed_string::{NSAttributedString, NSMutableAttributedString},
     events::key_to_native,
     renderer,
+    window::{NSFloatingWindowLevel, NSNormalWindowLevel},
 };
 // Plays
 use super::menu_actions::{MenuActions, MenuKind, Tags};
@@ -70,6 +71,16 @@ const NSUTF8StringEncoding: NSUInteger = 4;
 const MAC_PLATFORM_IVAR: &str = "platform";
 static mut APP_CLASS: *const Class = ptr::null();
 static mut APP_DELEGATE_CLASS: *const Class = ptr::null();
+
+/// Plays: the level of open and save dialogs, floating above other apps'
+/// windows or not.
+fn prompt_level(on_top: bool) -> NSInteger {
+    if on_top {
+        NSFloatingWindowLevel
+    } else {
+        NSNormalWindowLevel
+    }
+}
 
 #[ctor]
 unsafe fn build_classes() {
@@ -202,6 +213,9 @@ pub(crate) struct MacPlatformState {
     dock_menu: Option<id>,
     menus: Option<Vec<OwnedMenu>>,
     keyboard_mapper: Rc<MacKeyboardMapper>,
+    /// Plays: whether open and save dialogs float above other apps'
+    /// windows.
+    prompts_on_top: bool,
 }
 
 impl Default for MacPlatform {
@@ -248,6 +262,7 @@ impl MacPlatform {
             on_displays_change: None,
             menus: None,
             keyboard_mapper,
+            prompts_on_top: false,
         }))
     }
 
@@ -749,10 +764,12 @@ impl Platform for MacPlatform {
         options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
         let (done_tx, done_rx) = oneshot::channel();
+        let level = prompt_level(self.0.lock().prompts_on_top);
         self.foreground_executor()
             .spawn(async move {
                 unsafe {
                     let panel = NSOpenPanel::openPanel(nil);
+                    panel.setLevel_(level);
                     panel.setCanChooseDirectories_(options.directories.to_objc());
                     panel.setCanChooseFiles_(options.files.to_objc());
                     panel.setAllowsMultipleSelection_(options.multiple.to_objc());
@@ -802,10 +819,12 @@ impl Platform for MacPlatform {
         let directory = directory.to_owned();
         let suggested_name = suggested_name.map(|s| s.to_owned());
         let (done_tx, done_rx) = oneshot::channel();
+        let level = prompt_level(self.0.lock().prompts_on_top);
         self.foreground_executor()
             .spawn(async move {
                 unsafe {
                     let panel = NSSavePanel::savePanel(nil);
+                    panel.setLevel_(level);
                     let path = ns_string(directory.to_string_lossy().as_ref());
                     let url = NSURL::fileURLWithPath_isDirectory_(nil, path, true.to_objc());
                     panel.setDirectoryURL(url);
@@ -868,6 +887,31 @@ impl Platform for MacPlatform {
 
     fn can_select_mixed_files_and_dirs(&self) -> bool {
         true
+    }
+
+    // Plays: those up now are the open and save panels showing. Raised to
+    // a level, one goes in front of the windows already at it.
+    fn set_prompts_on_top(&self, on_top: bool) {
+        let mut state = self.0.lock();
+        state.prompts_on_top = on_top;
+        let level = prompt_level(on_top);
+        state
+            .foreground_executor
+            .spawn(async move {
+                // SAFETY: on the main thread, with windows the app holds.
+                unsafe {
+                    let app = NSApplication::sharedApplication(nil);
+                    let windows: id = msg_send![app, windows];
+                    for i in 0..windows.count() {
+                        let window = windows.objectAtIndex(i);
+                        let panel: BOOL = msg_send![window, isKindOfClass: class!(NSSavePanel)];
+                        if panel == YES && window.isVisible() == YES {
+                            window.setLevel_(level);
+                        }
+                    }
+                }
+            })
+            .detach();
     }
 
     fn reveal_path(&self, path: &Path) {

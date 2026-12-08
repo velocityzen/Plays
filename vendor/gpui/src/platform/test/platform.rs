@@ -43,6 +43,9 @@ pub(crate) struct TestPlatform {
     pub(crate) activations: Cell<usize>,
     /// Plays: how many times the app was asked to quit, for tests.
     pub(crate) quits: Cell<usize>,
+    /// Plays: whether open and save dialogs float above other apps'
+    /// windows.
+    pub(crate) prompts_on_top: Cell<bool>,
     /// Plays: the menu bar as last set, how many times it was, and what
     /// hears it open and close.
     menus: RefCell<Option<Vec<OwnedMenu>>>,
@@ -149,6 +152,7 @@ impl TestPlatform {
             opened_url: Default::default(),
             activations: Default::default(),
             quits: Default::default(),
+            prompts_on_top: Default::default(),
             menus: Default::default(),
             menus_set: Default::default(),
             app_menu_tracking: Default::default(),
@@ -436,6 +440,10 @@ impl Platform for TestPlatform {
             .set_waiting_hint(Some(format!("PROMPT FOR PATHS: {:?}", options.prompt)));
         self.prompts.borrow_mut().paths.push_back((options, tx));
         rx
+    }
+
+    fn set_prompts_on_top(&self, on_top: bool) {
+        self.prompts_on_top.set(on_top);
     }
 
     fn prompt_for_new_path(

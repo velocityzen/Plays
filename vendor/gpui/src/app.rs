@@ -1170,6 +1170,13 @@ impl App {
         self.platform.prompt_for_paths(options)
     }
 
+    /// Plays: have open and save dialogs float above other apps' windows,
+    /// those up now and those opened after, or come back among them; so
+    /// they don't open under windows that float.
+    pub fn set_prompts_on_top(&self, on_top: bool) {
+        self.platform.set_prompts_on_top(on_top)
+    }
+
     /// Displays a platform modal for selecting a new path where a file can be saved.
     ///
     /// The provided directory will be used to set the initial location.
