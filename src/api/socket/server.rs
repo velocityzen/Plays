@@ -25,11 +25,12 @@ use std::collections::HashMap;
 use std::future::poll_fn;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::Shutdown;
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -41,7 +42,7 @@ use parking_lot::{Condvar, Mutex};
 use serde_json::{Value, json};
 
 use super::protocol::{self, Ask, Heard, Request};
-use super::{Claimed, Listener};
+use super::{Answering, Claimed, Held, Listener};
 use crate::api::events::{self, Event, Scope, cues};
 use crate::api::{self, Answer, Error, Invocation, Source, Spec, Target, target};
 use crate::settings::Settings;
@@ -88,9 +89,11 @@ struct Socket {
     taken: Option<Taking>,
 }
 
-/// The thread taking clients, and what stops it.
+/// The thread taking clients, what wakes it to stop, and what says the
+/// socket is this Plays'.
 struct Taking {
-    stopped: Arc<AtomicBool>,
+    wake: UnixStream,
+    held: Held,
     thread: JoinHandle<()>,
 }
 
@@ -111,41 +114,44 @@ impl Socket {
     /// Take each client connecting on `listener`, on a thread of its own:
     /// why not, if it can't.
     fn take(&mut self, listener: Listener) -> Option<String> {
-        let stopped = Arc::new(AtomicBool::new(false));
-        let stopping = Arc::clone(&stopped);
+        let Listener { answering, held } = listener;
         let (last, messages) = (Arc::clone(&self.last), self.messages.clone());
-        let taking = thread::Builder::new()
-            .name("plays-socket".into())
-            .spawn(move || accept(&listener, &stopping, &last, &messages));
+        let taking = UnixStream::pair().and_then(|(wake, woken)| {
+            // Not waiting for a client that went before it was taken.
+            answering.listener.set_nonblocking(true)?;
+            let thread = thread::Builder::new()
+                .name("plays-socket".into())
+                .spawn(move || accept(&answering, &woken, &last, &messages))?;
+            Ok((wake, thread))
+        });
         match taking {
-            Ok(thread) => {
-                self.taken = Some(Taking { stopped, thread });
+            Ok((wake, thread)) => {
+                self.taken = Some(Taking { wake, held, thread });
                 None
             }
             Err(err) => {
                 log::warn!("can't answer on the socket: {err}");
-                super::remove(&self.path).ok();
+                super::remove_held(&self.path, &held).ok();
                 Some(format!("It can't answer on its socket: {err}."))
             }
         }
     }
 
-    /// Stop taking clients and remove the socket, if it's taken: the
-    /// thread that took them, which ends once woken. With the lock held,
-    /// so another Plays taking the socket as this one lets go of it keeps
-    /// it.
+    /// Stop taking clients and remove the socket, if it's taken and still
+    /// this Plays' there: the thread that took them, which ends once
+    /// woken. With the lock held, so another Plays taking the socket as
+    /// this one lets go of it keeps it, and finds none running.
     fn close(&mut self) -> Option<JoinHandle<()>> {
-        let Taking { stopped, thread } = self.taken.take()?;
+        let Taking { wake, held, thread } = self.taken.take()?;
         let looking = super::locked(&self.path);
-        stopped.store(true, Ordering::SeqCst);
-        // It waits for a client: one connecting wakes it to stop.
-        if let Err(err) = UnixStream::connect(&self.path) {
-            log::debug!("can't wake the thread taking socket clients: {err}");
-        }
-        match looking {
-            Ok(_) => drop(super::remove(&self.path)),
+        // Gone, it wakes the thread to stop.
+        drop(wake);
+        match &looking {
+            Ok(_) => drop(super::remove_held(&self.path, &held)),
             Err(err) => log::debug!("leaving the socket, as its lock can't be taken: {err}"),
         }
+        drop(held);
+        drop(looking);
         Some(thread)
     }
 }
@@ -373,20 +379,35 @@ fn follow_control(socket: &Rc<RefCell<Socket>>, clients: &Clients, cx: &mut App)
 }
 
 /// Take each client that connects, numbering them on from `last`, until
-/// `stopped`, or the app stops listening. One of another user's is shut
-/// out.
+/// `woken` is written to or its other end goes, or the app stops
+/// listening. One of another user's is shut out.
 fn accept(
-    listener: &Listener,
-    stopped: &AtomicBool,
+    listener: &Answering,
+    woken: &UnixStream,
     last: &AtomicU64,
     messages: &UnboundedSender<Message>,
 ) {
-    for stream in listener.listener.incoming() {
-        if stopped.load(Ordering::SeqCst) {
-            return;
+    loop {
+        match ready(listener, woken) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(err) => {
+                log::warn!("can't wait for a socket client: {err}");
+                thread::sleep(ACCEPT_PAUSE);
+                continue;
+            }
         }
-        let stream = match stream {
-            Ok(stream) => stream,
+        let stream = match listener.listener.accept() {
+            // Taken as the listener is, but read and written as it waits.
+            Ok((stream, _)) => match stream.set_nonblocking(false) {
+                Ok(()) => stream,
+                Err(err) => {
+                    log::warn!("can't take a socket client: {err}");
+                    continue;
+                }
+            },
+            // It went before it was taken.
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
             Err(err) => {
                 log::warn!("can't take a socket client: {err}");
                 thread::sleep(ACCEPT_PAUSE);
@@ -406,6 +427,35 @@ fn accept(
                 return;
             }
             Err(err) => log::warn!("can't answer a socket client: {err}"),
+        }
+    }
+}
+
+/// Whether a client waits on `listener`, waiting till one does: false
+/// once `woken` is.
+fn ready(listener: &Answering, woken: &UnixStream) -> io::Result<bool> {
+    let mut fds = [
+        libc::pollfd {
+            fd: listener.listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: woken.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    loop {
+        // SAFETY: both are open as long as this waits, and `fds` holds
+        // the two it says.
+        let polled = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        if polled >= 0 {
+            return Ok(fds[1].revents == 0);
+        }
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::Interrupted {
+            return Err(err);
         }
     }
 }

@@ -8,7 +8,9 @@
 //!
 //! Plays takes it as it starts (`start`), so one runs: one already
 //! running, another hands it the files it was given and exits; a socket
-//! left by one that crashed is taken over. The app answers what comes over
+//! left by one that crashed is taken over. Which it is, a lock beside the
+//! socket says, held as long as a Plays listens (`RUNNING`), not whether
+//! the socket answers: one too busy to may still be running. The app answers what comes over
 //! it (`server`), with control from the command line off in Settings only
 //! files handed over; `client` is the other end.
 
@@ -17,9 +19,8 @@ mod protocol;
 mod server;
 
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io;
-use std::net::Shutdown;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -42,9 +43,9 @@ const NAME: &str = "plays.sock";
 /// both take the socket.
 const LOCK: &str = "plays.lock";
 
-/// How many times `claim` tries, another Plays taking the socket as it
-/// looks.
-const TRIES: usize = 3;
+/// What a Plays holds as long as it listens on the socket: while it's
+/// held, one runs.
+const RUNNING: &str = "plays.running";
 
 /// The socket's name in the folder it's bound in, aside (`Aside`): short,
 /// as a socket's path has room for about a hundred bytes.
@@ -82,17 +83,30 @@ fn path_named(named: Option<OsString>) -> Option<PathBuf> {
 
 /// The socket, taken: what `serve` answers on.
 pub struct Listener {
+    answering: Answering,
+    held: Held,
+}
+
+/// The socket as it's answered on.
+struct Answering {
     listener: UnixListener,
     /// The user whose processes it answers: this one.
     user: libc::uid_t,
 }
 
-impl Listener {
+impl Answering {
     /// Whether `client` is a process of the user it answers. Another's
     /// could connect only through a folder or socket opened to them.
     fn admits(&self, client: &UnixStream) -> bool {
         os::peer(client).is_ok_and(|user| user == self.user)
     }
+}
+
+/// What says the socket is this Plays': the lock it holds as long as it
+/// listens, and which socket it bound, as found where it is.
+struct Held {
+    _running: File,
+    socket: (u64, u64),
 }
 
 /// What `claim` found.
@@ -103,39 +117,36 @@ pub enum Claimed {
     Running,
 }
 
-/// Take the socket at `path`, unless a Plays answers there: one that
-/// doesn't, which crashed, left it, and it's taken over. Its folder is made
-/// if it isn't there, open to this user only, and one there already must
-/// be theirs; the socket is theirs only before it's there (`bound`).
+/// Take the socket at `path`, unless a Plays runs there, answering or
+/// not: a socket there with none running was left by one that crashed,
+/// and it's taken over. Its folder is made if it isn't there, open to this
+/// user only, and one there already must be theirs; the socket is theirs
+/// only before it's there (`bound`).
 pub fn claim(path: &Path) -> io::Result<Claimed> {
     made_private(folder(path))?;
     let _looking = locked(path)?;
-    for _ in 0..TRIES {
-        match UnixStream::connect(path) {
-            Ok(answering) => {
-                // So it hears this one leave, as a process started as it
-                // connected may have its socket too.
-                answering.shutdown(Shutdown::Both).ok();
-                return Ok(Claimed::Running);
-            }
-            // Left by a Plays that's gone.
-            Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
-                log::info!("taking over the socket a Plays left: {}", path.display());
-                remove(path)?;
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
-        }
-        match bound(path) {
-            Ok(listener) => {
-                let user = this_user();
-                return Ok(Claimed::Ours(Listener { listener, user }));
-            }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
+    let running = held_open(&folder(path).join(RUNNING))?;
+    match running.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(Claimed::Running),
+        Err(TryLockError::Error(err)) => return Err(err),
     }
-    Err(io::Error::other("another Plays keeps taking the socket"))
+    if fs::symlink_metadata(path).is_ok() {
+        log::info!("taking over the socket a Plays left: {}", path.display());
+        remove(path)?;
+    }
+    let listener = bound(path)?;
+    let found = fs::symlink_metadata(path)?;
+    Ok(Claimed::Ours(Listener {
+        answering: Answering {
+            listener,
+            user: this_user(),
+        },
+        held: Held {
+            _running: running,
+            socket: (found.dev(), found.ino()),
+        },
+    }))
 }
 
 /// A socket bound at `path`, this user's alone before another could reach
@@ -226,23 +237,44 @@ fn made_private(folder: &Path) -> io::Result<()> {
 }
 
 /// The lock beside the socket at `path`, taken: while it's held, no other
-/// Plays takes or removes the socket. Opened as it is, never through a
-/// link, nor emptied.
+/// Plays takes or removes the socket.
 fn locked(path: &Path) -> io::Result<File> {
-    let lock = OpenOptions::new()
+    let lock = held_open(&folder(path).join(LOCK))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+/// The lock at `path`, made if it isn't there, to take: opened as it is,
+/// never through a link, nor emptied.
+fn held_open(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(folder(path).join(LOCK))?;
-    lock.lock()?;
-    Ok(lock)
+        .open(path)
 }
 
 /// Remove the socket at `path`, if it's there; anything else there stays.
 fn remove(path: &Path) -> io::Result<()> {
+    remove_if(path, |_| true)
+}
+
+/// Remove the socket at `path` if it's the one `held` says this Plays
+/// bound, not another's since put there; anything else there stays.
+fn remove_held(path: &Path, held: &Held) -> io::Result<()> {
+    remove_if(path, |found| (found.dev(), found.ino()) == held.socket)
+}
+
+/// Remove the socket at `path`, if it's there and `ours`; anything else
+/// there stays.
+fn remove_if(path: &Path, ours: impl FnOnce(&fs::Metadata) -> bool) -> io::Result<()> {
     match fs::symlink_metadata(path) {
+        Ok(found) if found.file_type().is_socket() && !ours(&found) => {
+            log::debug!("leaving the socket another put at {}", path.display());
+            Ok(())
+        }
         Ok(found) if found.file_type().is_socket() => fs::remove_file(path),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,

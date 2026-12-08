@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -234,7 +234,7 @@ fn the_socket_is_bound_aside_then_linked_where_it_goes() {
         panic!("taking the socket")
     };
     let folder = path.parent().unwrap();
-    let bound = listener.listener.local_addr().unwrap();
+    let bound = listener.answering.listener.local_addr().unwrap();
     let bound = bound.as_pathname().expect("bound at a path");
     assert_eq!(bound.file_name(), Some(BOUND.as_ref()));
     let aside = bound.parent().unwrap();
@@ -245,7 +245,7 @@ fn the_socket_is_bound_aside_then_linked_where_it_goes() {
         .map(|entry| entry.unwrap().file_name())
         .collect();
     left.sort();
-    assert_eq!(left, [LOCK, NAME].map(OsString::from));
+    assert_eq!(left, [LOCK, RUNNING, NAME].map(OsString::from));
     assert!(
         UnixStream::connect(&path).is_ok(),
         "it listens where it goes"
@@ -288,6 +288,44 @@ fn finds_a_plays_answering_there_and_leaves_its_socket_be() {
         UnixStream::connect(&path).is_ok(),
         "the first still listens"
     );
+}
+
+#[test]
+fn a_plays_gone_leaves_the_socket_to_the_next() {
+    let path = socket("next");
+    let Ok(Claimed::Ours(first)) = claim(&path) else {
+        panic!("taking the socket")
+    };
+    assert!(matches!(claim(&path), Ok(Claimed::Running)));
+    drop(first);
+    let Ok(Claimed::Ours(_next)) = claim(&path) else {
+        panic!("taken once the first is gone")
+    };
+    assert!(UnixStream::connect(&path).is_ok(), "the next listens there");
+}
+
+/// A Plays running, holding the lock, that doesn't answer, as one whose
+/// clients fill what it can take: it still runs, and keeps its socket.
+#[test]
+fn a_plays_running_that_doesnt_answer_isnt_taken_over() {
+    let path = socket("busy");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let running = held_open(&path.with_file_name(RUNNING)).unwrap();
+    running.lock().unwrap();
+    // A socket nothing answers on.
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    let refused = UnixStream::connect(&path).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
+    let left = fs::symlink_metadata(&path).unwrap().ino();
+
+    assert!(matches!(claim(&path), Ok(Claimed::Running)));
+    assert_eq!(fs::symlink_metadata(&path).unwrap().ino(), left, "kept");
+    assert!(UnixStream::connect(&path).is_err(), "not taken over");
+    running.unlock().unwrap();
+    let Ok(Claimed::Ours(_listener)) = claim(&path) else {
+        panic!("taken over once it's gone")
+    };
+    assert!(UnixStream::connect(&path).is_ok(), "this one listens there");
 }
 
 #[test]
@@ -469,7 +507,7 @@ fn answering(path: &Path, lines: &'static [&'static str]) -> thread::JoinHandle<
         panic!("taking the socket")
     };
     thread::spawn(move || {
-        let (stream, _) = listener.listener.accept().unwrap();
+        let (stream, _) = listener.answering.listener.accept().unwrap();
         let mut asked = String::new();
         BufReader::new(&stream).read_line(&mut asked).unwrap();
         for line in lines {
@@ -517,7 +555,7 @@ fn an_event_half_read_by_the_time_given_is_read_whole_the_next_time() {
     };
     let (go_on, told) = mpsc::channel();
     let plays = thread::spawn(move || {
-        let (stream, _) = listener.listener.accept().unwrap();
+        let (stream, _) = listener.answering.listener.accept().unwrap();
         let mut asked = String::new();
         BufReader::new(&stream).read_line(&mut asked).unwrap();
         writeln!(&stream, r#"{{"id": 1, "result": "hello"}}"#).unwrap();
@@ -549,7 +587,7 @@ fn a_request_unanswered_in_time_may_still_be_done() {
     };
     let mut client = Client::connect(&path).unwrap();
     // Taken, and never answered.
-    let _taken = listener.listener.accept().unwrap();
+    let _taken = listener.answering.listener.accept().unwrap();
     client.answering_within(Duration::from_millis(100));
     assert_eq!(
         said(client.hello().unwrap_err()),
@@ -1517,7 +1555,7 @@ fn a_command_with_no_plays_running_starts_it_and_waits_for_it() {
             let Ok(Claimed::Ours(listener)) = claim(&path) else {
                 panic!("taking the socket")
             };
-            listener.listener.accept().ok();
+            listener.answering.listener.accept().ok();
         });
         Ok(())
     };

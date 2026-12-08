@@ -126,6 +126,39 @@ fn closing_the_socket_stops_the_thread_taking_clients() {
     assert!(ended, "the thread taking clients ends");
     assert!(!path.exists(), "removed");
     assert!(socket.close().is_none(), "nothing more to close");
+    assert!(
+        matches!(super::super::claim(&path), Ok(Claimed::Ours(_))),
+        "left to the next Plays"
+    );
+}
+
+/// Another socket put where this Plays' was, as by one that took it over:
+/// closing leaves it there, connecting to nothing to stop.
+#[test]
+fn closing_leaves_a_socket_another_put_there() {
+    let path = crate::api::socket::tests::socket("close-theirs");
+    let (messages, _received) = unbounded();
+    let mut socket = Socket {
+        path: path.clone(),
+        messages,
+        last: Arc::default(),
+        taken: None,
+    };
+    assert_eq!(socket.claim(), None, "taken");
+    std::fs::remove_file(&path).unwrap();
+    let theirs = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    theirs.set_nonblocking(true).unwrap();
+    let taking = socket.close().expect("it was taken");
+    let ended = (0..200).any(|_| {
+        thread::sleep(Duration::from_millis(10));
+        taking.is_finished()
+    });
+    assert!(ended, "the thread taking clients ends");
+    let none = theirs.accept().unwrap_err();
+    assert_eq!(none.kind(), io::ErrorKind::WouldBlock, "nothing connected");
+    assert!(path.exists(), "theirs left");
+    let _client = UnixStream::connect(&path).unwrap();
+    assert!(theirs.accept().is_ok(), "and answering");
 }
 
 #[test]
@@ -134,22 +167,19 @@ fn a_client_of_another_users_is_shut_out() {
     let Ok(Claimed::Ours(mut listener)) = super::super::claim(&path) else {
         panic!("taking the socket")
     };
-    let user = listener.user;
+    let user = listener.answering.user;
     // As though another user's Plays answered, this test a process of a
     // user other than its.
-    listener.user = user.wrapping_add(1);
+    listener.answering.user = user.wrapping_add(1);
     let taking = |listener: Listener| {
         let (messages, told) = unbounded();
-        let stopped = Arc::new(AtomicBool::new(false));
-        let stopping = Arc::clone(&stopped);
+        let (wake, woken) = UnixStream::pair().unwrap();
         let thread = thread::spawn(move || {
-            accept(&listener, &stopping, &AtomicU64::new(0), &messages);
+            accept(&listener.answering, &woken, &AtomicU64::new(0), &messages);
             listener
         });
-        let waking = path.clone();
         (told, move || {
-            stopped.store(true, Ordering::SeqCst);
-            UnixStream::connect(&waking).ok();
+            drop(wake);
             thread.join().unwrap()
         })
     };
@@ -162,7 +192,7 @@ fn a_client_of_another_users_is_shut_out() {
     let mut listener = stop();
     assert!(told.try_recv().is_err(), "the app isn't told of it");
 
-    listener.user = user;
+    listener.answering.user = user;
     let (mut told, stop) = taking(listener);
     let _admitted = UnixStream::connect(&path).unwrap();
     let connected = (0..500).find_map(|_| {
