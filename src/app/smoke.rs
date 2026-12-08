@@ -96,10 +96,13 @@ pub enum Scenario {
     /// An episode's intro skipped, and the next episode playing once it
     /// ends.
     NextEpisode,
+    /// The Help menu, which macOS puts its own search of the menus' items
+    /// in; macOS only.
+    HelpMenu,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -113,6 +116,7 @@ impl Scenario {
         Self::Windows,
         Self::Cli,
         Self::NextEpisode,
+        Self::HelpMenu,
     ];
 
     pub fn name(self) -> &'static str {
@@ -130,6 +134,7 @@ impl Scenario {
             Self::Windows => "windows",
             Self::Cli => "cli",
             Self::NextEpisode => "next-episode",
+            Self::HelpMenu => "help-menu",
         }
     }
 
@@ -201,6 +206,10 @@ pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
             scenario.name(),
             sample.file
         );
+        std::process::exit(0);
+    }
+    if scenario == Scenario::HelpMenu && !cfg!(target_os = "macos") {
+        println!("smoke help-menu: skipped, macOS only");
         std::process::exit(0);
     }
     if scenario == Scenario::Cli {
@@ -317,6 +326,10 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::Windows => windows(cx).await,
             Scenario::Cli => cli(cx).await,
             Scenario::NextEpisode => next_episode(cx).await,
+            #[cfg(target_os = "macos")]
+            Scenario::HelpMenu => help_menu(cx).await,
+            #[cfg(not(target_os = "macos"))]
+            Scenario::HelpMenu => Ok(()),
         };
         finish(scenario, started, result)
     })
@@ -633,6 +646,16 @@ async fn dialog_floats(cx: &mut AsyncApp) -> Result<(), String> {
     cx.update(|_| system::cancel_dialog())
         .map_err(|_| "the app went away")?;
     wait_for(cx, "the Save dialog to close", |_| !system::dialog_up()).await
+}
+
+/// The Help menu is the one macOS is told is, for its own search of the
+/// menus' items to show in.
+#[cfg(target_os = "macos")]
+async fn help_menu(cx: &mut AsyncApp) -> Result<(), String> {
+    wait_for(cx, "macOS to have the Help menu as its own", |_| {
+        system::help_menu().as_deref() == Some("Help")
+    })
+    .await
 }
 
 async fn windows(cx: &mut AsyncApp) -> Result<(), String> {

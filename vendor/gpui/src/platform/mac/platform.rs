@@ -315,6 +315,12 @@ impl MacPlatform {
                     let app: id = msg_send![APP_CLASS, sharedApplication];
                     app.setWindowsMenu_(menu);
                 }
+                // Plays: macOS puts its own search, of the menus' items, in
+                // the menu it's told is Help, else in one of its choosing.
+                if menu_config.name == "Help" {
+                    let app: id = msg_send![APP_CLASS, sharedApplication];
+                    let _: () = msg_send![app, setHelpMenu: menu];
+                }
             }
 
             application_menu
