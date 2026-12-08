@@ -414,6 +414,63 @@ fn karaoke_highlights_what_it_sings_as_its_events_go() {
 }
 
 #[test]
+fn a_sample_sings_its_first_karaoke_events_each_in_its_time_and_no_more() {
+    let entry = Entry::default();
+    let letters = 2 * MOST_EVENTS;
+    let text = "x".repeat(letters);
+    // A letter sung a millisecond, each, more than are sung.
+    let events: Vec<(u32, u16, u16)> = (0..u16::try_from(letters).unwrap())
+        .map(|n| (u32::from(n) + 1, n, n + 1))
+        .collect();
+    let sample = mov_text_sample(&text, &[(b"krok", karaoke(0, &events))]);
+    let shown = shown(&sample, &entry, (0.0, Some(10.0)));
+    assert_eq!(shown.len(), MOST_EVENTS + 1);
+    for (n, (start, end, looks)) in shown[..MOST_EVENTS].iter().enumerate() {
+        let at = |n: usize| n as f64 * 0.001;
+        assert_eq!((*start, *end), (at(n), Some(at(n + 1))));
+        let sung = format!("{}[x]{}", "x".repeat(n), "x".repeat(letters - n - 1));
+        assert_eq!(marked(looks), sung);
+    }
+    // Then as it is, the rest not sung.
+    let (start, end, looks) = &shown[MOST_EVENTS];
+    assert_eq!((*start, *end), (0.001 * MOST_EVENTS as f64, Some(10.0)));
+    assert_eq!(marked(looks), text);
+}
+
+#[test]
+fn a_sample_links_and_blinks_its_first_ranges_and_no_more() {
+    let entry = Entry::default();
+    let letters = MOST_RANGES + 44;
+    let text = "x".repeat(letters);
+    let each = |kind: &'static [u8; 4]| {
+        (0..u16::try_from(letters).unwrap()).map(move |n| match kind {
+            b"href" => (kind, [&range(n, n + 1)[..], &[1], b"a", &[0]].concat()),
+            _ => (kind, range(n, n + 1)),
+        })
+    };
+    let links: Vec<_> = each(b"href").collect();
+    let linked = (
+        "x".repeat(MOST_RANGES),
+        [false, false, true],
+        Some(LINK),
+        None,
+    );
+    assert_eq!(
+        once(&mov_text_sample(&text, &links), &entry),
+        [linked, plain(&"x".repeat(44), None, None)]
+    );
+    let blinks: Vec<_> = each(b"blnk").collect();
+    let shown = shown(&mov_text_sample(&text, &blinks), &entry, (0.0, Some(1.0)));
+    assert_eq!(
+        shown,
+        [
+            (0.0, Some(0.5), vec![plain(&text, None, None)]),
+            (0.5, Some(1.0), vec![plain(&"x".repeat(44), None, None)]),
+        ]
+    );
+}
+
+#[test]
 fn links_are_underlined_and_blue() {
     let href = [&range(0, 2)[..], &[3], b"a.b", &[1], b"x"].concat();
     let sample = mov_text_sample("Go on", &[(b"href", href)]);

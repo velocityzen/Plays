@@ -22,6 +22,12 @@ pub const LINK: u32 = 0x00_00FF;
 const BLINKS: u32 = 240;
 /// A color drawn as the settings' (`None`), 0xRRGGBB.
 const WHITE: u32 = 0xFF_FFFF;
+/// How many of a sample's karaoke events are sung at most: past them, the
+/// rest isn't, as each is a moment its whole text shows anew.
+const MOST_EVENTS: usize = 1024;
+/// How many links and how many blinking ranges a sample has at most: past
+/// them, the rest aren't.
+const MOST_RANGES: usize = 256;
 
 /// A sample, read.
 #[derive(Clone, Debug, PartialEq)]
@@ -97,11 +103,13 @@ impl<'a> Sample<'a> {
                     };
                     let events = events.as_chunks::<8>().0;
                     let count = usize::from(u16::from_be_bytes(*count));
-                    let events = &events[..count.min(events.len())];
+                    let events = &events[..count.min(events.len()).min(MOST_EVENTS)];
                     sample.karaoke = Some((u32::from_be_bytes(*start), events));
                 }
-                b"href" => sample.links.extend(range(content)),
-                b"blnk" => sample.blinks.extend(range(content)),
+                b"href" if sample.links.len() < MOST_RANGES => sample.links.extend(range(content)),
+                b"blnk" if sample.blinks.len() < MOST_RANGES => {
+                    sample.blinks.extend(range(content));
+                }
                 b"tbox" => {
                     let text_box = content.first_chunk::<8>().map(text_box_of);
                     sample.text_box = text_box.or(sample.text_box);
@@ -149,10 +157,12 @@ impl<'a> Sample<'a> {
         changes.extend((1..=toggles).map(|toggle| f64::from(toggle) * BLINK));
         changes.retain(|&at| length.is_none_or(|length| at < length));
         changes.sort_by(f64::total_cmp);
-        let moment = |at: f64| {
+        let marks = self.marks();
+        let mut singing = Singing::new(self.karaoke, tick, continuous);
+        let mut moment = |at: f64| {
             let blink = (at / BLINK) as u32;
             Moment {
-                sung: self.sung(at, tick, continuous),
+                sung: singing.at(at),
                 // Out every other time, as long as it blinks.
                 out: blink % 2 == 1 && blink < BLINKS,
             }
@@ -164,7 +174,7 @@ impl<'a> Sample<'a> {
                 continue;
             }
             let timing = (length, from.0, f64::from(self.delay) * tick);
-            if let Some(text) = self.text(entry, from.1, timing) {
+            if let Some(text) = self.text(entry, &marks, from.1, timing) {
                 let till = next.map_or(end, |(at, _)| Some(start + at));
                 each(start + from.0, till, text);
             }
@@ -174,28 +184,30 @@ impl<'a> Sample<'a> {
         }
     }
 
-    /// The characters its karaoke highlights `at` seconds from its start:
-    /// those of the event then, or, where it's `continuous`, all from the
-    /// first up to the last that's been sung or is.
-    fn sung(&self, at: f64, tick: f64, continuous: bool) -> Option<(u16, u16)> {
-        let (from, events) = self.karaoke?;
-        let mut from = f64::from(from) * tick;
-        let mut sung = None;
-        for (end, (first, last)) in events.iter().map(event) {
-            let end = f64::from(end) * tick;
-            if at < from {
-                break;
+    /// Whether each of its characters is linked (`LINKED`) and whether it
+    /// blinks (`BLINKING`), by its number.
+    fn marks(&self) -> Vec<u8> {
+        let length = self.text.chars().count();
+        // How many links and blinking ranges start at each character, and
+        // end before it, then how many it's in.
+        let mut starts = vec![[0_i32; 2]; length + 1];
+        for (n, ranges) in [&self.links, &self.blinks].into_iter().enumerate() {
+            for &(first, past) in ranges {
+                let (first, past) = (usize::from(first), usize::from(past).min(length));
+                if first < past {
+                    starts[first][n] += 1;
+                    starts[past][n] -= 1;
+                }
             }
-            // A pause where it sings nothing.
-            let sings =
-                (first < last).then_some(if continuous { (0, last) } else { (first, last) });
-            if at < end {
-                return sings.or(sung.filter(|_| continuous));
-            }
-            sung = sings.or(sung);
-            from = end;
         }
-        sung.filter(|_| continuous)
+        let mut within = [0; 2];
+        starts[..length]
+            .iter()
+            .map(|start| {
+                within = [within[0] + start[0], within[1] + start[1]];
+                (u8::from(within[0] > 0) * LINKED) | (u8::from(within[1] > 0) * BLINKING)
+            })
+            .collect()
     }
 
     /// Its text as it shows at `moment`, starting from `entry`; none if
@@ -203,7 +215,13 @@ impl<'a> Sample<'a> {
     /// entry's, and its fonts those of the entry's other than its own.
     /// It's placed in its text box, scrolled through it as `timing` says
     /// (`Entry::placed`).
-    fn text(&self, entry: &Entry, moment: Moment, timing: (Option<f64>, f64, f64)) -> Option<Text> {
+    fn text(
+        &self,
+        entry: &Entry,
+        marks: &[u8],
+        moment: Moment,
+        timing: (Option<f64>, f64, f64),
+    ) -> Option<Text> {
         let within = |range: Option<(u16, u16)>, at: usize| {
             range.is_some_and(|(first, past)| usize::from(first) <= at && at < usize::from(past))
         };
@@ -223,8 +241,8 @@ impl<'a> Sample<'a> {
                 .peek()
                 .filter(|(range, _)| within(Some(*range), at))
                 .map_or(entry.style, |(_, style)| *style);
-            let blinking = self.blinks.iter().any(|&blink| within(Some(blink), at));
-            if c == '\r' || (moment.out && blinking) {
+            let mark = marks.get(at).copied().unwrap_or(0);
+            if c == '\r' || (moment.out && mark & BLINKING != 0) {
                 continue;
             }
             if !c.is_whitespace() {
@@ -236,7 +254,7 @@ impl<'a> Sample<'a> {
                     .filter(|_| style.font != entry.style.font);
                 font = (style.font, named.map_or(0, |name| text.font(name)));
             }
-            let linked = self.links.iter().any(|&link| within(Some(link), at));
+            let linked = mark & LINKED != 0;
             let color = if linked { LINK } else { style.color >> 8 };
             let mut looks = Span {
                 italic: style.italic,
@@ -270,6 +288,62 @@ impl<'a> Sample<'a> {
             text.size = f32::from(size) / f32::from(entry.style.size);
         }
         Some(text)
+    }
+}
+
+/// A character's mark: it's linked.
+const LINKED: u8 = 1;
+/// A character's mark: it blinks.
+const BLINKING: u8 = 2;
+
+/// A sample's karaoke, sung as time goes on: each moment asked of is no
+/// earlier than the last, so its events are gone through once.
+struct Singing<'a> {
+    events: &'a [[u8; 8]],
+    /// The next event, and when it starts, in seconds.
+    next: usize,
+    from: f64,
+    /// What the events before it sang last.
+    sung: Option<(u16, u16)>,
+    tick: f64,
+    continuous: bool,
+}
+
+impl<'a> Singing<'a> {
+    fn new(karaoke: Option<(u32, &'a [[u8; 8]])>, tick: f64, continuous: bool) -> Self {
+        let (from, events) = karaoke.unwrap_or((0, &[]));
+        Self {
+            events,
+            next: 0,
+            from: f64::from(from) * tick,
+            sung: None,
+            tick,
+            continuous,
+        }
+    }
+
+    /// The characters it highlights `at` seconds from its sample's start:
+    /// those of the event then, or, where it's continuous, all from the
+    /// first up to the last that's been sung or is.
+    fn at(&mut self, at: f64) -> Option<(u16, u16)> {
+        let continuous = self.continuous;
+        while let Some(sung) = self.events.get(self.next) {
+            let (end, (first, last)) = event(sung);
+            let end = f64::from(end) * self.tick;
+            if at < self.from {
+                break;
+            }
+            // A pause where it sings nothing.
+            let sings =
+                (first < last).then_some(if continuous { (0, last) } else { (first, last) });
+            if at < end {
+                return sings.or(self.sung.filter(|_| continuous));
+            }
+            self.sung = sings.or(self.sung);
+            self.from = end;
+            self.next += 1;
+        }
+        self.sung.filter(|_| continuous)
     }
 }
 
