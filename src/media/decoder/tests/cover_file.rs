@@ -17,7 +17,7 @@ fn found(name: &str, files: &[&str]) -> Option<String> {
 }
 
 #[test]
-fn each_extension_is_a_cover_named_in_any_case() {
+fn each_name_and_extension_is_a_cover_named_in_any_case() {
     for (i, cover) in [
         "cover.jpg",
         "cover.jpeg",
@@ -27,6 +27,10 @@ fn each_extension_is_a_cover_named_in_any_case() {
         "Cover.JPG",
         "COVER.Png",
         "cover.TIFF",
+        "folder.jpg",
+        "folder.png",
+        "Folder.jpeg",
+        "FOLDER.TIF",
     ]
     .into_iter()
     .enumerate()
@@ -39,8 +43,10 @@ fn each_extension_is_a_cover_named_in_any_case() {
 }
 
 #[test]
-fn the_first_extension_of_those_beside_it_is_picked() {
+fn the_first_name_then_extension_of_those_beside_it_is_picked() {
     let files = [
+        "folder.png",
+        "folder.jpg",
         "cover.tiff",
         "cover.tif",
         "cover.png",
@@ -63,7 +69,8 @@ fn other_pictures_and_names_are_no_cover() {
         "cover.gif",
         "cover.webp",
         "cover",
-        "folder.jpg",
+        "folder.gif",
+        "folders.jpg",
         "front.png",
         "covers.jpg",
         "my cover.jpg",

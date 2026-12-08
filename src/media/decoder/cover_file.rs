@@ -1,5 +1,6 @@
 //! Cover art kept beside a sound file, as music folders often have it:
-//! `cover.jpg`, `.jpeg`, `.png`, `.tif` or `.tiff`, named in any case. It
+//! `cover.jpg`, `.jpeg`, `.png`, `.tif` or `.tiff`, else `folder.jpg` and
+//! the rest, named in any case. It
 //! shows for a file with no picture of its own: neither cover art in its
 //! tags, FFmpeg's or one it passes over in an MP4's (`cover_tag`), nor
 //! video. Those are looked for, and decoded, on a thread of their own, as
@@ -20,8 +21,9 @@ use super::video::VideoDecoder;
 use super::{Shared, Source, StreamInfo, open_input};
 use crate::media::source::is_file;
 
-/// What a cover file is called, before its extension.
-const NAME: &str = "cover";
+/// What a cover file can be called, before its extension, the one picked
+/// first first.
+const NAMES: &[&str] = &["cover", "folder"];
 
 /// The extensions a cover file can have, the one picked first first.
 const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
@@ -69,8 +71,8 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option
     }
 }
 
-/// The cover file beside `file`, if any: of those, the one whose extension
-/// comes first in `EXTENSIONS`.
+/// The cover file beside `file`, if any: of those, the one whose name comes
+/// first in `NAMES`, then whose extension comes first in `EXTENSIONS`.
 pub(super) fn find(file: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(file.parent()?).ok()?;
     entries
@@ -78,10 +80,13 @@ pub(super) fn find(file: &Path) -> Option<PathBuf> {
         .filter_map(|entry| {
             let name = entry.file_name();
             let (stem, extension) = name.to_str()?.rsplit_once('.')?;
-            let rank = EXTENSIONS
+            let named = NAMES
+                .iter()
+                .position(|known| stem.eq_ignore_ascii_case(known))?;
+            let extended = EXTENSIONS
                 .iter()
                 .position(|known| extension.eq_ignore_ascii_case(known))?;
-            stem.eq_ignore_ascii_case(NAME).then_some((rank, entry))
+            Some(((named, extended), entry))
         })
         .filter(|(_, entry)| is_file(entry))
         .map(|(rank, entry)| (rank, entry.path()))

@@ -154,7 +154,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#building).
   `Movie.en.srt`, `Movie.English.forced.ass`, also in a `Subs` or
   `Subtitles` folder.
 - **Cover art**: a sound file's own, else `cover.jpg` or `cover.png`
-  beside it.
+  beside it, or `folder.jpg` or `folder.png`.
 - **Settings** are in `~/Library/Application Support/plays/settings.json`
   on macOS and `~/.config/plays/settings.json` on Linux.
 - **One Plays at a time**: `plays FILE…` hands files to the one running.
