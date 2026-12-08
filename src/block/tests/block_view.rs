@@ -507,11 +507,21 @@ fn a_stream_says_it_waits_only_while_it_plays(cx: &mut TestAppContext) {
         testing::tick(window, cx);
         shows(cx, "buffering")
     };
+    // Past a second: it can wait at its start too, its first picture up,
+    // the stream's first half on its way.
+    let played = |cx: &VisualTestContext| {
+        window
+            .read_with(cx, |player_window, cx| {
+                (player_window.players().first())
+                    .is_some_and(|block| block.read(cx).bar_position() > 1.0)
+            })
+            .unwrap()
+    };
     let start = Instant::now();
     let mut stalled = false;
     while !stalled && start.elapsed() < Duration::from_secs(20) {
         std::thread::sleep(Duration::from_millis(20));
-        stalled = says(&mut cx);
+        stalled = says(&mut cx) && played(&cx);
     }
     assert!(stalled, "it plays till the server stops, then says so");
 
