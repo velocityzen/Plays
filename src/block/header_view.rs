@@ -81,8 +81,9 @@ impl BlockHeaderView {
                     .items_center()
                     .gap_1()
                     .pl_3()
-                    // As far from the right edge as from the top, which
-                    // lines the buttons up with the traffic lights.
+                    // As far from the right edge as from the top, as the
+                    // traffic lights are from the left
+                    // (`PLAYER_TRAFFIC_LIGHTS`).
                     .pr_2()
                     .pt_2()
                     .pb_4()

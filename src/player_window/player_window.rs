@@ -31,7 +31,7 @@ use crate::settings::{AudioDevice, OverVideo, Settings, VideoFit};
 use crate::ui::APP_ID;
 use crate::ui::components::name_sheet::NameSheet;
 use crate::ui::theme;
-use crate::ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
+use crate::ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
 
 /// What a window tells what draws it.
 pub enum PlayerWindowEvent {
@@ -154,26 +154,37 @@ impl PlayerWindow {
         cx: &mut App,
     ) -> Result<PlayerWindowHandle> {
         let window = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id: screen,
-                keep_position,
-                titlebar: Some(TitlebarOptions {
-                    title: Some(TITLE.into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(TRAFFIC_LIGHTS),
-                }),
-                window_min_size: Some(WINDOW_MIN_SIZE),
-                app_id: Some(APP_ID.into()),
-                focus: true,
-                ..Default::default()
-            },
+            Self::options(screen, bounds, keep_position),
             |window, cx| {
                 let player_window = cx.new(|cx| Self::new(window, cx));
                 cx.new(|cx| PlayerWindowView::new(player_window, window, cx))
             },
         )?;
         Ok(PlayerWindowHandle::from(window))
+    }
+
+    /// What a window opens with: at `bounds` on `screen`, kept there if
+    /// `keep_position`, its title bar see-through, the traffic lights
+    /// over it (`PLAYER_TRAFFIC_LIGHTS`).
+    pub(super) fn options(
+        screen: Option<DisplayId>,
+        bounds: Bounds<Pixels>,
+        keep_position: bool,
+    ) -> WindowOptions {
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            display_id: screen,
+            keep_position,
+            titlebar: Some(TitlebarOptions {
+                title: Some(TITLE.into()),
+                appears_transparent: true,
+                traffic_light_position: Some(PLAYER_TRAFFIC_LIGHTS),
+            }),
+            window_min_size: Some(WINDOW_MIN_SIZE),
+            app_id: Some(APP_ID.into()),
+            focus: true,
+            ..Default::default()
+        }
     }
 
     /// What it keeps up with as it's drawn: floating on top, its title and

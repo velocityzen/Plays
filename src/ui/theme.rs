@@ -502,10 +502,18 @@ pub mod layout {
     pub const SCREEN_MARGIN: Size<Pixels> = size(px(48.), px(96.));
     pub const SETTINGS_WINDOW_SIZE: Size<Pixels> = size(px(720.), px(520.));
     pub const SETTINGS_WINDOW_MIN_SIZE: Size<Pixels> = size(px(680.), px(420.));
-    /// Where the macOS traffic lights go in windows without a title bar.
+    /// Where the macOS traffic lights go in the other windows without a
+    /// title bar: Settings, About and the gallery.
     pub const TRAFFIC_LIGHTS: Point<Pixels> = point(px(14.), px(14.));
-    /// The room a bar under the traffic lights leaves on its left.
-    pub const TRAFFIC_LIGHTS_WIDTH: Pixels = px(80.);
+    /// Where they go in player windows: their circles, which AppKit draws a
+    /// point under their buttons' tops, as far in from the window's top
+    /// and left as the ✕ of a block's close button is from its top and
+    /// right.
+    pub const PLAYER_TRAFFIC_LIGHTS: Point<Pixels> = point(px(18.), px(17.));
+    /// The room a block's header leaves on its left under a player window's
+    /// traffic lights: the 60 AppKit draws the three across, from where
+    /// they go, and a little after them.
+    pub const TRAFFIC_LIGHTS_WIDTH: Pixels = px(84.);
     /// The toolbar's height on Linux and Windows (macOS has none), without
     /// the 1px border under it.
     pub const TOOLBAR_HEIGHT: Pixels = px(44.);
