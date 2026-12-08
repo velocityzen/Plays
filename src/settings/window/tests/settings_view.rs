@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
 use gpui::{
-    Bounds, Decorations, Pixels, TestAppContext, Tiling, VisualTestContext, point, px, size,
+    Bounds, Decorations, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext, Tiling,
+    VisualTestContext, point, px, size,
 };
 use parking_lot::Mutex;
 
@@ -27,10 +28,10 @@ use crate::player_window::forget_settings_place;
 use crate::screens;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
 use crate::testing::{
-    self, click, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
+    self, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
 };
 use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
-use crate::ui::theme::settings::{SIDEBAR_WIDTH, TITLE_HEIGHT};
+use crate::ui::theme::settings::{PANE_GAP, SIDEBAR_WIDTH, TITLE_HEIGHT};
 
 #[cfg(target_os = "macos")]
 #[path = "settings_view+macos.rs"]
@@ -1046,6 +1047,68 @@ fn the_pane_title_is_in_line_with_the_traffic_lights_or_on_the_sidebars_first_ro
             "the title's baseline, {title_baseline:?}, the first row's, {row_baseline:?}"
         );
     }
+}
+
+/// Where the first group in the pane showing is, after the child that
+/// scrolls to what keys focus, as it would be unscrolled; and how far the
+/// pane has scrolled down.
+fn first_group(cx: &mut VisualTestContext) -> (Bounds<Pixels>, Pixels) {
+    cx.update(|window, cx| {
+        let view = window.root::<super::SettingsView>().flatten().unwrap();
+        let scroll = &view.read(cx).scroll;
+        (scroll.bounds_for_item(1).unwrap(), -scroll.offset().y)
+    })
+}
+
+#[gpui::test]
+fn the_rows_keep_their_room_under_what_stays_over_them_scrolled_or_not(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-Hotkeys");
+    let title = find(&mut settings, "settings-title");
+    let over = find(&mut settings, "settings-header");
+    let under_title = over.top() - title.bottom();
+
+    // Hotkeys' search, as something is typed in it, and Subtitles' preview.
+    settings.simulate_input("play");
+    settings.run_until_parked();
+    for pane in ["Hotkeys", "Subtitles"] {
+        if pane != "Hotkeys" {
+            click(&mut settings, "pane-Subtitles");
+        }
+        let over = find(&mut settings, "settings-header");
+        let (group, scrolled) = first_group(&mut settings);
+        assert_eq!(scrolled, px(0.), "{pane}: opens at the top");
+        assert_eq!(
+            group.top() - over.bottom(),
+            PANE_GAP,
+            "{pane}: the first group as far under it as the groups are apart"
+        );
+        let middle = find(&mut settings, "settings-pane").center();
+        settings.simulate_event(ScrollWheelEvent {
+            position: middle,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            ..ScrollWheelEvent::default()
+        });
+        settings.run_until_parked();
+        let (group, scrolled) = first_group(&mut settings);
+        assert!(
+            group.top() - scrolled < over.bottom(),
+            "{pane}: scrolled under it"
+        );
+        assert_eq!(
+            find(&mut settings, "settings-pane").top() - over.bottom(),
+            PANE_GAP,
+            "{pane}: cut off as far under it"
+        );
+    }
+
+    // With nothing over them, they start where it would.
+    click(&mut settings, "pane-Playback");
+    assert_eq!(
+        first_group(&mut settings).0.top() - find(&mut settings, "settings-title").bottom(),
+        under_title
+    );
 }
 
 /// The pane showing, in `PANES`.

@@ -813,6 +813,9 @@ pub mod settings {
     /// The pane's title bar, as high as the traffic lights (at
     /// `layout::TRAFFIC_LIGHTS`) are centered in on macOS.
     pub const TITLE_HEIGHT: Pixels = px(42.);
+    /// The room between a pane's groups, and under what stays over them
+    /// as they scroll (Hotkeys' search, Subtitles' preview).
+    pub const PANE_GAP: Pixels = px(20.);
     /// A slider with its value next to it, and the value's width.
     pub const SLIDER_WIDTH: Pixels = px(200.);
     pub const SLIDER_VALUE_WIDTH: Pixels = px(40.);

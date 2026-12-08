@@ -27,7 +27,7 @@ use crate::ui::focus::{self, KeyFocus};
 use crate::ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
 use crate::ui::theme::settings::{
-    SIDEBAR_ROW_HEIGHT, SIDEBAR_TOP, SIDEBAR_TOP_MAC, SIDEBAR_WIDTH, TITLE_HEIGHT,
+    PANE_GAP, SIDEBAR_ROW_HEIGHT, SIDEBAR_TOP, SIDEBAR_TOP_MAC, SIDEBAR_WIDTH, TITLE_HEIGHT,
 };
 use crate::ui::theme::text::TextStyle;
 use crate::ui::theme::{Theme, radius};
@@ -345,6 +345,7 @@ impl Render for SettingsView {
                 SIDEBAR_ROW_HEIGHT - title_lift(&theme, window) * 2.,
             )
         };
+        let header = pane.header(self, &settings, &theme);
         let rows = div()
             // Each pane scrolls on its own and opens at the top.
             .id(pane_id)
@@ -355,9 +356,11 @@ impl Render for SettingsView {
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
-            .gap_5()
+            .gap(PANE_GAP)
             .px_5()
-            .pt_2()
+            // Under what stays over them, the room is the header's, so
+            // they're cut off as far under it as they start.
+            .when(header.is_none(), |rows| rows.pt_2())
             .pb_5()
             .child(focus::reveal_from())
             .children(pane.content(self, &settings, &theme, window, cx))
@@ -391,8 +394,14 @@ impl Render for SettingsView {
                     )
                     .pr(buttons_room(true, window)),
             )
-            .when_some(pane.header(self, &settings, &theme), |this, header| {
-                this.child(div().flex_none().px_5().pt_2().pb_1().child(header))
+            .when_some(header, |this, header| {
+                this.child(
+                    div().flex_none().px_5().pt_2().pb(PANE_GAP).child(
+                        div()
+                            .debug_selector(|| "settings-header".into())
+                            .child(header),
+                    ),
+                )
             })
             .child(rows);
 
