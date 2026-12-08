@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::{Shown, Widths, fitting};
 use crate::api::{self, Invocation};
+use crate::settings::{FileNames, Save, Settings};
 use crate::testing::{self, fixture};
 
 #[gpui::test]
@@ -170,4 +171,53 @@ fn its_names_give_way_what_the_file_is_first_then_the_extension(cx: &mut TestApp
         seen.is_sorted() && !seen.contains(&2) && seen.contains(&3) && seen.contains(&4),
         "as it was given, then cut short, then gone: {seen:?}"
     );
+}
+
+#[gpui::test]
+fn its_names_show_as_settings_say_and_give_way_from_there(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    let set = |cx: &mut VisualTestContext, names, details| {
+        cx.update(|_, cx| {
+            Settings::update(cx, Save::Later, |settings| {
+                settings.file_names = names;
+                settings.file_details = details;
+            });
+        });
+    };
+    let in_turn = |seen: &[usize], stages: &[usize]| {
+        seen.is_sorted() && stages.iter().all(|stage| seen.contains(stage))
+    };
+
+    // Without what the file is: the name, then without its extension.
+    set(&mut cx, FileNames::Full, false);
+    let seen = stages(&mut cx, "clip.mp4", "clip");
+    assert!(
+        in_turn(&seen, &[1, 2, 3, 4]) && !seen.contains(&0),
+        "{seen:?}"
+    );
+
+    // Without its extension, what the file is going first: as stages see
+    // it, the name shown whole is the one without its extension.
+    set(&mut cx, FileNames::NoExtension, true);
+    let seen = stages(&mut cx, "clip", "clip");
+    assert!(in_turn(&seen, &[0, 1, 3, 4]), "{seen:?}");
+    set(&mut cx, FileNames::NoExtension, false);
+    let seen = stages(&mut cx, "clip", "clip");
+    assert!(in_turn(&seen, &[1, 3, 4]) && !seen.contains(&0), "{seen:?}");
+
+    // No name: what the file is alone, as long as it fits.
+    set(&mut cx, FileNames::Off, true);
+    cx.simulate_resize(size(px(900.), px(400.)));
+    assert!(testing::shows(&mut cx, "block-details"), "what the file is");
+    assert!(!testing::shows(&mut cx, "block-title"), "no name");
+    set(&mut cx, FileNames::Off, false);
+    let seen = stages(&mut cx, "clip.mp4", "clip");
+    assert!(seen.iter().all(|&stage| stage == 4), "{seen:?}");
 }

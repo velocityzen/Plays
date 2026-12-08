@@ -19,7 +19,7 @@ use super::block_view::{BlockView, Reveal};
 use super::controls_view::{command_tooltip, measure};
 use crate::media::decoder::MediaInfo;
 use crate::pip;
-use crate::settings::Settings;
+use crate::settings::{FileNames, Settings};
 use crate::ui::components::Button;
 use crate::ui::theme::layout::TRAFFIC_LIGHTS_WIDTH;
 use crate::ui::theme::{Theme, overlay};
@@ -41,7 +41,7 @@ pub struct BlockHeaderView {
 impl BlockHeaderView {
     /// The header of `block`, laid out in its window as `view` is, its
     /// Picture in Picture button lit while the view's in Picture in
-    /// Picture; its title shown as Settings say.
+    /// Picture; its names shown as Settings say.
     pub(super) fn render(
         view: &BlockView,
         block: &Block,
@@ -51,7 +51,8 @@ impl BlockHeaderView {
         cx: &Context<BlockView>,
     ) -> Div {
         let (layout, pip) = (view.layout, view.pip.is_some());
-        let show_titles = cx.global::<Settings>().show_titles;
+        let settings = cx.global::<Settings>();
+        let shown = (settings.file_names, settings.file_details);
         let expanded = if layout.alone {
             window.is_fullscreen()
         } else {
@@ -95,7 +96,7 @@ impl BlockHeaderView {
             .child(render_names(
                 block,
                 info,
-                show_titles,
+                shown,
                 &view.header.room,
                 window,
                 cx,
@@ -145,19 +146,26 @@ impl BlockHeaderView {
 
 /// What the header says `block` plays: its title (or label, which shows
 /// though titles don't, as it was given), where that is in its playlist,
-/// and what it is, as much of them as `room` had space for as it was last
-/// drawn (`fitting`), and all of them until it's drawn.
+/// and what it is, as `names` and whether `with_details` say, as much of
+/// them as `room` had space for as it was last drawn (`fitting`), and all
+/// of them until it's drawn.
 fn render_names(
     block: &Block,
     info: Option<&MediaInfo>,
-    show_titles: bool,
+    (names, with_details): (FileNames, bool),
     room: &Rc<Cell<Option<Pixels>>>,
     window: &Window,
     cx: &Context<BlockView>,
 ) -> Div {
-    let title = (show_titles || block.label().is_some()).then(|| block.header_title());
+    let title = match names {
+        FileNames::Full => Some(block.header_title()),
+        FileNames::NoExtension => Some(block.header_stem().unwrap_or_else(|| block.header_title())),
+        FileNames::Off => block.label().map(|_| block.header_title()),
+    };
     let counter = block.playlist_counter();
-    let details = info.map(details).filter(|details| !details.is_empty());
+    let details = (info.filter(|_| with_details))
+        .map(details)
+        .filter(|details| !details.is_empty());
     let shown = room.get().map_or(Shown::All, |room| {
         let theme = Theme::get(window, cx);
         let width = |text: &str, style| text_width(text, style, &theme, window);

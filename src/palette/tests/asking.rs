@@ -216,15 +216,21 @@ fn a_blocks_tracks_are_picked_from_what_its_window_says_off_first_for_subtitles(
 #[test]
 fn a_settings_value_is_picked_as_settings_offers_it_or_typed_as_it_takes_it() {
     let mut told = Told::default()
-        .setting("show_titles", json!(false))
+        .setting("file_details", json!(false))
         .setting("subtitles.font", json!("Futura"));
     told.fonts = vec!["Avenir".to_owned(), "Futura".to_owned()];
 
-    let titles =
-        chosen(first("app.settings.set", json!({"key": "show_titles"}), &mut told).unwrap());
-    assert_eq!(labels(&titles), ["On", "Off"]);
-    assert_eq!(current(&titles), ["Off"]);
-    assert_eq!(titles[0].args["value"], json!(true));
+    let details = chosen(
+        first(
+            "app.settings.set",
+            json!({"key": "file_details"}),
+            &mut told,
+        )
+        .unwrap(),
+    );
+    assert_eq!(labels(&details), ["On", "Off"]);
+    assert_eq!(current(&details), ["Off"]);
+    assert_eq!(details[0].args["value"], json!(true));
 
     let fonts = chosen(
         first(

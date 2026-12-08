@@ -21,10 +21,10 @@ fn a_copy_written_is_read_back_as_the_same_settings() {
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join(EXPORT_NAME);
     let mut settings = Settings::default();
-    settings.show_titles = !settings.show_titles;
+    settings.file_details = !settings.file_details;
     write_copy(&path, &settings.to_json()).unwrap();
     let read = read_copy(&path).unwrap();
-    assert_eq!(read.show_titles, settings.show_titles);
+    assert_eq!(read.file_details, settings.file_details);
     assert_eq!(read.to_json(), settings.to_json());
 }
 

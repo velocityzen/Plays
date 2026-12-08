@@ -410,9 +410,10 @@ fn a_command_taking_a_value_asks_for_it_typed_until_it_will_do(cx: &mut TestAppC
 #[gpui::test]
 fn a_setting_is_picked_then_its_value_as_settings_offers_them(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
-    let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().show_titles);
+    let shown =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().file_details);
     // Off, so what it is now isn't the first value offered.
-    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.show_titles = false));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.file_details = false));
     open_palette(&mut cx);
     type_in(&mut cx, "change setting");
     press_and_wait(&mut cx, "enter");
@@ -426,10 +427,10 @@ fn a_setting_is_picked_then_its_value_as_settings_offers_them(cx: &mut TestAppCo
             && !settings.contains(&"Each screen's speakers".to_owned()),
         "shortcuts and screens' choices aren't typed here"
     );
-    type_in(&mut cx, "show file names");
+    type_in(&mut cx, "file details");
     assert_eq!(
         listed(window, &cx).first().map(String::as_str),
-        Some("Show file names")
+        Some("File details")
     );
     press_and_wait(&mut cx, "enter");
     assert_eq!(

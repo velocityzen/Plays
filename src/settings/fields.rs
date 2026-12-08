@@ -16,10 +16,11 @@ use crate::media::picture::Tone;
 use crate::media::tracks;
 
 use super::{
-    ControlsVisibility, FloatOnTop, FullScreen, GAMMA_RANGE, JPEG_QUALITY_RANGE, MaxResolution,
-    PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers,
-    ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles, SubtitleArea, SubtitleEdge,
-    SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, Transparency, VideoFit, Visualizer,
+    ControlsVisibility, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE, JPEG_QUALITY_RANGE,
+    MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE,
+    ScreenSpeakers, ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles, SubtitleArea,
+    SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, Transparency, VideoFit,
+    Visualizer,
 };
 
 pub const THEMES: [(ThemeMode, &str); 3] = [
@@ -34,6 +35,12 @@ pub const COLUMNS: [(u32, &str); 5] = [(0, "Auto"), (1, "1"), (2, "2"), (3, "3")
 pub const CONTROLS: [(ControlsVisibility, &str); 2] = [
     (ControlsVisibility::OnHover, "On hover"),
     (ControlsVisibility::Always, "Always"),
+];
+
+pub const FILE_NAMES: [(FileNames, &str); 3] = [
+    (FileNames::Full, "Full"),
+    (FileNames::NoExtension, "No extension"),
+    (FileNames::Off, "Off"),
 ];
 
 pub const PANELS: [(PanelLook, &str); 5] = [
@@ -411,7 +418,13 @@ settings! {
         "Appearance",
         Kind::Choice(|| choices(&super::PANELS)),
     ),
-    SHOW_TITLES = ("show_titles", "Show file names", "Appearance", Kind::Toggle),
+    FILE_NAMES = (
+        "file_names",
+        "File names",
+        "Appearance",
+        Kind::Choice(|| choices(&super::FILE_NAMES)),
+    ),
+    FILE_DETAILS = ("file_details", "File details", "Appearance", Kind::Toggle),
     OVER_VIDEO_CONTROLS = ("over_video.controls", "Show controls", "Appearance", Kind::Toggle),
     OVER_VIDEO_TOP_BAR = ("over_video.top_bar", "Show the top bar", "Appearance", Kind::Toggle),
     OVER_VIDEO_TRACK_SWITCHER = (

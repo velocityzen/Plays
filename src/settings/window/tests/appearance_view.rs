@@ -1,0 +1,32 @@
+use gpui::{TestAppContext, VisualTestContext};
+
+use super::*;
+use crate::settings::FileNames;
+use crate::testing::{self, click, open_settings};
+
+#[gpui::test]
+fn how_much_of_a_files_name_shows_and_its_details_are_picked(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let s = cx.global::<Settings>();
+            (s.file_names, s.file_details)
+        })
+    };
+    click(&mut settings, "pane-Appearance");
+    testing::scroll_to(&mut settings, "file-details");
+    assert_eq!(shown(&mut settings), (FileNames::Full, true), "all of it");
+    let width = settings.update(|window, _| window.viewport_size().width);
+    let last = testing::find(&mut settings, "file-names-Off");
+    assert!(last.right() <= width, "{last:?} in {width:?}");
+    click(&mut settings, "file-names-No extension");
+    assert_eq!(shown(&mut settings), (FileNames::NoExtension, true));
+    click(&mut settings, "file-names-Off");
+    assert_eq!(shown(&mut settings), (FileNames::Off, true));
+    click(&mut settings, "file-details");
+    assert_eq!(shown(&mut settings), (FileNames::Off, false));
+    click(&mut settings, "file-names-Full");
+    click(&mut settings, "file-details");
+    assert_eq!(shown(&mut settings), (FileNames::Full, true));
+}

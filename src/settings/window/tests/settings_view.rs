@@ -375,7 +375,7 @@ fn the_screensaver_turns_off_and_waits_as_long_as_picked(cx: &mut TestAppContext
     let mut settings = open_settings(&mut cx);
     click(&mut settings, "pane-Appearance");
     // Tall enough for its rows, at the foot of the pane.
-    settings.simulate_resize(gpui::size(px(720.), px(1400.)));
+    settings.simulate_resize(gpui::size(px(720.), px(1800.)));
     let saver = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let s = cx.global::<Settings>();

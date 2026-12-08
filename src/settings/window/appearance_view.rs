@@ -69,10 +69,20 @@ impl Pane for AppearancePane {
                             .on_select(|&v, _, cx| set(&setting::PANELS, v, cx)),
                     ),
                     row_for(
-                        &setting::SHOW_TITLES,
-                        None,
-                        Switch::new("titles", s.show_titles)
-                            .on_toggle(|&on, _, cx| set(&setting::SHOW_TITLES, on, cx)),
+                        &setting::FILE_NAMES,
+                        Some(
+                            "In each block's top bar. Short of room, the details go first, \
+                             then the extension, then the name"
+                                .into(),
+                        ),
+                        Segmented::new("file-names", &fields::FILE_NAMES, s.file_names)
+                            .on_select(|&v, _, cx| set(&setting::FILE_NAMES, v, cx)),
+                    ),
+                    row_for(
+                        &setting::FILE_DETAILS,
+                        Some("The picture's size, frame rate and codecs, beside the name".into()),
+                        Switch::new("file-details", s.file_details)
+                            .on_toggle(|&on, _, cx| set(&setting::FILE_DETAILS, on, cx)),
                     ),
                     row_for(
                         &setting::FLOAT_ON_TOP,
@@ -184,3 +194,7 @@ fn full_screen_row(s: &Settings) -> AnyElement {
             .on_select(|&v, _, cx| set(&setting::FULL_SCREEN, v, cx)),
     )
 }
+
+#[cfg(test)]
+#[path = "tests/appearance_view.rs"]
+mod tests;

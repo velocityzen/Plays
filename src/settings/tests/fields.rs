@@ -60,6 +60,11 @@ fn takes_what_the_window_offers() {
     assert!(!set("autoplay", json!(false)).autoplay);
     assert_eq!(set("theme", json!("dark")).theme, ThemeMode::Dark);
     assert_eq!(set("columns", json!(3)).columns, 3);
+    assert_eq!(
+        set("file_names", json!("no_extension")).file_names,
+        FileNames::NoExtension
+    );
+    assert!(!set("file_details", json!(false)).file_details);
     assert_eq!(set("seek_step_seconds", json!(30)).seek_step_seconds, 30);
     let recording = set("live_recording_megabytes", json!(0));
     assert_eq!(

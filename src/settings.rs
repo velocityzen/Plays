@@ -107,6 +107,17 @@ impl MaxResolution {
     }
 }
 
+/// How much of the name of the file it plays a block's top bar shows,
+/// where there's room for it; a label the block was given shows as given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileNames {
+    Full,
+    /// Without its extension.
+    NoExtension,
+    Off,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlsVisibility {
@@ -552,7 +563,10 @@ pub struct Settings {
     /// 0 picks a column count automatically.
     pub columns: u32,
     pub controls: ControlsVisibility,
-    pub show_titles: bool,
+    pub file_names: FileNames,
+    /// What the file is, beside its name in a block's top bar: its
+    /// picture's size, frame rate and codecs.
+    pub file_details: bool,
     pub panels: PanelLook,
     pub over_video: OverVideo,
     pub float_on_top: FloatOnTop,
@@ -616,7 +630,8 @@ impl Default for Settings {
             languages: Languages::default(),
             columns: 0,
             controls: ControlsVisibility::OnHover,
-            show_titles: true,
+            file_names: FileNames::Full,
+            file_details: true,
             panels: PanelLook::Frosted,
             over_video: OverVideo::default(),
             float_on_top: FloatOnTop::Off,
