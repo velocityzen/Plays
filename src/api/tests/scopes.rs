@@ -5,6 +5,7 @@
 //! block's does to one.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use gpui::{App, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Map, Value, json};
@@ -14,6 +15,7 @@ use crate::api::registry::{self, Spec};
 use crate::api::{self, Invocation, Target};
 use crate::block::Block;
 use crate::media::Source;
+use crate::media::tempo::MIN_SPEED;
 use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture};
@@ -251,7 +253,8 @@ impl Case<'_> {
     /// Block commands run on every block first, so that it has something
     /// to change: what it turns on turned off, and the other way round,
     /// subtitles to show forced events of, a delay, speed or picture to set
-    /// back, something playing to pause, and a time to go back from.
+    /// back, something playing to pause, as slowly as it plays, so it's in
+    /// its file still when the last is paused, and a time to go back from.
     fn before(&self) -> Vec<(String, Value)> {
         let step = |name: &str, args: Value| (format!("block.{}.{name}", self.feature), args);
         let mut steps = Vec::new();
@@ -277,7 +280,10 @@ impl Case<'_> {
         match self.name {
             "reset_delay" => steps.push(step("later", Value::Null)),
             "normal_speed" => steps.push(step("faster", Value::Null)),
-            "pause" => steps.push(step("play", Value::Null)),
+            "pause" => {
+                steps.push(step("set_speed", json!({"speed": MIN_SPEED})));
+                steps.push(step("play", Value::Null));
+            }
             "reset_picture" => steps.push(step("rotate_right", Value::Null)),
             "restart" | "seek_backward" | "previous_chapter" | "previous_frame" => {
                 steps.push(step("seek", json!({"time": 1.5})));
@@ -343,6 +349,7 @@ fn state(case: &Case, window: PlayerWindowHandle, block: &Entity<Block>, cx: &mu
             "skip",
             "ended",
             "block.playback.seek",
+            "block.playback.go_to_chapter",
         ] {
             state.remove(moving);
         }
@@ -536,6 +543,29 @@ fn reach(case: &Case, cx: &mut TestAppContext) -> Vec<String> {
         }
     }
     wrong
+}
+
+#[gpui::test]
+fn a_block_playing_on_while_others_are_run_on_is_seen_as_it_was(cx: &mut TestAppContext) {
+    // As long as it may be on a slow machine: past where its file would
+    // end at its own speed, and into its next chapter.
+    let _ = testing::start(cx);
+    let case = Case {
+        feature: "playback",
+        name: "pause",
+    };
+    let windows = world(&case, cx);
+    let played = Instant::now();
+    let before = states(&case, &windows, cx);
+    let chapters = cx.update(|cx| windows[0].read(cx).unwrap().players()[1].clone());
+    // Longer than the file of chapters is, at its own speed.
+    let long = Duration::from_secs_f64(2.1);
+    let on = testing::wait_until(cx, |cx| {
+        played.elapsed() > long && cx.update(|cx| chapters.read(cx).chapter() == Some(1))
+    });
+    assert!(on, "the file of chapters played into its second chapter");
+    let now = states(&case, &windows, cx);
+    assert!(now == before, "{}", differences(&before, &now));
 }
 
 /// Where `now` isn't as `expected`, block by block.
