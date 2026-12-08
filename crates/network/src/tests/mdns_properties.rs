@@ -1,0 +1,127 @@
+use std::collections::HashSet;
+
+use hegel::TestCase;
+use hegel::generators as gs;
+
+use super::tests::{Named, record};
+use super::*;
+
+/// A directory as records are resolved, again or at other addresses,
+/// removed, and sent without end at made-up addresses, and how many
+/// devices its news says there are.
+struct Browsing {
+    directory: Directory<Named>,
+    devices: usize,
+    /// The records sent without end so far.
+    sent: usize,
+}
+
+impl Browsing {
+    /// Take in what `found` says.
+    fn heard(&mut self, found: Vec<Found<String>>) {
+        for found in found {
+            match found {
+                Found::Added(_) => self.devices += 1,
+                Found::Removed(_) => self.devices -= 1,
+                Found::Changed(_) => {}
+            }
+        }
+    }
+
+    /// Whether `fullname`'s record would have to be left out at
+    /// `addresses`, as the most are at one of them already.
+    fn crowded(&self, service: usize, fullname: &str, addresses: &[IpAddr]) -> bool {
+        let records = &self.directory.records[service];
+        !records.contains_key(fullname)
+            && addresses.iter().any(|ip| {
+                records
+                    .values()
+                    .filter(|kept| kept.record.addresses.contains(ip))
+                    .count()
+                    >= MOST_AT_ONE
+            })
+    }
+}
+
+#[hegel::state_machine]
+impl Browsing {
+    /// One of a few devices' records, at one of a few addresses.
+    #[rule]
+    fn resolve(&mut self, tc: TestCase) {
+        let service = tc.draw(gs::integers::<usize>().max_value(1));
+        let n = tc.draw(gs::integers::<u8>().max_value(15));
+        let id = tc.draw(gs::integers::<u8>().max_value(7));
+        let mut record = record(&id.to_string(), &format!("device {n}"));
+        let at = tc.draw(gs::integers::<u8>().max_value(3));
+        record.addresses = vec![IpAddr::from([192, 168, 1, at])];
+        let fullname = format!("{n}.{service}");
+        let crowded = self.crowded(service, &fullname, &record.addresses);
+        let found = self.directory.resolved(service, fullname.clone(), record);
+        self.heard(found);
+        // Kept, however many others are, unless where it is is crowded.
+        assert_eq!(
+            self.directory.records[service].contains_key(&fullname),
+            !crowded
+        );
+    }
+
+    #[rule]
+    fn remove(&mut self, tc: TestCase) {
+        let service = tc.draw(gs::integers::<usize>().max_value(1));
+        let n = tc.draw(gs::integers::<u8>().max_value(15));
+        let found = self.directory.removed(service, &format!("{n}.{service}"));
+        self.heard(found);
+    }
+
+    /// Records sent at made-up addresses, a device's each, as many as are
+    /// kept or more: the same again, or new.
+    #[rule]
+    fn flood(&mut self, tc: TestCase) {
+        let service = tc.draw(gs::integers::<usize>().max_value(1));
+        let again = tc.draw(gs::booleans());
+        let count = tc.draw(
+            gs::integers::<usize>()
+                .min_value(MOST_KEPT)
+                .max_value(MOST_KEPT + 64),
+        );
+        let from = if again { 0 } else { self.sent };
+        for n in from..from + count {
+            let name = format!("flood {n}");
+            let mut record = record(&name, &name);
+            record.addresses = vec![IpAddr::from([10, (n >> 16) as u8, (n >> 8) as u8, n as u8])];
+            let found = self
+                .directory
+                .resolved(service, format!("{name}.{service}"), record);
+            self.heard(found);
+        }
+        self.sent = self.sent.max(from + count);
+    }
+
+    #[invariant]
+    fn keeps_the_most_at_most(&self, _: TestCase) {
+        for records in &self.directory.records {
+            assert!(records.len() <= MOST_KEPT, "{}", records.len());
+        }
+    }
+
+    #[invariant]
+    fn its_news_says_its_devices(&self, _: TestCase) {
+        let devices = self.directory.devices();
+        assert_eq!(devices.len(), self.devices);
+        let ids: HashSet<String> = self.directory.devices.keys().cloned().collect();
+        assert_eq!(ids.len(), devices.len());
+    }
+}
+
+/// Records resolved, removed and sent without end in any order: a record
+/// just resolved is kept but where its address is crowded, the most kept
+/// are kept at most, and what's said is found is what's there.
+#[hegel::test]
+fn a_record_just_resolved_is_kept_however_many_others_are_sent(tc: TestCase) {
+    let browsing = Browsing {
+        directory: Directory::default(),
+        devices: 0,
+        sent: 0,
+    };
+    hegel::stateful::machine(browsing).run(tc);
+}

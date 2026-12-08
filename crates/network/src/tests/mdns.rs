@@ -2,7 +2,7 @@ use super::*;
 
 /// Devices that are a name, made from one record of the first type, or
 /// one of the second if there's none of the first.
-struct Named;
+pub(super) struct Named;
 
 impl Protocol for Named {
     type Device = String;
@@ -26,7 +26,7 @@ impl Protocol for Named {
 const FIRST: usize = 0;
 const SECOND: usize = 1;
 
-fn record(id: &str, name: &str) -> Record {
+pub(super) fn record(id: &str, name: &str) -> Record {
     Record {
         instance: name.into(),
         addresses: vec!["fe80::1".parse().unwrap(), "192.168.1.20".parse().unwrap()],
@@ -83,27 +83,39 @@ fn record_at(n: usize, id: &str, name: &str) -> Record {
 }
 
 #[test]
-fn records_past_the_most_kept_are_left_out() {
+fn past_the_most_kept_the_record_resolved_longest_ago_makes_room() {
     let mut directory = Directory::<Named>::default();
     for n in 0..MOST_KEPT {
         let name = n.to_string();
         directory.resolved(FIRST, format!("{name}.1"), record_at(n, &name, &name));
     }
     assert_eq!(directory.devices().len(), MOST_KEPT);
-    assert_eq!(
-        directory.resolved(FIRST, "new.1".into(), record("new", "New")),
-        []
-    );
-    assert_eq!(directory.devices().len(), MOST_KEPT);
-    // One kept is resolved again as ever, and another type has room.
+    // As ones kept are resolved again, as ones sent without end are, a
+    // device that comes later takes the place of the one resolved
+    // longest ago.
     assert_eq!(
         directory.resolved(FIRST, "0.1".into(), record_at(0, "0", "Renamed")),
         [Found::Changed("Renamed".into())]
     );
     assert_eq!(
-        directory.resolved(SECOND, "new.2".into(), record("new", "New")),
-        [Found::Added("New".into())]
+        directory.resolved(FIRST, "new.1".into(), record("new", "New")),
+        [Found::Removed("1".into()), Found::Added("New".into())]
     );
+    assert_eq!(directory.devices().len(), MOST_KEPT);
+    assert_eq!(
+        directory.resolved(
+            FIRST,
+            "later.1".into(),
+            record_at(MOST_KEPT, "later", "Later")
+        ),
+        [Found::Removed("2".into()), Found::Added("Later".into())]
+    );
+    // Another type has room of its own.
+    assert_eq!(
+        directory.resolved(SECOND, "new.2".into(), record("other", "Other")),
+        [Found::Added("Other".into())]
+    );
+    assert_eq!(directory.records[FIRST].len(), MOST_KEPT);
 }
 
 #[test]

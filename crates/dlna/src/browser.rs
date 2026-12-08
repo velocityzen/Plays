@@ -40,8 +40,15 @@ const TICK: Duration = Duration::from_millis(250);
 #[cfg(test)]
 const TICK: Duration = Duration::from_millis(10);
 
-/// The most renderers kept; adverts for others are let be until some go.
+/// The most renderers kept: past it, the one heard from longest ago makes
+/// room for a new one, so adverts sent without end can't keep out a
+/// renderer switched on later.
 const MOST_KEPT: usize = 256;
+/// The most renderers kept at any one address: past it, adverts of others
+/// there are let be, so one host giving many UDNs can't fill the room
+/// others need. A host with many IPv6 addresses still can, for a while,
+/// till those heard from longest ago make room.
+const MOST_AT_ONE: usize = 16;
 /// How many descriptions are read at once, and how many more may wait.
 const DESCRIBERS: usize = 4;
 const WAITING: usize = 64;
@@ -52,8 +59,9 @@ const MINUTE: Duration = Duration::from_secs(60);
 /// for how long.
 const FAILS: u32 = 3;
 const REST: Duration = Duration::from_secs(10 * 60);
-/// The most addresses remembered; others aren't described until some are
-/// forgotten.
+/// The most addresses remembered: past it, the one asked of longest ago is
+/// forgotten, so adverts pointing at addresses without end can't keep a
+/// renderer switched on later from being described.
 const MOST_ADDRESSES: usize = 4 * MOST_KEPT;
 
 /// A change in what's found: a renderer added, or its description
@@ -67,6 +75,8 @@ struct Entry {
     /// When it was first heard of: of those claiming a UDN, the first
     /// heard of is the one that's kept by it once the one before lapses.
     heard: Instant,
+    /// When it was last heard of.
+    last: Instant,
     location: String,
     /// Where its adverts came from, as `location` says: a byebye is taken
     /// only from there.
@@ -103,6 +113,8 @@ fn claimed(udn: &str, address: IpAddr) -> String {
 struct Directory {
     entries: HashMap<String, Entry>,
     addresses: Addresses,
+    /// What's gone to make room for others, to be told.
+    made_room: Vec<Found>,
 }
 
 /// What's been asked of an address descriptions are read from.
@@ -150,9 +162,16 @@ impl Addresses {
         }
         if !self.0.contains_key(&address) && self.0.len() >= MOST_ADDRESSES {
             self.forget(now);
-            if self.0.len() >= MOST_ADDRESSES {
-                log::debug!("dlna: {MOST_ADDRESSES} addresses described; not {address}");
-                return false;
+            let oldest = self
+                .0
+                .iter()
+                .min_by_key(|(_, at)| at.asked.back().copied())
+                .map(|(address, _)| *address);
+            if self.0.len() >= MOST_ADDRESSES
+                && let Some(oldest) = oldest
+            {
+                log::debug!("dlna: {MOST_ADDRESSES} addresses described; {oldest} forgotten");
+                self.0.remove(&oldest);
             }
         }
         let at = self.0.entry(address).or_default();
@@ -229,10 +248,10 @@ impl Directory {
     /// needed.
     fn alive(&mut self, advert: &Advert, now: Instant) -> Option<Described> {
         let expires = now + advert.max_age;
-        let full = self.entries.len() >= MOST_KEPT;
         let key = self.kept_as(advert, now)?;
         match self.entries.get_mut(&key) {
             Some(entry) => {
+                entry.last = now;
                 entry.expires = entry.expires.max(expires);
                 if !advert.is_renderer() {
                     return None;
@@ -255,19 +274,27 @@ impl Directory {
                 entry.location_expires = expires;
                 Some((key, advert.location.clone()))
             }
-            None if advert.is_renderer() && full => {
-                log::debug!("dlna: {MOST_KEPT} renderers kept; not {key}");
-                None
-            }
             None if advert.is_renderer() => {
+                // But on loopback, which can't be heard from off this
+                // computer.
+                let from = address_of(&advert.location);
+                let there = self.entries.values().filter(|entry| entry.from == from);
+                if from.is_some_and(|from| !from.is_loopback()) && there.count() >= MOST_AT_ONE {
+                    log::debug!("dlna: {MOST_AT_ONE} renderers at {from:?}; not {key}");
+                    return None;
+                }
                 if !self.addresses.may_describe(&advert.location, now) {
                     return None;
+                }
+                if self.entries.len() >= MOST_KEPT {
+                    self.make_room();
                 }
                 self.entries.insert(
                     key.clone(),
                     Entry {
                         udn: advert.udn.clone(),
                         heard: now,
+                        last: now,
                         location: advert.location.clone(),
                         from: address_of(&advert.location),
                         location_expires: expires,
@@ -327,6 +354,20 @@ impl Directory {
                 self.entries.remove(key);
             }
             None => {}
+        }
+    }
+
+    /// The renderer heard from longest ago gone, to make room for another.
+    fn make_room(&mut self) {
+        let oldest = self
+            .entries
+            .iter()
+            .min_by_key(|(_, entry)| entry.last)
+            .map(|(key, _)| key.clone());
+        if let Some(oldest) = oldest {
+            log::debug!("dlna: {MOST_KEPT} renderers kept; {oldest} makes room");
+            let found = self.byebye(&oldest);
+            self.made_room.extend(found);
         }
     }
 
@@ -530,15 +571,20 @@ fn describers(inputs: &mpsc::Sender<Input>) -> io::Result<mpsc::SyncSender<Descr
 }
 
 /// Have `advert`'s description read if it needs to be, or, with too many
-/// waiting already, forget it until it's heard from again.
-fn ask_for(directory: &mut Directory, describe: &mpsc::SyncSender<Described>, advert: &Advert) {
-    let Some((key, location)) = directory.alive(advert, Instant::now()) else {
-        return;
-    };
-    if let Err(err) = describe.try_send((key.clone(), location)) {
+/// waiting already, forget it until it's heard from again; and say what's
+/// gone to make room for it.
+fn ask_for(
+    directory: &mut Directory,
+    describe: &mpsc::SyncSender<Described>,
+    advert: &Advert,
+) -> Vec<Found> {
+    if let Some((key, location)) = directory.alive(advert, Instant::now())
+        && let Err(err) = describe.try_send((key.clone(), location))
+    {
         log::debug!("dlna: {key} not described now: {err}");
         directory.forget(&key);
     }
+    std::mem::take(&mut directory.made_room)
 }
 
 impl Browsing {
@@ -608,7 +654,13 @@ impl Browsing {
     fn heard(&self, message: Message, from: IpAddr) {
         let mut directory = lock(&self.directory);
         match message {
-            Message::Alive(advert) => ask_for(&mut directory, &self.describe, &advert),
+            Message::Alive(advert) => {
+                let found = ask_for(&mut directory, &self.describe, &advert);
+                drop(directory);
+                for found in found {
+                    self.tell(found);
+                }
+            }
             Message::Byebye { udn, .. } => {
                 let found = directory.byebye_from(&udn, from);
                 drop(directory);
@@ -860,6 +912,9 @@ impl Drop for Browser {
     }
 }
 
+#[cfg(test)]
+#[path = "tests/browser_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/browser.rs"]
 mod tests;

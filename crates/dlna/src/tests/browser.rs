@@ -2,7 +2,7 @@ use super::*;
 use crate::device::Service;
 use crate::ssdp::LONGEST_AGE;
 
-fn advert(udn: &str, kind: &str) -> Advert {
+pub(super) fn advert(udn: &str, kind: &str) -> Advert {
     Advert {
         udn: udn.into(),
         kind: kind.into(),
@@ -24,7 +24,7 @@ fn asks(directory: &mut Directory, advert: &Advert, now: Instant) -> Option<Stri
     directory.alive(advert, now).map(|(_, location)| location)
 }
 
-fn device(name: &str) -> Device {
+pub(super) fn device(name: &str) -> Device {
     Device {
         id: format!("uuid:{name}"),
         name: name.into(),
@@ -43,20 +43,57 @@ fn device(name: &str) -> Device {
 }
 
 #[test]
-fn no_more_renderers_are_kept_than_the_most() {
+fn past_the_most_kept_the_renderer_heard_from_longest_ago_makes_room() {
     let mut directory = Directory::default();
     let now = Instant::now();
-    let tvs: Vec<_> = (0..=MOST_KEPT).map(renderer_at).collect();
-    for tv in &tvs[..MOST_KEPT] {
-        assert!(asks(&mut directory, tv, now).is_some());
+    let tvs: Vec<_> = (0..=MOST_KEPT + 1).map(renderer_at).collect();
+    for (n, tv) in tvs[..MOST_KEPT].iter().enumerate() {
+        let heard = now + Duration::from_millis(n as u64);
+        assert!(asks(&mut directory, tv, heard).is_some());
     }
+    directory.described("uuid:tv-1", &tvs[1].location, Ok(device("tv-1")));
+    // As those kept are heard from again, as adverts sent without end
+    // are, one switched on later takes the place of the one heard from
+    // longest ago.
+    let later = |seconds| now + Duration::from_secs(seconds);
+    asks(&mut directory, &tvs[0], later(1));
     let one_more = &tvs[MOST_KEPT];
-    assert_eq!(asks(&mut directory, one_more, now), None, "one too many");
+    assert!(asks(&mut directory, one_more, later(2)).is_some());
     assert_eq!(directory.entries.len(), MOST_KEPT);
+    assert!(directory.entries.contains_key("uuid:tv-0"));
+    assert!(!directory.entries.contains_key("uuid:tv-1"));
+    assert_eq!(
+        std::mem::take(&mut directory.made_room),
+        [Found::Removed(device("tv-1"))]
+    );
+    assert!(asks(&mut directory, &tvs[MOST_KEPT + 1], later(3)).is_some());
+    assert!(!directory.entries.contains_key("uuid:tv-2"));
+}
+
+#[test]
+fn renderers_at_one_address_past_the_most_there_are_let_be() {
+    let mut directory = Directory::default();
+    let now = Instant::now();
+    // As many as may be described there in the minutes it takes.
+    let minute = |n: usize| now + MINUTE * u32::try_from(n / DESCRIBED_A_MINUTE).unwrap();
+    let at = |n: usize| Advert {
+        location: format!("http://192.0.2.20/{n}.xml"),
+        ..advert(&format!("uuid:tv-{n}"), MEDIA_RENDERER)
+    };
+    for n in 0..MOST_AT_ONE {
+        assert!(asks(&mut directory, &at(n), minute(n)).is_some(), "{n}");
+    }
+    let then = minute(MOST_AT_ONE + DESCRIBED_A_MINUTE);
+    let one_more = at(MOST_AT_ONE);
+    assert_eq!(asks(&mut directory, &one_more, then), None, "one too many");
+    assert!(
+        asks(&mut directory, &renderer_at(1), then).is_some(),
+        "elsewhere"
+    );
     directory.byebye("uuid:tv-0");
     assert!(
-        asks(&mut directory, one_more, now).is_some(),
-        "once one goes"
+        asks(&mut directory, &one_more, then).is_some(),
+        "once one there goes"
     );
 }
 
@@ -574,32 +611,35 @@ fn an_address_whose_descriptions_keep_failing_is_let_be() {
     );
 }
 
-/// Only so many addresses are remembered; another isn't described till
-/// some are forgotten, once there's nothing to remember of them.
+/// Only so many addresses are remembered; past that, the one asked of
+/// longest ago is forgotten for another, and each once there's nothing
+/// to remember of it.
 #[test]
-fn only_so_many_addresses_are_remembered() {
+fn past_the_most_addresses_the_one_asked_of_longest_ago_is_forgotten() {
     let mut directory = Directory::default();
     let now = Instant::now();
     let failed = || Err(crate::Error::protocol("no"));
     for n in 0..MOST_ADDRESSES {
         let tv = renderer_at(n);
-        assert!(asks(&mut directory, &tv, now).is_some(), "{}", tv.location);
+        let asked = now + Duration::from_millis(n as u64);
+        assert!(
+            asks(&mut directory, &tv, asked).is_some(),
+            "{}",
+            tv.location
+        );
         directory.described(&tv.udn, &tv.location, failed());
     }
     assert!(directory.entries.is_empty(), "none could be described");
+    // As forged adverts pointing anywhere would have it, one switched on
+    // later is still described.
+    let then = now + Duration::from_secs(2);
     let one_more = renderer_at(MOST_ADDRESSES);
-    assert_eq!(asks(&mut directory, &one_more, now), None, "one too many");
-    assert_eq!(
-        asks(&mut directory, &one_more, now + MINUTE),
-        None,
-        "failing ones remembered"
-    );
-    assert!(
-        asks(&mut directory, &one_more, now + REST).is_some(),
-        "once forgotten"
-    );
-    directory.expire(now + REST);
-    assert_eq!(directory.addresses.0.len(), 1);
+    assert!(asks(&mut directory, &one_more, then).is_some());
+    assert_eq!(directory.addresses.0.len(), MOST_ADDRESSES);
+    let first = IpAddr::from([10, 0, 0, 0]);
+    assert!(!directory.addresses.0.contains_key(&first));
+    directory.expire(then + REST);
+    assert!(directory.addresses.0.is_empty(), "forgotten in time");
 }
 
 /// A byebye is taken only from where the renderer's adverts came from, as

@@ -18,8 +18,10 @@ use mdns_sd::{ServiceDaemon, ServiceEvent, instance_name_unescaped};
 
 use crate::{Found, lock};
 
-/// The most records of a type kept: past it, new ones are left out, so a
-/// network sending without end can't fill memory.
+/// The most records of a type kept: past it, the one resolved longest ago
+/// makes room for a new one, so a network sending without end can't fill
+/// memory, nor records it keeps sending keep out a device that comes
+/// later.
 const MOST_KEPT: usize = 256;
 /// The most records of a type kept at any one address: past it, new ones
 /// there are left out, so one host claiming many can't fill the room
@@ -146,11 +148,8 @@ impl<P: Protocol> Directory<P> {
         else {
             return Vec::new();
         };
+        let mut made_room = None;
         if !records.contains_key(&fullname) {
-            if records.len() >= MOST_KEPT {
-                log::debug!("{}: {MOST_KEPT} records kept; not {fullname}", P::NAME);
-                return Vec::new();
-            }
             let at = |ip: &IpAddr| {
                 records
                     .values()
@@ -160,6 +159,17 @@ impl<P: Protocol> Directory<P> {
             if let Some(ip) = record.addresses.iter().find(|ip| at(ip) >= MOST_AT_ONE) {
                 log::debug!("{}: {MOST_AT_ONE} records at {ip}; not {fullname}", P::NAME);
                 return Vec::new();
+            }
+            if records.len() >= MOST_KEPT {
+                let oldest = records
+                    .iter()
+                    .min_by_key(|(_, kept)| kept.newest)
+                    .map(|(name, _)| name.clone());
+                made_room = oldest.and_then(|name| {
+                    log::debug!("{}: {MOST_KEPT} records kept; {name} makes room", P::NAME);
+                    let kept = records.remove(&name)?;
+                    P::id(service, &kept.record)
+                });
             }
         }
         self.resolutions += 1;
@@ -177,9 +187,12 @@ impl<P: Protocol> Directory<P> {
             },
         );
         let mut found = Vec::new();
-        // A record that now names another device leaves the one before.
-        if let Some(old) = before.filter(|old| *old != id) {
-            found.extend(self.refresh(&old));
+        // The device of the record that made room, and the one a record
+        // that now names another leaves.
+        for old in [made_room, before] {
+            if let Some(old) = old.filter(|old| *old != id) {
+                found.extend(self.refresh(&old));
+            }
         }
         found.extend(self.refresh(&id));
         found
@@ -423,6 +436,9 @@ fn watch<P: Protocol>(
     }
 }
 
+#[cfg(test)]
+#[path = "tests/mdns_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/mdns.rs"]
 mod tests;
