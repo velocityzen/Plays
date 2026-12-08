@@ -589,6 +589,12 @@ pub struct Settings {
     pub full_screen: FullScreen,
     /// Cover the other screens in black while a window is full screen.
     pub black_out_screens: bool,
+    /// Launched with nothing to open, Plays opens an empty window; else
+    /// none, till something opens one.
+    pub empty_window_at_launch: bool,
+    /// Closing the last player window quits Plays; else it keeps running
+    /// with no window open.
+    pub quit_with_last_window: bool,
     /// An empty window left alone in front for `screensaver_minutes` fades
     /// its buttons out and bounces its logo off its edges.
     pub screensaver: bool,
@@ -655,6 +661,8 @@ impl Default for Settings {
             float_on_top: FloatOnTop::Off,
             full_screen: FullScreen::OwnSpace,
             black_out_screens: false,
+            empty_window_at_launch: true,
+            quit_with_last_window: true,
             screensaver: true,
             screensaver_minutes: 5,
             sdr_gamma: 1.0,

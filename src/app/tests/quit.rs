@@ -3,13 +3,21 @@
 use std::fs;
 use std::path::Path;
 
-use gpui::TestAppContext;
+use gpui::{App, TestAppContext};
 
-use super::{AudioEngine, keep_progress, set_up};
+use super::{
+    AudioEngine, keep_progress, open_at_launch, quit_with_last_window, reopened, set_up,
+    set_up_for_tests,
+};
 use crate::files::Folder;
+use crate::media::Source;
+use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::progress::{self, Note, Progress};
-use crate::settings::Settings;
+use crate::settings::window::SettingsView;
+use crate::settings::{Save, Settings};
+use crate::testing::fixture;
 use crate::ui::fade::Fades;
+use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::theme::motion::{FADE_IN, FADE_OUT};
 
 /// Its panels, menus and tooltips fade in and out as it starts.
@@ -45,4 +53,85 @@ fn places_waiting_are_written_as_the_app_quits(cx: &mut TestAppContext) {
     cx.quit();
     let saved = fs::read_to_string(folder.file("progress.json").unwrap()).unwrap();
     assert!(saved.contains("movie.mkv"), "{saved}");
+}
+
+/// The player windows open, and how many files each plays.
+fn windows(cx: &mut TestAppContext) -> Vec<usize> {
+    cx.run_until_parked();
+    cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(PlayerWindowHandle::of)
+            .filter_map(|window| window.read(cx).ok().map(|w| w.players().len()))
+            .collect()
+    })
+}
+
+fn close(window: PlayerWindowHandle, cx: &mut TestAppContext) {
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+}
+
+fn close_all(cx: &mut TestAppContext) {
+    let all = cx.update(|cx| {
+        (cx.windows().into_iter())
+            .filter_map(PlayerWindowHandle::of)
+            .collect::<Vec<_>>()
+    });
+    for window in all {
+        close(window, cx);
+    }
+}
+
+fn set(cx: &mut TestAppContext, change: impl FnOnce(&mut Settings)) {
+    cx.update(|cx| Settings::update(cx, Save::Later, change));
+}
+
+#[gpui::test]
+fn launched_with_nothing_to_open_an_empty_window_opens_as_settings_say(cx: &mut TestAppContext) {
+    cx.update(set_up_for_tests);
+    cx.update(|cx| open_at_launch(Vec::new(), cx));
+    assert_eq!(windows(cx), [0], "an empty window");
+    close_all(cx);
+
+    set(cx, |s| s.empty_window_at_launch = false);
+    cx.update(|cx| open_at_launch(Vec::new(), cx));
+    assert_eq!(windows(cx), [0; 0], "none");
+    // Launched to open a file, a window opens for it, whatever they say.
+    let clip = Source::File(fixture("clip.mp4"));
+    cx.update(|cx| open_at_launch(vec![clip], cx));
+    assert_eq!(windows(cx), [1], "the file's");
+}
+
+#[gpui::test]
+fn closing_the_last_player_window_quits_as_settings_say(cx: &mut TestAppContext) {
+    cx.update(set_up_for_tests);
+    cx.update(quit_with_last_window);
+    let open = |cx: &mut TestAppContext| {
+        cx.update(|cx| PlayerWindow::open_window(WINDOW_SIZE, cx).unwrap())
+    };
+    let (first, second) = (open(cx), open(cx));
+    close(first, cx);
+    assert_eq!(cx.quits(), 0, "another is open");
+    // The Settings window doesn't keep it running.
+    cx.update(SettingsView::open_window);
+    close(second, cx);
+    assert_eq!(cx.quits(), 1, "the last one closed");
+
+    set(cx, |s| s.quit_with_last_window = false);
+    let third = open(cx);
+    close(third, cx);
+    assert_eq!(cx.quits(), 1, "it keeps running");
+}
+
+#[gpui::test]
+fn launched_again_with_no_window_open_it_opens_one(cx: &mut TestAppContext) {
+    cx.update(set_up_for_tests);
+    let launched_again = |cx: &mut TestAppContext| cx.update(|cx: &mut App| reopened(cx));
+    launched_again(cx);
+    assert_eq!(windows(cx), [0], "an empty window");
+    launched_again(cx);
+    assert_eq!(windows(cx), [0], "none more, with one open");
 }

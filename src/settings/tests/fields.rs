@@ -97,6 +97,10 @@ fn takes_what_the_window_offers() {
     assert!(!set("play_next_episode", json!(false)).play_next_episode);
     assert!(Settings::default().next_episode_countdown);
     assert!(!set("next_episode_countdown", json!(false)).next_episode_countdown);
+    assert!(Settings::default().empty_window_at_launch);
+    assert!(!set("empty_window_at_launch", json!(false)).empty_window_at_launch);
+    assert!(Settings::default().quit_with_last_window);
+    assert!(!set("quit_with_last_window", json!(false)).quit_with_last_window);
     assert_eq!(set("master_volume", json!(0.25)).master_volume, 0.25);
     assert_eq!(
         set("music_mode.visualizer", json!("none"))

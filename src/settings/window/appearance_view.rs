@@ -103,7 +103,7 @@ impl Pane for AppearancePane {
                 ]
                 .into_iter()
                 .chain(cfg!(target_os = "macos").then(|| full_screen_row(s)))
-                .chain([black_out_row(s)])
+                .chain([black_out_row(s), launch_row(s), quit_row(s)])
                 .collect(),
             ),
             group(Some("Over the video"), over_video_rows(s)),
@@ -187,6 +187,41 @@ fn black_out_row(s: &Settings) -> AnyElement {
         ),
         Switch::new("black-out", s.black_out_screens)
             .on_toggle(|&on, _, cx| set(&setting::BLACK_OUT_SCREENS, on, cx)),
+    )
+}
+
+/// An empty window as Plays launches with nothing to open, or none.
+fn launch_row(s: &Settings) -> AnyElement {
+    row_for(
+        &setting::EMPTY_WINDOW_AT_LAUNCH,
+        Some(
+            if cfg!(target_os = "macos") {
+                "Off, a window opens with the first file, or from the Dock or the menu bar"
+            } else {
+                "Off, a window opens with the first file, or as Plays is launched again"
+            }
+            .into(),
+        ),
+        Switch::new("empty-window-at-launch", s.empty_window_at_launch)
+            .on_toggle(|&on, _, cx| set(&setting::EMPTY_WINDOW_AT_LAUNCH, on, cx)),
+    )
+}
+
+/// Quitting as the last player window closes, or running on with none.
+fn quit_row(s: &Settings) -> AnyElement {
+    row_for(
+        &setting::QUIT_WITH_LAST_WINDOW,
+        Some(
+            if cfg!(target_os = "macos") {
+                "Off, Plays keeps running with no window open, till it's quit"
+            } else {
+                "Off, Plays keeps running with no window open, for the command line, till \
+                 it's quit"
+            }
+            .into(),
+        ),
+        Switch::new("quit-with-last-window", s.quit_with_last_window)
+            .on_toggle(|&on, _, cx| set(&setting::QUIT_WITH_LAST_WINDOW, on, cx)),
     )
 }
 

@@ -43,3 +43,27 @@ fn the_block_in_front_is_picked(cx: &mut TestAppContext) {
     click(&mut settings, "front-block-Under the mouse");
     assert_eq!(front(&mut settings), FrontBlock::UnderMouse);
 }
+
+#[gpui::test]
+fn an_empty_window_at_launch_and_quitting_with_the_last_are_turned_off_and_on(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let on = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let s = cx.global::<Settings>();
+            (s.empty_window_at_launch, s.quit_with_last_window)
+        })
+    };
+    click(&mut settings, "pane-Appearance");
+    testing::scroll_to(&mut settings, "quit-with-last-window");
+    assert_eq!(on(&mut settings), (true, true), "as it was");
+    click(&mut settings, "empty-window-at-launch");
+    assert_eq!(on(&mut settings), (false, true));
+    click(&mut settings, "quit-with-last-window");
+    assert_eq!(on(&mut settings), (false, false));
+    click(&mut settings, "empty-window-at-launch");
+    click(&mut settings, "quit-with-last-window");
+    assert_eq!(on(&mut settings), (true, true));
+}

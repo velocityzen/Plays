@@ -69,7 +69,8 @@ fn main() {
     let (opened, opened_rx) = futures::channel::mpsc::unbounded();
     app.on_open_urls(move |urls| {
         opened.unbounded_send(urls).ok();
-    });
+    })
+    .on_reopen(app::reopened);
     app.run(move |cx| {
         app::run(cx, settings, sources, opened_rx, listener);
         #[cfg(feature = "smoke")]

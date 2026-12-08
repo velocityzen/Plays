@@ -368,6 +368,12 @@ impl TestAppContext {
         self.test_platform.activations.get()
     }
 
+    /// Plays: how many times the app was asked to quit with `cx.quit()`
+    /// during this test, which the test platform doesn't do.
+    pub fn quits(&self) -> usize {
+        self.test_platform.quits.get()
+    }
+
     /// Plays: how many times the menu bar was set.
     pub fn menus_set(&self) -> usize {
         self.test_platform.menus_set.get()

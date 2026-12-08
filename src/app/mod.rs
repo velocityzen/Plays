@@ -72,16 +72,8 @@ pub fn run(
     blackout::watch(cx);
     screens::watch(cx);
 
-    let window = PlayerWindow::open_first_window(cx).expect("opening the first window");
+    open_at_launch(sources, cx);
     save_place_on_quit(cx);
-
-    if !sources.is_empty() {
-        window
-            .update(cx, |player_window, _, cx| {
-                player_window.open_sources(sources, cx)
-            })
-            .ok();
-    }
     open_from_system(cx, opened);
     if let Some(path) = api::socket::path() {
         api::socket::serve(path, listener, cx);
@@ -91,16 +83,44 @@ pub fn run(
     // knows where its device is.
     keep_progress(cx);
     stop_casts_on_quit(cx);
+    quit_with_last_window(cx);
+    cx.activate(true);
+}
 
-    // Closing the last player window quits, even if the settings window is
-    // still open.
+/// The first window, as Plays launches: one for `sources`, if it was given
+/// any, else an empty one, as Settings say (`empty_window_at_launch`).
+fn open_at_launch(sources: Vec<Source>, cx: &mut App) {
+    if sources.is_empty() && !cx.global::<Settings>().empty_window_at_launch {
+        return;
+    }
+    let window = PlayerWindow::open_first_window(cx).expect("opening the first window");
+    if !sources.is_empty() {
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.open_sources(sources, cx)
+            })
+            .ok();
+    }
+}
+
+/// Closing the last player window quits, even if the Settings window is
+/// still open, as Settings say (`quit_with_last_window`).
+fn quit_with_last_window(cx: &mut App) {
     cx.on_window_closed(|cx| {
-        if api::front_window(cx).is_none() {
+        if cx.global::<Settings>().quit_with_last_window && api::front_window(cx).is_none() {
             cx.quit();
         }
     })
     .detach();
-    cx.activate(true);
+}
+
+/// Plays, running with no window open, launched again from the Dock or
+/// Finder: a new window opens, as one does launched again from the command
+/// line (`api::socket`).
+pub fn reopened(cx: &mut App) {
+    if api::front_window(cx).is_none() {
+        api::dispatch(Invocation::new("window.new"), cx);
+    }
 }
 
 /// What every window needs: `settings`, the audio engine, which `audio`

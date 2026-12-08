@@ -469,6 +469,18 @@ settings! {
         "Appearance",
         Kind::Toggle,
     ),
+    EMPTY_WINDOW_AT_LAUNCH = (
+        "empty_window_at_launch",
+        "Open an empty window at launch",
+        "Appearance",
+        Kind::Toggle,
+    ),
+    QUIT_WITH_LAST_WINDOW = (
+        "quit_with_last_window",
+        "Quit when the last window closes",
+        "Appearance",
+        Kind::Toggle,
+    ),
     SCREENSAVER = ("screensaver", "Screensaver", "Appearance", Kind::Toggle),
     SCREENSAVER_MINUTES = (
         "screensaver_minutes",

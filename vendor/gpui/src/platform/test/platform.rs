@@ -41,6 +41,8 @@ pub(crate) struct TestPlatform {
     pub opened_url: RefCell<Option<String>>,
     /// Plays: how many times the app was brought forward.
     pub(crate) activations: Cell<usize>,
+    /// Plays: how many times the app was asked to quit, for tests.
+    pub(crate) quits: Cell<usize>,
     /// Plays: the menu bar as last set, how many times it was, and what
     /// hears it open and close.
     menus: RefCell<Option<Vec<OwnedMenu>>>,
@@ -141,6 +143,7 @@ impl TestPlatform {
             weak: weak.clone(),
             opened_url: Default::default(),
             activations: Default::default(),
+            quits: Default::default(),
             menus: Default::default(),
             menus_set: Default::default(),
             app_menu_tracking: Default::default(),
@@ -312,7 +315,10 @@ impl Platform for TestPlatform {
         unimplemented!()
     }
 
-    fn quit(&self) {}
+    fn quit(&self) {
+        // Plays: counted, for tests.
+        self.quits.set(self.quits.get() + 1);
+    }
 
     fn restart(&self, _: Option<PathBuf>) {
         //
