@@ -12,6 +12,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use futures::future::{self, Either};
 use gpui::{Bounds, Context, Point, Task, Window};
+use serde_json::{Value, json};
 use subtitles::render::Places;
 use subtitles::{CueContent, Showing};
 
@@ -250,18 +251,16 @@ impl BlockView {
     ) {
         log::debug!("Picture in Picture: {event:?}");
         match event {
-            // Its buttons drive the block as its own do, and a cast with it.
-            PipEvent::SetPlaying(true) => self.block.update(cx, |block, cx| {
-                block.play();
-                cx.notify();
-            }),
-            PipEvent::SetPlaying(false) => self.block.update(cx, |block, cx| {
-                block.pause();
-                cx.notify();
-            }),
-            PipEvent::Skip(seconds) => self
-                .block
-                .update(cx, |block, cx| block.seek_by(seconds, cx)),
+            // Its buttons run the block's commands as its own do, driving
+            // a cast with it.
+            PipEvent::SetPlaying(true) => self.send("block.playback.play", Value::Null, cx),
+            PipEvent::SetPlaying(false) => self.send("block.playback.pause", Value::Null, cx),
+            // As far as its button says, from where the block is: it shows
+            // them for a file, which has an end, never a live stream.
+            PipEvent::Skip(seconds) => {
+                let time = (self.block.read(cx).position() + seconds).max(0.);
+                self.send("block.playback.seek", json!({ "time": time }), cx);
+            }
             PipEvent::Started => {
                 if let Some(session) = &mut self.pip {
                     session.started = true;

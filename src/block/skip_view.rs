@@ -12,6 +12,7 @@ use gpui::prelude::*;
 use gpui::{
     Bounds, Context, Div, MouseButton, Path, PathBuilder, Pixels, Stateful, canvas, div, point, px,
 };
+use serde_json::Value;
 
 use super::block::Block;
 use super::block_view::BlockView;
@@ -38,11 +39,9 @@ impl BlockView {
             } => Some(render_countdown(left, cx)),
             _ => None,
         };
-        let button = note_button(Button::new("skip", skip.label()).ghost()).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.block.update(cx, |block, cx| block.skip(cx));
-            },
-        ));
+        let button = note_button(Button::new("skip", skip.label()).ghost()).on_click(
+            cx.listener(|this, _, _, cx| this.send("block.playback.skip", Value::Null, cx)),
+        );
         div()
             .absolute()
             .right(panel::INSET)
@@ -100,7 +99,7 @@ fn render_countdown(left: f64, cx: &Context<BlockView>) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|style| style.bg(overlay::hover()))
         .on_click(cx.listener(|this, _, _, cx| {
-            this.block.update(cx, |block, cx| block.stay(cx));
+            this.send("block.playback.stay", Value::Null, cx);
         }))
         .child(
             canvas(

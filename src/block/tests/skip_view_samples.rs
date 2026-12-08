@@ -95,9 +95,16 @@ fn a_video_counts_down_to_the_next_file_which_its_cross_calls_off(cx: &mut TestA
     testing::hover(&mut cx, "skip-countdown");
     assert!(testing::shows(&mut cx, "skip-stay"));
     assert!(drawn_in(countdown, &mut cx).0.is_empty());
-    // Clicked, it calls going on off: the button stays, to the end.
+    // Clicked, it calls going on off, running the command a key or a
+    // script does: the button stays, to the end.
+    cx.update(|_, cx| crate::api::record(cx));
     testing::click(&mut cx, "skip-countdown");
     assert!(block.read_with(&cx, |view, _| view.stays()));
+    let id = block.read_with(&cx, |view, _| view.id().to_string());
+    assert_eq!(
+        cx.update(|_, cx| crate::api::recorded(cx)),
+        [crate::api::Invocation::new("block.playback.stay").on_block(&id)]
+    );
     assert!(!testing::shows(&mut cx, "skip-countdown"));
     assert!(play_out(&block, &mut cx), "it plays out");
     assert_eq!(file(&block, &cx), long, "and stays");

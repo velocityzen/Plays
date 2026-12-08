@@ -52,3 +52,88 @@ fn never_ready_with_a_frame_shown_says_the_system_cant() {
         "with no frame to show yet"
     );
 }
+
+/// Its buttons run the block's commands, as the block's own do: heard by
+/// those listening and kept in its history. Skipping back from its start
+/// stays there, and on past its end goes to its end.
+#[gpui::test]
+fn picture_in_pictures_buttons_run_the_blocks_commands(cx: &mut gpui::TestAppContext) {
+    use gpui::VisualTestContext;
+
+    use crate::api::{self, Invocation};
+    use crate::testing;
+
+    let (window, mut cx) = testing::start(cx);
+    let clip = vec![testing::fixture("clip.mp4")];
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(clip, cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let known = testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |view, _| view.duration().is_some())
+    });
+    assert!(known, "its length is known");
+    block.update(&mut cx, |view, cx| {
+        view.pause();
+        view.seek(0.0);
+        cx.notify();
+    });
+    let view = testing::view_of(window, &block, &cx);
+    let id = block.read_with(&cx, |view, _| view.id().to_string());
+    let run = |command: &str, args: Value| Invocation::new(command).with_args(args).on_block(&id);
+    let seek = |time: f64| run("block.playback.seek", json!({ "time": time }));
+    cx.update(|_, cx| api::record(cx));
+    let press = |event: PipEvent, cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| view.on_pip_event(event, window, cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| api::recorded(cx))
+    };
+    let comes_to = |near: fn(f64) -> bool, cx: &mut VisualTestContext| {
+        testing::wait_until(cx, |cx| {
+            near(block.read_with(cx, |view, _| view.position()))
+        })
+    };
+    let position = |cx: &VisualTestContext| block.read_with(cx, |view, _| view.position());
+
+    assert_eq!(
+        press(PipEvent::SetPlaying(true), &mut cx),
+        [run("block.playback.play", Value::Null)]
+    );
+    assert!(block.read_with(&cx, |view, _| view.is_playing()));
+    assert_eq!(
+        press(PipEvent::SetPlaying(false), &mut cx),
+        [run("block.playback.pause", Value::Null)]
+    );
+    assert!(!block.read_with(&cx, |view, _| view.is_playing()));
+    block.update(&mut cx, |view, cx| {
+        view.seek(0.0);
+        cx.notify();
+    });
+    assert!(comes_to(|at| at.abs() < 0.05, &mut cx), "at its start");
+
+    assert_eq!(press(PipEvent::Skip(-15.), &mut cx), [seek(0.)]);
+    assert!(
+        comes_to(|at| at.abs() < 0.05, &mut cx),
+        "still at its start, not {}",
+        position(&cx)
+    );
+    assert_eq!(press(PipEvent::Skip(1.), &mut cx), [seek(1.)]);
+    assert!(
+        comes_to(|at| (at - 1.).abs() < 0.05, &mut cx),
+        "a second on, not {}",
+        position(&cx)
+    );
+    // A clip two seconds long.
+    assert_eq!(press(PipEvent::Skip(15.), &mut cx), [seek(16.)]);
+    assert!(
+        comes_to(|at| at > 1.5, &mut cx),
+        "at its end, not {}",
+        position(&cx)
+    );
+}
