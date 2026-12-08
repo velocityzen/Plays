@@ -50,7 +50,7 @@ pub(super) fn time_label(place: &Place, shown: TimeShown, chapters: &[Chapter]) 
         }
         None => text(place.position),
     };
-    if let Some(ends) = ends_at(place).filter(|_| shown.ends) {
+    if let Some(ends) = shown.ends.then(|| ends_at(place)).flatten() {
         label = format!("{label} · ends {}", time::of_day(ends));
     }
     match chapter_name(chapters, place.position) {
@@ -61,11 +61,11 @@ pub(super) fn time_label(place: &Place, shown: TimeShown, chapters: &[Chapter]) 
 
 /// When the file `place` is in ends, at the speed it plays, if it's
 /// still to: not when it's at its end, nor when how long it is isn't
-/// known.
+/// known, nor past where a clock counts.
 fn ends_at(place: &Place) -> Option<SystemTime> {
     let left = place.duration? - place.position;
-    let wall = left / place.speed;
-    (wall > 0.0 && wall.is_finite()).then(|| place.now + Duration::from_secs_f64(wall))
+    let wall = Duration::try_from_secs_f64(left / place.speed).ok()?;
+    place.now.checked_add(wall).filter(|_| !wall.is_zero())
 }
 
 /// What the seek bar says at each point along it, from 0 to 1, of a file

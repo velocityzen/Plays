@@ -23,6 +23,10 @@ use crate::settings::SubtitleStyle;
 /// How often the device is asked what it's doing.
 const STATUS_POLL: Duration = Duration::from_millis(500);
 
+/// The furthest a device is taken to be in its media, or to say it lasts,
+/// in seconds: a hundred years, past a live stream's time since 1970.
+const LONGEST: f64 = 100.0 * 365.25 * 24.0 * 60.0 * 60.0;
+
 /// What to cast.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -561,7 +565,7 @@ impl Worker {
                 }
             }
             let status = match self.session.status() {
-                Ok(status) => status,
+                Ok(status) => in_reason(status),
                 Err(Error::Failed(why)) => {
                     log::debug!("casting: no status: {why}");
                     continue;
@@ -795,6 +799,17 @@ fn with_encoding(mut choice: SubtitleChoice) -> SubtitleChoice {
         *encoding = text_encoding(path).map(str::to_owned);
     }
     choice
+}
+
+/// What a device says it's doing, as far as it can be: at a time no media
+/// is, it's at its start, and media longer than any it says nothing of.
+fn in_reason(status: Status) -> Status {
+    let time = |time: f64| (0.0..=LONGEST).contains(&time).then_some(time);
+    Status {
+        position: time(status.position).unwrap_or(0.0),
+        duration: status.duration.and_then(time),
+        ..status
+    }
 }
 
 /// Commands as they're to be done: of seeks in a row, as a slider sends

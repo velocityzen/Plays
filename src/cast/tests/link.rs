@@ -105,6 +105,35 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
     assert_eq!(calls[1..], [Call::Seek(1.0), Call::Play, Call::Stop]);
 }
 
+/// A device saying it's at a time no media is, or plays media longer than
+/// any is, is taken to be at its start, saying nothing of how long it is.
+#[test]
+fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let heard = |position: f64, duration: Option<f64>| {
+        let (worker, shared) = worker(&fake, &device);
+        fake.screen(&device).lock().status = Status {
+            state: State::Paused,
+            position,
+            at: None,
+            duration,
+        };
+        let (commands, received) = mpsc::channel();
+        commands.send(Command::Pause).unwrap();
+        drop(commands);
+        worker.serve(received);
+        let (status, _) = shared.lock().status.expect("the device heard");
+        (status.position, status.duration)
+    };
+    assert_eq!(heard(12.5, Some(3600.0)), (12.5, Some(3600.0)));
+    assert_eq!(heard(1.7e9, None), (1.7e9, None), "live, where it says");
+    assert_eq!(heard(f64::INFINITY, Some(1e300)), (0.0, None));
+    assert_eq!(heard(f64::NAN, Some(f64::INFINITY)), (0.0, None));
+    assert_eq!(heard(-1e300, Some(f64::NAN)), (0.0, None));
+    assert_eq!(heard(1e19, Some(-5.0)), (0.0, None));
+}
+
 /// The clip cast to `device`, as the link's thread casts it, and what the
 /// thread tells the block.
 pub(super) fn worker(fake: &FakeTarget, device: &Device) -> (Worker, Arc<Mutex<Shared>>) {

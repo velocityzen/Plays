@@ -160,6 +160,20 @@ fn when_it_ends_is_the_time_of_day_it_will_at_the_speed_it_plays() {
     );
 }
 
+#[test]
+fn a_file_said_to_end_past_where_a_clock_counts_says_no_time_it_ends() {
+    // As a device cast to may say how long it is.
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_765_000_000);
+    let ends = TimeShown {
+        ends: true,
+        ..TimeShown::default()
+    };
+    for duration in [1e19, 2e19, 1e300, f64::MAX] {
+        let label = time_label(&place(600.0, Some(duration), now), ends, &[]);
+        assert!(!label.contains("ends"), "{label}");
+    }
+}
+
 /// The text drawn in the element tagged `selector`.
 fn drawn_in(cx: &mut VisualTestContext, selector: &'static str) -> String {
     let room = testing::find(cx, selector);
