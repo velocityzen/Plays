@@ -13,7 +13,7 @@ use crate::media::Source;
 use crate::media::tests::{http, stream_media};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{
-    ControlsVisibility, FrontBlock, PanelLook, Save, Settings, SeveralFiles, VideoFit,
+    BlockFocus, ControlsVisibility, PanelLook, Save, Settings, SeveralFiles, VideoFit,
 };
 use crate::testing::{
     self, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
@@ -651,7 +651,7 @@ fn the_mouse_brings_a_block_in_front_or_only_a_click_as_settings_say(cx: &mut Te
     assert_eq!(in_front(&cx), Some(0));
 
     cx.update(|_, cx| {
-        Settings::update(cx, Save::Later, |s| s.front_block = FrontBlock::Clicked);
+        Settings::update(cx, Save::Later, |s| s.block_focus = BlockFocus::Clicked);
     });
     move_to(&mut cx, blocks[1].center());
     assert_eq!(

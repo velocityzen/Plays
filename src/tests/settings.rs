@@ -176,6 +176,23 @@ fn a_good_file_is_read_as_it_is() {
 }
 
 #[test]
+fn the_settings_file_keeps_which_block_has_the_focus_as_block_focus() {
+    let settings = Settings {
+        block_focus: BlockFocus::Clicked,
+        ..Settings::default()
+    };
+    let json = settings.to_json();
+    assert!(json.contains(r#""block_focus": "clicked""#), "{json}");
+    assert!(!json.contains("front_block"), "{json}");
+    let path = file("block-focus", &json);
+    assert_eq!(Settings::load_from(&path).block_focus, BlockFocus::Clicked);
+    // Its old name is no setting's: left out, the file isn't kept aside.
+    let path = file("front-block", r#"{ "front_block": "clicked" }"#);
+    assert_eq!(Settings::load_from(&path), Settings::default());
+    assert_eq!(kept_aside(&path), None);
+}
+
+#[test]
 fn exported_settings_import_as_they_were() {
     let settings = Settings {
         master_volume: 0.25,

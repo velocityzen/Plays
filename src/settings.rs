@@ -107,11 +107,11 @@ impl MaxResolution {
     }
 }
 
-/// Which of several blocks in a window is in front, the one shortcuts and
-/// the menu bar's commands go to.
+/// Which of several blocks in a window has the focus, in front: the one
+/// shortcuts and the menu bar's commands go to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FrontBlock {
+pub enum BlockFocus {
     /// The one the mouse is over, or was last.
     UnderMouse,
     /// The one clicked last, or gone to from the keyboard, as a window is.
@@ -614,7 +614,7 @@ pub struct Settings {
     pub languages: Languages,
     /// 0 picks a column count automatically.
     pub columns: u32,
-    pub front_block: FrontBlock,
+    pub block_focus: BlockFocus,
     pub controls: ControlsVisibility,
     pub file_names: FileNames,
     /// What the file is, beside its name in a block's top bar: its
@@ -691,7 +691,7 @@ impl Default for Settings {
             hardware_decoding: true,
             languages: Languages::default(),
             columns: 0,
-            front_block: FrontBlock::UnderMouse,
+            block_focus: BlockFocus::UnderMouse,
             controls: ControlsVisibility::OnHover,
             file_names: FileNames::Full,
             file_details: true,

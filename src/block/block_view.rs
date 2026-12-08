@@ -28,7 +28,7 @@ use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::media::picture::PictureId;
 use crate::settings::{
-    ControlsVisibility, FrontBlock, OverVideo, Settings, SubtitleStyle, Transparency,
+    BlockFocus, ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency,
 };
 use crate::ui::components::Panel;
 use crate::ui::fade::{Fade, Fades};
@@ -505,7 +505,7 @@ impl BlockView {
             // show there, unless Settings have them go to the one clicked;
             // not while it drags something of another block's.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                let follows = cx.global::<Settings>().front_block == FrontBlock::UnderMouse;
+                let follows = cx.global::<Settings>().block_focus == BlockFocus::UnderMouse;
                 if follows && !this.layout.active && event.pressed_button.is_none() {
                     cx.emit(BlockViewEvent::Activate);
                 }

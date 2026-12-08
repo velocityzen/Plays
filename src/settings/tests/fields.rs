@@ -93,15 +93,15 @@ fn takes_how_the_time_shows() {
 }
 
 #[test]
-fn takes_which_block_is_in_front_and_how_much_of_a_files_name_shows() {
+fn takes_which_block_has_the_focus_and_how_much_of_a_files_name_shows() {
     let settings = Settings::default();
     let set = |key: &str, value: Value| {
         let field = find(key, &[]).unwrap();
         with(&settings, &field, value, &[]).unwrap()
     };
     assert_eq!(
-        set("front_block", json!("clicked")).front_block,
-        FrontBlock::Clicked
+        set("block_focus", json!("clicked")).block_focus,
+        BlockFocus::Clicked
     );
     assert_eq!(
         set("file_names", json!("no_extension")).file_names,

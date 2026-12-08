@@ -81,7 +81,7 @@ fn ringed(cx: &mut VisualTestContext) -> Option<usize> {
 fn where_the_block_clicked_is_in_front_its_ring_stays_till_a_click(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
-        Settings::update(cx, Save::Later, |s| s.front_block = FrontBlock::Clicked);
+        Settings::update(cx, Save::Later, |s| s.block_focus = BlockFocus::Clicked);
     });
     open(
         window,

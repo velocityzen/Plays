@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::settings::{FileNames, FrontBlock, TimeLength, TimePrecision, TimeShown};
+use crate::settings::{BlockFocus, FileNames, TimeLength, TimePrecision, TimeShown};
 use crate::testing::{self, click, open_settings};
 
 #[gpui::test]
@@ -32,16 +32,20 @@ fn how_much_of_a_files_name_shows_and_its_details_are_picked(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn the_block_in_front_is_picked(cx: &mut TestAppContext) {
+fn the_block_focus_is_picked(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
-    let front = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().front_block);
+    let focus = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().block_focus);
     click(&mut settings, "pane-Appearance");
-    assert_eq!(front(&mut settings), FrontBlock::UnderMouse, "as it was");
-    click(&mut settings, "front-block-Clicked");
-    assert_eq!(front(&mut settings), FrontBlock::Clicked);
-    click(&mut settings, "front-block-Under the mouse");
-    assert_eq!(front(&mut settings), FrontBlock::UnderMouse);
+    let titled = testing::painted(&mut settings)
+        .iter()
+        .any(|(text, _)| text == "Block focus");
+    assert!(titled, "the row titled Block focus");
+    assert_eq!(focus(&mut settings), BlockFocus::UnderMouse, "as it was");
+    click(&mut settings, "block-focus-Clicked");
+    assert_eq!(focus(&mut settings), BlockFocus::Clicked);
+    click(&mut settings, "block-focus-Under the mouse");
+    assert_eq!(focus(&mut settings), BlockFocus::UnderMouse);
 }
 
 #[gpui::test]

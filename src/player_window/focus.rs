@@ -11,12 +11,12 @@ use super::PlayerWindow;
 use super::blocks::columns;
 use crate::api;
 use crate::app::refresh_menus;
-use crate::settings::{FrontBlock, Settings};
+use crate::settings::{BlockFocus, Settings};
 
 /// Whether the block the mouse goes over comes in front, as Settings say,
 /// where it's the one clicked that does.
 pub(super) fn mouse_brings_blocks(cx: &App) -> bool {
-    cx.global::<Settings>().front_block == FrontBlock::UnderMouse
+    cx.global::<Settings>().block_focus == BlockFocus::UnderMouse
 }
 
 /// Where to go from the block in front.
