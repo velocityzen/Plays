@@ -27,7 +27,9 @@ use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
 use crate::media::picture::PictureId;
-use crate::settings::{ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency};
+use crate::settings::{
+    ControlsVisibility, FrontBlock, OverVideo, Settings, SubtitleStyle, Transparency,
+};
 use crate::ui::components::Panel;
 use crate::ui::fade::{Fade, Fades};
 use crate::ui::theme::Theme;
@@ -500,9 +502,11 @@ impl BlockView {
                 cx.emit(BlockViewEvent::Pressed);
             }))
             // Shortcuts go to the block the mouse is over, as its controls
-            // show there; not while it drags something of another block's.
+            // show there, unless Settings have them go to the one clicked;
+            // not while it drags something of another block's.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if !this.layout.active && event.pressed_button.is_none() {
+                let follows = cx.global::<Settings>().front_block == FrontBlock::UnderMouse;
+                if follows && !this.layout.active && event.pressed_button.is_none() {
                     cx.emit(BlockViewEvent::Activate);
                 }
             }))

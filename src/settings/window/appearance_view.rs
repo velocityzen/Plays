@@ -54,6 +54,16 @@ impl Pane for AppearancePane {
                             .on_select(|&v, _, cx| set(&setting::COLUMNS, v, cx)),
                     ),
                     row_for(
+                        &setting::FRONT_BLOCK,
+                        Some(
+                            "Of several in a window, the one shortcuts and the menu bar's \
+                             commands go to"
+                                .into(),
+                        ),
+                        Segmented::new("front-block", &fields::FRONT_BLOCKS, s.front_block)
+                            .on_select(|&v, _, cx| set(&setting::FRONT_BLOCK, v, cx)),
+                    ),
+                    row_for(
                         &setting::CONTROLS,
                         None,
                         Segmented::new("controls", &fields::CONTROLS, s.controls)

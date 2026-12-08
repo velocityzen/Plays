@@ -12,7 +12,9 @@ use crate::block::BlockView;
 use crate::media::Source;
 use crate::media::tests::{http, stream_media};
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::{ControlsVisibility, PanelLook, Save, Settings, SeveralFiles, VideoFit};
+use crate::settings::{
+    ControlsVisibility, FrontBlock, PanelLook, Save, Settings, SeveralFiles, VideoFit,
+};
 use crate::testing::{
     self, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
@@ -612,4 +614,43 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
         block.read_with(&cx, |block, _| block.held_cover.is_none()),
         "what showed of the first let go"
     );
+}
+
+#[gpui::test]
+fn the_mouse_brings_a_block_in_front_or_only_a_click_as_settings_say(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    assert!(started, "both play");
+    let in_front = |cx: &VisualTestContext| {
+        window
+            .read_with(cx, |player_window, _| {
+                let front = (player_window.active_player()).map(|block| block.entity_id());
+                (player_window.players().iter()).position(|block| Some(block.entity_id()) == front)
+            })
+            .unwrap()
+    };
+    let blocks = [find(&mut cx, "block-0"), find(&mut cx, "block-1")];
+    move_to(&mut cx, blocks[1].center());
+    assert_eq!(in_front(&cx), Some(1), "the one the mouse is over");
+    move_to(&mut cx, blocks[0].center());
+    assert_eq!(in_front(&cx), Some(0));
+
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.front_block = FrontBlock::Clicked);
+    });
+    move_to(&mut cx, blocks[1].center());
+    assert_eq!(
+        in_front(&cx),
+        Some(0),
+        "passed over, as on the way to the menu bar"
+    );
+    cx.simulate_click(blocks[1].center(), Modifiers::none());
+    assert_eq!(in_front(&cx), Some(1), "clicked");
+    move_to(&mut cx, blocks[0].center());
+    assert_eq!(in_front(&cx), Some(1));
 }

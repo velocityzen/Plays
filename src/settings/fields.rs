@@ -16,11 +16,11 @@ use crate::media::picture::Tone;
 use crate::media::tracks;
 
 use super::{
-    ControlsVisibility, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE, JPEG_QUALITY_RANGE,
-    MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE,
-    ScreenSpeakers, ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles, SubtitleArea,
-    SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, Transparency, VideoFit,
-    Visualizer,
+    ControlsVisibility, FileNames, FloatOnTop, FrontBlock, FullScreen, GAMMA_RANGE,
+    JPEG_QUALITY_RANGE, MaxResolution, PanelLook, SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE,
+    SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles,
+    SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, Transparency,
+    VideoFit, Visualizer,
 };
 
 pub const THEMES: [(ThemeMode, &str); 3] = [
@@ -31,6 +31,11 @@ pub const THEMES: [(ThemeMode, &str); 3] = [
 
 /// None for as many as fit.
 pub const COLUMNS: [(u32, &str); 5] = [(0, "Auto"), (1, "1"), (2, "2"), (3, "3"), (4, "4")];
+
+pub const FRONT_BLOCKS: [(FrontBlock, &str); 2] = [
+    (FrontBlock::UnderMouse, "Under the mouse"),
+    (FrontBlock::Clicked, "Clicked"),
+];
 
 pub const CONTROLS: [(ControlsVisibility, &str); 2] = [
     (ControlsVisibility::OnHover, "On hover"),
@@ -406,6 +411,12 @@ settings! {
     HOTKEYS = ("hotkeys", "Shortcuts", "Hotkeys", Kind::Keys),
     THEME = ("theme", "Theme", "Appearance", Kind::Choice(|| choices(&THEMES))),
     COLUMNS = ("columns", "Columns", "Appearance", Kind::Choice(|| choices(&super::COLUMNS))),
+    FRONT_BLOCK = (
+        "front_block",
+        "Block in front",
+        "Appearance",
+        Kind::Choice(|| choices(&FRONT_BLOCKS)),
+    ),
     CONTROLS = (
         "controls",
         "Player controls",

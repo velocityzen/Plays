@@ -2,7 +2,8 @@
 //! keyboard: to the block beside, above or below the one in front, or the
 //! one before or after it in the window's order. The block focused so shows
 //! a ring until the mouse moves, as the block under the mouse is in front
-//! from then on.
+//! from then on; or, where Settings have the block clicked in front, until
+//! a click.
 
 use gpui::{App, Context, EntityId};
 
@@ -10,6 +11,13 @@ use super::PlayerWindow;
 use super::blocks::columns;
 use crate::api;
 use crate::app::refresh_menus;
+use crate::settings::{FrontBlock, Settings};
+
+/// Whether the block the mouse goes over comes in front, as Settings say,
+/// where it's the one clicked that does.
+pub(super) fn mouse_brings_blocks(cx: &App) -> bool {
+    cx.global::<Settings>().front_block == FrontBlock::UnderMouse
+}
 
 /// Where to go from the block in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,9 +97,10 @@ impl PlayerWindow {
         refresh_menus(cx);
     }
 
-    /// The mouse moved: the block under it is in front, with no ring.
+    /// The mouse moved: the block under it is in front, with no ring; but
+    /// where Settings have the block clicked in front, the ring stays.
     pub(super) fn mouse_moved(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.keyboard_focus) {
+        if mouse_brings_blocks(cx) && std::mem::take(&mut self.keyboard_focus) {
             self.blocks_changed(cx);
         }
     }

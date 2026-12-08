@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::settings::FileNames;
+use crate::settings::{FileNames, FrontBlock};
 use crate::testing::{self, click, open_settings};
 
 #[gpui::test]
@@ -29,4 +29,17 @@ fn how_much_of_a_files_name_shows_and_its_details_are_picked(cx: &mut TestAppCon
     click(&mut settings, "file-names-Full");
     click(&mut settings, "file-details");
     assert_eq!(shown(&mut settings), (FileNames::Full, true));
+}
+
+#[gpui::test]
+fn the_block_in_front_is_picked(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let front = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().front_block);
+    click(&mut settings, "pane-Appearance");
+    assert_eq!(front(&mut settings), FrontBlock::UnderMouse, "as it was");
+    click(&mut settings, "front-block-Clicked");
+    assert_eq!(front(&mut settings), FrontBlock::Clicked);
+    click(&mut settings, "front-block-Under the mouse");
+    assert_eq!(front(&mut settings), FrontBlock::UnderMouse);
 }

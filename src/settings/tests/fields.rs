@@ -50,6 +50,24 @@ fn every_setting_the_file_keeps_has_a_key() {
 }
 
 #[test]
+fn takes_which_block_is_in_front_and_how_much_of_a_files_name_shows() {
+    let settings = Settings::default();
+    let set = |key: &str, value: Value| {
+        let field = find(key, &[]).unwrap();
+        with(&settings, &field, value, &[]).unwrap()
+    };
+    assert_eq!(
+        set("front_block", json!("clicked")).front_block,
+        FrontBlock::Clicked
+    );
+    assert_eq!(
+        set("file_names", json!("no_extension")).file_names,
+        FileNames::NoExtension
+    );
+    assert!(!set("file_details", json!(false)).file_details);
+}
+
+#[test]
 fn takes_what_the_window_offers() {
     let settings = Settings::default();
     let fonts = ["Menlo".to_owned()];
@@ -60,11 +78,6 @@ fn takes_what_the_window_offers() {
     assert!(!set("autoplay", json!(false)).autoplay);
     assert_eq!(set("theme", json!("dark")).theme, ThemeMode::Dark);
     assert_eq!(set("columns", json!(3)).columns, 3);
-    assert_eq!(
-        set("file_names", json!("no_extension")).file_names,
-        FileNames::NoExtension
-    );
-    assert!(!set("file_details", json!(false)).file_details);
     assert_eq!(set("seek_step_seconds", json!(30)).seek_step_seconds, 30);
     let recording = set("live_recording_megabytes", json!(0));
     assert_eq!(

@@ -107,6 +107,17 @@ impl MaxResolution {
     }
 }
 
+/// Which of several blocks in a window is in front, the one shortcuts and
+/// the menu bar's commands go to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrontBlock {
+    /// The one the mouse is over, or was last.
+    UnderMouse,
+    /// The one clicked last, or gone to from the keyboard, as a window is.
+    Clicked,
+}
+
 /// How much of the name of the file it plays a block's top bar shows,
 /// where there's room for it; a label the block was given shows as given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -562,6 +573,7 @@ pub struct Settings {
     pub languages: Languages,
     /// 0 picks a column count automatically.
     pub columns: u32,
+    pub front_block: FrontBlock,
     pub controls: ControlsVisibility,
     pub file_names: FileNames,
     /// What the file is, beside its name in a block's top bar: its
@@ -629,6 +641,7 @@ impl Default for Settings {
             hardware_decoding: true,
             languages: Languages::default(),
             columns: 0,
+            front_block: FrontBlock::UnderMouse,
             controls: ControlsVisibility::OnHover,
             file_names: FileNames::Full,
             file_details: true,

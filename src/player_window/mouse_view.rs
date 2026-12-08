@@ -11,6 +11,7 @@ use gpui::{
     ScrollWheelEvent, Size, WeakEntity, Window, canvas,
 };
 
+use super::focus::mouse_brings_blocks;
 use super::{PlayerWindowView, TOOLBAR, toolbar_view};
 use crate::settings::{ControlsVisibility, Settings};
 use crate::ui::fade::Fades;
@@ -52,8 +53,9 @@ impl PlayerWindowView {
     fn mouse_moved(&mut self, cx: &mut Context<Self>) {
         self.used(cx);
         self.mouse.moved_at = cx.background_executor().now();
-        let keyboard_focus = self.player_window.read(cx).keyboard_focus;
-        if !self.mouse.inside || self.mouse.idle || keyboard_focus || self.mouse.resizing {
+        // A ring the mouse takes away, where it brings blocks in front.
+        let ring = self.player_window.read(cx).keyboard_focus && mouse_brings_blocks(cx);
+        if !self.mouse.inside || self.mouse.idle || ring || self.mouse.resizing {
             self.mouse.inside = true;
             self.mouse.idle = false;
             self.mouse.resizing = false;
