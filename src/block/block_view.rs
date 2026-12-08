@@ -33,7 +33,7 @@ use crate::settings::{
 use crate::ui::components::Panel;
 use crate::ui::fade::{Fade, Fades};
 use crate::ui::theme::Theme;
-use crate::ui::theme::motion::{LEVEL_FALLOFF, OSD_DURATION};
+use crate::ui::theme::motion::LEVEL_FALLOFF;
 
 /// What a block's view tells its window. What its controls do, they run
 /// as commands (`send`).
@@ -635,13 +635,7 @@ impl BlockView {
         let (tick, drawn, cues, level, held) = self.update_block(cx, |block, cx| {
             let tick = block.tick(cx);
             let held = block.let_go_of_held();
-            if block
-                .osd
-                .as_ref()
-                .is_some_and(|(_, shown)| shown.elapsed() > OSD_DURATION)
-            {
-                block.osd = None;
-            }
+            block.let_go_of_shown_note();
             let player = block.player();
             let drawn = player.frame().map(|frame| frame.id());
             (tick, drawn, player.subtitles(), player.level(), held)

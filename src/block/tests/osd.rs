@@ -43,3 +43,52 @@ fn rolls_back_or_on() {
     assert_eq!(Roll::going(true), Roll::Back);
     assert_eq!(Roll::going(false), Roll::Forward);
 }
+
+/// The block `window` opens `name` in, once it's open.
+fn opened(
+    window: crate::player_window::PlayerWindowHandle,
+    name: &str,
+    cx: &mut gpui::VisualTestContext,
+) -> gpui::Entity<Block> {
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(vec![crate::testing::fixture(name)], cx)
+        })
+        .unwrap();
+    let started = crate::testing::wait_until(cx, |cx| crate::testing::all_started(window, 1, cx));
+    assert!(started, "it opens");
+    window
+        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap()
+}
+
+/// A line of text goes once it's shown a moment, as the block ticks; a
+/// reel, shown longer to roll, is kept past that, fading as its view
+/// shows it, then goes too.
+#[gpui::test]
+fn a_note_goes_once_shown_as_long_as_it_lasts(cx: &mut gpui::TestAppContext) {
+    use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
+
+    let (window, mut cx) = crate::testing::start(cx);
+    let block = opened(window, "clip.mp4", &mut cx);
+    let text = || Osd::Text("Volume: 50%".into());
+    let rolled = || Osd::Reel(reel(3, 1, false));
+    let mut kept = |osd: Osd, ago: Duration| {
+        block.update(&mut cx, |block, _| {
+            block.osd = Some((osd, Instant::now() - ago));
+            block.let_go_of_shown_note();
+            block.osd.is_some()
+        })
+    };
+    let (moment, longer) = (Duration::from_millis(100), Duration::from_millis(300));
+    assert!(kept(text(), OSD_DURATION - moment), "text shown a moment");
+    assert!(!kept(text(), OSD_DURATION + moment), "then gone");
+    assert!(kept(rolled(), OSD_DURATION + longer), "a reel kept longer");
+    assert!(
+        kept(rolled(), REEL_DURATION - moment),
+        "as long as it lasts"
+    );
+    assert!(!kept(rolled(), REEL_DURATION + moment), "then gone");
+    assert_eq!(text().lasts(), OSD_DURATION);
+    assert_eq!(rolled().lasts(), REEL_DURATION);
+}

@@ -2,12 +2,13 @@
 //! what it goes through, tracks, speeds, shapes or tone mappings, rolling
 //! to the one picked, as its view shows them for a moment (`osd_view`).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, SharedString};
 
 use super::block::Block;
 use super::tracks::TrackChoice;
+use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
 
 /// The note over a block on what a shortcut did.
 pub(super) enum Osd {
@@ -15,6 +16,17 @@ pub(super) enum Osd {
     /// One of several picked with a shortcut: a track, a speed, an aspect
     /// ratio, a crop or a tone mapping.
     Reel(Reel),
+}
+
+impl Osd {
+    /// How long it shows, fading out over the last of it: a line of text
+    /// a moment, a reel longer, as it rolls.
+    pub(super) fn lasts(&self) -> Duration {
+        match self {
+            Self::Text(_) => OSD_DURATION,
+            Self::Reel(_) => REEL_DURATION,
+        }
+    }
 }
 
 /// What a shortcut goes through, on a reel like a slot machine's: the one
@@ -132,6 +144,17 @@ impl Block {
             self.osd = Some((Osd::Reel(reel), Instant::now()));
         }
         cx.notify();
+    }
+
+    /// Let go of the note once it's been shown as long as it lasts.
+    pub(super) fn let_go_of_shown_note(&mut self) {
+        if self
+            .osd
+            .as_ref()
+            .is_some_and(|(osd, shown)| shown.elapsed() > osd.lasts())
+        {
+            self.osd = None;
+        }
     }
 
     /// The note showing, if it's a line of text.

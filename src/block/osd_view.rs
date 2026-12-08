@@ -14,7 +14,7 @@ use super::block_view::BlockView;
 use super::osd::{Osd, Reel, ReelRow, Roll};
 use crate::app::updates::{self, Notice};
 use crate::ui::components::{Button, ComponentSize, MenuRow, Panel, Sizable};
-use crate::ui::theme::motion::{OSD_DURATION, QUICK, REEL_DURATION};
+use crate::ui::theme::motion::QUICK;
 use crate::ui::theme::player::REEL_FADED;
 use crate::ui::theme::{menu, panel};
 
@@ -39,11 +39,7 @@ impl BlockView {
         };
         let osd = block.osd.as_ref().and_then(|(osd, shown)| {
             let shown = shown.elapsed();
-            let lasts = match osd {
-                Osd::Text(_) => OSD_DURATION,
-                Osd::Reel(_) => REEL_DURATION,
-            };
-            let left = lasts.checked_sub(shown)?;
+            let left = osd.lasts().checked_sub(shown)?;
             let fade = (left.as_secs_f32() / QUICK.as_secs_f32()).min(1.0);
             let note = match osd {
                 Osd::Text(text) => Panel::note(text.clone()).into_any_element(),
