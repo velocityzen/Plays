@@ -127,6 +127,7 @@ fn a_scan_finds_the_keyframes_starting_segments() {
         Some((vec![0, 2000, 4000, 6000, 8000, 10000], Domain::Pts))
     );
     assert_eq!(cut.end, 12.0);
+    assert!(cut.forced.is_empty(), "keyframes close enough");
     assert_eq!(cuts.listed(), 6);
     let extent = cuts.read(|_, extent| extent);
     assert_eq!(
@@ -140,6 +141,54 @@ fn a_scan_finds_the_keyframes_starting_segments() {
     // At keyframes alone, the first a second and a half after the last.
     let cuts = Cuts::scan(&source("clip-no-duration.mkv"), &info, 0, 1.5);
     assert_eq!(whole(&cuts).starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+}
+
+/// Keyframes a second apart, further than segments a tenth of a second
+/// long may be: a scan cuts at each, and at the frame past the longest a
+/// segment may be after it, none longer by more than a frame, as long as
+/// its playlist says.
+#[test]
+fn a_scan_cuts_between_keyframes_further_apart_than_a_segment_may_be() {
+    let (_, info) = unindexed();
+    let cuts = Cuts::scan(&source("clip-no-duration.mkv"), &info, 0, 0.1);
+    let cut = whole(&cuts);
+    let keys = (0..12).flat_map(|second| [second * 1000, second * 1000 + 520]);
+    assert_eq!(cut.keyframes, Some((keys.collect(), Domain::Pts)));
+    assert_eq!(cut.forced, (0..12).map(|n| 2 * n + 1).collect::<Vec<_>>());
+    assert!(cut.forced(1) && !cut.forced(2));
+    let (longest, frame) = (0.1 * LONGEST_COPIED, 0.04);
+    for segment in 0..cut.len() {
+        let duration = cut.duration(segment);
+        assert!(duration <= longest + frame + 1e-9, "{segment}: {duration}");
+    }
+    let listed = cuts.read(|timeline, extent| crate::playlist::vod(timeline, extent, Segments::Ts));
+    let said = |tag: &str| {
+        listed
+            .lines()
+            .filter_map(|line| line.strip_prefix(tag))
+            .map(|value| value.trim_end_matches(',').parse::<f64>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let target = said("#EXT-X-TARGETDURATION:")[0];
+    let extinfs = said("#EXTINF:");
+    assert_eq!(extinfs.len(), 24, "{listed}");
+    assert!(
+        extinfs.iter().all(|extinf| extinf.round() <= target),
+        "{listed}"
+    );
+
+    // Found as far as the first: too long to copy.
+    let (mut input, info) = opened("clip-one-key.mp4");
+    let one = cuts_of(&mut input, &info, "clip-one-key.mp4", 1.0);
+    let cut = whole(&one);
+    assert_eq!(cut.forced, [1]);
+    assert!(cut.duration(0) > 5.0 && cut.duration(0) <= 5.0 + frame + 1e-9);
+    assert!(one.longest_at_first(&AtomicBool::new(false)) > 5.0);
+}
+
+/// Cuts of `name`'s video, copied, in segments `target` long.
+fn cuts_of(input: &mut Input, info: &MediaInfo, name: &str, target: f64) -> Arc<Cuts> {
+    cuts(input, info, &copied(0), target, &source(name))
 }
 
 #[test]
@@ -160,6 +209,7 @@ fn growing(starts: &[f64]) -> Cuts {
         starts: Vec::new(),
         end: 0.0,
         keyframes: Some((Vec::new(), Domain::Pts)),
+        forced: Vec::new(),
     };
     let cuts = Cuts::new(timeline, false, true, 0.0, 5.0);
     find(&cuts, starts);
@@ -218,6 +268,7 @@ fn those_known_at_once_are_listed_whole() {
         starts: vec![0.0, 6.0],
         end: 10.0,
         keyframes: None,
+        forced: Vec::new(),
     };
     let cuts = Cuts::whole(timeline);
     assert_eq!(cuts.listed(), 2);

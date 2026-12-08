@@ -16,7 +16,7 @@ use ffmpeg_next as ffmpeg;
 #[cfg(test)]
 use network::lock;
 
-use super::{Broken, EPSILON, Keys, Media, Out, Start};
+use super::{Broken, EPSILON, Keys, Mark, Media, Out, Start};
 use crate::Error;
 use crate::adjust::{self, Adjustments};
 use crate::encode::{AudioEncoder, VideoEncoder};
@@ -145,7 +145,8 @@ impl Pipeline {
 
         let (from_key, from_time) = match start {
             Start::Beginning => (None, f64::NEG_INFINITY),
-            Start::Key { key, time } => (Some(key), time),
+            Start::Key { key, time } => (Some(Mark::Key(key)), time),
+            Start::Cut { key, time } => (Some(Mark::Cut(key)), time),
             Start::Time(time) => (None, time),
         };
         let mut tracks = Vec::new();
@@ -399,11 +400,12 @@ fn reencode_video(
 }
 
 /// A copied video packet to pass on, from a keyframe on: the one at `from`,
-/// in `domain`, or the first.
+/// in `domain`, or the first; or from the frame at `from` where it's cut
+/// there.
 fn copy_video(
     packet: Option<Packet>,
     started: &mut bool,
-    from: Option<i64>,
+    from: Option<Mark>,
     domain: Domain,
     time_base: f64,
 ) -> Option<Made> {
@@ -413,8 +415,14 @@ fn copy_video(
         Domain::Pts => packet.pts().or(packet.dts()),
     };
     if !*started {
-        // From a keyframe, the one asked for or the first.
-        if !packet.is_key() || from.is_some_and(|from| in_domain.is_none_or(|ts| ts < from)) {
+        let reached = |from: i64| in_domain.is_some_and(|ts| ts >= from);
+        // From a keyframe, the one asked for or the first, or the frame.
+        let start = match from {
+            None => packet.is_key(),
+            Some(Mark::Key(from)) => packet.is_key() && reached(from),
+            Some(Mark::Cut(from)) => reached(from),
+        };
+        if !start {
             return None;
         }
         *started = true;
@@ -532,8 +540,10 @@ fn seek(input: &mut Input, start: &Start, video: Option<usize>, early: f64) -> R
     let (stream, ts) = match *start {
         Start::Beginning => return Ok(()),
         // Before the keyframe, which copied video waits for.
-        Start::Key { time, .. } if early > 0.0 => (-1, at(time - early)),
-        Start::Key { key, .. } => (video.map_or(-1, |video| video as i32), key),
+        Start::Key { time, .. } | Start::Cut { time, .. } if early > 0.0 => (-1, at(time - early)),
+        Start::Key { key, .. } | Start::Cut { key, .. } => {
+            (video.map_or(-1, |video| video as i32), key)
+        }
         Start::Time(time) => (-1, at(time - early)),
     };
     // SAFETY: the context is open; seeking to the keyframe at or before

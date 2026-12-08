@@ -14,7 +14,7 @@ use crate::adjust::Adjustments;
 use crate::encode::{
     AudioEncoder, AudioSettings, Colors, VideoEncoder, VideoSettings, kept_colors,
 };
-use crate::job::{Keys, Media};
+use crate::job::{Keys, Mark, Media};
 use crate::mux::{Format, OutStream};
 use crate::overlay::{Coding, Overlay};
 use crate::plan::{AudioPlan, VideoPlan};
@@ -25,7 +25,7 @@ use crate::text::{self, TextOverlay};
 pub(super) enum Work {
     CopyVideo {
         started: bool,
-        from: Option<i64>,
+        from: Option<Mark>,
         domain: Domain,
     },
     CopyAudio {
@@ -59,13 +59,12 @@ pub(super) struct VideoWork {
 }
 
 /// The video track's work and output stream, and its stream's index and
-/// time base: copied from the keyframe `from_key`, or re-encoded from
-/// `from_time`.
+/// time base: copied from `from_key`, or re-encoded from `from_time`.
 pub(super) fn video_work(
     media: &Media,
     input: &Input,
     plan: &VideoPlan,
-    from_key: Option<i64>,
+    from_key: Option<Mark>,
     from_time: f64,
     keys: Keys,
     domain: Domain,

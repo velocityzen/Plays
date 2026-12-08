@@ -100,8 +100,23 @@ enum Start {
         key: i64,
         time: f64,
     },
+    /// At a frame of copied video that isn't a keyframe, where a segment
+    /// starts as keyframes are too far apart; as `Key` otherwise.
+    Cut {
+        key: i64,
+        time: f64,
+    },
     /// From `time`, in seconds; copied video from the keyframe before it.
     Time(f64),
+}
+
+/// Where copied video starts, in its stream's time base and the
+/// timeline's domain: at a keyframe there or past it, or at whatever
+/// frame is there.
+#[derive(Clone, Copy)]
+enum Mark {
+    Key(i64),
+    Cut(i64),
 }
 
 /// Where re-encoded video gets keyframes, besides its first frame.

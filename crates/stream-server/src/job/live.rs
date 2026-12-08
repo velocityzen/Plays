@@ -12,13 +12,16 @@ use network::lock;
 use super::pipeline::{Pipeline, read_through};
 use super::{AHEAD, Broken, EPSILON, Keys, Media, Out, REACH, Start, WAIT, hand_over, wait_until};
 use crate::Error;
-use crate::segments::Domain;
+use crate::segments::{Domain, LONGEST_COPIED};
 use crate::sync;
 
 /// Segments a live playlist lists, and how many more are kept for players
 /// a little behind.
 const LIVE_WINDOW: usize = 6;
 const LIVE_KEPT: usize = 10;
+/// The most bytes of packets a live segment holds: one is cut wherever
+/// the next would take it past this.
+const MOST_BYTES: usize = 64 << 20;
 
 /// A live stream's HLS segments: one job from where the stream is when
 /// first asked for, keeping the last few segments. A source that isn't
@@ -229,11 +232,23 @@ enum LiveProduct {
 }
 
 /// Make a live stream's segments, cut at the leading stream's first
-/// keyframe a segment's length after the last cut.
+/// keyframe a segment's length after the last cut; or, where none comes,
+/// at its first packet past the longest copied video's may be, or at any
+/// packet that would take one past the most bytes.
 fn make_live(
     media: &Media,
     stop: &Arc<AtomicBool>,
     deliver: &mut dyn FnMut(LiveProduct) -> bool,
+) -> Result<(), Error> {
+    cut_live(media, stop, deliver, MOST_BYTES)
+}
+
+/// As `make_live`, each segment holding `most` bytes of packets at most.
+fn cut_live(
+    media: &Media,
+    stop: &Arc<AtomicBool>,
+    deliver: &mut dyn FnMut(LiveProduct) -> bool,
+    most: usize,
 ) -> Result<(), Error> {
     let keys = Keys::Every {
         period: media.segment,
@@ -241,20 +256,21 @@ fn make_live(
     };
     let mut pipeline =
         Pipeline::open(media, Start::Beginning, keys, Domain::Pts, Arc::clone(stop))?;
+    let longest = media.segment * LONGEST_COPIED;
     let mut start: Option<f64> = None;
     let mut latest = f64::NEG_INFINITY;
     let mut held: Vec<Out> = Vec::new();
+    // The bytes of the packets of the segment being made, held or not.
+    let mut bytes = 0;
     let read = read_through(&mut pipeline, stop, Broken::Ends, &mut |pipeline, out| {
         let leader = out.output == 0;
         latest = latest.max(out.time);
-        if leader && start.is_none() {
-            start = Some(out.time);
-        }
-        if let Some(begun) = start
-            && leader
-            && out.key
-            && out.time - begun >= media.segment - EPSILON
-        {
+        let size = out.packet.size();
+        let begun = *start.get_or_insert(out.time);
+        let long = out.time - begun;
+        let due =
+            leader && long >= media.segment - EPSILON && (out.key || long > longest + EPSILON);
+        if due || (bytes > 0 && bytes + size > most) {
             let (before, after): (Vec<Out>, Vec<Out>) = held
                 .drain(..)
                 .partition(|follower| follower.time < out.time);
@@ -262,21 +278,23 @@ fn make_live(
                 pipeline.write(follower)?;
             }
             let segment = LiveProduct::Segment {
-                duration: out.time - begun,
+                duration: long.max(0.0),
                 bytes: pipeline.muxer.cut()?,
             };
             if !hand_over(&mut pipeline.muxer, segment, LiveProduct::Init, deliver) {
                 return Ok(false);
             }
             start = Some(out.time);
+            bytes = after.iter().map(|follower| follower.packet.size()).sum();
             for follower in after {
                 pipeline.write(follower)?;
             }
-        } else if !leader && start.is_some_and(|begun| out.time >= begun + media.segment - EPSILON)
-        {
+        } else if !leader && long >= media.segment - EPSILON {
+            bytes += size;
             held.push(out);
             return Ok(true);
         }
+        bytes += size;
         pipeline.write(out)?;
         Ok(true)
     })?;

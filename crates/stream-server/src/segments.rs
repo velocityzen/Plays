@@ -1,9 +1,11 @@
 //! Where a file's HLS segments start. Copied video can only be cut at its
 //! own keyframes, so segments start at the first keyframe at least the
 //! target length after the last start, read from the file's index or, where
-//! it lists too few, found by reading the file as its segments are served.
-//! Re-encoded video, and sound alone, are cut every target length,
-//! re-encoded video with a keyframe made there.
+//! it lists too few, found by reading the file as its segments are served:
+//! there, where none comes before a segment would be longer than copied
+//! video's may be, at the frame that would make it so. Re-encoded video,
+//! and sound alone, are cut every target length, re-encoded video with a
+//! keyframe made there.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -27,7 +29,8 @@ use crate::sync;
 pub(crate) const MOST_SEGMENTS: usize = 100_000;
 /// The longest a segment of copied video may be, in segment lengths:
 /// video with keyframes further apart than this is re-encoded, since all
-/// of a segment is held at once.
+/// of a segment is held at once; where it isn't, or they're found to be
+/// only past where a scan looks first, it's cut between them.
 pub(crate) const LONGEST_COPIED: f64 = 5.0;
 /// How much of a file a scan reads, in segment lengths, before its
 /// keyframes are taken as close enough to copy the video.
@@ -54,6 +57,10 @@ pub(crate) struct Timeline {
     /// For copied video: the keyframe each segment starts with, in the
     /// video stream's time base and `domain`, to seek to exactly.
     pub keyframes: Option<(Vec<i64>, Domain)>,
+    /// Those of copied video, in order, that start with a frame that isn't
+    /// a keyframe, there as no keyframe came before they'd be too long: by
+    /// its timestamp in `keyframes`.
+    pub forced: Vec<usize>,
 }
 
 impl Timeline {
@@ -85,6 +92,12 @@ impl Timeline {
         self.longest().max(1.0).ceil() as u64
     }
 
+    /// Whether segment `segment` starts with a frame that isn't a
+    /// keyframe.
+    pub fn forced(&self, segment: usize) -> bool {
+        self.forced.binary_search(&segment).is_ok()
+    }
+
     /// Start a segment at keyframe `key`, at `time`, where it's at least
     /// `target` after the last one's start and there's room for one more:
     /// whether it did.
@@ -101,6 +114,21 @@ impl Timeline {
         if let Some((keys, _)) = &mut self.keyframes {
             keys.push(key);
         }
+        true
+    }
+
+    /// Start a segment at copied video's frame `at`, at `time`, not a
+    /// keyframe, where the last would be longer than `longest` and there's
+    /// room for one more: whether it did.
+    fn force_at(&mut self, at: i64, time: f64, longest: f64) -> bool {
+        let long = self
+            .starts
+            .last()
+            .is_some_and(|last| time - last > longest + 1e-3);
+        if !long || !self.cut_at(at, time, 0.0) {
+            return false;
+        }
+        self.forced.push(self.len() - 1);
         true
     }
 }
@@ -157,6 +185,7 @@ pub(crate) fn timeline(
         starts: Vec::new(),
         end,
         keyframes: Some((Vec::new(), domain)),
+        forced: Vec::new(),
     };
     for key in keys {
         if timeline.len() == MOST_SEGMENTS {
@@ -182,6 +211,7 @@ fn every(start: f64, end: f64, target: f64) -> Timeline {
         starts: (0..count).map(|n| start + n as f64 * target).collect(),
         end,
         keyframes: None,
+        forced: Vec::new(),
     }
 }
 
@@ -250,6 +280,7 @@ impl Cuts {
             starts: Vec::new(),
             end: media.start,
             keyframes: Some((Vec::new(), Domain::Pts)),
+            forced: Vec::new(),
         };
         let cuts = Arc::new(Self::new(timeline, false, true, media.start, target));
         let held = Arc::downgrade(&cuts);
@@ -432,14 +463,19 @@ impl Known<'_> {
             {
                 mine.extend_from_slice(&theirs[known..]);
             }
+            let forced = now.forced.partition_point(|segment| *segment < known);
+            self.timeline
+                .forced
+                .extend_from_slice(&now.forced[forced..]);
         }
         self.done = found.done;
     }
 }
 
 /// Read `source` for copied video stream `stream`'s keyframes, giving
-/// each that starts a segment to the cuts `held`, until `stop` is set, the
-/// file ends, or nothing holds them.
+/// each that starts a segment to the cuts `held`, and each frame that
+/// starts one where no keyframe came before it was too long, until `stop`
+/// is set, the file ends, or nothing holds them.
 fn scan(
     held: &Weak<Cuts>,
     source: &Source,
@@ -473,7 +509,12 @@ fn scan(
         let mut found = lock(&cuts.found);
         found.read = time;
         let timeline = &mut found.timeline;
-        if packet.is_key() && timeline.cut_at(at, time, target) {
+        let cut = if packet.is_key() {
+            timeline.cut_at(at, time, target)
+        } else {
+            timeline.force_at(at, time, target * LONGEST_COPIED)
+        };
+        if cut {
             cuts.changed.notify_all();
         }
         if timeline.len() == MOST_SEGMENTS {

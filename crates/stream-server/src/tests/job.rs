@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::CastRequest;
@@ -36,4 +37,67 @@ pub(super) fn tone_in(hls: Option<Segments>) -> (Media, Timeline) {
         text: None,
     };
     (media, timeline)
+}
+
+/// `name` in the fixtures, its video copied into MPEG-TS segments
+/// `segment` long, taken to last 12 s.
+pub(super) fn copied_in(name: &str, segment: f64) -> Media {
+    crate::init();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures")
+        .join(name);
+    let source = Source::File(path);
+    let input = media::open(&source, Arc::default()).unwrap();
+    let mut info = MediaInfo::read(&input, &source.location());
+    info.duration = Some(12.0);
+    let plan = crate::plan::Plan {
+        delivery: crate::plan::Delivery::Hls(Segments::Ts),
+        video: Some(crate::plan::VideoPlan::Copy {
+            stream: 0,
+            codec: crate::VideoCodec::H264,
+            dolby_vision: false,
+        }),
+        audio: None,
+        subtitles: None,
+        audio_delay: 0.0,
+        adjustments: None,
+        tone: ::hdr::ToneMapping::default(),
+    };
+    Media {
+        source,
+        kind: Segments::Ts,
+        info,
+        plan,
+        segment,
+        subtitle_delay: 0.0,
+        hvcc: None,
+        text: None,
+    }
+}
+
+/// Video packets: when each shows, in seconds, whether it's a keyframe,
+/// and its size.
+pub(super) type VideoPackets = Vec<(f64, bool, usize)>;
+
+/// The video packets in MPEG-TS `segment`, in the order they're in, when
+/// each shows less the muxer's offset.
+pub(super) fn video_in(segment: &[u8]) -> VideoPackets {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "stream-server-video-{}-{}.ts",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&path, segment).unwrap();
+    let mut input = ffmpeg_safe::input_file(&path).unwrap();
+    let packets = input
+        .packets()
+        .filter(|(stream, _)| stream.parameters().medium() == ffmpeg::media::Type::Video)
+        .filter_map(|(stream, packet)| {
+            let time = packet.pts()? as f64 * f64::from(stream.time_base());
+            Some((time - crate::mux::OFFSET, packet.is_key(), packet.size()))
+        })
+        .collect();
+    std::fs::remove_file(&path).ok();
+    packets
 }

@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use super::*;
-use crate::job::tests::tone_in;
+use crate::job::tests::{copied_in, tone_in, video_in};
 use crate::media::{self, MediaInfo, Source};
 use crate::plan::{Plan, VideoPlan};
 use crate::profile::Segments;
@@ -146,6 +146,12 @@ fn first_of(whole: &Timeline, count: usize) -> Timeline {
             .keyframes
             .as_ref()
             .map(|(keys, domain)| (keys[..count].to_vec(), *domain)),
+        forced: whole
+            .forced
+            .iter()
+            .copied()
+            .filter(|n| *n < count)
+            .collect(),
     }
 }
 
@@ -187,6 +193,49 @@ fn a_job_cuts_segments_as_a_scan_finds_where_they_end() {
             job.join().unwrap();
         });
         assert!(made.into_inner().unwrap() == all, "from {from}");
+    }
+}
+
+/// Keyframes a second apart: in segments two seconds long, cut at them,
+/// and in segments a tenth of a second long, further apart than one may
+/// be, also at the frames a scan found between them. A job from the start
+/// or from one cut between them starts each segment with the frame it
+/// starts at, a keyframe where it's at one, and none longer than it may
+/// be.
+#[test]
+fn a_job_cuts_copied_video_where_a_scan_found_it_cut() {
+    for (segment, count, forced) in [(2.0, 6, 0), (0.1, 24, 12)] {
+        let media = copied_in("clip-no-duration.mkv", segment);
+        let cuts = Cuts::scan(&media.source, &media.info, 0, segment);
+        let mut known = cuts.known();
+        assert!(known.all(&AtomicBool::new(false)));
+        let timeline = known.timeline;
+        assert_eq!((timeline.len(), timeline.forced.len()), (count, forced));
+        let all = Mutex::default();
+        made_from(&media, &cuts, 0, &all);
+        let all: Vec<_> = all.into_inner().unwrap();
+        assert_eq!(all.len(), count, "{segment} s segments");
+        let longest = segment * crate::segments::LONGEST_COPIED;
+        for (n, bytes) in &all {
+            let video = video_in(bytes);
+            let (first, key, _) = video[0];
+            assert!((first - timeline.start(*n)).abs() < 1e-3, "{n}: {first}");
+            assert_eq!(key, !timeline.forced(*n), "{n} starts with a keyframe");
+            let spans = video[video.len() - 1].0 - first;
+            assert!(spans <= longest + 1e-9, "{n}: {spans}");
+        }
+        let from = Mutex::default();
+        made_from(&media, &cuts, 3, &from);
+        let from: Vec<_> = from.into_inner().unwrap();
+        assert_eq!(from.len(), count - 3);
+        for ((n, bytes), (same, theirs)) in from.iter().zip(&all[3..]) {
+            assert_eq!(n, same);
+            assert_eq!(
+                video_in(bytes),
+                video_in(theirs),
+                "{n} from {segment} s segments"
+            );
+        }
     }
 }
 

@@ -94,6 +94,7 @@ fn lists_a_files_segments() {
         starts: vec![0.0, 6.0],
         end: 10.5,
         keyframes: None,
+        forced: Vec::new(),
     };
     assert_eq!(
         vod(&timeline, Extent::Whole, Segments::Fmp4),
@@ -111,6 +112,7 @@ fn lists_a_files_segments_as_they_are_found() {
         starts: vec![0.0, 6.0, 13.0],
         end: 13.0,
         keyframes: None,
+        forced: Vec::new(),
     };
     let found = |listed, ended| Extent::Found {
         listed,

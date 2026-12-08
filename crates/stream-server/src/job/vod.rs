@@ -58,6 +58,10 @@ fn make_segments(
         .map_or(Domain::Pts, |(_, domain)| *domain);
     let start = match (&timeline.keyframes, from) {
         (_, 0) => Start::Beginning,
+        (Some((keys, _)), _) if timeline.forced(from) => Start::Cut {
+            key: keys[from],
+            time: timeline.start(from),
+        },
         (Some((keys, _)), _) => Start::Key {
             key: keys[from],
             time: timeline.start(from),
@@ -72,7 +76,9 @@ fn make_segments(
     // it's cut.
     let read = read_through(&mut pipeline, stop, Broken::Fails, &mut |pipeline, out| {
         let leader = out.output == 0;
-        if leader && out.key && past(&known.timeline, segment, &out, true) {
+        // At a keyframe, or the frame a segment is cut at between them.
+        let cuts = out.key || known.timeline.forced(segment + 1);
+        if leader && cuts && past(&known.timeline, segment, &out, true) {
             let bytes = pipeline.muxer.cut()?;
             let cut = Product::Segment(segment, bytes);
             if !hand_over(&mut pipeline.muxer, cut, Product::Init, deliver) {

@@ -354,6 +354,7 @@ fn serves_the_segments_found_as_they_are() {
         starts: vec![0.0, 1.0],
         end,
         keyframes: None,
+        forced: Vec::new(),
     };
     let cuts = segments::Cuts::scanned_as(found(1.0), 1.0);
     let state = found_as(&cast.state, Arc::clone(&cuts));

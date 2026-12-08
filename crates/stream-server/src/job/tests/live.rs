@@ -1,5 +1,5 @@
 use super::*;
-use crate::job::tests::tone_in;
+use crate::job::tests::{VideoPackets, copied_in, tone_in, video_in};
 use crate::profile::Segments;
 
 /// A live stream cut into segments, and one that ends before its first
@@ -33,4 +33,84 @@ fn a_live_job_that_panics_fails_what_waits_on_it_at_once() {
     assert!(live.init().is_err());
     assert!(!lock(&live.state).running, "let go of");
     assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
+}
+
+/// Each segment `media` is cut into live, each holding `most` bytes of
+/// packets at most: how long it is, and its video's packets.
+fn live_segments(media: &Media, most: usize) -> Vec<(f64, VideoPackets)> {
+    let mut made = Vec::new();
+    cut_live(
+        media,
+        &Arc::default(),
+        &mut |product| {
+            if let LiveProduct::Segment { duration, bytes } = product {
+                made.push((duration, video_in(&bytes)));
+            }
+            true
+        },
+        most,
+    )
+    .unwrap();
+    made
+}
+
+/// Copied video with a keyframe each second, live in one-second
+/// segments: cut at each, each starting with it.
+#[test]
+fn live_copied_video_is_cut_at_its_keyframes() {
+    let segments = live_segments(&copied_in("clip-no-duration.mkv", 1.0), MOST_BYTES);
+    assert_eq!(segments.len(), 12);
+    for (n, (duration, video)) in segments.iter().enumerate() {
+        assert!((duration - 1.0).abs() < 0.05, "{n}: {duration}");
+        assert!(video[0].1, "{n} starts with a keyframe");
+        assert!((video[0].0 - n as f64).abs() < 1e-3, "{n}: {video:?}");
+    }
+}
+
+/// Copied video with a keyframe only at its start, live in segments a
+/// tenth of a second long: cut at the frame past the longest a segment
+/// may be, none longer by more than a frame.
+#[test]
+fn live_copied_video_with_keyframes_too_far_apart_is_cut_between_them() {
+    let segments = live_segments(&copied_in("clip-one-key.mp4", 0.1), MOST_BYTES);
+    let (longest, frame) = (0.1 * LONGEST_COPIED, 0.04);
+    assert!(segments.len() >= 11, "{} segments", segments.len());
+    for (n, (duration, video)) in segments.iter().enumerate() {
+        assert!(*duration <= longest + frame + 1e-9, "{n}: {duration}");
+        assert_eq!(
+            video[0].1,
+            n == 0,
+            "{n}: only the first starts at a keyframe"
+        );
+        let spans = video[video.len() - 1].0 - video[0].0;
+        assert!(spans <= longest + 1e-9, "{n}: {spans}");
+    }
+    let packets: usize = segments.iter().map(|(_, video)| video.len()).sum();
+    assert_eq!(packets, 150, "every frame");
+}
+
+/// Live segments are cut wherever the next packet would take one past
+/// the most bytes, whether or not there's a keyframe or it's long: each
+/// holds as many of the source's packets as fit.
+#[test]
+fn a_live_segment_holds_the_most_bytes_at_most() {
+    let most = 2048;
+    let media = copied_in("clip-one-key.mp4", 10.0);
+    let mut input = crate::media::open(&media.source, Arc::default()).unwrap();
+    let mut fit: Vec<usize> = vec![0];
+    let mut bytes = 0;
+    for (_, packet) in input.packets() {
+        if bytes > 0 && bytes + packet.size() > most {
+            fit.push(0);
+            bytes = 0;
+        }
+        bytes += packet.size();
+        *fit.last_mut().unwrap() += 1;
+    }
+    assert!(fit.len() >= 7, "{fit:?}");
+    let segments = live_segments(&media, most);
+    let held: Vec<usize> = segments.iter().map(|(_, video)| video.len()).collect();
+    assert_eq!(held, fit);
+    // As many as it takes, and no more.
+    assert_eq!(live_segments(&media, MOST_BYTES).len(), 1);
 }
