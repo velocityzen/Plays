@@ -1370,3 +1370,33 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
         "nor the window"
     );
 }
+
+#[gpui::test]
+fn the_menu_bar_is_set_again_only_as_what_it_shows_changes(cx: &mut TestAppContext) {
+    let (_, cx) = testing::start(cx);
+    cx.run_until_parked();
+    // As the app sets them, outside the windows, which they read.
+    let set_again = |cx: &VisualTestContext| TestAppContext::update(cx, set_menus);
+    set_again(&cx);
+    let set = cx.menus_set();
+    set_again(&cx);
+    assert_eq!(cx.menus_set(), set, "not again as it is");
+
+    // What they're made of changed, but not what they show.
+    TestAppContext::update(&cx, |cx| {
+        let mut state = MenuState::now(cx);
+        state.states.insert("not.in.the.menus", json!(true));
+        show(state, cx);
+    });
+    assert_eq!(cx.menus_set(), set);
+
+    TestAppContext::update(&cx, |cx| crate::recents::FILES.note("/media/a.mkv", cx));
+    cx.run_until_parked();
+    assert_eq!(cx.menus_set(), set + 1, "again for a file played");
+
+    // The keys they show bound again.
+    TestAppContext::update(&cx, crate::app::keymap::bind_keys);
+    assert_eq!(cx.menus_set(), set + 2, "again for the keys");
+    set_again(&cx);
+    assert_eq!(cx.menus_set(), set + 2);
+}

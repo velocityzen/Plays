@@ -38,11 +38,12 @@ use crate::{
     Action, ActionBuildError, ActionRegistry, Any, AnyView, AnyWindowHandle, AppContext, Asset,
     AssetSource, BackgroundExecutor, Bounds, ClipboardItem, CursorStyle, DispatchPhase, DisplayId,
     EventEmitter, FocusHandle, FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext,
-    Keymap, Keystroke, LayoutId, Menu, MenuItem, OwnedMenu, PathPromptOptions, Pixels, Platform,
-    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PromptBuilder,
-    PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
-    Reservation, ScreenCaptureSource, SharedString, SubscriberSet, Subscription, SvgRenderer, Task,
-    TextSystem, Window, WindowAppearance, WindowHandle, WindowId, WindowInvalidator,
+    Keymap, KeymapVersion, Keystroke, LayoutId, Menu, MenuItem, OwnedMenu, PathPromptOptions,
+    Pixels, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point,
+    PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
+    RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString, SubscriberSet,
+    Subscription, SvgRenderer, Task, TextSystem, Window, WindowAppearance, WindowHandle, WindowId,
+    WindowInvalidator,
     colors::{Colors, GlobalColors},
     current_platform, hash, init_app_menus,
 };
@@ -563,6 +564,10 @@ pub struct App {
     /// it was, set once it closes.
     app_menu_open: bool,
     pending_menus: Option<Vec<Menu>>,
+    /// Plays: the menus last set, or to be set once the menu bar closes,
+    /// and the keymap's version then, whose keys they show: the same
+    /// aren't set again.
+    menus_set: Option<(Vec<Menu>, KeymapVersion)>,
     pending_effects: VecDeque<Effect>,
     pub(crate) pending_notifications: FxHashSet<EntityId>,
     pub(crate) pending_global_notifications: FxHashSet<TypeId>,
@@ -646,6 +651,7 @@ impl App {
                 menu_validator: None,
                 app_menu_open: false,
                 pending_menus: None,
+                menus_set: None,
                 pending_effects: VecDeque::new(),
                 pending_notifications: FxHashSet::default(),
                 pending_global_notifications: FxHashSet::default(),
@@ -1945,8 +1951,14 @@ impl App {
 
     /// Sets the menu bar for this application. This will replace any existing menu bar.
     /// Plays: while the menu bar is open, once it closes, as setting it
-    /// would close it under the pointer.
+    /// would close it under the pointer; and not again as it is, the same
+    /// menus showing the same keys.
     pub fn set_menus(&mut self, menus: Vec<Menu>) {
+        let version = self.keymap.borrow().version();
+        if (self.menus_set.as_ref()).is_some_and(|(set, at)| *at == version && *set == menus) {
+            return;
+        }
+        self.menus_set = Some((menus.clone(), version));
         if self.app_menu_open {
             self.pending_menus = Some(menus);
         } else {

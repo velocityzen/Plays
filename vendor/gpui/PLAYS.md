@@ -522,6 +522,14 @@ actions of the menu bar's items and the Dock menu's are kept apart, each
 let go of as its menu is set again (`MenuActions::anew`), where one list
 took every menu bar ever set. The Dock menu's items are tagged from -1 down.
 
+`src/app.rs` and `src/platform/app_menu.rs`: `App::set_menus` doesn't set
+menus the same as the ones set last, or to be set as the menu bar closes,
+under the same keymap, whose keys they show: setting a menu bar the size
+of Plays' takes AppKit 0.7 ms, telling it's the same 5 µs
+(`benches/menus.rs`, `BENCHMARKS.md`). `Menu`, `MenuItem` and `OsMenu` are
+`Clone` and `PartialEq`, an action compared as it says (`partial_eq`).
+Test support: `TestAppContext::menus_set` counts the menu bars set.
+
 `src/app.rs`, `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`:
 a menu item's key equivalent runs it only where one of its action's key
 bindings would in the key window (`App::is_menu_key_enabled`, asked

@@ -1,6 +1,6 @@
 use super::*;
 
-crate::actions!(menu_test, [Open, Close, Play, Pause, Quit]);
+crate::actions!(menu_actions_test, [Open, Close, Play, Pause, Quit]);
 
 /// The name of the action of the item tagged `tag`, if any.
 fn named(actions: &MenuActions, tag: NSInteger) -> Option<&'static str> {
@@ -13,13 +13,13 @@ fn a_menu_set_again_lets_go_of_the_actions_it_had() {
     let mut bar = actions.anew(MenuKind::Bar);
     let tags = [Open.boxed_clone(), Close.boxed_clone(), Play.boxed_clone()].map(|a| bar.tag(a));
     assert_eq!(tags, [0, 1, 2]);
-    assert_eq!(named(&actions, 1), Some("menu_test::Close"));
+    assert_eq!(named(&actions, 1), Some("menu_actions_test::Close"));
 
     let mut bar = actions.anew(MenuKind::Bar);
     let tags = [Pause.boxed_clone(), Quit.boxed_clone()].map(|a| bar.tag(a));
     assert_eq!(tags, [0, 1], "tagged from the start again");
-    assert_eq!(named(&actions, 0), Some("menu_test::Pause"));
-    assert_eq!(named(&actions, 1), Some("menu_test::Quit"));
+    assert_eq!(named(&actions, 0), Some("menu_actions_test::Pause"));
+    assert_eq!(named(&actions, 1), Some("menu_actions_test::Quit"));
     assert_eq!(named(&actions, 2), None, "the old ones gone");
 }
 
@@ -32,13 +32,13 @@ fn the_menu_bar_and_the_dock_menu_each_keep_their_own_as_the_other_is_set_again(
     assert_eq!(tags, [-1, -2]);
 
     actions.anew(MenuKind::Bar).tag(Close.boxed_clone());
-    assert_eq!(named(&actions, 0), Some("menu_test::Close"));
-    assert_eq!(named(&actions, -1), Some("menu_test::Play"));
-    assert_eq!(named(&actions, -2), Some("menu_test::Pause"));
+    assert_eq!(named(&actions, 0), Some("menu_actions_test::Close"));
+    assert_eq!(named(&actions, -1), Some("menu_actions_test::Play"));
+    assert_eq!(named(&actions, -2), Some("menu_actions_test::Pause"));
     assert_eq!(named(&actions, -3), None);
 
     actions.anew(MenuKind::Dock).tag(Quit.boxed_clone());
-    assert_eq!(named(&actions, 0), Some("menu_test::Close"));
-    assert_eq!(named(&actions, -1), Some("menu_test::Quit"));
+    assert_eq!(named(&actions, 0), Some("menu_actions_test::Close"));
+    assert_eq!(named(&actions, -1), Some("menu_actions_test::Quit"));
     assert_eq!(named(&actions, -2), None);
 }

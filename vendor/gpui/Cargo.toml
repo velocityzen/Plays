@@ -112,6 +112,12 @@ doctest = false
 name = "action_macros"
 path = "tests/action_macros.rs"
 
+# Plays: how long the menu bar takes to set, and to tell it needn't be.
+[[bench]]
+name = "menus"
+path = "benches/menus.rs"
+harness = false
+
 [dependencies.anyhow]
 version = "1.0.86"
 

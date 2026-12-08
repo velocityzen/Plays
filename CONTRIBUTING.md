@@ -191,11 +191,12 @@ script/smoke close subtitles    # just these
 cargo bench -p subtitles --features gpui
 cargo bench -p hdr --features testing
 cargo bench -p stream-server --features testing
+cargo bench -p gpui --bench menus          # macOS, vendor/gpui a workspace member
 script/kernel-code                         # the pixel loops' code, aarch64 macOS
 ```
 
-divan's, in `crates/*/benches/`. Each crate's `BENCHMARKS.md` keeps the
-numbers: run them before and after a change that moves them, and write the
+divan's, in `crates/*/benches/`, and the gpui fork's own, in
+`vendor/gpui/benches/`. Each one's `BENCHMARKS.md` keeps the numbers: run them before and after a change that moves them, and write the
 new ones down.
 
 ## Conventions

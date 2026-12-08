@@ -41,8 +41,10 @@ pub(crate) struct TestPlatform {
     pub opened_url: RefCell<Option<String>>,
     /// Plays: how many times the app was brought forward.
     pub(crate) activations: Cell<usize>,
-    /// Plays: the menu bar as last set, and what hears it open and close.
+    /// Plays: the menu bar as last set, how many times it was, and what
+    /// hears it open and close.
     menus: RefCell<Option<Vec<OwnedMenu>>>,
+    pub(crate) menus_set: Cell<usize>,
     app_menu_tracking: RefCell<Option<Box<dyn FnMut(bool)>>>,
     /// Plays: what says whether a menu item runs for its key.
     validate_app_menu_key: RefCell<Option<Box<dyn FnMut(&dyn crate::Action) -> bool>>>,
@@ -140,6 +142,7 @@ impl TestPlatform {
             opened_url: Default::default(),
             activations: Default::default(),
             menus: Default::default(),
+            menus_set: Default::default(),
             app_menu_tracking: Default::default(),
             validate_app_menu_key: Default::default(),
             #[cfg(target_os = "windows")]
@@ -435,6 +438,7 @@ impl Platform for TestPlatform {
     // Plays: kept, for tests to read.
     fn set_menus(&self, menus: Vec<crate::Menu>, _keymap: &Keymap) {
         *self.menus.borrow_mut() = Some(menus.into_iter().map(|menu| menu.owned()).collect());
+        self.menus_set.set(self.menus_set.get() + 1);
     }
 
     fn get_menus(&self) -> Option<Vec<OwnedMenu>> {

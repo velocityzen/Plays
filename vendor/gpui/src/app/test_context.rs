@@ -368,6 +368,11 @@ impl TestAppContext {
         self.test_platform.activations.get()
     }
 
+    /// Plays: how many times the menu bar was set.
+    pub fn menus_set(&self) -> usize {
+        self.test_platform.menus_set.get()
+    }
+
     /// Plays: opens the menu bar (`true`) or closes it, as a user would.
     /// The app hears it, as from a system.
     pub fn simulate_app_menu(&self, open: bool) {

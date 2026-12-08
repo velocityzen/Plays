@@ -2,6 +2,8 @@ use crate::{Action, App, Platform, SharedString};
 use util::ResultExt;
 
 /// A menu of the application, either a main menu or a submenu
+/// Plays: kept and compared, so the menu bar isn't set again as it is.
+#[derive(Clone, PartialEq)]
 pub struct Menu {
     /// The name of the menu
     pub name: SharedString,
@@ -23,6 +25,8 @@ impl Menu {
 /// OS menus are menus that are recognized by the operating system
 /// This allows the operating system to provide specialized items for
 /// these menus
+/// Plays: kept and compared, as `Menu`.
+#[derive(Clone, PartialEq)]
 pub struct OsMenu {
     /// The name of the menu
     pub name: SharedString,
@@ -75,6 +79,58 @@ pub enum MenuItem {
         /// (macOS).
         checked: bool,
     },
+}
+
+// Plays: kept and compared, as `Menu`; an action as it says it compares.
+impl Clone for MenuItem {
+    fn clone(&self) -> Self {
+        match self {
+            MenuItem::Separator => MenuItem::Separator,
+            MenuItem::Submenu(menu) => MenuItem::Submenu(menu.clone()),
+            MenuItem::SystemMenu(menu) => MenuItem::SystemMenu(menu.clone()),
+            MenuItem::Action {
+                name,
+                action,
+                os_action,
+                checked,
+            } => MenuItem::Action {
+                name: name.clone(),
+                action: action.boxed_clone(),
+                os_action: *os_action,
+                checked: *checked,
+            },
+        }
+    }
+}
+
+impl PartialEq for MenuItem {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (MenuItem::Separator, MenuItem::Separator) => true,
+            (MenuItem::Submenu(menu), MenuItem::Submenu(other)) => menu == other,
+            (MenuItem::SystemMenu(menu), MenuItem::SystemMenu(other)) => menu == other,
+            (
+                MenuItem::Action {
+                    name,
+                    action,
+                    os_action,
+                    checked,
+                },
+                MenuItem::Action {
+                    name: other_name,
+                    action: other_action,
+                    os_action: other_os_action,
+                    checked: other_checked,
+                },
+            ) => {
+                name == other_name
+                    && action.partial_eq(other_action.as_ref())
+                    && os_action == other_os_action
+                    && checked == other_checked
+            }
+            _ => false,
+        }
+    }
 }
 
 impl MenuItem {
@@ -291,3 +347,8 @@ pub(crate) fn init_app_menus(platform: &dyn Platform, cx: &App) {
         }
     }));
 }
+
+// Plays
+#[cfg(test)]
+#[path = "tests/app_menu.rs"]
+mod tests;
