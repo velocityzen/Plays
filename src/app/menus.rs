@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::speakers::output_kind;
 use super::{AudioEngine, player_windows};
 use crate::api::commands::{block, output, playback, video, window};
-use crate::api::{self, Run, Target, front_window};
+use crate::api::{self, Invocation, Run, Source, Target, front_window};
 use crate::block::cast_to;
 use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::block::speed::{SPEEDS, speed_text};
@@ -160,8 +160,8 @@ fn file_menu(state: &MenuState) -> Menu {
 }
 
 /// The files played lately, the latest first, to open in the window in
-/// front, each by its name, with its folder where two share one; and
-/// Clear Recent Files. None without any.
+/// front (`OpenRecent`), each by its name, with its folder where two share
+/// one; and Clear Recent Files. None without any.
 fn recent_menu(state: &MenuState) -> Option<Menu> {
     let files = &state.recent_files;
     let named: Vec<(String, String)> = files
@@ -184,7 +184,7 @@ fn recent_menu(state: &MenuState) -> Option<Menu> {
             } else {
                 name.clone()
             };
-            MenuItem::action(title, Run::with("app.open", json!({"urls": [file]})))
+            MenuItem::action(title, OpenRecent(file.clone()))
         })
         .collect();
     if items.is_empty() {
@@ -492,6 +492,59 @@ fn other_window_menu(state: &MenuState) -> Option<Menu> {
             .map(|(name, title)| MenuItem::action(title.clone(), block::move_to_window(name)))
             .collect(),
     })
+}
+
+/// File → Open Recent's item for a file: it opens as `app.open` opens it
+/// or, with ⌘ held as it's clicked, is added to the window in front,
+/// whatever Settings say opening several does, as ⌘ adds one in Go to….
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = plays, no_json)]
+pub struct OpenRecent(pub String);
+
+/// Open the recent files clicked in File → Open Recent.
+pub(super) fn register(cx: &mut App) {
+    cx.on_action(open_recent);
+}
+
+fn open_recent(open: &OpenRecent, cx: &mut App) {
+    let file = open.0.clone();
+    // Once the window the item went to is done with it, so it can say
+    // which keys it last heard.
+    cx.defer(move |cx| {
+        let mut args = json!({"urls": [file]});
+        if command_held(cx) {
+            args["several_files"] = json!("together");
+        }
+        let invocation = Invocation::new("app.open")
+            .with_args(args)
+            .from(Source::Action);
+        api::dispatch(invocation, cx);
+    });
+}
+
+/// Whether ⌘ (Ctrl but on macOS) is held as a menu's item is clicked: as
+/// AppKit says, as the menu bar has the keys while it's open; where it
+/// can't say, off the main thread, as in tests, as the window in front
+/// last heard.
+fn command_held(cx: &mut App) -> bool {
+    command_held_now().unwrap_or_else(|| {
+        cx.active_window()
+            .and_then(|window| window.update(cx, |_, window, _| window.modifiers()).ok())
+            .is_some_and(|modifiers| modifiers.secondary())
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn command_held_now() -> Option<bool> {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+    objc2::MainThreadMarker::new()?;
+    Some(NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Command))
+}
+
+/// AppKit's alone to say.
+#[cfg(not(target_os = "macos"))]
+fn command_held_now() -> Option<bool> {
+    None
 }
 
 /// Check the menus again when Settings change (floating on top, and the

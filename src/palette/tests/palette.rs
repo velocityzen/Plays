@@ -40,6 +40,7 @@ fn place(kind: Kind, label: &str) -> Place {
         detail: None,
         run: Invocation::new("window.focus").in_window(label),
         current: false,
+        added: None,
     }
 }
 

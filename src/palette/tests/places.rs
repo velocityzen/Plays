@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Pixels, TestAppContext, VisualTestContext, px};
+use gpui::{Modifiers, Pixels, TestAppContext, VisualTestContext, px};
 use serde_json::json;
 
 use super::Kind;
@@ -18,6 +18,7 @@ use crate::palette::{GO_TO, search};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
+use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture, press, shows, wait_until};
 use crate::ui::theme::controls;
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -341,6 +342,99 @@ fn return_goes_to_a_block_or_window_plays_a_file_in_the_folder_or_opens_one_play
 }
 
 #[gpui::test]
+fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_say(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.several_files = SeveralFiles::Windows);
+    });
+    open(window, &mut cx, &["clip.mp4"]);
+    let ip = fixture("clip-ip.mkv");
+    cx.update(|_, cx| recents::FILES.note(&ip.to_string_lossy(), cx));
+    let here = aimed_at(window, &cx);
+    cx.update(|_, cx| api::record(cx));
+    let palette_ran = |command: &str, args: serde_json::Value| {
+        let mut invocation = Invocation::new(command)
+            .with_args(args)
+            .from(Source::Palette);
+        invocation.target = here.clone();
+        invocation
+    };
+    let blocks = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| player_window.players().len())
+            .unwrap()
+    };
+    let windows = |cx: &TestAppContext| {
+        cx.windows()
+            .into_iter()
+            .filter_map(PlayerWindowHandle::of)
+            .count()
+    };
+    let added = json!({"urls": [ip], "several_files": "together"});
+
+    // Clicked with ⌘.
+    open_go_to(&mut cx);
+    type_in(&mut cx, "recent clip-ip");
+    let row = testing::find(&mut cx, "palette-place-clip-ip.mkv");
+    cx.simulate_click(row.center(), Modifiers::secondary_key());
+    cx.run_until_parked();
+    assert!(palette(window, &cx).is_none(), "it closes");
+    assert_eq!(ran(&mut cx), [palette_ran("app.open", added.clone())]);
+    assert!(wait_until(&mut cx, |cx| blocks(cx) == 2), "added here");
+    assert_eq!(windows(&cx), 1);
+
+    // ⌘Return, which the footer says.
+    open_go_to(&mut cx);
+    type_in(&mut cx, "recent clip-ip");
+    assert!(shows(&mut cx, "palette-add"));
+    press_and_wait(&mut cx, "secondary-enter");
+    assert_eq!(ran(&mut cx), [palette_ran("app.open", added.clone())]);
+    assert!(wait_until(&mut cx, |cx| blocks(cx) == 3), "added here");
+    assert_eq!(windows(&cx), 1);
+
+    // Or that clicked.
+    open_go_to(&mut cx);
+    type_in(&mut cx, "recent clip-ip");
+    testing::click(&mut cx, "palette-add");
+    cx.run_until_parked();
+    assert_eq!(ran(&mut cx), [palette_ran("app.open", added)]);
+    assert!(wait_until(&mut cx, |cx| blocks(cx) == 4), "added here");
+    assert_eq!(windows(&cx), 1);
+
+    // A click alone opens it as Settings say: in a window of its own.
+    open_go_to(&mut cx);
+    type_in(&mut cx, "recent clip-ip");
+    testing::click(&mut cx, "palette-place-clip-ip.mkv");
+    cx.run_until_parked();
+    assert_eq!(
+        ran(&mut cx),
+        [palette_ran("app.open", json!({"urls": [ip]}))]
+    );
+    assert!(
+        wait_until(&mut cx, |cx| windows(cx) == 2),
+        "a window of its own"
+    );
+    assert_eq!(blocks(&cx), 4);
+
+    // Anywhere else, ⌘ goes where a click does, and the footer says no more.
+    open_go_to(&mut cx);
+    let name = of(&places(window, &cx), Kind::Window)[0].to_owned();
+    type_in(&mut cx, &format!("window {name}"));
+    assert!(!shows(&mut cx, "palette-add"));
+    press_and_wait(&mut cx, "secondary-enter");
+    assert!(palette(window, &cx).is_some(), "⌘Return does nothing there");
+    let row = testing::find(
+        &mut cx,
+        Box::leak(format!("palette-place-{name}").into_boxed_str()),
+    );
+    cx.simulate_click(row.center(), Modifiers::secondary_key());
+    cx.run_until_parked();
+    assert_eq!(ran(&mut cx), [palette_ran("window.focus", json!(null))]);
+}
+
+#[gpui::test]
 fn it_and_the_command_palette_take_each_others_place(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"]);
@@ -550,5 +644,17 @@ fn places_are_the_windows_their_blocks_the_files_in_the_folder_and_those_played(
                 .with_args(json!({"urls": ["/r/c.mkv"]}))
                 .in_window("w1")
         )
+    );
+    let added = json!({"urls": ["/r/c.mkv"], "several_files": "together"});
+    assert_eq!(
+        places[6].added,
+        Some(from_palette(
+            Invocation::new("app.open").with_args(added).in_window("w1")
+        )),
+        "with ⌘, added to this window"
+    );
+    assert!(
+        places[..6].iter().all(|place| place.added.is_none()),
+        "the others go where they are with ⌘ too"
     );
 }

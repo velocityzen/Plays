@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    HighlightStyle, Hsla, KeyBinding, MouseButton, ScrollStrategy, SharedString, Stateful,
-    StyledText, Subscription, UniformListScrollHandle, Window, actions, black, div, uniform_list,
-    white,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, HighlightStyle, Hsla, KeyBinding, MouseButton, ScrollStrategy, SharedString,
+    Stateful, StyledText, Subscription, UniformListScrollHandle, Window, actions, black, div,
+    uniform_list, white,
 };
 use serde_json::{Map, Value};
 
@@ -43,7 +43,13 @@ use crate::ui::theme::{Theme, dialog};
 
 actions!(
     palette,
-    [SelectPrevious, SelectNext, Confirm, Cancel, ChangeShortcut]
+    [
+        SelectPrevious,
+        SelectNext,
+        Confirm,
+        Cancel,
+        SecondaryConfirm
+    ]
 );
 
 const CONTEXT: &str = "CommandPalette";
@@ -59,7 +65,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", SelectNext, context),
         KeyBinding::new("enter", Confirm, context),
         KeyBinding::new("escape", Cancel, context),
-        KeyBinding::new("secondary-enter", ChangeShortcut, context),
+        KeyBinding::new("secondary-enter", SecondaryConfirm, context),
     ]);
 }
 
@@ -237,7 +243,24 @@ impl PaletteView {
             return;
         }
         let typed = self.input.read(cx).text().to_owned();
-        match self.palette.pick(&typed) {
+        let picked = self.palette.pick(&typed);
+        self.picked(picked, cx);
+    }
+
+    /// As `pick`, but ⌘'s: a recent file picked is added to this window
+    /// (`Palette::pick_added`).
+    fn pick_added(&mut self, cx: &mut Context<Self>) {
+        if self.waiting {
+            return;
+        }
+        let typed = self.input.read(cx).text().to_owned();
+        let picked = self.palette.pick_added(&typed);
+        self.picked(picked, cx);
+    }
+
+    /// Do what was picked.
+    fn picked(&mut self, picked: Pick, cx: &mut Context<Self>) {
+        match picked {
             Pick::Nothing => cx.notify(),
             Pick::Go(invocation) => cx.emit(PaletteEvent::Run(invocation)),
             Pick::GoOn { spec, args, asked } => self.go_on(spec, args, asked, cx),
@@ -313,7 +336,14 @@ impl PaletteView {
 
     /// Change the keys of the command picked; while they are changing,
     /// ⌘Return is a key like any other, to add.
-    fn change_shortcut(&mut self, _: &ChangeShortcut, window: &mut Window, cx: &mut Context<Self>) {
+    /// ⌘Return: change the shortcut of the command picked, or add the
+    /// recent file picked to this window.
+    fn secondary_confirm(
+        &mut self,
+        _: &SecondaryConfirm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.palette.changing.is_some() {
             cx.propagate();
         } else if let Some(spec) = self
@@ -322,6 +352,8 @@ impl PaletteView {
             .filter(|spec| spec.takes_keys())
         {
             self.start_changing(spec, window, cx);
+        } else if self.palette.selected_adds() {
+            self.pick_added(cx);
         }
     }
 
@@ -442,9 +474,9 @@ impl PaletteView {
             .child(field)
     }
 
-    /// What Return does and, for a command that takes keys, ⌘Return, or
-    /// while its keys change, Escape; each with its keys in a keycap, and
-    /// each to be clicked as well.
+    /// What Return does and, for a command that takes keys or a recent
+    /// file, ⌘Return, or while its keys change, Escape; each with its keys
+    /// in a keycap, and each to be clicked as well.
     fn footer(&self, theme: &Theme, typing: bool, cx: &mut Context<Self>) -> Div {
         let changing = self.palette.changing.is_some();
         let returns = match (&self.palette.asking, &self.palette.listing) {
@@ -457,6 +489,7 @@ impl PaletteView {
             (None, Listing::Places(_)) => "Go",
         };
         let changes = self.palette.selected_spec().is_some_and(Spec::takes_keys);
+        let adds = self.palette.selected_adds();
         div()
             .debug_selector(|| "palette-footer".into())
             .flex()
@@ -478,8 +511,19 @@ impl PaletteView {
                         theme,
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.change_shortcut(&ChangeShortcut, window, cx);
+                        this.secondary_confirm(&SecondaryConfirm, window, cx);
                     })),
+                )
+            })
+            .when(adds, |this| {
+                this.child(
+                    hint(
+                        "palette-add",
+                        "Add to Window",
+                        hotkeys::display("secondary-enter"),
+                        theme,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_added(cx))),
                 )
             })
             .when(changing, |this| {
@@ -641,9 +685,14 @@ impl PaletteView {
                     cx.notify();
                 }
             }))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            // With ⌘, as ⌘Return picks.
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.palette.point_at(ix);
-                this.pick(cx);
+                if event.modifiers().secondary() {
+                    this.pick_added(cx);
+                } else {
+                    this.pick(cx);
+                }
             }))
             // A character rather than an icon, so it turns white with the
             // rest of the row.
@@ -794,7 +843,7 @@ impl Render for PaletteView {
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .on_action(cx.listener(Self::change_shortcut))
+            .on_action(cx.listener(Self::secondary_confirm))
             .absolute()
             .top_0()
             .left_0()

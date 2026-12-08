@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Bounds, OwnedMenuItem, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Modifiers, OwnedMenuItem, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::api::Invocation;
 use crate::cast::fake::FakeTarget;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::VideoFit;
+use crate::settings::{Save, SeveralFiles, VideoFit};
 use crate::testing::{self, OPEN_WAIT};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -268,31 +268,79 @@ fn open_recent_opens_the_files_played_lately_by_name_and_folder_where_shared() {
         .position(|item| matches!(item, MenuItem::Submenu(_)));
     assert_eq!(at, Some(2), "after Open URL…");
     let menu = recent(&file).expect("Open Recent");
-    let items: Vec<(String, Option<Run>)> = menu
+    let items: Vec<(String, Option<OpenRecent>, Option<Run>)> = menu
         .items
         .iter()
         .map(|item| match item {
             MenuItem::Action { name, action, .. } => (
                 name.to_string(),
+                action.as_any().downcast_ref::<OpenRecent>().cloned(),
                 action.as_any().downcast_ref::<Run>().cloned(),
             ),
-            _ => (String::new(), None),
+            _ => (String::new(), None, None),
         })
         .collect();
-    let open = |file: &str| Some(Run::with("app.open", json!({"urls": [file]})));
+    let open = |name: &str, file: &str| (name.to_owned(), Some(OpenRecent(file.into())), None);
     assert_eq!(
         items,
         [
-            ("x.mkv — /media/a".to_owned(), open("/media/a/x.mkv")),
-            ("x.mkv — /media/b".to_owned(), open("/media/b/x.mkv")),
-            ("y.mp4".to_owned(), open("/media/b/y.mp4")),
-            (String::new(), None),
+            open("x.mkv — /media/a", "/media/a/x.mkv"),
+            open("x.mkv — /media/b", "/media/b/x.mkv"),
+            open("y.mp4", "/media/b/y.mp4"),
+            (String::new(), None, None),
             (
                 "Clear Recent Files".to_owned(),
+                None,
                 Some(Run::command("app.clear_recent_files"))
             ),
         ]
     );
+}
+
+#[gpui::test]
+fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_say(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.several_files = SeveralFiles::Windows);
+    });
+    let clip = testing::fixture("clip.mp4");
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![clip], cx)
+        })
+        .unwrap();
+    assert!(testing::wait_until(&mut cx, |cx| testing::all_started(
+        window, 1, cx
+    )));
+    let windows = |cx: &TestAppContext| {
+        cx.windows()
+            .into_iter()
+            .filter_map(PlayerWindowHandle::of)
+            .count()
+    };
+    let recent = testing::fixture("clip-ip.mkv")
+        .to_string_lossy()
+        .into_owned();
+
+    cx.simulate_modifiers_change(Modifiers::secondary_key());
+    cx.dispatch_action(OpenRecent(recent.clone()));
+    let added = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    assert!(added, "added to the window in front");
+    assert_eq!(windows(&cx), 1);
+
+    cx.simulate_modifiers_change(Modifiers::none());
+    cx.dispatch_action(OpenRecent(recent));
+    let opened = testing::wait_until(&mut cx, |cx| windows(cx) == 2);
+    assert!(
+        opened,
+        "without it, in a window of its own, as Settings say"
+    );
+    let blocks = window
+        .read_with(&cx, |player_window, _| player_window.players().len())
+        .unwrap();
+    assert_eq!(blocks, 2);
 }
 
 #[gpui::test]
@@ -1216,8 +1264,12 @@ fn every_item(menus: &[Menu]) -> Vec<(String, Box<dyn gpui::Action>, bool)> {
     found
 }
 
-/// The command an item runs.
+/// The command an item runs: a recent file's, `app.open` with it, as it
+/// opens without ⌘.
 fn invocation(action: &dyn gpui::Action) -> api::Invocation {
+    if let Some(OpenRecent(file)) = action.as_any().downcast_ref() {
+        return api::Invocation::new("app.open").with_args(json!({"urls": [file]}));
+    }
     let run = action.as_any().downcast_ref::<Run>();
     run.expect("items run commands").0.clone()
 }

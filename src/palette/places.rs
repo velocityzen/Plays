@@ -57,6 +57,10 @@ pub struct Place {
     /// Where it is already: this window, its block in front, the file it
     /// plays.
     pub current: bool,
+    /// What ⌘ runs instead, picking it with Return or a click: a recent
+    /// file added to this window, whatever Settings say opening several
+    /// does.
+    pub added: Option<Invocation>,
 }
 
 impl Place {
@@ -67,6 +71,7 @@ impl Place {
             detail: None,
             run,
             current: false,
+            added: None,
         }
     }
 
@@ -77,6 +82,11 @@ impl Place {
 
     fn current(mut self, current: bool) -> Self {
         self.current = current;
+        self
+    }
+
+    fn added(mut self, added: Invocation) -> Self {
+        self.added = Some(added);
         self
     }
 }
@@ -164,8 +174,9 @@ fn in_folder(window: &Target, lookup: &dyn Lookup) -> Vec<Place> {
 }
 
 /// The files played lately, the latest first, each with its folder, to
-/// open in `window`.
+/// open in `window`, or, with ⌘, to add to it.
 fn recent(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
+    let open = |args| invocation("app.open", args, window.clone());
     lookup
         .recent_files()
         .into_iter()
@@ -175,9 +186,10 @@ fn recent(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
             Place::new(
                 Kind::Recent,
                 files::name(path),
-                invocation("app.open", json!({"urls": [file]}), window.clone()),
+                open(json!({"urls": [file]})),
             )
             .detail(folder)
+            .added(open(json!({"urls": [file], "several_files": "together"})))
         })
         .collect()
 }

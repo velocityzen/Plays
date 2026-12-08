@@ -150,6 +150,7 @@ fn set_up(
 
     windows::number(cx);
     crate::api::register(cx);
+    menus::register(cx);
     keymap::bind_keys(cx);
     keymap::watch_hotkeys(cx);
     menus::watch_settings(cx);
