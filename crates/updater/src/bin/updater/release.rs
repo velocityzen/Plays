@@ -1,6 +1,6 @@
 //! The feed: a release put first in it, it signed again, and checked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -278,8 +278,14 @@ pub(crate) fn sign_again(path: &Path, key: &Path, trusted: &[PathBuf], days: u64
 }
 
 /// Check the feed at `path` with the public key at `key`, and say what's
-/// in it, if it's taken for `at_least` days more.
-pub(crate) fn verify(path: &Path, keys: &[PathBuf], at_least: u64) -> Result<()> {
+/// in it, if it's taken for `at_least` days more; and, given the feed as
+/// it was `published`, what `changed` since.
+pub(crate) fn verify(
+    path: &Path,
+    keys: &[PathBuf],
+    at_least: u64,
+    published: Option<&Path>,
+) -> Result<()> {
     let text = read_text(path)?;
     let keys = public_keys(keys)?.ok_or("there's no key to check it with")?;
     let now = now();
@@ -299,7 +305,47 @@ pub(crate) fn verify(path: &Path, keys: &[PathBuf], at_least: u64) -> Result<()>
             .collect();
         println!("{}: {}", release.version, downloads.join("; "));
     }
+    if let Some(published) = published {
+        let changed = changed(&text, &read_text(published)?)?;
+        if changed.is_empty() {
+            println!("Its releases are as they were published.");
+        } else {
+            println!("Signed anew since it was published, to look at before it's pushed:");
+            for line in changed {
+                println!("  {line}");
+            }
+        }
+    }
     Ok(())
+}
+
+/// Each file a release in the feed `text` downloads, its URL and SHA-256,
+/// of the releases whose lines aren't in the feed as it was `published`
+/// as they are: those signed anew, as one put in it is, or one another
+/// key signed, should that key have been stolen.
+fn changed(text: &str, published: &str) -> Result<Vec<String>> {
+    let before: HashSet<String> = feed::release_lines(published).into_iter().collect();
+    let lines: Vec<String> = feed::release_lines(text)
+        .into_iter()
+        .filter(|line| !before.contains(line))
+        .collect();
+    let releases = feed::releases(&lines).map_err(|err| err.to_string())?;
+    let mut changed = Vec::new();
+    for release in &releases {
+        for (platform, download) in &release.downloads {
+            let file = |of: String, file: &File| {
+                format!(
+                    "{} {of}: {}, SHA-256 {}",
+                    release.version, file.url, file.sha256
+                )
+            };
+            changed.push(file(platform.clone(), &download.whole));
+            for (from, delta) in &download.deltas {
+                changed.push(file(format!("{platform} from {from}"), delta));
+            }
+        }
+    }
+    Ok(changed)
 }
 
 /// The whole days the feed of `header` is taken for after `now`: at least

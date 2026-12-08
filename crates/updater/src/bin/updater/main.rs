@@ -111,6 +111,11 @@ enum Command {
         /// How many days more it must be taken for.
         #[arg(long, value_name = "DAYS", default_value_t = 0)]
         at_least: u64,
+        /// The feed as it was published, to say each file of a release
+        /// signed anew since, its URL and SHA-256: one put in it, or one
+        /// another key signed.
+        #[arg(long, value_name = "FEED")]
+        published: Option<PathBuf>,
     },
 }
 
@@ -151,7 +156,8 @@ fn main() -> ExitCode {
             feed,
             keys,
             at_least,
-        } => release::verify(&feed, &keys, at_least),
+            published,
+        } => release::verify(&feed, &keys, at_least, published.as_deref()),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

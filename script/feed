@@ -8,7 +8,8 @@
 #
 # add and sign sign again only the releases those keys signed, check the
 # feed with the keys in resources/updates.json, which Plays is built with,
-# then push it to gh-pages once you say so.
+# say each file of a release signed anew, its URL and SHA-256, then push
+# it to gh-pages once you say so.
 # check reads the feed resources/updates.json names; the Feed workflow
 # (.github/workflows/feed.yml) runs it once a week.
 #
@@ -86,6 +87,13 @@ fi
 if [ -n "$base" ] && git cat-file -e "$base:$path" 2>/dev/null; then
     git show "$base:$path" >"$feed"
 fi
+# As it's published, to say what's signed anew since; none if it isn't.
+published=$work/published.jsonl
+if [ -f "$feed" ]; then
+    cp "$feed" "$published"
+else
+    : >"$published"
+fi
 
 case $command in
 add)
@@ -132,7 +140,7 @@ sign)
     ;;
 esac
 
-"$updater" verify "$feed" "${keys[@]}"
+"$updater" verify "$feed" "${keys[@]}" --published "$published"
 
 # The commit: gh-pages as it was, with the feed in it. Pages serves it as
 # it is, not through Jekyll.

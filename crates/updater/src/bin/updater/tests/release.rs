@@ -244,6 +244,51 @@ fn a_line_another_key_signed_is_signed_again_only_if_a_key_the_app_takes_did() {
     assert_eq!(versions(&signed, &key, NOW), ["0.2.0", "0.1.0"]);
 }
 
+#[test]
+fn each_file_of_a_release_signed_anew_since_it_was_published_is_said() {
+    let (old, new) = (key(), key());
+    let published = new_feed(&old, 30);
+    let signed = again(&published, &old, None, NOW, 30).unwrap();
+    assert_eq!(changed(&signed, &published).unwrap(), Vec::<String>::new());
+    // A release put in it: its files, whole and deltas.
+    let mut release = release("0.2.0");
+    let download = release.downloads.get_mut("macos-aarch64").unwrap();
+    download.deltas.insert(
+        "0.1.0".to_owned(),
+        File {
+            url: "0.1.0-to-0.2.0.update".to_owned(),
+            size: 5,
+            sha256: hash::of(b"delta"),
+        },
+    );
+    let added = add(Some(&published), &release, None, &old, None, NOW, 30).unwrap();
+    assert_eq!(
+        changed(&added, &published).unwrap(),
+        [
+            format!(
+                "0.2.0 macos-aarch64: 0.2.0.update, SHA-256 {}",
+                hash::of(b"0.2.0")
+            ),
+            format!(
+                "0.2.0 macos-aarch64 from 0.1.0: 0.1.0-to-0.2.0.update, SHA-256 {}",
+                hash::of(b"delta")
+            ),
+        ]
+    );
+    // Each signed with a new key: every one, as a line another key signed
+    // is, were it stolen.
+    let both = Keys::parse(
+        [old.public.to_base64(), new.public.to_base64()]
+            .iter()
+            .map(String::as_str),
+    )
+    .unwrap();
+    let signed = again(&added, &new, Some(&both), NOW, 30).unwrap();
+    assert_eq!(changed(&signed, &added).unwrap().len(), 3);
+    // None published: every one.
+    assert_eq!(changed(&added, "").unwrap().len(), 3);
+}
+
 /// In `scratch`, beside `installs`' update files: the delta from 0.1.0
 /// to 0.2.0, and 0.2.0's notes.
 fn release_files(scratch: &Scratch) {
@@ -397,11 +442,11 @@ fn a_feed_is_verified_with_any_of_the_keys_given() {
     let signer_line = scratch.join("signer.pub");
     fs::write(&signer_line, signer.public.to_base64()).unwrap();
 
-    verify(&feed, &[other_pub.clone(), signer_line.clone()], 0).unwrap();
-    verify(&feed, std::slice::from_ref(&signer_line), 29).unwrap();
-    let refused = verify(&feed, &[other_pub], 0).unwrap_err();
+    verify(&feed, &[other_pub.clone(), signer_line.clone()], 0, None).unwrap();
+    verify(&feed, std::slice::from_ref(&signer_line), 29, None).unwrap();
+    let refused = verify(&feed, &[other_pub], 0, None).unwrap_err();
     assert!(refused.ends_with("no key the app has made it"), "{refused}");
-    let refused = verify(&feed, &[signer_line], 31).unwrap_err();
+    let refused = verify(&feed, &[signer_line], 31, None).unwrap_err();
     assert!(
         refused.ends_with("fewer than 31: sign it again"),
         "{refused}"

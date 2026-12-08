@@ -120,8 +120,9 @@ script/feed add VERSION
 
 `script/feed add` downloads the release's update files and notes, and
 puts the release first in the feed, pointing at the release. It signs the
-feed, checks it with the keys in `resources/updates.json`, and pushes it
-to `gh-pages` once you say so.
+feed, checks it with the keys in `resources/updates.json`, lists the URL
+and SHA-256 of each file in a release signed anew, and pushes it to
+`gh-pages` once you say so.
 
 A fix for one OS is a release for that OS alone:
 
@@ -159,6 +160,10 @@ updater sign feed.jsonl --key ~/plays-release-keys/updates.key
 - Sign it again and upload it before then.
 - `updater verify --at-least 14` fails when the feed has fewer than 14
   days left.
+- `updater verify --published OLD.jsonl` lists the URL and SHA-256 of
+  each file in a release signed anew since `OLD.jsonl`. `script/feed`
+  passes the feed from `gh-pages` and shows the list before it asks to
+  push.
 
 ## A new key
 
