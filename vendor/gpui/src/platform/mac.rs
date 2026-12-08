@@ -29,6 +29,8 @@ mod open_type;
 #[cfg(feature = "font-kit")]
 mod text_system;
 
+// Plays
+mod menu_actions;
 mod platform;
 mod window;
 mod window_appearance;

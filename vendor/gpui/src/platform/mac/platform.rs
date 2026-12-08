@@ -4,6 +4,8 @@ use super::{
     events::key_to_native,
     renderer,
 };
+// Plays
+use super::menu_actions::{MenuActions, MenuKind, Tags};
 use crate::{
     Action, AnyWindowHandle, BackgroundExecutor, ClipboardEntry, ClipboardItem, ClipboardString,
     CursorStyle, ForegroundExecutor, Image, ImageFormat, KeyContext, Keymap, MacDispatcher,
@@ -193,7 +195,8 @@ pub(crate) struct MacPlatformState {
     app_menu_open: bool,
     /// Plays: what says whether a menu item runs for its key.
     validate_menu_key: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
-    menu_actions: Vec<Box<dyn Action>>,
+    /// Plays: each menu's own, let go of as it's set again.
+    menu_actions: MenuActions,
     open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
     finish_launching: Option<Box<dyn FnOnce()>>,
     dock_menu: Option<id>,
@@ -266,7 +269,7 @@ impl MacPlatform {
         &self,
         menus: &Vec<Menu>,
         delegate: id,
-        actions: &mut Vec<Box<dyn Action>>,
+        actions: &mut Tags<'_>,
         keymap: &Keymap,
     ) -> id {
         unsafe {
@@ -307,7 +310,7 @@ impl MacPlatform {
         &self,
         menu_items: Vec<MenuItem>,
         delegate: id,
-        actions: &mut Vec<Box<dyn Action>>,
+        actions: &mut Tags<'_>,
         keymap: &Keymap,
     ) -> id {
         unsafe {
@@ -329,7 +332,7 @@ impl MacPlatform {
     unsafe fn create_menu_item(
         item: &MenuItem,
         delegate: id,
-        actions: &mut Vec<Box<dyn Action>>,
+        actions: &mut Tags<'_>,
         keymap: &Keymap,
     ) -> id {
         static DEFAULT_CONTEXT: OnceLock<Vec<KeyContext>> = OnceLock::new();
@@ -436,14 +439,13 @@ impl MacPlatform {
                             .autorelease();
                     }
 
-                    let tag = actions.len() as NSInteger;
+                    let tag = actions.tag(action.boxed_clone());
                     let _: () = msg_send![item, setTag: tag];
                     // Plays: a check mark on the one picked of several
                     // (NSControlStateValueOn).
                     if *checked {
                         let _: () = msg_send![item, setState: 1 as NSInteger];
                     }
-                    actions.push(action.boxed_clone());
                     item
                 }
                 MenuItem::Submenu(Menu { name, items }) => {
@@ -962,7 +964,7 @@ impl Platform for MacPlatform {
         unsafe {
             let app: id = msg_send![APP_CLASS, sharedApplication];
             let mut state = self.0.lock();
-            let actions = &mut state.menu_actions;
+            let actions = &mut state.menu_actions.anew(MenuKind::Bar);
             let menu = self.create_menu_bar(&menus, NSWindow::delegate(app), actions, keymap);
             drop(state);
             app.setMainMenu_(menu);
@@ -978,7 +980,7 @@ impl Platform for MacPlatform {
         unsafe {
             let app: id = msg_send![APP_CLASS, sharedApplication];
             let mut state = self.0.lock();
-            let actions = &mut state.menu_actions;
+            let actions = &mut state.menu_actions.anew(MenuKind::Dock);
             let new = self.create_dock_menu(menu, NSWindow::delegate(app), actions, keymap);
             if let Some(old) = state.dock_menu.replace(new) {
                 CFRelease(old as _)
@@ -1582,8 +1584,7 @@ extern "C" fn handle_menu_item(this: &mut Object, _: Sel, item: id) {
         let mut lock = platform.0.lock();
         if let Some(mut callback) = lock.menu_command.take() {
             let tag: NSInteger = msg_send![item, tag];
-            let index = tag as usize;
-            if let Some(action) = lock.menu_actions.get(index) {
+            if let Some(action) = lock.menu_actions.get(tag) {
                 let action = action.boxed_clone();
                 drop(lock);
                 callback(&*action);
@@ -1611,8 +1612,7 @@ extern "C" fn validate_menu_item(this: &mut Object, _: Sel, item: id) -> bool {
         };
         if let Some(mut callback) = taken {
             let tag: NSInteger = msg_send![item, tag];
-            let index = tag as usize;
-            if let Some(action) = lock.menu_actions.get(index) {
+            if let Some(action) = lock.menu_actions.get(tag) {
                 let action = action.boxed_clone();
                 drop(lock);
                 result = callback(action.as_ref());

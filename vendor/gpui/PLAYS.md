@@ -517,6 +517,11 @@ under the pointer, losing the click. Test support: the test platform keeps
 the menus set, for `App::get_menus`, and `TestAppContext::simulate_app_menu`
 opens and closes the menu bar.
 
+`src/platform/mac/menu_actions.rs` and `src/platform/mac/platform.rs`: the
+actions of the menu bar's items and the Dock menu's are kept apart, each
+let go of as its menu is set again (`MenuActions::anew`), where one list
+took every menu bar ever set. The Dock menu's items are tagged from -1 down.
+
 `src/app.rs`, `src/platform/app_menu.rs` and `src/platform/mac/platform.rs`:
 a menu item's key equivalent runs it only where one of its action's key
 bindings would in the key window (`App::is_menu_key_enabled`, asked
