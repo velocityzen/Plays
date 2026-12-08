@@ -361,6 +361,11 @@ impl FakeDevice {
         self.shared.tell_everyone(PLATFORM, RECEIVER, &status);
     }
 
+    /// Say `payload` from the app, whatever it is, as a device may.
+    pub fn say(&self, namespace: &str, payload: &Value) {
+        self.tell_from_the_app(namespace, payload);
+    }
+
     fn tell_from_the_app(&self, namespace: &str, payload: &Value) {
         let transport = self.state().app.as_ref().map(|app| app.transport.clone());
         if let Some(transport) = transport {

@@ -5,6 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_channel::mpsc::UnboundedReceiver;
+use serde_json::{Value, json};
 
 use crate::fake::{FakeDevice, Kind};
 use crate::proto::{CONNECTION, HEARTBEAT, MEDIA, PLATFORM, RECEIVER};
@@ -14,7 +15,7 @@ use crate::*;
 fn wait_for_event(
     events: &mut UnboundedReceiver<Event>,
     wait: Duration,
-    wanted: impl Fn(&Event) -> bool,
+    mut wanted: impl FnMut(&Event) -> bool,
 ) -> Option<Event> {
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
@@ -226,6 +227,38 @@ fn what_the_device_says_comes_as_events() {
                 })
         })
         .is_some()
+    );
+}
+
+#[test]
+fn what_a_message_says_is_one_event_of_its_last_status_once() {
+    let (fake, _session, mut events) = casting();
+    let ours = fake.state().playing.as_ref().unwrap().media_session;
+    let status = |at: usize, state: &str| json!({"mediaSessionId": ours, "playerState": state, "currentTime": at});
+    let message =
+        |statuses: Vec<Value>| json!({"type": "MEDIA_STATUS", "requestId": 0, "status": statuses});
+    // Messages of as many statuses as 64 KB holds, as a device may send
+    // while a request waits, and the same again.
+    let many = message((1..=900).map(|at| status(at, "PLAYING")).collect());
+    for _ in 0..3 {
+        fake.say(MEDIA, &many);
+    }
+    fake.say(MEDIA, &message(vec![status(901, "PAUSED")]));
+    let mut heard = Vec::new();
+    let paused = wait_for_event(&mut events, Duration::from_secs(5), |event| {
+        let Event::Media(status) = event else {
+            return false;
+        };
+        // What it was loaded at, before, is no matter here.
+        if status.position > 0.0 {
+            heard.push((status.state, status.position));
+        }
+        status.state == PlayerState::Paused
+    });
+    assert!(paused.is_some());
+    assert_eq!(
+        heard,
+        [(PlayerState::Playing, 900.0), (PlayerState::Paused, 901.0)]
     );
 }
 

@@ -106,6 +106,8 @@ struct State {
     /// The request id of a LOAD under way.
     loading: Option<u32>,
     volume: Option<Volume>,
+    /// What's playing, as it was last told.
+    told: Option<MediaStatus>,
 }
 
 struct Inner {
@@ -238,9 +240,12 @@ impl Inner {
         (!running).then_some(Ended::Stopped)
     }
 
+    /// Take in a MEDIA_STATUS, and tell what's playing as its last status
+    /// says, if that's news: a message can hold any number of them.
     fn media_status(&self, payload: &Value) -> Option<Ended> {
         let request = payload["requestId"].as_u64();
         let mut state = self.state();
+        let mut last = None;
         for status in payload["status"].as_array().into_iter().flatten() {
             let Some(status) = MediaStatus::read(status) else {
                 continue;
@@ -269,6 +274,12 @@ impl Inner {
                     }
                 }
             }
+            last = Some(status);
+        }
+        if let Some(status) = last
+            && state.told.as_ref() != Some(&status)
+        {
+            state.told = Some(status.clone());
             let _ = self.events.unbounded_send(Event::Media(status));
         }
         None
