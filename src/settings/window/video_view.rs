@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, Context, Window};
 
-use super::form::{group, labeled_slider, row, row_for, set, slide, swatches};
+use super::form::{Group, group, labeled_slider, row, row_for, set, slide, swatches};
 use super::{Pane, SettingsView};
 use crate::settings::fields::{Field, setting};
 use crate::settings::{GAMMA_RANGE, Settings, TRANSPARENCY_COLORS, Transparency, fields};
@@ -33,7 +33,7 @@ impl Pane for VideoPane {
         _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         let [sdr_gamma, hdr_gamma] = s.gamma();
         vec![
             group(

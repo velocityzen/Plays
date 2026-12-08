@@ -9,10 +9,10 @@ use std::sync::LazyLock;
 
 use ffmpeg_next as ffmpeg;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div};
+use gpui::{Context, Div, FontWeight, SharedString, Window, div};
 use serde::Deserialize;
 
-use super::form::{group, row, set};
+use super::form::{Group, Row, group, row, set};
 use super::{Pane, SettingsView};
 use crate::app::about::{self, LICENSE};
 use crate::app::updates::{self, Found, State};
@@ -103,15 +103,22 @@ impl Entry {
         self
     }
 
-    fn render(&self, open: bool, theme: &Theme, cx: &mut Context<SettingsView>) -> AnyElement {
+    /// Its row, found by its name, version, hint and license's name.
+    fn render(&self, open: bool, theme: &Theme, cx: &mut Context<SettingsView>) -> Row {
         let heading = self.render_heading(open, theme, cx);
         let details = self.render_details(theme);
-        div()
-            .flex()
-            .flex_col()
-            .child(heading)
-            .when(open, |this| this.child(details))
-            .into_any_element()
+        let text = [&self.name, &self.version, &self.license]
+            .into_iter()
+            .chain(&self.hint)
+            .cloned();
+        Row::custom(
+            div()
+                .flex()
+                .flex_col()
+                .child(heading)
+                .when(open, |this| this.child(details)),
+            text,
+        )
     }
 
     /// The row that opens and closes it: its name and version, a hint, and
@@ -291,9 +298,16 @@ fn credit(library: &'static Credit, texts: &'static [String]) -> Entry {
     }
 }
 
-/// The app's name, version, what it is, its repository and its copyright.
-fn app(theme: &Theme) -> AnyElement {
-    div()
+/// The app's name, version, what it is, its repository and its copyright;
+/// found by all but its repository.
+fn app(theme: &Theme) -> Row {
+    let text = [
+        "Plays".to_owned(),
+        about::version().to_string(),
+        env!("CARGO_PKG_DESCRIPTION").to_owned(),
+        about::copyright().to_string(),
+    ];
+    let element = div()
         .flex()
         .flex_col()
         .gap_1()
@@ -316,8 +330,8 @@ fn app(theme: &Theme) -> AnyElement {
                 .text_xs()
                 .text_color(theme.text_muted)
                 .child(about::copyright()),
-        )
-        .into_any_element()
+        );
+    Row::custom(element, text)
 }
 
 /// Where updating is, as its row says it: what's happening, and more on
@@ -357,7 +371,7 @@ fn megabytes(bytes: u64) -> String {
 
 /// Where updating is, with the button for what can be done next: moving
 /// Plays to Applications, if it `moves` there, where it updates itself.
-fn status_row(state: &State, moves: bool) -> AnyElement {
+fn status_row(state: &State, moves: bool) -> Row {
     let (label, hint) = said(state);
     let control = match state {
         State::Off(_) if moves => Button::new("updates-move", "Move to Applications")
@@ -382,7 +396,7 @@ fn status_row(state: &State, moves: bool) -> AnyElement {
 }
 
 /// Whether Plays checks by itself.
-fn automatic_row(s: &Settings, state: &State) -> AnyElement {
+fn automatic_row(s: &Settings, state: &State) -> Row {
     row(
         "Check for updates automatically",
         Some(
@@ -396,9 +410,14 @@ fn automatic_row(s: &Settings, state: &State) -> AnyElement {
     )
 }
 
-/// What's new since this version: each release's notes, newest first.
-fn whats_new(found: &Found, theme: &Theme) -> AnyElement {
-    div()
+/// What's new since this version: each release's notes, newest first;
+/// found by the releases' versions.
+fn whats_new(found: &Found, theme: &Theme) -> Row {
+    let text = found
+        .releases
+        .iter()
+        .map(|release| format!("Plays {}", release.version));
+    let element = div()
         .debug_selector(|| "release-notes".into())
         .flex()
         .flex_col()
@@ -424,8 +443,8 @@ fn whats_new(found: &Found, theme: &Theme) -> AnyElement {
                     &format!("notes-{version}"),
                     theme,
                 ))
-        }))
-        .into_any_element()
+        }));
+    Row::custom(element, text)
 }
 
 /// The version of the FFmpeg the app runs with, which is built into it.
@@ -457,7 +476,7 @@ impl Pane for AboutPane {
         theme: &Theme,
         _: &mut Window,
         cx: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         let state = updates::state(cx);
         let open = view.license.clone();
         let mut credit_row =

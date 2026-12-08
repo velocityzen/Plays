@@ -14,7 +14,7 @@ use gpui::{
 use subtitles::ass::parse_ass;
 use subtitles::{CueContent, Showing};
 
-use super::form::{group, percent_slider, range_slider, row_for, set, swatches};
+use super::form::{Group, group, percent_slider, range_slider, row_for, set, swatches};
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
@@ -71,7 +71,7 @@ impl Pane for SubtitlesPane {
         theme: &Theme,
         _: &mut Window,
         cx: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         let style = s.subtitles.clamped();
         vec![
             text_group(view, &style, theme, cx),
@@ -98,7 +98,7 @@ fn text_group(
     style: &SubtitleStyle,
     theme: &Theme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Group {
     group(
         Some("Text"),
         vec![
@@ -150,7 +150,7 @@ fn text_group(
 }
 
 /// The edge drawn around the letters, and the box behind each line.
-fn edges_group(view: &mut SettingsView, style: &SubtitleStyle) -> AnyElement {
+fn edges_group(view: &mut SettingsView, style: &SubtitleStyle) -> Group {
     group(
         Some("Edges and background"),
         vec![
@@ -195,7 +195,7 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle) -> AnyElement {
 }
 
 /// Where the subtitles go on the block.
-fn position_group(view: &mut SettingsView, style: &SubtitleStyle) -> AnyElement {
+fn position_group(view: &mut SettingsView, style: &SubtitleStyle) -> Group {
     group(
         Some("Position"),
         vec![

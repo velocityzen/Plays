@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, SharedString, Window, div};
+use gpui::{Context, SharedString, Window, div};
 
-use super::form::{group, row, row_for, set};
+use super::form::{Group, Row, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::app::{AudioEngine, airplay_id, forget_receiver};
 use crate::cast::{AppPairings, Casting, Device, Looking, Protocol, Shows};
@@ -41,7 +41,7 @@ impl Pane for CastingPane {
         theme: &Theme,
         _: &mut Window,
         cx: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         let protocols = Casting::protocols(cx);
         let looking = protocols
             .iter()
@@ -68,7 +68,7 @@ impl Pane for CastingPane {
             .collect();
 
         let airplay_looks = s.casting.looks_with(Protocol::AirPlay);
-        let mut found: Vec<AnyElement> = found_devices(
+        let mut found: Vec<Row> = found_devices(
             Casting::devices(cx),
             AudioEngine::devices(cx),
             airplay_looks,
@@ -81,18 +81,21 @@ impl Pane for CastingPane {
                 shows: what,
             } = device;
             let tag = format!("found-{kind}-{name}");
-            div()
-                .debug_selector(move || tag)
-                .child(row(
-                    name,
-                    Some(kind.name().into()),
-                    div()
-                        .flex_none()
-                        .text_sm()
-                        .text_color(theme.text_muted)
-                        .child(shows(what)),
-                ))
-                .into_any_element()
+            row(
+                name,
+                Some(kind.name().into()),
+                div()
+                    .flex_none()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child(shows(what)),
+            )
+            .wrapped(|row| {
+                div()
+                    .debug_selector(move || tag)
+                    .child(row)
+                    .into_any_element()
+            })
         })
         .collect();
         if found.is_empty() {
@@ -138,7 +141,7 @@ impl Pane for CastingPane {
 
 /// The AirPlay TVs paired with, each of which can be forgotten, to ask for
 /// its PIN again and be played through no longer (`forget_receiver`).
-fn paired(cx: &mut Context<SettingsView>) -> Vec<AnyElement> {
+fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
     let Some(pairings) = cx
         .try_global::<AppPairings>()
         .map(|kept| Arc::clone(&kept.0))

@@ -19,6 +19,7 @@ mod languages_view;
 mod music_view;
 mod playback_view;
 mod screenshots_view;
+mod search;
 mod settings_view;
 mod subtitles_view;
 mod video_view;
@@ -30,6 +31,8 @@ pub use settings_view::SettingsView;
 pub use subtitles_view::installed_fonts;
 
 use gpui::{AnyElement, Context, KeyDownEvent, Window};
+
+use form::Group;
 
 use crate::settings::Settings;
 use crate::ui::theme::Theme;
@@ -45,7 +48,7 @@ trait Pane {
     /// The icon's color, from `theme::settings`.
     fn color(&self) -> u32;
 
-    /// Its groups of rows, which scroll.
+    /// Its groups of rows, which scroll, and which the search narrows.
     fn content(
         &self,
         view: &mut SettingsView,
@@ -53,7 +56,7 @@ trait Pane {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement>;
+    ) -> Vec<Group>;
 
     /// What stays in view above the rows while they scroll.
     fn header(
@@ -63,15 +66,6 @@ trait Pane {
         _theme: &Theme,
     ) -> Option<AnyElement> {
         None
-    }
-
-    /// It's picked, in the sidebar or by opening Settings at it.
-    fn enter(
-        &self,
-        _view: &mut SettingsView,
-        _window: &mut Window,
-        _cx: &mut Context<SettingsView>,
-    ) {
     }
 
     /// A key pressed while the pane shows.

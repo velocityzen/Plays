@@ -5,7 +5,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
 
-use super::form::{group, percent_slider, row, row_for, set};
+use super::form::{Group, Row, group, percent_slider, row, row_for, set};
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
@@ -44,7 +44,7 @@ impl Pane for AudioPane {
         theme: &Theme,
         _: &mut Window,
         cx: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         let output = &s.audio_output;
         let mut rows = vec![
             row_for(
@@ -116,7 +116,7 @@ impl Pane for AudioPane {
 /// A row for each screen connected, and each one set otherwise that
 /// isn't, picking what a window moved there does with its sound; Same as
 /// the App, picked as it plays through a screen's speakers, picks Never.
-fn screen_rows(s: &Settings, cx: &App) -> Vec<AnyElement> {
+fn screen_rows(s: &Settings, cx: &App) -> Vec<Row> {
     let mut listed: Vec<(String, String)> = Vec::new();
     for screen in screens::connected(cx) {
         if listed.iter().any(|(name, _)| *name == screen.name) {

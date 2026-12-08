@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
 use gpui::{
-    Bounds, Decorations, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext, Tiling,
-    VisualTestContext, point, px, size,
+    Bounds, Decorations, Focusable as _, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext,
+    Tiling, VisualTestContext, point, px, size,
 };
 use parking_lot::Mutex;
 
 use crate::api::commands::output;
+use crate::api::{self, Invocation};
 use crate::app::AudioEngine;
 use crate::app::about::{self, REPOSITORY};
 use crate::app::updates::{self, Found, Source};
@@ -1003,35 +1004,30 @@ fn where_the_app_draws_the_decorations_the_pane_title_is_the_title_bar(cx: &mut 
     assert!(!open, "closed");
 }
 
-/// The pane's title as drawn, then the sidebar's first row: each line's
-/// bounds and baseline.
-fn title_and_first_row(settings: &mut VisualTestContext) -> [(Bounds<Pixels>, Pixels); 2] {
-    let lines: Vec<_> = settings.update(|window, _| {
+/// The pane's title as drawn, its bounds and baseline; and the baseline of
+/// the search, the sidebar's first row.
+fn title_and_search(settings: &mut VisualTestContext) -> ((Bounds<Pixels>, Pixels), Pixels) {
+    settings.update(|window, cx| {
         let baselines = window.painted_text_baselines();
-        window
+        let title = window
             .painted_text()
             .into_iter()
             .zip(baselines)
             .map(|((_, bounds), (_, baseline))| (bounds, baseline))
-            .collect()
-    });
-    // Each the topmost line on its side of the sidebar's edge.
-    let topmost = |in_sidebar: bool| {
-        lines
-            .iter()
-            .copied()
-            .filter(|(bounds, _)| (bounds.left() < SIDEBAR_WIDTH) == in_sidebar)
+            .filter(|(bounds, _)| bounds.left() >= SIDEBAR_WIDTH)
             .min_by(|a, b| a.0.top().partial_cmp(&b.0.top()).expect("a number"))
-            .expect("a line")
-    };
-    [topmost(false), topmost(true)]
+            .expect("a line");
+        let view = window.root::<super::SettingsView>().flatten().unwrap();
+        let search = view.read(cx).search.read(cx).baseline().expect("drawn");
+        (title, search)
+    })
 }
 
 #[test]
-fn the_pane_title_is_in_line_with_the_traffic_lights_or_on_the_sidebars_first_row() {
+fn the_pane_title_is_in_line_with_the_traffic_lights_or_the_search() {
     let (_, mut cx) = testing::start(&mut TestAppContext::with_native_text());
     let mut settings = open_settings(&mut cx);
-    let [(title, title_baseline), (row, row_baseline)] = title_and_first_row(&mut settings);
+    let ((title, title_baseline), search_baseline) = title_and_search(&mut settings);
     if cfg!(target_os = "macos") {
         // Where a line lands is rounded to the screen's pixels.
         let pixel = px(1. / settings.update(|window, _| window.scale_factor()));
@@ -1039,12 +1035,16 @@ fn the_pane_title_is_in_line_with_the_traffic_lights_or_on_the_sidebars_first_ro
             (title.center().y - TITLE_HEIGHT / 2.).abs() <= pixel / 2.,
             "in line with the traffic lights: {title:?}"
         );
-        assert!(row.top() >= TITLE_HEIGHT, "the sidebar under them: {row:?}");
+        let search = find(&mut settings, "settings-search");
+        assert!(
+            search.top() >= TITLE_HEIGHT,
+            "the sidebar under them: {search:?}"
+        );
     } else {
         // To the pixel's part: both lines start at the same pixel.
         assert!(
-            (title_baseline - row_baseline).abs() <= px(0.01),
-            "the title's baseline, {title_baseline:?}, the first row's, {row_baseline:?}"
+            (title_baseline - search_baseline).abs() <= px(0.01),
+            "the title's baseline, {title_baseline:?}, the search's, {search_baseline:?}"
         );
     }
 }
@@ -1064,44 +1064,26 @@ fn first_group(cx: &mut VisualTestContext) -> (Bounds<Pixels>, Pixels) {
 fn the_rows_keep_their_room_under_what_stays_over_them_scrolled_or_not(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
-    click(&mut settings, "pane-Hotkeys");
+    // Subtitles' preview.
+    click(&mut settings, "pane-Subtitles");
     let title = find(&mut settings, "settings-title");
     let over = find(&mut settings, "settings-header");
     let under_title = over.top() - title.bottom();
-
-    // Hotkeys' search, as something is typed in it, and Subtitles' preview.
-    settings.simulate_input("play");
-    settings.run_until_parked();
-    for pane in ["Hotkeys", "Subtitles"] {
-        if pane != "Hotkeys" {
-            click(&mut settings, "pane-Subtitles");
-        }
-        let over = find(&mut settings, "settings-header");
-        let (group, scrolled) = first_group(&mut settings);
-        assert_eq!(scrolled, px(0.), "{pane}: opens at the top");
-        assert_eq!(
-            group.top() - over.bottom(),
-            PANE_GAP,
-            "{pane}: the first group as far under it as the groups are apart"
-        );
-        let middle = find(&mut settings, "settings-pane").center();
-        settings.simulate_event(ScrollWheelEvent {
-            position: middle,
-            delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
-            ..ScrollWheelEvent::default()
-        });
-        settings.run_until_parked();
-        let (group, scrolled) = first_group(&mut settings);
-        assert!(
-            group.top() - scrolled < over.bottom(),
-            "{pane}: scrolled under it"
-        );
-        assert_eq!(
-            find(&mut settings, "settings-pane").top() - over.bottom(),
-            PANE_GAP,
-            "{pane}: cut off as far under it"
-        );
-    }
+    let (group, scrolled) = first_group(&mut settings);
+    assert_eq!(scrolled, px(0.), "opens at the top");
+    assert_eq!(
+        group.top() - over.bottom(),
+        PANE_GAP,
+        "the first group as far under it as the groups are apart"
+    );
+    scroll_down(&mut settings);
+    let (group, scrolled) = first_group(&mut settings);
+    assert!(group.top() - scrolled < over.bottom(), "scrolled under it");
+    assert_eq!(
+        find(&mut settings, "settings-pane").top() - over.bottom(),
+        PANE_GAP,
+        "cut off as far under it"
+    );
 
     // With nothing over them, they start where it would.
     click(&mut settings, "pane-Playback");
@@ -1109,6 +1091,17 @@ fn the_rows_keep_their_room_under_what_stays_over_them_scrolled_or_not(cx: &mut 
         first_group(&mut settings).0.top() - find(&mut settings, "settings-title").bottom(),
         under_title
     );
+}
+
+/// Scroll the pane showing down 200 points.
+fn scroll_down(cx: &mut VisualTestContext) {
+    let middle = find(cx, "settings-pane").center();
+    cx.simulate_event(ScrollWheelEvent {
+        position: middle,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+        ..ScrollWheelEvent::default()
+    });
+    cx.run_until_parked();
 }
 
 /// The pane showing, in `PANES`.
@@ -1127,6 +1120,8 @@ fn keys_go_from_pane_to_pane_in_the_sidebar_and_from_anywhere(cx: &mut TestAppCo
     // Clicked, the pane shows, the keys on the window.
     click(&mut settings, "pane-Playback");
 
+    press(&mut settings, "tab");
+    assert!(searching(&mut settings), "the search first");
     press(&mut settings, "tab");
     assert_eq!(
         ringed(&mut settings, &["pane-Playback"]),
@@ -1183,5 +1178,219 @@ fn keys_on_a_control_gone_with_its_pane_go_back_to_the_window(cx: &mut TestAppCo
     press(&mut settings, "secondary-]");
     assert_eq!(pane(&mut settings), 2, "keys still reach the window");
     press(&mut settings, "tab");
-    assert!(shows(&mut settings, "focus-ring"), "and Tab goes on");
+    assert!(
+        searching(&mut settings),
+        "and Tab goes on, to the search first"
+    );
+}
+
+/// Whether the keys go to the search.
+fn searching(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let view = window.root::<super::SettingsView>().flatten().unwrap();
+        view.read(cx).search.focus_handle(cx).is_focused(window)
+    })
+}
+
+/// Type `typed` in the search, emptied with Escape, going to it with ⌘F.
+fn search(cx: &mut VisualTestContext, typed: &str) {
+    press(cx, "escape");
+    press(cx, "secondary-f");
+    cx.simulate_input(typed);
+    cx.run_until_parked();
+}
+
+/// The panes the sidebar lists, by name.
+fn listed(cx: &mut VisualTestContext) -> Vec<&'static str> {
+    super::PANES
+        .iter()
+        .map(|pane| pane.name())
+        .filter(|name| shows(cx, Box::leak(format!("pane-{name}").into_boxed_str())))
+        .collect()
+}
+
+/// The pane showing, by name.
+fn showing(cx: &mut VisualTestContext) -> &'static str {
+    super::PANES[pane(cx)].name()
+}
+
+#[gpui::test]
+fn the_search_lists_the_panes_it_finds_settings_in_each_narrowed_to_them(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let fake = FakeTarget::default();
+    fake.add("Den TV", Shows::Video);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake)])));
+    let mut settings = open_settings(&mut cx);
+    let all: Vec<_> = super::PANES.iter().map(|pane| pane.name()).collect();
+    assert_eq!(listed(&mut settings), all);
+
+    search(&mut settings, "SCREENSAVER");
+    assert!(listed(&mut settings).contains(&"Appearance"));
+    assert!(
+        !listed(&mut settings).contains(&"Casting"),
+        "nor panes with none"
+    );
+    assert_eq!(showing(&mut settings), "Appearance");
+    assert!(
+        shows(&mut settings, "screensaver"),
+        "by its title, whatever the case"
+    );
+    assert!(!shows(&mut settings, "theme"), "nor the rows without it");
+
+    search(&mut settings, "mouse rests");
+    assert!(shows(&mut settings, "black-out"), "by its hint");
+    assert!(!shows(&mut settings, "screensaver"));
+    search(&mut settings, "light");
+    assert!(shows(&mut settings, "theme"), "by a choice's name");
+
+    // A card's heading found, all its rows.
+    search(&mut settings, "over the video");
+    for field in [
+        &fields::setting::OVER_VIDEO_CONTROLS,
+        &fields::setting::OVER_VIDEO_NOTES,
+    ] {
+        let key: &'static str = Box::leak(field.key.to_string().into_boxed_str());
+        assert!(shows(&mut settings, key), "{key}");
+    }
+    assert!(!shows(&mut settings, "theme"));
+
+    // The pane's name found, all of it, with the words left found in it.
+    search(&mut settings, "casting");
+    assert!(listed(&mut settings).contains(&"Casting"));
+    click(&mut settings, "pane-Casting");
+    for row in ["look-with-Fake", "found-Fake-Den TV", "draw-text-subtitles"] {
+        assert!(shows(&mut settings, row), "{row}");
+    }
+    search(&mut settings, "casting subtitles");
+    assert_eq!(showing(&mut settings), "Casting");
+    assert!(shows(&mut settings, "draw-text-subtitles"));
+    assert!(!shows(&mut settings, "look-with-Fake"));
+    search(&mut settings, "den tv");
+    assert!(shows(&mut settings, "found-Fake-Den TV"), "a device found");
+    assert!(!shows(&mut settings, "draw-text-subtitles"));
+
+    // Emptied, every pane, and all of the one showing.
+    press(&mut settings, "escape");
+    assert_eq!(listed(&mut settings), all);
+    assert!(shows(&mut settings, "look-with-Fake"));
+}
+
+#[gpui::test]
+fn the_pane_showing_stays_while_the_search_finds_something_in_it_or_the_first_found_shows(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-About");
+    search(&mut settings, "plays");
+    let found = listed(&mut settings);
+    assert_ne!(found[0], "About");
+    assert_eq!(showing(&mut settings), "About", "it has some");
+
+    search(&mut settings, "screensaver");
+    let found = listed(&mut settings);
+    assert!(!found.contains(&"About"));
+    assert_eq!(showing(&mut settings), found[0], "the first found instead");
+    // Typed over, found in the one picked again.
+    press(&mut settings, "secondary-a");
+    settings.simulate_input("plays");
+    settings.run_until_parked();
+    assert_eq!(showing(&mut settings), "About", "the one picked, found in");
+    search(&mut settings, "screensaver");
+    press(&mut settings, "escape");
+    assert_eq!(showing(&mut settings), "About", "emptied, the one picked");
+
+    // Picked while searching, it shows till something else is.
+    search(&mut settings, "screensaver");
+    let last = found[found.len() - 1];
+    click(
+        &mut settings,
+        Box::leak(format!("pane-{last}").into_boxed_str()),
+    );
+    search(&mut settings, "plays");
+    press(&mut settings, "escape");
+    assert_eq!(showing(&mut settings), last);
+
+    // Edited, the pane found shows from its top.
+    press(&mut settings, "escape");
+    click(&mut settings, "pane-Hotkeys");
+    scroll_down(&mut settings);
+    assert!(first_group(&mut settings).1 > px(0.));
+    search(&mut settings, "o");
+    assert_eq!(showing(&mut settings), "Hotkeys");
+    assert_eq!(first_group(&mut settings).1, px(0.), "at its top");
+}
+
+#[gpui::test]
+fn found_nowhere_the_pane_says_so_till_the_search_is_emptied(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-Subtitles");
+    // Found in Subtitles till the last letters.
+    search(&mut settings, "subtitlesqqq");
+    assert_eq!(listed(&mut settings), Vec::<&str>::new());
+    assert_eq!(showing(&mut settings), "Subtitles", "the pane stays");
+    assert!(shows(&mut settings, "settings-none"));
+    assert!(
+        !shows(&mut settings, "settings-header"),
+        "nor what's over it"
+    );
+
+    press(&mut settings, "escape");
+    assert_eq!(listed(&mut settings).len(), super::PANES.len());
+    assert!(!shows(&mut settings, "settings-none"));
+    assert_eq!(showing(&mut settings), "Subtitles");
+    assert!(shows(&mut settings, "settings-header"));
+}
+
+#[gpui::test]
+fn keys_go_to_the_search_and_from_pane_to_pane_it_lists(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    tab_to(&mut settings, "panels");
+    press(&mut settings, "secondary-f");
+    assert!(searching(&mut settings), "⌘F from a control");
+
+    search(&mut settings, "subtitles");
+    let found = listed(&mut settings);
+    assert!(
+        (2..super::PANES.len()).contains(&found.len()),
+        "some: {found:?}"
+    );
+    assert_eq!(showing(&mut settings), found[0]);
+    press(&mut settings, "secondary-]");
+    assert_eq!(showing(&mut settings), found[1], "the next one listed");
+    press(&mut settings, "secondary-[");
+    assert_eq!(showing(&mut settings), found[0]);
+    for _ in 0..super::PANES.len() {
+        press(&mut settings, "secondary-]");
+    }
+    assert_eq!(
+        showing(&mut settings),
+        found[found.len() - 1],
+        "the last stays"
+    );
+
+    // ↑ and ↓ in the sidebar the same.
+    press(&mut settings, "secondary-f");
+    press(&mut settings, "tab");
+    press(&mut settings, "up");
+    assert_eq!(showing(&mut settings), found[found.len() - 2]);
+    assert!(!searching(&mut settings));
+
+    // Escape empties it, from anywhere.
+    press(&mut settings, "escape");
+    assert_eq!(listed(&mut settings).len(), super::PANES.len());
+    assert_eq!(showing(&mut settings), found[found.len() - 2]);
+}
+
+#[gpui::test]
+fn settings_opened_at_a_pane_empties_the_search(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    search(&mut settings, "screensaver");
+    cx.update(|_, cx| api::dispatch(Invocation::new("app.default_player"), cx));
+    cx.run_until_parked();
+    assert_eq!(showing(&mut settings), super::super::DEFAULT_PLAYER);
+    assert_eq!(listed(&mut settings).len(), super::PANES.len());
 }

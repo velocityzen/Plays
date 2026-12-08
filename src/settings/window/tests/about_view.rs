@@ -140,3 +140,44 @@ fn space_or_return_on_a_credit_opens_and_closes_it(cx: &mut gpui::TestAppContext
     press(&mut settings, "space");
     assert!(!shows(&mut settings, "credit-texts"), "Space closes it");
 }
+
+#[gpui::test]
+fn the_search_finds_plays_and_each_credit_by_what_it_says(cx: &mut gpui::TestAppContext) {
+    use crate::testing::{self, click, open_settings, press, shows};
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-About");
+    let mut search = |typed: &str| {
+        press(&mut settings, "escape");
+        press(&mut settings, "secondary-f");
+        settings.simulate_input(typed);
+        settings.run_until_parked();
+        [
+            "settings-repository",
+            "credit-plays",
+            "credit-library FFmpeg",
+            "credit-library dav1d",
+            "credit-library GPUI",
+            "credit-library Lua",
+        ]
+        .into_iter()
+        .filter(|&row| shows(&mut settings, row))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        search("many videos"),
+        ["settings-repository"],
+        "Plays, by what it is"
+    );
+    assert_eq!(
+        search("decodes AV1"),
+        ["credit-library dav1d"],
+        "by its hint"
+    );
+    assert_eq!(search("lua 5"), ["credit-library Lua"], "by its version");
+    assert_eq!(
+        search("MIT"),
+        ["credit-plays", "credit-library Lua"],
+        "by its license"
+    );
+}

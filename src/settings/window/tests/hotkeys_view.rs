@@ -1,5 +1,5 @@
-//! The Hotkeys pane's search, typed in as someone at the screen would (see
-//! `crate::testing`).
+//! The Hotkeys pane's commands found by Settings' search, and their keys
+//! recorded, as someone at the screen would (see `crate::testing`).
 
 use gpui::{Bounds, TestAppContext, VisualTestContext, px, size};
 
@@ -30,7 +30,9 @@ fn listed(cx: &mut VisualTestContext, command: &str) -> bool {
     shows(cx, add(command))
 }
 
+/// Type in Settings' search, going to it with ⌘F.
 fn search(cx: &mut VisualTestContext, typed: &str) {
+    press(cx, "secondary-f");
     cx.simulate_input(typed);
     cx.run_until_parked();
 }
@@ -50,7 +52,6 @@ fn the_search_finds_commands_by_name_group_keyword_or_keys(cx: &mut TestAppConte
         "block.playback.loop.off",
     ];
 
-    // Typed at once, the search taking the keys as the pane opens.
     search(&mut settings, "loop");
     for command in loops {
         assert!(listed(&mut settings, command), "{command} by its name");
@@ -92,10 +93,8 @@ fn the_search_finds_commands_by_name_group_keyword_or_keys(cx: &mut TestAppConte
     clear(&mut settings);
 
     search(&mut settings, "qqqzzz");
-    assert!(shows(&mut settings, "hotkeys-none"));
     assert!(!listed(&mut settings, "window.open_files"));
     clear(&mut settings);
-    assert!(!shows(&mut settings, "hotkeys-none"));
     assert!(shows(&mut settings, "restore-hotkeys"), "Escape clears it");
     for spec in hotkeys::commands() {
         assert!(
@@ -107,7 +106,7 @@ fn the_search_finds_commands_by_name_group_keyword_or_keys(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn the_search_stays_while_keys_are_recorded_and_clears_as_the_pane_opens(cx: &mut TestAppContext) {
+fn the_search_stays_while_keys_are_recorded(cx: &mut TestAppContext) {
     let mut settings = hotkeys_pane(cx);
     let keys = |command: &'static str, cx: &mut VisualTestContext| {
         cx.update(|_, cx| cx.global::<Settings>().hotkeys.keys(command).to_vec())
@@ -123,7 +122,8 @@ fn the_search_stays_while_keys_are_recorded_and_clears_as_the_pane_opens(cx: &mu
         "the keys pressed aren't typed in the search"
     );
 
-    // Escape cancels a recording, not the search.
+    // Escape cancels a recording, not emptying the search; ⌘F is recorded,
+    // not going to it.
     click(&mut settings, add("block.playback.loop.off"));
     press(&mut settings, "escape");
     assert!(!shows(
@@ -131,14 +131,10 @@ fn the_search_stays_while_keys_are_recorded_and_clears_as_the_pane_opens(cx: &mu
         "hotkey-recording-block.playback.loop.off"
     ));
     assert!(!listed(&mut settings, "window.open_files"));
-
-    // Open again, it lists them all and takes what's typed.
-    click(&mut settings, "pane-Playback");
-    click(&mut settings, "pane-Hotkeys");
-    assert!(shows(&mut settings, "restore-hotkeys"));
-    assert!(listed(&mut settings, "window.open_files"));
-    search(&mut settings, "repeat");
-    assert!(!listed(&mut settings, "window.open_files"));
+    click(&mut settings, add("block.playback.loop.off"));
+    press(&mut settings, "secondary-f");
+    let find = hotkeys::normalize("secondary-f").unwrap();
+    assert!(keys("block.playback.loop.off", &mut settings).contains(&find));
 }
 
 #[gpui::test]
@@ -149,20 +145,7 @@ fn return_on_a_commands_add_chip_records_its_keys_which_stay_on_the_chip(cx: &mu
     let keys = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| cx.global::<Settings>().hotkeys.keys(command).to_vec())
     };
-    // The search, which has the keys, is one of the tab stops, in its
-    // place: after the sidebar's.
-    press(&mut settings, "shift-tab");
-    assert_eq!(
-        ringed(&mut settings, &["settings-file"]),
-        Some("settings-file")
-    );
-    press(&mut settings, "tab");
     search(&mut settings, "loop");
-    assert!(
-        !listed(&mut settings, "window.open_files"),
-        "typed in the search, Tab back on it"
-    );
-
     tab_to(&mut settings, add(command));
     press(&mut settings, "enter");
     assert!(shows(&mut settings, recording), "Return starts it");

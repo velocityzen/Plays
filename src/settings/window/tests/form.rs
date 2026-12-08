@@ -1,7 +1,10 @@
 //! The rows Settings' panes are made of, by keyboard.
 
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::prelude::*;
+use gpui::{TestAppContext, VisualTestContext, div};
 
+use super::{Row, row, row_for};
+use crate::settings::fields::setting;
 use crate::settings::{Rgb, Save, Settings};
 use crate::testing::{self, click, open_settings, press, tab_to};
 
@@ -32,4 +35,24 @@ fn arrows_pick_the_color_before_or_after_the_one_picked(cx: &mut TestAppContext)
     });
     press(&mut settings, "right");
     assert_eq!(color(&mut settings), white);
+}
+
+fn found_by(row: &Row) -> Vec<&str> {
+    row.text.iter().map(AsRef::as_ref).collect()
+}
+
+#[test]
+fn a_row_is_found_by_its_label_its_hint_and_its_settings_choices() {
+    assert_eq!(
+        found_by(&row_for(
+            &setting::THEME,
+            Some("Light or dark".into()),
+            div()
+        )),
+        ["Theme", "Light or dark", "System", "Dark", "Light"]
+    );
+    let row = row("Volume", None, div())
+        .found_by(["loud"])
+        .wrapped(|row| div().child(row).into_any_element());
+    assert_eq!(found_by(&row), ["Volume", "loud"], "wrapped, the same");
 }

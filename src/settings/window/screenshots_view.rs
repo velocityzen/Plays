@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, PathPromptOptions, SharedString, Window, div};
 
-use super::form::{group, labeled_slider, row_for, set, slide};
+use super::form::{Group, group, labeled_slider, row_for, set, slide};
 use super::{Pane, SettingsView};
 use crate::files;
 use crate::settings::fields::setting;
@@ -36,7 +36,7 @@ impl Pane for ScreenshotsPane {
         _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         let shots = &s.screenshots;
         let jpeg = shots.format == ScreenshotFormat::Jpeg;
         let mut saving = vec![

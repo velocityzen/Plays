@@ -125,6 +125,16 @@ impl TextInput {
         &self.content
     }
 
+    /// Where its line's baseline was last drawn, as its line puts it, for
+    /// tests to line things up with it.
+    #[cfg(test)]
+    pub(crate) fn baseline(&self) -> Option<Pixels> {
+        let (bounds, line) = self.last_bounds.zip(self.last_layout.as_ref())?;
+        // Its line is as tall as its bounds.
+        let padding_top = (bounds.size.height - line.ascent - line.descent) / 2.;
+        Some(bounds.top() + padding_top + line.ascent)
+    }
+
     /// What it says while empty.
     pub fn set_placeholder(
         &mut self,

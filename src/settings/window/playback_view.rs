@@ -1,9 +1,9 @@
 //! Playback: what files do when they open, several at once too, and how
 //! far seeking goes.
 
-use gpui::{AnyElement, Context, Window};
+use gpui::{Context, Window};
 
-use super::form::{group, percent_slider, row_for, set};
+use super::form::{Group, group, percent_slider, row_for, set};
 use super::{Pane, SettingsView};
 use crate::progress::{self, KEEP_DAYS};
 use crate::settings::fields::setting;
@@ -34,7 +34,7 @@ impl Pane for PlaybackPane {
         _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         vec![group(
             None,
             vec![

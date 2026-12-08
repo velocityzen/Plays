@@ -266,3 +266,16 @@ fn keys_go_from_the_search_to_the_languages_it_finds_and_add_one(cx: &mut TestAp
         "from the search, the first it finds"
     );
 }
+
+#[gpui::test]
+fn the_search_finds_a_language_chosen_by_its_name(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    settings.update(|_, cx| set(&setting::LANGUAGES_SUBTITLES, list(&["rus", "eng"]), cx));
+    click(&mut settings, "pane-Subtitles");
+    press(&mut settings, "secondary-f");
+    settings.simulate_input("english");
+    settings.run_until_parked();
+    assert!(shows(&mut settings, "subtitle-languages-row-1"));
+    assert!(!shows(&mut settings, "subtitle-languages-row-0"));
+}

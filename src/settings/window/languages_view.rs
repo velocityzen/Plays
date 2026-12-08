@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::SettingsView;
-use super::form::{group, row, set};
+use super::form::{Group, Row, group, row, set};
 use super::languages::{List, added, down, moved, offered, removed, up};
 use crate::media::tracks::language_name;
 use crate::settings::Settings;
@@ -86,7 +86,7 @@ pub(super) fn languages_group(
     s: &Settings,
     theme: &Theme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
+) -> Group {
     let chosen = list.of(s);
     let (label, hint) = list.says();
     let mut rows = vec![row(
@@ -176,8 +176,9 @@ fn measure(width: Rc<Cell<Pixels>>) -> impl IntoElement {
 }
 
 /// The language at `at` in `list`, dragged by its row onto another's to
-/// take its place. While it's dragged its place is left empty.
-fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme, cx: &App) -> AnyElement {
+/// take its place, found by its name. While it's dragged its place is left
+/// empty.
+fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme, cx: &App) -> Row {
     let (id, field, highlight) = (list.id(), list.field(), theme.drop_highlight);
     let chosen_then = chosen.to_vec();
     let elsewhere = move |dragged: &DraggedLanguage| dragged.list == list && dragged.from != at;
@@ -187,7 +188,8 @@ fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme, cx: &Ap
     let width = Rc::new(Cell::new(Pixels::ZERO));
     let measured = width.clone();
     let dragged = chosen.to_vec();
-    div()
+    let name = language_name(&chosen[at]);
+    let element = div()
         .debug_selector(move || format!("{id}-row-{at}"))
         .relative()
         .child(
@@ -215,8 +217,8 @@ fn language_row(list: List, chosen: &[String], at: usize, theme: &Theme, cx: &Ap
                     }
                 }),
         )
-        .child(measure(measured))
-        .into_any_element()
+        .child(measure(measured));
+    Row::custom(element, [name])
 }
 
 /// The buttons that move the language at `at` up or down, or take it off.

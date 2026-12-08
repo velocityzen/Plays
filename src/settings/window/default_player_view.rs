@@ -4,10 +4,10 @@
 //! picked are asked about.
 
 use file_types::{Format, Kind};
-use gpui::{AnyElement, Context, SharedString, Window, div};
+use gpui::{Context, SharedString, Window, div};
 
 use super::default_player::State;
-use super::form::{group, row};
+use super::form::{Group, Row, group, row};
 use super::{Pane, SettingsView};
 use crate::app::default_player::{Opener, System};
 use crate::settings::Settings;
@@ -40,7 +40,7 @@ impl Pane for DefaultPlayerPane {
         _: &Theme,
         _: &mut Window,
         cx: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         if view.default_player.start_reading() {
             read(cx);
         }
@@ -76,7 +76,7 @@ impl Pane for DefaultPlayerPane {
 
 /// The row that asks for Plays to open the formats picked, and says what
 /// asking came to, or why it can't.
-fn ask_row(state: &State, cant: Option<&String>, cx: &mut Context<SettingsView>) -> AnyElement {
+fn ask_row(state: &State, cant: Option<&String>, cx: &mut Context<SettingsView>) -> Row {
     let hint = state.hint(cant.map(String::as_str));
     let label = state.label();
     row(
@@ -95,7 +95,7 @@ fn kind_rows(
     state: &State,
     locked: bool,
     cx: &mut Context<SettingsView>,
-) -> Vec<AnyElement> {
+) -> Vec<Row> {
     let others = State::others(openers);
     let all = state.all_picked(&others);
     let all_id = format!("default-player-all-{}", kind.name());
@@ -120,12 +120,7 @@ fn kind_rows(
 
 /// A format's row: what it is, its extensions and its app now, and
 /// whether it's picked for Plays, which it is for good once Plays opens it.
-fn format_row(
-    opener: &Opener,
-    state: &State,
-    locked: bool,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
+fn format_row(opener: &Opener, state: &State, locked: bool, cx: &mut Context<SettingsView>) -> Row {
     let format: &'static Format = opener.format;
     let extension = format.extension();
     let extensions: Vec<String> = format.extensions.iter().map(|e| format!(".{e}")).collect();

@@ -2,9 +2,9 @@
 //! under the seek bar shows, which panels show over the video, and the
 //! empty window's screensaver.
 
-use gpui::{AnyElement, Context, Window};
+use gpui::{Context, Window};
 
-use super::form::{group, row, row_for, set};
+use super::form::{Group, Row, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
@@ -34,7 +34,7 @@ impl Pane for AppearancePane {
         _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         vec![
             group(
                 None,
@@ -56,11 +56,7 @@ impl Pane for AppearancePane {
                     ),
                     row_for(
                         &setting::BLOCK_FOCUS,
-                        Some(
-                            "Of several in a window, the one shortcuts and the menu bar's \
-                             commands go to"
-                                .into(),
-                        ),
+                        None,
                         Segmented::new("block-focus", &fields::BLOCK_FOCUSES, s.block_focus)
                             .on_select(|&v, _, cx| set(&setting::BLOCK_FOCUS, v, cx)),
                     ),
@@ -116,7 +112,7 @@ impl Pane for AppearancePane {
 
 /// Each panel over the video on or off: its name, what it is, and its
 /// setting, whose key is its switch's id.
-fn over_video_rows(s: &Settings) -> Vec<AnyElement> {
+fn over_video_rows(s: &Settings) -> Vec<Row> {
     let shown = s.over_video;
     [
         (
@@ -157,7 +153,7 @@ fn over_video_rows(s: &Settings) -> Vec<AnyElement> {
 
 /// How the time under each block's seek bar shows, as right-clicking it
 /// picks too.
-fn time_rows(s: &Settings) -> Vec<AnyElement> {
+fn time_rows(s: &Settings) -> Vec<Row> {
     let time = s.time;
     vec![
         row_for(
@@ -182,7 +178,7 @@ fn time_rows(s: &Settings) -> Vec<AnyElement> {
 }
 
 /// The screensaver on or off and, on, how long the window rests first.
-fn screensaver_rows(s: &Settings) -> Vec<AnyElement> {
+fn screensaver_rows(s: &Settings) -> Vec<Row> {
     let switch = row_for(
         &setting::SCREENSAVER,
         None,
@@ -205,7 +201,7 @@ fn screensaver_rows(s: &Settings) -> Vec<AnyElement> {
 }
 
 /// The other screens in black while a window is full screen.
-fn black_out_row(s: &Settings) -> AnyElement {
+fn black_out_row(s: &Settings) -> Row {
     row_for(
         &setting::BLACK_OUT_SCREENS,
         Some(
@@ -219,24 +215,17 @@ fn black_out_row(s: &Settings) -> AnyElement {
 }
 
 /// An empty window as Plays launches with nothing to open, or none.
-fn launch_row(s: &Settings) -> AnyElement {
+fn launch_row(s: &Settings) -> Row {
     row_for(
         &setting::EMPTY_WINDOW_AT_LAUNCH,
-        Some(
-            if cfg!(target_os = "macos") {
-                "Off, a window opens with the first file, or from the Dock or the menu bar"
-            } else {
-                "Off, a window opens with the first file, or as Plays is launched again"
-            }
-            .into(),
-        ),
+        None,
         Switch::new("empty-window-at-launch", s.empty_window_at_launch)
             .on_toggle(|&on, _, cx| set(&setting::EMPTY_WINDOW_AT_LAUNCH, on, cx)),
     )
 }
 
 /// Quitting as the last player window closes, or running on with none.
-fn quit_row(s: &Settings) -> AnyElement {
+fn quit_row(s: &Settings) -> Row {
     row_for(
         &setting::QUIT_WITH_LAST_WINDOW,
         Some(
@@ -255,7 +244,7 @@ fn quit_row(s: &Settings) -> AnyElement {
 
 /// Full screen in a Space of its own, as macOS has it, or over the screen
 /// the window is on.
-fn full_screen_row(s: &Settings) -> AnyElement {
+fn full_screen_row(s: &Settings) -> Row {
     row_for(
         &setting::FULL_SCREEN,
         Some(

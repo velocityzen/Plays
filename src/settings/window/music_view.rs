@@ -1,9 +1,9 @@
 //! Music Mode: how an audio file's block looks, what plays behind its
 //! cover and whether its quality shows.
 
-use gpui::{AnyElement, Context, Window};
+use gpui::{Context, Window};
 
-use super::form::{group, row_for, set};
+use super::form::{Group, group, row_for, set};
 use super::{Pane, SettingsView};
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
@@ -33,7 +33,7 @@ impl Pane for MusicPane {
         _: &Theme,
         _: &mut Window,
         _: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         let mode = s.music_mode;
         vec![group(
             None,

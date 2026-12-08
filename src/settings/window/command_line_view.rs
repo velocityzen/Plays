@@ -4,9 +4,9 @@
 //! installing `plays` where a terminal finds it.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Window, div};
+use gpui::{Context, Window, div};
 
-use super::form::{group, row, row_for, set};
+use super::form::{Group, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::api::socket::NotListening;
 use crate::api::{self, Invocation};
@@ -38,7 +38,7 @@ impl Pane for CommandLinePane {
         _: &Theme,
         _: &mut Window,
         cx: &mut Context<SettingsView>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Group> {
         let mut rows = vec![row_for(
             &setting::COMMAND_LINE_CONTROL,
             Some(
@@ -55,14 +55,17 @@ impl Pane for CommandLinePane {
         {
             let hint = format!("{why} Turn control off and on to try again.");
             rows.push(
-                div()
-                    .debug_selector(|| "command-line-not-listening".into())
-                    .child(row(
-                        "Plays doesn't answer the command line",
-                        Some(hint.into()),
-                        div(),
-                    ))
-                    .into_any_element(),
+                row(
+                    "Plays doesn't answer the command line",
+                    Some(hint.into()),
+                    div(),
+                )
+                .wrapped(|row| {
+                    div()
+                        .debug_selector(|| "command-line-not-listening".into())
+                        .child(row)
+                        .into_any_element()
+                }),
             );
         }
         // Elsewhere, Plays is installed where the system keeps programs.

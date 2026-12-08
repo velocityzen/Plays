@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::SettingsView;
 use crate::api::{self, Invocation};
-use crate::settings::fields::{self, Field};
+use crate::settings::fields::{self, Field, Kind};
 use crate::settings::{Rgb, Save, Settings};
 use crate::ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
 use crate::ui::focus::{self, KeyFocus};
@@ -52,31 +52,91 @@ pub(super) fn slide(field: &Field, value: impl Serialize, slide: Slide, cx: &mut
     });
 }
 
-/// Rows on one card, under an optional heading.
-pub(super) fn group(title: Option<&'static str>, rows: Vec<AnyElement>) -> AnyElement {
-    let group = FormGroup::new().children(rows);
-    match title {
-        Some(title) => group.title(title).into_any_element(),
-        None => group.into_any_element(),
+/// Rows on one card, under an optional heading, which the search narrows
+/// (`search::narrow`).
+pub(super) struct Group {
+    pub(super) title: Option<&'static str>,
+    pub(super) rows: Vec<Row>,
+}
+
+impl Group {
+    /// Its card, under its heading.
+    pub(super) fn into_element(self) -> AnyElement {
+        let group = FormGroup::new().children(self.rows.into_iter().map(|row| row.element));
+        match self.title {
+            Some(title) => group.title(title).into_any_element(),
+            None => group.into_any_element(),
+        }
     }
 }
 
-/// A row: its label, and `hint` under it, and its control.
+/// Rows on one card, under an optional heading.
+pub(super) fn group(title: Option<&'static str>, rows: Vec<Row>) -> Group {
+    Group { title, rows }
+}
+
+/// A row of a group, and the text the search finds it by.
+pub(super) struct Row {
+    pub(super) element: AnyElement,
+    pub(super) text: Vec<SharedString>,
+}
+
+impl Row {
+    /// `element`, other than a label and its control, found by `text`.
+    pub(super) fn custom(
+        element: impl IntoElement,
+        text: impl IntoIterator<Item = impl Into<SharedString>>,
+    ) -> Self {
+        Self {
+            element: element.into_any_element(),
+            text: text.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    /// The row, found by `more` too.
+    pub(super) fn found_by(
+        mut self,
+        more: impl IntoIterator<Item = impl Into<SharedString>>,
+    ) -> Self {
+        self.text.extend(more.into_iter().map(Into::into));
+        self
+    }
+
+    /// The row inside what `wrap` puts it in, found by the same.
+    pub(super) fn wrapped(self, wrap: impl FnOnce(AnyElement) -> AnyElement) -> Self {
+        Self {
+            element: wrap(self.element),
+            text: self.text,
+        }
+    }
+}
+
+/// A row: its label, and `hint` under it, and its control; found by both.
 pub(super) fn row(
     label: impl Into<SharedString>,
     hint: Option<SharedString>,
     control: impl IntoElement,
-) -> AnyElement {
-    FormRow::new(label, control).hint(hint).into_any_element()
+) -> Row {
+    let label = label.into();
+    let text = std::iter::once(label.clone()).chain(hint.clone()).collect();
+    Row {
+        element: FormRow::new(label, control).hint(hint).into_any_element(),
+        text,
+    }
 }
 
-/// A row for `field`, labeled with its title.
+/// A row for `field`, labeled with its title; found by its choices'
+/// names too.
 pub(super) fn row_for(
     field: &'static Field,
     hint: Option<SharedString>,
     control: impl IntoElement,
-) -> AnyElement {
-    row(field.title.as_ref(), hint, control)
+) -> Row {
+    let row = row(field.title.as_ref().to_owned(), hint, control);
+    match field.kind {
+        Kind::Choice(choices) => row.found_by(choices().into_iter().map(|(_, name)| name)),
+        _ => row,
+    }
 }
 
 /// A slider over `field`, from none to all, shown as a percentage.
