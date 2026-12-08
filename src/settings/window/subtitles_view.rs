@@ -494,14 +494,10 @@ pub fn installed_fonts(cx: &App) -> Vec<SharedString> {
         .all_font_names()
         .into_iter()
         .filter(|name| !name.starts_with('.'))
+        // Found by its own name, as subtitles find the font they name.
         .filter(|name| {
-            !FALLBACKS.contains(&name.as_str()) || {
-                // A missing font resolves to a fallback with another name.
-                let id = text_system.resolve_font(&gpui::font(name.clone()));
-                text_system
-                    .get_font_for_id(id)
-                    .is_some_and(|font| font.family.as_ref() == name)
-            }
+            !FALLBACKS.contains(&name.as_str())
+                || text_system.font_id(&gpui::font(name.clone())).is_ok()
         })
         .collect();
     names.sort_by_cached_key(|name| name.to_lowercase());
