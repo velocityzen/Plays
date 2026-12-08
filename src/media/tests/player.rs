@@ -349,9 +349,16 @@ struct Played {
 
 /// `path` played to its end, its sound taken as fast as it comes.
 fn played(path: &Path) -> Played {
+    played_at(path, 1.0)
+}
+
+/// `path` played to its end at `speed`, its sound taken as fast as it
+/// comes.
+fn played_at(path: &Path, speed: f64) -> Played {
     let mixer = Mixer::detached(48_000);
     let source = Source::File(path.to_owned());
     let mut player = Player::open(source, Some(mixer.clone()), options(true, false));
+    player.set_speed(speed);
     let (mut shown, mut heard, mut first) = (Vec::new(), [0; 2], None);
     let mut buffer = vec![0.0f32; 512 * 2];
     let start = Instant::now();
@@ -712,6 +719,40 @@ fn plays_sound_of_each_codec() {
             scope.spawn(move || heard_as_made(&sound_as(name, rate, how), rate, channels, 1.0));
         }
     });
+}
+
+/// Played faster, a video whose sound ends a second before its picture
+/// plays on to its end, past where its sound does; and a sound is heard
+/// to its end.
+#[test]
+fn played_faster_a_file_plays_out_and_its_sound_is_heard_to_its_end() {
+    let picture = halves("160x120", "25", "2");
+    let tone = tone(48_000);
+    let path = made::media(
+        "kinds/sound-ends-first.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            &picture,
+            "-f",
+            "lavfi",
+            "-i",
+            &tone,
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    );
+    let played = played_at(&path, 1.5);
+    let last = played.shown.last().copied().unwrap_or_default();
+    assert!(last > 1.9, "shown up to {last}");
+
+    let played = played_at(&sound_as("f32.wav", 48_000, "-c:a pcm_f32le"), 2.0);
+    let [left, right] = played.heard;
+    let most = (48_000.0 / 2.0 * 0.99) as usize;
+    assert!(left > most && right > most, "heard {left}, {right}");
 }
 
 /// Surround sound plays mixed down to both sides, its centre on each.

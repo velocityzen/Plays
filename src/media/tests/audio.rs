@@ -262,3 +262,49 @@ fn a_player_twice_as_fast_is_heard_through_its_sound_twice_as_fast() {
     let heard = source.queue.lock().read_pts().unwrap();
     assert!((heard - 0.06).abs() < 1e-6, "a fiftieth further: {heard}");
 }
+
+/// A player faster than its own speed whose sound has ended is heard to
+/// its end, what the stretch holds counted as queued till then, and then
+/// gives no time, so the clock runs on. One whose sound hasn't is heard as
+/// far as the stretch can go: what it holds for more is neither heard nor
+/// counted, so a stream waiting for more is seen to have run dry.
+#[test]
+fn a_player_faster_than_its_own_speed_is_heard_to_the_end_of_its_sound() {
+    let mixer = Mixer::detached(48_000);
+    let ended = playing_in(&mixer);
+    let waiting = playing_in(&mixer);
+    for source in [&ended, &waiting] {
+        source.speed.store(1.5);
+    }
+    ended.end(0);
+    // A fiftieth of a second, three hundredths of the sound.
+    let mut mix = vec![0.0; 960 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let queued = ended.queue.lock().buffered_seconds();
+    assert!((queued - 0.07).abs() < 1e-9, "{queued} s queued");
+
+    // Each alone, for longer than the tenth of a second takes at one and
+    // a half times its speed.
+    for (source, other) in [(&ended, &waiting), (&waiting, &ended)] {
+        other.playing.store(false, Ordering::Relaxed);
+        source.playing.store(true, Ordering::Relaxed);
+        let mut heard = 960;
+        for _ in 0..5 {
+            mixer.mix(&mut mix, 0.0, Instant::now());
+            let (frames, _) = mix.as_chunks::<SOURCE_CHANNELS>();
+            heard += frames.iter().filter(|frame| frame[0] != 0.0).count();
+        }
+        let queue = source.queue.lock();
+        if Arc::ptr_eq(source, &ended) {
+            assert!(
+                (3200..=3200 + 960).contains(&heard),
+                "heard {heard} of 3200"
+            );
+            assert_eq!(queue.read_pts(), None, "it gives no time");
+        } else {
+            assert!(heard < 3200, "heard {heard} of what it holds for more");
+            assert!(queue.read_pts().is_some(), "it holds the clock for more");
+        }
+        assert_eq!(queue.buffered_seconds(), 0.0);
+    }
+}

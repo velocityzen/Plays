@@ -125,6 +125,9 @@ pub struct AudioQueue {
     pub rate: u32,
     /// What's heard faster or slower goes through, at the queue's rate.
     stretch: Stretch,
+    /// Nothing more is coming for the seek, for now or for good: what the
+    /// stretch holds is heard to its end.
+    ended: bool,
 }
 
 impl AudioQueue {
@@ -135,6 +138,7 @@ impl AudioQueue {
             buffered_frames: 0,
             rate,
             stretch: Stretch::new(rate),
+            ended: false,
         }
     }
 
@@ -144,6 +148,7 @@ impl AudioQueue {
         self.buffered_frames = 0;
         self.serial = serial;
         self.stretch.reset();
+        self.ended = false;
         std::mem::replace(&mut self.chunks, fresh)
     }
 
@@ -201,9 +206,10 @@ impl AudioQueue {
         self.stretch = Stretch::new(rate);
     }
 
-    /// Seconds still waiting to be played.
+    /// Seconds still waiting to be played: what's queued, and what the
+    /// stretch holds that it plays, all of it once nothing more is coming.
     pub fn buffered_seconds(&self) -> f64 {
-        self.buffered_frames as f64 / f64::from(self.rate)
+        self.buffered_frames as f64 / f64::from(self.rate) + self.stretch.queued(self.ended)
     }
 
     /// Media time of the next frame that will be heard.
@@ -244,11 +250,8 @@ impl AudioQueue {
         let mut peak = 0.0f32;
         let mut written = 0;
         while written < frames {
-            if self.stretch.ready().is_empty() {
-                self.feed_stretch();
-                if !self.stretch.step(speed) {
-                    break;
-                }
+            if self.stretch.ready().is_empty() && !self.next_window(speed) {
+                break;
             }
             let ready = self.stretch.ready();
             let n = (ready.len() / SOURCE_CHANNELS).min(frames - written);
@@ -258,6 +261,19 @@ impl AudioQueue {
             written += n;
         }
         (written, peak)
+    }
+
+    /// Make the stretch's next window ready at `speed`, fed what it wants
+    /// of what's queued, or once that's all and nothing more is coming,
+    /// silence after it. Whether it could.
+    fn next_window(&mut self, speed: f64) -> bool {
+        if !self.stretch.is_finishing() {
+            self.feed_stretch();
+            if self.ended && self.stretch.wants() > 0 {
+                self.stretch.finish();
+            }
+        }
+        self.stretch.step(speed)
     }
 
     /// Feed the stretch what it wants of what's queued.
@@ -348,6 +364,15 @@ impl AudioSource {
             chunk = chunk.resampled(rate);
         };
         drop(played);
+    }
+
+    /// Nothing more is coming for the seek `serial`, for now or for good:
+    /// what's queued is heard to its end, at any speed.
+    pub fn end(&self, serial: u64) {
+        let mut queue = self.queue.lock();
+        if queue.serial == serial {
+            queue.ended = true;
+        }
     }
 
     /// Start again for the seek `serial`: what was queued is let go of.

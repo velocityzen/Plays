@@ -398,7 +398,12 @@ impl Shared {
     /// Say every sample for the seek `serial` has been queued, or there is
     /// none for as far as the demuxer reads ahead.
     pub(super) fn set_audio_ended(&self, serial: u64) {
-        self.audio_ended.store(serial, Ordering::Release);
+        let was = self.audio_ended.swap(serial, Ordering::AcqRel);
+        if was != serial
+            && let Some(audio) = &self.audio
+        {
+            audio.end(serial);
+        }
     }
 
     /// Seconds of packets read ahead, infinite once the demuxer reached

@@ -156,3 +156,48 @@ fn back_at_its_own_speed_it_goes_on_from_where_the_speed_got_it() {
         );
     }
 }
+
+/// Finished, as nothing more is coming, it's heard to the end of what it
+/// was fed, a window after another, the times it says heard up to it, and
+/// lets go: it holds nothing, gives no time, and has none queued.
+#[test]
+fn finished_it_is_heard_to_the_end_of_its_sound_and_lets_go() {
+    let sound = tone(440.0, 0.5);
+    for speed in [0.5, 1.0, 1.5, 2.0, 4.0] {
+        let mut stretch = Stretch::new(RATE);
+        let (mut fed, mut heard, mut times) = (0, 0, Vec::new());
+        loop {
+            let pts = fed as f64 / f64::from(RATE);
+            fed += stretch.feed(pts, &sound[fed * SOURCE_CHANNELS..]);
+            if fed * SOURCE_CHANNELS == sound.len() && stretch.wants() > 0 {
+                stretch.finish();
+            }
+            if stretch.is_finishing() {
+                let queued = stretch.queued(true);
+                let left = stretch.read_pts().map_or(0.0, |at| 0.5 - at);
+                assert!((queued - left).abs() < 1e-9, "{queued} s, not {left}");
+            }
+            if !stretch.step(speed) {
+                break;
+            }
+            times.push(stretch.read_pts().unwrap());
+            heard += stretch.ready().len() / SOURCE_CHANNELS;
+            stretch.take(usize::MAX);
+        }
+        let hop = stretch.hop as f64 / f64::from(RATE);
+        let seconds = heard as f64 / f64::from(RATE);
+        let expected = 0.5 / speed;
+        assert!(
+            seconds >= expected && seconds - expected <= hop,
+            "at {speed}: {seconds} s, not {expected}"
+        );
+        let last = *times.last().unwrap();
+        assert!(
+            last < 0.5 && last >= 0.5 - hop * speed,
+            "at {speed}: {last}"
+        );
+        assert!(!stretch.is_active(), "at {speed}");
+        assert_eq!(stretch.read_pts(), None, "at {speed}");
+        assert_eq!(stretch.queued(true), 0.0, "at {speed}");
+    }
+}

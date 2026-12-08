@@ -53,6 +53,10 @@ pub struct Stretch {
     /// Media time of the first frame ready, and how fast what's ready plays.
     ready_pts: f64,
     ready_speed: f64,
+    /// Media time where the sound fed in ends, once nothing more is coming:
+    /// it's fed silence after it, and lets go of everything once the next
+    /// window is due from there.
+    end: Option<f64>,
 }
 
 impl Stretch {
@@ -83,6 +87,7 @@ impl Stretch {
             taken: 0,
             ready_pts: 0.0,
             ready_speed: 1.0,
+            end: None,
         }
     }
 
@@ -100,6 +105,41 @@ impl Stretch {
         self.sum.fill(0.0);
         self.ready = 0;
         self.taken = 0;
+        self.end = None;
+    }
+
+    /// Whether nothing more is coming, and it's heard to its end.
+    pub fn is_finishing(&self) -> bool {
+        self.end.is_some()
+    }
+
+    /// Nothing more is coming: what it holds is heard to its end, silence
+    /// after it fed in as it wants, and it takes no more. Nothing, if it
+    /// holds nothing.
+    pub fn finish(&mut self) {
+        if self.held > 0 && self.end.is_none() {
+            self.end = Some(self.input_pts + self.held as f64 / f64::from(self.rate));
+        }
+    }
+
+    /// Media seconds of the sound it holds still to be heard: to its end,
+    /// if `all` of it will be, as it will once nothing more is coming;
+    /// else what it plays without being fed more, what's ready and the
+    /// window it has all it wants for.
+    pub fn queued(&self, all: bool) -> f64 {
+        let Some(at) = self.read_pts() else {
+            return 0.0;
+        };
+        let rate = f64::from(self.rate);
+        let ready = (self.ready - self.taken) as f64 * self.ready_speed / rate;
+        if all {
+            let end = self.end.unwrap_or(self.input_pts + self.held as f64 / rate);
+            (end - at).max(ready)
+        } else if self.wants() == 0 {
+            ready + self.hop as f64 * self.ready_speed / rate
+        } else {
+            ready
+        }
     }
 
     /// How many more frames it needs before the next window at `speed`,
@@ -115,9 +155,12 @@ impl Stretch {
     }
 
     /// Take `frames` (interleaved stereo) of what plays from `pts`, if it
-    /// starts afresh, or just after what it has, up to what it wants.
-    /// How many frames it took.
+    /// starts afresh, or just after what it has, up to what it wants; none
+    /// once finished. How many frames it took.
     pub fn feed(&mut self, pts: f64, frames: &[f32]) -> usize {
+        if self.end.is_some() {
+            return 0;
+        }
         if self.held == 0 {
             self.input_pts = pts;
         }
@@ -141,23 +184,45 @@ impl Stretch {
     }
 
     /// Media time of the next frame to be heard: the first ready, else the
-    /// next window's. None while it holds nothing.
+    /// next window's. None while it holds nothing, or nothing more of the
+    /// sound.
     pub fn read_pts(&self) -> Option<f64> {
         if self.taken < self.ready {
             let heard = self.taken as f64 * self.ready_speed / f64::from(self.rate);
             Some(self.ready_pts + heard)
         } else if self.held > 0 {
-            Some(self.input_pts + self.next / f64::from(self.rate))
+            Some(self.next_pts()).filter(|&next| self.end.is_none_or(|end| next < end))
         } else {
             None
         }
     }
 
+    /// Media time the next window is due from.
+    fn next_pts(&self) -> f64 {
+        self.input_pts + self.next / f64::from(self.rate)
+    }
+
     /// Fade the next window in at `speed`, once what's ready has been
     /// heard, making the next half window ready. Whether it could: not
-    /// before it's fed what it `wants`.
+    /// before it's fed what it `wants`, nor once the sound has ended
+    /// before it, when it lets go of everything.
     pub fn step(&mut self, speed: f64) -> bool {
-        if self.taken < self.ready || self.wants() > 0 {
+        if self.taken < self.ready {
+            return false;
+        }
+        if let Some(end) = self.end {
+            if self.next_pts() >= end {
+                self.reset();
+                return false;
+            }
+            // Silence after the sound, up to what it wants.
+            let room = self.input.len() / SOURCE_CHANNELS - self.held;
+            let count = self.wants().min(room);
+            let at = self.held * SOURCE_CHANNELS;
+            self.input[at..at + count * SOURCE_CHANNELS].fill(0.0);
+            self.held += count;
+        }
+        if self.wants() > 0 {
             return false;
         }
         let speed = speed.clamp(MIN_SPEED, MAX_SPEED);
@@ -187,7 +252,7 @@ impl Stretch {
                 *s += x * fade;
             }
         }
-        self.ready_pts = self.input_pts + self.next / f64::from(self.rate);
+        self.ready_pts = self.next_pts();
         self.ready_speed = speed;
         self.ready = self.hop;
         self.taken = 0;
