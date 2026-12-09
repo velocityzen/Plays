@@ -515,6 +515,12 @@ impl Mixer {
         Self::new(sample_rate, 1.0)
     }
 
+    /// Its master volume, for tests.
+    #[cfg(test)]
+    pub fn master_volume(&self) -> f32 {
+        self.master_volume.load()
+    }
+
     /// How many players it mixes, for tests.
     #[cfg(test)]
     pub fn source_count(&self) -> usize {

@@ -130,3 +130,137 @@ fn the_outputs_listed_are_those_of_the_last_list_started_of_those_done(cx: &mut 
         assert!(listed(engine).is_empty());
     });
 }
+
+/// Leases on a device share its output, which closes as the last of them
+/// is let go of, in whatever order, and not before; one taken after is on
+/// a new one. Without the engine, there's none.
+#[gpui::test]
+fn a_devices_output_closes_as_the_last_lease_on_it_is_let_go_of(cx: &mut TestAppContext) {
+    let device = |id: &str| AudioDevice {
+        id: id.into(),
+        name: id.into(),
+    };
+    let (tv, desk) = (device("tv"), device("desk"));
+    cx.update(|cx| {
+        cx.set_global(Settings::default());
+        assert!(AudioEngine::lease(&tv, cx).is_none(), "no engine");
+        AudioEngine::start_silent(cx);
+        let first = AudioEngine::lease(&tv, cx).unwrap();
+        let second = AudioEngine::lease(&tv, cx).unwrap();
+        let other = AudioEngine::lease(&desk, cx).unwrap();
+        assert!(Arc::ptr_eq(first.mixer(), second.mixer()), "shared");
+        assert!(!Arc::ptr_eq(first.mixer(), other.mixer()));
+        assert_eq!((first.device(), other.device()), (&tv, &desk));
+        assert_eq!(AudioEngine::other_outputs(cx), 2);
+
+        let played_into = first.mixer().clone();
+        drop(first);
+        assert_eq!(AudioEngine::other_outputs(cx), 2, "held still");
+        drop(second);
+        assert_eq!(AudioEngine::other_outputs(cx), 1, "closed with the last");
+        let again = AudioEngine::lease(&tv, cx).unwrap();
+        assert!(!Arc::ptr_eq(again.mixer(), &played_into), "a new one");
+        assert_eq!(AudioEngine::other_outputs(cx), 2);
+        drop(other);
+        drop(again);
+        assert_eq!(AudioEngine::other_outputs(cx), 0);
+    });
+}
+
+/// Outputs closed aren't kept, however many are leased and let go of.
+#[gpui::test]
+fn outputs_let_go_of_arent_kept(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(Settings::default());
+        AudioEngine::start_silent(cx);
+        let tv = AudioDevice {
+            id: "tv".into(),
+            name: "TV".into(),
+        };
+        let kept = AudioEngine::lease(&tv, cx);
+        for at in 0..100 {
+            let device = AudioDevice {
+                id: format!("{at}"),
+                name: format!("Device {at}"),
+            };
+            drop(AudioEngine::lease(&device, cx));
+        }
+        assert!(cx.global::<AudioEngine>().others.len() <= 2);
+        assert_eq!(AudioEngine::other_outputs(cx), 1);
+        drop(kept);
+    });
+}
+
+/// The master volume is every output's: the app's, and those of devices
+/// blocks and windows play through.
+#[gpui::test]
+fn the_master_volume_is_every_outputs(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(Settings::default());
+        AudioEngine::start_silent(cx);
+        let tv = AudioDevice {
+            id: "tv".into(),
+            name: "TV".into(),
+        };
+        let tv = AudioEngine::lease(&tv, cx).unwrap();
+        AudioEngine::set_master_volume(0.25, cx);
+        assert_eq!(tv.mixer().master_volume(), 0.25);
+        assert_eq!(AudioEngine::mixer(cx).unwrap().master_volume(), 0.25);
+    });
+}
+
+/// Opens no device: none is connected.
+fn none_there(_: &mut AudioOutput, _: Option<&str>, _: OnEvent) -> Result<Playing, OpenError> {
+    Err(OpenError::Missing)
+}
+
+/// Settings saying whether to wait for a device now, a device's output
+/// playing through it plays on, going by them from then on; one that
+/// isn't is opened again by them.
+#[gpui::test]
+fn device_outputs_go_by_whether_to_wait_for_their_devices(cx: &mut TestAppContext) {
+    let device = |id: &str| AudioDevice {
+        id: id.into(),
+        name: id.into(),
+    };
+    cx.update(|cx| {
+        cx.set_global(Settings::default());
+        AudioEngine::start_silent(cx);
+        let (tv, desk) = (device("tv"), device("desk"));
+        let (tv, desk) = (
+            AudioEngine::lease(&tv, cx).unwrap(),
+            AudioEngine::lease(&desk, cx).unwrap(),
+        );
+        let wait = !cx.global::<Settings>().audio_output.wait_for_device;
+        let engine = cx.global_mut::<AudioEngine>();
+        engine.devices = Some(Arc::new(Devices {
+            local: Local {
+                list: Vec::new,
+                is_connected: |_| false,
+                open: none_there,
+                watch: drop,
+            },
+            bluetooth: Bluetooth::NONE,
+            speakers: None,
+        }));
+        let playing = Route::Device {
+            playing: Playing {
+                id: Some("tv".into()),
+                name: "tv".into(),
+                rate: 48_000,
+                channels: 2,
+            },
+            missing: None,
+        };
+        tv.output.output.lock().route = playing.clone();
+        desk.output.output.lock().route = Route::Waiting("desk".into());
+
+        engine.others_wait_for_devices(wait);
+        let tv = tv.output.output.lock();
+        assert_eq!(tv.route, playing, "plays on");
+        assert_eq!(tv.wanted.wait_for_device, wait);
+        let desk = desk.output.output.lock();
+        assert_eq!(desk.route, Route::Opening("desk".into()), "opened again");
+        assert_eq!(desk.wanted.wait_for_device, wait);
+    });
+}

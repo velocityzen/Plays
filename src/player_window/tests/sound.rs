@@ -379,6 +379,42 @@ fn a_block_closed_lets_go_of_its_output(cx: &mut TestAppContext) {
     assert_eq!(outputs(&mut cx), 0, "closed with every block");
 }
 
+/// A block letting go of its output twice, as by closing it and then its
+/// window, leaves the output to the block still playing through it.
+#[gpui::test]
+fn a_block_letting_go_of_its_output_twice_leaves_it_to_the_others(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "tone.m4a"], false);
+    connected(&[("desk", "Desk"), ("tv", "TV")], &mut cx);
+    let outputs = |cx: &mut VisualTestContext| cx.update(|_, cx| AudioEngine::other_outputs(cx));
+    let blocks = window
+        .read_with(&cx, |player_window, _| player_window.blocks.clone())
+        .unwrap();
+    for block in &blocks {
+        let pick = Invocation::new("output.set_block_device")
+            .with_args(serde_json::json!({"id": "tv"}))
+            .on_block(block.read_with(&cx, |view, _| view.id().to_string()));
+        TestAppContext::update(&cx, |cx| api::run(pick, cx)).unwrap();
+        cx.run_until_parked();
+    }
+    assert_eq!(outputs(&mut cx), 1);
+    let tv = sound(window, &cx).0[1].clone();
+
+    cx.update(|_, cx| {
+        PlayerWindow::let_go_of_block_sound(&blocks[0], cx);
+        PlayerWindow::let_go_of_block_sound(&blocks[0], cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(outputs(&mut cx), 1, "the other's still");
+    let (mixers, devices) = sound(window, &cx);
+    assert_eq!(devices[1].as_deref(), Some("TV"));
+    assert!(Arc::ptr_eq(&mixers[1], &tv));
+
+    cx.update(|_, cx| PlayerWindow::let_go_of_block_sound(&blocks[1], cx));
+    cx.run_until_parked();
+    assert_eq!(outputs(&mut cx), 0, "closed with the last");
+}
+
 /// Whether the window is full screen and away on another screen, once
 /// it has drawn.
 fn away(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> bool {

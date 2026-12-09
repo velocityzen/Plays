@@ -19,7 +19,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Entity, EntityId, Window};
 
 use super::{PlayerWindow, PlayerWindowHandle};
-use crate::audio::{AudioEngine, Route};
+use crate::audio::{AudioEngine, OutputLease, Route};
 use crate::block::Block;
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
@@ -29,13 +29,13 @@ use crate::settings::{AudioDevice, Save, ScreenSpeakers, Settings};
 impl PlayerWindow {
     /// The speakers it plays through, sent to their screen, if any.
     pub fn screen_sound(&self) -> Option<&AudioDevice> {
-        self.screen_sound.as_ref().map(|(device, _)| device)
+        self.screen_sound.as_ref().map(OutputLease::device)
     }
 
     /// The mixer its blocks without a device of their own play into.
     pub(super) fn mixer(&self, cx: &App) -> Option<Arc<Mixer>> {
         match &self.screen_sound {
-            Some((_, mixer)) => Some(mixer.clone()),
+            Some(lease) => Some(lease.mixer().clone()),
             None => AudioEngine::mixer(cx),
         }
     }
@@ -66,20 +66,11 @@ impl PlayerWindow {
             }
             return;
         }
-        let own = device.and_then(|device| {
-            let mixer = AudioEngine::device_mixer(&device, cx)?;
-            Some((device, mixer))
-        });
-        let (mixer, device) = match own {
-            Some((device, mixer)) => (Some(mixer), Some(device)),
-            None => (self.mixer(cx), None),
-        };
+        let own = device.and_then(|device| AudioEngine::lease(&device, cx));
+        let mixer = self.mixer(cx);
         let screen = self.screen_sound().cloned();
-        view.update(cx, |view, _| view.play_into(mixer, device, screen));
-        // Once the block has left it.
-        if let Some(old) = old {
-            AudioEngine::let_go(&old, cx);
-        }
+        // It lets go of the old once it has left it.
+        view.update(cx, |view, _| view.play_into(mixer, own, screen));
         cx.notify();
     }
 
@@ -214,17 +205,12 @@ impl PlayerWindow {
             return;
         }
         let old = self.screen_sound.take();
-        self.screen_sound = device.and_then(|device| {
-            let mixer = AudioEngine::device_mixer(&device, cx)?;
-            Some((device, mixer))
-        });
+        self.screen_sound = device.and_then(|device| AudioEngine::lease(&device, cx));
         for block in &self.blocks {
             self.play_here(block, cx);
         }
-        // Once its blocks have left it.
-        if let Some((device, _)) = old {
-            AudioEngine::let_go(&device, cx);
-        }
+        // Let go of once its blocks have left it.
+        drop(old);
         cx.notify();
     }
 
@@ -262,18 +248,14 @@ impl PlayerWindow {
     /// Let go of the output the block of `view` plays through of its own,
     /// as it closes.
     pub(super) fn let_go_of_block_sound(view: &Entity<Block>, cx: &mut App) {
-        if let Some(device) = view.read(cx).sound_device().cloned() {
-            AudioEngine::let_go(&device, cx);
-        }
+        view.update(cx, |view, _| view.let_go_of_sound());
     }
 
-    /// Let go of the outputs it and its blocks play through as it closes.
+    /// Let go of the outputs its blocks play through of their own as it
+    /// closes, as they may be held on to past it; its own goes with it.
     pub(super) fn let_go_of_sound(&mut self, cx: &mut App) {
         for block in &self.blocks {
             Self::let_go_of_block_sound(block, cx);
-        }
-        if let Some((device, _)) = self.screen_sound.take() {
-            AudioEngine::let_go(&device, cx);
         }
     }
 }

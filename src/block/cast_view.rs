@@ -281,7 +281,7 @@ fn render_audio_on(
     cx: &Context<BlockView>,
 ) -> Vec<AnyElement> {
     let casting = block.casting().cloned();
-    let own = block.sound.clone().filter(|_| casting.is_none());
+    let own = block.sound_device().cloned().filter(|_| casting.is_none());
     let screen = (block.screen_sound.clone()).filter(|_| casting.is_none() && own.is_none());
     let app = cx.global::<Settings>().audio_output.device.as_ref();
     let app = app.map_or_else(|| SYSTEM_DEFAULT.to_owned(), |app| app.name.clone());

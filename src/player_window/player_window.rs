@@ -3,8 +3,6 @@
 //! Nothing here draws: a `PlayerWindowView` draws a window, and the API, the
 //! menus and the palette reach it through its `PlayerWindow`.
 
-use std::sync::Arc;
-
 use anyhow::Result;
 use gpui::prelude::*;
 use gpui::{
@@ -19,16 +17,16 @@ use super::pairing::Pairing;
 use super::place::{Home, Place};
 use super::{PlayerWindowHandle, PlayerWindowView, TITLE};
 use crate::app::{FocusHistory, note_front};
-use crate::audio::AudioEngine;
+use crate::audio::{AudioEngine, OutputLease};
 use crate::block::Block;
 use crate::cast::{self, Casting};
 use crate::id::Id;
+use crate::media::picture;
 use crate::media::picture::Tone;
-use crate::media::{Mixer, picture};
 use crate::palette::PaletteView;
 use crate::progress;
 use crate::screens;
-use crate::settings::{AudioDevice, OverVideo, Settings, VideoFit};
+use crate::settings::{OverVideo, Settings, VideoFit};
 use crate::ui::APP_ID;
 use crate::ui::components::name_sheet::NameSheet;
 use crate::ui::theme;
@@ -117,8 +115,8 @@ pub struct PlayerWindow {
     pub(super) on_screen: Option<u32>,
     /// The speakers of the screen Output Device sent it to, which its
     /// blocks without an output of their own play through instead of the
-    /// app's, and that output's mixer.
-    pub(super) screen_sound: Option<(AudioDevice, Arc<Mixer>)>,
+    /// app's.
+    pub(super) screen_sound: Option<OutputLease>,
     _settings_subscription: Subscription,
     /// Blocks show a cast button while there are devices to cast to.
     _casting_subscription: Subscription,

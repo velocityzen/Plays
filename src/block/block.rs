@@ -15,6 +15,7 @@ use super::playback::Playback;
 use super::playlist::Playlist;
 use crate::api::events::cues;
 use crate::api::{self, Invocation, Run};
+use crate::audio::OutputLease;
 use crate::id::Id;
 use crate::media::added::Added;
 use crate::media::decoder::MediaInfo;
@@ -110,8 +111,8 @@ pub struct Block {
     pub(super) picture_in_picture: PictureInPicture,
     /// The output it plays through of its own, picked for it, instead of
     /// its window's: the app's, or a screen's speakers. It takes it along
-    /// to another window.
-    pub(super) sound: Option<AudioDevice>,
+    /// to another window, and lets go of it as it closes.
+    pub(super) sound: Option<OutputLease>,
     /// The speakers of the screen its window follows, which it plays
     /// through unless it has an output of its own.
     pub(super) screen_sound: Option<AudioDevice>,
@@ -646,23 +647,30 @@ impl Block {
         self.note_change(format!("Resumed at {}", Seconds(position)), cx);
     }
 
-    /// Play into `mixer` from now on: that of `device`, its own output, or
-    /// with `None` its window's; `screen`, the speakers its window
-    /// follows, if any.
+    /// Play through `own`, an output of its own, from now on, or with
+    /// `None` into its window's `mixer`, letting go of the output it played
+    /// through of its own once it doesn't; `screen`, the speakers its
+    /// window follows, if any.
     pub fn play_into(
         &mut self,
         mixer: Option<Arc<Mixer>>,
-        device: Option<AudioDevice>,
+        own: Option<OutputLease>,
         screen: Option<AudioDevice>,
     ) {
+        let mixer = own.as_ref().map(|own| own.mixer().clone()).or(mixer);
         self.playback.set_mixer(mixer);
         self.screen_sound = screen;
-        self.sound = device;
+        self.sound = own;
     }
 
     /// The output it plays through of its own, if any.
     pub fn sound_device(&self) -> Option<&AudioDevice> {
-        self.sound.as_ref()
+        self.sound.as_ref().map(OutputLease::device)
+    }
+
+    /// Let go of the output it plays through of its own, as it closes.
+    pub fn let_go_of_sound(&mut self) {
+        self.sound = None;
     }
 
     /// The panels it shows over its video.

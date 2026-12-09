@@ -13,14 +13,15 @@
 //! computer while they aren't connected (`bluetooth.rs`): picking one
 //! connects it.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, AppContext as _, Global};
+use parking_lot::Mutex;
 
 use super::bluetooth::{self, Paired};
 use super::speakers::Speakers;
@@ -384,12 +385,31 @@ impl Devices {
 
 /// The output of a device blocks play through instead of the app's: one
 /// picked for them, or the speakers of the screen their window was sent
-/// to.
+/// to. Its leases hold it, and it closes as the last is let go of.
 struct DeviceOutput {
     device: AudioDevice,
-    output: Output,
-    /// How many blocks and windows play through it.
-    users: usize,
+    output: Mutex<Output>,
+}
+
+/// A hold on the output of a device a block plays through instead of the
+/// app's, or a window following a screen's speakers: every block and
+/// window playing through it has one, and it closes once none does,
+/// however they're let go of.
+pub struct OutputLease {
+    output: Arc<DeviceOutput>,
+    mixer: Arc<Mixer>,
+}
+
+impl OutputLease {
+    /// The device it plays through.
+    pub fn device(&self) -> &AudioDevice {
+        &self.output.device
+    }
+
+    /// What's played through it is played into.
+    pub fn mixer(&self) -> &Arc<Mixer> {
+        &self.mixer
+    }
 }
 
 /// The Bluetooth devices `AudioEngine::bring` is connecting, for a test
@@ -402,7 +422,9 @@ pub struct AudioEngine {
     /// The app's: what every block without a device of its own plays
     /// through.
     main: Output,
-    others: Vec<DeviceOutput>,
+    /// The device outputs blocks and windows play through, held by their
+    /// leases: those let go of are gone.
+    others: Vec<Weak<DeviceOutput>>,
     /// Counts routings, to tell what an event is about.
     generation: u64,
     /// The output devices, as last listed.
@@ -523,8 +545,10 @@ impl AudioEngine {
                 let Some(devices) = engine.devices.clone() else {
                     return;
                 };
-                if let Some(output) = engine.output_mut(generation) {
-                    let needs_pin = output.routed(routed, &devices, &events);
+                let routed = engine.with_output(generation, |output| {
+                    output.routed(routed, &devices, &events)
+                });
+                if let Some(needs_pin) = routed {
                     cx.refresh_windows();
                     if let Some(device) = needs_pin {
                         Self::ask_for_pin(device, devices, cx);
@@ -533,31 +557,37 @@ impl AudioEngine {
                 return;
             }
             Event::FollowedTo(generation, now) => {
-                if let Some(output) = cx.global_mut::<Self>().output_mut(generation)
-                    && let Route::Device { playing, .. } = &mut output.route
-                {
+                let followed = cx.global_mut::<Self>().with_output(generation, |output| {
+                    let Route::Device { playing, .. } = &mut output.route else {
+                        return false;
+                    };
                     *playing = now;
+                    true
+                });
+                if followed == Some(true) {
                     cx.refresh_windows();
                 }
                 return;
             }
             Event::Device(generation, DeviceEvent::Followed) => {
-                let Some(output) = cx.global_mut::<Self>().output_mut(generation) else {
+                let engine = cx.global_mut::<Self>();
+                if engine
+                    .with_output(generation, |output| output.follow_default())
+                    .is_none()
+                {
                     return;
-                };
-                output.follow_default();
+                }
             }
             Event::Device(generation, DeviceEvent::Lost) | Event::Back(generation) => {
                 let engine = cx.global_mut::<Self>();
+                let other = engine
+                    .others()
+                    .find(|other| other.output.lock().generation == generation);
                 if engine.main.generation == generation {
                     Self::reroute(cx);
-                } else if let Some(index) = engine
-                    .others
-                    .iter()
-                    .position(|other| other.output.generation == generation)
-                {
+                } else if let Some(other) = other {
                     let wait = engine.main.wanted.wait_for_device;
-                    engine.route_other(index, wait);
+                    engine.route_other(&other, wait);
                     cx.refresh_windows();
                 } else {
                     // About an output since routed again, or closed.
@@ -588,12 +618,10 @@ impl AudioEngine {
         }
         let engine = cx.global_mut::<Self>();
         let wait = engine.main.wanted.wait_for_device;
-        for index in 0..engine.others.len() {
-            if !matches!(
-                engine.others[index].output.route,
-                Route::Device { missing: None, .. }
-            ) {
-                engine.route_other(index, wait);
+        for other in engine.others().collect::<Vec<_>>() {
+            let route = other.output.lock().route.clone();
+            if !matches!(route, Route::Device { missing: None, .. }) {
+                engine.route_other(&other, wait);
             }
         }
         cx.refresh_windows();
@@ -617,11 +645,27 @@ impl AudioEngine {
         }
     }
 
-    /// The output routed as `generation`, as it is still.
-    fn output_mut(&mut self, generation: u64) -> Option<&mut Output> {
-        std::iter::once(&mut self.main)
-            .chain(self.others.iter_mut().map(|other| &mut other.output))
-            .find(|output| output.generation == generation)
+    /// What `then` makes of the output routed as `generation`, if it's
+    /// routed so still.
+    fn with_output<T>(
+        &mut self,
+        generation: u64,
+        then: impl FnOnce(&mut Output) -> T,
+    ) -> Option<T> {
+        if self.main.generation == generation {
+            return Some(then(&mut self.main));
+        }
+        let other = self
+            .others()
+            .find(|other| other.output.lock().generation == generation)?;
+        let mut output = other.output.lock();
+        Some(then(&mut output))
+    }
+
+    /// The device outputs blocks and windows play through, as long as
+    /// they're held.
+    fn others(&self) -> impl Iterator<Item = Arc<DeviceOutput>> + '_ {
+        self.others.iter().filter_map(Weak::upgrade)
     }
 
     /// Play the app's output through what settings ask for, or as near as
@@ -637,30 +681,33 @@ impl AudioEngine {
         cx.refresh_windows();
     }
 
-    /// Play the output of device `index` among the others through it, or as
-    /// near as there is, waiting for it while it isn't connected if `wait`.
-    fn route_other(&mut self, index: usize, wait: bool) {
+    /// Play `other`'s output through its device, or as near as there is,
+    /// waiting for it while it isn't connected if `wait`.
+    fn route_other(&mut self, other: &DeviceOutput, wait: bool) {
         let Some(devices) = self.devices.clone() else {
             return;
         };
         self.generation += 1;
-        let other = &mut self.others[index];
         let wanted = AudioOutputSettings {
             device: Some(other.device.clone()),
             wait_for_device: wait,
         };
-        other.output.route_to(wanted, self.generation, devices);
+        other
+            .output
+            .lock()
+            .route_to(wanted, self.generation, devices);
     }
 
     /// Settings say whether to wait for a device now: the other outputs not
     /// playing through theirs go by it.
     fn others_wait_for_devices(&mut self, wait: bool) {
-        for index in 0..self.others.len() {
-            let output = &mut self.others[index].output;
+        for other in self.others().collect::<Vec<_>>() {
+            let mut output = other.output.lock();
             if matches!(output.route, Route::Device { missing: None, .. }) {
                 output.wanted.wait_for_device = wait;
             } else {
-                self.route_other(index, wait);
+                drop(output);
+                self.route_other(&other, wait);
             }
         }
     }
@@ -698,22 +745,20 @@ impl AudioEngine {
             .ok();
     }
 
-    /// The mixer of `device`'s output, for a block, or a window following a
+    /// A lease on `device`'s output, for a block, or a window following a
     /// screen, to play through instead of the app's: the one played
-    /// through already, or a new one. It lets go of it (`let_go`) once it
-    /// doesn't.
-    pub fn device_mixer(device: &AudioDevice, cx: &mut App) -> Option<Arc<Mixer>> {
+    /// through already, or a new one, which closes once no lease on it is
+    /// held.
+    pub fn lease(device: &AudioDevice, cx: &mut App) -> Option<OutputLease> {
         if !cx.has_global::<Self>() {
             return None;
         }
         let settings = cx.global::<Settings>().clone();
         let engine = cx.global_mut::<Self>();
-        let index = match engine
-            .others
-            .iter()
-            .position(|other| other.device.id == device.id)
-        {
-            Some(index) => index,
+        engine.others.retain(|other| other.strong_count() > 0);
+        let held = engine.others().find(|other| other.device.id == device.id);
+        let output = match held {
+            Some(output) => output,
             None => {
                 let wanted = AudioOutputSettings {
                     device: Some(device.clone()),
@@ -724,50 +769,26 @@ impl AudioEngine {
                 } else {
                     "Not started"
                 };
-                engine.others.push(DeviceOutput {
+                let output = Arc::new(DeviceOutput {
                     device: device.clone(),
-                    output: Output::new(&settings, wanted, why, &engine.events),
-                    users: 0,
+                    output: Mutex::new(Output::new(&settings, wanted, why, &engine.events)),
                 });
-                let index = engine.others.len() - 1;
-                engine.route_other(index, settings.audio_output.wait_for_device);
-                index
+                engine.others.push(Arc::downgrade(&output));
+                engine.route_other(&output, settings.audio_output.wait_for_device);
+                output
             }
         };
-        let other = &mut engine.others[index];
-        other.users += 1;
-        let mixer = other.output.mixer.clone();
+        let mixer = output.output.lock().mixer.clone();
         cx.refresh_windows();
-        Some(mixer)
-    }
-
-    /// A block, or a window, doesn't play through `device`'s output any
-    /// more: it closes once none does.
-    pub fn let_go(device: &AudioDevice, cx: &mut App) {
-        if !cx.has_global::<Self>() {
-            return;
-        }
-        let engine = cx.global_mut::<Self>();
-        if let Some(index) = engine
-            .others
-            .iter()
-            .position(|other| other.device.id == device.id)
-        {
-            let other = &mut engine.others[index];
-            other.users = other.users.saturating_sub(1);
-            if other.users == 0 {
-                engine.others.remove(index);
-            }
-        }
+        Some(OutputLease { output, mixer })
     }
 
     /// Every output's volume, over each player's.
     pub fn set_master_volume(volume: f32, cx: &App) {
         if let Some(engine) = cx.try_global::<Self>() {
-            for output in
-                std::iter::once(&engine.main).chain(engine.others.iter().map(|other| &other.output))
-            {
-                output.mixer.set_master_volume(volume);
+            engine.main.mixer.set_master_volume(volume);
+            for other in engine.others() {
+                other.output.lock().mixer.set_master_volume(volume);
             }
         }
     }
@@ -830,10 +851,12 @@ impl AudioEngine {
         }
         let engine = cx.global_mut::<Self>();
         let wait = engine.main.wanted.wait_for_device;
-        for index in 0..engine.others.len() {
-            if engine.others[index].device.id == id {
-                engine.route_other(index, wait);
-            }
+        let theirs: Vec<_> = engine
+            .others()
+            .filter(|other| other.device.id == id)
+            .collect();
+        for other in theirs {
+            engine.route_other(&other, wait);
         }
         cx.refresh_windows();
     }
@@ -858,7 +881,7 @@ impl AudioEngine {
     /// the app's.
     #[cfg(test)]
     pub fn other_outputs(cx: &App) -> usize {
-        cx.global::<Self>().others.len()
+        cx.global::<Self>().others().count()
     }
 
     /// Where the app's sound goes.
