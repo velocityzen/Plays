@@ -711,9 +711,9 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
                 {
                     // It decodes them if they're what's playing.
                     let decoder = decoders.subtitle.as_mut();
-                    captions.finish(decoder, session.start_offset(), |cue| {
-                        queue_cue(cue, session);
-                    });
+                    let mut decoded = Vec::new();
+                    captions.finish(decoder, session.start_offset(), |cue| decoded.push(cue));
+                    queue_cues(decoded, session);
                 }
                 progressed = true;
             }
@@ -736,9 +736,11 @@ fn read_captions(packet: &ffmpeg::Packet, decoders: &mut Decoders, session: &Ses
     };
     // It decodes them if they're what's playing.
     let decoder = decoders.subtitle.as_mut();
+    let mut decoded = Vec::new();
     captions.read(packet, decoder, session.start_offset(), |cue| {
-        queue_cue(cue, session);
+        decoded.push(cue)
     });
+    queue_cues(decoded, session);
     while let Some((index, kind)) = captions.number(|| session.shared.number_track()) {
         let track = Track::captions(index, captions.video, kind);
         session.shared.update_info(|info| info.tracks.push(track));
@@ -797,13 +799,14 @@ fn drop_audio(session: &Session, demuxer: &Demuxer) -> bool {
 /// Subtitles are few and small, and each has to be ready before its
 /// time, so they are decoded as soon as they are read. A subtitle
 /// file is read all at once, so it is decoded as the playhead nears.
-/// Says whether any were.
+/// Those decoded at once are queued at once. Says whether any were.
 fn decode_subtitles(session: &Session, decoders: &mut Decoders, demuxer: &Demuxer) -> bool {
     let shared = session.shared;
     let mut progressed = decoders.take_read(demuxer, shared, session.name);
     if let Some(s) = &mut decoders.subtitle
         && session.settled
     {
+        let mut decoded = Vec::new();
         match &mut decoders.subtitle_file {
             Some(file) => {
                 let now = shared.clock().now();
@@ -811,29 +814,28 @@ fn decode_subtitles(session: &Session, decoders: &mut Decoders, demuxer: &Demuxe
                 while let Some(due) = file.next(until) {
                     progressed = true;
                     // Its times start with the video's.
-                    due.cues(s, 0.0, |cue| queue_cue(cue, session));
+                    due.cues(s, 0.0, |cue| decoded.push(cue));
                 }
             }
             None => {
                 while let Next::Packet(packet) = demuxer.pop(TrackKind::Subtitle, session.serial) {
                     progressed = true;
-                    s.decode(&packet, session.start_offset(), |cue| {
-                        queue_cue(cue, session);
-                    });
+                    s.decode(&packet, session.start_offset(), |cue| decoded.push(cue));
                 }
             }
         }
+        queue_cues(decoded, session);
     }
     progressed
 }
 
-/// Add a decoded cue to those around the playhead. Those over before a
-/// seek's target are kept too, for going back.
-fn queue_cue(cue: Cue, session: &Session) {
-    let now = session.shared.clock().now();
-    let mut cues = session.shared.subtitles();
-    cues.prune(now);
-    cues.push(cue);
+/// Add cues decoded at once to those around the playhead. Those over
+/// before a seek's target are kept too, for going back.
+fn queue_cues(cues: Vec<Cue>, session: &Session) {
+    if !cues.is_empty() {
+        let now = session.shared.clock().now();
+        session.shared.subtitles().queue(now, cues);
+    }
 }
 
 fn rational(r: Rational) -> Option<f64> {

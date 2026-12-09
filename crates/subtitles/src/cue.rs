@@ -905,12 +905,21 @@ impl Cue {
 /// back. A seek may go back to a keyframe after a cue started, which then
 /// isn't read again at all.
 const KEEP: f64 = 60.0;
+/// The most cues kept, however many are within `KEEP` of the playhead.
+const KEPT: usize = 20_000;
 /// Cues starting this close together, with the same content, are one cue
 /// decoded twice, in seconds.
 const SAME_START: f64 = 0.001;
 
 /// What shows at once, oldest first.
 pub type Showing = Arc<[Arc<CueContent>]>;
+
+#[cfg(test)]
+thread_local! {
+    /// How many cues a queue has looked at, ending those open before one
+    /// and forgetting those over.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The ReadOrder of a line of a script, if it has one.
 fn read_order(text: &Text) -> Option<i32> {
@@ -946,6 +955,10 @@ pub struct CueQueue {
     pub delay: f64,
     /// In start order.
     cues: Vec<Cue>,
+    /// How many of them wait for an end, none starting before `open_from`:
+    /// a cue ends the open ones before it without looking at the rest.
+    open: usize,
+    open_from: f64,
     /// How many of their lines have each ReadOrder, to tell a repeat
     /// without looking through them all: a script with thousands of lines a
     /// minute has as many kept.
@@ -961,6 +974,7 @@ impl CueQueue {
     pub fn clear(&mut self) {
         self.cues.clear();
         self.orders.clear();
+        self.open = 0;
     }
 
     /// The playhead jumped from `from` to `to`. A cue still waiting for an
@@ -974,17 +988,73 @@ impl CueQueue {
                 cue.end = Some(known);
             }
         }
+        self.count_open();
+    }
+
+    /// Count the cues waiting for an end, and where the first starts.
+    fn count_open(&mut self) {
+        let mut open = self.cues.iter().filter(|cue| cue.end.is_none());
+        self.open_from = open.next().map_or(f64::INFINITY, |cue| cue.start);
+        self.open = open.count() + usize::from(self.open_from < f64::INFINITY);
+    }
+
+    /// End where `at` is the cues waiting for an end that start before it.
+    fn end_open(&mut self, at: f64) {
+        if self.open == 0 || at <= self.open_from {
+            return;
+        }
+        let from = self.cues.partition_point(|cue| cue.start < self.open_from);
+        let to = self.cues.partition_point(|cue| cue.start < at);
+        for cue in &mut self.cues[from..to] {
+            #[cfg(test)]
+            LOOKED.with(|looked| looked.set(looked.get() + 1));
+            if cue.end.is_none() {
+                cue.end = Some(at);
+                self.open -= 1;
+            }
+        }
+        // Those left start at `at` or later.
+        self.open_from = match self.open {
+            0 => f64::INFINITY,
+            _ => self.cues[to..]
+                .iter()
+                .find(|cue| cue.end.is_none())
+                .map_or(f64::INFINITY, |cue| cue.start),
+        };
+    }
+
+    /// Note that a cue starting at `start` waits for an end now, or no
+    /// longer.
+    fn opened(&mut self, start: f64, open: bool) {
+        if open {
+            self.open_from = if self.open == 0 {
+                start
+            } else {
+                self.open_from.min(start)
+            };
+            self.open += 1;
+        } else {
+            // `open_from` stays at or before the first that does.
+            self.open -= 1;
+        }
+    }
+
+    /// Add `cues` decoded with the playhead at `time`, forgetting first
+    /// those that have been over a while, or are a long way ahead of it,
+    /// and then the most past `KEPT`.
+    pub fn queue(&mut self, time: f64, cues: impl IntoIterator<Item = Cue>) {
+        self.prune(time);
+        for cue in cues {
+            self.push(cue);
+        }
+        self.keep_most(self.cue_time(time));
     }
 
     /// Add a cue. Cues still waiting for an end end where it starts. One
     /// decoded again (after a seek back) is kept once, with the end it has
     /// now, and one of lines with the ReadOrders of lines kept isn't.
     pub fn push(&mut self, cue: Cue) {
-        for open in &mut self.cues {
-            if open.end.is_none() && open.start < cue.start {
-                open.end = Some(cue.start);
-            }
-        }
+        self.end_open(cue.start);
         let Some(content) = &cue.content else {
             return;
         };
@@ -997,10 +1067,20 @@ impl CueQueue {
             .take_while(|known| known.start - cue.start < SAME_START)
             .position(|known| known.content.as_ref().is_some_and(|c| c.same_as(content)));
         match same {
-            Some(known) => self.cues[near + known].end = cue.end,
+            Some(known) => {
+                let known = &mut self.cues[near + known];
+                let (start, was) = (known.start, known.end.is_none());
+                known.end = cue.end;
+                if was != cue.end.is_none() {
+                    self.opened(start, !was);
+                }
+            }
             None if content.repeats(&self.orders) => {}
             None => {
                 remember(&mut self.orders, &cue);
+                if cue.end.is_none() {
+                    self.opened(cue.start, true);
+                }
                 let at = self.cues.partition_point(|c| c.start <= cue.start);
                 self.cues.insert(at, cue);
             }
@@ -1013,17 +1093,64 @@ impl CueQueue {
     }
 
     /// Forget cues that have been over for a while with the playhead at
-    /// `time`, or that are a long way ahead of it.
+    /// `time`, or that are a long way ahead of it, and the most past
+    /// `KEPT`.
     pub fn prune(&mut self, time: f64) {
         let time = self.cue_time(time);
         let orders = &mut self.orders;
+        let (mut open, mut open_from) = (0, f64::INFINITY);
         self.cues.retain(|cue| {
+            #[cfg(test)]
+            LOOKED.with(|looked| looked.set(looked.get() + 1));
             let kept = cue.end.is_none_or(|end| end > time - KEEP) && cue.start < time + KEEP;
             if !kept {
                 forget(orders, cue);
+            } else if cue.end.is_none() {
+                open += 1;
+                open_from = open_from.min(cue.start);
             }
             kept
         });
+        (self.open, self.open_from) = (open, open_from);
+        self.keep_most(time);
+    }
+
+    /// Keep `KEPT` cues at the most, with the playhead at `time` on their
+    /// timeline: forgetting first those over longest, then those starting
+    /// furthest ahead. Those forgotten ahead aren't read again but after
+    /// a seek: past `KEPT` within a few seconds, a track can't all show.
+    fn keep_most(&mut self, time: f64) {
+        let Some(over) = self.cues.len().checked_sub(KEPT).filter(|&over| over > 0) else {
+            return;
+        };
+        let mut ended: Vec<(f64, usize)> = (self.cues.iter().enumerate())
+            .filter_map(|(at, cue)| Some((cue.end.filter(|&end| end <= time)?, at)))
+            .collect();
+        ended.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut forgotten = vec![false; self.cues.len()];
+        for &(_, at) in ended.iter().take(over) {
+            forgotten[at] = true;
+        }
+        let ahead = over.saturating_sub(ended.len());
+        for at in (0..self.cues.len())
+            .rev()
+            .filter(|&at| !forgotten[at])
+            .take(ahead)
+            .collect::<Vec<_>>()
+        {
+            forgotten[at] = true;
+        }
+        let orders = &mut self.orders;
+        let mut at = 0;
+        self.cues.retain(|cue| {
+            let gone = forgotten[at];
+            at += 1;
+            if gone {
+                forget(orders, cue);
+            }
+            !gone
+        });
+        self.count_open();
     }
 
     /// The cues showing with the playhead at `time`, oldest first: the

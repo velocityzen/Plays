@@ -837,3 +837,135 @@ fn without_drawings_a_line_is_its_words_alone_as_they_look() {
     let bare = ass::parse_ass(r"a{\p1}m 0 0 l 8 0 8 8").unwrap();
     assert_eq!(bare.clone().without_drawings(), Some(bare));
 }
+
+/// `count` cues a quarter second long, each `apart` after the one before,
+/// from `from`, saying where they are in it; open, if `open`, till the
+/// next.
+fn burst(count: usize, from: f64, apart: f64, open: bool) -> Vec<Cue> {
+    (0..count)
+        .map(|at| {
+            let start = from + at as f64 * apart;
+            let content = CueContent {
+                texts: parse_plain(&at.to_string()).into_iter().collect(),
+                bitmaps: Vec::new(),
+            };
+            let end = (!open).then_some(start + 0.25);
+            Cue::new(start, end, Some(Arc::new(content)))
+        })
+        .collect()
+}
+
+/// How many cues `work` has a queue look at.
+fn looked_at(work: impl FnOnce()) -> usize {
+    LOOKED.with(|looked| looked.set(0));
+    work();
+    LOOKED.with(std::cell::Cell::get)
+}
+
+fn said(showing: &Showing) -> Vec<&str> {
+    showing
+        .iter()
+        .map(|cue| cue.texts[0].text.as_str())
+        .collect()
+}
+
+/// A burst of cues decoded at once, many to a frame, is queued looking at
+/// each a few times at the most, those open or not, and with one open
+/// ahead of them, as after a seek back; and shows as it would one at a
+/// time.
+#[test]
+fn a_burst_of_cues_is_queued_looking_at_each_a_few_times() {
+    for (open, ahead) in [(false, false), (true, false), (true, true)] {
+        let mut queue = CueQueue::default();
+        if ahead {
+            queue.queue(0.0, [cue(50.0, None)]);
+        }
+        // Decoded a step before: kept, and looked at once.
+        queue.queue(0.0, burst(10, 0.0, 0.01, open));
+        let cues = burst(10_000, 1.0, 0.003, open);
+        let looked = looked_at(|| queue.queue(0.0, cues));
+        assert!(
+            looked <= 3 * 10_011,
+            "{looked}, open: {open}, ahead: {ahead}"
+        );
+        assert_eq!(queue.cues.len(), 10_010 + usize::from(ahead));
+        // 1.0 + 2000 × 0.003.
+        let showing = queue.showing(7.0001);
+        // Those a quarter second long since 6.75, or the one open since 7.
+        let first = if open { 2000 } else { 1917 };
+        let expected: Vec<String> = (first..=2000).map(|at: usize| at.to_string()).collect();
+        assert_eq!(said(&showing), expected, "open: {open}, ahead: {ahead}");
+    }
+    // A burst queued a cue at a time looks at the cues behind it for each.
+    let mut queue = CueQueue::default();
+    let looked = looked_at(|| {
+        for cue in burst(2_000, 1.0, 0.003, false) {
+            queue.queue(0.0, [cue]);
+        }
+    });
+    assert!(looked > 1_000_000, "{looked}");
+}
+
+/// Past the most kept, the cues over longest are forgotten first, then
+/// those starting furthest ahead, the playhead's own kept; and the cue
+/// open at the playhead still ends at the next.
+#[test]
+fn cues_past_the_most_kept_are_forgotten_those_over_longest_first() {
+    let mut queue = CueQueue::default();
+    // Half over by 30 s, half ahead of it.
+    let half = KEPT / 2 + 5;
+    queue.queue(30.0, burst(half, 29.9 - half as f64 * 0.001, 0.001, false));
+    queue.queue(30.0, burst(half, 30.0, 0.001, false));
+    assert_eq!(queue.cues.len(), KEPT);
+    let starts = |queue: &CueQueue| (queue.cues[0].start, queue.cues[KEPT - 1].start);
+    let (first, last) = starts(&queue);
+    assert!(
+        (first - (29.9 - half as f64 * 0.001 + 0.01)).abs() < 1e-6,
+        "{first}"
+    );
+    assert!(
+        (last - (30.0 + (half - 1) as f64 * 0.001)).abs() < 1e-6,
+        "{last}"
+    );
+    // All ahead of it: those furthest ahead go.
+    let mut queue = CueQueue::default();
+    queue.queue(0.0, [cue(0.0, None)]);
+    queue.queue(0.0, burst(KEPT + 10, 1.0, 0.001, false));
+    assert_eq!(queue.cues.len(), KEPT);
+    let (first, last) = starts(&queue);
+    assert_eq!(first, 0.0);
+    assert!(
+        (last - (1.0 + (KEPT - 2) as f64 * 0.001)).abs() < 1e-6,
+        "{last}"
+    );
+    assert_eq!(said(&queue.showing(0.5)), ["x"], "open till the next");
+    assert_eq!(said(&queue.showing(1.0)), ["0"]);
+}
+
+/// A cue decoded again without an end waits for one again, and with one
+/// no longer does; one open after a seek back ends only at a cue after
+/// it.
+#[test]
+fn open_cues_decoded_again_or_ahead_end_as_they_did() {
+    let mut queue = CueQueue::default();
+    queue.push(cue(1.0, Some(2.0)));
+    queue.push(cue(1.0, None));
+    assert_eq!(queue.showing(3.0).len(), 1, "open again");
+    queue.push(cue(4.0, Some(5.0)));
+    assert_eq!(queue.showing(4.5).len(), 1, "ended at the next");
+    queue.push(cue(6.0, None));
+    queue.push(cue(6.0, Some(7.0)));
+    queue.push(cue(8.0, Some(9.0)));
+    assert_eq!(queue.cues.iter().filter(|cue| cue.end.is_none()).count(), 0);
+    assert_eq!(queue.open, 0);
+    // Open far ahead, then cues before it decoded after a seek back.
+    let mut queue = CueQueue::default();
+    queue.push(cue(50.0, None));
+    for start in [10.0, 20.0, 30.0] {
+        queue.push(cue(start, Some(start + 1.0)));
+    }
+    assert_eq!(queue.cues[3].end, None, "{:?}", queue.cues[3].end);
+    queue.push(cue(51.0, Some(52.0)));
+    assert_eq!(queue.cues[3].end, Some(51.0));
+    assert_eq!(queue.open, 0);
+}
