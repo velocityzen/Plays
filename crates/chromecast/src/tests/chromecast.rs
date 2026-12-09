@@ -12,7 +12,7 @@ use crate::proto::{CONNECTION, HEARTBEAT, MEDIA, PLATFORM, RECEIVER};
 use crate::*;
 
 /// The first event `wanted` picks, waited for up to `wait`.
-fn wait_for_event(
+pub(crate) fn wait_for_event(
     events: &mut Receiver<Event>,
     wait: Duration,
     mut wanted: impl FnMut(&Event) -> bool,
@@ -28,14 +28,14 @@ fn wait_for_event(
     None
 }
 
-fn ended(events: &mut Receiver<Event>, wait: Duration) -> Option<Ended> {
+pub(crate) fn ended(events: &mut Receiver<Event>, wait: Duration) -> Option<Ended> {
     match wait_for_event(events, wait, |event| matches!(event, Event::Ended(_))) {
         Some(Event::Ended(why)) => Some(why),
         _ => None,
     }
 }
 
-fn film() -> Media {
+pub(crate) fn film() -> Media {
     Media {
         url: "http://192.0.2.1:8080/cast/master.m3u8".into(),
         content_type: "application/x-mpegURL".into(),
@@ -54,7 +54,7 @@ fn film() -> Media {
 }
 
 /// A session to a fake TV with the film loaded.
-fn casting() -> (FakeDevice, Session, Receiver<Event>) {
+pub(crate) fn casting() -> (FakeDevice, Session, Receiver<Event>) {
     let fake = FakeDevice::start(Kind::Tv);
     let (session, events) = Session::connect(&fake.device()).unwrap();
     session.load(&film(), &Load::default()).unwrap();

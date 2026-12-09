@@ -76,6 +76,9 @@ pub struct State {
     pub refuse_load: bool,
     /// Whether it answers nothing, as a device that has hung.
     pub silent: bool,
+    /// How many statuses it gives once launching before the app is up,
+    /// its transport not yet in them, as a device starting it does.
+    pub starting: u32,
     /// What was loaded before the last LOAD, which it says went idle once
     /// that's answered: before it answers the next command.
     went_idle: Option<u64>,
@@ -99,14 +102,18 @@ impl State {
             .app
             .iter()
             .map(|app| {
-                json!({
+                let mut app = json!({
                     "appId": DEFAULT_MEDIA_RECEIVER,
                     "displayName": "Default Media Receiver",
                     "sessionId": app.session,
                     "transportId": app.transport,
                     "namespaces": [{"name": MEDIA}],
                     "statusText": "Ready To Cast",
-                })
+                });
+                if self.starting > 0 {
+                    app["transportId"] = Value::Null;
+                }
+                app
             })
             .collect();
         json!({
@@ -122,6 +129,13 @@ impl State {
                 },
             },
         })
+    }
+
+    /// A status said while the app starts: one fewer till it's up.
+    fn started_a_little(&mut self) {
+        if self.app.is_some() {
+            self.starting = self.starting.saturating_sub(1);
+        }
     }
 
     fn media_status(&self, request: &Value) -> Value {
@@ -214,6 +228,7 @@ impl FakeDevice {
                 playing: None,
                 refuse_load: false,
                 silent: false,
+                starting: 0,
                 went_idle: None,
                 pongs: 0,
                 launched: 0,
@@ -437,7 +452,10 @@ fn answer(shared: &Shared, channel: &Channel, message: &CastMessage) {
         (HEARTBEAT, "PONG") => state.pongs += 1,
         // It pings a sender as it connects, as devices do every so often.
         (CONNECTION, "CONNECT") if from == PLATFORM => reply(HEARTBEAT, json!({"type": "PING"})),
-        (RECEIVER, "GET_STATUS") => reply(RECEIVER, state.receiver_status(request)),
+        (RECEIVER, "GET_STATUS") => {
+            reply(RECEIVER, state.receiver_status(request));
+            state.started_a_little();
+        }
         (RECEIVER, "LAUNCH") => {
             if payload["appId"] != DEFAULT_MEDIA_RECEIVER {
                 return reply(
@@ -453,6 +471,7 @@ fn answer(shared: &Shared, channel: &Channel, message: &CastMessage) {
                 });
             }
             reply(RECEIVER, state.receiver_status(request));
+            state.started_a_little();
         }
         (RECEIVER, "STOP") => {
             if state.app.as_ref().map(|app| app.session.as_str()) == payload["sessionId"].as_str() {

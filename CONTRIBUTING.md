@@ -107,7 +107,8 @@ cargo run -p airplay --example airplay -- list
   cargo-deny`); `deny.toml` lists the advisories that can't reach Plays,
   and why, and the licenses allowed. It counts the crates locked at more
   than one version, which `cargo deny check bans` lists.
-- `script/coverage` reports, gating nothing; it needs cargo-llvm-cov
+- `script/coverage` reports, gating nothing, a test failing in its slower
+  build included; it needs cargo-llvm-cov
   (`cargo install --locked cargo-llvm-cov`) and
   `rustup component add llvm-tools-preview`.
 - The engine tests need the `ffmpeg` tool, with libx264, libx265,

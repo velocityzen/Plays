@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # How much of each file of the workspace its tests run, with cargo-llvm-cov:
 # a summary, or with --html a page for each file (target/llvm-cov/html).
-# Reports, failing nothing for what it shows. Needs cargo-llvm-cov and
-# rustup's llvm-tools-preview, saying how to install either where it isn't.
+# Reports, failing nothing for what it shows, nor for a test that fails
+# under it: it runs every test, as script/check does, in a slower build,
+# where tests that play in real time can fall behind; a failure is printed,
+# and the report is of what ran. Needs cargo-llvm-cov and rustup's
+# llvm-tools-preview, saying how to install either where it isn't.
 #
 #     script/coverage [--html]
 set -euo pipefail
@@ -19,4 +22,4 @@ if ! rustup component list --installed 2>/dev/null | grep -q '^llvm-tools'; then
     echo "llvm-tools-preview isn't installed: rustup component add llvm-tools-preview" >&2
     exit 1
 fi
-exec cargo llvm-cov --workspace "$@"
+exec cargo llvm-cov --workspace --ignore-run-fail "$@"

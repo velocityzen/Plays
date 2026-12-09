@@ -346,3 +346,7 @@ impl Block {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/commands.rs"]
+mod tests;

@@ -44,7 +44,12 @@ const TICK: Duration = Duration::from_millis(20);
 /// How long a device has to answer: a request, launching the app, and
 /// loading what's cast, which it fetches first.
 const ANSWER: Duration = Duration::from_secs(10);
+#[cfg(not(test))]
 const LAUNCH: Duration = Duration::from_secs(20);
+/// The fake starts the app at once: a test of one that never does waits
+/// less.
+#[cfg(test)]
+const LAUNCH: Duration = Duration::from_secs(3);
 const LOAD: Duration = Duration::from_secs(30);
 /// How many of what was loaded before are known to have been ours.
 const MOST_BEFORE: usize = 8;
@@ -554,3 +559,7 @@ impl Drop for Session {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/session.rs"]
+mod tests;
