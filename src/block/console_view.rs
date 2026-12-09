@@ -15,7 +15,9 @@ use crate::ui::theme::panel;
 
 impl BlockView {
     pub(super) fn render_console(&self, block: &Block, cx: &App) -> Option<Div> {
-        block.console.as_ref()?;
+        if !block.shows_console() {
+            return None;
+        }
         let player = block.player();
         let info = player.info();
         let facts = Facts {

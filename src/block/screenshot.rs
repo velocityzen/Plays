@@ -25,7 +25,7 @@ use gpui::{
 use subtitles::Showing;
 use subtitles::render::{CueLayout, Places, paint_cues, picture_painter};
 
-use super::block::Block;
+use super::Block;
 use crate::media::canvas::{Canvas, Encoding};
 use crate::media::framing::{Adjustments, Framing};
 use crate::media::hdr::ToneMapping;

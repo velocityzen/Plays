@@ -47,13 +47,7 @@ impl BlockView {
         theme: &Theme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let cast = block
-            .playback
-            .cast
-            .as_ref()
-            .filter(|cast| !cast.picture_here)?;
-        let device = cast.link.device();
-        let phase = cast.link.phase();
+        let (device, phase) = block.picture_cast()?;
         let (line, detail) = match &phase {
             Phase::On { serves, .. } => (
                 format!("Playing on {}", device.name),
@@ -158,7 +152,7 @@ fn choices(block: &Block, info: Option<&MediaInfo>, window: &Window, cx: &App) -
         .then(|| screens::of(window, cx))
         .flatten();
     let outputs = AudioEngine::devices(cx);
-    let outputs = if has_audio && (outputs.len() > 1 || block.sound.is_some()) {
+    let outputs = if has_audio && (outputs.len() > 1 || block.sound_device().is_some()) {
         outputs.to_vec()
     } else {
         Vec::new()
@@ -282,7 +276,7 @@ fn render_audio_on(
 ) -> Vec<AnyElement> {
     let casting = block.casting().cloned();
     let own = block.sound_device().cloned().filter(|_| casting.is_none());
-    let screen = (block.screen_sound.clone()).filter(|_| casting.is_none() && own.is_none());
+    let screen = (block.screen_sound().cloned()).filter(|_| casting.is_none() && own.is_none());
     let app = cx.global::<Settings>().audio_output.device.as_ref();
     let app = app.map_or_else(|| SYSTEM_DEFAULT.to_owned(), |app| app.name.clone());
     let same = casting.is_none() && own.is_none() && screen.is_none();

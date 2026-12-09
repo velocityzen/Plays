@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use gpui::{AppContext as _, Context, PathPromptOptions};
 
-use super::block::Block;
+use super::Block;
 use crate::media::Source;
 use crate::media::added::{self, Added, AddedKind};
 use crate::media::tracks::{Track, TrackKind};

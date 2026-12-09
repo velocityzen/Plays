@@ -2,9 +2,9 @@
 
 use gpui::{App, ClipboardItem, Context};
 
-use super::block::Block;
+use super::Block;
 use super::osd::{Reel, Roll};
-use super::tracks::{shows_forced, track_choices};
+use crate::block::tracks::{shows_forced, track_choices};
 use crate::media::chapters::{self, Chapter};
 use crate::media::tracks::TrackKind;
 use crate::time::Seconds;

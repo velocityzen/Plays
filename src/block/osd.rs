@@ -6,13 +6,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, SharedString};
 
-use super::block::Block;
-use super::tracks::TrackChoice;
+use super::Block;
+use crate::block::tracks::TrackChoice;
 use crate::ui;
 use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
 
 /// The note over a block on what a shortcut did.
-pub(super) enum Osd {
+pub(in crate::block) enum Osd {
     Text(SharedString),
     /// One of several picked with a shortcut: a track, a speed, an aspect
     /// ratio, a crop or a tone mapping.
@@ -22,7 +22,7 @@ pub(super) enum Osd {
 impl Osd {
     /// How long it shows, fading out over the last of it: a line of text
     /// a moment, a reel longer, as it rolls.
-    pub(super) fn lasts(&self) -> Duration {
+    pub(in crate::block) fn lasts(&self) -> Duration {
         match self {
             Self::Text(_) => OSD_DURATION,
             Self::Reel(_) => REEL_DURATION,
@@ -33,22 +33,22 @@ impl Osd {
 /// What a shortcut goes through, on a reel like a slot machine's: the one
 /// picked in the middle, the ones before and after it faded above and
 /// below.
-pub(super) struct Reel {
+pub(in crate::block) struct Reel {
     /// In the order the shortcut goes through them.
-    pub(super) rows: Vec<ReelRow>,
+    pub(in crate::block) rows: Vec<ReelRow>,
     /// The one picked.
-    pub(super) at: usize,
+    pub(in crate::block) at: usize,
     /// Which way it rolls to it: up a row from the one before, down a row
     /// from the one after, or not at all, picked from a menu.
-    pub(super) roll: Roll,
+    pub(in crate::block) roll: Roll,
     /// Whether it stops at its first and last rows, as speeds do, rather
     /// than going round from the last to the first.
-    pub(super) ends: bool,
+    pub(in crate::block) ends: bool,
 }
 
 impl Reel {
     /// What a shortcut goes round, from the last to the first.
-    pub(super) fn round(rows: Vec<ReelRow>, at: usize, roll: Roll) -> Self {
+    pub(in crate::block) fn round(rows: Vec<ReelRow>, at: usize, roll: Roll) -> Self {
         Self {
             rows,
             at,
@@ -58,7 +58,7 @@ impl Reel {
     }
 
     /// What a shortcut goes along, stopping at either end.
-    pub(super) fn ended(rows: Vec<ReelRow>, at: usize, roll: Roll) -> Self {
+    pub(in crate::block) fn ended(rows: Vec<ReelRow>, at: usize, roll: Roll) -> Self {
         Self {
             ends: true,
             ..Self::round(rows, at, roll)
@@ -67,7 +67,7 @@ impl Reel {
 
     /// The row `offset` rows after the one picked (before it, if less than
     /// 0), going round; none past either end of a reel that has them.
-    pub(super) fn row(&self, offset: isize) -> Option<&ReelRow> {
+    pub(in crate::block) fn row(&self, offset: isize) -> Option<&ReelRow> {
         let count = self.rows.len() as isize;
         let at = self.at as isize + offset;
         let at = if self.ends {
@@ -81,7 +81,7 @@ impl Reel {
 
 impl ReelRow {
     /// A row with a name alone.
-    pub(super) fn named(label: impl Into<String>) -> Self {
+    pub(in crate::block) fn named(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
             detail: None,
@@ -90,9 +90,9 @@ impl ReelRow {
 }
 
 /// A row on a reel: a name, and what more there is to say of it.
-pub(super) struct ReelRow {
-    pub(super) label: String,
-    pub(super) detail: Option<String>,
+pub(in crate::block) struct ReelRow {
+    pub(in crate::block) label: String,
+    pub(in crate::block) detail: Option<String>,
 }
 
 impl From<&TrackChoice> for ReelRow {
@@ -105,7 +105,7 @@ impl From<&TrackChoice> for ReelRow {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Roll {
+pub(in crate::block) enum Roll {
     /// Up a row, from the one before.
     Forward,
     /// Down a row, from the one after.
@@ -115,7 +115,7 @@ pub(super) enum Roll {
 
 impl Roll {
     /// To the one before (`back`), or to the one after.
-    pub(super) fn going(back: bool) -> Self {
+    pub(in crate::block) fn going(back: bool) -> Self {
         if back { Self::Back } else { Self::Forward }
     }
 }
@@ -140,7 +140,7 @@ impl Block {
 
     /// Roll the reel to what a shortcut picked, unless the block has the
     /// switcher hidden.
-    pub(super) fn roll_reel(&mut self, reel: Reel, cx: &mut Context<Self>) {
+    pub(in crate::block) fn roll_reel(&mut self, reel: Reel, cx: &mut Context<Self>) {
         if self.over_video().track_switcher {
             self.osd = Some((Osd::Reel(reel), ui::now(cx)));
         }
@@ -149,7 +149,7 @@ impl Block {
 
     /// Let go of the note once it's been shown as long as it lasts, by
     /// `now`.
-    pub(super) fn let_go_of_shown_note(&mut self, now: Instant) {
+    pub(in crate::block) fn let_go_of_shown_note(&mut self, now: Instant) {
         if self
             .osd
             .as_ref()
@@ -157,6 +157,11 @@ impl Block {
         {
             self.osd = None;
         }
+    }
+
+    /// The note or reel showing, and when it was shown.
+    pub(in crate::block) fn osd(&self) -> Option<(&Osd, Instant)> {
+        self.osd.as_ref().map(|(osd, shown)| (osd, *shown))
     }
 
     /// The note showing, if it's a line of text.

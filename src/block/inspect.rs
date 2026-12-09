@@ -4,7 +4,7 @@
 use gpui::App;
 use serde_json::{Map, Value, json};
 
-use super::block::Block;
+use super::Block;
 use super::skip::Skip;
 use crate::api::events::{BlockSeen, TRACKS};
 use crate::cast::Device;

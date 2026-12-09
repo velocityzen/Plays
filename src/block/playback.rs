@@ -13,9 +13,9 @@ use std::thread::JoinHandle;
 use gpui::{App, RenderImage};
 use stream_server::Pick;
 
-use super::block::Block;
+use super::Block;
 use super::cast::{Cast, NextCast, pick, subtitle_choice};
-use crate::cast::{Changes, Device};
+use crate::cast::{Changes, Device, Phase};
 use crate::media::player::Tick;
 use crate::media::tracks::{Track, TrackKind};
 use crate::media::{Mixer, Picture, Player, PlayerOptions, Source};
@@ -25,15 +25,15 @@ use crate::media::{Mixer, Picture, Player, PlayerOptions, Source};
 const END_FOLLOW_SEEK: f64 = 0.25;
 
 /// A block's playback, here or on the device it casts to.
-pub(super) struct Playback {
+pub(in crate::block) struct Playback {
     /// The player here. Its commands take `&mut`, which only this file
     /// can get; the rest of the block reads it through `local`.
     player: Player,
     /// The device it plays on instead, while it casts.
-    pub(super) cast: Option<Cast>,
+    pub(in crate::block) cast: Option<Cast>,
     /// The device it goes on casting to once the file just opened is
     /// known.
-    pub(super) next_cast: Option<NextCast>,
+    pub(in crate::block) next_cast: Option<NextCast>,
     /// It played as the seek slider was pressed, so it plays on once the
     /// slider is let go.
     resume_after_scrub: bool,
@@ -546,6 +546,13 @@ impl Block {
         self.playback.casting()
     }
 
+    /// The device its picture plays on, and how far casting to it has
+    /// got: none while its picture plays here.
+    pub(in crate::block) fn picture_cast(&self) -> Option<(&Device, Phase)> {
+        let cast = self.playback.cast.as_ref()?;
+        (!cast.picture_here).then(|| (cast.link.device(), cast.link.phase()))
+    }
+
     /// It casts its sound only, the picture playing here.
     #[cfg(test)]
     pub fn casts_sound_only(&self) -> bool {
@@ -553,7 +560,7 @@ impl Block {
     }
 
     /// It casts, picture and all: the block shows where it plays instead.
-    pub(super) fn casts_picture(&self) -> bool {
+    pub(in crate::block) fn casts_picture(&self) -> bool {
         self.playback.casts_picture()
     }
 
@@ -584,7 +591,7 @@ impl Block {
     }
 
     /// Played to the end, here or there.
-    pub(super) fn has_ended(&self) -> bool {
+    pub(in crate::block) fn has_ended(&self) -> bool {
         self.playback.has_ended()
     }
 

@@ -4,7 +4,7 @@
 
 use gpui::Context;
 
-use super::block::Block;
+use super::Block;
 use crate::media::decoder::MediaInfo;
 use crate::media::details::{AudioDetails, VideoDetails};
 use crate::media::picture::Frame;
@@ -47,23 +47,23 @@ impl Block {
 }
 
 /// Everything the console shows, gathered from the player.
-pub(super) struct Facts<'a> {
-    pub(super) source: String,
-    pub(super) info: Option<&'a MediaInfo>,
-    pub(super) stats: PlaybackStats,
-    pub(super) position: f64,
-    pub(super) duration: Option<f64>,
+pub(in crate::block) struct Facts<'a> {
+    pub(in crate::block) source: String,
+    pub(in crate::block) info: Option<&'a MediaInfo>,
+    pub(in crate::block) stats: PlaybackStats,
+    pub(in crate::block) position: f64,
+    pub(in crate::block) duration: Option<f64>,
     /// What the frame showing is in memory, and its size.
-    pub(super) picture: Option<(&'static str, (u32, u32))>,
-    pub(super) output_rate: Option<u32>,
-    pub(super) audio_delay: f64,
-    pub(super) subtitle_delay: f64,
-    pub(super) buffering: bool,
-    pub(super) network: bool,
+    pub(in crate::block) picture: Option<(&'static str, (u32, u32))>,
+    pub(in crate::block) output_rate: Option<u32>,
+    pub(in crate::block) audio_delay: f64,
+    pub(in crate::block) subtitle_delay: f64,
+    pub(in crate::block) buffering: bool,
+    pub(in crate::block) network: bool,
 }
 
 /// What a decoded frame is, as it goes to the GPU, and its size.
-pub(super) fn describe(picture: &Picture) -> (&'static str, (u32, u32)) {
+pub(in crate::block) fn describe(picture: &Picture) -> (&'static str, (u32, u32)) {
     let kind = match picture {
         Picture::Image(_) => "BGRA image",
         Picture::Frame(_) => Frame::KIND,
@@ -73,7 +73,7 @@ pub(super) fn describe(picture: &Picture) -> (&'static str, (u32, u32)) {
 
 /// The console's lines, in groups: the file, its video, its sound, its
 /// subtitles.
-pub(super) fn sections(facts: &Facts) -> Vec<Vec<Row>> {
+pub(in crate::block) fn sections(facts: &Facts) -> Vec<Vec<Row>> {
     let mut file = vec![("File", facts.source.clone())];
     let Some(info) = facts.info else {
         file.push(("State", "Opening…".to_owned()));
@@ -273,7 +273,7 @@ fn subtitle_rows(facts: &Facts, info: &MediaInfo) -> Option<Vec<Row>> {
     })
 }
 
-pub(super) fn joined(parts: impl IntoIterator<Item = String>) -> String {
+pub(in crate::block) fn joined(parts: impl IntoIterator<Item = String>) -> String {
     parts
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -281,7 +281,7 @@ pub(super) fn joined(parts: impl IntoIterator<Item = String>) -> String {
         .join(" · ")
 }
 
-pub(super) fn with_profile(codec: String, profile: Option<&str>) -> String {
+pub(in crate::block) fn with_profile(codec: String, profile: Option<&str>) -> String {
     match profile {
         Some(profile) => format!("{codec} {profile}"),
         None => codec,
@@ -298,7 +298,7 @@ fn decimals(value: f64, places: usize) -> String {
     }
 }
 
-pub(super) fn bit_rate(bits: u64) -> String {
+pub(in crate::block) fn bit_rate(bits: u64) -> String {
     if bits >= 1_000_000 {
         format!("{} Mb/s", decimals(bits as f64 / 1e6, 1))
     } else {
@@ -306,7 +306,7 @@ pub(super) fn bit_rate(bits: u64) -> String {
     }
 }
 
-pub(super) fn sample_rate(rate: u32) -> String {
+pub(in crate::block) fn sample_rate(rate: u32) -> String {
     format!("{} kHz", decimals(f64::from(rate) / 1e3, 1))
 }
 

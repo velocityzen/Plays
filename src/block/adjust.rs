@@ -5,7 +5,7 @@
 
 use gpui::Context;
 
-use super::block::Block;
+use super::Block;
 use super::osd::{Reel, ReelRow, Roll};
 use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use crate::media::hdr::ToneMapping;

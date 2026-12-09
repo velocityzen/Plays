@@ -4,7 +4,7 @@
 
 use gpui::Context;
 
-use super::block::Block;
+use super::Block;
 
 impl Block {
     /// Hear the sound `step` seconds later (negative: earlier).

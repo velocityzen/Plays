@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task};
 
-use super::osd::Osd;
-use super::playback::Playback;
+use self::osd::Osd;
+use self::playback::Playback;
 use super::playlist::Playlist;
 use crate::api::events::cues;
 use crate::api::{self, Invocation, Run};
@@ -28,6 +28,35 @@ use crate::progress::{self, Kept, Note};
 use crate::recents;
 use crate::settings::{AudioDevice, OverVideo, Settings, VideoFit};
 use crate::time::Seconds;
+
+// The model's own files, which alone reach its fields besides this one:
+// what draws it goes through its methods.
+#[path = "adding.rs"]
+pub(super) mod adding;
+#[path = "adjust.rs"]
+pub(super) mod adjust;
+#[path = "cast.rs"]
+pub(super) mod cast;
+#[path = "commands.rs"]
+pub(super) mod commands;
+#[path = "console.rs"]
+pub(super) mod console;
+#[path = "failed.rs"]
+pub(super) mod failed;
+#[path = "inspect.rs"]
+pub(super) mod inspect;
+#[path = "osd.rs"]
+pub(super) mod osd;
+#[path = "playback.rs"]
+pub(super) mod playback;
+#[path = "screenshot.rs"]
+pub mod screenshot;
+#[path = "skip.rs"]
+pub(super) mod skip;
+#[path = "speed.rs"]
+pub(super) mod speed;
+#[path = "sync.rs"]
+pub(super) mod sync;
 
 /// What a block tells whoever draws it.
 pub enum BlockEvent {
@@ -57,15 +86,15 @@ pub struct Block {
     /// What it's called, besides its id, if it's been named.
     label: Option<String>,
     /// The player here, and the device it plays on instead while it casts.
-    pub(super) playback: Playback,
+    playback: Playback,
     /// What showed of the sound file it played before, held so that sound
     /// files go from one to the next with no "Opening…" or missing cover
     /// between them: its tags and title, till this file's are known
     /// (`Player::is_known`)…
     held_sound: Option<(Arc<MediaInfo>, SharedString)>,
     /// …and its cover, till this file's is (`Player::cover_known`).
-    pub(super) held_cover: Option<Arc<RenderImage>>,
-    pub(super) title: SharedString,
+    held_cover: Option<Arc<RenderImage>>,
+    title: SharedString,
     /// Its title without its extension, where it has one.
     stem: Option<SharedString>,
     /// The files before and after this one in its folder, for the previous
@@ -76,46 +105,46 @@ pub struct Block {
     /// The files opened with this one, to play one after another, as
     /// Settings → Playback can have them; for the previous and next
     /// buttons in place of its folder's.
-    pub(super) playlist: Option<Playlist>,
+    playlist: Option<Playlist>,
     /// Going on to the next file at the end of this one is called off, as
     /// its countdown's cross does (`stay`).
-    pub(super) stays: bool,
+    stays: bool,
     /// Where the seek bar is dragged to, until it plays from there.
-    pub(super) scrub: Option<f64>,
+    scrub: Option<f64>,
     /// The panels it shows over its video.
     over_video: OverVideo,
     /// A note on what a shortcut did, and when it was shown.
-    pub(super) osd: Option<(Osd, Instant)>,
+    osd: Option<(Osd, Instant)>,
     /// The subtitles hidden with a shortcut, to show again.
-    pub(super) hidden_subtitles: Option<usize>,
+    hidden_subtitles: Option<usize>,
     /// The tracks picked in its file, since it opened or before, as
     /// `progress` keeps them for it.
-    pub(super) picked: Picked,
+    picked: Picked,
     /// The files added to what it plays, since it opened or before, as
     /// `progress` keeps them for it.
-    pub(super) added: Vec<Added>,
+    added: Vec<Added>,
     /// The languages picked in the files it played before this one, for
     /// those it plays in their place.
     carried: Carried,
     /// How the picture is turned, reshaped and cropped.
-    pub(super) adjustments: Adjustments,
+    adjustments: Adjustments,
     /// How HDR is tone mapped, from one file to the next, shared with the
     /// players that convert its pictures.
-    pub(super) tone: SharedTone,
+    tone: SharedTone,
     /// How the picture fits it, whole or filling it, from one file to the
     /// next.
-    pub(super) fit: VideoFit,
+    fit: VideoFit,
     /// The console, while it shows: what keeps it up to date.
-    pub(super) console: Option<Task<()>>,
+    console: Option<Task<()>>,
     /// Picture in Picture, as the view drawing it says.
-    pub(super) picture_in_picture: PictureInPicture,
+    picture_in_picture: PictureInPicture,
     /// The output it plays through of its own, picked for it, instead of
     /// its window's: the app's, or a screen's speakers. It takes it along
     /// to another window, and lets go of it as it closes.
-    pub(super) sound: Option<OutputLease>,
+    sound: Option<OutputLease>,
     /// The speakers of the screen its window follows, which it plays
     /// through unless it has an output of its own.
-    pub(super) screen_sound: Option<AudioDevice>,
+    screen_sound: Option<AudioDevice>,
     /// What its every tick panics with, for tests.
     #[cfg(test)]
     pub panic_while_ticking: Option<&'static str>,
@@ -304,6 +333,29 @@ impl Block {
     #[cfg(test)]
     pub fn knows_neighbors(&self) -> bool {
         self.neighbors.is_some()
+    }
+
+    /// What it's called, as its header shows it.
+    pub(super) fn title(&self) -> &SharedString {
+        &self.title
+    }
+
+    /// What showed of the cover of the sound file it played before, held
+    /// till this file's is known.
+    pub(super) fn held_cover(&self) -> Option<&Arc<RenderImage>> {
+        self.held_cover.as_ref()
+    }
+
+    /// Hold `cover` as what showed of the sound file before.
+    #[cfg(test)]
+    pub(super) fn hold_cover(&mut self, cover: Arc<RenderImage>) {
+        self.held_cover = Some(cover);
+    }
+
+    /// Play through `playlist` as it is, at the file it's at.
+    #[cfg(test)]
+    pub(super) fn set_playlist_as(&mut self, playlist: Option<Playlist>) {
+        self.playlist = playlist;
     }
 
     /// Play `sources`, the first of which it plays, one after another;
@@ -666,6 +718,11 @@ impl Block {
     /// The output it plays through of its own, if any.
     pub fn sound_device(&self) -> Option<&AudioDevice> {
         self.sound.as_ref().map(OutputLease::device)
+    }
+
+    /// The speakers of the screen its window follows, if they're known.
+    pub(super) fn screen_sound(&self) -> Option<&AudioDevice> {
+        self.screen_sound.as_ref()
     }
 
     /// Let go of the output it plays through of its own, as it closes.

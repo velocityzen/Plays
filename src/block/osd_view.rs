@@ -39,8 +39,8 @@ impl BlockView {
             None
         };
         let now = ui::now(cx);
-        let osd = block.osd.as_ref().and_then(|(osd, shown)| {
-            let shown = now.saturating_duration_since(*shown);
+        let osd = block.osd().and_then(|(osd, shown)| {
+            let shown = now.saturating_duration_since(shown);
             let left = osd.lasts().checked_sub(shown)?;
             let fade = (left.as_secs_f32() / QUICK.as_secs_f32()).min(1.0);
             let note = match osd {

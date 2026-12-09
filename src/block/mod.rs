@@ -6,40 +6,29 @@
 //! notes on what shortcuts did. The API, the menus and the palette reach a
 //! block through its `Block`; only its window draws it.
 
-mod adding;
-mod adjust;
 #[allow(clippy::module_inception)]
 mod block;
 mod block_view;
-mod cast;
 mod cast_view;
-mod commands;
-mod console;
 mod console_view;
 mod content_view;
 mod controls_view;
 mod drag_view;
-mod failed;
 mod graveyard;
 mod header_view;
-mod inspect;
-mod osd;
 mod osd_view;
 mod pip;
-mod playback;
 mod playlist;
-pub mod screenshot;
-mod skip;
 mod skip_view;
 mod sound;
-pub mod speed;
-mod sync;
 mod time_view;
 mod tracks;
 mod tracks_view;
 mod visualizer;
 
 pub use block::Block;
+pub use block::screenshot;
+use block::{cast, console, osd, skip};
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
 #[cfg(test)]
 pub(crate) use cast::CAST_POLL;

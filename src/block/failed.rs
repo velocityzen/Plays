@@ -10,15 +10,15 @@ use std::panic::{self, AssertUnwindSafe};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Window, div};
 
-use super::block::Block;
-use super::block_view::BlockView;
+use super::Block;
+use crate::block::block_view::BlockView;
 use crate::media::decoder::panic_message;
 use crate::ui::theme::Theme;
 
 impl BlockView {
     /// The block as it's drawn, unless drawing it panicked: then it stops
     /// and shows why, and only that, until another file opens in it.
-    pub(super) fn render_unless_failing(
+    pub(in crate::block) fn render_unless_failing(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -44,7 +44,7 @@ impl BlockView {
     /// Keep its block playing while its window doesn't draw, unless that or
     /// drawing it panicked: then it stops and says why, as when drawing it
     /// does, and isn't ticked again until another file opens in it.
-    pub(super) fn tick_unless_failing(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::block) fn tick_unless_failing(&mut self, cx: &mut Context<Self>) {
         if self.failed(cx) {
             return;
         }
@@ -66,7 +66,7 @@ impl BlockView {
     /// update a panic unwinds through, leaving the app mid-update, so the
     /// block would be gone when it's failed, and nothing done after would
     /// take effect.
-    pub(super) fn update_block<R>(
+    pub(in crate::block) fn update_block<R>(
         &self,
         cx: &mut Context<Self>,
         update: impl FnOnce(&mut Block, &mut Context<Block>) -> R,

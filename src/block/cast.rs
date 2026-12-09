@@ -14,7 +14,7 @@ use gpui::{App, Context, Task};
 use serde_json::json;
 use stream_server::{Pick, SubtitleSource, TextDrawing};
 
-use super::block::{Block, BlockEvent};
+use super::{Block, BlockEvent};
 use crate::api::Run;
 use crate::audio::{Held, hold_receiver, output_kind};
 use crate::cast::target::FOLLOW_POLL;
@@ -37,13 +37,13 @@ pub(crate) const CAST_POLL: Duration = Duration::from_millis(250);
 const NEXT_CAST_POLL: Duration = Duration::from_millis(50);
 
 /// A block's cast.
-pub(super) struct Cast {
-    pub(super) link: Link,
+pub(in crate::block) struct Cast {
+    pub(in crate::block) link: Link,
     /// It has played there, so its ending is the device going away rather
     /// than it not starting.
     on: bool,
     /// Only the sound goes; the picture plays here, following the device.
-    pub(super) picture_here: bool,
+    pub(in crate::block) picture_here: bool,
     /// The AirPlay receiver it's cast to, which no output plays through
     /// meanwhile; let go of once the link is.
     _held: Option<Held>,
@@ -54,16 +54,16 @@ pub(super) struct Cast {
 /// A cast going on with the file just opened, once it's known what's in
 /// it: whether it has sound for a speaker, a picture to keep here, and
 /// subtitles all decide what goes.
-pub(super) struct NextCast {
-    pub(super) device: Device,
-    pub(super) autoplay: bool,
+pub(in crate::block) struct NextCast {
+    pub(in crate::block) device: Device,
+    pub(in crate::block) autoplay: bool,
     _wait: Task<()>,
 }
 
 impl Block {
     /// Go on casting to `device` once the file just opened is known, or
     /// has failed to open, from where it is then.
-    pub(super) fn cast_once_known(
+    pub(in crate::block) fn cast_once_known(
         &mut self,
         device: Device,
         autoplay: bool,
@@ -112,7 +112,7 @@ impl Block {
         cx.notify();
     }
 
-    pub(super) fn start_cast(
+    pub(in crate::block) fn start_cast(
         &mut self,
         device: Device,
         start: f64,
@@ -236,7 +236,7 @@ impl Block {
 
     /// Have a device playing the picture do what the block now does to
     /// it: its delays, adjustments, gamma and tone mapping.
-    pub(super) fn send_cast_changes(&mut self, cx: &App) {
+    pub(in crate::block) fn send_cast_changes(&mut self, cx: &App) {
         let info = self.playback.local().info();
         let changes = self.cast_changes(info.as_deref(), false, cx);
         self.playback.set_cast_changes(changes);
@@ -317,7 +317,7 @@ impl Block {
             .map_or_else(Vec::new, |cast| self.stays_here(&cast.link.phase(), cx))
     }
 
-    pub(super) fn stays_here(&self, phase: &Phase, cx: &App) -> Vec<&'static str> {
+    pub(in crate::block) fn stays_here(&self, phase: &Phase, cx: &App) -> Vec<&'static str> {
         // What goes is known once it plays there.
         let Phase::On {
             draws_subtitles: drawn,
@@ -354,7 +354,7 @@ impl Block {
     /// Whether the block plays elsewhere: cast to a device (or about to go
     /// on casting with the file just opened), through an output of its own,
     /// or through the app's, an AirPlay speaker.
-    pub(super) fn plays_elsewhere(&self, cx: &App) -> bool {
+    pub(in crate::block) fn plays_elsewhere(&self, cx: &App) -> bool {
         let app = cx.global::<Settings>().audio_output.device.as_ref();
         self.casting().is_some()
             || self.sound.is_some()
@@ -364,7 +364,7 @@ impl Block {
 
 /// Which track of a kind to cast: the one playing here, but a sound
 /// file's, which the media served doesn't have.
-pub(super) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick {
+pub(in crate::block) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick {
     info.and_then(|info| {
         let index = info.selected(kind)?;
         let track = info.tracks.iter().find(|track| track.index == index);
@@ -379,7 +379,7 @@ pub(super) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick {
 /// video's packets carry, and bitmap ones, the media's or a file's, which
 /// the stream server draws into video it re-encodes, as it draws text
 /// ones there too, as they show here.
-pub(super) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoice> {
+pub(in crate::block) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<SubtitleChoice> {
     let index = info.subtitle_track?;
     let (number, track) = info
         .tracks(TrackKind::Subtitle)

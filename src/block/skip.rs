@@ -10,7 +10,7 @@
 
 use gpui::{App, Context};
 
-use super::block::Block;
+use super::Block;
 use crate::media::chapters::{self, Chapter, Part};
 use crate::settings::Settings;
 
@@ -220,7 +220,7 @@ impl Block {
     }
 
     /// Play the next episode, as `after` finds it.
-    pub(super) fn open_next_episode(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::block) fn open_next_episode(&mut self, cx: &mut Context<Self>) {
         if self.playlist.is_some() {
             self.open_neighbor(1, cx);
         } else if let Some(next) = self.next_episode().map(ToOwned::to_owned) {

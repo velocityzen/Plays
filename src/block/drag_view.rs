@@ -74,7 +74,7 @@ impl BlockView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         if !self.layout.alone && !self.layout.maximized {
-            let title = block.title.clone();
+            let title = block.title().clone();
             let dragged = DraggedBlock(self.block.entity_id());
             return surface.on_drag(dragged, move |_, pressed, _, cx| {
                 cx.new(|_| DraggedTitle {

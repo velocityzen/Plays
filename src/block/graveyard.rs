@@ -51,4 +51,15 @@ impl Graveyard {
     pub fn dropped(&self) -> Vec<gpui::ImageId> {
         self.dropped.borrow().clone()
     }
+
+    /// The images waiting to be dropped from it.
+    #[cfg(test)]
+    pub fn buried(&self) -> Vec<gpui::ImageId> {
+        (self.buried.borrow().iter())
+            .filter_map(|(picture, _)| match picture {
+                Picture::Image(image) => Some(image.id),
+                Picture::Frame(_) => None,
+            })
+            .collect()
+    }
 }

@@ -313,7 +313,7 @@ impl BlockView {
         // old window releases them; the new one uploads its own copies.
         let block = self.block.read(cx);
         let player = block.player();
-        let covers = [player.cover(), block.held_cover.clone()];
+        let covers = [player.cover(), block.held_cover().cloned()];
         let covers = covers.into_iter().flatten().map(Picture::Image);
         for picture in player.frame().into_iter().chain(covers) {
             self.graveyard.bury(picture);

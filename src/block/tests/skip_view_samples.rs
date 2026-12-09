@@ -21,7 +21,7 @@ fn skipping_plays_the_next_file_while_next_episode_shows(cx: &mut TestAppContext
     let (window, mut cx) = testing::start(cx);
     let block = opened(window, &long, &mut cx);
     let playlist = Playlist::new(vec![Source::File(long.clone()), Source::File(next.clone())]);
-    block.update(&mut cx, |view, _| view.playlist = playlist);
+    block.update(&mut cx, |view, _| view.set_playlist_as(playlist));
     let duration = block.read_with(&cx, |view, _| view.duration().expect("its length"));
 
     assert_eq!(

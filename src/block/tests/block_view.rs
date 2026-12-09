@@ -1,10 +1,12 @@
 //! What a block draws, in a window of the test's own.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Entity, Modifiers, MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    Entity, Modifiers, MouseExitEvent, Pixels, Point, RenderImage, TestAppContext,
+    VisualTestContext, point, px,
 };
 
 use crate::api::{self, Invocation};
@@ -626,7 +628,7 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
     }
     shows(&mut cx, "sound-cover-art");
     assert!(
-        block.read_with(&cx, |block, _| block.held_cover.is_none()),
+        block.read_with(&cx, |block, _| block.held_cover().is_none()),
         "what showed of the first let go"
     );
 }
@@ -668,4 +670,28 @@ fn the_mouse_brings_a_block_in_front_or_only_a_click_as_settings_say(cx: &mut Te
     assert_eq!(in_front(&cx), Some(1), "clicked");
     move_to(&mut cx, blocks[0].center());
     assert_eq!(in_front(&cx), Some(1));
+}
+
+/// A block moved to another window lets go of what it drew in this one:
+/// the cover it held from the sound file before, as its frame; holding
+/// it, it doesn't.
+#[gpui::test]
+fn a_block_moved_away_lets_go_of_the_cover_it_held_here(cx: &mut TestAppContext) {
+    let (window, mut cx) = playing(cx);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    let view = (window.view())
+        .read_with(&cx, |view, _| view.view_of(&block))
+        .unwrap()
+        .expect("drawn");
+    let held = Arc::new(RenderImage::new(vec![image::Frame::new(
+        image::RgbaImage::new(1, 1),
+    )]));
+    let buried = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.graveyard.buried());
+
+    block.update(&mut cx, |block, _| block.hold_cover(held.clone()));
+    assert!(!buried(&mut cx).contains(&held.id), "held, it's kept");
+    view.update(&mut cx, |view, cx| view.moved_away(cx));
+    assert!(buried(&mut cx).contains(&held.id), "moved, it's let go of");
 }

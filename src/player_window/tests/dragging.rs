@@ -145,6 +145,32 @@ fn near(cell: Bounds<Pixels>, side: Option<Side>) -> Point<Pixels> {
     }
 }
 
+/// A block dragged shows what it's called by the pointer while it's
+/// held, and not once it's let go of.
+#[gpui::test]
+fn a_block_dragged_shows_its_title_by_the_pointer_while_held(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], true);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[1].clone())
+        .unwrap();
+    let title = block.read_with(&cx, |block, _| block.header_title());
+    let drawn = |cx: &mut VisualTestContext| {
+        (testing::painted(cx).iter())
+            .filter(|(text, _)| *text == title)
+            .count()
+    };
+    let from = find(&mut cx, "block-1").center();
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.run_until_parked();
+    let before = drawn(&mut cx);
+
+    let at = hold_from(&mut cx, from, point(px(-30.), px(-30.)));
+    assert_eq!(drawn(&mut cx), before + 1, "by the pointer");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(drawn(&mut cx), before, "gone once let go of");
+}
+
 #[gpui::test]
 fn a_block_dragged_near_the_edge_of_another_goes_on_that_side_lit_while_held(
     cx: &mut TestAppContext,

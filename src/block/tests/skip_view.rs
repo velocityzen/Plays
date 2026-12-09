@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::api::{self, Invocation, Target};
-use crate::block::osd::Osd;
 use crate::block::playlist::Playlist;
 use crate::block::skip::After;
 use crate::media::Source;
@@ -115,10 +114,7 @@ fn inspected(block: &Entity<Block>, cx: &VisualTestContext) -> Value {
 
 /// The note `block` shows, if any.
 fn noted(block: &Entity<Block>, cx: &VisualTestContext) -> Option<String> {
-    block.read_with(cx, |view, _| match &view.osd {
-        Some((Osd::Text(text), _)) => Some(text.to_string()),
-        _ => None,
-    })
+    block.read_with(cx, |view, _| view.noted())
 }
 
 #[gpui::test]
@@ -234,10 +230,14 @@ fn in_a_playlist_the_next_episode_is_its_next_file(cx: &mut TestAppContext) {
     };
 
     // Last in it: none, though its folder has one numbered one more.
-    block.update(&mut cx, |view, _| view.playlist = playlist([&ten, &first]));
+    block.update(&mut cx, |view, _| {
+        view.set_playlist_as(playlist([&ten, &first]))
+    });
     assert_eq!(skip_at(&block, 2.2, &mut cx), None);
 
-    block.update(&mut cx, |view, _| view.playlist = playlist([&first, &ten]));
+    block.update(&mut cx, |view, _| {
+        view.set_playlist_as(playlist([&first, &ten]))
+    });
     assert_eq!(
         skip_at(&block, 2.2, &mut cx),
         Some(Skip::Next { countdown: None })
