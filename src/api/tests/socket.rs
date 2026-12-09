@@ -6,6 +6,7 @@
 //! client runs on a thread of its own, as another process would, while
 //! the test runs the app.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -40,6 +41,47 @@ use crate::ui::theme::layout::WINDOW_SIZE;
 pub(crate) fn socket(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("plays-{name}-{}", std::process::id()));
     files::gone_as_test_ends(folder).join(NAME)
+}
+
+/// The folders the tests in `text` name for `socket` or `serving`.
+fn folders_named(text: &str) -> Vec<&str> {
+    ["socket(\"", "serving(\""]
+        .into_iter()
+        .flat_map(|call| {
+            text.match_indices(call).filter_map(move |(at, _)| {
+                let rest = &text[at + call.len()..];
+                rest.find('"').map(|end| &rest[..end])
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn each_test_has_a_socket_folder_of_its_own() {
+    assert_eq!(
+        folders_named(r#"socket("a"); serving("b", cx); socket(name)"#),
+        ["a", "b"]
+    );
+    let mut named = Vec::new();
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = fs::read_to_string(&path).unwrap();
+                named.extend(folders_named(&text).into_iter().map(str::to_owned));
+            }
+        }
+    }
+    assert!(named.len() > 40, "{named:?}");
+    let mut seen = HashSet::new();
+    let twice: Vec<&String> = named.iter().filter(|name| !seen.insert(*name)).collect();
+    assert!(
+        twice.is_empty(),
+        "two tests in one folder at once: {twice:?}"
+    );
 }
 
 #[test]
@@ -302,6 +344,44 @@ fn a_plays_gone_leaves_the_socket_to_the_next() {
         panic!("taken once the first is gone")
     };
     assert!(UnixStream::connect(&path).is_ok(), "the next listens there");
+}
+
+/// A process a Plays was starting as it went has a copy of what it had
+/// open, its lock among them, till it runs its program: a moment.
+#[test]
+fn a_plays_gone_as_it_started_a_program_leaves_the_socket_to_the_next() {
+    let path = socket("starting");
+    let Ok(Claimed::Ours(first)) = claim(&path) else {
+        panic!("taking the socket")
+    };
+    let copy = first.held._running.try_clone().unwrap();
+    drop(first);
+    let letting_go = thread::spawn(move || {
+        thread::sleep(RUNNING_WAIT / 5);
+        drop(copy);
+    });
+    let Ok(Claimed::Ours(_next)) = claim(&path) else {
+        panic!("taken once the copy is let go of")
+    };
+    letting_go.join().unwrap();
+    assert!(UnixStream::connect(&path).is_ok(), "the next listens there");
+}
+
+#[test]
+fn a_lock_held_past_the_wait_is_a_plays_running() {
+    let path = socket("held-past");
+    let Ok(Claimed::Ours(first)) = claim(&path) else {
+        panic!("taking the socket")
+    };
+    let copy = first.held._running.try_clone().unwrap();
+    drop(first);
+    let asked = Instant::now();
+    assert!(matches!(claim(&path), Ok(Claimed::Running)));
+    assert!(asked.elapsed() >= RUNNING_WAIT, "waited for it first");
+    drop(copy);
+    let Ok(Claimed::Ours(_next)) = claim(&path) else {
+        panic!("taken once it's let go of")
+    };
 }
 
 /// A Plays running, holding the lock, that doesn't answer, as one whose
@@ -844,7 +924,7 @@ fn a_socket_taken_as_plays_starts_is_answered_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_socket_another_plays_answers_on_is_left_to_it(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
-    let path = socket("theirs");
+    let path = socket("left-to-it");
     let Ok(Claimed::Ours(_theirs)) = claim(&path) else {
         panic!("taking the socket")
     };

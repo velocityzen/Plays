@@ -61,6 +61,12 @@ const LOCK_POLL: Duration = Duration::from_millis(10);
 /// held, one runs.
 const RUNNING: &str = "plays.running";
 
+/// How long to wait for `RUNNING` to be let go of before taking a Plays to
+/// run: one gone may leave it held a moment longer, by a process it was
+/// starting as it went, which has a copy of all it had open till it runs
+/// its program.
+const RUNNING_WAIT: Duration = Duration::from_millis(100);
+
 /// The socket's name in the folder it's bound in, aside (`Aside`): short,
 /// as a socket's path has room for about a hundred bytes.
 const BOUND: &str = "s";
@@ -132,18 +138,22 @@ pub enum Claimed {
 }
 
 /// Take the socket at `path`, unless a Plays runs there, answering or
-/// not: a socket there with none running was left by one that crashed,
-/// and it's taken over. Its folder is made if it isn't there, open to this
+/// not, one holding `RUNNING` past `RUNNING_WAIT`: a socket there with
+/// none running was left by one that crashed, and it's taken over. Its folder is made if it isn't there, open to this
 /// user only, and one there already must be theirs; the socket is theirs
 /// only before it's there (`bound`).
 pub fn claim(path: &Path) -> io::Result<Claimed> {
     made_private(folder(path))?;
     let _looking = locked(path)?;
     let running = held_open(&folder(path).join(RUNNING))?;
-    match running.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Ok(Claimed::Running),
-        Err(TryLockError::Error(err)) => return Err(err),
+    let until = Instant::now() + RUNNING_WAIT;
+    loop {
+        match running.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if Instant::now() < until => thread::sleep(LOCK_POLL),
+            Err(TryLockError::WouldBlock) => return Ok(Claimed::Running),
+            Err(TryLockError::Error(err)) => return Err(err),
+        }
     }
     if fs::symlink_metadata(path).is_ok() {
         log::info!("taking over the socket a Plays left: {}", path.display());
