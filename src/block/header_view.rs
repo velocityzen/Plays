@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     Context, Div, Hsla, Pixels, Rems, TextRun, Window, div, font, linear_color_stop,
-    linear_gradient,
+    linear_gradient, px,
 };
 use serde_json::Value;
 
@@ -26,6 +26,9 @@ use crate::ui::theme::{Theme, backdrop, overlay};
 
 /// Between the name, where it is in its playlist and what the file is.
 const NAMES_GAP: Rems = Rems(0.5);
+/// Each side of a name, where the block in front is marked: its glow a
+/// pill round the name rather than the name's own box.
+const MARK_ROOM: Pixels = px(10.);
 
 /// The header's own part of drawing a block.
 #[derive(Default)]
@@ -54,8 +57,13 @@ impl BlockHeaderView {
         let settings = cx.global::<Settings>();
         let shown = (settings.file_names, settings.file_details);
         // The block in front, among others seen, as Settings may mark it.
-        let marked =
-            settings.mark_block_in_front && layout.active && !layout.alone && !layout.maximized;
+        let mark = if !settings.mark_block_in_front || layout.alone || layout.maximized {
+            Mark::None
+        } else if layout.active {
+            Mark::Glow
+        } else {
+            Mark::Room
+        };
         let expanded = if layout.alone {
             window.is_fullscreen()
         } else {
@@ -101,7 +109,7 @@ impl BlockHeaderView {
                 block,
                 info,
                 shown,
-                marked,
+                mark,
                 &view.header.room,
                 window,
                 cx,
@@ -153,13 +161,12 @@ impl BlockHeaderView {
 /// though titles don't, as it was given), where that is in its playlist,
 /// and what it is, as `names` and whether `with_details` say, as much of
 /// them as `room` had space for as it was last drawn (`fitting`), and all
-/// of them until it's drawn; its title glowing in the accent color if
-/// it's `marked` as the block in front.
+/// of them until it's drawn; its title marked as `mark` says.
 fn render_names(
     block: &Block,
     info: Option<&MediaInfo>,
     (names, with_details): (FileNames, bool),
-    marked: bool,
+    mark: Mark,
     room: &Rc<Cell<Option<Pixels>>>,
     window: &Window,
     cx: &Context<BlockView>,
@@ -173,12 +180,17 @@ fn render_names(
     let details = (info.filter(|_| with_details))
         .map(details)
         .filter(|details| !details.is_empty());
+    // Round the title, cut short or not.
+    let mark_room = match mark {
+        Mark::None => Pixels::ZERO,
+        Mark::Room | Mark::Glow => MARK_ROOM * 2.,
+    };
     let shown = room.get().map_or(Shown::All, |room| {
         let theme = Theme::get(window, cx);
         let width = |text: &str, style| text_width(text, style, &theme, window);
         let widths = Widths {
-            title: title.as_deref().map(|title| width(title, Styled::text_sm)),
-            ellipsis: width("…", Styled::text_sm),
+            title: (title.as_deref()).map(|title| width(title, Styled::text_sm) + mark_room),
+            ellipsis: width("…", Styled::text_sm) + mark_room,
             counter: counter
                 .as_deref()
                 .map(|counter| width(counter, Styled::text_xs)),
@@ -218,7 +230,8 @@ fn render_names(
                     .truncate()
                     .text_sm()
                     .text_color(overlay::text())
-                    .when(marked, |this| {
+                    .when(mark != Mark::None, |this| this.px(MARK_ROOM))
+                    .when(mark == Mark::Glow, |this| {
                         let accent = Theme::get(window, cx).accent;
                         this.rounded_full().backdrop(backdrop::front_name(accent))
                     })
@@ -231,6 +244,18 @@ fn render_names(
         .when_some(details.filter(|_| shown == Shown::All), |this, details| {
             this.child(aside(details).debug_selector(|| "block-details".into()))
         })
+}
+
+/// How a block's name is marked as the block in front, as Settings say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// Not at all: Settings don't, or it's alone or maximized.
+    None,
+    /// Room round it as the block in front's has, so names stay where
+    /// they are as another comes to the front.
+    Room,
+    /// Glowing in the accent color, a pill round it.
+    Glow,
 }
 
 /// How much of its names a header shows.

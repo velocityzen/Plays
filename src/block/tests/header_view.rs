@@ -2,12 +2,14 @@
 //! own, and how much of its names fits.
 
 use gpui::{
-    BackdropStyle, Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, px, size,
+    BackdropStyle, Bounds, Corners, Modifiers, MouseExitEvent, Pixels, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use serde_json::json;
 
-use super::{Shown, Widths, fitting};
+use super::{MARK_ROOM, Shown, Widths, fitting};
 use crate::api::{self, Invocation};
+use crate::media::Source;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{ControlsVisibility, FileNames, Save, Settings};
 use crate::testing::{self, fixture};
@@ -369,4 +371,135 @@ fn no_name_glows_off_alone_maximized_unseen_or_nameless(cx: &mut TestAppContext)
     assert!(closed, "the other closes");
     assert!(testing::shows(&mut cx, "block-title"), "its name shows");
     assert_eq!(glowing(&mut cx), [], "alone");
+}
+
+/// Where the line `text` is drawn now.
+fn text_at(cx: &mut VisualTestContext, text: &str) -> Bounds<Pixels> {
+    testing::painted(cx)
+        .into_iter()
+        .find(|(line, _)| line.as_ref() == text)
+        .unwrap_or_else(|| panic!("{text:?} isn't drawn"))
+        .1
+}
+
+/// How far right marking the block in front puts the name `name`: the
+/// room round it.
+fn room_round(cx: &mut VisualTestContext, name: &str) -> Pixels {
+    set(cx, |settings| settings.mark_block_in_front = false);
+    let unmarked = text_at(cx, name);
+    set(cx, |settings| settings.mark_block_in_front = true);
+    let marked = text_at(cx, name);
+    assert_eq!(marked.top(), unmarked.top(), "{name} no higher or lower");
+    marked.left() - unmarked.left()
+}
+
+/// The glow round the name of the block in front, drawn now, and the name
+/// in it; panics unless it's a pill, its ends half as wide as it's high.
+fn glow_round(cx: &mut VisualTestContext, name: &str) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    let glows: Vec<(Bounds<Pixels>, Corners<Pixels>)> = cx.update(|window, _| {
+        (window.painted_backdrops().into_iter())
+            .zip(window.painted_backdrop_corners())
+            .filter(|((_, style), _)| style.glow_color.a > 0.)
+            .map(|((bounds, _), corners)| (bounds, corners))
+            .collect()
+    });
+    assert_eq!(glows.len(), 1, "one name glows");
+    let (pill, corners) = glows[0];
+    let round = [
+        corners.top_left,
+        corners.top_right,
+        corners.bottom_right,
+        corners.bottom_left,
+    ];
+    assert!(
+        (round.iter()).all(|radius| (*radius - pill.size.height / 2.).abs() < px(0.01)),
+        "a pill: {corners:?} for {pill:?}"
+    );
+    (pill, text_at(cx, name))
+}
+
+#[gpui::test]
+fn the_glow_is_a_pill_with_room_round_the_name_as_every_name_has(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let names = two_blocks(window, &mut cx);
+    // The first a playlist's, where it is in it after its name.
+    let first = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    first.update(&mut cx, |block, cx| {
+        let files = [fixture("clip.mp4"), fixture("tone.m4a")];
+        block.set_playlist(files.into_iter().map(Source::File).collect(), cx)
+    });
+    run(&mut cx, "block.focus", &names[0]);
+
+    assert_eq!(room_round(&mut cx, "clip.mp4"), MARK_ROOM, "in front");
+    assert_eq!(room_round(&mut cx, "clip-ip.mkv"), MARK_ROOM, "the other");
+    let (pill, name) = glow_round(&mut cx, "clip.mp4");
+    assert!(
+        (name.left() - pill.left() - MARK_ROOM).abs() < px(0.5)
+            && (pill.right() - name.right() - MARK_ROOM).abs() < px(1.),
+        "room each side: {name:?} in {pill:?}"
+    );
+    assert!(
+        (pill.center().y - name.center().y).abs() < px(0.5) && pill.size.height >= name.size.height,
+        "as high as the name, round its middle: {name:?} in {pill:?}"
+    );
+    let counter = text_at(&mut cx, "1 of 2");
+    assert!(
+        counter.left() > pill.right(),
+        "where it is in its playlist after it: {counter:?}, {pill:?}"
+    );
+
+    // Another in front, the names where they were, its name glowing.
+    let unmoved =
+        |cx: &mut VisualTestContext| ["clip.mp4", "clip-ip.mkv"].map(|name| text_at(cx, name));
+    let before = unmoved(&mut cx);
+    run(&mut cx, "block.focus", &names[1]);
+    assert_eq!(unmoved(&mut cx), before, "the names where they were");
+    let (pill, name) = glow_round(&mut cx, "clip-ip.mkv");
+    assert!(
+        (name.left() - pill.left() - MARK_ROOM).abs() < px(0.5)
+            && (pill.right() - name.right() - MARK_ROOM).abs() < px(1.),
+        "room each side: {name:?} in {pill:?}"
+    );
+}
+
+#[gpui::test]
+fn no_room_round_names_off_alone_or_maximized(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let names = two_blocks(window, &mut cx);
+    run(&mut cx, "block.focus", &names[1]);
+    assert_eq!(
+        room_round(&mut cx, "clip-ip.mkv"),
+        MARK_ROOM,
+        "among others"
+    );
+
+    run(&mut cx, "block.zoom", &names[1]);
+    assert_eq!(room_round(&mut cx, "clip-ip.mkv"), px(0.), "maximized");
+    run(&mut cx, "block.zoom", &names[1]);
+
+    run(&mut cx, "block.close", &names[0]);
+    let closed = testing::wait_until(&mut cx, |cx| {
+        window
+            .read_with(cx, |player_window, _| player_window.players().len() == 1)
+            .unwrap()
+    });
+    assert!(closed, "the other closes");
+    assert_eq!(room_round(&mut cx, "clip-ip.mkv"), px(0.), "alone");
+}
+
+#[gpui::test]
+fn names_with_room_round_them_give_way_as_names_do(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let names = two_blocks(window, &mut cx);
+    set(&mut cx, |settings| settings.mark_block_in_front = true);
+    for name in &names {
+        run(&mut cx, "block.focus", name);
+        let seen = stages(&mut cx, "clip-ip.mkv", "clip-ip");
+        assert!(
+            seen.is_sorted() && (1..=4).all(|stage| seen.contains(&stage)),
+            "in turn, its name not cut short till its extension's gone: {seen:?}"
+        );
+    }
 }

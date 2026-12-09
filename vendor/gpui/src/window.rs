@@ -3691,6 +3691,23 @@ impl Window {
             .collect()
     }
 
+    /// Plays: how round each backdrop the window drew last is at its
+    /// corners, as `painted_backdrops` has them, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_backdrop_corners(&self) -> Vec<Corners<Pixels>> {
+        let scale_factor = self.scale_factor();
+        self.rendered_frame
+            .scene
+            .backdrops
+            .iter()
+            .map(|backdrop| {
+                backdrop
+                    .corner_radii
+                    .map(|radius| px(radius.0 / scale_factor))
+            })
+            .collect()
+    }
+
     /// Paint the given `Path` into the scene for the next frame at the current z-index.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
