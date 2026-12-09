@@ -168,6 +168,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
         shown,
         "above the controls as they fade out too"
     );
+    cx.executor().advance_clock(testing::A_MOMENT);
     let going = testing::opacity_at(&mut cx, shown.center());
     assert!(going < 1. && going > 0.9, "{going}: fading out");
     testing::fade_over(&mut cx, Duration::ZERO);

@@ -801,7 +801,7 @@ picks from a menu doesn't click the button the focus goes back to.
 where it was once it goes, taking nothing meanwhile (`TooltipFade`), over
 the times `App::set_tooltip_fades` sets each way, from as far as it got
 and at the pace it set off at; with none set, it shows and goes at once,
-as before.
+as before. It goes by the executor's clock, as a test moves it.
 
 `Cargo.toml`: stacksafe 1.0, not 0.1, whose macros used proc-macro-error2,
 which a future Rust rejects.

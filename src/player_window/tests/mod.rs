@@ -1373,7 +1373,7 @@ fn lights_up(cx: &mut VisualTestContext) -> bool {
         cx.run_until_parked();
     };
     draw(cx);
-    std::thread::sleep(QUICK);
+    cx.executor().advance_clock(QUICK);
     draw(cx);
     lit_up(cx)
 }
@@ -1381,7 +1381,7 @@ fn lights_up(cx: &mut VisualTestContext) -> bool {
 /// Let the window's glow fade in or out, then the frame it asked for:
 /// whether it asked for one.
 fn frame_once_faded(cx: &mut VisualTestContext) -> bool {
-    std::thread::sleep(QUICK);
+    cx.executor().advance_clock(QUICK);
     next_frame(cx)
 }
 

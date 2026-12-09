@@ -25,6 +25,13 @@ pub mod text_input;
 pub mod theme;
 pub mod traffic_lights;
 
+/// The time the UI goes by, as its fades, notes and waits do: the
+/// executor's clock, which is the wall clock as the app runs, and in a test
+/// moves on only as far as the test moves it.
+pub fn now(cx: &gpui::App) -> std::time::Instant {
+    cx.background_executor().now()
+}
+
 /// The windows' app_id on Wayland and WM_CLASS on X11, by which Linux
 /// finds their desktop file, `resources/linux/plays.desktop`, and its icon.
 pub const APP_ID: &str = "plays";

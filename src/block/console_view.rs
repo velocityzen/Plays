@@ -3,7 +3,7 @@
 //! scrolls where the block is too short for it.
 
 use gpui::prelude::*;
-use gpui::{Div, div};
+use gpui::{App, Div, div};
 
 use super::block::Block;
 use super::block_view::BlockView;
@@ -14,7 +14,7 @@ use crate::ui::theme::overlay;
 use crate::ui::theme::panel;
 
 impl BlockView {
-    pub(super) fn render_console(&self, block: &Block) -> Option<Div> {
+    pub(super) fn render_console(&self, block: &Block, cx: &App) -> Option<Div> {
         block.console.as_ref()?;
         let player = block.player();
         let info = player.info();
@@ -62,7 +62,7 @@ impl BlockView {
                 .top(panel::TOP)
                 .left(panel::INSET)
                 .right(panel::INSET)
-                .bottom(self.clearance(block) + panel::INSET)
+                .bottom(self.clearance(block, cx) + panel::INSET)
                 .flex()
                 .items_start()
                 .child(

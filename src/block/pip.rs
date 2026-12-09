@@ -22,6 +22,7 @@ use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::pip::{self, Pip, PipEvent, Playback, Subtitles};
 use crate::settings::{Settings, SubtitleStyle};
+use crate::ui;
 use crate::ui::theme::Theme;
 
 /// The least the pump waits for the next frame, due or not.
@@ -113,7 +114,7 @@ impl BlockView {
         self.pip = Some(PipSession {
             pip,
             started: false,
-            asked_at: Instant::now(),
+            asked_at: ui::now(cx),
             laid_out: None,
             places: Places::default(),
             _pump: pump,
@@ -164,7 +165,9 @@ impl BlockView {
             session.pip.show(frame, framing);
         }
         session.pip.update(playback);
-        if !session.pip.start_when_possible() && session.asked_at.elapsed() > START_WITHIN {
+        if !session.pip.start_when_possible()
+            && ui::now(cx).saturating_duration_since(session.asked_at) > START_WITHIN
+        {
             let (shown, system) = (session.pip.has_shown(), pip::system());
             log::warn!(
                 "Picture in Picture never became possible on {system}, a frame shown: {shown}"

@@ -16,7 +16,7 @@ use crate::settings::{
     BlockFocus, ControlsVisibility, PanelLook, Save, Settings, SeveralFiles, VideoFit,
 };
 use crate::testing::{
-    self, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
+    self, A_MOMENT, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
 };
 use crate::ui::theme::layout::WINDOW_SIZE;
 use crate::ui::theme::motion::MOUSE_IDLE;
@@ -106,10 +106,12 @@ fn a_playing_blocks_bars_fade_in_as_the_mouse_comes_and_out_as_it_goes(cx: &mut 
 
     fade_over(&mut cx, SLOWLY);
     move_to(&mut cx, middle);
+    cx.executor().advance_clock(A_MOMENT * 2);
     let coming = controls_in(&mut cx);
     assert!(partway(coming), "{coming}: on their way in");
     assert_eq!(drawn(&mut cx), BARS, "both");
     mouse_out(&mut cx);
+    cx.executor().advance_clock(A_MOMENT);
     let going = controls_in(&mut cx);
     assert!(
         partway(going) && going <= coming + 0.01,
@@ -128,6 +130,7 @@ fn a_playing_blocks_bars_fade_in_as_the_mouse_comes_and_out_as_it_goes(cx: &mut 
     faded(&mut cx);
     fade_over(&mut cx, SLOWLY);
     rest(&mut cx);
+    cx.executor().advance_clock(A_MOMENT);
     let resting = controls_in(&mut cx);
     assert!(
         partway(1. - resting),
@@ -159,6 +162,7 @@ fn showing_video_only_fades_all_over_the_video_out_and_back(cx: &mut TestAppCont
     fade_over(&mut cx, SLOWLY);
     video_only(true, &mut cx);
     assert_eq!(drawn(&mut cx), BARS, "still drawn");
+    cx.executor().advance_clock(A_MOMENT);
     let going = controls_in(&mut cx);
     assert!(partway(1. - going), "{going}: on their way out");
     // A note shown meanwhile fades with them.
@@ -188,6 +192,7 @@ fn showing_video_only_fades_all_over_the_video_out_and_back(cx: &mut TestAppCont
 
     fade_over(&mut cx, SLOWLY);
     video_only(false, &mut cx);
+    cx.executor().advance_clock(A_MOMENT);
     let coming = controls_in(&mut cx);
     assert!(partway(coming), "{coming}: on their way back");
 

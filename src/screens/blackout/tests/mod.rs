@@ -110,3 +110,46 @@ fn covers_a_screen_as_soon_as_it_connects(cx: &mut TestAppContext) {
     cx.remove_display(projector);
     assert_eq!(covers(&mut cx), Vec::<u32>::new(), "gone");
 }
+
+/// A covered screen the mouse moves on shows as Black out looks, till the
+/// mouse has rested there `PEEK` by the window's clock, which only the test
+/// moves; then it's covered again, not a moment before.
+#[gpui::test]
+fn a_screen_the_mouse_moved_on_shows_till_it_rests_by_the_windows_clock(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.update(|window, cx| {
+        screens::watch(cx);
+        watch(cx);
+        Settings::update(cx, Save::Later, |s| s.black_out_screens = true);
+        window.toggle_fullscreen();
+    });
+    let projector = u32::from(cx.add_display(size(px(1280.), px(720.))));
+    let covers_after = |after: Duration, cx: &mut VisualTestContext| -> Vec<u32> {
+        cx.executor().advance_clock(after);
+        cx.run_until_parked();
+        let covered = cx.update(|_, cx| covered(cx));
+        covered.iter().map(|area| area.screen).collect()
+    };
+    let mouse_at = |x: f64, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            cx.global_mut::<Blackout>().native.mouse = Some(Mouse {
+                spot: Spot {
+                    screen: projector,
+                    at: None,
+                },
+                at: (x, 0.),
+                busy: false,
+            });
+        });
+    };
+    mouse_at(0., &mut cx);
+    assert_eq!(covers_after(POLL, &mut cx), [projector], "resting");
+    mouse_at(5., &mut cx);
+    assert_eq!(covers_after(POLL, &mut cx), Vec::<u32>::new(), "moved");
+    assert_eq!(
+        covers_after(PEEK - POLL * 2, &mut cx),
+        Vec::<u32>::new(),
+        "a moment short of resting"
+    );
+    assert_eq!(covers_after(POLL * 2, &mut cx), [projector], "rested");
+}

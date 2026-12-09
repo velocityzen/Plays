@@ -175,7 +175,7 @@ fn device_picker(
             .on_click(cx.listener(open_devices)),
     )
     .anchor(Corner::TopRight, point(DEVICE_BUTTON_WIDTH, MENU_TOP))
-    .when(view.device_menu.drawn(), |this| {
+    .when(view.device_menu.drawn(cx), |this| {
         this.menu(device_menu(s, theme, cx), view.device_menu)
     })
     .on_dismiss(cx.listener(|view, _, _, cx| {

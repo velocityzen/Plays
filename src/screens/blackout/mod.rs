@@ -27,6 +27,7 @@ use gpui::{App, Bounds, Global, Pixels, Point};
 use crate::player_window::PlayerWindowHandle;
 use crate::screens;
 use crate::settings::Settings;
+use crate::ui;
 
 /// What a cover can go over: a screen.
 #[derive(Clone, PartialEq, Debug)]
@@ -183,6 +184,7 @@ pub fn update(cx: &mut App) {
     } else {
         screens(cx)
     };
+    let now = ui::now(cx);
     let blackout = cx.default_global::<Blackout>();
     let wanted = if full_screen.is_empty() {
         blackout.peek = Peek::default();
@@ -191,7 +193,7 @@ pub fn update(cx: &mut App) {
     } else {
         let shown = blackout
             .peek
-            .showing(blackout.native.mouse(&screens, scale), Instant::now());
+            .showing(blackout.native.mouse(&screens, scale), now);
         to_cover(&screens, &full_screen, shown)
     };
     if wanted != blackout.covered {
@@ -290,15 +292,18 @@ impl Native {
     }
 }
 
-/// Tests, and systems without covers, put none up.
+/// Tests, and systems without covers, put none up; where the mouse is
+/// they know only as a test says.
 #[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
 #[derive(Default)]
-struct Native;
+struct Native {
+    mouse: Option<Mouse>,
+}
 
 #[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
 impl Native {
     fn mouse(&mut self, _: &[Area], _: f32) -> Option<Mouse> {
-        None
+        self.mouse
     }
 
     fn show(&mut self, _: &[Area], _: f32) {}

@@ -2222,7 +2222,7 @@ impl Window {
     /// Plays: the tooltip showing, and how far in it is, fading in as it
     /// shows; once it goes, it fades out where it was, taking nothing.
     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<(AnyElement, f32)> {
-        let (fades, now) = (cx.tooltip_fades, Instant::now());
+        let (fades, now) = (cx.tooltip_fades, cx.background_executor().now());
         let element = match self.prepaint_requested_tooltip(cx) {
             Some((element, view, bounds)) => {
                 // Shown already, it carries on fading in; not, it sets off.

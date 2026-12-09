@@ -7,7 +7,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{
@@ -30,6 +29,7 @@ use crate::media::picture::PictureId;
 use crate::settings::{
     BlockFocus, ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency,
 };
+use crate::ui;
 use crate::ui::components::Panel;
 use crate::ui::fade::{Fade, Fades};
 use crate::ui::theme::Theme;
@@ -374,7 +374,7 @@ impl BlockView {
     /// while they show: none while it has them hidden.
     #[cfg(test)]
     pub fn subtitle_clearance(&self, cx: &App) -> Pixels {
-        self.clearance(self.block.read(cx))
+        self.clearance(self.block.read(cx), cx)
     }
 
     /// The panels `block` shows over its video: those it's set to, but
@@ -390,9 +390,9 @@ impl BlockView {
     /// How far up `block` its subtitles keep clear of, for the controls
     /// while they show, and as they fade out with all over the video:
     /// none while they're hidden.
-    pub(super) fn clearance(&self, block: &Block) -> Pixels {
+    pub(super) fn clearance(&self, block: &Block, cx: &App) -> Pixels {
         let live = block.player().info().is_some_and(|info| info.live);
-        let shown = block.over_video().controls && self.overlays.at(Instant::now()) > 0.;
+        let shown = block.over_video().controls && self.overlays.at(ui::now(cx)) > 0.;
         controls_view::clearance(shown, live)
     }
 }
@@ -480,7 +480,7 @@ impl BlockView {
 
         let bars = self.render_bars(block, &reveal, info.as_deref(), &theme, window, cx);
         let osd = self.render_osd(block, overlays, window, cx);
-        let console = self.render_console(block);
+        let console = self.render_console(block, cx);
         let skip = (block.skip_now(cx))
             .filter(|_| overlays > 0.)
             .map(|skip| self.render_skip(block, skip, overlays, cx));
@@ -532,7 +532,7 @@ impl BlockView {
                         &reveal,
                         framing,
                         cover,
-                        self.clearance(block),
+                        self.clearance(block, cx),
                         &theme,
                         subtitle_style,
                     ))
@@ -559,7 +559,7 @@ impl BlockView {
         window: &Window,
         cx: &App,
     ) -> (Reveal, f32) {
-        let (now, fades) = (Instant::now(), Fades::get(cx));
+        let (now, fades) = (ui::now(cx), Fades::get(cx));
         self.overlays.show(!self.layout.video_only, now, fades);
         self.bars
             .show(pinned || (mouse_in_window && self.hovered), now, fades);
@@ -635,7 +635,7 @@ impl BlockView {
         let (tick, drawn, cues, level, held) = self.update_block(cx, |block, cx| {
             let tick = block.tick(cx);
             let held = block.let_go_of_held();
-            block.let_go_of_shown_note();
+            block.let_go_of_shown_note(ui::now(cx));
             let player = block.player();
             let drawn = player.frame().map(|frame| frame.id());
             (tick, drawn, player.subtitles(), player.level(), held)
@@ -687,7 +687,7 @@ impl BlockView {
     /// mouse, playing or not.
     fn pinned(&self, block: &Block, cx: &App) -> bool {
         cx.global::<Settings>().controls == ControlsVisibility::Always
-            || self.controls.in_use()
+            || self.controls.in_use(cx)
             || block.player().error().is_some()
             || self.layout.resizing
     }

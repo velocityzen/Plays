@@ -59,7 +59,7 @@ pub(super) fn file_menu(
     let row = focus::tab_stop("settings-file", Some(radius::ROW), row);
     Popover::new("settings-file-backdrop", row)
         .anchor(Corner::BottomLeft, point(px(0.), -menu::GAP))
-        .when(view.file_menu.drawn(), |this| {
+        .when(view.file_menu.drawn(cx), |this| {
             this.menu(menu(theme, cx), view.file_menu)
         })
         .on_dismiss(cx.listener(|view, _, _, cx| {

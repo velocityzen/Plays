@@ -4,7 +4,7 @@
 //! fading with the controls. It draws the window's `PlayerWindow`, and turns
 //! what's done to it into calls on that.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -26,6 +26,7 @@ use crate::app::updates;
 use crate::block::{Block, BlockView};
 use crate::block::{Graveyard, update_note};
 use crate::settings::Settings;
+use crate::ui;
 use crate::ui::fade::{Fade, Fades};
 use crate::ui::frame::{framed, handles_only};
 use crate::ui::theme::Theme;
@@ -261,7 +262,7 @@ impl Render for PlayerWindowView {
         if !full_screen {
             self.toolbar.over_video = false;
         }
-        let now = Instant::now();
+        let now = ui::now(cx);
         // Quick, both ways.
         let fades = Fades::both(QUICK);
         self.drop_glow.show(dropping, now, fades);

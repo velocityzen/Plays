@@ -8,6 +8,7 @@ use gpui::{Context, SharedString};
 
 use super::block::Block;
 use super::tracks::TrackChoice;
+use crate::ui;
 use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
 
 /// The note over a block on what a shortcut did.
@@ -123,7 +124,7 @@ impl Block {
     /// Show a note on what's wrong, or why a shortcut did nothing: these
     /// show with notes hidden too.
     pub fn note(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.osd = Some((Osd::Text(text.into()), Instant::now()));
+        self.osd = Some((Osd::Text(text.into()), ui::now(cx)));
         cx.notify();
     }
 
@@ -141,17 +142,18 @@ impl Block {
     /// switcher hidden.
     pub(super) fn roll_reel(&mut self, reel: Reel, cx: &mut Context<Self>) {
         if self.over_video().track_switcher {
-            self.osd = Some((Osd::Reel(reel), Instant::now()));
+            self.osd = Some((Osd::Reel(reel), ui::now(cx)));
         }
         cx.notify();
     }
 
-    /// Let go of the note once it's been shown as long as it lasts.
-    pub(super) fn let_go_of_shown_note(&mut self) {
+    /// Let go of the note once it's been shown as long as it lasts, by
+    /// `now`.
+    pub(super) fn let_go_of_shown_note(&mut self, now: Instant) {
         if self
             .osd
             .as_ref()
-            .is_some_and(|(osd, shown)| shown.elapsed() > osd.lasts())
+            .is_some_and(|(osd, shown)| now.saturating_duration_since(*shown) > osd.lasts())
         {
             self.osd = None;
         }

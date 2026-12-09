@@ -237,6 +237,9 @@ pub fn view_of(
 /// off, and so short that it's done a moment later (`faded`).
 pub const SLOWLY: Duration = Duration::from_secs(60);
 pub const QUICKLY: Duration = Duration::from_millis(20);
+/// A moment by the window's clock: what sets off `SLOWLY` gets a little of
+/// the way in it.
+pub const A_MOMENT: Duration = Duration::from_millis(100);
 
 /// Fade the app's panels, menus and tooltips `over` that long each way,
 /// from the next time each sets off.
@@ -244,9 +247,9 @@ pub fn fade_over(cx: &mut VisualTestContext, over: Duration) {
     cx.update(|_, cx| Fades::both(over).set(cx));
 }
 
-/// Fades set off `QUICKLY` done.
+/// Fades set off `QUICKLY` done, as the window's clock moves on past them.
 pub fn faded(cx: &mut VisualTestContext) {
-    std::thread::sleep(QUICKLY * 3);
+    cx.executor().advance_clock(QUICKLY * 3);
     draw(cx);
 }
 

@@ -156,7 +156,7 @@ impl BlockControlsView {
         // The menu opens above the time, from its left.
         let menu = Popover::new("time-backdrop", div())
             .anchor(Corner::BottomLeft, TIME_MENU_OFFSET)
-            .when(self.time_menu.drawn(), |this| {
+            .when(self.time_menu.drawn(cx), |this| {
                 this.menu(render_time_menu(theme, cx), self.time_menu)
             })
             .on_dismiss(cx.listener(|this, _, _, cx| {

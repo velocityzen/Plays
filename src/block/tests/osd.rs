@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui;
 
 fn reel(count: usize, at: usize, ends: bool) -> Reel {
     let rows = (0..count)
@@ -73,10 +74,11 @@ fn a_note_goes_once_shown_as_long_as_it_lasts(cx: &mut gpui::TestAppContext) {
     let block = opened(window, "clip.mp4", &mut cx);
     let text = || Osd::Text("Volume: 50%".into());
     let rolled = || Osd::Reel(reel(3, 1, false));
-    let mut kept = |osd: Osd, ago: Duration| {
-        block.update(&mut cx, |block, _| {
-            block.osd = Some((osd, Instant::now() - ago));
-            block.let_go_of_shown_note();
+    let mut kept = |osd: Osd, after: Duration| {
+        block.update(&mut cx, |block, cx| block.osd = Some((osd, ui::now(cx))));
+        cx.executor().advance_clock(after);
+        block.update(&mut cx, |block, cx| {
+            block.let_go_of_shown_note(ui::now(cx));
             block.osd.is_some()
         })
     };
@@ -91,4 +93,39 @@ fn a_note_goes_once_shown_as_long_as_it_lasts(cx: &mut gpui::TestAppContext) {
     assert!(!kept(rolled(), REEL_DURATION + moment), "then gone");
     assert_eq!(text().lasts(), OSD_DURATION);
     assert_eq!(rolled().lasts(), REEL_DURATION);
+}
+
+/// As the block draws on, a reel a shortcut rolled stays past a line of
+/// text's time, till it's shown its own, then goes; a line of text goes at
+/// its own. The block goes by the window's clock, which only the test moves.
+#[gpui::test]
+fn the_block_lets_a_note_go_as_it_draws_once_its_time_is_up(cx: &mut gpui::TestAppContext) {
+    use crate::ui::theme::motion::{OSD_DURATION, REEL_DURATION};
+
+    let (window, mut cx) = crate::testing::start(cx);
+    let block = opened(window, "clip.mp4", &mut cx);
+    let moment = Duration::from_millis(100);
+    let drawn_after = |after: Duration, cx: &mut gpui::VisualTestContext| {
+        cx.executor().advance_clock(after);
+        assert!(crate::testing::shows(cx, "block-0"));
+        block.read_with(cx, |block, _| (block.noted(), block.reels()))
+    };
+
+    block.update(&mut cx, |block, cx| block.roll_reel(reel(3, 1, false), cx));
+    assert!(drawn_after(Duration::ZERO, &mut cx).1, "rolled");
+    assert!(
+        drawn_after(OSD_DURATION + moment, &mut cx).1,
+        "past a line's time"
+    );
+    let to_its_own = REEL_DURATION - OSD_DURATION - moment * 2;
+    assert!(
+        drawn_after(to_its_own, &mut cx).1,
+        "a moment short of its own"
+    );
+    assert!(!drawn_after(moment * 2, &mut cx).1, "then gone");
+
+    let said = || Some("Volume: 50%".to_owned());
+    block.update(&mut cx, |block, cx| block.note("Volume: 50%", cx));
+    assert_eq!(drawn_after(OSD_DURATION - moment, &mut cx).0, said());
+    assert_eq!(drawn_after(moment * 2, &mut cx).0, None, "gone at its time");
 }

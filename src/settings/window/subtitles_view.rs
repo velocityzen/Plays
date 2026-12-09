@@ -333,7 +333,7 @@ fn font_picker(
             .on_click(cx.listener(open_fonts)),
     )
     .anchor(Corner::TopRight, point(FONT_BUTTON_WIDTH, MENU_TOP))
-    .when(view.font_menu.open.drawn(), |this| {
+    .when(view.font_menu.open.drawn(cx), |this| {
         this.menu(font_menu(view, current, theme, cx), view.font_menu.open)
     })
     .on_dismiss(cx.listener(close_fonts))

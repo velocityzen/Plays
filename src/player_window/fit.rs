@@ -13,6 +13,7 @@ use super::arrangement::{Axis, Node};
 use super::{PlayerWindow, TOOLBAR_SPACE};
 use crate::block::Block;
 use crate::settings::Settings;
+use crate::ui;
 use crate::ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WINDOW_MIN_SIZE};
 
 /// How long files just opened get to say how big their videos are (from a
@@ -59,12 +60,12 @@ impl PlayerWindow {
     pub(super) fn fit_when_known(&mut self, opened: Vec<EntityId>, cx: &mut Context<Self>) {
         if let Some(fitting) = &mut self.fitting {
             fitting.opened.extend(opened);
-            fitting.started = Instant::now();
+            fitting.started = ui::now(cx);
             return;
         }
         self.fitting = Some(Fitting {
             opened,
-            started: Instant::now(),
+            started: ui::now(cx),
         });
         let window = self.window;
         cx.spawn(async move |this, cx| {
@@ -105,7 +106,7 @@ impl PlayerWindow {
         let Some(fitting) = &self.fitting else {
             return true;
         };
-        fitting.started.elapsed() >= FIT_WAIT
+        ui::now(cx).saturating_duration_since(fitting.started) >= FIT_WAIT
             || self
                 .blocks
                 .iter()

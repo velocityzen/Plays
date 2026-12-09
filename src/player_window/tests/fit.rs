@@ -195,3 +195,53 @@ fn arranged_by_hand_a_window_is_sized_for_its_videos_as_they_are(cx: &mut gpui::
         "one over the other: {stacked:?}"
     );
 }
+
+/// A stream that says nothing, its server taking what's asked and never
+/// answering, holds a window's sizing for a file opened with it as long
+/// as the window waits by its clock, and not a moment longer: then it's
+/// sized for the file it knows.
+#[gpui::test]
+fn a_window_waits_for_a_stream_saying_nothing_only_so_long(cx: &mut gpui::TestAppContext) {
+    use std::net::TcpListener;
+
+    use gpui::{AppContext, VisualTestContext};
+
+    use crate::media::Source;
+    use crate::player_window::PlayerWindowHandle;
+    use crate::testing;
+
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/clip.mp4", silent.local_addr().unwrap());
+    let (window, mut cx) = testing::start(cx);
+    let size_now = |cx: &mut VisualTestContext| cx.update(|window, _| window.bounds().size);
+    let before = size_now(&mut cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            let file = Source::File(testing::fixture("clip.mp4"));
+            player_window.open_sources(vec![file, Source::Url(url)], cx)
+        })
+        .unwrap();
+    // The blocks, and those that know their media.
+    fn known(window: PlayerWindowHandle, cx: &impl AppContext) -> (usize, usize) {
+        window
+            .read_with(cx, |player_window, cx| {
+                let blocks = &player_window.blocks;
+                let known = blocks.iter().filter(|b| b.read(cx).player().is_known());
+                (blocks.len(), known.count())
+            })
+            .unwrap()
+    }
+    assert!(
+        testing::wait_until(&mut cx, |cx| known(window, cx) == (2, 1)),
+        "the file known, the stream not"
+    );
+
+    cx.executor().advance_clock(FIT_WAIT - FIT_POLL * 2);
+    cx.run_until_parked();
+    assert_eq!(known(window, &cx), (2, 1));
+    assert_eq!(size_now(&mut cx), before, "waiting for the stream");
+    cx.executor().advance_clock(FIT_POLL * 2);
+    cx.run_until_parked();
+    assert_ne!(size_now(&mut cx), before, "sized for the file");
+    drop(silent);
+}

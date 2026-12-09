@@ -199,12 +199,12 @@ impl BlockControlsView {
     /// Whether something on them is in use: a slider dragged, or a menu
     /// open, or still fading out; they show wherever the mouse is
     /// meanwhile.
-    pub(super) fn in_use(&self) -> bool {
+    pub(super) fn in_use(&self, cx: &App) -> bool {
         self.seek_drag.get()
             || self.volume_drag.get()
-            || self.tracks_menu.drawn()
-            || self.cast_menu.drawn()
-            || self.time_menu.drawn()
+            || self.tracks_menu.drawn(cx)
+            || self.cast_menu.drawn(cx)
+            || self.time_menu.drawn(cx)
     }
 
     /// They're hidden: the mouse isn't over them, and no menu is open from
@@ -444,7 +444,7 @@ impl BlockControlsView {
             }));
         Popover::new("tracks-backdrop", button)
             .anchor(Corner::BottomRight, TRACK_MENU_OFFSET)
-            .when(self.tracks_menu.drawn(), |this| {
+            .when(self.tracks_menu.drawn(cx), |this| {
                 this.menu(self.render_tracks_menu(info, theme, cx), self.tracks_menu)
             })
             .on_dismiss(cx.listener(|this, _, _, cx| {

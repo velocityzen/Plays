@@ -9,8 +9,8 @@ use super::{MenuFade, Popover};
 use crate::app;
 use crate::settings::{PanelLook, Save, Settings};
 use crate::testing::{
-    QUICKLY, SLOWLY, click, fade_over, faded, find, lit, opacity_at, open_tabbed, press, ringed,
-    shows,
+    A_MOMENT, QUICKLY, SLOWLY, click, fade_over, faded, find, lit, opacity_at, open_tabbed, press,
+    ringed, shows,
 };
 use crate::ui::components::{Button, MenuRow, Panel};
 
@@ -61,7 +61,7 @@ impl Render for Menu {
                 div().absolute().top(px(100.)).left(px(100.)).child(
                     Popover::new("backdrop", trigger)
                         .anchor(Corner::TopLeft, point(px(0.), px(40.)))
-                        .when(self.menu.drawn(), |this| {
+                        .when(self.menu.drawn(cx), |this| {
                             this.menu(
                                 Panel::new()
                                     .overlay()
@@ -112,6 +112,7 @@ fn its_menu_fades_in_as_it_opens_and_out_as_it_closes_taking_nothing(cx: &mut Te
 
     fade_over(cx, SLOWLY);
     click(cx, "open");
+    cx.executor().advance_clock(A_MOMENT);
     let coming = menu_in(cx);
     assert!(partway(coming), "{coming}: on its way in");
     assert!(
@@ -131,6 +132,7 @@ fn its_menu_fades_in_as_it_opens_and_out_as_it_closes_taking_nothing(cx: &mut Te
     fade_over(cx, SLOWLY);
     click(cx, "under");
     assert_eq!(counts(cx), (0, 0));
+    cx.executor().advance_clock(A_MOMENT);
     let going = menu_in(cx);
     assert!(partway(1. - going), "{going}: on its way out");
     // Closing, it takes nothing, and has no backdrop.

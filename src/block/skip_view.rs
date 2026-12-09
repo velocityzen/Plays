@@ -45,7 +45,7 @@ impl BlockView {
         div()
             .absolute()
             .right(panel::INSET)
-            .bottom(self.clearance(block) + panel::INSET)
+            .bottom(self.clearance(block, cx) + panel::INSET)
             .opacity(overlays)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(

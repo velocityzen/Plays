@@ -126,7 +126,7 @@ impl BlockControlsView {
         Some(
             Popover::new("cast-backdrop", button)
                 .anchor(Corner::BottomRight, TRACK_MENU_OFFSET)
-                .when(self.cast_menu.drawn(), |this| {
+                .when(self.cast_menu.drawn(cx), |this| {
                     this.menu(render_cast_menu(block, choices, theme, cx), self.cast_menu)
                 })
                 .on_dismiss(cx.listener(close_cast_menu))

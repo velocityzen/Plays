@@ -259,7 +259,8 @@ fn add_language(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let id = list.id();
-    let menu = (view.language_menu.as_ref()).filter(|menu| menu.list == list && menu.shown.drawn());
+    let menu =
+        (view.language_menu.as_ref()).filter(|menu| menu.list == list && menu.shown.drawn(cx));
     Popover::new(
         SharedString::from(format!("{id}-backdrop")),
         Button::new(SharedString::from(format!("{id}-add")), "Add Language")

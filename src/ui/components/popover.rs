@@ -1,5 +1,4 @@
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{
@@ -7,6 +6,7 @@ use gpui::{
     MouseButton, Pixels, Point, Window, anchored, deferred, div, point, px,
 };
 
+use crate::ui;
 use crate::ui::fade::{Fade, Fades};
 use crate::ui::focus;
 use crate::ui::theme::menu;
@@ -43,7 +43,7 @@ impl MenuFade {
 
     /// Open or close it, fading in or out from as far as it's got.
     pub fn set_open(&mut self, open: bool, cx: &App) {
-        self.0.show(open, Instant::now(), Fades::get(cx));
+        self.0.show(open, ui::now(cx), Fades::get(cx));
     }
 
     /// Close it at once, as what it shows goes with it.
@@ -52,17 +52,17 @@ impl MenuFade {
     }
 
     /// Whether it's drawn: open, or still fading out.
-    pub fn drawn(&self) -> bool {
-        self.opacity() > 0.
+    pub fn drawn(&self, cx: &App) -> bool {
+        self.opacity(cx) > 0.
     }
 
     /// How far in it is, from 0 (gone) to 1.
-    pub fn opacity(&self) -> f32 {
-        self.0.at(Instant::now())
+    pub fn opacity(&self, cx: &App) -> f32 {
+        self.0.at(ui::now(cx))
     }
 
-    fn fading(&self) -> bool {
-        self.0.fading(Instant::now())
+    fn fading(&self, cx: &App) -> bool {
+        self.0.fading(ui::now(cx))
     }
 }
 
@@ -138,8 +138,8 @@ impl RenderOnce for Popover {
         // As far in as it is; closing, it's covered, so it takes nothing as
         // it fades out.
         let menu = self.menu.map(|(menu, shown)| {
-            let opacity = shown.opacity();
-            if shown.fading() {
+            let opacity = shown.opacity(cx);
+            if shown.fading(cx) {
                 window.request_animation_frame();
             }
             let cover = div().absolute().top_0().left_0().size_full().occlude();
