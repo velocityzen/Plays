@@ -446,6 +446,30 @@ fn settings_saved_many_times_in_a_row_are_written_off_the_ui_thread_the_latest_k
     assert_eq!(left, [std::ffi::OsString::from(FILE)]);
 }
 
+/// Settings saved now, as their file's about to be shown, are written at
+/// once, in place of a save waiting off the UI thread, which isn't then
+/// written over them.
+#[gpui::test]
+fn settings_saved_now_are_written_at_once_and_not_over_by_a_save_waiting(cx: &mut TestAppContext) {
+    let folder = Folder::for_test("settings-now");
+    let path = folder.file(FILE).unwrap();
+    cx.update(|cx| {
+        cx.set_global(folder.clone());
+        cx.set_global(Settings::default());
+        Settings::update(cx, Save::Now, |settings| settings.master_volume = 0.3);
+        assert!(!path.exists(), "waiting off the UI thread");
+        cx.global_mut::<Settings>().master_volume = 0.7;
+        Settings::save_now(cx);
+        assert_eq!(Settings::load(&folder).master_volume, 0.7, "at once");
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        Settings::load(&folder).master_volume,
+        0.7,
+        "not written over"
+    );
+}
+
 #[gpui::test]
 fn a_broken_file_is_kept_aside_and_saved_over_whole(cx: &mut TestAppContext) {
     let folder = Folder::for_test("settings-broken");

@@ -2,11 +2,12 @@
 //! they are kept in, and writing them, for its user alone.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui::{App, BackgroundExecutor, Global};
 use parking_lot::Mutex;
@@ -45,36 +46,79 @@ impl Folder {
     }
 }
 
+/// How many files this process has begun to write, each beside its own
+/// under a name of its own.
+static WRITES: AtomicU64 = AtomicU64::new(0);
+
 /// Write `contents` to `path`, making its folder if need be. It goes to a
-/// file beside it first, on the disk before it takes the name, so a crash
-/// or losing power midway leaves the file as it was rather than half
-/// written. The file's readable and writable by its owner alone, one that
-/// wasn't before too: what the app keeps is the user's, what they watched
-/// and where, and what pairing with a TV leaves, and on Linux the folder
-/// it's kept in is often reachable by others.
+/// file beside it first, of this write's own, on the disk before it takes
+/// the name, so a crash or losing power midway leaves the file as it was
+/// rather than half written, and another writing it at once, another
+/// Plays too, writes its own whole. A link is written through, to the
+/// file it names, and stays a link, as settings kept with dotfiles are.
+/// The file's readable and writable by its owner alone, one that wasn't
+/// before too: what the app keeps is the user's, what they watched and
+/// where, and what pairing with a TV leaves, and on Linux the folder it's
+/// kept in is often reachable by others.
 pub fn write_whole(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let folder = path
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty());
-    if let Some(folder) = folder {
+    if let Some(folder) = folder_of(path) {
         fs::create_dir_all(folder)?;
     }
-    let beside = with_suffix(path, ".tmp");
-    // One left by a crash keeps the permissions it was made with.
-    let _ = fs::remove_file(&beside);
-    let written = create(&beside).and_then(|mut file| {
+    let path = through_link(path);
+    write_by_way_of(&path, &beside(&path), contents)
+}
+
+/// Write `contents` to `path` by way of `beside`, as `write_whole` does.
+fn write_by_way_of(path: &Path, beside: &Path, contents: &[u8]) -> io::Result<()> {
+    // Only one left by a crash of a process that had this one's number;
+    // it keeps the permissions it was made with.
+    let _ = fs::remove_file(beside);
+    let written = create(beside).and_then(|mut file| {
         file.write_all(contents)?;
         file.sync_all()
     });
-    if let Err(err) = written.and_then(|()| fs::rename(&beside, path)) {
-        let _ = fs::remove_file(&beside);
+    if let Err(err) = written.and_then(|()| fs::rename(beside, path)) {
+        let _ = fs::remove_file(beside);
         return Err(err);
     }
     // The new name on the disk too; not every system can say so.
-    if let Some(folder) = folder {
+    if let Some(folder) = folder_of(path) {
         let _ = File::open(folder).and_then(|folder| folder.sync_all());
     }
     Ok(())
+}
+
+/// The folder `path` is in, if it names one.
+fn folder_of(path: &Path) -> Option<&Path> {
+    path.parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+}
+
+/// What writing `path` writes: the file a link there names, or, with no
+/// link there, or one naming nothing, `path` itself.
+fn through_link(path: &Path) -> PathBuf {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+        }
+        _ => path.to_owned(),
+    }
+}
+
+/// Where a write of `path` goes first: beside it, hidden, named for this
+/// process and this write, `.NAME.PID.N.tmp`.
+fn beside(path: &Path) -> PathBuf {
+    let write = WRITES.fetch_add(1, Ordering::Relaxed);
+    let own = format!(".{}.{write}.tmp", std::process::id());
+    match path.file_name() {
+        Some(name) => {
+            let mut hidden = OsString::from(".");
+            hidden.push(name);
+            hidden.push(own);
+            path.with_file_name(hidden)
+        }
+        None => with_suffix(path, &own),
+    }
 }
 
 /// The app's files saved as it runs, written off the UI thread, as a full
@@ -106,6 +150,13 @@ struct Waiting {
 impl Global for Writer {}
 
 impl Writer {
+    /// Write `contents` to `path`, after anything under way, with what's
+    /// waiting, in place of what was waiting to be written to it.
+    fn write_now(&self, path: PathBuf, contents: Vec<u8>) {
+        self.0.files.lock().insert(path, Pending::Write(contents));
+        self.write();
+    }
+
     /// Do what's waiting, after anything under way.
     fn write(&self) {
         let _writing = self.0.writing.lock();
@@ -152,6 +203,13 @@ impl Saver {
         self.soon(path, Pending::Write(contents));
     }
 
+    /// Write `contents` to `path` as `write_whole` does, now, after any
+    /// write under way, in place of what was waiting to be written to it,
+    /// which, written after, would write over it.
+    pub fn write_now(&self, path: PathBuf, contents: Vec<u8>) {
+        self.writer.write_now(path, contents);
+    }
+
     /// Remove the file at `path` soon, after any write under way, and
     /// what's waiting to be written to it.
     pub fn remove_soon(&self, path: PathBuf) {
@@ -175,6 +233,12 @@ impl Saver {
 /// left.
 pub fn write_soon(path: PathBuf, contents: Vec<u8>, cx: &mut App) {
     Saver::of(cx).write_soon(path, contents);
+}
+
+/// Write `contents` to `path` as `write_whole` does, now, on this thread,
+/// in place of what was waiting to be written to it.
+pub fn write_now(path: PathBuf, contents: Vec<u8>, cx: &mut App) {
+    Saver::of(cx).write_now(path, contents);
 }
 
 /// Remove the file at `path`, soon, off the UI thread, and what's waiting

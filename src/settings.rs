@@ -837,13 +837,12 @@ impl Settings {
         }
     }
 
-    /// Save the settings in their file now, as it's about to be shown.
-    pub fn save_now(&self, cx: &App) {
-        let Some(path) = Self::path(cx) else {
-            return;
-        };
-        if let Err(err) = files::write_whole(&path, self.to_json().as_bytes()) {
-            log::warn!("could not save settings to {}: {err}", path.display());
+    /// Save the app's settings in their file now, as it's about to be
+    /// shown, after any save under way, and in place of any waiting.
+    pub fn save_now(cx: &mut App) {
+        if let Some(path) = Self::path(cx) {
+            let json = cx.global::<Self>().to_json();
+            files::write_now(path, json.into_bytes(), cx);
         }
     }
 

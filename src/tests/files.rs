@@ -85,6 +85,81 @@ fn a_file_is_replaced_whole_and_never_written_over() {
     assert_eq!(left, ["settings.json"], "nothing else left beside it");
 }
 
+/// Each write goes first beside the file, hidden, under a name of its own:
+/// writers of one file at once, as two Plays may be, each write it whole,
+/// none failing for another's, and leave nothing else beside it.
+#[test]
+fn writers_of_one_file_at_once_each_write_it_whole() {
+    let folder = test_folder("files-at-once");
+    let path = folder.join("settings.json");
+    let one = beside(&path);
+    let other = beside(&path);
+    assert_ne!(one, other);
+    for named in [&one, &other] {
+        assert_eq!(named.parent(), Some(folder.as_path()));
+        let name = named.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with(".settings.json."), "{name}");
+        assert!(name.ends_with(".tmp"), "{name}");
+    }
+
+    let written: Vec<Vec<u8>> = (0..6_u8).map(|n| vec![b'a' + n; 64 * 1024]).collect();
+    let writers: Vec<_> = written
+        .iter()
+        .cloned()
+        .map(|contents| {
+            let path = path.clone();
+            thread::spawn(move || (0..8).map(|_| write_whole(&path, &contents)).collect())
+        })
+        .collect();
+    for writer in writers {
+        let wrote: io::Result<Vec<()>> = writer.join().unwrap();
+        wrote.unwrap();
+    }
+    assert!(written.contains(&fs::read(&path).unwrap()), "one whole");
+    let left: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["settings.json"], "nothing else left beside it");
+}
+
+/// A file kept elsewhere and linked to, as dotfiles are, is written
+/// where it's kept, the link left as it is; a link naming nothing is
+/// written over, as there's nothing to write through to.
+#[cfg(unix)]
+#[test]
+fn a_link_is_written_through_and_stays_a_link() {
+    let folder = test_folder("files-link");
+    let kept = folder.join("dotfiles").join("settings.json");
+    fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    fs::write(&kept, "{}").unwrap();
+    let path = folder.join("plays").join("settings.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&kept, &path).unwrap();
+    write_whole(&path, b"{ \"new\": true }").unwrap();
+    assert!(
+        fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "{ \"new\": true }");
+    for folder in [kept.parent().unwrap(), path.parent().unwrap()] {
+        assert_eq!(
+            fs::read_dir(folder).unwrap().count(),
+            1,
+            "nothing left beside"
+        );
+    }
+
+    let nowhere = folder.join("plays").join("progress.json");
+    std::os::unix::fs::symlink(folder.join("gone.json"), &nowhere).unwrap();
+    write_whole(&nowhere, b"{}").unwrap();
+    assert!(fs::symlink_metadata(&nowhere).unwrap().is_file());
+    assert_eq!(fs::read(&nowhere).unwrap(), b"{}");
+    assert!(!folder.join("gone.json").exists());
+}
+
 /// Long enough for a thread that doesn't wait to have done what it does.
 const MOMENT: Duration = Duration::from_millis(50);
 
@@ -106,6 +181,28 @@ fn a_file_is_written_after_a_write_under_way() {
     drop(under_way);
     writing.join().unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+}
+
+/// A file written now is written after a write under way, of older
+/// contents, not before it, to be written over, and in place of what was
+/// waiting.
+#[test]
+fn a_file_written_now_is_written_after_a_write_under_way() {
+    let path = test_folder("files-now").join("settings.json");
+    let writer = Writer::default();
+    let waiting = Pending::Write(b"waiting".to_vec());
+    writer.0.files.lock().insert(path.clone(), waiting);
+    let under_way = writer.0.writing.lock();
+    let writing = thread::spawn({
+        let (writer, path) = (writer.clone(), path.clone());
+        move || writer.write_now(path, b"new".to_vec())
+    });
+    thread::sleep(MOMENT);
+    write_whole(&path, b"old").unwrap();
+    drop(under_way);
+    writing.join().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+    assert!(writer.0.files.lock().is_empty(), "nothing left waiting");
 }
 
 /// A file removed while it's being written goes once it's written, not
@@ -184,10 +281,12 @@ fn an_apps_file_is_its_owners_alone_though_what_was_there_was_not() {
         fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
     };
     fs::create_dir_all(&folder).unwrap();
-    readable_by_all(&with_suffix(&path, ".tmp"));
-    write_whole(&path, b"{}").unwrap();
+    let left = folder.join(".airplay.json.1.2.tmp");
+    readable_by_all(&left);
+    write_by_way_of(&path, &left, b"{}").unwrap();
     assert_eq!(mode(&path), 0o600, "left beside it");
     assert_eq!(fs::read(&path).unwrap(), b"{}");
+    assert!(!left.exists());
 
     let path = folder.join("progress.json");
     readable_by_all(&path);
