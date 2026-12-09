@@ -108,13 +108,9 @@ fn pq() -> PathBuf {
 /// H.264 in full range, turned a quarter turn counterclockwise and
 /// mirrored, as its display matrix says.
 fn turned() -> PathBuf {
-    media(
-        "probe/turned.mp4",
+    let upright = media(
+        "probe/upright.mp4",
         &[
-            "-noautorotate",
-            "-display_rotation",
-            "90",
-            "-display_hflip",
             "-f",
             "lavfi",
             "-i",
@@ -126,6 +122,19 @@ fn turned() -> PathBuf {
             "pc",
             "-c:v",
             "libx264",
+        ],
+    );
+    // Turned as it's copied: ffmpeg 8.1 keeps no turn for what it encodes.
+    media(
+        "probe/turned.mp4",
+        &[
+            "-display_rotation",
+            "90",
+            "-display_hflip",
+            "-i",
+            upright.to_str().unwrap(),
+            "-c",
+            "copy",
         ],
     )
 }

@@ -13,6 +13,9 @@ fn bash_offers(folder: &Path, script: &Path, words: &[&str]) -> Option<Vec<Strin
 COMP_WORDS=("$@"); COMP_CWORD=$(($# - 1)); COMP_LINE="$*"; COMP_POINT=${#COMP_LINE}
 _probe probe "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"
 printf '%s\n' "${COMPREPLY[@]}""#;
+    if !completes(folder) {
+        return None;
+    }
     let script = script.to_str().unwrap();
     let args = [
         &["--norc", "--noprofile", "-c", ASK, "bash", script][..],
@@ -22,6 +25,23 @@ printf '%s\n' "${COMPREPLY[@]}""#;
     let mut offers = ask("bash", folder, &args)?;
     offers.sort();
     Some(offers)
+}
+
+/// Whether the bash installed completes: one built without readline, as
+/// Nix's own, has no `complete`, and that's said.
+fn completes(folder: &Path) -> bool {
+    let has = ["--norc", "--noprofile", "-c", "type -t complete || true"];
+    let Some(kind) = ask("bash", folder, &has) else {
+        return false;
+    };
+    if kind != ["builtin"] {
+        skipped::skip(
+            skipped::Need::Shell,
+            "the bash here has no `complete`, built without programmable completion",
+        );
+        return false;
+    }
+    true
 }
 
 #[test]

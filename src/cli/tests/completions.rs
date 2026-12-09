@@ -126,6 +126,21 @@ fn the_words_that_name_commands_or_settings_are_told_the_names() {
     }
 }
 
+/// Whether there's a bash to ask what it offers, one that completes: one
+/// built without readline, as Nix's own, has no `complete`. Why not is
+/// said.
+fn bash_completes() -> bool {
+    let has = ["--norc", "--noprofile", "-c", "type -t complete || true"];
+    let why = match Process::new("bash").args(has).output() {
+        Ok(output) if printed(&output) == ["builtin"] => return true,
+        Ok(_) => "the bash here has no `complete`, built without programmable completion",
+        Err(err) if err.kind() == io::ErrorKind::NotFound => "no bash to ask what it offers",
+        Err(err) => panic!("{err}"),
+    };
+    skipped::skip(skipped::Need::Shell, why);
+    false
+}
+
 /// What bash offers for the last of `words`, with `script` loaded.
 fn bash_offers(script: &Path, words: &[&str]) -> Vec<String> {
     const ASK: &str = r#"source "$1"; shift
@@ -158,6 +173,9 @@ fn scripts_beside(scratch: &Scratch) {
 
 #[test]
 fn bash_completes_subcommands_commands_ids_setting_keys_and_shells() {
+    if !bash_completes() {
+        return;
+    }
     let scratch = with_script("bash", Shell::Bash);
     let offers = |words: &[&str]| bash_offers(&scratch.script, words);
     assert_eq!(offers(&["plays", "wi"]), ["window"]);
