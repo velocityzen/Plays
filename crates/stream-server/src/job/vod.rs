@@ -274,6 +274,18 @@ impl Vod {
         }
     }
 
+    /// The init segment, if it's made: asking so, as a HEAD does, makes
+    /// nothing, and starts no job.
+    pub fn made_init(&self) -> Option<Arc<Vec<u8>>> {
+        lock(&self.state).init.clone()
+    }
+
+    /// Segment `segment`, if it's made and kept: asking so, as a HEAD
+    /// does, makes nothing, and moves nothing to where it is.
+    pub fn made(&self, segment: usize) -> Option<Arc<Vec<u8>>> {
+        lock(&self.state).segments.get(&segment).cloned()
+    }
+
     /// Segment `segment`, made now if it isn't already.
     pub fn segment(self: &Arc<Self>, segment: usize) -> Result<Arc<Vec<u8>>, Error> {
         let deadline = Instant::now() + WAIT;

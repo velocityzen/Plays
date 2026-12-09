@@ -128,6 +128,20 @@ impl Live {
         }
     }
 
+    /// The init segment, if it's made: asking so, as a HEAD does, starts
+    /// nothing.
+    pub fn made_init(&self) -> Option<Arc<Vec<u8>>> {
+        lock(&self.state).init.clone()
+    }
+
+    /// Segment `sequence`, if it's made and kept: asking so, as a HEAD
+    /// does, starts nothing, and moves nothing to where it is.
+    pub fn made(&self, sequence: usize) -> Option<Arc<Vec<u8>>> {
+        let state = lock(&self.state);
+        let segment = state.segments.iter().find(|s| s.sequence == sequence)?;
+        Some(Arc::clone(&segment.bytes))
+    }
+
     pub fn segment(self: &Arc<Self>, sequence: usize) -> Result<Arc<Vec<u8>>, Error> {
         let deadline = Instant::now() + WAIT;
         let mut state = lock(&self.state);

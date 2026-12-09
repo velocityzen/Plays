@@ -494,3 +494,26 @@ fn segments_behind_go_past_the_budget_but_the_one_just_behind() {
     assert_eq!(vod.segment(3).unwrap().len(), SIZE);
     vod.close();
 }
+
+/// Asking what's made, as a HEAD does, makes nothing, starts no job, and
+/// moves nothing to where it's asked for; what is made, it has.
+#[test]
+fn asking_whats_made_makes_nothing_and_moves_nothing() {
+    let vod = within(100 * SIZE);
+    assert!(vod.made(3).is_none());
+    assert!(vod.made_init().is_none());
+    assert_eq!(lock(&vod.state).jobs, 0, "none started");
+
+    let first = vod.segment(0).unwrap();
+    let settled_first = settled(&vod);
+    assert!(Arc::ptr_eq(&vod.made(0).unwrap(), &first));
+    assert!(vod.made(9).is_none());
+    assert_eq!(
+        lock(&vod.state).wanted,
+        0,
+        "where it's asked for, as it was"
+    );
+    assert_eq!(settled(&vod), settled_first);
+    assert_eq!(lock(&vod.state).jobs, 1);
+    vod.close();
+}

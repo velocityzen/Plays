@@ -678,8 +678,10 @@ impl CastState {
                     }
                 }
             }
-            Output::Vod(vod) => self.respond_vod(vod, name),
-            Output::Live(live) => self.respond_live(live, name),
+            Output::Vod(vod) => self.respond_vod(vod, name, request.method == http::Method::Head),
+            Output::Live(live) => {
+                self.respond_live(live, name, request.method == http::Method::Head)
+            }
             Output::Stream if name == "stream.ts" => self.respond_stream(request),
             Output::Sound(container) if name == sound_name(*container) => {
                 self.respond_stream(request)
@@ -723,13 +725,19 @@ impl CastState {
         )
     }
 
-    fn respond_vod(&self, vod: &Arc<Vod>, name: &str) -> Response {
+    /// What `name` of a cast in segments is; of a segment asked after,
+    /// as `head` says a HEAD does, what's made of it, which a GET makes.
+    fn respond_vod(&self, vod: &Arc<Vod>, name: &str, head: bool) -> Response {
         let kind = self.media.kind;
         match name {
             "master.m3u8" => self.master(),
             "video.m3u8" => listing(vod.playlist()),
+            "init.mp4" if kind == Segments::Fmp4 && head => made(vod.made_init(), "video/mp4"),
             "init.mp4" if kind == Segments::Fmp4 => answer(vod.init(), "video/mp4"),
             _ => match segment_number(name, kind) {
+                Some(segment) if segment < vod.cuts().listed() && head => {
+                    made(vod.made(segment), segment_mime(kind))
+                }
                 Some(segment) if segment < vod.cuts().listed() => {
                     answer(vod.segment(segment), segment_mime(kind))
                 }
@@ -738,7 +746,8 @@ impl CastState {
         }
     }
 
-    fn respond_live(&self, live: &Arc<Live>, name: &str) -> Response {
+    /// What `name` of a live cast is, as `respond_vod` has it.
+    fn respond_live(&self, live: &Arc<Live>, name: &str, head: bool) -> Response {
         let kind = self.media.kind;
         match name {
             "master.m3u8" => self.master(),
@@ -747,8 +756,10 @@ impl CastState {
                     .with("Cache-Control", "no-cache"),
                 Err(err) => failure(&err),
             },
+            "init.mp4" if kind == Segments::Fmp4 && head => made(live.made_init(), "video/mp4"),
             "init.mp4" if kind == Segments::Fmp4 => answer(live.init(), "video/mp4"),
             _ => match segment_number(name, kind) {
+                Some(sequence) if head => made(live.made(sequence), segment_mime(kind)),
                 Some(sequence) => answer(live.segment(sequence), segment_mime(kind)),
                 None => Response::status(404),
             },
@@ -902,6 +913,15 @@ fn answer(result: Result<Arc<Vec<u8>>, Error>, mime: &str) -> Response {
         Ok(bytes) => Response::bytes(mime, bytes),
         Err(err) => failure(&err),
     }
+}
+
+/// What a HEAD of a segment is answered with: as a GET is, if it's made;
+/// else of no length known, as making it is what a GET does.
+fn made(made: Option<Arc<Vec<u8>>>, mime: &str) -> Response {
+    made.map_or_else(
+        || Response::unmade(mime),
+        |bytes| Response::bytes(mime, bytes),
+    )
 }
 
 fn failure(err: &Error) -> Response {

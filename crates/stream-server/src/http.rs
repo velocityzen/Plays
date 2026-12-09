@@ -127,6 +127,13 @@ impl Response {
         Self::bytes(content_type, Arc::new(text.into_bytes()))
     }
 
+    /// What a HEAD of something not made yet is answered with: what a
+    /// GET is, but of no length known, as making it is what a GET does.
+    pub fn unmade(content_type: &str) -> Self {
+        let (_, nothing) = std::sync::mpsc::channel();
+        Self::new(200, Body::Stream(nothing)).with("Content-Type", content_type)
+    }
+
     pub fn status(status: u16) -> Self {
         Self::new(status, Body::Empty)
     }

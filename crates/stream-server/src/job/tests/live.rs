@@ -114,3 +114,28 @@ fn a_live_segment_holds_the_most_bytes_at_most() {
     // As many as it takes, and no more.
     assert_eq!(live_segments(&media, MOST_BYTES).len(), 1);
 }
+
+/// Asking what's made, as a HEAD does, starts nothing and moves nothing
+/// to where it's asked for; what is made, it has.
+#[test]
+fn asking_whats_made_of_a_live_stream_starts_nothing_and_moves_nothing() {
+    let (media, _) = tone_in(None);
+    let live = Live::made_by(Arc::new(media), |_, _, _| panic!("made to panic"));
+    assert!(live.made(0).is_none());
+    assert!(live.made_init().is_none());
+    {
+        let state = lock(&live.state);
+        assert!(!state.running && state.failure.is_none(), "none started");
+    }
+    let bytes = Arc::new(vec![1, 2, 3]);
+    lock(&live.state).segments.push_back(LiveSegment {
+        sequence: 4,
+        duration: 1.0,
+        bytes: Arc::clone(&bytes),
+    });
+    assert!(Arc::ptr_eq(&live.made(4).unwrap(), &bytes));
+    assert!(live.made(5).is_none());
+    let state = lock(&live.state);
+    assert_eq!(state.wanted, 0, "where it's asked for, as it was");
+    assert!(!state.running);
+}

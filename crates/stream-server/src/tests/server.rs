@@ -307,14 +307,35 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
 
 /// The cast `state` is, its segments found as far as `cuts` says.
 fn found_as(state: &CastState, cuts: Arc<segments::Cuts>) -> CastState {
+    let output = Output::Vod(Vod::new(Arc::clone(&state.media), cuts));
+    cast_as(state, Arc::clone(&state.media), output)
+}
+
+/// `media` in segments of `kind`, as `state`'s is but for that.
+fn in_segments(state: &CastState, kind: Segments) -> Arc<Media> {
+    let media = &state.media;
+    Arc::new(Media {
+        source: media.source.clone(),
+        info: media.info.clone(),
+        plan: media.plan.clone(),
+        kind,
+        segment: media.segment,
+        subtitle_delay: media.subtitle_delay,
+        hvcc: media.hvcc.clone(),
+        text: None,
+    })
+}
+
+/// The cast `state` is, of `media`, made into `output`.
+fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
     CastState {
         token: state.token.clone(),
         device: state.device,
         host: state.host,
         port: Arc::clone(&state.port),
         file_name: state.file_name.clone(),
-        media: Arc::clone(&state.media),
-        output: Output::Vod(Vod::new(Arc::clone(&state.media), cuts)),
+        media,
+        output,
         variant: Variant {
             bandwidth: 1,
             codecs: None,
@@ -369,10 +390,10 @@ fn serves_the_segments_found_as_they_are() {
     }));
     let status = |name: &str| match state.respond_subtitles(name) {
         Some(response) => response.status,
-        None => state.respond_vod(vod, name).status,
+        None => state.respond_vod(vod, name, false).status,
     };
 
-    let (playlist, again) = listed(&state.respond_vod(vod, "video.m3u8"));
+    let (playlist, again) = listed(&state.respond_vod(vod, "video.m3u8", false));
     assert!(again && playlist.contains("#EXT-X-PLAYLIST-TYPE:EVENT"));
     assert!(playlist.ends_with("\n0.ts\n"), "{playlist}");
     let (subtitles, again) = listed(&state.respond_subtitles("subs.m3u8").unwrap());
@@ -381,7 +402,7 @@ fn serves_the_segments_found_as_they_are() {
     assert_eq!((status("1.ts"), status("s1.vtt")), (404, 404), "not yet");
 
     cuts.found_as(found(2.0), true);
-    let (playlist, again) = listed(&state.respond_vod(vod, "video.m3u8"));
+    let (playlist, again) = listed(&state.respond_vod(vod, "video.m3u8", false));
     assert!(!again && playlist.ends_with("\n1.ts\n#EXT-X-ENDLIST\n"));
     let (subtitles, again) = listed(&state.respond_subtitles("subs.m3u8").unwrap());
     assert!(!again && subtitles.ends_with("\ns1.vtt\n#EXT-X-ENDLIST\n"));
@@ -390,6 +411,102 @@ fn serves_the_segments_found_as_they_are() {
         (status("2.ts"), status("s2.vtt")),
         (404, 404),
         "past the last"
+    );
+    state.close();
+}
+
+/// A HEAD of a segment makes nothing: one not made is answered at once,
+/// of no length known; once a GET has made it, as the GET was; one past
+/// the last isn't there.
+#[test]
+fn a_head_of_a_segment_makes_nothing() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let found = segments::Timeline {
+        starts: vec![0.0, 1.0],
+        end: 2.0,
+        keyframes: None,
+        forced: Vec::new(),
+    };
+    let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
+    cuts.found_as(found, true);
+    let state = found_as(&cast.state, cuts);
+    let Output::Vod(vod) = &state.output else {
+        unreachable!();
+    };
+    let asked = Instant::now();
+    let head = state.respond_vod(vod, "1.ts", true);
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_eq!(head.status, 200);
+    assert!(matches!(head.body, Body::Stream(_)), "of no length known");
+    assert!(head.headers.iter().any(|(name, _)| name == "Content-Type"));
+    assert!(vod.made(1).is_none(), "nothing made");
+
+    let got = state.respond_vod(vod, "1.ts", false);
+    let Body::Bytes(bytes) = &got.body else {
+        panic!("a segment made, {}", got.status);
+    };
+    let head = state.respond_vod(vod, "1.ts", true);
+    let Body::Bytes(again) = &head.body else {
+        panic!("its length known once made");
+    };
+    assert!(Arc::ptr_eq(bytes, again));
+    assert_eq!(
+        state.respond_vod(vod, "2.ts", true).status,
+        404,
+        "past the last"
+    );
+    state.close();
+}
+
+/// A HEAD of an init segment, or of a live cast's segment, makes
+/// nothing, and starts nothing: it's answered at once, of no length known.
+#[test]
+fn a_head_of_an_init_segment_or_a_live_one_makes_nothing() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let media = in_segments(&cast.state, Segments::Fmp4);
+    let found = segments::Timeline {
+        starts: vec![0.0, 1.0],
+        end: 2.0,
+        keyframes: None,
+        forced: Vec::new(),
+    };
+    let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
+    cuts.found_as(found, true);
+    let vod = Vod::new(Arc::clone(&media), cuts);
+    let state = cast_as(
+        &cast.state,
+        Arc::clone(&media),
+        Output::Vod(Arc::clone(&vod)),
+    );
+    let asked = Instant::now();
+    let head = state.respond_vod(&vod, "init.mp4", true);
+    assert!(matches!((head.status, &head.body), (200, Body::Stream(_))));
+    assert!(vod.made_init().is_none(), "nothing made");
+    state.close();
+
+    let live = Live::new(Arc::clone(&media));
+    let state = cast_as(&cast.state, media, Output::Live(Arc::clone(&live)));
+    for name in ["init.mp4", "0.m4s", "3.m4s"] {
+        let head = state.respond_live(&live, name, true);
+        assert!(
+            matches!((head.status, &head.body), (200, Body::Stream(_))),
+            "{name}"
+        );
+    }
+    assert!(
+        live.made(0).is_none() && live.made_init().is_none(),
+        "nothing made"
+    );
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        asked.elapsed()
     );
     state.close();
 }
