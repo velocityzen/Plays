@@ -127,8 +127,8 @@ fn a_block_put_beside_another_splits_its_cell_and_files_opened_after_split_the_l
     let row = |parts: &[(f32, Node)]| split(Axis::Row, parts);
     assert_eq!(
         arranged(window, &cx),
-        Some(row(&[(0.5, block(c)), (0.5, block(a)), (1., block(b))])),
-        "the last row's room going to the block in it"
+        Some(row(&[(0.75, block(c)), (0.75, block(a)), (1.5, block(b))])),
+        "the last row's room going to the block in it, the shares coming to as many as they are"
     );
     assert_eq!(
         ids(window, &cx),
@@ -142,14 +142,14 @@ fn a_block_put_beside_another_splits_its_cell_and_files_opened_after_split_the_l
     resize(window, &mut cx, size(px(1200.), px(300.)));
     open_another(window, &mut cx, "clip-subs.mkv", 4);
     let d = ids(window, &cx)[3];
-    let wide = [(0.5, block(c)), (0.5, block(a)), (0.5, block(b))];
+    let wide = [(1., block(c)), (1., block(a)), (1., block(b))];
     assert_eq!(
         arranged(window, &cx),
         Some(row(&[
             wide[0].clone(),
             wide[1].clone(),
             wide[2].clone(),
-            (0.5, block(d))
+            (1., block(d))
         ])),
         "a wide cell splits side by side"
     );
@@ -163,7 +163,7 @@ fn a_block_put_beside_another_splits_its_cell_and_files_opened_after_split_the_l
             wide[0].clone(),
             wide[1].clone(),
             wide[2].clone(),
-            (0.5, stacked.clone())
+            (1., stacked.clone())
         ])),
         "a tall one, one over another"
     );
@@ -173,7 +173,7 @@ fn a_block_put_beside_another_splits_its_cell_and_files_opened_after_split_the_l
     });
     assert_eq!(
         arranged(window, &cx),
-        Some(row(&[(0.5, block(c)), (0.5, block(b)), (0.5, stacked)])),
+        Some(row(&[(1., block(c)), (1., block(b)), (1., stacked)])),
         "those beside it take a closed block's room"
     );
     assert_eq!(ids(window, &cx), [c, b, d, e]);

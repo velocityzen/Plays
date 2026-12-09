@@ -209,7 +209,7 @@ impl Node {
                         node => out.push(Part::new(part.share, node.with(id, beside, side))),
                     }
                 }
-                Node::Split(split_axis, out)
+                Node::Split(split_axis, evened(out))
             }
         }
     }
@@ -376,10 +376,28 @@ fn tidy(axis: Axis, parts: Vec<Part>) -> Option<Node> {
     }
     match tidied.len() {
         0 => None,
-        _ => Some(split(axis, tidied)),
+        _ => Some(split(axis, evened(tidied))),
     }
 }
 
+/// `parts`, their shares as they are to each other, coming to as many as
+/// there are: so they don't wear down as blocks are taken out and cells
+/// halved, where flex leaves room past shares coming to less than 1, nor
+/// away to nothing.
+fn evened(mut parts: Vec<Part>) -> Vec<Part> {
+    let total: f32 = parts.iter().map(|part| part.share).sum();
+    if total > 0. {
+        let count = parts.len() as f32;
+        for part in &mut parts {
+            part.share = part.share * count / total;
+        }
+    }
+    parts
+}
+
+#[cfg(test)]
+#[path = "tests/arrangement_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/arrangement.rs"]
 mod tests;
