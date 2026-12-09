@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# How much of each file of the workspace its tests run, with cargo-llvm-cov:
+# a summary, or with --html a page for each file (target/llvm-cov/html).
+# Reports, failing nothing for what it shows. Needs cargo-llvm-cov and
+# rustup's llvm-tools-preview, saying how to install either where it isn't.
+#
+#     script/coverage [--html]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ $# -gt 1 ] || { [ $# -eq 1 ] && [ "$1" != --html ]; }; then
+    echo "usage: script/coverage [--html]" >&2
+    exit 2
+fi
+if ! command -v cargo-llvm-cov >/dev/null; then
+    echo "cargo-llvm-cov isn't installed: cargo install --locked cargo-llvm-cov" >&2
+    exit 1
+fi
+if ! rustup component list --installed 2>/dev/null | grep -q '^llvm-tools'; then
+    echo "llvm-tools-preview isn't installed: rustup component add llvm-tools-preview" >&2
+    exit 1
+fi
+exec cargo llvm-cov --workspace "$@"

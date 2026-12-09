@@ -88,6 +88,7 @@ cargo test                          # Plays
 cargo test --workspace              # Plays and the crates
 cargo test --workspace -- --skip hardware:: --skip samples::  # as CI runs them
 script/check                        # all a change passes before a commit
+script/coverage [--html]            # how much of each file the tests run
 
 # ignored: Dolby Vision files of your own, and this machine's own outputs
 PLAYS_DOLBY_VISION_SAMPLES=path/to/folder cargo test dolby_vision -- --ignored --nocapture
@@ -104,6 +105,9 @@ cargo run -p airplay --example airplay -- list
   rejects, gpui's Linux build, and RustSec's advisories against the locked
   crates, which need cargo-deny (`brew install cargo-deny`); `deny.toml`
   lists those that can't reach Plays, and why.
+- `script/coverage` reports, gating nothing; it needs cargo-llvm-cov
+  (`cargo install --locked cargo-llvm-cov`) and
+  `rustup component add llvm-tools-preview`.
 - The engine tests need the `ffmpeg` tool, with libx264, libx265,
   libsvtav1, libvpx, libopus and libmp3lame. [docs/stream.md](docs/stream.md)
   lists what they play.
