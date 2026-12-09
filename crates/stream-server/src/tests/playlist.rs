@@ -249,3 +249,210 @@ fn a_live_playlists_target_holds_as_its_segments_slide() {
     assert_eq!(live_target(1.1), 6, "a part of a second is a whole one");
     assert_eq!(live_target(0.0), 1, "a second at the least");
 }
+
+/// A name is found once for each key, no more than the most kept at
+/// once; one not found isn't kept, but looked for again.
+#[test]
+fn a_name_is_found_once_for_each_key() {
+    let names = Mutex::default();
+    let found = std::cell::Cell::new(0);
+    let name = |named: Option<&str>| {
+        found.set(found.get() + 1);
+        named.map(String::from)
+    };
+    assert_eq!(
+        named(&names, 1, || name(Some("avc1"))).as_deref(),
+        Some("avc1")
+    );
+    let again = named(&names, 1, || name(Some("other")));
+    assert_eq!(again.as_deref(), Some("avc1"), "kept");
+    assert_eq!(found.get(), 1);
+    assert_eq!(named(&names, 2, || name(None)), None);
+    let again = named(&names, 2, || name(Some("hvc1")));
+    assert_eq!(again.as_deref(), Some("hvc1"), "looked for again");
+    assert_eq!(found.get(), 3);
+    for key in 3..MOST_NAMED as u32 + 3 {
+        named(&names, key, || name(Some("x")));
+        assert!(lock(&names).len() <= MOST_NAMED);
+    }
+    let last = MOST_NAMED as u32 + 2;
+    assert_eq!(named(&names, last, || name(None)).as_deref(), Some("x"));
+}
+
+/// An encoded video's codec is named as it was named before for what it's
+/// encoded as, without opening an encoder; one no encoder names isn't
+/// named, nor kept; copied video isn't named.
+#[test]
+fn an_encoded_videos_codec_is_named_once_for_what_its_encoded_as() {
+    let plan = |bit_rate| VideoPlan::Encode {
+        stream: 0,
+        from: VideoCodec::H264,
+        to: VideoCodec::H264,
+        encoder: "an encoder there's none of",
+        width: 64,
+        height: 48,
+        ten_bit: false,
+        hdr: None,
+        bit_rate,
+        fitted: None,
+    };
+    let key = |bit_rate| {
+        let rate = Some((25_000, 1000));
+        (
+            "an encoder there's none of",
+            VideoCodec::H264,
+            (64, 48),
+            false,
+            bit_rate,
+            rate,
+        )
+    };
+    assert_eq!(encoded_video(&plan(1_234_567), Some(25.0)), None);
+    assert!(
+        !lock(named_codecs()).contains_key(&key(1_234_567)),
+        "not kept"
+    );
+
+    lock(named_codecs()).insert(key(7_654_321), "avc1.kept".into());
+    let named = encoded_video(&plan(7_654_321), Some(25.0));
+    assert_eq!(named.as_deref(), Some("avc1.kept"), "no encoder opened");
+    assert_eq!(
+        encoded_video(&plan(7_654_321), Some(30.0)),
+        None,
+        "another rate"
+    );
+    assert_eq!(encoded_video(&plan(7_654_322), Some(25.0)), None);
+    let copied = VideoPlan::Copy {
+        stream: 0,
+        codec: VideoCodec::H264,
+        dolby_vision: false,
+    };
+    assert_eq!(encoded_video(&copied, Some(25.0)), None);
+}
+
+/// The clip, opened, and what it holds.
+fn clip() -> (Input, MediaInfo) {
+    crate::init();
+    let path =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4");
+    let source = crate::Source::File(path);
+    let input = crate::media::open(&source, std::sync::Arc::default()).expect("the fixture");
+    let info = MediaInfo::read(&input, &source.location());
+    (input, info)
+}
+
+/// Media sent as `video` and `audio` say.
+fn sent(video: VideoPlan, audio: Option<AudioPlan>) -> Plan {
+    Plan {
+        delivery: crate::plan::Delivery::Hls(Segments::Ts),
+        video: Some(video),
+        audio,
+        subtitles: None,
+        audio_delay: 0.0,
+        adjustments: None,
+        tone: ::hdr::ToneMapping::default(),
+    }
+}
+
+/// The clip's video re-encoded at `bit_rate` by `encoder`, to 64 × 48.
+fn encoded(encoder: &'static str, bit_rate: u64, hdr: Option<Hdr>) -> VideoPlan {
+    VideoPlan::Encode {
+        stream: 0,
+        from: VideoCodec::H264,
+        to: VideoCodec::H264,
+        encoder,
+        width: 64,
+        height: 48,
+        ten_bit: false,
+        hdr,
+        bit_rate,
+        fitted: None,
+    }
+}
+
+/// The clip's sound re-encoded to `to` at `bit_rate`.
+fn sound_encoded(to: AudioCodec, bit_rate: u64) -> AudioPlan {
+    AudioPlan::Encode {
+        stream: 1,
+        from: AudioCodec::Aac,
+        to,
+        channels: 2,
+        sample_rate: 48_000,
+        bit_rate,
+    }
+}
+
+/// What re-encoded media's master playlist says: twice the video's bit
+/// rate and the sound's, a tenth more, each codec named, the size it's
+/// encoded at, the clip's rate and the HDR it's encoded to. Where its
+/// video's codec can't be named, none is, nor a list without it.
+#[test]
+fn re_encoded_medias_variant_says_what_it_is_encoded_as() {
+    let (input, info) = clip();
+    let rate = info.video(0).and_then(|video| video.frame_rate);
+    let key = (
+        "a named encoder",
+        VideoCodec::H264,
+        (64, 48),
+        false,
+        3_333_333,
+        rate.map(|rate| ((rate * 1000.0).round() as i32, 1000)),
+    );
+    lock(named_codecs()).insert(key, "avc1.named".into());
+    let video = encoded("a named encoder", 3_333_333, Some(Hdr::Hdr10));
+
+    let aac = sent(video.clone(), Some(sound_encoded(AudioCodec::Aac, 128_000)));
+    let said = variant(&input, &info, &aac);
+    assert_eq!(said.bandwidth, (3_333_333 * 2 + 128_000) * 11 / 10);
+    assert_eq!(said.codecs.as_deref(), Some("avc1.named,mp4a.40.2"));
+    assert_eq!(said.resolution, Some((64, 48)));
+    assert_eq!(said.frame_rate, rate);
+    assert_eq!(said.hdr, Some(Hdr::Hdr10));
+    assert_eq!(said.supplemental, None);
+    for (to, named) in [(AudioCodec::Ac3, "ac-3"), (AudioCodec::Eac3, "ec-3")] {
+        let said = variant(
+            &input,
+            &info,
+            &sent(video.clone(), Some(sound_encoded(to, 1))),
+        );
+        assert_eq!(said.codecs, Some(format!("avc1.named,{named}")));
+    }
+
+    let unnamed = encoded("an encoder there's none of", 3_333_333, None);
+    let sound = sound_encoded(AudioCodec::Aac, 128_000);
+    let said = variant(&input, &info, &sent(unnamed, Some(sound)));
+    assert_eq!(
+        said.codecs, None,
+        "none, as the sound's alone would mislead"
+    );
+    assert_eq!(said.bandwidth, (3_333_333 * 2 + 128_000) * 11 / 10);
+    assert_eq!(said.hdr, None);
+}
+
+/// What copied media's master playlist says: the file's bit rate, a
+/// tenth more, the codecs it has, at its size and rate, SDR.
+#[test]
+fn copied_medias_variant_says_what_the_file_has() {
+    let (input, info) = clip();
+    let copied = VideoPlan::Copy {
+        stream: 0,
+        codec: VideoCodec::H264,
+        dolby_vision: false,
+    };
+    let audio = AudioPlan::Copy {
+        stream: 1,
+        codec: AudioCodec::Aac,
+    };
+    let said = variant(&input, &info, &sent(copied, Some(audio)));
+    let file = info.bit_rate.unwrap_or(8_000_000);
+    assert_eq!(said.bandwidth, file * 11 / 10);
+    let codecs = said.codecs.expect("both named");
+    let (video, sound) = codecs.split_once(',').expect("two");
+    assert!(
+        video.starts_with("avc1.") && sound.starts_with("mp4a."),
+        "{codecs}"
+    );
+    let shown = info.video(0).unwrap();
+    assert_eq!(said.resolution, Some((shown.width, shown.height)));
+    assert_eq!((said.frame_rate, said.hdr), (shown.frame_rate, None));
+}

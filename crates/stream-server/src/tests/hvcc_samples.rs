@@ -1,6 +1,13 @@
-//! Casts of samples put in `ignore/`.
+//! Copied records of samples put in `ignore/`.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use super::*;
+use crate::media::{self, MediaInfo, Source};
+use crate::plan;
+use crate::profile::{Profile, Segments};
+use crate::server::CastRequest;
 
 /// A copied HEVC record whose samples alone carry its parameter sets is
 /// given its first keyframe's for fragmented MP4, and not for MPEG-TS,
@@ -29,8 +36,8 @@ fn completes_a_copied_record_for_fragmented_mp4_alone() {
             matches!(plan.video, Some(VideoPlan::Copy { .. })),
             "{segments:?}"
         );
-        let record = completed_hvcc(&mut input, &plan);
+        let record = of_copied(&mut input, &plan);
         assert_eq!(record.is_some(), completed, "{segments:?}");
-        assert!(record.is_none_or(|record| !hvcc::lacks_parameter_sets(&record)));
+        assert!(record.is_none_or(|record| !lacks_parameter_sets(&record)));
     }
 }

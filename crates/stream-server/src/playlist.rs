@@ -2,14 +2,21 @@
 //! the media ones listing segments; and the RFC 6381 codec names the master
 //! playlist gives, read from each stream's parameter sets.
 
+use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::{Mutex, OnceLock};
 
 use ffmpeg::codec;
 use ffmpeg::codec::Id;
+use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
+use network::lock;
 
+use crate::encode::{Colors, VideoEncoder, VideoSettings};
 use crate::job::LiveWindow;
-use crate::profile::{Hdr, Segments};
+use crate::media::MediaInfo;
+use crate::plan::{AudioPlan, Plan, VideoPlan};
+use crate::profile::{AudioCodec, Hdr, Segments, VideoCodec};
 use crate::segments::{LONGEST_COPIED, Timeline};
 
 /// What the master playlist says about the stream.
@@ -331,6 +338,196 @@ fn unescape(nal: &[u8]) -> Vec<u8> {
         out.push(byte);
     }
     out
+}
+
+/// A copied video's codec as the master playlist names it, and what it
+/// names beside it: Dolby Vision kept is named as its own codec, or beside
+/// its base layer's where that shows without it. None where it can't be.
+fn copied_video(
+    parameters: &ffmpeg::codec::Parameters,
+    keeps_dolby_vision: bool,
+) -> Option<(String, Option<String>)> {
+    let kept = keeps_dolby_vision
+        .then(|| dolby_vision(parameters))
+        .flatten();
+    match (video_codec(parameters), kept) {
+        (_, Some((name, None))) => Some((name, None)),
+        (Some(codec), Some((name, Some(brand)))) => Some((codec, Some(format!("{name}/{brand}")))),
+        (codec, None) => codec.map(|codec| (codec, None)),
+        (None, Some(_)) => None,
+    }
+}
+
+/// What an encoded video's codec name is found by: its encoder, codec,
+/// size, depth, bit rate and frame rate.
+type Encoding = (
+    &'static str,
+    VideoCodec,
+    (u32, u32),
+    bool,
+    u64,
+    Option<(i32, i32)>,
+);
+
+/// The most encoded codecs' names kept, of every size and rate cast,
+/// forgotten all at once past it.
+const MOST_NAMED: usize = 64;
+
+/// The encoded codecs' names found so far.
+fn named_codecs() -> &'static Mutex<HashMap<Encoding, String>> {
+    static NAMED: OnceLock<Mutex<HashMap<Encoding, String>>> = OnceLock::new();
+    NAMED.get_or_init(Mutex::default)
+}
+
+/// What `key` is named, as `names` has it, or as `name` names it, and
+/// kept, if it does: looked for without `names` held, which it's kept in
+/// no more than `MOST_NAMED` of.
+fn named<K: std::hash::Hash + Eq>(
+    names: &Mutex<HashMap<K, String>>,
+    key: K,
+    name: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if let Some(named) = lock(names).get(&key) {
+        return Some(named.clone());
+    }
+    let named = name()?;
+    let mut names = lock(names);
+    if names.len() >= MOST_NAMED {
+        names.clear();
+    }
+    names.insert(key, named.clone());
+    Some(named)
+}
+
+/// An encoded video's codec as the master playlist names it: as the
+/// encoder's parameter sets name its profile and level, an encoder opened
+/// to find them once for what it's encoded as, as each takes a session of
+/// the hardware.
+fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
+    let VideoPlan::Encode {
+        to,
+        encoder,
+        width,
+        height,
+        ten_bit,
+        bit_rate,
+        ..
+    } = plan
+    else {
+        return None;
+    };
+    let settings = VideoSettings {
+        encoder,
+        codec: *to,
+        width: *width,
+        height: *height,
+        ten_bit: *ten_bit,
+        bit_rate: *bit_rate,
+        time_base: ffmpeg::Rational::new(1, 90_000),
+        frame_rate: frame_rate
+            .map(|rate| ffmpeg::Rational::new((rate * 1000.0).round() as i32, 1000)),
+        colors: (*ten_bit).then(Colors::default),
+        reshapes: false,
+        global_header: true,
+    };
+    let rate = settings
+        .frame_rate
+        .map(|rate| (rate.numerator(), rate.denominator()));
+    let key = (*encoder, *to, (*width, *height), *ten_bit, *bit_rate, rate);
+    named(named_codecs(), key, || {
+        VideoEncoder::open(&settings)
+            .ok()
+            .and_then(|encoder| video_codec(&encoder.parameters()))
+    })
+}
+
+/// What the master playlist says: bandwidth, codecs, size and rate.
+pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
+    let mut codecs = Vec::new();
+    let mut known = true;
+    let mut copied = false;
+    let mut encoded = 0;
+    let mut supplemental = None;
+    let mut resolution = None;
+    let mut frame_rate = None;
+    match &plan.video {
+        Some(VideoPlan::Copy {
+            stream,
+            dolby_vision,
+            ..
+        }) => {
+            copied = true;
+            match input
+                .stream(*stream)
+                .and_then(|s| copied_video(&s.parameters(), *dolby_vision))
+            {
+                Some((codec, beside)) => {
+                    codecs.push(codec);
+                    supplemental = beside;
+                }
+                None => known = false,
+            }
+            if let Some(video) = info.video(*stream) {
+                resolution = Some((video.width, video.height));
+                frame_rate = video.frame_rate;
+            }
+        }
+        Some(
+            video @ VideoPlan::Encode {
+                stream,
+                width,
+                height,
+                bit_rate,
+                ..
+            },
+        ) => {
+            encoded += bit_rate * 2;
+            resolution = Some((*width, *height));
+            frame_rate = info.video(*stream).and_then(|video| video.frame_rate);
+            match encoded_video(video, frame_rate) {
+                Some(codec) => codecs.push(codec),
+                None => known = false,
+            }
+        }
+        None => {}
+    }
+    match &plan.audio {
+        Some(AudioPlan::Copy { stream, .. }) => {
+            copied = true;
+            match input
+                .stream(*stream)
+                .and_then(|s| audio_codec(&s.parameters()))
+            {
+                Some(codec) => codecs.push(codec),
+                None => known = false,
+            }
+        }
+        Some(AudioPlan::Encode { to, bit_rate, .. }) => {
+            encoded += bit_rate;
+            codecs.push(
+                match to {
+                    AudioCodec::Ac3 => "ac-3",
+                    AudioCodec::Eac3 => "ec-3",
+                    _ => "mp4a.40.2",
+                }
+                .into(),
+            );
+        }
+        None => {}
+    }
+    let copied = if copied {
+        info.bit_rate.unwrap_or(8_000_000)
+    } else {
+        0
+    };
+    Variant {
+        bandwidth: (copied + encoded) * 11 / 10,
+        codecs: (known && !codecs.is_empty()).then(|| codecs.join(",")),
+        supplemental,
+        resolution,
+        frame_rate,
+        hdr: plan.shown_hdr(info),
+    }
 }
 
 #[cfg(test)]

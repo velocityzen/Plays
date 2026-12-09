@@ -2,6 +2,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use super::*;
+use crate::profile::AudioCodec;
 
 #[cfg(target_os = "macos")]
 #[path = "server+macos.rs"]
@@ -551,86 +552,6 @@ fn served_text(state: &CastState, name: &str) -> String {
 fn said(start: f64, end: f64, text: &str) -> (f64, Option<f64>, Vec<::subtitles::Text>) {
     let text = ::subtitles::text::parse_plain(text).unwrap();
     (start, Some(end), vec![text])
-}
-
-/// A name is found once for each key, no more than the most kept at
-/// once; one not found isn't kept, but looked for again.
-#[test]
-fn a_name_is_found_once_for_each_key() {
-    let names = Mutex::default();
-    let found = std::cell::Cell::new(0);
-    let name = |named: Option<&str>| {
-        found.set(found.get() + 1);
-        named.map(String::from)
-    };
-    assert_eq!(
-        named(&names, 1, || name(Some("avc1"))).as_deref(),
-        Some("avc1")
-    );
-    let again = named(&names, 1, || name(Some("other")));
-    assert_eq!(again.as_deref(), Some("avc1"), "kept");
-    assert_eq!(found.get(), 1);
-    assert_eq!(named(&names, 2, || name(None)), None);
-    let again = named(&names, 2, || name(Some("hvc1")));
-    assert_eq!(again.as_deref(), Some("hvc1"), "looked for again");
-    assert_eq!(found.get(), 3);
-    for key in 3..MOST_NAMED as u32 + 3 {
-        named(&names, key, || name(Some("x")));
-        assert!(lock(&names).len() <= MOST_NAMED);
-    }
-    let last = MOST_NAMED as u32 + 2;
-    assert_eq!(named(&names, last, || name(None)).as_deref(), Some("x"));
-}
-
-/// An encoded video's codec is named as it was named before for what it's
-/// encoded as, without opening an encoder; one no encoder names isn't
-/// named, nor kept; copied video isn't named.
-#[test]
-fn an_encoded_videos_codec_is_named_once_for_what_its_encoded_as() {
-    let plan = |bit_rate| VideoPlan::Encode {
-        stream: 0,
-        from: VideoCodec::H264,
-        to: VideoCodec::H264,
-        encoder: "an encoder there's none of",
-        width: 64,
-        height: 48,
-        ten_bit: false,
-        hdr: None,
-        bit_rate,
-        fitted: None,
-    };
-    let key = |bit_rate| {
-        let rate = Some((25_000, 1000));
-        (
-            "an encoder there's none of",
-            VideoCodec::H264,
-            (64, 48),
-            false,
-            bit_rate,
-            rate,
-        )
-    };
-    assert_eq!(encoded_video(&plan(1_234_567), Some(25.0)), None);
-    assert!(
-        !lock(named_codecs()).contains_key(&key(1_234_567)),
-        "not kept"
-    );
-
-    lock(named_codecs()).insert(key(7_654_321), "avc1.kept".into());
-    let named = encoded_video(&plan(7_654_321), Some(25.0));
-    assert_eq!(named.as_deref(), Some("avc1.kept"), "no encoder opened");
-    assert_eq!(
-        encoded_video(&plan(7_654_321), Some(30.0)),
-        None,
-        "another rate"
-    );
-    assert_eq!(encoded_video(&plan(7_654_322), Some(25.0)), None);
-    let copied = VideoPlan::Copy {
-        stream: 0,
-        codec: VideoCodec::H264,
-        dolby_vision: false,
-    };
-    assert_eq!(encoded_video(&copied, Some(25.0)), None);
 }
 
 /// Delayed cues are kept while what they're delayed from is what's read,

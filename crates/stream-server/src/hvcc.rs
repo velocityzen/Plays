@@ -3,6 +3,15 @@
 //! `hvc1` or `dvh1`, what Apple's players take, has them, so a copy into
 //! fragmented MP4 is given its first keyframe's.
 
+use ffmpeg::format::context::Input;
+use ffmpeg_next as ffmpeg;
+
+use crate::mux::Format;
+use crate::plan::{Plan, VideoPlan};
+
+/// Packets read for the first keyframe's parameter sets, at the most.
+const READ_FOR_PARAMETER_SETS: usize = 1000;
+
 /// The NAL unit types of HEVC's parameter sets: VPS, SPS and PPS.
 const PARAMETER_SETS: [u8; 3] = [32, 33, 34];
 
@@ -117,9 +126,40 @@ pub(crate) fn completed(record: &[u8], sample: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The copied HEVC video's record with the parameter sets its first
+/// keyframe carries, where its own lacks them and it goes in fragmented
+/// MP4, whose `hvc1` and `dvh1` say the record has them. Read from the
+/// start, up to that keyframe.
+pub(crate) fn of_copied(input: &mut Input, plan: &Plan) -> Option<Vec<u8>> {
+    let Some(VideoPlan::Copy { stream, .. }) = plan.video else {
+        return None;
+    };
+    let parameters = input.stream(stream)?.parameters();
+    let record = ffmpeg_safe::extradata(&parameters).to_vec();
+    if plan.format() != Format::Fmp4
+        || parameters.id() != ffmpeg::codec::Id::HEVC
+        || !lacks_parameter_sets(&record)
+    {
+        return None;
+    }
+    drop(parameters);
+    let _ = input.seek(0, ..);
+    let mut packet = ffmpeg::Packet::empty();
+    for _ in 0..READ_FOR_PARAMETER_SETS {
+        packet.read(input).ok()?;
+        if packet.stream() == stream && packet.is_key() {
+            return completed(&record, packet.data()?);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 #[path = "tests/hvcc_properties.rs"]
 mod properties;
+#[cfg(test)]
+#[path = "tests/hvcc_samples.rs"]
+mod samples;
 #[cfg(test)]
 #[path = "tests/hvcc.rs"]
 mod tests;
