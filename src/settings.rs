@@ -739,10 +739,20 @@ impl Settings {
     }
 
     /// Change the settings, re-render every window, and write them to disk
-    /// when `save` says.
+    /// when `save` says. A change that leaves them as they were, as a
+    /// slider moved less than a step, tells nothing and re-renders
+    /// nothing, though it's still saved if asked.
     pub fn update(cx: &mut App, save: Save, change: impl FnOnce(&mut Settings)) {
+        let mut changed = cx.global::<Settings>().clone();
+        change(&mut changed);
+        if changed == *cx.global::<Settings>() {
+            if save == Save::Now {
+                changed.save(cx);
+            }
+            return;
+        }
         cx.update_global::<Settings, _>(|settings, cx| {
-            change(settings);
+            *settings = changed;
             if save == Save::Now {
                 settings.save(cx);
             }

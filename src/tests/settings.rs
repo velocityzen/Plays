@@ -693,3 +693,50 @@ fn reading_only_some_settings_leaves_a_file_it_cant_read_as_it_is() {
     fs::remove_file(&path).unwrap();
     assert_eq!(Settings::load_only(&folder, &keys), Settings::default());
 }
+
+/// A window that counts how many times it's drawn.
+struct Drawn(std::rc::Rc<std::cell::Cell<usize>>);
+
+impl gpui::Render for Drawn {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        self.0.set(self.0.get() + 1);
+        gpui::div()
+    }
+}
+
+#[gpui::test]
+fn a_change_is_told_and_redrawn_one_leaving_them_as_they_were_neither(cx: &mut TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let folder = Folder::for_test("settings-unchanged");
+    let (drawn, told) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    cx.update(|cx| {
+        cx.set_global(folder.clone());
+        cx.set_global(Settings::default());
+        let told = Rc::clone(&told);
+        cx.observe_global::<Settings>(move |_| told.set(told.get() + 1))
+            .detach();
+    });
+    let counting = Rc::clone(&drawn);
+    cx.add_window(move |_, _| Drawn(counting));
+    cx.run_until_parked();
+    let since = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        (drawn.replace(0), told.replace(0))
+    };
+    since(cx);
+    cx.update(|cx| Settings::update(cx, Save::Later, |s| s.subtitles.size += 0.5));
+    assert_eq!(since(cx), (1, 1), "a change");
+    let size = cx.update(|cx| cx.global::<Settings>().subtitles.size);
+    // As a slider moved less than a step.
+    cx.update(|cx| Settings::update(cx, Save::Later, |s| s.subtitles.size = size));
+    assert_eq!(since(cx), (0, 0), "none");
+    // Saved, though, when asked.
+    cx.update(|cx| Settings::update(cx, Save::Now, |s| s.subtitles.size = size));
+    assert_eq!(since(cx), (0, 0));
+    assert_eq!(Settings::load(&folder).subtitles.size, size, "saved");
+}

@@ -4,7 +4,10 @@
 //! Lua, from `resources/attributions.json` (which `script/attributions`
 //! writes), each opening to its license.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::CStr;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use ffmpeg_next as ffmpeg;
@@ -426,7 +429,7 @@ fn whats_new(found: &Found, theme: &Theme) -> Row {
         .py_3()
         .children(found.releases.iter().map(|release| {
             let version = release.version.to_string();
-            let blocks = markdown::parse(&release.notes);
+            let blocks = notes(&release.notes);
             div()
                 .flex()
                 .flex_col()
@@ -445,6 +448,23 @@ fn whats_new(found: &Found, theme: &Theme) -> Row {
                 ))
         }));
     Row::custom(element, text)
+}
+
+/// `markdown`, a release's notes, parsed once: the Settings window builds
+/// every pane each frame while a search is typed.
+fn notes(markdown: &str) -> Rc<Vec<markdown::Block>> {
+    thread_local! {
+        static PARSED: RefCell<HashMap<String, Rc<Vec<markdown::Block>>>> =
+            RefCell::new(HashMap::new());
+    }
+    PARSED.with_borrow_mut(|parsed| {
+        if let Some(blocks) = parsed.get(markdown) {
+            return Rc::clone(blocks);
+        }
+        let blocks = Rc::new(markdown::parse(markdown));
+        parsed.insert(markdown.to_owned(), Rc::clone(&blocks));
+        blocks
+    })
 }
 
 /// The version of the FFmpeg the app runs with, which is built into it.

@@ -181,3 +181,15 @@ fn the_search_finds_plays_and_each_credit_by_what_it_says(cx: &mut gpui::TestApp
         "by its license"
     );
 }
+
+#[test]
+fn release_notes_are_parsed_once_and_anew_when_they_change() {
+    let text = "Faster **seeking**.\n\n- one\n- two";
+    let first = notes(text);
+    assert!(std::rc::Rc::ptr_eq(&first, &notes(text)), "parsed once");
+    assert_eq!(*first, markdown::parse(text));
+    let other = "Fixed *crashes*.";
+    let changed = notes(other);
+    assert!(!std::rc::Rc::ptr_eq(&first, &changed));
+    assert_eq!(*changed, markdown::parse(other), "not the first's");
+}
