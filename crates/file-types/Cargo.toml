@@ -23,7 +23,7 @@ required-features = ["tool"]
 [dependencies]
 # The icons: text to outlines, SVG to PNG. The version and features gpui
 # already builds.
-resvg = { version = "0.45", default-features = false, optional = true, features = [
+resvg = { version = "0.51", default-features = false, optional = true, features = [
     "text",
     "system-fonts",
     "memmap-fonts",
@@ -32,3 +32,5 @@ resvg = { version = "0.45", default-features = false, optional = true, features 
 [dev-dependencies]
 # Reads back the document types written for macOS.
 plist = { workspace = true }
+# Tests of macOS's fonts skip where there are none.
+skipped = { workspace = true }

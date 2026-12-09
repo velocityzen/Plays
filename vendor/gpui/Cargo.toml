@@ -226,7 +226,7 @@ version = "0.2.2"
 package = "gpui_refineable"
 
 [dependencies.resvg]
-version = "0.45.0"
+version = "0.51.0"
 features = [
     "text",
     "system-fonts",
@@ -293,7 +293,7 @@ version = "2.0.12"
 version = "1.10"
 
 [dependencies.usvg]
-version = "0.45.0"
+version = "0.51.0"
 default-features = false
 
 [dependencies.util]

@@ -42,7 +42,8 @@ pub fn write(folder: &Path, svg: &str, small: &str) -> Result<()> {
 }
 
 fn tree(svg: &str) -> Result<usvg::Tree> {
-    usvg::Tree::from_str(svg, &usvg::Options::default()).map_err(|e| e.to_string())
+    usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default())
+        .map_err(|e| e.to_string())
 }
 
 /// `tree` drawn `size` pixels wide and high, as PNG.

@@ -104,7 +104,8 @@ cargo run -p airplay --example airplay -- list
   workspace's tests, the updater's release tool's, what a future Rust
   rejects, gpui's Linux build, and RustSec's advisories against the locked
   crates, which need cargo-deny (`brew install cargo-deny`); `deny.toml`
-  lists those that can't reach Plays, and why.
+  lists those that can't reach Plays, and why. It counts the crates locked
+  at more than one version, which `cargo deny check bans` lists.
 - `script/coverage` reports, gating nothing; it needs cargo-llvm-cov
   (`cargo install --locked cargo-llvm-cov`) and
   `rustup component add llvm-tools-preview`.

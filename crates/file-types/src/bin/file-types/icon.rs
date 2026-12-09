@@ -5,7 +5,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::Path;
-use std::sync::Arc;
 
 use file_types::Kind;
 use resvg::usvg::{self, fontdb};
@@ -28,7 +27,8 @@ const ROUND: f32 = 14.0;
 
 /// The font the extensions are written in.
 pub struct Labels {
-    options: usvg::Options<'static>,
+    options: usvg::Options,
+    fonts: usvg::FontdbResolver,
 }
 
 impl Labels {
@@ -50,11 +50,13 @@ impl Labels {
         };
         let family = family.ok_or("no Fira font found: name one with --font FILE")?;
         let options = usvg::Options {
-            fontdb: Arc::new(fonts),
             font_family: family,
             ..usvg::Options::default()
         };
-        Ok(Self { options })
+        Ok(Self {
+            options,
+            fonts: usvg::FontdbResolver::new(move || fonts),
+        })
     }
 
     pub fn family(&self) -> &str {
@@ -65,7 +67,12 @@ impl Labels {
     /// letters as outlines, so the SVG needs no font.
     pub fn icon(&self, kind: Kind, label: Option<&str>) -> Result<String> {
         let svg = svg(kind, label, self.family())?;
-        let tree = usvg::Tree::from_str(&svg, &self.options).map_err(|e| e.to_string())?;
+        let resolvers = usvg::Resolvers {
+            font: &self.fonts,
+            ..usvg::Resolvers::default()
+        };
+        let tree =
+            usvg::Tree::from_str(&svg, &self.options, &resolvers).map_err(|e| e.to_string())?;
         let svg = tree.to_string(&usvg::WriteOptions::default());
         // Drawn at any size, as an icon theme does.
         let size = format!(r#"width="{SIZE}" height="{SIZE}""#);
@@ -155,10 +162,15 @@ fn glyph(kind: Kind, center: f32, most: (f32, f32)) -> Result<String> {
         Kind::Video => VIDEO,
         Kind::Audio => MUSIC,
     };
-    let bounds = usvg::Tree::from_str(source, &usvg::Options::default())
-        .map_err(|e| e.to_string())?
-        .root()
-        .abs_stroke_bounding_box();
+    let bounds = usvg::Tree::from_str(
+        source,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .map_err(|e| e.to_string())?
+    .root()
+    .abs_stroke_bounding_box()
+    .ok_or("a glyph with nothing drawn")?;
     let scale = (most.0 / bounds.width()).min(most.1 / bounds.height());
     let (width, height) = (bounds.width() * scale, bounds.height() * scale);
     let inner = source

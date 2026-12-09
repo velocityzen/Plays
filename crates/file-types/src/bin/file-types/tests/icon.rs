@@ -1,8 +1,10 @@
+use std::path::PathBuf;
+
 use super::*;
 
 /// The SVG `svg` read without fonts.
 fn read(svg: &str) -> usvg::Tree {
-    usvg::Tree::from_str(svg, &usvg::Options::default()).unwrap()
+    usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).unwrap()
 }
 
 #[test]
@@ -13,7 +15,7 @@ fn a_glyph_is_on_the_page_above_the_label() {
             // The page, its fold, and the glyph; the label needs a font.
             let parts = tree.root().children();
             assert_eq!(parts.len(), 3, "{kind:?} {label:?}");
-            let glyph = parts[2].abs_stroke_bounding_box();
+            let glyph = parts[2].abs_stroke_bounding_box().unwrap();
             assert!(
                 glyph.left() > LEFT && glyph.right() < RIGHT,
                 "{kind:?} {glyph:?}"
@@ -72,4 +74,43 @@ fn paints(group: &usvg::Group, painted: &mut Vec<String>) {
             _ => {}
         }
     }
+}
+
+/// macOS's Arial, if this machine has it.
+fn arial() -> Option<PathBuf> {
+    let path = PathBuf::from("/System/Library/Fonts/Supplemental/Arial.ttf");
+    if path.exists() {
+        Some(path)
+    } else {
+        skipped::skip(skipped::Need::Fonts, &format!("no {} here", path.display()));
+        None
+    }
+}
+
+/// A label is written in the font named, as outlines, so the icon needs
+/// no font.
+#[test]
+fn a_label_is_outlined_in_the_font_named() {
+    let Some(arial) = arial() else {
+        return;
+    };
+    let labels = Labels::find(Some(&arial)).unwrap();
+    assert_eq!(labels.family(), "Arial");
+    let icon = labels.icon(Kind::Video, Some("MKV")).unwrap();
+    assert!(!icon.contains("<text"), "{icon}");
+    // The page, its fold, the glyph, and the label, read without fonts.
+    assert_eq!(read(&icon).root().children().len(), 4, "{icon}");
+}
+
+/// A font that isn't there, or a file that isn't a font, is said so.
+#[test]
+fn a_font_not_there_or_not_a_font_is_said_so() {
+    let missing = std::env::temp_dir().join("file-types-no-such-font.ttf");
+    let said = Labels::find(Some(&missing)).err().unwrap();
+    assert!(said.contains("file-types-no-such-font.ttf"), "{said}");
+    let not_a_font = std::env::temp_dir().join(format!("file-types-{}.ttf", std::process::id()));
+    std::fs::write(&not_a_font, "not a font").unwrap();
+    let said = Labels::find(Some(&not_a_font)).err();
+    std::fs::remove_file(&not_a_font).unwrap();
+    assert!(said.is_some_and(|said| said.contains("--font")));
 }

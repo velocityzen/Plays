@@ -17,7 +17,10 @@ pub(crate) struct RenderSvgParams {
 #[derive(Clone)]
 pub struct SvgRenderer {
     asset_source: Arc<dyn AssetSource>,
-    usvg_options: Arc<usvg::Options<'static>>,
+    usvg_options: Arc<usvg::Options>,
+    /// Where text's fonts come from: the system's, loaded once for every
+    /// renderer, when text first needs one.
+    fonts: Arc<usvg::FontdbResolver>,
 }
 
 pub enum SvgSize {
@@ -32,25 +35,10 @@ impl SvgRenderer {
             db.load_system_fonts();
             Arc::new(db)
         });
-        let default_font_resolver = usvg::FontResolver::default_font_selector();
-        let font_resolver = Box::new(
-            move |font: &usvg::Font, db: &mut Arc<usvg::fontdb::Database>| {
-                if db.is_empty() {
-                    *db = FONT_DB.clone();
-                }
-                default_font_resolver(font, db)
-            },
-        );
-        let options = usvg::Options {
-            font_resolver: usvg::FontResolver {
-                select_font: font_resolver,
-                select_fallback: usvg::FontResolver::default_fallback_selector(),
-            },
-            ..Default::default()
-        };
         Self {
             asset_source,
-            usvg_options: Arc::new(options),
+            usvg_options: Arc::default(),
+            fonts: Arc::new(usvg::FontdbResolver::new(|| FONT_DB.clone())),
         }
     }
 
@@ -81,7 +69,11 @@ impl SvgRenderer {
     }
 
     pub fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {
-        let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
+        let resolvers = usvg::Resolvers {
+            font: &*self.fonts,
+            ..usvg::Resolvers::default()
+        };
+        let tree = usvg::Tree::from_data(bytes, &self.usvg_options, &resolvers)?;
         let svg_size = tree.size();
         let scale = match size {
             SvgSize::Size(size) => size.width.0 as f32 / svg_size.width(),
@@ -102,3 +94,7 @@ impl SvgRenderer {
         Ok(pixmap)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/svg_renderer.rs"]
+mod tests;
