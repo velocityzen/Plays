@@ -76,22 +76,25 @@ impl Drawing {
     /// Its edges, its points put where `map` puts them, an affine map, as
     /// Béziers are cut into lines after it, no further than `tolerance`
     /// from them; added to `edges`. No more than `MOST_EDGES`, where its
-    /// curves can be cut more coarsely.
+    /// curves can be cut more coarsely: cut no further once past them.
     pub fn edges(&self, map: impl Fn([f32; 2]) -> [f32; 2], tolerance: f32, edges: &mut Vec<Edge>) {
         let from = edges.len();
         let mut tolerance = tolerance;
-        while !self.cut(&map, tolerance, edges) && edges.len() - from > MOST_EDGES {
+        while !self.cut(&map, tolerance, edges, from + MOST_EDGES) {
             edges.truncate(from);
             tolerance *= 4.0;
         }
     }
 
-    /// Its edges, cut as `edges` says: whether each curve was one line.
+    /// Its edges, cut as `edges` says, until there are more than `most`
+    /// and a curve's been cut into more than one line: whether it was cut
+    /// through.
     fn cut(
         &self,
         map: &impl Fn([f32; 2]) -> [f32; 2],
         tolerance: f32,
         edges: &mut Vec<Edge>,
+        most: usize,
     ) -> bool {
         let mut straight = true;
         let mut start: Option<[f32; 2]> = None;
@@ -103,6 +106,9 @@ impl Drawing {
             *last = point;
         };
         for segment in &self.segments {
+            if !straight && edges.len() > most {
+                return false;
+            }
             match *segment {
                 Segment::Start(point) => {
                     if let Some(start) = start {
@@ -129,7 +135,7 @@ impl Drawing {
         if let Some(start) = start {
             to(edges, &mut last, start);
         }
-        straight
+        straight || edges.len() <= most
     }
 }
 

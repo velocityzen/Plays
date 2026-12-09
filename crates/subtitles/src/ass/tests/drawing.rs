@@ -439,3 +439,74 @@ fn a_mask_covers_as_coverage_does_where_edges_go_out_or_lie_level() {
         }
     }
 }
+
+/// 3,000 curves, each bent enough to be cut into 256 lines.
+fn sharp_curves() -> String {
+    (0..3000)
+        .map(|at| {
+            format!(
+                "b {} 100000 {} -100000 {} 0 ",
+                at * 10 + 3,
+                at * 10 + 6,
+                at * 10 + 10
+            )
+        })
+        .collect()
+}
+
+/// A drawing of many curves is cut no further once past the most edges,
+/// never holding many more than that, and is cut more coarsely from there
+/// till it's within them, as it would be were it cut whole each time.
+#[test]
+fn a_drawing_past_the_most_edges_is_cut_no_further() {
+    let drawing = Drawing::parse(&format!("m 0 0 {}", sharp_curves()), 1);
+    let mut edges = Vec::new();
+    drawing.edges(|point| point, 0.1, &mut edges);
+    assert!(
+        edges.capacity() <= 2 * MOST_EDGES,
+        "held {}",
+        edges.capacity()
+    );
+
+    let mut tolerance = 0.1;
+    let whole = loop {
+        let mut whole = Vec::new();
+        assert!(drawing.cut(&|point| point, tolerance, &mut whole, usize::MAX));
+        if whole.len() <= MOST_EDGES {
+            break whole;
+        }
+        assert!(whole.len() > 3000 * 2, "cut finer than lines");
+        tolerance *= 4.0;
+    };
+    assert_eq!(edges, whole);
+}
+
+/// Lines past the most edges, then a curve: the curve's cut more
+/// coarsely, to one line, and the lines all kept; drawn after other
+/// edges, those are kept as they were.
+#[test]
+fn lines_past_the_most_edges_then_a_curve_cut_the_curve_to_one_line() {
+    let lines: String = (1..=MOST_EDGES + 10)
+        .map(|at| format!("{at} {} ", at % 2))
+        .collect();
+    let source = format!("m 0 0 l {lines} b 0 100000 0 -100000 0 50");
+    let mut edges = vec![[[7.0, 7.0], [8.0, 8.0]]];
+    Drawing::parse(&source, 1).edges(|point| point, 0.1, &mut edges);
+    assert_eq!(edges[0], [[7.0, 7.0], [8.0, 8.0]], "those before");
+    assert_eq!(
+        edges.len(),
+        1 + MOST_EDGES + 10 + 2,
+        "the lines, the curve, and the one back"
+    );
+    let end = [(MOST_EDGES + 10) as f32, ((MOST_EDGES + 10) % 2) as f32];
+    assert_eq!(edges[edges.len() - 2], [end, [0.0, 50.0]]);
+}
+
+/// The most edges are a drawing's own: one drawn after as many of other
+/// drawings is cut as finely as asked.
+#[test]
+fn the_most_edges_are_a_drawings_own() {
+    let mut edges = vec![[[7.0, 7.0], [8.0, 8.0]]; MOST_EDGES];
+    Drawing::parse("m 0 0 b 3 1000 6 -1000 10 0", 1).edges(|point| point, 0.1, &mut edges);
+    assert_eq!(edges.len() - MOST_EDGES, 151, "150 lines, and the one back");
+}
