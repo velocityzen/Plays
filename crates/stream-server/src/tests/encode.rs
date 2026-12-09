@@ -136,7 +136,7 @@ fn keeps_one_resampler_for_channels_in_an_uncommon_order() {
 
 /// The times, in samples, of the packets made of a tenth of a second of
 /// silent stereo sound at 48 kHz sent from each of `from`, to the end.
-fn encoded_from(from: &[f64]) -> Vec<i64> {
+pub(crate) fn encoded_from(from: &[f64]) -> Vec<i64> {
     let mut encoder = aac();
     let mut encoded = Packet::empty();
     let mut times = Vec::new();

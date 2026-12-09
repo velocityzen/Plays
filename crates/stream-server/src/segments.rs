@@ -131,6 +131,17 @@ impl Timeline {
         self.forced.push(self.len() - 1);
         true
     }
+
+    /// Start a segment at copied video's frame `at`, at `time`, a keyframe
+    /// if `key`, as a scan reads it for segments `target` long: whether it
+    /// did.
+    fn frame(&mut self, at: i64, time: f64, key: bool, target: f64) -> bool {
+        if key {
+            self.cut_at(at, time, target)
+        } else {
+            self.force_at(at, time, target * LONGEST_COPIED)
+        }
+    }
 }
 
 /// The segments for `plan`, each about `target` seconds long: copied
@@ -509,12 +520,7 @@ fn scan(
         let mut found = lock(&cuts.found);
         found.read = time;
         let timeline = &mut found.timeline;
-        let cut = if packet.is_key() {
-            timeline.cut_at(at, time, target)
-        } else {
-            timeline.force_at(at, time, target * LONGEST_COPIED)
-        };
-        if cut {
+        if timeline.frame(at, time, packet.is_key(), target) {
             cuts.changed.notify_all();
         }
         if timeline.len() == MOST_SEGMENTS {
@@ -576,6 +582,9 @@ pub(crate) fn set_discard_all_but(input: &mut Input, keep: &[usize], none: bool)
     }
 }
 
+#[cfg(test)]
+#[path = "tests/segments_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/segments.rs"]
 mod tests;

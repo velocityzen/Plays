@@ -83,3 +83,75 @@ fn any_document_is_cues_in_order_each_shown_a_while(tc: TestCase) {
         }
     }
 }
+
+/// A piece of a document's body that shows much at once: a paragraph of
+/// words each shown from a time of its own, a long paragraph showing
+/// throughout as short ones come and go, or paragraphs overlapping, each
+/// from a time of its own; of a few or thousands, in seconds.
+#[hegel::composite]
+fn crowded(tc: &TestCase) -> String {
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(3000));
+    let word = tc.draw(gs::from_regex(r"[a-z]{1,8}").fullmatch(true));
+    let apart = tc.draw(gs::integers::<u32>().min_value(1).max_value(5));
+    match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => {
+            let spans: String = (0..count)
+                .map(|at| format!("<span begin='{}s'>{word}{at} </span>", at as u32 * apart))
+                .collect();
+            format!(
+                "<p begin='0s' end='{}s'>{spans}</p>",
+                count as u32 * apart + 1
+            )
+        }
+        1 => {
+            let long = word.repeat(tc.draw(gs::integers::<usize>().min_value(1).max_value(4000)));
+            let others: String = (0..count)
+                .map(|at| {
+                    let begin = at as u32 * apart;
+                    format!(
+                        "<p begin='{begin}s' end='{}s'>{word}{at}</p>",
+                        begin + apart
+                    )
+                })
+                .collect();
+            format!(
+                "<p begin='0s' end='{}s'>{long}</p>{others}",
+                count as u32 * apart
+            )
+        }
+        _ => (0..count)
+            .map(|at| {
+                let begin = at as u32 * apart;
+                format!(
+                    "<p begin='{begin}s' end='{}s'>{word}{at}</p>",
+                    2 * begin + apart
+                )
+            })
+            .collect(),
+    }
+}
+
+/// However much shows at once, what a document keeps of what it shows is
+/// within a multiple of what's read of it, its text and its runs, or a
+/// megabyte; and it shows from its first moment as it would.
+#[hegel::test(test_cases = 40)]
+fn what_a_document_shows_is_kept_in_proportion_to_it(tc: TestCase) {
+    let pieces = tc.draw(gs::vecs(crowded()).min_size(1).max_size(3));
+    let document = format!(
+        "<tt xmlns='http://www.w3.org/ns/ttml'><body>{}</body></tt>",
+        pieces.concat()
+    );
+    let (_, builder) = build(document.as_bytes()).expect("TTML");
+    let read = builder.text.len() + builder.runs.len() * size_of::<Span>();
+    let shown = Document::read(document.as_bytes()).expect("TTML");
+    let kept: usize = shown
+        .cues
+        .iter()
+        .flat_map(|cue| &cue.texts)
+        .map(|text| text.text.len() + text.spans.len() * size_of::<Span>())
+        .sum();
+    // Past the most, a moment more, no bigger than all that's read.
+    let most = (KEPT * read).max(KEPT_AT_LEAST) + read;
+    assert!(kept <= most, "{kept} kept of {read} read");
+    assert_eq!(shown.cues.first().map(|cue| cue.start), Some(0.0));
+}

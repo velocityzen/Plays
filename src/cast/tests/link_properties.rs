@@ -1,0 +1,65 @@
+use hegel::TestCase;
+use hegel::generators as gs;
+
+use super::*;
+
+/// Any number a device may send: of any bits, not a number, infinite, or
+/// past a clock's or a live stream's count, or near none.
+#[hegel::composite]
+fn any_number(tc: &TestCase) -> f64 {
+    match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => f64::from_bits(tc.draw(gs::integers::<u64>())),
+        1 => tc.draw(gs::floats::<f64>().allow_nan(true).allow_infinity(true)),
+        _ => tc.draw(gs::sampled_from(vec![
+            0.0,
+            -0.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            LONGEST,
+            LONGEST.next_up(),
+            1.7e9,
+            1e19,
+        ])),
+    }
+}
+
+/// Whatever numbers a Chromecast, DLNA renderer or AirPlay receiver says,
+/// where it is is taken to be from none to a hundred years in, and how
+/// long its media is as none or as long; numbers there taken as said.
+#[hegel::test]
+fn any_numbers_a_device_says_are_taken_within_reason(tc: TestCase) {
+    let (position, duration) = (tc.draw(any_number()), tc.draw(gs::optional(any_number())));
+    let state = tc.draw(gs::sampled_from(vec![
+        State::Buffering,
+        State::Playing,
+        State::Paused,
+        State::Ended,
+    ]));
+    let said = Status {
+        state,
+        position,
+        at: None,
+        duration,
+    };
+    let taken = in_reason(said);
+    assert!(
+        (0.0..=LONGEST).contains(&taken.position),
+        "{position} as {}",
+        taken.position
+    );
+    assert!(
+        taken
+            .duration
+            .is_none_or(|taken| (0.0..=LONGEST).contains(&taken)),
+        "{duration:?}"
+    );
+    let reasonable = |time: f64| (0.0..=LONGEST).contains(&time);
+    if reasonable(position) {
+        assert_eq!(taken.position.to_bits(), position.to_bits());
+    }
+    assert_eq!(taken.duration, duration.filter(|&time| reasonable(time)));
+    assert_eq!(taken.state, state);
+}

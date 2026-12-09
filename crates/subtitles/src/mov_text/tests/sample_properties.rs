@@ -89,3 +89,77 @@ fn any_bytes_are_a_sample_but_too_few_for_its_length(tc: TestCase) {
         assert_eq!(pair[0].1, Some(pair[1].0));
     }
 }
+
+/// A range of characters, as boxes hold one.
+fn range(first: u16, past: u16) -> Vec<u8> {
+    [first.to_be_bytes(), past.to_be_bytes()].concat()
+}
+
+/// However many karaoke events, links and blinking ranges a sample has,
+/// thousands where few are read, and however long it shows, it shows no
+/// more texts than its first karaoke events and its blinking come to, a
+/// few more, each no more than its text.
+#[hegel::test(test_cases = 40)]
+fn a_sample_shows_no_more_than_its_text_a_few_times_over(tc: TestCase) {
+    let letters = tc.draw(gs::integers::<u16>().min_value(1).max_value(400));
+    let text = tc
+        .draw(gs::from_regex(r"[a-z ]{1,4}").fullmatch(true))
+        .repeat(usize::from(letters))
+        .chars()
+        .take(usize::from(letters))
+        .collect::<String>();
+    let length = u16::try_from(text.len()).unwrap();
+    let within = |n: u16| (n % length, n % length + 1);
+    let mut boxes: Vec<(&[u8; 4], Vec<u8>)> = Vec::new();
+    let events = tc.draw(gs::integers::<u16>().max_value(4000));
+    if events > 0 {
+        let step = tc.draw(gs::integers::<u32>().min_value(1).max_value(1000));
+        let sung = (0..events).flat_map(|n| {
+            let (first, past) = within(n);
+            [
+                &((u32::from(n) + 1) * step).to_be_bytes()[..],
+                &range(first, past),
+            ]
+            .concat()
+        });
+        let krok = [&0_u32.to_be_bytes()[..], &events.to_be_bytes()]
+            .concat()
+            .into_iter()
+            .chain(sung)
+            .collect();
+        boxes.push((b"krok", krok));
+    }
+    for n in 0..tc.draw(gs::integers::<u16>().max_value(600)) {
+        let (first, past) = within(n);
+        boxes.push((
+            b"href",
+            [&range(first, past)[..], &[1], b"a", &[0]].concat(),
+        ));
+    }
+    for n in 0..tc.draw(gs::integers::<u16>().max_value(600)) {
+        let (first, past) = within(n);
+        boxes.push((b"blnk", range(first, past)));
+    }
+    let sample = mov_text_sample(&text, &boxes);
+    let lasting = tc.draw(gs::floats::<f64>().min_value(0.001).max_value(1e6));
+    let mut shown = Vec::new();
+    Sample::read(&sample).unwrap().shows(
+        &Entry::default(),
+        (0.0, Some(lasting)),
+        0.001,
+        |_, _, text| shown.push((text.text.len(), text.spans.len())),
+    );
+    let most = MOST_EVENTS + BLINKS as usize + 2;
+    assert!(
+        shown.len() <= most,
+        "{} texts of {events} events",
+        shown.len()
+    );
+    for (bytes, spans) in shown {
+        assert!(
+            bytes <= text.len() && spans <= text.len(),
+            "{bytes}, {spans} of {}",
+            text.len()
+        );
+    }
+}

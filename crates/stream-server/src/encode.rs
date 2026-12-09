@@ -819,6 +819,9 @@ impl AudioEncoder {
 }
 
 #[cfg(test)]
+#[path = "tests/encode_properties.rs"]
+mod properties;
+#[cfg(test)]
 #[path = "tests/encode.rs"]
 pub(crate) mod tests;
 

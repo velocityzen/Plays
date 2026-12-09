@@ -846,6 +846,9 @@ fn coalesce(commands: Vec<Command>) -> Vec<Command> {
 }
 
 #[cfg(test)]
+#[path = "tests/link_properties.rs"]
+mod properties;
+#[cfg(test)]
 #[path = "tests/link.rs"]
 mod tests;
 

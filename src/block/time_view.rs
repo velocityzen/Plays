@@ -264,5 +264,8 @@ fn set(key: &str, value: Value, cx: &mut App) {
 }
 
 #[cfg(test)]
+#[path = "tests/time_view_properties.rs"]
+mod properties;
+#[cfg(test)]
 #[path = "tests/time_view.rs"]
 mod tests;
