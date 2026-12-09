@@ -445,6 +445,45 @@ fn another_users_folder_isnt_used() {
     assert!(!path.exists());
 }
 
+/// The lock beside the socket at `path`, made and held, as by another
+/// Plays taking the socket.
+fn held_by_another(path: &Path) -> fs::File {
+    made_private(folder(path)).unwrap();
+    let lock = held_open(&path.with_file_name(LOCK)).unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+/// Another Plays holding the lock is waited for as it takes the socket,
+/// but one holding it longer than it takes, stopped, say, no longer: the
+/// socket isn't taken, and why is said.
+#[test]
+fn a_plays_holding_the_lock_is_waited_for_but_not_for_ever() {
+    let path = socket("lock-held");
+    let lock = held_by_another(&path);
+    let start = Instant::now();
+    let Err(err) = claim(&path) else {
+        panic!("taken while another held the lock")
+    };
+    let took = start.elapsed();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+    assert!(err.to_string().contains(LOCK), "{err}");
+    assert!(took >= LOCK_WAIT && took < LOCK_WAIT * 3, "{took:?}");
+    assert!(!path.exists(), "not taken");
+
+    let letting_go = thread::spawn(move || {
+        thread::sleep(LOCK_WAIT / 2);
+        lock.unlock().unwrap();
+    });
+    let start = Instant::now();
+    assert!(
+        matches!(claim(&path), Ok(Claimed::Ours(_))),
+        "taken once let go"
+    );
+    assert!(start.elapsed() >= LOCK_WAIT / 2, "waited for it");
+    letting_go.join().unwrap();
+}
+
 #[test]
 fn a_lock_that_is_a_link_isnt_followed() {
     let path = socket("linked");

@@ -25,6 +25,8 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt,
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub use protocol::Heard;
 pub use server::{NotListening, serve};
@@ -42,6 +44,18 @@ const NAME: &str = "plays.sock";
 /// What `claim` holds while it looks, so two Plays starting at once don't
 /// both take the socket.
 const LOCK: &str = "plays.lock";
+
+/// How long to wait for another Plays to let go of `LOCK`: one holds it
+/// no longer than taking or removing the socket takes, but for one
+/// stopped as it did, a `plays FILE` suspended with Ctrl-Z, say. Quitting,
+/// or turning control from the command line on, waits no longer.
+#[cfg(not(test))]
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+
+/// How often to try `LOCK` again while another holds it.
+const LOCK_POLL: Duration = Duration::from_millis(10);
 
 /// What a Plays holds as long as it listens on the socket: while it's
 /// held, one runs.
@@ -237,11 +251,27 @@ fn made_private(folder: &Path) -> io::Result<()> {
 }
 
 /// The lock beside the socket at `path`, taken: while it's held, no other
-/// Plays takes or removes the socket.
+/// Plays takes or removes the socket. Another holding it longer than
+/// `LOCK_WAIT` is waited for no longer (`TimedOut`).
 fn locked(path: &Path) -> io::Result<File> {
     let lock = held_open(&folder(path).join(LOCK))?;
-    lock.lock()?;
-    Ok(lock)
+    let until = Instant::now() + LOCK_WAIT;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => thread::sleep(LOCK_POLL),
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "another process has held {LOCK} for {LOCK_WAIT:?}: a plays stopped \
+                         with Ctrl-Z, say"
+                    ),
+                ));
+            }
+            Err(TryLockError::Error(err)) => return Err(err),
+        }
+    }
 }
 
 /// The lock at `path`, made if it isn't there, to take: opened as it is,

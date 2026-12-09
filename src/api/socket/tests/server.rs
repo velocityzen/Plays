@@ -107,6 +107,37 @@ fn closing_the_socket_waits_for_a_plays_looking_at_it() {
     assert!(!path.exists(), "then removed");
 }
 
+/// Closing waits no longer than it may for another Plays holding the lock,
+/// stopped as it took it, say: the socket's left for the next Plays to
+/// take over, as one a Plays that crashed left.
+#[test]
+fn closing_waits_no_longer_than_it_may_for_a_plays_holding_the_lock() {
+    let path = crate::api::socket::tests::socket("close-stopped");
+    let (messages, _received) = unbounded();
+    let mut socket = Socket {
+        path: path.clone(),
+        messages,
+        last: Arc::default(),
+        seats: Arc::default(),
+        taken: None,
+    };
+    assert_eq!(socket.claim(), None, "taken");
+    let lock = std::fs::File::open(path.with_file_name(super::super::LOCK)).unwrap();
+    lock.lock().unwrap();
+    let start = std::time::Instant::now();
+    let taking = socket.close().expect("it was taken");
+    let took = start.elapsed();
+    assert!(took >= super::super::LOCK_WAIT, "it waited {took:?}");
+    assert!(took < super::super::LOCK_WAIT * 3, "it waited {took:?}");
+    taking.join().unwrap();
+    assert!(path.exists(), "the socket left");
+    drop(lock);
+    assert!(
+        matches!(super::super::claim(&path), Ok(Claimed::Ours(_))),
+        "taken over by the next Plays"
+    );
+}
+
 #[test]
 fn closing_the_socket_stops_the_thread_taking_clients() {
     let path = crate::api::socket::tests::socket("close");
