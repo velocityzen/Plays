@@ -1,7 +1,9 @@
 # What cargo-deny holds the locked crates to: `cargo deny check advisories`,
 # no crate with a vulnerability RustSec knows of, or unsound or unmaintained,
-# but those listed here, each with why it can't reach Plays. script/check
-# and the Advisories workflow run it.
+# but those listed here, each with why it can't reach Plays, which
+# script/check and the Advisories workflow run; and `cargo deny check
+# licenses`, every crate under a license allowed here, which script/check
+# runs.
 
 [graph]
 all-features = true
@@ -9,6 +11,31 @@ all-features = true
 [advisories]
 ignore = [
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 multiplies wrong only on its AVX-512 backend, which it picks only built on nightly; Plays is built on stable (rust-toolchain.toml), and ed25519-dalek 2 holds it at 4" },
+]
+
+# The licenses Plays, MIT, can be built with: permissive ones, and MPL-2.0,
+# whose files stay under it. No GPL or LGPL: a crate offering one of them
+# besides one of these is taken under this one.
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "NCSA",
+    "Unicode-3.0",
+    "Unlicense",
+    "WTFPL",
+    "Zlib",
 ]
 
 # A crate locked at more than one version is told, so it's seen, but

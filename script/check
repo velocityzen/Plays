@@ -5,9 +5,9 @@
 # workspace's tests, the tools' among them, no crate a future
 # Rust rejects, gpui built for Linux (on macOS, when that target and a C
 # compiler for it are installed), and no locked crate with an advisory
-# against it (cargo-deny, deny.toml), failing where cargo-deny isn't
-# installed; how many crates are locked at more than one version is told,
-# failing nothing. Runs them all, then exits non-zero if any failed.
+# against it, nor under a license deny.toml doesn't allow (cargo-deny),
+# failing where cargo-deny isn't installed; how many crates are locked at
+# more than one version is told, failing nothing. Runs them all, then exits non-zero if any failed.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 failed=()
@@ -59,12 +59,13 @@ if [ "$(uname)" = Darwin ]; then
 fi
 if command -v cargo-deny >/dev/null; then
     check cargo deny check advisories
+    check cargo deny check licenses
     duplicated=$(cargo deny check --hide-inclusion-graph bans 2>&1 |
         grep -c '^warning\[duplicate\]')
     echo "== $duplicated crates locked at more than one version: cargo deny check bans"
 else
-    echo "== advisories: cargo-deny isn't installed: brew install cargo-deny, or cargo install --locked cargo-deny"
-    failed+=("advisories")
+    echo "== advisories and licenses: cargo-deny isn't installed: brew install cargo-deny, or cargo install --locked cargo-deny"
+    failed+=("advisories and licenses")
 fi
 if [ ${#failed[@]} -gt 0 ]; then
     printf 'failed: %s\n' "${failed[@]}"
