@@ -1,6 +1,8 @@
 //! Markdown, as release notes are written, drawn: headings, paragraphs,
 //! lists, block quotes, code blocks and rules; in them strong, emphasis,
-//! struck-through and code text, and links, which open. HTML is left out,
+//! struck-through and code text, and links to `https` pages, which open:
+//! one going anywhere else shows as its text, as what it would open, a
+//! script, a file or another app, isn't a page to read. HTML is left out,
 //! and an image shows as its text.
 
 use std::ops::Range;
@@ -97,8 +99,9 @@ struct Parsing {
     strong: usize,
     emphasis: usize,
     struck: usize,
-    /// Each link it's in: where its run starts, and where it goes.
-    links: Vec<(usize, String)>,
+    /// Each link it's in: where its run starts, and where it goes, if it
+    /// opens.
+    links: Vec<(usize, Option<String>)>,
 }
 
 impl Parsing {
@@ -165,7 +168,8 @@ impl Parsing {
             Tag::Strikethrough => self.struck += 1,
             Tag::Link { dest_url, .. } => {
                 let at = self.text.as_ref().map_or(0, |text| text.text.len());
-                self.links.push((at, dest_url.to_string()));
+                let opens = opens(&dest_url).then(|| dest_url.to_string());
+                self.links.push((at, opens));
             }
             _ => {}
         }
@@ -208,7 +212,7 @@ impl Parsing {
             TagEnd::Emphasis => self.emphasis = self.emphasis.saturating_sub(1),
             TagEnd::Strikethrough => self.struck = self.struck.saturating_sub(1),
             TagEnd::Link => {
-                if let (Some((start, url)), Some(text)) = (self.links.pop(), &mut self.text)
+                if let (Some((start, Some(url))), Some(text)) = (self.links.pop(), &mut self.text)
                     && start < text.text.len()
                 {
                     text.links.push((start..text.text.len(), url));
@@ -225,7 +229,7 @@ impl Parsing {
             emphasis: self.emphasis > 0,
             struck: self.struck > 0,
             code: false,
-            link: !self.links.is_empty(),
+            link: self.links.iter().any(|(_, url)| url.is_some()),
         };
     }
 
@@ -330,6 +334,11 @@ fn render_block(block: &Block, id: SharedString, theme: &Theme) -> AnyElement {
             .into_any_element(),
         Block::Rule => div().h(px(1.0)).bg(theme.border).into_any_element(),
     }
+}
+
+/// Whether a link to `url` opens: an `https` page's.
+fn opens(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| url.scheme() == "https")
 }
 
 /// A block's text, each run as it looks, its links opening once clicked.

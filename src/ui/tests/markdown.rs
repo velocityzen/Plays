@@ -116,6 +116,38 @@ fn links_open_where_they_go() {
     );
 }
 
+/// A link opens only an `https` page, however its scheme's written; one
+/// going anywhere else, a script, a file, another app, a page over plain
+/// HTTP or one with no scheme, is its text, though what else it looks
+/// like stays.
+#[test]
+fn only_links_to_https_pages_open() {
+    for url in ["HTTPS://Example.com/notes", "https://example.com"] {
+        let text = paragraph(&format!("See [the notes]({url})."));
+        assert_eq!(text.links, [(4..13, url.to_owned())], "{url}");
+    }
+    let text = paragraph("See <https://example.com/notes>.");
+    assert_eq!(text.links.len(), 1, "an autolink");
+    for url in [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "smb://host/share",
+        "mailto:someone@example.com",
+        "http://example.com/notes",
+        "notes.html",
+        "//example.com/notes",
+    ] {
+        let text = paragraph(&format!("See [the **notes**]({url}) now."));
+        assert_eq!(text.text, "See the notes now.", "{url}");
+        assert_eq!(text.links, [], "{url}");
+        let strong = Look {
+            strong: true,
+            ..Look::default()
+        };
+        assert_eq!(text.runs, [(8..13, strong)], "{url}: not shown as a link");
+    }
+}
+
 #[test]
 fn lists_go_in_and_are_numbered() {
     let blocks = parse("- one\n- two\n  1. first\n  2. second\n- three\n\n3. three\n4. four");
