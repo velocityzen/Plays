@@ -1752,3 +1752,43 @@ fn as_a_process_of_its_own_it_prints_and_exits_as_it_says(cx: &mut TestAppContex
     let (status, _, err) = another_process(&mut cx, &path, &["window", "frob"]);
     assert_eq!(status, Some(2), "{err}");
 }
+
+#[test]
+fn the_settings_the_command_line_reads_are_settings() {
+    let known = serde_json::to_value(crate::settings::Settings::default()).unwrap();
+    for key in SETTINGS.iter().chain(screenshot::SETTINGS) {
+        assert!(known.get(key).is_some(), "{key} is a setting");
+    }
+}
+
+#[test]
+fn a_screenshot_reads_how_it_looks_as_the_app_has_it() {
+    use crate::settings::{ScreenshotFormat, Settings};
+    let folder = Folder::for_test("cli-screenshot-settings");
+    let mut saved = Settings {
+        tone_mapping: crate::media::picture::Tone::Curve(::hdr::ToneCurve::ALL[1]),
+        sdr_gamma: 1.1,
+        hdr_gamma: 0.9,
+        master_volume: 0.5,
+        command_line_control: true,
+        ..Settings::default()
+    };
+    saved.screenshots.format = ScreenshotFormat::Jpeg;
+    let path = folder.file("settings.json").unwrap();
+    crate::files::write_whole(&path, saved.to_json().as_bytes()).unwrap();
+    let read = Settings::load_only(&folder, screenshot::SETTINGS);
+    assert_eq!(
+        read,
+        Settings {
+            screenshots: saved.screenshots.clone(),
+            tone_mapping: saved.tone_mapping,
+            sdr_gamma: 1.1,
+            hdr_gamma: 0.9,
+            ..Settings::default()
+        },
+        "those, not the rest"
+    );
+    let read = Settings::load_only(&folder, SETTINGS);
+    assert!(read.command_line_control);
+    assert_eq!(read.master_volume, Settings::default().master_volume);
+}

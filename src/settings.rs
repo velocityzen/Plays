@@ -803,6 +803,22 @@ impl Settings {
         settings
     }
 
+    /// The settings `keys` name, at the top of the file in `folder`, read
+    /// as `load` reads them, and the rest as Plays starts them out: for
+    /// the command line, which needs few of them, and leaves the file as
+    /// it is, however it reads.
+    pub fn load_only(folder: &Folder, keys: &[&str]) -> Self {
+        let Some(bytes) = folder.file(FILE).and_then(|path| std::fs::read(path).ok()) else {
+            return Self::default();
+        };
+        let Ok(Value::Object(mut fields)) = serde_json::from_str(&String::from_utf8_lossy(&bytes))
+        else {
+            return Self::default();
+        };
+        fields.retain(|key, _| keys.contains(&key.as_str()));
+        leniently(fields).0
+    }
+
     /// Save them in the app's folder, soon, off the UI thread, as a full
     /// flush can take a while: several saves in a row are written once.
     pub fn save(&self, cx: &mut App) {
@@ -901,65 +917,115 @@ impl Settings {
     }
 }
 
-/// `fields` laid over `T` as it starts out, a value at a time, each kept
-/// only if `T` still reads with it; and where those it couldn't keep were.
+/// `fields` laid over `T` as it starts out, each value kept only if `T`
+/// still reads with it; and where those it couldn't keep were, in the
+/// order they come. All at once first, as a file is mostly read whole:
+/// only where that won't read, in halves, down to a value at a time.
 fn leniently<T: Default + Serialize + DeserializeOwned>(
     fields: Map<String, Value>,
 ) -> (T, Vec<String>) {
     let mut read = serde_json::to_value(T::default()).unwrap_or_default();
+    let mut values = Vec::new();
+    if let Some(known) = read.as_object() {
+        laid(known, &[], fields, &mut values);
+    }
     let mut unread = Vec::new();
-    lay_over::<T>(&mut read, &mut Vec::new(), fields, &mut unread);
-    (serde_json::from_value(read).unwrap_or_default(), unread)
+    lay_over::<T>(&mut read, values, &mut unread);
+    (T::deserialize(&read).unwrap_or_default(), unread)
 }
 
-/// Lay `fields` over the object at `path` in `root`, into objects there
-/// too, putting back what was there wherever `T` can't read the whole with
-/// the value laid over it (`reads_whole`).
-fn lay_over<T: Serialize + DeserializeOwned>(
-    root: &mut Value,
-    path: &mut Vec<String>,
-    fields: Map<String, Value>,
-    unread: &mut Vec<String>,
-) {
-    for (key, value) in fields {
-        let Some(here) = object_at(root, path) else {
+/// A value of the file, where it goes; once laid over, what was there,
+/// to put back.
+struct Laid {
+    path: Vec<String>,
+    key: String,
+    value: Option<Value>,
+}
+
+impl Laid {
+    /// Swap it with what's at its place in `root`: twice, as it was.
+    fn swap(&mut self, root: &mut Value) {
+        let Some(here) = object_at(root, &self.path) else {
             return;
         };
-        let into = matches!(here.get(&key), Some(Value::Object(_)));
-        match value {
-            Value::Object(inner) if into => {
-                path.push(key);
-                lay_over::<T>(root, path, inner, unread);
-                path.pop();
+        self.value = match self.value.take() {
+            Some(value) => here.insert(self.key.clone(), value),
+            None => here.remove(&self.key),
+        };
+    }
+
+    /// Where it is, as its keys joined by dots.
+    fn at(&self) -> String {
+        let mut at = self.path.join(".");
+        if !at.is_empty() {
+            at.push('.');
+        }
+        at + &self.key
+    }
+}
+
+/// Each value of `fields`, at `path`, into `values`: going into those
+/// objects `known`, what's at `path` as `T` starts out, has too.
+fn laid(
+    known: &Map<String, Value>,
+    path: &[String],
+    fields: Map<String, Value>,
+    values: &mut Vec<Laid>,
+) {
+    for (key, value) in fields {
+        match (value, known.get(&key)) {
+            (Value::Object(inner), Some(Value::Object(known))) => {
+                laid(known, &[path, &[key]].concat(), inner, values);
             }
-            value => {
-                let before = here.insert(key.clone(), value);
-                if reads_whole::<T>(root) {
-                    continue;
-                }
-                if let Some(here) = object_at(root, path) {
-                    match before {
-                        Some(before) => here.insert(key.clone(), before),
-                        None => here.remove(&key),
-                    };
-                }
-                let mut at = path.join(".");
-                if !at.is_empty() {
-                    at.push('.');
-                }
-                unread.push(at + &key);
-            }
+            (value, _) => values.push(Laid {
+                path: path.to_vec(),
+                key,
+                value: Some(value),
+            }),
         }
     }
+}
+
+/// Lay `values` over `root`, keeping them if `T` reads the whole with
+/// them (`reads_whole`), else each half on its own, down to one alone,
+/// which is put back and noted in `unread`.
+fn lay_over<T: Serialize + DeserializeOwned>(
+    root: &mut Value,
+    mut values: Vec<Laid>,
+    unread: &mut Vec<String>,
+) {
+    if values.is_empty() {
+        return;
+    }
+    values.iter_mut().for_each(|value| value.swap(root));
+    if reads_whole::<T>(root) {
+        return;
+    }
+    values.iter_mut().rev().for_each(|value| value.swap(root));
+    if let [one] = values.as_slice() {
+        unread.push(one.at());
+        return;
+    }
+    let second = values.split_off(values.len() / 2);
+    lay_over::<T>(root, values, unread);
+    lay_over::<T>(root, second, unread);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times `reads_whole` read something, on this thread.
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether `T` reads `value`, and reads again what it writes of it: a
 /// number too big for its setting reads as infinity, which JSON can't hold.
 fn reads_whole<T: Serialize + DeserializeOwned>(value: &Value) -> bool {
-    serde_json::from_value::<T>(value.clone())
+    #[cfg(test)]
+    READS.with(|reads| reads.set(reads.get() + 1));
+    T::deserialize(value)
         .ok()
         .and_then(|read| serde_json::to_value(read).ok())
-        .is_some_and(|written| serde_json::from_value::<T>(written).is_ok())
+        .is_some_and(|written| T::deserialize(&written).is_ok())
 }
 
 fn object_at<'a>(root: &'a mut Value, path: &[String]) -> Option<&'a mut Map<String, Value>> {

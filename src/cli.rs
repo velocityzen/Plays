@@ -86,13 +86,17 @@ pub fn wanted(args: &[OsString]) -> bool {
         || (word && !Path::new(first).exists())
 }
 
+/// The settings the command line reads, all it needs of them.
+const SETTINGS: &[&str] = &["command_line_control"];
+
 /// Run the command line `args` asks for, as this process: on the socket
 /// Plays answers on, starting it if need be and control from the command
 /// line is on, reading stdin, printing to stdout and stderr. Its exit
 /// status.
 pub fn main(args: Vec<OsString>) -> u8 {
     let start = client::start_plays;
-    let control = crate::settings::Settings::load(&Folder::app()).command_line_control;
+    let control =
+        crate::settings::Settings::load_only(&Folder::app(), SETTINGS).command_line_control;
     let unanswered = if control {
         Unanswered::Starts(&start)
     } else {

@@ -591,3 +591,105 @@ fn scaling_is_kept_as_fit_or_fill_as_the_commands_say_and_not_as_it_was() {
     );
     assert!(kept_aside(&path).is_some(), "the file kept");
 }
+
+/// What `read` gives, and how many times it read something whole.
+fn reads<R>(read: impl FnOnce() -> R) -> (R, usize) {
+    let before = READS.with(std::cell::Cell::get);
+    let read = read();
+    (read, READS.with(std::cell::Cell::get) - before)
+}
+
+/// Fields of keys Settings doesn't have, as from another app or a later
+/// Plays: `count` of them.
+fn unknown(count: usize) -> Map<String, Value> {
+    (0..count)
+        .map(|i| (format!("unknown_{i}"), Value::from(i)))
+        .collect()
+}
+
+#[test]
+fn a_file_that_reads_whole_is_read_at_once() {
+    let mut saved = Settings {
+        master_volume: 0.5,
+        theme: ThemeMode::Dark,
+        ..Settings::default()
+    };
+    saved.subtitles.size = 1.5;
+    let path = file("whole", &saved.to_json());
+    let (settings, read) = reads(|| Settings::load_from(&path));
+    assert_eq!(settings, saved);
+    assert_eq!(read, 1);
+    assert_eq!(kept_aside(&path), None);
+    // Keys it doesn't know too, however many.
+    let mut fields = unknown(2000);
+    fields.insert("master_volume".into(), Value::from(0.5));
+    let ((settings, unread), read) = reads(|| leniently::<Settings>(fields));
+    assert_eq!((read, unread.len()), (1, 0));
+    assert_eq!(settings.master_volume, 0.5);
+}
+
+#[test]
+fn values_it_cant_take_are_found_in_halves_the_rest_kept() {
+    let mut fields = unknown(1000);
+    fields.insert("master_volume".into(), Value::from(0.5));
+    fields.insert("theme".into(), Value::from("purple"));
+    fields.insert(
+        "subtitles".into(),
+        serde_json::json!({ "size": 1.5, "color": 7 }),
+    );
+    let ((settings, unread), read) = reads(|| leniently::<Settings>(fields));
+    assert_eq!(unread, ["theme", "subtitles.color"], "in the file's order");
+    let default = Settings::default();
+    assert_eq!(
+        (settings.master_volume, settings.subtitles.size),
+        (0.5, 1.5)
+    );
+    assert_eq!(settings.theme, default.theme);
+    assert_eq!(settings.subtitles.color, default.subtitles.color);
+    // Each of the two down ten halvings of 1004 values, two reads a step,
+    // not a read a value.
+    assert!(read <= 1 + 2 * 2 * 10, "{read} reads");
+}
+
+#[test]
+fn reading_only_some_settings_reads_those_as_a_load_does() {
+    let folder = Folder::for_test("settings-only");
+    let path = folder.file(FILE).unwrap();
+    let text = r#"{
+        "command_line_control": true,
+        "master_volume": 0.5,
+        "screenshots": { "format": "jpeg" }
+    }"#;
+    files::write_whole(&path, text.as_bytes()).unwrap();
+    let only = Settings::load_only(&folder, &["command_line_control", "screenshots"]);
+    assert!(only.command_line_control);
+    assert_eq!(only.screenshots.format, ScreenshotFormat::Jpeg);
+    assert_eq!(
+        only.master_volume,
+        Settings::default().master_volume,
+        "not named"
+    );
+    assert_eq!(Settings::load_only(&folder, &[]), Settings::default());
+}
+
+#[test]
+fn reading_only_some_settings_leaves_a_file_it_cant_read_as_it_is() {
+    let folder = Folder::for_test("settings-only-bad");
+    let path = folder.file(FILE).unwrap();
+    let keys = ["command_line_control", "screenshots"];
+    // A value it can't take: as Plays starts it out, the rest read.
+    let text = r#"{ "command_line_control": "yes", "screenshots": { "format": "jpeg" } }"#;
+    files::write_whole(&path, text.as_bytes()).unwrap();
+    let only = Settings::load_only(&folder, &keys);
+    assert!(!only.command_line_control);
+    assert_eq!(only.screenshots.format, ScreenshotFormat::Jpeg);
+    for text in [text, r#"{ "command_line_control": true, "the"#, "[true]"] {
+        files::write_whole(&path, text.as_bytes()).unwrap();
+        let only = Settings::load_only(&folder, &keys);
+        assert!(!only.command_line_control, "{text}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text, "left as it is");
+        assert_eq!(kept_aside(&path), None, "not kept aside");
+    }
+    fs::remove_file(&path).unwrap();
+    assert_eq!(Settings::load_only(&folder, &keys), Settings::default());
+}

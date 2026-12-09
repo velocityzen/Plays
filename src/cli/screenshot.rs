@@ -37,10 +37,14 @@ enum Destination {
     Folder(PathBuf),
 }
 
+/// The settings a screenshot reads, all it needs of them: as the app
+/// saves one, how it looks.
+pub(super) const SETTINGS: &[&str] = &["screenshots", "tone_mapping", "sdr_gamma", "hdr_gamma"];
+
 /// Save the frame `asked` names, then print the file written to `out`, as
 /// JSON if `json`, or why not to `err`.
 pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: Asked) -> Done {
-    let settings = Settings::load(&Folder::app());
+    let settings = Settings::load_only(&Folder::app(), SETTINGS);
     let (into, format) = into(asked.output, settings.screenshots.format)?;
     // Settings keep HDR only in a PNG, as the app does.
     let keep_hdr = asked.keep_hdr.unwrap_or(
