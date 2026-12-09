@@ -532,6 +532,7 @@ fn reading_as(
         language: None,
         reading: Reading::read_by(read),
         stop: Arc::default(),
+        delayed: Mutex::default(),
     }));
     state
 }
@@ -550,6 +551,163 @@ fn served_text(state: &CastState, name: &str) -> String {
 fn said(start: f64, end: f64, text: &str) -> (f64, Option<f64>, Vec<::subtitles::Text>) {
     let text = ::subtitles::text::parse_plain(text).unwrap();
     (start, Some(end), vec![text])
+}
+
+/// A name is found once for each key, no more than the most kept at
+/// once; one not found isn't kept, but looked for again.
+#[test]
+fn a_name_is_found_once_for_each_key() {
+    let names = Mutex::default();
+    let found = std::cell::Cell::new(0);
+    let name = |named: Option<&str>| {
+        found.set(found.get() + 1);
+        named.map(String::from)
+    };
+    assert_eq!(
+        named(&names, 1, || name(Some("avc1"))).as_deref(),
+        Some("avc1")
+    );
+    let again = named(&names, 1, || name(Some("other")));
+    assert_eq!(again.as_deref(), Some("avc1"), "kept");
+    assert_eq!(found.get(), 1);
+    assert_eq!(named(&names, 2, || name(None)), None);
+    let again = named(&names, 2, || name(Some("hvc1")));
+    assert_eq!(again.as_deref(), Some("hvc1"), "looked for again");
+    assert_eq!(found.get(), 3);
+    for key in 3..MOST_NAMED as u32 + 3 {
+        named(&names, key, || name(Some("x")));
+        assert!(lock(&names).len() <= MOST_NAMED);
+    }
+    let last = MOST_NAMED as u32 + 2;
+    assert_eq!(named(&names, last, || name(None)).as_deref(), Some("x"));
+}
+
+/// An encoded video's codec is named as it was named before for what it's
+/// encoded as, without opening an encoder; one no encoder names isn't
+/// named, nor kept; copied video isn't named.
+#[test]
+fn an_encoded_videos_codec_is_named_once_for_what_its_encoded_as() {
+    let plan = |bit_rate| VideoPlan::Encode {
+        stream: 0,
+        from: VideoCodec::H264,
+        to: VideoCodec::H264,
+        encoder: "an encoder there's none of",
+        width: 64,
+        height: 48,
+        ten_bit: false,
+        hdr: None,
+        bit_rate,
+        fitted: None,
+    };
+    let key = |bit_rate| {
+        let rate = Some((25_000, 1000));
+        (
+            "an encoder there's none of",
+            VideoCodec::H264,
+            (64, 48),
+            false,
+            bit_rate,
+            rate,
+        )
+    };
+    assert_eq!(encoded_video(&plan(1_234_567), Some(25.0)), None);
+    assert!(
+        !lock(named_codecs()).contains_key(&key(1_234_567)),
+        "not kept"
+    );
+
+    lock(named_codecs()).insert(key(7_654_321), "avc1.kept".into());
+    let named = encoded_video(&plan(7_654_321), Some(25.0));
+    assert_eq!(named.as_deref(), Some("avc1.kept"), "no encoder opened");
+    assert_eq!(
+        encoded_video(&plan(7_654_321), Some(30.0)),
+        None,
+        "another rate"
+    );
+    assert_eq!(encoded_video(&plan(7_654_322), Some(25.0)), None);
+    let copied = VideoPlan::Copy {
+        stream: 0,
+        codec: VideoCodec::H264,
+        dolby_vision: false,
+    };
+    assert_eq!(encoded_video(&copied, Some(25.0)), None);
+}
+
+/// Delayed cues are kept while what they're delayed from is what's read,
+/// delayed by as much, and delayed again once more's read or by another
+/// delay; with none, they're as read. What they're delayed from isn't
+/// held, so more's added to it in place.
+#[test]
+fn delayed_cues_are_delayed_again_only_once_others_are_read() {
+    let subtitles = Subtitles {
+        name: "Subtitles".into(),
+        language: None,
+        reading: Reading::read_by(|_| Ok(Vec::new())),
+        stop: Arc::default(),
+        delayed: Mutex::default(),
+    };
+    let cue = |start, end| Cue {
+        start,
+        end,
+        texts: Vec::new(),
+    };
+    let mut read = Arc::new(vec![cue(1.0, 2.0)]);
+    let once = subtitles.delayed(Arc::clone(&read), 0.5);
+    assert_eq!((once[0].start, once[0].end), (1.5, 2.5));
+    let again = subtitles.delayed(Arc::clone(&read), 0.5);
+    assert!(Arc::ptr_eq(&again, &once), "kept");
+    assert_eq!(Arc::strong_count(&read), 1, "what they're from not held");
+
+    Arc::make_mut(&mut read).push(cue(3.0, 4.0));
+    let more = subtitles.delayed(Arc::clone(&read), 0.5);
+    assert_eq!(more.len(), 2, "more read");
+    let earlier = subtitles.delayed(Arc::clone(&read), -1.5);
+    assert_eq!(
+        (earlier[0].start, earlier[0].end),
+        (0.0, 0.5),
+        "another delay"
+    );
+    let none = subtitles.delayed(Arc::clone(&read), 0.0);
+    assert!(Arc::ptr_eq(&none, &read), "none");
+    subtitles.stop.store(true, Ordering::Relaxed);
+}
+
+/// Subtitles served delayed are delayed once for as long as the same are
+/// read: the whole of them, twice, are the same, and kept.
+#[test]
+fn subtitles_served_delayed_are_delayed_once_while_the_same_are_read() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let state = reading_as(&cast, (vec![0.0, 1.0], 2.0), |reading| {
+        let mut gathered = subtitles::Gathered::handing_on(Some(reading));
+        gathered.take(said(0.2, 0.8, "One"));
+        Ok(gathered.cues())
+    });
+    let media = Arc::new(Media {
+        source: state.media.source.clone(),
+        info: state.media.info.clone(),
+        plan: state.media.plan.clone(),
+        kind: state.media.kind,
+        segment: state.media.segment,
+        subtitle_delay: 0.5,
+        hvcc: None,
+        text: None,
+    });
+    let delayed = cast_as(&state, media, Output::File(PathBuf::new()));
+    let subtitles = lock(&state.subtitles).clone();
+    lock(&delayed.subtitles).clone_from(&subtitles);
+    let first = served_text(&delayed, "subs.vtt");
+    assert!(first.contains("00:00:00.700 --> 00:00:01.300"), "{first}");
+    let kept = lock(&subtitles.as_ref().unwrap().delayed)
+        .as_ref()
+        .map(|kept| Arc::clone(&kept.cues));
+    assert!(kept.is_some(), "kept");
+    assert_eq!(served_text(&delayed, "subs.vtt"), first);
+    let still = lock(&subtitles.as_ref().unwrap().delayed)
+        .as_ref()
+        .map(|kept| Arc::clone(&kept.cues));
+    assert!(Arc::ptr_eq(&kept.unwrap(), &still.unwrap()), "delayed once");
+    state.close();
 }
 
 /// A segment's subtitles are served once they're read past its end,

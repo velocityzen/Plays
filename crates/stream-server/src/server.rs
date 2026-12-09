@@ -10,7 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, U
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::sync_channel;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ use crate::media::{self, MediaInfo, Source, StreamKind};
 use crate::mux::{Format, OFFSET};
 use crate::plan::{self, AudioPlan, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
-use crate::profile::{AudioCodec, Container, HLS_MIME, Profile, Segments};
+use crate::profile::{AudioCodec, Container, HLS_MIME, Profile, Segments, VideoCodec};
 use crate::subtitles::{self, Cue, Reading, SubtitleSource};
 use crate::text::{DrawnText, TextDrawing};
 use crate::{Error, hvcc, segments};
@@ -549,6 +549,41 @@ struct Subtitles {
     /// What stops reading them: set as others take their place, or the
     /// cast closes.
     stop: Arc<AtomicBool>,
+    /// The cues last delayed, delayed again only once others are read.
+    delayed: Mutex<Option<Delayed>>,
+}
+
+/// Cues delayed, and what from.
+struct Delayed {
+    /// The cues they were delayed from, held weakly: while they're read,
+    /// more are added to them in place where nothing else holds them.
+    from: Weak<Vec<Cue>>,
+    by: f64,
+    cues: Arc<Vec<Cue>>,
+}
+
+impl Subtitles {
+    /// `cues` delayed `delay` seconds: as they were last, if they're the
+    /// cues delayed then, by as much.
+    fn delayed(&self, cues: Arc<Vec<Cue>>, delay: f64) -> Arc<Vec<Cue>> {
+        if delay == 0.0 {
+            return cues;
+        }
+        let mut kept = lock(&self.delayed);
+        if let Some(kept) = &*kept
+            && std::ptr::eq(kept.from.as_ptr(), Arc::as_ptr(&cues))
+            && kept.by == delay
+        {
+            return Arc::clone(&kept.cues);
+        }
+        let delayed = Arc::new(subtitles::delayed(&cues, delay));
+        *kept = Some(Delayed {
+            from: Arc::downgrade(&cues),
+            by: delay,
+            cues: Arc::clone(&delayed),
+        });
+        delayed
+    }
 }
 
 impl CastState {
@@ -654,6 +689,7 @@ impl CastState {
             language,
             reading,
             stop,
+            delayed: Mutex::default(),
         }));
     }
 
@@ -843,8 +879,7 @@ impl CastState {
         }
         let delay = self.media.subtitle_delay;
         let delayed = |cues: Result<Arc<Vec<Cue>>, String>| match cues {
-            Ok(cues) if delay != 0.0 => Ok(Arc::new(subtitles::delayed(&cues, delay))),
-            Ok(cues) => Ok(cues),
+            Ok(cues) => Ok(subtitles.delayed(cues, delay)),
             Err(err) => {
                 log::warn!("can't serve subtitles: {err}");
                 Err(Response::status(500))
@@ -1094,8 +1129,51 @@ fn copied_video(
     }
 }
 
+/// What an encoded video's codec name is found by: its encoder, codec,
+/// size, depth, bit rate and frame rate.
+type Encoding = (
+    &'static str,
+    VideoCodec,
+    (u32, u32),
+    bool,
+    u64,
+    Option<(i32, i32)>,
+);
+
+/// The most encoded codecs' names kept, of every size and rate cast,
+/// forgotten all at once past it.
+const MOST_NAMED: usize = 64;
+
+/// The encoded codecs' names found so far.
+fn named_codecs() -> &'static Mutex<HashMap<Encoding, String>> {
+    static NAMED: OnceLock<Mutex<HashMap<Encoding, String>>> = OnceLock::new();
+    NAMED.get_or_init(Mutex::default)
+}
+
+/// What `key` is named, as `names` has it, or as `name` names it, and
+/// kept, if it does: looked for without `names` held, which it's kept in
+/// no more than `MOST_NAMED` of.
+fn named<K: std::hash::Hash + Eq>(
+    names: &Mutex<HashMap<K, String>>,
+    key: K,
+    name: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if let Some(named) = lock(names).get(&key) {
+        return Some(named.clone());
+    }
+    let named = name()?;
+    let mut names = lock(names);
+    if names.len() >= MOST_NAMED {
+        names.clear();
+    }
+    names.insert(key, named.clone());
+    Some(named)
+}
+
 /// An encoded video's codec as the master playlist names it: as the
-/// encoder's parameter sets name its profile and level.
+/// encoder's parameter sets name its profile and level, an encoder opened
+/// to find them once for what it's encoded as, as each takes a session of
+/// the hardware.
 fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
     let VideoPlan::Encode {
         to,
@@ -1123,9 +1201,15 @@ fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
         reshapes: false,
         global_header: true,
     };
-    VideoEncoder::open(&settings)
-        .ok()
-        .and_then(|encoder| playlist::video_codec(&encoder.parameters()))
+    let rate = settings
+        .frame_rate
+        .map(|rate| (rate.numerator(), rate.denominator()));
+    let key = (*encoder, *to, (*width, *height), *ten_bit, *bit_rate, rate);
+    named(named_codecs(), key, || {
+        VideoEncoder::open(&settings)
+            .ok()
+            .and_then(|encoder| playlist::video_codec(&encoder.parameters()))
+    })
 }
 
 /// What the master playlist says: bandwidth, codecs, size and rate.
