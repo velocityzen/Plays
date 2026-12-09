@@ -482,21 +482,38 @@ impl MacPlatform {
                 }
                 MenuItem::SystemMenu(OsMenu { name, menu_type }) => {
                     let item = NSMenuItem::new(nil).autorelease();
-                    let submenu = NSMenu::new(nil).autorelease();
-                    submenu.setDelegate_(delegate);
-                    item.setSubmenu_(submenu);
                     item.setTitle_(ns_string(name));
-
                     match menu_type {
-                        SystemMenuType::Services => {
-                            let app: id = msg_send![APP_CLASS, sharedApplication];
-                            app.setServicesMenu_(item);
-                        }
+                        SystemMenuType::Services => item.setSubmenu_(Self::services_menu()),
                     }
-
                     item
                 }
             }
+        }
+    }
+
+    /// Plays: the app's Services menu, one for as long as it runs, taken
+    /// out of the menu bar it was in for the one being set. AppKit keeps
+    /// the first it's given as the app's and fills another only as a copy
+    /// of it, measuring its rows while their icons change: the last were
+    /// a point high, squashed into one another, in every menu bar set
+    /// after the first.
+    unsafe fn services_menu() -> id {
+        unsafe {
+            let app: id = msg_send![APP_CLASS, sharedApplication];
+            let menu: id = msg_send![app, servicesMenu];
+            if menu.is_null() {
+                let menu = NSMenu::new(nil).autorelease();
+                app.setServicesMenu_(menu);
+                return menu;
+            }
+            let parent: id = msg_send![menu, supermenu];
+            if !parent.is_null() {
+                let index: NSInteger = msg_send![parent, indexOfItemWithSubmenu: menu];
+                let item: id = msg_send![parent, itemAtIndex: index];
+                let _: () = msg_send![item, setSubmenu: nil];
+            }
+            menu
         }
     }
 
@@ -1838,6 +1855,10 @@ impl UTType {
         self.0 as *mut _
     }
 }
+
+#[cfg(test)]
+#[path = "tests/platform.rs"]
+mod menu_tests;
 
 #[cfg(test)]
 mod tests {
