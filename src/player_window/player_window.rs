@@ -378,7 +378,7 @@ impl PlayerWindow {
 
     /// Take `gamma` as what it last applied to its blocks, so it isn't
     /// applied as Settings change to it.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(super) fn take_gamma_as_applied(&mut self, gamma: [f32; 2]) {
         self.gamma = gamma;
     }
