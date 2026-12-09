@@ -7,7 +7,8 @@
 //! an answer before it. A client that stops reading, with `OUTBOX`
 //! lines waiting for it, is cut off rather than kept in memory; one
 //! asking faster than the app takes it is read no further while `WAITING`
-//! of its lines wait for the app, its writes waiting in turn. As the
+//! of its lines wait for the app, its writes waiting in turn. Past
+//! `MOST_CLIENTS` connected, one more is told why, and shut out. As the
 //! app quits, each client is sent what it was told, the windows closing
 //! and `app.quit` among it, before its connection closes (`end_on_quit`).
 //! A connection ends both ways (`shutdown`), not only closed here: on
@@ -30,7 +31,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -58,8 +59,17 @@ const WAITING: usize = 64;
 pub(super) const LONGEST: u64 = 1 << 20;
 
 /// How long to wait before taking the next client, as taking the last
-/// failed: with no file descriptors left, say.
+/// failed: with no file descriptors left, say. And how long one shut out
+/// may take to be told why.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
+/// How many clients may be connected at once, each with two threads: a
+/// script leaking connections takes no more.
+#[cfg(not(test))]
+const MOST_CLIENTS: usize = 64;
+/// As many as a test runs command lines at once, and a few more.
+#[cfg(test)]
+const MOST_CLIENTS: usize = 8;
 
 /// How often the app, quitting, looks whether each client has been sent
 /// all it was told.
@@ -85,6 +95,8 @@ struct Socket {
     messages: UnboundedSender<Message>,
     /// The last client's number.
     last: Arc<AtomicU64>,
+    /// The clients connected, counted.
+    seats: Arc<Seats>,
     /// While it's taken: the thread taking clients.
     taken: Option<Taking>,
 }
@@ -116,12 +128,13 @@ impl Socket {
     fn take(&mut self, listener: Listener) -> Option<String> {
         let Listener { answering, held } = listener;
         let (last, messages) = (Arc::clone(&self.last), self.messages.clone());
+        let seats = Arc::clone(&self.seats);
         let taking = UnixStream::pair().and_then(|(wake, woken)| {
             // Not waiting for a client that went before it was taken.
             answering.listener.set_nonblocking(true)?;
             let thread = thread::Builder::new()
                 .name("plays-socket".into())
-                .spawn(move || accept(&answering, &woken, &last, &messages))?;
+                .spawn(move || accept(&answering, &woken, &last, &seats, &messages))?;
             Ok((wake, thread))
         });
         match taking {
@@ -153,6 +166,30 @@ impl Socket {
         drop(held);
         drop(looking);
         Some(thread)
+    }
+}
+
+/// The clients connected, counted by the thread taking them.
+#[derive(Default)]
+struct Seats(AtomicUsize);
+
+impl Seats {
+    /// A client's seat, unless `MOST_CLIENTS` have one.
+    fn take(self: &Arc<Self>) -> Option<Seat> {
+        let free = |taken: usize| (taken < MOST_CLIENTS).then_some(taken + 1);
+        self.0
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, free)
+            .ok()?;
+        Some(Seat(Arc::clone(self)))
+    }
+}
+
+/// A client's seat, given back as its connection's read no more.
+struct Seat(Arc<Seats>);
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -295,6 +332,7 @@ pub fn serve(path: PathBuf, listener: Option<Listener>, cx: &mut App) {
         path,
         messages,
         last: Arc::default(),
+        seats: Arc::default(),
         taken: None,
     };
     let why = match listener {
@@ -378,13 +416,15 @@ fn follow_control(socket: &Rc<RefCell<Socket>>, clients: &Clients, cx: &mut App)
     .detach();
 }
 
-/// Take each client that connects, numbering them on from `last`, until
-/// `woken` is written to or its other end goes, or the app stops
-/// listening. One of another user's is shut out.
+/// Take each client that connects, numbering them on from `last`, a seat
+/// each, until `woken` is written to or its other end goes, or the app
+/// stops listening. One of another user's is shut out, and one with no
+/// seat left, told why.
 fn accept(
     listener: &Answering,
     woken: &UnixStream,
     last: &AtomicU64,
+    seats: &Arc<Seats>,
     messages: &UnboundedSender<Message>,
 ) {
     loop {
@@ -419,8 +459,13 @@ fn accept(
             stream.shutdown(Shutdown::Both).ok();
             continue;
         }
+        let Some(seat) = seats.take() else {
+            log::warn!("shutting out a socket client: {MOST_CLIENTS} are connected");
+            shut_out(&stream);
+            continue;
+        };
         let client = last.fetch_add(1, Ordering::SeqCst) + 1;
-        match connect(client, stream, messages) {
+        match connect(client, stream, seat, messages) {
             Ok(()) => {}
             Err(err) if messages.is_closed() => {
                 log::debug!("the app has stopped answering on the socket: {err}");
@@ -429,6 +474,18 @@ fn accept(
             Err(err) => log::warn!("can't answer a socket client: {err}"),
         }
     }
+}
+
+/// Tell a client there's no seat for it, as an error answering no
+/// request, if it takes it in time, and close its connection.
+fn shut_out(stream: &UnixStream) {
+    let why =
+        format!("{MOST_CLIENTS} clients are connected to Plays: one has to go before another can");
+    let line = protocol::answer(&Value::Null, Err(Error::failed(why)));
+    stream.set_write_timeout(Some(ACCEPT_PAUSE)).ok();
+    let mut writing = stream;
+    writeln!(writing, "{line}").ok();
+    stream.shutdown(Shutdown::Both).ok();
 }
 
 /// Whether a client waits on `listener`, waiting till one does: false
@@ -460,15 +517,17 @@ fn ready(listener: &Answering, woken: &UnixStream) -> io::Result<bool> {
     }
 }
 
-/// Start reading what `client` asks and writing what it's told; one that
-/// can't be is shut out, and has left, if the app took it.
+/// Start reading what `client` asks and writing what it's told, in its
+/// `seat`; one that can't be is shut out, and has left, if the app took
+/// it.
 fn connect(
     client: ClientId,
     stream: UnixStream,
+    seat: Seat,
     messages: &UnboundedSender<Message>,
 ) -> io::Result<()> {
     let stream = Arc::new(stream);
-    let answering = start_answering(client, &stream, messages);
+    let answering = start_answering(client, &stream, seat, messages);
     if answering.is_err() {
         stream.shutdown(Shutdown::Both).ok();
         messages.unbounded_send(Message::Left(client)).ok();
@@ -477,10 +536,12 @@ fn connect(
 }
 
 /// The threads reading what `client` asks on `stream` and writing what
-/// it's told, started, and the app told it connected.
+/// it's told, started, and the app told it connected: its `seat` given
+/// back as it's read no more.
 fn start_answering(
     client: ClientId,
     stream: &Arc<UnixStream>,
+    seat: Seat,
     messages: &UnboundedSender<Message>,
 ) -> io::Result<()> {
     let (lines, outgoing) = mpsc::sync_channel(OUTBOX);
@@ -499,13 +560,14 @@ fn start_answering(
     let (reading, messages) = (Arc::clone(stream), messages.clone());
     thread::Builder::new()
         .name("plays-socket-in".into())
-        .spawn(move || read(client, &reading, &messages))?;
+        .spawn(move || read(client, &reading, seat, &messages))?;
     Ok(())
 }
 
 /// Send what `client` asks, a line at a time, until it goes, while fewer
-/// than `WAITING` of its lines wait for the app.
-fn read(client: ClientId, stream: &UnixStream, messages: &UnboundedSender<Message>) {
+/// than `WAITING` of its lines wait for the app; then give back its
+/// `seat`, before the app hears it left.
+fn read(client: ClientId, stream: &UnixStream, seat: Seat, messages: &UnboundedSender<Message>) {
     let mut reader = BufReader::new(stream);
     let waiting = Arc::new(Waiting::default());
     loop {
@@ -533,6 +595,7 @@ fn read(client: ClientId, stream: &UnixStream, messages: &UnboundedSender<Messag
         }
     }
     stream.shutdown(Shutdown::Both).ok();
+    drop(seat);
     messages.unbounded_send(Message::Left(client)).ok();
 }
 

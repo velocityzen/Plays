@@ -26,6 +26,10 @@ use crate::files;
 /// but the app may be busy.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(30);
 
+/// How long to wait for Plays to have said why it shut a client out, as
+/// asking failed: it says so as it does.
+const SHUT_OUT_WAIT: Duration = Duration::from_millis(500);
+
 /// How long a Plays started may take to answer on its socket.
 const START_WAIT: Duration = Duration::from_secs(10);
 
@@ -122,7 +126,10 @@ impl Client {
 
     /// Ask, and wait for the answer: one not come in time may still.
     pub fn request(&mut self, ask: Ask) -> Result<Value, Failure> {
-        let id = send(&mut self.writer, &mut self.asked, ask)?;
+        let id = match send(&mut self.writer, &mut self.asked, ask) {
+            Ok(id) => id,
+            Err(failure) => return Err(self.shut_out().unwrap_or(failure)),
+        };
         self.wait(Some(self.answer_wait));
         loop {
             let came = match self.next() {
@@ -131,11 +138,30 @@ impl Client {
             };
             match came? {
                 Incoming::Event { kind, payload } => self.events.push_back((kind, payload)),
+                // No seat for this client, as Plays has as many as it
+                // takes.
+                Incoming::Answer {
+                    id: Value::Null,
+                    outcome: Err(refusal),
+                } => return Err(refused(refusal)),
                 Incoming::Answer { id: answered, .. } if answered != id => {
                     log::debug!("an answer to another request: {answered}");
                 }
                 Incoming::Answer { outcome, .. } => return answered(outcome),
             }
+        }
+    }
+
+    /// Why Plays shut this client out, as it has as many as it takes, if
+    /// it did: said before it closed the connection, so asking failed.
+    fn shut_out(&mut self) -> Option<Failure> {
+        self.wait(Some(SHUT_OUT_WAIT));
+        match self.next() {
+            Ok(Incoming::Answer {
+                id: Value::Null,
+                outcome: Err(refusal),
+            }) => Some(refused(refusal)),
+            _ => None,
         }
     }
 
@@ -266,7 +292,8 @@ pub enum Said {
 /// A connection to a Plays read on a thread of its own, for a client
 /// waiting on other things too: what Plays says goes to `heard` as it
 /// comes, answers to its requests too, until the connection closes or
-/// `heard` wants no more.
+/// `heard` wants no more. An error answering no request is why it does,
+/// as Plays has as many clients as it takes.
 pub struct Reading {
     writer: UnixStream,
     /// The last request's id.
@@ -285,9 +312,13 @@ impl Reading {
             loop {
                 let mut line = Vec::new();
                 let said = match reader.read_until(b'\n', &mut line) {
-                    Ok(_) => incoming(&line).map(|incoming| match incoming {
-                        Incoming::Event { kind, payload } => Said::Event(kind, payload),
-                        Incoming::Answer { id, outcome } => Said::Answer(id, answered(outcome)),
+                    Ok(_) => incoming(&line).and_then(|incoming| match incoming {
+                        Incoming::Event { kind, payload } => Ok(Said::Event(kind, payload)),
+                        Incoming::Answer {
+                            id: Value::Null,
+                            outcome: Err(refusal),
+                        } => Err(refused(refusal)),
+                        Incoming::Answer { id, outcome } => Ok(Said::Answer(id, answered(outcome))),
                     }),
                     Err(err) => Err(err.into()),
                 };
@@ -349,10 +380,15 @@ fn send(writer: &mut UnixStream, asked: &mut u64, ask: Ask) -> Result<Value, Fai
 
 /// What a request comes to, answered with `outcome`.
 fn answered(outcome: Result<Value, Refusal>) -> Result<Value, Failure> {
-    outcome.map_err(|refusal| match refusal {
+    outcome.map_err(refused)
+}
+
+/// Why Plays didn't do what it was asked, as `refusal` says.
+fn refused(refusal: Refusal) -> Failure {
+    match refusal {
         Refusal::Command(err) => Failure::Command(err),
         Refusal::BadRequest(why) => Failure::BadRequest(why),
-    })
+    }
 }
 
 /// `line`, read whole, as Plays sent it: none, if it closed the connection

@@ -27,7 +27,8 @@ fn a_client_with_too_much_waiting_for_it_is_cut_off() {
 fn a_client_asking_faster_than_the_app_takes_it_is_read_no_further() {
     let (ours, mut theirs) = UnixStream::pair().unwrap();
     let (messages, mut told) = unbounded();
-    let reading = thread::spawn(move || read(1, &ours, &messages));
+    let seat = Arc::<Seats>::default().take().unwrap();
+    let reading = thread::spawn(move || read(1, &ours, seat, &messages));
     for asked in 0..WAITING + 2 {
         writeln!(theirs, "{asked}").unwrap();
     }
@@ -91,6 +92,7 @@ fn closing_the_socket_waits_for_a_plays_looking_at_it() {
         path: path.clone(),
         messages,
         last: Arc::default(),
+        seats: Arc::default(),
         taken: None,
     };
     assert_eq!(socket.claim(), None, "taken");
@@ -113,6 +115,7 @@ fn closing_the_socket_stops_the_thread_taking_clients() {
         path: path.clone(),
         messages,
         last: Arc::default(),
+        seats: Arc::default(),
         taken: None,
     };
     assert_eq!(socket.claim(), None, "taken");
@@ -142,6 +145,7 @@ fn closing_leaves_a_socket_another_put_there() {
         path: path.clone(),
         messages,
         last: Arc::default(),
+        seats: Arc::default(),
         taken: None,
     };
     assert_eq!(socket.claim(), None, "taken");
@@ -175,7 +179,14 @@ fn a_client_of_another_users_is_shut_out() {
         let (messages, told) = unbounded();
         let (wake, woken) = UnixStream::pair().unwrap();
         let thread = thread::spawn(move || {
-            accept(&listener.answering, &woken, &AtomicU64::new(0), &messages);
+            let seats = Arc::default();
+            accept(
+                &listener.answering,
+                &woken,
+                &AtomicU64::new(0),
+                &seats,
+                &messages,
+            );
             listener
         });
         (told, move || {
@@ -204,6 +215,86 @@ fn a_client_of_another_users_is_shut_out() {
         "one of this user's is answered"
     );
     stop();
+}
+
+/// Past the most clients connected at once, one more is told why and shut
+/// out, the app told nothing of it; one going gives its seat to the next.
+#[test]
+fn a_client_past_the_most_connected_is_told_why_and_shut_out() {
+    let path = crate::api::socket::tests::socket("most-clients");
+    let Ok(Claimed::Ours(listener)) = super::super::claim(&path) else {
+        panic!("taking the socket")
+    };
+    let (messages, mut told) = unbounded();
+    let (wake, woken) = UnixStream::pair().unwrap();
+    let taking = thread::spawn(move || {
+        let seats = Arc::default();
+        accept(
+            &listener.answering,
+            &woken,
+            &AtomicU64::new(0),
+            &seats,
+            &messages,
+        );
+    });
+    // What the app would keep of each, so it's written to till it goes.
+    let mut kept = Vec::new();
+    let mut connected = |told: &mut UnboundedReceiver<Message>| {
+        (0..500).find_map(|_| {
+            thread::sleep(Duration::from_millis(10));
+            match told.try_recv() {
+                Ok(Message::Connected(client, out, writing)) => {
+                    kept.push((out, writing));
+                    Some(client)
+                }
+                _ => None,
+            }
+        })
+    };
+    let mut seated: Vec<_> = (1..=MOST_CLIENTS as u64)
+        .map(|n| {
+            let client = UnixStream::connect(&path).unwrap();
+            assert_eq!(connected(&mut told), Some(n), "seated");
+            client
+        })
+        .collect();
+
+    let mut refused = BufReader::new(UnixStream::connect(&path).unwrap());
+    refused
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut line = String::new();
+    refused.read_line(&mut line).unwrap();
+    let said: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(said["id"], Value::Null);
+    assert_eq!(said["error"], "failed");
+    let why = said["message"].as_str().unwrap();
+    assert!(why.contains(&format!("{MOST_CLIENTS} clients")), "{why}");
+    assert_eq!(refused.read_line(&mut line).unwrap(), 0, "shut out");
+    assert!(told.try_recv().is_err(), "the app isn't told of it");
+    use crate::api::socket::client;
+    match client::Client::connect(&path).unwrap().hello() {
+        Err(client::Failure::Command(Error::Failed { message })) => {
+            assert!(
+                message.contains(&format!("{MOST_CLIENTS} clients")),
+                "{message}"
+            );
+        }
+        other => panic!("the command line told {other:?}"),
+    }
+
+    seated.pop().unwrap().shutdown(Shutdown::Both).unwrap();
+    let left = (0..500).any(|_| {
+        thread::sleep(Duration::from_millis(10));
+        matches!(told.try_recv(), Ok(Message::Left(_)))
+    });
+    assert!(left, "one went");
+    let _next = UnixStream::connect(&path).unwrap();
+    let next = MOST_CLIENTS as u64 + 1;
+    assert_eq!(connected(&mut told), Some(next), "its seat taken");
+    drop(wake);
+    taking.join().unwrap();
 }
 
 #[gpui::test]
