@@ -31,7 +31,8 @@ use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visuali
 use crate::testing::{
     self, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
 };
-use crate::ui::theme::layout::SETTINGS_WINDOW_SIZE;
+use crate::ui::theme::controls::FOCUS_RING;
+use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE};
 use crate::ui::theme::settings::{PANE_GAP, SIDEBAR_WIDTH, TITLE_HEIGHT};
 
 #[cfg(target_os = "macos")]
@@ -1393,4 +1394,160 @@ fn settings_opened_at_a_pane_empties_the_search(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(showing(&mut settings), super::super::DEFAULT_PLAYER);
     assert_eq!(listed(&mut settings).len(), super::PANES.len());
+}
+
+/// Whether `inner` lies wholly within `outer`.
+fn within(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    inner.top() >= outer.top()
+        && inner.bottom() <= outer.bottom()
+        && inner.left() >= outer.left()
+        && inner.right() <= outer.right()
+}
+
+/// Scroll the sidebar's panes down `by` points, up if fewer than none.
+fn scroll_sidebar(cx: &mut VisualTestContext, by: f32) {
+    let middle = find(cx, "settings-panes").center();
+    cx.simulate_event(ScrollWheelEvent {
+        position: middle,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+        ..ScrollWheelEvent::default()
+    });
+    cx.run_until_parked();
+}
+
+/// How far down the sidebar's panes, and the pane showing, are scrolled.
+fn scrolled(cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    cx.update(|window, cx| {
+        let view = window.root::<super::SettingsView>().flatten().unwrap();
+        let view = view.read(cx);
+        (-view.sidebar_scroll.offset().y, -view.scroll.offset().y)
+    })
+}
+
+#[gpui::test]
+fn a_window_too_short_for_the_sidebar_scrolls_its_panes(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let last = super::PANES.len() - 1;
+    settings.simulate_resize(SETTINGS_WINDOW_MIN_SIZE);
+    let search = find(&mut settings, "settings-search");
+    let file = find(&mut settings, "settings-file");
+    let panes = find(&mut settings, "settings-panes");
+    assert!(
+        !within(find(&mut settings, "pane-About"), panes),
+        "About, the last, out of sight"
+    );
+    // The rows as wide as the search, under it.
+    let first = find(&mut settings, "pane-Appearance");
+    assert_eq!(
+        (first.left(), first.right()),
+        (search.left(), search.right())
+    );
+    click(&mut settings, "pane-Video");
+    assert_eq!(scrolled(&mut settings).0, px(0.), "a row in sight left be");
+
+    scroll_sidebar(&mut settings, 1000.);
+    assert!(within(find(&mut settings, "pane-About"), panes));
+    assert_eq!(scrolled(&mut settings).1, px(0.), "the pane where it was");
+    assert_eq!(find(&mut settings, "settings-search"), search);
+    assert_eq!(find(&mut settings, "settings-file"), file);
+    assert!(file.bottom() <= SETTINGS_WINDOW_MIN_SIZE.height, "{file:?}");
+    click(&mut settings, "pane-About");
+    assert_eq!(pane(&mut settings), last);
+
+    // Scrolled away from the pane showing, it stays as the window draws
+    // again.
+    scroll_sidebar(&mut settings, -1000.);
+    settings.update(|window, _| window.refresh());
+    settings.run_until_parked();
+    assert_eq!(scrolled(&mut settings).0, px(0.));
+    assert!(!within(find(&mut settings, "pane-About"), panes));
+}
+
+#[gpui::test]
+fn going_from_pane_to_pane_by_keys_scrolls_the_sidebar_to_the_ones_row(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let last = super::PANES.len() - 1;
+    settings.simulate_resize(SETTINGS_WINDOW_MIN_SIZE);
+    let panes = find(&mut settings, "settings-panes");
+
+    // From the window.
+    click(&mut settings, "pane-Appearance");
+    for _ in 0..last {
+        press(&mut settings, "secondary-]");
+    }
+    assert_eq!(pane(&mut settings), last);
+    assert!(within(find(&mut settings, "pane-About"), panes));
+    for _ in 0..last {
+        press(&mut settings, "secondary-[");
+    }
+    assert_eq!(pane(&mut settings), 0);
+    assert!(within(find(&mut settings, "pane-Appearance"), panes));
+    assert_eq!(scrolled(&mut settings).0, px(0.), "back at the top");
+
+    // In the sidebar: its ring in sight too, not cut off, at the top or
+    // the foot.
+    tab_to(&mut settings, "pane-Appearance");
+    let ring = find(&mut settings, "focus-ring");
+    assert!(within(ring, panes), "{ring:?} in {panes:?}");
+    for _ in 0..last {
+        press(&mut settings, "down");
+    }
+    assert_eq!(ringed(&mut settings, &["pane-About"]), Some("pane-About"));
+    let ring = find(&mut settings, "focus-ring");
+    assert!(within(ring, panes), "{ring:?} in {panes:?}");
+
+    // Searched while scrolled down, fewer listed, and emptied: the row of
+    // the pane showing in sight each time.
+    click(&mut settings, "pane-About");
+    search(&mut settings, "subtitles");
+    let shown = Box::leak(format!("pane-{}", showing(&mut settings)).into_boxed_str());
+    assert!(within(find(&mut settings, shown), panes), "{shown}");
+    press(&mut settings, "escape");
+    assert_eq!(pane(&mut settings), last, "the one picked again");
+    assert!(within(find(&mut settings, "pane-About"), panes));
+
+    // Fewer listed, each row after the one left out a place higher than
+    // its pane's: the row of each pane showing in sight, down and up,
+    // scrolled to as far as it takes and no further, its ring's room from
+    // the edge it came in at.
+    search(&mut settings, "in");
+    let found = listed(&mut settings);
+    assert!(!found.contains(&"Music"), "{found:?}");
+    let mut moved = 0;
+    for (key, down) in [("secondary-[", false), ("secondary-]", true)] {
+        for _ in 1..found.len() {
+            let before = scrolled(&mut settings).0;
+            press(&mut settings, key);
+            let shown = Box::leak(format!("pane-{}", showing(&mut settings)).into_boxed_str());
+            let row = find(&mut settings, shown);
+            assert!(within(row, panes), "{shown}");
+            if scrolled(&mut settings).0 != before {
+                moved += 1;
+                let room = if down {
+                    panes.bottom() - row.bottom()
+                } else {
+                    row.top() - panes.top()
+                };
+                assert!((room - FOCUS_RING).abs() < px(0.5), "{shown}: {room:?}");
+            }
+        }
+    }
+    assert_eq!(pane(&mut settings), last);
+    assert!(moved >= 2, "scrolled both ways");
+}
+
+#[gpui::test]
+fn a_window_tall_enough_for_the_sidebar_doesnt_scroll_it(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    settings.simulate_resize(size(px(720.), px(1200.)));
+    let panes = find(&mut settings, "settings-panes");
+    scroll_sidebar(&mut settings, 1000.);
+    assert_eq!(scrolled(&mut settings), (px(0.), px(0.)));
+    for pane in super::PANES {
+        let tag = Box::leak(format!("pane-{}", pane.name()).into_boxed_str());
+        assert!(within(find(&mut settings, tag), panes), "{tag}");
+    }
 }

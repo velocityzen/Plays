@@ -27,6 +27,7 @@ use crate::ui::components::{Icon, MenuFade};
 use crate::ui::focus::{self, KeyFocus};
 use crate::ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use crate::ui::text_input::{Edited, TextInput};
+use crate::ui::theme::controls::FOCUS_RING;
 use crate::ui::theme::layout::{SETTINGS_WINDOW_MIN_SIZE, SETTINGS_WINDOW_SIZE, TRAFFIC_LIGHTS};
 use crate::ui::theme::settings::{
     PANE_GAP, SIDEBAR_ROW_HEIGHT, SIDEBAR_TOP, SIDEBAR_TOP_MAC, SIDEBAR_WIDTH, TITLE_HEIGHT,
@@ -62,6 +63,11 @@ pub struct SettingsView {
     pub(super) recording: hotkeys_view::Recording,
     /// Where the pane showing is scrolled to.
     scroll: ScrollHandle,
+    /// Where the sidebar's panes are scrolled to, in a window too short
+    /// for them all.
+    sidebar_scroll: ScrollHandle,
+    /// Another pane shows, whose row the sidebar scrolls to as it draws.
+    pane_changed: bool,
     /// The credit in About whose license shows.
     pub(super) license: Option<SharedString>,
     /// Shows the protocols and devices in Casting as they change, and
@@ -173,6 +179,8 @@ impl SettingsView {
             default_player: default_player::State::default(),
             recording: hotkeys_view::Recording::default(),
             scroll: ScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
+            pane_changed: false,
             license: None,
             _shows: [
                 cx.observe_global::<Casting>(|_, cx| cx.notify()),
@@ -204,6 +212,7 @@ impl SettingsView {
     fn leave_for(&mut self, index: usize) {
         PANES[self.pane].leave(self);
         self.pane = index;
+        self.pane_changed = true;
         self.scroll.set_offset(Point::default());
     }
 
@@ -321,14 +330,21 @@ impl SettingsView {
             .child(div().flex_1().min_w_0().h_full().child(self.search.clone()))
     }
 
-    /// The search, the panes it finds something in, and the settings file
-    /// at the foot.
+    /// The search, the panes it finds something in, scrolling between them
+    /// where the window's too short for them all, and the settings file at
+    /// the foot.
     fn render_sidebar(
-        &self,
+        &mut self,
         theme: &Theme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Another pane showing, its row.
+        if std::mem::take(&mut self.pane_changed)
+            && let Some(at) = self.listed.iter().position(|&index| index == self.pane)
+        {
+            self.sidebar_scroll.scroll_to_item(at);
+        }
         div()
             .flex_none()
             .w(SIDEBAR_WIDTH)
@@ -348,11 +364,42 @@ impl SettingsView {
             .border_r_1()
             .border_color(theme.border)
             .child(self.render_search(theme, window, cx))
-            .children(self.listed.iter().map(|&index| {
+            .child(
+                div()
+                    .id("settings-panes")
+                    .debug_selector(|| "settings-panes".into())
+                    .flex_1()
+                    // Out as far as the rows' room for their ring, the
+                    // rows where they were.
+                    .m(-FOCUS_RING)
+                    .overflow_y_scroll()
+                    .track_scroll(&self.sidebar_scroll)
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .children(self.render_panes(theme, window, cx)),
+            )
+            .child(file_view::file_menu(self, theme, cx))
+    }
+
+    /// A row for each pane the sidebar lists, the one showing selected,
+    /// each with room round it for the ring, which what scrolls would cut
+    /// off: scrolled to, it's in sight with its ring. The rooms overlap,
+    /// for the rows to be as far apart as without.
+    fn render_panes(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<impl IntoElement> {
+        self.listed
+            .iter()
+            .enumerate()
+            .map(|(at, &index)| {
                 let pane = PANES[index];
                 let selected = index == self.pane;
                 let name = pane.name();
-                div()
+                let row = div()
                     .id(name)
                     .debug_selector(move || format!("pane-{name}"))
                     .flex()
@@ -399,10 +446,13 @@ impl SettingsView {
                     } else {
                         rgb(pane.color()).into()
                     }))
-                    .child(pane.name())
-            }))
-            .child(div().flex_1())
-            .child(file_view::file_menu(self, theme, cx))
+                    .child(pane.name());
+                div()
+                    .p(FOCUS_RING)
+                    .when(at > 0, |room| room.mt(-FOCUS_RING * 2.))
+                    .child(row)
+            })
+            .collect()
     }
 }
 
