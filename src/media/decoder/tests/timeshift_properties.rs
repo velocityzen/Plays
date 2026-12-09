@@ -131,15 +131,14 @@ fn each_keyframe_kept_is_where_it_was_recorded(tc: TestCase) {
     let mut reader = recorder.reader(|| false);
     drop(recorder);
     let time = |packet: &Packet| packet_time(packet, 1.0 / 1000.0);
-    let pictures = read_out(&mut reader)
-        .iter()
-        .filter(|packet| packet.stream() == 0 && packet.is_key() && time(packet).is_some())
-        .count();
+    assert!(keys.len() <= MOST_KEYS, "{} kept", keys.len());
     let of_stream = |stream| keys.iter().filter(move |key| key.stream == stream);
-    assert_eq!(of_stream(0).count(), pictures, "each of the picture's");
-    let sounds: Vec<_> = of_stream(1).map(|key| key.time).collect();
-    for pair in sounds.windows(2) {
-        assert!((pair[1] - pair[0]).abs() >= KEY_SPACING, "{pair:?}");
+    for (stream, spacing) in [(0, PICTURE_KEY_SPACING), (1, KEY_SPACING)] {
+        let times: Vec<_> = of_stream(stream).map(|key| key.time).collect();
+        for pair in times.windows(2) {
+            let apart = (pair[1] - pair[0]).abs();
+            assert!(apart >= spacing - TIME_SLACK, "{stream}: {pair:?}");
+        }
     }
     assert!(keys.is_sorted_by_key(|key| key.at));
     for key in &keys {
@@ -154,7 +153,10 @@ fn each_keyframe_kept_is_where_it_was_recorded(tc: TestCase) {
 #[hegel::test]
 fn a_seek_lands_on_the_last_keyframe_before_it(tc: TestCase) {
     let mut recorder = recording("timeshift-seek", CAPACITY);
-    let mut times = Vec::new();
+    // The picture's keyframes kept: those a tenth of a second from the
+    // last kept, as many as are kept at most.
+    let mut times = std::collections::VecDeque::new();
+    let mut last: Option<i64> = None;
     for _ in 0..tc.draw(gs::integers::<usize>().max_value(30)) {
         let millis = tc.draw(gs::integers::<i64>().min_value(-100_000).max_value(100_000));
         let key = tc.draw(gs::booleans());
@@ -163,8 +165,12 @@ fn a_seek_lands_on_the_last_keyframe_before_it(tc: TestCase) {
                 .record(&tests::packet(0, millis, key, b""))
                 .unwrap()
         );
-        if key {
-            times.push(millis);
+        if key && last.is_none_or(|last| (millis - last).abs() >= 100) {
+            last = Some(millis);
+            if times.len() == MOST_KEYS {
+                times.pop_front();
+            }
+            times.push_back(millis);
         }
     }
     let mut reader = recorder.reader(|| false);
@@ -175,7 +181,7 @@ fn a_seek_lands_on_the_last_keyframe_before_it(tc: TestCase) {
         .iter()
         .rev()
         .find(|&&millis| millis as f64 * (1.0 / 1000.0) <= seconds)
-        .or(times.first());
+        .or(times.front());
     if let Some(&wanted) = wanted {
         assert_eq!(reader.read().unwrap().pts(), Some(wanted));
     } else {

@@ -205,13 +205,18 @@ fn a_read_fallen_behind_with_no_keyframe_goes_on_from_the_oldest() {
     assert_eq!(next_time(&mut reader), Some(280));
 }
 
+/// A picture's keyframes are kept a tenth of a second apart, a sound's a
+/// second, either way in time; those nearer are passed over.
 #[test]
-fn each_of_a_pictures_keyframes_is_kept_and_a_sounds_a_second_apart() {
+fn a_pictures_keyframes_are_kept_a_tenth_of_a_second_apart_and_a_sounds_a_second() {
     let mut recorder = recording("timeshift-keys", CAPACITY);
     for (stream, millis, key) in [
         (0, 0, true),
         (0, 40, false),
         (0, 80, true),
+        (0, 100, true),
+        (0, 1, true),
+        (0, 0, true),
         (1, 0, true),
         (1, 400, true),
         (1, 999, true),
@@ -233,7 +238,8 @@ fn each_of_a_pictures_keyframes_is_kept_and_a_sounds_a_second_apart() {
         keys(&recorder),
         [
             (0, ms(0)),
-            (0, ms(80)),
+            (0, ms(100)),
+            (0, ms(0)),
             (1, ms(0)),
             (1, ms(1000)),
             (1, ms(2100)),
@@ -241,6 +247,32 @@ fn each_of_a_pictures_keyframes_is_kept_and_a_sounds_a_second_apart() {
             (1, ms(0))
         ]
     );
+}
+
+/// However many keyframes come, as many as are kept at most are, the
+/// oldest given up for the newest: a seek before them all goes to the
+/// oldest kept, one after to the one after.
+#[test]
+fn no_more_keyframes_are_kept_than_the_most_the_newest_first() {
+    let mut recorder = recording("timeshift-most-keys", CAPACITY);
+    let mut reader = recorder.reader(never);
+    let count = MOST_KEYS as i64 * 3;
+    for n in 0..count {
+        assert!(recorder.record(&packet(0, n * 100, true, b"")).unwrap());
+    }
+    let kept = keys(&recorder);
+    assert_eq!(kept.len(), MOST_KEYS);
+    let newest: Vec<_> = (count - MOST_KEYS as i64..count)
+        .map(|n| (0, ms(n * 100)))
+        .collect();
+    assert_eq!(kept, newest);
+    reader.seek_before(0, None).unwrap();
+    assert_eq!(
+        next_time(&mut reader),
+        Some((count - MOST_KEYS as i64) * 100)
+    );
+    reader.seek_after(SECOND * count / 10 - SECOND).unwrap();
+    assert_eq!(next_time(&mut reader), Some(count * 100 - 1000));
 }
 
 /// A recording of a picture's keyframes at 0, 2 and 4 seconds, with

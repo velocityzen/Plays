@@ -25,6 +25,19 @@ use super::demux::{Feed, Landing, READ_AGAIN_WAIT, packet_time, read_to};
 /// How far apart the keyframes kept of a stream other than a picture are,
 /// at least, in seconds: each of a sound's packets is one.
 const KEY_SPACING: f64 = 1.0;
+/// How far apart a picture's keyframes kept are, at least, in seconds: as
+/// near as a seek needs, a stream of keyframes alone kept no closer.
+const PICTURE_KEY_SPACING: f64 = 0.1;
+/// The most keyframes kept, the oldest given up for the newest: about 24
+/// MB of them, however small the packets, or their times made up.
+#[cfg(not(test))]
+const MOST_KEYS: usize = 1 << 20;
+#[cfg(test)]
+const MOST_KEYS: usize = 16;
+/// How much less than a spacing two keyframes' times may be apart and be
+/// taken as that far: a time base's ticks, as seconds, come to a hair
+/// more or less.
+const TIME_SLACK: f64 = 1e-6;
 /// How long a read that has caught up with the recording waits for more
 /// before it looks whether to give up.
 const WAIT_FOR_MORE: Duration = Duration::from_millis(25);
@@ -40,7 +53,7 @@ const LENGTH: usize = 4;
 const NO_TIME: i64 = i64::MIN;
 
 /// A stream, as the recording keeps its keyframes: its time base, and
-/// whether it's a picture, each of whose keyframes is kept.
+/// whether it's a picture, whose keyframes are kept nearer together.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stream {
     pub(super) time_base: f64,
@@ -323,8 +336,9 @@ impl Timeshift {
         })
     }
 
-    /// Keep `packet`'s place, `at`, if it's a keyframe: each of a
-    /// picture's, the others' a little apart.
+    /// Keep `packet`'s place, `at`, if it's a keyframe: a picture's
+    /// `PICTURE_KEY_SPACING` apart, the others' `KEY_SPACING`, and no more
+    /// than `MOST_KEYS` in all.
     fn note(&self, kept: &mut Kept, packet: &Packet, at: u64) {
         let index = packet.stream();
         let (Some(stream), Some(noted)) = (self.streams.get(index), kept.noted.get_mut(index))
@@ -334,8 +348,16 @@ impl Timeshift {
         let Some(time) = packet_time(packet, stream.time_base).filter(|_| packet.is_key()) else {
             return;
         };
-        if stream.picture || noted.is_none_or(|last| (time - last).abs() >= KEY_SPACING) {
+        let spacing = if stream.picture {
+            PICTURE_KEY_SPACING
+        } else {
+            KEY_SPACING
+        };
+        if noted.is_none_or(|last| (time - last).abs() >= spacing - TIME_SLACK) {
             *noted = Some(time);
+            if kept.keys.len() >= MOST_KEYS {
+                kept.keys.pop_front();
+            }
             kept.keys.push_back(Key {
                 at,
                 stream: index,
