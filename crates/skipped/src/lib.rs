@@ -28,11 +28,14 @@ pub enum Need {
     Unprivileged,
     /// An address on a network, besides this computer's own (loopback).
     Network,
+    /// A keychain to keep secrets in, unlocked: macOS's, or the Secret
+    /// Service on Linux.
+    Keychain,
 }
 
 impl Need {
     /// Every need, in order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Assets,
         Self::Encoder,
         Self::Fonts,
@@ -41,6 +44,7 @@ impl Need {
         Self::Shell,
         Self::Unprivileged,
         Self::Network,
+        Self::Keychain,
     ];
 
     /// Its name, in `PLAYS_REQUIRE` and the list.
@@ -54,6 +58,7 @@ impl Need {
             Self::Shell => "shell",
             Self::Unprivileged => "unprivileged",
             Self::Network => "network",
+            Self::Keychain => "keychain",
         }
     }
 }

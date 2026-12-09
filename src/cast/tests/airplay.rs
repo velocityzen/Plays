@@ -40,7 +40,7 @@ fn a_tv_that_turns_this_computer_away_later_says_what_lets_it_in() {
     use ::airplay::fake::{FakeReceiver, Kind};
 
     let tv = FakeReceiver::start(Kind::Tv { pin: "1234" });
-    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app()));
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
     let target = AirPlayTarget::with(vec![tv.device()], Arc::clone(&pairings));
     let turned_away = |result: Result<(), Error>| match result {
         Err(Error::Failed(why)) => why.starts_with("it lets only some devices play to it"),
@@ -138,7 +138,7 @@ fn a_tv_of_another_make_gets_h264_whatever_hdr_its_screen_lists() {
         Value::Array(vec![Value::Dictionary(display)]),
     );
     tv.state().info = Some(info);
-    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app()));
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
     AirPlayPairing::start(tv.device(), Arc::clone(&pairings))
         .and_then(|pairing| pairing.finish("1234"))
         .unwrap();
@@ -214,7 +214,7 @@ fn only_a_tv_of_another_make_is_asked_its_screen() {
         Value::Array(vec![Value::Dictionary(display)]),
     );
     tv.state().info = Some(info);
-    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app()));
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
     AirPlayPairing::start(tv.device(), Arc::clone(&pairings))
         .and_then(|pairing| pairing.finish("1234"))
         .unwrap();

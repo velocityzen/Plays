@@ -21,6 +21,9 @@ README's [Limitations](../README.md#limitations).
 - TVs with AirPlay built in, other than Apple TVs, get H.264 up to 1080p
   and stereo AAC, their HDR fitted to SDR: their AirPlay player may show
   no HEVC, as a VisionMaster projector's shows none.
+- A TV's pairing is kept in Plays' folder, its owner's alone, where no
+  keychain takes it: on Linux without a Secret Service (GNOME Keyring,
+  KWallet), or with it locked.
 
 ## DLNA
 

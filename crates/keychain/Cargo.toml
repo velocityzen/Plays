@@ -1,0 +1,23 @@
+[package]
+name = "keychain"
+version = "0.1.0"
+edition = "2024"
+description = "The system's keychain, to keep secrets in: macOS's, or the Secret Service on Linux"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = { workspace = true }
+security-framework = { version = "3.7", default-features = false }
+
+# The Secret Service over D-Bus, on the zbus and async-io gpui's portal
+# already takes.
+[target.'cfg(target_os = "linux")'.dependencies]
+serde = { workspace = true }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+[dev-dependencies]
+skipped = { workspace = true }

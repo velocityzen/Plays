@@ -173,3 +173,15 @@ fn credentials_come_back_from_their_text() {
     assert_eq!(Credentials::from_text("ab:cd"), None);
     assert_eq!(Credentials::from_text(&format!("{text}:00")), None);
 }
+
+/// Each pairing has an id of its own, which its text keeps.
+#[test]
+fn each_pairing_has_an_id_of_its_own() {
+    let mut accessory = Accessory::new("AA:BB:CC:DD:EE:FF", "1234");
+    let first = pair(&mut accessory, "1234").unwrap();
+    let again = pair(&mut accessory, "1234").unwrap();
+    assert_ne!(first.id(), again.id());
+    assert!(!first.id().is_empty());
+    let read = Credentials::from_text(&first.to_text()).unwrap();
+    assert_eq!(read.id(), first.id());
+}

@@ -11,7 +11,7 @@ fn speakers(fakes: &[&FakeReceiver]) -> Speakers {
 
 /// Speakers that have found `receivers`.
 fn found(receivers: Vec<airplay::Device>) -> Speakers {
-    Speakers::with(receivers, Arc::new(Pairings::load(&Folder::app())))
+    Speakers::with(receivers, Arc::new(Pairings::load(&Folder::app(), None)))
 }
 
 fn output() -> AudioOutput {

@@ -171,6 +171,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `ffmpeg-link` | Links the static FFmpeg |
 | `file-types` | The formats Plays opens |
 | `updater` | Updating the app, and making a release's update files |
+| `keychain` | Secrets kept in macOS's keychain or the Secret Service |
 | `completions` | Shell completion scripts |
 | `skipped` | Tests skipped for what a machine lacks |
 

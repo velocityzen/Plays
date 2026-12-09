@@ -3774,6 +3774,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "keychain"
+version = "0.1.0"
+dependencies = [
+ "core-foundation 0.10.0",
+ "security-framework",
+ "serde",
+ "skipped",
+ "zbus",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5029,6 +5040,7 @@ dependencies = [
  "hdr",
  "hegeltest",
  "image",
+ "keychain",
  "libc",
  "log",
  "metal",

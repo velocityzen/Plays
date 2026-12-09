@@ -47,6 +47,12 @@ pub struct Credentials {
 }
 
 impl Credentials {
+    /// Our pairing id, one of its own each pairing, which the receiver
+    /// keeps.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// As text to keep: four fields in hex, by colons.
     pub fn to_text(&self) -> String {
         [

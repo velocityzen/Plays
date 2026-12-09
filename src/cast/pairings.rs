@@ -1,7 +1,9 @@
 //! What pairing with AirPlay receivers left, kept in the app's folder
-//! (`airplay.json`, its owner's alone): each receiver's credentials, by its
-//! id, with its name for Settings; and the id Plays goes by, which
-//! receivers know it again by.
+//! (`airplay.json`, its owner's alone): each receiver, by its id, with its
+//! name for Settings; and the id Plays goes by, which receivers know it
+//! again by. Each receiver's credentials, the key Plays proves itself with
+//! among them, are kept in the system's keychain (`Keys`), as the
+//! pairing's own id; or in the file, where the keychain doesn't take them.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,6 +12,7 @@ use std::sync::Arc;
 
 use airplay::{Credentials, Sender};
 use gpui::Global;
+use keychain::Keychain;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -20,12 +23,61 @@ const FILE: &str = "airplay.json";
 /// What receivers are told the sender is called.
 const SENDER: &str = "Plays";
 
+/// The keychain's service credentials are kept as.
+const SERVICE: &str = "Plays AirPlay";
+
+/// Where credentials are kept, apart from the file: the system's keychain
+/// (`keychain`), or in tests one of their own.
+pub trait Keys: Send + Sync {
+    /// What's kept as `account`, if anything is.
+    fn get(&self, account: &str) -> Result<Option<String>, keychain::Error>;
+    /// Keep `secret` as `account`, called `label`.
+    fn set(&self, account: &str, label: &str, secret: &str) -> Result<(), keychain::Error>;
+    /// No longer keep what's kept as `account`.
+    fn delete(&self, account: &str) -> Result<(), keychain::Error>;
+}
+
+impl Keys for Keychain {
+    fn get(&self, account: &str) -> Result<Option<String>, keychain::Error> {
+        Keychain::get(self, account)
+    }
+
+    fn set(&self, account: &str, label: &str, secret: &str) -> Result<(), keychain::Error> {
+        Keychain::set(self, account, label, secret)
+    }
+
+    fn delete(&self, account: &str) -> Result<(), keychain::Error> {
+        Keychain::delete(self, account)
+    }
+}
+
+/// The system's keychain, Plays' credentials kept there as `Plays
+/// AirPlay`. None in tests and smoke runs, which never touch the user's;
+/// nor in a debug build on macOS, whose keychain asks whether each new
+/// build may read what an earlier one kept.
+pub fn system_keys() -> Option<Arc<dyn Keys>> {
+    if cfg!(any(
+        test,
+        feature = "smoke",
+        all(target_os = "macos", debug_assertions)
+    )) {
+        return None;
+    }
+    Some(Arc::new(Keychain::new(SERVICE)))
+}
+
 /// A receiver paired with.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Paired {
     name: String,
-    /// As `Credentials::to_text` gives them.
-    credentials: String,
+    /// The account its credentials are kept as in the keychain: the
+    /// pairing's own id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    /// As `Credentials::to_text` gives them, where the keychain doesn't
+    /// keep them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credentials: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -45,6 +97,7 @@ pub struct Pairings {
     file: Option<PathBuf>,
     kept: Mutex<Kept>,
     saver: Option<Saver>,
+    keys: Option<Arc<dyn Keys>>,
 }
 
 /// The app's pairings, for Settings.
@@ -54,9 +107,10 @@ pub struct AppPairings(pub Arc<Pairings>);
 impl Global for AppPairings {}
 
 impl Pairings {
-    /// Those kept in `folder`: none if there's no file, or it can't be
-    /// read, in which case it's saved over once there's a pairing to keep.
-    pub fn load(folder: &Folder) -> Self {
+    /// Those kept in `folder`, their credentials in `keys`, where there
+    /// are any: none if there's no file, or it can't be read, in which case
+    /// it's saved over once there's a pairing to keep.
+    pub fn load(folder: &Folder, keys: Option<Arc<dyn Keys>>) -> Self {
         let file = folder.file(FILE);
         let kept = file
             .as_ref()
@@ -71,6 +125,7 @@ impl Pairings {
             file,
             kept: Mutex::new(kept),
             saver: None,
+            keys,
         }
     }
 
@@ -97,31 +152,102 @@ impl Pairings {
         sender
     }
 
-    /// What pairing with the receiver `id` left, if it was paired with.
+    /// What pairing with the receiver `id` left, if it was paired with and
+    /// it can be read: none where the keychain no longer has it, or won't
+    /// say, so it's paired with again. The keychain may ask the user
+    /// first, so it's asked off the UI thread, as connecting is.
     pub fn credentials(&self, id: &str) -> Option<Credentials> {
-        let kept = self.kept.lock();
-        let paired = kept.receivers.get(id)?;
-        Credentials::from_text(&paired.credentials)
+        // Not held while the keychain's asked.
+        let paired = self.kept.lock().receivers.get(id)?.clone();
+        if let Some(text) = &paired.credentials {
+            return Credentials::from_text(text);
+        }
+        let key = paired.key?;
+        let Some(keys) = &self.keys else {
+            log::info!(
+                "airplay: {} was paired with in the keychain, not used here",
+                paired.name
+            );
+            return None;
+        };
+        match keys.get(&key) {
+            Ok(text) => text.and_then(|text| Credentials::from_text(&text)),
+            Err(err) => {
+                log::warn!("airplay: can't read {}'s pairing: {err}", paired.name);
+                None
+            }
+        }
     }
 
-    /// Keep what pairing with the receiver `id`, called `name`, left.
+    /// Keep what pairing with the receiver `id`, called `name`, left: in
+    /// the keychain, or where it doesn't take it, the file. What an
+    /// earlier pairing with it left is let go of.
     pub fn keep(&self, id: &str, name: &str, credentials: &Credentials) {
-        let mut kept = self.kept.lock();
-        kept.receivers.insert(
-            id.to_owned(),
-            Paired {
+        let text = credentials.to_text();
+        let key = credentials.id().to_owned();
+        let label = format!("Plays: AirPlay pairing with {name}");
+        let in_keys = self.keys.as_ref().map(|keys| keys.set(&key, &label, &text));
+        let paired = match in_keys {
+            Some(Ok(())) => Paired {
                 name: name.to_owned(),
-                credentials: credentials.to_text(),
+                key: Some(key.clone()),
+                credentials: None,
             },
-        );
-        self.save(&kept);
+            in_keys => {
+                if let Some(Err(err)) = in_keys {
+                    log::warn!("airplay: keeping {name}'s pairing in {FILE}: {err}");
+                }
+                Paired {
+                    name: name.to_owned(),
+                    key: None,
+                    credentials: Some(text),
+                }
+            }
+        };
+        let replaced = {
+            let mut kept = self.kept.lock();
+            let replaced = kept.receivers.insert(id.to_owned(), paired);
+            self.save(&kept);
+            replaced
+        };
+        if let Some(earlier) = replaced.and_then(|paired| paired.key)
+            && earlier != key
+        {
+            self.let_go_of(earlier);
+        }
     }
 
     /// Forget the receiver `id`, which then asks for its PIN again.
     pub fn forget(&self, id: &str) {
-        let mut kept = self.kept.lock();
-        if kept.receivers.remove(id).is_some() {
-            self.save(&kept);
+        let removed = {
+            let mut kept = self.kept.lock();
+            let removed = kept.receivers.remove(id);
+            if removed.is_some() {
+                self.save(&kept);
+            }
+            removed
+        };
+        if let Some(key) = removed.and_then(|paired| paired.key) {
+            self.let_go_of(key);
+        }
+    }
+
+    /// What's kept in the keychain as `key` deleted, off the UI thread, as
+    /// the keychain may ask the user first. Each pairing's key is its own,
+    /// so one kept since isn't deleted in its place.
+    fn let_go_of(&self, key: String) {
+        let Some(keys) = self.keys.clone() else {
+            return;
+        };
+        let deleting = std::thread::Builder::new()
+            .name("airplay keys".into())
+            .spawn(move || {
+                if let Err(err) = keys.delete(&key) {
+                    log::warn!("airplay: can't delete a pairing from the keychain: {err}");
+                }
+            });
+        if let Err(err) = deleting {
+            log::warn!("airplay: can't delete a pairing from the keychain: {err}");
         }
     }
 

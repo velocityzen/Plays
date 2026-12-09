@@ -90,7 +90,7 @@ fn offer(command: Command, name: &str, values: Vec<PossibleValue>) -> Command {
 /// The kinds of device Plays casts to, each of which has a setting for
 /// whether it looks for them. None is started to say.
 fn protocols() -> Vec<Protocol> {
-    cast::protocols(Arc::new(Pairings::load(&Folder::default())))
+    cast::protocols(Arc::new(Pairings::load(&Folder::default(), None)))
         .iter()
         .map(|looker| looker.protocol)
         .collect()

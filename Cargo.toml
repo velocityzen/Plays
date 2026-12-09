@@ -49,6 +49,7 @@ url = "2.5.9"
 ffmpeg-link = { path = "crates/ffmpeg-link" }
 ffmpeg-safe = { path = "crates/ffmpeg-safe" }
 hdr = { path = "crates/hdr" }
+keychain = { path = "crates/keychain" }
 network = { path = "crates/network" }
 skipped = { path = "crates/skipped" }
 subtitles = { path = "crates/subtitles" }
@@ -110,6 +111,8 @@ encoding_rs = { workspace = true }
 dlna = { path = "crates/dlna" }
 chromecast = { path = "crates/chromecast" }
 airplay = { path = "crates/airplay" }
+# Where AirPlay pairings' keys are kept: the system's keychain.
+keychain = { workspace = true }
 # Plays updating itself: the signed feed, deltas, and swapping one in.
 # Without the release tool.
 updater = { path = "crates/updater", default-features = false }
