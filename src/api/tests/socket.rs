@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
+use socket2::{Domain, SockAddr, Socket, Type};
 
 use super::client::{self, Client, Failure};
 use super::protocol::{Ask, Heard};
@@ -386,6 +387,15 @@ fn a_lock_held_past_the_wait_is_a_plays_running() {
     };
 }
 
+/// A socket at `path` that nothing answers on: bound and never listening,
+/// so no copy of it answers either. One that listened, dropped, still
+/// answers wherever a program started meanwhile took a copy of it, for as
+/// long as that program runs, and other tests start programs.
+fn unanswered(path: &Path) {
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+    socket.bind(&SockAddr::unix(path).unwrap()).unwrap();
+}
+
 /// A Plays running, holding the lock, that doesn't answer, as one whose
 /// clients fill what it can take: it still runs, and keeps its socket.
 #[test]
@@ -394,8 +404,7 @@ fn a_plays_running_that_doesnt_answer_isnt_taken_over() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let running = held_open(&path.with_file_name(RUNNING)).unwrap();
     running.lock().unwrap();
-    // A socket nothing answers on.
-    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    unanswered(&path);
     let refused = UnixStream::connect(&path).unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
     let left = fs::symlink_metadata(&path).unwrap().ino();

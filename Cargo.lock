@@ -5065,6 +5065,7 @@ dependencies = [
  "serde",
  "serde_json",
  "skipped",
+ "socket2",
  "stream-server",
  "subtitles",
  "unicode-segmentation",

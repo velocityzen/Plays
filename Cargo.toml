@@ -282,6 +282,8 @@ subtitles = { workspace = true, features = ["gpui", "testing"] }
 stream-server = { path = "crates/stream-server", features = ["testing"] }
 # Reads gpui's shaders for Linux, which nothing building on macOS does.
 naga = { version = "25.0", features = ["wgsl-in"] }
+# A socket bound without listening, which no copy of answers either.
+socket2 = { workspace = true }
 
 [profile.dev]
 # Video decoding and pixel conversion are painfully slow without optimizations.
