@@ -507,6 +507,37 @@ fn a_webvtt_cue_lines_up_in_the_box_its_position_and_size_give() {
     assert!(height("size:20%") > height("") + rows().0, "wraps more");
 }
 
+/// A cue on a line is kept clear of as many boxes as the most, not of
+/// more, going where it's wanted then: a thousand at once, which only a
+/// hostile file shows, are laid out in no time, those that fit clear of
+/// each other and the rest where they're wanted.
+#[test]
+fn webvtt_cues_on_lines_are_kept_clear_of_the_most_boxes_at_most() {
+    let (row, _) = rows();
+    // Where a cue wanted over another goes, with `column` more boxes taken
+    // down the left, apart from both.
+    let lower = |column: usize| {
+        let mut texts = vec![vtt("Low", "line:80% size:20%")];
+        let left = "line:0 position:0%,line-left size:10%";
+        texts.extend((0..column).map(|_| vtt("Left", left)));
+        texts.push(vtt("Lower", "line:85% size:20%"));
+        tops(&texts)[column + 1]
+    };
+    near(&[lower(MOST_KEPT_CLEAR - 1)], &[288.0 + row]);
+    near(&[lower(MOST_KEPT_CLEAR)], &[306.0]);
+
+    let middle = 180.0 - row / 2.0;
+    let many: Vec<Text> = (0..1000)
+        .map(|_| vtt("Middle", "line:50%,center"))
+        .collect();
+    let began = std::time::Instant::now();
+    let tops = tops(&many);
+    let took = began.elapsed();
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+    near(&tops[..2], &[middle, middle - row]);
+    near(&tops[999..], &[middle]);
+}
+
 #[test]
 fn webvtt_cues_on_lines_go_clear_of_each_other_and_of_the_rest() {
     let (row, offset) = rows();

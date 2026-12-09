@@ -887,11 +887,17 @@ fn wanted(
     }
 }
 
+/// The most boxes a cue on a line of its own is kept clear of: past them,
+/// which only a hostile file shows at once, it goes where it's wanted, as
+/// keeping each clear of all the rest takes as many steps as their cube.
+const MOST_KEPT_CLEAR: usize = 64;
+
 /// Where a block wanted with its top at `wanted` goes, between `upper` and
 /// `lower`, clear of what's `taken`, as the WebVTT spec moves cue boxes:
 /// moved a row (`step`) at a time its own way, then the other; or, without
 /// a step, to the nearest place, just above or below what's in the way,
-/// the higher of two as near. Where nowhere is clear, there.
+/// the higher of two as near. Where nowhere is clear, or more than
+/// `MOST_KEPT_CLEAR` are taken, there.
 fn settle(
     block: &Block,
     wanted: f32,
@@ -900,6 +906,9 @@ fn settle(
     taken: &[[f32; 4]],
 ) -> f32 {
     let fitted = wanted.min(lower - block.height).max(upper);
+    if taken.len() > MOST_KEPT_CLEAR {
+        return fitted;
+    }
     let fits = |y: f32| y >= upper - NEAR && y + block.height <= lower + NEAR;
     let clear = |y: f32| {
         let [left, top, right, bottom] = block.extent(y);
