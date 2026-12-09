@@ -298,6 +298,10 @@ fn a_connection_closed_sends_no_more() {
         Response::bytes("video/mp4", Arc::clone(&body))
     }));
     let mut fetching = TcpStream::connect(address).unwrap();
+    // Before it's closed: macOS takes no options on a socket reset.
+    fetching
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     fetching.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
     // Its answer has started; the rest waits on this end, reading none.
     let mut status = [0; 12];
@@ -314,9 +318,6 @@ fn a_connection_closed_sends_no_more() {
     assert_eq!(connections.len(), 1);
 
     connections.close_unless(|_| false);
-    fetching
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
     let mut sent = Vec::new();
     let read = fetching.read_to_end(&mut sent);
     assert!(

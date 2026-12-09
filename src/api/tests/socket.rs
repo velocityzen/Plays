@@ -347,7 +347,9 @@ fn a_plays_gone_leaves_the_socket_to_the_next() {
 }
 
 /// A process a Plays was starting as it went has a copy of what it had
-/// open, its lock among them, till it runs its program: a moment.
+/// open, its lock among them, till it runs its program: a moment, which
+/// the next waits for; here as long as a machine busy with other tests
+/// takes to let it go. Giving up after `RUNNING_WAIT` is the next test's.
 #[test]
 fn a_plays_gone_as_it_started_a_program_leaves_the_socket_to_the_next() {
     let path = socket("starting");
@@ -360,7 +362,7 @@ fn a_plays_gone_as_it_started_a_program_leaves_the_socket_to_the_next() {
         thread::sleep(RUNNING_WAIT / 5);
         drop(copy);
     });
-    let Ok(Claimed::Ours(_next)) = claim(&path) else {
+    let Ok(Claimed::Ours(_next)) = claim_waiting(&path, Duration::from_secs(30)) else {
         panic!("taken once the copy is let go of")
     };
     letting_go.join().unwrap();

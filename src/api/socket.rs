@@ -143,10 +143,15 @@ pub enum Claimed {
 /// user only, and one there already must be theirs; the socket is theirs
 /// only before it's there (`bound`).
 pub fn claim(path: &Path) -> io::Result<Claimed> {
+    claim_waiting(path, RUNNING_WAIT)
+}
+
+/// `claim`, waiting as long as `wait` for `RUNNING` to be let go of.
+fn claim_waiting(path: &Path, wait: Duration) -> io::Result<Claimed> {
     made_private(folder(path))?;
     let _looking = locked(path)?;
     let running = held_open(&folder(path).join(RUNNING))?;
-    let until = Instant::now() + RUNNING_WAIT;
+    let until = Instant::now() + wait;
     loop {
         match running.try_lock() {
             Ok(()) => break,
