@@ -19,6 +19,12 @@ use crate::sync;
 /// Segments kept behind the last one asked for, for players that ask twice.
 const BEHIND: usize = 4;
 
+/// The most bytes of segments kept, as far as those behind the last one
+/// asked for go: past it, they go, oldest first, but the one just behind.
+/// Those asked for and ahead are kept whatever their size, or they'd be
+/// made again. A 4K remux's six seconds can be 75 MB.
+const BUDGET: usize = 256 * 1024 * 1024;
+
 /// Whether `out` falls in a segment after `segment`: for the leading
 /// stream's keyframes, whether it starts the next one.
 fn past(timeline: &Timeline, segment: usize, out: &Out, leader: bool) -> bool {
@@ -143,6 +149,8 @@ pub(crate) struct Vod {
     media: Arc<Media>,
     cuts: Arc<Cuts>,
     make: MakeSegments,
+    /// `BUDGET`, but in tests.
+    budget: usize,
     /// The media playlist and the subtitles', made once they list every
     /// segment.
     playlist: OnceLock<Arc<Vec<u8>>>,
@@ -180,10 +188,21 @@ impl Vod {
     }
 
     fn made_by(media: Arc<Media>, cuts: Arc<Cuts>, make: MakeSegments) -> Arc<Self> {
+        Self::made_within(media, cuts, make, BUDGET)
+    }
+
+    /// Made by `make`, keeping `budget` bytes of segments as `BUDGET` says.
+    fn made_within(
+        media: Arc<Media>,
+        cuts: Arc<Cuts>,
+        make: MakeSegments,
+        budget: usize,
+    ) -> Arc<Self> {
         Arc::new(Self {
             media,
             cuts,
             make,
+            budget,
             playlist: OnceLock::new(),
             subtitles: OnceLock::new(),
             state: Mutex::default(),
@@ -389,6 +408,7 @@ impl Vod {
                 state
                     .segments
                     .retain(|kept, _| (low..=high).contains(kept) || *kept == segment);
+                self.within_budget(&mut state, segment);
                 self.changed.notify_all();
                 while !stop.load(Ordering::Relaxed)
                     && !state.closed
@@ -400,6 +420,30 @@ impl Vod {
         }
         self.changed.notify_all();
         !stop.load(Ordering::Relaxed) && !state.closed
+    }
+}
+
+impl Vod {
+    /// Let go of the segments behind the one asked for, oldest first, while
+    /// those kept come to more than the budget: but the one just behind,
+    /// and `made`, which a request may be waiting for.
+    fn within_budget(&self, state: &mut VodState, made: usize) {
+        let mut kept: usize = state.segments.values().map(|bytes| bytes.len()).sum();
+        let behind: Vec<usize> = state
+            .segments
+            .range(..state.wanted.saturating_sub(1))
+            .map(|(&segment, _)| segment)
+            .filter(|&segment| segment != made)
+            .collect();
+        for segment in behind {
+            if kept <= self.budget {
+                break;
+            }
+            kept -= state
+                .segments
+                .remove(&segment)
+                .map_or(0, |bytes| bytes.len());
+        }
     }
 }
 

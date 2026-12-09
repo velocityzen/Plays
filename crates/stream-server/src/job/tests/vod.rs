@@ -439,3 +439,58 @@ fn a_request_from_before_a_seek_starts_no_job_of_its_own_again() {
     assert!(after.join().unwrap().is_err());
     assert_eq!(lock(&vod.state).jobs, 2);
 }
+
+/// Bytes in each segment `sized` makes.
+const SIZE: usize = 1000;
+
+/// A job that makes each segment `SIZE` bytes, from where it starts.
+fn sized(
+    _: &Media,
+    cuts: &Cuts,
+    from: usize,
+    _: &Arc<AtomicBool>,
+    deliver: &mut dyn FnMut(Product) -> bool,
+) -> Result<(), Error> {
+    let count = cuts.known().timeline.len();
+    for segment in from..count {
+        if !deliver(Product::Segment(segment, vec![0; SIZE])) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The tone's ten segments, `SIZE` bytes each, kept within `budget`.
+fn within(budget: usize) -> Arc<Vod> {
+    let (media, timeline) = tone_in(None);
+    Vod::made_within(Arc::new(media), Cuts::whole(timeline), sized, budget)
+}
+
+#[test]
+fn segments_within_the_budget_are_kept_four_behind() {
+    let vod = within(100 * SIZE);
+    vod.segment(0).unwrap();
+    vod.segment(2).unwrap();
+    assert_eq!(settled(&vod), (vec![0, 1, 2, 3, 4, 5], Some(0)));
+    vod.segment(7).unwrap();
+    assert_eq!(settled(&vod).0, [3, 4, 5, 6, 7, 8, 9]);
+    vod.close();
+}
+
+#[test]
+fn segments_behind_go_past_the_budget_but_the_one_just_behind() {
+    let vod = within(3 * SIZE + SIZE / 2);
+    vod.segment(0).unwrap();
+    assert_eq!(
+        settled(&vod),
+        (vec![0, 1, 2, 3], Some(0)),
+        "none behind, those ahead kept past it"
+    );
+    vod.segment(2).unwrap();
+    assert_eq!(settled(&vod), (vec![1, 2, 3, 4, 5], Some(0)));
+    vod.segment(7).unwrap();
+    assert_eq!(settled(&vod).0, [6, 7, 8, 9]);
+    // One let go of is made again.
+    assert_eq!(vod.segment(3).unwrap().len(), SIZE);
+    vod.close();
+}

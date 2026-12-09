@@ -111,6 +111,8 @@ struct Sink {
     base: u64,
     /// Where the next write goes.
     at: u64,
+    /// How long the last taken was, to make room for as much again.
+    last: usize,
 }
 
 impl Sink {
@@ -124,6 +126,10 @@ impl Sink {
         else {
             return false;
         };
+        // Room made at once for as much as last time, not doubled to.
+        if self.bytes.capacity() == 0 {
+            self.bytes.reserve(self.last);
+        }
         if offset > self.bytes.len() {
             self.bytes.resize(offset, 0);
         }
@@ -154,10 +160,13 @@ impl Sink {
         }
     }
 
-    /// What was written since the last take.
+    /// What was written since the last take, with no room to spare, as
+    /// it's kept a while: room grown by doubling can be as much again.
     fn take(&mut self) -> Vec<u8> {
-        let bytes = std::mem::take(&mut self.bytes);
+        let mut bytes = std::mem::take(&mut self.bytes);
+        bytes.shrink_to_fit();
         self.base += bytes.len() as u64;
+        self.last = bytes.len();
         bytes
     }
 }

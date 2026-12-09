@@ -62,6 +62,31 @@ fn the_sink_goes_back_to_put_things_right_but_not_into_what_it_handed_over() {
 }
 
 #[test]
+fn the_sink_hands_over_no_room_to_spare_and_makes_room_for_as_much_again() {
+    let mut sink = Sink::default();
+    for _ in 0..100 {
+        assert!(sink.write(&[7; 10]));
+    }
+    let first = sink.take();
+    assert_eq!(
+        (first.len(), first.capacity()),
+        (1000, 1000),
+        "not the room it grew to"
+    );
+    assert!(sink.write(b"x"));
+    assert!(sink.bytes.capacity() >= 1000, "{}", sink.bytes.capacity());
+    for _ in 0..10 {
+        assert!(sink.write(&[7; 10]));
+    }
+    let shorter = sink.take();
+    assert_eq!((shorter.len(), shorter.capacity()), (101, 101));
+    // Nothing written, nothing handed over, and no room made for it.
+    assert!(sink.take().is_empty());
+    assert!(sink.write(b"y"));
+    assert!(sink.bytes.capacity() < 101, "{}", sink.bytes.capacity());
+}
+
+#[test]
 fn hands_over_what_it_wrote_without_copying_it() {
     crate::init();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip-ip.mkv");
