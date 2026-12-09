@@ -75,8 +75,13 @@ fn live_copied_video_with_keyframes_too_far_apart_is_cut_between_them() {
     let segments = live_segments(&copied_in("clip-one-key.mp4", 0.1), MOST_BYTES);
     let (longest, frame) = (0.1 * LONGEST_COPIED, 0.04);
     assert!(segments.len() >= 11, "{} segments", segments.len());
+    let target = crate::playlist::live_target(0.1);
     for (n, (duration, video)) in segments.iter().enumerate() {
         assert!(*duration <= longest + frame + 1e-9, "{n}: {duration}");
+        assert!(
+            duration.round() as u64 <= target,
+            "{n}: {duration} past the target"
+        );
         assert_eq!(
             video[0].1,
             n == 0,

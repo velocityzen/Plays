@@ -752,8 +752,11 @@ impl CastState {
         match name {
             "master.m3u8" => self.master(),
             "video.m3u8" => match live.window() {
-                Ok(window) => Response::text(HLS_MIME, playlist::live(&window, kind))
-                    .with("Cache-Control", "no-cache"),
+                Ok(window) => {
+                    let listed = playlist::live(&window, kind, self.media.segment);
+                    Response::text(HLS_MIME, listed)
+                }
+                .with("Cache-Control", "no-cache"),
                 Err(err) => failure(&err),
             },
             "init.mp4" if kind == Segments::Fmp4 && head => made(live.made_init(), "video/mp4"),

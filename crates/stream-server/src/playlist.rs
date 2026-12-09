@@ -10,7 +10,7 @@ use ffmpeg_next as ffmpeg;
 
 use crate::job::LiveWindow;
 use crate::profile::{Hdr, Segments};
-use crate::segments::Timeline;
+use crate::segments::{LONGEST_COPIED, Timeline};
 
 /// What the master playlist says about the stream.
 pub(crate) struct Variant {
@@ -181,14 +181,11 @@ fn header_tail(out: &mut String, kind: Segments) {
     }
 }
 
-/// A live stream's media playlist: the last few segments.
-pub(crate) fn live(window: &LiveWindow, kind: Segments) -> String {
-    let target = window
-        .segments
-        .iter()
-        .map(|(_, duration)| *duration)
-        .fold(1.0_f64, f64::max)
-        .ceil() as u64;
+/// A live stream's media playlist, of segments about `segment` seconds
+/// long: the last few. Its target is the longest a segment is cut, the
+/// same however they slide, as RFC 8216 (§4.3.3.1) has it.
+pub(crate) fn live(window: &LiveWindow, kind: Segments, segment: f64) -> String {
+    let target = live_target(segment);
     let sequence = window.segments.first().map_or(0, |(sequence, _)| *sequence);
     let mut out = String::new();
     header(&mut out, target, sequence, Some(kind));
@@ -203,6 +200,12 @@ pub(crate) fn live(window: &LiveWindow, kind: Segments) -> String {
         out.push_str("#EXT-X-ENDLIST\n");
     }
     out
+}
+
+/// A live playlist's target, for segments about `segment` seconds long:
+/// as long as one is cut at the longest, a second at the least.
+pub(crate) fn live_target(segment: f64) -> u64 {
+    (segment * LONGEST_COPIED).ceil().max(1.0) as u64
 }
 
 /// The subtitles' playlist: a WebVTT file for each of the video's segments,

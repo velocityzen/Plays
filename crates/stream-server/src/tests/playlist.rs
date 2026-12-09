@@ -208,3 +208,44 @@ fn names_dolby_vision_beside_its_base_layers_codec() {
         master(&variant, None)
     );
 }
+
+/// The target of segments `segment` seconds long in `playlist`.
+fn target(playlist: &str) -> u64 {
+    playlist
+        .lines()
+        .find_map(|line| line.strip_prefix("#EXT-X-TARGETDURATION:"))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// A live playlist's target is the longest a segment is cut, the same
+/// as its segments slide, whatever they last, and so in ones that list a
+/// segment that long, or none.
+#[test]
+fn a_live_playlists_target_holds_as_its_segments_slide() {
+    let window = |segments: &[(usize, f64)], ended| LiveWindow {
+        segments: segments.to_vec(),
+        ended,
+    };
+    let windows = [
+        window(&[(0, 2.0), (1, 2.0)], false),
+        window(&[(1, 2.0), (2, 9.6)], false),
+        window(&[(2, 9.6), (3, 1.2)], false),
+        window(&[(3, 1.2), (4, 2.0)], true),
+        window(&[], true),
+    ];
+    for listed in &windows {
+        let playlist = live(listed, Segments::Ts, 2.0);
+        assert_eq!(target(&playlist), 10, "{playlist}");
+    }
+    let playlist = live(&windows[1], Segments::Fmp4, 2.0);
+    assert!(playlist.contains("#EXT-X-MEDIA-SEQUENCE:1\n"), "{playlist}");
+    assert!(playlist.contains("#EXTINF:9.600,\n2.m4s\n"), "{playlist}");
+    assert!(!playlist.contains("#EXT-X-ENDLIST"));
+    assert!(live(&windows[3], Segments::Ts, 2.0).ends_with("4.ts\n#EXT-X-ENDLIST\n"));
+
+    assert_eq!(live_target(6.0), 30);
+    assert_eq!(live_target(1.1), 6, "a part of a second is a whole one");
+    assert_eq!(live_target(0.0), 1, "a second at the least");
+}

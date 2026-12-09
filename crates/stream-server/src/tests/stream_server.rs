@@ -1110,6 +1110,9 @@ fn serves_a_live_stream_as_it_comes() {
     let playlist = get(&sibling(&cast.url(), "video.m3u8")).text();
     assert!(playlist.contains("#EXT-X-MEDIA-SEQUENCE:0"), "{playlist}");
     assert!(!playlist.contains("#EXT-X-PLAYLIST-TYPE"));
+    let target = crate::playlist::live_target(1.0);
+    let said = format!("#EXT-X-TARGETDURATION:{target}\n");
+    assert!(playlist.contains(&said), "{playlist}");
     let names = segment_names(&playlist);
     assert_eq!(names, ["0.ts", "1.ts"]);
     for (number, name) in names.iter().enumerate() {
