@@ -1,16 +1,17 @@
 //! What draws a player window: its toolbar (`ToolbarView`), its grid of
 //! blocks, each drawn by a `BlockView` (`GridView`), or the empty window
 //! (`EmptyView`), with the mouse in and out of it and the traffic lights
-//! fading with the controls. It draws the window's `PlayerWindow`, and turns
-//! what's done to it into calls on that.
+//! fading with the controls, and the sheets over it (`sheets_view`). It
+//! draws the window's `PlayerWindow`, and turns what's done to it into
+//! calls on that.
 
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, AnyWindowHandle, App, Background, Context, Div, Entity, ExternalPaths, Hsla,
-    KeyDownEvent, StyleRefinement, Subscription, Window, WindowBackgroundAppearance, black, div,
-    linear_color_stop, linear_gradient,
+    AnyWindowHandle, App, Background, Context, Div, Entity, ExternalPaths, Hsla, KeyDownEvent,
+    Subscription, Window, WindowBackgroundAppearance, black, div, linear_color_stop,
+    linear_gradient,
 };
 use serde_json::{Value, json};
 
@@ -18,6 +19,7 @@ use super::empty_view::EmptyView;
 use super::grid_view::{Dropping, GridView};
 use super::mouse_view::{Mouse, track_mouse};
 use super::open_url_view::{OpenUrlEvent, UrlForm};
+use super::sheets_view::Sheets;
 use super::toolbar_view::ToolbarView;
 use super::{CONTENT_GROUP, PlayerWindow, PlayerWindowEvent, TOOLBAR, toolbar_space};
 use crate::api::{self, Invocation};
@@ -54,6 +56,8 @@ pub struct PlayerWindowView {
     /// How far the glow in from its edges is, as files are dragged over
     /// it.
     drop_glow: Fade,
+    /// The sheets up over it, which its `PlayerWindow` asked for.
+    pub(super) sheets: Sheets,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -81,9 +85,7 @@ impl PlayerWindowView {
                 }
                 form.update(cx, |form, cx| form.clear(cx));
                 this.empty.url_form_open = false;
-                let focus = this.player_window.read(cx).focus_handle.clone();
-                window.focus(&focus);
-                cx.notify();
+                this.take_keys_back(window, cx);
             }),
         ];
         keep_ticking(window, cx);
@@ -98,6 +100,7 @@ impl PlayerWindowView {
             traffic_lights_shown: true,
             see_through: false,
             drop_glow: Fade::default(),
+            sheets: Sheets::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -130,13 +133,7 @@ impl PlayerWindowView {
                 self.let_go(block, *closed, cx);
                 cx.notify();
             }
-            PlayerWindowEvent::ShowUrlForm => {
-                self.empty.url_form_open = true;
-                self.empty
-                    .url_form
-                    .update(cx, |form, cx| form.focus(window, cx));
-                cx.notify();
-            }
+            PlayerWindowEvent::Ask(ask) => self.ask(ask, window, cx),
         }
     }
 
@@ -176,38 +173,6 @@ impl PlayerWindowView {
     }
 }
 
-impl PlayerWindowView {
-    /// The sheets open over the window: Open URL, its name, the palette,
-    /// a TV's PIN. Each covers the window, cached: drawn again only once it
-    /// changes, not each time a block plays a frame.
-    fn sheets(&self, cx: &App) -> Vec<AnyView> {
-        let player_window = self.player_window.read(cx);
-        let open_url = player_window.open_url.as_ref().map(|(dialog, _)| dialog);
-        let naming = player_window.naming.as_ref().map(|(sheet, _)| sheet);
-        let palette = player_window.palette.as_ref().map(|(palette, _)| palette);
-        let pairing = player_window
-            .pairing
-            .as_ref()
-            .map(|pairing| &pairing.dialog);
-        open_url
-            .map(|view| view.clone().into())
-            .into_iter()
-            .chain(naming.map(|view| view.clone().into()))
-            .chain(palette.map(|view| view.clone().into()))
-            .chain(pairing.map(|view| view.clone().into()))
-            .map(|sheet: AnyView| {
-                sheet.cached(
-                    StyleRefinement::default()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                )
-            })
-            .collect()
-    }
-}
-
 /// How often a window ticks (`keep_ticking`) while something in it plays
 /// or it's on its way to another screen, and while not.
 const TICK_BUSY: Duration = Duration::from_millis(200);
@@ -244,8 +209,7 @@ impl Render for PlayerWindowView {
         if self.graveyard.collect(window) {
             window.request_animation_frame();
         }
-        let refocus = self
-            .player_window
+        self.player_window
             .update(cx, |player_window, cx| player_window.drawn(window, cx));
         self.tend_screensaver(window, cx);
         self.update_traffic_lights(window, cx);
@@ -277,15 +241,12 @@ impl Render for PlayerWindowView {
             self.empty.url_form_open = false;
             window.focus(&focus_handle);
         }
-        if refocus {
-            window.focus(&focus_handle);
-        }
         let content = if empty {
             self.render_empty(&theme, window, cx).into_any_element()
         } else {
             self.render_grid(drop_highlight, cx).into_any_element()
         };
-        let sheets = self.sheets(cx);
+        let sheets = self.sheets_up();
 
         // The dialog sits next to the window's content rather than inside
         // it, so its single-key shortcuts (space, j, k, l, m) don't fire

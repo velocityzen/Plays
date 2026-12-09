@@ -8,15 +8,16 @@ use std::sync::Arc;
 
 use airplay::fake::{FakeReceiver, Kind};
 use gpui::{TestAppContext, VisualTestContext};
+use serde_json::json;
 
-use super::casting::wait;
+use super::casting::{block, wait};
 use super::casting_to_airplay::{sheet_says, wants_pin};
 use super::open;
 use crate::api::commands::output;
 use crate::api::{self, Invocation};
 use crate::audio::{AudioEngine, Bluetooth, Devices, Local, Route, Speakers};
 use crate::cast::airplay::AirPlayTarget;
-use crate::cast::{AppPairings, Casting};
+use crate::cast::{AppPairings, Casting, Protocol};
 use crate::media::AudioOutput;
 use crate::media::output::{OpenError, Playing};
 use crate::player_window::PlayerWindowHandle;
@@ -295,9 +296,8 @@ fn a_tv_asks_for_its_pin_once_and_cancelled_isnt_asked_again(cx: &mut TestAppCon
     });
     let sheet = |cx: &mut VisualTestContext| {
         window
-            .read_with(cx, |player_window, _| {
-                player_window.pairing().map(|sheet| sheet.entity_id())
-            })
+            .view()
+            .read_with(cx, |view, _| view.pairing().map(|sheet| sheet.entity_id()))
             .unwrap()
     };
     let asking = sheet(&mut cx);
@@ -323,6 +323,43 @@ fn a_tv_asks_for_its_pin_once_and_cancelled_isnt_asked_again(cx: &mut TestAppCon
     );
     assert!(tv.state().packets.is_empty());
     assert!(cx.update(|_, cx| cx.global::<AppPairings>().0.paired().is_empty()));
+}
+
+/// A TV a block is cast to, asking for its PIN while a speaker asks for
+/// its own, takes the sheet's place, the block cast there once paired.
+#[gpui::test]
+fn a_tv_cast_to_asking_for_its_pin_takes_the_place_of_a_speakers_sheet(cx: &mut TestAppContext) {
+    let tv = FakeReceiver::start(Kind::Tv { pin: PIN });
+    let (window, mut cx, _) = start(cx, &[&tv], false);
+    let pairings = cx.update(|_, cx| Arc::clone(&cx.global::<AppPairings>().0));
+    let target = AirPlayTarget::with(vec![tv.device()], pairings);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(target)])));
+    let device = output(&mut cx, &tv);
+    cx.dispatch_action(output::set_device(Some(&device)));
+    wait(&mut cx, "a sheet to ask for the speaker's PIN", |cx| {
+        wants_pin(window, cx)
+    });
+    let sheet = |cx: &mut VisualTestContext| {
+        window
+            .view()
+            .read_with(cx, |view, _| view.pairing().map(|sheet| sheet.entity_id()))
+            .unwrap()
+    };
+    let speakers = sheet(&mut cx);
+
+    let name = block(window, &cx).read_with(&cx, |view, _| view.id().to_string());
+    let pair = Invocation::new("cast.pair")
+        .with_args(json!({"device": tv.device().id, "kind": Protocol::AirPlay}))
+        .on_block(name);
+    TestAppContext::update(&cx, |cx| api::run(pair, cx)).unwrap();
+    wait(&mut cx, "the TV's sheet to take its place", |cx| {
+        wants_pin(window, cx) && sheet(cx) != speakers
+    });
+    cx.simulate_input(PIN);
+    press(&mut cx, "enter");
+    wait(&mut cx, "the block to be cast there once paired", |_| {
+        !tv.state().items.is_empty()
+    });
 }
 
 /// Forget the TV in Settings → Casting.

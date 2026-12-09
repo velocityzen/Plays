@@ -200,6 +200,23 @@ fn rename_with_no_label_asks_for_one(cx: &mut TestAppContext) {
     assert!(!shows(&mut cx, "rename-window"), "named, it goes");
     assert_eq!(label(window, &cx).as_deref(), Some("Hall"));
     assert_eq!(title(window, &cx).as_deref(), Some("Hall"));
+    assert!(
+        testing::takes_keys(window, &mut cx),
+        "the window takes the keys back"
+    );
+
+    // Asked again, keeping its own name isn't taking another window's.
+    let invocation = on("window.rename", Value::Null, window, &cx);
+    run(&mut cx, invocation).unwrap();
+    assert!(
+        !testing::takes_keys(window, &mut cx),
+        "the sheet takes them"
+    );
+    press(&mut cx, "enter");
+    cx.run_until_parked();
+    assert!(!shows(&mut cx, "rename-window-error"));
+    assert!(!shows(&mut cx, "rename-window"), "named, it goes");
+    assert_eq!(label(window, &cx).as_deref(), Some("Hall"));
 
     // Asked again, Escape leaves the name as it is.
     let invocation = on("window.rename", Value::Null, window, &cx);
@@ -208,6 +225,10 @@ fn rename_with_no_label_asks_for_one(cx: &mut TestAppContext) {
     press(&mut cx, "escape");
     assert!(!shows(&mut cx, "rename-window"), "Escape puts it away");
     assert_eq!(label(window, &cx).as_deref(), Some("Hall"));
+    assert!(
+        testing::takes_keys(window, &mut cx),
+        "the window takes the keys back"
+    );
 }
 
 #[gpui::test]

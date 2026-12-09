@@ -9,11 +9,9 @@ use std::path::PathBuf;
 use futures::channel::oneshot;
 use gpui::prelude::*;
 use gpui::{AnyWindowHandle, App, Context, Entity, PathPromptOptions, Window};
-use serde_json::json;
 
 use super::blocks::window_size_for;
-use super::open_url_view::{OpenUrlDialog, OpenUrlEvent};
-use super::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle};
+use super::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHandle};
 use crate::block::Block;
 use crate::id::Id;
 use crate::media::Source;
@@ -158,27 +156,9 @@ impl PlayerWindow {
     }
 
     /// Show the "Open URL" form: in place of the empty window's buttons, or
-    /// in a sheet over a window that is playing. Focuses it if already up.
-    pub fn show_open_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.blocks.is_empty() {
-            cx.emit(PlayerWindowEvent::ShowUrlForm);
-            return;
-        }
-        if let Some((dialog, _)) = &self.open_url {
-            dialog.update(cx, |dialog, cx| dialog.focus(window, cx));
-            return;
-        }
-        let dialog = cx.new(|cx| OpenUrlDialog::new(window, cx));
-        let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
-            if let OpenUrlEvent::Open(source) = event {
-                this.send("app.open", json!({"urls": [source.address()]}), cx);
-            }
-            this.open_url = None;
-            window.focus(&this.focus_handle);
-            cx.notify();
-        });
-        self.open_url = Some((dialog, subscription));
-        cx.notify();
+    /// in a sheet over a window that is playing.
+    pub fn show_open_url(&mut self, cx: &mut Context<Self>) {
+        cx.emit(PlayerWindowEvent::Ask(Ask::OpenUrl));
     }
 }
 

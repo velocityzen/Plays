@@ -40,7 +40,7 @@ impl PlayerWindow {
     }
 
     /// The block `id`.
-    fn block(&self, id: EntityId) -> Option<&Entity<Block>> {
+    pub(super) fn block(&self, id: EntityId) -> Option<&Entity<Block>> {
         self.blocks.iter().find(|block| block.entity_id() == id)
     }
 
@@ -74,15 +74,6 @@ impl PlayerWindow {
         };
         let name = block.read(cx).id().to_string();
         api::dispatch(Invocation::new(command).with_args(args).on_block(name), cx);
-    }
-
-    /// Run `command` in this window, given `args` (null for none), once the
-    /// event is handled.
-    pub(super) fn send(&self, command: &str, args: Value, cx: &mut App) {
-        let invocation = Invocation::new(command)
-            .with_args(args)
-            .in_window(self.id().to_string());
-        api::dispatch(invocation, cx);
     }
 
     /// Move the block `id` to a new window, sized for it, where it keeps

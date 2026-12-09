@@ -19,6 +19,7 @@ const RECENT_HEADING: &str = "Recent";
 pub(super) const KEYS_HEADING: &str = "Choose a Key to Remove It";
 
 /// What a palette lists.
+#[derive(Clone)]
 pub enum Listing {
     /// Commands (⇧⌘P), those run from it lately first.
     Commands {

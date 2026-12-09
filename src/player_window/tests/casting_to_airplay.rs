@@ -175,9 +175,9 @@ fn a_tv_cast_to_is_checked_for_the_sound_as_the_output_it_is_too(cx: &mut TestAp
 /// Whether the pairing sheet waits for the PIN the TV shows.
 pub(super) fn wants_pin(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> bool {
     window
-        .read_with(cx, |player_window, cx| {
-            player_window
-                .pairing()
+        .view()
+        .read_with(cx, |view, cx| {
+            view.pairing()
                 .is_some_and(|sheet| sheet.read(cx).wants_pin())
         })
         .unwrap()
@@ -186,9 +186,9 @@ pub(super) fn wants_pin(window: PlayerWindowHandle, cx: &mut VisualTestContext) 
 /// What the pairing sheet says.
 pub(super) fn sheet_says(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> String {
     window
-        .read_with(cx, |player_window, cx| {
-            player_window
-                .pairing()
+        .view()
+        .read_with(cx, |view, cx| {
+            view.pairing()
                 .map(|sheet| sheet.read(cx).says())
                 .unwrap_or_default()
         })
@@ -294,8 +294,16 @@ fn cancelling_the_sheet_leaves_the_block_playing_here(cx: &mut TestAppContext) {
     wait(&mut cx, "a sheet to ask for the PIN", |cx| {
         wants_pin(window, cx)
     });
+    assert!(
+        !testing::takes_keys(window, &mut cx),
+        "the sheet takes them"
+    );
     press(&mut cx, "escape");
     wait(&mut cx, "the sheet to go", |cx| !shows(cx, "pairing"));
+    assert!(
+        testing::takes_keys(window, &mut cx),
+        "the window takes the keys back"
+    );
     let view = block(window, &cx);
     assert!(view.read_with(&cx, |view, _| view.casting().is_none()));
     assert!(pairings(&mut cx).paired().is_empty());

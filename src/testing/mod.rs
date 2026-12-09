@@ -277,6 +277,15 @@ pub fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 
+/// Whether `window` takes the keys, no sheet over it taking them.
+pub fn takes_keys(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> bool {
+    window
+        .update(cx, |player_window, window, _| {
+            player_window.takes_keys(window)
+        })
+        .unwrap()
+}
+
 /// Each line of text drawn, as it reads (cut short with "…" where it
 /// didn't fit), and where.
 pub fn painted(cx: &mut VisualTestContext) -> Vec<(SharedString, Bounds<Pixels>)> {

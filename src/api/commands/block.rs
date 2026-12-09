@@ -741,7 +741,7 @@ fn rename(args: Args, target: &Target, cx: &mut App) -> Outcome {
         window
             .update(cx, |player_window, window, cx| {
                 window.activate_window();
-                player_window.ask_for_block_label(id, window, cx);
+                player_window.ask_for_block_label(id, cx);
             })
             .map_err(|_| closed())?;
         return done();

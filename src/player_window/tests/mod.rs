@@ -610,8 +610,8 @@ fn an_empty_window_shows_the_logo_with_the_open_buttons_alike_under_it(cx: &mut 
 fn open_urls_error_stays_till_something_is_typed(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     window
-        .update(&mut cx, |player_window, window, cx| {
-            player_window.show_open_url(window, cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.show_open_url(cx)
         })
         .unwrap();
     cx.simulate_input("not a url");

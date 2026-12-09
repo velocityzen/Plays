@@ -1,7 +1,8 @@
 //! What a player window holds: its blocks and their order, the one keys go
-//! to, the sheets open over it, where it is and where its sound goes.
-//! Nothing here draws: a `PlayerWindowView` draws a window, and the API, the
-//! menus and the palette reach it through its `PlayerWindow`.
+//! to, where it is and where its sound goes. Nothing here draws: a
+//! `PlayerWindowView` draws a window, and holds the sheets it asks for
+//! over it, and the API, the menus and the palette reach it through its
+//! `PlayerWindow`.
 
 use anyhow::Result;
 use gpui::prelude::*;
@@ -12,8 +13,7 @@ use gpui::{
 
 use super::arrangement::Node;
 use super::fit::Fitting;
-use super::open_url_view::OpenUrlDialog;
-use super::pairing::Pairing;
+use super::pairing::Pin;
 use super::place::{Home, Place};
 use super::{PlayerWindowHandle, PlayerWindowView, TITLE};
 use crate::app::{FocusHistory, note_front};
@@ -23,12 +23,11 @@ use crate::cast::{self, Casting};
 use crate::id::Id;
 use crate::media::picture;
 use crate::media::picture::Tone;
-use crate::palette::PaletteView;
+use crate::palette::Listing;
 use crate::progress;
 use crate::screens;
 use crate::settings::{OverVideo, Settings, VideoFit};
 use crate::ui::APP_ID;
-use crate::ui::components::name_sheet::NameSheet;
 use crate::ui::theme;
 use crate::ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
 
@@ -37,9 +36,24 @@ pub enum PlayerWindowEvent {
     /// It let go of `block`: closed (`closed`), so what it drew goes with
     /// it, or moved to another window, which draws it from now on.
     LetGo { block: Entity<Block>, closed: bool },
-    /// Show the "Open URL" form in place of the empty window's buttons,
-    /// its field taking the keys.
-    ShowUrlForm,
+    /// Ask for something in a sheet over it, which what draws it holds
+    /// while it's up.
+    Ask(Ask),
+}
+
+/// What a window asks for, over it.
+pub enum Ask {
+    /// Run a command, or go to a place, from the palette listing these.
+    Palette(Listing),
+    /// A URL to open: in place of the empty window's buttons, or in a sheet
+    /// over the window playing.
+    OpenUrl,
+    /// What to call the window.
+    Label,
+    /// What to call its block `EntityId`.
+    BlockLabel(EntityId),
+    /// The PIN a TV or speaker shows.
+    Pin(Pin),
 }
 
 /// A window: its blocks, one per open file, in the order its grid shows
@@ -82,16 +96,6 @@ pub struct PlayerWindow {
     pub(super) keyboard_focus: bool,
     /// When each block was last clicked or put in front from the keyboard.
     pub(super) block_history: FocusHistory<EntityId>,
-    /// The "Open URL" sheet, over a window playing.
-    pub(super) open_url: Option<(Entity<OpenUrlDialog>, Subscription)>,
-    /// The sheet asking what to call the window.
-    pub(super) naming: Option<(Entity<NameSheet>, Subscription)>,
-    /// The command palette.
-    pub(super) palette: Option<(Entity<PaletteView>, Subscription)>,
-    /// The sheet asking for the PIN a TV a block was cast to shows.
-    pub(super) pairing: Option<Pairing>,
-    /// A sheet closed: the window takes the keys back when next drawn.
-    pub(super) refocus: bool,
     /// Floating above other apps' windows, as last set.
     pub(super) on_top: bool,
     /// The panels its blocks show over their videos, as those opened in it
@@ -187,13 +191,12 @@ impl PlayerWindow {
     }
 
     /// What it keeps up with as it's drawn: floating on top, its title and
-    /// moving to another screen; and whether to take the keys back.
-    pub(super) fn drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// moving to another screen.
+    pub(super) fn drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.room = window.viewport_size();
         self.update_on_top(window, cx);
         self.update_title(window, cx);
         self.finish_moving(window, cx);
-        std::mem::take(&mut self.refocus)
     }
 
     /// Settings changed: how it goes full screen, the volume, and its
@@ -273,11 +276,6 @@ impl PlayerWindow {
             active: None,
             keyboard_focus: false,
             block_history: FocusHistory::default(),
-            open_url: None,
-            naming: None,
-            palette: None,
-            pairing: None,
-            refocus: false,
             over_video: cx.global::<Settings>().over_video,
             video_only: false,
             toolbar_shed: Pixels::ZERO,
@@ -316,6 +314,12 @@ impl PlayerWindow {
     /// The block keys go to.
     pub fn active_player(&self) -> Option<Entity<Block>> {
         self.active_block()
+    }
+
+    /// It takes the keys, in `window`: no sheet over it does.
+    #[cfg(test)]
+    pub fn takes_keys(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window)
     }
 }
 

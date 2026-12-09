@@ -31,7 +31,8 @@ pub(in crate::palette) fn palette(
     cx: &VisualTestContext,
 ) -> Option<Entity<PaletteView>> {
     window
-        .read_with(cx, |player_window, _| player_window.palette())
+        .view()
+        .read_with(cx, |view, _| view.palette())
         .unwrap()
 }
 
@@ -169,8 +170,16 @@ fn its_keys_list_every_command_that_can_run_in_the_window(cx: &mut TestAppContex
     assert_eq!(read(window, &cx, Palette::picked), listed.first().cloned());
     assert!(shows(&mut cx, "palette-row-app.about"));
 
+    assert!(
+        !testing::takes_keys(window, &mut cx),
+        "the palette takes them"
+    );
     press_and_wait(&mut cx, "escape");
     assert!(palette(window, &cx).is_none(), "Escape closes it");
+    assert!(
+        testing::takes_keys(window, &mut cx),
+        "the window takes the keys back"
+    );
     open_palette(&mut cx);
     let corner = point(px(20.), WINDOW_SIZE.height - px(20.));
     cx.simulate_click(corner, Modifiers::none());

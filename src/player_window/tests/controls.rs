@@ -181,10 +181,15 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
     );
 
     window
-        .update(&mut cx, |player_window, window, cx| {
-            player_window.show_open_url(window, cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.show_open_url(cx)
         })
         .unwrap();
+    assert!(shows(&mut cx, "open-url"), "in a sheet over the blocks");
+    assert!(
+        !testing::takes_keys(window, &mut cx),
+        "the sheet takes the keys"
+    );
     cx.simulate_input(URL);
     press(&mut cx, "enter");
     assert_eq!(
@@ -192,6 +197,14 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
         [Invocation::new("app.open")
             .with_args(json!({"urls": [URL]}))
             .in_window(window_name(window, &cx))]
+    );
+    assert!(
+        !shows(&mut cx, "open-url"),
+        "the sheet goes once it opens it"
+    );
+    assert!(
+        testing::takes_keys(window, &mut cx),
+        "the window takes them back"
     );
 }
 
@@ -213,8 +226,8 @@ fn an_empty_windows_buttons_and_url_form_send_theirs_to_it(cx: &mut TestAppConte
 
     // The form, as Open URL shows it: what's typed opens in the window.
     window
-        .update(&mut cx, |player_window, window, cx| {
-            player_window.show_open_url(window, cx)
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.show_open_url(cx)
         })
         .unwrap();
     cx.simulate_input(URL);

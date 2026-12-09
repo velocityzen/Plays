@@ -212,6 +212,7 @@ impl Render for OpenUrlDialog {
 
         div()
             .id("open-url")
+            .debug_selector(|| "open-url".into())
             .absolute()
             .top_0()
             .left_0()

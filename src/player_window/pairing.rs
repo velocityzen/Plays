@@ -1,30 +1,31 @@
 //! Pairing with what asked for the PIN it shows: the TV a block was cast
 //! to, cast there again once it's paired, or a speaker the sound was to
 //! play through, played through then, and not paired with, no longer
-//! picked. A sheet over the window.
+//! picked. A sheet over the window, which its `PlayerWindow` asks for and
+//! what draws it holds while it's up (`sheets_view`).
 
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context, Entity, EntityId, Subscription};
+use gpui::{Context, Entity, EntityId};
 
-use super::PlayerWindow;
-use crate::api::Run;
-use crate::audio::AudioEngine;
-use crate::block::{Block, cast_to};
+use super::{Ask, PlayerWindow, PlayerWindowEvent};
+use crate::block::Block;
 use crate::cast::pairing::StartPairing;
-use crate::cast::pairing_view::{PairingDialog, PairingEvent};
 use crate::cast::{Casting, Device};
 use crate::settings::AudioDevice;
 
-/// The sheet, and what's done once paired.
-pub(super) struct Pairing {
-    pub(super) dialog: Entity<PairingDialog>,
-    then: Then,
-    _events: Subscription,
+/// What to pair with: what it's called, how pairing starts, and what's
+/// done once paired.
+#[derive(Clone)]
+pub struct Pin {
+    pub(super) name: String,
+    pub(super) start: StartPairing,
+    pub(super) then: Then,
 }
 
 /// What's done once paired.
-enum Then {
+#[derive(Clone)]
+pub(super) enum Then {
     /// Cast the block to the device again.
     Cast { block: EntityId, device: Device },
     /// Play the audio outputs that want this device through it; not
@@ -50,62 +51,22 @@ impl PlayerWindow {
             Arc::new(move || target.pair(&device))
         };
         let block = view.entity_id();
-        self.ask_for_pin(device.name.clone(), start, Then::Cast { block, device }, cx);
+        let name = device.name.clone();
+        let then = Then::Cast { block, device };
+        cx.emit(PlayerWindowEvent::Ask(Ask::Pin(Pin { name, start, then })));
     }
 
     /// Pair with audio output `device`, which wants the PIN it shows,
     /// starting with `start`; the outputs that want it play through it once
-    /// paired. Not while another sheet is up.
+    /// paired. Not while another sheet asking for a PIN is up.
     pub fn pair_output(
         &mut self,
         device: AudioDevice,
         start: StartPairing,
         cx: &mut Context<Self>,
     ) {
-        if self.pairing.is_none() {
-            self.ask_for_pin(device.name.clone(), start, Then::Play(device), cx);
-        }
-    }
-
-    fn ask_for_pin(
-        &mut self,
-        name: String,
-        start: StartPairing,
-        then: Then,
-        cx: &mut Context<Self>,
-    ) {
-        let dialog = cx.new(|cx| PairingDialog::new(name, start, cx));
-        let events = cx.subscribe(&dialog, |this, _, event: &PairingEvent, cx| {
-            let Some(pairing) = this.pairing.take() else {
-                return;
-            };
-            match (event, pairing.then) {
-                (PairingEvent::Paired, Then::Cast { block, device }) => {
-                    let Run(cast) = cast_to(Some(&device));
-                    this.send_to_block(block, &cast.command, cast.args, cx);
-                }
-                (PairingEvent::Paired, Then::Play(_)) => AudioEngine::paired(cx),
-                // Not paired with: the sound doesn't wait for it, silent.
-                // Once this window is done updating, as it may be one.
-                (PairingEvent::Dismiss, Then::Play(device)) => {
-                    cx.defer(move |cx| AudioEngine::unpick(&device.id, cx));
-                }
-                (PairingEvent::Dismiss, Then::Cast { .. }) => {}
-            }
-            this.refocus = true;
-            cx.notify();
-        });
-        self.pairing = Some(Pairing {
-            dialog,
-            then,
-            _events: events,
-        });
-        cx.notify();
-    }
-
-    /// The sheet asking for a PIN, while it's up.
-    #[cfg(test)]
-    pub fn pairing(&self) -> Option<Entity<PairingDialog>> {
-        self.pairing.as_ref().map(|pairing| pairing.dialog.clone())
+        let name = device.name.clone();
+        let then = Then::Play(device);
+        cx.emit(PlayerWindowEvent::Ask(Ask::Pin(Pin { name, start, then })));
     }
 }

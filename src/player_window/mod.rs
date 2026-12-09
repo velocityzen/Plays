@@ -25,6 +25,7 @@ mod player_window;
 mod player_window_view;
 mod screen;
 mod screensaver;
+mod sheets_view;
 mod sound;
 #[cfg(test)]
 #[path = "tests/mod.rs"]
@@ -44,7 +45,7 @@ pub use open_url_view::bind_keys;
 pub use opening::Opening;
 pub use over_video::follow_settings as follow_over_video_settings;
 pub use place::{Place, save_place_on_quit};
-pub use player_window::{PlayerWindow, PlayerWindowEvent};
+pub use player_window::{Ask, PlayerWindow, PlayerWindowEvent};
 pub use player_window_view::PlayerWindowView;
 pub use sound::screen_speakers;
 

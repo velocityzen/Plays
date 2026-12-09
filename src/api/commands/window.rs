@@ -77,7 +77,7 @@ pub const COMMANDS: &[Spec] = &[
         "Type the URL of a stream to play in the window.",
         |player_window, window, cx| {
             window.activate_window();
-            player_window.show_open_url(window, cx);
+            player_window.show_open_url(cx);
         },
     )
     .keywords(&["stream", "link", "network", "http", "rtsp"])
@@ -154,7 +154,7 @@ pub const COMMANDS: &[Spec] = &[
                     .map_err(|why| Error::bad_args(args.command, why))?,
                 None => {
                     window.activate_window();
-                    player_window.ask_for_label(window, cx);
+                    player_window.ask_for_label(cx);
                 }
             }
             done()
@@ -815,7 +815,7 @@ fn here(target: &Target, cx: &App) -> Result<Target, Error> {
 fn show(listing: Listing, here: &Target, cx: &mut App) -> Outcome {
     target::in_window(here, cx, |player_window, window, cx| {
         window.activate_window();
-        player_window.show_palette(listing, window, cx);
+        player_window.show_palette(listing, cx);
         done()
     })
 }
