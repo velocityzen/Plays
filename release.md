@@ -1,67 +1,111 @@
-# Plays — what's new since 0.5.0
+# Plays — what's new since 0.6.0
 
-This release develops ProRes RAW properly, in HDR, shows video with transparency, and adds a Video Only mode for when you want nothing on screen but the picture. Playback also uses noticeably less CPU, and a long list of fixes is below.
+This release is about arranging and choosing what plays:
+
+- Drag blocks into splits or out into windows of their own
+- Add another file's sound or subtitles to a video, pick tracks from the menu bar, and open several files in a window each.
+- The time under the seek bar can show milliseconds or timecode.
+- Settings gains a search and can be used from the keyboard alone, and frame stepping and seeking land where you'd expect.
+- Plays also holds up much better against broken or hostile files, streams and devices, and a long list of fixes is below.
 
 ## ✨ New features
 
-### ProRes RAW
+### Arranging blocks
 
-- **ProRes RAW now plays developed, in HDR.** Plays develops each frame using the camera's own settings for white balance, color and exposure, and shows it as HDR video: the scene's white at 203 nits and highlights as bright as the camera captured them. On an SDR screen it's tone mapped like any other HDR video. Before, ProRes RAW showed undeveloped, straight off the sensor.
-- **Highlights keep their color.** A highlight that clips in only one or two color channels keeps its hue, where it would otherwise turn white or yellow. A highlight clipped in every channel shows as white, never pink.
-- **Developed on the GPU.** With hardware decoding on, frames are developed on the GPU on macOS and Linux, once per frame however often it's redrawn, so the CPU stays free. A 4K frame takes 1.7 ms of an M4 Max's GPU, and 8K takes 8 ms. Without hardware decoding, and in Picture in Picture and screenshots, it's developed on the CPU, with the same result.
-- **Shown at the size the camera intended.** ProRes RAW is cropped the way its camera specifies, so it shows at 4096×2160 rather than the 4112×2176 it's stored at. Screenshots are developed too. `plays info` and the console show both how it's stored and what it develops into: 10-bit 4:2:0 BT.2020 PQ (HDR10), with the camera's peak brightness as its MaxCLL.
+- **Drag a block beside another.** Drag a block by its picture near an edge of another block and it goes on that side, splitting the cell in two; drop it on the middle and the two swap places. The half it will take is lit while you hold it there. This works across player windows on the same screen too.
+- **Drag a block out into a window of its own.** Let go of a block over empty space and it moves into a new window there, sized for it and still playing.
+- **Several files, a window each.** Settings → Playback → Play several files has a new choice, A window each, beside Together and One after another. Each file opens in its own window, placed beside the one before rather than piled up in the middle of the screen.
+- **⌘-click to add to the window in front.** In File → Open Recent, or in Go to…, a ⌘-click (or ⌘Return) adds the file to the window in front, whatever Play several files says.
+- **Choose which block gets your shortcuts.** Settings → Appearance → Block focus picks Follow cursor, as before, or Select, where the block you clicked or moved to from the keyboard stays in front until you click another. With Select, the mouse passing over another block on its way to the menu bar no longer takes your shortcuts with it.
+- **Mark block in front.** Turn on Settings → Appearance → Mark block in front, and in a window of several blocks the name of the one in front glows in your accent color while its top bar shows.
 
-### Video with transparency
+### Tracks
 
-- **Transparent video looks the way it should.** ProRes 4444 and other video with an alpha channel now shows over a grey checkerboard, the way image editors show it. Before, the alpha was simply dropped. In Settings → Video → Transparency you can pick the checkerboard, a solid color, or See-through, which shows whatever is behind the Plays window, in the picture and all around it, with no black bars.
-- **Panels let see-through video show through.** Controls, the console, notes and menus darken and tint what's behind them, just as they do over the video, where they used to be solid black. Frosted and Tint panels frost it on macOS and under KDE Plasma on Linux. Glass and Glow panels use macOS's own glass, which bends the background along their edges, on macOS 26 and later. On earlier macOS and under KDE Plasma they frost it instead.
-- **Screenshots keep transparency.** A screenshot of video with alpha is a PNG with the alpha intact, even if JPEG is picked in Settings. This works from the app and from `plays screenshot`. If you name a `.jpg` file with `-o`, you get the picture over black.
+- **Add another file's sound or subtitles.** Tracks → Add File…, plays the sound or shows the subtitles of any other file, whatever it's called and wherever it is, a stream's too. Its tracks come after the video's own, and Plays remembers them next time the video opens.
+- **Tracks in the menu bar.** The Video, Audio and Subtitles menus list the tracks of the block in front, the one playing checked. Subtitle Track has Off first.
 
-### Just the video
+### Time and the seek bar
 
-- **Press H to see only the video.** Video Only hides every panel and note, plus the window's own controls: the traffic lights on macOS, and the toolbar and window buttons on Linux. They stay hidden wherever the mouse goes. Press H again and whatever was showing comes back. On Linux the window gets shorter by the toolbar's height so the video still fills it, then grows back afterward, unless it's maximized, tiled or full screen. You'll also find it under Interface → Video Only and in the command palette. With see-through video, only the video itself shows.
-- **Fit or fill, block by block.** Video → Fit shows the whole picture, and Video → Fill fills the block by cropping the edges. Ctrl+\ switches the block in front, and Ctrl+Shift+\ switches every block in the window. Each block remembers its choice from file to file. Settings → Video → Scaling sets what new blocks start with. Changing that setting, or choosing Reset Picture, puts a block back to it.
+- **Choose how the time shows.** Settings → Appearance → Time under the seek bar sets its Precision: whole seconds, milliseconds, or frames, which shows a video's time as timecode. Duration shows the total length or the time left (−0:45). Turn on When it ends to see the time of day the file will finish, at the speed it's playing. Right-click the time for the same choices.
+- **The seek bar's tooltip tells the time under the mouse,** as precisely as the time under the bar shows, followed by the chapter's name while chapters are marked.
+
+### Settings
+
+- **Search all of Settings.** A search at the top of the sidebar finds rows by their titles, hints, choices and headings, Hotkeys' commands by name or keys, and devices and languages by name. The sidebar narrows to the panes with a match.
+- **Settings by keyboard alone.** Tab and ⇧Tab go from control to control, ringed in the accent color. Space or Return presses, flips or opens, and the arrow keys move sliders and pick choices. ⌘+[ and ⌘+] go from pane to pane.
+- **File names and file details.** Settings → Appearance → File names shows the Full File Name, the File Name Only, or nothing in a block's top bar, and File details turns the picture's size, frame rate and codecs beside it on or off.
+- **Next episode without a countdown.** Turn off Settings → Playback → Count down to the next episode and the next episode just plays, with nothing over the end of the one before.
+- **Plays without a window.** Settings → Appearance → Windows has Open an empty window at launch and Quit when the last window closes, both on as before. Turn them off and Plays can run with no windows open. File → Open… and Open URL… then open a window to ask in.
 
 ### Also new
 
-- **Search in Settings → Hotkeys.** Find a command by name, group or keyword, the same way the command palette does, or by its keys, typed as `cmd-o` or `⌘O`. The search box is ready to type into as soon as the pane opens, and Escape clears it.
-- **A Help menu.** Sponsor Plays opens Plays' GitHub Sponsors page, and Plays on GitHub opens the repository, both in your browser.
+- **Windows are titled after what they play.** A window without a label of its own is titled after its block in front, so the Window menu tells windows apart.
+- **Covers named folder.jpg.** A sound file's cover is also found as folder.jpg, .jpeg, .png, .tif or .tiff, in any case, when there's no cover.jpg.
+- **Search the menus from Help.** On macOS, the Help menu has macOS's own search of the menus' items.
 
 ## 🔧 Improvements
 
-- **Playback uses less CPU.** A block's header and controls aren't drawn while they're hidden, and a window redraws only the blocks and sheets that changed. Before, it redrew every block, paused ones included, on every frame. With the mouse away from the video, Plays uses 40% less CPU with one block playing and 26% less with four.
-- **Panels, menus and tooltips fade.** A block's header and controls, and the traffic lights with them, fade in when the mouse moves over the block and fade out when it leaves or rests. Everything over the video fades out when you press H and back in afterward. Menus fade as they open and close, and tooltips as they appear and disappear. Fading in takes 100 ms and fading out 200 ms, starting from wherever the fade had got to.
-- **Scrubbing does less work.** When you hold a scrub still, Plays reads ahead only for the picture. Before, it read up to 64 MB of audio and then threw it away. At 4K and 8K, frames you scrub past are released without holding up the decoder.
-- **Heavily typeset subtitles are lighter on the window.** Each new subtitle line is checked only against lines that start at the same time. Before, it was checked against every line from the last minute, which can be thousands for heavy typesetting, while the window waited to draw.
-- **Closing a window doesn't wait on the disk.** Saving the window's position, forgetting a TV's pairing, and removing a file Plays no longer needs all happen off the window's thread. A slow disk or a network home folder used to hold the window up for a frame or more.
-- **The casting server runs only when it's needed.** The server Plays uses to send video to TVs now listens only while a cast needs it and stops when none is left. Before, it kept listening from a block's first cast until its last one ended. When nothing is being cast, its connections close too, where a file being sent used to keep going.
+- **Frame stepping takes every press.** Next Frame and Previous Frame go one frame per press, however fast you press or hold them, and show each frame as it lands. Before, quick presses could go just one frame, and on H.264 decoded on the GPU the picture stood still until you stopped.
+- **Seeking shows only the frame you asked for.** A click on the seek bar shows just the frame it lands on, and dragging shows the frame under the mouse. Before, both flashed the keyframe before it, which could be seconds back and from another shot.
+- **Controls follow the mouse while paused too.** With Player controls set to On hover, a paused block's controls now come and go with the mouse, as a playing one's do. A click that brings a window or block in front keeps them showing until the mouse rests.
+- **Less CPU and memory for SDR video decoded on the CPU, on macOS.** Its frames are copied into reused buffers the GPU draws from, rather than converted on the CPU into a new 33 MB buffer for every 4K frame.
+- **Settings changes are cheaper.** A slider drag that doesn't change anything redraws nothing, Settings read their file in one go, and the menu bar isn't rebuilt when nothing in it changed.
+- **Casting uses less memory.** A cast keeps at most 256 MB of segments behind where it's playing, and its text subtitles reach the TV as they're read rather than after the whole file.
+- **Sound moved far from its picture keeps playing.** With sound offset from the video, Plays reads far enough ahead in the other stream to keep the sound going, even at ProRes bitrates.
+- **Dialogs float with floating windows.** While player windows float on top, Open and Save dialogs float with them, instead of opening out of sight underneath.
+- **The traffic lights line up with the block's buttons,** on macOS, as far in from the corner as the close button is from its own.
+- **A long Settings sidebar scrolls,** in a window too short for all its panes.
 
 ## 🐛 Fixes
 
-- **ProRes in MKV files is decoded on the GPU and shows as HDR.** VideoToolbox now decodes ProRes in Matroska files just as it does in MOV. HDR10 that the file declares, rather than its frames, now shows as HDR instead of washed-out SDR.
-- **ProRes uses the file's colors when its frames don't name any.** ARRI 4444 XQ decoded in software showed in BT.601 colors instead of its BT.709.
-- **Some interlaced ProRes no longer shows a blank picture.** With hardware decoding on, interlaced ProRes that VideoToolbox accepts but can't actually decode is now decoded in software. Before, nothing showed.
-- **10-bit video converted on the CPU is no longer slightly too dark.** This affected screenshots of software-decoded video.
-- **Seeking in files that can't be sought shows where you really are.** Seeking back lands where the file had been read up to and plays on from there. Before, the time showed the position you asked for while the picture was later, and playback got stuck.
-- **Streams can no longer open files on your computer.** A playlist streamed directly over TCP or UDP could list files on your computer as its segments, and Plays would play them, or send them to the TV when casting. Streams now reach only the network, as HTTP streams already did.
-- **Show and hide commands apply to every block.** Show Controls, Top Bar, Switcher, Notes and All, for one window or every window, now show them on every block, including blocks that had hidden their own. Before, those blocks stayed hidden if the window or Settings already showed them. Hiding works the same way.
-- **Narrow block headers make room in order.** Just like the controls under the seek bar, the header drops the file's details first, then the file extension, then shortens the name. The playlist position always stays. Before, the details never shrank and ran under the buttons.
-- **Tooltips no longer cover menus.** A quick click on Tracks or Cast opened the menu, and then the tooltip appeared over it a second later. Clicking now keeps tooltips away until the mouse rests again.
-- **A cast stopped as it starts doesn't reach the TV.** Closing its block or quitting Plays right then used to make the TV load it and play a moment before stopping.
-- **The list of audio outputs stays current.** Two lookups finishing out of order could bring back an older list, showing an output you'd just unplugged or missing one you'd just plugged in, until the next update.
-- **Go to… accepts the same times as `plays screenshot --at`:** seconds, m:ss or h:mm:ss. Before, it read `1e3` as 1000 seconds and accepted `+1:+30`.
+- **Seeking H.264 with open GOPs on the GPU no longer leaves the picture corrupted** until the next keyframe.
+- **Speeds other than 1× play to the end.** The sound's last moment held the clock, so the picture and the file stopped just short of the end.
+- **Files named like Café 01.mp4 or Ñoño 1.mkv play.** A name as long as a DVD's VOB file name, with a letter beyond ASCII at the wrong place, stopped its decoding.
+- **Files whose names aren't UTF-8 open everywhere,** handed to a running Plays, from recent files, and from Copy Path.
+- **A block that crashes stops on its own.** A panic in one block's playback stops that block and says why, and the rest play on, where Plays crashed.
+- **Subtitles in the System font show their letters whole.** Round letters like G, O and e were cut off on their left side at subtitle sizes.
+- **MP4 timed text shows where it should.** It sits at the bottom, as other players show it, rather than at the top, rises above the controls, and shows all its rows.
+- **The subtitle font menu fits.** Long font names are cut short with "…", the "Aa" sample always shows, and every font listed is one the setting takes.
+- **Live streams seek back promptly after Go Live.**
+- **Menus stay open while Plays updates them.** A menu bar menu used to close under the pointer when what the menus show changed, as in the first seconds after launch, losing your click.
+- **Keys pressed in Settings, About or the Open dialog stay there.** → used to seek the player behind them too.
+- **The Services menu shows its last items whole,** where Search on IMDB and Services Settings… were squashed together.
+- **Buffering… is readable in light mode.**
+- **Reels of tracks, speeds and tone mappings fade out** rather than vanishing at full brightness.
+- **Keys from the settings file no longer clash** with a command that has since started out with the same keys.
+- **Going from one sound file to the next** keeps the first's cover and tags until the next's are known, instead of flashing "Opening…".
+- **Casting holds up better.** A device claiming an impossibly long duration no longer stops Plays, a Chromecast flooding status messages can't run it out of memory, devices switched on later are found however many others announce themselves, and a slow device can't hold a connection forever.
+- **Sound re-encoded for a device after a long gap** is encoded from where it resumes, rather than filling the whole gap with silence.
+
+## 🔒 Security and robustness
+
+- **Hostile subtitle files can't hang or exhaust Plays.** TTML, MP4 timed text, ASS drawings, SubRip and WebVTT files built to take hours or gigabytes are now held to sensible limits, as are fonts attached to a file.
+- **Plays' own files are private.** Settings, recent files, window places and what's kept of a file that couldn't be read are readable by you alone, where they were readable by every user.
+- **AirPlay credentials live in the system's keychain:** the login keychain on macOS, GNOME Keyring or KWallet on Linux. Existing pairings keep working.
+- **The casting server is reachable only from the cast's network.** It listens only at the address the TV reaches this computer at, and one device can hold no more than 8 of its 64 connections.
+- **The control socket takes at most 64 clients at once,** so a script that leaks connections can't use up Plays' threads.
+- **A second Plays never takes over a busy one.** Whether Plays is running is told by a lock, so one too busy to answer is no longer taken for gone.
+- **Updates are harder to tamper with.** A staged update's signature is checked again just before it's installed, and each user's update is assembled in a folder of their own. Release notes open only https links. Update files are signed into the feed only once GitHub attests they were built by the Release workflow, and the feed is signed for 30 days, not 90.
 
 ## ⚠️ Worth knowing
 
-- Settings → Video → Scaling is now saved as Fit or Fill. If you had it set to Fill in an earlier version, it resets to Fit once, so set it again.
+- **Picture in Picture needs macOS 26 or later.** On earlier macOS it never worked: on macOS 15 it froze the picture, then failed. Its button, menu item and commands are now gone there.
+- **Show file names is now File names.** If you had turned it off, names show again: set Settings → Appearance → File names to Off.
+- **Next Episode is for videos only.** A sound file no longer goes on to the file numbered after it in its folder. A playlist of sound files still plays through.
+- **Mute's key is M by default.** If you had changed it, your keys stay.
+- **Updates are made from the last two releases.** If you're further behind, the update downloads in full.
 
 ## For scripts
 
 - New commands:
-  - `window.video_only.toggle`, `.on` and `.off`, with the events `window.video_only.on` and `.off`. `window.inspect` reports whether Video Only is on.
-  - `block.fit`, `window.fit` and `app.fit`, which take `fit` or `fill`, each with a `.fit.toggle`.
-  - `app.sponsor` and `app.open_repository`.
-- `block.inspect` now includes the block's `fit` and `tone_mapping` alongside its picture. `tone_mapping` uses the same values as `set_tone_mapping`'s `curve`.
-- `app.settings.set` takes `fit` or `fill` for `video_fit`, where it used to take `contain` or `cover`.
-- `plays info --json` reports what ProRes RAW develops into as `video.developed`, which is null for other video.
-- A program that sends lines over the socket faster than Plays handles them now waits once 64 are queued. Before, they piled up without limit and could flood the window.
+  - `app.next_episode_countdown.toggle`, `.on` and `.off`.
+  - `block.audio.add_file` and `block.subtitles.add_file`, which take a path or ask with an open dialog.
+- New settings: `file_names` (`full`, `no_extension` or `off`), `file_details`, `block_focus` (`under_mouse` or `clicked`), `mark_block_in_front`, `time.precision` (`seconds`, `milliseconds` or `frames`), `time.duration` (`total` or `left`), `time.ends`, `next_episode_countdown`, `empty_window_at_launch` and `quit_with_last_window`. `show_titles` is gone.
+- `app.open` and the `several_files` setting take `windows`.
+- `window.inspect` and `window.layout_changed` report how blocks are arranged, as `arranged`: a block's id, or `{row: [...]}` or `{column: [...]}`, and null while they're in rows.
+- A window's title follows its block in front, in `window.ls`, `block.inspect` and events.
+- Skip's button, its countdown's cross, and Picture in Picture's buttons now run `block.playback.skip`, `.stay`, `.play`, `.pause` and `.seek`, so socket and Lua listeners hear them.
+- Picture in Picture's commands and events aren't registered at all before macOS 26.
+- File → Open… and Open URL…, and their commands, open a window when none is open.
+- A file whose name isn't UTF-8 is named by its `file://` URL, which `app.open` takes.
+- The control socket seats 64 clients; one more gets an error saying why and is shut out.
