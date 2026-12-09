@@ -1452,3 +1452,49 @@ fn the_menu_bar_is_set_again_only_as_what_it_shows_changes(cx: &mut TestAppConte
     set_again(&cx);
     assert_eq!(cx.menus_set(), set + 2);
 }
+
+/// Opening a file, running a command, changing Settings and waiting
+/// longer than the menus look at what nothing tells them of.
+fn use_the_app(cx: &mut TestAppContext) -> VisualTestContext {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip-chapters.mkv")], cx)
+        })
+        .unwrap();
+    let known = testing::wait_until(&mut cx, |cx| {
+        let state = TestAppContext::update(cx, MenuState::now);
+        !state.chapters.is_empty()
+    });
+    assert!(known, "its chapters are known");
+    cx.dispatch_action(playback::go_to_chapter(2));
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |settings| settings.autoplay ^= true));
+    cx.executor().advance_clock(OUTPUTS_POLL * 3);
+    cx.run_until_parked();
+    cx
+}
+
+#[gpui::test]
+fn without_a_menu_bar_the_menus_arent_made(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_global(MenuBar(false)));
+    let mut cx = use_the_app(cx);
+    assert_eq!(cx.menus_set(), 0);
+    assert!(!cx.update(|_, cx| cx.has_global::<MenuState>()));
+}
+
+#[gpui::test]
+fn with_a_menu_bar_the_menus_follow_the_app(cx: &mut TestAppContext) {
+    let mut cx = use_the_app(cx);
+    assert!(cx.menus_set() > 0);
+    let shown = cx.update(|_, cx| {
+        cx.global::<MenuState>()
+            .state("block.playback.go_to_chapter")
+            .clone()
+    });
+    assert_eq!(shown, json!(2));
+}
+
+#[test]
+fn the_system_has_a_menu_bar_on_macos_alone() {
+    assert_eq!(MenuBar::SYSTEM, MenuBar(cfg!(target_os = "macos")));
+}

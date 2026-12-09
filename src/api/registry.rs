@@ -2,6 +2,7 @@
 //! acts on, the arguments it takes, its keys, and what it does. The
 //! commands themselves are in `commands`, a file for each namespace.
 
+use std::collections::HashMap;
 use std::iter;
 use std::sync::LazyLock;
 
@@ -510,9 +511,18 @@ pub fn by_id() -> Vec<&'static Spec> {
     specs
 }
 
+/// Every command, by id: the first of any two with the same.
+static BY_ID: LazyLock<HashMap<&'static str, &'static Spec>> = LazyLock::new(|| {
+    let mut by_id = HashMap::with_capacity(ALL.len());
+    for spec in all() {
+        by_id.entry(spec.id).or_insert(spec);
+    }
+    by_id
+});
+
 /// The command `id`.
 pub fn find(id: &str) -> Option<&'static Spec> {
-    all().find(|spec| spec.id == id)
+    BY_ID.get(id).copied()
 }
 
 /// `mac` on macOS, else `other`: keys that differ.

@@ -129,3 +129,26 @@ fn every_id_written_is_a_commands_or_an_events_or_their_namespace() {
     let text = r#"Run::command("app.quit") "block.nope"; "window." "app.Quit" "cli.ls"#;
     assert_eq!(ids_in(text), ["block.nope", "app.quit"]);
 }
+
+#[test]
+fn every_command_is_found_by_its_id() {
+    for spec in all() {
+        let found = find(spec.id).unwrap_or_else(|| panic!("{} found", spec.id));
+        assert!(std::ptr::eq(found, spec), "{} is itself", spec.id);
+    }
+}
+
+#[test]
+fn an_id_no_command_has_finds_none() {
+    let id = all().next().unwrap().id;
+    for missing in [
+        "",
+        "app",
+        "no.such.command",
+        &id.to_uppercase(),
+        &format!("{id}.more"),
+        &format!(" {id}"),
+    ] {
+        assert!(find(missing).is_none(), "{missing:?}");
+    }
+}

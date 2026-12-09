@@ -7,7 +7,7 @@
 //! and go or the window in front moves to another, the devices to cast to
 //! as they come and go or the block in front casts to one, the block in
 //! front's chapters as another is in front, and the files played lately
-//! as they change.
+//! as they change. Only where the system shows a menu bar (`MenuBar`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -35,8 +35,28 @@ use crate::screens::{self, Screen};
 use crate::settings::fields::FITS;
 use crate::settings::{AudioDevice, Settings};
 
-/// Set the menu bar as things are now.
+/// Whether the system shows a menu bar: macOS's does. Linux's gpui keeps
+/// the menus, and nothing shows them, so there they aren't made at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuBar(pub bool);
+
+impl Global for MenuBar {}
+
+impl MenuBar {
+    /// This system's.
+    pub const SYSTEM: Self = Self(cfg!(target_os = "macos"));
+
+    /// Whether there's one, as the app has it, else as the system does.
+    fn shown(cx: &App) -> bool {
+        cx.try_global::<Self>().copied().unwrap_or(Self::SYSTEM).0
+    }
+}
+
+/// Set the menu bar as things are now, if there's one.
 pub(super) fn set_menus(cx: &mut App) {
+    if !MenuBar::shown(cx) {
+        return;
+    }
     let now = MenuState::now(cx);
     show(now, cx);
 }
@@ -549,8 +569,11 @@ fn command_held_now() -> Option<bool> {
 }
 
 /// Check the menus again when Settings change (floating on top, and the
-/// output picked), and the files played lately.
+/// output picked), and the files played lately: if there's a menu bar.
 pub(super) fn watch_settings(cx: &mut App) {
+    if !MenuBar::shown(cx) {
+        return;
+    }
     cx.observe_global::<Settings>(refresh).detach();
     recents::observe(cx, refresh);
 }
@@ -673,8 +696,11 @@ const OUTPUTS_POLL: Duration = Duration::from_secs(1);
 /// Set the menus again when a screen or a device comes or goes, the
 /// window in front is on another screen or follows other speakers, or
 /// the block in front casts: as soon as the screens change, and every
-/// `OUTPUTS_POLL` for the rest.
+/// `OUTPUTS_POLL` for the rest. Not without a menu bar.
 pub(super) fn watch_outputs(cx: &mut App) {
+    if !MenuBar::shown(cx) {
+        return;
+    }
     screens::on_change(cx, refresh).detach();
     cx.spawn(async move |cx| {
         loop {
@@ -689,9 +715,11 @@ pub(super) fn watch_outputs(cx: &mut App) {
 
 /// Set the menus again once the current event is handled, if what they
 /// show has changed: from a window or block, which can't be read while
-/// they're being changed.
+/// they're being changed. Not without a menu bar.
 pub fn refresh(cx: &mut App) {
-    cx.defer(refresh_outputs);
+    if MenuBar::shown(cx) {
+        cx.defer(refresh_outputs);
+    }
 }
 
 fn refresh_outputs(cx: &mut App) {

@@ -32,6 +32,8 @@ pub use awake::Awake;
 #[cfg(test)]
 pub(crate) use bluetooth::Paired;
 pub(crate) use history::FocusHistory;
+#[cfg(test)]
+use menus::MenuBar;
 pub use menus::refresh as refresh_menus;
 #[cfg(test)]
 pub(crate) use speakers::Speakers;
@@ -177,9 +179,13 @@ fn follow_look(cx: &mut App) {
 
 /// For `#[gpui::test]`s: the app as it starts, with default settings
 /// (never saved), silent audio, no devices to cast to, nothing fading,
-/// and without keeping the computer awake.
+/// and without keeping the computer awake; with a menu bar, as macOS
+/// has, wherever they run, unless a test has said otherwise.
 #[cfg(test)]
 pub fn set_up_for_tests(cx: &mut App) {
+    if !cx.has_global::<MenuBar>() {
+        cx.set_global(MenuBar(true));
+    }
     set_up(cx, Settings::default(), AudioEngine::start_silent, |_| {
         Vec::new()
     });
