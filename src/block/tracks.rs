@@ -1,8 +1,23 @@
 //! A file's tracks to pick from, as the tracks menu and the track reel
 //! list them, and the shortcuts go through them.
 
+use super::Block;
 use crate::media::decoder::MediaInfo;
 use crate::media::tracks::TrackKind;
+
+impl Block {
+    /// What the tracks menu calls each of its file's tracks of `kind`, in
+    /// order: none till the file's known.
+    pub fn track_labels(&self, kind: TrackKind) -> Vec<String> {
+        let Some(info) = self.player().info() else {
+            return Vec::new();
+        };
+        info.tracks(kind)
+            .enumerate()
+            .map(|(at, track)| track.label(at + 1))
+            .collect()
+    }
+}
 
 /// A track to pick, in the menu or on the reel.
 pub(super) struct TrackChoice {

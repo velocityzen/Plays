@@ -7,10 +7,11 @@
 //! player window changes or closes, the audio engine's outputs come and
 //! go, Settings change, the screens come and go or the window in front
 //! moves to another, the devices to cast to come and go or the block in
-//! front casts to one, the block in front's chapters as another is in
-//! front, and the files played lately change: each tells them but the
-//! devices and casts, which they look at every second. Only where the
-//! system shows a menu bar (`MenuBar`).
+//! front casts to one, the block in front's chapters and tracks as
+//! another is in front, and the files played lately change: each tells
+//! them but the devices and casts, and a file's tracks as it opens, which
+//! they look at every second. Only where the system shows a menu bar
+//! (`MenuBar`).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -19,7 +20,7 @@ use gpui::{App, Context, Global, Menu, MenuItem, SystemMenuType};
 use serde_json::{Value, json};
 
 use super::player_windows;
-use crate::api::commands::{block, output, playback, video, window};
+use crate::api::commands::{block, output, pick_command, pick_track, playback, video, window};
 use crate::api::{self, Invocation, Run, Source, Target, front_window};
 use crate::audio::AudioEngine;
 use crate::audio::output_kind;
@@ -32,6 +33,7 @@ use crate::media::hdr::ToneCurve;
 use crate::media::output::DeviceInfo;
 use crate::media::picture::Tone;
 use crate::media::tempo::{SPEEDS, speed_text};
+use crate::media::tracks::TrackKind;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::screens::{self, Screen};
@@ -291,10 +293,12 @@ fn video_menu(state: &MenuState) -> Menu {
     );
     menu.push(MenuItem::submenu(screen_menu(state)));
     menu.extend(items(
+        &["", "block.video.next_track", "block.video.previous_track"],
+        state,
+    ));
+    menu.extend(state.track_menu(TrackKind::Video));
+    menu.extend(items(
         &[
-            "",
-            "block.video.next_track",
-            "block.video.previous_track",
             "",
             "block.video.rotate_right",
             "block.video.rotate_left",
@@ -375,6 +379,12 @@ fn audio_menu(outputs: Menu, block_outputs: Menu, state: &MenuState) -> Menu {
             "",
             "block.audio.next_track",
             "block.audio.previous_track",
+        ],
+        state,
+    );
+    menu.extend(state.track_menu(TrackKind::Audio));
+    menu.extend(items(
+        &[
             "",
             "block.audio.earlier",
             "block.audio.later",
@@ -386,7 +396,7 @@ fn audio_menu(outputs: Menu, block_outputs: Menu, state: &MenuState) -> Menu {
             "",
         ],
         state,
-    );
+    ));
     menu.extend([MenuItem::submenu(outputs), MenuItem::submenu(block_outputs)]);
     Menu {
         name: "Audio".into(),
@@ -396,26 +406,57 @@ fn audio_menu(outputs: Menu, block_outputs: Menu, state: &MenuState) -> Menu {
 
 /// The subtitles of the block in front.
 fn subtitles_menu(state: &MenuState) -> Menu {
+    let mut menu = items(
+        &[
+            "block.subtitles.toggle",
+            "block.subtitles.next_track",
+            "block.subtitles.previous_track",
+        ],
+        state,
+    );
+    menu.extend(state.track_menu(TrackKind::Subtitle));
+    menu.extend(items(
+        &[
+            "",
+            "block.subtitles.bigger",
+            "block.subtitles.smaller",
+            "block.subtitles.up",
+            "block.subtitles.down",
+            "",
+            "block.subtitles.earlier",
+            "block.subtitles.later",
+            "block.subtitles.reset_delay",
+        ],
+        state,
+    ));
     Menu {
         name: "Subtitles".into(),
-        items: items(
-            &[
-                "block.subtitles.toggle",
-                "block.subtitles.next_track",
-                "block.subtitles.previous_track",
-                "",
-                "block.subtitles.bigger",
-                "block.subtitles.smaller",
-                "block.subtitles.up",
-                "block.subtitles.down",
-                "",
-                "block.subtitles.earlier",
-                "block.subtitles.later",
-                "block.subtitles.reset_delay",
-            ],
-            state,
-        ),
+        items: menu,
     }
+}
+
+/// The tracks of a kind of the block in front, `tracks`, by what the
+/// tracks menu calls them, the one playing, `picked` (from 1), checked;
+/// for subtitles, Off first, checked while none show. None for a file
+/// without.
+fn track_menu(kind: TrackKind, tracks: &[String], picked: &Value) -> Option<Menu> {
+    let (name, off) = match kind {
+        TrackKind::Video => ("Video Track", None),
+        TrackKind::Audio => ("Audio Track", None),
+        TrackKind::Subtitle => ("Subtitle Track", Some("Off")),
+    };
+    (!tracks.is_empty()).then(|| Menu {
+        name: name.into(),
+        items: off
+            .map(|off| MenuItem::action(off, pick_track(kind, None)).checked(picked.is_null()))
+            .into_iter()
+            .chain(tracks.iter().enumerate().map(|(at, label)| {
+                let number = at + 1;
+                MenuItem::action(label.clone(), pick_track(kind, Some(number)))
+                    .checked(*picked == json!(number))
+            }))
+            .collect(),
+    })
 }
 
 /// Opening, naming and closing windows; maximizing, naming and moving the
@@ -602,6 +643,9 @@ struct MenuState {
     outputs: Vec<DeviceInfo>,
     /// The block in front's chapters, by name.
     chapters: Vec<String>,
+    /// The block in front's video, audio and subtitle tracks, as the
+    /// tracks menu calls them.
+    tracks: [Vec<String>; 3],
     /// How many player windows are open, each a number to move one to.
     windows: usize,
     /// How many blocks the window in front has, each a place to put one.
@@ -618,10 +662,13 @@ struct MenuState {
 
 impl Global for MenuState {}
 
+/// The kinds of track, in the order `MenuState::tracks` has them.
+const TRACK_KINDS: [TrackKind; 3] = [TrackKind::Video, TrackKind::Audio, TrackKind::Subtitle];
+
 impl MenuState {
     fn now(cx: &mut App) -> Self {
         let window = front_window(cx);
-        let (front, casting, follows, has_audio, chapters, blocks) = window
+        let (front, casting, follows, has_audio, chapters, tracks, blocks) = window
             .and_then(|handle| {
                 handle
                     .update(cx, |player_window, window, cx| {
@@ -631,12 +678,13 @@ impl MenuState {
                             player_window.screen_sound().cloned(),
                             player_window.active_has_audio(cx),
                             player_window.active_chapters(cx).0,
+                            TRACK_KINDS.map(|kind| player_window.active_tracks(kind, cx)),
                             player_window.block_count(),
                         )
                     })
                     .ok()
             })
-            .unwrap_or((None, None, None, true, Vec::new(), 0));
+            .unwrap_or((None, None, None, true, Vec::new(), Default::default(), 0));
         let others = player_windows(cx)
             .into_iter()
             .enumerate()
@@ -671,12 +719,21 @@ impl MenuState {
             follows,
             outputs: AudioEngine::devices(cx).to_vec(),
             chapters,
+            tracks,
             windows: player_windows(cx).len(),
             blocks,
             others,
             states,
             recent_files: recents::FILES.list(cx),
         }
+    }
+
+    /// The submenu of the block in front's tracks of `kind`, if it has
+    /// any, the one playing checked as its Pick command's state says.
+    fn track_menu(&self, kind: TrackKind) -> Option<MenuItem> {
+        let at = TRACK_KINDS.iter().position(|&k| k == kind)?;
+        let picked = self.state(pick_command(kind));
+        track_menu(kind, &self.tracks[at], picked).map(MenuItem::submenu)
     }
 
     /// The state of `command`, null for none.

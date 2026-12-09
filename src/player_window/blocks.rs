@@ -10,6 +10,7 @@ use crate::api::{self, Invocation};
 use crate::app::Awake;
 use crate::block::Block;
 use crate::cast::Device;
+use crate::media::tracks::TrackKind;
 use crate::player_window::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::progress::{self, Note};
 use crate::screens;
@@ -305,6 +306,13 @@ impl PlayerWindow {
             })
             .max()
             .unwrap_or_default()
+    }
+
+    /// What the tracks menu calls each of the tracks of `kind` of the block
+    /// shortcuts go to.
+    pub fn active_tracks(&self, kind: TrackKind, cx: &App) -> Vec<String> {
+        self.shortcut_block()
+            .map_or_else(Vec::new, |block| block.read(cx).track_labels(kind))
     }
 
     /// The names of the chapters of the block shortcuts go to, and the one

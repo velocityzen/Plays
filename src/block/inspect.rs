@@ -134,8 +134,8 @@ impl Block {
     }
 
     /// The track of `kind` it plays, numbered from 1 among those of its
-    /// kind.
-    fn picked(&self, kind: TrackKind) -> Option<usize> {
+    /// kind, as the tracks menu lists them.
+    pub fn picked(&self, kind: TrackKind) -> Option<usize> {
         let info = self.player().info()?;
         let selected = info.selected(kind)?;
         let at = info

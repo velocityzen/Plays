@@ -102,7 +102,10 @@ pub const COMMANDS: &[Spec] = &[
         |args, player, _, cx| select_track(args, TrackKind::Audio, player, cx),
     )
     .tells(&["block.playback.track_changed"])
-    .keywords(&["language", "dub", "commentary"]),
+    .keywords(&["language", "dub", "commentary"])
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.picked(TrackKind::Audio)))
+    }),
     Spec::block_with(
         "block.audio.add_file",
         "Add Audio File…",

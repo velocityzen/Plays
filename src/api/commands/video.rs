@@ -45,7 +45,10 @@ pub const COMMANDS: &[Spec] = &[
         |args, player, _, cx| select_track(args, TrackKind::Video, player, cx),
     )
     .tells(&["block.playback.track_changed"])
-    .keywords(&["angle", "stream"]),
+    .keywords(&["angle", "stream"])
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.picked(TrackKind::Video)))
+    }),
     Spec::block(
         "block.video.rotate_right",
         "Rotate Right",

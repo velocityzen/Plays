@@ -17,12 +17,12 @@ use std::path::PathBuf;
 
 use gpui::{App, Context};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::Error;
 use super::args::{Arg, Kind};
 use super::events::{EventKind, PanelEvents};
 use super::registry::{Args, Outcome, Spec};
+use super::{Error, Run};
 use crate::block::Block;
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;
@@ -158,6 +158,21 @@ fn done() -> Outcome {
 #[derive(Deserialize)]
 struct Track {
     number: Option<usize>,
+}
+
+/// The command picking one of a block's tracks of `kind`.
+pub fn pick_command(kind: TrackKind) -> &'static str {
+    match kind {
+        TrackKind::Video => "block.video.select_track",
+        TrackKind::Audio => "block.audio.select_track",
+        TrackKind::Subtitle => "block.subtitles.select_track",
+    }
+}
+
+/// Play the block in front's track of `kind` numbered `number`, from 1
+/// as the tracks menu lists them; none, for no subtitles.
+pub fn pick_track(kind: TrackKind, number: Option<usize>) -> Run {
+    Run::with(pick_command(kind), json!({"number": number}))
 }
 
 /// That a file has no track numbered `number`.

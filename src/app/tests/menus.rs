@@ -115,6 +115,166 @@ fn lists_a_screen_as_soon_as_it_connects(cx: &mut TestAppContext) {
     assert!(!listed(&mut cx).contains(&u32::from(projector)), "gone");
 }
 
+/// Whether `menu` picks track `number` of `kind`, or none, with the item
+/// named `name`.
+fn picks(menu: &Menu, name: &str, kind: TrackKind, number: Option<usize>) -> bool {
+    menu.items.iter().any(|item| match item {
+        MenuItem::Action {
+            name: named,
+            action,
+            ..
+        } => named == name && action.partial_eq(&pick_track(kind, number)),
+        _ => false,
+    })
+}
+
+#[test]
+fn lists_the_tracks_checking_the_one_playing() {
+    let tracks = ["English".to_owned(), "German".to_owned()];
+    for kind in TRACK_KINDS {
+        assert!(
+            track_menu(kind, &[], &Value::Null).is_none(),
+            "{kind:?}: none for a file without, nor Off alone"
+        );
+    }
+
+    let audio = track_menu(TrackKind::Audio, &tracks, &json!(2)).unwrap();
+    assert_eq!(audio.name, "Audio Track");
+    assert_eq!(
+        listed(&audio),
+        [("English".into(), false), ("German".into(), true)]
+    );
+    assert!(picks(&audio, "German", TrackKind::Audio, Some(2)));
+    let video = track_menu(TrackKind::Video, &tracks[..1], &json!(1)).unwrap();
+    assert_eq!(video.name, "Video Track");
+    assert_eq!(listed(&video), [("English".into(), true)]);
+    assert!(picks(&video, "English", TrackKind::Video, Some(1)));
+
+    let subtitles = track_menu(TrackKind::Subtitle, &tracks, &Value::Null).unwrap();
+    assert_eq!(subtitles.name, "Subtitle Track");
+    assert_eq!(
+        listed(&subtitles),
+        [
+            ("Off".into(), true),
+            ("English".into(), false),
+            ("German".into(), false)
+        ]
+    );
+    assert!(picks(&subtitles, "Off", TrackKind::Subtitle, None));
+    assert!(picks(&subtitles, "English", TrackKind::Subtitle, Some(1)));
+    let subtitles = track_menu(TrackKind::Subtitle, &tracks, &json!(1)).unwrap();
+    assert_eq!(checked(&subtitles), ["English"]);
+
+    // One past them, or not a number, checks none.
+    for picked in [json!(3), json!("German")] {
+        let audio = track_menu(TrackKind::Audio, &tracks, &picked).unwrap();
+        assert!(checked(&audio).is_empty(), "{picked}");
+    }
+}
+
+/// The submenu of `kind`'s tracks in the menu bar as it was last set: its
+/// items, the one checked marked.
+fn tracks_in_the_menu_bar(kind: TrackKind, cx: &VisualTestContext) -> Option<Vec<(String, bool)>> {
+    let (menu, submenu) = match kind {
+        TrackKind::Video => ("Video", "Video Track"),
+        TrackKind::Audio => ("Audio", "Audio Track"),
+        TrackKind::Subtitle => ("Subtitles", "Subtitle Track"),
+    };
+    let menus = TestAppContext::update(cx, |cx| cx.get_menus()).unwrap_or_default();
+    let menu = menus.iter().find(|shown| shown.name == menu)?;
+    let tracks = menu.items.iter().find_map(|item| match item {
+        OwnedMenuItem::Submenu(shown) if shown.name == submenu => Some(shown),
+        _ => None,
+    })?;
+    let items = tracks.items.iter().filter_map(|item| match item {
+        OwnedMenuItem::Action { name, checked, .. } => Some((name.clone(), *checked)),
+        _ => None,
+    });
+    Some(items.collect())
+}
+
+#[gpui::test]
+fn the_track_menus_follow_the_block_in_front(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let now = |cx: &VisualTestContext| TestAppContext::update(cx, MenuState::now);
+    assert_eq!(
+        now(&cx).tracks,
+        <[Vec<String>; 3]>::default(),
+        "none with nothing open"
+    );
+    for kind in TRACK_KINDS {
+        assert_eq!(now(&cx).state(pick_command(kind)), &Value::Null, "{kind:?}");
+    }
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip-languages.mkv")], cx)
+        })
+        .unwrap();
+    let known = testing::wait_until(&mut cx, |cx| {
+        !TestAppContext::update(cx, MenuState::now).tracks[2].is_empty()
+    });
+    assert!(known, "its tracks are known");
+    let state = now(&cx);
+    assert_eq!(
+        state.tracks,
+        [
+            vec!["Track 1".to_owned()],
+            vec!["English".to_owned(), "German".to_owned()],
+            vec!["English".to_owned(), "French".to_owned()],
+        ]
+    );
+    assert_eq!(state.state("block.video.select_track"), &json!(1));
+    assert_eq!(state.state("block.audio.select_track"), &json!(1));
+
+    // Set as soon as one is picked, from the menu or not.
+    let pick = |kind, number, cx: &mut VisualTestContext| {
+        cx.dispatch_action(pick_track(kind, number));
+        cx.run_until_parked();
+    };
+    let row = |name: &str, on: bool| (name.to_owned(), on);
+    pick(TrackKind::Audio, Some(2), &mut cx);
+    assert_eq!(
+        tracks_in_the_menu_bar(TrackKind::Audio, &cx),
+        Some(vec![row("English", false), row("German", true)])
+    );
+    pick(TrackKind::Subtitle, Some(2), &mut cx);
+    assert_eq!(
+        tracks_in_the_menu_bar(TrackKind::Subtitle, &cx),
+        Some(vec![
+            row("Off", false),
+            row("English", false),
+            row("French", true)
+        ])
+    );
+    pick(TrackKind::Subtitle, None, &mut cx);
+    assert_eq!(
+        tracks_in_the_menu_bar(TrackKind::Subtitle, &cx),
+        Some(vec![
+            row("Off", true),
+            row("English", false),
+            row("French", false)
+        ])
+    );
+    assert_eq!(
+        tracks_in_the_menu_bar(TrackKind::Video, &cx),
+        Some(vec![row("Track 1", true)])
+    );
+
+    // A track it hasn't picks none, the one playing still checked.
+    pick(TrackKind::Audio, Some(3), &mut cx);
+    assert_eq!(
+        tracks_in_the_menu_bar(TrackKind::Audio, &cx),
+        Some(vec![row("English", false), row("German", true)])
+    );
+
+    // Closed, the menus have none to list.
+    cx.dispatch_action(Run::command("block.close"));
+    cx.run_until_parked();
+    for kind in TRACK_KINDS {
+        assert_eq!(tracks_in_the_menu_bar(kind, &cx), None, "{kind:?}");
+    }
+}
+
 #[gpui::test]
 fn the_chapters_menu_follows_the_block_in_front(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);

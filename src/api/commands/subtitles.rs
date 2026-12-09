@@ -62,7 +62,10 @@ pub const COMMANDS: &[Spec] = &[
         "block.subtitles.on",
         "block.subtitles.off",
     ])
-    .keywords(&["captions", "language", "track", "off"]),
+    .keywords(&["captions", "language", "track", "off"])
+    .state(|target, cx| {
+        target::read_block(target, cx, |player, _| json!(player.picked(TrackKind::Subtitle)))
+    }),
     Spec::block_with(
         "block.subtitles.add_file",
         "Add Subtitle File…",
