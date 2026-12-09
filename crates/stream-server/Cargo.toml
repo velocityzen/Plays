@@ -35,7 +35,6 @@ rayon = { workspace = true }
 # Connections taken that close for the device however they're let go of.
 network = { workspace = true }
 # A listener over IPv4 and IPv6 both.
-socket2 = { workspace = true }
 # Plain numbers, with no padding, handed to the GPU as their bytes.
 bytemuck = { version = "1", features = ["derive"] }
 # Where a bitmap subtitle track's canvas goes on the frame, as the player
@@ -61,6 +60,8 @@ ffmpeg-link = { workspace = true }
 
 [dev-dependencies]
 skipped = { workspace = true }
+# This computer's address on a network, to be cast to there.
+if-addrs = { workspace = true }
 # A terminal of the tests' own, which `testing::ffmpeg` leaves as it was.
 libc = { workspace = true }
 # A text system of the platform's own, with its fonts, for text drawn in.

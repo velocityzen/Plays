@@ -1,5 +1,7 @@
 use std::io::Write;
-use std::time::Instant;
+use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::profile::AudioCodec;
@@ -29,6 +31,13 @@ fn streamed(server: &Server) -> Cast {
 }
 
 /// Whether something listens at `port` on this computer.
+/// The port the server listens on, at the one address it does.
+fn port_of(server: &Server) -> Option<u16> {
+    let listening = server.listening();
+    assert!(listening.len() <= 1, "{listening:?}");
+    listening.first().map(SocketAddr::port)
+}
+
 fn listened_at(port: u16) -> bool {
     TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
@@ -78,16 +87,16 @@ fn closed_at_once((mut open, answered): (TcpStream, Instant)) -> bool {
 #[test]
 fn listens_only_while_a_cast_is_served_from_it() {
     let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
-    assert_eq!(server.port(), None, "before a cast");
+    assert_eq!(port_of(&server), None, "before a cast");
     // Served over IPv4, it can't be to a device over IPv6.
     let unreachable = server.add(
         CastRequest::new(Source::File(fixture()), Profile::default()),
         SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
     );
     assert!(matches!(unreachable, Err(Error::Unsupported(_))));
-    assert_eq!(server.port(), None, "for a cast it can't serve");
+    assert_eq!(port_of(&server), None, "for a cast it can't serve");
     let first = streamed(&server);
-    let port = server.port().expect("listening for it");
+    let port = port_of(&server).expect("listening for it");
     assert!(first.url().contains(&format!(":{port}/")), "{first:?}");
     let second = server
         .add(
@@ -95,19 +104,19 @@ fn listens_only_while_a_cast_is_served_from_it() {
             SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         )
         .unwrap();
-    assert_eq!(server.port(), Some(port), "on the one port");
+    assert_eq!(port_of(&server), Some(port), "on the one port");
 
     server.remove(&first);
-    assert_eq!(server.port(), Some(port), "while the second is served");
+    assert_eq!(port_of(&server), Some(port), "while the second is served");
     assert!(listened_at(port));
     let open = kept_open(Ipv4Addr::LOCALHOST.into(), port, &second.url());
     server.remove(&second);
-    assert_eq!(server.port(), None, "once none is");
+    assert_eq!(port_of(&server), None, "once none is");
     assert!(!listened_at(port), "still listening");
     assert!(closed_at_once(open), "a connection kept open");
 
     let again = streamed(&server);
-    let port = server.port().expect("listening again");
+    let port = port_of(&server).expect("listening again");
     assert!(again.url().contains(&format!(":{port}/")), "{again:?}");
     drop(server);
     assert!(!listened_at(port), "listening once dropped");
@@ -126,25 +135,25 @@ fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
     let request = CastRequest::new(source, Profile::default());
     let cast = server.add(request.clone(), here).unwrap();
     assert_eq!(cast.plan().delivery, Delivery::Direct);
-    assert_eq!(server.port(), None, "with no subtitles");
+    assert_eq!(port_of(&server), None, "with no subtitles");
     assert_eq!(cast.state.port.load(Ordering::Relaxed), 0, "listened for");
 
     server.set_subtitles(&cast, Some(srt())).unwrap();
-    let port = server.port().expect("listening for its subtitles");
+    let port = port_of(&server).expect("listening for its subtitles");
     let subtitles = cast.webvtt_url().unwrap();
     assert!(subtitles.contains(&format!(":{port}/")), "{subtitles}");
     assert_eq!(crate::tests::get(&subtitles).status, 200);
     server.set_subtitles(&cast, None).unwrap();
-    assert_eq!(server.port(), None, "their subtitles off");
+    assert_eq!(port_of(&server), None, "their subtitles off");
 
     let with = CastRequest {
         subtitles: Some(srt()),
         ..request
     };
     let with = server.add(with, here).unwrap();
-    assert!(server.port().is_some(), "asked with subtitles");
+    assert!(port_of(&server).is_some(), "asked with subtitles");
     server.remove(&with);
-    assert_eq!(server.port(), None);
+    assert_eq!(port_of(&server), None);
 
     // Its sound alone, with subtitles that go only into a picture.
     let sound = Source::Stream {
@@ -162,13 +171,38 @@ fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
     };
     let forced = server.add(forced, here).unwrap();
     assert_eq!(forced.plan().delivery, Delivery::Direct);
-    assert_eq!(server.port(), None, "with subtitles not served");
+    assert_eq!(port_of(&server), None, "with subtitles not served");
 }
 
 /// A device no cast is for anymore is let go of: what's open from it
-/// closes at once, while another device's cast is served.
+/// closes at once, while another device's cast is served there.
 #[test]
 fn a_device_no_longer_cast_to_is_let_go_of() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let to = |device: [u8; 4]| {
+        server
+            .add(
+                CastRequest::new(Source::File(fixture()), Profile::default()),
+                SocketAddr::from((device, 0)),
+            )
+            .unwrap()
+    };
+    let here = to([127, 0, 0, 1]);
+    let other = to([127, 0, 0, 2]);
+    let port = port_of(&server).unwrap();
+    let open = kept_open(Ipv4Addr::LOCALHOST.into(), port, &here.url());
+    server.remove(&here);
+    assert!(closed_at_once(open));
+    assert_eq!(port_of(&server), Some(port), "for the other device");
+    server.remove(&other);
+}
+
+/// Cast to devices reaching this computer at two addresses, the server
+/// listens at each, on a port of its own, and nowhere else: not at the
+/// other's port, nor at every address. Where none is cast to anymore,
+/// it's no longer listened at, what's open there closing.
+#[test]
+fn listens_where_each_device_reaches_it_alone() {
     let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
     let ipv4 = streamed(&server);
     let ipv6 = server
@@ -177,32 +211,91 @@ fn a_device_no_longer_cast_to_is_let_go_of() {
             SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
         )
         .unwrap();
-    let port = server.port().unwrap();
-    let open = kept_open(Ipv6Addr::LOCALHOST.into(), port, &ipv6.url());
+    let listening = server.listening();
+    let [at_ipv4, at_ipv6] = listening[..] else {
+        panic!("{listening:?}");
+    };
+    assert_eq!(at_ipv4.ip(), IpAddr::from(Ipv4Addr::LOCALHOST));
+    assert_eq!(at_ipv6.ip(), IpAddr::from(Ipv6Addr::LOCALHOST));
+    assert!(ipv4.url().contains(&format!("/{at_ipv4}/")), "{ipv4:?}");
+    assert!(ipv6.url().contains(&format!("/{at_ipv6}/")), "{ipv6:?}");
+    let refused = |at: SocketAddr| TcpStream::connect(at).is_err();
+    assert!(refused((Ipv6Addr::LOCALHOST, at_ipv4.port()).into()));
+    assert!(refused((Ipv4Addr::LOCALHOST, at_ipv6.port()).into()));
+
+    let open = kept_open(at_ipv6.ip(), at_ipv6.port(), &ipv6.url());
     server.remove(&ipv6);
+    assert_eq!(server.listening(), [at_ipv4], "for the other device");
     assert!(closed_at_once(open));
-    assert_eq!(server.port(), Some(port), "for the other device");
+    assert!(refused(at_ipv6));
     server.remove(&ipv4);
+    assert_eq!(server.listening(), []);
 }
 
-/// Where a device reaches this computer: over its IP version.
+/// Cast to a device on a network, the server listens at this computer's
+/// address there alone, not at its own (loopback), nor any other.
 #[test]
-fn the_way_back_from_a_device() {
-    let any_v6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
-    let any_v4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
-    let at = |text: &str| text.parse::<SocketAddr>().unwrap();
-    assert_eq!(
-        local_address(at("[::1]:8009"), any_v6).unwrap(),
-        IpAddr::from(Ipv6Addr::LOCALHOST)
+fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
+    let Some(address) = if_addrs::get_if_addrs()
+        .unwrap()
+        .into_iter()
+        .find(|interface| !interface.is_loopback() && interface.ip().is_ipv4())
+        .map(|interface| interface.ip())
+    else {
+        skipped::skip(skipped::Need::Network, "no address but this computer's own");
+        return;
+    };
+    // Where this computer doesn't let the tests on the local network, as
+    // macOS may not, there's no listening there.
+    if let Err(err) = TcpListener::bind((address, 0)) {
+        skipped::skip(
+            skipped::Need::Network,
+            &format!("can't listen at {address}: {err}"),
+        );
+        return;
+    }
+    let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::default()),
+            SocketAddr::new(address, 0),
+        )
+        .unwrap();
+    let listening = server.listening();
+    let [at] = listening[..] else {
+        panic!("{listening:?}");
+    };
+    assert_eq!(at.ip(), address);
+    assert!(cast.url().contains(&format!("/{at}/")), "{cast:?}");
+    assert!(TcpStream::connect(at).is_ok());
+    for elsewhere in [
+        IpAddr::from(Ipv4Addr::LOCALHOST),
+        Ipv6Addr::LOCALHOST.into(),
+    ] {
+        let elsewhere = SocketAddr::new(elsewhere, at.port());
+        assert!(TcpStream::connect(elsewhere).is_err(), "{elsewhere}");
+    }
+    server.remove(&cast);
+}
+
+/// Served over IPv4 alone, wherever a device reaches it, a device over
+/// IPv6 isn't cast to, nor listened for.
+#[test]
+fn served_over_ipv4_no_device_over_ipv6_is_listened_for() {
+    let server = Server::segmented((Ipv4Addr::UNSPECIFIED, 0).into(), 1.0);
+    let unreachable = server.add(
+        CastRequest::new(Source::File(fixture()), Profile::default()),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
     );
+    assert!(matches!(unreachable, Err(Error::Unsupported(_))));
+    assert_eq!(server.listening(), []);
+    let cast = streamed(&server);
+    let listening = server.listening();
     assert_eq!(
-        local_address(at("127.0.0.1:8009"), any_v6).unwrap(),
-        IpAddr::from(Ipv4Addr::LOCALHOST)
+        listening.iter().map(SocketAddr::ip).collect::<Vec<_>>(),
+        [IpAddr::from(Ipv4Addr::LOCALHOST)]
     );
-    assert!(matches!(
-        local_address(at("[::1]:8009"), any_v4),
-        Err(Error::Unsupported(_))
-    ));
+    server.remove(&cast);
 }
 
 #[test]
@@ -332,6 +425,7 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
     CastState {
         token: state.token.clone(),
         device: state.device,
+        at: state.at,
         host: state.host,
         port: Arc::clone(&state.port),
         file_name: state.file_name.clone(),

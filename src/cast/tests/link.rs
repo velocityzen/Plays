@@ -230,7 +230,7 @@ fn the_stream_server_listens_only_while_a_link_casts() {
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
     let server = Arc::new(Server::on(SocketAddr::from(([127, 0, 0, 1], 0))));
-    assert_eq!(server.port(), None, "before the link");
+    assert_eq!(server.listening(), [], "before the link");
     let link = Link::start(
         Arc::new(fake.clone()),
         device.clone(),
@@ -242,9 +242,9 @@ fn the_stream_server_listens_only_while_a_link_casts() {
         assert!(std::time::Instant::now() < deadline, "{:?}", link.phase());
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(server.port().is_some(), "while it casts");
+    assert!(!server.listening().is_empty(), "while it casts");
     link.stop().unwrap().join().unwrap();
-    assert_eq!(server.port(), None, "once it's let go of");
+    assert_eq!(server.listening(), [], "once it's let go of");
 }
 
 /// Media far away read to cast it isn't read on once the link goes.

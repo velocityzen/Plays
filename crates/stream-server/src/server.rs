@@ -6,21 +6,19 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, Weak};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use ::hdr::ToneMapping;
 use network::lock;
-use socket2::{Domain, Protocol, Socket, Type};
 
 use crate::adjust::Adjustments;
 use crate::http::{self, Body, Request, Response};
 use crate::job::{self, Live, Media, Vod};
+use crate::listening::{Kept, Listening, Places, local_address};
 use crate::media::{self, MediaInfo, Source, StreamKind};
 use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
@@ -89,13 +87,13 @@ impl CastRequest {
 
 pub struct Server {
     shared: Arc<Shared>,
-    /// Where it listens, while it does.
+    /// Where it listens: at an unspecified address, at each of this
+    /// computer's a cast's device reaches it at, of that IP version; else
+    /// at this one alone.
     address: SocketAddr,
-    /// Listening, while a cast has a URL of the server's: media it sends,
-    /// or subtitles beside media the device fetches itself.
-    listening: Mutex<Option<Listening>>,
-    /// The port it last listened on, which casts' URLs have.
-    port: Arc<AtomicU16>,
+    /// Where it listens, while a cast there has a URL of the server's:
+    /// media it sends, or subtitles beside media the device fetches itself.
+    places: Mutex<Places>,
 }
 
 struct Shared {
@@ -104,9 +102,10 @@ struct Shared {
 }
 
 impl Server {
-    /// To serve at `address` once a cast has a URL of it: at IPv6's
-    /// unspecified address, over IPv4 too; at port 0, a port the system
-    /// picks, each time it starts listening.
+    /// To serve at `address` once a cast has a URL of it: at an
+    /// unspecified address, at each address of this computer's a cast's
+    /// device reaches it at, IPv6's over IPv4 too; at port 0, a port the
+    /// system picks, each time it starts listening there.
     pub fn on(address: SocketAddr) -> Self {
         Self::segmented(address, SEGMENT)
     }
@@ -119,43 +118,57 @@ impl Server {
                 segment,
             }),
             address,
-            listening: Mutex::default(),
-            port: Arc::default(),
+            places: Mutex::default(),
         }
     }
 
-    /// The port it listens on, while it does.
-    pub fn port(&self) -> Option<u16> {
-        lock(&self.listening)
-            .as_ref()
-            .map(|listening| listening.address.port())
+    /// Where it listens, at the ports the system picked, while it does.
+    pub fn listening(&self) -> Vec<SocketAddr> {
+        lock(&self.places).listening()
     }
 
-    /// Start listening, for a cast to have a URL of it.
-    fn listen(&self, listening: &mut Option<Listening>) -> Result<(), Error> {
-        let started = Listening::start(self.address, &self.shared)?;
-        self.port.store(started.address.port(), Ordering::Relaxed);
-        *listening = Some(started);
-        Ok(())
-    }
-
-    /// Stop listening once no cast has a URL of the server's; till then,
-    /// close the connections from devices no cast is for.
-    fn settle(&self, listening: &mut Option<Listening>) {
-        let (served, devices): (bool, Vec<IpAddr>) = {
-            let casts = lock(&self.shared.casts);
-            (
-                casts.values().any(|state| state.served()),
-                casts.values().map(|state| state.device).collect(),
-            )
-        };
-        match listening {
-            Some(_) if !served => *listening = None,
-            Some(listening) => listening
-                .connections
-                .close_unless(|peer| devices.contains(&peer)),
-            None => {}
+    /// Where a cast to `device` is listened for, and the address its URLs
+    /// have: where the device reaches this computer, listened at there at
+    /// an unspecified address, else at the server's own.
+    fn place(&self, device: SocketAddr) -> Result<(SocketAddr, IpAddr), Error> {
+        let mut reached = local_address(device, self.address)?;
+        let host = reached.ip();
+        if !self.address.ip().is_unspecified() {
+            return Ok((self.address, host));
         }
+        reached.set_port(self.address.port());
+        Ok((reached, host))
+    }
+
+    /// Start listening at `at`, unless it's listened at, for a cast there
+    /// with its URLs at `port` to have a URL of it.
+    fn listen(
+        &self,
+        places: &mut Places,
+        at: SocketAddr,
+        port: &Arc<AtomicU16>,
+    ) -> Result<(), Error> {
+        places.listen(at, port, |at| {
+            let shared = Arc::clone(&self.shared);
+            let handler: http::Handler = Arc::new(move |request: &Request| shared.handle(request));
+            let shared = Arc::clone(&self.shared);
+            Listening::start(at, handler, move |peer| shared.serves(peer))
+        })
+    }
+
+    /// Stop listening where no cast has a URL of the server's; till then,
+    /// close the connections from devices no cast there is for.
+    fn settle(&self, places: &mut Places) {
+        // Not held as listening stops: what's listening asks it.
+        let casts: Vec<Kept> = lock(&self.shared.casts)
+            .values()
+            .map(|state| Kept {
+                at: state.at,
+                served: state.served(),
+                device: state.device,
+            })
+            .collect();
+        places.settle(&casts);
     }
 
     /// Get media ready for a device at `device`, in its zone where it's
@@ -237,27 +250,20 @@ impl Server {
             err
         };
         let token = token().map_err(|err| given_up(err.into()))?;
-        let mut listening = lock(&self.listening);
-        // Its URLs have the port listened on, and the way back from the
-        // device is over the IP version listened on.
+        let mut places = lock(&self.places);
+        let (at, host) = self.place(device).map_err(given_up)?;
+        // Its URLs have the port listened on there.
+        let port = places.port(at);
         let fetched = matches!(output, Output::Direct) && request.subtitles.is_none();
-        if listening.is_none() && !fetched {
-            self.listen(&mut listening).map_err(given_up)?;
+        if !fetched && let Err(err) = self.listen(&mut places, at, &port) {
+            // Not listening for it after all.
+            self.settle(&mut places);
+            return Err(given_up(err));
         }
-        let at = listening
-            .as_ref()
-            .map_or(self.address, |listening| listening.address);
-        let host = match local_address(device, at) {
-            Ok(host) => host,
-            Err(err) => {
-                // Not listening for it after all.
-                self.settle(&mut listening);
-                return Err(given_up(err));
-            }
-        };
         let state = Arc::new(CastState {
+            at,
             host,
-            port: Arc::clone(&self.port),
+            port,
             file_name: file_name(&media.source),
             token: token.clone(),
             device: device.ip(),
@@ -273,20 +279,20 @@ impl Server {
         state.set_subtitles(state.request.subtitles.clone());
         lock(&self.shared.casts).insert(token, Arc::clone(&state));
         // Listened for subtitles that go into the picture after all.
-        self.settle(&mut listening);
+        self.settle(&mut places);
         Ok(Cast { state })
     }
 
-    /// Stop serving a cast: listening, once no cast has a URL of the
-    /// server's, and the connections from its device, unless another cast
-    /// is for it.
+    /// Stop serving a cast: listening where it was, once no cast there has
+    /// a URL of the server's, and the connections from its device, unless
+    /// another cast there is for it.
     pub fn remove(&self, cast: &Cast) {
-        let mut listening = lock(&self.listening);
+        let mut places = lock(&self.places);
         let removed = lock(&self.shared.casts).remove(&cast.state.token);
         if let Some(state) = removed {
             state.close();
         }
-        self.settle(&mut listening);
+        self.settle(&mut places);
     }
 
     /// The casts being served.
@@ -310,90 +316,27 @@ impl Server {
         cast: &Cast,
         subtitles: Option<SubtitleSource>,
     ) -> Result<(), Error> {
-        let mut listening = lock(&self.listening);
-        cast.state.set_subtitles(subtitles);
-        if listening.is_none()
-            && cast.state.served()
-            && let Err(err) = self.listen(&mut listening)
+        let mut places = lock(&self.places);
+        let state = &cast.state;
+        state.set_subtitles(subtitles);
+        if state.served()
+            && let Err(err) = self.listen(&mut places, state.at, &state.port)
         {
-            cast.state.set_subtitles(None);
+            state.set_subtitles(None);
             return Err(err);
         }
-        self.settle(&mut listening);
+        self.settle(&mut places);
         Ok(())
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let listening = lock(&self.listening).take();
-        drop(listening);
+        let places = std::mem::take(&mut *lock(&self.places));
+        drop(places);
         for (_, state) in lock(&self.shared.casts).drain() {
             state.close();
         }
-    }
-}
-
-/// Listening for casts' devices, and the connections taken from them.
-struct Listening {
-    /// Where, at the port the system picked.
-    address: SocketAddr,
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-    connections: Arc<http::Connections>,
-}
-
-impl Listening {
-    fn start(address: SocketAddr, shared: &Arc<Shared>) -> Result<Self, Error> {
-        let listener = listen(address)?;
-        let address = listener.local_addr()?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let connections = Arc::new(http::Connections::default());
-        let handler: http::Handler = {
-            let shared = Arc::clone(shared);
-            Arc::new(move |request: &Request| shared.handle(request))
-        };
-        let thread = {
-            let shared = Arc::clone(shared);
-            let stop = Arc::clone(&stop);
-            let connections = Arc::clone(&connections);
-            thread::Builder::new()
-                .name("stream-server".into())
-                .spawn(move || {
-                    let admit = |peer| shared.serves(peer);
-                    http::serve(listener, handler, admit, connections, stop);
-                })?
-        };
-        log::info!("stream server on port {}", address.port());
-        Ok(Self {
-            address,
-            stop,
-            thread: Some(thread),
-            connections,
-        })
-    }
-}
-
-impl Drop for Listening {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        // Wake the listener to see it's to stop.
-        // IPv6's unspecified address takes IPv4 too.
-        let wake = SocketAddr::new(
-            if self.address.ip().is_unspecified() {
-                IpAddr::V4(Ipv4Addr::LOCALHOST)
-            } else {
-                self.address.ip()
-            },
-            self.address.port(),
-        );
-        let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-        // None is taken now: those open, sending or waiting, close.
-        self.connections.close_unless(|_| false);
-        log::info!("stream server on port {} stopped", self.address.port());
     }
 }
 
@@ -518,9 +461,11 @@ struct CastState {
     token: String,
     /// The device it's for, the only one it's served to.
     device: IpAddr,
+    /// Where it's listened for.
+    at: SocketAddr,
     /// Where the device reaches this computer.
     host: IpAddr,
-    /// The port the server listens on, as its URLs have it.
+    /// The port listened on there, as its URLs have it.
     port: Arc<AtomicU16>,
     /// The file's name in its URL, keeping its extension for devices that
     /// go by it.
@@ -991,53 +936,6 @@ fn npt_start(header: &str) -> Option<f64> {
         seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
     }
     seconds.is_finite().then_some(seconds)
-}
-
-/// A listener at `address`. At IPv6's unspecified address it's IPv4's
-/// too, or where this computer has no IPv6, IPv4's alone.
-fn listen(address: SocketAddr) -> io::Result<TcpListener> {
-    if address.ip() != IpAddr::V6(Ipv6Addr::UNSPECIFIED) {
-        return TcpListener::bind(address);
-    }
-    let both = || -> io::Result<TcpListener> {
-        let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
-        socket.set_only_v6(false)?;
-        // As the standard library's own listeners are.
-        #[cfg(unix)]
-        socket.set_reuse_address(true)?;
-        socket.bind(&address.into())?;
-        socket.listen(128)?;
-        Ok(socket.into())
-    };
-    both().or_else(|err| {
-        log::info!("serving over IPv4 alone: {err}");
-        TcpListener::bind((Ipv4Addr::UNSPECIFIED, address.port()))
-    })
-}
-
-/// The address the device reaches this computer at: the one a packet to
-/// it goes out from, without the zone it's in, which is this computer's
-/// own.
-fn local_address(device: SocketAddr, listening: SocketAddr) -> Result<IpAddr, Error> {
-    if device.is_ipv6() && listening.is_ipv4() {
-        return Err(Error::Unsupported(
-            "the device has an IPv6 address, and media is served over IPv4".into(),
-        ));
-    }
-    if device.ip().is_loopback() {
-        return Ok(device.ip());
-    }
-    let any = match device {
-        SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-        SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-    };
-    let socket = UdpSocket::bind(SocketAddr::new(any, 0))?;
-    // Connecting a UDP socket sends nothing; it only picks the route, which
-    // for a link-local address is its zone's.
-    let mut to = device;
-    to.set_port(9);
-    socket.connect(to)?;
-    Ok(socket.local_addr()?.ip())
 }
 
 /// 16 random bytes, in hex.

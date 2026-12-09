@@ -313,27 +313,15 @@ fn a_server_on_both_ip_versions_serves_devices_on_either() {
     assert!(over_ipv6.starts_with("http://[::1]:"), "{over_ipv6}");
     assert_eq!(get(&over_ipv4).status, 200);
     assert_eq!(get(&over_ipv6).status, 200);
-    let port = server.port().unwrap().to_string();
-    let swapped = |url: &str, from: &str, to: &str| url.replacen(from, to, 1);
+    // Asked for where the other's device reaches it.
+    let at = |url: &str| url.split('/').nth(2).unwrap().to_owned();
+    let (ipv4, ipv6) = (at(&over_ipv4), at(&over_ipv6));
     assert_eq!(
-        get(&swapped(
-            &over_ipv4,
-            &format!("127.0.0.1:{port}"),
-            &format!("[::1]:{port}")
-        ))
-        .status,
+        get(&over_ipv4.replacen(&ipv4, &ipv6, 1)).status,
         404,
         "not to the other's device"
     );
-    assert_eq!(
-        get(&swapped(
-            &over_ipv6,
-            &format!("[::1]:{port}"),
-            &format!("127.0.0.1:{port}")
-        ))
-        .status,
-        404
-    );
+    assert_eq!(get(&over_ipv6.replacen(&ipv6, &ipv4, 1)).status, 404);
 }
 
 #[test]

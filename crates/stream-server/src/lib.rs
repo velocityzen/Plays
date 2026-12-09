@@ -10,7 +10,8 @@
 //! ```no_run
 //! use stream_server::{CastRequest, Profile, Server, Source};
 //!
-//! // Listening on every interface once a cast has a URL of it.
+//! // Listening where the device reaches this computer once a cast has a
+//! // URL of it.
 //! let server = Server::on("[::]:0".parse().unwrap());
 //! let cast = server.add(
 //!     CastRequest::new(Source::File("movie.mkv".into()), Profile::default()),
@@ -30,6 +31,7 @@ mod http;
 mod hvcc;
 mod job;
 mod layer;
+mod listening;
 mod media;
 #[cfg(target_os = "macos")]
 mod metal_textures;

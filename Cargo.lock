@@ -6570,13 +6570,13 @@ dependencies = [
  "gpui",
  "hdr",
  "hegeltest",
+ "if-addrs",
  "libc",
  "log",
  "metal",
  "network",
  "rayon",
  "skipped",
- "socket2",
  "subtitles",
 ]
 

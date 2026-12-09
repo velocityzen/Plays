@@ -1,19 +1,28 @@
 use super::*;
 
-/// Where a device reaches this computer for a link-local address: through
-/// its zone, as macOS's on its loopback, `fe80::1%lo0`, on no port in
-/// particular.
+/// A device at a link-local address, as macOS's on its loopback,
+/// `fe80::1%lo0`, is listened for in its zone, its URLs having it
+/// without, which is this computer's own.
 #[test]
-fn the_way_back_to_a_link_local_address() {
-    let any_v6 = SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0));
-    let at = |text: &str| text.parse::<SocketAddr>().unwrap();
-    let link_local = at("[fe80::1%1]:0");
-    assert_eq!(
-        local_address(link_local, any_v6).unwrap(),
-        "fe80::1".parse::<IpAddr>().unwrap()
-    );
+fn a_link_local_device_is_listened_for_in_its_zone() {
+    let server = Server::segmented((Ipv6Addr::UNSPECIFIED, 0).into(), 1.0);
+    let device = "[fe80::1%1]:0".parse::<SocketAddr>().unwrap();
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(fixture()), Profile::default()),
+            device,
+        )
+        .unwrap();
+    let listening = server.listening();
+    let [SocketAddr::V6(at)] = listening[..] else {
+        panic!("{listening:?}");
+    };
+    assert_eq!((at.ip().to_string(), at.scope_id()), ("fe80::1".into(), 1));
+    let url = cast.url();
     assert!(
-        local_address(at("[fe80::1]:8009"), any_v6).is_err(),
-        "no way there without its zone"
+        url.starts_with(&format!("http://[fe80::1]:{}/", at.port())),
+        "{url}"
     );
+    assert!(TcpStream::connect(at).is_ok());
+    server.remove(&cast);
 }

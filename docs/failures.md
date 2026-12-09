@@ -42,6 +42,7 @@ README's [Limitations](../README.md#limitations).
 ## Prompts
 
 - The firewall may ask about Plays as it casts: the stream server listens
-  on every interface, while it serves a device.
+  at the address the device reaches this computer at, while it serves
+  it.
 - On macOS 15 and later, looking for devices asks to use the local
   network.

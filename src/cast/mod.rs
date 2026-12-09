@@ -147,8 +147,9 @@ impl Global for Casting {}
 
 impl Casting {
     /// None of `protocols` looking yet, until `look_as_set`. The stream
-    /// server listens on every interface, over IPv4 and IPv6, as devices
-    /// are elsewhere on the network: while a cast is served from it.
+    /// server listens at the address each device reaches this computer
+    /// at, over IPv4 or IPv6, not at every address it has: while a cast
+    /// there is served from it.
     pub fn new(lookers: Vec<Looker>) -> Self {
         let kept = lookers
             .into_iter()

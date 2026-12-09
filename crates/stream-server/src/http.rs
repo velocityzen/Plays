@@ -38,6 +38,9 @@ pub(crate) const MAX_PER_PEER: usize = 2;
 /// How long to wait after taking a connection failed, as it does while
 /// the app is out of file descriptors, before trying again.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
+/// How often the listener sees whether there's a connection to take, or
+/// it's to stop.
+const TICK: Duration = Duration::from_millis(50);
 /// How long a write may stall, as a paused TV's does, before giving up.
 const STALL: Duration = Duration::from_secs(300);
 /// The most a request's line and headers may take.
@@ -152,11 +155,11 @@ impl Response {
 
 pub(crate) type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 
-/// Accept connections from the peers `admit` lets in until `stop` is set
-/// (and a connection wakes the listener to see it), each kept in
-/// `connections` while it's open. Others are closed as they come, before
-/// they take one of the places or a thread. Each is `Accepted` as it's
-/// taken, so it closes for the device however it's let go of.
+/// Accept connections from the peers `admit` lets in until `stop` is set,
+/// each kept in `connections` while it's open. Others are closed as they
+/// come, before they take one of the places or a thread. Each is
+/// `Accepted` as it's taken, so it closes for the device however it's let
+/// go of.
 pub(crate) fn serve(
     listener: TcpListener,
     handler: Handler,
@@ -164,19 +167,35 @@ pub(crate) fn serve(
     connections: Arc<Connections>,
     stop: Arc<AtomicBool>,
 ) {
-    for stream in listener.incoming() {
-        let stream = stream.map(Accepted::from);
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        let stream = match stream {
-            Ok(stream) => stream,
+    // Not waiting in accept, which nothing may wake: where this computer
+    // can't connect to the address listened at, as where it isn't let on
+    // the local network, or has left it.
+    if let Err(err) = listener.set_nonblocking(true) {
+        log::warn!("stream server: can't listen: {err}");
+        return;
+    }
+    while !stop.load(Ordering::Relaxed) {
+        let stream = match listener.accept() {
+            Ok((stream, _)) => Accepted::from(stream),
             Err(err) => {
-                log::debug!("can't take a connection: {err}");
-                thread::sleep(ACCEPT_AGAIN);
+                let waiting = matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                );
+                if waiting {
+                    thread::sleep(TICK);
+                } else {
+                    log::debug!("can't take a connection: {err}");
+                    thread::sleep(ACCEPT_AGAIN);
+                }
                 continue;
             }
         };
+        // Taken as the listener is, on macOS.
+        if let Err(err) = stream.set_nonblocking(false) {
+            log::debug!("can't take a connection: {err}");
+            continue;
+        }
         // As an address of its own version, where IPv4's comes to IPv6's
         // listener.
         let peer = match stream.peer_addr().map(|peer| peer.ip().to_canonical()) {
