@@ -58,7 +58,7 @@ fn a_block_dragged_onto_the_middle_of_another_swaps_places_with_it(cx: &mut Test
     let (active, maximized) = window
         .read_with(&cx, |player_window, _| {
             let active = player_window.active_block().map(|view| view.entity_id());
-            (active, player_window.maximized)
+            (active, player_window.maximized())
         })
         .unwrap();
     assert_eq!(active, Some(a), "the block dragged is the one in front");
@@ -85,7 +85,7 @@ fn a_block_dragged_onto_the_middle_of_another_swaps_places_with_it(cx: &mut Test
 fn names(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<String> {
     window
         .read_with(cx, |player_window, cx| {
-            let blocks = player_window.blocks.iter();
+            let blocks = player_window.blocks().iter();
             blocks
                 .map(|block| block.read(cx).id().to_string())
                 .collect()
@@ -454,8 +454,8 @@ fn with_no_other_block_showing_the_picture_drags_the_window(cx: &mut TestAppCont
     let opened = wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                player_window.blocks.len() == 2
-                    && player_window.blocks[1].read(cx).player().is_known()
+                player_window.blocks().len() == 2
+                    && player_window.blocks()[1].read(cx).player().is_known()
             })
             .unwrap()
     });

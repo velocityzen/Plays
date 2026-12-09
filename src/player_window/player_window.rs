@@ -2,7 +2,39 @@
 //! to, where it is and where its sound goes. Nothing here draws: a
 //! `PlayerWindowView` draws a window, and holds the sheets it asks for
 //! over it, and the API, the menus and the palette reach it through its
-//! `PlayerWindow`.
+//! `PlayerWindow`. Its fields are private to this file and its parts, each
+//! a file declared here; what draws it reads them through methods.
+
+#[path = "all.rs"]
+pub mod all;
+#[path = "arranging.rs"]
+pub(super) mod arranging;
+#[path = "blocks.rs"]
+pub(super) mod blocks;
+#[path = "command_palette.rs"]
+pub(super) mod command_palette;
+#[path = "fit.rs"]
+pub(super) mod fit;
+#[path = "focus.rs"]
+pub(super) mod focus;
+#[path = "inspect.rs"]
+pub(super) mod inspect;
+#[path = "naming.rs"]
+pub(super) mod naming;
+#[path = "on_top.rs"]
+pub(super) mod on_top;
+#[path = "opening.rs"]
+pub(super) mod opening;
+#[path = "over_video.rs"]
+pub(super) mod over_video;
+#[path = "pairing.rs"]
+pub(super) mod pairing;
+#[path = "place.rs"]
+pub(super) mod place;
+#[path = "screen.rs"]
+pub(super) mod screen;
+#[path = "sound.rs"]
+pub(super) mod sound;
 
 use anyhow::Result;
 use gpui::prelude::*;
@@ -61,66 +93,66 @@ pub enum Ask {
 /// can move to another and keep playing.
 pub struct PlayerWindow {
     /// What the API knows it by.
-    pub(super) id: Id,
+    id: Id,
     /// What it's called, besides its id, if it's been named.
-    pub(super) label: Option<String>,
+    label: Option<String>,
     /// What its title bar was last given (`update_title`), none till it's
     /// first drawn.
-    pub(super) titled: SharedString,
+    titled: SharedString,
     /// What takes the keys while no sheet over it does.
-    pub(super) focus_handle: FocusHandle,
+    focus_handle: FocusHandle,
     /// Its own window, to size for the videos opened in it.
-    pub(super) window: AnyWindowHandle,
+    window: AnyWindowHandle,
     /// Files just opened, whose sizes the window waits for.
-    pub(super) fitting: Option<Fitting>,
-    pub(super) blocks: Vec<Entity<Block>>,
+    fitting: Option<Fitting>,
+    blocks: Vec<Entity<Block>>,
     /// How its blocks were put beside each other by hand, if they were;
     /// else they're in rows as Settings' columns say.
-    pub(super) arranged: Option<Node>,
+    arranged: Option<Node>,
     /// How big it is inside, as last drawn: what a block's cell is split
     /// along the longer side of, and blocks are beside each other in.
-    pub(super) room: Size<Pixels>,
+    room: Size<Pixels>,
     /// Gamma for SDR and HDR video, as last applied to the blocks.
-    pub(super) gamma: [f32; 2],
+    gamma: [f32; 2],
     /// The tone mapping Settings start blocks on, as last applied to them.
-    pub(super) tone: Tone,
+    tone: Tone,
     /// How Settings start blocks fitting their pictures, as last applied
     /// to them.
-    pub(super) fit: VideoFit,
-    pub(super) maximized: Option<EntityId>,
+    fit: VideoFit,
+    maximized: Option<EntityId>,
     /// The block the mouse was last over, or clicked, or the keys went to,
     /// which shortcuts go to.
-    pub(super) active: Option<EntityId>,
+    active: Option<EntityId>,
     /// It was put in front from the keyboard, and the mouse hasn't moved
     /// since: it shows a ring.
-    pub(super) keyboard_focus: bool,
+    keyboard_focus: bool,
     /// When each block was last clicked or put in front from the keyboard.
-    pub(super) block_history: FocusHistory<EntityId>,
+    block_history: FocusHistory<EntityId>,
     /// Floating above other apps' windows, as last set.
-    pub(super) on_top: bool,
+    on_top: bool,
     /// The panels its blocks show over their videos, as those opened in it
     /// start out.
-    pub(super) over_video: OverVideo,
+    over_video: OverVideo,
     /// It shows its video and nothing else: none of its panels, nor the
     /// window's own buttons and toolbar, whatever they're set to.
-    pub(super) video_only: bool,
+    video_only: bool,
     /// The height it shed, the toolbar's, as it showed its video only, to
     /// take back after.
-    pub(super) toolbar_shed: Pixels,
+    toolbar_shed: Pixels,
     /// The screen it is moving to, full screen, once out of full screen
     /// where it is.
-    pub(super) moving_to: Option<u32>,
+    moving_to: Option<u32>,
     /// Where it is, out of full screen.
-    pub(super) place: Option<Place>,
+    place: Option<Place>,
     /// Where it was before Output Device put it full screen elsewhere.
-    pub(super) home: Option<Home>,
+    home: Option<Home>,
     /// The screen it was on as it last moved, but while Output Device had
     /// it away, its sound following it from there (`note_screen`).
-    pub(super) on_screen: Option<u32>,
+    on_screen: Option<u32>,
     /// The speakers of the screen Output Device sent it to, which its
     /// blocks without an output of their own play through instead of the
     /// app's.
-    pub(super) screen_sound: Option<OutputLease>,
+    screen_sound: Option<OutputLease>,
     _settings_subscription: Subscription,
     /// Blocks show a cast button while there are devices to cast to.
     _casting_subscription: Subscription,
@@ -309,6 +341,46 @@ impl PlayerWindow {
     /// The blocks, in the order the grid shows them.
     pub fn players(&self) -> Vec<Entity<Block>> {
         self.blocks.clone()
+    }
+
+    /// The blocks, in the order the grid shows them, to read.
+    pub(super) fn blocks(&self) -> &[Entity<Block>] {
+        &self.blocks
+    }
+
+    /// The block maximized, if one is.
+    pub(super) fn maximized(&self) -> Option<EntityId> {
+        self.maximized
+    }
+
+    /// Whether it was put in front from the keyboard, the mouse not moved
+    /// since: it shows a ring.
+    pub(super) fn keyboard_focus(&self) -> bool {
+        self.keyboard_focus
+    }
+
+    /// What takes the keys while no sheet over it does.
+    pub(super) fn focus_handle(&self) -> &FocusHandle {
+        &self.focus_handle
+    }
+
+    /// The screen it's on its way to, full screen, if it is.
+    #[cfg(test)]
+    pub(super) fn moving_to(&self) -> Option<u32> {
+        self.moving_to
+    }
+
+    /// Have it on its way to `screen`, as moving there has it.
+    #[cfg(test)]
+    pub(super) fn set_moving_to(&mut self, screen: Option<u32>) {
+        self.moving_to = screen;
+    }
+
+    /// Take `gamma` as what it last applied to its blocks, so it isn't
+    /// applied as Settings change to it.
+    #[cfg(test)]
+    pub(super) fn take_gamma_as_applied(&mut self, gamma: [f32; 2]) {
+        self.gamma = gamma;
     }
 
     /// The block keys go to.

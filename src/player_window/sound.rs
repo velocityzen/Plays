@@ -18,11 +18,11 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, EntityId, Window};
 
-use super::{PlayerWindow, PlayerWindowHandle};
 use crate::audio::{AudioEngine, OutputLease, Route};
 use crate::block::Block;
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
+use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Save, ScreenSpeakers, Settings};
 
@@ -33,7 +33,7 @@ impl PlayerWindow {
     }
 
     /// The mixer its blocks without a device of their own play into.
-    pub(super) fn mixer(&self, cx: &App) -> Option<Arc<Mixer>> {
+    pub(in crate::player_window) fn mixer(&self, cx: &App) -> Option<Arc<Mixer>> {
         match &self.screen_sound {
             Some(lease) => Some(lease.mixer().clone()),
             None => AudioEngine::mixer(cx),
@@ -115,7 +115,7 @@ impl PlayerWindow {
     /// Output Device is sending the window to screen `id`: play through
     /// its speakers as Settings say for it; following another screen's
     /// speakers already, through the app's output where it doesn't.
-    pub(super) fn follow_screen(&mut self, id: u32, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn follow_screen(&mut self, id: u32, cx: &mut Context<Self>) {
         if self.home.is_none() {
             return;
         }
@@ -149,7 +149,11 @@ impl PlayerWindow {
     /// it: by default, unless they say not to, when it plays through a
     /// screen's speakers now (its own, the app's output, or another's);
     /// through the app's output where it doesn't.
-    pub(super) fn note_screen(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn note_screen(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.home.is_some() {
             return;
         }
@@ -195,7 +199,7 @@ impl PlayerWindow {
 
     /// Play its blocks without a device of their own through `device`, a
     /// screen's speakers, or with `None` through the app's output.
-    pub(super) fn play_through_screen(
+    pub(in crate::player_window) fn play_through_screen(
         &mut self,
         device: Option<AudioDevice>,
         cx: &mut Context<Self>,
@@ -216,7 +220,7 @@ impl PlayerWindow {
 
     /// Have the block of `view` play into the window's mixer, unless it
     /// plays through a device of its own.
-    pub(super) fn play_here(&self, view: &Entity<Block>, cx: &mut App) {
+    pub(in crate::player_window) fn play_here(&self, view: &Entity<Block>, cx: &mut App) {
         if view.read(cx).sound_device().is_none() {
             let mixer = self.mixer(cx);
             let screen = self.screen_sound().cloned();
@@ -247,13 +251,13 @@ impl PlayerWindow {
 
     /// Let go of the output the block of `view` plays through of its own,
     /// as it closes.
-    pub(super) fn let_go_of_block_sound(view: &Entity<Block>, cx: &mut App) {
+    pub(in crate::player_window) fn let_go_of_block_sound(view: &Entity<Block>, cx: &mut App) {
         view.update(cx, |view, _| view.let_go_of_sound());
     }
 
     /// Let go of the outputs its blocks play through of their own as it
     /// closes, as they may be held on to past it; its own goes with it.
-    pub(super) fn let_go_of_sound(&mut self, cx: &mut App) {
+    pub(in crate::player_window) fn let_go_of_sound(&mut self, cx: &mut App) {
         for block in &self.blocks {
             Self::let_go_of_block_sound(block, cx);
         }

@@ -4,21 +4,21 @@
 
 use gpui::{App, Context, Entity, Window, WindowId};
 
-use super::{PlayerWindow, PlayerWindowHandle};
 use crate::app::player_windows;
 use crate::block::Block;
 use crate::media::tracks::TrackKind;
+use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::VideoFit;
 
 impl PlayerWindow {
     /// Whether a block in this window plays.
-    pub(super) fn any_playing(&self, cx: &App) -> bool {
+    pub(in crate::player_window) fn any_playing(&self, cx: &App) -> bool {
         self.blocks.iter().any(|block| block.read(cx).is_playing())
     }
 
     /// Whether it ticks often: something in it plays, or it's on its way
     /// to another screen.
-    pub(super) fn busy(&self, cx: &App) -> bool {
+    pub(in crate::player_window) fn busy(&self, cx: &App) -> bool {
         self.any_playing(cx) || self.moving_to.is_some()
     }
 }

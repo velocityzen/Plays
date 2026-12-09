@@ -6,11 +6,11 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, EntityId, Pixels, Point, Size, Window, px, size};
 use serde_json::Value;
 
-use super::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::api::{self, Invocation};
 use crate::app::Awake;
 use crate::block::Block;
 use crate::cast::Device;
+use crate::player_window::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::progress::{self, Note};
 use crate::screens;
 use crate::settings::Settings;
@@ -21,7 +21,11 @@ use crate::ui::theme::layout::{
 impl PlayerWindow {
     /// Add `block`, playing here, last among them: arranged by hand,
     /// beside the last of them.
-    pub(super) fn add_block(&mut self, block: Entity<Block>, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn add_block(
+        &mut self,
+        block: Entity<Block>,
+        cx: &mut Context<Self>,
+    ) {
         self.play_here(&block, cx);
         self.arrange_added(block.entity_id());
         self.blocks.push(block);
@@ -29,18 +33,18 @@ impl PlayerWindow {
 
     /// The blocks changed, or where they are: they're in the order they're
     /// arranged in, and what draws the window follows.
-    pub(super) fn blocks_changed(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn blocks_changed(&mut self, cx: &mut Context<Self>) {
         self.follow_arrangement();
         cx.notify();
     }
 
     /// Where the block `id` is among them.
-    pub(super) fn place_of(&self, id: EntityId) -> Option<usize> {
+    pub(in crate::player_window) fn place_of(&self, id: EntityId) -> Option<usize> {
         self.blocks.iter().position(|block| block.entity_id() == id)
     }
 
     /// The block `id`.
-    pub(super) fn block(&self, id: EntityId) -> Option<&Entity<Block>> {
+    pub(in crate::player_window) fn block(&self, id: EntityId) -> Option<&Entity<Block>> {
         self.blocks.iter().find(|block| block.entity_id() == id)
     }
 
@@ -68,7 +72,13 @@ impl PlayerWindow {
 
     /// Run `command` on the block `id`, given `args` (null for none), once
     /// the event is handled: what the window does to its blocks, a drop say.
-    pub(super) fn send_to_block(&self, id: EntityId, command: &str, args: Value, cx: &mut App) {
+    pub(in crate::player_window) fn send_to_block(
+        &self,
+        id: EntityId,
+        command: &str,
+        args: Value,
+        cx: &mut App,
+    ) {
         let Some(block) = self.block(id) else {
             return;
         };
@@ -93,7 +103,7 @@ impl PlayerWindow {
     /// Move the block `id` to a new window, as `move_to_new_window` does,
     /// but centered on `at`, a point on the screen `window` is on, relative
     /// to it, where the block was let go (`open_window_on`).
-    pub(super) fn move_to_new_window_at(
+    pub(in crate::player_window) fn move_to_new_window_at(
         &mut self,
         id: EntityId,
         at: Point<Pixels>,
@@ -129,7 +139,7 @@ impl PlayerWindow {
     /// Open an empty window `size` big beside `window`, on its screen, as
     /// far as that has room (`screens::next_to`); as a new window opens
     /// where it's on none.
-    pub(super) fn open_window_beside(
+    pub(in crate::player_window) fn open_window_beside(
         window: &Window,
         size: Size<Pixels>,
         cx: &mut App,
@@ -270,7 +280,7 @@ impl PlayerWindow {
     }
 
     /// The block shortcuts go to (`shortcut_block`).
-    pub(super) fn active_block(&self) -> Option<Entity<Block>> {
+    pub(in crate::player_window) fn active_block(&self) -> Option<Entity<Block>> {
         self.shortcut_block().cloned()
     }
 
@@ -367,7 +377,7 @@ impl PlayerWindow {
 }
 
 /// How many columns `count` blocks are laid out in, as Settings say.
-pub(super) fn columns(count: usize, cx: &App) -> usize {
+pub(in crate::player_window) fn columns(count: usize, cx: &App) -> usize {
     cx.global::<Settings>()
         .columns_for(count)
         .clamp(1, count.max(1))
@@ -376,7 +386,7 @@ pub(super) fn columns(count: usize, cx: &App) -> usize {
 /// A window for one file: the video at the size it shows (scaled down to
 /// fit a typical screen), a square for audio, and 16:9 while the file is
 /// still opening.
-pub(super) fn window_size_for(block: &Block) -> Size<Pixels> {
+pub(in crate::player_window) fn window_size_for(block: &Block) -> Size<Pixels> {
     let info = block.player().info();
     let content = match block.framing() {
         Some(framing) => {

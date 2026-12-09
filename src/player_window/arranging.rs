@@ -6,16 +6,16 @@
 use gpui::{App, Context, Entity, EntityId, Pixels, Size};
 use serde_json::Value;
 
-use super::arrangement::{Node, Side};
-use super::blocks::columns;
-use super::{PlayerWindow, PlayerWindowEvent};
 use crate::block::Block;
+use crate::player_window::arrangement::{Node, Side};
+use crate::player_window::blocks::columns;
+use crate::player_window::{PlayerWindow, PlayerWindowEvent};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
 impl PlayerWindow {
     /// How its blocks are laid out: as arranged by hand, or in rows as
     /// Settings' columns say; none with none.
-    pub(super) fn arrangement(&self, cx: &App) -> Option<Node> {
+    pub(in crate::player_window) fn arrangement(&self, cx: &App) -> Option<Node> {
         match &self.arranged {
             Some(arranged) => Some(arranged.clone()),
             None => {
@@ -27,7 +27,7 @@ impl PlayerWindow {
 
     /// How its blocks were arranged by hand, as `window.inspect` and events
     /// tell it, each by its id; none while they're in rows.
-    pub(super) fn arranged_told(&self, cx: &App) -> Option<Value> {
+    pub(in crate::player_window) fn arranged_told(&self, cx: &App) -> Option<Value> {
         let name = |id: EntityId| {
             let block = self.blocks.iter().find(|block| block.entity_id() == id)?;
             Some(block.read(cx).id().to_string())
@@ -46,7 +46,7 @@ impl PlayerWindow {
 
     /// The room it lays its blocks out in, as it was last drawn; a new
     /// window's before then.
-    pub(super) fn room(&self) -> Size<Pixels> {
+    pub(in crate::player_window) fn room(&self) -> Size<Pixels> {
         if self.room.width > Pixels::ZERO && self.room.height > Pixels::ZERO {
             self.room
         } else {
@@ -56,7 +56,7 @@ impl PlayerWindow {
 
     /// A block `id` added last: arranged by hand, it goes beside the last
     /// block, splitting its cell along its longer side.
-    pub(super) fn arrange_added(&mut self, id: EntityId) {
+    pub(in crate::player_window) fn arrange_added(&mut self, id: EntityId) {
         let Some(arranged) = self.arranged.take() else {
             return;
         };
@@ -71,7 +71,7 @@ impl PlayerWindow {
     }
 
     /// The block `id` gone: arranged by hand, the others take its room.
-    pub(super) fn arrange_without(&mut self, id: EntityId) {
+    pub(in crate::player_window) fn arrange_without(&mut self, id: EntityId) {
         self.arranged = self
             .arranged
             .take()
@@ -81,7 +81,7 @@ impl PlayerWindow {
     /// The blocks in the order they're arranged in, by hand; with one
     /// block or none, there's nothing to arrange, and files opened next
     /// go in rows as Settings' columns say.
-    pub(super) fn follow_arrangement(&mut self) {
+    pub(in crate::player_window) fn follow_arrangement(&mut self) {
         if self.blocks.len() <= 1 {
             self.arranged = None;
         }

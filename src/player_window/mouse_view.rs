@@ -54,7 +54,7 @@ impl PlayerWindowView {
         self.used(cx);
         self.mouse.moved_at = cx.background_executor().now();
         // A ring the mouse takes away, where it brings blocks in front.
-        let ring = self.player_window.read(cx).keyboard_focus && mouse_brings_blocks(cx);
+        let ring = self.player_window.read(cx).keyboard_focus() && mouse_brings_blocks(cx);
         if !self.mouse.inside || self.mouse.idle || ring || self.mouse.resizing {
             self.mouse.inside = true;
             self.mouse.idle = false;
@@ -159,7 +159,7 @@ impl PlayerWindowView {
     /// gone while it shows video only.
     pub(super) fn update_traffic_lights(&mut self, window: &Window, cx: &Context<Self>) {
         // The screensaver hides them too.
-        let show = !self.player_window.read(cx).video_only
+        let show = !self.player_window.read(cx).video_only()
             && !self.empty.screensaver.bouncing()
             && ((self.mouse.inside
                 && (!self.mouse.idle
@@ -169,7 +169,7 @@ impl PlayerWindowView {
                         .iter()
                         .any(|slot| slot.view.read(cx).over_bars())))
                 || cx.global::<Settings>().controls == ControlsVisibility::Always
-                || self.player_window.read(cx).blocks.is_empty());
+                || self.player_window.read(cx).blocks().is_empty());
         if show != self.traffic_lights_shown {
             self.traffic_lights_shown = show;
             let fades = Fades::get(cx);

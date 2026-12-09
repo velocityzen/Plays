@@ -140,7 +140,7 @@ fn a_sounds_cover_is_as_large_as_fits_its_block(cx: &mut TestAppContext) {
         window
             .read_with(cx, |player_window, cx| {
                 player_window
-                    .blocks
+                    .blocks()
                     .first()
                     .is_some_and(|block| block.read(cx).player().cover().is_some())
             })
@@ -166,7 +166,7 @@ fn a_sound_with_no_cover_has_a_circle_as_large_as_fits_its_block(cx: &mut TestAp
     let looked = wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                player_window.blocks[0].read(cx).player().cover_known()
+                player_window.blocks()[0].read(cx).player().cover_known()
             })
             .unwrap()
     });
@@ -202,7 +202,7 @@ fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["tone.m4a"], true);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     let view = view_of(window, &block, &cx);
     view.update(&mut cx, |view, cx| {
@@ -227,8 +227,8 @@ fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
     let opened = wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                player_window.blocks.len() == 2
-                    && player_window.blocks[1].read(cx).player().is_known()
+                player_window.blocks().len() == 2
+                    && player_window.blocks()[1].read(cx).player().is_known()
             })
             .unwrap()
     });

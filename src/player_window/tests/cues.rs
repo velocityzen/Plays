@@ -79,7 +79,7 @@ fn seek(cx: &mut VisualTestContext, time: f64) {
 fn block_id(window: PlayerWindowHandle, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |player_window, cx| {
-            player_window.blocks[0].read(cx).id().to_string()
+            player_window.blocks()[0].read(cx).id().to_string()
         })
         .unwrap()
 }

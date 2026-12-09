@@ -70,6 +70,7 @@ const ID_STARTS: [&str; 7] = [
 const NOT_IDS: &[(&str, &str)] = &[
     ("window.json", "the file windows' places are kept in"),
     ("cast.rs", "the file a block's casting is in"),
+    ("screen.rs", "the file a window's moving between screens is in"),
 ];
 
 /// Every id written in quotes in `text`, by what it starts with: not those

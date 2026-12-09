@@ -4,9 +4,9 @@
 use gpui::{App, Entity, Window};
 use serde_json::{Map, Value, json};
 
-use super::PlayerWindow;
 use crate::api::events::WindowSeen;
 use crate::block::Block;
+use crate::player_window::PlayerWindow;
 use crate::screens;
 
 impl PlayerWindow {

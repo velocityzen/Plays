@@ -4,14 +4,18 @@
 
 use gpui::{App, Context, Window};
 
-use super::{PlayerWindow, PlayerWindowHandle};
+use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::{FloatOnTop, Settings};
 
 impl PlayerWindow {
     /// Put the window on top, or back among the others, as Settings and
     /// what plays in it say. Cheap when nothing changes, so it runs on every
     /// render and tick.
-    pub(super) fn update_on_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn update_on_top(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let on_top = match cx.global::<Settings>().float_on_top {
             FloatOnTop::Off => false,
             FloatOnTop::Always => true,

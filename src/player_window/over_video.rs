@@ -7,7 +7,7 @@
 
 use gpui::{App, Context, Decorations, Pixels, Tiling, Window, size};
 
-use super::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
+use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::settings::{OverVideo, Panel, Settings};
 use crate::ui::theme::layout::WINDOW_MIN_SIZE;
 

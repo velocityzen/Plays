@@ -78,7 +78,7 @@ fn window_id(window: PlayerWindowHandle, cx: &VisualTestContext) -> Id {
 fn block_id(window: PlayerWindowHandle, cx: &VisualTestContext) -> Id {
     window
         .read_with(cx, |player_window, cx| {
-            player_window.blocks[0].read(cx).id()
+            player_window.blocks()[0].read(cx).id()
         })
         .unwrap()
 }
@@ -392,7 +392,7 @@ fn how_a_file_plays_is_told_for_its_controls_and_commands(cx: &mut TestAppContex
     let shown = play_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                player_window.blocks[0]
+                player_window.blocks()[0]
                     .read(cx)
                     .player()
                     .frame_pts()
@@ -688,7 +688,7 @@ fn tracks_and_a_file_opened_in_place_of_another_are_told_as_they_change(cx: &mut
     // Opened in place by no command, and known before the app looks: told
     // as another file still.
     let view = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     view.update(&mut cx, |view, cx| view.open_neighbor(-1, cx));
     let back = wait_until(&mut cx, |cx| {
@@ -723,7 +723,7 @@ fn a_file_that_cant_open_is_told_so_and_where_it_is_isnt(cx: &mut TestAppContext
         window
             .read_with(cx, |player_window, cx| {
                 player_window
-                    .blocks
+                    .blocks()
                     .first()
                     .is_some_and(|block| block.read(cx).player().error().is_some())
             })

@@ -4,12 +4,12 @@
 
 use gpui::{Entity, EntityId, Pixels, Size, TestAppContext, VisualTestContext, px, size};
 
-use super::super::arrangement::{Axis, Node, Part, Side};
-use super::super::fit::FIT_POLL;
-use super::super::focus::Toward;
-use super::super::tests::open;
 use super::*;
 use crate::player_window::PlayerWindowHandle;
+use crate::player_window::arrangement::{Axis, Node, Part, Side};
+use crate::player_window::fit::FIT_POLL;
+use crate::player_window::focus::Toward;
+use crate::player_window::tests::open;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, wait_until};
 use crate::ui::theme::layout::WINDOW_SIZE;

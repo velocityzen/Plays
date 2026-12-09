@@ -2,8 +2,8 @@
 
 use gpui::{TestAppContext, VisualTestContext};
 
-use super::super::tests::open;
 use crate::api::Run;
+use crate::player_window::tests::open;
 use crate::testing::{self, click, press, wait_until};
 
 /// Whether open and save dialogs float above other apps' windows.

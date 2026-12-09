@@ -237,7 +237,7 @@ impl PlayerWindowView {
     /// being typed into it, and the screensaver is on. Each of those
     /// changing draws it.
     fn may_rest(&self, window: &Window, cx: &App) -> bool {
-        self.player_window.read(cx).blocks.is_empty()
+        self.player_window.read(cx).blocks().is_empty()
             && !self.empty.url_form_open
             && window.is_window_active()
             && cx.global::<Settings>().screensaver

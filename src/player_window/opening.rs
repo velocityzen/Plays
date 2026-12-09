@@ -10,13 +10,13 @@ use futures::channel::oneshot;
 use gpui::prelude::*;
 use gpui::{AnyWindowHandle, App, Context, Entity, PathPromptOptions, Window};
 
-use super::blocks::window_size_for;
-use super::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHandle};
 use crate::block::Block;
 use crate::id::Id;
 use crate::media::Source;
 use crate::media::playlist_file;
 use crate::media::source::{kind_of, media_in};
+use crate::player_window::blocks::window_size_for;
+use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHandle};
 use crate::recents;
 use crate::settings::{Settings, SeveralFiles};
 

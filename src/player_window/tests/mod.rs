@@ -88,9 +88,9 @@ pub(super) fn open(
     let ready = wait_until(cx, |cx| {
         let known = window
             .read_with(cx, |player_window, cx| {
-                player_window.blocks.len() == files.len()
+                player_window.blocks().len() == files.len()
                     && player_window
-                        .blocks
+                        .blocks()
                         .iter()
                         .all(|block| block.read(cx).player().is_known())
             })
@@ -116,7 +116,7 @@ fn players(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<(EntityId,
     window
         .read_with(cx, |player_window, cx| {
             player_window
-                .blocks
+                .blocks()
                 .iter()
                 .map(|block| {
                     let player = block.read(cx).player();
@@ -133,7 +133,7 @@ fn opens_a_file_in_a_block_and_fits_the_window_to_it(cx: &mut TestAppContext) {
     open(window, &mut cx, &["clip.mp4"], false);
     let info = window
         .read_with(&cx, |player_window, cx| {
-            player_window.blocks[0].read(cx).player().info()
+            player_window.blocks()[0].read(cx).player().info()
         })
         .unwrap()
         .unwrap();
@@ -199,9 +199,9 @@ fn the_window_takes_its_videos_size_again_from_the_keys_or_the_menu(cx: &mut Tes
     let opened = wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                player_window.blocks.len() == 3
+                player_window.blocks().len() == 3
                     && player_window
-                        .blocks
+                        .blocks()
                         .iter()
                         .all(|block| block.read(cx).player().is_known())
             })
@@ -249,7 +249,9 @@ fn a_click_picks_a_block_without_pausing_it(cx: &mut TestAppContext) {
     };
     assert!(playing, "a single click mustn't pause the block");
     let active = window
-        .read_with(&cx, |player_window, _| player_window.active)
+        .read_with(&cx, |player_window, _| {
+            player_window.active_block().map(|block| block.entity_id())
+        })
         .unwrap();
     assert_eq!(
         active,
@@ -304,7 +306,7 @@ fn times(window: PlayerWindowHandle, cx: &impl AppContext) -> Vec<(f64, Option<f
     window
         .read_with(cx, |player_window, cx| {
             player_window
-                .blocks
+                .blocks()
                 .iter()
                 .map(|block| {
                     let player = block.read(cx).player();
@@ -336,7 +338,7 @@ fn sync_all_puts_every_block_where_the_one_in_front_is_and_steps_them_together(
     open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
     let block = |index: usize, cx: &VisualTestContext| {
         window
-            .read_with(cx, |player_window, _| player_window.blocks[index].clone())
+            .read_with(cx, |player_window, _| player_window.blocks()[index].clone())
             .unwrap()
     };
     for (index, time) in [(0, 1.2), (1, 0.4)] {
@@ -409,7 +411,7 @@ fn shift_up_and_down_change_every_blocks_volume_from_its_own(cx: &mut TestAppCon
         window
             .read_with(cx, |player_window, cx| {
                 player_window
-                    .blocks
+                    .blocks()
                     .iter()
                     .map(|block| (block.read(cx).player().volume() * 100.0).round())
                     .collect::<Vec<_>>()
@@ -417,7 +419,7 @@ fn shift_up_and_down_change_every_blocks_volume_from_its_own(cx: &mut TestAppCon
             .unwrap()
     };
     let quieter = window
-        .read_with(&cx, |player_window, _| player_window.blocks[1].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[1].clone())
         .unwrap();
     quieter.update(&mut cx, |view, _| view.set_volume(0.5));
 
@@ -433,7 +435,7 @@ fn a_file_with_chapters_goes_from_one_to_the_next_and_marks_them(cx: &mut TestAp
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-chapters.mkv"], false);
     let view = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     view.update(&mut cx, |view, _| view.pause());
     let chapters = view.read_with(&cx, |view, _| view.chapters());
@@ -487,7 +489,7 @@ fn panels_over_the_video_show_it_through_them_as_settings_say(cx: &mut TestAppCo
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
     let view = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     // Its controls shown always, wherever the mouse is.
     view.update(&mut cx, |view, _| view.pause());
@@ -689,7 +691,7 @@ fn floats_on_top_always_or_while_playing(cx: &mut TestAppContext) {
     let paused = wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                !player_window.blocks[0].read(cx).player().is_playing()
+                !player_window.blocks()[0].read(cx).player().is_playing()
             })
             .unwrap()
     });
@@ -713,7 +715,7 @@ fn picture_in_picture_going_back_brings_the_app_and_its_window_forward(cx: &mut 
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     let view = view_of(window, &block, &cx);
     let pip_says = |cx: &mut VisualTestContext, event: PipEvent| {
@@ -1008,7 +1010,7 @@ fn a_window_ticks_often_only_while_something_plays(cx: &mut TestAppContext) {
     assert!(paused, "paused");
     window
         .update(&mut cx, |player_window, _, _| {
-            player_window.moving_to = Some(1)
+            player_window.set_moving_to(Some(1))
         })
         .unwrap();
     assert!(busy(&mut cx), "on its way to another screen");
@@ -1094,7 +1096,7 @@ fn output_device_shows_the_window_full_screen_on_a_screen(cx: &mut TestAppContex
     assert!(full_screen(&mut cx), "full screen again after the move");
     let (moving, on) = (
         window
-            .read_with(&cx, |player_window, _| player_window.moving_to)
+            .read_with(&cx, |player_window, _| player_window.moving_to())
             .unwrap(),
         cx.update(|window, cx| screens::of(window, cx)),
     );
@@ -1109,7 +1111,7 @@ fn a_file_opened_again_starts_where_it_was_left(cx: &mut TestAppContext) {
         cx.run_until_parked();
         window
             .read_with(cx, |player_window, cx| {
-                player_window.blocks[0].read(cx).position()
+                player_window.blocks()[0].read(cx).position()
             })
             .unwrap()
     };
@@ -1136,7 +1138,7 @@ fn a_file_opened_again_starts_where_it_was_left(cx: &mut TestAppContext) {
     let noted = |cx: &mut VisualTestContext| {
         window
             .read_with(cx, |player_window, cx| {
-                player_window.blocks[0].read(cx).noted()
+                player_window.blocks()[0].read(cx).noted()
             })
             .unwrap()
     };
@@ -1181,7 +1183,7 @@ fn a_screen_gone_on_the_way_leaves_the_window_where_it_was(cx: &mut TestAppConte
     assert_eq!(on, here, "on its screen");
     let (moving, away) = window
         .read_with(&cx, |player_window, _| {
-            (player_window.moving_to, player_window.is_away())
+            (player_window.moving_to(), player_window.is_away())
         })
         .unwrap();
     assert_eq!((moving, away), (None, false), "home, the move given up");
@@ -1243,7 +1245,7 @@ fn files_opened_while_a_block_is_maximized_show_beside_it(cx: &mut TestAppContex
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "tone.m4a"], false);
     let first = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     zoom(&first, &mut cx);
     cx.run_until_parked();
@@ -1256,7 +1258,7 @@ fn files_opened_while_a_block_is_maximized_show_beside_it(cx: &mut TestAppContex
         .unwrap();
     let opened = wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.blocks.len() == 3)
+            .read_with(cx, |player_window, _| player_window.blocks().len() == 3)
             .unwrap()
     });
     assert!(opened, "clip-subs.mkv didn't open");
@@ -1273,7 +1275,7 @@ fn files_opened_while_a_block_is_maximized_show_beside_it(cx: &mut TestAppContex
                 .slots
                 .iter()
                 .any(|slot| slot.view.read(cx).layout().maximized);
-            (player_window.maximized, flagged)
+            (player_window.maximized(), flagged)
         })
         .unwrap();
     assert_eq!(maximized, None);
@@ -1287,7 +1289,7 @@ fn a_block_redraws_as_it_is_maximized_and_put_back(cx: &mut TestAppContext) {
     // The first block is the one in front and in the top-left corner
     // either way, so only being maximized changes for it.
     let first = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     let drawn = view_of(window, &first, &cx);
     let redraws = Rc::new(Cell::new(0));
@@ -1318,7 +1320,7 @@ fn bitmap_subtitles_leave_the_gpu_once_they_are_off_screen(cx: &mut TestAppConte
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-dvdsub.mkv"], false);
     let view = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     let dropped = |cx: &mut TestAppContext| {
         window

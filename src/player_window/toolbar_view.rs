@@ -35,12 +35,12 @@ impl PlayerWindowView {
         // Nothing moves a window in full screen.
         let moves = client_decorated && !window.is_fullscreen();
         let player_window = self.player_window.read(cx);
-        let count = player_window.blocks.len();
+        let count = player_window.blocks().len();
         // What Play/Pause All pauses: a block playing in any window.
         let playing = player_window.any_playing(cx)
             || all::playing_elsewhere(window.window_handle().window_id(), cx);
         let compact = window.viewport_size().width < COMPACT_WIDTH;
-        let status = status(&player_window.blocks, cx);
+        let status = status(player_window.blocks(), cx);
 
         div()
             .flex()

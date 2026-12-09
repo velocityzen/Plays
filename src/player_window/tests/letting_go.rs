@@ -43,7 +43,7 @@ impl Held {
 fn run_on(command: &str, window: PlayerWindowHandle, at: usize, cx: &mut VisualTestContext) {
     let name = window
         .read_with(cx, |player_window, cx| {
-            player_window.blocks[at].read(cx).id().to_string()
+            player_window.blocks()[at].read(cx).id().to_string()
         })
         .unwrap();
     let invocation = Invocation::new(command).on_block(name);

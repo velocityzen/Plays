@@ -328,7 +328,7 @@ fn a_block_is_maximized_and_moved_about_its_grid(cx: &mut TestAppContext) {
     };
     let maximized = |cx: &VisualTestContext| {
         window
-            .read_with(cx, |player_window, _| player_window.maximized)
+            .read_with(cx, |player_window, _| player_window.maximized())
             .unwrap()
     };
 

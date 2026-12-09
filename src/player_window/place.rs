@@ -11,8 +11,8 @@ use anyhow::Result;
 use gpui::{App, Bounds, Context, DisplayId, Global, Pixels, Window, point, px, size};
 use serde::{Deserialize, Serialize};
 
-use super::{PlayerWindow, PlayerWindowHandle};
 use crate::files::{self, Folder};
+use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::screens::{self, Screen};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -82,11 +82,11 @@ impl Place {
 
 /// Where a window was before Output Device put it full screen on another
 /// screen.
-pub(super) struct Home {
+pub(in crate::player_window) struct Home {
     place: Place,
     /// It has been full screen there since, so leaving full screen is the
     /// way back.
-    pub(super) shown: bool,
+    pub(in crate::player_window) shown: bool,
 }
 
 /// The place of Plays' window in front, or of the last one closed: where
@@ -177,7 +177,11 @@ impl PlayerWindow {
 
     /// Note where the window is, unless it is away full screen on another
     /// screen; while it is in front, that is where the next launch opens.
-    pub(super) fn note_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn note_place(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.home.is_some() {
             return;
         }
@@ -188,7 +192,7 @@ impl PlayerWindow {
     }
 
     /// The window closed: the next launch opens where it was.
-    pub(super) fn closed(&mut self, cx: &mut App) {
+    pub(in crate::player_window) fn closed(&mut self, cx: &mut App) {
         let place = self
             .home
             .take()
@@ -201,7 +205,7 @@ impl PlayerWindow {
 
     /// Output Device is moving the window to another screen: remember
     /// where it was, unless it is away already.
-    pub(super) fn leave_home(&mut self) {
+    pub(in crate::player_window) fn leave_home(&mut self) {
         if self.home.is_none() {
             self.home = self.place.clone().map(|place| Home {
                 place,
@@ -212,13 +216,13 @@ impl PlayerWindow {
 
     /// Where the next launch would open its first window.
     #[cfg(test)]
-    pub(super) fn last_place(cx: &App) -> Option<Place> {
+    pub(in crate::player_window) fn last_place(cx: &App) -> Option<Place> {
         cx.try_global::<LastPlace>().and_then(|last| last.0.clone())
     }
 
     /// Whether the window is away full screen on another screen.
     #[cfg(test)]
-    pub(super) fn is_away(&self) -> bool {
+    pub(in crate::player_window) fn is_away(&self) -> bool {
         self.home.is_some()
     }
 
@@ -229,7 +233,12 @@ impl PlayerWindow {
     /// to what it played through before. With that screen gone, it stays
     /// where the system put it. Runs on every render and tick, after
     /// `finish_moving`.
-    pub(super) fn come_home(&mut self, window: &mut Window, moved: bool, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn come_home(
+        &mut self,
+        window: &mut Window,
+        moved: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(home) = &mut self.home else {
             return;
         };

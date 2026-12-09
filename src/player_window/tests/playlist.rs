@@ -70,7 +70,7 @@ pub(in crate::player_window) fn open_in_turn(
         .unwrap();
     let opened = wait_until(cx, |cx| {
         window
-            .read_with(cx, |player_window, _| !player_window.blocks.is_empty())
+            .read_with(cx, |player_window, _| !player_window.blocks().is_empty())
             .unwrap()
     });
     assert!(opened, "nothing opened in {OPEN_WAIT:?}");

@@ -8,24 +8,24 @@ use std::sync::Arc;
 
 use gpui::{Context, Entity, EntityId};
 
-use super::{Ask, PlayerWindow, PlayerWindowEvent};
 use crate::block::Block;
 use crate::cast::pairing::StartPairing;
 use crate::cast::{Casting, Device};
+use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent};
 use crate::settings::AudioDevice;
 
 /// What to pair with: what it's called, how pairing starts, and what's
 /// done once paired.
 #[derive(Clone)]
 pub struct Pin {
-    pub(super) name: String,
-    pub(super) start: StartPairing,
-    pub(super) then: Then,
+    pub(in crate::player_window) name: String,
+    pub(in crate::player_window) start: StartPairing,
+    pub(in crate::player_window) then: Then,
 }
 
 /// What's done once paired.
 #[derive(Clone)]
-pub(super) enum Then {
+pub(in crate::player_window) enum Then {
     /// Cast the block to the device again.
     Cast { block: EntityId, device: Device },
     /// Play the audio outputs that want this device through it; not

@@ -25,7 +25,7 @@ fn a_paused_block_isnt_drawn_again_for_the_frames_of_one_playing_beside_it(
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "clip.mp4"], true);
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.blocks.clone())
+        .read_with(&cx, |player_window, _| player_window.blocks().to_vec())
         .unwrap();
     let (playing, paused) = (&blocks[0], &blocks[1]);
     run_on_block(playing, "block.playback.loop.on", &mut cx);
@@ -92,7 +92,11 @@ fn blocks_moved_about_fill_the_window_between_them(cx: &mut TestAppContext) {
     let whole = drawn_over(3, &mut cx);
     let ids: Vec<EntityId> = window
         .read_with(&cx, |player_window, _| {
-            player_window.blocks.iter().map(Entity::entity_id).collect()
+            player_window
+                .blocks()
+                .iter()
+                .map(Entity::entity_id)
+                .collect()
         })
         .unwrap();
     let [a, b, c] = ids[..] else {
@@ -139,7 +143,11 @@ fn blocks_left_once_one_beside_them_is_closed_fill_the_window(cx: &mut TestAppCo
     let whole = drawn_over(3, &mut cx);
     let ids: Vec<EntityId> = window
         .read_with(&cx, |player_window, _| {
-            player_window.blocks.iter().map(Entity::entity_id).collect()
+            player_window
+                .blocks()
+                .iter()
+                .map(Entity::entity_id)
+                .collect()
         })
         .unwrap();
     let [a, b, c] = ids[..] else {

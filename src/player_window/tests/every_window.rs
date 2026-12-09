@@ -41,7 +41,7 @@ fn two_windows(
 /// The player in `window`'s one block.
 fn view(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap()
 }
 
@@ -164,7 +164,7 @@ fn closing_all_is_a_windows_own_and_the_rest_take_no_window(cx: &mut TestAppCont
     run(&mut cx, Invocation::new("block.close_all").in_window(name)).unwrap();
     let blocks = |window: PlayerWindowHandle, cx: &VisualTestContext| {
         window
-            .read_with(cx, |player_window, _| player_window.blocks.len())
+            .read_with(cx, |player_window, _| player_window.blocks().len())
             .unwrap()
     };
     assert_eq!((blocks(front, &cx), blocks(back, &cx)), (0, 1));
@@ -233,7 +233,7 @@ fn forced_subtitles_alone_turn_where_bitmap_subtitles_show(cx: &mut TestAppConte
         .unwrap();
     let blocks = |cx: &mut VisualTestContext| {
         window
-            .read_with(cx, |player_window, _| player_window.blocks.clone())
+            .read_with(cx, |player_window, _| player_window.blocks().to_vec())
             .unwrap()
     };
     let shown = wait_until(&mut cx, |cx| {

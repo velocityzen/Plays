@@ -9,8 +9,8 @@
 
 use gpui::{App, Context, EntityId, SharedString, Window};
 
-use super::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TITLE};
 use crate::app::player_windows;
+use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TITLE};
 
 impl PlayerWindow {
     /// Label the window `label`, trimmed, its title showing it; a blank one
@@ -45,7 +45,7 @@ impl PlayerWindow {
     /// Title its window as `title` says, where that's changed: as it's
     /// drawn, so as its block in front changes, what that plays, or what
     /// either is called.
-    pub(super) fn update_title(&mut self, window: &mut Window, cx: &App) {
+    pub(in crate::player_window) fn update_title(&mut self, window: &mut Window, cx: &App) {
         let title = self.title(cx);
         if title != self.titled {
             window.set_window_title(&title);
@@ -67,7 +67,7 @@ impl PlayerWindow {
     /// Whether another player window is labeled `label`. Blank, none is.
     /// This window, being updated as it's named, can't be read, so it
     /// isn't among those looked at.
-    pub(super) fn label_taken(label: &str, cx: &App) -> bool {
+    pub(in crate::player_window) fn label_taken(label: &str, cx: &App) -> bool {
         !label.is_empty()
             && player_windows(cx)
                 .into_iter()
@@ -78,7 +78,12 @@ impl PlayerWindow {
     /// Whether a block but `id`, here or in another window, is labeled
     /// `label`. This window may be being updated, so not read as the
     /// others are: its blocks are looked at here.
-    pub(super) fn block_label_taken(&self, label: &str, id: EntityId, cx: &App) -> bool {
+    pub(in crate::player_window) fn block_label_taken(
+        &self,
+        label: &str,
+        id: EntityId,
+        cx: &App,
+    ) -> bool {
         self.blocks
             .iter()
             .any(|block| block.entity_id() != id && block.read(cx).label() == Some(label))

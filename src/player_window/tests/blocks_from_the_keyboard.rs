@@ -34,7 +34,7 @@ fn in_front(window: PlayerWindowHandle, cx: &VisualTestContext) -> usize {
         .read_with(cx, |player_window, _| {
             let front = player_window.active_block().map(|view| view.entity_id());
             player_window
-                .blocks
+                .blocks()
                 .iter()
                 .position(|block| Some(block.entity_id()) == front)
         })
@@ -228,13 +228,13 @@ fn with_a_block_maximized_the_keys_show_another_and_move_none(cx: &mut TestAppCo
         panic!("three blocks");
     };
     let first = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     zoom(&first, &mut cx);
     cx.run_until_parked();
     let maximized = |cx: &VisualTestContext| {
         window
-            .read_with(cx, |player_window, _| player_window.maximized)
+            .read_with(cx, |player_window, _| player_window.maximized())
             .unwrap()
     };
     assert_eq!(maximized(&cx), Some(a));

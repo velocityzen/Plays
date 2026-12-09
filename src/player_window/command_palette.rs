@@ -4,8 +4,8 @@
 
 use gpui::Context;
 
-use super::{Ask, PlayerWindow, PlayerWindowEvent};
 use crate::palette::Listing;
+use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent};
 
 impl PlayerWindow {
     /// Show the palette listing `listing`, what it runs aimed at this

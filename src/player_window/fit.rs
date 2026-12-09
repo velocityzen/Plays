@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{App, Context, EntityId, Pixels, Size, Window, px, size};
 
-use super::arrangement::{Axis, Node};
-use super::{PlayerWindow, TOOLBAR_SPACE};
 use crate::block::Block;
+use crate::player_window::arrangement::{Axis, Node};
+use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::settings::Settings;
 use crate::ui;
 use crate::ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WINDOW_MIN_SIZE};
@@ -20,7 +20,7 @@ use crate::ui::theme::layout::{AUDIO_WINDOW_SIZE, BLOCK_GAP, SCREEN_MARGIN, WIND
 /// network drive, it can take a while) before their window is sized for the
 /// ones that have, and how often it looks.
 const FIT_WAIT: Duration = Duration::from_secs(30);
-pub(super) const FIT_POLL: Duration = Duration::from_millis(50);
+pub(in crate::player_window) const FIT_POLL: Duration = Duration::from_millis(50);
 
 #[cfg(target_os = "macos")]
 #[path = "fit+macos.rs"]
@@ -45,7 +45,7 @@ fn may_size(sizing: Sizing, full_screen: bool, zoomed: bool) -> bool {
 }
 
 /// Files opened into a window whose sizes it waits for.
-pub(super) struct Fitting {
+pub(in crate::player_window) struct Fitting {
     /// Their blocks.
     opened: Vec<EntityId>,
     /// When the last of them was opened.
@@ -57,7 +57,11 @@ impl PlayerWindow {
     /// failed, or `FIT_WAIT` has passed), size the window for every block,
     /// unless it was resized meanwhile. Files opened while it waits are
     /// waited for too.
-    pub(super) fn fit_when_known(&mut self, opened: Vec<EntityId>, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn fit_when_known(
+        &mut self,
+        opened: Vec<EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(fitting) = &mut self.fitting {
             fitting.opened.extend(opened);
             fitting.started = ui::now(cx);

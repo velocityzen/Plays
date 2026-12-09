@@ -2,7 +2,9 @@
 //! device it casts to (`Playback`), its playlist and folder, the tracks
 //! picked, its picture's adjustments, its delays, Skip, its notes and what
 //! the API reads of it. Nothing here draws: a `BlockView` draws a block,
-//! and what its controls do, they run as commands on it.
+//! and what its controls do, they run as commands on it. Its fields are
+//! private to this file and its parts, each a file declared here; what
+//! draws it reads them through methods.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

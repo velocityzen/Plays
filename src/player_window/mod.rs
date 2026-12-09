@@ -2,31 +2,16 @@
 //! (`PlayerWindowView`): the toolbar, and a grid with one block per open file,
 //! or the empty window's ring. Each part is in its own file.
 
-pub mod all;
 mod arrangement;
-mod arranging;
-mod blocks;
-mod command_palette;
 mod empty_view;
-mod fit;
-mod focus;
 mod grid_view;
-mod inspect;
 mod mouse_view;
-mod naming;
-mod on_top;
 mod open_url_view;
-mod opening;
-mod over_video;
-mod pairing;
-mod place;
 #[allow(clippy::module_inception)]
 mod player_window;
 mod player_window_view;
-mod screen;
 mod screensaver;
 mod sheets_view;
-mod sound;
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 mod tests;
@@ -45,7 +30,11 @@ pub use open_url_view::bind_keys;
 pub use opening::Opening;
 pub use over_video::follow_settings as follow_over_video_settings;
 pub use place::{Place, save_place_on_quit};
+pub use player_window::all;
 pub use player_window::{Ask, PlayerWindow, PlayerWindowEvent};
+use player_window::{
+    blocks, fit, focus, naming, on_top, opening, over_video, pairing, place, sound,
+};
 pub use player_window_view::PlayerWindowView;
 pub use sound::screen_speakers;
 

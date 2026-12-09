@@ -3,7 +3,7 @@
 
 use gpui::{Context, Window};
 
-use super::PlayerWindow;
+use crate::player_window::PlayerWindow;
 use crate::screens;
 
 impl PlayerWindow {
@@ -39,7 +39,11 @@ impl PlayerWindow {
     /// there (`come_home`). A screen that went away on the way leaves the
     /// window out of full screen, back where it was. Runs on every render
     /// and tick.
-    pub(super) fn finish_moving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn finish_moving(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut moved = false;
         if !window.is_fullscreen()
             && let Some(id) = self.moving_to.take()

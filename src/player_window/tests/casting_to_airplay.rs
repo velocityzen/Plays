@@ -620,7 +620,7 @@ fn cast_block(
 ) {
     let name = window
         .read_with(cx, |player_window, cx| {
-            player_window.blocks[at].read(cx).id().to_string()
+            player_window.blocks()[at].read(cx).id().to_string()
         })
         .unwrap();
     let args = json!({"device": device.id, "kind": Protocol::AirPlay});
@@ -652,7 +652,7 @@ fn a_tv_forgotten_is_cast_to_no_longer(cx: &mut TestAppContext) {
     let casting = |at: usize, cx: &mut VisualTestContext| {
         window
             .read_with(cx, |player_window, cx| {
-                let view = player_window.blocks[at].read(cx);
+                let view = player_window.blocks()[at].read(cx);
                 view.casting().map(|device| device.id.clone())
             })
             .unwrap()

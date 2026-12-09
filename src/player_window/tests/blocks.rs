@@ -334,7 +334,7 @@ fn shift_command_return_maximizes_the_block_in_front_and_move_says_where_it_is(
     let tone = blocks(window, &cx)[1].entity_id();
     let maximized = |cx: &VisualTestContext| {
         window
-            .read_with(cx, |player_window, _| player_window.maximized)
+            .read_with(cx, |player_window, _| player_window.maximized())
             .unwrap()
     };
 
@@ -382,7 +382,7 @@ fn a_block_that_cant_play_keeps_nothing_awake(cx: &mut TestAppContext) {
             window
                 .read_with(cx, |player_window, cx| {
                     player_window
-                        .blocks
+                        .blocks()
                         .first()
                         .is_some_and(|block| block.read(cx).player().error().is_some())
                 })

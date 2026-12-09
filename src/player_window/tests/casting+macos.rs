@@ -31,7 +31,7 @@ fn adjusting_the_picture_has_the_video_re_encoded_to_show_it(cx: &mut TestAppCon
     // drawn with stays as it is.
     window
         .update(&mut cx, |player_window, _, _| {
-            player_window.gamma = [1.5, 1.0]
+            player_window.take_gamma_as_applied([1.5, 1.0])
         })
         .unwrap();
     cx.update(|_, cx| cx.global_mut::<Settings>().sdr_gamma = 1.5);

@@ -7,14 +7,14 @@
 
 use gpui::{App, Context, EntityId};
 
-use super::PlayerWindow;
-use super::blocks::columns;
 use crate::api;
+use crate::player_window::PlayerWindow;
+use crate::player_window::blocks::columns;
 use crate::settings::{BlockFocus, Settings};
 
 /// Whether the block the mouse goes over comes in front, as Settings say,
 /// where it's the one clicked that does.
-pub(super) fn mouse_brings_blocks(cx: &App) -> bool {
+pub(in crate::player_window) fn mouse_brings_blocks(cx: &App) -> bool {
     cx.global::<Settings>().block_focus == BlockFocus::UnderMouse
 }
 
@@ -67,7 +67,7 @@ impl PlayerWindow {
 
     /// The block `id` was clicked, or put in front from the keyboard: not
     /// as the mouse passes over it, on its way to another.
-    pub(super) fn note_front_block(&mut self, id: EntityId) {
+    pub(in crate::player_window) fn note_front_block(&mut self, id: EntityId) {
         let blocks = self.block_ids();
         self.block_history
             .note(id, |other| !blocks.contains(&other));
@@ -87,7 +87,7 @@ impl PlayerWindow {
 
     /// The block `id` was clicked, or the mouse went over it: shortcuts
     /// go to it, and it shows no ring.
-    pub(super) fn activate(&mut self, id: EntityId, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn activate(&mut self, id: EntityId, cx: &mut Context<Self>) {
         self.active = Some(id);
         self.keyboard_focus = false;
         self.blocks_changed(cx);
@@ -95,7 +95,7 @@ impl PlayerWindow {
 
     /// The mouse moved: the block under it is in front, with no ring; but
     /// where Settings have the block clicked in front, the ring stays.
-    pub(super) fn mouse_moved(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::player_window) fn mouse_moved(&mut self, cx: &mut Context<Self>) {
         if mouse_brings_blocks(cx) && std::mem::take(&mut self.keyboard_focus) {
             self.blocks_changed(cx);
         }

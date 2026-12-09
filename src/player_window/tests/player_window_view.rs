@@ -8,7 +8,7 @@ fn the_palette_over_a_playing_block_isnt_drawn_again_for_its_frames(cx: &mut Tes
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], true);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     run_on_block(&block, "block.playback.loop.on", &mut cx);
     press(&mut cx, "secondary-shift-p");
@@ -37,7 +37,7 @@ fn a_block_resting_is_drawn_again_as_the_system_changes_its_look(cx: &mut TestAp
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], true);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     run_on_block(&block, "block.playback.pause", &mut cx);
     assert!(settle(window, &block, &mut cx), "the block rests");

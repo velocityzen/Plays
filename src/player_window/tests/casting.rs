@@ -52,7 +52,7 @@ fn start(
 
 pub(super) fn block(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap()
 }
 

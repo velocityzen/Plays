@@ -109,7 +109,7 @@ impl PlayerWindowView {
     /// it to, while one does: it's opaque otherwise, which the system draws
     /// faster.
     fn update_see_through(&mut self, window: &mut Window, cx: &App) {
-        let empty = self.player_window.read(cx).blocks.is_empty();
+        let empty = self.player_window.read(cx).blocks().is_empty();
         let see_through =
             !empty && (self.grid.slots.iter()).any(|slot| slot.view.read(cx).see_through());
         if see_through != self.see_through {
@@ -217,11 +217,11 @@ impl Render for PlayerWindowView {
         let theme = Theme::get(window, cx);
         let drop_highlight = theme.drop_highlight;
         let entity = self.player_window.clone();
-        let empty = entity.read(cx).blocks.is_empty();
+        let empty = entity.read(cx).blocks().is_empty();
         // Files dragged over it, or, empty, a block from another window.
         let dropping = window.active_drag_value::<ExternalPaths>(cx).is_some()
             || (empty && self.grid.dropping == Some(Dropping::Into));
-        let video_only = entity.read(cx).video_only;
+        let video_only = entity.read(cx).video_only();
         let full_screen = window.is_fullscreen();
         if !full_screen {
             self.toolbar.over_video = false;
@@ -234,7 +234,7 @@ impl Render for PlayerWindowView {
         if self.drop_glow.fading(now) {
             window.request_animation_frame();
         }
-        let focus_handle = entity.read(cx).focus_handle.clone();
+        let focus_handle = entity.read(cx).focus_handle().clone();
         // Something was opened another way while the empty window's form was
         // up; it goes away with the ring, and so does its focus.
         if !empty && self.empty.url_form_open {

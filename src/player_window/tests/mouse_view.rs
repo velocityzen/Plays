@@ -140,7 +140,7 @@ fn the_traffic_lights_follow_the_mouse_playing_or_paused_but_stay_in_an_empty_wi
         assert!(!shown(&mut cx), "{state}, the mouse resting");
 
         let block =
-            (window.read_with(&cx, |player_window, _| player_window.blocks[0].clone())).unwrap();
+            (window.read_with(&cx, |player_window, _| player_window.blocks()[0].clone())).unwrap();
         let name = block.read_with(&cx, |block, _| block.id().to_string());
         TestAppContext::update(&cx, |cx| {
             api::run(Invocation::new("block.playback.pause").on_block(name), cx)

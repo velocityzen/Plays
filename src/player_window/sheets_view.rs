@@ -53,7 +53,7 @@ impl PlayerWindowView {
     /// A sheet, or the empty window's form, is done with: the window takes
     /// the keys back.
     pub(super) fn take_keys_back(&self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.player_window.read(cx).focus_handle);
+        window.focus(self.player_window.read(cx).focus_handle());
         cx.notify();
     }
 
@@ -122,7 +122,7 @@ impl PlayerWindowView {
     /// Show the "Open URL" form: in place of the empty window's buttons, or
     /// in a sheet over a window that is playing. Focuses it if already up.
     fn show_open_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.player_window.read(cx).blocks.is_empty() {
+        if self.player_window.read(cx).blocks().is_empty() {
             self.empty.url_form_open = true;
             self.empty
                 .url_form
@@ -148,7 +148,7 @@ impl PlayerWindowView {
 
     /// Ask what to call the window, holding its label.
     fn ask_for_label(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let label = self.player_window.read(cx).label.clone();
+        let label = self.player_window.read(cx).label().map(str::to_owned);
         self.ask_name(
             "rename-window",
             "Rename Window",

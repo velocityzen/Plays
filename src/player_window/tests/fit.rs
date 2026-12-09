@@ -1,5 +1,5 @@
-use super::super::arrangement::Part;
 use super::*;
+use crate::player_window::arrangement::Part;
 
 const ROOM: Size<Pixels> = size(px(1920.), px(1080.));
 

@@ -80,11 +80,11 @@ impl PlayerWindowView {
     /// traffic lights.
     pub(super) fn blocks_changed(&mut self, cx: &mut Context<Self>) {
         let player_window = self.player_window.read(cx);
-        let blocks = player_window.blocks.clone();
-        let maximized = player_window.maximized;
+        let blocks = player_window.blocks().to_vec();
+        let maximized = player_window.maximized();
         let active = player_window.active_block().map(|block| block.entity_id());
-        let keyboard_focus = player_window.keyboard_focus;
-        let video_only = player_window.video_only;
+        let keyboard_focus = player_window.keyboard_focus();
+        let video_only = player_window.video_only();
         let mut old = std::mem::take(&mut self.grid.slots);
         for block in blocks {
             let slot = match old.iter().position(|slot| slot.block == block) {
@@ -163,9 +163,9 @@ impl PlayerWindowView {
 
     pub(super) fn render_grid(&self, drop_highlight: Hsla, cx: &Context<Self>) -> impl IntoElement {
         let player_window = self.player_window.read(cx);
-        let blocks = &player_window.blocks;
+        let blocks = player_window.blocks();
         let maximized = player_window
-            .maximized
+            .maximized()
             .filter(|&id| blocks.iter().any(|block| block.entity_id() == id));
         let layout = match maximized {
             Some(id) => Some(Node::Block(id)),
@@ -296,7 +296,7 @@ impl PlayerWindowView {
         at: Point<Pixels>,
         cx: &App,
     ) -> Option<Dropping> {
-        if self.player_window.read(cx).blocks.is_empty() {
+        if self.player_window.read(cx).blocks().is_empty() {
             return Some(Dropping::Into);
         }
         let cells = self.grid.cells.borrow();
@@ -388,7 +388,7 @@ impl PlayerWindowView {
             }
             Dropping::Beside { onto, side } => (onto, side),
         };
-        let block = (player_window.blocks.iter()).find(|block| block.entity_id() == onto)?;
+        let block = (player_window.blocks().iter()).find(|block| block.entity_id() == onto)?;
         let name = block.read(cx).id().to_string();
         Some(match side {
             Some(side) => (

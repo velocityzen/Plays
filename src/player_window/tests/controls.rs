@@ -24,7 +24,7 @@ const URL: &str = "rtsp://viewer:secret@192.0.2.1/live";
 fn block_name(window: PlayerWindowHandle, at: usize, cx: &VisualTestContext) -> String {
     window
         .read_with(cx, |player_window, cx| {
-            player_window.blocks[at].read(cx).id().to_string()
+            player_window.blocks()[at].read(cx).id().to_string()
         })
         .unwrap()
 }
@@ -61,7 +61,7 @@ fn each_of_a_blocks_controls_sends_its_command_to_it(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-subs.mkv"], false);
     let view = window
-        .read_with(&cx, |player_window, _| player_window.blocks[0].clone())
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
         .unwrap();
     let neighbors = wait_until(&mut cx, |cx| {
         view.read_with(cx, |view, _| view.knows_neighbors())

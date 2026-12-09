@@ -18,7 +18,7 @@ use crate::ui::theme::layout::WINDOW_SIZE;
 
 fn blocks(window: PlayerWindowHandle, cx: &impl AppContext) -> Vec<Entity<Block>> {
     window
-        .read_with(cx, |player_window, _| player_window.blocks.clone())
+        .read_with(cx, |player_window, _| player_window.blocks().to_vec())
         .unwrap()
 }
 
