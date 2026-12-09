@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Entity, Modifiers, MouseExitEvent, Pixels, Point, RenderImage, TestAppContext,
-    VisualTestContext, point, px,
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels, Point,
+    RenderImage, TestAppContext, VisualTestContext, point, px,
 };
 
 use crate::api::{self, Invocation};
@@ -457,6 +457,125 @@ fn a_click_on_the_picture_hides_the_bars_and_the_pointer_till_the_mouse_moves(
     click(&mut cx);
     assert_eq!(drawn(&mut cx), BARS, "shown always, they stay");
     assert!(!pointer_hidden(&mut cx), "and so does the pointer");
+}
+
+/// A click at `at`, the one that activates the window where `first` is
+/// (as macOS says of it).
+fn click(cx: &mut VisualTestContext, at: Point<Pixels>, first: bool) {
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: first,
+    });
+    cx.simulate_event(MouseUpEvent {
+        position: at,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_click_into_a_window_not_active_leaves_the_bars_till_the_mouse_rests_or_clicks_again(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = playing(cx);
+    let active = |cx: &mut VisualTestContext, active: bool| {
+        if active {
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+        } else {
+            cx.deactivate_window();
+        }
+    };
+    active(&mut cx, true);
+    let middle = find(&mut cx, "block-0").center();
+    move_to(&mut cx, middle);
+    // Which of the bars fit changes with the test window's size; that
+    // they show is what's asked, not which.
+    let shown = |cx: &mut VisualTestContext| drawn(cx).contains(&"seek");
+    assert!(shown(&mut cx), "the mouse over it");
+    rest(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "resting");
+
+    // The click that activates the window, as macOS has it: once it's
+    // active, the press saying it was the first.
+    click(&mut cx, middle, true);
+    assert!(shown(&mut cx), "the first click shows them");
+    rest(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "till the mouse rests");
+    click(&mut cx, middle, true);
+    click(&mut cx, middle, false);
+    assert_eq!(drawn(&mut cx), NONE, "clicked again, they go");
+
+    // Pressed while the window isn't active yet, as elsewhere.
+    // The test window may take another size as it's let go of: the bars
+    // show as for a resize till the mouse rests.
+    active(&mut cx, false);
+    rest(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "resting, the window not active");
+    let middle = find(&mut cx, "block-0").center();
+    click(&mut cx, middle, false);
+    assert!(shown(&mut cx), "clicked into the window not active");
+    rest(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "till the mouse rests");
+    click(&mut cx, middle, false);
+    active(&mut cx, true);
+    click(&mut cx, middle, false);
+    assert_eq!(drawn(&mut cx), NONE, "clicked again once it is");
+}
+
+#[gpui::test]
+fn a_click_bringing_a_block_in_front_leaves_its_bars_till_the_mouse_rests_or_clicks_again(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    assert!(started, "both play");
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
+    let in_front = |cx: &VisualTestContext| {
+        window
+            .read_with(cx, |player_window, _| {
+                let front = (player_window.active_player()).map(|block| block.entity_id());
+                (player_window.players().iter()).position(|block| Some(block.entity_id()) == front)
+            })
+            .unwrap()
+    };
+    let blocks = [find(&mut cx, "block-0"), find(&mut cx, "block-1")];
+
+    // Brought in front by the mouse coming over it, a click on it hides
+    // them, as on the one there was.
+    move_to(&mut cx, blocks[1].center());
+    assert_eq!(in_front(&cx), Some(1));
+    click(&mut cx, blocks[1].center(), false);
+    assert_eq!(drawn(&mut cx), NONE, "clicked where it was in front");
+
+    // Brought in front by the click alone, it shows them.
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.block_focus = BlockFocus::Clicked);
+    });
+    move_to(&mut cx, blocks[0].center());
+    assert_eq!(in_front(&cx), Some(1), "passed over");
+    rest(&mut cx);
+    click(&mut cx, blocks[0].center(), false);
+    assert_eq!(in_front(&cx), Some(0), "clicked");
+    assert_eq!(drawn(&mut cx), BARS, "they show as it comes in front");
+    rest(&mut cx);
+    assert_eq!(drawn(&mut cx), NONE, "till the mouse rests");
+    move_to(&mut cx, blocks[1].center());
+    click(&mut cx, blocks[1].center(), false);
+    assert_eq!(in_front(&cx), Some(1));
+    assert_eq!(drawn(&mut cx), BARS);
+    click(&mut cx, blocks[1].center(), false);
+    assert_eq!(drawn(&mut cx), NONE, "clicked again, they go");
 }
 
 #[gpui::test]

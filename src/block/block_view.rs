@@ -11,8 +11,8 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
-    EventEmitter, HitboxBehavior, Hsla, MouseButton, MouseMoveEvent, Pixels, Point, Stateful,
-    Subscription, Window, black, canvas, div,
+    EventEmitter, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    Stateful, Subscription, Window, black, canvas, div,
 };
 use subtitles::{CueContent, Showing};
 
@@ -44,8 +44,10 @@ pub enum BlockViewEvent {
     /// It was clicked: it's the block Go Back One Block comes back to.
     Pressed,
     /// Its picture was clicked once: the mouse counts as resting, so the
-    /// bars and the pointer go until it moves.
-    PictureClicked,
+    /// bars and the pointer go until it moves; but where the click brought
+    /// the block or its window in front (`to_front`), as moved, so they
+    /// show till it rests.
+    PictureClicked { to_front: bool },
     /// It started or stopped showing what's behind the window where its
     /// video is see-through (`BlockView::see_through`).
     SeeThrough,
@@ -114,6 +116,9 @@ pub struct BlockView {
     overlays: Fade,
     /// Where the picture was pressed, while that may yet move the window.
     pub(super) window_press: Option<Point<Pixels>>,
+    /// The last press brought the block, or its window, in front: it
+    /// wasn't the one shortcuts went to, or the window wasn't active.
+    pressed_to_front: bool,
     /// Drawing it panicked, while the file it had opened then (counted by
     /// `Playback::openings`) is open: it shows why, and only that.
     pub(super) drawing_failed: Option<u64>,
@@ -177,6 +182,7 @@ impl BlockView {
             bars: Fade::default(),
             overlays: Fade::new(true),
             window_press: None,
+            pressed_to_front: false,
             drawing_failed: None,
             see_through: false,
             #[cfg(test)]
@@ -356,9 +362,12 @@ impl BlockView {
 
     fn on_surface_click(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         // A single click makes the block the one shortcuts go to (on mouse
-        // down) and puts the mouse to rest; a double click expands it.
+        // down) and puts the mouse to rest, unless that brought it or its
+        // window in front; a double click expands it.
         match event.click_count() {
-            1 => cx.emit(BlockViewEvent::PictureClicked),
+            1 => cx.emit(BlockViewEvent::PictureClicked {
+                to_front: self.pressed_to_front,
+            }),
             2 => self.send("block.zoom", serde_json::Value::Null, cx),
             _ => {}
         }
@@ -493,7 +502,11 @@ impl BlockView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                // Where it activates the window, macOS says so (`first_mouse`);
+                // elsewhere the window may not be active yet.
+                this.pressed_to_front =
+                    !this.layout.active || event.first_mouse || !window.is_window_active();
                 if !this.layout.active {
                     cx.emit(BlockViewEvent::Activate);
                 }

@@ -50,7 +50,9 @@ impl Mouse {
 }
 
 impl PlayerWindowView {
-    fn mouse_moved(&mut self, cx: &mut Context<Self>) {
+    /// The mouse moved, or a click on the picture brought its block or the
+    /// window in front: the controls show till it rests `MOUSE_IDLE`.
+    pub(super) fn mouse_moved(&mut self, cx: &mut Context<Self>) {
         self.used(cx);
         self.mouse.moved_at = cx.background_executor().now();
         // A ring the mouse takes away, where it brings blocks in front.
