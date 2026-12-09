@@ -23,7 +23,6 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, AppContext as _, Global};
 
 use super::bluetooth::{self, Paired};
-use super::menus;
 use super::speakers::Speakers;
 
 use crate::api::{self, Target};
@@ -424,7 +423,7 @@ impl AudioEngine {
     /// For tests: the mixers run in time, but play nowhere, never list or
     /// open a device, and don't follow settings.
     #[cfg(test)]
-    pub(super) fn start_silent(cx: &mut App) {
+    pub(crate) fn start_silent(cx: &mut App) {
         let settings = cx.global::<Settings>();
         let (events, _) = unbounded();
         cx.set_global(Self {
@@ -447,7 +446,7 @@ impl AudioEngine {
     /// Start the audio, play through the output settings ask for, and follow
     /// settings and devices from then on: this computer's outputs, and the
     /// AirPlay speakers found, connected as the app's pairings say.
-    pub(super) fn start(cx: &mut App) {
+    pub(crate) fn start(cx: &mut App) {
         let pairings = Arc::clone(&cx.global::<AppPairings>().0);
         let devices = Devices {
             local: Local::SYSTEM,
@@ -499,11 +498,6 @@ impl AudioEngine {
             if wanted == engine.main.wanted {
                 return;
             }
-            // The Audio menu checks the device picked.
-            if wanted.device != engine.main.wanted.device {
-                menus::set_menus(cx);
-            }
-            let engine = cx.global_mut::<Self>();
             if wanted.wait_for_device != engine.main.wanted.wait_for_device {
                 engine.others_wait_for_devices(wanted.wait_for_device);
             }
@@ -794,7 +788,6 @@ impl AudioEngine {
             cx.update(|cx| {
                 if cx.global_mut::<Self>().take_listed(list, devices) {
                     cx.refresh_windows();
-                    menus::set_menus(cx);
                 }
             })
             .ok();

@@ -1,0 +1,20 @@
+//! Where sound plays: the audio engine (`audio`), routing the app's, each
+//! block's and each window's output to a device; AirPlay speakers
+//! (`speakers`) and Bluetooth devices paired but not connected
+//! (`bluetooth`) among them; and the outputs as menus and Settings list
+//! them (`outputs`).
+
+#[allow(clippy::module_inception)]
+mod audio;
+mod bluetooth;
+pub mod outputs;
+mod speakers;
+
+pub use audio::{AudioEngine, Route};
+#[cfg(test)]
+pub(crate) use audio::{BRINGING, Bluetooth, Devices, Local};
+#[cfg(test)]
+pub(crate) use bluetooth::Paired;
+#[cfg(test)]
+pub(crate) use speakers::Speakers;
+pub use speakers::{Held, airplay_id, forget_receiver, hold_receiver, output_kind};

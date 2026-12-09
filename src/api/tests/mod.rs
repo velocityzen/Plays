@@ -2,7 +2,9 @@
 //! palette are to run them: aimed at a window or block by name, or at the
 //! window in front, and turned away as they should be.
 
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui::{AnyWindowHandle, Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
@@ -177,9 +179,9 @@ fn describes_each_command() {
 #[test]
 fn what_menus_and_controls_send_is_what_their_commands_take() {
     use super::commands::{output, playback, video, window};
-    use crate::block::framing::{ASPECT_RATIOS, CROPS};
     use crate::block::{cast_to, pair_and_cast};
     use crate::cast::target::{Device, Protocol, Shows};
+    use crate::media::framing::{ASPECT_RATIOS, CROPS};
     use crate::settings::AudioDevice;
 
     let tv = Device {
@@ -734,4 +736,41 @@ fn scopes_are_what_their_commands_act_on() {
     assert_eq!(scope("block.close_all"), Scope::Blocks);
     assert_eq!(scope("block.playback.play_pause"), Scope::Block);
     assert_eq!(scope("block.close"), Scope::Block);
+}
+
+/// What observes commands done hears of each that changes something,
+/// run now or dispatched, as a script, the palette, a key or the menus run
+/// it; not of a query, which only reads, nor of one that can't run, being
+/// no command or asked wrongly.
+#[gpui::test]
+fn commands_done_are_told_however_they_ran_but_not_queries_nor_those_that_cant_run(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = testing::start(cx);
+    let told = Rc::new(Cell::new(0));
+    let heard = Rc::clone(&told);
+    TestAppContext::update(&cx, |cx| {
+        observe_done(cx, move |_| heard.set(heard.get() + 1)).detach()
+    });
+    let ran = |invocation: Invocation, cx: &mut VisualTestContext| {
+        let before = told.get();
+        TestAppContext::update(cx, |cx| run(invocation, cx)).ok();
+        cx.run_until_parked();
+        told.get() - before
+    };
+
+    assert_eq!(
+        ran(Invocation::new("app.notes.toggle"), &mut cx),
+        1,
+        "run now"
+    );
+    let dispatched = told.get();
+    TestAppContext::update(&cx, |cx| dispatch(Invocation::new("app.notes.toggle"), cx));
+    cx.run_until_parked();
+    assert_eq!(told.get() - dispatched, 1, "dispatched");
+
+    assert_eq!(ran(Invocation::new("app.formats"), &mut cx), 0, "a query");
+    assert_eq!(ran(Invocation::new("app.no_such_command"), &mut cx), 0);
+    let wrongly = Invocation::new("app.notes.toggle").with_args(json!({"not": "taken"}));
+    assert_eq!(ran(wrongly, &mut cx), 0, "asked wrongly");
 }

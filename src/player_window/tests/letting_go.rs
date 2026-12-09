@@ -6,7 +6,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext, WeakEntity};
 
 use super::open;
 use crate::api::{self, Invocation};
-use crate::app::AudioEngine;
+use crate::audio::AudioEngine;
 use crate::block::{Block, BlockView};
 use crate::player_window::PlayerWindowHandle;
 use crate::testing;

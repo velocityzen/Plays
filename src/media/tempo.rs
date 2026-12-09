@@ -13,6 +13,12 @@ pub const MIN_SPEED: f64 = 0.25;
 /// The fastest a file plays.
 pub const MAX_SPEED: f64 = 4.0;
 
+/// The speeds Faster and Slower go through, and the Speed menu lists.
+pub const SPEEDS: [f64; 10] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
+
+/// How near two speeds are to be the same.
+pub const SAME_SPEED: f64 = 1e-6;
+
 /// How long each window is, in seconds.
 const WINDOW_SECONDS: f64 = 0.04;
 /// How far either way from where the speed says a window may be taken,
@@ -311,6 +317,29 @@ impl Stretch {
         self.after = self.after.map(|after| after - gone);
         self.input_pts += gone as f64 / f64::from(self.rate);
     }
+}
+
+/// The speed after `speed` in `SPEEDS`, `faster` or slower; the fastest
+/// or slowest there is past them.
+pub fn next_speed(speed: f64, faster: bool) -> f64 {
+    if faster {
+        SPEEDS
+            .into_iter()
+            .find(|&each| each > speed + SAME_SPEED)
+            .unwrap_or(MAX_SPEED)
+    } else {
+        SPEEDS
+            .into_iter()
+            .rev()
+            .find(|&each| each < speed - SAME_SPEED)
+            .unwrap_or(MIN_SPEED)
+    }
+}
+
+/// A speed as notes and menus say it: `1×`, `1.5×`, `0.25×`.
+pub fn speed_text(speed: f64) -> String {
+    let rounded = (speed * 100.0).round() / 100.0;
+    format!("{rounded}×")
 }
 
 #[cfg(test)]

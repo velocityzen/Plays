@@ -1,9 +1,9 @@
 use gpui::TestAppContext;
 
 use super::*;
-use crate::block::framing::{ASPECT_RATIOS, CROPS};
 use crate::files;
 use crate::media::Orientation;
+use crate::media::framing::{ASPECT_RATIOS, CROPS};
 use crate::media::picking::Subtitles;
 use crate::settings::Save;
 

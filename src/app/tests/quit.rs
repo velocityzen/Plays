@@ -6,9 +6,9 @@ use std::path::Path;
 use gpui::{App, TestAppContext};
 
 use super::{
-    AudioEngine, keep_progress, open_at_launch, quit_with_last_window, reopened, set_up,
-    set_up_for_tests,
+    keep_progress, open_at_launch, quit_with_last_window, reopened, set_up, set_up_for_tests,
 };
+use crate::audio::AudioEngine;
 use crate::files::Folder;
 use crate::media::Source;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};

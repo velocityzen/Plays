@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Keystroke, Pixels, Size, px, size};
 use serde_json::Value;
 
-use super::{AudioEngine, Route};
 use crate::api;
+use crate::audio::{AudioEngine, Route};
 use crate::block::Block;
 use crate::media::Source;
 use crate::media::tracks::TrackKind;

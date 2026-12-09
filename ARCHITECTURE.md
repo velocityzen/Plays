@@ -36,7 +36,7 @@ flowchart TB
     end
 
     subgraph audio ["Audio"]
-        engine["AudioEngine<br/>src/app"]
+        engine["AudioEngine<br/>src/audio"]
         mixers["Mixers<br/>one per output"]
         outputs["Outputs<br/>a cpal stream, AirPlay, or silent"]
     end
@@ -181,10 +181,11 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `main.rs`, and the files beside it | Starting; settings, progress, recents, hotkeys, windows' and blocks' ids, times, the config folder, icons |
 | `api/` | Every command (`commands/`) and event (`events/`) by name, and the socket (`socket/`) |
 | `cli/` | The `plays` command line, a client of the socket, and its Lua (`lua/`) |
-| `app/` | Startup, menus, keymap, audio outputs, About, the default player, updates, smoke runs |
+| `app/` | Startup, menus, keymap, About, the default player, updates, smoke runs |
+| `audio/` | The audio engine and its outputs: devices, AirPlay speakers, Bluetooth |
 | `player_window/` | A player window: its blocks, toolbar, grid, fitting, placing, sound |
 | `block/` | A block: what it plays and how it's drawn |
-| `media/` | The playback engine; `decoder/`: its threads |
+| `media/` | The playback engine, framing and speeds; `decoder/`: its threads |
 | `cast/` | Casting blocks to TVs and speakers |
 | `palette/` | The command palette and Go to… |
 | `settings/` | Settings; `window/`: the Settings window |

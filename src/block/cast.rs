@@ -16,8 +16,7 @@ use stream_server::{Pick, SubtitleSource, TextDrawing};
 
 use super::block::{Block, BlockEvent};
 use crate::api::Run;
-use crate::app::{Held, hold_receiver, output_kind};
-use crate::block::framing::Adjustments;
+use crate::audio::{Held, hold_receiver, output_kind};
 use crate::cast::target::FOLLOW_POLL;
 use crate::cast::{
     Casting, Changes, Device, Error, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
@@ -25,6 +24,7 @@ use crate::cast::{
 use crate::media::Source;
 use crate::media::decoder::MediaInfo;
 use crate::media::details::VideoDetails;
+use crate::media::framing::Adjustments;
 use crate::media::tracks::TrackKind;
 use crate::settings::Settings;
 use crate::ui::theme::UiFont;

@@ -9,6 +9,7 @@ pub mod details;
 pub mod dovi;
 pub mod enhancement;
 mod external;
+pub mod framing;
 pub mod hdr;
 mod hwaccel;
 pub mod orientation;

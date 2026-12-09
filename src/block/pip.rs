@@ -18,8 +18,8 @@ use subtitles::{CueContent, Showing};
 
 use super::block::PictureInPicture;
 use super::block_view::{BlockView, BlockViewEvent};
-use crate::block::framing::Framing;
 use crate::media::Picture;
+use crate::media::framing::Framing;
 use crate::pip::{self, Pip, PipEvent, Playback, Subtitles};
 use crate::settings::{Settings, SubtitleStyle};
 use crate::ui;

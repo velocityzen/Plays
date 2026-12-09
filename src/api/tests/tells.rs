@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::*;
 use crate::api::events::{self, Event, Scope as Heard};
-use crate::app::AudioEngine;
+use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::files::{self, Folder};

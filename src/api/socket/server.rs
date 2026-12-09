@@ -629,18 +629,13 @@ fn answer(id: ClientId, ask: Ask, client: &mut Client, cx: &mut App) -> Answer {
             args,
             target,
         } => {
-            let query = api::find(&command).is_some_and(|spec| spec.query);
             let invocation = Invocation {
                 command,
                 args,
                 target,
                 source: Source::Cli,
             };
-            let answered = api::run_answered(invocation, cx);
-            if !query {
-                crate::app::refresh_menus(cx);
-            }
-            return answered;
+            return api::run_answered(invocation, cx);
         }
         Ask::Commands => Ok(api::by_id().into_iter().map(Spec::describe).collect()),
         Ask::Describe { command } => api::find(&command)
@@ -723,7 +718,6 @@ fn hand_over(urls: Vec<String>, cx: &mut App) -> Result<Value, Error> {
         Invocation::new("window.new")
     };
     let done = api::run(invocation.from(Source::Cli), cx);
-    crate::app::refresh_menus(cx);
     cx.activate(true);
     done
 }

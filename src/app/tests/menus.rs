@@ -1,13 +1,16 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Bounds, Modifiers, OwnedMenuItem, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Entity, Modifiers, OwnedMenuItem, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::api::Invocation;
+use crate::audio::AudioEngine;
+use crate::block::Block;
 use crate::cast::fake::FakeTarget;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
+use crate::player_window::all;
 use crate::settings::{Save, SeveralFiles, VideoFit};
 use crate::testing::{self, OPEN_WAIT};
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -1468,6 +1471,26 @@ fn use_the_app(cx: &mut TestAppContext) -> VisualTestContext {
     });
     assert!(known, "its chapters are known");
     cx.dispatch_action(playback::go_to_chapter(2));
+    // A command run by a script, the block brought to the front by none,
+    // an output connecting and a window closing.
+    TestAppContext::update(&cx, |cx| {
+        api::run(Invocation::new("block.playback.faster"), cx)
+    })
+    .unwrap();
+    let block = TestAppContext::update(&cx, |cx| all::views(cx))[0].entity_id();
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.bring_block(block, cx)
+        })
+        .unwrap();
+    TestAppContext::update(&cx, |cx| {
+        AudioEngine::set_devices(vec![device("usb", "USB DAC")], cx)
+    });
+    let other =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    other
+        .update(&mut cx, |_, window, _| window.remove_window())
+        .unwrap();
     cx.update(|_, cx| Settings::update(cx, Save::Later, |settings| settings.autoplay ^= true));
     cx.executor().advance_clock(OUTPUTS_POLL * 3);
     cx.run_until_parked();
@@ -1497,4 +1520,117 @@ fn with_a_menu_bar_the_menus_follow_the_app(cx: &mut TestAppContext) {
 #[test]
 fn the_system_has_a_menu_bar_on_macos_alone() {
     assert_eq!(MenuBar::SYSTEM, MenuBar(cfg!(target_os = "macos")));
+}
+
+/// A window with two blocks playing clip.mp4, the first in front.
+fn two_blocks(
+    cx: &mut TestAppContext,
+) -> (PlayerWindowHandle, VisualTestContext, [Entity<Block>; 2]) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            let files = ["clip.mp4", "clip.mp4"].map(testing::fixture);
+            player_window.open_paths(files.into(), cx)
+        })
+        .unwrap();
+    let start = Instant::now();
+    while !testing::shows(&mut cx, "block-1") {
+        assert!(start.elapsed() < OPEN_WAIT, "the files didn't open");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let blocks = TestAppContext::update(&cx, |cx| all::views(cx));
+    let Ok(blocks) = <[_; 2]>::try_from(blocks) else {
+        panic!("two blocks");
+    };
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.bring_block(blocks[0].entity_id(), cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    (window, cx, blocks)
+}
+
+/// The speed the menus show the block in front at.
+fn speed_shown(cx: &mut VisualTestContext) -> Value {
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        cx.global::<MenuState>()
+            .state("block.playback.set_speed")
+            .clone()
+    })
+}
+
+/// A command run from a script or the palette, as from a key or the
+/// menus, shows in the menus at once, not a second later: they hear of
+/// each command done, however it ran. A query, which changes nothing,
+/// has them look at nothing again.
+#[gpui::test]
+fn the_menus_follow_a_command_however_it_ran_at_once(cx: &mut TestAppContext) {
+    let (_, mut cx, _) = two_blocks(cx);
+    assert_eq!(speed_shown(&mut cx), json!(1.0));
+
+    TestAppContext::update(&cx, |cx| {
+        api::run(Invocation::new("block.playback.faster"), cx)
+    })
+    .unwrap();
+    assert_eq!(speed_shown(&mut cx), json!(1.25), "run by a script");
+
+    let looked = cx.update(|_, cx| cx.default_global::<Looked>().0);
+    TestAppContext::update(&cx, |cx| api::run(Invocation::new("app.inspect"), cx)).unwrap();
+    cx.run_until_parked();
+    let after = cx.update(|_, cx| cx.default_global::<Looked>().0);
+    assert_eq!(after, looked, "not again for a query");
+}
+
+/// A block brought to the front by no command, as one dropped or picked
+/// by the mouse is, has the menus show it at once; and however many
+/// things tell them of a change in one go, a command done, its window and
+/// an output connecting, they look again once.
+#[gpui::test]
+fn the_menus_follow_a_window_changed_by_no_command_at_once_looking_once(cx: &mut TestAppContext) {
+    let (window, mut cx, [_, second]) = two_blocks(cx);
+    TestAppContext::update(&cx, |cx| {
+        api::run(Invocation::new("block.playback.faster"), cx)
+    })
+    .unwrap();
+    assert_eq!(speed_shown(&mut cx), json!(1.25));
+
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.bring_block(second.entity_id(), cx)
+        })
+        .unwrap();
+    assert_eq!(speed_shown(&mut cx), json!(1.0), "the other block's");
+
+    let looked = cx.update(|_, cx| cx.default_global::<Looked>().0);
+    TestAppContext::update(&cx, |cx| {
+        api::run(Invocation::new("block.focus.next"), cx).unwrap();
+        AudioEngine::set_devices(vec![device("usb", "USB DAC")], cx);
+    });
+    assert_eq!(speed_shown(&mut cx), json!(1.25), "the first's again");
+    let after = cx.update(|_, cx| cx.default_global::<Looked>().0);
+    assert_eq!(after - looked, 1, "once for it all");
+}
+
+/// An output connecting is listed in the Audio menu at once, the menu bar
+/// set again; listed again as it was, it isn't.
+#[gpui::test]
+fn the_audio_menu_lists_an_output_as_soon_as_it_connects(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.run_until_parked();
+    let outputs = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|_, cx| cx.global::<MenuState>().outputs.clone())
+    };
+    let set = cx.menus_set();
+
+    let dac = vec![device("usb", "USB DAC")];
+    TestAppContext::update(&cx, |cx| AudioEngine::set_devices(dac.clone(), cx));
+    assert_eq!(outputs(&mut cx), dac);
+    assert_eq!(cx.menus_set(), set + 1);
+
+    TestAppContext::update(&cx, |cx| AudioEngine::set_devices(dac.clone(), cx));
+    assert_eq!(outputs(&mut cx), dac);
+    assert_eq!(cx.menus_set(), set + 1, "not again as it was");
 }

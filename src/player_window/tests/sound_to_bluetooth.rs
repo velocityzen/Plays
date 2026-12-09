@@ -15,7 +15,7 @@ use serde_json::json;
 use super::casting::wait;
 use crate::api::commands::output;
 use crate::api::{self, Invocation};
-use crate::app::{AudioEngine, BRINGING, Bluetooth, Devices, Local, Paired, Route};
+use crate::audio::{AudioEngine, BRINGING, Bluetooth, Devices, Local, Paired, Route};
 use crate::media::AudioOutput;
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
 use crate::settings::{AudioDevice, Save, Settings};

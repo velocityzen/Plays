@@ -12,7 +12,7 @@ use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::block::Block;
-use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
+use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::media::picture::Tone;
 use crate::media::tracks::TrackKind;
 use crate::player_window::all::Players;

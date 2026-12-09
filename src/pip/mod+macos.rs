@@ -57,7 +57,7 @@ use parking_lot::Mutex;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{PipEvent, Playback, Subtitles};
-use crate::block::framing::Framing;
+use crate::media::framing::Framing;
 use crate::media::picture::{Frame as Surface, PictureId};
 use crate::media::{Orientation, Picture, videotoolbox};
 use delegate::Delegate;

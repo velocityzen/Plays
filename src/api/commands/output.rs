@@ -10,7 +10,7 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
-use crate::app::{AudioEngine, Route, output_kind};
+use crate::audio::{AudioEngine, Route, output_kind};
 use crate::settings::{AudioDevice, Save, Settings};
 
 /// What picking no output of a block's own is called, wherever it's

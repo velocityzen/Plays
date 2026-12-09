@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::open;
 use crate::api::events::{self, Event, LOOK_EVERY, POSITION_EVERY, Scope};
 use crate::api::{self, Invocation};
-use crate::app::AudioEngine;
+use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::id::Id;

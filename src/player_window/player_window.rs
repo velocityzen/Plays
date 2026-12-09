@@ -18,7 +18,8 @@ use super::open_url_view::OpenUrlDialog;
 use super::pairing::Pairing;
 use super::place::{Home, Place};
 use super::{PlayerWindowHandle, PlayerWindowView, TITLE};
-use crate::app::{AudioEngine, FocusHistory, note_front, refresh_menus};
+use crate::app::{FocusHistory, note_front};
+use crate::audio::AudioEngine;
 use crate::block::Block;
 use crate::cast::{self, Casting};
 use crate::id::Id;
@@ -258,8 +259,6 @@ impl PlayerWindow {
             // Closing the last window quits, which waits for these.
             let stopping = this.stop_casts(cx);
             cast::Stopping::add(stopping, cx);
-            // Window → Move Window To has a number fewer.
-            refresh_menus(cx);
         })
         .detach();
         Self {

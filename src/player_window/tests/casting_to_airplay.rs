@@ -14,7 +14,7 @@ use super::casting::{block, get, wait};
 use super::open;
 use super::sound_to_airplay::forget_tv;
 use crate::api::{self, Invocation};
-use crate::app::AudioEngine;
+use crate::audio::AudioEngine;
 use crate::cast::airplay::AirPlayTarget;
 use crate::cast::{AppPairings, Casting, Pairings, Protocol};
 use crate::media::output::DeviceInfo;

@@ -7,8 +7,7 @@ use gpui::Context;
 
 use super::block::Block;
 use super::osd::{Reel, ReelRow, Roll};
-use crate::app::refresh_menus;
-use crate::block::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
+use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use crate::media::hdr::ToneMapping;
 use crate::media::picture::{Offered, Tone};
 use crate::settings::{Settings, VideoFit};
@@ -152,8 +151,6 @@ impl Block {
         }
         change(&mut self.adjustments);
         self.send_cast_changes(cx);
-        // Video → Aspect Ratio and Crop check what it is now.
-        refresh_menus(cx);
         true
     }
 
@@ -199,7 +196,6 @@ impl Block {
     pub fn set_tone_quietly(&mut self, tone: Tone, cx: &mut Context<Self>) {
         self.tone.set(tone);
         self.picture_settings_changed(cx);
-        refresh_menus(cx);
     }
 
     fn set_tone_rolling(&mut self, tone: Tone, roll: Roll, cx: &mut Context<Self>) {

@@ -27,7 +27,7 @@ mod registry;
 pub mod socket;
 mod target;
 
-use gpui::{App, Context, Global, Task, Window};
+use gpui::{App, Context, Global, Subscription, Task, Window};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -139,6 +139,18 @@ struct Ran {
 }
 impl Global for Ran {}
 
+/// Set as each command that changes something is done, for what shows
+/// what commands change to look again (`observe_done`).
+struct Done;
+impl Global for Done {}
+
+/// Call `f` once each command that changes something is done, however it
+/// ran: from a key, a menu, a control, a script or the command line.
+/// Queries, which only read, and commands that can't run, don't.
+pub fn observe_done(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> Subscription {
+    cx.observe_global::<Done>(f)
+}
+
 /// The command run before the one running now, for one that goes on
 /// from where it left off when run again with nothing run between, as Go
 /// Back One Window walks back. Queries, which only read, don't count.
@@ -148,7 +160,8 @@ pub fn ran_before(cx: &App) -> Option<&'static str> {
 
 /// Run `invocation` now, handing back what the command does. One that
 /// changes something is told to whoever listens as it runs, and what it
-/// changed once that has settled.
+/// changed once that has settled; and, once done, to what observes
+/// commands done (`observe_done`).
 ///
 /// Not while a window is being updated: not from an action's or a view's
 /// listener, where gpui holds the window the event came to, which the
@@ -218,6 +231,7 @@ fn run_now(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     events::command_run(&invocation, spec.id, cx);
     let done = run_spec(spec, invocation, cx);
     events::command_done(cx);
+    cx.set_global(Done);
     done
 }
 
@@ -312,8 +326,7 @@ pub fn check_args(spec: &registry::Spec, args: &Value) -> Result<(), Error> {
 }
 
 /// Run `invocation` once the current event is handled, as keys, menus and
-/// controls do, noting why if it doesn't run; then the menus check what
-/// it changed.
+/// controls do, noting why if it doesn't run.
 pub fn dispatch(invocation: Invocation, cx: &mut App) {
     cx.defer(move |cx| {
         let command = invocation.command.clone();
@@ -323,7 +336,6 @@ pub fn dispatch(invocation: Invocation, cx: &mut App) {
             Err(err) if err.is_not_found() => log::debug!("{command}: {err}"),
             Err(err) => log::warn!("{command}: {err}"),
         }
-        crate::app::refresh_menus(cx);
     });
 }
 

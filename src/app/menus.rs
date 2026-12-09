@@ -2,34 +2,38 @@
 //! are, checked when what they change is on, as the commands' states say,
 //! and enabled when they can run, as the API says when the menu opens.
 //! Items show their commands' keys, so the keymap sets the menus again
-//! whenever it changes; so does each command run, the audio engine as
-//! outputs come and go, Settings as they change, the screens as they come
-//! and go or the window in front moves to another, the devices to cast to
-//! as they come and go or the block in front casts to one, the block in
-//! front's chapters as another is in front, and the files played lately
-//! as they change. Only where the system shows a menu bar (`MenuBar`).
+//! whenever it changes. They look again at what they show, and are set
+//! again if it changed, as each command is done (`api::observe_done`), a
+//! player window changes or closes, the audio engine's outputs come and
+//! go, Settings change, the screens come and go or the window in front
+//! moves to another, the devices to cast to come and go or the block in
+//! front casts to one, the block in front's chapters as another is in
+//! front, and the files played lately change: each tells them but the
+//! devices and casts, which they look at every second. Only where the
+//! system shows a menu bar (`MenuBar`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use gpui::{App, Global, Menu, MenuItem, SystemMenuType};
+use gpui::{App, Context, Global, Menu, MenuItem, SystemMenuType};
 use serde_json::{Value, json};
 
-use super::outputs::{self, Output, SYSTEM_DEFAULT};
-use super::speakers::output_kind;
-use super::{AudioEngine, player_windows};
+use super::player_windows;
 use crate::api::commands::{block, output, playback, video, window};
 use crate::api::{self, Invocation, Run, Source, Target, front_window};
+use crate::audio::AudioEngine;
+use crate::audio::output_kind;
+use crate::audio::outputs::{self, Output, SYSTEM_DEFAULT};
 use crate::block::cast_to;
-use crate::block::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use crate::block::speed::{SPEEDS, speed_text};
 use crate::cast::{Casting, Device, Protocol, Shows};
 use crate::files;
+use crate::media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use crate::media::hdr::ToneCurve;
 use crate::media::output::DeviceInfo;
 use crate::media::picture::Tone;
-use crate::player_window::PlayerWindowHandle;
+use crate::media::tempo::{SPEEDS, speed_text};
+use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::screens::{self, Screen};
 use crate::settings::fields::FITS;
@@ -74,7 +78,7 @@ fn menus(cx: &mut App) -> Vec<Menu> {
         .try_global::<MenuState>()
         .cloned()
         .unwrap_or_else(|| MenuState::now(cx));
-    let devices = AudioEngine::devices(cx);
+    let devices = &state.outputs;
     let picked: Option<AudioDevice> = state.read("output.set_device");
     let own: Option<AudioDevice> = state.read("output.set_block_device");
     let outputs = output_menu(devices, picked.as_ref(), &state);
@@ -594,6 +598,8 @@ struct MenuState {
     casting: Option<Device>,
     /// The speakers of the screen the window in front follows, if any.
     follows: Option<AudioDevice>,
+    /// The output devices connected, as the audio engine lists them.
+    outputs: Vec<DeviceInfo>,
     /// The block in front's chapters, by name.
     chapters: Vec<String>,
     /// How many player windows are open, each a number to move one to.
@@ -663,6 +669,7 @@ impl MenuState {
             speakers,
             casting,
             follows,
+            outputs: AudioEngine::devices(cx).to_vec(),
             chapters,
             windows: player_windows(cx).len(),
             blocks,
@@ -713,21 +720,61 @@ pub(super) fn watch_outputs(cx: &mut App) {
     .detach();
 }
 
+/// Look again at what the menus show as each command is done, each player
+/// window changes, one closes, and the audio engine's outputs come and go.
+/// Not without a menu bar.
+pub(super) fn watch_app(cx: &mut App) {
+    if !MenuBar::shown(cx) {
+        return;
+    }
+    api::observe_done(cx, refresh).detach();
+    cx.observe_new(|_: &mut PlayerWindow, _, cx: &mut Context<PlayerWindow>| {
+        cx.observe_self(|_, cx| refresh(cx)).detach();
+    })
+    .detach();
+    cx.on_window_closed(refresh).detach();
+    cx.observe_global::<AudioEngine>(refresh).detach();
+}
+
+/// Whether the menus look again once the current event is handled.
+#[derive(Default)]
+struct Looking(bool);
+
+impl Global for Looking {}
+
 /// Set the menus again once the current event is handled, if what they
 /// show has changed: from a window or block, which can't be read while
-/// they're being changed. Not without a menu bar.
-pub fn refresh(cx: &mut App) {
-    if MenuBar::shown(cx) {
-        cx.defer(refresh_outputs);
+/// they're being changed. Once however often it's asked in one event. Not
+/// without a menu bar.
+pub(super) fn refresh(cx: &mut App) {
+    if !MenuBar::shown(cx) || cx.default_global::<Looking>().0 {
+        return;
     }
+    cx.global_mut::<Looking>().0 = true;
+    cx.defer(|cx| {
+        cx.global_mut::<Looking>().0 = false;
+        refresh_outputs(cx);
+    });
 }
 
 fn refresh_outputs(cx: &mut App) {
+    #[cfg(test)]
+    {
+        cx.default_global::<Looked>().0 += 1;
+    }
     let now = MenuState::now(cx);
     if cx.try_global::<MenuState>() != Some(&now) {
         show(now, cx);
     }
 }
+
+/// For tests: how often the menus have looked at what they show.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct Looked(pub usize);
+
+#[cfg(test)]
+impl Global for Looked {}
 
 /// The block in front's chapters, the one it's in, `chapter` (from 1),
 /// checked; none for a file without.

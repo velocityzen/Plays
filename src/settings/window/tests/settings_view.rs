@@ -17,9 +17,9 @@ use parking_lot::Mutex;
 
 use crate::api::commands::output;
 use crate::api::{self, Invocation};
-use crate::app::AudioEngine;
 use crate::app::about::{self, REPOSITORY};
 use crate::app::updates::{self, Found, Source};
+use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looker, Looking, Protocol, Shows, Target};

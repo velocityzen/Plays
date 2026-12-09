@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::route;
-use crate::app::Route;
+use crate::audio::Route;
 use crate::media::output::Playing;
 
 #[test]

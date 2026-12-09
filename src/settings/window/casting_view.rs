@@ -9,7 +9,7 @@ use gpui::{Context, SharedString, Window, div};
 
 use super::form::{Group, Row, group, row, row_for, set};
 use super::{Pane, SettingsView};
-use crate::app::{AudioEngine, airplay_id, forget_receiver};
+use crate::audio::{AudioEngine, airplay_id, forget_receiver};
 use crate::cast::{AppPairings, Casting, Device, Looking, Protocol, Shows};
 use crate::media::output::DeviceInfo;
 use crate::settings::fields::setting;

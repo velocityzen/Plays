@@ -11,7 +11,7 @@ use super::*;
 use crate::api::commands::output;
 use crate::api::commands::window::show_on_screen;
 use crate::api::{self, Invocation};
-use crate::app::{AudioEngine, Bluetooth, Devices, Local, Route};
+use crate::audio::{AudioEngine, Bluetooth, Devices, Local, Route};
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
 use crate::media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
@@ -272,7 +272,7 @@ fn a_block_plays_through_an_output_of_its_own(cx: &mut TestAppContext) {
     assert!(checked(&mut cx, "sound-missing"));
     assert_eq!(
         said_in(&mut cx, "sound-missing"),
-        ["✓", "TV", crate::app::outputs::NOT_CONNECTED],
+        ["✓", "TV", crate::audio::outputs::NOT_CONNECTED],
         "as Audio → Block Output Device says"
     );
     click(&mut cx, "cast");
@@ -690,7 +690,7 @@ fn a_blocks_menu_checks_the_speakers_its_window_follows(cx: &mut TestAppContext)
     assert!(checked(&mut cx, "sound-1") && shows(&mut cx, "sound-1-follows"));
     assert_eq!(
         said_in(&mut cx, "sound-1-follows"),
-        [crate::app::outputs::FOLLOWS_SCREEN],
+        [crate::audio::outputs::FOLLOWS_SCREEN],
         "as Audio → Block Output Device says"
     );
     assert!(!checked(&mut cx, "sound-app") && !checked(&mut cx, "sound-0"));

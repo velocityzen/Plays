@@ -15,9 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 
-use crate::block::framing::Adjustments;
 use crate::files::Folder;
 use crate::media::added::Added;
+use crate::media::framing::Adjustments;
 use crate::media::picking::Picked;
 use crate::settings::Settings;
 
@@ -68,8 +68,8 @@ fn is_zero(value: &f64) -> bool {
 mod picture {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use crate::block::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
     use crate::media::Orientation;
+    use crate::media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
 
     #[derive(Default, Serialize, Deserialize)]
     #[serde(default)]

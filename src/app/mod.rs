@@ -3,17 +3,13 @@
 //! from window to window is in `windows`.
 
 pub mod about;
-mod audio;
 mod awake;
-mod bluetooth;
 pub mod default_player;
 mod history;
 mod keymap;
 mod menus;
-pub mod outputs;
 #[cfg(feature = "smoke")]
 pub mod smoke;
-mod speakers;
 pub mod updates;
 mod windows;
 
@@ -25,25 +21,17 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui::App;
 use serde_json::json;
 
-pub use audio::{AudioEngine, Route};
-#[cfg(test)]
-pub(crate) use audio::{BRINGING, Bluetooth, Devices, Local};
 pub use awake::Awake;
-#[cfg(test)]
-pub(crate) use bluetooth::Paired;
 pub(crate) use history::FocusHistory;
 #[cfg(test)]
 use menus::MenuBar;
-pub use menus::refresh as refresh_menus;
-#[cfg(test)]
-pub(crate) use speakers::Speakers;
-pub use speakers::{Held, airplay_id, forget_receiver, hold_receiver, output_kind};
 pub(crate) use windows::{
     back as back_window, front_to_back, last_front, move_to as move_window, note_front,
     players as player_windows, recent as recent_window, step as step_window,
 };
 
 use crate::api::{self, Invocation};
+use crate::audio::AudioEngine;
 use crate::cast::{self, AppPairings, Casting, Looker, Pairings};
 use crate::files::{self, Folder};
 use crate::media::{Source, picture};
@@ -158,6 +146,7 @@ fn set_up(
     keymap::watch_hotkeys(cx);
     menus::watch_settings(cx);
     menus::watch_outputs(cx);
+    menus::watch_app(cx);
     follow_over_video_settings(cx);
     Fades::UI.set(cx);
 }

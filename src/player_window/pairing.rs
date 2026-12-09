@@ -9,7 +9,7 @@ use gpui::{AppContext as _, Context, Entity, EntityId, Subscription};
 
 use super::PlayerWindow;
 use crate::api::Run;
-use crate::app::AudioEngine;
+use crate::audio::AudioEngine;
 use crate::block::{Block, cast_to};
 use crate::cast::pairing::StartPairing;
 use crate::cast::pairing_view::{PairingDialog, PairingEvent};

@@ -22,9 +22,9 @@ use super::graveyard::Graveyard;
 use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
 use crate::api::Run;
-use crate::block::framing::Framing;
 use crate::media::Picture;
 use crate::media::decoder::MediaInfo;
+use crate::media::framing::Framing;
 use crate::media::picture::PictureId;
 use crate::settings::{
     BlockFocus, ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency,

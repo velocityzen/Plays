@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::api::{self, Invocation};
-use crate::app::{Awake, refresh_menus};
+use crate::app::Awake;
 use crate::block::Block;
 use crate::cast::Device;
 use crate::progress::{self, Note};
@@ -202,7 +202,6 @@ impl PlayerWindow {
         self.note_front_block(id);
         self.add_block(block, cx);
         self.blocks_changed(cx);
-        refresh_menus(cx);
     }
 
     /// Close every block but `id`.
@@ -251,7 +250,6 @@ impl PlayerWindow {
                 .map(|arranged| arranged.refilled(&order));
             self.active = Some(id);
             self.blocks_changed(cx);
-            refresh_menus(cx);
         }
     }
 

@@ -3,6 +3,7 @@
 mod api;
 mod app;
 mod assets;
+mod audio;
 mod block;
 mod cast;
 mod cli;

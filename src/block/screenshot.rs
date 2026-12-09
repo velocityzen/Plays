@@ -26,7 +26,7 @@ use subtitles::Showing;
 use subtitles::render::{CueLayout, Places, paint_cues, picture_painter};
 
 use super::block::Block;
-use super::framing::{Adjustments, Framing};
+use crate::media::framing::{Adjustments, Framing};
 use crate::media::hdr::{self, ToneMapping, Transfer};
 use crate::media::picture::{self, Look, rows};
 use crate::media::still::{self, Still};

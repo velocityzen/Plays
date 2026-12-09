@@ -1,7 +1,7 @@
 use super::*;
-use crate::block::framing::{ASPECT_RATIOS, CROPS};
 use crate::media::Orientation;
 use crate::media::details::VideoDetails;
+use crate::media::framing::{ASPECT_RATIOS, CROPS};
 use crate::media::tracks::{FileStream, Track};
 
 /// A video the file says to turn a quarter clockwise, sent with

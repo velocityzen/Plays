@@ -10,7 +10,6 @@ use gpui::{App, Context, EntityId};
 use super::PlayerWindow;
 use super::blocks::columns;
 use crate::api;
-use crate::app::refresh_menus;
 use crate::settings::{BlockFocus, Settings};
 
 /// Whether the block the mouse goes over comes in front, as Settings say,
@@ -84,7 +83,6 @@ impl PlayerWindow {
         self.keyboard_focus = true;
         self.note_front_block(id);
         self.blocks_changed(cx);
-        refresh_menus(cx);
     }
 
     /// The block `id` was clicked, or the mouse went over it: shortcuts
@@ -93,8 +91,6 @@ impl PlayerWindow {
         self.active = Some(id);
         self.keyboard_focus = false;
         self.blocks_changed(cx);
-        // Video → Aspect Ratio and Crop check this one's now.
-        refresh_menus(cx);
     }
 
     /// The mouse moved: the block under it is in front, with no ring; but
@@ -127,7 +123,6 @@ impl PlayerWindow {
         self.active = Some(id);
         self.keyboard_focus = true;
         self.blocks_changed(cx);
-        refresh_menus(cx);
     }
 
     /// Where the block in front is, and the block `toward` it, if there's one

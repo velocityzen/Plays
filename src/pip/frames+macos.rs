@@ -39,9 +39,9 @@ use subtitles::render::{CueLayout, paint_cues, picture_painter};
 use super::ffi::{
     kVTPixelTransferPropertyKey_ScalingMode, kVTScalingMode_CropSourceToCleanAperture, symbol,
 };
-use crate::block::framing::Framing;
 use crate::media::Orientation;
 use crate::media::dovi::Reshaping;
+use crate::media::framing::Framing;
 use crate::media::hdr::Transfer;
 use crate::media::videotoolbox::{TransferSession, VTSessionSetProperty};
 use crate::pip::Subtitles;

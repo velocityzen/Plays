@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::*;
 use crate::api::{self, Invocation, Target};
-use crate::block::framing::{ASPECT_RATIOS, CROPS};
+use crate::media::framing::{ASPECT_RATIOS, CROPS};
 use crate::media::tests::made::media;
 use crate::media::tracks::TrackKind;
 use crate::player_window::PlayerWindowHandle;

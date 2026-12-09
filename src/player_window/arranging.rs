@@ -9,7 +9,6 @@ use serde_json::Value;
 use super::arrangement::{Node, Side};
 use super::blocks::columns;
 use super::{PlayerWindow, PlayerWindowEvent};
-use crate::app::refresh_menus;
 use crate::block::Block;
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -117,7 +116,6 @@ impl PlayerWindow {
         self.active = Some(id);
         self.follow_arrangement();
         self.blocks_changed(cx);
-        refresh_menus(cx);
     }
 
     /// Take in a block another window let go of on `side` of its block
@@ -145,7 +143,6 @@ impl PlayerWindow {
         self.note_front_block(id);
         self.follow_arrangement();
         self.blocks_changed(cx);
-        refresh_menus(cx);
     }
 
     /// Swap its blocks `a` and `b`, as dropping one on the other's middle
@@ -162,7 +159,6 @@ impl PlayerWindow {
         self.active = Some(a);
         self.follow_arrangement();
         self.blocks_changed(cx);
-        refresh_menus(cx);
     }
 
     /// Put `incoming`, a block another window let go of, in its block
@@ -198,7 +194,6 @@ impl PlayerWindow {
             closed: false,
         });
         self.blocks_changed(cx);
-        refresh_menus(cx);
         Some(gone)
     }
 }

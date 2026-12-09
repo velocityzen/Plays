@@ -18,8 +18,8 @@ use super::form::{Group, group, percent_slider, range_slider, row_for, set, swat
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
-use crate::block::framing::{self, Adjustments, Framing};
 use crate::media::Orientation;
+use crate::media::framing::{self, Adjustments, Framing};
 use crate::settings::fields::setting;
 use crate::settings::{
     SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle, fields,

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Entity, EntityId, Window};
 
 use super::{PlayerWindow, PlayerWindowHandle};
-use crate::app::{AudioEngine, Route, refresh_menus};
+use crate::audio::{AudioEngine, Route};
 use crate::block::Block;
 use crate::media::Mixer;
 use crate::media::output::DeviceInfo;
@@ -80,8 +80,6 @@ impl PlayerWindow {
         if let Some(old) = old {
             AudioEngine::let_go(&old, cx);
         }
-        // Audio → Block Output Device checks it.
-        refresh_menus(cx);
         cx.notify();
     }
 

@@ -5,7 +5,6 @@ use gpui::{App, ClipboardItem, Context};
 use super::block::Block;
 use super::osd::{Reel, Roll};
 use super::tracks::{shows_forced, track_choices};
-use crate::app::refresh_menus;
 use crate::media::chapters::{self, Chapter};
 use crate::media::tracks::TrackKind;
 use crate::time::Seconds;
@@ -138,8 +137,6 @@ impl Block {
         };
         self.seek(chapter.start);
         self.note_change(chapter.name(index), cx);
-        // Playback → Chapters checks this one now.
-        refresh_menus(cx);
     }
 
     /// Pause and show the next frame (`1`) or the one before (`-1`).
