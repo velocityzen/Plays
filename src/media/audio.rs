@@ -303,11 +303,25 @@ fn add(dst: &mut [f32], src: &[f32], gain: f32) -> f32 {
     peak
 }
 
+/// What a player's queue holds, as of its last change, for those that
+/// only read it: they needn't take the lock the mixer waits on.
+struct Published {
+    /// The seek generation what's queued is for.
+    serial: AtomicU64,
+    /// Seconds still to be heard, as `AudioQueue::buffered_seconds`: an
+    /// `f64`'s bits.
+    seconds: AtomicU64,
+    /// The rate it's queued at.
+    rate: AtomicU32,
+}
+
 /// One player's connection to the mixer.
 pub struct AudioSource {
     /// What the decoder has resampled, at the mixer's rate (which its
-    /// decoder must resample to).
+    /// decoder must resample to). Changed only by this source's own, which
+    /// say what it holds then.
     pub queue: Mutex<AudioQueue>,
+    published: Published,
     /// The seek generation the player currently wants to hear.
     pub serial: Arc<AtomicU64>,
     pub clock: Arc<Clock>,
@@ -331,6 +345,11 @@ impl AudioSource {
     pub fn new(clock: Arc<Clock>, serial: Arc<AtomicU64>, sample_rate: u32, volume: f32) -> Self {
         Self {
             queue: Mutex::new(AudioQueue::new(sample_rate)),
+            published: Published {
+                serial: AtomicU64::new(0),
+                seconds: AtomicU64::new(0.0_f64.to_bits()),
+                rate: AtomicU32::new(sample_rate),
+            },
             serial,
             clock,
             playing: AtomicBool::new(false),
@@ -343,9 +362,34 @@ impl AudioSource {
         }
     }
 
-    /// The rate to resample to: the mixer's.
+    /// The rate to resample to: the mixer's, as the queue last had it,
+    /// taking no lock.
     pub fn sample_rate(&self) -> u32 {
-        self.queue.lock().rate
+        self.published.rate.load(Ordering::Relaxed)
+    }
+
+    /// Seconds queued and not yet heard, and the seek they're for, as the
+    /// queue last had them, taking no lock.
+    pub fn queued(&self) -> (u64, f64) {
+        let serial = self.published.serial.load(Ordering::Acquire);
+        let seconds = f64::from_bits(self.published.seconds.load(Ordering::Relaxed));
+        (serial, seconds)
+    }
+
+    /// Say what `queue`, just changed, holds now, for those that only
+    /// read it.
+    fn publish(&self, queue: &AudioQueue) {
+        let seconds = queue.buffered_seconds().to_bits();
+        self.published.seconds.store(seconds, Ordering::Relaxed);
+        self.published.rate.store(queue.rate, Ordering::Relaxed);
+        self.published.serial.store(queue.serial, Ordering::Release);
+    }
+
+    /// Convert what's queued to `rate`, which the mixer plays at now.
+    fn set_rate(&self, rate: u32) {
+        let mut queue = self.queue.lock();
+        queue.set_rate(rate);
+        self.publish(&queue);
     }
 
     /// Queue `chunk`, letting go of some that played. Should the mixer
@@ -357,6 +401,7 @@ impl AudioSource {
             if chunk.rate == queue.rate {
                 let played = queue.take_played();
                 queue.push(chunk);
+                self.publish(&queue);
                 break played;
             }
             let rate = queue.rate;
@@ -372,13 +417,19 @@ impl AudioSource {
         let mut queue = self.queue.lock();
         if queue.serial == serial {
             queue.ended = true;
+            self.publish(&queue);
         }
     }
 
     /// Start again for the seek `serial`: what was queued is let go of.
     pub fn clear(&self, serial: u64) {
         let fresh = VecDeque::with_capacity(QUEUE_CHUNKS);
-        let old = self.queue.lock().clear(serial, fresh);
+        let old = {
+            let mut queue = self.queue.lock();
+            let old = queue.clear(serial, fresh);
+            self.publish(&queue);
+            old
+        };
         drop(old);
     }
 }
@@ -425,7 +476,7 @@ impl Mixer {
         // Converted with the list let go, which the mixer needs.
         let sources = self.sources.lock().clone();
         for source in sources {
-            source.queue.lock().set_rate(rate);
+            source.set_rate(rate);
         }
     }
 
@@ -435,7 +486,7 @@ impl Mixer {
         loop {
             // Converted before it is mixed in, holding nothing up.
             let rate = self.sample_rate();
-            source.queue.lock().set_rate(rate);
+            source.set_rate(rate);
             let mut sources = self.sources.lock();
             // A change of rate meanwhile would have passed it by.
             if self.sample_rate() == rate {
@@ -496,6 +547,7 @@ impl Mixer {
             if source.elsewhere.load(Ordering::Relaxed) {
                 if let Some(now) = source.clock.try_now() {
                     queue.skip_to(now - delay);
+                    source.publish(queue);
                 }
                 source.peak.store(0.0);
                 continue;
@@ -522,6 +574,7 @@ impl Mixer {
             } else {
                 queue.play_into(mix, gain)
             };
+            source.publish(queue);
             source.peak.store(peak * level_gain);
         }
     }

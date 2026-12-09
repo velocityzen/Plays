@@ -308,3 +308,56 @@ fn a_player_faster_than_its_own_speed_is_heard_to_the_end_of_its_sound() {
         assert_eq!(queue.buffered_seconds(), 0.0);
     }
 }
+
+/// What a player has queued, for which seek, and at what rate, is said
+/// without the queue's lock, as the queue has it after each change to it:
+/// pushed, played, played faster, ended, passed over while heard
+/// elsewhere, converted to another rate, and cleared for a seek.
+#[test]
+fn whats_queued_is_said_without_the_queues_lock() {
+    use crate::media::tests::read_while_held;
+    let mixer = Mixer::detached(48_000);
+    let source = playing_in(&mixer);
+    let said = || {
+        let (serial, seconds) = read_while_held(&source.queue, || source.queued());
+        let rate = read_while_held(&source.queue, || source.sample_rate());
+        let queue = source.queue.lock();
+        let has = (queue.serial, queue.buffered_seconds(), queue.rate);
+        assert_eq!((serial, seconds, rate), has);
+        seconds
+    };
+    assert!((said() - 0.1).abs() < 1e-9, "pushed");
+    let mut mix = vec![0.0; 1200 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert!((said() - 0.075).abs() < 1e-9, "played");
+
+    source.speed.store(1.5);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let waiting = said();
+    source.end(0);
+    let ended = said();
+    assert!(
+        ended > waiting,
+        "the stretch's counted, ended: {waiting}, {ended}"
+    );
+    source.end(7);
+    assert_eq!(said(), ended, "another seek's end");
+
+    source.speed.store(1.0);
+    source.elsewhere.store(true, Ordering::Relaxed);
+    source.clock.set(0.09);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let passed = said();
+    assert!(passed < ended, "passed over: {ended}, {passed}");
+    source.elsewhere.store(false, Ordering::Relaxed);
+
+    mixer.set_sample_rate(44_100);
+    assert!((said() - passed).abs() < 1e-3, "converted");
+    assert_eq!(source.sample_rate(), 44_100);
+
+    source.clear(3);
+    assert_eq!(source.queued(), (3, 0.0), "cleared for a seek");
+    said();
+    source.push(ramp(4410, 0.0, 44_100));
+    assert!((said() - 0.1).abs() < 1e-9);
+}

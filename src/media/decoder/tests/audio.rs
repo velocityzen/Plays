@@ -70,3 +70,28 @@ fn a_frame_longer_than_any_plays_is_refused_before_it_is_resampled() {
         assert_eq!(queued(&source), resampled);
     }
 }
+
+/// Whether there's room for more sound, and how soon there will be, is
+/// known without the mixer's lock on its queue: room while less is queued
+/// than it decodes ahead, none once more is, until as much has played.
+#[test]
+fn room_for_sound_is_known_without_the_queues_lock() {
+    use crate::media::tests::read_while_held;
+    let (decoder, source) = decoder();
+    source.playing.store(true, Ordering::Relaxed);
+    let room = || read_while_held(&source.queue, || decoder.has_room());
+    let until = || read_while_held(&source.queue, || decoder.until_room()).unwrap();
+    assert!(room());
+    assert_eq!(until(), AUDIO_ROOM_WAIT);
+    source.push(AudioChunk {
+        pts: 0.0,
+        samples: vec![0.0; 48_000 * 2],
+        pos: 0,
+        rate: 48_000,
+    });
+    assert!(!room(), "a second queued");
+    let wait = until().as_secs_f64();
+    assert!((wait - (1.0 - AUDIO_QUEUE_SECONDS)).abs() < 1e-6, "{wait}");
+    source.clear(1);
+    assert!(room(), "cleared");
+}

@@ -331,12 +331,13 @@ impl Shared {
         self.audio.as_ref()
     }
 
-    /// Seconds of sound decoded for the current seek and not yet heard.
+    /// Seconds of sound decoded for the current seek and not yet heard,
+    /// taking no lock the mixer waits on.
     pub fn queued_audio(&self) -> f64 {
         self.audio.as_ref().map_or(0.0, |audio| {
-            let queue = audio.queue.lock();
-            if queue.serial == self.serial() {
-                queue.buffered_seconds()
+            let (serial, seconds) = audio.queued();
+            if serial == self.serial() {
+                seconds
             } else {
                 0.0
             }

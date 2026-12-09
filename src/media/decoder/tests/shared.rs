@@ -1,5 +1,6 @@
 use super::*;
 use crate::media::audio::AudioChunk;
+use crate::media::tests::read_while_held;
 
 const RATE: u32 = 48_000;
 
@@ -109,9 +110,14 @@ fn sound_queued_before_a_seek_is_not_counted_after_it() {
         rate: RATE,
     });
     assert_eq!(shared.queued_audio(), 1.0);
+    let queued = || read_while_held(&audio.queue, || shared.queued_audio());
+    assert_eq!(queued(), 1.0, "without the mixer's lock");
 
     shared.new_serial();
     assert_eq!(shared.queued_audio(), 0.0);
+    assert_eq!(queued(), 0.0);
+    shared.reset_queues(shared.serial());
+    assert_eq!(queued(), 0.0, "started again for the seek");
 }
 
 #[test]

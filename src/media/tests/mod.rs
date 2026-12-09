@@ -202,6 +202,30 @@ pub(crate) fn grey_hdr10_444(luma: u16, alpha: bool) -> ffmpeg_next::frame::Vide
     frame
 }
 
+/// What `read` gives, read while another thread holds `lock`: it mustn't
+/// wait on it, which it's let go of after two seconds for.
+pub(super) fn read_while_held<L: Send, T>(
+    lock: &parking_lot::Mutex<L>,
+    read: impl FnOnce() -> T,
+) -> T {
+    let (held, holding) = std::sync::mpsc::channel();
+    let (read_it, was_read) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let holder = scope.spawn(move || {
+            let guard = lock.lock();
+            held.send(()).unwrap();
+            let waited = was_read.recv_timeout(Duration::from_secs(2)).is_err();
+            drop(guard);
+            waited
+        });
+        holding.recv().unwrap();
+        let value = read();
+        let _ = read_it.send(());
+        assert!(!holder.join().unwrap(), "it waited on the lock held");
+        value
+    })
+}
+
 pub(super) fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
     while start.elapsed() < timeout {
