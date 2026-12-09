@@ -21,6 +21,58 @@ fn handed_out(shared: &Shared) -> Option<Vec<f64>> {
     Some(frames.iter().map(|frame| frame.pts).collect())
 }
 
+/// A seek lets go of the frames queued once their queue's let go of:
+/// they come out of it whole, drawing free to take the queue meanwhile,
+/// and are all freed by the time the seek's started, none kept.
+#[test]
+fn a_seek_frees_the_frames_queued_once_their_queue_is_let_go_of() {
+    let shared = Shared::new(None, 1.0);
+    let first = shared.serial();
+    shared.reset_queues(first);
+    let frames: Vec<VideoFrame> = (0..3).map(|n| frame(first, f64::from(n))).collect();
+    let pictures: Vec<_> = frames
+        .iter()
+        .map(|frame| match &frame.picture {
+            Picture::Image(image) => Arc::downgrade(image),
+            Picture::Frame(_) => unreachable!(),
+        })
+        .collect();
+    for frame in frames {
+        shared.push_frame(frame);
+    }
+
+    let second = shared.new_serial();
+    let passed = shared.restart_frames(second);
+    assert!(shared.video.try_lock().is_some(), "the queue let go of");
+    let times: Vec<f64> = passed.iter().map(|frame| frame.pts).collect();
+    assert_eq!(times, [0.0, 1.0, 2.0]);
+    assert!(pictures.iter().all(|picture| picture.upgrade().is_some()));
+    assert_eq!(shared.queued_frames(), 0);
+    drop(passed);
+    assert!(pictures.iter().all(|picture| picture.upgrade().is_none()));
+
+    let pictures: Vec<_> = (0..2)
+        .map(|n| {
+            let frame = frame(second, f64::from(n));
+            let Picture::Image(image) = &frame.picture else {
+                unreachable!();
+            };
+            let picture = Arc::downgrade(image);
+            shared.push_frame(frame);
+            picture
+        })
+        .collect();
+    let third = shared.new_serial();
+    shared.reset_queues(third);
+    assert!(
+        pictures.iter().all(|picture| picture.upgrade().is_none()),
+        "none kept"
+    );
+    assert_eq!(shared.queued_frames(), 0);
+    shared.push_frame(frame(third, 5.0));
+    assert_eq!(handed_out(&shared), Some(vec![5.0]));
+}
+
 #[test]
 fn a_frame_queued_before_a_seek_is_never_handed_out_after_it() {
     let shared = Shared::new(None, 1.0);

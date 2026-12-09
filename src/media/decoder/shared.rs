@@ -281,16 +281,22 @@ impl Shared {
     }
 
     /// Start the frame and sound queues again for the seek `serial`: what
-    /// was queued is let go of.
+    /// was queued is let go of, once its queue is.
     pub(super) fn reset_queues(&self, serial: u64) {
-        {
-            let mut video = self.video.lock();
-            video.frames.clear();
-            video.serial = serial;
-        }
+        let passed = self.restart_frames(serial);
+        drop(passed);
         if let Some(audio) = &self.audio {
             audio.clear(serial);
         }
+    }
+
+    /// Start the frame queue again for the seek `serial`: the frames it
+    /// held, to be freed once it's let go of, as drawing waits on it and
+    /// freeing pictures takes a while.
+    fn restart_frames(&self, serial: u64) -> VecDeque<VideoFrame> {
+        let mut video = self.video.lock();
+        video.serial = serial;
+        std::mem::take(&mut video.frames)
     }
 
     /// Queue a decoded frame, unless it is for another seek than the one
