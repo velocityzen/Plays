@@ -371,3 +371,71 @@ fn a_curves_bounds_are_around_the_points_it_is_drawn_toward() {
         Some([0.0, 0.0, 10.0, 10.0])
     );
 }
+
+/// How many pixels' coverage `work` has a mask work out.
+fn looked_at(work: impl FnOnce()) -> usize {
+    LOOKED.with(|looked| looked.set(0));
+    work();
+    LOOKED.with(std::cell::Cell::get)
+}
+
+/// `mask`, of the box `width` wide from (`left`, `top`), is each pixel's
+/// coverage by `edges`.
+fn assert_covers_as_coverage_does(
+    edges: &[Edge],
+    mask: &[f32],
+    [left, top]: [i64; 2],
+    width: usize,
+) {
+    for (at, &covered) in mask.iter().enumerate() {
+        let (x, y) = (
+            (left + (at % width) as i64) as f32,
+            (top + (at / width) as i64) as f32,
+        );
+        let expected = coverage(edges, x, y);
+        assert!(
+            (covered - expected).abs() < 1e-4,
+            "at ({x}, {y}): {covered}, not {expected}"
+        );
+    }
+}
+
+/// A slanting edge across a wide box has each row's coverage worked out
+/// only where it crosses the row, a few pixels, not the box's width.
+#[test]
+fn a_mask_works_out_each_row_where_an_edge_crosses_it() {
+    let triangle = closed(&[[0.0, 0.0], [400.0, 200.0], [0.0, 200.0]]);
+    let mut mask = Vec::new();
+    let looked = looked_at(|| mask = coverage_mask(&triangle, [0, 0], (400, 200)));
+    // Three pixels along each row the diagonal crosses, and two for the
+    // side going down.
+    assert!(looked <= 200 * (3 + 2), "{looked}");
+    assert_covers_as_coverage_does(&triangle, &mask, [0, 0], 400);
+    assert_eq!(mask[199 * 400 + 10], 1.0);
+    assert_eq!(mask[10 * 400 + 390], 0.0);
+}
+
+/// Edges out of the box, level, or so nearly level they cross a row from
+/// one end of it to the other, cover as they would pixel by pixel.
+#[test]
+fn a_mask_covers_as_coverage_does_where_edges_go_out_or_lie_level() {
+    let shapes = [
+        // Out left, right, above and below.
+        closed(&[[-50.0, -10.0], [90.0, 5.5], [30.0, 60.0], [-20.0, 25.0]]),
+        // A level side, and one nearly level across 70 pixels of a row.
+        closed(&[[2.0, 3.0], [60.0, 3.0], [72.0, 3.4], [2.0, 20.0]]),
+        // Wholly left of it, wholly right.
+        closed(&[[-40.0, 2.0], [-5.0, 2.0], [-5.0, 9.0]]),
+        closed(&[[70.0, 2.0], [90.0, 2.0], [90.0, 9.0]]),
+    ];
+    for (at, shape) in shapes.iter().enumerate() {
+        let mask = coverage_mask(shape, [-2, 1], (64, 24));
+        assert_eq!(mask.len(), 64 * 24);
+        assert_covers_as_coverage_does(shape, &mask, [-2, 1], 64);
+        // Wholly out of it, a shape covers none of it, its sides crossing
+        // a row either way.
+        if at >= 2 {
+            assert!(mask.iter().all(|&covered| covered == 0.0), "shape {at}");
+        }
+    }
+}

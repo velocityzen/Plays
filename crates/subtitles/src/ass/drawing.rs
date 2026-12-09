@@ -357,21 +357,29 @@ pub fn coverage_mask(
     }
     let last = width as i64 - 1;
     for &edge in edges {
-        let [[x0, y0], [x1, y1]] = edge;
-        let rows = ((y0.min(y1).floor() as i64).saturating_sub(top)).max(0)
-            ..((y0.max(y1).ceil() as i64).saturating_sub(top)).min(height as i64);
-        // Left of the first column, none of a pixel is right of it; from
-        // the last on, all of it is.
-        let first = ((x0.min(x1).floor() as i64).saturating_sub(left)).max(0);
-        if first > last {
+        let [[_, y0], [_, y1]] = edge;
+        // Level, it crosses no row.
+        if y0 == y1 {
             continue;
         }
-        let columns = first..=((x0.max(x1).ceil() as i64).saturating_sub(left)).clamp(first, last);
+        let rows = ((y0.min(y1).floor() as i64).saturating_sub(top)).max(0)
+            ..((y0.max(y1).ceil() as i64).saturating_sub(top)).min(height as i64);
         for row in rows {
             let y = (top + row) as f32;
+            // Left of the first column, none of a pixel is right of it; from
+            // the last on, all of it is: the columns the edge crosses in the
+            // row.
+            let (from, to) = across(edge, y);
+            let first = (from.floor() as i64).saturating_sub(left).max(0);
+            if first > last {
+                continue;
+            }
+            let end = (to.ceil() as i64).saturating_sub(left).clamp(first, last);
             let at = row as usize * width;
             let mut before = 0.0;
-            for column in columns.clone() {
+            for column in first..=end {
+                #[cfg(test)]
+                LOOKED.with(|looked| looked.set(looked.get() + 1));
                 let covered = right_of(edge, (left + column) as f32 + 1.0, y);
                 mask[at + column as usize] += covered - before;
                 before = covered;
@@ -386,6 +394,24 @@ pub fn coverage_mask(
         }
     }
     mask
+}
+
+/// How far left and right a slanting `edge` goes along the row from `y`
+/// to `y + 1`.
+fn across([[x0, y0], [x1, y1]]: Edge, y: f32) -> (f32, f32) {
+    let x_at = |at: f32| {
+        let at = at.clamp(y0.min(y1), y0.max(y1));
+        let x = x0 + (x1 - x0) * ((at - y0) / (y1 - y0));
+        x0.min(x1).max(x.min(x0.max(x1)))
+    };
+    let (a, b) = (x_at(y), x_at(y + 1.0));
+    (a.min(b), a.max(b))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many pixels' coverage a mask has worked out, edge by edge.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How much of the row of a pixel from `y` to `y + 1` is right of `edge`
