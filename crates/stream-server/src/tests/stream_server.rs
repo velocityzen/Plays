@@ -444,8 +444,13 @@ fn serves_a_file_as_it_is_with_ranges() {
         Some(file.len().to_string().as_str())
     );
 
+    let inverted = request("GET", &cast.url(), &[("Range", "bytes=20-10")]);
+    assert_eq!(inverted.status, 200, "a range that isn't one, ignored");
+    assert_eq!(inverted.body, file);
+
     let options = request("OPTIONS", &cast.url(), &[]);
     assert_eq!(options.status, 204);
+    assert_eq!(options.header("Content-Length"), None);
     assert!(
         options
             .header("Access-Control-Allow-Methods")

@@ -413,7 +413,10 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Option<(Request, bool)>
 }
 
 /// A byte range a request asks for, of something `len` long: `Ok(None)`
-/// for all of it, `Err` when it can't be had.
+/// for all of it, as for none asked for, or several at once, or one that
+/// isn't a byte range, ill-formed or ending before it starts, which RFC
+/// 9110 (§14.2) has ignored; `Err` for one that can't be had, all of it
+/// past the end.
 pub(crate) fn range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>, ()> {
     let Some(spec) = header.and_then(|header| header.trim().strip_prefix("bytes=")) else {
         return Ok(None);
@@ -422,29 +425,42 @@ pub(crate) fn range(header: Option<&str>, len: u64) -> Result<Option<(u64, u64)>
     if spec.contains(',') {
         return Ok(None);
     }
-    let (first, last) = spec.split_once('-').ok_or(())?;
-    let (first, last) = (first.trim(), last.trim());
-    let (start, end) = if first.is_empty() {
-        let suffix: u64 = last.parse().map_err(|_| ())?;
-        if suffix == 0 {
-            return Err(());
-        }
-        (len.saturating_sub(suffix), len.checked_sub(1).ok_or(())?)
-    } else {
-        let start: u64 = first.parse().map_err(|_| ())?;
-        let end = if last.is_empty() {
-            len.checked_sub(1).ok_or(())?
-        } else {
-            last.parse::<u64>()
-                .map_err(|_| ())?
-                .min(len.checked_sub(1).ok_or(())?)
-        };
-        (start, end)
+    let Some((first, last)) = spec.split_once('-') else {
+        return Ok(None);
     };
-    if start >= len || start > end {
+    let (first, last) = (first.trim(), last.trim());
+    if first.is_empty() {
+        // The last `suffix` bytes.
+        return match number(last) {
+            None => Ok(None),
+            Some(0) => Err(()),
+            Some(suffix) => {
+                let end = len.checked_sub(1).ok_or(())?;
+                Ok(Some((len.saturating_sub(suffix), end)))
+            }
+        };
+    }
+    let Some(start) = number(first) else {
+        return Ok(None);
+    };
+    let end = match (last.is_empty(), number(last)) {
+        (true, _) => u64::MAX,
+        (false, Some(end)) if end >= start => end,
+        (false, _) => return Ok(None),
+    };
+    if start >= len {
         return Err(());
     }
-    Ok(Some((start, end)))
+    Ok(Some((start, end.min(len - 1))))
+}
+
+/// The number `digits` say, one too big for a `u64` the most there is;
+/// `None` if they aren't digits.
+fn number(digits: &str) -> Option<u64> {
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(digits.parse().unwrap_or(u64::MAX))
 }
 
 fn reason(status: u16) -> &'static str {
@@ -512,7 +528,8 @@ fn write_response(
         "Access-Control-Expose-Headers",
         "Content-Length, Content-Range, Accept-Ranges",
     );
-    if let Some(sent) = sent {
+    // A 204 says nothing of a length (RFC 9110, §8.6).
+    if let Some(sent) = sent.filter(|_| response.status != 204) {
         header("Content-Length", &sent.to_string());
         if response.status == 200 || response.status == 206 {
             header("Accept-Ranges", "bytes");

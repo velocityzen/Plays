@@ -9,11 +9,103 @@ fn reads_byte_ranges() {
     assert_eq!(range(Some("bytes=-10"), 100), Ok(Some((90, 99))));
     assert_eq!(range(Some("bytes=-500"), 100), Ok(Some((0, 99))));
     assert_eq!(range(Some("bytes=0-1,5-6"), 100), Ok(None));
-    assert_eq!(range(Some("bytes=100-"), 100), Err(()));
-    assert_eq!(range(Some("bytes=20-10"), 100), Err(()));
-    assert_eq!(range(Some("bytes=x-"), 100), Err(()));
-    assert_eq!(range(Some("bytes=0-"), 0), Err(()));
     assert_eq!(range(Some("items=0-1"), 100), Ok(None));
+    let most = "18446744073709551616";
+    assert_eq!(
+        range(Some(&format!("bytes=-{most}")), 100),
+        Ok(Some((0, 99)))
+    );
+    assert_eq!(
+        range(Some(&format!("bytes=90-{most}")), 100),
+        Ok(Some((90, 99)))
+    );
+}
+
+/// One that can't be had, all of it past the end, is refused.
+#[test]
+fn a_byte_range_past_the_end_is_refused() {
+    assert_eq!(range(Some("bytes=100-"), 100), Err(()));
+    assert_eq!(range(Some("bytes=100-200"), 100), Err(()));
+    assert_eq!(range(Some("bytes=18446744073709551616-"), 100), Err(()));
+    assert_eq!(range(Some("bytes=-0"), 100), Err(()));
+    assert_eq!(range(Some("bytes=0-"), 0), Err(()));
+    assert_eq!(range(Some("bytes=-5"), 0), Err(()));
+}
+
+/// One that isn't a byte range, ill-formed or ending before it starts,
+/// is ignored, as RFC 9110 has it: all of it is sent.
+#[test]
+fn a_byte_range_that_isnt_one_is_ignored() {
+    for spec in [
+        "bytes=20-10",
+        "bytes=x-",
+        "bytes=5-x",
+        "bytes=-x",
+        "bytes=-",
+        "bytes=",
+        "bytes=5",
+        "bytes=+1-2",
+        "bytes=1-+2",
+        "bytes=200-100",
+    ] {
+        assert_eq!(range(Some(spec), 100), Ok(None), "{spec}");
+    }
+}
+
+/// What a server answers `request` with: its status, head and body.
+fn asked(address: std::net::SocketAddr, request: &str) -> (u16, String, Vec<u8>) {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all).unwrap();
+    let split = all.windows(4).position(|four| four == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8(all[..split].to_vec()).unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, head, all[split + 4..].to_vec())
+}
+
+/// Bytes asked for with a range that isn't one come whole, 200; with
+/// one past their end, not at all, 416; and an answer of no content says
+/// nothing of a length.
+#[test]
+fn a_range_that_isnt_one_gets_it_all_and_no_content_has_no_length() {
+    let bytes: Vec<u8> = (0..100).collect();
+    let (address, _) = serving(Arc::new(move |request: &Request| {
+        if request.method == Method::Options {
+            return Response::status(204);
+        }
+        Response::bytes("video/mp4", bytes.clone())
+    }));
+    let get = |range: &str| {
+        let request = format!("GET / HTTP/1.1\r\nRange: {range}\r\nConnection: close\r\n\r\n");
+        asked(address, &request)
+    };
+    let (status, head, body) = get("bytes=20-10");
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.lines().any(|line| line == "Content-Length: 100"),
+        "{head}"
+    );
+    assert_eq!(body, (0..100).collect::<Vec<u8>>());
+    let (status, _, body) = get("bytes=10-19");
+    assert_eq!((status, body), (206, (10..20).collect()));
+    let (status, head, body) = get("bytes=100-");
+    assert_eq!(status, 416, "{head}");
+    assert!(
+        head.lines()
+            .any(|line| line == "Content-Range: bytes */100"),
+        "{head}"
+    );
+    assert!(body.is_empty());
+
+    let (status, head, body) = asked(address, "OPTIONS / HTTP/1.1\r\nConnection: close\r\n\r\n");
+    assert_eq!(status, 204, "{head}");
+    let length = |line: &str| line.to_ascii_lowercase().starts_with("content-length:");
+    assert!(!head.lines().any(length), "{head}");
+    assert!(body.is_empty());
 }
 
 /// A reader counting what's read from it.

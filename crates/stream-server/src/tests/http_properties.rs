@@ -69,20 +69,19 @@ fn a_range_is_what_it_asks_for_of_what_there_is(tc: TestCase) {
         last.map(|last| last.to_string()).unwrap_or_default(),
     );
     let expected = match (first, last) {
-        (None, None) => Err(()),
+        // Not a byte range: ignored, all of it sent.
+        (None, None) => Ok(None),
+        (Some(first), Some(last)) if last < first => Ok(None),
         // The last `last` bytes.
         (None, Some(0)) => Err(()),
         (None, Some(last)) => len
             .checked_sub(1)
-            .map(|end| (len - last.min(len), end))
+            .map(|end| Some((len - last.min(len), end)))
             .ok_or(()),
-        (Some(first), last) => len
-            .checked_sub(1)
-            .map(|most| (first, last.unwrap_or(most).min(most)))
-            .filter(|(first, end)| first <= end)
-            .ok_or(()),
+        (Some(first), _) if first >= len => Err(()),
+        (Some(first), last) => Ok(Some((first, last.unwrap_or(u64::MAX).min(len - 1)))),
     };
-    assert_eq!(range(Some(&header), len), expected.map(Some));
+    assert_eq!(range(Some(&header), len), expected);
 }
 
 #[hegel::test]
