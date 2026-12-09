@@ -1,10 +1,11 @@
 use super::*;
 use crate::media::hdr::ToneMapping;
 
-/// Hardware-decoded frames stay on the GPU and are drawn by gpui's surface
-/// shader, which always converts with the BT.601 matrix from full-range NV12.
-/// Whatever the video's own matrix and range, they must come out in the same
-/// colors as the same frame converted to BGRA in software.
+/// Hardware-decoded frames stay on the GPU, and SDR 4:2:0 ones decoded in
+/// software are uploaded to it, both drawn by gpui's surface shader, which
+/// always converts with the BT.601 matrix from full-range NV12. Whatever
+/// the video's own matrix and range, they must come out in the same colors
+/// as the same frame converted to BGRA in software.
 #[test]
 fn surfaces_match_software_colors() {
     use crate::media::picture::Picture;
@@ -35,31 +36,35 @@ fn surfaces_match_software_colors() {
         let mut args = vec!["-f", "lavfi", "-i", &source, "-c:v", "libx264", "-crf", "8"];
         args.extend_from_slice(extra);
         let path = media(name, &args);
-        let Picture::Frame(surface) = first_frame(&path, true) else {
+        let Picture::Frame(hardware) = first_frame(&path, true) else {
             panic!("{name}: hardware frames should stay on the GPU");
         };
-        let Picture::Image(image) = first_frame(&path, false) else {
-            panic!("{name}: software frames should be images");
+        let Picture::Frame(uploaded) = first_frame(&path, false) else {
+            panic!("{name}: software frames should be uploaded to the GPU");
         };
-
-        let surface = surface_to_rgb(surface.buffer());
-        let (width, height) = (surface.width, surface.height);
-        let bgra = image.as_bytes(0).unwrap();
-        assert_eq!(bgra.len(), width * height * 4, "{name}: sizes differ");
+        let (width, height, bgra) = converted_first_frame(&path);
         let software = |x: usize, y: usize, c: usize| f64::from(bgra[(y * width + x) * 4 + 2 - c]);
 
-        // Compare 8x8 block averages away from sharp color edges (the
-        // timecode, the thin rainbow line), where VideoToolbox resamples
-        // chroma differently from swscale. Done right, 90% of blocks are
-        // within about a level; a wrong matrix puts that at 24 levels, a
-        // wrong range at 19.
-        let shown = |x: usize, y: usize, c: usize| surface.get(x, y, c);
-        let (mean, p90) = block_differences(width, height, shown, software);
-        if !(mean < 1.5 && p90 < 3.0) {
-            let lean = lean(width, height, shown, software);
-            failed.push(format!(
-                "{name}: colors differ by {mean:.2} levels on average, {p90:.2} at the 90th percentile, leaning {lean:.2?}"
-            ));
+        for (how, surface) in [("decoded on", hardware), ("uploaded to", uploaded)] {
+            let surface = surface_to_rgb(surface.buffer());
+            assert_eq!(
+                (surface.width, surface.height),
+                (width, height),
+                "{name}: sizes differ"
+            );
+            // Compare 8x8 block averages away from sharp color edges (the
+            // timecode, the thin rainbow line), where VideoToolbox
+            // resamples chroma differently from swscale. Done right, 90% of
+            // blocks are within about a level; a wrong matrix puts that at
+            // 24 levels, a wrong range at 19.
+            let shown = |x: usize, y: usize, c: usize| surface.get(x, y, c);
+            let (mean, p90) = block_differences(width, height, shown, software);
+            if !(mean < 1.5 && p90 < 3.0) {
+                let lean = lean(width, height, shown, software);
+                failed.push(format!(
+                    "{name}, {how} the GPU: colors differ by {mean:.2} levels on average, {p90:.2} at the 90th percentile, leaning {lean:.2?}"
+                ));
+            }
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));

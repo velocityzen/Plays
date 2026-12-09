@@ -60,3 +60,49 @@ fn hdr_with_alpha_in_memory_is_drawn_with_it_not_as_a_surface() {
     let clear = show.in_memory(&grey_hdr10_444(610, true), &session);
     assert!(matches!(clear, Some(Picture::Image(_))), "converted");
 }
+
+/// SDR 4:2:0 in memory is drawn as a surface, copied into a pooled buffer
+/// rather than made a picture of anew; SDR of more chroma, or RGB, is
+/// converted on the CPU, which keeps the chroma a surface's 4:2:0 wouldn't,
+/// as with alpha.
+#[test]
+fn sdr_420_in_memory_is_a_surface_and_more_chroma_a_picture() {
+    let shared = Shared::new(None, 1.0);
+    let session = session(&shared);
+    let mut show = Show {
+        max_short_side: None,
+        scaler: None,
+        frames: os::Frames::default(),
+    };
+    let mut shown = |format: Pixel| {
+        let mut frame = frame::Video::new(format, 64, 36);
+        for index in 0..4 {
+            if let Some((plane, _)) = ffmpeg_safe::plane_mut(&mut frame, index) {
+                plane.fill(0x80);
+            }
+        }
+        show.in_memory(&frame, &session)
+    };
+    for format in [
+        Pixel::YUV420P,
+        Pixel::YUVJ420P,
+        Pixel::YUV420P10LE,
+        Pixel::NV12,
+    ] {
+        assert!(
+            matches!(shown(format), Some(Picture::Frame(_))),
+            "{format:?}: a surface"
+        );
+    }
+    for format in [
+        Pixel::YUV422P10LE,
+        Pixel::YUV444P,
+        Pixel::RGB24,
+        Pixel::YUVA420P,
+    ] {
+        assert!(
+            matches!(shown(format), Some(Picture::Image(_))),
+            "{format:?}: converted"
+        );
+    }
+}

@@ -1,7 +1,7 @@
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::{ffi, frame};
 
-use super::{alpha_depth, bottom_up, depth, has_alpha, plane, plane_mut, planes_mut};
+use super::{alpha_depth, bottom_up, depth, has_alpha, is_420, plane, plane_mut, planes_mut};
 
 /// The lengths and strides of `frame`'s first four planes.
 fn extents(frame: &frame::Video) -> [Option<(usize, usize)>; 4] {
@@ -229,4 +229,34 @@ fn a_frames_depth_is_its_first_components() {
     assert_eq!(of(Pixel::NV12), Some(8));
     assert_eq!(of(Pixel::RGB48LE), Some(16));
     assert_eq!(depth(&frame::Video::empty()), None);
+}
+
+#[test]
+fn a_frame_is_420_where_its_chroma_is_halved_across_and_down() {
+    let is = |format| is_420(&frame::Video::new(format, 4, 4));
+    for format in [
+        Pixel::YUV420P,
+        Pixel::YUVJ420P,
+        Pixel::YUV420P10LE,
+        Pixel::NV12,
+        Pixel::P010LE,
+        Pixel::YUVA420P,
+    ] {
+        assert!(is(format), "{format:?}");
+    }
+    // Chroma halved across alone, or not at all; no chroma; RGB's, whole.
+    for format in [
+        Pixel::YUV422P,
+        Pixel::YUV422P10LE,
+        Pixel::YUV444P,
+        Pixel::YUV410P,
+        Pixel::GRAY8,
+        Pixel::RGB24,
+        Pixel::BGRA,
+        Pixel::PAL8,
+        Pixel::BAYER_RGGB16LE,
+    ] {
+        assert!(!is(format), "{format:?}");
+    }
+    assert!(!is_420(&frame::Video::empty()));
 }

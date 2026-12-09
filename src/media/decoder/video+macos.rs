@@ -1,6 +1,7 @@
-//! macOS draws frames decoded on the GPU, and HDR ones in memory, as
-//! surfaces, ProRes RAW's mosaics among them, which gpui develops as it
-//! draws them.
+//! macOS draws frames as surfaces: those decoded on the GPU, and those in
+//! memory, HDR and SDR 4:2:0, copied into pooled buffers rather than made
+//! pictures of anew; ProRes RAW's mosaics among them, which gpui develops
+//! as it draws them.
 
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
@@ -16,8 +17,8 @@ pub(super) struct Frames {
     /// For hardware frames; `Err` once that failed, after which frames are
     /// copied to memory instead.
     surfaces: Option<Result<videotoolbox::Converter, ()>>,
-    /// For HDR frames in memory, to show as bright; as `surfaces`, `Err`
-    /// once that failed.
+    /// For frames in memory: HDR's to show as bright, and any to draw
+    /// where it is; as `surfaces`, `Err` once that failed.
     uploads: Option<Result<videotoolbox::Converter, ()>>,
     /// For ProRes RAW's mosaics, to develop on the GPU; `Err` once that
     /// failed, after which they're developed on the CPU.
@@ -64,8 +65,10 @@ impl Frames {
         }
     }
 
-    /// An HDR frame in memory as a surface, to show as bright as one
-    /// decoded on the GPU; `None` for SDR, or if that isn't possible, in
+    /// A frame in memory as a surface, as one decoded on the GPU is: HDR
+    /// as bright, and SDR 4:2:0 drawn where it is, with no picture made of
+    /// it in memory. `None` for SDR of more chroma, whose picture keeps it
+    /// where a surface's 4:2:0 wouldn't, or if that isn't possible, in
     /// which case it never is again for this video.
     pub fn in_memory(
         &mut self,
@@ -88,14 +91,15 @@ impl Frames {
                 })
                 .ok();
         }
-        if hdr::Transfer::of(frame).is_none() && dovi::reshaping(frame).is_none() {
+        let hdr = hdr::Transfer::of(frame).is_some() || dovi::reshaping(frame).is_some();
+        if !hdr && !ffmpeg_safe::is_420(frame) {
             return None;
         }
         let converter = self
             .uploads
             .get_or_insert_with(|| {
                 videotoolbox::Converter::new().map_err(|err| {
-                    log::warn!("{}: {err:#}; tone mapping HDR on the CPU", session.name)
+                    log::warn!("{}: {err:#}; converting frames on the CPU", session.name)
                 })
             })
             .as_mut()
@@ -109,7 +113,7 @@ impl Frames {
         match converter.upload(frame, width, height) {
             Ok(surface) => Some(surface),
             Err(err) => {
-                log::warn!("{}: {err:#}; tone mapping HDR on the CPU", session.name);
+                log::warn!("{}: {err:#}; converting frames on the CPU", session.name);
                 self.uploads = Some(Err(()));
                 None
             }

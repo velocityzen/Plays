@@ -107,6 +107,18 @@ pub fn depth(frame: &frame::Video) -> Option<u8> {
     u8::try_from(descriptor(frame)?.comp.first()?.depth).ok()
 }
 
+/// Whether `frame` keeps a quarter as many samples of each of its two
+/// chroma as of its luma, half across and half down: 4:2:0, as NV12 and
+/// P010 do; not 4:2:2 or 4:4:4, nor RGB or grey. As `depth`, for one kept
+/// on a hardware surface, the format its surfaces copy back to.
+pub fn is_420(frame: &frame::Video) -> bool {
+    descriptor(frame).is_some_and(|descriptor| {
+        descriptor.nb_components >= 3
+            && descriptor.flags & ffi::AV_PIX_FMT_FLAG_RGB as u64 == 0
+            && (descriptor.log2_chroma_w, descriptor.log2_chroma_h) == (1, 1)
+    })
+}
+
 /// The descriptor of `frame`'s format, or, for one kept on a hardware
 /// surface, of the format its surfaces copy back to.
 fn descriptor(frame: &frame::Video) -> Option<&'static ffi::AVPixFmtDescriptor> {

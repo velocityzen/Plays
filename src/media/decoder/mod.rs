@@ -6,9 +6,10 @@
 //! doesn't stall playback. The decode thread turns those packets into a small
 //! queue of display-ready video frames and keeps the player's audio source
 //! topped up with resampled stereo `f32`. Frames are BGRA images, except on
-//! macOS with hardware decoding, where they stay on the GPU (`videotoolbox`),
-//! and on Linux, where most are handed over as their Y'CbCr planes for the
-//! GPU to convert (`yuv`). HDR frames that become images are tone mapped for
+//! macOS, where those decoded in hardware stay on the GPU and HDR and SDR
+//! 4:2:0 ones decoded in software are copied to it (`videotoolbox`), and on
+//! Linux, where most are handed over as their Y'CbCr planes for the GPU to
+//! convert (`yuv`). HDR frames that become images are tone mapped for
 //! an SDR screen (`hdr`), Dolby Vision ones reshaped first (`dovi`).
 //! Subtitles are decoded into cues as soon as they are read (`subtitles`),
 //! or, from a subtitle file beside the video, a little ahead of the playhead

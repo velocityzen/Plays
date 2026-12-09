@@ -405,7 +405,8 @@ pub struct Converter {
 
 /// Frames decoded in software, copied into pixel buffers for the session,
 /// for frames of one format, size and range, stored one way up: by
-/// swscale, or, for 10-bit 4:2:0 already stored top down, by `to_p010`.
+/// swscale, or, for 8-bit or 10-bit 4:2:0 already stored top down, by
+/// `to_p010`.
 struct Upload {
     key: (Pixel, u32, u32, bool, bool),
     context: Option<scaling::Context>,
@@ -470,15 +471,19 @@ impl Converter {
     }
 
     /// Convert a frame decoded in software into a `width` x `height`
-    /// surface, as a VideoToolbox frame is: for HDR, to show as bright.
+    /// surface, as a VideoToolbox frame is: for HDR, to show as bright; for
+    /// SDR, drawn where it is, with no picture made of it in memory.
     pub fn upload(&mut self, frame: &frame::Video, width: u32, height: u32) -> Result<Surface> {
         let source = self.copy(frame)?;
         self.convert_buffer(frame, source.as_concrete_TypeRef(), width, height)
     }
 
     /// `frame`'s samples in a 10-bit 4:2:0 pixel buffer of its size, in its
-    /// own range: only copied, if it's 10-bit 4:2:0 already, stored top
-    /// down. One stored bottom up, swscale turns the right way up.
+    /// own range: only copied, if it's 8-bit or 10-bit 4:2:0 already, stored
+    /// top down. One stored bottom up, swscale turns the right way up. Not
+    /// into an 8-bit one, even for 8-bit samples: the session converts
+    /// those on the CPU, slower than making them BGRA, and 10-bit ones on
+    /// the GPU.
     fn copy(&mut self, frame: &frame::Video) -> Result<CVPixelBuffer> {
         let full_range = Colors::of_frame(frame).range == color::Range::JPEG;
         let bottom_up = ffmpeg_safe::bottom_up(frame);
@@ -491,7 +496,7 @@ impl Converter {
         );
         if self.upload.as_ref().is_none_or(|upload| upload.key != key) {
             let (format, width, height) = (key.0, key.1, key.2);
-            let context = (format != Pixel::YUV420P10LE || bottom_up)
+            let context = (!P010_COPIED.contains(&format) || bottom_up)
                 .then(|| {
                     scaling::Context::get(
                         format,
@@ -822,19 +827,42 @@ fn tag_converted(source: &CVPixelBuffer, destination: &CVPixelBuffer, hdr: bool)
     }
 }
 
-/// A 10-bit 4:2:0 frame's planes into P010's `luma` and `chroma`, each a
-/// plane and the bytes a row of it: samples in the high bits of 16, the
-/// two chroma planes interleaved, rows in parallel. As swscale makes them,
-/// which takes one thread longer than an 8K frame lasts. Nothing where a
-/// plane can't be sliced: one stored bottom up, swscale takes.
+/// The formats `to_p010` copies: 4:2:0 planes of 8 or 10 bits.
+const P010_COPIED: [Pixel; 3] = [Pixel::YUV420P, Pixel::YUVJ420P, Pixel::YUV420P10LE];
+
+/// An 8-bit or 10-bit 4:2:0 frame's planes into P010's `luma` and
+/// `chroma`, each a plane and the bytes a row of it: samples in the high
+/// bits of 16, the two chroma planes interleaved, rows in parallel. As
+/// swscale makes them, which takes one thread longer than an 8K frame
+/// lasts. Nothing where a plane can't be sliced: one stored bottom up,
+/// swscale takes.
 fn to_p010(
     frame: &frame::Video,
     luma: (&mut [u8], usize),
     chroma: (&mut [u8], usize),
 ) -> Option<()> {
+    match ffmpeg_safe::depth(frame)? {
+        // 8-bit samples are a quarter of 10-bit ones.
+        8 => into_p010(frame, luma, chroma, |&[sample]: &[u8; 1]| {
+            (u16::from(sample) << 8).to_le_bytes()
+        }),
+        10 => into_p010(frame, luma, chroma, |sample: &[u8; 2]| {
+            (u16::from_le_bytes(*sample) << 6).to_le_bytes()
+        }),
+        _ => None,
+    }
+}
+
+/// `frame`'s planes, of samples `N` bytes each, into P010's `luma` and
+/// `chroma`, each made `high`.
+fn into_p010<const N: usize>(
+    frame: &frame::Video,
+    luma: (&mut [u8], usize),
+    chroma: (&mut [u8], usize),
+    high: impl Fn(&[u8; N]) -> [u8; 2] + Sync,
+) -> Option<()> {
     let (width, height) = (frame.width() as usize, frame.height() as usize);
     let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
-    let high = |sample: &[u8; 2]| (u16::from_le_bytes(*sample) << 6).to_le_bytes();
     let [(y, y_stride), (u, u_stride), (v, v_stride)] = [
         ffmpeg_safe::plane(frame, 0)?,
         ffmpeg_safe::plane(frame, 1)?,
@@ -845,7 +873,7 @@ fn to_p010(
         .zip(y.par_chunks(y_stride))
         .take(height)
         .for_each(|(out, row)| {
-            let samples = row[..2 * width].as_chunks::<2>().0;
+            let samples = row[..N * width].as_chunks::<N>().0;
             for (out, sample) in out[..2 * width]
                 .as_chunks_mut::<2>()
                 .0
@@ -863,8 +891,8 @@ fn to_p010(
         .take(chroma_height)
         .for_each(|((out, u), v)| {
             let (u, v) = (
-                u[..2 * chroma_width].as_chunks::<2>().0,
-                v[..2 * chroma_width].as_chunks::<2>().0,
+                u[..N * chroma_width].as_chunks::<N>().0,
+                v[..N * chroma_width].as_chunks::<N>().0,
             );
             let out = out[..4 * chroma_width].as_chunks_mut::<4>().0;
             for (out, (u, v)) in out.iter_mut().zip(u.iter().zip(v)) {

@@ -153,6 +153,67 @@ fn a_10_bit_frame_goes_into_p010_sample_for_sample() {
     );
 }
 
+/// An 8-bit 4:2:0 frame, its samples numbered.
+fn planar_8_bit(width: u32, height: u32) -> frame::Video {
+    let mut frame = frame::Video::new(Pixel::YUV420P, width, height);
+    for plane in 0..3 {
+        let (data, stride) = ffmpeg_safe::plane_mut(&mut frame, plane).unwrap();
+        for (row, samples) in data.chunks_mut(stride).enumerate() {
+            for (x, sample) in samples.iter_mut().enumerate() {
+                *sample = ((plane * 89 + row * 61 + x * 7) % 256) as u8;
+            }
+        }
+    }
+    frame
+}
+
+/// 8-bit samples are a quarter of 10-bit ones: in P010, in the high byte.
+#[test]
+fn an_8_bit_frame_goes_into_p010_widened_sample_for_sample() {
+    for (width, height) in [(16, 8), (7, 5), (1, 1)] {
+        let frame = planar_8_bit(width, height);
+        let (w, h) = (width as usize, height as usize);
+        let (luma_stride, chroma_stride) = (2 * w + 6, 4 * w.div_ceil(2) + 10);
+        let mut luma = vec![0xab; luma_stride * h];
+        let mut chroma = vec![0xab; chroma_stride * h.div_ceil(2)];
+        let copied = to_p010(
+            &frame,
+            (&mut luma, luma_stride),
+            (&mut chroma, chroma_stride),
+        );
+        assert!(copied.is_some(), "{width} x {height}");
+        let sample = |plane: usize, x: usize, y: usize| {
+            let (data, stride) = ffmpeg_safe::plane(&frame, plane).unwrap();
+            [0, data[y * stride + x]]
+        };
+        let expected_luma: Vec<Vec<u8>> = (0..h)
+            .map(|y| (0..w).flat_map(|x| sample(0, x, y)).collect())
+            .collect();
+        let pairs = 4 * w.div_ceil(2);
+        let expected_chroma: Vec<Vec<u8>> = (0..h.div_ceil(2))
+            .map(|y| {
+                (0..w.div_ceil(2))
+                    .flat_map(|x| [sample(1, x, y), sample(2, x, y)].concat())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(rows((&luma, luma_stride), h, 2 * w), expected_luma);
+        assert_eq!(
+            rows((&chroma, chroma_stride), h.div_ceil(2), pairs),
+            expected_chroma
+        );
+        // Past each row, left as it was.
+        assert!(
+            luma.chunks(luma_stride)
+                .all(|row| row[2 * w..].iter().all(|&b| b == 0xab))
+        );
+    }
+    // Deeper than 10 bits, it's left to swscale.
+    let deep = frame::Video::new(Pixel::YUV420P12LE, 16, 8);
+    let (mut y, mut uv) = (vec![0; 32 * 8], vec![0; 32 * 4]);
+    assert!(to_p010(&deep, (&mut y, 32), (&mut uv, 32)).is_none());
+}
+
 #[test]
 fn an_uploaded_10_bit_frame_shows_its_own_samples() {
     let mut converter = Converter::new().unwrap();
