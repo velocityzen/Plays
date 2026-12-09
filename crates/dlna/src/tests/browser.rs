@@ -754,7 +754,7 @@ fn a_renderer_says_byebye_only_from_where_it_is() {
 fn a_byebye_heard_from_elsewhere_is_let_be() {
     let directory = Arc::new(Mutex::new(Directory::default()));
     let (describe, _asked) = mpsc::sync_channel(1);
-    let (found, mut told) = unbounded();
+    let (found, mut told) = network::events::events();
     let socket = || UdpSocket::bind("127.0.0.1:0").unwrap();
     let browsing = Browsing {
         network: Network::At(socket().local_addr().unwrap()),

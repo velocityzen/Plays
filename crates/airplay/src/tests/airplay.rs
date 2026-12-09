@@ -4,7 +4,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use futures_channel::mpsc::UnboundedReceiver;
+use network::events::Receiver;
 
 use crate::audio::LATENCY;
 use crate::connection::REPLY_TIMEOUT;
@@ -19,7 +19,7 @@ fn sender() -> Sender {
 }
 
 /// The next event, waited for up to `wait`.
-fn next_event(events: &mut UnboundedReceiver<Event>, wait: Duration) -> Option<Event> {
+fn next_event(events: &mut Receiver<Event>, wait: Duration) -> Option<Event> {
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
         if let Ok(event) = events.try_recv() {

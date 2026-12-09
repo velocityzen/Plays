@@ -4,7 +4,7 @@
 
 use std::net::IpAddr;
 
-use futures_channel::mpsc::Receiver;
+use network::events::Receiver;
 use network::mdns::{self, Protocol};
 
 use crate::device::{Device, Record, normalize_id};

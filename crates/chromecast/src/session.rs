@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use network::events::{Events, Receiver};
 use network::lock;
 use serde_json::{Value, json};
 
@@ -119,7 +119,7 @@ struct Inner {
     ended: AtomicBool,
     /// Whether we are ending it, so it ending isn't news.
     stopping: AtomicBool,
-    events: UnboundedSender<Event>,
+    events: Events<Event>,
 }
 
 impl Inner {
@@ -229,7 +229,7 @@ impl Inner {
             && state.volume != Some(volume)
         {
             state.volume = Some(volume);
-            let _ = self.events.unbounded_send(Event::Volume(volume));
+            self.events.send(Event::Volume(volume));
         }
         let ours = state.app_session.as_deref()?;
         let running = status["applications"]
@@ -280,7 +280,7 @@ impl Inner {
             && state.told.as_ref() != Some(&status)
         {
             state.told = Some(status.clone());
-            let _ = self.events.unbounded_send(Event::Media(status));
+            self.events.send(Event::Media(status));
         }
         None
     }
@@ -293,7 +293,8 @@ impl Inner {
             && !self.stopping.load(Ordering::Relaxed)
         {
             log::info!("chromecast: the cast ended: {why:?}");
-            let _ = self.events.unbounded_send(Event::Ended(why));
+            // However much it said that isn't read yet.
+            self.events.last(Event::Ended(why));
         }
         self.channel.close();
     }
@@ -344,9 +345,9 @@ pub struct Session {
 
 impl Session {
     /// Connect to `device` and launch the Default Media Receiver on it.
-    pub fn connect(device: &Device) -> Result<(Self, UnboundedReceiver<Event>)> {
+    pub fn connect(device: &Device) -> Result<(Self, Receiver<Event>)> {
         let (channel, incoming) = Channel::connect(&device.addresses)?;
-        let (events, receiver) = unbounded();
+        let (events, receiver) = network::events::events();
         let inner = Arc::new(Inner {
             channel,
             next_request: AtomicU32::new(1),

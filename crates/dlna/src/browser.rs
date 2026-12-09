@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use network::lock;
+use network::events::{Events, Receiver};
+use network::{claimed, lock};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 
 use crate::device::Device;
@@ -109,12 +109,6 @@ impl Entry {
         }
         Some(device)
     }
-}
-
-/// What a renderer claiming `udn` at `address`, as another heard of
-/// first does, is kept as.
-fn claimed(udn: &str, address: IpAddr) -> String {
-    format!("{udn} at {address}")
 }
 
 /// The renderers heard of, by the UDN their adverts give, or for another
@@ -552,7 +546,7 @@ struct Browsing {
     directory: Arc<Mutex<Directory>>,
     /// Where the describers take the descriptions to read from.
     describe: mpsc::SyncSender<Described>,
-    found: UnboundedSender<Found>,
+    found: Events<Found>,
 }
 
 /// What a renderer is kept as, and where its description is.
@@ -667,7 +661,7 @@ impl Browsing {
 
     fn tell(&self, found: Found) {
         log::debug!("dlna: {found:?}");
-        let _ = self.found.unbounded_send(found);
+        self.found.send(found);
     }
 
     fn heard(&self, message: Message, from: IpAddr) {
@@ -799,14 +793,14 @@ pub struct Browser {
 impl Browser {
     /// Start looking on every interface; what's found comes over the
     /// channel too.
-    pub fn start() -> Result<(Self, UnboundedReceiver<Found>)> {
+    pub fn start() -> Result<(Self, Receiver<Found>)> {
         Self::start_on(Network::Multicast)
     }
 
     /// Start looking for the fake renderer that answers at `search`; the
     /// adverts it sends go to [`Self::listening_at`].
     #[cfg(any(test, feature = "fake"))]
-    pub fn start_at(search: SocketAddr) -> Result<(Self, UnboundedReceiver<Found>)> {
+    pub fn start_at(search: SocketAddr) -> Result<(Self, Receiver<Found>)> {
         Self::start_on(Network::At(search))
     }
 
@@ -816,7 +810,7 @@ impl Browser {
         self.listening
     }
 
-    fn start_on(network: Network) -> Result<(Self, UnboundedReceiver<Found>)> {
+    fn start_on(network: Network) -> Result<(Self, Receiver<Found>)> {
         let (search, search_v6, listen, listen_v6) = match network {
             Network::Multicast => {
                 let search = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
@@ -861,7 +855,7 @@ impl Browser {
         let directory = Arc::new(Mutex::new(Directory::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (inputs, received) = mpsc::channel();
-        let (found, receiver) = unbounded();
+        let (found, receiver) = network::events::events();
         let mut threads = Vec::new();
         let sockets = [
             Some(&search),

@@ -40,7 +40,7 @@ fn playing_in(mixer: &Mixer, level: f32, pts: f64) -> Arc<AudioSource> {
 }
 
 /// `speaker`, connected to for sound.
-fn connect(speaker: &FakeReceiver) -> (AudioStream, UnboundedReceiver<ReceiverEvent>) {
+fn connect(speaker: &FakeReceiver) -> (AudioStream, Receiver<ReceiverEvent>) {
     AudioStream::connect(&speaker.device(), None, &Sender::new("Plays"))
         .expect("connected to the fake")
 }

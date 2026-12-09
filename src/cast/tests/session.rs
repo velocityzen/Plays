@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use futures::channel::mpsc::{self, UnboundedSender};
+use futures::channel::mpsc::{self, Sender};
 
 use super::*;
 
@@ -51,8 +51,8 @@ impl Remote for Fake {
 
 /// A session with a fake: what has it say something, and how many times
 /// it was ended.
-fn connected() -> (Core<Fake>, UnboundedSender<Said>, Rc<Cell<u32>>) {
-    let (says, events) = mpsc::unbounded();
+fn connected() -> (Core<Fake>, Sender<Said>, Rc<Cell<u32>>) {
+    let (says, events) = mpsc::channel(64);
     let ended = Rc::new(Cell::new(0));
     let fake = Fake {
         ended: Rc::clone(&ended),
@@ -62,11 +62,11 @@ fn connected() -> (Core<Fake>, UnboundedSender<Said>, Rc<Cell<u32>>) {
 
 #[test]
 fn what_it_says_is_heard_in_order_but_how_it_ended_which_is_kept() {
-    let (mut core, says, _) = connected();
+    let (mut core, mut says, _) = connected();
     assert_eq!(core.over(), None);
-    says.unbounded_send(Said::Playing(1)).unwrap();
-    says.unbounded_send(Said::Ended(Error::Replaced)).unwrap();
-    says.unbounded_send(Said::Playing(2)).unwrap();
+    says.try_send(Said::Playing(1)).unwrap();
+    says.try_send(Said::Ended(Error::Replaced)).unwrap();
+    says.try_send(Said::Playing(2)).unwrap();
     assert_eq!(core.heard(), Some(Said::Playing(1)));
     assert_eq!(core.heard(), Some(Said::Playing(2)));
     assert_eq!(core.heard(), None);
@@ -76,9 +76,9 @@ fn what_it_says_is_heard_in_order_but_how_it_ended_which_is_kept() {
 
 #[test]
 fn a_command_failing_as_the_session_ended_says_how_it_ended() {
-    let (mut core, says, _) = connected();
+    let (mut core, mut says, _) = connected();
     assert_eq!(core.failed(Refusal::Ended), Error::Gone, "it didn't say");
-    says.unbounded_send(Said::Ended(Error::Stopped)).unwrap();
+    says.try_send(Said::Ended(Error::Stopped)).unwrap();
     assert_eq!(core.failed(Refusal::Ended), Error::Stopped);
     assert_eq!(
         core.failed(Refusal::Refused),
@@ -88,9 +88,9 @@ fn a_command_failing_as_the_session_ended_says_how_it_ended() {
 
 #[test]
 fn what_it_said_before_a_command_failed_as_the_session_ended_is_heard_after() {
-    let (mut core, says, _) = connected();
-    says.unbounded_send(Said::Playing(1)).unwrap();
-    says.unbounded_send(Said::Ended(Error::Stopped)).unwrap();
+    let (mut core, mut says, _) = connected();
+    says.try_send(Said::Playing(1)).unwrap();
+    says.try_send(Said::Ended(Error::Stopped)).unwrap();
     assert_eq!(core.failed(Refusal::Ended), Error::Stopped);
     assert_eq!(core.heard(), Some(Said::Playing(1)));
 }
@@ -111,8 +111,8 @@ fn a_command_is_told_and_what_went_wrong_is_as_the_block_is_told() {
 
 #[test]
 fn a_session_that_ended_there_is_told_nothing_more_and_says_how() {
-    let (mut core, says, ended) = connected();
-    says.unbounded_send(Said::Ended(Error::Replaced)).unwrap();
+    let (mut core, mut says, ended) = connected();
+    says.try_send(Said::Ended(Error::Replaced)).unwrap();
     let mut told = false;
     let telling = core.tell(|_| {
         told = true;

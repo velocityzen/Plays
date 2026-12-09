@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ::airplay::{Browser, Event, PinPairing, PlaybackInfo, PlaybackState, Screen, VideoSession};
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::mpsc::Receiver;
 use stream_server::{AudioCodec, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 
 use super::pairings::Pairings;
@@ -331,7 +331,7 @@ struct AirPlaySession {
 }
 
 impl AirPlaySession {
-    fn new(session: VideoSession, events: UnboundedReceiver<Event>, profile: Profile) -> Self {
+    fn new(session: VideoSession, events: Receiver<Event>, profile: Profile) -> Self {
         Self {
             core: Core::new(session, events),
             profile,

@@ -67,7 +67,6 @@ dependencies = [
  "aes",
  "chacha20poly1305",
  "ed25519-dalek",
- "futures-channel",
  "hegeltest",
  "hkdf",
  "if-addrs",
@@ -1036,7 +1035,6 @@ dependencies = [
 name = "chromecast"
 version = "0.1.0"
 dependencies = [
- "futures-channel",
  "hegeltest",
  "log",
  "network",
@@ -1914,7 +1912,6 @@ dependencies = [
 name = "dlna"
 version = "0.1.0"
 dependencies = [
- "futures-channel",
  "hegeltest",
  "if-addrs",
  "log",

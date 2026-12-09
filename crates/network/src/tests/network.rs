@@ -153,3 +153,15 @@ fn a_name_is_shown_without_control_characters_or_what_turns_text_around() {
     );
     assert_eq!(shown_name("\0\u{1b}"), "");
 }
+
+/// One claiming another's id is kept apart from it, as the id at its
+/// address, each address its own.
+#[test]
+fn a_device_claiming_anothers_id_is_kept_as_the_id_at_its_address() {
+    let v4: IpAddr = "192.0.2.7".parse().unwrap();
+    let v6: IpAddr = "2001:db8::7".parse().unwrap();
+    assert_eq!(claimed("uuid:tv", v4), "uuid:tv at 192.0.2.7");
+    assert_eq!(claimed("uuid:tv", v6), "uuid:tv at 2001:db8::7");
+    assert_ne!(claimed("uuid:tv", v4), claimed("uuid:radio", v4));
+    assert_ne!(claimed("uuid:tv", v4), "uuid:tv", "not the id itself");
+}

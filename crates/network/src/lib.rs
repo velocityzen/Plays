@@ -2,17 +2,19 @@
 //! them all: connecting to the first of a device's addresses that takes
 //! it, connections taken that close for the other end however they're let
 //! go of (`Accepted`), reading HTTP and RTSP messages within bounds and in
-//! time, names as they're shown, and, with the `mdns` feature, finding
-//! devices over mDNS.
+//! time, names as they're shown, what a device claiming another's id is
+//! kept as, events sent with a bound on those waiting, and, with the
+//! `mdns` feature, finding devices over mDNS.
 
 #![forbid(unsafe_code)]
 
+pub mod events;
 pub mod http;
 #[cfg(feature = "mdns")]
 pub mod mdns;
 
 use std::io;
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -37,6 +39,14 @@ pub fn shown_name(name: &str) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+/// What a device claiming `id` at `address` is kept as, where another
+/// heard of first has it: anyone on the network can give any id, so one
+/// doesn't take another's place, but is kept apart from it, till the first
+/// is gone.
+pub fn claimed(id: &str, address: IpAddr) -> String {
+    format!("{id} at {address}")
 }
 
 /// Lock `mutex`, even if a thread panicked holding it: what it guards is

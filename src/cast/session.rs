@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::mpsc::Receiver;
 
 use super::target::{Error, State};
 
@@ -31,7 +31,7 @@ pub(super) trait Remote {
 pub(super) struct Core<R: Remote> {
     /// Until stopped.
     remote: Option<R>,
-    events: UnboundedReceiver<R::Event>,
+    events: Receiver<R::Event>,
     /// What it said, but how it ended, not yet taken in.
     said: VecDeque<R::Event>,
     /// How it ended there, once it said.
@@ -39,7 +39,7 @@ pub(super) struct Core<R: Remote> {
 }
 
 impl<R: Remote> Core<R> {
-    pub(super) fn new(remote: R, events: UnboundedReceiver<R::Event>) -> Self {
+    pub(super) fn new(remote: R, events: Receiver<R::Event>) -> Self {
         Self {
             remote: Some(remote),
             events,

@@ -5,6 +5,8 @@ use std::net::{IpAddr, SocketAddr};
 
 pub use network::mdns::Record;
 
+use crate::hex::unhex;
+
 /// What a receiver says it does: the `features` bits, low word first.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Features(pub u64);
@@ -103,12 +105,7 @@ fn numbers(list: Option<&str>) -> Vec<u8> {
 }
 
 fn public_key(hex: Option<&str>) -> Option<[u8; 32]> {
-    let hex = hex?;
-    let bytes: Option<Vec<u8>> = (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
-        .collect();
-    bytes?.try_into().ok()
+    unhex(hex?)?.try_into().ok()
 }
 
 fn flags(text: Option<&str>) -> u32 {

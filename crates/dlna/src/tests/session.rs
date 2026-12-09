@@ -45,7 +45,7 @@ fn tokens_differ() {
 #[test]
 fn the_events_listener_stops_without_being_woken() {
     let fake = crate::fake::FakeRenderer::start(crate::fake::Kind::Tv);
-    let (events, _events) = unbounded();
+    let (events, _events) = network::events::events();
     let inner = Arc::new(Inner {
         device: fake.device(),
         state: Mutex::default(),

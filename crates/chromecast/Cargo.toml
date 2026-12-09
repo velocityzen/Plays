@@ -15,7 +15,6 @@ workspace = true
 fake = ["dep:rcgen"]
 
 [dependencies]
-futures-channel = { workspace = true }
 log = { workspace = true }
 network = { workspace = true, features = ["mdns"] }
 prost = "0.14"

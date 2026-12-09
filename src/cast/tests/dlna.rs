@@ -1,4 +1,4 @@
-use futures::channel::mpsc::{self, UnboundedSender};
+use futures::channel::mpsc::{self, Sender};
 
 use super::*;
 
@@ -30,8 +30,8 @@ fn media_starts_at_its_url_from_where_it_is_to_start() {
 
 /// What `learn` knows, as renderers are found over the channel it's
 /// handed.
-fn learning() -> (UnboundedSender<Found>, Arc<Mutex<Known>>) {
-    let (found, finding) = mpsc::unbounded();
+fn learning() -> (Sender<Found>, Arc<Mutex<Known>>) {
+    let (found, finding) = mpsc::channel(64);
     let known = Arc::new(Mutex::new(Known::default()));
     let learned = Arc::clone(&known);
     thread::spawn(move || futures::executor::block_on(learn(finding, &learned)));
@@ -76,9 +76,9 @@ fn a_renderer_slow_to_say_what_it_plays_holds_up_no_other() {
     // Described once, before it's asked: a fake answers one at a time, so
     // describing it while it holds its answer would wait as long.
     let (slow, quick) = (tv.device(), speaker.device());
-    let (found, known) = learning();
-    found.unbounded_send(Found::Added(slow.clone())).unwrap();
-    found.unbounded_send(Found::Added(quick.clone())).unwrap();
+    let (mut found, known) = learning();
+    found.try_send(Found::Added(slow.clone())).unwrap();
+    found.try_send(Found::Added(quick.clone())).unwrap();
     let within = std::time::Duration::from_secs(3);
     assert!(learned(&known, &quick.id, within), "the quick one waited");
     assert!(!known.lock().plays.contains_key(&slow.id), "still asked");
@@ -98,10 +98,10 @@ fn a_renderer_gone_while_asked_is_forgotten_once_it_answers() {
     // description while it holds its answer would wait as long.
     let device = tv.device();
     let id = device.id.clone();
-    let (found, known) = learning();
-    found.unbounded_send(Found::Added(device.clone())).unwrap();
+    let (mut found, known) = learning();
+    found.try_send(Found::Added(device.clone())).unwrap();
     assert!(tv.wait_for(|state| !state.received("GetProtocolInfo").is_empty()));
-    found.unbounded_send(Found::Removed(device)).unwrap();
+    found.try_send(Found::Removed(device)).unwrap();
     assert!(
         comes_to(&known, answer / 2, |known| known.asking.get(&id)
             == Some(&true)),
@@ -118,15 +118,13 @@ fn a_renderer_found_again_and_again_as_its_asked_is_asked_once_more_after() {
     let answer = std::time::Duration::from_millis(600);
     tv.state().answer_after = answer;
     let device = tv.device();
-    let (found, known) = learning();
-    found.unbounded_send(Found::Added(device.clone())).unwrap();
+    let (mut found, known) = learning();
+    found.try_send(Found::Added(device.clone())).unwrap();
     let asked = || tv.state().received("GetProtocolInfo").len();
     assert!(tv.wait_for(|state| !state.received("GetProtocolInfo").is_empty()));
     let started = Instant::now();
     for _ in 0..20 {
-        found
-            .unbounded_send(Found::Changed(device.clone()))
-            .unwrap();
+        found.try_send(Found::Changed(device.clone())).unwrap();
     }
     // Once, as last found, to be asked again; what it says first not
     // counting: the threads started for it gone, none to ask.
@@ -166,13 +164,13 @@ fn a_renderer_gone_before_its_asked_isnt() {
     for speaker in &speakers {
         speaker.state().answer_after = std::time::Duration::from_millis(300);
     }
-    let (found, known) = learning();
+    let (mut found, known) = learning();
     for device in &devices {
-        found.unbounded_send(Found::Added(device.clone())).unwrap();
+        found.try_send(Found::Added(device.clone())).unwrap();
     }
     // Waiting for those being asked.
-    found.unbounded_send(Found::Added(gone.clone())).unwrap();
-    found.unbounded_send(Found::Removed(gone.clone())).unwrap();
+    found.try_send(Found::Added(gone.clone())).unwrap();
+    found.try_send(Found::Removed(gone.clone())).unwrap();
     let within = std::time::Duration::from_secs(3);
     for device in &devices {
         assert!(learned(&known, &device.id, within), "{}", device.id);
@@ -195,9 +193,9 @@ fn renderers_are_asked_a_few_at_a_time() {
     for speaker in &speakers {
         speaker.state().answer_after = std::time::Duration::from_millis(700);
     }
-    let (found, known) = learning();
+    let (mut found, known) = learning();
     for device in &devices {
-        found.unbounded_send(Found::Added(device.clone())).unwrap();
+        found.try_send(Found::Added(device.clone())).unwrap();
     }
     let asked = || {
         speakers

@@ -15,7 +15,7 @@ use cpal::{
     DeviceDescription, DeviceId, ErrorKind, FromSample, InterfaceType, Sample as _, SampleFormat,
     SizedSample,
 };
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::mpsc::Receiver;
 
 use super::audio::{Mixer, SOURCE_CHANNELS};
 
@@ -288,7 +288,7 @@ impl AudioOutput {
     pub fn play_to_speaker(
         &mut self,
         stream: AudioStream,
-        events: UnboundedReceiver<ReceiverEvent>,
+        events: Receiver<ReceiverEvent>,
         id: String,
         name: String,
         on_event: impl Fn(DeviceEvent) + Send + 'static,
@@ -486,7 +486,7 @@ impl Speaker {
     fn start(
         mixer: Arc<Mixer>,
         mut stream: AudioStream,
-        mut events: UnboundedReceiver<ReceiverEvent>,
+        mut events: Receiver<ReceiverEvent>,
         playing: Playing,
         on_event: impl Fn(DeviceEvent) + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -527,7 +527,7 @@ impl Drop for Speaker {
 fn speak(
     mixer: &Mixer,
     stream: &mut AudioStream,
-    events: &mut UnboundedReceiver<ReceiverEvent>,
+    events: &mut Receiver<ReceiverEvent>,
     stop: &AtomicBool,
 ) -> Result<(), String> {
     let mut mix = vec![0.0f32; SPEAKER_FRAMES * SOURCE_CHANNELS];

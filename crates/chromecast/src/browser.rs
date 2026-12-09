@@ -1,6 +1,6 @@
 //! Finding devices: mDNS for `_googlecast._tcp`.
 
-use futures_channel::mpsc::Receiver;
+use network::events::Receiver;
 use network::mdns::{self, Protocol};
 
 use crate::device::{Device, Record};

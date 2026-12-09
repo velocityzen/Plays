@@ -18,7 +18,6 @@ fake = []
 aes = "0.8"
 chacha20poly1305 = "0.10"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
-futures-channel = { workspace = true }
 hkdf = "0.12"
 # This computer's own addresses, where its own AirPlay Receiver is found.
 if-addrs = { workspace = true }

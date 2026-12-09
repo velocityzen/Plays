@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use futures_channel::mpsc::UnboundedReceiver;
+use network::events::Receiver;
 use network::lock;
 use plist::{Dictionary, Value};
 
@@ -103,7 +103,7 @@ impl AudioStream {
         device: &Device,
         credentials: Option<&Credentials>,
         sender: &Sender,
-    ) -> Result<(Self, UnboundedReceiver<Event>)> {
+    ) -> Result<(Self, Receiver<Event>)> {
         if !device.plays_audio() {
             return Err(Error::protocol("it doesn't play sound"));
         }

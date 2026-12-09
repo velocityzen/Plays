@@ -289,14 +289,13 @@ fn news_of_what_was_found_waits_to_be_read_a_few_at_most() {
         lock(&directory).resolved(FIRST, format!("{name}.1"), record_at(n, &name, &name));
     }
     let gone = (0..100).map(|n| ServiceEvent::ServiceRemoved(String::new(), format!("{n}.1")));
-    let (mut sender, mut found) = news();
-    watch(gone, FIRST, &directory, &mut sender);
+    let (sender, mut found) = events();
+    watch(gone, FIRST, &directory, &sender);
     assert!(lock(&directory).devices().is_empty());
     let mut waiting = Vec::new();
     while let Ok(news) = found.try_recv() {
         waiting.push(news);
     }
-    // As many as it waits for, and one for the sender.
-    assert_eq!(waiting.len(), MOST_WAITING + 1);
+    assert_eq!(waiting.len(), crate::events::MOST_WAITING);
     assert_eq!(waiting[0], Found::Removed("0".into()));
 }

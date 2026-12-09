@@ -7,7 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use futures_channel::mpsc::UnboundedReceiver;
+use network::events::Receiver;
 
 use crate::fake::{FakeRenderer, Kind as Renderer, RENDERING_CONTROL, SOMETHING_ELSE};
 use crate::http::Url;
@@ -19,11 +19,7 @@ use crate::*;
 const WAIT: Duration = Duration::from_secs(10);
 
 /// The first item `wanted` picks, waited for up to `wait`.
-fn wait_for<T>(
-    items: &mut UnboundedReceiver<T>,
-    wait: Duration,
-    wanted: impl Fn(&T) -> bool,
-) -> Option<T> {
+fn wait_for<T>(items: &mut Receiver<T>, wait: Duration, wanted: impl Fn(&T) -> bool) -> Option<T> {
     let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
         match items.try_recv() {
@@ -35,17 +31,14 @@ fn wait_for<T>(
     None
 }
 
-fn ended(events: &mut UnboundedReceiver<Event>, wait: Duration) -> Option<Ended> {
+fn ended(events: &mut Receiver<Event>, wait: Duration) -> Option<Ended> {
     match wait_for(events, wait, |event| matches!(event, Event::Ended(_))) {
         Some(Event::Ended(why)) => Some(why),
         _ => None,
     }
 }
 
-fn status(
-    events: &mut UnboundedReceiver<Event>,
-    wanted: impl Fn(&Status) -> bool,
-) -> Option<Status> {
+fn status(events: &mut Receiver<Event>, wanted: impl Fn(&Status) -> bool) -> Option<Status> {
     match wait_for(
         events,
         WAIT,
@@ -56,7 +49,7 @@ fn status(
     }
 }
 
-fn volume(events: &mut UnboundedReceiver<Event>, wanted: Volume) -> bool {
+fn volume(events: &mut Receiver<Event>, wanted: Volume) -> bool {
     wait_for(events, WAIT, |event| *event == Event::Volume(wanted)).is_some()
 }
 
@@ -79,7 +72,7 @@ fn film() -> Media {
 }
 
 /// A session with `renderer`, playing the film.
-fn playing(renderer: Renderer) -> (FakeRenderer, Session, UnboundedReceiver<Event>) {
+fn playing(renderer: Renderer) -> (FakeRenderer, Session, Receiver<Event>) {
     let fake = FakeRenderer::start(renderer);
     let (session, events) = Session::connect(&fake.device()).unwrap();
     session.load(&film()).unwrap();
@@ -821,4 +814,33 @@ fn stopping_stops_it_without_news() {
     assert_eq!(state.unsubscribed.len(), 2);
     drop(state);
     assert_eq!(ended(&mut events, Duration::from_millis(200)), None);
+}
+
+/// However much it says that isn't read, a few events wait at most, and
+/// how the session ended still comes, last.
+#[test]
+fn how_a_session_ended_comes_last_however_much_waits_unread() {
+    let (fake, session, mut events) = playing(Renderer::Tv);
+    for percent in 1..=100 {
+        fake.state().volume = percent;
+        session.volume().unwrap();
+    }
+    fake.play_something_else();
+    let deadline = Instant::now() + WAIT;
+    while !matches!(session.position(), Err(Error::Ended)) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut heard = Vec::new();
+    while !matches!(heard.last(), Some(Event::Ended(_))) && Instant::now() < deadline {
+        match events.try_recv() {
+            Ok(event) => heard.push(event),
+            Err(_) => thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    assert_eq!(heard.last(), Some(&Event::Ended(Ended::Replaced)));
+    assert!(
+        heard.len() <= network::events::MOST_WAITING + 1,
+        "{} waited",
+        heard.len()
+    );
 }

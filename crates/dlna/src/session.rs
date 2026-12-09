@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use network::events::{Events, Receiver};
 use network::{Accepted, lock};
 
 use crate::device::{Device, Service};
@@ -129,7 +129,7 @@ struct State {
 struct Inner {
     device: Device,
     state: Mutex<State>,
-    events: UnboundedSender<Event>,
+    events: Events<Event>,
     /// Where its events come, without the service's own part.
     callback: String,
     /// Once it's over, by our hand or not; what ends it after isn't news.
@@ -265,9 +265,7 @@ impl Inner {
         let before = state.status.clone();
         change(&mut state.status);
         if state.status != before {
-            let _ = self
-                .events
-                .unbounded_send(Event::Status(state.status.clone()));
+            self.events.send(Event::Status(state.status.clone()));
         }
     }
 
@@ -281,7 +279,7 @@ impl Inner {
         change(&mut volume);
         if state.volume != Some(volume) {
             state.volume = Some(volume);
-            let _ = self.events.unbounded_send(Event::Volume(volume));
+            self.events.send(Event::Volume(volume));
         }
     }
 
@@ -596,7 +594,8 @@ impl Inner {
         }
         self.state().ended = Some(why);
         log::info!("dlna: the session ended: {why:?}");
-        let _ = self.events.unbounded_send(Event::Ended(why));
+        // However much it said that isn't read yet.
+        self.events.last(Event::Ended(why));
     }
 }
 
@@ -709,7 +708,7 @@ pub struct Session {
 impl Session {
     /// Start one with `device`: its events subscribed to where it has
     /// them, and asked where it is from now on.
-    pub fn connect(device: &Device) -> Result<(Self, UnboundedReceiver<Event>)> {
+    pub fn connect(device: &Device) -> Result<(Self, Receiver<Event>)> {
         let control = Url::parse(&device.av_transport.control).ok_or_else(|| {
             Error::protocol(format!("a control URL {:?}", device.av_transport.control))
         })?;
@@ -721,7 +720,7 @@ impl Session {
         // Events come to the address the renderer is reached from.
         let listener = TcpListener::bind(http::local_address_towards(remote)?)?;
         let listening = listener.local_addr()?;
-        let (events, receiver) = unbounded();
+        let (events, receiver) = network::events::events();
         let (polling, wake) = mpsc::channel();
         let inner = Arc::new(Inner {
             device: device.clone(),

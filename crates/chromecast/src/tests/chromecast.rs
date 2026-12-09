@@ -4,7 +4,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use futures_channel::mpsc::UnboundedReceiver;
+use network::events::Receiver;
 use serde_json::{Value, json};
 
 use crate::fake::{FakeDevice, Kind};
@@ -13,7 +13,7 @@ use crate::*;
 
 /// The first event `wanted` picks, waited for up to `wait`.
 fn wait_for_event(
-    events: &mut UnboundedReceiver<Event>,
+    events: &mut Receiver<Event>,
     wait: Duration,
     mut wanted: impl FnMut(&Event) -> bool,
 ) -> Option<Event> {
@@ -28,7 +28,7 @@ fn wait_for_event(
     None
 }
 
-fn ended(events: &mut UnboundedReceiver<Event>, wait: Duration) -> Option<Ended> {
+fn ended(events: &mut Receiver<Event>, wait: Duration) -> Option<Ended> {
     match wait_for_event(events, wait, |event| matches!(event, Event::Ended(_))) {
         Some(Event::Ended(why)) => Some(why),
         _ => None,
@@ -54,7 +54,7 @@ fn film() -> Media {
 }
 
 /// A session to a fake TV with the film loaded.
-fn casting() -> (FakeDevice, Session, UnboundedReceiver<Event>) {
+fn casting() -> (FakeDevice, Session, Receiver<Event>) {
     let fake = FakeDevice::start(Kind::Tv);
     let (session, events) = Session::connect(&fake.device()).unwrap();
     session.load(&film(), &Load::default()).unwrap();
@@ -370,4 +370,51 @@ fn a_speaker_takes_a_cast_too() {
         session.load(&song, &Load::default()).unwrap().state,
         PlayerState::Playing
     );
+}
+
+/// However much the device says that isn't read, a few events wait at
+/// most, and how the cast ended still comes, last.
+#[test]
+fn how_a_cast_ended_comes_last_however_much_waits_unread() {
+    let (fake, session, mut events) = casting();
+    let ours = fake.state().app.as_ref().unwrap().session.clone();
+    let at = |level: f64| {
+        json!({
+            "type": "RECEIVER_STATUS",
+            "requestId": 0,
+            "status": {
+                "applications": [{"sessionId": ours}],
+                "volume": {"level": level, "muted": false},
+            },
+        })
+    };
+    for thousandths in 1..=200 {
+        fake.say(RECEIVER, &at(f64::from(thousandths) / 1000.0));
+    }
+    let taken_in = || {
+        session
+            .volume()
+            .is_some_and(|volume| (volume.level - 0.2).abs() < 1e-6)
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !taken_in() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(taken_in(), "every volume taken in, none read");
+    fake.close_app();
+    // Read once it's over, none read before to make room.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !matches!(session.status(), Err(Error::Ended)) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(100));
+    let mut heard = Vec::new();
+    while !matches!(heard.last(), Some(Event::Ended(_))) && Instant::now() < deadline {
+        match events.try_recv() {
+            Ok(event) => heard.push(event),
+            Err(_) => thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    assert_eq!(heard.last(), Some(&Event::Ended(Ended::Stopped)));
+    assert_eq!(heard.len(), network::events::MOST_WAITING + 1);
 }

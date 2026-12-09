@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use network::events::Events;
 use network::lock;
 use plist::{Dictionary, Value};
 
@@ -21,6 +21,7 @@ use crate::channel::{Keys, Sealed};
 use crate::connection::{Connection, REPLY_TIMEOUT, Request};
 use crate::device::{Device, Pairing};
 use crate::error::{Error, Result};
+use crate::hex::uuid;
 use crate::message::{Message, Reader};
 use crate::pairing::Credentials;
 use crate::property_list;
@@ -100,7 +101,7 @@ pub(crate) struct Control {
     threads: Vec<JoinHandle<()>>,
     /// To unblock the event thread.
     event_stream: Option<TcpStream>,
-    pub events: UnboundedSender<Event>,
+    pub events: Events<Event>,
     /// Who the session is to the receiver: SETUP's `sessionUUID`, which
     /// each command says too.
     pub session_uuid: String,
@@ -116,7 +117,7 @@ impl Control {
     pub fn connect(
         device: &Device,
         credentials: Option<&Credentials>,
-    ) -> Result<(Self, UnboundedReceiver<Event>)> {
+    ) -> Result<(Self, network::events::Receiver<Event>)> {
         let mut connection = Connection::open(&device.addresses)?;
         let secret = match (credentials, device.pairing()) {
             (Some(credentials), _) => Some(connection.verify(credentials)?),
@@ -130,7 +131,7 @@ impl Control {
         let stop = Arc::new(AtomicBool::new(false));
         let timing = UdpSocket::bind((connection.local, 0))?;
         let timing_port = timing.local_addr()?.port();
-        let (events, receiver) = unbounded();
+        let (events, receiver) = network::events::events();
         let (answer_to, answers) = mpsc::sync_channel(MOST_ANSWERS);
         let control = Self {
             remote: connection.remote,
@@ -147,7 +148,7 @@ impl Control {
             gone: Arc::default(),
             event_stream: None,
             events,
-            session_uuid: session_uuid(),
+            session_uuid: uuid(),
             answers,
             answer_to: Some(answer_to),
         };
@@ -360,10 +361,11 @@ impl Drop for Control {
     }
 }
 
-/// Say the receiver went away or ended the session.
-fn went(gone: &AtomicBool, events: &UnboundedSender<Event>) {
+/// Say the receiver went away or ended the session, once, as both the
+/// keepalive and the event connection may find it.
+fn went(gone: &AtomicBool, events: &Events<Event>) {
     gone.store(true, Ordering::Relaxed);
-    let _ = events.unbounded_send(Event::Gone);
+    events.last(Event::Gone);
 }
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<JoinHandle<()>> {
@@ -373,20 +375,6 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<JoinHandle<
 /// A number from a property list.
 pub(crate) fn unsigned(value: Option<&Value>) -> Option<u64> {
     value?.as_unsigned_integer()
-}
-
-/// A random UUID, upper case.
-fn session_uuid() -> String {
-    let bytes: [u8; 16] = rand::random();
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
 }
 
 /// Answer the receiver's clock requests until stopped.
@@ -434,7 +422,7 @@ pub(crate) fn command_in(body: &[u8]) -> Option<Dictionary> {
 struct Listening<'a> {
     stop: &'a AtomicBool,
     gone: &'a AtomicBool,
-    events: &'a UnboundedSender<Event>,
+    events: &'a Events<Event>,
     answers: Option<&'a SyncSender<Dictionary>>,
 }
 

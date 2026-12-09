@@ -33,7 +33,7 @@ use ::dlna::{
     Browser, Capability, Ended, Event, Fault, Found, Kind, Media, TransportState, Volume,
 };
 use futures::StreamExt as _;
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::mpsc::Receiver;
 use parking_lot::Mutex;
 use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, UHD, VideoCodec};
 
@@ -157,7 +157,7 @@ impl DlnaTarget {
         Self::with(browser, found)
     }
 
-    fn with(browser: Browser, found: UnboundedReceiver<Found>) -> Self {
+    fn with(browser: Browser, found: Receiver<Found>) -> Self {
         let known = Arc::new(Mutex::new(Known::default()));
         let learning = Arc::clone(&known);
         // Asking a renderer waits on the network, so it's done apart, as
@@ -177,7 +177,7 @@ impl DlnaTarget {
 }
 
 /// Ask each renderer found what it plays.
-async fn learn(mut found: UnboundedReceiver<Found>, known: &Arc<Mutex<Known>>) {
+async fn learn(mut found: Receiver<Found>, known: &Arc<Mutex<Known>>) {
     while let Some(found) = found.next().await {
         match found {
             Found::Added(device) | Found::Changed(device) => ask(device, known),

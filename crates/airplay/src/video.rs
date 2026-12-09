@@ -5,13 +5,14 @@
 //! that refuses the stream is told with `/play`, driven with `/rate`,
 //! `/scrub` and `/stop`, and asked with `/playback-info`.
 
-use futures_channel::mpsc::UnboundedReceiver;
+use network::events::Receiver;
 use plist::{Dictionary, Value};
 
 use crate::audio::volume_db;
 use crate::connection::{Connection, Request};
 use crate::device::Device;
 use crate::error::{Error, Result};
+use crate::hex::uuid;
 use crate::pairing::Credentials;
 use crate::session::{Control, Event, Sender, command_body, unsigned};
 
@@ -93,7 +94,7 @@ impl VideoSession {
         device: &Device,
         credentials: Option<&Credentials>,
         sender: &Sender,
-    ) -> Result<(Self, UnboundedReceiver<Event>)> {
+    ) -> Result<(Self, Receiver<Event>)> {
         if !device.shows_video() {
             return Err(Error::protocol("it doesn't show video"));
         }
@@ -478,19 +479,6 @@ fn read_queue_info(info: &Dictionary, item: &str) -> PlaybackInfo {
         position,
         duration,
     }
-}
-
-fn uuid() -> String {
-    let bytes: [u8; 16] = rand::random();
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
 }
 
 #[cfg(test)]

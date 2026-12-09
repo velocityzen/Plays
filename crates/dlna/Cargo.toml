@@ -15,7 +15,6 @@ workspace = true
 fake = []
 
 [dependencies]
-futures-channel = { workspace = true }
 if-addrs = { workspace = true }
 log = { workspace = true }
 network = { workspace = true }

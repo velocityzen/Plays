@@ -12,6 +12,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::crypto::{self, message_nonce};
 use crate::error::{Error, Result};
+use crate::hex::{hex, unhex, uuid};
 use crate::srp::{self, Group};
 use crate::tlv8::{Tag, Tlv};
 
@@ -82,34 +83,6 @@ impl fmt::Debug for Credentials {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-        .collect()
-}
-
-/// A pairing id: random, as a UUID is written.
-fn new_id() -> String {
-    let bytes: [u8; 16] = rand::random();
-    let hex = hex(&bytes).to_uppercase();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
-}
-
 /// A received message, checked to be the step expected and not an error;
 /// `refused` is what failing to authenticate means at this step.
 fn received(bytes: &[u8], state: u8, refused: Error) -> Result<Tlv> {
@@ -176,7 +149,7 @@ impl Setup {
             transient,
             client: srp::Client::new(Group::pairing(), &rand::random::<[u8; 32]>()),
             session: None,
-            id: new_id(),
+            id: uuid(),
             signing: SigningKey::from_bytes(&rand::random()),
         }
     }

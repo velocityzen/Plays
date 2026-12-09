@@ -14,6 +14,7 @@ mod device;
 mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+mod hex;
 mod message;
 mod pairing;
 mod property_list;

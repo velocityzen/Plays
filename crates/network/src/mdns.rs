@@ -13,10 +13,10 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use futures_channel::mpsc::{Receiver, Sender, channel};
 use mdns_sd::{ServiceDaemon, ServiceEvent, instance_name_unescaped};
 
-use crate::{Found, lock};
+use crate::events::{Events, Receiver, events};
+use crate::{Found, claimed, lock};
 
 /// The most records of a type kept: past it, the one resolved longest ago
 /// makes room for a new one, so a network sending without end can't fill
@@ -27,9 +27,6 @@ const MOST_KEPT: usize = 256;
 /// there are left out, so one host claiming many can't fill the room
 /// other devices need.
 const MOST_AT_ONE: usize = 16;
-/// The most news of what was found kept waiting to be read: past it, more
-/// is let go, as `devices` says how they are.
-const MOST_WAITING: usize = 64;
 
 /// A service record as mDNS gives it, resolved.
 #[derive(Clone, PartialEq, Debug)]
@@ -112,12 +109,6 @@ impl<P: Protocol> Default for Directory<P> {
             claims: HashMap::new(),
         }
     }
-}
-
-/// What a device claiming `id` at `address`, as another heard of first
-/// does, is kept as.
-pub fn claimed(id: &str, address: IpAddr) -> String {
-    format!("{id} at {address}")
 }
 
 /// The records of one id at addresses they share, as `SERVICES` orders
@@ -348,7 +339,9 @@ impl<P: Protocol> Browser<P> {
     /// it's read.
     pub fn start() -> Result<Started<P>, Error> {
         let daemon = ServiceDaemon::new().map_err(Error::Mdns)?;
-        let (sender, receiver) = news();
+        // Past the most waiting, news is let go of, as `devices` says how
+        // they are.
+        let (sender, receiver) = events();
         // Dropped partway, it stops what it started.
         let mut browser = Self {
             daemon,
@@ -358,7 +351,7 @@ impl<P: Protocol> Browser<P> {
         for (service, kind) in P::SERVICES.iter().enumerate() {
             let events = browser.daemon.browse(kind).map_err(Error::Mdns)?;
             let directory = Arc::clone(&browser.directory);
-            let mut sender = sender.clone();
+            let sender = sender.clone();
             // `chromecast browse`, or with more than one type, `airplay
             // browse _raop._tcp.local.`.
             let name = match P::SERVICES {
@@ -367,7 +360,7 @@ impl<P: Protocol> Browser<P> {
             };
             let thread = thread::Builder::new()
                 .name(name)
-                .spawn(move || watch(events.iter(), service, &directory, &mut sender))
+                .spawn(move || watch(events.iter(), service, &directory, &sender))
                 .map_err(Error::Io)?;
             browser.threads.push(thread);
         }
@@ -390,19 +383,13 @@ impl<P: Protocol> Drop for Browser<P> {
     }
 }
 
-/// The channel news of what's found goes over, up to `MOST_WAITING` of it
-/// waiting.
-fn news<D>() -> (Sender<Found<D>>, Receiver<Found<D>>) {
-    channel(MOST_WAITING)
-}
-
 /// Keep `directory` as `events` of the `service`th type say, till they
 /// end, telling `sender` what's found.
 fn watch<P: Protocol>(
     events: impl IntoIterator<Item = ServiceEvent>,
     service: usize,
     directory: &Mutex<Directory<P>>,
-    sender: &mut Sender<Found<P::Device>>,
+    sender: &Events<Found<P::Device>>,
 ) {
     for event in events {
         let found = match event {
@@ -430,8 +417,7 @@ fn watch<P: Protocol>(
         };
         for found in found {
             log::debug!("{}: {found:?}", P::NAME);
-            // Let go if it isn't read.
-            let _ = sender.try_send(found);
+            sender.send(found);
         }
     }
 }
