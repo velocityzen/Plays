@@ -6147,7 +6147,7 @@ end
 ---@class plays.block.playback.go_to_chapter.Args: plays.Block.playback.go_to_chapter.Args, plays.OnBlock
 
 ---@class plays.Block.playback.play_file.Args
----@field path string The file's path. From where the script runs, or from `~`.
+---@field path string The file's full path, or its file:// URL. From where the script runs, or from `~`.
 
 ---@class plays.block.playback.play_file.Args: plays.Block.playback.play_file.Args, plays.OnBlock
 
@@ -6167,7 +6167,7 @@ end
 ---@class plays.window.playback.go_to_chapter.Args: plays.Window.playback.go_to_chapter.Args, plays.OnWindow
 
 ---@class plays.Window.playback.play_file.Args
----@field path string The file's path. From where the script runs, or from `~`.
+---@field path string The file's full path, or its file:// URL. From where the script runs, or from `~`.
 
 ---@class plays.window.playback.play_file.Args: plays.Window.playback.play_file.Args, plays.OnWindow
 
@@ -6183,7 +6183,7 @@ end
 ---@field number integer Which chapter, from 1. At least 1.
 
 ---@class plays.app.playback.play_file.Args
----@field path string The file's path. From where the script runs, or from `~`.
+---@field path string The file's full path, or its file:// URL. From where the script runs, or from `~`.
 
 ---@class plays.app.playback.set_speed.Args
 ---@field speed number How fast: 1 at its own speed, 2 twice as fast, 0.5 half. From 0.25 to 4.

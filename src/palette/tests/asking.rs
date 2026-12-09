@@ -1,3 +1,7 @@
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+
 use super::*;
 use crate::palette::lookup::tests::{Told, window};
 
@@ -273,4 +277,22 @@ fn every_argument_given_or_asked_is_all_it_takes() {
     let time = json!({"time": 5}).as_object().unwrap().clone();
     assert!(all_asked(seek, &time, &[]));
     assert!(all_asked(api::find("app.quit").unwrap(), &Map::new(), &[]));
+}
+
+/// Play File Instead picks from the files in the block's folder, by their
+/// names, the one playing picked, each given whole: one whose name isn't
+/// UTF-8 by its file:// URL, any other by itself.
+#[test]
+fn a_file_to_play_instead_is_picked_from_the_folder_and_given_whole() {
+    let odd = PathBuf::from(OsStr::from_bytes(b"/m\xff/a\xfe.mkv"));
+    let plain = PathBuf::from("/m/b.mkv");
+    let mut told = Told::default();
+    told.folder = (vec![odd.clone(), plain], Some(odd));
+    let question = first("block.playback.play_file", Value::Null, &mut told).unwrap();
+    assert_eq!(question.prompt, "File");
+    let files = chosen(question);
+    assert_eq!(labels(&files), ["a\u{fffd}.mkv", "b.mkv"]);
+    assert_eq!(current(&files), ["a\u{fffd}.mkv"]);
+    assert_eq!(files[0].args["path"], json!("file:///m%FF/a%FE.mkv"));
+    assert_eq!(files[1].args["path"], json!("/m/b.mkv"));
 }

@@ -205,7 +205,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 - Acts on a block.
 - Arguments:
-  - `path` (text): The file's path.
+  - `path` (text): The file's full path, or its file:// URL.
 - Returns: nothing.
 - Events: [`block.playback.opened`](#blockplaybackopened), [`block.playback.playing`](#blockplaybackplaying).
 
@@ -432,7 +432,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 - Acts on every block in a window.
 - Arguments:
-  - `path` (text): The file's path.
+  - `path` (text): The file's full path, or its file:// URL.
 - Returns: nothing.
 - Events: [`block.playback.opened`](#blockplaybackopened), [`block.playback.playing`](#blockplaybackplaying).
 
@@ -652,7 +652,7 @@ A cue is a block reaching a time or a frame: `block.<block>.position@120.5s`, or
 
 - Acts on every block in every window.
 - Arguments:
-  - `path` (text): The file's path.
+  - `path` (text): The file's full path, or its file:// URL.
 - Returns: nothing.
 - Events: [`block.playback.opened`](#blockplaybackopened), [`block.playback.playing`](#blockplaybackplaying).
 

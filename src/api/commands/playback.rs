@@ -15,6 +15,7 @@ use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
 use crate::block::Block;
+use crate::files;
 use crate::media::tempo::{MAX_SPEED, MIN_SPEED};
 use crate::player_window::all::{self, Players};
 use crate::settings::{Save, Settings};
@@ -756,7 +757,12 @@ const CHAPTER: &[Arg] = &[Arg::required(
 )];
 
 /// A file to play instead.
-const FILE: &[Arg] = &[Arg::required("path", Kind::Text, "The file's path.").path()];
+const FILE: &[Arg] = &[Arg::required(
+    "path",
+    Kind::Text,
+    "The file's full path, or its file:// URL.",
+)
+.path()];
 
 #[derive(Deserialize)]
 struct Speed {
@@ -788,14 +794,16 @@ struct Seek {
 
 #[derive(Deserialize)]
 struct PlayFile {
-    path: PathBuf,
+    path: String,
 }
 
-/// The full path of the file `args` name.
+/// The full path of the file `args` name, by itself or by its file://
+/// URL, as one whose name isn't UTF-8 is named (`files::address`).
 fn file(args: Args) -> Result<PathBuf, Error> {
-    let PlayFile { path } = args.read()?;
+    let PlayFile { path: given } = args.read()?;
+    let path = files::addressed(&given);
     if !path.is_absolute() {
-        let why = format!("{}: give a file's full path", path.display());
+        let why = format!("{given}: give a file's full path");
         return Err(Error::bad_args(args.command, why));
     }
     Ok(path)

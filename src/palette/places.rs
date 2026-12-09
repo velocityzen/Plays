@@ -164,7 +164,7 @@ fn in_folder(window: &Target, lookup: &dyn Lookup) -> Vec<Place> {
                 files::name(&file),
                 invocation(
                     "block.playback.play_file",
-                    json!({"path": file}),
+                    json!({"path": files::address(&file)}),
                     window.clone(),
                 ),
             )

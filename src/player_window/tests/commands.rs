@@ -241,6 +241,61 @@ fn play_file_instead_plays_another_in_the_block_as_this_one_was(cx: &mut TestApp
     );
 }
 
+/// Play File Instead takes a file by its file:// URL, as Plays names one
+/// whose name isn't UTF-8, and plays that file, by its name whole; a URL
+/// of anything but a file it refuses, as a path that isn't full.
+#[gpui::test]
+fn play_file_instead_takes_a_file_by_its_url_its_name_whole(cx: &mut TestAppContext) {
+    use std::os::unix::ffi::OsStrExt;
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    let block = blocks(window, &cx)[0].clone();
+    let plays = |cx: &mut VisualTestContext, file: &std::path::Path| {
+        wait_until(cx, |cx| {
+            block.read_with(cx, |view, _| view.file() == Some(file))
+        })
+    };
+
+    let opus = fixture("clip-opus.mkv");
+    let url = url::Url::from_file_path(&opus).unwrap().to_string();
+    let run = run_on(
+        &mut cx,
+        &block,
+        "block.playback.play_file",
+        json!({"path": url}),
+    );
+    assert_eq!(run.map(|_| ()), Ok(()));
+    assert!(plays(&mut cx, &opus), "it plays the file its URL names");
+
+    let odd = opus.with_file_name(std::ffi::OsStr::from_bytes(b"clip\xff.mkv"));
+    let whole = crate::files::address(&odd);
+    assert!(whole.starts_with("file:///"), "{whole}");
+    let run = run_on(
+        &mut cx,
+        &block,
+        "block.playback.play_file",
+        json!({"path": whole}),
+    );
+    assert_eq!(run.map(|_| ()), Ok(()));
+    assert!(plays(&mut cx, &odd), "by its name whole");
+    let noted = cx.update(|_, cx| recents::FILES.list(cx));
+    assert_eq!(noted[0], whole, "noted by it too");
+
+    let elsewhere = run_on(
+        &mut cx,
+        &block,
+        "block.playback.play_file",
+        json!({"path": "https://example.com/a.mkv"}),
+    );
+    assert_eq!(
+        elsewhere,
+        Err(Error::bad_args(
+            "block.playback.play_file",
+            "https://example.com/a.mkv: give a file's full path"
+        ))
+    );
+}
+
 #[gpui::test]
 fn tracks_are_picked_by_number_and_subtitles_by_none_too(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);

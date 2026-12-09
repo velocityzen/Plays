@@ -252,14 +252,16 @@ fn tracks(kind: &str, none: Option<&'static str>, on: &mut On) -> Vec<Choice> {
     off.into_iter().chain(listed).collect()
 }
 
-/// The media files in the front block's folder, the one it plays picked.
+/// The media files in the front block's folder, the one it plays picked,
+/// each named whole (`files::address`).
 fn folder_files(on: &mut On) -> Vec<Choice> {
     let (files, playing) = on.lookup.folder_files(on.window);
     files
         .into_iter()
         .map(|file| {
             let current = playing.as_ref() == Some(&file);
-            Choice::new(files::name(&file), json!({ "path": file })).current(current)
+            let path = files::address(&file);
+            Choice::new(files::name(&file), json!({ "path": path })).current(current)
         })
         .collect()
 }

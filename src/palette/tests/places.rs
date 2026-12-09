@@ -1,5 +1,7 @@
 //! Go to… (⌘P): what it lists, finding a place, and where Return goes.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use gpui::{Modifiers, Pixels, TestAppContext, VisualTestContext, px};
@@ -772,4 +774,46 @@ fn a_recent_file_whose_name_isnt_utf8_is_listed_by_name_and_opened_whole() {
         .in_window("w1")
         .from(Source::Palette);
     assert_eq!(recent[0].run, opened);
+}
+
+/// A file in the folder whose name isn't UTF-8 is listed by its name, as
+/// near as text comes, and played or added by what names it whole; one
+/// whose name is, by itself.
+#[test]
+fn a_file_in_the_folder_whose_name_isnt_utf8_is_listed_by_name_and_played_whole() {
+    let odd = PathBuf::from(OsStr::from_bytes(b"/m\xff/a\xfe.mkv"));
+    let like = PathBuf::from("/m\u{fffd}/a\u{fffd}.mkv");
+    let mut told = Told::default();
+    told.folder = (vec![odd.clone(), like.clone()], Some(odd));
+    let places = super::places(&window("w1"), &mut told);
+    let folder: Vec<_> = places
+        .iter()
+        .filter(|place| place.kind == Kind::InFolder)
+        .collect();
+    let labels: Vec<_> = folder.iter().map(|place| place.label.as_str()).collect();
+    assert_eq!(labels, ["a\u{fffd}.mkv", "a\u{fffd}.mkv"]);
+    assert!(folder[0].current && !folder[1].current);
+    let in_w1 = |command: &str, args: serde_json::Value| {
+        Invocation::new(command)
+            .with_args(args)
+            .in_window("w1")
+            .from(Source::Palette)
+    };
+    let whole = "file:///m%FF/a%FE.mkv";
+    assert_eq!(
+        folder[0].run,
+        in_w1("block.playback.play_file", json!({"path": whole}))
+    );
+    assert_eq!(
+        folder[0].added,
+        Some(in_w1(
+            "app.open",
+            json!({"urls": [whole], "several_files": "together"})
+        ))
+    );
+    let itself = "/m\u{fffd}/a\u{fffd}.mkv";
+    assert_eq!(
+        folder[1].run,
+        in_w1("block.playback.play_file", json!({"path": itself}))
+    );
 }
