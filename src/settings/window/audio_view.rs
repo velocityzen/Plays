@@ -10,6 +10,7 @@ use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::api::commands::output;
+use crate::app::outputs::{self, SYSTEM_DEFAULT};
 use crate::app::{AudioEngine, Route};
 use crate::player_window::screen_speakers;
 use crate::screens;
@@ -163,7 +164,7 @@ fn device_picker(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let name = s.audio_output.device.as_ref().map_or_else(
-        || SharedString::from("System default"),
+        || SharedString::from(SYSTEM_DEFAULT),
         |d| d.name.clone().into(),
     );
     Popover::new(
@@ -184,32 +185,26 @@ fn device_picker(
     .into_any_element()
 }
 
-/// "System default", every output connected, and the one picked if it
+/// System Default, every output connected, and the one picked if it
 /// isn't.
 fn device_menu(s: &Settings, theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
-    let picked = s.audio_output.device.clone();
-    let mut choices: Vec<(Option<AudioDevice>, Option<&'static str>)> = vec![(None, None)];
-    choices.extend(AudioEngine::devices(cx).iter().map(|device| {
-        let device = AudioDevice {
-            id: device.id.clone(),
-            name: device.name.clone(),
-        };
-        (Some(device), None)
-    }));
-    if let Some(device) = &picked
-        && !choices
-            .iter()
-            .any(|(choice, _)| choice.as_ref().is_some_and(|c| c.id == device.id))
-    {
-        choices.push((Some(device.clone()), Some("Not connected")));
-    }
+    let picked = s.audio_output.device.as_ref();
+    let mut choices: Vec<(Option<AudioDevice>, bool, Option<&'static str>)> =
+        vec![(None, picked.is_none(), None)];
+    choices.extend(
+        outputs::outputs(AudioEngine::devices(cx), picked, None)
+            .into_iter()
+            .map(|listed| {
+                let note = listed.note();
+                (Some(listed.device), listed.checked, note)
+            }),
+    );
     let rows = choices
         .into_iter()
         .enumerate()
-        .map(|(ix, (device, detail))| {
-            let checked = device.as_ref().map(|d| &d.id) == picked.as_ref().map(|d| &d.id);
+        .map(|(ix, (device, checked, detail))| {
             let label = device.as_ref().map_or_else(
-                || SharedString::from("System default"),
+                || SharedString::from(SYSTEM_DEFAULT),
                 |d| d.name.clone().into(),
             );
             MenuRow::new(ix, label)

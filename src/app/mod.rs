@@ -10,6 +10,7 @@ pub mod default_player;
 mod history;
 mod keymap;
 mod menus;
+pub mod outputs;
 #[cfg(feature = "smoke")]
 pub mod smoke;
 mod speakers;

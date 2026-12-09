@@ -15,6 +15,7 @@ use super::block_view::BlockView;
 use super::cast::cast_to;
 use super::controls_view::BlockControlsView;
 use crate::api::commands::{output, window as windows};
+use crate::app::outputs::{self, SYSTEM_DEFAULT};
 use crate::app::{AudioEngine, airplay_id, output_kind};
 use crate::cast::{Casting, Device, Phase, Protocol, Shows};
 use crate::media::decoder::MediaInfo;
@@ -28,8 +29,6 @@ use crate::ui::theme::text::TextStyle;
 
 /// What a Bluetooth output says it is.
 const BLUETOOTH: &str = "Bluetooth";
-/// What the speakers of the screen a block's window follows say.
-const FOLLOWS_SCREEN: &str = "Follows the screen";
 
 impl BlockView {
     /// Close the menu, and cast to `device` (`cast.to`), or play here again
@@ -141,12 +140,7 @@ fn choices(block: &Block, info: Option<&MediaInfo>, window: &Window, cx: &App) -
     // Until the file says, it may well have sound.
     let has_audio = info.is_none_or(|info| info.has_audio);
     let has_video = info.is_some_and(|info| info.has_video);
-    let mut devices = Casting::devices_for(cx, has_audio);
-    if let Some(casting) = block.casting()
-        && !devices.iter().any(|device| device.is(casting))
-    {
-        devices.push(casting.clone());
-    }
+    let devices = outputs::devices(Casting::devices_for(cx, has_audio), block.casting());
     // Numbered among them all, in both lists.
     let (video, sound) = devices
         .into_iter()
@@ -290,7 +284,7 @@ fn render_audio_on(
     let own = block.sound.clone().filter(|_| casting.is_none());
     let screen = (block.screen_sound.clone()).filter(|_| casting.is_none() && own.is_none());
     let app = cx.global::<Settings>().audio_output.device.as_ref();
-    let app = app.map_or_else(|| "System Default".to_owned(), |app| app.name.clone());
+    let app = app.map_or_else(|| SYSTEM_DEFAULT.to_owned(), |app| app.name.clone());
     let same = casting.is_none() && own.is_none() && screen.is_none();
     let mut rows = vec![sound_row(
         MenuRow::new("sound-app", output::SAME_AS_APP).detail(
@@ -303,17 +297,23 @@ fn render_audio_on(
         same,
         cx,
     )];
-    let missing = own
-        .clone()
-        .filter(|own| !outputs.iter().any(|output| output.id == own.id));
     let mut cast_listed = false;
-    for (i, output) in outputs.into_iter().enumerate() {
+    for (i, listed) in outputs::outputs(&outputs, own.as_ref(), screen.as_ref())
+        .into_iter()
+        .enumerate()
+    {
+        let note = listed.note();
+        let Some(output) = listed.connected else {
+            // Picked, and listed last, while it isn't connected.
+            let row = MenuRow::new("sound-missing", listed.device.name.clone())
+                .detail(div().text_xs().children(note));
+            rows.push(sound_row(row, Some(listed.device), true, cx));
+            continue;
+        };
         let cast_here = casting
             .as_ref()
             .is_some_and(|cast| is_cast_to(&output.id, cast));
         cast_listed |= cast_here;
-        let follows = screen.as_ref().is_some_and(|screen| screen.id == output.id);
-        let checked = cast_here || follows || own.as_ref().is_some_and(|own| own.id == output.id);
         let mut row = MenuRow::new(
             ElementId::Name(format!("sound-{i}").into()),
             output.name.clone(),
@@ -321,12 +321,12 @@ fn render_audio_on(
         // As the devices say theirs: a speaker also cast to, with DLNA
         // say, is told apart. The screen's speakers its window follows
         // say so instead.
-        if follows {
+        if let Some(note) = note {
             row = row.detail(
                 div()
                     .debug_selector(move || format!("sound-{i}-follows"))
                     .text_xs()
-                    .child(FOLLOWS_SCREEN),
+                    .child(note),
             );
         } else if let Some(kind) = says(&output) {
             row = row.detail(
@@ -336,16 +336,12 @@ fn render_audio_on(
                     .child(kind),
             );
         }
-        let device = AudioDevice {
-            id: output.id,
-            name: output.name,
-        };
-        rows.push(sound_row(row, Some(device), checked, cx));
-    }
-    if let Some(device) = missing {
-        let row = MenuRow::new("sound-missing", device.name.clone())
-            .detail(div().text_xs().child("Not connected"));
-        rows.push(sound_row(row, Some(device), true, cx));
+        rows.push(sound_row(
+            row,
+            Some(listed.device),
+            cast_here || listed.checked,
+            cx,
+        ));
     }
     for (i, device) in devices {
         let checked = casting.as_ref().is_some_and(|cast| cast.is(&device));

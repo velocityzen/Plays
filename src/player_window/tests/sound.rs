@@ -270,6 +270,11 @@ fn a_block_plays_through_an_output_of_its_own(cx: &mut TestAppContext) {
     connected(&[("desk", "Desk")], &mut cx);
     click(&mut cx, "cast");
     assert!(checked(&mut cx, "sound-missing"));
+    assert_eq!(
+        said_in(&mut cx, "sound-missing"),
+        ["✓", "TV", crate::app::outputs::NOT_CONNECTED],
+        "as Audio → Block Output Device says"
+    );
     click(&mut cx, "cast");
     connected(&[("desk", "Desk"), ("tv", "TV")], &mut cx);
 
@@ -683,6 +688,11 @@ fn a_blocks_menu_checks_the_speakers_its_window_follows(cx: &mut TestAppContext)
     drag(studio, &mut cx);
     click(&mut cx, "cast");
     assert!(checked(&mut cx, "sound-1") && shows(&mut cx, "sound-1-follows"));
+    assert_eq!(
+        said_in(&mut cx, "sound-1-follows"),
+        [crate::app::outputs::FOLLOWS_SCREEN],
+        "as Audio → Block Output Device says"
+    );
     assert!(!checked(&mut cx, "sound-app") && !checked(&mut cx, "sound-0"));
     assert!(!shows(&mut cx, "sound-0-follows"));
     click(&mut cx, "cast");
@@ -1073,4 +1083,14 @@ fn a_laptops_screen_has_the_laptops_speakers() {
     // Headphones plugged into it, as macOS says.
     devices[0].built_in_speakers = false;
     assert_eq!(of(&laptop, &devices), None);
+}
+
+/// The text painted in what `selector` finds, in the order it's painted.
+fn said_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {
+    let found = find(cx, selector);
+    painted(cx)
+        .into_iter()
+        .filter(|(_, bounds)| found.contains(&bounds.center()))
+        .map(|(text, _)| text.to_string())
+        .collect()
 }

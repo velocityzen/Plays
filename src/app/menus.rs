@@ -16,6 +16,7 @@ use std::time::Duration;
 use gpui::{App, Global, Menu, MenuItem, SystemMenuType};
 use serde_json::{Value, json};
 
+use super::outputs::{self, Output, SYSTEM_DEFAULT};
 use super::speakers::output_kind;
 use super::{AudioEngine, player_windows};
 use crate::api::commands::{block, output, playback, video, window};
@@ -849,13 +850,7 @@ fn screen_menu(outputs: &MenuState) -> Menu {
                 .checked(casting.is_none() && outputs.front == Some(screen.id))
         })
         .collect();
-    let mut devices = outputs.devices.clone();
-    // One that is cast to stays listed while it isn't found.
-    if let Some(casting) = casting
-        && !devices.iter().any(|device| device.is(casting))
-    {
-        devices.push(casting.clone());
-    }
+    let devices = outputs::devices(outputs.devices.clone(), casting);
     if !devices.is_empty() {
         items.push(MenuItem::separator());
     }
@@ -898,14 +893,8 @@ fn told_apart(name: &str, kind: Option<&str>, names: &[&str]) -> String {
 fn output_menu(devices: &[DeviceInfo], picked: Option<&AudioDevice>, outputs: &MenuState) -> Menu {
     let casting = outputs.casting.as_ref();
     let here = casting.is_none();
-    let mut speakers = outputs.speakers.clone();
-    // What it casts to plays its sound, and stays listed while it isn't
-    // found.
-    if let Some(casting) = casting
-        && !speakers.iter().any(|device| device.is(casting))
-    {
-        speakers.push(casting.clone());
-    }
+    // What it casts to plays its sound.
+    let speakers = outputs::devices(outputs.speakers.clone(), casting);
     let names: Vec<&str> = (devices.iter().map(|device| device.name.as_str()))
         .chain(speakers.iter().map(|device| device.name.as_str()))
         .collect();
@@ -914,34 +903,21 @@ fn output_menu(devices: &[DeviceInfo], picked: Option<&AudioDevice>, outputs: &M
         .map(|device| told_apart(&device.name, Some(device.kind.name()), &names))
         .collect();
     let mut items = vec![
-        MenuItem::action("System Default", output::set_device(None))
+        MenuItem::action(SYSTEM_DEFAULT, output::set_device(None))
             .checked(here && picked.is_none()),
         MenuItem::separator(),
     ];
-    items.extend(devices.iter().map(|device| {
-        let checked = here && picked.is_some_and(|picked| picked.id == device.id);
-        let title = told_apart(
-            &device.name,
-            output_kind(&device.id).map(Protocol::name),
-            &names,
-        );
-        let device = AudioDevice {
-            id: device.id.clone(),
-            name: device.name.clone(),
-        };
-        MenuItem::action(title, output::set_device(Some(&device))).checked(checked)
-    }));
-    if let Some(picked) = picked
-        && !devices.iter().any(|device| device.id == picked.id)
-    {
-        items.push(
-            MenuItem::action(
-                format!("{} (Not Connected)", picked.name),
-                output::set_device(Some(picked)),
-            )
-            .checked(here),
-        );
-    }
+    items.extend(
+        outputs::outputs(devices, picked, None)
+            .iter()
+            .map(|listed| {
+                MenuItem::action(
+                    output_title(listed, &names),
+                    output::set_device(Some(&listed.device)),
+                )
+                .checked(here && listed.checked)
+            }),
+    );
     if !speakers.is_empty() {
         items.push(MenuItem::separator());
     }
@@ -970,45 +946,39 @@ fn block_output_menu(
     own: Option<&AudioDevice>,
     follows: Option<&AudioDevice>,
 ) -> Menu {
-    let follows = follows.filter(|_| own.is_none());
+    let listed = outputs::outputs(devices, own, follows);
     let mut items = vec![
         MenuItem::action(output::SAME_AS_APP, output::set_block_device(None))
             .checked(own.is_none() && follows.is_none()),
         MenuItem::separator(),
     ];
     let names: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
-    items.extend(devices.iter().map(|device| {
-        let followed = follows.is_some_and(|follows| follows.id == device.id);
-        let checked = followed || own.is_some_and(|own| own.id == device.id);
-        let title = if followed {
-            format!("{} (Follows the Screen)", device.name)
-        } else {
-            told_apart(
-                &device.name,
-                output_kind(&device.id).map(Protocol::name),
-                &names,
-            )
-        };
-        let device = AudioDevice {
-            id: device.id.clone(),
-            name: device.name.clone(),
-        };
-        MenuItem::action(title, output::set_block_device(Some(&device))).checked(checked)
+    items.extend(listed.iter().map(|listed| {
+        let device = Some(&listed.device);
+        MenuItem::action(
+            output_title(listed, &names),
+            output::set_block_device(device),
+        )
+        .checked(listed.checked)
     }));
-    if let Some(own) = own
-        && !devices.iter().any(|device| device.id == own.id)
-    {
-        items.push(
-            MenuItem::action(
-                format!("{} (Not Connected)", own.name),
-                output::set_block_device(Some(own)),
-            )
-            .checked(true),
-        );
-    }
     Menu {
         name: "Block Output Device".into(),
         items,
+    }
+}
+
+/// What an item for output `listed` is titled, among items called `names`:
+/// its name, and what it says of itself, or the protocol it's reached by
+/// where it's told apart.
+fn output_title(listed: &Output, names: &[&str]) -> String {
+    let name = &listed.device.name;
+    match listed.note() {
+        Some(note) => format!("{name} ({note})"),
+        None => told_apart(
+            name,
+            output_kind(&listed.device.id).map(Protocol::name),
+            names,
+        ),
     }
 }
 
