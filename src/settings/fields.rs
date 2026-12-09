@@ -435,6 +435,12 @@ settings! {
         "Appearance",
         Kind::Choice(|| choices(&BLOCK_FOCUSES)),
     ),
+    MARK_BLOCK_IN_FRONT = (
+        "mark_block_in_front",
+        "Mark block in front",
+        "Appearance",
+        Kind::Toggle
+    ),
     CONTROLS = (
         "controls",
         "Player controls",

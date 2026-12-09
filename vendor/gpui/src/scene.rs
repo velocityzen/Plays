@@ -1422,6 +1422,10 @@ pub struct BackdropStyle {
     /// How strongly the colors around it glow inside its edge and color
     /// the rim.
     pub glow: f32,
+    /// What glows in place of the colors around, as far as its alpha says:
+    /// all of it glows over a clear window too.
+    #[serde(default)]
+    pub glow_color: Hsla,
     /// How far the glow spills outside the element.
     pub halo: Pixels,
     /// How far it covers what's under it.
@@ -1479,6 +1483,7 @@ impl Default for BackdropStyle {
             edge: Pixels::ZERO,
             rim: 0.,
             glow: 0.,
+            glow_color: Hsla::transparent_black(),
             halo: Pixels::ZERO,
             opacity: 1.,
             behind: Behind::Sharp,
@@ -1504,6 +1509,7 @@ pub(crate) struct Backdrop {
     pub shape: Bounds<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
     pub tint: Hsla,
+    pub glow_color: Hsla,
     pub corner_smoothing: f32,
     pub blur: ScaledPixels,
     pub saturation: f32,
@@ -1550,6 +1556,7 @@ impl Backdrop {
             shape: bounds.scale(scale_factor),
             corner_radii: corner_radii.scale(scale_factor),
             tint: style.tint,
+            glow_color: style.glow_color,
             corner_smoothing,
             blur: style.blur.scale(scale_factor),
             saturation: style.saturation,

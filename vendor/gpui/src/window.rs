@@ -3649,6 +3649,7 @@ impl Window {
                     edge: unscale(backdrop.edge),
                     rim: backdrop.rim,
                     glow: backdrop.glow,
+                    glow_color: backdrop.glow_color,
                     halo: unscale(backdrop.halo),
                     opacity: backdrop.opacity,
                     behind: backdrop.behind(),

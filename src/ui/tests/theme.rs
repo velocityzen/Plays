@@ -30,3 +30,34 @@ fn panels_have_whats_behind_a_see_through_window_blurred_or_under_glass_by_their
     assert_eq!(behind(PanelLook::Glow), Some(gpui::Behind::Glass));
     assert_eq!(behind(PanelLook::Tint), Some(gpui::Behind::Blurred));
 }
+
+#[test]
+fn the_front_blocks_name_glows_as_glow_panels_do_in_the_accent_through_no_glass() {
+    let glow = backdrop::for_look(PanelLook::Glow).unwrap();
+    let accent = gpui::hsla(0.6, 0.8, 0.5, 1.);
+    let name = backdrop::front_name(accent);
+    assert_eq!((name.glow, name.edge), (glow.glow, glow.edge));
+    assert!(
+        name.halo > gpui::px(0.) && name.halo < glow.halo,
+        "a halo nearer a line than a panel's: {:?}",
+        name.halo
+    );
+    assert_eq!(name.glow_color, accent);
+    assert_eq!(
+        gpui::BackdropStyle {
+            glow: 0.,
+            glow_color: gpui::Hsla::transparent_black(),
+            halo: gpui::px(0.),
+            edge: gpui::px(0.),
+            ..name
+        },
+        gpui::BackdropStyle::default(),
+        "the picture under it as it is"
+    );
+}
+
+/// How the name of the block in front glows, drawn off screen by the
+/// renderer windows use on macOS (Linux's has the same shaders in WGSL).
+#[cfg(target_os = "macos")]
+#[path = "theme+macos.rs"]
+mod glows;

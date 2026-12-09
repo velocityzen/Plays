@@ -61,6 +61,15 @@ impl Pane for AppearancePane {
                             .on_select(|&v, _, cx| set(&setting::BLOCK_FOCUS, v, cx)),
                     ),
                     row_for(
+                        &setting::MARK_BLOCK_IN_FRONT,
+                        Some(
+                            "Its name glows in the accent color, in a window of several blocks"
+                                .into(),
+                        ),
+                        Switch::new("mark-block-in-front", s.mark_block_in_front)
+                            .on_toggle(|&on, _, cx| set(&setting::MARK_BLOCK_IN_FRONT, on, cx)),
+                    ),
+                    row_for(
                         &setting::CONTROLS,
                         None,
                         Segmented::new("controls", &fields::CONTROLS, s.controls)

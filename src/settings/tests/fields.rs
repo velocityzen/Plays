@@ -114,6 +114,7 @@ fn takes_which_block_has_the_focus_and_how_much_of_a_files_name_shows() {
         FileNames::NoExtension
     );
     assert!(!set("file_details", json!(false)).file_details);
+    assert!(set("mark_block_in_front", json!(true)).mark_block_in_front);
 }
 
 #[test]

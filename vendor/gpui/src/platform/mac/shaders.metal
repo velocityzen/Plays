@@ -2235,9 +2235,12 @@ fragment float4 backdrop_fragment(
   float coverage = saturate(0.5 - sdf);
   float4 around = backdrop_level(BACKDROP_LAST_LEVEL, point, level0, level1, level2,
                                  level3, level4, level5);
-  float3 vivid = backdrop_vivid(backdrop_unmultiplied(around));
-  // Where the window is clear, nothing glows.
-  float lit = around.a;
+  // What glows: the colors around, or the color given in their place.
+  float4 glow_color = hsla_to_rgba(backdrop.glow_color);
+  float3 vivid = mix(backdrop_vivid(backdrop_unmultiplied(around)), glow_color.rgb,
+                     glow_color.a);
+  // Where the window is clear, nothing glows, but the color given.
+  float lit = mix(around.a, 1.0, glow_color.a);
 
   float halo = 0.0;
   if (backdrop.halo > 0.0 && sdf > 0.0) {

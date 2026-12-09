@@ -1,13 +1,17 @@
 //! The header's buttons and names, over blocks in a window of the test's
 //! own, and how much of its names fits.
 
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    BackdropStyle, Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, point, px, size,
+};
 use serde_json::json;
 
 use super::{Shown, Widths, fitting};
 use crate::api::{self, Invocation};
-use crate::settings::{FileNames, Save, Settings};
+use crate::player_window::PlayerWindowHandle;
+use crate::settings::{ControlsVisibility, FileNames, Save, Settings};
 use crate::testing::{self, fixture};
+use crate::ui::theme::{Theme, backdrop};
 
 #[gpui::test]
 fn each_button_says_what_it_does_and_its_keys(cx: &mut TestAppContext) {
@@ -220,4 +224,149 @@ fn its_names_show_as_settings_say_and_give_way_from_there(cx: &mut TestAppContex
     set(&mut cx, FileNames::Off, false);
     let seen = stages(&mut cx, "clip.mp4", "clip");
     assert!(seen.iter().all(|&stage| stage == 4), "{seen:?}");
+}
+
+/// Two blocks, of the files `clip.mp4` and `clip-ip.mkv`, their headers
+/// shown whatever the mouse does; and each block's name, to run commands
+/// on.
+fn two_blocks(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Vec<String> {
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip-ip.mkv")], cx)
+        })
+        .unwrap();
+    let started = testing::wait_until(cx, |cx| testing::all_started(window, 2, cx));
+    assert!(started, "they open");
+    set(cx, |settings| {
+        settings.controls = ControlsVisibility::Always
+    });
+    window
+        .read_with(cx, |player_window, cx| {
+            player_window
+                .players()
+                .iter()
+                .map(|block| block.read(cx).id().to_string())
+                .collect()
+        })
+        .unwrap()
+}
+
+fn set(cx: &mut VisualTestContext, change: impl FnOnce(&mut Settings)) {
+    cx.update(|_, cx| Settings::update(cx, Save::Later, change));
+}
+
+/// Run `command` on the block `name`.
+fn run(cx: &mut VisualTestContext, command: &str, name: &str) {
+    TestAppContext::update(cx, |cx| {
+        api::run(Invocation::new(command).on_block(name), cx)
+    })
+    .unwrap();
+}
+
+/// The names glowing in a color of their own, as drawn now, each as it
+/// reads, and how it glows.
+fn glowing(cx: &mut VisualTestContext) -> Vec<(String, BackdropStyle)> {
+    let lines = testing::painted(cx);
+    cx.update(|window, _| window.painted_backdrops())
+        .into_iter()
+        .filter(|(_, style)| style.glow_color.a > 0. && style.opacity > 0.)
+        .map(|(bounds, style)| {
+            let names: Vec<_> = lines
+                .iter()
+                .filter(|(_, at)| bounds.contains(&at.origin))
+                .map(|(text, _)| text.to_string())
+                .collect();
+            (names.join(" "), style)
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn the_block_in_fronts_name_glows_in_the_accent_and_goes_with_it(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let names = two_blocks(window, &mut cx);
+    let accent = cx.update(|window, cx| Theme::get(window, cx).accent);
+    let glow = backdrop::front_name(accent);
+
+    run(&mut cx, "block.focus", &names[0]);
+    assert_eq!(glowing(&mut cx), [], "none till Settings say");
+    set(&mut cx, |settings| settings.mark_block_in_front = true);
+    assert_eq!(glowing(&mut cx), [("clip.mp4".to_owned(), glow)]);
+    // All round it, not cut to the name, which is cut short where it's
+    // too long, nor to the block.
+    let (backdrops, clips) =
+        cx.update(|window, _| (window.painted_backdrops(), window.painted_backdrop_clips()));
+    let at = backdrops
+        .iter()
+        .position(|(_, style)| style.glow_color.a > 0.)
+        .unwrap();
+    let [shape, drawn, clip] = clips[at];
+    assert!(
+        drawn.left() < shape.left() && drawn.bottom() > shape.bottom(),
+        "its halo: {drawn:?} round {shape:?}"
+    );
+    assert!(
+        clip.contains(&drawn.origin) && clip.contains(&drawn.bottom_right()),
+        "all of it drawn: {drawn:?} in {clip:?}"
+    );
+    run(&mut cx, "block.focus", &names[1]);
+    assert_eq!(
+        glowing(&mut cx),
+        [("clip-ip.mkv".to_owned(), glow)],
+        "the other's, in front now"
+    );
+    // Its name cut short, the name as it shows.
+    set(&mut cx, |settings| {
+        settings.file_names = FileNames::NoExtension
+    });
+    assert_eq!(glowing(&mut cx), [("clip-ip".to_owned(), glow)]);
+}
+
+#[gpui::test]
+fn no_name_glows_off_alone_maximized_unseen_or_nameless(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let names = two_blocks(window, &mut cx);
+    set(&mut cx, |settings| settings.mark_block_in_front = true);
+    run(&mut cx, "block.focus", &names[1]);
+    assert_eq!(glowing(&mut cx).len(), 1, "it glows");
+
+    set(&mut cx, |settings| settings.mark_block_in_front = false);
+    assert_eq!(glowing(&mut cx), [], "unless Settings say");
+    set(&mut cx, |settings| settings.mark_block_in_front = true);
+
+    set(&mut cx, |settings| settings.file_names = FileNames::Off);
+    assert_eq!(glowing(&mut cx), [], "no name to glow");
+    set(&mut cx, |settings| settings.file_names = FileNames::Full);
+
+    // The others hidden, there's one block to see.
+    run(&mut cx, "block.zoom", &names[1]);
+    assert_eq!(glowing(&mut cx), [], "maximized");
+    run(&mut cx, "block.zoom", &names[1]);
+    assert_eq!(glowing(&mut cx).len(), 1, "back among the others");
+
+    // Its header hidden with the controls, the mouse out of the window.
+    set(&mut cx, |settings| {
+        settings.controls = ControlsVisibility::OnHover
+    });
+    cx.simulate_event(MouseExitEvent {
+        position: point(px(-4.), px(-4.)),
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    testing::faded(&mut cx);
+    assert!(!testing::shows(&mut cx, "block-title"), "its header hidden");
+    assert_eq!(glowing(&mut cx), [], "with its header");
+    set(&mut cx, |settings| {
+        settings.controls = ControlsVisibility::Always
+    });
+
+    run(&mut cx, "block.close", &names[0]);
+    let closed = testing::wait_until(&mut cx, |cx| {
+        window
+            .read_with(cx, |player_window, _| player_window.players().len() == 1)
+            .unwrap()
+    });
+    assert!(closed, "the other closes");
+    assert!(testing::shows(&mut cx, "block-title"), "its name shows");
+    assert_eq!(glowing(&mut cx), [], "alone");
 }

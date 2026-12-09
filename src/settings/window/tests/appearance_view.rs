@@ -54,6 +54,25 @@ fn the_block_focus_is_picked(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn marking_the_block_in_front_is_turned_on_and_off(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let marked =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().mark_block_in_front);
+    click(&mut settings, "pane-Appearance");
+    let titled = testing::painted(&mut settings)
+        .iter()
+        .any(|(text, _)| text == "Mark block in front");
+    assert!(titled, "the row titled Mark block in front");
+    assert!(!marked(&mut settings), "off till it's turned on");
+    testing::scroll_to(&mut settings, "mark-block-in-front");
+    click(&mut settings, "mark-block-in-front");
+    assert!(marked(&mut settings));
+    click(&mut settings, "mark-block-in-front");
+    assert!(!marked(&mut settings), "and off again");
+}
+
+#[gpui::test]
 fn an_empty_window_at_launch_and_quitting_with_the_last_are_turned_off_and_on(
     cx: &mut TestAppContext,
 ) {

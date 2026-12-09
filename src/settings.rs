@@ -616,6 +616,9 @@ pub struct Settings {
     /// 0 picks a column count automatically.
     pub columns: u32,
     pub block_focus: BlockFocus,
+    /// In a window of several blocks, the name of the one in front glows
+    /// in the accent color while its top bar shows.
+    pub mark_block_in_front: bool,
     pub controls: ControlsVisibility,
     pub file_names: FileNames,
     /// What the file is, beside its name in a block's top bar: its
@@ -693,6 +696,7 @@ impl Default for Settings {
             languages: Languages::default(),
             columns: 0,
             block_focus: BlockFocus::UnderMouse,
+            mark_block_in_front: false,
             controls: ControlsVisibility::OnHover,
             file_names: FileNames::Full,
             file_details: true,

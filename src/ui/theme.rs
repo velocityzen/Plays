@@ -310,9 +310,24 @@ pub mod overlay {
 /// How panels over the video show it through them, by the look Settings
 /// pick (see `gpui::BackdropStyle`).
 pub mod backdrop {
-    use gpui::{BackdropStyle, Behind, hsla, px};
+    use gpui::{BackdropStyle, Behind, Hsla, hsla, px};
 
     use super::PanelLook;
+
+    /// Round the name of the block in front, among several: the Glow
+    /// look's glow in `accent`, with no glass, the picture under the name
+    /// as it is; its halo no farther than the name is from the top of its
+    /// block, so it's drawn whole.
+    pub fn front_name(accent: Hsla) -> BackdropStyle {
+        let glow = for_look(PanelLook::Glow).unwrap_or_default();
+        BackdropStyle {
+            edge: glow.edge,
+            glow: glow.glow,
+            glow_color: accent,
+            halo: px(10.),
+            ..Default::default()
+        }
+    }
 
     /// The backdrop for a look; none for plain, whose panels are
     /// `overlay::scrim()`. Over a see-through window each has the system do

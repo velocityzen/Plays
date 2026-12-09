@@ -22,7 +22,7 @@ use crate::pip;
 use crate::settings::{FileNames, Settings};
 use crate::ui::components::Button;
 use crate::ui::theme::layout::TRAFFIC_LIGHTS_WIDTH;
-use crate::ui::theme::{Theme, overlay};
+use crate::ui::theme::{Theme, backdrop, overlay};
 
 /// Between the name, where it is in its playlist and what the file is.
 const NAMES_GAP: Rems = Rems(0.5);
@@ -53,6 +53,9 @@ impl BlockHeaderView {
         let (layout, pip) = (view.layout, view.pip.is_some());
         let settings = cx.global::<Settings>();
         let shown = (settings.file_names, settings.file_details);
+        // The block in front, among others seen, as Settings may mark it.
+        let marked =
+            settings.mark_block_in_front && layout.active && !layout.alone && !layout.maximized;
         let expanded = if layout.alone {
             window.is_fullscreen()
         } else {
@@ -98,6 +101,7 @@ impl BlockHeaderView {
                 block,
                 info,
                 shown,
+                marked,
                 &view.header.room,
                 window,
                 cx,
@@ -149,11 +153,13 @@ impl BlockHeaderView {
 /// though titles don't, as it was given), where that is in its playlist,
 /// and what it is, as `names` and whether `with_details` say, as much of
 /// them as `room` had space for as it was last drawn (`fitting`), and all
-/// of them until it's drawn.
+/// of them until it's drawn; its title glowing in the accent color if
+/// it's `marked` as the block in front.
 fn render_names(
     block: &Block,
     info: Option<&MediaInfo>,
     (names, with_details): (FileNames, bool),
+    marked: bool,
     room: &Rc<Cell<Option<Pixels>>>,
     window: &Window,
     cx: &Context<BlockView>,
@@ -212,6 +218,10 @@ fn render_names(
                     .truncate()
                     .text_sm()
                     .text_color(overlay::text())
+                    .when(marked, |this| {
+                        let accent = Theme::get(window, cx).accent;
+                        this.rounded_full().backdrop(backdrop::front_name(accent))
+                    })
                     .child(title),
             )
         })

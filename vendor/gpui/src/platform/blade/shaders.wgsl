@@ -2143,6 +2143,7 @@ struct Backdrop {
     shape: Bounds,
     corner_radii: Corners,
     tint: Hsla,
+    glow_color: Hsla,
     corner_smoothing: f32,
     blur: f32,
     saturation: f32,
@@ -2257,9 +2258,12 @@ fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
     let sdf = backdrop_sdf(point, backdrop);
     let coverage = saturate(0.5 - sdf);
     let around = backdrop_level(BACKDROP_LAST_LEVEL, point);
-    let vivid = backdrop_vivid(backdrop_unmultiplied(around));
-    // Where the window is clear, nothing glows.
-    let lit = around.a;
+    // What glows: the colors around, or the color given in their place.
+    let glow_color = hsla_to_rgba(backdrop.glow_color);
+    let vivid = mix(backdrop_vivid(backdrop_unmultiplied(around)), glow_color.rgb,
+        glow_color.a);
+    // Where the window is clear, nothing glows, but the color given.
+    let lit = mix(around.a, 1.0, glow_color.a);
 
     var halo = 0.0;
     if (backdrop.halo > 0.0 && sdf > 0.0) {
