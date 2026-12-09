@@ -212,7 +212,7 @@ impl Render for OpenUrlDialog {
 
         div()
             .id("open-url")
-            .debug_selector(|| "open-url".into())
+            .debug_selector(|| "open-url-sheet".into())
             .absolute()
             .top_0()
             .left_0()

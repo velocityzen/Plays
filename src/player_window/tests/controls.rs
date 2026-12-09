@@ -185,7 +185,7 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
             player_window.show_open_url(cx)
         })
         .unwrap();
-    assert!(shows(&mut cx, "open-url"), "in a sheet over the blocks");
+    assert!(shows(&mut cx, "open-url-sheet"), "in a sheet over the blocks");
     assert!(
         !testing::takes_keys(window, &mut cx),
         "the sheet takes the keys"
@@ -199,7 +199,7 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
             .in_window(window_name(window, &cx))]
     );
     assert!(
-        !shows(&mut cx, "open-url"),
+        !shows(&mut cx, "open-url-sheet"),
         "the sheet goes once it opens it"
     );
     assert!(
