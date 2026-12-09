@@ -250,3 +250,74 @@ fn a_name_is_read_without_control_characters() {
     let tv = Device::from_description(&description, "http://192.0.2.10:9197/dmr").unwrap();
     assert_eq!(tv.name, "[TV]Samsung");
 }
+
+/// The Samsung TV, its icons as big as `sizes` says, in order.
+fn icons_of(sizes: [(&str, &str); 4]) -> Device {
+    let mut description = include_str!("../../fixtures/samsung.xml").to_owned();
+    let said = ["48", "120", "48", "120"];
+    let mut from = 0;
+    for (said, (width, height)) in said.into_iter().zip(sizes) {
+        let at = from + description[from..].find("<width>").unwrap();
+        let old = format!("<width>{said}</width>\n    <height>{said}</height>");
+        assert!(description[at..].starts_with(&old));
+        let new = format!("<width>{width}</width>\n    <height>{height}</height>");
+        description.replace_range(at..at + old.len(), &new);
+        from = at + new.len();
+    }
+    Device::from_description(&description, "http://192.0.2.10:9197/dmr").unwrap()
+}
+
+/// The biggest icon is the one of most pixels, however many a device
+/// says it has, past what four bytes hold or as many as they hold each
+/// way; one a size too big to read is left out, and with none there's
+/// none.
+#[test]
+fn the_biggest_icon_is_found_however_big_icons_are_said_to_be() {
+    let tv = icons_of([("48", "48"), ("65536", "65536"), ("120", "120"), ("1", "1")]);
+    assert_eq!(
+        tv.icon().unwrap().url,
+        "http://192.0.2.10:9197/dmr/icon_LRG.jpg"
+    );
+
+    let most = u32::MAX.to_string();
+    let tv = icons_of([
+        ("48", "48"),
+        (&most, &most),
+        ("70000", "70000"),
+        ("120", "120"),
+    ]);
+    assert_eq!(
+        tv.icon().unwrap().url,
+        "http://192.0.2.10:9197/dmr/icon_LRG.jpg"
+    );
+
+    let tv = icons_of([("48", "48"), ("120", "120"), ("300", "1"), ("1", "300")]);
+    let url = &tv.icon().unwrap().url;
+    assert_eq!(
+        url, "http://192.0.2.10:9197/dmr/icon_LRG.jpg",
+        "of most pixels"
+    );
+
+    let tv = icons_of([
+        ("48", "48"),
+        ("120", "120"),
+        ("4294967296", "1"),
+        ("60", "60"),
+    ]);
+    assert_eq!(tv.icons.len(), 3, "too big to read");
+    assert_eq!(
+        tv.icon().unwrap().url,
+        "http://192.0.2.10:9197/dmr/icon_LRG.jpg"
+    );
+
+    let tv = icons_of([("48", "48"), ("120", "121"), ("121", "120"), ("12", "12")]);
+    let biggest = tv.icon().unwrap();
+    assert_eq!(
+        biggest.width * biggest.height,
+        120 * 121,
+        "one of the biggest"
+    );
+
+    let tv = icons_of([("x", "48"), ("120", "-1"), ("", "48"), ("1.5", "2")]);
+    assert!(tv.icon().is_none(), "none read");
+}

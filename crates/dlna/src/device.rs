@@ -207,11 +207,11 @@ impl Device {
             .ok()
     }
 
-    /// Its biggest icon.
+    /// Its biggest icon, however big a device says its icons are.
     pub fn icon(&self) -> Option<&Icon> {
         self.icons
             .iter()
-            .max_by_key(|icon| icon.width * icon.height)
+            .max_by_key(|icon| u64::from(icon.width) * u64::from(icon.height))
     }
 }
 
