@@ -56,6 +56,8 @@ pub fn markup(source: &str, out: &mut String) {
     // MicroDVD's lowercase styles, cleared at the end of their line: a
     // bit for each of `STYLES`.
     let mut line_styles = 0_u8;
+    // The next brace that closes one, not looked for again till passed.
+    let mut close = None;
     let mut at = 0;
     while at < bytes.len() {
         let byte = bytes[at];
@@ -81,7 +83,7 @@ pub fn markup(source: &str, out: &mut String) {
                     out.push(' ');
                 }
             }
-            b'{' => next = brace(source, at, out, &mut line_styles),
+            b'{' => next = brace(source, at, out, (&mut line_styles, &mut close)),
             b'<' => next = tag(source, at, out, (&mut fonts, &mut depth)),
             b'&' => next = entity(source, at, out),
             _ => {
@@ -111,13 +113,19 @@ fn trim_spaces(out: &mut String) {
 /// The brace at `at` in `source`: an ASS override block kept as it is,
 /// MicroDVD's `{y:}` and `{c:}` as ASS tags, its other tags dropped, as
 /// FFmpeg drops them; any other brace shown. Where what follows starts.
-fn brace(source: &str, at: usize, out: &mut String, line_styles: &mut u8) -> usize {
-    let rest = &source[at..];
-    let Some(end) = rest.find('}') else {
+/// The `}` that closes it is where `close` says, as it was last found.
+fn brace(
+    source: &str,
+    at: usize,
+    out: &mut String,
+    (line_styles, close): (&mut u8, &mut Option<usize>),
+) -> usize {
+    let Some(close) = next_close(source, at, close) else {
         out.push_str(r"\{");
         return at + 1;
     };
-    let block = &rest[..=end];
+    let end = close - at;
+    let block = &source[at..=close];
     let inside = &block[1..end];
     let microdvd = inside.as_bytes();
     if inside.starts_with('\\') {
@@ -148,6 +156,18 @@ fn brace(source: &str, at: usize, out: &mut String, line_styles: &mut u8) -> usi
         return at + 1;
     }
     at + block.len()
+}
+
+/// Where the first `}` in `source` from `at` is, as `next` last found it,
+/// looked for again only once it's passed: none once there's none left,
+/// which isn't looked for again.
+fn next_close(source: &str, at: usize, next: &mut Option<usize>) -> Option<usize> {
+    let close = match *next {
+        Some(close) if close >= at => close,
+        _ => source[at..].find('}').map_or(source.len(), |end| at + end),
+    };
+    *next = Some(close);
+    (close < source.len()).then_some(close)
 }
 
 /// The `<` at `at` in `source`: a tag written as ASS, or dropped, or a

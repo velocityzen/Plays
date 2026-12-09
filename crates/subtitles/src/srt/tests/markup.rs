@@ -105,6 +105,30 @@ fn override_blocks_are_kept_and_other_braces_show() {
     assert_eq!(ass("{z:1}a"), r"\{z:1}a");
 }
 
+/// Braces are read in one go, however many none closes, or one far on
+/// closes only the last of: each looked for its close to the end, a
+/// million would take minutes. What the last closes is read as it is.
+#[test]
+fn a_cue_of_braces_is_read_in_one_go() {
+    let braces = "{".repeat(1_000_000);
+    for (cue, shown) in [
+        (braces.clone(), r"\{".repeat(1_000_000)),
+        (format!("{braces}}}"), r"\{".repeat(1_000_000) + "}"),
+        (
+            format!("{braces}\\i1}}a"),
+            r"\{".repeat(999_999) + r"{\i1}a",
+        ),
+    ] {
+        let began = std::time::Instant::now();
+        assert!(ass(&cue) == shown, "{}", &ass(&cue)[..40]);
+        let took = began.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    }
+    // Closes found far on are found again for braces after them.
+    assert_eq!(ass(r"{ {\b1}a{ {\i1}b{"), r"\{ {\b1}a\{ {\i1}b\{");
+    assert_eq!(ass("{y:i}a{z}{c:$FF}b"), r"{\i1}a\{z}{\c&HFF&}b");
+}
+
 #[test]
 fn entities_are_read() {
     assert_eq!(
