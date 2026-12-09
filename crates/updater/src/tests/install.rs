@@ -144,14 +144,43 @@ fn an_app_built_from_source_isnt_updated() {
     assert_eq!(found(Os::Linux, debug.to_str().unwrap(), &[]), Ok(debug));
 }
 
+/// What an update leaves is beside the install, named for the user it's
+/// this process runs as.
 #[test]
-fn leftovers_are_kept_beside_the_install() {
+fn leftovers_are_kept_beside_the_install_each_users_apart() {
     let install = Install::at("/Applications/Plays.app");
+    let user = user();
+    assert!(!user.is_empty());
     assert_eq!(
         install.staging(),
-        Path::new("/Applications/.Plays.app.update")
+        Path::new(&format!("/Applications/.Plays.app.update-{user}"))
     );
-    assert_eq!(install.old(), Path::new("/Applications/.Plays.app.old"));
+    assert_eq!(
+        install.old(),
+        Path::new(&format!("/Applications/.Plays.app.old-{user}"))
+    );
+}
+
+/// Another user's update, put together beside the same install, or the
+/// install it moved aside, is left as it is by this one's cleaning up,
+/// and by putting this one's together; this one's own leftovers go.
+#[test]
+fn another_users_update_is_left_be() {
+    let scratch = Scratch::new();
+    let install = Install::at(scratch.join("Plays.app"));
+    fs::create_dir_all(scratch.join("Plays.app")).unwrap();
+    let theirs = [".Plays.app.update-other", ".Plays.app.old-other"];
+    for name in theirs {
+        fs::create_dir_all(scratch.join(name).join("Contents")).unwrap();
+    }
+    fs::create_dir_all(install.staging().join("Contents")).unwrap();
+    fs::write(install.old(), "").unwrap();
+    install.clean();
+    assert_eq!(scratch.names(""), [theirs[1], theirs[0], "Plays.app"]);
+    fs::create_dir_all(install.staging().join("Contents")).unwrap();
+    fs::write(install.staging().join("Contents/version"), "0.2.0").unwrap();
+    install.swap(&install.staging()).unwrap();
+    assert_eq!(scratch.names(""), [theirs[1], theirs[0], "Plays.app"]);
 }
 
 #[test]
@@ -201,7 +230,8 @@ fn nothing_installed_is_swapped_for_nothing() {
     fs::write(install.staging(), "0.2.0").unwrap();
     fs::write(install.old(), "0.1.0").unwrap();
     assert!(install.swap(&install.staging()).is_err());
-    assert_eq!(scratch.names(""), [".plays.old", ".plays.update"]);
+    let names = [".plays.old-", ".plays.update-"].map(|name| format!("{name}{}", user()));
+    assert_eq!(scratch.names(""), names);
     assert_eq!(fs::read_to_string(install.old()).unwrap(), "0.1.0");
 }
 
@@ -224,7 +254,8 @@ fn an_update_moved_in_moves_the_install_aside_over_what_was_left() {
         fs::read_to_string(install.old().join("version")).unwrap(),
         "0.1.0"
     );
-    assert_eq!(scratch.names(""), [".Plays.app.old", "Plays.app"]);
+    let old = format!(".Plays.app.old-{}", user());
+    assert_eq!(scratch.names(""), [old.as_str(), "Plays.app"]);
 }
 
 #[test]

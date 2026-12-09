@@ -461,3 +461,83 @@ fn an_app_bundle_updates_as_a_delta() {
         assert_eq!(setup.leftovers(), (vec!["Plays.app".to_owned()], vec![]));
     }
 }
+
+/// An app's `Info.plist`, all `codesign` needs of one to sign it.
+#[cfg(target_os = "macos")]
+const INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>plays</string>
+<key>CFBundleIdentifier</key><string>test.plays</string>
+</dict></plist>
+"#;
+
+/// An app installed at `Applications/Plays.app` in `scratch`, unsigned,
+/// and an update signed for it, staged beside it: its executable this
+/// system's `true`.
+#[cfg(target_os = "macos")]
+fn signed_staged(scratch: &Scratch) -> Staged {
+    let install = Install::at(scratch.join("Applications/Plays.app"));
+    fs::create_dir_all(install.path().join("Contents/MacOS")).unwrap();
+    fs::write(install.path().join("Contents/MacOS/plays"), "0.1.0").unwrap();
+    let staging = install.staging();
+    let exe = staging.join("Contents/MacOS/plays");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/usr/bin/true", &exe).unwrap();
+    fs::write(staging.join("Contents/Info.plist"), INFO).unwrap();
+    let signed = std::process::Command::new("/usr/bin/codesign")
+        .args(["--sign", "-", "--force"])
+        .arg(&staging)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&signed.stderr);
+    assert!(signed.status.success(), "{said}");
+    Staged {
+        install,
+        version: version("0.2.0"),
+        downloads: scratch.join("downloads"),
+    }
+}
+
+/// An update whose code signature holds as it's swapped in, as it did
+/// as it was staged, is swapped in.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_signed_update_is_checked_again_and_swapped_in() {
+    let scratch = Scratch::new();
+    let staged = signed_staged(&scratch);
+    let installed = staged.install_path().join("Contents/MacOS/plays");
+    let new = fs::read(staged.install.staging().join("Contents/MacOS/plays")).unwrap();
+    staged.install().unwrap();
+    assert!(fs::read(installed).unwrap() == new, "the update installed");
+    assert_eq!(scratch.names("Applications"), ["Plays.app"]);
+}
+
+/// An update changed after it was staged, its executable or what's beside
+/// it, isn't swapped in: the install's left as it was, and what was
+/// staged thrown away.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_update_changed_once_staged_isnt_swapped_in() {
+    for changed in ["its executable", "a file added"] {
+        let scratch = Scratch::new();
+        let staged = signed_staged(&scratch);
+        let contents = staged.install.staging().join("Contents");
+        if changed == "a file added" {
+            fs::create_dir_all(contents.join("Resources")).unwrap();
+            fs::write(contents.join("Resources/added"), "more").unwrap();
+        } else {
+            let exe = contents.join("MacOS/plays");
+            let mut bytes = fs::read(&exe).unwrap();
+            bytes.push(0);
+            fs::write(&exe, bytes).unwrap();
+        }
+        let installed = staged.install_path().join("Contents/MacOS/plays");
+        let swapped = staged.install();
+        assert!(
+            matches!(swapped, Err(Error::CodeSignature(_))),
+            "{changed}: {swapped:?}"
+        );
+        assert_eq!(fs::read(installed).unwrap(), b"0.1.0", "{changed}");
+        assert_eq!(scratch.names("Applications"), ["Plays.app"], "{changed}");
+    }
+}

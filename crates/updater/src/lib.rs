@@ -10,8 +10,9 @@
 //!
 //! [`Updater::check`] finds an update; [`Updater::download`] downloads
 //! it, the delta from the running version first if the feed has one, and
-//! puts it together beside the install; [`Staged::install`] swaps it in,
-//! for the app to run once it starts again.
+//! puts it together beside the install, apart from other users'; and
+//! [`Staged::install`] swaps it in, for the app to run once it starts
+//! again, its code signature checked again first on macOS.
 
 #![deny(unsafe_code)]
 
@@ -226,11 +227,7 @@ impl Updater {
     /// The update put together beside `install`, once its code signature
     /// holds.
     fn staged(&self, found: &Found, install: &Install) -> Result<Staged> {
-        #[cfg(target_os = "macos")]
-        if let Err(err) = macos::check_code_signature(install.path(), &install.staging()) {
-            install.clean();
-            return Err(err);
-        }
+        checked(install)?;
         Ok(Staged {
             install: install.clone(),
             version: found.version.clone(),
@@ -249,8 +246,12 @@ impl Staged {
     }
 
     /// Swap it in for the install: the app runs it once it starts again,
-    /// from the same place. The downloads it was made from go.
+    /// from the same place. Its code signature is checked again first, as
+    /// what's staged may have changed since: put together hours before,
+    /// in a folder others who can write beside the install could change.
+    /// The downloads it was made from go.
     pub fn install(self) -> Result<()> {
+        checked(&self.install)?;
         self.install.swap(&self.install.staging())?;
         forget(&self.downloads);
         Ok(())
@@ -260,6 +261,22 @@ impl Staged {
     pub fn discard(self) {
         self.install.clean();
     }
+}
+
+/// That the update put together beside `install` holds its code
+/// signature, signed by the team that signed the install, on macOS; else
+/// it's thrown away. Elsewhere the feed's signature is all there is.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(clippy::unnecessary_wraps, unused_variables)
+)]
+fn checked(install: &Install) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    if let Err(err) = macos::check_code_signature(install.path(), &install.staging()) {
+        install.clean();
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// The downloads in `folder` gone.

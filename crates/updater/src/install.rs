@@ -1,6 +1,8 @@
 //! Where the app is installed, found from its running executable: the app
 //! bundle on macOS, the executable itself elsewhere (or the AppImage it
 //! runs from, mounted); and swapping an update in for it, by rename, beside it.
+//! What each user's update leaves beside it is that user's own, as two
+//! may run the same install at once.
 //!
 //! Not where the app isn't its own to update: built in a Cargo `target`
 //! folder, installed by a package manager or store, or run by macOS from
@@ -129,15 +131,18 @@ impl Install {
         &self.path
     }
 
-    /// Where an update is put together, beside the install, so it's on
-    /// the same volume and swaps in by rename.
+    /// Where this user's update is put together, beside the install, so
+    /// it's on the same volume and swaps in by rename: apart from
+    /// another's, which putting it together, or cleaning up, would
+    /// otherwise remove, or swap in half made.
     pub fn staging(&self) -> PathBuf {
-        self.beside(".update")
+        self.beside(&format!(".update-{}", user()))
     }
 
-    /// Where the install goes as an update swaps in, until it's removed.
+    /// Where the install goes as this user's update swaps in, until it's
+    /// removed.
     fn old(&self) -> PathBuf {
-        self.beside(".old")
+        self.beside(&format!(".old-{}", user()))
     }
 
     /// `.<name><suffix>`, in the install's folder.
@@ -270,6 +275,20 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/install_properties.rs"]
 mod properties;
+
+/// Who this process runs as, in the names of what its updates leave
+/// beside the install.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn user() -> String {
+    // SAFETY: geteuid has no preconditions and can't fail.
+    unsafe { libc::geteuid() }.to_string()
+}
+
+#[cfg(not(unix))]
+fn user() -> String {
+    std::env::var("USERNAME").unwrap_or_default()
+}
 
 /// A name for `check_writable`'s file, this process's, this moment's and
 /// this call's.
