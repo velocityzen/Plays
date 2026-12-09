@@ -494,6 +494,75 @@ fn a_renderer_on_both_ip_versions_is_reached_over_ipv4_while_it_is_there() {
     );
 }
 
+/// Its IPv4 face, heard of about as soon as its IPv6 one, as a renderer
+/// on both answers a search on both at once, is the same renderer, read
+/// over IPv4; heard of any later, at an address it wasn't read at, it's a
+/// renderer of its own.
+#[test]
+fn a_renderer_heard_over_ipv6_is_the_same_over_ipv4_heard_of_as_soon() {
+    let now = Instant::now();
+    let v6 = Advert {
+        location: "http://[fe80::1c:2%7]/dmr".into(),
+        ..advert("uuid:tv", MEDIA_RENDERER)
+    };
+    let v4 = advert("uuid:tv", MEDIA_RENDERER);
+    let heard_over_ipv4 = |after: Duration| {
+        let mut directory = Directory::default();
+        asks(&mut directory, &v6, now);
+        directory.described("uuid:tv", &v6.location, Ok(device("TV")));
+        directory.alive(&v4, now + after).map(|(key, _)| key)
+    };
+    let just_before = BOTH_WITHIN - Duration::from_millis(1);
+    assert_eq!(heard_over_ipv4(just_before), Some("uuid:tv".to_owned()));
+    assert_eq!(
+        heard_over_ipv4(BOTH_WITHIN),
+        Some("uuid:tv at 192.0.2.10".to_owned()),
+        "a while after"
+    );
+}
+
+/// A host on IPv4 giving the UDN of a renderer known over IPv6 a while is
+/// a renderer of its own, told apart by its address: casting by the UDN
+/// still goes to the renderer, whose adverts are still heard, till it
+/// lapses, and then to the host.
+#[test]
+fn a_host_on_ipv4_giving_the_udn_of_one_on_ipv6_is_a_renderer_of_its_own_till_it_lapses() {
+    let mut directory = Directory::default();
+    let now = Instant::now();
+    let later = |seconds| now + Duration::from_secs(seconds);
+    let v6 = Advert {
+        location: "http://[2001:db8::5]/dmr".into(),
+        ..advert("uuid:tv", MEDIA_RENDERER)
+    };
+    let other = Advert {
+        location: "http://192.0.2.66/dmr".into(),
+        ..advert("uuid:tv", MEDIA_RENDERER)
+    };
+    asks(&mut directory, &v6, now);
+    directory.described("uuid:tv", &v6.location, Ok(device("TV")));
+
+    let claimed = "uuid:tv at 192.0.2.66";
+    assert_eq!(
+        directory.alive(&other, later(30)),
+        Some((claimed.to_owned(), other.location.clone()))
+    );
+    let mut impostor = device("TV");
+    impostor.id = claimed.to_owned();
+    assert_eq!(
+        directory.described(claimed, &other.location, Ok(device("TV"))),
+        Some(Found::Added(impostor))
+    );
+    assert_eq!(asks(&mut directory, &v6, later(40)), None, "still heard");
+    assert_eq!(directory.entries["uuid:tv"].location, v6.location);
+
+    assert_eq!(asks(&mut directory, &other, later(95)), None);
+    directory.expire(later(100));
+    assert_eq!(
+        directory.entries["uuid:tv"].location, other.location,
+        "the host once the renderer lapses"
+    );
+}
+
 #[test]
 fn an_advert_lasting_for_ever_lasts_a_day() {
     let notify = b"NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n\

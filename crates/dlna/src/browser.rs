@@ -5,7 +5,10 @@
 //! described only so often, as an advert can be forged to point anywhere
 //! on the network; and as anyone can give any UDN, one heard of at another
 //! address while it's still where it was first is a renderer of its own,
-//! till the first lapses.
+//! till the first lapses. But for the same renderer's other IP version: its
+//! IPv6 address while it's on IPv4, and its IPv4 address heard of about as
+//! soon as its IPv6 one, as one on both is heard on both at once, or where
+//! it was read over IPv4 before.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -34,6 +37,10 @@ const SEARCH_AGAIN: Duration = Duration::from_millis(100);
 const SEARCH_EVERY: Duration = Duration::from_secs(120);
 /// How long renderers may wait to answer a search, in seconds.
 const SEARCH_WAIT: u32 = 2;
+/// How soon after a renderer's first heard of over IPv6 it may be heard
+/// of over IPv4 as the same renderer: as long as it may wait to answer
+/// both searches, sent at once, and a little longer.
+const BOTH_WITHIN: Duration = Duration::from_secs(SEARCH_WAIT as u64 + 3);
 /// How often the threads look up.
 #[cfg(not(test))]
 const TICK: Duration = Duration::from_millis(250);
@@ -81,6 +88,9 @@ struct Entry {
     /// Where its adverts came from, as `location` says: a byebye is taken
     /// only from there.
     from: Option<IpAddr>,
+    /// The IPv4 address its description was last read at, which it's the
+    /// same renderer back at once it's been reached over IPv6.
+    v4: Option<IpAddr>,
     /// When `location` lapses, unless it's heard of again: till then it's
     /// kept over one at an IPv6 address.
     location_expires: Instant,
@@ -226,17 +236,22 @@ impl Addresses {
 impl Directory {
     /// What a renderer `advert` is from is kept as: the renderer its UDN
     /// names, if it's at the address that renderer is at, or that renderer
-    /// isn't anywhere now, or is reached over IPv6 and this is IPv4; else
-    /// one of its own, as any host on the network can give any UDN.
+    /// isn't anywhere now; if it's that renderer's IPv6 face while it's on
+    /// IPv4; or its IPv4 face, heard of within `BOTH_WITHIN` of its being
+    /// first heard of over IPv6, or where it was read over IPv4 before.
+    /// Else one of its own, as any host on the network can give any UDN,
+    /// over IPv4 a renderer known over IPv6 too, till that one lapses.
     fn kept_as(&self, advert: &Advert, now: Instant) -> Option<String> {
         let from = address_of(&advert.location)?;
         let Some(entry) = self.entries.get(&advert.udn) else {
             return Some(advert.udn.clone());
         };
+        let (on_v6, over_v6) = (over_ipv6(&entry.location), over_ipv6(&advert.location));
         let same = entry.from == Some(from)
             || entry.location.is_empty()
             || entry.location_expires <= now
-            || over_ipv6(&entry.location) != over_ipv6(&advert.location);
+            || (over_v6 && !on_v6)
+            || (!over_v6 && on_v6 && (entry.v4 == Some(from) || now < entry.heard + BOTH_WITHIN));
         Some(if same {
             advert.udn.clone()
         } else {
@@ -297,6 +312,7 @@ impl Directory {
                         last: now,
                         location: advert.location.clone(),
                         from: address_of(&advert.location),
+                        v4: None,
                         location_expires: expires,
                         expires,
                         device: None,
@@ -319,6 +335,9 @@ impl Directory {
         let entry = self.entries.get_mut(key)?;
         if entry.location != location {
             return None;
+        }
+        if device.is_ok() && !over_ipv6(location) {
+            entry.v4 = address_of(location);
         }
         match device {
             Ok(device) if entry.device.as_ref() == Some(&device) => None,
