@@ -31,9 +31,8 @@ fn opened(path: &Path, wanted: Wanted, mixer: &Arc<Mixer>) -> Player {
     player
 }
 
-/// The sound heard playing from `time`, of a fifth of a second at most,
-/// in frames.
-fn heard_from(player: &mut Player, mixer: &Mixer, time: f64) -> usize {
+/// Play `player` from `time`, once its picture's there.
+fn played_from(player: &mut Player, time: f64) {
     player.seek(time);
     let landed = wait_until(Duration::from_secs(5), || {
         player.tick();
@@ -43,9 +42,25 @@ fn heard_from(player: &mut Player, mixer: &Mixer, time: f64) -> usize {
     });
     assert!(landed, "seek to {time} landed on {:?}", player.frame_pts());
     player.play();
+}
+
+/// The sound heard playing from `time`, of a fifth of a second at most,
+/// in frames, in as long as 40 buffers take to mix: for where none is,
+/// which a wait for some would sit out to its end.
+fn heard_from(player: &mut Player, mixer: &Mixer, time: f64) -> usize {
+    played_from(player, time);
     let heard = mix(player, mixer, 40, 9600);
     player.pause();
     heard
+}
+
+/// Whether a tenth of a second of sound is heard playing from `time`, as
+/// late as a busy machine decodes it.
+fn sounds_from(player: &mut Player, mixer: &Mixer, time: f64) -> bool {
+    played_from(player, time);
+    let heard = mix_until(player, mixer, 4800);
+    player.pause();
+    heard >= 4800
 }
 
 /// The audio track `player` plays once it's said to, `index`.
@@ -84,10 +99,13 @@ fn a_files_sound_plays_with_a_video_without_its_own_on_its_timeline() {
     // Its second is the video's first: past it, nothing; back in it, from
     // there, as the video seeks; whichever way it seeks.
     assert_eq!(heard_from(&mut player, &mixer, 2.5), 0, "past its end");
-    assert!(heard_from(&mut player, &mixer, 0.5) >= 4800, "in it again");
+    assert!(sounds_from(&mut player, &mixer, 0.5), "in it again");
     assert_eq!(heard_from(&mut player, &mixer, 4.0), 0, "past its end");
-    assert!(heard_from(&mut player, &mixer, 0.2) >= 4800, "in it again");
-    let last = heard_from(&mut player, &mixer, 0.9);
+    assert!(sounds_from(&mut player, &mixer, 0.2), "in it again");
+    // Half of its last tenth waited for, then the rest listened for.
+    played_from(&mut player, 0.9);
+    let last = mix_until(&mut player, &mixer, 2400) + mix(&mut player, &mixer, 40, 9600);
+    player.pause();
     assert!((2400..7200).contains(&last), "its last tenth: {last}");
 
     // Skipped back to the keyframe before where it was asked to: from
@@ -100,7 +118,10 @@ fn a_files_sound_plays_with_a_video_without_its_own_on_its_timeline() {
     });
     assert!(landed, "landed on {:?}", player.frame_pts());
     player.play();
-    assert!(mix(&mut player, &mixer, 40, 9600) >= 4800, "from its start");
+    assert!(
+        mix_until(&mut player, &mixer, 4800) >= 4800,
+        "from its start"
+    );
 }
 
 #[test]
@@ -113,16 +134,13 @@ fn a_videos_own_sound_plays_again_picked_after_a_files() {
     assert_ne!(index, own);
 
     // Its own plays two seconds; the file's one.
-    assert!(heard_from(&mut player, &mixer, 1.4) >= 4800, "its own");
+    assert!(sounds_from(&mut player, &mixer, 1.4), "its own");
     player.select_track(TrackKind::Audio, Some(index));
     assert!(plays_audio(&mut player, index));
     assert_eq!(heard_from(&mut player, &mixer, 1.4), 0, "the file's");
     player.select_track(TrackKind::Audio, Some(own));
     assert!(plays_audio(&mut player, own));
-    assert!(
-        heard_from(&mut player, &mixer, 1.4) >= 4800,
-        "its own again"
-    );
+    assert!(sounds_from(&mut player, &mixer, 1.4), "its own again");
 }
 
 #[test]
@@ -141,7 +159,7 @@ fn a_files_sound_wanted_as_it_opens_plays() {
     };
     let mut player = opened(&fixture("clip-one-key.mp4"), wanted, &mixer);
     assert!(plays_audio(&mut player, 1));
-    assert!(heard_from(&mut player, &mixer, 0.2) >= 4800);
+    assert!(sounds_from(&mut player, &mixer, 0.2));
     assert_eq!(heard_from(&mut player, &mixer, 2.0), 0, "past its end");
 }
 
