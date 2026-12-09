@@ -53,6 +53,41 @@ fn rows_are_as_full_as_they_go_or_as_even() {
 }
 
 #[test]
+fn words_as_wide_are_evened_as_if_placed_exactly() {
+    // Where the text system puts each, off by a little rounding.
+    let mut words = spaced(30);
+    for (at, word) in words.iter_mut().enumerate() {
+        let off = [0.0, 0.0005, -0.0003, 0.0002][at % 4];
+        word.left += off;
+        word.right += off * 0.5;
+    }
+    let counts =
+        |rows: Vec<Range<usize>>| rows.iter().map(ExactSizeIterator::len).collect::<Vec<_>>();
+    assert_eq!(counts(wrapped(&words, 96.0, Wrap::Even)), [8, 8, 7, 7]);
+    assert_eq!(counts(wrapped(&words, 96.0, Wrap::EvenBelow)), [7, 7, 8, 8]);
+    for width in [80.0, 84.0, 90.0, 120.0] {
+        let even = counts(wrapped(&words, width, Wrap::Even));
+        let below = counts(wrapped(&words, width, Wrap::EvenBelow));
+        assert!(
+            even.is_sorted_by(|a, b| a >= b) && below.is_sorted(),
+            "{width}: {even:?} {below:?}"
+        );
+    }
+}
+
+#[test]
+fn a_word_moves_for_rows_a_little_nearer_not_for_rounding() {
+    // Two rows, the lower narrower: the word moved down brings them a
+    // fifth of a pixel nearer.
+    let mut words = spaced(3);
+    words[2].right = 33.9;
+    assert_eq!(wrapped(&words, 22.0, Wrap::Even), [0..1, 1..3]);
+    // A thousandth of one is rounding.
+    words[2].right = 33.9995;
+    assert_eq!(wrapped(&words, 22.0, Wrap::Even), [0..2, 2..3]);
+}
+
+#[test]
 fn words_are_between_spaces_as_far_across_as_their_glyphs_go() {
     let mut cx = TestAppContext::with_native_text();
     let part = "ab  c\u{a0}d";

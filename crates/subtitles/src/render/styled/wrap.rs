@@ -126,9 +126,15 @@ fn wrapped(words: &[Word], width: f32, wrap: Wrap) -> Vec<Range<usize>> {
     }
 }
 
+/// How much nearer the same width a word moved must bring two rows: less
+/// is how the text system rounds where it puts glyphs, words as wide
+/// moving back and forth.
+const NEARER: f32 = 1.0 / 64.0;
+
 /// `rows` of `words` evened as libass evens them: a word moved from a row
 /// to the one below (or, `below`, up from it) while that brings the two
-/// nearer the same width, so those above (or below) are the wider.
+/// nearer the same width (`NEARER`), so those above (or below) are the
+/// wider.
 fn evened(words: &[Word], mut rows: Vec<Range<usize>>, below: bool) -> Vec<Range<usize>> {
     let width = |row: &Range<usize>| words[row.end - 1].right - words[row.start].left;
     let mut moved = true;
@@ -145,7 +151,7 @@ fn evened(words: &[Word], mut rows: Vec<Range<usize>>, below: bool) -> Vec<Range
                 continue;
             }
             let apart = (width(&upper) - width(&lower)).abs();
-            if (width(&to_upper) - width(&to_lower)).abs() < apart {
+            if (width(&to_upper) - width(&to_lower)).abs() < apart - NEARER {
                 (rows[at - 1], rows[at]) = (to_upper, to_lower);
                 moved = true;
             }
