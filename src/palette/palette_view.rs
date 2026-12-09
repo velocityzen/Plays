@@ -247,7 +247,7 @@ impl PaletteView {
         self.picked(picked, cx);
     }
 
-    /// As `pick`, but ⌘'s: a recent file picked is added to this window
+    /// As `pick`, but ⌘'s: a file picked is added to this window
     /// (`Palette::pick_added`).
     fn pick_added(&mut self, cx: &mut Context<Self>) {
         if self.waiting {
@@ -337,7 +337,7 @@ impl PaletteView {
     /// Change the keys of the command picked; while they are changing,
     /// ⌘Return is a key like any other, to add.
     /// ⌘Return: change the shortcut of the command picked, or add the
-    /// recent file picked to this window.
+    /// file picked to this window.
     fn secondary_confirm(
         &mut self,
         _: &SecondaryConfirm,
@@ -474,9 +474,9 @@ impl PaletteView {
             .child(field)
     }
 
-    /// What Return does and, for a command that takes keys or a recent
-    /// file, ⌘Return, or while its keys change, Escape; each with its keys
-    /// in a keycap, and each to be clicked as well.
+    /// What Return does and, for a command that takes keys or a file,
+    /// ⌘Return, or while its keys change, Escape; each with its keys in a
+    /// keycap, and each to be clicked as well.
     fn footer(&self, theme: &Theme, typing: bool, cx: &mut Context<Self>) -> Div {
         let changing = self.palette.changing.is_some();
         let returns = match (&self.palette.asking, &self.palette.listing) {

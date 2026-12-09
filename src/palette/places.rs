@@ -1,7 +1,8 @@
 //! Go to…: the places the palette goes to, one list of the windows, the
 //! blocks in them, the media files in the front block's folder and the files
 //! played lately. Each runs a command: Go to Window or Go to Block, Play
-//! File Instead in the front block, or Open Paths or URLs in the window.
+//! File Instead in the front block, or Open Paths or URLs in the window; a
+//! file, with ⌘, Open Paths or URLs adding it to the window.
 
 use serde_json::{Value, json};
 
@@ -55,9 +56,9 @@ pub struct Place {
     /// Where it is already: this window, its block in front, the file it
     /// plays.
     pub current: bool,
-    /// What ⌘ runs instead, picking it with Return or a click: a recent
-    /// file added to this window, whatever Settings say opening several
-    /// does.
+    /// What ⌘ runs instead, picking it with Return or a click: a file, in
+    /// the folder or played lately, added to this window, whatever Settings
+    /// say opening several does.
     pub added: Option<Invocation>,
 }
 
@@ -150,13 +151,14 @@ pub fn places(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
 }
 
 /// The media files in `window`'s front block's folder, the one it plays
-/// picked.
+/// picked: each to play there instead, or, with ⌘, to add to `window`.
 fn in_folder(window: &Target, lookup: &dyn Lookup) -> Vec<Place> {
     let (files, playing) = lookup.folder_files(window);
     files
         .into_iter()
         .map(|file| {
             let current = playing.as_ref() == Some(&file);
+            let added = adding(&files::address(&file), window);
             Place::new(
                 Kind::InFolder,
                 files::name(&file),
@@ -167,6 +169,7 @@ fn in_folder(window: &Target, lookup: &dyn Lookup) -> Vec<Place> {
                 ),
             )
             .current(current)
+            .added(added)
         })
         .collect()
 }
@@ -188,9 +191,19 @@ fn recent(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
                 open(json!({"urls": [file]})),
             )
             .detail(folder)
-            .added(open(json!({"urls": [file], "several_files": "together"})))
+            .added(adding(&file, window))
         })
         .collect()
+}
+
+/// Opening the file `address` names in `window`, in a block of its own
+/// beside those there, whatever Settings say opening several does.
+fn adding(address: &str, window: &Target) -> Invocation {
+    invocation(
+        "app.open",
+        json!({"urls": [address], "several_files": "together"}),
+        window.clone(),
+    )
 }
 
 /// The places `query` finds, by their names, kinds or where they are,

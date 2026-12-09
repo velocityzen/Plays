@@ -260,13 +260,13 @@ impl Palette {
 
     /// The command of the row picked, while commands are listed.
     /// Whether the place picked is one ⌘ picks otherwise (`Place::added`):
-    /// a recent file.
+    /// a file, in the folder or played lately.
     pub fn selected_adds(&self) -> bool {
         self.selected_place()
             .is_some_and(|place| place.added.is_some())
     }
 
-    /// As `pick`, but ⌘'s: a recent file picked is added to this window.
+    /// As `pick`, but ⌘'s: a file picked is added to this window.
     pub fn pick_added(&mut self, typed: &str) -> Pick {
         match self.selected_place().and_then(|place| place.added.clone()) {
             Some(added) => Pick::Go(added),

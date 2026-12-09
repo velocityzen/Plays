@@ -435,6 +435,95 @@ fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_s
 }
 
 #[gpui::test]
+fn command_click_or_return_adds_a_file_in_the_folder_to_this_window_a_click_plays_it_instead(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"]);
+    wait_for_folder(window, &mut cx);
+    let here = aimed_at(window, &cx);
+    cx.update(|_, cx| api::record(cx));
+    let palette_ran = |command: &str, args: serde_json::Value| {
+        let mut invocation = Invocation::new(command)
+            .with_args(args)
+            .from(Source::Palette);
+        invocation.target = here.clone();
+        invocation
+    };
+    let playing = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |player_window, cx| {
+                let mut playing: Vec<String> = player_window
+                    .players()
+                    .iter()
+                    .filter_map(|player| player.read(cx).file().map(files::name))
+                    .collect();
+                playing.sort();
+                playing
+            })
+            .unwrap()
+    };
+    let added = |file: &Path| json!({"urls": [file], "several_files": "together"});
+
+    // Pointed at, ⌘ held, then clicked, as by hand.
+    open_go_to(&mut cx);
+    type_in(&mut cx, "folder opus");
+    assert!(shows(&mut cx, "palette-add"), "the footer says ⌘ adds it");
+    let row = testing::find(&mut cx, "palette-place-clip-opus.mkv");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.simulate_modifiers_change(Modifiers::secondary_key());
+    cx.simulate_click(row.center(), Modifiers::secondary_key());
+    cx.simulate_modifiers_change(Modifiers::none());
+    cx.run_until_parked();
+    assert!(palette(window, &cx).is_none(), "it closes");
+    let opus = fixture("clip-opus.mkv");
+    assert_eq!(ran(&mut cx), [palette_ran("app.open", added(&opus))]);
+    assert!(
+        wait_until(&mut cx, |cx| playing(cx) == ["clip-opus.mkv", "clip.mp4"]),
+        "added beside what plays, which plays on: {:?}",
+        playing(&cx)
+    );
+
+    // ⌘Return.
+    wait_for_folder(window, &mut cx);
+    open_go_to(&mut cx);
+    type_in(&mut cx, "folder subs");
+    press_and_wait(&mut cx, "secondary-enter");
+    let subs = fixture("clip-subs.mkv");
+    assert_eq!(ran(&mut cx), [palette_ran("app.open", added(&subs))]);
+    assert!(
+        wait_until(&mut cx, |cx| playing(cx).len() == 3),
+        "added: {:?}",
+        playing(&cx)
+    );
+
+    // A click alone plays it in the block in front instead, adding none.
+    let front = front_file(window, &cx).unwrap();
+    wait_for_folder(window, &mut cx);
+    open_go_to(&mut cx);
+    type_in(&mut cx, "folder ip");
+    testing::click(&mut cx, "palette-place-clip-ip.mkv");
+    cx.run_until_parked();
+    let ip = fixture("clip-ip.mkv");
+    assert_eq!(
+        ran(&mut cx),
+        [palette_ran("block.playback.play_file", json!({"path": ip}))]
+    );
+    assert!(
+        wait_until(&mut cx, |cx| {
+            let front = window.read_with(cx, |player_window, cx| {
+                let player = player_window.active_player()?;
+                Some(files::name(player.read(cx).file()?))
+            });
+            front.unwrap().as_deref() == Some("clip-ip.mkv")
+        }),
+        "played instead of {front}"
+    );
+    assert_eq!(playing(&cx).len(), 3, "no block added");
+    assert!(!playing(&cx).contains(&front), "{front} no longer plays");
+}
+
+#[gpui::test]
 fn it_and_the_command_palette_take_each_others_place(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"]);
@@ -645,17 +734,22 @@ fn places_are_the_windows_their_blocks_the_files_in_the_folder_and_those_played(
                 .in_window("w1")
         )
     );
-    let added = json!({"urls": ["/r/c.mkv"], "several_files": "together"});
-    assert_eq!(
-        places[6].added,
+    let added = |file: &str| {
+        let args = json!({"urls": [file], "several_files": "together"});
         Some(from_palette(
-            Invocation::new("app.open").with_args(added).in_window("w1")
-        )),
-        "with ⌘, added to this window"
+            Invocation::new("app.open").with_args(args).in_window("w1"),
+        ))
+    };
+    assert_eq!(places[6].added, added("/r/c.mkv"), "with ⌘, added here");
+    assert_eq!(
+        places[4].added,
+        added("/m/a.mkv"),
+        "a file in the folder too"
     );
+    assert_eq!(places[5].added, added("/m/b.mkv"), "the one playing too");
     assert!(
-        places[..6].iter().all(|place| place.added.is_none()),
-        "the others go where they are with ⌘ too"
+        places[..4].iter().all(|place| place.added.is_none()),
+        "windows and blocks are gone to with ⌘ too"
     );
 }
 
