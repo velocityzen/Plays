@@ -266,3 +266,30 @@ fn what_isnt_taken_whole_is_kept_beside_its_file() {
     #[cfg(unix)]
     assert_eq!(mode(&aside), 0o600, "its owner's alone");
 }
+
+/// A path is named by itself; its name not UTF-8, by its `file://` URL,
+/// which names it again whole, so two names alike but for such bytes are
+/// named apart. Relative and not UTF-8, it's named as near as text comes,
+/// and a URL that names no file here is taken for a path.
+#[cfg(unix)]
+#[test]
+fn a_path_is_named_whole_whatever_its_bytes() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let plain = Path::new("/media/a b é%20.mkv");
+    assert_eq!(address(plain), "/media/a b é%20.mkv");
+    assert_eq!(addressed(&address(plain)), plain);
+    let one = Path::new(OsStr::from_bytes(b"/media/a\xff.mkv"));
+    let other = Path::new(OsStr::from_bytes(b"/media/a\xfe.mkv"));
+    assert_eq!(address(one), "file:///media/a%FF.mkv");
+    assert_ne!(address(one), address(other));
+    for path in [one, other] {
+        assert_eq!(addressed(&address(path)), path);
+    }
+
+    let relative = Path::new(OsStr::from_bytes(b"a\xff.mkv"));
+    assert_eq!(address(relative), "a\u{fffd}.mkv");
+    for url in ["https://example.com/a.mkv", "file://host/a.mkv"] {
+        assert_eq!(addressed(url), Path::new(url), "{url}");
+    }
+}

@@ -300,6 +300,49 @@ fn open_recent_opens_the_files_played_lately_by_name_and_folder_where_shared() {
     );
 }
 
+/// A file played lately whose name isn't UTF-8 is listed by its name, as
+/// near as text comes, with its folder where another shares its name,
+/// and opened by what names it whole.
+#[test]
+fn open_recent_lists_a_file_whose_name_isnt_utf8_by_its_name() {
+    let state = MenuState {
+        recent_files: ["file:///media/a/x%FF.mkv", "file:///media/b%FE/x%FF.mkv"]
+            .map(str::to_owned)
+            .into(),
+        ..MenuState::default()
+    };
+    let file = file_menu(&state);
+    let menu = file
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MenuItem::Submenu(menu) if menu.name == "Open Recent" => Some(menu),
+            _ => None,
+        })
+        .expect("Open Recent");
+    let items: Vec<(String, Option<OpenRecent>)> = menu.items[..2]
+        .iter()
+        .map(|item| match item {
+            MenuItem::Action { name, action, .. } => (
+                name.to_string(),
+                action.as_any().downcast_ref::<OpenRecent>().cloned(),
+            ),
+            _ => (String::new(), None),
+        })
+        .collect();
+    let open = |name: &str, file: &str| (name.to_owned(), Some(OpenRecent(file.into())));
+    assert_eq!(
+        items,
+        [
+            open("x\u{fffd}.mkv — /media/a", "file:///media/a/x%FF.mkv"),
+            open(
+                "x\u{fffd}.mkv — /media/b\u{fffd}",
+                "file:///media/b%FE/x%FF.mkv"
+            ),
+        ]
+    );
+}
+
 #[gpui::test]
 fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_say(
     cx: &mut TestAppContext,

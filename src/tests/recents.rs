@@ -34,6 +34,25 @@ fn a_file_is_noted_by_its_full_path(cx: &mut TestAppContext) {
     });
 }
 
+/// A file whose name isn't UTF-8 is noted by what opens it again whole,
+/// and two such names apart.
+#[cfg(unix)]
+#[gpui::test]
+fn a_file_whose_name_isnt_utf8_is_noted_whole(cx: &mut TestAppContext) {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let one = Path::new(OsStr::from_bytes(b"/media/a\xff.mkv"));
+    let other = Path::new(OsStr::from_bytes(b"/media/a\xfe.mkv"));
+    cx.update(|cx| {
+        note_file(one, cx);
+        note_file(other, cx);
+        let noted = FILES.list(cx);
+        assert_eq!(noted, ["file:///media/a%FE.mkv", "file:///media/a%FF.mkv"]);
+        let opened: Vec<_> = noted.iter().map(|file| files::addressed(file)).collect();
+        assert_eq!(opened, [other, one]);
+    });
+}
+
 #[gpui::test]
 fn each_list_is_kept_apart_in_its_own_file_and_cleared_alone(cx: &mut TestAppContext) {
     let folder = Folder::for_test("recents-apart");

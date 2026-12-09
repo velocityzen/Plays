@@ -267,6 +267,25 @@ pub fn name(path: &Path) -> String {
     )
 }
 
+/// `path` as text that names it whole, as `app.open` takes it: itself,
+/// or, its name not UTF-8, its `file://` URL, its bytes percent-encoded.
+/// Relative and not UTF-8, it's as near as text comes.
+pub fn address(path: &Path) -> String {
+    match path.to_str() {
+        Some(text) => text.to_owned(),
+        None => url::Url::from_file_path(path)
+            .map_or_else(|()| path.to_string_lossy().into_owned(), String::from),
+    }
+}
+
+/// The path `address` names.
+pub fn addressed(address: &str) -> PathBuf {
+    match url::Url::parse(address) {
+        Ok(url) if url.scheme() == "file" => url.to_file_path().unwrap_or_else(|()| address.into()),
+        _ => address.into(),
+    }
+}
+
 /// `path` as it's shown, the home folder shortened to `~`.
 pub fn shown(path: &Path) -> String {
     shown_from(path, dirs::home_dir().as_deref())

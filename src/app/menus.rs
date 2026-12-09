@@ -13,7 +13,6 @@
 //! system shows a menu bar (`MenuBar`).
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::time::Duration;
 
 use gpui::{App, Context, Global, Menu, MenuItem, SystemMenuType};
@@ -192,7 +191,8 @@ fn recent_menu(state: &MenuState) -> Option<Menu> {
     let named: Vec<(String, String)> = files
         .iter()
         .map(|file| {
-            let path = Path::new(file);
+            let path = files::addressed(file);
+            let path = path.as_path();
             (
                 files::name(path),
                 path.parent().map(files::shown).unwrap_or_default(),

@@ -8,6 +8,7 @@ use super::block::Block;
 use super::skip::Skip;
 use crate::api::events::{BlockSeen, TRACKS};
 use crate::cast::Device;
+use crate::files;
 use crate::media::Source;
 use crate::media::tracks::{Track, TrackKind};
 
@@ -19,13 +20,13 @@ const KINDS: [(TrackKind, &str); 3] = [
 ];
 
 impl Block {
-    /// Its id and label, its file's name, the file's path or the stream's
-    /// URL, whether it plays, whether the file has opened, and why it
+    /// Its id and label, its file's name, the file's path, whole, as
+    /// `files::address` has it, or the stream's URL, whether it plays, whether the file has opened, and why it
     /// couldn't, or couldn't play on.
     pub fn summary(&self) -> Map<String, Value> {
         let player = self.player();
         let (file, url) = match player.source() {
-            Source::File(path) => (Some(path.display().to_string()), None),
+            Source::File(path) => (Some(files::address(path)), None),
             // As shown: without a user, password or query.
             source @ Source::Url(_) => (None, Some(source.to_string())),
         };

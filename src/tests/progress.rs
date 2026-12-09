@@ -257,6 +257,29 @@ fn places_are_saved_by_whole_path() {
     assert!(Path::new(&key(relative)).is_absolute());
 }
 
+/// Two files whose names are alike but for bytes that aren't UTF-8 are
+/// kept apart, each its own place, saved and read back.
+#[cfg(unix)]
+#[test]
+fn files_named_alike_but_for_bytes_not_utf8_are_kept_apart() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let one = Path::new(OsStr::from_bytes(b"/videos/a\xff.mkv"));
+    let other = Path::new(OsStr::from_bytes(b"/videos/a\xfe.mkv"));
+    let mut progress = Progress::default();
+    progress.note(&at(one, 600.0, 7200.0), 7);
+    progress.note(&at(other, 900.0, 7200.0), 7);
+    let json = serde_json::to_string(&progress.files).unwrap();
+    let read = Progress {
+        files: serde_json::from_str(&json).unwrap(),
+        ..Progress::default()
+    };
+    let position = |file| read.spot(file, 7).and_then(|spot| spot.position);
+    assert_eq!(position(one), Some(600.0));
+    assert_eq!(position(other), Some(900.0));
+    assert_eq!(position(Path::new("/videos/a\u{fffd}.mkv")), None);
+}
+
 #[gpui::test]
 fn places_are_saved_in_the_apps_folder_and_read_back(cx: &mut TestAppContext) {
     let folder = Folder::for_test("progress-saved");

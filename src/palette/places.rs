@@ -3,8 +3,6 @@
 //! played lately. Each runs a command: Go to Window or Go to Block, Play
 //! File Instead in the front block, or Open Paths or URLs in the window.
 
-use std::path::Path;
-
 use serde_json::{Value, json};
 
 use super::invocation;
@@ -181,7 +179,8 @@ fn recent(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
         .recent_files()
         .into_iter()
         .map(|file| {
-            let path = Path::new(&file);
+            let path = files::addressed(&file);
+            let path = path.as_path();
             let folder = path.parent().map(files::shown);
             Place::new(
                 Kind::Recent,

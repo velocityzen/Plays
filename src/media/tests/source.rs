@@ -189,3 +189,24 @@ fn finds_the_next_episode_by_its_number() {
     assert_eq!(next(&others, "Movie.mkv"), None, "no number");
     assert_eq!(next(&[], "Show 1.mkv"), None, "not looked through");
 }
+
+/// What opens a file again is its path, or, its name not UTF-8, what
+/// names it whole, which opens it and not one like it; a stream's is its
+/// URL as given.
+#[cfg(unix)]
+#[test]
+fn what_opens_a_source_again_names_it_whole() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let plain = Source::File("/media/a b.mkv".into());
+    assert_eq!(plain.address(), "/media/a b.mkv");
+    for name in [b"/media/a\xff.mkv", b"/media/a\xfe.mkv"] {
+        let file = Source::File(OsStr::from_bytes(name).into());
+        assert_eq!(Source::from_open_url(&file.address()), Some(file));
+    }
+    let stream = Source::Url("https://user:pass@example.com/live.m3u8?k=1".into());
+    assert_eq!(
+        stream.address(),
+        "https://user:pass@example.com/live.m3u8?k=1"
+    );
+}

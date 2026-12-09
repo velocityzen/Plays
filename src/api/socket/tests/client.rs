@@ -46,6 +46,33 @@ fn a_commands_paths_go_in_full_and_the_rest_as_given() {
     }
 }
 
+/// A file whose name isn't UTF-8 is handed over by its `file://` URL,
+/// which opens it whole, and two such names apart; a URL is handed over
+/// as given, and something with `://` in it that isn't UTF-8 is a file's
+/// name, as `plays` opens it.
+#[test]
+fn a_file_whose_name_isnt_utf8_is_handed_over_whole() {
+    use std::os::unix::ffi::OsStrExt;
+    let here = std::env::current_dir().unwrap();
+    let one = OsStr::from_bytes(b"clip\xff.mp4");
+    let other = OsStr::from_bytes(b"clip\xfe.mp4");
+    let handed = address(one);
+    assert!(handed.starts_with("file:///"), "{handed}");
+    assert_ne!(handed, address(other));
+    assert_eq!(
+        crate::media::Source::from_open_url(&handed),
+        Some(crate::media::Source::File(here.join(one)))
+    );
+
+    let url = OsStr::new("https://example.com/live.m3u8");
+    assert_eq!(address(url), "https://example.com/live.m3u8");
+    let named = OsStr::from_bytes(b"a\xff://b.mp4");
+    assert_eq!(
+        crate::media::Source::from_open_url(&address(named)),
+        Some(crate::media::Source::File(here.join(named)))
+    );
+}
+
 /// A Plays at a socket of the test's own that says `lines` to the one
 /// client that connects, once it's read what it asks if `asked`, then
 /// closes the connection: told once it has.

@@ -180,11 +180,12 @@ impl Source {
         }
     }
 
-    /// What opens it again (`app.open`): the file's path, or the URL as
-    /// given, with any user and password in it, which showing it leaves out.
+    /// What opens it again (`app.open`): the file's path, whole, as
+    /// `files::address` has it, or the URL as given, with any user and
+    /// password in it, which showing it leaves out.
     pub fn address(&self) -> String {
         match self {
-            Self::File(path) => path.display().to_string(),
+            Self::File(path) => crate::files::address(path),
             Self::Url(url) => url.clone(),
         }
     }

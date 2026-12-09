@@ -658,3 +658,24 @@ fn places_are_the_windows_their_blocks_the_files_in_the_folder_and_those_played(
         "the others go where they are with ⌘ too"
     );
 }
+
+/// A file played lately whose name isn't UTF-8 is listed by its name and
+/// folder, as near as text comes, and opened by what names it whole.
+#[test]
+fn a_recent_file_whose_name_isnt_utf8_is_listed_by_name_and_opened_whole() {
+    let mut told = Told::default();
+    told.recent = vec!["file:///r%FF/c%FE.mkv".to_owned()];
+    let places = super::places(&window("w1"), &mut told);
+    let recent: Vec<_> = places
+        .iter()
+        .filter(|place| place.kind == Kind::Recent)
+        .collect();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].label, "c\u{fffd}.mkv");
+    assert_eq!(recent[0].detail.as_deref(), Some("/r\u{fffd}"));
+    let opened = Invocation::new("app.open")
+        .with_args(json!({"urls": ["file:///r%FF/c%FE.mkv"]}))
+        .in_window("w1")
+        .from(Source::Palette);
+    assert_eq!(recent[0].run, opened);
+}

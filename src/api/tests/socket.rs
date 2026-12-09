@@ -1001,6 +1001,33 @@ fn a_plays_started_with_files_hands_them_to_the_one_running(cx: &mut TestAppCont
     );
 }
 
+/// A file whose name isn't UTF-8, handed over, opens by that name whole,
+/// not one like it.
+#[gpui::test]
+fn a_file_whose_name_isnt_utf8_is_handed_over_whole(cx: &mut TestAppContext) {
+    use std::os::unix::ffi::OsStringExt;
+    let (path, window, mut cx) = serving("handover-bytes", cx);
+    let name = b"tests/fixtures/clip\xff.mp4".to_vec();
+    let file = std::env::current_dir()
+        .unwrap()
+        .join(OsString::from_vec(name.clone()));
+    let handed = talk(&mut cx, move || {
+        client::hand_over(&path, &[OsString::from_vec(name)]).map_err(said)
+    });
+    assert_eq!(handed, Ok(()));
+    let opened = files::address(&file);
+    assert!(opened.starts_with("file:///"), "{opened}");
+    let open = wait_until(&mut cx, |cx| {
+        window
+            .read_with(cx, |player_window, cx| {
+                let files = player_window.players();
+                files.len() == 1 && files[0].read(cx).summary()["file"] == opened.as_str()
+            })
+            .unwrap()
+    });
+    assert!(open, "it opens by its name whole");
+}
+
 /// Started as another process by the test after it, as `plays ARGS`
 /// would be: hands what `PLAYS_HAND_OVER` lists, a line each, to the Plays
 /// answering at `PLAYS_SOCKET`, and exits with the status, as `main` does.

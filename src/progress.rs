@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 
-use crate::files::Folder;
+use crate::files::{self, Folder};
 use crate::media::added::Added;
 use crate::media::framing::Adjustments;
 use crate::media::picking::Picked;
@@ -159,12 +159,10 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// A file's key: its whole path, however it was opened.
+/// A file's key: its whole path, however it was opened, as
+/// `files::address` has it.
 fn key(file: &Path) -> String {
-    std::path::absolute(file)
-        .unwrap_or_else(|_| file.to_owned())
-        .to_string_lossy()
-        .into_owned()
+    files::address(&std::path::absolute(file).unwrap_or_else(|_| file.to_owned()))
 }
 
 /// Whether `spot` played within `KEEP_DAYS` of `now`.
