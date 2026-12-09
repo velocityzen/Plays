@@ -133,8 +133,8 @@ impl Entry {
     }
 
     /// Where `text_box` (a sample's, else its default) puts its text on
-    /// the picture, as its justification lines it up in it; clipped to
-    /// it, and scrolled through it over a sample `length` seconds long,
+    /// the picture, as its justification lines it up in it; scrolled
+    /// through it, clipped to it, over a sample `length` seconds long,
     /// its cue from `from` seconds into it, held still for `delay`
     /// seconds, where its display flags say. An empty box is its region;
     /// none where that's empty too, or where it isn't known.

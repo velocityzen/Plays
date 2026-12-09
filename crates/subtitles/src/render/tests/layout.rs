@@ -379,12 +379,24 @@ fn laid_out_on(
     texts: &[Text],
     style: &SubtitleStyle,
 ) -> Vec<TextMark> {
-    marks_on(family, rect, texts, style, false)
+    marks_on(family, rect, texts, style, (false, None))
+}
+
+/// `laid_out`'s marks, the controls showing from `controls_top` down.
+fn laid_out_over(controls_top: Option<f32>, texts: &[Text]) -> Vec<TextMark> {
+    let picture = ((0.0, 0.0), (640.0, 360.0));
+    marks_on(FONT, picture, texts, &plain(), (false, controls_top))
 }
 
 /// `laid_out`'s marks, edges drawn as shapes.
 fn shaped_out(width: f32, height: f32, texts: &[Text], style: &SubtitleStyle) -> Vec<TextMark> {
-    marks_on(FONT, ((0.0, 0.0), (width, height)), texts, style, true)
+    marks_on(
+        FONT,
+        ((0.0, 0.0), (width, height)),
+        texts,
+        style,
+        (true, None),
+    )
 }
 
 /// `laid_out_on`'s marks, edges drawn as shapes if `as_shapes`.
@@ -393,7 +405,7 @@ fn marks_on(
     ((x, y), (width, height)): ((f32, f32), (f32, f32)),
     texts: &[Text],
     style: &SubtitleStyle,
-    as_shapes: bool,
+    (as_shapes, controls_top): (bool, Option<f32>),
 ) -> Vec<TextMark> {
     let mut cx = TestAppContext::with_native_text();
     let bounds = Bounds {
@@ -405,7 +417,7 @@ fn marks_on(
         framing: None,
         visible: bounds,
         area: bounds,
-        controls_top: None,
+        controls_top: controls_top.map(px),
         as_shapes,
     };
     let texts: Vec<&Text> = texts.iter().collect();
@@ -1348,7 +1360,105 @@ fn clipped(marks: &[TextMark]) -> Vec<([f32; 4], Vec<f32>)> {
 }
 
 #[test]
-fn timed_text_is_clipped_to_its_box_and_scrolls_through_it() {
+fn still_timed_text_goes_where_its_box_puts_it_whole() {
+    // A tenth in from each side, from half way down to three quarters.
+    let rect = [0.1, 0.5, 0.9, 0.75];
+    let (row, _) = rows();
+    let still = laid_out(640.0, 360.0, &[boxed("HH", rect, None)], &plain());
+    assert!(clipped(&still).is_empty(), "not clipped");
+    near(&line_areas(&still), &[64.0, 180.0, 512.0, row]);
+    // On a picture moved right and down, its box with it.
+    let picture = ((100.0, 50.0), (640.0, 360.0));
+    let moved = laid_out_on(FONT, picture, &[boxed("HH", rect, None)], &plain());
+    near(&line_areas(&moved), &[164.0, 230.0, 512.0, row]);
+    // Rows past its box, a row tall, all shown.
+    let short = [0.1, 0.5, 0.9, 0.5 + row / 360.0];
+    let rows_of = laid_out(640.0, 360.0, &[boxed("HH\nHH\nHH", short, None)], &plain());
+    assert!(clipped(&rows_of).is_empty(), "not cut");
+    near(
+        &line_areas(&rows_of),
+        &[
+            [64.0, 180.0, 512.0, row],
+            [64.0, 180.0 + row, 512.0, row],
+            [64.0, 180.0 + 2.0 * row, 512.0, row],
+        ]
+        .concat(),
+    );
+}
+
+/// A line of timed text at the bottom of its box, as MP4's own sits:
+/// rows past the box go up from there.
+fn boxed_low(text: &str, rect: [f32; 4], marquee: Option<Marquee>) -> Text {
+    let mut text = boxed(text, rect, marquee);
+    if let Some(cue_box) = &mut text.cue_box {
+        cue_box.line = Some(Line::Share {
+            at: rect[3],
+            anchor: Anchor::End,
+        });
+    }
+    text
+}
+
+#[test]
+fn timed_text_rises_above_the_controls_as_far_as_it_must() {
+    // The bottom sixth of the picture, as a strip of timed text is.
+    let rect = [0.0, 5.0 / 6.0, 1.0, 1.0];
+    let (row, _) = rows();
+    let font = (360.0 * FONT_SIZE).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE) * plain().size;
+    let above = |controls_top: f32| controls_top - font * ABOVE_CONTROLS;
+    let still = |controls_top, text: &str| {
+        line_areas(&laid_out_over(controls_top, &[boxed_low(text, rect, None)]))
+    };
+    near(&still(None, "HH"), &[0.0, 360.0 - row, 640.0, row]);
+    near(
+        &still(Some(300.0), "HH"),
+        &[0.0, above(300.0) - row, 640.0, row],
+    );
+    // Rows past its box, the first above the rest.
+    let three = still(Some(300.0), "HH\nHH\nHH");
+    near(
+        &[three[1], three[9]],
+        &[above(300.0) - 3.0 * row, above(300.0) - row],
+    );
+    // Controls below it leave it where it is; ten higher, it rises ten.
+    let low = 360.0 + font * ABOVE_CONTROLS;
+    near(&still(Some(low), "HH"), &[0.0, 360.0 - row, 640.0, row]);
+    near(
+        &still(Some(low - 10.0), "HH"),
+        &[0.0, 350.0 - row, 640.0, row],
+    );
+    near(
+        &still(Some(low + 20.0), "HH"),
+        &[0.0, 360.0 - row, 640.0, row],
+    );
+
+    // Scrolling, held still, clipped to its box, which rises with it.
+    let held = Marquee {
+        direction: ScrollDirection::Up,
+        scrolls: (true, true),
+        delay: 1.0,
+        length: 1.0,
+        from: 0.0,
+        at: 0.5,
+    };
+    let scrolling = |controls_top| {
+        clipped(&laid_out_over(
+            controls_top,
+            &[boxed_low("HH", rect, Some(held))],
+        ))
+        .remove(0)
+    };
+    let (bounds, rows) = scrolling(None);
+    near(&bounds, &[0.0, 300.0, 640.0, 60.0]);
+    near(&rows, &[0.0, 360.0 - row, 640.0, row]);
+    let (bounds, rows) = scrolling(Some(300.0));
+    let lift = 360.0 - above(300.0);
+    near(&bounds, &[0.0, 300.0 - lift, 640.0, 60.0]);
+    near(&rows, &[0.0, 360.0 - row - lift, 640.0, row]);
+}
+
+#[test]
+fn timed_text_scrolls_through_its_box_clipped_to_it() {
     // A tenth in from each side, from half way down to three quarters.
     let rect = [0.1, 0.5, 0.9, 0.75];
     let bounds = [64.0, 180.0, 512.0, 90.0];
@@ -1360,13 +1470,6 @@ fn timed_text_is_clipped_to_its_box_and_scrolls_through_it() {
         near(&clipped[0].0, &bounds);
         clipped.remove(0).1
     };
-    near(&shown("HH", None), &[64.0, 180.0, 512.0, row]);
-    // On a picture moved right and down, its box with it.
-    let picture = ((100.0, 50.0), (640.0, 360.0));
-    let moved = laid_out_on(FONT, picture, &[boxed("HH", rect, None)], &plain());
-    let moved = clipped(&moved).remove(0);
-    near(&moved.0, &[164.0, 230.0, 512.0, 90.0]);
-    near(&moved.1, &[164.0, 230.0, 512.0, row]);
     let scrolled = |direction, at| {
         let marquee = Marquee {
             direction,

@@ -271,11 +271,12 @@ fn plain_marks(
     let drawn = (style, place.as_shapes);
 
     let offset = (height * style.position).max(MIN_BOTTOM);
-    let mut bottom = top + height - offset;
-    if let Some(controls_top) = place.controls_top {
-        let above_controls = controls_top - px(font_size * ABOVE_CONTROLS);
-        bottom = bottom.min(f32::from(above_controls));
-    }
+    let above_controls = place
+        .controls_top
+        .map(|controls_top| f32::from(controls_top - px(font_size * ABOVE_CONTROLS)));
+    let bottom = above_controls.map_or(top + height - offset, |above| {
+        (top + height - offset).min(above)
+    });
 
     let mut taken = stack(&blocks, (top, height), (offset, bottom), drawn, &mut marks);
     let area = [left, top, width, height];
@@ -290,11 +291,10 @@ fn plain_marks(
         taken.push(block.extent(y));
         draw(block, (0.0, y), drawn, &mut marks);
     }
-    marks.extend(
-        blocks
-            .iter()
-            .filter_map(|block| in_text_box(block, metrics.line_height, area, between, drawn)),
-    );
+    for block in &blocks {
+        let lines = (metrics.line_height, between, above_controls);
+        in_text_box(block, lines, area, drawn, &mut marks);
+    }
     marks
 }
 
@@ -386,37 +386,48 @@ fn stack_regions(
 }
 
 /// `block` in its text box on `area` (its left, top, width and height),
-/// as far as it's scrolled, clipped to it; none if it has none.
+/// if it has one, into `marks`: still, where the box puts it, its rows
+/// past the box shown too; scrolling, as far as it's scrolled through the
+/// box, clipped to it. Either rises as far as it must to be above
+/// `above_controls`, where the controls show, as `lines` has it with the
+/// rows' height and where they go between.
 fn in_text_box(
     block: &Block,
-    line_height: f32,
+    (line_height, between, above_controls): (f32, (f32, f32), Option<f32>),
     [left, top, width, height]: [f32; 4],
-    between: (f32, f32),
     drawn: (&SubtitleStyle, bool),
-) -> Option<TextMark> {
+    marks: &mut Vec<TextMark>,
+) {
     let (Some(line), Some(text_box)) = (block.line, block.text_box) else {
-        return None;
+        return;
+    };
+    let (y, _) = wanted(line, block, line_height, (top, height), between);
+    let lifted = |bottom: f32| above_controls.map_or(0.0, |above| (bottom - above).max(0.0));
+    let Some(marquee) = text_box.marquee else {
+        let lift = lifted(y + block.height);
+        draw(block, (0.0, y - lift), drawn, marks);
+        return;
     };
     let [l, t, r, b] = text_box.rect;
+    let lift = lifted(top + b * height);
     let corners = [
         left + l * width,
-        top + t * height,
+        top + t * height - lift,
         left + r * width,
-        top + b * height,
+        top + b * height - lift,
     ];
-    let (y, _) = wanted(line, block, line_height, (top, height), between);
-    let (dx, dy) = scrolled(block, text_box.marquee, y, corners);
+    let (dx, dy) = scrolled(block, marquee, y - lift, corners);
     let mut clipped = Vec::new();
-    draw(block, (dx, y + dy), drawn, &mut clipped);
+    draw(block, (dx, y - lift + dy), drawn, &mut clipped);
     let [l, t, r, b] = corners;
-    Some(TextMark::Clipped {
+    marks.push(TextMark::Clipped {
         bounds: Bounds {
             origin: point(px(l), px(t)),
             size: size(px(r - l), px(b - t)),
         },
         inverse: false,
         marks: clipped,
-    })
+    });
 }
 
 /// Where a ticker's rows, `lines`, start, lined up in its box (from `x`,
@@ -434,13 +445,10 @@ fn in_a_row(lines: &[Rc<WrappedLine>], align: TextAlign, (x, room): (f32, f32)) 
 /// down.
 fn scrolled(
     block: &Block,
-    marquee: Option<Marquee>,
+    marquee: Marquee,
     y: f32,
     [left, top, right, bottom]: [f32; 4],
 ) -> (f32, f32) {
-    let Some(marquee) = marquee else {
-        return (0.0, 0.0);
-    };
     let [first, _, last, _] = block.extent(y);
     // From just outside its box, and till it's just outside it.
     let way = match marquee.direction {

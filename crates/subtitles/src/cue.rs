@@ -8,7 +8,7 @@
 //!   it goes at the top, middle or bottom; where a format has them:
 //!   - a box placing it (`cue_box`): a WebVTT cue's settings, a TTML
 //!     region, a CEA-708 window, MP4 timed text's box
-//!   - the box MP4 timed text is clipped to, and its marquee (`text_box`)
+//!   - the box MP4 timed text goes in, and its marquee (`text_box`)
 //!   - an ASS or SSA script's layout (`styled`), its spans' colors,
 //!     outlines and karaoke (`Span::look`), and what moves, fades or
 //!     changes as it shows (`timed`)
@@ -640,8 +640,8 @@ pub struct Scroll {
     pub since: i64,
 }
 
-/// The box MP4 timed text is drawn in on the picture, clipped to it, and
-/// how it scrolls through it.
+/// The box MP4 timed text is drawn in on the picture, and how it scrolls
+/// through it, clipped to it as it does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextBox {
     /// Its left, top, right and bottom, as shares of the picture's width
