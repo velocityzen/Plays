@@ -7,6 +7,7 @@ use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use network::http::Deadline;
 use network::lock;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -17,7 +18,11 @@ use crate::proto::{self, CastMessage};
 
 /// How long each address has to take the connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the whole handshake may take, however the device sends it.
+#[cfg(not(test))]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long a write waits for the device to take it: one that takes
 /// nothing for that long is gone.
 #[cfg(not(test))]
@@ -135,15 +140,16 @@ impl Channel {
         Self::start(tcp, tls.into())
     }
 
-    /// Shake hands on `tcp` as `tls` is to, client or server.
-    pub fn start(mut tcp: TcpStream, mut tls: Connection) -> io::Result<(Self, Incoming)> {
+    /// Shake hands on `tcp` as `tls` is to, client or server, within
+    /// `HANDSHAKE_TIMEOUT` all told.
+    pub fn start(tcp: TcpStream, mut tls: Connection) -> io::Result<(Self, Incoming)> {
         tcp.set_nodelay(true)?;
-        tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-        tcp.set_write_timeout(Some(WRITE_TIMEOUT))?;
+        let mut shaking = Deadline::new(&tcp, HANDSHAKE_TIMEOUT);
         while tls.is_handshaking() {
-            tls.complete_io(&mut tcp)?;
+            tls.complete_io(&mut shaking)?;
         }
         tcp.set_read_timeout(None)?;
+        tcp.set_write_timeout(Some(WRITE_TIMEOUT))?;
         let tls = Arc::new(Mutex::new(tls));
         let writing = Arc::default();
         let channel = Self {

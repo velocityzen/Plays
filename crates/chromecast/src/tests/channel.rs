@@ -169,3 +169,54 @@ fn what_a_device_says_is_read_while_a_send_waits_for_it_to_take_more() {
         told.elapsed()
     );
 }
+
+/// A device that sends its side of the handshake a byte at a time, each
+/// well within the time a read may wait, is given up on once the whole
+/// handshake has taken as long as it may; one that shakes hands in time,
+/// if slowly, is connected to, writes waiting as long as they may after
+/// and reads as long as it takes.
+#[test]
+fn a_device_shaking_hands_a_byte_at_a_time_is_given_up_on_in_time() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let address = listener.local_addr().expect("its address");
+    let (done, finished) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let (mut tcp, _) = listener.accept().expect("the sender");
+        let mut hello = [0; 512];
+        let _ = tcp.read(&mut hello);
+        // A handshake record of 16 KB, said to come, and then a byte of it
+        // every so often, for longer than the handshake may take.
+        let _ = tcp.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]);
+        for _ in 0..60 {
+            if tcp.write_all(&[0]).is_err() || finished.try_recv().is_ok() {
+                break;
+            }
+            thread::sleep(HANDSHAKE_TIMEOUT / 10);
+        }
+    });
+    let start = Instant::now();
+    let shaken = Channel::connect(&[address]);
+    let took = start.elapsed();
+    let _ = done.send(());
+    let err = shaken.err().expect("given up on");
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+    assert!(
+        took >= HANDSHAKE_TIMEOUT && took < HANDSHAKE_TIMEOUT * 3,
+        "{took:?}"
+    );
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let address = listener.local_addr().expect("its address");
+    thread::spawn(move || {
+        let (mut tcp, _) = listener.accept().expect("the sender");
+        thread::sleep(HANDSHAKE_TIMEOUT * 3 / 5);
+        let mut tls = ServerConnection::new(server_config()).expect("TLS");
+        while tls.is_handshaking() {
+            tls.complete_io(&mut tcp).expect("the handshake");
+        }
+        thread::sleep(HANDSHAKE_TIMEOUT * 2);
+    });
+    let (channel, incoming) = Channel::connect(&[address]).expect("in time, if slowly");
+    assert_eq!(channel.tcp.write_timeout().unwrap(), Some(WRITE_TIMEOUT));
+    assert_eq!(incoming.tcp.read_timeout().unwrap(), None);
+}

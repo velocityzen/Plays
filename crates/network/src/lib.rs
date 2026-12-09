@@ -15,7 +15,7 @@ use std::io;
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A change in what's found.
 #[derive(Clone, PartialEq, Debug)]
@@ -47,15 +47,26 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// How many of its `timeout`s `connect_first` tries addresses for in all.
+const TRIED_FOR: u32 = 3;
+
 /// Connect to the first of `addresses` that takes it within `timeout`, in
 /// order: a device on more than one network has an address on each, and
-/// not all reach it from here. Gives the address it was.
+/// not all reach it from here. Gives the address it was. It starts trying
+/// none after `TRIED_FOR` timeouts in all, so however many addresses take
+/// nothing, they hold it up for one timeout more than that at most; those
+/// refusing at once take next to none of it.
 pub fn connect_first(
     addresses: &[SocketAddr],
     timeout: Duration,
 ) -> io::Result<(TcpStream, SocketAddr)> {
+    let until = Instant::now() + timeout * TRIED_FOR;
     let mut refused = None;
     for &address in addresses {
+        if Instant::now() >= until {
+            log::debug!("{address} and those after it not tried in time");
+            break;
+        }
         match TcpStream::connect_timeout(&address, timeout) {
             Ok(stream) => return Ok((stream, address)),
             Err(err) => {
