@@ -14,13 +14,12 @@ use gpui::{
 };
 
 use super::form::Group;
+use super::place::{note_settings_place, save_settings_place, settings_place};
 use super::search::{Finder, narrow};
 use super::{PANES, default_player, file_view, hotkeys_view, languages_view, subtitles_view};
 use crate::api::socket::NotListening;
 use crate::cast::Casting;
-use crate::player_window::{
-    float_with_players, note_settings_place, save_settings_place, settings_place,
-};
+use crate::player_window::float_with_players;
 use crate::screens;
 use crate::settings::Settings;
 use crate::ui::APP_ID;

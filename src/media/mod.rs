@@ -2,6 +2,7 @@
 
 pub mod added;
 pub mod audio;
+pub mod canvas;
 pub mod chapters;
 pub mod clock;
 pub mod decoder;
@@ -44,3 +45,10 @@ pub use output::AudioOutput;
 pub use picture::Picture;
 pub use player::{Player, PlayerOptions};
 pub use source::{Neighbors, Source};
+
+/// The version of the FFmpeg the app runs with, which is built into it.
+pub fn ffmpeg_version() -> gpui::SharedString {
+    // SAFETY: av_version_info returns a static, NUL-terminated string.
+    let version = unsafe { std::ffi::CStr::from_ptr(ffmpeg_next::ffi::av_version_info()) };
+    version.to_string_lossy().into_owned().into()
+}

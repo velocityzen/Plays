@@ -15,7 +15,7 @@ use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Protocol};
 use crate::files::Folder;
-use crate::settings::window::ffmpeg_version;
+use crate::media::ffmpeg_version;
 use crate::settings::{Save, Settings, ThemeMode};
 use crate::testing::{self, click, find};
 

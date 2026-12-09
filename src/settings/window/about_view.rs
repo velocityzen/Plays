@@ -6,7 +6,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::CStr;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -19,6 +18,7 @@ use super::form::{Group, Row, group, row, set};
 use super::{Pane, SettingsView};
 use crate::app::about::{self, LICENSE};
 use crate::app::updates::{self, Found, State};
+use crate::media::ffmpeg_version;
 use crate::settings::Settings;
 use crate::settings::fields::setting;
 use crate::ui::components::{Button, ComponentSize, Icon, Sizable, Switch};
@@ -465,13 +465,6 @@ fn notes(markdown: &str) -> Rc<Vec<markdown::Block>> {
         parsed.insert(markdown.to_owned(), Rc::clone(&blocks));
         blocks
     })
-}
-
-/// The version of the FFmpeg the app runs with, which is built into it.
-pub fn ffmpeg_version() -> SharedString {
-    // SAFETY: av_version_info returns a static, NUL-terminated string.
-    let version = unsafe { CStr::from_ptr(ffmpeg::ffi::av_version_info()) };
-    version.to_string_lossy().into_owned().into()
 }
 
 pub(super) struct AboutPane;

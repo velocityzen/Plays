@@ -1,7 +1,7 @@
 //! Where windows are: the first window of a launch opens where the last
-//! one closed was, on its screen and at its size, and Settings where it
-//! was last, this launch or one before; a screen the system numbered anew
-//! is known by its name. A window Output Device put full screen on another
+//! one closed was, on its screen and at its size; a screen the system
+//! numbered anew is known by its name, as the Settings window's place is
+//! (`settings::window::place`). A window Output Device put full screen on another
 //! screen comes back where it was once out of full screen, unless its
 //! screen has gone. Wayland places windows itself, whatever is asked.
 
@@ -97,87 +97,46 @@ impl Global for LastPlace {}
 
 /// The file the player window's last place is saved in.
 const PLAYER_FILE: &str = "window.json";
-/// The file Settings' place is saved in.
-const SETTINGS_FILE: &str = "settings-window.json";
 
-/// Where Settings was last, this launch or one before: where it opens
-/// next. Read from its file the first time it's asked for.
-struct SettingsPlace(Option<Place>);
-impl Global for SettingsPlace {}
-
-/// The place saved in `file`, in the app's folder (none in tests and smoke
-/// runs, as with the settings, unless a test gives one).
-fn load(file: &str, cx: &App) -> Option<Place> {
-    let path = Folder::of(cx).file(file)?;
-    let text = fs::read_to_string(&path).ok()?;
-    serde_json::from_str(&text)
-        .inspect_err(|err| log::warn!("ignoring {}: {err}", path.display()))
-        .ok()
-}
-
-/// Save `place` in `file`, soon, off the UI thread, as a window closes.
-fn save(file: &str, place: &Place, cx: &mut App) {
-    let Some(path) = Folder::of(cx).file(file) else {
-        return;
-    };
-    match serde_json::to_vec_pretty(place) {
-        Ok(text) => files::write_soon(path, text, cx),
-        Err(err) => log::warn!("could not save {}: {err}", path.display()),
+impl Place {
+    /// The place saved in `file`, in the app's folder (none in tests and
+    /// smoke runs, as with the settings, unless a test gives one).
+    pub(crate) fn load(file: &str, cx: &App) -> Option<Self> {
+        let path = Folder::of(cx).file(file)?;
+        let text = fs::read_to_string(&path).ok()?;
+        serde_json::from_str(&text)
+            .inspect_err(|err| log::warn!("ignoring {}: {err}", path.display()))
+            .ok()
     }
-}
 
-/// `place` with its screen's name, to know the screen by when the
-/// system numbers it anew: as last looked at (`screens::connected`), as
-/// asking the system on every move is slow on X11.
-fn named(place: Place, cx: &App) -> Place {
-    let name = screens::connected(cx)
-        .into_iter()
-        .find(|screen| screen.id == place.screen)
-        .map(|screen| screen.name);
-    Place { name, ..place }
+    /// Save it in `file`, soon, off the UI thread, as a window closes.
+    pub(crate) fn save(&self, file: &str, cx: &mut App) {
+        let Some(path) = Folder::of(cx).file(file) else {
+            return;
+        };
+        match serde_json::to_vec_pretty(self) {
+            Ok(text) => files::write_soon(path, text, cx),
+            Err(err) => log::warn!("could not save {}: {err}", path.display()),
+        }
+    }
+
+    /// It with its screen's name, to know the screen by when the system
+    /// numbers it anew: as last looked at (`screens::connected`), as
+    /// asking the system on every move is slow on X11.
+    pub(crate) fn named(self, cx: &App) -> Self {
+        let name = screens::connected(cx)
+            .into_iter()
+            .find(|screen| screen.id == self.screen)
+            .map(|screen| screen.name);
+        Self { name, ..self }
+    }
 }
 
 /// Keep `place` as the last, with its screen's name, and save it.
 fn keep(place: Place, cx: &mut App) {
-    let place = named(place, cx);
-    save(PLAYER_FILE, &place, cx);
+    let place = place.named(cx);
+    place.save(PLAYER_FILE, cx);
     cx.set_global(LastPlace(Some(place)));
-}
-
-/// Where Settings opens: where it was last, if it has been open before.
-pub fn settings_place(cx: &mut App) -> Option<Place> {
-    if !cx.has_global::<SettingsPlace>() {
-        let saved = load(SETTINGS_FILE, cx);
-        cx.set_global(SettingsPlace(saved));
-    }
-    cx.global::<SettingsPlace>().0.clone()
-}
-
-/// Note where the Settings `window` is, for it to open there next.
-pub fn note_settings_place(window: &Window, cx: &mut App) {
-    if let Some(place) = Place::of(window, cx) {
-        let place = named(place, cx);
-        cx.set_global(SettingsPlace(Some(place)));
-    }
-}
-
-/// Save where Settings was last, for the next launch: as it closes.
-pub fn save_settings_place(cx: &mut App) {
-    if let Some(place) = cx
-        .try_global::<SettingsPlace>()
-        .and_then(|kept| kept.0.clone())
-    {
-        save(SETTINGS_FILE, &place, cx);
-    }
-}
-
-/// Forget where Settings was this launch, as the next launch starts: it
-/// reads its file again.
-#[cfg(test)]
-pub fn forget_settings_place(cx: &mut App) {
-    if cx.has_global::<SettingsPlace>() {
-        cx.remove_global::<SettingsPlace>();
-    }
 }
 
 /// Save the last place as the app quits. (Settings saves its own as its
@@ -197,7 +156,7 @@ impl PlayerWindow {
     /// (`load`), or as a new window opens when there's none or its screen
     /// is gone, at its size.
     pub fn open_first_window(cx: &mut App) -> Result<PlayerWindowHandle> {
-        Self::open_window_where(load(PLAYER_FILE, cx), cx)
+        Self::open_window_where(Place::load(PLAYER_FILE, cx), cx)
     }
 
     /// Open a window at `place`, on its screen and as much of it as fits;

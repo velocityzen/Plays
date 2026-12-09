@@ -21,6 +21,7 @@ use crate::media::picture::Tone;
 pub use crate::ui::theme::{PanelLook, ThemeMode};
 
 pub mod fields;
+pub mod fonts;
 pub mod window;
 
 /// Which Plays' settings a file holds, written in it as `version`, so a

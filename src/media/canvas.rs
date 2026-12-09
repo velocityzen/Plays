@@ -1,0 +1,281 @@
+//! A picture drawn on, as a screenshot is: turned, reshaped and cropped
+//! as it shows, what's drawn over it laid over it, and encoded as a PNG or
+//! JPEG file. HDR keeps its signal, in a 16-bit PNG whose cICP chunk says
+//! it is BT.2020 PQ or HLG, what's laid over it at HDR reference white.
+
+use anyhow::Result;
+
+use super::framing::Framing;
+use super::hdr::{self, Transfer};
+use super::picture::rows;
+use super::still::Still;
+
+/// What a canvas is encoded as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Encoding {
+    /// 8 bits a sample in sRGB, or 16 in its HDR signal, with its alpha.
+    Png,
+    /// At this quality, up to 100, laid over black where it has alpha.
+    Jpeg(u8),
+}
+
+/// A picture being drawn on: RGB, 16 bits a sample, in sRGB or an HDR
+/// signal, and its alpha if it has one.
+pub(crate) struct Canvas {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) pixels: Vec<[u16; 3]>,
+    /// How opaque each pixel is, 16 bits, its color not multiplied by it:
+    /// `None` for an opaque picture.
+    pub(crate) alpha: Option<Vec<u16>>,
+    pub(crate) hdr: Option<Transfer>,
+}
+
+impl From<Still> for Canvas {
+    fn from(still: Still) -> Self {
+        Self {
+            width: still.width as usize,
+            height: still.height as usize,
+            pixels: still.pixels,
+            alpha: still.alpha,
+            hdr: still.hdr,
+        }
+    }
+}
+
+impl Canvas {
+    /// The picture as it shows: turned, reshaped and cropped.
+    pub(crate) fn framed(self, framing: &Framing) -> Self {
+        let content = framing.content();
+        let width = (framing.size.0.round() as usize).max(1);
+        let height = (framing.size.1.round() as usize).max(1);
+        let untouched = [content.origin, content.across, content.down]
+            .concat()
+            .iter()
+            .zip([0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+            .all(|(a, b)| (a - b).abs() < 1e-6);
+        if untouched && (width, height) == (self.width, self.height) {
+            return self;
+        }
+        let (source_width, source_height) = (self.width, self.height);
+        // Where each of the framed picture's pixels is in this one's.
+        let at = |x: usize, y: usize| {
+            let (u, v) = (
+                (x as f32 + 0.5) / width as f32,
+                (y as f32 + 0.5) / height as f32,
+            );
+            let sx = content.origin[0] + u * content.across[0] + v * content.down[0];
+            let sy = content.origin[1] + u * content.across[1] + v * content.down[1];
+            (
+                sx * source_width as f32 - 0.5,
+                sy * source_height as f32 - 0.5,
+            )
+        };
+        let source = &self.pixels;
+        let Some(alpha) = &self.alpha else {
+            let pixels = rows(width, height, |y, out| {
+                for (x, out) in out.iter_mut().enumerate() {
+                    let (sx, sy) = at(x, y);
+                    let sample = bilinear(sx, sy, source_width, source_height, |x, y| {
+                        source[y * source_width + x].map(f32::from)
+                    });
+                    *out = sample.map(|c| c.round() as u16);
+                }
+            });
+            return Self {
+                width,
+                height,
+                pixels,
+                alpha: None,
+                hdr: self.hdr,
+            };
+        };
+        // Colors are mixed multiplied by their alpha, so a clear pixel's
+        // color, whatever it is, doesn't run into its neighbors'.
+        let sampled = rows(width, height, |y, out: &mut [[u16; 4]]| {
+            for (x, out) in out.iter_mut().enumerate() {
+                let (sx, sy) = at(x, y);
+                let [red, green, blue, opacity] =
+                    bilinear(sx, sy, source_width, source_height, |x, y| {
+                        let at = y * source_width + x;
+                        let opacity = f32::from(alpha[at]);
+                        let [r, g, b] = source[at].map(|c| f32::from(c) * opacity / 65535.0);
+                        [r, g, b, opacity]
+                    });
+                let straight = |c: f32| {
+                    if opacity > 0.0 {
+                        (c * 65535.0 / opacity).round().min(65535.0) as u16
+                    } else {
+                        0
+                    }
+                };
+                *out = [
+                    straight(red),
+                    straight(green),
+                    straight(blue),
+                    opacity.round() as u16,
+                ];
+            }
+        });
+        Self {
+            width,
+            height,
+            pixels: sampled.iter().map(|&[r, g, b, _]| [r, g, b]).collect(),
+            alpha: Some(sampled.iter().map(|pixel| pixel[3]).collect()),
+            hdr: self.hdr,
+        }
+    }
+
+    /// The canvas as a file, encoded as `encoding` says.
+    pub(crate) fn encode(&self, encoding: Encoding) -> Result<Vec<u8>> {
+        let (width, height) = (self.width as u32, self.height as u32);
+        let mut bytes = Vec::new();
+        let color = if self.alpha.is_some() {
+            png::ColorType::Rgba
+        } else {
+            png::ColorType::Rgb
+        };
+        match (encoding, self.hdr) {
+            (Encoding::Png, Some(transfer)) => {
+                let mut encoder = png::Encoder::new(&mut bytes, width, height);
+                encoder.set_color(color);
+                encoder.set_depth(png::BitDepth::Sixteen);
+                let mut writer = encoder.write_header()?;
+                // BT.2020 primaries, PQ (16) or HLG (18), RGB, full range.
+                let transfer = match transfer {
+                    Transfer::Pq => 16,
+                    Transfer::Hlg => 18,
+                };
+                writer.write_chunk(png::chunk::cICP, &[9, transfer, 0, 1])?;
+                let samples: Vec<u8> = self
+                    .samples()
+                    .flat_map(|samples| samples.flat_map(u16::to_be_bytes))
+                    .collect();
+                writer.write_image_data(&samples)?;
+                writer.finish()?;
+            }
+            (Encoding::Png, None) => {
+                let mut encoder = png::Encoder::new(&mut bytes, width, height);
+                encoder.set_color(color);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+                let mut writer = encoder.write_header()?;
+                let samples: Vec<u8> = self
+                    .samples()
+                    .flat_map(|samples| samples.map(to_8_bits))
+                    .collect();
+                writer.write_image_data(&samples)?;
+                writer.finish()?;
+            }
+            (Encoding::Jpeg(quality), _) => {
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality).encode(
+                    &self.rgb8(),
+                    width,
+                    height,
+                    image::ExtendedColorType::Rgb8,
+                )?;
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// Each pixel's samples, red, green, blue and its alpha if it has one.
+    fn samples(&self) -> impl Iterator<Item = impl Iterator<Item = u16>> {
+        self.pixels.iter().enumerate().map(|(at, pixel)| {
+            let alpha = self.alpha.as_ref().map(|alpha| alpha[at]);
+            pixel.iter().copied().chain(alpha)
+        })
+    }
+
+    /// 8-bit RGB, laid over black where the picture has alpha.
+    fn rgb8(&self) -> Vec<u8> {
+        self.pixels
+            .iter()
+            .enumerate()
+            .flat_map(|(at, pixel)| {
+                let alpha = self
+                    .alpha
+                    .as_ref()
+                    .map_or(65535, |alpha| u32::from(alpha[at]));
+                pixel.map(|sample| to_8_bits((u32::from(sample) * alpha / 65535) as u16))
+            })
+            .collect()
+    }
+
+    /// Lay `overlay`, as big as the canvas, over it: row by row, each
+    /// pixel's color in sRGB premultiplied by its alpha, laid over the
+    /// canvas's pixel in its signal.
+    pub(crate) fn lay_over(&mut self, overlay: &[[f32; 4]]) {
+        for (at, &[red, green, blue, alpha]) in overlay.iter().enumerate() {
+            if alpha <= 0.0 {
+                continue;
+            }
+            let srgb = [red, green, blue].map(|sample| (sample / alpha).clamp(0.0, 1.0));
+            let signal = self.signal(srgb);
+            self.blend(at % self.width, at / self.width, signal, alpha);
+        }
+    }
+
+    /// An sRGB color in this canvas's signal.
+    fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
+        match self.hdr {
+            None => srgb,
+            Some(transfer) => hdr::sdr_to_hdr(srgb, transfer),
+        }
+    }
+
+    /// Lay `signal` over the pixel at `x`, `y` with `alpha`: where the
+    /// picture has alpha, over as much of the pixel as shows.
+    fn blend(&mut self, x: usize, y: usize, signal: [f32; 3], alpha: f32) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let alpha = alpha.min(1.0);
+        let at = y * self.width + x;
+        let below = self
+            .alpha
+            .as_ref()
+            .map_or(1.0, |opacity| f32::from(opacity[at]) / 65535.0);
+        let opacity = alpha + below * (1.0 - alpha);
+        let pixel = &mut self.pixels[at];
+        for (sample, signal) in pixel.iter_mut().zip(signal) {
+            let base = f32::from(*sample) / 65535.0;
+            let mixed = (signal * alpha + base * below * (1.0 - alpha)) / opacity;
+            *sample = (mixed.clamp(0.0, 1.0) * 65535.0).round() as u16;
+        }
+        if let Some(opacity_of) = &mut self.alpha {
+            opacity_of[at] = (opacity * 65535.0).round() as u16;
+        }
+    }
+}
+
+/// A 16-bit sample in 8 bits, rounded.
+fn to_8_bits(sample: u16) -> u8 {
+    ((u32::from(sample) * 255 + 32767) / 65535) as u8
+}
+
+/// The pixel at `x`, `y` of a picture `width` × `height`, between its
+/// pixels' centers, as `pixel` gives them.
+fn bilinear<const N: usize>(
+    x: f32,
+    y: f32,
+    width: usize,
+    height: usize,
+    pixel: impl Fn(usize, usize) -> [f32; N],
+) -> [f32; N] {
+    let x = x.clamp(0.0, (width - 1) as f32);
+    let y = y.clamp(0.0, (height - 1) as f32);
+    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let [a, b, c, d] = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| pixel(x, y));
+    std::array::from_fn(|i| {
+        let top = a[i] + (b[i] - a[i]) * fx;
+        let bottom = c[i] + (d[i] - c[i]) * fx;
+        top + (bottom - top) * fy
+    })
+}
+
+#[cfg(test)]
+#[path = "tests/canvas.rs"]
+pub(crate) mod tests;

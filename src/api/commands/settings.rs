@@ -13,7 +13,8 @@ use crate::cast::{Casting, Protocol};
 use crate::files::Folder;
 use crate::hotkeys;
 use crate::settings::fields::{self, Field, Values};
-use crate::settings::window::{SettingsView, installed_fonts};
+use crate::settings::fonts::installed_fonts;
+use crate::settings::window::SettingsView;
 use crate::settings::{Save, Settings};
 
 const KEY: Arg = Arg::required(

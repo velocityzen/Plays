@@ -17,6 +17,7 @@ mod hotkeys_view;
 mod languages;
 mod languages_view;
 mod music_view;
+mod place;
 mod playback_view;
 mod screenshots_view;
 mod search;
@@ -24,11 +25,10 @@ mod settings_view;
 mod subtitles_view;
 mod video_view;
 
-pub use about_view::{NAME as ABOUT, ffmpeg_version};
+pub use about_view::NAME as ABOUT;
 pub use default_player_view::NAME as DEFAULT_PLAYER;
 pub use languages_view::bind_keys;
 pub use settings_view::SettingsView;
-pub use subtitles_view::installed_fonts;
 
 use gpui::{AnyElement, Context, KeyDownEvent, Window};
 

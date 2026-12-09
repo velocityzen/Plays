@@ -28,7 +28,7 @@ use crate::hotkeys;
 use crate::recents;
 use crate::settings::Settings;
 use crate::settings::fields;
-use crate::settings::window::installed_fonts;
+use crate::settings::fonts::installed_fonts;
 use crate::ui::components::{Button, ComponentSize, Icon, Panel, Sizable};
 use crate::ui::text_input::{Edited, TextInput};
 use crate::ui::theme::controls;

@@ -3,6 +3,7 @@
 use gpui::{SharedString, TestAppContext, VisualTestContext, px, size};
 
 use super::SettingsView;
+use crate::settings::fonts::installed_fonts;
 use crate::settings::{Save, Settings};
 use crate::testing::{
     self, click, find, lit, open_settings, painted, press, ringed, shows, tab_to,
@@ -77,7 +78,7 @@ fn keys_go_through_the_fonts_from_the_one_picked_and_pick_one(cx: &mut TestAppCo
     };
     // System, and a family this system has, picked.
     let family = settings.update(|window, cx| {
-        let family = super::installed_fonts(cx)[0].clone();
+        let family = installed_fonts(cx)[0].clone();
         let view = window.root::<SettingsView>().flatten().unwrap();
         view.update(cx, |view, _| view.font_menu.fonts = [family.clone()].into());
         family.to_string()
@@ -138,7 +139,7 @@ fn keys_go_through_the_fonts_from_the_one_picked_and_pick_one(cx: &mut TestAppCo
 
 #[gpui::test]
 fn each_font_the_menu_lists_is_the_setting_once_picked(cx: &mut TestAppContext) {
-    let listed_first = cx.update(|cx| super::installed_fonts(cx));
+    let listed_first = cx.update(|cx| installed_fonts(cx));
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     settings.simulate_resize(size(px(720.), px(1800.)));
@@ -157,32 +158,5 @@ fn each_font_the_menu_lists_is_the_setting_once_picked(cx: &mut TestAppContext) 
         click(&mut settings, (ix + 1).to_string().leak());
         let font = settings.update(|_, cx| cx.global::<Settings>().subtitles.font.clone());
         assert_eq!(font, family.as_ref(), "picked from {listed:?}");
-    }
-}
-
-#[test]
-fn of_the_fonts_gpui_falls_back_to_only_those_installed_are_listed() {
-    let cx = TestAppContext::with_native_text();
-    let listed = cx.update(|cx| super::installed_fonts(cx));
-    let listed = |family: &str| listed.iter().any(|font| font == family);
-    // gpui lists these whether they're installed or not.
-    let fallbacks = [
-        "Helvetica",
-        "Segoe UI",
-        "Ubuntu",
-        "Adwaita Sans",
-        "Cantarell",
-        "Noto Sans",
-        "DejaVu Sans",
-        "Arial",
-    ];
-    for family in fallbacks {
-        // As subtitles naming it find it.
-        let installed = cx.update(|cx| cx.text_system().font_id(&gpui::font(family)).is_ok());
-        assert_eq!(listed(family), installed, "{family}");
-    }
-    if cfg!(target_os = "macos") {
-        assert!(listed("Helvetica"), "a Mac's own");
-        assert!(!listed("Segoe UI"), "Windows' own");
     }
 }

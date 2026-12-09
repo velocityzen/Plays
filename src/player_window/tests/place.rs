@@ -31,7 +31,7 @@ fn a_closed_windows_place_is_saved_off_the_ui_thread(cx: &mut gpui::TestAppConte
         assert!(!path.exists(), "not on the UI thread");
     });
     cx.run_until_parked();
-    let saved = cx.update(|cx| load(PLAYER_FILE, cx));
+    let saved = cx.update(|cx| Place::load(PLAYER_FILE, cx));
     assert_eq!(
         saved,
         Some(place(1, Some("Studio"))),

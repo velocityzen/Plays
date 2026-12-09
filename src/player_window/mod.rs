@@ -43,9 +43,7 @@ pub use on_top::float_with_players;
 pub use open_url_view::bind_keys;
 pub use opening::Opening;
 pub use over_video::follow_settings as follow_over_video_settings;
-#[cfg(test)]
-pub use place::forget_settings_place;
-pub use place::{note_settings_place, save_place_on_quit, save_settings_place, settings_place};
+pub use place::{Place, save_place_on_quit};
 pub use player_window::{PlayerWindow, PlayerWindowEvent};
 pub use player_window_view::PlayerWindowView;
 pub use sound::screen_speakers;

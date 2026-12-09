@@ -25,8 +25,8 @@ use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looker, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
 use crate::media::output::DeviceInfo;
-use crate::player_window::forget_settings_place;
 use crate::screens;
+use crate::settings::window::place::forget_settings_place;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
 use crate::testing::{
     self, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
