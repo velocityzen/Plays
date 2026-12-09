@@ -6,11 +6,10 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use ffmpeg::software::resampling;
 use ffmpeg::util::{channel_layout::ChannelLayout, format::Sample};
-use ffmpeg::{Packet, codec, frame};
+use ffmpeg::{Dictionary, Packet, codec, frame};
 use ffmpeg_next as ffmpeg;
-use ffmpeg_safe::Layout;
+use ffmpeg_safe::{Layout, Resampler};
 
 use super::{Session, StreamInfo, codec_name};
 use crate::media::audio::{AudioChunk, AudioSource, SOURCE_CHANNELS};
@@ -40,8 +39,7 @@ pub(super) struct AudioDecoder {
     pub(super) decoder: ffmpeg::decoder::Audio,
     source: Arc<AudioSource>,
     pub(super) time_base: f64,
-    /// The resampler, and the format, layout and rate it takes.
-    resampler: Option<(resampling::Context, (Sample, Layout, u32))>,
+    resampler: Option<Resampler>,
     decoded: frame::Audio,
     next_pts: Option<f64>,
     /// Its sound is due from where playing started, or a seek went, so a
@@ -176,17 +174,10 @@ impl AudioDecoder {
         if self
             .resampler
             .as_ref()
-            .is_none_or(|(r, taken)| *taken != input || r.output().rate != out_rate)
+            .is_none_or(|r| *r.input() != input || r.output_rate() != out_rate)
         {
-            let resampler = resampling::Context::get(
-                input.0,
-                input.1.lent(),
-                input.2,
-                OUTPUT_FORMAT,
-                ChannelLayout::STEREO,
-                out_rate,
-            )?;
-            self.resampler = Some((resampler, input));
+            let output = (OUTPUT_FORMAT, ChannelLayout::STEREO, out_rate);
+            self.resampler = Some(Resampler::new(input, output, Dictionary::new())?);
         }
 
         let pts = self
@@ -207,7 +198,7 @@ impl AudioDecoder {
             self.push(due, vec![0.0; silence * SOURCE_CHANNELS], out_rate, session);
         }
 
-        let (resampler, _) = self.resampler.as_mut().expect("resampler was just created");
+        let resampler = self.resampler.as_mut().expect("resampler was just created");
         // Leave room for everything the resampler may still be holding.
         let pending = resampler.delay().map_or(0, |d| d.output.max(0) as usize);
         let capacity = in_samples * out_rate as usize / in_rate as usize + pending + 64;

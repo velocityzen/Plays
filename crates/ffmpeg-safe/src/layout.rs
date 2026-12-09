@@ -48,8 +48,9 @@ impl Layout {
 
     /// This layout for an FFmpeg call that copies it, as making a
     /// resampler does. ffmpeg-next keeps what it's given as it is, and
-    /// that points into this one: compare `Layout`s, never what it kept.
-    pub fn lent(&self) -> ChannelLayout {
+    /// that points into this one, so whatever keeps it keeps this too, as
+    /// a `Resampler` does.
+    pub(crate) fn lent(&self) -> ChannelLayout {
         ChannelLayout::from(self.0)
     }
 }
@@ -88,4 +89,4 @@ impl fmt::Debug for Layout {
 
 #[cfg(test)]
 #[path = "tests/layout.rs"]
-mod tests;
+pub(crate) mod tests;

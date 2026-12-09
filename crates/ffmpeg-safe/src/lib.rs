@@ -1,6 +1,6 @@
 //! What ffmpeg-next reads unsoundly from FFmpeg, or not at all, read
-//! soundly, files opened as themselves, FFmpeg's bitstream filters, and
-//! FFmpeg set up once.
+//! soundly, files opened as themselves, FFmpeg's bitstream filters, sound
+//! resampled keeping its layout, and FFmpeg set up once.
 //! clippy.toml bans the ffmpeg-next calls these stand in for.
 
 mod bitstream;
@@ -11,6 +11,7 @@ mod input;
 mod layout;
 mod nal;
 mod plane;
+mod resampler;
 mod side_data;
 mod stream;
 mod subtitle;
@@ -26,6 +27,7 @@ pub use input::{
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, with_extradata};
 pub use plane::{alpha_depth, bottom_up, depth, has_alpha, is_420, plane, plane_mut, planes_mut};
+pub use resampler::Resampler;
 pub use side_data::{
     Coded, DisplayMatrix, DolbyVision, Framed, Rpu, add_dovi_metadata, add_hdr_plus,
     add_packet_side_data, coded, frame, has_coded, packet_side_data, rpu, sys,

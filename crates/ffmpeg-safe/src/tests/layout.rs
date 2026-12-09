@@ -8,7 +8,13 @@ use super::Layout;
 
 /// A frame of two channels whose layout FFmpeg reads from `name`.
 fn frame_of(name: &str) -> frame::Audio {
-    let mut frame = frame::Audio::new(Sample::I16(Type::Packed), 16, ChannelLayout::STEREO);
+    frame_with(name, 16)
+}
+
+/// A frame of `samples` of two channels whose layout FFmpeg reads from
+/// `name`.
+pub(crate) fn frame_with(name: &str, samples: usize) -> frame::Audio {
+    let mut frame = frame::Audio::new(Sample::I16(Type::Packed), samples, ChannelLayout::STEREO);
     let name = CString::new(name).unwrap();
     // SAFETY: the frame is valid, and its layout its own to replace.
     unsafe {

@@ -123,11 +123,7 @@ fn keeps_one_resampler_for_channels_in_an_uncommon_order() {
             .send(&mut decoded, f64::from(at) * 0.01, 0.0)
             .unwrap();
         while encoder.receive(&mut encoded) {}
-        // SAFETY: only the address is compared.
-        let resampler = encoder
-            .resampler
-            .as_ref()
-            .map(|(r, _)| unsafe { r.as_ptr() });
+        let resampler = encoder.resampler.as_ref().map(Resampler::as_ptr);
         assert_eq!(*made.get_or_insert(resampler), resampler, "made again");
     }
     let reached = encoder.reached();

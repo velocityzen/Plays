@@ -11,11 +11,11 @@ use ::hdr::ToneMapping;
 use ffmpeg::codec::{self, Flags};
 use ffmpeg::ffi;
 use ffmpeg::format::{Pixel, Sample};
-use ffmpeg::software::{resampling, scaling};
+use ffmpeg::software::scaling;
 use ffmpeg::util::channel_layout::ChannelLayout;
 use ffmpeg::{Dictionary, Packet, Rational, frame, picture};
 use ffmpeg_next as ffmpeg;
-use ffmpeg_safe::Layout;
+use ffmpeg_safe::{Layout, Resampler};
 use network::lock;
 
 use crate::Error;
@@ -534,8 +534,7 @@ pub(crate) struct AudioEncoder {
     layout: ChannelLayout,
     rate: u32,
     frame_size: usize,
-    /// The resampler, and the format, layout and rate it takes.
-    resampler: Option<(resampling::Context, (Sample, Layout, u32))>,
+    resampler: Option<Resampler>,
     fifo: *mut ffi::AVAudioFifo,
     /// The next frame's timestamp, in samples.
     next_pts: Option<i64>,
@@ -641,7 +640,7 @@ impl AudioEncoder {
         if self
             .resampler
             .as_ref()
-            .is_none_or(|(_, current)| *current != input)
+            .is_none_or(|resampler| *resampler.input() != input)
         {
             // The resampler keeps the sound where its times put it, padding
             // a gap in it, up to MOST_SILENCE, with silence and dropping
@@ -653,30 +652,16 @@ impl AudioEncoder {
             options.set("min_hard_comp", &MAX_DRIFT.to_string());
             let reached = (self.reached() * in_rate).round() as i64;
             options.set("first_pts", &reached.to_string());
-            let resampler = resampling::Context::get_with(
-                input.0,
-                input.1.lent(),
-                input.2,
-                self.format,
-                self.layout,
-                self.rate,
-                options,
-            )
-            .map_err(|err| Error::Encode(format!("resampling: {err}")))?;
-            self.resampler = Some((resampler, input));
+            let output = (self.format, self.layout, self.rate);
+            let resampler = Resampler::new(input, output, options)
+                .map_err(|err| Error::Encode(format!("resampling: {err}")))?;
+            self.resampler = Some(resampler);
         }
-        let (resampler, _) = self
+        let resampler = self
             .resampler
             .as_mut()
             .expect("the resampler was just made");
-        // SAFETY: the resampler is open; the time is in its units, a
-        // second being the input's rate times the output's.
-        unsafe {
-            ffi::swr_next_pts(
-                resampler.as_mut_ptr(),
-                (time * in_rate * f64::from(self.rate)).round() as i64,
-            )
-        };
+        resampler.next_pts((time * in_rate * f64::from(self.rate)).round() as i64);
         let pending = resampler
             .delay()
             .map_or(0, |delay| delay.output.max(0) as usize);
@@ -694,7 +679,7 @@ impl AudioEncoder {
     /// frame padded with silence, to go on from the next sound sent, at its
     /// time, with a resampler made anew.
     fn break_off(&mut self) -> Result<(), Error> {
-        if let Some((mut resampler, _)) = self.resampler.take()
+        if let Some(mut resampler) = self.resampler.take()
             && let Some(delay) = resampler.delay()
         {
             let pending = delay.output.max(0) as usize;

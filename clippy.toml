@@ -14,7 +14,9 @@ disallowed-methods = [
     # points into the frame, which frees it. Copy it with ffmpeg_safe::Layout.
     { path = "ffmpeg_next::util::frame::audio::Audio::channel_layout", reason = "it points into the frame, which frees it: use ffmpeg_safe::Layout" },
     { path = "ffmpeg_next::util::frame::audio::Audio::set_channel_layout", reason = "the frame frees what it points to, a second time: use ffmpeg_safe::Layout::of" },
-    { path = "ffmpeg_next::software::resampling::Context::input", reason = "its layout points into the frame it was made for: keep an ffmpeg_safe::Layout beside it" },
+    { path = "ffmpeg_next::software::resampling::Context::input", reason = "its layout points into the layout it was made with: use ffmpeg_safe::Resampler" },
+    { path = "ffmpeg_next::software::resampling::Context::get", reason = "what it keeps of a layout points into the layout it's given: use ffmpeg_safe::Resampler" },
+    { path = "ffmpeg_next::software::resampling::Context::get_with", reason = "what it keeps of a layout points into the layout it's given: use ffmpeg_safe::Resampler" },
     # A tag's value is what the file holds, in whatever encoding, which these
     # take for UTF-8 without looking (as does a `for` over a dictionary, or its
     # Debug, which no lint catches).
