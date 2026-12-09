@@ -32,6 +32,10 @@ pub(super) const STREAM_READ_AHEAD: ReadAhead = ReadAhead {
 /// another one is far ahead (badly interleaved files).
 const MAX_QUEUED_PACKETS: usize = 8192;
 const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+/// The most bytes queued while the sound, moved from its picture, starves
+/// with the other stream that much ahead of it: six seconds of 4K ProRes
+/// 422 HQ, the furthest the sound can be moved and a second more, fit.
+const MOST_DELAYED_BYTES: usize = 1024 * 1024 * 1024;
 /// How far a skip's target can be from the keyframe before it and still be
 /// landed on exactly; further, it lands on the nearest keyframe its way
 /// instead of decoding everything in between, in seconds.
@@ -204,14 +208,26 @@ impl Packets {
         self.video.iter().chain(sound)
     }
 
-    fn wants_more(&self, limits: ReadAhead) -> bool {
+    /// Whether to read on, the sound moved `delay` seconds from its
+    /// picture: while a stream starves, the other is read as far ahead of
+    /// it as that, and as far again as `limits` say, within
+    /// `MOST_DELAYED_BYTES`.
+    fn wants_more(&self, limits: ReadAhead, delay: f64) -> bool {
         let count: usize = self.queues().map(|q| q.packets.len()).sum();
         if self.eof || count >= MAX_QUEUED_PACKETS {
             return false;
         }
         let starving = self.read_for().any(|q| q.packets.is_empty());
         let short = self.read_for().any(|q| q.span() < limits.seconds);
-        (starving && self.bytes < MAX_QUEUED_BYTES) || (short && self.bytes < limits.bytes)
+        let reach = if delay.abs() > 0.0 {
+            delay.abs() + limits.seconds
+        } else {
+            0.0
+        };
+        let ahead = self.read_for().map(PacketQueue::span).fold(0.0, f64::max);
+        let delayed = ahead < reach && self.bytes < MOST_DELAYED_BYTES;
+        (starving && (self.bytes < MAX_QUEUED_BYTES || delayed))
+            || (short && self.bytes < limits.bytes)
     }
 
     /// Seconds that can be played from queued packets alone.
@@ -310,6 +326,13 @@ impl Demuxer {
         }
     }
 
+    /// How far the sound is moved from its picture, in seconds.
+    fn delay(&self) -> f64 {
+        self.shared
+            .audio()
+            .map_or(0.0, |audio| f64::from(audio.delay.load()))
+    }
+
     pub(super) fn pop(&self, kind: TrackKind, serial: u64) -> Next {
         let mut packets = self.packets.lock();
         if packets.serial != serial {
@@ -328,7 +351,7 @@ impl Demuxer {
                 Next::Packet(packet)
             }
             None if packets.eof => Next::End,
-            None if !packets.wants_more(self.limits) => Next::Later,
+            None if !packets.wants_more(self.limits, self.delay()) => Next::Later,
             None => Next::Wait,
         }
     }
@@ -492,7 +515,7 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
                 if packets.stopped || stopping() {
                     return;
                 }
-                if packets.seek.is_some() || packets.wants_more(demuxer.limits) {
+                if packets.seek.is_some() || packets.wants_more(demuxer.limits, demuxer.delay()) {
                     break;
                 }
                 demuxer.wake.wait(&mut packets);

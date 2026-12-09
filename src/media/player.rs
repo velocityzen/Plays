@@ -55,9 +55,9 @@ pub struct Tick {
     pub animate: bool,
 }
 
-/// UI-thread handle to one playing file.
-/// The furthest the sound can be moved from the picture. The demuxer reads
-/// that much further ahead for the stream that is behind.
+/// The furthest the sound can be moved from the picture. While the stream
+/// moved ahead starves, the demuxer reads the other that much further
+/// ahead of it, within as many bytes as it holds for that.
 pub const MAX_AUDIO_DELAY: f64 = 5.0;
 /// The furthest subtitles can be moved from their times.
 pub const MAX_SUBTITLE_DELAY: f64 = 60.0;
@@ -68,6 +68,7 @@ const FOLLOW_SEEK: f64 = 0.5;
 /// off, in seconds, about a frame: a paused clock doesn't ease.
 const FOLLOW_STILL: f64 = 0.04;
 
+/// UI-thread handle to one playing file.
 pub struct Player {
     source: Source,
     /// The resolution limit it was opened with.

@@ -148,6 +148,91 @@ fn what_cant_be_read_is_read_past_a_few_times_in_a_row_then_taken_as_the_end() {
     assert_eq!(queued_of(vec![read(0), failed, read(1)]), 1);
 }
 
+/// While the sound starves, the picture is read as far ahead of it as
+/// the sound's moved from it, either way, and a second more, past the
+/// most a badly interleaved file's read ahead, up to the most for that;
+/// the sound waits for it, not ended. Not moved, or the picture as far
+/// ahead as that, the sound's next is later.
+#[test]
+fn the_picture_is_read_ahead_as_far_as_the_sound_is_moved_from_it() {
+    let queue = |index| Some(PacketQueue::new(index, 1.0 / 1000.0));
+    let mut demuxer = demuxer_of(queue(0), queue(1));
+    demuxer.shared = Arc::new(Shared::new(Some(48_000), 1.0));
+    // The picture read three seconds ahead, as many bytes as a badly
+    // interleaved file's read ahead at most.
+    let read = |seconds: i64, bytes| {
+        let mut packets = demuxer.packets.lock();
+        packets.clear();
+        for frame in 0..=seconds * 25 {
+            packets.push(packet(0, frame * 40, 40));
+        }
+        packets.bytes = bytes;
+    };
+    let waits = |delay: f32| {
+        demuxer.shared.audio().unwrap().delay.store(delay);
+        let reads_on = demuxer
+            .packets
+            .lock()
+            .wants_more(FILE_READ_AHEAD, delay.into());
+        let waits = matches!(demuxer.pop(TrackKind::Audio, 0), Next::Wait);
+        assert_eq!(reads_on, waits, "{delay}");
+        waits
+    };
+    read(3, MAX_QUEUED_BYTES);
+    assert!(!waits(0.0), "not moved");
+    assert!(waits(-5.0), "the sound ahead");
+    assert!(waits(5.0), "the sound behind");
+    assert!(waits(-2.1));
+    assert!(!waits(-1.9), "as far ahead as it's moved, and a second");
+    assert!(!waits(1.9));
+
+    read(6, MAX_QUEUED_BYTES);
+    assert!(!waits(-5.0), "as far ahead as the furthest");
+    read(3, MOST_DELAYED_BYTES - 1);
+    assert!(waits(-5.0));
+    read(3, MOST_DELAYED_BYTES);
+    assert!(!waits(-5.0), "the most bytes for it");
+    read(3, 0);
+    assert!(waits(0.0), "fewer bytes than a badly interleaved file's");
+    read(0, MAX_QUEUED_BYTES);
+    assert!(!waits(0.0), "not moved, however little's read");
+
+    // The sound not starving, nothing more's read for it.
+    read(3, MAX_QUEUED_BYTES);
+    let mut packets = demuxer.packets.lock();
+    packets.push(packet(1, 0, 40));
+    assert!(!packets.wants_more(FILE_READ_AHEAD, -5.0));
+}
+
+/// The demux thread reads the picture as far ahead as the sound's moved
+/// from it while the sound starves, and no further; not moved, it reads
+/// no further than a badly interleaved file's read ahead.
+#[test]
+fn the_demux_thread_reads_as_far_ahead_as_the_sound_is_moved() {
+    let read = |delay: f32| {
+        let queue = |index| Some(PacketQueue::new(index, 1.0 / 1000.0));
+        let mut demuxer = demuxer_of(queue(0), queue(1));
+        demuxer.shared = Arc::new(Shared::new(Some(48_000), 1.0));
+        demuxer.shared.audio().unwrap().delay.store(delay);
+        demuxer.packets.lock().bytes = MAX_QUEUED_BYTES;
+        let reads = (0..500).map(|frame| Ok(packet(0, frame * 40, 40)));
+        thread::scope(|scope| {
+            scope.spawn(|| demux(Reads(reads.collect()), &demuxer, "test"));
+            let mut queued = 0;
+            for _ in 0..50 {
+                thread::sleep(Duration::from_millis(10));
+                queued = demuxer.packets.lock().video.as_ref().unwrap().packets.len();
+            }
+            let mut packets = demuxer.packets.lock();
+            packets.stopped = true;
+            demuxer.wake.notify_all();
+            queued
+        })
+    };
+    assert_eq!(read(0.0), 0, "not moved");
+    assert_eq!(read(-2.0), 76, "three seconds of it, and a frame");
+}
+
 #[test]
 fn a_scrub_reads_ahead_for_its_picture_alone() {
     let queue = |index| Some(PacketQueue::new(index, 1.0 / 1000.0));
@@ -161,10 +246,10 @@ fn a_scrub_reads_ahead_for_its_picture_alone() {
         });
         let mut packets = demuxer.packets.lock();
         packets.seek = None;
-        assert!(packets.wants_more(FILE_READ_AHEAD), "the picture");
+        assert!(packets.wants_more(FILE_READ_AHEAD, 0.0), "the picture");
         packets.push(packet(0, 0, 40));
         packets.push(packet(0, 1000, 40));
-        packets.wants_more(FILE_READ_AHEAD)
+        packets.wants_more(FILE_READ_AHEAD, 0.0)
     };
     assert!(!read(SeekMode::Scrub), "the sound, dropped as it comes");
     assert!(read(SeekMode::Exact), "the sound, played");
