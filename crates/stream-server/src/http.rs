@@ -27,6 +27,14 @@ pub(crate) const IDLE: Duration = Duration::from_secs(1);
 pub(crate) const MAX_CONNECTIONS: usize = 64;
 #[cfg(test)]
 pub(crate) const MAX_CONNECTIONS: usize = 4;
+/// How many of them one device may have: as many as a player opens at
+/// once, for the playlist, a segment or two ahead, and subtitles, but not
+/// so many that one, another app on a TV or a player gone wrong, keeps
+/// out the devices of other casts.
+#[cfg(not(test))]
+pub(crate) const MAX_PER_PEER: usize = 8;
+#[cfg(test)]
+pub(crate) const MAX_PER_PEER: usize = 2;
 /// How long to wait after taking a connection failed, as it does while
 /// the app is out of file descriptors, before trying again.
 const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
@@ -176,7 +184,6 @@ pub(crate) fn serve(
             }
         };
         let Some(slot) = connections.take(&stream, peer) else {
-            log::debug!("{MAX_CONNECTIONS} connections open; closing another");
             continue;
         };
         let handler = Arc::clone(&handler);
@@ -204,7 +211,7 @@ pub(crate) struct Connections {
 
 impl Connections {
     /// A place for `stream`, from `peer`, unless `MAX_CONNECTIONS` are
-    /// open.
+    /// open, or `MAX_PER_PEER` from `peer`.
     fn take(self: &Arc<Self>, stream: &TcpStream, peer: IpAddr) -> Option<Slot> {
         let kept = stream
             .try_clone()
@@ -212,6 +219,11 @@ impl Connections {
             .ok()?;
         let mut open = lock(&self.open);
         if open.len() >= MAX_CONNECTIONS {
+            log::debug!("{MAX_CONNECTIONS} connections open; closing {peer}'s");
+            return None;
+        }
+        if open.values().filter(|(from, _)| *from == peer).count() >= MAX_PER_PEER {
+            log::debug!("{MAX_PER_PEER} connections open from {peer}; closing another");
             return None;
         }
         let id = self.taken.fetch_add(1, Ordering::Relaxed);

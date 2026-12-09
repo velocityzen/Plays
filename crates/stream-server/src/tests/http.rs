@@ -102,10 +102,12 @@ fn answered(mut stream: TcpStream) -> bool {
     asked.is_ok() && response.starts_with(b"HTTP/1.1 200")
 }
 
+/// One device's connections past the most it may have at once are closed;
+/// once one of its own closes, it's served again.
 #[test]
 fn connections_past_the_most_served_at_once_are_closed() {
     let address = server();
-    let open: Vec<_> = (0..MAX_CONNECTIONS)
+    let open: Vec<_> = (0..MAX_PER_PEER)
         .map(|_| TcpStream::connect(address).unwrap())
         .collect();
     assert!(
@@ -119,6 +121,46 @@ fn connections_past_the_most_served_at_once_are_closed() {
         assert!(start.elapsed() < IDLE * 5, "no place came free");
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// A connection to this computer's server, and the server's end of it.
+fn connected(listener: &TcpListener) -> (TcpStream, TcpStream) {
+    let ours = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    (ours, listener.accept().unwrap().0)
+}
+
+/// One device holding as many connections as it may keeps no other out,
+/// though all of them together are capped; a place a device gave back is
+/// taken again, by it or another.
+#[test]
+fn one_device_takes_no_more_than_its_share_of_the_connections() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let connections = Arc::<Connections>::default();
+    let device = |n: u8| IpAddr::from([192, 0, 2, n]);
+    let mut held = Vec::new();
+    let mut take = |peer| {
+        let (ours, theirs) = connected(&listener);
+        let slot = connections.take(&theirs, peer);
+        held.push(ours);
+        slot
+    };
+    let greedy: Vec<_> = (0..MAX_PER_PEER).map(|_| take(device(1))).collect();
+    assert!(greedy.iter().all(Option::is_some));
+    assert!(take(device(1)).is_none(), "past its share");
+    let others: Vec<_> = (MAX_PER_PEER..MAX_CONNECTIONS)
+        .map(|n| take(device(n as u8 + 2)))
+        .collect();
+    assert!(
+        others.iter().all(Option::is_some),
+        "the others still served"
+    );
+    assert_eq!(connections.len(), MAX_CONNECTIONS);
+    assert!(take(device(99)).is_none(), "past them all");
+    drop(others);
+    assert!(take(device(99)).is_some(), "a place given back");
+    assert!(take(device(1)).is_none(), "still past its share");
+    drop(greedy);
+    assert!(take(device(1)).is_some(), "its own given back");
 }
 
 #[test]
