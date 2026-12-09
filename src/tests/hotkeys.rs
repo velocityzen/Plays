@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use gpui::{KeyContext, Keymap, Keystroke};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -26,6 +26,22 @@ fn command_for(hotkeys: &Hotkeys, key: &str) -> Option<&'static str> {
 
 fn context(names: &str) -> KeyContext {
     KeyContext::parse(names).unwrap()
+}
+
+/// The keys two commands have where both work, each once.
+pub(super) fn twice(hotkeys: &Hotkeys) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut twice: Vec<String> = Vec::new();
+    for spec in commands() {
+        let mut keys = hotkeys.keys(spec.id).to_vec();
+        keys.dedup();
+        for key in keys {
+            if !seen.insert((key.clone(), in_players(spec.reach))) && !twice.contains(&key) {
+                twice.push(key);
+            }
+        }
+    }
+    twice
 }
 
 #[test]
@@ -293,6 +309,39 @@ fn reads_and_writes_the_settings_file() {
         Hotkeys::default().keys("block.audio.mute.toggle")
     );
     assert_eq!(read.0.len(), commands().count());
+}
+
+#[test]
+fn a_key_saved_for_one_command_runs_it_alone_where_both_work() {
+    assert_eq!(twice(&Hotkeys::default()), [] as [String; 0]);
+    let read = |file: Value| serde_json::from_value::<Hotkeys>(file).unwrap();
+    // A key saved for one that another starts out with: the one it was
+    // saved for has it.
+    let saved = read(json!({"block.subtitles.up": ["p"]}));
+    assert_eq!(saved.keys("block.subtitles.up"), ["p"]);
+    assert_eq!(saved.keys("block.playback.play_pause"), ["space"]);
+    assert_eq!(twice(&saved), [] as [String; 0]);
+    // Given to two, or twice to one: one has it, once.
+    let both = read(json!({
+        "block.subtitles.up": ["k", "k"],
+        "block.subtitles.down": ["k"],
+    }));
+    let k = |command| both.keys(command).iter().filter(|key| *key == "k").count();
+    assert_eq!(k("block.subtitles.up") + k("block.subtitles.down"), 1);
+    assert_eq!(twice(&both), [] as [String; 0]);
+    // A block's in front of the app's where both work: each keeps it.
+    let apart = read(json!({
+        "app.settings.open": ["secondary-k"],
+        "block.playback.restart": ["secondary-k"],
+    }));
+    assert_eq!(
+        apart.keys("app.settings.open"),
+        [normalize("secondary-k").unwrap()]
+    );
+    assert_eq!(
+        apart.keys("block.playback.restart"),
+        apart.keys("app.settings.open")
+    );
 }
 
 #[test]

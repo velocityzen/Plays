@@ -158,8 +158,11 @@ impl Serialize for Hotkeys {
 }
 
 /// Commands the file doesn't mention keep their defaults, so new ones get
-/// theirs; the keys it gives others are theirs as saved. Ones it names that
-/// no longer exist, and keys that aren't, are left out.
+/// theirs; the keys it gives others are theirs as saved, each taken from
+/// any other that had it where both work, as one recorded is (`add`): a
+/// key saved for one that another starts out with since, or that the file
+/// gives two, runs one of them. Ones it names that no longer exist, and
+/// keys that aren't, are left out.
 impl<'de> Deserialize<'de> for Hotkeys {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let map = BTreeMap::<String, Vec<String>>::deserialize(deserializer)?;
@@ -167,8 +170,10 @@ impl<'de> Deserialize<'de> for Hotkeys {
         for (name, keys) in map {
             let named = commands().find(|spec| spec.id == name);
             if let Some(spec) = named {
-                let keys = keys.iter().filter_map(|k| normalize(k)).collect();
-                hotkeys.0.insert(spec.id, keys);
+                hotkeys.0.insert(spec.id, Vec::new());
+                for key in &keys {
+                    hotkeys.add(spec.id, key);
+                }
             }
         }
         Ok(hotkeys)
@@ -290,3 +295,7 @@ fn key_name(key: &str) -> String {
 #[cfg(test)]
 #[path = "tests/hotkeys.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/hotkeys_properties.rs"]
+mod properties;
