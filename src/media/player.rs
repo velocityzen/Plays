@@ -730,6 +730,13 @@ impl Player {
         frames.iter().map(|frame| frame.pts).collect()
     }
 
+    /// Whether the decode thread has got to the last seek, starting its
+    /// queue.
+    #[cfg(test)]
+    pub(super) fn seek_started(&self) -> bool {
+        self.shared.frames().is_some()
+    }
+
     /// The subtitles showing now.
     /// Seeks keep the cues decoded around the playhead, so going back a
     /// frame keeps them on screen.

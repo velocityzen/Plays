@@ -5,7 +5,6 @@ use std::collections::VecDeque;
 use std::num::NonZero;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use ffmpeg::format::Pixel;
@@ -39,9 +38,6 @@ const VIDEO_QUEUE_MAX_FRAMES: usize = 16;
 /// A scrub this far ahead of the frame decoded last, in seconds, decodes on
 /// from there rather than seeking again.
 const SCRUB_AHEAD: f64 = 2.0;
-/// While a scrub decodes its way to the frame asked for, one on the way
-/// shows this often, so the picture follows the slider.
-const SCRUB_SHOWS_EVERY: Duration = Duration::from_millis(40);
 /// Consecutive decoding errors after which a hardware decoder is replaced by
 /// a software one.
 const HARDWARE_ERROR_LIMIT: u32 = 8;
@@ -93,9 +89,7 @@ pub(super) struct VideoDecoder {
     next_pts: f64,
     /// The time of the frame out of the decoder last since it was flushed.
     position: Option<f64>,
-    /// In a scrub: when a frame on the way last went to the queue, and
-    /// whether the frame asked for has.
-    shown: Option<Instant>,
+    /// In a scrub: whether the frame asked for has gone to the queue.
     pub(super) reached: bool,
     /// Told the packets ended: what it holds comes out as there's room.
     ending: bool,
@@ -318,7 +312,6 @@ impl VideoDecoder {
             errors: 0,
             next_pts: 0.0,
             position: None,
-            shown: None,
             reached: false,
             ending: false,
             finished: false,
@@ -411,7 +404,6 @@ impl VideoDecoder {
 
     /// Head for another frame of a scrub without seeking.
     pub(super) fn retarget(&mut self) {
-        self.shown = None;
         self.reached = false;
     }
 
@@ -642,24 +634,14 @@ impl VideoDecoder {
                 .seek_target
                 .is_some_and(|target| pts + self.frame_duration <= target);
             if session.scrub {
-                // The first frame on the way shows at once, then one now and
-                // then, but for the press that starts a drag; the one asked
-                // for ends it.
-                if self.reached {
+                // The frame asked for alone: those on its way, from the
+                // keyframe before it, maybe seconds back and of another
+                // shot, would have the picture jump back from where the
+                // slider is.
+                if self.reached || before_target {
                     continue;
                 }
-                if before_target {
-                    if session.pressed
-                        || self
-                            .shown
-                            .is_some_and(|shown| shown.elapsed() < SCRUB_SHOWS_EVERY)
-                    {
-                        continue;
-                    }
-                    self.shown = Some(Instant::now());
-                } else {
-                    self.reached = true;
-                }
+                self.reached = true;
             } else {
                 // Skip conversion for frames that end before the seek target.
                 if before_target {

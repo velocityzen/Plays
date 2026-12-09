@@ -243,3 +243,23 @@ fn forced_events_alone_are_picked_in_turn_with_the_subtitles() {
     shared.played_subtitles(None, true, whole);
     assert_eq!(shown(), (None, false), "none to show alone");
 }
+
+/// A scrub waiting for the one under way takes the frames it queued: they
+/// are handed out for the scrub, each of it, and its own queue after them;
+/// one still of the scrub before doesn't.
+#[test]
+fn frames_carried_over_to_a_later_seek_are_handed_out_for_it() {
+    let shared = Shared::new(None, 1.0);
+    let first = shared.serial();
+    shared.reset_queues(first);
+    shared.push_frame(frame(first, 1.0));
+    let second = shared.new_serial();
+    assert_eq!(handed_out(&shared), None, "the scrub before's");
+
+    shared.renumber_frames(second);
+    assert_eq!(handed_out(&shared), Some(vec![1.0]));
+    assert!(shared.frames().unwrap().iter().all(|f| f.serial == second));
+    shared.push_frame(frame(first, 1.5));
+    shared.push_frame(frame(second, 2.0));
+    assert_eq!(handed_out(&shared), Some(vec![1.0, 2.0]));
+}

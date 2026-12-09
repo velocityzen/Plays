@@ -110,7 +110,6 @@ fn a_files_sound_playing_leaves_the_videos_own_unread() {
         seek_target: None,
         settled: true,
         scrub: false,
-        pressed: false,
         start_offset: None,
     };
 

@@ -1681,13 +1681,13 @@ fn skips_land_on_keyframes_far_from_the_target() {
     }
 }
 
-/// Dragging the slider: pressed, it queues the frame asked for alone;
-/// dragged on, a scrub queues the first frame it decodes on its way (a
-/// keyframe), then the one asked for, and nothing after it, with no
-/// sound; one a little ahead decodes on rather than going back to a
-/// keyframe. Letting go plays on as before.
+/// Dragging the slider: each scrub queues the frame asked for alone, not
+/// the keyframe it decodes from, maybe seconds before it and of another
+/// shot, nor any other on its way, and nothing after it, with no sound;
+/// pressed or dragged on, back or ahead, near or far. Letting go plays on
+/// as before.
 #[test]
-fn scrubbing_shows_frames_on_the_way_and_nothing_past_them() {
+fn scrubbing_shows_the_frame_asked_for_alone() {
     let path = media(
         "scrub.mp4",
         &[
@@ -1734,37 +1734,26 @@ fn scrubbing_shows_frames_on_the_way_and_nothing_past_them() {
         player.queued()
     };
 
-    // Keyframes are at 0, 4 and 8 seconds. Pressed, as a click is: the
-    // frame asked for alone, not the keyframe far before it.
+    let alone = |queued: &[f64], time: f64| queued.len() == 1 && near(queued[0], time);
+
+    // Keyframes are at 0, 4 and 8 seconds. Pressed, as a click is.
     let queued = scrub(&mut player, 7.0);
-    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert!(alone(&queued, 7.0), "{queued:?}");
     player.tick();
     assert!(player.frame_pts().is_some_and(|pts| near(pts, 7.0)));
     assert!(player.queued().is_empty(), "the latest shows");
     assert!(!player.is_buffering());
     assert_eq!(player.stats().queued_audio, 0.0, "a scrub is silent");
 
-    // Past the keyframe at 8, but near: decoded on from 7.
-    let queued = scrub(&mut player, 8.6);
-    assert!(queued[0] > 7.0 && queued[0] < 8.0, "{queued:?}");
-    player.tick();
-    // Back: from the keyframe before. Of the frames between, a few at
-    // most.
-    let queued = scrub(&mut player, 7.0);
-    assert!(
-        (2..=10).contains(&queued.len()) && near(queued[0], 4.0),
-        "{queued:?}"
-    );
-    assert!(queued.iter().rev().skip(1).all(|&time| time < 7.0));
-    player.tick();
-    let queued = scrub(&mut player, 5.0);
-    assert!(near(queued[0], 4.0), "{queued:?}");
-    player.tick();
-    assert!(player.frame_pts().is_some_and(|pts| near(pts, 5.0)));
-    // Far ahead: from the keyframe before.
-    let queued = scrub(&mut player, 11.5);
-    assert!(near(queued[0], 8.0), "{queued:?}");
-    player.tick();
+    // Dragged on: past the keyframe at 8, but near, decoded on from 7;
+    // back, from the keyframe at 4; on, decoded on; and far ahead, from
+    // the keyframe at 8.
+    for time in [8.6, 7.0, 5.0, 6.5, 11.5] {
+        let queued = scrub(&mut player, time);
+        assert!(alone(&queued, time), "a scrub to {time} queued {queued:?}");
+        player.tick();
+        assert!(player.frame_pts().is_some_and(|pts| near(pts, time)));
+    }
 
     // Let go: it reads ahead again, sound and all.
     let landed = lands_at(&mut player, |p| p.seek(5.0), 5.0);
@@ -1774,9 +1763,79 @@ fn scrubbing_shows_frames_on_the_way_and_nothing_past_them() {
         player.stats().queued_audio > 0.0 && !player.queued().is_empty()
     }));
 
-    // Pressed again: the frame asked for alone once more.
+    // Pressed again.
     let queued = scrub(&mut player, 3.0);
-    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert!(alone(&queued, 3.0), "{queued:?}");
+}
+
+/// A drag faster than frames decode: a scrub while the one before is
+/// still decoding its way to its frame waits for it, and that frame shows
+/// first, where it was thrown away and nothing showed till the mouse
+/// stopped. Letting go waits for none, showing where it's let go.
+#[test]
+fn a_drag_faster_than_frames_decode_shows_the_frames_it_waits_for() {
+    // A keyframe every 20 s, at 100 frames a second, each a reference:
+    // decoding to one far from it takes a while.
+    let path = media(
+        "slow-to-scrub.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=1280x720:rate=100:duration=30",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-x264-params",
+            "keyint=2000:min-keyint=2000:scenecut=0",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    );
+    let mut player = Player::open(Source::File(path), None, options(false, false));
+    assert!(wait_until(Duration::from_secs(5), || {
+        player.tick();
+        player.frame_pts().is_some() && !player.is_buffering()
+    }));
+    let near = |time: f64, expected: f64| (time - expected).abs() < 0.015;
+    // Once the decode thread has it, not before, so the next isn't taken
+    // with it as the latest.
+    let on_its_way = |player: &mut Player, time: f64| {
+        player.scrub(time);
+        assert!(wait_until(Duration::from_secs(5), || player.seek_started()));
+    };
+
+    // On its way from the keyframe at 0 to 19 s, a scrub to 25 s, far from
+    // where decoding is, that would go to the keyframe at 20 s: the frame
+    // it waited for, then its own. A busy machine may have the one before
+    // at its frame before the next is sent, which then has nothing to
+    // wait for: a few tries.
+    let waited = (0..3).any(|_| {
+        on_its_way(&mut player, 19.0);
+        player.scrub(25.0);
+        assert!(
+            wait_until(Duration::from_secs(10), || player
+                .queued()
+                .last()
+                .is_some_and(|&last| near(last, 25.0))),
+            "{:?}",
+            player.queued()
+        );
+        let queued = player.queued();
+        player.tick();
+        assert!(player.frame_pts().is_some_and(|pts| near(pts, 25.0)));
+        assert!(queued.len() <= 2, "{queued:?}");
+        queued.len() == 2 && near(queued[0], 19.0)
+    });
+    assert!(waited, "never showed the frame of the scrub it waited for");
+
+    // Let go while a scrub waits: where it's let go, the one waiting
+    // forgotten.
+    on_its_way(&mut player, 15.0);
+    on_its_way(&mut player, 28.0);
+    let landed = lands_at(&mut player, |p| p.seek(10.0), 10.0);
+    assert!(near(landed.0, 10.0) && near(landed.1, 10.0), "{landed:?}");
 }
 
 /// A slow drag forward: scrubs a little ahead of the last, over and over,

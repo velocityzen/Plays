@@ -282,10 +282,11 @@ pub enum SeekMode {
     /// a keyframe is near before it, else on the nearest keyframe its way,
     /// which shows at once.
     Skip { forward: bool },
-    /// The slider being dragged: on the frame asked for, showing frames on
-    /// the way as they are decoded, and nothing after it, with no sound.
-    /// One a little ahead of the frame decoded last decodes on from there.
-    /// The first, as it's pressed, shows the frame asked for alone.
+    /// The slider being dragged: on the frame asked for, which alone
+    /// shows, and nothing after it, with no sound. One a little ahead of
+    /// the frame decoded last decodes on from there; one that isn't waits
+    /// for the scrub under way to reach its frame, so the picture follows
+    /// a drag faster than frames decode.
     Scrub,
     /// A live stream, to where it is now: opened again, from the first
     /// keyframe read; the time asked for is what it was.
@@ -313,9 +314,6 @@ struct Session<'a> {
     settled: bool,
     /// The last seek is a scrub (`SeekMode::Scrub`).
     scrub: bool,
-    /// It's the first scrub of a drag, as the slider is pressed: it shows
-    /// the frame asked for alone, none on the way.
-    pressed: bool,
     /// Timestamp of the start of the media, subtracted from every frame.
     /// Taken from the first packet when the container doesn't say.
     start_offset: Option<f64>,
@@ -464,7 +462,6 @@ fn run(
         seek_target: None,
         settled: true,
         scrub: false,
-        pressed: false,
         start_offset,
     };
     shared.reset_queues(session.serial);
@@ -509,6 +506,8 @@ fn decode_until_stopped(
 ) {
     let name = session.name;
     let mut wait: Option<Duration> = None;
+    // A scrub, as `(time, serial)`, waiting for the one under way.
+    let mut waiting: Option<(f64, u64)> = None;
     loop {
         if let Some(timeout) = wait {
             shared.wait(timeout);
@@ -527,8 +526,21 @@ fn decode_until_stopped(
                 Select::Add(tracks) => decoders.add(&tracks),
             }
         }
-        if let Some((time, serial, mode)) = seek {
-            seek_to(session, decoders, demuxer, time, serial, mode);
+        match seek {
+            Some((time, serial, SeekMode::Scrub))
+                if waits(session, decoders, demuxer, time, serial) =>
+            {
+                waiting = Some((time, serial));
+            }
+            Some((time, serial, mode)) => {
+                waiting = None;
+                seek_to(session, decoders, demuxer, time, serial, mode);
+            }
+            None => {}
+        }
+        if let Some((time, serial)) = waiting.filter(|_| !scrubbing(session, decoders)) {
+            waiting = None;
+            seek_to(session, decoders, demuxer, time, serial, SeekMode::Scrub);
         }
         settle(session, decoders, demuxer);
 
@@ -618,10 +630,9 @@ fn seek_to(
 ) {
     let shared = session.shared;
     let scrub = mode == SeekMode::Scrub;
-    // A scrub after none starts a drag, as the slider is pressed: the
-    // frames on its way, maybe far from where it lands, show only as it's
-    // dragged on, as a click would show them before landing.
-    session.pressed = scrub && !session.scrub;
+    // A scrub that waited took its serial already, and what's queued with
+    // it: the frame of the one before, to show till its own does.
+    let renewed = serial != session.serial;
     // A scrub a little ahead of where decoding is gets there sooner
     // decoding on than from a keyframe.
     let decode_on = scrub
@@ -655,7 +666,39 @@ fn seek_to(
     // Where a live stream is now is known once it has landed.
     session.seek_target = (mode != SeekMode::Live).then_some(time);
     session.scrub = scrub;
-    shared.reset_queues(serial);
+    if renewed {
+        shared.reset_queues(serial);
+    }
+}
+
+/// Whether a scrub under way, decoding to its frame, is still to get
+/// there.
+fn scrubbing(session: &Session, decoders: &Decoders) -> bool {
+    session.scrub
+        && session.settled
+        && (decoders.video.as_ref()).is_some_and(|v| !v.reached && !v.finished)
+}
+
+/// Whether the scrub to `time` waits for the one under way to reach its
+/// frame, rather than seeking now and throwing away what that decoded: so
+/// a drag faster than frames decode shows some on its way. Not one that
+/// decodes on to it. Waiting, it takes its `serial`, for the frame of the
+/// one under way to show.
+fn waits(
+    session: &mut Session,
+    decoders: &Decoders,
+    demuxer: &Demuxer,
+    time: f64,
+    serial: u64,
+) -> bool {
+    let decodes_on =
+        (decoders.video.as_ref()).is_some_and(|v| v.reaches(time, session.seek_target));
+    if !scrubbing(session, decoders) || decodes_on || !demuxer.renumber(serial) {
+        return false;
+    }
+    session.serial = serial;
+    session.shared.renumber_frames(serial);
+    true
 }
 
 /// Settle the last seek once the demux thread says where it landed. A

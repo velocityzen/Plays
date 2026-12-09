@@ -299,6 +299,16 @@ impl Shared {
         std::mem::take(&mut video.frames)
     }
 
+    /// Carry the frames queued over to the seek `serial`: a scrub waiting
+    /// for the one under way takes its serial.
+    pub(super) fn renumber_frames(&self, serial: u64) {
+        let mut video = self.video.lock();
+        video.serial = serial;
+        for frame in &mut video.frames {
+            frame.serial = serial;
+        }
+    }
+
     /// Queue a decoded frame, unless it is for another seek than the one
     /// the queue was last started for.
     pub(super) fn push_frame(&self, frame: VideoFrame) {
