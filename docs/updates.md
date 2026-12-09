@@ -143,7 +143,7 @@ when the published feed has fewer than 14 days left. Then:
 script/feed sign
 ```
 
-- `script/feed` signs for 90 days (`FEED_DAYS`), with
+- `script/feed` signs for 30 days (`FEED_DAYS`), with
   `~/plays-release-keys/updates.key` (`UPDATER_KEY`).
 - In a public repo, GitHub turns scheduled workflows off after 60 days
   with no activity, emailing first.
@@ -189,7 +189,8 @@ updater sign feed.jsonl --key ~/plays-release-keys/updates.key
   - it names `plays`
   - it hasn't expired
   - it was published no earlier than the newest it read before, so one
-    held back is refused
+    held back is refused; when that was is kept in Plays' own folder, not
+    the cache, so clearing the cache doesn't undo it
   - it came over HTTPS (HTTP only from this machine)
 - It downloads the delta from the running version if there is one, and
   the whole update otherwise. Each file is checked against its SHA-256,

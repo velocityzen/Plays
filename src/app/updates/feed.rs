@@ -12,6 +12,7 @@ use serde::Deserialize;
 use updater::{Config, Install, Keys, NotInstalled, Staged, Updater, Url};
 
 use super::{Error, FIRST_CHECK, Found, Source};
+use crate::files::Folder;
 use crate::ui::sentence::capitalized;
 
 /// What `resources/updates.json` says.
@@ -110,11 +111,35 @@ pub(super) fn open() -> Result<Arc<dyn Source>, Off> {
             Off::Not(why)
         }
     })?;
-    let downloads = dirs::cache_dir()
+    let kept = kept_in(dirs::cache_dir(), &Folder::app())?;
+    Ok(made(feed, keys, install, kept, FIRST_CHECK))
+}
+
+/// The file in the app's folder when the newest feed read was published
+/// is kept in.
+const NEWEST: &str = "feed-published";
+
+/// Where updates are kept.
+pub(super) struct Kept {
+    /// Where they're downloaded to till they're installed: in `plays` in
+    /// the system's cache.
+    pub(super) downloads: PathBuf,
+    /// When the newest feed read was published: in the app's own folder,
+    /// as one an older feed is held to however the cache is cleared.
+    pub(super) newest: PathBuf,
+}
+
+/// Where updates are kept, by the system's cache folder, if it has one,
+/// and the app's `folder`.
+pub(super) fn kept_in(cache: Option<PathBuf>, folder: &Folder) -> Result<Kept, String> {
+    let downloads = cache
         .ok_or("there's no folder to download updates to")?
         .join("plays")
         .join("updates");
-    Ok(made(feed, keys, install, downloads, FIRST_CHECK))
+    let newest = folder
+        .file(NEWEST)
+        .ok_or("there's no folder to keep when the feed was published in")?;
+    Ok(Kept { downloads, newest })
 }
 
 /// In a debug build, updates as the try of updating in the folder
@@ -141,7 +166,11 @@ fn tried(folder: &std::path::Path) -> Result<Arc<dyn Source>, String> {
         feed,
         keys,
         Install::at(trying.install),
-        trying.downloads,
+        // A try's own, beside its downloads.
+        Kept {
+            newest: trying.downloads.with_file_name(NEWEST),
+            downloads: trying.downloads,
+        },
         Duration::from_secs(trying.first_check),
     ))
 }
@@ -193,7 +222,7 @@ fn made(
     feed: Url,
     keys: Keys,
     install: Install,
-    downloads: PathBuf,
+    kept: Kept,
     first_check: Duration,
 ) -> Arc<dyn Source> {
     let config = Config {
@@ -202,9 +231,8 @@ fn made(
         feed,
         keys,
         platform: updater::platform(),
-        // Beside the downloads, which go once installed.
-        newest: downloads.with_file_name("feed-published"),
-        downloads,
+        newest: kept.newest,
+        downloads: kept.downloads,
     };
     let leftovers = install.clone();
     std::thread::spawn(move || leftovers.clean());
@@ -258,3 +286,7 @@ impl Source for Feed {
         self.first_check
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/feed.rs"]
+mod tests;

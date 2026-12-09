@@ -17,7 +17,9 @@
 #
 # UPDATER_KEY: the secret key (~/plays-release-keys/updates.key if
 # unset); its password is asked for, or taken from UPDATER_PASSWORD.
-# FEED_DAYS: how many days a feed signed is taken for (90 if unset).
+# FEED_DAYS: how many days a feed signed is taken for (30 if unset): an
+# older one held back is taken no longer, and the Feed workflow says to
+# sign it again once it has 14 left.
 # REMOTE: the remote gh-pages is on (origin if unset).
 # Needs gh (add), curl (check) and python3.
 set -euo pipefail
@@ -25,7 +27,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 key=${UPDATER_KEY:-$HOME/plays-release-keys/updates.key}
-days=${FEED_DAYS:-90}
+days=${FEED_DAYS:-30}
 remote=${REMOTE:-origin}
 branch=gh-pages
 path=feed.jsonl
