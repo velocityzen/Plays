@@ -2863,7 +2863,7 @@ do
 
   ---**Open…**
   ---
-  ---Choose files or folders to play in the window.
+  ---Choose files or folders to play in the window, a new one if there's none.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2871,7 +2871,7 @@ do
 
   ---**Open URL…**
   ---
-  ---Type the URL of a stream to play in the window.
+  ---Type the URL of a stream to play in the window, a new one if there's none.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5771,14 +5771,14 @@ do
 
   ---**Open…**
   ---
-  ---Choose files or folders to play in the window.
+  ---Choose files or folders to play in the window, a new one if there's none.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.open_files() end
 
   ---**Open URL…**
   ---
-  ---Type the URL of a stream to play in the window.
+  ---Type the URL of a stream to play in the window, a new one if there's none.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.open_url() end

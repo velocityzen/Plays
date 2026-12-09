@@ -35,7 +35,7 @@ pub use error::Error;
 pub use registry::{Reach, Scope, Spec, all, by_id, find};
 pub use target::{Target, front_window, read_block};
 
-use crate::player_window::{self, PlayerWindow};
+use crate::player_window::{self, PlayerWindow, PlayerWindowHandle};
 
 /// What keys, menu items and the controls that send actions send: run
 /// this. One action for every command, so a command needs nothing more
@@ -235,7 +235,8 @@ fn run_now(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     done
 }
 
-/// Run `spec`, checked, as `invocation` asks.
+/// Run `spec`, checked, as `invocation` asks: in a new window, if it
+/// opens one and there's none to act on.
 fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     let Invocation {
         args,
@@ -243,6 +244,11 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
         source,
         ..
     } = invocation;
+    let opened = if spec.opens_window && target.window.is_none() && front_window(cx).is_none() {
+        Some(commands::window::opened(cx)?)
+    } else {
+        None
+    };
     let args = registry::Args {
         command: spec.id,
         value: &args,
@@ -255,13 +261,13 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
         }
         registry::Run::AppWith(run) => run(args, cx),
         registry::Run::Window(run) => {
-            target::in_window(&target, cx, |player_window, window, cx| {
+            in_window(opened, &target, cx, |player_window, window, cx| {
                 run(player_window, window, cx);
                 Ok(Value::Null)
             })
         }
         registry::Run::WindowWith(run) => {
-            target::in_window(&target, cx, |player_window, window, cx| {
+            in_window(opened, &target, cx, |player_window, window, cx| {
                 run(args, player_window, window, cx)
             })
         }
@@ -280,6 +286,21 @@ fn run_spec(spec: &Spec, invocation: Invocation, cx: &mut App) -> Result<Value, 
             run(args, &target::players(&target, spec.scope, cx)?, cx)
         }
         registry::Run::Custom(run) => run(args, &target, cx),
+    }
+}
+
+/// Run `f` in `opened`, the window opened for it, else in the one
+/// `target` names, or the one in front: one just opened isn't among them
+/// till what opened it is done.
+fn in_window<R>(
+    opened: Option<PlayerWindowHandle>,
+    target: &Target,
+    cx: &mut App,
+    f: impl FnOnce(&mut PlayerWindow, &mut Window, &mut Context<PlayerWindow>) -> Result<R, Error>,
+) -> Result<R, Error> {
+    match opened {
+        Some(window) => window.update(cx, f).map_err(|_| target::closed())?,
+        None => target::in_window(target, cx, f),
     }
 }
 
@@ -383,7 +404,9 @@ pub fn can_run(command: &str, target: &Target, cx: &mut App) -> bool {
             target.window.is_none() && cx.active_window().is_some()
                 || target::window(target, cx).is_ok()
         }
-        registry::Scope::Window | registry::Scope::Blocks => target::window(target, cx).is_ok(),
+        registry::Scope::Window | registry::Scope::Blocks => {
+            spec.opens_window && target.window.is_none() || target::window(target, cx).is_ok()
+        }
         registry::Scope::EveryBlock => !player_window::all::views(cx).is_empty(),
         registry::Scope::Block => target::block(target, cx).is_ok(),
     };

@@ -12,6 +12,7 @@ use serde_json::json;
 use super::registry::{self, Scope};
 use super::*;
 use crate::block::Block;
+use crate::palette;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::window::SettingsView;
@@ -619,6 +620,65 @@ fn each_kind_of_error_comes_back(cx: &mut TestAppContext) {
             })
         );
     }
+}
+
+#[gpui::test]
+fn open_and_open_url_open_a_window_with_none_where_others_wait_for_one(cx: &mut TestAppContext) {
+    let (first, mut cx) = testing::start(cx);
+    first
+        .update(&mut cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let windows = |cx: &mut VisualTestContext| TestAppContext::update(cx, |cx| target::windows(cx));
+    assert_eq!(windows(&mut cx), []);
+    let none = Target::default();
+    let can = |command: &str, target: &Target, cx: &mut VisualTestContext| {
+        TestAppContext::update(cx, |cx| can_run(command, target, cx))
+    };
+    let run = |command: &str, target: &Target, cx: &mut VisualTestContext| {
+        let invocation = Invocation {
+            target: target.clone(),
+            ..Invocation::new(command)
+        };
+        TestAppContext::update(cx, |cx| run(invocation, cx))
+    };
+
+    // Waiting for a window: offered by none, none opened.
+    for command in [
+        "window.rename",
+        palette::COMMAND,
+        "window.full_screen.toggle",
+    ] {
+        assert!(!can(command, &none, &mut cx), "{command}");
+        assert!(run(command, &none, &mut cx).is_err(), "{command}");
+    }
+    let gone = Target {
+        window: Some("9".into()),
+        block: None,
+    };
+    assert!(!can("window.open_url", &gone, &mut cx), "no window 9");
+    assert!(run("window.open_url", &gone, &mut cx).is_err());
+    assert_eq!(windows(&mut cx), [], "none opened for one not there");
+
+    for command in ["window.open_files", "window.open_url"] {
+        assert!(can(command, &none, &mut cx), "{command}");
+    }
+    run("window.open_url", &none, &mut cx).unwrap();
+    let opened = windows(&mut cx);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(
+        TestAppContext::update(&cx, |cx| front_window(cx)),
+        Some(opened[0]),
+        "in front"
+    );
+    let mut opened_cx = VisualTestContext::from_window(opened[0].into(), &cx);
+    assert!(
+        testing::shows(&mut opened_cx, "open-url-open"),
+        "asking for the URL there"
+    );
+    // One there now, it's the one asked again.
+    run("window.open_files", &none, &mut cx).unwrap();
+    assert_eq!(windows(&mut cx), opened);
 }
 
 #[gpui::test]

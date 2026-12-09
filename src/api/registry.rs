@@ -134,6 +134,10 @@ pub struct Spec {
     /// Whether it must be told what to act on, as it does nothing to what's
     /// in front; such a command takes no keys of its own.
     pub needs_target: bool,
+    /// Whether, with no window named and none in front, it opens one and
+    /// acts on that: a window's command the menu bar offers with none, as
+    /// Open… is.
+    pub opens_window: bool,
     pub run: Run,
     /// What it changes, as it is now: whether Loop is on, say.
     pub state: Option<StateFn>,
@@ -181,6 +185,7 @@ impl Spec {
                 }
             },
             needs_target: false,
+            opens_window: false,
             run,
             state: None,
             returns: None,
@@ -393,6 +398,11 @@ impl Spec {
 
     pub const fn needs_target(mut self) -> Self {
         self.needs_target = true;
+        self
+    }
+
+    pub const fn opens_window(mut self) -> Self {
+        self.opens_window = true;
         self
     }
 

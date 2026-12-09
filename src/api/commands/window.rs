@@ -14,7 +14,7 @@ use crate::api::target::{self, Target};
 use crate::api::{Error, Invocation, Run, Source};
 use crate::app::{back_window, move_window, player_windows, recent_window, step_window};
 use crate::palette::{self, Listing};
-use crate::player_window::PlayerWindow;
+use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::recents;
 use crate::settings::{FloatOnTop, OverVideo, Panel, Save, Settings};
 use crate::ui::theme::layout::WINDOW_SIZE;
@@ -61,12 +61,13 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.open_files",
         "Open…",
-        "Choose files or folders to play in the window.",
+        "Choose files or folders to play in the window, a new one if there's none.",
         |player_window, window, cx| {
             window.activate_window();
             player_window.prompt_open(window, cx);
         },
     )
+    .opens_window()
     .keywords(&["file", "folder", "add", "play"])
     .keys(&["secondary-o"])
     // An empty window has no files for keys to need.
@@ -74,12 +75,13 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.open_url",
         "Open URL…",
-        "Type the URL of a stream to play in the window.",
+        "Type the URL of a stream to play in the window, a new one if there's none.",
         |player_window, window, cx| {
             window.activate_window();
             player_window.show_open_url(cx);
         },
     )
+    .opens_window()
     .keywords(&["stream", "link", "network", "http", "rtsp"])
     .keys(&["secondary-shift-o"])
     .reach(Reach::Anywhere),
@@ -866,15 +868,19 @@ fn inspect(_: Args, target: &Target, cx: &mut App) -> Outcome {
 
 /// Open an empty player window, in front.
 fn new_window(_: Args, cx: &mut App) -> Outcome {
+    let window = opened(cx)?;
+    let id = window.read(cx).map_err(|_| target::closed())?.id();
+    Ok(json!({"window": id.to_string()}))
+}
+
+/// A new empty player window, in front.
+pub(crate) fn opened(cx: &mut App) -> Result<PlayerWindowHandle, Error> {
     let window = PlayerWindow::open_window(WINDOW_SIZE, cx)
         .map_err(|err| Error::failed(format!("can't open a window: {err:#}")))?;
-    let id = window
-        .update(cx, |player_window, window, _| {
-            window.activate_window();
-            player_window.id()
-        })
-        .map_err(|_| Error::failed("the window has closed"))?;
-    Ok(json!({"window": id.to_string()}))
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .map_err(|_| target::closed())?;
+    Ok(window)
 }
 
 /// Close the player windows but the one named, or the one in front.

@@ -3356,7 +3356,7 @@ Keys go to another block in a window, or to none.
 
 #### Open…
 
-`window.open_files`: Choose files or folders to play in the window.
+`window.open_files`: Choose files or folders to play in the window, a new one if there's none.
 
 - Acts on a player window.
 - Keys: ⌘O
@@ -3366,7 +3366,7 @@ Keys go to another block in a window, or to none.
 
 #### Open URL…
 
-`window.open_url`: Type the URL of a stream to play in the window.
+`window.open_url`: Type the URL of a stream to play in the window, a new one if there's none.
 
 - Acts on a player window.
 - Keys: ⇧⌘O

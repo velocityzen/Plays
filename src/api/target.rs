@@ -245,7 +245,7 @@ pub fn read_block<R>(
     Ok(read(block.read(cx), cx))
 }
 
-fn closed() -> Error {
+pub(super) fn closed() -> Error {
     Error::failed("the window has closed")
 }
 
