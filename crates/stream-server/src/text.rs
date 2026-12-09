@@ -8,7 +8,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ffmpeg::ffi;
 use ffmpeg_next as ffmpeg;
@@ -18,7 +18,7 @@ use subtitles::{CueContent, CueQueue, Matrix, SubtitleStyle, YCbCr};
 
 use crate::layer::{Drawn, Layer, Text};
 use crate::overlay::Coding;
-use crate::subtitles::{Cue, Reading};
+use crate::subtitles::{Cue, Reading, SoFar};
 
 /// How text subtitles are drawn into a cast's video, as the app draws
 /// them.
@@ -118,20 +118,27 @@ pub(crate) fn source_ycbcr(tags: &ffmpeg_safe::Tags, height: u32) -> YCbCr {
     }
 }
 
-/// How long a job waits for its subtitles to be read before it goes on
-/// without them, drawing them in once they are: a big file far away can
-/// take longer than a device waits for the first segment.
+/// How long a job waits, in all, for its subtitles to be read as far as
+/// the frames it draws, before it goes on without, drawing them in once
+/// they are: reading a big file far away from its start to where a job
+/// starts can take longer than a device waits for a segment.
 const FIRST_CUES: Duration = Duration::from_secs(5);
 
 /// Text subtitles drawn into frames.
 pub(crate) struct TextOverlay {
     reading: Arc<Reading>,
-    /// Every cue, in the order they start, timed from the media's `start`:
-    /// none till they're read.
-    cues: Option<Arc<Vec<Cue>>>,
+    /// The cues read so far, as last looked at, timed from the media's
+    /// `start`.
+    read: SoFar,
     start: f64,
-    /// How many of them have been queued.
-    queued: usize,
+    /// How far on their timeline cues have been queued: every one
+    /// starting before it.
+    queued_to: f64,
+    /// Where one queued while it showed starts, its end not known then:
+    /// queued again once it's known.
+    open: Option<f64>,
+    /// How much longer frames may wait for their cues, in all.
+    patience: Duration,
     queue: CueQueue,
     text_system: WindowTextSystem,
     /// What rasterizes its glyphs.
@@ -155,16 +162,18 @@ impl TextOverlay {
         (pixels, ycbcr): ((u32, u32), YCbCr),
         coding: Coding,
     ) -> Result<Self, String> {
-        let cues = text.reading.cues_within(FIRST_CUES).transpose()?;
-        if cues.is_none() {
-            log::info!("the subtitles are drawn in once they're read");
-        }
+        // Once reading has begun: it can fail at once, as for a file
+        // that isn't there.
+        let asked = Instant::now();
+        let read = text.reading.read_to(f64::MIN, false, FIRST_CUES)?;
         let drawing = &text.drawing;
         Ok(Self {
             reading: Arc::clone(&text.reading),
-            cues,
+            read,
             start,
-            queued: 0,
+            queued_to: f64::NEG_INFINITY,
+            open: None,
+            patience: FIRST_CUES.saturating_sub(asked.elapsed()),
             queue: CueQueue::default(),
             text_system: WindowTextSystem::new(Arc::clone(&drawing.text_system)),
             fonts: Arc::clone(&drawing.text_system),
@@ -177,19 +186,11 @@ impl TextOverlay {
     }
 
     /// Draw into `layer` what shows at `time`, in the media's timestamps,
-    /// once for as long as it shows: nothing till the cues are read.
+    /// once for as long as it shows: waiting a while for the cues to be
+    /// read so far, then going on without those that aren't.
     pub fn draw(&mut self, layer: &mut Layer, time: f64) {
-        if self.cues.is_none() {
-            match self.reading.cues_within(Duration::ZERO) {
-                None => return layer.clear(),
-                Some(Ok(cues)) => self.cues = Some(cues),
-                Some(Err(err)) => {
-                    log::warn!("the subtitles can't be drawn in: {err}");
-                    self.cues = Some(Arc::default());
-                }
-            }
-        }
         let time = time - self.start;
+        self.read_to(time);
         self.queue_to(time);
         let showing = self.queue.showing(time);
         if showing.is_empty() {
@@ -212,26 +213,67 @@ impl TextOverlay {
         self.text_system.finish_frame();
     }
 
-    /// Queue the cues that start by `time`, but those over by then.
-    fn queue_to(&mut self, time: f64) {
-        let Some(cues) = &self.cues else {
+    /// Have the cues read as far as `time`, waiting while there's
+    /// patience left.
+    fn read_to(&mut self, time: f64) {
+        if self.read.to >= time {
             return;
-        };
-        while let Some(cue) = cues.get(self.queued).filter(|cue| cue.start <= time) {
-            self.queued += 1;
-            if cue.end > time {
-                let content = CueContent {
-                    texts: cue.texts.clone(),
-                    bitmaps: Vec::new(),
-                };
-                self.queue.push(subtitles::Cue::new(
-                    cue.start,
-                    Some(cue.end),
-                    Some(Arc::new(content)),
-                ));
+        }
+        let asked = Instant::now();
+        match self.reading.read_to(time, false, self.patience) {
+            Ok(read) => self.read = read,
+            Err(err) => {
+                log::warn!("the subtitles can't be drawn in: {err}");
+                self.read = SoFar::default();
+                self.read.to = f64::INFINITY;
             }
         }
+        let had = self.patience;
+        self.patience = self.patience.saturating_sub(asked.elapsed());
+        if self.read.to < time && !had.is_zero() && self.patience.is_zero() {
+            log::info!("the subtitles are drawn in once they're read");
+        }
     }
+
+    /// Queue the cues that start by `time`, as far as they're read, but
+    /// those over by then.
+    fn queue_to(&mut self, time: f64) {
+        let read_to = self.read.to;
+        let cues = Arc::clone(&self.read.cues);
+        // One queued while it showed, its end known now.
+        if let Some(open) = self.open
+            && let Some(cue) = cues
+                .get(cues.partition_point(|cue| cue.start < open))
+                .filter(|cue| cue.start == open)
+        {
+            self.open = None;
+            self.queue.push(queued(cue, Some(cue.end)));
+        }
+        let from = cues.partition_point(|cue| cue.start < self.queued_to);
+        let known = |cue: &&Cue| cue.start <= time && cue.start < read_to;
+        for cue in cues[from..].iter().take_while(known) {
+            if cue.end > time {
+                self.queue.push(queued(cue, Some(cue.end)));
+            }
+        }
+        self.queued_to = self.queued_to.max(time.next_up().min(read_to));
+        if let Some(cue) = &self.read.showing
+            && cue.start <= time
+            && self.open != Some(cue.start)
+        {
+            self.open = Some(cue.start);
+            self.queue.push(queued(cue, None));
+        }
+    }
+}
+
+/// `cue` as the queue takes it, ending at `end`, or at the next if none.
+fn queued(cue: &Cue, end: Option<f64>) -> subtitles::Cue {
+    let content = CueContent {
+        texts: cue.texts.clone(),
+        bitmaps: Vec::new(),
+    };
+    subtitles::Cue::new(cue.start, end, Some(Arc::new(content)))
 }
 
 #[cfg(test)]

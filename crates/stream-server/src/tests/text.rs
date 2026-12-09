@@ -335,9 +335,15 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
     let media = Source::File(fixture("clip.mp4"));
     // A big file far away: read past the wait.
     let (go, held) = std::sync::mpsc::channel::<()>();
-    let reading = Reading::read_by(move || {
+    let reading = Reading::read_by(move |_| {
         held.recv().unwrap();
-        crate::subtitles::read(&subtitles, &media, Arc::new(AtomicBool::new(false)), true)
+        crate::subtitles::read(
+            &subtitles,
+            &media,
+            Arc::new(AtomicBool::new(false)),
+            true,
+            None,
+        )
     });
     let text = drawn_from(reading, &cx);
     let asked = std::time::Instant::now();
@@ -346,6 +352,14 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
     let height = SIZE.1 as usize;
     let mut layer = Layer::new(SIZE);
     assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 6.5), 0..height), 0);
+    // Its patience spent, it waits no more.
+    let drawing = std::time::Instant::now();
+    assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 6.6), 0..height), 0);
+    assert!(
+        drawing.elapsed() < Duration::from_millis(100),
+        "{:?}",
+        drawing.elapsed()
+    );
     go.send(()).unwrap();
     text.reading.cues().unwrap();
     assert!(lit(&shown_at(&mut overlay, &mut layer, 7.0), 0..height) > 50);
@@ -354,7 +368,7 @@ fn cues_read_after_a_job_started_without_them_are_drawn_once_theyre_in() {
 #[test]
 fn subtitles_that_couldnt_be_read_arent_drawn_in() {
     let cx = TestAppContext::with_native_text();
-    let reading = Reading::read_by(|| Err(crate::Error::Source("no such file".into())));
+    let reading = Reading::read_by(|_| Err(crate::Error::Source("no such file".into())));
     let text = drawn_from(reading, &cx);
     assert!(text.reading.cues().is_err());
     let ycbcr = YCbCr {
@@ -363,4 +377,70 @@ fn subtitles_that_couldnt_be_read_arent_drawn_in() {
     };
     let made = TextOverlay::new(&text, 0.0, (SIZE, ycbcr), Coding::of(None, SIZE.1));
     assert_eq!(made.err().as_deref(), Some("no such file"));
+}
+
+/// Cues read as far as a frame are drawn into it, though the rest are
+/// still to be read; and one shown till the next, from when it starts
+/// till it's read to have ended.
+#[test]
+fn cues_are_drawn_as_far_as_theyre_read() {
+    let cx = TestAppContext::with_native_text();
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let reading = Reading::read_by(move |reading| {
+        let mut gathered = crate::subtitles::Gathered::handing_on(Some(reading));
+        let words = || vec![subtitles::text::parse_plain("Hello there").unwrap()];
+        gathered.take((1.0, Some(3.0), words()));
+        gathered.take((4.0, None, words()));
+        gathered.passed(6.0);
+        held.recv().unwrap();
+        // Cleared.
+        gathered.take((7.0, None, Vec::new()));
+        gathered.passed(12.0);
+        held.recv().unwrap();
+        Ok(gathered.cues())
+    });
+    let text = drawn_from(reading, &cx);
+    let mut overlay = overlay(&text, 0.0);
+    let height = SIZE.1 as usize;
+    let mut layer = Layer::new(SIZE);
+    let drawing = std::time::Instant::now();
+    assert!(lit(&shown_at(&mut overlay, &mut layer, 2.0), 0..height) > 50);
+    assert_eq!(lit(&shown_at(&mut overlay, &mut layer, 3.5), 0..height), 0);
+    assert!(
+        lit(&shown_at(&mut overlay, &mut layer, 4.5), 0..height) > 50,
+        "showing till the next"
+    );
+    assert!(drawing.elapsed() < FIRST_CUES, "{:?}", drawing.elapsed());
+    go.send(()).unwrap();
+    assert_eq!(
+        lit(&shown_at(&mut overlay, &mut layer, 8.0), 0..height),
+        0,
+        "cleared"
+    );
+    go.send(()).unwrap();
+}
+
+/// A frame past what's read waits for it, a while in all.
+#[test]
+fn a_frame_past_whats_read_waits_a_while_in_all() {
+    let cx = TestAppContext::with_native_text();
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let reading = Reading::read_by(move |reading| {
+        let mut gathered = crate::subtitles::Gathered::handing_on(Some(reading));
+        gathered.passed(2.0);
+        held.recv().unwrap();
+        Ok(gathered.cues())
+    });
+    let text = drawn_from(reading, &cx);
+    let mut overlay = overlay(&text, 0.0);
+    overlay.patience = Duration::from_millis(300);
+    let mut layer = Layer::new(SIZE);
+    let drawing = std::time::Instant::now();
+    for time in [5.0, 6.0, 7.0, 8.0] {
+        shown_at(&mut overlay, &mut layer, time);
+    }
+    let waited = drawing.elapsed();
+    assert!(waited >= Duration::from_millis(300), "{waited:?}");
+    assert!(waited < Duration::from_millis(900), "{waited:?}");
+    go.send(()).unwrap();
 }

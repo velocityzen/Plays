@@ -394,6 +394,110 @@ fn serves_the_segments_found_as_they_are() {
     state.close();
 }
 
+/// A cast whose subtitles are what `read` reads, and its cuts' segments,
+/// starting at `starts`, all found, up to `end`.
+fn reading_as(
+    cast: &Cast,
+    (starts, end): (Vec<f64>, f64),
+    read: impl FnOnce(&Reading) -> Result<Vec<Cue>, Error> + Send + 'static,
+) -> CastState {
+    let found = segments::Timeline {
+        starts,
+        end,
+        keyframes: None,
+        forced: Vec::new(),
+    };
+    let cuts = segments::Cuts::scanned_as(found.clone(), 1.0);
+    cuts.found_as(found, true);
+    let state = found_as(&cast.state, cuts);
+    *lock(&state.subtitles) = Some(Arc::new(Subtitles {
+        name: "Subtitles".into(),
+        language: None,
+        reading: Reading::read_by(read),
+        stop: Arc::default(),
+    }));
+    state
+}
+
+/// The body of what's served for `name`, served whole.
+fn served_text(state: &CastState, name: &str) -> String {
+    let response = state.respond_subtitles(name).unwrap();
+    assert_eq!(response.status, 200, "{name}");
+    let Body::Bytes(bytes) = &response.body else {
+        panic!("a body");
+    };
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// A cue of `text`, from `start` to `end`.
+fn said(start: f64, end: f64, text: &str) -> (f64, Option<f64>, Vec<::subtitles::Text>) {
+    let text = ::subtitles::text::parse_plain(text).unwrap();
+    (start, Some(end), vec![text])
+}
+
+/// A segment's subtitles are served once they're read past its end,
+/// though the rest aren't read yet; one further on waits till they are.
+#[test]
+fn serves_a_segments_subtitles_once_theyre_read_past_its_end() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let state = reading_as(&cast, (vec![0.0, 1.0, 2.0], 3.0), move |reading| {
+        let mut gathered = subtitles::Gathered::handing_on(Some(reading));
+        gathered.take(said(0.2, 0.8, "One"));
+        gathered.take(said(1.5, 1.9, "Two"));
+        // A big file far away.
+        held.recv().unwrap();
+        gathered.take(said(2.5, 2.9, "Three"));
+        Ok(gathered.cues())
+    });
+    let state = Arc::new(state);
+    let asked = Instant::now();
+    let first = served_text(&state, "s0.vtt");
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert!(first.contains("One") && !first.contains("Two"), "{first}");
+    // Read up to 1.5: not past the second's end.
+    let second = std::thread::spawn({
+        let state = Arc::clone(&state);
+        move || served_text(&state, "s1.vtt")
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!second.is_finished(), "served before it's read");
+    go.send(()).unwrap();
+    let second = second.join().unwrap();
+    assert!(
+        second.contains("Two") && !second.contains("Three"),
+        "{second}"
+    );
+    assert!(served_text(&state, "s2.vtt").contains("Three"));
+    assert!(served_text(&state, "subs.vtt").contains("One"));
+    state.close();
+}
+
+/// Subtitles that stop being read partway aren't served, read or not.
+#[test]
+fn serves_no_subtitles_that_stopped_being_read() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let state = reading_as(&cast, (vec![0.0, 1.0], 2.0), |reading| {
+        let mut gathered = subtitles::Gathered::handing_on(Some(reading));
+        gathered.take(said(0.2, 0.8, "One"));
+        gathered.take(said(1.5, 1.9, "Two"));
+        Err(Error::Source("the file went away".into()))
+    });
+    let subtitles = lock(&state.subtitles).clone().unwrap();
+    assert!(subtitles.reading.read_past(f64::INFINITY).is_err());
+    for name in ["s0.vtt", "s1.vtt", "subs.vtt", "subs.srt"] {
+        let response = state.respond_subtitles(name).unwrap();
+        assert_eq!(response.status, 500, "{name}");
+    }
+    state.close();
+}
+
 #[test]
 fn reads_time_seeks() {
     assert_eq!(npt_start("npt=12.5-"), Some(12.5));

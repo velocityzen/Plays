@@ -169,7 +169,14 @@ fn cues_in((path, stream): (std::path::PathBuf, usize), class: Option<&str>) -> 
         class: class.map(str::to_owned),
     };
     let media = Source::File(std::path::PathBuf::from("unused.mp4"));
-    read(&subtitles, &media, Arc::new(AtomicBool::new(false)), false).unwrap()
+    read(
+        &subtitles,
+        &media,
+        Arc::new(AtomicBool::new(false)),
+        false,
+        None,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -270,7 +277,16 @@ fn keeps_a_scripts_lines_as_it_draws_them_with_its_files_fonts_where_theyre_draw
         class: None,
     };
     let media = Source::File(std::path::PathBuf::from("unused.mp4"));
-    let read = |drawn| read(&subtitles, &media, Arc::new(AtomicBool::new(false)), drawn).unwrap();
+    let read = |drawn| {
+        read(
+            &subtitles,
+            &media,
+            Arc::new(AtomicBool::new(false)),
+            drawn,
+            None,
+        )
+        .unwrap()
+    };
     let drawn = read(true);
     let styled = drawn[0].texts[0].styled.as_ref().unwrap();
     assert_eq!(styled.position, Some((10.0, 20.0)));
@@ -458,7 +474,7 @@ fn a_ttml_file_is_read_whole_its_regions_cast_where_they_are() {
         encoding: None,
         class: None,
     };
-    assert!(read(&file, &media, Arc::new(AtomicBool::new(false)), false).is_err());
+    assert!(read(&file, &media, Arc::new(AtomicBool::new(false)), false, None).is_err());
 }
 
 #[test]
@@ -523,12 +539,20 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_cast_as_the_crate_reads_them() {
         &Source::File(mkv),
         stop.clone(),
         false,
+        None,
     )
     .unwrap();
     let times: Vec<_> = own.iter().map(|cue| (cue.start, cue.end)).collect();
     assert_eq!(times, [(0.0, 0.5), (0.5, 4.5)]);
     // An MP4's styled by its movie's header too.
-    let own = read(&SubtitleSource::Track(0), &Source::File(mp4), stop, false).unwrap();
+    let own = read(
+        &SubtitleSource::Track(0),
+        &Source::File(mp4),
+        stop,
+        false,
+        None,
+    )
+    .unwrap();
     assert_eq!(webvtt(&own, None, None), cast("<i>Hi</i>", 2));
     // TTML's, its second track's alone.
     let srt = |name, text| {
@@ -709,6 +733,7 @@ fn captions_a_videos_packets_carry_show_in_the_order_its_pictures_do() {
             &Source::File(media),
             Arc::new(AtomicBool::new(false)),
             false,
+            None,
         )
     };
     // In milliseconds.
@@ -807,8 +832,86 @@ fn an_ass_files_drawings_are_left_out_of_a_cast() {
 #[test]
 fn reading_that_panics_fails_what_waits_on_it_at_once() {
     let asked = std::time::Instant::now();
-    let reading = Reading::read_by(|| panic!("made to panic"));
+    let reading = Reading::read_by(|_| panic!("made to panic"));
     let err = reading.cues().unwrap_err();
     assert!(err.ends_with("made to panic"), "{err}");
     assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
+}
+
+/// A cue's words.
+fn words(text: &str) -> Vec<Text> {
+    vec![parse_plain(text).unwrap()]
+}
+
+fn starts(cues: &[Cue]) -> Vec<f64> {
+    cues.iter().map(|cue| cue.start).collect()
+}
+
+/// How long a test waits for what isn't coming.
+const BRIEFLY: Duration = Duration::from_millis(150);
+
+#[test]
+fn cues_are_handed_on_as_theyre_read_not_once_all_are() {
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let reading = Reading::read_by(move |reading| {
+        let mut gathered = Gathered::handing_on(Some(reading));
+        gathered.take((1.0, Some(2.0), words("One")));
+        gathered.passed(10.0);
+        held.recv().unwrap();
+        gathered.take((20.0, Some(21.0), words("Two")));
+        Ok(gathered.cues())
+    });
+    let asked = Instant::now();
+    let read = reading.read_past(5.0).unwrap();
+    assert!(asked.elapsed() < WAIT / 4, "{:?}", asked.elapsed());
+    assert_eq!(starts(&read.cues), [1.0]);
+    assert!(read.to >= 5.0 && read.to < 20.0, "{read:?}");
+    // Not yet read as far: what is, once the wait's over.
+    let short = reading.read_to(15.0, true, BRIEFLY).unwrap();
+    assert!(short.to < 15.0, "{short:?}");
+    assert_eq!(starts(&short.cues), [1.0]);
+    go.send(()).unwrap();
+    assert_eq!(starts(&reading.cues().unwrap()), [1.0, 20.0]);
+}
+
+#[test]
+fn a_cue_shown_till_the_next_is_known_whole_once_the_next_is_read() {
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let reading = Reading::read_by(move |reading| {
+        let mut gathered = Gathered::handing_on(Some(reading));
+        gathered.take((1.0, None, words("Shown")));
+        gathered.passed(10.0);
+        held.recv().unwrap();
+        // Cleared.
+        gathered.take((12.0, None, Vec::new()));
+        held.recv().unwrap();
+        Ok(gathered.cues())
+    });
+    // Read past 5, shown from 1 on, as far as it's known.
+    let read = reading.read_to(5.0, false, WAIT).unwrap();
+    assert!(read.to >= 5.0);
+    assert_eq!(read.showing.as_ref().map(|cue| cue.start), Some(1.0));
+    assert!(read.cues.is_empty());
+    // Not whole, its end unknown.
+    let whole = reading.read_to(5.0, true, BRIEFLY).unwrap();
+    assert_eq!(whole.whole_to(), 1.0);
+    go.send(()).unwrap();
+    let whole = reading.read_past(5.0).unwrap();
+    assert_eq!(starts(&whole.cues), [1.0]);
+    assert_eq!(whole.cues[0].end, 12.0);
+    assert!(whole.showing.is_none() && whole.to < f64::INFINITY);
+    go.send(()).unwrap();
+    reading.cues().unwrap();
+}
+
+#[test]
+fn reading_that_fails_partway_fails_what_waits_past_what_it_read() {
+    let reading = Reading::read_by(|reading| {
+        let mut gathered = Gathered::handing_on(Some(reading));
+        gathered.take((1.0, Some(2.0), words("One")));
+        Err(crate::Error::Source("the file went away".into()))
+    });
+    let err = reading.read_past(5.0).unwrap_err();
+    assert_eq!(err, "the file went away");
+    assert!(reading.cues().is_err());
 }

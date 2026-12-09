@@ -29,7 +29,7 @@ use crate::mux::{Format, OFFSET};
 use crate::plan::{self, AudioPlan, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
 use crate::profile::{AudioCodec, Container, HLS_MIME, Profile, Segments};
-use crate::subtitles::{self, Reading, SubtitleSource};
+use crate::subtitles::{self, Cue, Reading, SubtitleSource};
 use crate::text::{DrawnText, TextDrawing};
 use crate::{Error, hvcc, segments};
 
@@ -827,33 +827,38 @@ impl CastState {
                 None => Response::status(404),
             });
         }
-        let cues = match subtitles.reading.cues() {
-            Ok(cues) if self.media.subtitle_delay != 0.0 => {
-                Arc::new(subtitles::delayed(&cues, self.media.subtitle_delay))
-            }
-            Ok(cues) => cues,
+        let delay = self.media.subtitle_delay;
+        let delayed = |cues: Result<Arc<Vec<Cue>>, String>| match cues {
+            Ok(cues) if delay != 0.0 => Ok(Arc::new(subtitles::delayed(&cues, delay))),
+            Ok(cues) => Ok(cues),
             Err(err) => {
                 log::warn!("can't serve subtitles: {err}");
-                return Some(Response::status(500));
+                Err(Response::status(500))
             }
         };
         const VTT: &str = "text/vtt; charset=utf-8";
-        Some(match (name, is_segment, vod) {
-            ("subs.vtt", _, _) => Response::text(VTT, subtitles::webvtt(&cues, None, None)),
-            ("subs.srt", _, _) => {
+        let answer = match (name, is_segment, vod) {
+            ("subs.vtt", _, _) => delayed(subtitles.reading.cues())
+                .map(|cues| Response::text(VTT, subtitles::webvtt(&cues, None, None))),
+            ("subs.srt", _, _) => delayed(subtitles.reading.cues()).map(|cues| {
                 Response::text("application/x-subrip; charset=utf-8", subtitles::srt(&cues))
-            }
+            }),
             (_, Some(segment), Some(vod)) => match vod.cuts().span(segment) {
                 Some((from, to)) => {
                     let start = self.media.info.start;
                     let range = (from - start, to - start);
                     let mpegts = ((OFFSET + start) * 90_000.0).round() as u64;
-                    Response::text(VTT, subtitles::webvtt(&cues, Some(range), Some(mpegts)))
+                    // Once read past its end.
+                    let read = subtitles.reading.read_past(range.1 - delay);
+                    delayed(read.map(|read| read.cues)).map(|cues| {
+                        Response::text(VTT, subtitles::webvtt(&cues, Some(range), Some(mpegts)))
+                    })
                 }
-                None => Response::status(404),
+                None => Ok(Response::status(404)),
             },
-            _ => Response::status(404),
-        })
+            _ => Ok(Response::status(404)),
+        };
+        Some(answer.unwrap_or_else(|failed| failed))
     }
 }
 

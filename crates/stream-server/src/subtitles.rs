@@ -93,11 +93,72 @@ pub(crate) struct Cue {
     pub texts: Vec<Text>,
 }
 
-/// Every cue of a cast's subtitles, read on a thread of their own.
+/// The cues of a cast's subtitles read so far: in the order they start,
+/// every one starting before `to`, but `showing`, the last, shown till
+/// the next, whose end isn't known yet.
+#[derive(Clone, Debug)]
+pub(crate) struct SoFar {
+    pub cues: Arc<Vec<Cue>>,
+    pub showing: Option<Cue>,
+    pub to: f64,
+}
+
+impl Default for SoFar {
+    fn default() -> Self {
+        Self {
+            cues: Arc::default(),
+            showing: None,
+            to: f64::NEG_INFINITY,
+        }
+    }
+}
+
+impl SoFar {
+    /// How far every cue is known whole, its end too: to one showing
+    /// still.
+    pub fn whole_to(&self) -> f64 {
+        self.showing
+            .as_ref()
+            .map_or(self.to, |cue| cue.start.min(self.to))
+    }
+
+    /// Put `cue` among the cues, after those starting with it: at their
+    /// end, as they're mostly read in order. The cues are copied first
+    /// if they've been handed out.
+    fn add(&mut self, cue: Cue) {
+        let cues = Arc::make_mut(&mut self.cues);
+        let at = cues.partition_point(|known| known.start <= cue.start);
+        cues.insert(at, cue);
+    }
+}
+
+/// Every cue of a cast's subtitles, read on a thread of their own, and
+/// handed on as they are.
 pub(crate) struct Reading {
-    cues: Mutex<Option<Result<Arc<Vec<Cue>>, String>>>,
+    state: Mutex<ReadState>,
     ready: Condvar,
 }
+
+struct ReadState {
+    so_far: SoFar,
+    /// Why reading stopped short, once it has.
+    failed: Option<String>,
+    /// The least of how far those waiting want the cues read, by `to`
+    /// and by `whole_to`: told as soon as they are.
+    wanted: (f64, f64),
+}
+
+impl Default for ReadState {
+    fn default() -> Self {
+        Self {
+            so_far: SoFar::default(),
+            failed: None,
+            wanted: NONE_WANTED,
+        }
+    }
+}
+
+const NONE_WANTED: (f64, f64) = (f64::INFINITY, f64::INFINITY);
 
 impl Reading {
     /// Read every cue of `subtitles`, for media from `source`, till
@@ -108,15 +169,16 @@ impl Reading {
         stop: Arc<AtomicBool>,
         drawn: bool,
     ) -> Arc<Self> {
-        Self::read_by(move || read(&subtitles, &source, stop, drawn))
+        Self::read_by(move |reading| read(&subtitles, &source, stop, drawn, Some(reading)))
     }
 
-    /// The cues `read` reads, on a thread of their own.
+    /// The cues `read` reads, on a thread of their own: those it hands
+    /// on to the reading it's given as it goes, and those it gives back.
     pub(crate) fn read_by(
-        read: impl FnOnce() -> Result<Vec<Cue>, Error> + Send + 'static,
+        read: impl FnOnce(&Self) -> Result<Vec<Cue>, Error> + Send + 'static,
     ) -> Arc<Self> {
         let reading = Arc::new(Self {
-            cues: Mutex::default(),
+            state: Mutex::default(),
             ready: Condvar::new(),
         });
         let spawned = thread::Builder::new()
@@ -124,54 +186,105 @@ impl Reading {
             .spawn({
                 let reading = Arc::clone(&reading);
                 move || {
-                    let read = sync::unwound("reading the subtitles", read)
-                        .map(Arc::new)
-                        .map_err(|err| err.to_string());
-                    if let Err(err) = &read {
-                        log::warn!("can't read the subtitles: {err}");
+                    let read = sync::unwound("reading the subtitles", || read(&reading));
+                    let mut state = lock(&reading.state);
+                    match read {
+                        Ok(rest) => {
+                            let so_far = &mut state.so_far;
+                            if so_far.cues.is_empty() {
+                                so_far.cues = Arc::new(rest);
+                            } else {
+                                rest.into_iter().for_each(|cue| so_far.add(cue));
+                            }
+                            so_far.showing = None;
+                            so_far.to = f64::INFINITY;
+                        }
+                        Err(err) => {
+                            log::warn!("can't read the subtitles: {err}");
+                            state.failed = Some(err.to_string());
+                        }
                     }
-                    *lock(&reading.cues) = Some(read);
                     reading.ready.notify_all();
                 }
             });
         if let Err(err) = spawned {
-            *lock(&reading.cues) = Some(Err(err.to_string()));
+            lock(&reading.state).failed = Some(err.to_string());
         }
         reading
     }
 
-    /// The cues, once they're read, waited for a while at the most.
+    /// Every cue, once they're read, waited for a while at the most.
     pub fn cues(&self) -> Result<Arc<Vec<Cue>>, String> {
-        self.cues_within(WAIT)
-            .unwrap_or_else(|| Err("reading the subtitles took too long".into()))
+        self.read_past(f64::INFINITY).map(|read| read.cues)
     }
 
-    /// The cues, or why they couldn't be read, if that's known within
-    /// `wait`.
-    pub fn cues_within(&self, wait: Duration) -> Option<Result<Arc<Vec<Cue>>, String>> {
+    /// The cues read so far, once every one starting before `time` is
+    /// known whole, waited for a while at the most.
+    pub fn read_past(&self, time: f64) -> Result<SoFar, String> {
+        let read = self.read_to(time, true, WAIT)?;
+        if read.whole_to() >= time {
+            Ok(read)
+        } else {
+            Err("reading the subtitles took too long".into())
+        }
+    }
+
+    /// The cues read so far, once those starting before `time` are (their
+    /// ends known too, if `whole`), or once `wait` is over, whichever
+    /// comes first: or why reading stopped short.
+    pub fn read_to(&self, time: f64, whole: bool, wait: Duration) -> Result<SoFar, String> {
         let deadline = Instant::now() + wait;
-        let mut cues = lock(&self.cues);
+        let mut state = lock(&self.state);
         loop {
-            if let Some(result) = &*cues {
-                return Some(result.clone());
+            if let Some(err) = &state.failed {
+                return Err(err.clone());
             }
+            let read = &state.so_far;
+            let reached = if whole { read.whole_to() } else { read.to };
             let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return None;
+            if reached >= time || left.is_zero() {
+                return Ok(read.clone());
             }
-            cues = sync::wait_timeout(&self.ready, cues, left);
+            let wanted = if whole {
+                &mut state.wanted.1
+            } else {
+                &mut state.wanted.0
+            };
+            *wanted = wanted.min(time);
+            state = sync::wait_timeout(&self.ready, state, left);
+        }
+    }
+
+    /// Take what `gathered` has read since it last handed it on, telling
+    /// those waiting for it.
+    fn hand_on(&self, gathered: &mut Gathered, took: bool) {
+        let mut guard = lock(&self.state);
+        let state = &mut *guard;
+        let so_far = &mut state.so_far;
+        if took {
+            gathered.cues.drain(..).for_each(|cue| so_far.add(cue));
+            so_far.showing.clone_from(&gathered.showing);
+        }
+        so_far.to = gathered.to;
+        let (by_to, by_whole) = state.wanted;
+        if so_far.to >= by_to || so_far.whole_to() >= by_whole {
+            state.wanted = NONE_WANTED;
+            self.ready.notify_all();
         }
     }
 }
 
 /// Read every cue of `subtitles`, for media from `source`: as a script
 /// draws them, with the fonts its file brings, if they're `drawn`, else
-/// as a cast writes them (`cast`).
+/// as a cast writes them (`cast`). Those of a track or captions are
+/// handed on to `reading`, if they're read for one, as they're read, the
+/// rest given back; a file of its own is read at once.
 pub(crate) fn read(
     subtitles: &SubtitleSource,
     source: &Source,
     stop: Arc<AtomicBool>,
     drawn: bool,
+    reading: Option<&Reading>,
 ) -> Result<Vec<Cue>, Error> {
     if let SubtitleSource::File { path, .. } = subtitles
         && ttml::is_named(path)
@@ -202,7 +315,9 @@ pub(crate) fn read(
             encoding.as_deref(),
             class.as_deref(),
         ),
-        SubtitleSource::Captions(video, kind) => return captions((*video, *kind), source, stop),
+        SubtitleSource::Captions(video, kind) => {
+            return captions((*video, *kind), source, stop, reading);
+        }
         SubtitleSource::Bitmaps { .. } | SubtitleSource::Forced(_) => {
             return Err(Error::Unsupported(
                 "bitmap subtitles have no text to serve".into(),
@@ -237,6 +352,7 @@ pub(crate) fn read(
             (index, f64::from(time_base)),
             &demuxed,
             offset,
+            reading,
         ));
     }
     let mut decoder = ffmpeg_safe::subtitle_decoder(&parameters, time_base, encoding, None)
@@ -253,7 +369,7 @@ pub(crate) fn read(
         let fonts = Fonts::new(ffmpeg_safe::attached_fonts(&input), None);
         words.script = words.script.map(|script| script.with_fonts(fonts));
     }
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered::handing_on(reading);
     for (stream, packet) in input.packets() {
         if stream.index() != index {
             continue;
@@ -283,9 +399,10 @@ fn read_demuxed(
     (index, time_base): (usize, f64),
     demuxed: &Demuxed,
     offset: f64,
+    reading: Option<&Reading>,
 ) -> Vec<Cue> {
     set_discard(input, Some(index));
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered::handing_on(reading);
     for (stream, packet) in input.packets() {
         let (Some(pts), Some(data)) = (packet.pts(), packet.data()) else {
             continue;
@@ -368,6 +485,7 @@ fn captions(
     (video, kind): (usize, Kind),
     source: &Source,
     stop: Arc<AtomicBool>,
+    reading: Option<&Reading>,
 ) -> Result<Vec<Cue>, Error> {
     let (mut input, offset) = ahead(source, stop)?;
     let (parameters, time_base, shape) = {
@@ -385,7 +503,7 @@ fn captions(
     let reader = Captions::new(carrier, ffmpeg_safe::extradata(&parameters));
     set_discard(&mut input, Some(video));
 
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered::handing_on(reading);
     match kind {
         Kind::Cea608 => {
             let mut decoder = ffmpeg_safe::subtitle_decoder(
@@ -405,6 +523,7 @@ fn captions(
                 if let Some(given) = words.cue(&mut decoder, packet, (time_base, offset)) {
                     gathered.take(given);
                 }
+                gathered.passed(pts as f64 * time_base - offset);
             });
         }
         Kind::Cea708 => {
@@ -426,6 +545,7 @@ fn captions(
                     let start = pts as f64 * time_base - offset;
                     gathered.take((start, None, std::mem::take(&mut texts)));
                 }
+                gathered.passed(pts as f64 * time_base - offset);
             });
         }
     }
@@ -452,17 +572,60 @@ fn pictures(
     ordered.finish(&mut give);
 }
 
-/// A track's cues, gathered as its packets give them.
-#[derive(Default)]
-struct Gathered {
+/// A track's cues, gathered as its packets give them, and handed on to
+/// what reads them, if anything does, as they are.
+pub(crate) struct Gathered<'a> {
+    /// Those not handed on.
     cues: Vec<Cue>,
     /// The cue shown till the next, while it shows.
     showing: Option<Cue>,
+    /// How far into the media they're read: every cue starting before
+    /// it is.
+    to: f64,
+    reading: Option<&'a Reading>,
 }
 
-impl Gathered {
+impl Default for Gathered<'_> {
+    fn default() -> Self {
+        Self::handing_on(None)
+    }
+}
+
+/// How long after the pictures of its time a cue may be read.
+const INTERLEAVED: f64 = 1.0;
+
+impl<'a> Gathered<'a> {
+    pub(crate) fn handing_on(reading: Option<&'a Reading>) -> Self {
+        Self {
+            cues: Vec::new(),
+            showing: None,
+            to: f64::NEG_INFINITY,
+            reading,
+        }
+    }
+
+    /// Note that the pictures at `time`, on the media's timeline, are
+    /// read.
+    pub(crate) fn passed(&mut self, time: f64) {
+        let to = time - INTERLEAVED;
+        if to > self.to {
+            self.to = to;
+            if let Some(reading) = self.reading {
+                reading.hand_on(self, false);
+            }
+        }
+    }
+
     /// Take the cue a packet gives, which ends the one showing till it.
-    fn take(&mut self, (start, end, texts): Given) {
+    pub(crate) fn take(&mut self, given: Given) {
+        self.to = self.to.max(given.0);
+        self.gather(given);
+        if let Some(reading) = self.reading {
+            reading.hand_on(self, true);
+        }
+    }
+
+    fn gather(&mut self, (start, end, texts): Given) {
         if let Some(shown) = self.showing.take()
             && start > shown.start
         {
@@ -483,8 +646,8 @@ impl Gathered {
         }
     }
 
-    /// Every cue, in the order they start.
-    fn cues(mut self) -> Vec<Cue> {
+    /// Those it didn't hand on, in the order they start.
+    pub(crate) fn cues(mut self) -> Vec<Cue> {
         self.cues.extend(self.showing);
         self.cues.sort_by(|a, b| a.start.total_cmp(&b.start));
         self.cues
