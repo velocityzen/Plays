@@ -571,22 +571,46 @@ fn pointer(key: &str) -> String {
     format!("/{}", key.replace('.', "/"))
 }
 
-/// `key`'s value in `settings`. A protocol left out looks for devices.
+/// `key`'s value in `settings`. A protocol left out looks for devices. To
+/// read more than one, `Values`, which converts them once.
 pub fn get(settings: &Settings, key: &str) -> Value {
-    let json = serde_json::to_value(settings).unwrap_or_default();
-    match json.pointer(&pointer(key)) {
-        Some(value) => value.clone(),
-        None if key.starts_with(LOOK_WITH) => Value::Bool(true),
-        None => Value::Null,
+    Values::of(settings).get(key)
+}
+
+/// Settings as the file keeps them, converted once to read any number of
+/// keys from: each conversion is the whole of Settings, keys and all.
+pub struct Values(Value);
+
+#[cfg(test)]
+thread_local! {
+    /// How many times Settings were converted, on this thread.
+    pub(crate) static CONVERTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Values {
+    pub fn of(settings: &Settings) -> Self {
+        #[cfg(test)]
+        CONVERTED.with(|converted| converted.set(converted.get() + 1));
+        Self(serde_json::to_value(settings).unwrap_or_default())
+    }
+
+    /// `key`'s value. A protocol left out looks for devices.
+    pub fn get(&self, key: &str) -> Value {
+        match self.0.pointer(&pointer(key)) {
+            Some(value) => value.clone(),
+            None if key.starts_with(LOOK_WITH) => Value::Bool(true),
+            None => Value::Null,
+        }
     }
 }
 
 /// The keys of the settings `new` has otherwise than `old`, in the order
 /// Settings has them, with whether each of `protocols` looks for devices.
 pub fn changed(old: &Settings, new: &Settings, protocols: &[Protocol]) -> Vec<String> {
+    let (old, new) = (Values::of(old), Values::of(new));
     all(protocols)
         .into_iter()
-        .filter(|field| get(old, &field.key) != get(new, &field.key))
+        .filter(|field| old.get(&field.key) != new.get(&field.key))
         .map(|field| field.key.into_owned())
         .collect()
 }

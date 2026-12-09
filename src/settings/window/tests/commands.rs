@@ -253,7 +253,14 @@ fn entry(listed: &Value, key: &str) -> Value {
 fn lists_every_setting_with_what_it_takes(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     with_fake_protocol(&mut cx);
+    let converted = || crate::settings::fields::CONVERTED.with(std::cell::Cell::get);
+    let before = converted();
     let listed = run(&mut cx, "app.settings.ls", Value::Null).unwrap();
+    assert_eq!(
+        converted() - before,
+        2,
+        "Settings and how they start out, once each"
+    );
     assert_eq!(
         listed[0]["key"], "autoplay",
         "in the order Settings has them"

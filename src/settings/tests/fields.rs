@@ -361,3 +361,31 @@ fn tells_which_settings_differ_in_their_order() {
         "a protocol not looked with isn't a setting"
     );
 }
+
+/// Telling what changed converts each side once, not once a key: every
+/// change, a slider's each step among them, is told while a client
+/// listens.
+#[test]
+fn tells_what_changed_converting_each_side_once() {
+    let converted = || CONVERTED.with(std::cell::Cell::get);
+    let old = Settings::default();
+    let mut new = old.clone();
+    new.subtitles.size += 1.0;
+    let before = converted();
+    assert_eq!(
+        changed(&old, &new, &[Protocol::Chromecast]),
+        ["subtitles.size"]
+    );
+    assert_eq!(converted() - before, 2, "once each");
+    // Unchanged, the same: none told.
+    let before = converted();
+    assert!(changed(&old, &old, &[Protocol::Chromecast]).is_empty());
+    assert_eq!(converted() - before, 2);
+    // Read once, any number of keys.
+    let values = Values::of(&new);
+    let before = converted();
+    assert_eq!(values.get("subtitles.size"), json!(new.subtitles.size));
+    assert_eq!(values.get("casting.look_with.Chromecast"), json!(true));
+    assert_eq!(values.get("no.such.key"), Value::Null);
+    assert_eq!(converted(), before);
+}

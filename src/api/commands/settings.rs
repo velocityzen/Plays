@@ -12,7 +12,7 @@ use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::cast::{Casting, Protocol};
 use crate::files::Folder;
 use crate::hotkeys;
-use crate::settings::fields::{self, Field};
+use crate::settings::fields::{self, Field, Values};
 use crate::settings::window::{SettingsView, installed_fonts};
 use crate::settings::{Save, Settings};
 
@@ -172,13 +172,13 @@ pub fn protocols(cx: &App) -> Vec<Protocol> {
 /// Each setting changed from how Plays starts it out, with its value, in
 /// the order Settings has them.
 pub fn changed(cx: &App) -> Vec<(String, Value)> {
-    let settings = cx.global::<Settings>();
-    let defaults = Settings::default();
+    let settings = Values::of(cx.global::<Settings>());
+    let defaults = Values::of(&Settings::default());
     fields::all(&protocols(cx))
         .into_iter()
         .filter_map(|field| {
-            let value = fields::get(settings, &field.key);
-            (value != fields::get(&defaults, &field.key)).then(|| (field.key.into_owned(), value))
+            let value = settings.get(&field.key);
+            (value != defaults.get(&field.key)).then(|| (field.key.into_owned(), value))
         })
         .collect()
 }
@@ -201,8 +201,8 @@ fn keymap(cx: &App) -> Value {
 
 /// What `app.settings.ls` says.
 fn listing(cx: &App) -> Value {
-    let settings = cx.global::<Settings>();
-    let defaults = Settings::default();
+    let settings = Values::of(cx.global::<Settings>());
+    let defaults = Values::of(&Settings::default());
     let listed: Vec<Value> = fields::all(&protocols(cx))
         .iter()
         .map(|field| {
@@ -211,8 +211,8 @@ fn listing(cx: &App) -> Value {
                 "title": field.title,
                 "pane": field.pane,
                 "kind": field.kind.name(),
-                "value": fields::get(settings, &field.key),
-                "default": fields::get(&defaults, &field.key),
+                "value": settings.get(&field.key),
+                "default": defaults.get(&field.key),
             });
             match field.kind {
                 fields::Kind::Choice(choices) => {
