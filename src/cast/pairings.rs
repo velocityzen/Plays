@@ -145,10 +145,10 @@ impl Pairings {
             .map_err(std::io::Error::from)
             .and_then(|json| match &self.saver {
                 Some(saver) => {
-                    saver.write_soon(path.clone(), json.into_bytes(), true);
+                    saver.write_soon(path.clone(), json.into_bytes());
                     Ok(())
                 }
-                None => files::write_private(path, json.as_bytes()),
+                None => files::write_whole(path, json.as_bytes()),
             });
         if let Err(err) = result {
             log::warn!("could not save {}: {err}", path.display());

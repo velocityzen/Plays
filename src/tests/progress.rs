@@ -270,6 +270,12 @@ fn places_are_saved_in_the_apps_folder_and_read_back(cx: &mut TestAppContext) {
     let loaded = Progress::load(&folder);
     assert_eq!(loaded.recall(movie, now()), Some(600.0));
     assert!(!loaded.changed);
+    #[cfg(unix)]
+    assert_eq!(
+        files::mode(&path),
+        0o600,
+        "what was watched is the user's alone"
+    );
 }
 
 /// A save is written off the UI thread, as a full flush takes a while:

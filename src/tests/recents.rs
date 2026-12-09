@@ -50,6 +50,11 @@ fn each_list_is_kept_apart_in_its_own_file_and_cleared_alone(cx: &mut TestAppCon
         );
     });
     cx.run_until_parked();
+    #[cfg(unix)]
+    for list in [&COMMANDS, &FILES] {
+        let path = folder.file(list.file).unwrap();
+        assert_eq!(files::mode(&path), 0o600, "the user's alone");
+    }
     cx.update(|cx| {
         forget(cx);
         assert_eq!(

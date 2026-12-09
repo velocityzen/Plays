@@ -1,5 +1,5 @@
 //! The app's own files, settings and where files were left: the folder
-//! they are kept in, and writing them.
+//! they are kept in, and writing them, for its user alone.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -48,19 +48,11 @@ impl Folder {
 /// Write `contents` to `path`, making its folder if need be. It goes to a
 /// file beside it first, on the disk before it takes the name, so a crash
 /// or losing power midway leaves the file as it was rather than half
-/// written.
+/// written. The file's readable and writable by its owner alone, one that
+/// wasn't before too: what the app keeps is the user's, what they watched
+/// and where, and what pairing with a TV leaves, and on Linux the folder
+/// it's kept in is often reachable by others.
 pub fn write_whole(path: &Path, contents: &[u8]) -> io::Result<()> {
-    write(path, contents, false)
-}
-
-/// Write `contents` to `path` as `write_whole` does, the file readable and
-/// writable by its owner alone: for secrets, such as what pairing with a
-/// TV leaves.
-pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
-    write(path, contents, true)
-}
-
-fn write(path: &Path, contents: &[u8], private: bool) -> io::Result<()> {
     let folder = path
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty());
@@ -70,7 +62,7 @@ fn write(path: &Path, contents: &[u8], private: bool) -> io::Result<()> {
     let beside = with_suffix(path, ".tmp");
     // One left by a crash keeps the permissions it was made with.
     let _ = fs::remove_file(&beside);
-    let written = create(&beside, private).and_then(|mut file| {
+    let written = create(&beside).and_then(|mut file| {
         file.write_all(contents)?;
         file.sync_all()
     });
@@ -96,11 +88,8 @@ struct Writer(Arc<Waiting>);
 
 /// What's to be done to one of the app's files.
 enum Pending {
-    /// Written whole, for its owner alone if `private`.
-    Write {
-        contents: Vec<u8>,
-        private: bool,
-    },
+    /// Written whole, with these contents.
+    Write(Vec<u8>),
     Remove,
 }
 
@@ -123,7 +112,7 @@ impl Writer {
         let files = std::mem::take(&mut *self.0.files.lock());
         for (path, pending) in files {
             let (done, doing) = match pending {
-                Pending::Write { contents, private } => (write(&path, &contents, private), "save"),
+                Pending::Write(contents) => (write_whole(&path, &contents), "save"),
                 Pending::Remove => (remove(&path), "remove"),
             };
             if let Err(err) = done {
@@ -158,10 +147,9 @@ impl Saver {
         }
     }
 
-    /// Write `contents` to `path` as `write_whole` does, or as
-    /// `write_private` does if `private`, soon.
-    pub fn write_soon(&self, path: PathBuf, contents: Vec<u8>, private: bool) {
-        self.soon(path, Pending::Write { contents, private });
+    /// Write `contents` to `path` as `write_whole` does, soon.
+    pub fn write_soon(&self, path: PathBuf, contents: Vec<u8>) {
+        self.soon(path, Pending::Write(contents));
     }
 
     /// Remove the file at `path` soon, after any write under way, and
@@ -186,7 +174,7 @@ impl Saver {
 /// thread: for the app's files saved as it runs, such as where files were
 /// left.
 pub fn write_soon(path: PathBuf, contents: Vec<u8>, cx: &mut App) {
-    Saver::of(cx).write_soon(path, contents, false);
+    Saver::of(cx).write_soon(path, contents);
 }
 
 /// Remove the file at `path`, soon, off the UI thread, and what's waiting
@@ -211,13 +199,12 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-/// A new file at `path`, for its owner alone if `private`.
-#[cfg_attr(not(unix), allow(unused_variables))]
-fn create(path: &Path, private: bool) -> io::Result<File> {
+/// A new file at `path`, for its owner alone.
+fn create(path: &Path) -> io::Result<File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    if private {
+    {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
@@ -317,6 +304,13 @@ pub fn test_folder(name: &str) -> PathBuf {
         .join("plays-tests")
         .join(format!("{name}-{}", std::process::id()));
     gone_as_test_ends(folder)
+}
+
+/// Who may do what with the file at `path`, as its permission bits say.
+#[cfg(all(test, unix))]
+pub fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
 /// Whether a file's permissions keep this process out: not when it's root,

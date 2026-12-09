@@ -95,10 +95,7 @@ fn a_file_is_written_after_a_write_under_way() {
     let path = test_folder("files-after").join("progress.json");
     let writer = Writer::default();
     let under_way = writer.0.writing.lock();
-    let new = Pending::Write {
-        contents: b"new".to_vec(),
-        private: false,
-    };
+    let new = Pending::Write(b"new".to_vec());
     writer.0.files.lock().insert(path.clone(), new);
     let writing = thread::spawn({
         let writer = writer.clone();
@@ -172,31 +169,48 @@ fn as_the_app_quits_whats_waiting_is_written_and_whats_saved_after_at_once(
     });
 }
 
+/// A file the app writes is its owner's alone, though one left beside it
+/// by a crash, or the file as it was before, was readable by all, and it
+/// reads back as written.
 #[cfg(unix)]
 #[test]
-fn a_private_file_is_its_owners_alone_though_one_left_beside_it_was_not() {
+fn an_apps_file_is_its_owners_alone_though_what_was_there_was_not() {
     use std::os::unix::fs::PermissionsExt;
 
     let folder = test_folder("private");
-    let mode = |name: &str| {
-        fs::metadata(folder.join(name))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777
+    let path = folder.join("airplay.json");
+    let readable_by_all = |path: &Path| {
+        fs::write(path, b"").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
     };
-    // Left by a crash, readable by all.
     fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join("airplay.json.tmp"), b"").unwrap();
-    fs::set_permissions(
-        folder.join("airplay.json.tmp"),
-        fs::Permissions::from_mode(0o644),
-    )
-    .unwrap();
-    write_private(&folder.join("airplay.json"), b"{}").unwrap();
-    assert_eq!(mode("airplay.json"), 0o600);
-    assert_eq!(fs::read(folder.join("airplay.json")).unwrap(), b"{}");
-    let _ = fs::remove_dir_all(&folder);
+    readable_by_all(&with_suffix(&path, ".tmp"));
+    write_whole(&path, b"{}").unwrap();
+    assert_eq!(mode(&path), 0o600, "left beside it");
+    assert_eq!(fs::read(&path).unwrap(), b"{}");
+
+    let path = folder.join("progress.json");
+    readable_by_all(&path);
+    write_whole(&path, b"{ \"new\": true }").unwrap();
+    assert_eq!(mode(&path), 0o600, "as it was before");
+    assert_eq!(fs::read(&path).unwrap(), b"{ \"new\": true }");
+}
+
+/// What's saved soon, off the UI thread, is its owner's alone too, the
+/// file as it was before readable by all.
+#[cfg(unix)]
+#[gpui::test]
+fn an_apps_file_saved_soon_is_its_owners_alone(cx: &mut gpui::TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = test_folder("private-soon").join("recents.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, b"[]").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    cx.update(|cx| write_soon(path.clone(), b"[\"/media/a.mkv\"]".to_vec(), cx));
+    cx.run_until_parked();
+    assert_eq!(fs::read(&path).unwrap(), b"[\"/media/a.mkv\"]");
+    assert_eq!(mode(&path), 0o600);
 }
 
 #[test]
@@ -246,6 +260,9 @@ fn what_isnt_taken_whole_is_kept_beside_its_file() {
     let path = folder.join("settings.json");
     write_whole(&path, b"{}").unwrap();
     keep_aside(&path, b"{ \xff", "it isn't all UTF-8");
-    assert_eq!(fs::read(with_suffix(&path, ".bad")).unwrap(), b"{ \xff");
+    let aside = with_suffix(&path, ".bad");
+    assert_eq!(fs::read(&aside).unwrap(), b"{ \xff");
     assert_eq!(fs::read(&path).unwrap(), b"{}", "the file left as it is");
+    #[cfg(unix)]
+    assert_eq!(mode(&aside), 0o600, "its owner's alone");
 }
