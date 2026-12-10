@@ -1786,7 +1786,7 @@ do
 
   ---**Close Block**
   ---
-  ---Close the block's file. The window stays, empty after the last.
+  ---Close the block's file. The window stays, empty after the last, unless Plays runs on with no window, as Settings say: then it closes with the last.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1794,7 +1794,7 @@ do
 
   ---**Close All Files**
   ---
-  ---Close every file in the window. The window stays, empty.
+  ---Close every file in the window. The window stays, empty, unless Plays runs on with no window, as Settings say: then it closes too.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5142,7 +5142,7 @@ do
 
   ---**Close Block**
   ---
-  ---Close the block's file. The window stays, empty after the last.
+  ---Close the block's file. The window stays, empty after the last, unless Plays runs on with no window, as Settings say: then it closes with the last.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close() end
@@ -5402,7 +5402,7 @@ do
 
   ---**Close All Files**
   ---
-  ---Close every file in the window. The window stays, empty.
+  ---Close every file in the window. The window stays, empty, unless Plays runs on with no window, as Settings say: then it closes too.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close_all() end

@@ -82,7 +82,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.close",
         "Close Block",
-        "Close the block's file. The window stays, empty after the last.",
+        "Close the block's file. The window stays, empty after the last, unless Plays \
+         runs on with no window, as Settings say: then it closes with the last.",
         Scope::Block,
         close,
     )
@@ -99,7 +100,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom(
         "block.close_all",
         "Close All Files",
-        "Close every file in the window. The window stays, empty.",
+        "Close every file in the window. The window stays, empty, unless Plays runs on \
+         with no window, as Settings say: then it closes too.",
         Scope::Blocks,
         |_, target, cx| {
             target::in_window(target, cx, |player_window, _, cx| {

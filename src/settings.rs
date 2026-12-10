@@ -808,7 +808,8 @@ pub struct Settings {
     /// none, till something opens one.
     pub empty_window_at_launch: bool,
     /// Closing the last player window quits Plays; else it keeps running
-    /// with no window open.
+    /// with no window open, and a window closes with the last file closed
+    /// in it.
     pub quit_with_last_window: bool,
     /// An empty window left alone in front for `screensaver_minutes` fades
     /// its buttons out and bounces its logo off its edges.

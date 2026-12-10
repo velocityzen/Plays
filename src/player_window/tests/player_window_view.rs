@@ -4,6 +4,7 @@ use gpui::{
 
 use super::super::tests::{in_front, next_frame, open, run_on_block, settle};
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
+use crate::settings::{Save, Settings};
 use crate::testing::{self, press, view_of};
 use crate::ui::theme::layout::WINDOW_SIZE;
 
@@ -112,4 +113,104 @@ fn what_s_dropped_comes_in_front_its_window_and_plays_too(cx: &mut TestAppContex
             .unwrap(),
         2
     );
+}
+
+/// Whether `window` is still open.
+fn is_open(window: PlayerWindowHandle, cx: &mut TestAppContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|cx| cx.windows().contains(&window.into()))
+}
+
+/// Close the block at `place` in `window`, as its close button does.
+fn close_block(window: PlayerWindowHandle, place: usize, cx: &mut TestAppContext) {
+    window
+        .update(cx, |player_window, _, cx| {
+            let id = player_window.blocks()[place].entity_id();
+            player_window.close(id, cx);
+        })
+        .unwrap();
+}
+
+/// Settings with Plays running on with no window, or not.
+fn quitting_with_last_window(quits: bool, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Settings::update(cx, Save::Later, |s| s.quit_with_last_window = quits);
+    });
+}
+
+/// A window of its own playing `files`, behind the one in front.
+fn another_window(files: &[&str], cx: &mut TestAppContext) -> PlayerWindowHandle {
+    let other = cx
+        .update(|cx| PlayerWindow::open_window(WINDOW_SIZE, cx))
+        .unwrap();
+    let mut other_cx = VisualTestContext::from_window(other.into(), cx);
+    open(other, &mut other_cx, files, false);
+    other
+}
+
+#[gpui::test]
+fn where_plays_runs_on_with_no_window_a_window_closes_with_its_last_file(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    quitting_with_last_window(false, &mut cx);
+    open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
+    let other = another_window(&["tone.m4a", "clip-subs.mkv"], &mut cx);
+
+    close_block(window, 0, &mut cx);
+    assert!(is_open(window, &mut cx), "a file still in it");
+    close_block(window, 0, &mut cx);
+    assert!(!is_open(window, &mut cx), "closed with its last file");
+
+    // All its files at once.
+    other
+        .update(&mut cx, |player_window, _, cx| player_window.close_all(cx))
+        .unwrap();
+    assert!(!is_open(other, &mut cx), "closed with all its files");
+}
+
+#[gpui::test]
+fn a_window_stays_empty_where_plays_quits_with_its_last_or_its_last_block_moves(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    let other = another_window(&["tone.m4a", "clip-subs.mkv"], &mut cx);
+
+    // Quitting with the last window, as Plays starts out.
+    close_block(window, 0, &mut cx);
+    assert!(is_open(window, &mut cx), "empty, as Plays would quit");
+    other
+        .update(&mut cx, |player_window, _, cx| player_window.close_all(cx))
+        .unwrap();
+    assert!(is_open(other, &mut cx), "empty, all its files closed");
+
+    // Running on with none: its last block moved, not closed.
+    quitting_with_last_window(false, &mut cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    let block = window
+        .update(&mut cx, |player_window, _, cx| {
+            let id = player_window.blocks()[0].entity_id();
+            player_window.release_block(id, cx)
+        })
+        .unwrap()
+        .expect("its block");
+    other
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.take_block(block, cx)
+        })
+        .unwrap();
+    assert!(is_open(window, &mut cx), "its block moved to another");
+    assert!(
+        !other
+            .read_with(&cx, |player_window, _| player_window.blocks().is_empty())
+            .unwrap()
+    );
+    other
+        .update(&mut cx, |player_window, _, cx| player_window.close_all(cx))
+        .unwrap();
+    assert!(!is_open(other, &mut cx), "closed with the file moved to it");
+    // Closing nothing in an empty window leaves it be.
+    window
+        .update(&mut cx, |player_window, _, cx| player_window.close_all(cx))
+        .unwrap();
+    assert!(is_open(window, &mut cx), "nothing closed in it");
 }

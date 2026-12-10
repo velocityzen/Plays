@@ -259,10 +259,11 @@ fn quit_row(s: &Settings) -> Row {
         &setting::QUIT_WITH_LAST_WINDOW,
         Some(
             if cfg!(target_os = "macos") {
-                "Off, Plays keeps running with no window open, till it's quit"
+                "Off, Plays keeps running with no window open, till it's quit, and a \
+                 window closes with the last file closed in it"
             } else {
                 "Off, Plays keeps running with no window open, for the command line, till \
-                 it's quit"
+                 it's quit, and a window closes with the last file closed in it"
             }
             .into(),
         ),

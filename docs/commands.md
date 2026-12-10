@@ -3327,7 +3327,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Close Block
 
-`block.close`: Close the block's file. The window stays, empty after the last.
+`block.close`: Close the block's file. The window stays, empty after the last, unless Plays runs on with no window, as Settings say: then it closes with the last.
 
 - Acts on a block.
 - Keys: ⌘W
@@ -3337,7 +3337,7 @@ A block shows no notes on what a shortcut changed; notes on what's wrong still s
 
 #### Close All Files
 
-`block.close_all`: Close every file in the window. The window stays, empty.
+`block.close_all`: Close every file in the window. The window stays, empty, unless Plays runs on with no window, as Settings say: then it closes too.
 
 - Acts on every block in a window.
 - Keys: ⇧⌘W
