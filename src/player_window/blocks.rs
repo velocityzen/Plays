@@ -355,6 +355,12 @@ impl PlayerWindow {
         })
     }
 
+    /// Whether the block shortcuts go to is known to have a picture.
+    pub fn active_has_video(&self, cx: &App) -> bool {
+        self.shortcut_block()
+            .is_some_and(|block| block.read(cx).player().has_video())
+    }
+
     /// Play the block shortcuts go to here again, if it casts; whether it
     /// did.
     pub fn end_active_cast(&mut self, cx: &mut Context<Self>) -> bool {

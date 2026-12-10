@@ -133,24 +133,24 @@ fn lists_the_tracks_checking_the_one_playing() {
     let tracks = ["English".to_owned(), "German".to_owned()];
     for kind in TRACK_KINDS {
         assert!(
-            track_menu(kind, &[], &Value::Null).is_none(),
+            track_menu(kind, &[], &Value::Null, false).is_none(),
             "{kind:?}: none for a file without, nor Off alone"
         );
     }
 
-    let audio = track_menu(TrackKind::Audio, &tracks, &json!(2)).unwrap();
+    let audio = track_menu(TrackKind::Audio, &tracks, &json!(2), false).unwrap();
     assert_eq!(audio.name, "Audio Track");
     assert_eq!(
         listed(&audio),
         [("English".into(), false), ("German".into(), true)]
     );
     assert!(picks(&audio, "German", TrackKind::Audio, Some(2)));
-    let video = track_menu(TrackKind::Video, &tracks[..1], &json!(1)).unwrap();
+    let video = track_menu(TrackKind::Video, &tracks[..1], &json!(1), false).unwrap();
     assert_eq!(video.name, "Video Track");
     assert_eq!(listed(&video), [("English".into(), true)]);
     assert!(picks(&video, "English", TrackKind::Video, Some(1)));
 
-    let subtitles = track_menu(TrackKind::Subtitle, &tracks, &Value::Null).unwrap();
+    let subtitles = track_menu(TrackKind::Subtitle, &tracks, &Value::Null, false).unwrap();
     assert_eq!(subtitles.name, "Subtitle Track");
     assert_eq!(
         listed(&subtitles),
@@ -162,19 +162,82 @@ fn lists_the_tracks_checking_the_one_playing() {
     );
     assert!(picks(&subtitles, "Off", TrackKind::Subtitle, None));
     assert!(picks(&subtitles, "English", TrackKind::Subtitle, Some(1)));
-    let subtitles = track_menu(TrackKind::Subtitle, &tracks, &json!(1)).unwrap();
+    let subtitles = track_menu(TrackKind::Subtitle, &tracks, &json!(1), false).unwrap();
     assert_eq!(checked(&subtitles), ["English"]);
 
     // One past them, or not a number, checks none.
     for picked in [json!(3), json!("German")] {
-        let audio = track_menu(TrackKind::Audio, &tracks, &picked).unwrap();
+        let audio = track_menu(TrackKind::Audio, &tracks, &picked, false).unwrap();
         assert!(checked(&audio).is_empty(), "{picked}");
     }
 }
 
+/// Whether `menu` ends with a separator, then Add File… running `command`
+/// with no path, to ask for one.
+fn adds_with(menu: &Menu, command: &str) -> bool {
+    match &menu.items[..] {
+        [
+            ..,
+            MenuItem::Separator,
+            MenuItem::Action { name, action, .. },
+        ] => name == "Add File…" && action.partial_eq(&Run::command(command)),
+        _ => false,
+    }
+}
+
+#[test]
+fn offers_to_add_another_file_s_sound_or_subtitles_to_a_picture() {
+    let tracks = ["English".to_owned()];
+    let audio = track_menu(TrackKind::Audio, &tracks, &json!(1), true).unwrap();
+    assert_eq!(
+        listed(&audio),
+        [("English".into(), true), ("Add File…".into(), false)]
+    );
+    assert!(adds_with(&audio, "block.audio.add_file"));
+    let subtitles = track_menu(TrackKind::Subtitle, &tracks, &json!(1), true).unwrap();
+    assert!(adds_with(&subtitles, "block.subtitles.add_file"));
+    assert_eq!(
+        listed(&subtitles),
+        [
+            ("Off".into(), false),
+            ("English".into(), true),
+            ("Add File…".into(), false)
+        ]
+    );
+
+    // With none of its own, there's still one to add.
+    let audio = track_menu(TrackKind::Audio, &[], &Value::Null, true).unwrap();
+    assert_eq!(listed(&audio), [("Add File…".into(), false)]);
+    assert!(adds_with(&audio, "block.audio.add_file"));
+    let subtitles = track_menu(TrackKind::Subtitle, &[], &Value::Null, true).unwrap();
+    assert_eq!(
+        listed(&subtitles),
+        [("Off".into(), true), ("Add File…".into(), false)]
+    );
+
+    // No picture to add them to, or video: none to add.
+    for kind in [TrackKind::Audio, TrackKind::Subtitle] {
+        assert!(
+            track_menu(kind, &[], &Value::Null, false).is_none(),
+            "{kind:?}"
+        );
+        let menu = track_menu(kind, &tracks, &json!(1), false).unwrap();
+        assert!(!listed(&menu).iter().any(|(name, _)| name == "Add File…"));
+        assert!(
+            !menu
+                .items
+                .iter()
+                .any(|item| matches!(item, MenuItem::Separator))
+        );
+    }
+    assert!(track_menu(TrackKind::Video, &[], &Value::Null, true).is_none());
+    let video = track_menu(TrackKind::Video, &tracks, &json!(1), true).unwrap();
+    assert_eq!(listed(&video), [("English".into(), true)]);
+}
+
 /// The submenu of `kind`'s tracks in the menu bar as it was last set: its
 /// items, the one checked marked.
-fn tracks_in_the_menu_bar(kind: TrackKind, cx: &VisualTestContext) -> Option<Vec<(String, bool)>> {
+fn tracks_in_the_menu_bar(kind: TrackKind, cx: &TestAppContext) -> Option<Vec<(String, bool)>> {
     let (menu, submenu) = match kind {
         TrackKind::Video => ("Video", "Video Track"),
         TrackKind::Audio => ("Audio", "Audio Track"),
@@ -232,10 +295,15 @@ fn the_track_menus_follow_the_block_in_front(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let row = |name: &str, on: bool| (name.to_owned(), on);
+    let add = row("Add File…", false);
     pick(TrackKind::Audio, Some(2), &mut cx);
     assert_eq!(
         tracks_in_the_menu_bar(TrackKind::Audio, &cx),
-        Some(vec![row("English", false), row("German", true)])
+        Some(vec![
+            row("English", false),
+            row("German", true),
+            add.clone()
+        ])
     );
     pick(TrackKind::Subtitle, Some(2), &mut cx);
     assert_eq!(
@@ -243,7 +311,8 @@ fn the_track_menus_follow_the_block_in_front(cx: &mut TestAppContext) {
         Some(vec![
             row("Off", false),
             row("English", false),
-            row("French", true)
+            row("French", true),
+            add.clone()
         ])
     );
     pick(TrackKind::Subtitle, None, &mut cx);
@@ -252,7 +321,8 @@ fn the_track_menus_follow_the_block_in_front(cx: &mut TestAppContext) {
         Some(vec![
             row("Off", true),
             row("English", false),
-            row("French", false)
+            row("French", false),
+            add.clone()
         ])
     );
     assert_eq!(
@@ -264,7 +334,7 @@ fn the_track_menus_follow_the_block_in_front(cx: &mut TestAppContext) {
     pick(TrackKind::Audio, Some(3), &mut cx);
     assert_eq!(
         tracks_in_the_menu_bar(TrackKind::Audio, &cx),
-        Some(vec![row("English", false), row("German", true)])
+        Some(vec![row("English", false), row("German", true), add])
     );
 
     // Closed, the menus have none to list.
@@ -273,6 +343,120 @@ fn the_track_menus_follow_the_block_in_front(cx: &mut TestAppContext) {
     for kind in TRACK_KINDS {
         assert_eq!(tracks_in_the_menu_bar(kind, &cx), None, "{kind:?}");
     }
+}
+
+/// Wait for the submenu of `kind`'s tracks in the menu bar to be
+/// `shown`, the menus looking again every second.
+fn shows_tracks(kind: TrackKind, shown: &[(&str, bool)], cx: &mut VisualTestContext) -> bool {
+    let shown: Vec<(String, bool)> = (shown.iter())
+        .map(|&(name, on)| (name.to_owned(), on))
+        .collect();
+    testing::wait_until(cx, |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        tracks_in_the_menu_bar(kind, cx).as_ref() == Some(&shown)
+    })
+}
+
+/// Choose Add File… in the menu bar's submenu of `kind`'s tracks, as
+/// it was last set.
+fn choose_add_file(kind: TrackKind, cx: &mut VisualTestContext) {
+    let (menu, submenu) = match kind {
+        TrackKind::Subtitle => ("Subtitles", "Subtitle Track"),
+        _ => ("Audio", "Audio Track"),
+    };
+    let menus = TestAppContext::update(cx, |cx| cx.get_menus()).unwrap();
+    let action = (menus.iter().find(|shown| shown.name == menu))
+        .and_then(|menu| {
+            menu.items.iter().find_map(|item| match item {
+                OwnedMenuItem::Submenu(shown) if shown.name == submenu => Some(shown),
+                _ => None,
+            })
+        })
+        .and_then(|tracks| {
+            tracks.items.iter().find_map(|item| match item {
+                OwnedMenuItem::Action { name, action, .. } if name == "Add File…" => {
+                    Some(action.boxed_clone())
+                }
+                _ => None,
+            })
+        })
+        .expect("Add File…");
+    cx.update(|window, cx| window.dispatch_action(action, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_menu_bar_adds_another_file_s_sound_or_subtitles_to_the_video_in_front(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("clip-ip.mkv")], cx)
+        })
+        .unwrap();
+    // A video with no sound or subtitles of its own: Add File… alone.
+    let add = ("Add File…", false);
+    assert!(shows_tracks(TrackKind::Audio, &[add], &mut cx));
+    assert!(shows_tracks(
+        TrackKind::Subtitle,
+        &[("Off", true), add],
+        &mut cx
+    ));
+
+    choose_add_file(TrackKind::Audio, &mut cx);
+    let tone = testing::fixture("tone.m4a");
+    cx.simulate_paths_selection(|options| {
+        assert!(options.files && !options.multiple);
+        Some(vec![tone.clone()])
+    });
+    assert!(
+        shows_tracks(TrackKind::Audio, &[("tone.m4a", true), add], &mut cx),
+        "{:?}",
+        tracks_in_the_menu_bar(TrackKind::Audio, &cx)
+    );
+    choose_add_file(TrackKind::Subtitle, &mut cx);
+    cx.simulate_paths_selection(|_| Some(vec![testing::fixture("clip.srt")]));
+    assert!(
+        shows_tracks(
+            TrackKind::Subtitle,
+            &[("Off", false), ("clip", true), add],
+            &mut cx
+        ),
+        "{:?}",
+        tracks_in_the_menu_bar(TrackKind::Subtitle, &cx)
+    );
+
+    // Cancelled, nothing's added.
+    choose_add_file(TrackKind::Audio, &mut cx);
+    cx.simulate_paths_selection(|_| None);
+    assert!(shows_tracks(
+        TrackKind::Audio,
+        &[("tone.m4a", true), add],
+        &mut cx
+    ));
+
+    // Sound with no picture has none to add to: its own sound alone, and
+    // no subtitles.
+    cx.dispatch_action(Run::command("block.close"));
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![testing::fixture("tune.flac")], cx)
+        })
+        .unwrap();
+    let audio = testing::wait_until(&mut cx, |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        tracks_in_the_menu_bar(TrackKind::Audio, cx).is_some()
+    });
+    assert!(audio, "its sound is listed");
+    let listed = tracks_in_the_menu_bar(TrackKind::Audio, &cx).unwrap();
+    assert!(
+        !listed.iter().any(|(name, _)| name == "Add File…"),
+        "{listed:?}"
+    );
+    assert_eq!(tracks_in_the_menu_bar(TrackKind::Subtitle, &cx), None);
 }
 
 #[gpui::test]

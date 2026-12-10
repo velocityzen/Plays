@@ -448,15 +448,22 @@ fn subtitles_menu(state: &MenuState) -> Menu {
 
 /// The tracks of a kind of the block in front, `tracks`, by what the
 /// tracks menu calls them, the one playing, `picked` (from 1), checked;
-/// for subtitles, Off first, checked while none show. None for a file
-/// without.
-fn track_menu(kind: TrackKind, tracks: &[String], picked: &Value) -> Option<Menu> {
-    let (name, off) = match kind {
-        TrackKind::Video => ("Video Track", None),
-        TrackKind::Audio => ("Audio Track", None),
-        TrackKind::Subtitle => ("Subtitle Track", Some("Off")),
+/// for subtitles, Off first, checked while none show. Last, for sound and
+/// subtitles where the block has a picture, `pictured`, Add File… to add
+/// another file's, as the block's own tracks menu has. None for a file
+/// with none and none to add.
+fn track_menu(kind: TrackKind, tracks: &[String], picked: &Value, pictured: bool) -> Option<Menu> {
+    let (name, off, add) = match kind {
+        TrackKind::Video => ("Video Track", None, None),
+        TrackKind::Audio => ("Audio Track", None, Some("block.audio.add_file")),
+        TrackKind::Subtitle => (
+            "Subtitle Track",
+            Some("Off"),
+            Some("block.subtitles.add_file"),
+        ),
     };
-    (!tracks.is_empty()).then(|| Menu {
+    let add = add.filter(|_| pictured);
+    (!tracks.is_empty() || add.is_some()).then(|| Menu {
         name: name.into(),
         items: off
             .map(|off| MenuItem::action(off, pick_track(kind, None)).checked(picked.is_null()))
@@ -465,6 +472,12 @@ fn track_menu(kind: TrackKind, tracks: &[String], picked: &Value) -> Option<Menu
                 let number = at + 1;
                 MenuItem::action(label.clone(), pick_track(kind, Some(number)))
                     .checked(*picked == json!(number))
+            }))
+            .chain(add.into_iter().flat_map(|add| {
+                [
+                    MenuItem::separator(),
+                    MenuItem::action("Add File…", Run::command(add)),
+                ]
             }))
             .collect(),
     })
@@ -657,6 +670,9 @@ struct MenuState {
     /// The block in front's video, audio and subtitle tracks, as the
     /// tracks menu calls them.
     tracks: [Vec<String>; 3],
+    /// Whether the block in front has a picture, to add another file's
+    /// sound or subtitles to.
+    pictured: bool,
     /// How many player windows are open, each a number to move one to.
     windows: usize,
     /// How many blocks the window in front has, each a place to put one.
@@ -679,7 +695,7 @@ const TRACK_KINDS: [TrackKind; 3] = [TrackKind::Video, TrackKind::Audio, TrackKi
 impl MenuState {
     fn now(cx: &mut App) -> Self {
         let window = front_window(cx);
-        let (front, casting, follows, has_audio, chapters, tracks, blocks) = window
+        let (front, casting, follows, has_audio, chapters, (tracks, pictured), blocks) = window
             .and_then(|handle| {
                 handle
                     .update(cx, |player_window, window, cx| {
@@ -689,7 +705,10 @@ impl MenuState {
                             player_window.screen_sound().cloned(),
                             player_window.active_has_audio(cx),
                             player_window.active_chapters(cx).0,
-                            TRACK_KINDS.map(|kind| player_window.active_tracks(kind, cx)),
+                            (
+                                TRACK_KINDS.map(|kind| player_window.active_tracks(kind, cx)),
+                                player_window.active_has_video(cx),
+                            ),
                             player_window.block_count(),
                         )
                     })
@@ -731,6 +750,7 @@ impl MenuState {
             outputs: AudioEngine::devices(cx).to_vec(),
             chapters,
             tracks,
+            pictured,
             windows: player_windows(cx).len(),
             blocks,
             others,
@@ -744,7 +764,7 @@ impl MenuState {
     fn track_menu(&self, kind: TrackKind) -> Option<MenuItem> {
         let at = TRACK_KINDS.iter().position(|&k| k == kind)?;
         let picked = self.state(pick_command(kind));
-        track_menu(kind, &self.tracks[at], picked).map(MenuItem::submenu)
+        track_menu(kind, &self.tracks[at], picked, self.pictured).map(MenuItem::submenu)
     }
 
     /// The state of `command`, null for none.
