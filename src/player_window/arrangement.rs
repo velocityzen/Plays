@@ -1,7 +1,8 @@
 //! How a window's blocks are arranged: in rows, as Settings' columns lay
 //! them out as files open into it; or as they were put beside each other,
 //! a tree of cells split side by side or one over another, each part
-//! taking its share of the room.
+//! taking its share of the room: as many cells as its blocks need along
+//! the split, each block's cell as big as every other's.
 
 use gpui::{Bounds, EntityId, Pixels, Point, Size, point, px, size};
 use serde_json::{Value, json};
@@ -152,40 +153,41 @@ impl Node {
         }
     }
 
-    /// The same, with no room left: what a grid is once arranged by hand.
+    /// The same, with no room left: what a grid is once arranged by hand,
+    /// its rows and the cells in them as they were, each its share.
     pub fn without_gaps(self) -> Option<Node> {
-        match self {
-            Node::Gap => None,
-            Node::Block(_) => Some(self),
-            Node::Split(axis, parts) => {
-                let parts = parts
-                    .into_iter()
-                    .filter_map(|part| Some(Part::new(part.share, part.node.without_gaps()?)))
-                    .collect();
-                tidy(axis, parts)
-            }
-        }
+        self.kept(&|node| !matches!(node, Node::Gap))
     }
 
     /// The same without the block `id`, the others taking its room; none
     /// once none is left.
     pub fn without(self, id: EntityId) -> Option<Node> {
+        self.kept(&|node| *node != Node::Block(id))
+            .map(Node::balanced)
+    }
+
+    /// The same with only the blocks and room `keep` keeps, tidied.
+    fn kept(self, keep: &impl Fn(&Node) -> bool) -> Option<Node> {
         match self {
-            Node::Block(block) if block == id => None,
-            Node::Block(_) | Node::Gap => Some(self),
             Node::Split(axis, parts) => {
-                let parts = parts
+                let nodes = parts
                     .into_iter()
-                    .filter_map(|part| Some(Part::new(part.share, part.node.without(id)?)))
+                    .filter_map(|part| part.node.kept(keep))
                     .collect();
-                tidy(axis, parts)
+                tidy(axis, nodes)
             }
+            node => keep(&node).then_some(node),
         }
     }
 
     /// The same with the block `id` on `side` of the block `beside`,
-    /// splitting its cell in two; as it is, if `beside` isn't in it.
+    /// splitting its cell in two, or beside it in a split the same way;
+    /// as it is, if `beside` isn't in it.
     pub fn with(self, id: EntityId, beside: EntityId, side: Side) -> Node {
+        self.put(id, beside, side).balanced()
+    }
+
+    fn put(self, id: EntityId, beside: EntityId, side: Side) -> Node {
         let axis = side.axis();
         match self {
             Node::Block(block) if block == beside => {
@@ -198,20 +200,54 @@ impl Node {
                 for part in parts {
                     match part.node {
                         // Beside one of a split the same way: a part of its
-                        // own, halving that one's share.
+                        // own.
                         Node::Block(block) if block == beside && split_axis == axis => {
-                            let half = part.share / 2.;
                             let (first, second) =
                                 ordered(Node::Block(block), Node::Block(id), side);
-                            out.push(Part::new(half, first));
-                            out.push(Part::new(half, second));
+                            out.push(Part::new(1., first));
+                            out.push(Part::new(1., second));
                         }
-                        node => out.push(Part::new(part.share, node.with(id, beside, side))),
+                        node => out.push(Part::new(1., node.put(id, beside, side))),
                     }
                 }
-                Node::Split(split_axis, evened(out))
+                Node::Split(split_axis, out)
             }
         }
+    }
+
+    /// The same, each part's share as many cells as its blocks need along
+    /// its split, side by side or one over another, for each block's cell
+    /// to be as big as every other's: so none wears down to a sliver as
+    /// blocks are put beside others and taken out, the room going to them
+    /// all again each time.
+    fn balanced(self) -> Node {
+        self.balance().0
+    }
+
+    /// It balanced, and how many cells it needs across and down.
+    fn balance(self) -> (Node, f32, f32) {
+        let Node::Split(axis, parts) = self else {
+            return (self, 1., 1.);
+        };
+        let (mut along, mut across) = (0_f32, 0_f32);
+        let parts = parts
+            .into_iter()
+            .map(|part| {
+                let (node, wide, high) = part.node.balance();
+                let (length, breadth) = match axis {
+                    Axis::Row => (wide, high),
+                    Axis::Column => (high, wide),
+                };
+                along += length;
+                across = across.max(breadth);
+                Part::new(length, node)
+            })
+            .collect();
+        let (wide, high) = match axis {
+            Axis::Row => (along, across),
+            Axis::Column => (across, along),
+        };
+        (Node::Split(axis, parts), wide, high)
     }
 
     /// The same with the blocks `a` and `b` in each other's places.
@@ -353,46 +389,20 @@ fn split(axis: Axis, mut parts: Vec<Part>) -> Node {
     }
 }
 
-/// `parts` split along `axis`, tidied: none for none, the one alone, and
-/// a part split the same way taken in, each of its parts its share of
-/// that one's.
-fn tidy(axis: Axis, parts: Vec<Part>) -> Option<Node> {
-    let mut tidied = Vec::with_capacity(parts.len());
-    for part in parts {
-        match part.node {
-            Node::Split(inner, inner_parts) if inner == axis => {
-                let total: f32 = inner_parts.iter().map(|inner| inner.share).sum();
-                for inner_part in inner_parts {
-                    let share = if total > 0. {
-                        part.share * inner_part.share / total
-                    } else {
-                        0.
-                    };
-                    tidied.push(Part::new(share, inner_part.node));
-                }
+/// `nodes` split along `axis`, tidied: none for none, the one alone, and
+/// the parts of one split the same way taken in. Their shares are for
+/// `balanced` to give.
+fn tidy(axis: Axis, nodes: Vec<Node>) -> Option<Node> {
+    let mut tidied = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        match node {
+            Node::Split(inner, parts) if inner == axis => {
+                tidied.extend(parts.into_iter().map(|part| Part::new(1., part.node)));
             }
-            node => tidied.push(Part::new(part.share, node)),
+            node => tidied.push(Part::new(1., node)),
         }
     }
-    match tidied.len() {
-        0 => None,
-        _ => Some(split(axis, evened(tidied))),
-    }
-}
-
-/// `parts`, their shares as they are to each other, coming to as many as
-/// there are: so they don't wear down as blocks are taken out and cells
-/// halved, where flex leaves room past shares coming to less than 1, nor
-/// away to nothing.
-fn evened(mut parts: Vec<Part>) -> Vec<Part> {
-    let total: f32 = parts.iter().map(|part| part.share).sum();
-    if total > 0. {
-        let count = parts.len() as f32;
-        for part in &mut parts {
-            part.share = part.share * count / total;
-        }
-    }
-    parts
+    (!tidied.is_empty()).then(|| split(axis, tidied))
 }
 
 #[cfg(test)]

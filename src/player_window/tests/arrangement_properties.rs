@@ -4,27 +4,26 @@ use hegel::generators as gs;
 
 use super::*;
 
-/// Whether every split in `node` has shares coming to as many as it has
-/// parts, each one some of it.
-fn shares_even(node: &Node) -> bool {
-    match node {
-        Node::Split(_, parts) => {
-            let total: f32 = parts.iter().map(|part| part.share).sum();
-            (total - parts.len() as f32).abs() < 1e-3
-                && parts
-                    .iter()
-                    .all(|part| part.share > 1e-6 && shares_even(&part.node))
-        }
-        _ => true,
-    }
+/// Whether no block of `node` laid out in `room` is narrower than the
+/// room's width shared among its blocks, nor shorter than its height so.
+fn no_slivers(node: &Node, room: Size<Pixels>) -> bool {
+    let count = node.blocks().len() as f32;
+    let (least_wide, least_high) = (
+        f32::from(room.width) / count - 1e-3,
+        f32::from(room.height) / count - 1e-3,
+    );
+    node.cells(room).iter().all(|(_, cell)| {
+        f32::from(cell.size.width) >= least_wide && f32::from(cell.size.height) >= least_high
+    })
 }
 
 /// Blocks in a grid, moved about by hand any number of times, each taken
-/// out and put on any side of another, and any of them let go of: each
-/// split's shares come to as many as it has parts, none worn away
-/// however often it's halved; and what's left fills the room.
+/// out and put on any side of another, and any of them let go of: none is
+/// ever narrower than the room shared among them all, nor shorter, however
+/// often its cell's split; and what's left fills the room.
 #[hegel::test(test_cases = 60)]
-fn blocks_moved_about_any_number_of_times_keep_their_shares(tc: TestCase) {
+fn blocks_moved_about_any_number_of_times_never_wear_down_to_slivers(tc: TestCase) {
+    let room: Size<Pixels> = size(px(1920.), px(1080.));
     let count = tc.draw(gs::integers::<u64>().min_value(2).max_value(6));
     let ids: Vec<EntityId> = (1..=count).map(EntityId::from).collect();
     let columns = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
@@ -38,7 +37,7 @@ fn blocks_moved_about_any_number_of_times_keep_their_shares(tc: TestCase) {
         let id = blocks[pick(&tc, blocks.len())];
         if blocks.len() > 2 && tc.draw(gs::integers::<u8>().max_value(20)) == 0 {
             node = node.without(id).unwrap();
-            assert!(shares_even(&node), "{node:?}");
+            assert!(no_slivers(&node, room), "{node:?}");
             continue;
         }
         let beside = blocks[pick(&tc, blocks.len())];
@@ -47,9 +46,8 @@ fn blocks_moved_about_any_number_of_times_keep_their_shares(tc: TestCase) {
         }
         let side = sides[pick(&tc, sides.len())];
         node = node.without(id).unwrap().with(id, beside, side);
-        assert!(shares_even(&node), "{node:?}");
+        assert!(no_slivers(&node, room), "{node:?}");
     }
-    let room: Size<Pixels> = size(px(1920.), px(1080.));
     let area: f32 = node
         .cells(room)
         .iter()

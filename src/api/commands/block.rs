@@ -274,7 +274,8 @@ pub const COMMANDS: &[Spec] = &[
         "Put the block on a side of another, in its window or another, splitting that \
          one's cell, as dragging it near that one's edge does. The blocks are arranged so \
          from then on: a file opened in the window splits the last block's cell along its \
-         longer side, and those beside a block take its room once it's gone.",
+         longer side, and the rest take a block's room once it's gone. Each block has a \
+         cell as big as every other's, at least, however often they're moved.",
         Scope::Block,
         &[
             Arg::required(

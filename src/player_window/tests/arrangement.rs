@@ -39,6 +39,14 @@ fn cells(node: &Node) -> Vec<(EntityId, [f32; 4])> {
         .collect()
 }
 
+/// `cells`, to the pixel.
+fn rounded(node: &Node) -> Vec<(EntityId, [f32; 4])> {
+    cells(node)
+        .into_iter()
+        .map(|(id, cell)| (id, cell.map(f32::round)))
+        .collect()
+}
+
 #[test]
 fn a_grid_is_rows_of_its_columns_room_left_in_the_last() {
     let [a, b, c, d, e] = blocks();
@@ -81,18 +89,18 @@ fn a_block_beside_another_splits_its_cell_on_that_side() {
 }
 
 #[test]
-fn beside_one_split_the_same_way_it_halves_that_ones_share() {
+fn beside_one_split_the_same_way_its_parts_share_the_room_evenly() {
     let [a, b, c, ..] = blocks();
     let row = Node::Block(a)
         .with(b, a, Side::Right)
         .with(c, a, Side::Right);
     assert_eq!(told(&row), json!({"row": ["a", "c", "b"]}));
     assert_eq!(
-        cells(&row),
+        rounded(&row),
         [
-            (a, [0., 0., 200., 600.]),
-            (c, [200., 0., 200., 600.]),
-            (b, [400., 0., 400., 600.]),
+            (a, [0., 0., 267., 600.]),
+            (c, [267., 0., 267., 600.]),
+            (b, [533., 0., 267., 600.]),
         ]
     );
 }
@@ -119,7 +127,7 @@ fn one_tall_block_beside_two_stacked() {
 }
 
 #[test]
-fn a_block_taken_out_leaves_its_room_to_those_beside_it() {
+fn each_block_has_a_cell_as_big_as_every_other_s_at_least() {
     let [a, b, c, d, _] = blocks();
     let arranged = Node::Block(a)
         .with(b, a, Side::Right)
@@ -129,25 +137,78 @@ fn a_block_taken_out_leaves_its_room_to_those_beside_it() {
         told(&arranged),
         json!({"row": ["a", {"column": ["b", {"row": ["c", "d"]}]}]})
     );
+    // Three cells across and two down: b spans two across, a two down.
+    assert_eq!(
+        rounded(&arranged),
+        [
+            (a, [0., 0., 267., 600.]),
+            (b, [267., 0., 533., 300.]),
+            (c, [267., 300., 267., 300.]),
+            (d, [533., 300., 267., 300.]),
+        ]
+    );
+}
+
+#[test]
+fn a_block_taken_out_leaves_its_room_to_the_rest_each_a_cell_as_big() {
+    let [a, b, c, d, _] = blocks();
+    let arranged = Node::Block(a)
+        .with(b, a, Side::Right)
+        .with(c, b, Side::Below)
+        .with(d, c, Side::Right);
 
     // Its split gone, the one left takes its place, and splits the same
-    // way as the one they're in join it, as wide as they were.
+    // way as the one they're in join it, the row shared evenly.
     let without_b = arranged.clone().without(b).unwrap();
     assert_eq!(told(&without_b), json!({"row": ["a", "c", "d"]}));
     assert_eq!(
-        cells(&without_b),
+        rounded(&without_b),
         [
-            (a, [0., 0., 400., 600.]),
-            (c, [400., 0., 200., 600.]),
-            (d, [600., 0., 200., 600.]),
+            (a, [0., 0., 267., 600.]),
+            (c, [267., 0., 267., 600.]),
+            (d, [533., 0., 267., 600.]),
         ]
     );
+    let without_a = arranged.clone().without(a).unwrap();
     assert_eq!(
-        told(&arranged.clone().without(a).unwrap()),
+        told(&without_a),
         json!({"column": ["b", {"row": ["c", "d"]}]})
+    );
+    assert_eq!(
+        rounded(&without_a),
+        [
+            (b, [0., 0., 800., 300.]),
+            (c, [0., 300., 400., 300.]),
+            (d, [400., 300., 400., 300.]),
+        ]
     );
     assert_eq!(arranged.clone().without(EntityId::from(9)), Some(arranged));
     assert_eq!(Node::Block(a).without(a), None);
+}
+
+/// Blocks put beside one and taken out again, over and over, as the
+/// report of blocks worn to slivers had them: each gets its cell back.
+#[test]
+fn blocks_shuffled_about_never_wear_down_to_slivers() {
+    let [a, b, c, ..] = blocks();
+    let mut row = Node::Block(a).with(b, a, Side::Right);
+    for _ in 0..10 {
+        row = row.with(c, b, Side::Right).without(c).unwrap();
+        row = row.with(c, a, Side::Below).without(c).unwrap();
+    }
+    assert_eq!(
+        rounded(&row),
+        [(a, [0., 0., 400., 600.]), (b, [400., 0., 400., 600.])]
+    );
+    let row = row.with(c, b, Side::Right);
+    assert_eq!(
+        rounded(&row),
+        [
+            (a, [0., 0., 267., 600.]),
+            (b, [267., 0., 267., 600.]),
+            (c, [533., 0., 267., 600.]),
+        ]
+    );
 }
 
 #[test]

@@ -127,8 +127,8 @@ fn a_block_put_beside_another_splits_its_cell_and_files_opened_after_split_the_l
     let row = |parts: &[(f32, Node)]| split(Axis::Row, parts);
     assert_eq!(
         arranged(window, &cx),
-        Some(row(&[(0.75, block(c)), (0.75, block(a)), (1.5, block(b))])),
-        "the last row's room going to the block in it, the shares coming to as many as they are"
+        Some(row(&[(1., block(c)), (1., block(a)), (1., block(b))])),
+        "a cell each, as wide as each other, the row it left going to them all"
     );
     assert_eq!(
         ids(window, &cx),
@@ -361,4 +361,43 @@ fn a_block_from_another_window_goes_beside_one_or_swaps_places_with_one(cx: &mut
         player_window.take_block_beside(moved, EntityId::from(u64::MAX), Side::Left, cx)
     });
     assert_eq!(ids(second, &cx), [a, b, c]);
+}
+
+#[gpui::test]
+fn blocks_dragged_about_over_and_over_each_keep_a_cell_as_big_as_the_others(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(
+        window,
+        &mut cx,
+        &["clip.mp4", "clip-ip.mkv", "clip-subs.mkv"],
+        false,
+    );
+    let [a, b, c] = ids(window, &cx)[..] else {
+        panic!("three blocks");
+    };
+    resize(window, &mut cx, size(px(1200.), px(400.)));
+    // Each dragged beside another and back, as the report of blocks worn
+    // to slivers had them.
+    for _ in 0..8 {
+        on(window, &mut cx, |player_window, cx| {
+            player_window.place_block(c, b, Side::Right, cx);
+            player_window.place_block(b, a, Side::Below, cx);
+            player_window.place_block(a, c, Side::Left, cx);
+            player_window.place_block(b, c, Side::Right, cx);
+        });
+    }
+    assert_eq!(
+        arranged(window, &cx),
+        Some(split(
+            Axis::Row,
+            &[(1., block(a)), (1., block(c)), (1., block(b))]
+        ))
+    );
+    let widths: Vec<f32> = (["block-0", "block-1", "block-2"].iter())
+        .map(|&drawn| f32::from(testing::find(&mut cx, drawn).size.width))
+        .collect();
+    let even = widths.iter().all(|width| (width - widths[0]).abs() <= 1.);
+    assert!(even, "as wide as each other: {widths:?}");
 }
